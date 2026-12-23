@@ -39,6 +39,43 @@ pub open spec fn streams_fresh(s: Streams) -> bool {
     // No credit frame yet, and nothing sent.
     &&& s.grants_spec().fs.len() == 0
     &&& s.ends_spec() == Map::<u64, nat>::empty()
+    // Master clause A: nothing received, nothing written.
+    &&& hist_fresh(s)
+}
+
+/// The frames of a datagram's 1-RTT packets.
+pub open spec fn one_rtt_frames(ps: Seq<SpecPlain>) -> ISet<SpecFrame> {
+    ISet::new(|f: SpecFrame| exists|i: int, j: int|
+        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && #[trigger] ps[i].frames[j] == f && ps[i].kind is OneRtt)
+}
+
+/// Master clause A: what one connection op does to the byte histories an application depends on (streams/hist.rs), while
+/// it has streams: it receives only frames of `src`, and writes only `w`. Streams it creates have neither.
+pub open spec fn conn_hist_step(old: SpecConn, new: SpecConn, src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>) -> bool {
+    match new.streams.streams {
+        Some(s1) => match old.streams.streams {
+            Some(s0) => hist_step(s0, s1, src, w),
+            None => hist_fresh(s1),
+        },
+        None => true,
+    }
+}
+
+/// The bytes a `stream_write` that returned `r` wrote.
+pub open spec fn write_of(id: u64, data: Seq<u8>, r: Result<usize, ()>) -> Option<(u64, Seq<u8>)> {
+    match r {
+        Ok(n) => Some((id, data.take(n as int))),
+        Err(_) => None,
+    }
+}
+
+/// A `stream_write` that wrote bytes or a FIN on stream `id` wrote on one not reset (RFC 9000 §3.1: nothing is
+/// sent after the reset).
+pub open spec fn write_open(s: Option<Streams>, id: u64, len: nat, fin: bool, r: Result<usize, ()>) -> bool {
+    (r matches Ok(n) && (n > 0 || (fin && n == len))) ==> match s {
+        Some(s0) => !s0.send_reset(id),
+        None => true,
+    }
 }
 
 /// What `ConnApi::wf` gives of the view's streams (`conn_inv`'s conjunct): `Connection::wf`'s `wf_streams`, which
@@ -330,7 +367,7 @@ pub open spec fn conn_cids_ok(v: SpecConn) -> bool {
     &&& v.cids.local_cids.wf()
     &&& v.cids.peer_cids.wf()
     &&& v.cids.peer_cids.holds_all()
-    &&& v.cids.local_cids.issued() == v.cids.issued_g
+    &&& v.cids.local_cids.draws() == v.cids.issued_g
     &&& v.cids.issued_g.len() > 0
 }
 
@@ -676,9 +713,15 @@ impl Connection {
 
     /// QS-4b: an application op's streams (`stream_write`, `stream_reset`): kept, or a `peer_app` step that may end
     /// stream `fin`'s sending part with our FIN or stream `rst`'s with our reset; none created or dropped.
-    pub open(super) spec fn streams_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>) -> bool {
+    pub open(super) spec fn streams_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>) -> bool {
         &&& o.streams is None ==> c.streams is None
-        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && (s1 == s0 || peer_app(s0, s1, fin, rst)))
+        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && (s1 == s0 && (w matches Some(d) ==> d.1.len() == 0) || peer_app(
+            s0,
+            s1,
+            fin,
+            rst,
+            w,
+        )))
     }
 
     /// QS-4b: an op's streams that end no sending part (`stream_stop_sending`, a flush): kept, or a `peer_quiet` step.
@@ -701,13 +744,14 @@ impl Connection {
             conn_release_step(o.view_spec(), c.view_spec(), id),
             conn_judges_kept(o.view_spec(), c.view_spec()),
             conn_credit_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
     }
 
     /// QS-4b: `backlog_step`'s streams: a `deliver_some` step that appended its events, or none and nothing appended.
     pub open(super) spec fn streams_delivered(o: Connection, c: Connection) -> bool {
         &&& o.streams is None ==> c.streams is None && c.events@ == o.events@
-        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && peer_step(
+        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && hist_quiet(s0, s1) && peer_step(
             s0,
             s1,
             ev_pushed(o.events@, c.events@),
@@ -733,8 +777,8 @@ impl Connection {
     }
 
     /// QS4-R2: the receive chain's streams (`on_datagram_b`): Streams ops that appended their events, each a
-    /// `peer_step` keeping the peer limits, then at most a close (to `dead`), after which nothing is appended.
-    pub open(super) spec fn streams_rx(o: Connection, c: Connection) -> bool {
+    /// `peer_step` keeping the peer limits and receiving only frames of `src`, then at most a close (to `dead`), after which nothing is appended.
+    pub open(super) spec fn streams_rx(o: Connection, c: Connection, src: ISet<SpecFrame>) -> bool {
         let n = ev_pushed(o.events@, c.events@);
         &&& ev_appended(o.events@, c.events@)
         &&& Connection::no_revival(o, c)
@@ -742,7 +786,7 @@ impl Connection {
         &&& Connection::rx_ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
-                Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1),
+                Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1) && hist_step(s0, s1, src, None),
                 None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n),
             },
             None => c.streams is None && n.len() == 0,
@@ -774,7 +818,7 @@ impl Connection {
             Connection::streams_left(o, c),
             Connection::rx_ended(o, c),
         ensures
-            Connection::streams_rx(o, c),
+            forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(o, c, src),
             Connection::ev_load(o, c) == 0,
     {
         reveal(parts::wf_streams);
@@ -786,6 +830,9 @@ impl Connection {
         if let Some(s0) = o.streams {
             lemma_peer_step_refl(s0, ev_pushed(e, e));
             assert(s0.wf() && peer_step(s0, s0, ev_pushed(e, e)));
+            assert forall|src: ISet<SpecFrame>| #[trigger] hist_step(s0, s0, src, None) by {
+                lemma_hist_same(s0, s0, src);
+            }
         }
     }
 
@@ -806,6 +853,7 @@ impl Connection {
                 lemma_peer_quiet(s1, s2);
                 lemma_peer_step_trans(s0, s1, s2, e, e);
                 lemma_grants_trans(s0, s1, s2);
+                lemma_hist_quiet_trans(s0, s1, s2);
                 assert(e + e =~= e);
                 reveal(peer_quiet);
             }
@@ -828,18 +876,19 @@ impl Connection {
                 lemma_peer_quiet(s1, s2);
                 lemma_peer_step_trans_empty(s0, s1, s2, ev_pushed(o.events@, c1.events@));
                 lemma_grants_trans(s0, s1, s2);
+                lemma_hist_quiet_trans(s0, s1, s2);
             }
         }
     }
 
     /// `streams_rx` composes.
-    pub(super) proof fn lemma_rx_trans(a: Connection, b: Connection, c: Connection)
+    pub(super) proof fn lemma_rx_trans(a: Connection, b: Connection, c: Connection, src: ISet<SpecFrame>)
         requires
             b.wf(),
-            Connection::streams_rx(a, b),
-            Connection::streams_rx(b, c),
+            Connection::streams_rx(a, b, src),
+            Connection::streams_rx(b, c, src),
         ensures
-            Connection::streams_rx(a, c),
+            Connection::streams_rx(a, c, src),
             Connection::ev_load(a, c) == Connection::ev_load(a, b) + Connection::ev_load(b, c),
     {
         reveal(parts::wf_streams);
@@ -858,6 +907,7 @@ impl Connection {
             if let Some(s1) = b.streams {
                 if let Some(s2) = c.streams {
                     lemma_peer_step_trans(s0, s1, s2, n1, n2);
+                    lemma_hist_trans(s0, s1, s2, src, src, src, None, None);
                 } else {
                     let s2 = choose|s2: Streams| s2.wf() && #[trigger] peer_step(s1, s2, n2);
                     lemma_peer_step_trans(s0, s1, s2, n1, n2);
@@ -874,13 +924,14 @@ impl Connection {
     }
 
     /// `streams_rx` is `conn_peer_step` and `conn_limits_kept` over the view.
-    pub(super) proof fn lemma_conn_rx(o: Connection, c: Connection)
+    pub(super) proof fn lemma_conn_rx(o: Connection, c: Connection, src: ISet<SpecFrame>)
         requires
             c.wf(),
-            Connection::streams_rx(o, c),
+            Connection::streams_rx(o, c, src),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), src, None),
     {
         Connection::lemma_no_revival(o, c);
         let n = ev_pushed(o.events@, c.events@);
@@ -902,6 +953,7 @@ impl Connection {
             Some(s0) => match c.streams {
                 Some(s1) => {
                     &&& peer_step(s0, s1, Seq::<SpecStreamEvent>::empty())
+                    &&& hist_quiet(s0, s1)
                     &&& grants_kept(s0, s1)
                     &&& polled_credits(s0, s1, o.polled@, c.polled@)
                 },
@@ -926,6 +978,7 @@ impl Connection {
         if let Some(s0) = o.streams {
             lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
             lemma_polled_same(s0, s0, o.polled@);
+            lemma_hist_same(s0, s0, ISet::empty());
         }
     }
 
@@ -959,6 +1012,7 @@ impl Connection {
         if let Some(s0) = o.streams {
             lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
             lemma_polled_same(s0, s0, Seq::empty());
+            crate::streams::lemma_hist_same(s0, s0, ISet::empty());
             assert(c.streams is Some ==> c.polled@ =~= Seq::<SpecFrame>::empty());
         }
     }
@@ -989,11 +1043,24 @@ impl Connection {
                     lemma_peer_step_trans_empty(s0, s1, s2, e);
                     lemma_grants_trans(s0, s1, s2);
                     lemma_polled_trans(s0, s1, s2, a.polled@, b.polled@, c.polled@);
+                    lemma_hist_quiet_trans(s0, s1, s2);
                 } else {
                     let s2 = choose|s2: Streams| s2.wf() && #[trigger] peer_step(s1, s2, e);
                     lemma_peer_step_trans_empty(s0, s1, s2, e);
                 }
             }
+        }
+    }
+
+    /// A send writes nothing on a stream.
+    pub(super) proof fn lemma_stx_writes(o: Connection, c: Connection)
+        requires
+            Connection::streams_tx(o, c),
+        ensures
+            writes_kept(o.streams, c.streams),
+    {
+        if o.streams is Some && c.streams is Some {
+            lemma_quiet_writes(o.streams->0, c.streams->0);
         }
     }
 
@@ -1006,6 +1073,7 @@ impl Connection {
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_credit_kept(o.view_spec(), c.view_spec()),
             conn_credits_sent(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
         Connection::lemma_no_revival(o, c);
         let ev = o.events@;
@@ -1016,36 +1084,37 @@ impl Connection {
     }
 
     /// An application op followed by a quiet one (`stream_write`'s write, then its flush).
-    pub(super) proof fn lemma_app_then_quiet(a: Connection, b: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
+    pub(super) proof fn lemma_app_then_quiet(a: Connection, b: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>)
         requires
-            Connection::streams_app(a, b, fin, rst),
+            Connection::streams_app(a, b, fin, rst, w),
             Connection::streams_quiet(b, c),
         ensures
-            Connection::streams_app(a, c, fin, rst),
+            Connection::streams_app(a, c, fin, rst, w),
     {
         if let Some(s0) = a.streams {
             let s1 = b.streams->0;
             let s2 = c.streams->0;
-            if s2 != s1 && s1 == s0 {
-                lemma_quiet_app(s0, s2, fin, rst);
+            if s2 != s1 && !peer_app(s0, s1, fin, rst, w) {
+                lemma_quiet_app(s0, s2, fin, rst, w);
             } else if s2 != s1 {
-                lemma_peer_app_quiet(s0, s1, s2, fin, rst);
+                lemma_peer_app_quiet(s0, s1, s2, fin, rst, w);
             }
         }
     }
 
     /// `streams_app` with the events unchanged is `conn_peer_step_by` over the view.
-    pub(super) proof fn lemma_conn_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
+    pub(super) proof fn lemma_conn_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>)
         requires
             o.wf(),
             c.wf(),
-            Connection::streams_app(o, c, fin, rst),
+            Connection::streams_app(o, c, fin, rst, w),
             c.events@ == o.events@,
             Connection::no_revival(o, c),
         ensures
             conn_peer_step_by(o.view_spec(), c.view_spec(), fin, rst),
             conn_judges_kept(o.view_spec(), c.view_spec()),
             conn_credit_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), w),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
@@ -1054,11 +1123,15 @@ impl Connection {
         assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
         if let Some(s0) = o.streams {
             let s1 = c.streams->0;
-            if s1 == s0 {
+            if !peer_app(s0, s1, fin, rst, w) {
                 lemma_peer_step_refl(s0, ev_pushed(e, e));
                 lemma_peer_step_by(s0, s0, ev_pushed(e, e), fin, rst);
+                assert forall|x: u64| #[trigger] s0.wrote(x) == s0.wrote(x) + write_on(w, x) by {
+                    assert(s0.wrote(x) + write_on(w, x) =~= s0.wrote(x));
+                }
+                lemma_hist_app(s0, s0, w);
             } else {
-                lemma_peer_app(s0, s1, fin, rst);
+                lemma_peer_app(s0, s1, fin, rst, w);
             }
         }
     }
@@ -1075,6 +1148,7 @@ impl Connection {
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_judges_kept(o.view_spec(), c.view_spec()),
             conn_credit_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
@@ -1085,6 +1159,7 @@ impl Connection {
             let s1 = c.streams->0;
             if s1 == s0 {
                 lemma_peer_step_refl(s0, ev_pushed(e, e));
+                lemma_hist_same(s0, s0, ISet::empty());
             } else {
                 lemma_peer_quiet(s0, s1);
             }
@@ -1101,6 +1176,7 @@ impl Connection {
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_judges_kept(o.view_spec(), c.view_spec()),
             conn_credit_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
         Connection::lemma_no_revival(o, c);
         if o.streams is None {
@@ -1121,11 +1197,15 @@ impl Connection {
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_judges_kept(o.view_spec(), c.view_spec()),
             conn_credit_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
         if c.streams == o.streams {
             lemma_conn_peer_step_same(o.view_spec(), c.view_spec());
+            if let Some(s) = o.streams {
+                lemma_hist_same(s, s, ISet::empty());
+            }
         } else if c.streams is None {
             lemma_conn_peer_step_close(o.view_spec(), c.view_spec());
         } else {

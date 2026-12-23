@@ -212,6 +212,7 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
     ensures
         forall|i: int| 0 <= i < ring_view(i1).len() ==> base.contains_key(#[trigger] ring_view(i1)[i]),
         forall|d: ConnId| d != c as u64 && #[trigger] v0.contains(d) ==> ring_view(i1).contains(d),
+        backlog_kept(v0, ring_view(i1), Some(c as u64)),
         i1.contains(c) ==> ring_view(i1).contains(c as u64),
         popped && i1 == i0.drop_first() ==> !ring_view(i1).contains(c as u64),
 {
@@ -232,6 +233,16 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
             assert(ring_view(i1)[k - 1] == d);
         } else {
             assert(ring_view(i1)[k] == d);
+        }
+    }
+    assert(backlog_kept(v0, ring_view(i1), Some(c as u64))) by {
+        reveal(backlog_kept);
+        assert forall|d: ConnId| d != c as u64 implies (#[trigger] ring_view(i1).contains(d) <==> v0.contains(d)) by {
+            if ring_view(i1).contains(d) {
+                let k = choose|k: int| 0 <= k < ring_view(i1).len() && ring_view(i1)[k] == d;
+                assert(k < mid.len());
+                assert(v0[if popped { k + 1 } else { k }] == d);
+            }
         }
     }
     if i1.contains(c) {

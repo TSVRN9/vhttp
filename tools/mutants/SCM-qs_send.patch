@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api.rs b/crates/quictls/src/api.rs
-index 88d15401b..66d8bd0f7 100644
+index 67227aa34..89c4e359b 100644
 --- a/crates/quictls/src/api.rs
 +++ b/crates/quictls/src/api.rs
-@@ -167,7 +167,7 @@ pub open spec fn qs_end_step(old: SpecQuicServer, new: SpecQuicServer, now: u64)
+@@ -172,7 +172,7 @@ pub open spec fn qs_end_step(old: SpecQuicServer, new: SpecQuicServer, now: u64)
  /// When `send_response` may refuse (rule 5): where the glue may (`allowed_h3s_send_err`: `Busy` while earlier output
  /// waits for send room, `Rejected` where h3 may refuse or the response is over what the glue holds at once).
  pub open spec fn allowed_qs_send_err(v: SpecQuicServer, id: u64, r: SpecResponse, fin: bool, e: SendError) -> bool {

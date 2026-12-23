@@ -223,6 +223,8 @@ proof fn lemma_cids_kept(p: Ends, a: Seq<SpecFrame>, s: Seq<SpecFrame>, old: Spe
         cids_tied(p, a, s, rxq_of(new)),
 {
     lemma_peer_kept(p.cs, rxq_of(old).cid_limit, a, old.cids.peer_cids, new.cids.peer_cids);
+    old.cids.local_cids.lemma_drawn();
+    new.cids.local_cids.lemma_drawn();
     lemma_local_kept(p.us.initial_source_connection_id, s, old.cids.local_cids, new.cids.local_cids);
 }
 
@@ -1658,6 +1660,8 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         }
         lemma_peer_kept(p.cs, rxq_of(old).cid_limit, frames_of(rx_of(old.rx_log)), old.cids.peer_cids, new.cids.peer_cids);
         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
+        old.cids.local_cids.lemma_drawn();
+        new.cids.local_cids.lemma_drawn();
         lemma_local_sent(p.us.initial_source_connection_id, log_frames(l0), old.cids.local_cids, packets_frames(d.packets), new.cids.local_cids);
         assert(log_frames(l1) == log_frames(l0) + packets_frames(d.packets));
         let a = lemma_polled_split(d.packets, new.polled);

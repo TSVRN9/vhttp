@@ -1148,6 +1148,7 @@ impl Connection {
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
             // T4: the limits enforced on the peer are the ones the stream frames sent advertise.
             conn_credits_sent(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_tx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
@@ -1375,6 +1376,7 @@ impl Connection {
             // What `build_space_packet_b` gave.
             Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
             Connection::tx_frame(c, *self),
+            writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
             d.packets == d0.packets.push(v),
@@ -1391,7 +1393,7 @@ impl Connection {
     {
         reveal(Connection::packet_added);
         let s = d0.packets;
-        assert(self.spin == c.spin && self.local_tp == c.local_tp) by {
+        assert(self.spin == c.spin && self.local_tp == c.local_tp && self.issued_g == c.issued_g) by {
             reveal(Connection::tx_frame);
         }
         assert(eliciting == elic(v));
@@ -1652,6 +1654,7 @@ impl Connection {
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
             Connection::lemma_tx_levels(*old(self), *self);
+            Connection::lemma_stx_writes(*old(self), *self);
             lemma_added_some(k, old(self).local_cids.sent_spec(), self.local_cids.sent_spec(), d0.packets, v);
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, can_pad, budget, *old(pad), *pad, eliciting, *n as int);
         }

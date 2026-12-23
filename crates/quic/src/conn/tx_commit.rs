@@ -561,6 +561,8 @@ impl Connection {
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
         &&& frames_retire(p.frames, self.peer_cids)
         &&& frames_delay(p.frames, p.kind, p.at, self.recv_1.got_at(), self.local_tp.ack_delay_exponent)
+        &&& frames_written(self.streams, p.frames)
+        &&& packet_drawn(self.issued_g@, p)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -577,6 +579,8 @@ impl Connection {
         &&& self.out_log@ == o.out_log@
         &&& self.recv_1.got_at() == o.recv_1.got_at() && self.local_tp == o.local_tp
         &&& all_at(s, self.now)
+        &&& self.issued_g == o.issued_g
+        &&& writes_kept(o.streams, self.streams)
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
         &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
         &&& forall|j: PacketKind| o.sent(j).next_pn_spec() <= #[trigger] self.sent(j).next_pn_spec()
@@ -727,6 +731,10 @@ impl Connection {
             frames_retire(p.frames, c.peer_cids),
             told_same(self.peer_cids, c.peer_cids),
             self.tls_out == c.tls_out,
+            frames_written(c.streams, p.frames),
+            packet_drawn(c.issued_g@, p),
+            self.issued_g == c.issued_g,
+            writes_kept(c.streams, self.streams),
             self.paths == c.paths,
             self.ids == c.ids,
             self.spin == c.spin,
@@ -783,6 +791,7 @@ impl Connection {
             if !(k is OneRtt) { reveal(frames_delay); }
         }
         assert(all_at(s2, self.now)) by { reveal(all_at); }
+        lemma_written_kept(o.streams, c.streams, p.frames);
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -986,6 +995,15 @@ impl Connection {
         assert forall|i: int, j: int|
             0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                 is HandshakeDone implies self.live(PacketKind::OneRtt) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+        assert forall|i: int| 0 <= i < d.packets.len() implies packet_drawn(o.issued_g@, #[trigger] d.packets[i]) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+        assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies frame_written(
+            o.streams,
+            #[trigger] d.packets[i].frames[j],
+        ) by {
             assert(o.packet_built(d.packets[i]));
         }
         assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets.len() implies #[trigger] d.packets[i].dcid

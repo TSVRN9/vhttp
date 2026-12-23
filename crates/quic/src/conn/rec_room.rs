@@ -75,18 +75,17 @@ pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64,
         pump_report(v) matches Some((l, r)) ==> !l && done_rec(r.frames) && v.backlog[0].next < v.backlog[0].records.len()
             ==> acked_done(Some(v)),
 {
-    reveal(acked_done);
     if pump_report(v) is Some && v.backlog[0].next < v.backlog[0].records.len() {
-        let r = v.backlog[0].records[v.backlog[0].next as int];
-        assert(!v.backlog[0].lost && done_rec(r.frames) ==> acked_done(Some(v)));
+        let j = v.backlog[0].next as int;
+        if !v.backlog[0].lost && done_rec(v.backlog[0].records[j].frames) {
+            lemma_acked_at(v, 0, j);
+        }
     }
     if acked_done(Some(w)) {
-        let (i, j) = choose|i: int, j: int|
-            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
-                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        let (i, j) = lemma_acked_where(w);
         let i0 = if w.backlog.len() < v.backlog.len() { i + 1 } else { i };
         assert(v.backlog[i0].records[j] == w.backlog[i].records[j]);
-        assert(!v.backlog[i0].lost && v.backlog[i0].next <= j);
+        lemma_acked_at(v, i0, j);
     }
 }
 
@@ -97,13 +96,11 @@ proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs:
     ensures
         acked_done(Some(w)) ==> acked_done(Some(v)),
 {
-    reveal(acked_done);
     if acked_done(Some(w)) {
-        let (i, j) = choose|i: int, j: int|
-            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
-                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        let (i, j) = lemma_acked_where(w);
         assert(i < v.backlog.len());
-        assert(v.backlog[i].records[j] == w.backlog[i].records[j]);
+        assert(v.backlog[i] == w.backlog[i]);
+        lemma_acked_at(v, i, j);
     }
 }
 
@@ -391,6 +388,22 @@ impl Connection {
         }
     }
 
+    /// A quiet step writes nothing.
+    proof fn lemma_quiet_kept(o: Connection, m: Connection)
+        requires
+            Connection::streams_quiet(o, m),
+        ensures
+            writes_kept(o.streams, m.streams),
+    {
+        if let Some(s0) = o.streams {
+            let s1 = m.streams->0;
+            if s1 != s0 {
+                lemma_peer_quiet(s0, s1);
+                lemma_quiet_writes(s0, s1);
+            }
+        }
+    }
+
     /// `poll_transmit`'s postcondition, from the state after its free rounds back to its argument: a free round moves
     /// nothing the transmit relation reads but `rs`, the streams (quietly) and the pump's report targets.
     pub(super) proof fn lemma_freed_tx(o: Connection, m: Connection, n: Connection, now: u64, r: Option<OutDatagram>)
@@ -412,6 +425,7 @@ impl Connection {
         Connection::lemma_freed_timers(o, m);
         Connection::lemma_pns_sent(m, o);
         lemma_rec_left_same(o.rs.view(), m.rs.view());
+        Connection::lemma_quiet_kept(o, m);
         assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         assert forall|k: PacketKind| #[trigger] m.recv(k) == o.recv(k) by {
@@ -422,6 +436,7 @@ impl Connection {
                 assert(m.recv(k) == o.recv(k));
                 assert(acks_told(m.recv(k), n.recv(k), k, d@.packets));
             }
+            lemma_datagram_written(o.streams, m.streams, d@);
             assert(transmit_ok(o, n, d@));
             assert(n.responses_echoed(o, d@));
             assert(o.challenges_recorded(d@));
@@ -456,6 +471,7 @@ impl Connection {
             let s1 = m.streams->0;
             if s1 == s0 {
                 lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+                lemma_hist_same(s0, s0, ISet::empty());
             } else {
                 lemma_peer_quiet(s0, s1);
             }

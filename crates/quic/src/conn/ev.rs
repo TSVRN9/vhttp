@@ -314,12 +314,12 @@ impl Connection {
     }
 
     /// A `streams_app` op with the queue kept.
-    pub(super) proof fn lemma_ev_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
+    pub(super) proof fn lemma_ev_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>)
         requires
             o.wf_ev(),
             o.wf_streams(),
             c.streams matches Some(s1) ==> s1.wf(),
-            Connection::streams_app(o, c, fin, rst),
+            Connection::streams_app(o, c, fin, rst, w),
             c.events@ == o.events@,
             c.peer_tp == o.peer_tp,
             c.out_log@ == o.out_log@,
@@ -338,7 +338,7 @@ impl Connection {
                 lemma_peer_step_refl(s0, ev_pushed(e, e));
                 lemma_peer_step_by(s0, s0, ev_pushed(e, e), fin, rst);
             } else {
-                lemma_peer_app(s0, s1, fin, rst);
+                lemma_peer_app(s0, s1, fin, rst, w);
             }
         }
         Connection::lemma_ev_moved(o, c, fin, rst);

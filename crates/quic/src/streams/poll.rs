@@ -54,6 +54,7 @@ impl Streams {
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            hist_quiet(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -796,6 +797,7 @@ impl Streams {
         let ghost e0 = e;
         proof {
             assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
+            lemma_part_of(s0, s1, i as int);
         }
         if let Some(mut p) = e.send.take() {
             let cs = &mut self.conn_send;
@@ -1277,6 +1279,7 @@ fn poll_stream_b(
         old(p).wf(),
         old(cs).wf(),
         id <= VARINT_MAX,
+        part_of(s0, id, *old(p)),
         match s0.tx_part(id) {
             Some(q) => !no_data(q.state()),
             None => false,
@@ -1292,6 +1295,7 @@ fn poll_stream_b(
         final(p).max_spec() == old(p).max_spec(),
         final(p).reset_spec() == old(p).reset_spec(),
         final(p).fin_written_spec() == old(p).fin_written_spec(),
+        final(p).all_written() == old(p).all_written(),
         final(cs).max_spec() == old(cs).max_spec(),
         final(p).sent_end_spec() - old(p).sent_end_spec() == final(cs).used_spec() - old(cs).used_spec(),
         final(p).sent_end_spec() >= old(p).sent_end_spec(),
@@ -1345,6 +1349,8 @@ fn poll_stream_b(
             p.max_spec() == p0.max_spec(),
             p.reset_spec() == p0.reset_spec(),
             p.fin_written_spec() == p0.fin_written_spec(),
+            p.all_written() == p0.all_written(),
+            part_of(s0, id, *p),
             cs.max_spec() == c0.max_spec(),
             p.sent_end_spec() - p0.sent_end_spec() == cs.used_spec() - c0.used_spec(),
             p.sent_end_spec() >= p0.sent_end_spec(),
@@ -1429,6 +1435,7 @@ fn poll_chunk_b(
         old(p).wf(),
         old(cs).wf(),
         id <= VARINT_MAX,
+        part_of(s0, id, *old(p)),
         match s0.tx_part(id) {
             Some(q) => !no_data(q.state()),
             None => false,
@@ -1452,6 +1459,7 @@ fn poll_chunk_b(
         final(p).max_spec() == old(p).max_spec(),
         final(p).reset_spec() == old(p).reset_spec(),
         final(p).fin_written_spec() == old(p).fin_written_spec(),
+        final(p).all_written() == old(p).all_written(),
         final(cs).max_spec() == old(cs).max_spec(),
         final(p).sent_end_spec() - old(p).sent_end_spec() == final(cs).used_spec() - old(cs).used_spec(),
         final(p).sent_end_spec() >= old(p).sent_end_spec(),
@@ -1539,6 +1547,7 @@ impl Streams {
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            hist_quiet(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_poll(budget as nat),
             // ruling POLLC-R1: nothing returned with a record slot and `POLL_MIN` bytes of room: nothing is owed.
             old(out)@.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && final(out)@.len() == old(out)@.len()
@@ -1634,6 +1643,7 @@ impl Streams {
         }
         proof {
             lemma_peer_step_same_rx(s0, *self);
+            lemma_hist_quiet_trans(s0, sf, *self);
         }
     }
 
@@ -2490,6 +2500,7 @@ impl Streams {
         let ghost e0 = e;
         proof {
             assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
+            lemma_part_of(s0, s1, i as int);
         }
         if let Some(mut p) = e.send.take() {
             let cs = &mut self.conn_send;

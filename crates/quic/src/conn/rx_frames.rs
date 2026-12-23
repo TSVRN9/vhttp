@@ -492,6 +492,9 @@ impl Connection {
                         reveal(parts::wf_cidq);
                         old(self).local_cids.lemma_wf();
                         assert(self.issued_g@[0] == s1.issued_g@[0]);
+                        old(self).local_cids.lemma_drawn();
+                        self.local_cids.lemma_drawn();
+                        self.local_cids.lemma_wf();
                     }
                     Ok(())
                 },
@@ -692,6 +695,8 @@ impl Connection {
             r is Ok ==> frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid, f@),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
+            // Master clause A1: the frame's piece is the next one its stream holds.
+            r is Ok ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
             // T4: the verdict, and what moved (frame_stop.rs).
             forall|k: PacketKind, d: Seq<u8>| #[trigger] Connection::frame_judged(*old(self), *final(self), k, d, f@, r),
             Connection::n9_kept(*old(self), *final(self)),
@@ -729,7 +734,7 @@ impl Connection {
             // The opens paid from the peer's stream credit.
             old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
             Connection::rs_left(*old(self), *final(self)),
-            Connection::streams_rx(*old(self), *final(self)),
+            forall|src: ISet<SpecFrame>| src.contains(f@) ==> #[trigger] Connection::streams_rx(*old(self), *final(self), src),
             // H34F-R14: the events appended weigh at most the frame's load.
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6-LIFT (CONN-ACK).
@@ -757,6 +762,12 @@ impl Connection {
         proof {
             // H34F-R15: the queue still matches the streams (`Streams::on_frame_b` is a `peer_step`, Err or not).
             Connection::lemma_ev_plain(*old(self), *self);
+        }
+        let ghost sm = self.streams->0;
+        proof {
+            assert forall|src: ISet<SpecFrame>| src.contains(f@) implies #[trigger] hist_step(s0, sm, src, None) by {
+                lemma_hist_more(s0, sm, iset![f@], src, None);
+            }
         }
         if let Err(c) = r {
             proof {

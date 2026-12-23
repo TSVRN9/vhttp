@@ -113,6 +113,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // whole load while it is open, and a completed open connection knows the peer's parameters and has its streams.
     &&& forall|k: PacketKind| !v.v_live(k) ==> #[trigger] v_crypto_drained(v, k)
     &&& v.v_live(PacketKind::OneRtt) ==> !v.v_live(PacketKind::Initial) && !v.v_live(PacketKind::Handshake)
+    // RFC 9001 §4.9.1: the first Handshake packet processed discarded the Initial space.
+    &&& v.v_live(PacketKind::Initial) ==> v.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty()
     &&& !v.v_live(PacketKind::Initial) ==> v.v_crypto_base_spec(PacketKind::Initial) == v.v_crypto_end_spec(
         PacketKind::Initial,
     )
@@ -938,7 +940,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
-            issued_g: local_cids.issued(),
+            issued_g: local_cids.draws(),
             add_mark: 1,
             od_add: Seq::empty(),
             routed_g: Set::empty(),
@@ -1159,6 +1161,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
             ));
             crate::streams::lemma_peer_step_refl(s, ev_pushed(evb0, evb@));
             crate::streams::lemma_ev_load_none(evb0);
+            crate::streams::lemma_hist_same(s, s, ISet::empty());
         }
     }
     let ghost s3 = s;
@@ -1300,7 +1303,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
-            issued_g: local_cids.issued(),
+            issued_g: local_cids.draws(),
             add_mark: 1,
             od_add: Seq::empty(),
             routed_g: Set::empty(),

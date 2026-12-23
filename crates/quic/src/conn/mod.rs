@@ -130,6 +130,7 @@ mod rec_view;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;
+pub use tx_probe::*;
 mod tx_limited;
 mod poll_term;
 pub use poll_term::*;
@@ -159,6 +160,8 @@ mod rx_rec;
 pub use rx_rec::*;
 /// The threading of `on_datagram`'s recovery events through rx.rs (QC6-LIFT, CONN-ACK).
 mod rx_ev;
+mod rx_paths;
+pub use rx_paths::*;
 #[allow(unused_imports)]
 pub use helpers::*;
 #[allow(unused_imports)]
@@ -344,7 +347,7 @@ pub struct Connection {
     peer_cids: PeerCids,
     cid_updates: Vec<CidUpdate>,
     tokens_registered: Vec<[u8; 16]>,
-    /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
+    /// N9 (cid_log.rs): the CIDs issued, each with its reset token (`local_cids.draws()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
     issued_g: Ghost<Seq<Seq<u8>>>,
     add_mark: Ghost<nat>,
@@ -415,6 +418,11 @@ impl Connection {
     /// A packet was recorded as received and is not logged yet: only within `on_datagram_b`.
     pub closed spec fn rx_open_spec(&self) -> bool {
         self.rx_open@
+    }
+
+    /// What was drawn for each of our connection IDs, by sequence number: the ID, then its reset token.
+    pub closed spec fn draws_spec(&self) -> Seq<Seq<u8>> {
+        self.issued_g@
     }
 
     /// Every datagram `poll_transmit` has returned, in order.
@@ -868,6 +876,8 @@ impl Connection {
             c.live(PacketKind::OneRtt) ==> !c.live(PacketKind::Initial) && !c.live(PacketKind::Handshake),
             // A discarded Initial space buffers nothing: its read offset is its end.
             !c.live(PacketKind::Initial) ==> c.crypto_base_spec(PacketKind::Initial) == c.crypto_end_spec(PacketKind::Initial),
+            // RFC 9001 §4.9.1: the first Handshake packet processed discarded it.
+            c.live(PacketKind::Initial) ==> c.recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty(),
     {
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
@@ -1137,7 +1147,6 @@ impl Connection {
         &&& self.peer_tp == o.peer_tp
         &&& self.streams is Some <==> o.streams is Some
     }
-
     /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
     #[verifier::opaque]
     pub closed spec fn read_same(&self, o: Connection) -> bool {
@@ -2164,6 +2173,9 @@ impl Connection {
             old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
+        // RFC 9000 §8.2.2, §8.2.3, §19.17 (conn/rx_paths.rs): the PATH frames of the packets processed.
+        &&& new.phase_spec() is Open ==> exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took)
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2816,6 +2828,9 @@ impl Connection {
             old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
+        // RFC 9000 §8.2.2, §8.2.3, §19.17 (conn/rx_paths.rs): the PATH frames of the packets processed.
+        &&& new.phase_spec() is Open ==> exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took)
     }
 }
 

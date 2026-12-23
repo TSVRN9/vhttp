@@ -46,8 +46,33 @@ pub open spec fn keys_synced(new: SpecQuicServer) -> bool {
 /// `transmit_step`'s first half: the key update, then AEAD_LIMIT_REACHED. Opaque: a caller's proof context does not
 /// unfold it (its unfolding is what made `transmit`'s query diverge).
 #[verifier::opaque]
-pub open spec fn tx_pre(old: SpecQuicServer, m: SpecQuicServer, now: u64) -> bool {
-    qs_aead_close(qs_initiate(old, now), m, now)
+pub open spec fn tx_pre(old: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool) -> bool {
+    qs_aead_close(qs_updated(old, now, sends), m, now)
+}
+
+/// `m` with the key phase and secrets of `i`.
+pub open spec fn with_kp(m: SpecQuicServer, i: SpecQuicServer) -> SpecQuicServer {
+    SpecQuicServer { kp: i.kp, sec: i.sec, ..m }
+}
+
+/// AEAD_LIMIT_REACHED is due or not whether or not our key update is made first: an update that may be made leaves the
+/// confidentiality limit's half false on both sides of it, and moves no count of failures.
+pub proof fn lemma_close_then_update(v: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool)
+    requires
+        qs_aead_close(v, m, now),
+    ensures
+        tx_pre(v, with_kp(m, qs_updated(v, now, sends)), now, sends),
+        !sends ==> with_kp(m, qs_updated(v, now, sends)) == m,
+{
+    reveal(tx_pre);
+    let i = qs_updated(v, now, sends);
+    assert(qs_close_due(i, now) == qs_close_due(v, now));
+    assert(!sends ==> with_kp(m, i) =~= m);
+    if !(qs_close_due(v, now) && v.h3s.conn.v_phase_spec() is Open) {
+        assert(with_kp(m, i) =~= i);
+    } else {
+        assert(with_kp(m, i) =~= SpecQuicServer { h3s: m.h3s, ..i });
+    }
 }
 
 /// `transmit`: our key update and AEAD_LIMIT_REACHED when due (to `m`), then `H3ServerApi::transmit` (the connection's
@@ -61,8 +86,9 @@ pub proof fn lemma_transmit_composes(
     out: Seq<u8>,
 )
     requires
-        tx_pre(old, m, now),
+        tx_pre(old, m, now, r is Some),
         qs_tx_kp(m, now, new, r, out),
+        h3s_held_ok(new.h3s),
     ensures
         transmit_step(old, now, new, r, out),
 {

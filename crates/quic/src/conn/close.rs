@@ -262,6 +262,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -615,6 +616,7 @@ impl Connection {
             k is Handshake ==> final(self).live(PacketKind::Initial) == old(self).live(
                 PacketKind::Initial,
             ),
+            k is Initial ==> final(self).recv_h == old(self).recv_h,
             final(self).out_log() == old(self).out_log(),
             final(self).paths == old(self).paths,
             final(self).lc == old(self).lc,

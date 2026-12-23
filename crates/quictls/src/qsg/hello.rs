@@ -124,6 +124,7 @@ proof fn lemma_drain_hello(
     ensures
         spec_drain(cfg, tp, s, level, rand, acc) matches (s2, Ok(evs)) ==> {
             &&& acc.len() <= evs.len()
+            &&& !(s2.phase is Complete)
             &&& no_complete(evs, acc.len() as int)
             &&& past_hello(s2.phase) ==> gives_params(evs, acc.len() as int)
         },
@@ -201,7 +202,47 @@ proof fn lemma_drain_acc(
     }
 }
 
-/// A call that succeeds: `Complete` only if it began past the ClientHello phases, and the parameters if it left them.
+/// The client's Finished: TLS is complete and gives `Complete` alone.
+#[verifier::spinoff_prover]
+proof fn lemma_step_finished(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, m: Seq<u8>, rand: Seq<u8>)
+    requires
+        s.phase is WaitFinished,
+    ensures
+        spec_step(cfg, tp, s, m, rand) matches Ok((s2, evs)) ==> s2.phase is Complete && evs == seq![SpecTlsEvent::Complete],
+{
+}
+
+/// The drain from the wait for the client's Finished, or after it: TLS is then complete if and only if it was, or a
+/// `Complete` was given.
+#[verifier::spinoff_prover]
+proof fn lemma_drain_finished(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, level: Level, rand: Seq<u8>)
+    requires
+        past_hello(s.phase),
+    ensures
+        spec_drain(cfg, tp, s, level, rand, seq![]) matches (s2, Ok(evs)) ==> (s2.phase is Complete <==> s.phase is Complete
+            || !no_complete(evs, 0)),
+{
+    hide(spec_step);
+    if let Some((l, ty)) = spec_expected(s.phase) {
+        let buf = spec_reader(s, level);
+        if l == level {
+            if let Ok(Some(n)) = rfc_next_message(buf, ty) {
+                let s1 = spec_with_reader(s, level, buf.skip(n as int));
+                let m = buf.take(n as int);
+                lemma_step_facts(cfg, tp, s1, m, rand);
+                lemma_step_finished(cfg, tp, s1, m, rand);
+                if let Ok((s2, evs)) = spec_step(cfg, tp, s1, m, rand) {
+                    lemma_drain_off(cfg, tp, s2, level, rand, Seq::<SpecTlsEvent>::empty() + evs);
+                    assert(Seq::<SpecTlsEvent>::empty() + evs =~= evs);
+                    assert(evs[0] is Complete);
+                }
+            }
+        }
+    }
+}
+
+/// A call that succeeds: `Complete` only if it began past the ClientHello phases, and the parameters if it left them; TLS
+/// is complete after it exactly when it was before or the call gave `Complete`.
 pub proof fn lemma_hello_order(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, l: Level, data: Seq<u8>, rand: Seq<u8>)
     ensures
         ({
@@ -209,12 +250,15 @@ pub proof fn lemma_hello_order(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServ
             res matches Ok(evs) ==> {
                 &&& !past_hello(s.phase) ==> no_complete(evs, 0)
                 &&& !past_hello(s.phase) && past_hello(s2.phase) ==> gives_params(evs, 0)
+                &&& s2.phase is Complete <==> s.phase is Complete || !no_complete(evs, 0)
             }
         }),
 {
     hide(spec_drain);
     if s.phase is Start || s.phase is HrrSent {
         lemma_drain_hello(cfg, tp, spec_with_reader(s, l, spec_reader(s, l) + data), l, rand, seq![]);
+    } else if past_hello(s.phase) {
+        lemma_drain_finished(cfg, tp, spec_with_reader(s, l, spec_reader(s, l) + data), l, rand);
     }
 }
 

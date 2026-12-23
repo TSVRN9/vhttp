@@ -326,6 +326,7 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
             conn_tp_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -432,6 +433,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -549,22 +551,28 @@ impl Connection {
             let ghost g0 = self.issued_g@;
             let ghost a0 = self.local_cids.active_spec();
             let ghost n0 = self.local_cids.next_seq_spec();
+            proof {
+                self.local_cids.lemma_wf();
+                self.local_cids.lemma_drawn();
+                assert(g0.len() > 0);
+            }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
                 proof { crate::cid::lemma_has_seq_push(a0, self.local_cids.active_spec(), n0); }
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
-                let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
+                let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 24);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
                     assert(cids_only(self.cid_updates@));
                     assert(self.cid_updates@.last()->Add_0@.len() == 8);
-                    assert(s@.subrange(0, 8) =~= x);
+                    assert(s@.subrange(0, 24) =~= x);
+                    assert(s@.subrange(0, 8) =~= x.subrange(0, 8));
                     assert(rand_cids(rand@).contains(x)) by {
                         assert(rand_cids(rand@)[i as int] == x);
                     }
                     lemma_adds_push(l0, self.cid_updates@.last());
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                    assert(self.issued_g@.subrange(self.add_mark@ as int, self.issued_g@.len() as int)
-                        =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
+                    assert(cids_of(self.issued_g@).subrange(self.add_mark@ as int, self.issued_g@.len() as int)
+                        =~= cids_of(g0).subrange(self.add_mark@ as int, g0.len() as int).push(x.subrange(0, 8)));
                     // N11: the new CID put in use.
                     super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
                         self.ids@.odcid, a0, self.local_cids.active_spec(), self.cid_updates@.last());
@@ -649,6 +657,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one (one `Data` event of at most
             // `B_PUMP` bytes, `Streams::deliver_some_b`).
             h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
@@ -726,6 +735,7 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
             conn_tp_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
             // §8.2.1: the challenges started carry `rand`'s data.

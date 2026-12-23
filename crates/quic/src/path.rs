@@ -281,6 +281,35 @@ pub open spec fn answers(p: SpecPath, data: [u8; 8]) -> bool {
     p.challenge matches Some((d, _, _)) && d == data && !p.owed
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.17
+//# The recipient of this frame MUST generate a PATH_RESPONSE frame
+//# (Section 19.18) containing the same Data value.
+/// A PATH_CHALLENGE with data `y` taken on the path `o`: recorded once, and its response owed on that path with the same
+/// data, unless `MAX_RESPONSES` are owed already (then the peer retransmits).
+pub open spec fn challenge_taken(o: SpecPath, c: SpecPath, y: Seq<u8>) -> bool {
+    exists|a: [u8; 8]| a@ == y && c == (SpecPath {
+        responses: if o.responses.len() < MAX_RESPONSES { o.responses.push(a) } else { o.responses },
+        challenges_rcvd: #[trigger] o.challenges_rcvd.push(a),
+        ..o
+    })
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+//# This requirement MUST NOT be enforced by the endpoint that initiates
+//# path validation, as that would enable an attack on migration; see
+//# Section 9.3.3.
+/// A PATH_RESPONSE with data `y` taken, on whatever path it came: a path becomes validated only if its sent challenge
+/// has that data, and one whose sent challenge does is validated.
+pub open spec fn response_taken(o: Paths, c: Paths, y: Seq<u8>) -> bool {
+    exists|a: [u8; 8]| a@ == y && #[trigger] response_data(o, c, a)
+}
+
+pub open spec fn response_data(o: Paths, c: Paths, a: [u8; 8]) -> bool {
+    &&& forall|q: PathId| #[trigger] o.has(q) && !(o.state_spec(q) is Validated) && c.state_spec(q) is Validated ==> answers(o.path(q), a)
+    &&& (exists|q: PathId| #[trigger] o.has(q) && answers(o.path(q), a)) ==> exists|q: PathId| #[trigger] o.has(q)
+        && answers(o.path(q), a) && c.state_spec(q) is Validated
+}
+
 pub open spec fn path_ok(p: SpecPath) -> bool {
     &&& amp_ok(p.amp_trace)
     &&& p.responses.len() <= MAX_RESPONSES

@@ -157,6 +157,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         v.stash is None,
         v.log == Seq::<TlsCall>::empty(),
         !v.h3s.conn.v_peer_tp_known_spec(),
+        v.h3s.conn.v_phase_spec() is Open ==> !v.h3s.conn.v_live(PacketKind::OneRtt),
         v.h3s.conn.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
         v.tls.hs.phase is Start,
         v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::Initial) ==> v.h3s.conn.v_crypto_base_spec(
@@ -174,6 +175,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     reveal(qsg_phase_ok);
     reveal(qsg_send_ok);
     reveal(qsg_known_ok);
+    reveal(qsg_done_ok);
 }
 
 /// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and

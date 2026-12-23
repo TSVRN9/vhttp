@@ -450,9 +450,10 @@ impl Connection {
         ensures
             self.built_ok(o, s),
     {
-        assert(told_same(self.peer_cids, c.peer_cids) && self.local_tp == c.local_tp) by { reveal(Connection::tx_frame); }
+        assert(told_same(self.peer_cids, c.peer_cids) && self.local_tp == c.local_tp && self.issued_g == c.issued_g) by { reveal(Connection::tx_frame); }
         Connection::lemma_tx_levels(c, *self);
         Connection::lemma_pns_sent(*self, c);
+        Connection::lemma_stx_writes(c, *self);
         assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen() by {
             assert(c.recv(j).seen() == o.recv(j).seen());
             match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }

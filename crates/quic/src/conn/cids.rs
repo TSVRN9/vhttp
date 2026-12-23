@@ -1665,10 +1665,14 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
             // T4: the verdict (none), and what moved (frame_stop.rs).
             f@ is PathChallenge && old(self).phase_spec() is Open ==> forall|k: PacketKind, d: Seq<u8>| #[trigger] Connection::frame_judged(
                 *old(self), *final(self), k, d, f@, Ok(())),
+            f@ is PathChallenge ==> Connection::rx_hush(*old(self), *final(self)),
+            // §8.2.2, §19.17: the response is owed on the path the frame came on, with its data, once.
+            f@ matches SpecFrame::PathChallenge(y) ==> challenge_taken(old(self).paths.path(path), final(self).paths.path(path), y)
+                && kept(old(self).paths, final(self).paths, path),
+            f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
     {
         proof { reveal(parts::wf_parts); Connection::lemma_n9_trans(*self, *self, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)); }
         match f {
@@ -1683,6 +1687,7 @@ impl Connection {
                     reveal(Connection::frame_judged);
                     reveal(frame_stop);
                     reveal(frame_moves);
+                    assert(s0.paths.path(path).challenges_rcvd.push(*d) == self.paths.path(path).challenges_rcvd);
                 }
             },
             Frame::PathResponse(d) => {
@@ -1715,6 +1720,9 @@ impl Connection {
         ensures
             // §8.2.3: the path whose outstanding challenge carried this data.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
+            paths_idle(old(self).paths, final(self).paths),
+            // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+            response_data(old(self).paths, final(self).paths, data),
             final(self).lc == old(self).lc,
             peer_ids_same(old(self).peer_cids, final(self).peer_cids),
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
@@ -1770,6 +1778,9 @@ impl Connection {
         ensures
             // §8.2.3: the path whose outstanding challenge carried this data.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
+            paths_idle(old(self).paths, final(self).paths),
+            // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+            response_data(old(self).paths, final(self).paths, data),
             final(self).lc == old(self).lc,
             peer_ids_same(old(self).peer_cids, final(self).peer_cids),
             Connection::n9_kept(*old(self), *final(self)),
@@ -1855,6 +1866,9 @@ impl Connection {
         ensures
             // §8.2.3: the path whose outstanding challenge carried this data.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
+            paths_idle(old(self).paths, final(self).paths),
+            // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+            response_data(old(self).paths, final(self).paths, data),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             peer_ids_same(old(self).peer_cids, final(self).peer_cids),

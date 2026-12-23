@@ -43,6 +43,8 @@ use quic::api_spec::conn_vocab::trans::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_rx::{conn_rx_run, lemma_rx_run_op, lemma_rx_run_same};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
@@ -76,6 +78,8 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
+        conn_rx_run(o, c, Seq::empty()),
+        v_done_step(c, o),
     ensures
         v_fed_kept(c, o),
 {
@@ -93,6 +97,8 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
+        conn_rx_run(o, c, Seq::empty()),
+        v_done_step(c, o),
     ensures
         v_fed_kept(c, o),
 {
@@ -109,6 +115,8 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         conn_rec_kept(o, c),
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
+        conn_rx_run(o, c, Seq::empty()),
+        v_done_step(c, o),
     ensures
         v_fed_kept(c, o),
 {
@@ -123,6 +131,7 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
     ensures
         c.v_crypto_kept(o),
         v_fed_kept(c, o),
+        c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
         o.v_phase_spec() is Open ==> c.v_phase_spec() is Closing && c.v_close_spec() == Some(
             (false, code, Seq::<u8>::empty()),
@@ -136,6 +145,8 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
     assert(reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
     lemma_unfold_v_events_spec(c);
     lemma_unfold_v_events_spec(o);
+    lemma_done_same(c, o);
+    reveal(conn_rx_run);
     lemma_fed_kept_of(c, o);
     lemma_kept_elim(c, o);
 }
@@ -188,6 +199,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_close_step(v0.h3s.conn, self.view().h3s.conn, code, now);
             lemma_batch_kept(v0, self.view());
             reveal(qsg_known_ok);
+            reveal(qsg_done_ok);
         }
     }
 
@@ -229,6 +241,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 PacketKind::Initial,
             ),
             final(self).view().h3s.conn.v_hs_known_same(old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_live(PacketKind::OneRtt) == old(self).view().h3s.conn.v_live(
+                PacketKind::OneRtt,
+            ),
             final(self).view().h3s.conn.v_phase_spec() == old(self).view().h3s.conn.v_phase_spec(),
             // RFC 9001 §4.9: to `l`'s stream and no other, whole while the connection is open and the level live, else not at all.
             final(self).view().h3s.conn.v_tls_out() == if old(self).view().h3s.conn.v_phase_spec() is Open
@@ -248,6 +263,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.s.crypto_write(kind(l), data.as_slice(), Tracked(b));
         proof {
             self.s.lemma_wf();
+            lemma_done_same(self.view().h3s.conn, v0.h3s.conn);
+            lemma_rx_run_same(v0.h3s.conn, self.view().h3s.conn);
             lemma_fed_kept_sent(self.view().h3s.conn, v0.h3s.conn);
             lemma_batch_sent(v0, self.view());
         }
@@ -290,6 +307,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ok ==> final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
                 == old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial),
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
+            ok ==> final(self).view().h3s.conn.v_live(PacketKind::OneRtt) == old(self).view().h3s.conn.v_live(
+                PacketKind::OneRtt,
+            ),
             // Nothing written, no level discarded.
             ok ==> final(self).view().h3s.conn.live == old(self).view().h3s.conn.live
                 && final(self).view().h3s.conn.crypto == old(self).view().h3s.conn.crypto,
@@ -332,6 +352,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 let ph = self.s.phase(Tracked(b));
                 proof {
                     let c = self.view().h3s.conn;
+                    lemma_done_same(c, c0);
+                    lemma_rx_run_op(c0, c, None, None, None);
                     lemma_fed_kept_base(c, c0);
                     lemma_batch_kept_base(v0, self.view());
                 }
@@ -538,6 +560,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_rx_run_op(v0.h3s.conn, self.view().h3s.conn, None, None, None);
             lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
             lemma_batch_kept(v0, self.view());

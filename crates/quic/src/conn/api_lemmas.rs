@@ -83,6 +83,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     lemma_bridge_peer_tp_known_spec();
     lemma_bridge_streams_known_spec();
     Connection::lemma_dead_drained(c);
+    lemma_bridge_recv();
     Connection::lemma_held_facts(c);
     Connection::lemma_complete_known(c);
     // QS-G (G10).

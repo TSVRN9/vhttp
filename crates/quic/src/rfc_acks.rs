@@ -66,9 +66,13 @@ pub proof fn lemma_times_trans(a: Map<u64, u64>, b: Map<u64, u64>, c: Map<u64, u
     ensures
         times_from(a, c, now),
 {
+    assert forall|n: u64| #[trigger] a.dom().contains(n) implies c.dom().contains(n) && c[n] == a[n] by {
+        assert(b.dom().contains(n) && b[n] == a[n]);
+    }
     assert forall|n: u64| #[trigger] c.contains_key(n) && !a.contains_key(n) implies c[n] == now by {
         if b.contains_key(n) {
             assert(b.dom().contains(n) && c.dom().contains(n));
+            assert(b[n] == t && c[n] == b[n]);
         }
     }
 }

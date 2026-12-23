@@ -1089,7 +1089,7 @@ impl Connection {
             // C8: the refusal in the RFC's quantities, the wire trace and the frame's field.
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, SpecFrame::Ack(a@), c),
             Connection::rw_kept(*old(self), *final(self)),
-            Connection::streams_rx(*old(self), *final(self)),
+            forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(*old(self), *final(self), src),
             final(self).events == old(self).events,
             // QC6-LIFT: the step on `rs` (RFC 9002 A.7; `rec_ack_step` at the call's time, before the clamp), and nothing
             // else moves.

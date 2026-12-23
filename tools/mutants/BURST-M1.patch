@@ -1,9 +1,9 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 2584a8678..5f090e603 100644
+index 6e1ff33..10da44d 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2687,7 +2687,6 @@ impl Connection {
-         proof { lemma_marks_refl(self.peer_cids); }
+@@ -2990,7 +2990,6 @@ impl Connection {
+         proof { assert(packet_settles(k, old(self).rxq(), s00.rxq())); }
          self.record_packet(k, pn, eliciting, now, Tracked(bud));
          let ghost s01 = *self;
 -        self.burst_reset_b(Tracked(bud));

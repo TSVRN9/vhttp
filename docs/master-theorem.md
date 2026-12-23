@@ -1,0 +1,267 @@
+# The master theorem
+
+`crates/shell/src/master.rs` states, in one open spec fn, what the shipped server does:
+
+    master(h, cfg, ls, r) = accounts(h, cfg, ls)  &&  mem_bounded(r)  &&  cost_ok(h, r)
+
+`h` is the history (every datagram in and out, every clock read, every random draw), `cfg` the configuration, `r` the
+server's own measurements (bytes held, steps per turn). `ls` is a list of connections, each with the acts of its life in
+order; `Server` keeps it as a ghost, and a turn only adds to it (`grows`). The list is a witness. It claims nothing:
+`accounts` checks every act against the history's bytes with the RFCs' spec fns, and checks that every datagram in the
+history is accounted for.
+
+**Not proved yet.** `Server::boot` and `Server::turn` will ensure `master` when every row below says proved. Until then the
+statement stands as written, and a row that is not proved is listed here, never weakened there. A proved part may be
+ensured on its own before the rest is.
+
+Ensured today by `boot` and by every turn: `mem_bounded`, `cost_ok`, and `accounted` (shell/outs.rs), which is what is proved
+of `accounts` so far: `one_clock`, and lives that every clock read ticks until they are over and that own every datagram
+sent but the Version Negotiation packets and the Retries, each datagram one life's. Their `Sent` acts are, packet by packet,
+what the connection has sent (`v_out_log`); and `out` is what HTTP/3 gave each connection's streams, of which every STREAM frame
+sent is a piece (shell/wrote.rs: `said_all`, `out_formed`). They have as yet no act but the first packet, the clock reads, the sends and the end.
+
+## Reading it
+
+`master.rs` holds the witness, the account and the statement. Each clause is a file of `crates/shell/src/master/`:
+
+| File | Clause |
+|---|---|
+| `http.rs` | A |
+| `opened.rs`, `sent.rs`, `recovery.rs`, `limits.rs` | B: packets received, datagrams sent, RFC 9002, amplification and flow control |
+| `handshake.rs` | C |
+| `errors.rs` | D |
+| `progress.rs` | E |
+| `acts.rs` | the folds over the acts that all of them use |
+
+| Fn | Says |
+|---|---|
+| `Life`, `Act` | the witness: packets opened, bytes given to TLS and HTTP/3, packets acknowledged or lost, datagrams sent |
+| `frames_in`, `frames_out`, `pkts` | the frames received, the frames sent, the packets sent: folds over the acts |
+| `tls`, `keys_of` | RFC 8446's server run over the CRYPTO bytes; the keys that follow from its secrets |
+| `flight_bytes`, `cc`, `rtt` | RFC 9002's state, folded from the acts |
+| `act_ok` | what one act may be, given those before it |
+| `life_ok`, `accounts` | every act is allowed; nothing in the history is left out or counted twice |
+
+## Clauses
+
+Status: **proved** (ensured by `turn`), **partial** (the parts are proved below the shell; the sentence over the history is
+not), **missing**.
+
+| Clause | Spec fn | Rests on (RFC fns) | Needs, from which layer | Area | Status |
+|---|---|---|---|---|---|
+| A1 the requests are those the received bytes encode | `owed_reply`, `read_ok` | `rfc_request_stream` | proved over the run: `reads_ok` (shell/reads.rs): of each stream of an open connection HTTP/3 has read the first bytes, in order, that the STREAM frames of the packets it processed carry, an end only a FIN's, and never fewer later; `slots_answered` ties what it heard to its request (`h3s_ans.rs`). Left: those packets are the acts' (`l.opened`) | cl-live | partial |
+| A2 the response is the one RFC 9110 and the configuration give | `reply_to` | `response_wire` | the statement uses the run's own `reply_to`, so nothing is left but A3 | httpgapsh | proved over the run (`answers_ok`) |
+| A3 a stream's bytes are a piece of that response, and nothing else is sent | `answered`, `frame_ok` (Stream) | `response_wire`, `ctrl_preamble` | `answers_ok`: `v_emitted` is the whole response. `wire_ok` (shell/said.rs), over the run: each STREAM frame of each datagram sent is a piece of `v_emitted` at its offset, with bytes or a request stream's end, and on no stream but the requests' and 3. `goaways_ok` (shell/goaway.rs), over the run: stream 3 holds SETTINGS alone until the server is asked to stop, and each GOAWAY names a request past those answered and those read before that. `said_all` and `out_formed` (shell/wrote.rs) say the first two of the lives: `l.out` is `v_emitted`, the datagrams are the acts', and stream 3 is SETTINGS, then GOAWAYs. Left: the response in `l.out[id]` is the one owed to the bytes the acts read, which waits for their Opened and Read acts; and a FIN at offset 0 (a stream ended with nothing written) is not excluded: the glue must keep `fin_sent(x) ==> v_emitted(x).len() > 0` | cl-live | partial |
+| B1 received packets are the client's, once each | `opened_ok` | `rfc_unprotect` | quictls: `receive_step`'s packets, with the keys of C | halfrtt | partial |
+| B2 sent packets are well-formed and protected with the handshake's keys | `sent_allowed`, `wire`, `packet_allowed` | `protect_ok`, `rfc_protect_g` | quictls: `qs_tx_kp`'s keys are `keys_of(..)` | halfrtt | partial |
+| B3 no packet number twice | `packet_allowed` | | quic: `log_pns` increasing over the log | cl-live | partial |
+| B4 key generations | `gen_ok`, `taken_ok` | `rfc_next_secret`, `kp_bit` | quictls: `kp` as a count of updates | halfrtt | partial |
+| B5 keys discarded when RFC 9001 §4.9 says | `discarded` | | quictls: `keys_synced` over the run | halfrtt | partial |
+| B6 amplification | `sent_allowed`, `bytes_from`, `bytes_to`, `validated` | | quic: `amp_ok` per path, its trace tied to the history | ptoloss | partial |
+| B7 congestion window | `sent_allowed`, `cc`, `flight_bytes`, `probes` | `cc_on_acked`, `cc_on_lost` | quic: `SpecRecovery` = the fold over the acts | ptoloss | partial |
+| B8 loss, RTT, PTO, persistent congestion | `lost_ok`, `rtt`, `pto_at`, `persistent_loss` | `rtt_update`, `rtt_base`, `loss_delay_spec` | as B7 | ptoloss | partial |
+| B9 the client's limits | `may_send`, `may_send_all` | `rfc_transport_params` | quic: send streams' limits = the largest received | cl-live | partial |
+| B10 the other frames: ACK, IDs, paths, credit | `frame_ok` | | quic: one invariant over `out_log` per frame kind | cl-live, ptoloss (paths) | partial |
+| B11 a datagram without a connection is a Version Negotiation or a Retry | `sent_for`, `retry_ok`, `token_in` | `rfc_version_negotiation`, `rfc_retry_packet`, `retry_token` | shell: `datagrams_ok`, `sent_on` in taken.rs | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
+| C1 TLS gets exactly the CRYPTO bytes, in order | `tls_ok` | `rfc_received` | quictls: `log` of `TlsCall`s = the bytes in order | halfrtt | partial |
+| C2 the handshake is RFC 8446's | `tls` | `spec_on_crypto` | tls: proved. quictls: drop `tls_step`'s second outcome, an internal error at any time, or prove it never happens | halfrtt | partial |
+| C3 CRYPTO frames are TLS's messages, at their level | `frame_ok` (Crypto), `tls_messages` | | quic: ptoloss item 3's ghost of the bytes written per level | ptoloss | partial |
+| C4 our transport parameters | `tp_ok` | `rfc_transport_params` | quictls: `accept`'s parameters | halfrtt | partial |
+| D1 closed only for a reason an RFC gives, with its code | `close_ok`, `broken`, `may_close` | `rfc_h3_close`, `spec_on_crypto` | quic, quictls: every close from `frame_broken`, `Refused`, TLS, HTTP/3 | closes | partial |
+| D2 a violation that must close does | `ending`, `sent_allowed` | the same | the converse, per frame | closes | partial: S1, S3, S4 of that area; S2 open |
+| D4 a connection whose keys or packet numbers are used up sends nothing more | `spent`, `sealed`, `sent_allowed` | `conf_limit` | quic: `hs_sealed_ok` and `pns_left` over the run; quictls: `kp`'s count | ptoloss | partial |
+| D5 a stateless reset ends it, and only one the client's token makes | `reset_ok`, `is_reset_to`, `reset_seen` | | quic: `reset_matches` over the frames received; shell: `SpecRoute::Reset` | cl-live | partial |
+| D3 after a close only the close | `sent_allowed` | | quictls: `close_sent` | closes | proved in that area over the run; not yet over the history |
+| E1 nothing sendable is kept while the server sleeps | `asleep_ok`, `may_go`, `Duty::Stream` to `Duty::Echo` | | shell: proved over the run: `all_dry` (shell/dry.rs), of every turn: when it begins, so when it sleeps, the last thing to move each connection was a `transmit` that returned none. Left: quic: what the connection owes when `poll_transmit` returned none; the lift to `asleep_ok` | cl-live, ptoloss | partial |
+| E2 every request that is here is answered | `Duty::Reply`, `Act::Reply` | `rfc_request_stream` | shell: `fair::sleep_ok` (`requests::at_rest`), of every turn since boot (`Server::sched`): it waits only when it began with nothing to do and no request owed an answer; that waiting output is really blocked is E1 | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
+| E3 it wakes in time | `Duty::Wake`, `due_at`, `Ev::Clock`'s `slept` | | shell: `slept_ok`, `fair::sleep_ok`, `timers_armed`; quic: the connection's deadline is at most every `due_at` time | cl-live, ptoloss | partial |
+| E4 every datagram is taken up | `received_ok`, `all_opened` | `rfc_unprotect` | shell: `datagrams_ok`, `took` in taken.rs; quic: `allowed_accept_err` | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
+| E6 whatever a connection owes is met within a bounded number of turns | `moves`, `rounds`, `stall_turns` | | shell: `fair::theorem_fair` over the run: the backlog and the datagrams take turns and the ring is fair. Left: a due timer still goes before both, so timers due in every turn can starve them; the lift to `moves` | outsdrop, cl-live (lift) | partial |
+| E5 a connection that has ended is dropped | `gone_ok`, `end_at`, `idle_at`, `no_path`, `given_up` | | over the run: `shell::ended::ends_ok`, via `quictls::api::lemma_end_ground`. The ground is a passed deadline or a failed path (timer), a live space that can number no packet (RFC 9000 §12.3, §17.1) or, for Initial and Handshake, its key's AEAD limit reached (RFC 9001 §6.6), or nowhere to send | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
+| E7 the frames the RFCs oblige us to send go out: a probe, a reset, a retirement, a challenge, credit | `owes_probe`, `owes_reset`, `owes_retire`, `owes_challenge`, `owes_credit` | `rfc_request_stream` | quic: as E1, per kind | cl-live, ptoloss (probe, challenge) | missing |
+| T1 one clock | `one_clock` | | | cl-live | proved (`Server::boot` and `turn` ensure it) |
+| T2 one use of each random draw | `was_drawn`, `fresh_ok`, `tokens_ok`, `rand_apart`, `ids_apart` | | shell: `unit_turn` (every unit draws on its own turn's `Rand`) is proved over the run; `drawn.rs`: every connection ID and reset token in what the lives sent was drawn before it (`ids_fresh`, `accounted`; `packet_drawn`, `draws_spec` in quic). Left: that no draw serves twice (path challenges, tokens, IDs in use) | cl-live | partial |
+| F memory | `mem_bounded` | | shell: `mem_len` as the sum over the slots | membound | proved (`Server::boot` and `turn` ensure it); membound lowers the numbers |
+| G time | `cost_ok` | | shell: each turn's `last_used`, kept for all turns, at `n_max` | costcid, costtls | proved (`Server::boot` and `turn` ensure it); the constants are too large to say much (MC-7) |
+| H witness, and one bad history per clause | | | master.rs | cl-live | missing |
+
+## Choices
+
+- **The witness is a list of acts, not the server's state.** A view of the implementation in the statement would have to be
+  read and trusted. An act can be checked against the bytes. The simulation from `SpecServer` to `Life` is the proof's
+  business.
+- **RFC 9002's state is a fold over what was sent and acknowledged.** When a packet is declared lost and whether the window
+  grew are choices the RFC leaves, so they are acts, and each is checked.
+- **Progress is stated at the wait, and by a count of turns.** `Ev::Clock` records how long the turn was ready to sleep
+  (`slept`). "The server never sleeps while it owes something it may send, nor past a time at which it must act" needs no
+  assumption about the network. A server that spins and does nothing would pass that, so `moves` adds: a connection with
+  something to do does something within `stall_turns()` turns, whatever the others do.
+- **What a connection owes is a list of definite things** (`Duty`): byte `n` read, request `id` answered, byte `o` sent, time `t`
+  met. One fn, `owes`, says when each is owed. A server that waits owes none (`asleep_ok`); one that is busy meets each within
+  `stall_turns() * rounds(cfg, d)` turns (`moves`).
+- **A request may wait while bytes of another response wait to be sent** (`clogged`). No RFC sets a time for a response, and
+  memory is bounded (F): a client that opens a hundred requests and reads nothing could else have the server hold a hundred
+  responses. The price is that one stream the client does not read holds up the requests after it; the server holds one
+  response at a time today, and holding as many as fit would shorten that wait.
+- **A server that drops everything fails.** Every datagram that opens must be opened (E4). The exceptions are written out: no
+  room for a connection, an unknown address, and a random pool with no fresh connection IDs.
+
+## Where the implementation may not meet the statement
+
+Each is a question for its area: change the code, or show that the RFC allows it and say so in the statement.
+
+- `tls_step` allows an internal error at any step (C2).
+- The loss of a datagram that only probes a path leaves the window alone (`path_datagram`); `cc` halves it, as RFC 9002
+  §7.3.2 has it (B7).
+- Persistent congestion is judged per space (`ptol-pc-spaces`); `persistent_loss` judges over all spaces (B8).
+- A packet that arrived before its keys may be dropped. The statement asks only for packets whose keys are held on arrival
+  (E4).
+- `broken`'s `CONNECTION_ID_LIMIT_ERROR` and its rule on one sequence number for two IDs read the received frames only (D1).
+
+- The active path loses its connection ID while another validated path has one: `rewrite_active` closes silently, and
+  `no_path` allows that only when no validated path is left (E5).
+- `reset_matches` counts a connection ID as used once a path holds it; `is_reset_to` once a packet was sent with it (D5).
+- A path's challenge timer runs from the server's own PTO at the time; `given_up` takes three times the larger of the
+  current path's PTO and the new path's (RFC 9000 §8.2.4) (E5).
+- `errors_seen` and `asleep_ok` oblige a CONNECTION_CLOSE for every violation; the refusal paths that drop a packet with an
+  error code in it must close (D2).
+- A packet with more PATH_CHALLENGE frames than there is room for answers (`response_room`, at most 4) is dropped whole
+  (`crates/quic/src/path.rs`); `received_ok` wants every packet that opens opened (E4).
+
+## The critic's findings (docs/areas/cl-mastercheck.md, against `server_ok`)
+
+| Finding | In the statement |
+|---|---|
+| MC-1 a server that never answers | `received_ok` excuses a drop only by the turn's own `Rand` (`unlucky`); `asleep_ok` and `moves` oblige it to act |
+| MC-2 a free first view | no view appears; Version Negotiation is owed (`received_ok`) |
+| MC-3, MC-6 clocks | `clock_ok`: one clock, monotone, and every time in the history is its turn's |
+| MC-4 every Initial refused | `opens_conn`: one that opens is accepted unless `MAX_CONNS` or `RETRY_THRESHOLD` is reached |
+| MC-5 invented peer addresses | `sent_allowed`: only an address this connection received from; only probes elsewhere than the newest path |
+| MC-7 the size of the cost bound | `x_turn` is as it was; costcid and costtls lower its constants |
+| MC-8 a new run each turn | `ls` is the server's own ghost, and `grows` |
+| MC-9 constant randomness | `fresh_ok`, `tls_rand`, `rand_apart` |
+| MC-10 any response | `reply` |
+| MC-11 memory and cost beside the statement | `mem_bounded` and `cost_ok` are conjuncts of `master` |
+
+Against the statement itself (the same file, MM rows):
+
+| Finding | In the statement |
+|---|---|
+| MM-1 hanging up on everyone | `may_close` no longer has H3_NO_ERROR; each reason left names the RFC sentence and the fact |
+| MM-2 a deaf life | `life_ok`: a life that is over may leave out only the clock reads after its end |
+| MM-3 acts that do nothing | `read_ok`: a read takes new bytes or the end; `Persist` counts once per loss |
+| MM-4 no probe owed | `owes_probe` |
+| MM-5 no SETTINGS | `asleep_ok`: once the handshake is complete stream 3 is in the witness, so its preamble is owed |
+| MM-6 a violation met by silence | `errors_seen`; `asleep_ok`: a CONNECTION_CLOSE is owed when the amplification limit lets it go |
+| MM-7 secrets on the wire, draws used twice | `was_drawn` takes the use (`Use`, `spot`): no spot is TLS's; `tokens_ok`, `rand_apart` and `ids_apart` keep them apart |
+| MM-8 free fields | a close carries no reason and frame type 0; the ACK delay is `ack_delay_field`; the window grows only if it was used |
+| MM-9 frames never owed | `owes_reset`, `owes_retire`, `owes_challenge`, `owes_credit` |
+| MM-10 anyone's measurements | `Server::turn` ensures F and G of its own `mem_len` and `last_used`, so `r` is not free there |
+| MM-11 the handshake deadline | `gone_ok` allows it (RFC 9000 §21.6), at `hs_deadline` and not before |
+| MM-12 our reset token | `tokens_ok`: drawn for this use, for this connection only |
+
+Found while taking these in: a server that ran out of packet numbers or AEAD budget had no lawful end (`spent`); neither had
+one with no path left (`no_path`), nor one the client reset (`Act::Reset`); a server that reverted to the last validated
+address (RFC 9000 §9.3.2 MUST) broke `sent_allowed` (`current_path`); no key had a limit on what it seals.
+
+A server asked to stop (`Ev::Stop`, `stopped`): `received_ok` lets it refuse new connections, and `may_close` lets it end the
+others with H3_NO_ERROR. Each step of the stop (`Server::part`) is a turn: it reads the clock first, so `cost_ok` bounds it.
+
+A second review read the statement against the RFCs, for lawful servers it refused and unlawful ones it let pass:
+
+| Finding | In the statement |
+|---|---|
+| R1 stream 3 only had to exist | `asleep_ok`: its whole content is owed (`answered(.., 3)`) |
+| R2 one PATH_CHALLENGE's data for two addresses | `l.chals`: each draw of challenge data is for one address (`fresh_ok`, `rand_apart`) |
+| R3 credit owed while bytes are missing | `owes_credit` counts bytes received, not the highest offset |
+| R4 the client's RESET_STREAM was not looked at | `asleep_ok`, `frame_ok` (ResetStream), `owes_reset` |
+| R5 old read keys owed for ever | `tries_gen`: the previous generation for three PTOs only (RFC 9001 §6.5) |
+| R6 KEY_UPDATE_ERROR | `may_close` (§6.2); `opened_ok` refuses a packet that goes back a generation (§6.4) |
+| R7 connection IDs over a client's rebinding | `cid_for`: the same ID while the client keeps its own (RFC 9000 §9.5), and empty IDs |
+| R8 a path given up for ever | `given_up` ends when the client uses the path again; `owes_challenge` asks for a new challenge |
+| R9 critical streams reset or refused | `broken`: H3_CLOSED_CRITICAL_STREAM |
+| R10 NEW_CONNECTION_ID to a client with empty IDs | `frame_broken`: PROTOCOL_VIOLATION (RFC 9000 §19.15) |
+| R11 PATH_RESPONSE on any path, of any size | `times_at` counts per address; `sent_allowed` asks for 1200 bytes (§8.2.1, §8.2.2) |
+| R12 retired client IDs still used | `packet_ok` takes `cid_for`, but for a packet that only closes |
+| R13 STREAM after RESET_STREAM | `frame_ok` (RFC 9000 §3.3) |
+| R14 Retire Prior To of an earlier frame | `their_seqs` takes every frame's |
+| R15 our IDs kept apart after they are retired | `ids_apart`, `opens_conn` and `names_none` look at IDs in use (`in_use`, `names`) |
+
+## Third review: cl-mastercheck and cl-ptoloss (2026-12-22, against 3b41c653)
+
+Each MM row is a lemma on phase-cl-mastercheck unless marked "read". In the first group the statement refused what the server
+lawfully does, in the second it let pass what an RFC forbids.
+
+| Too strict | RFC | In the statement |
+|---|---|---|
+| MM-23 a life begun by `Refused` could send no close | 9000 7.2 | `Refused` carries its packet, so `first_scid` and `odcid` are known |
+| MM-24 a PTO before the handshake is complete | 9002 6.2.1 | `pto_at` is None for 1-RTT until then |
+| MM-25 a PTO beside a loss time | 9002 6.2.1 | `pto_at` is None while `lost_at` has a time |
+| MM-26 `pto_count` outlived discarded keys | 9002 6.2.2 | zero after the act that discards Initial or Handshake keys |
+| MM-27 a PTO by the old path's round trip | 9002 A.8 | `pto_at` takes the current path's estimate |
+| MM-31, MM-32 a later Initial in a small datagram, or with another source ID, had to be opened | 9000 14.1, 7.2 | `taken_ok` refuses both, so `all_opened` does not ask for them |
+| MM-33 no ground for two closes the RFC allows | 9000 5.1.2, 19.16 | `may_close` has both |
+| MM-35 a validated path kept the old window and round trip | 9000 9.4 | `confirms`: `cc` and `rtt` start again; `too_old` packets no longer count |
+| MM-36 the loss of a path probe halved the window | 9000 9.4 | `Pkt::probe` |
+| MM-39 every packet number was remembered | 9000 12.3 | `forgotten`: one below 32 opened ranges |
+| MM-40 `three_ptos` was read as an exact moment | 9000 10.1, 10.2 | `kept_for`: not before the current path's, not after the longest |
+| ptoloss: persistent congestion asked that all between be lost | 9002 7.6.2 | `persistent_loss`: that none between is acknowledged |
+| ptoloss: every such pair had to be found | 9002 7.6.2 | `persistent_seen`: one space, declared lost at one event |
+| closes: no ground when 4 bytes cannot encode the next number | 9000 17.1 | `spent` |
+| closes: a NEW_CONNECTION_ID that clashes had to end the connection | 9000 19.15 | a MAY: moved to `may_close` |
+| cl-live: a 1-RTT packet had to be opened in its own turn | 9001 5.7 | `held_back`: kept until the handshake completes, opened in that turn |
+| MM-43 an acknowledgement of a packet declared lost had to be sampled | 9002 5.1, A.7 | `newly`: no record of it is kept |
+| MM-44 only a packet's first ACK frame was sampled | 9002 5.1 | `rtt_acked`: every ACK frame, each after those before it |
+| MM-45 old read keys owed for three PTOs after a packet with the new ones came | 9001 6.5 ("no more than") | `tries_gen`: after the first packet of the new ones either way |
+| MM-46 a window that only the burst limit kept from filling could not grow | 9002 7.8 | `window_used` |
+| MM-48 a connection begun by a refused packet had a closing period of 0 | 9000 10.2 | `longest_ptos` counts its address |
+| MM-50 a burst was over only when a packet came | 9002 7.7 | `burst`: a loss detection timer ends it too |
+| MM-60 a client at a new address that left us no ID to send there with: nothing could be sent, awaited or dropped | 9000 9.3 | `mute`: nothing is owed or due but the end |
+| MM-61 an ID we retired ourselves still counted against the client's limit | 9000 5.1.1 | `their_seqs` takes the frames sent too |
+
+| Too weak | RFC | In the statement |
+|---|---|---|
+| MM-3 `Refused` again and again | 9000 11.1 | only while the connection is not ending |
+| MM-14 a packet opened before or after its turn | 9002 5.1 | `this_turns` |
+| MM-20 any sequence number for a new ID | 9000 5.1.1 | the next one, or one already issued |
+| MM-28 bursts not limited | 9002 7.7 | `sent_allowed`: `BURST` |
+| MM-29, MM-30 any GOAWAY, one that serves nobody too | 9114 5.2, 7.2.6 | only once asked to stop; past every request read before that (`goaways_ok`) |
+| MM-34 the integrity limit counted the whole server's history | 9001 6.6 | this connection's packets that did not open |
+| MM-37 ACKs nobody asked for | 9000 13.2.1 | a datagram that elicits nothing needs an unacknowledged packet, or closes |
+| MM-38 PADDING past the window | 9002 2 | the window counts every packet in flight |
+| MM-17 one draw for two challenges to one address | 9000 13.3 | each PATH_CHALLENGE's data is new |
+| MM-47 the packets behind the first one of a connection's first datagram could be passed over | 9000 12.2 | `received_ok` asks for them too |
+| MM-51 one datagram could begin a connection and count for another too | 9000 8.1 | its first packet's ID is the new connection's (`act_ok`) |
+| MM-52 a packet after a 1-RTT packet of the same datagram | 9000 12.2 | `packet_allowed`: 1-RTT comes last |
+| MM-53 a packet number in too few bytes | 9000 17.1 | `packet_allowed`: `pn_len_ok` |
+| MM-54 an ACK frame's ECN counts were anything | 9000 13.4.1 | none: the history has no marks |
+| MM-55 MAX_STREAM_DATA for a stream the client has not opened | 9000 19.10 | it, or a later one of its type, was named |
+| MM-56 a second RESET_STREAM with another code | 9000 13.3 | the same code |
+| MM-57 STREAM_DATA_BLOCKED on a control stream the client does not allow yet | 9000 4.6 | the STREAM frame's condition |
+| MM-58 RETIRE_CONNECTION_ID of the ID its own packet goes to | 9000 19.16 | `is_seq` |
+| MM-59 datagrams that elicit nothing went past the window on a PTO | 9002 6.2.4 | the probes' exemption is for those that elicit an ACK |
+| MM-64 a server that is never idle owes no answer | 9114 4.1 | `moves`: whatever is owed at a clock read (`Duty`) is met within a stated number of turns |
+| MM-65 the close of a refused first packet has no address | `current_path`: a connection a refused packet begins is on the path that packet came from |
+| MM-66 IDs issued later excuse a turn from its datagram | `unlucky` counts a draw as known only by what was before the turn (`id_known`) |
+| MM-67 the KEY_UPDATE_ERROR closes of RFC 9001 §6.4 and §6.2 refused | `may_close`: a packet opened under old keys (`under_old_keys`), and an ACK in one for a packet under newer keys. Allowed, not demanded: ours picks the keys by the packet number and so never removes such a protection |
+| (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
+| (ours) a request had to be answered though bytes of other responses waited for the client's credit | - | `clogged`: it may wait then; see Choices |
+
+Open:
+- MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
+- MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
+- MM-62: what the literal `H3_ALPN` and the labels of quictls/keys.rs hold is read, not proved.
+- MM-63: the server keeps four PATH_RESPONSEs for an address and drops a packet that asks for more; the statement has every
+  challenge answered.
+- An ID we give up (`evict_cid`) leaves the server's count at once, the statement's when its RETIRE_CONNECTION_ID is sent: a
+  client that sends one ID too many in between is not closed. To be closed in quic, by counting it until then.
+
+Interfaces settled: `ls` is built in crates/shell/src/lives.rs, a relation over `server_ok_run`'s states (cl-live). Received packets
+come from one log in quic, `rx_log` (cl-closes, cl-duvetquic). `Res` gains `peak`, bounded by `TURN_MEM` (cl-membound); how many
+allocations it meters at first is the coordinator's to rule.
+
+What cl-tls8446 supplies for C and B4's tie, ensured by its `QuicServerApi::lemma_wf` of `v = self.view()` (as it reports; not
+offered yet). At 0ab59e2a: `rfc8446_server(v.tls.cfg, v.tls.tp, v.tls.wire)` (C2), `v_tls_fed` (C1), `v_tls_going`, and
+`qs_slots_ok`, which derives the packet keys from the wire record's secrets (B4). At ef4c746c, checked in the fast loop only:
+`v_tls_sent` (C3), `tp_told` (C4, and where B9's limits start), and `theorem_run_rfc8446` with `tls_fed_by` and `tls_accepted` for
+the fold. cl-halfrtt works on C1 and C3 too (`told`, `tls_fold`); one of the two is lifted.

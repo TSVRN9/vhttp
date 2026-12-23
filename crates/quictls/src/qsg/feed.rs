@@ -369,8 +369,10 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
         c.v_phase_spec() is Open && o.v_crypto_held(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER + max
             ==> c.v_crypto_held(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER,
 {
+    quic::api_spec::conn_rx::lemma_rx_run_same(o, c);
     lemma_read_elim(c, o, Some(k));
     lemma_unfold_v_read_same(c, o);
+    lemma_done_same(c, o);
     reveal(conn_rec_kept);
     if c.v_phase_spec() is Open && o.v_crypto_held(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER + max {
         if out.len() < max {
@@ -621,6 +623,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             reveal(qsg_phase_ok);
             reveal(qsg_send_ok);
             reveal(qsg_known_ok);
+            reveal(qsg_done_ok);
         }
         self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
         let res = self.tls.on_crypto(l, data.as_slice(), &r.tls, Tracked(b));

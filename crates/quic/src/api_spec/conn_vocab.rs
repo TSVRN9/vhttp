@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acks_left, acks_told, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, covers, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, frames_within, has_eliciting_initial, in_tail, initial_padded, later, mtu_failed_frames, no_stream_data, one_if, only_acks, only_close, packets_pns, path_expanded, plain_frames, pn_end, pns_built, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered, within_limits};
+use crate::conn::{ack_tells, acked_done, acked_largest, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, chal_same, challenges_in, covers, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_in_datagram, frames_drawn, frames_within, has_eliciting_initial, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_stream_data, one_if, only_acks, only_close, owed_cap, packet_drawn, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_frames, tokens_changed, tokens_covered, took_pn, within_limits};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -432,9 +432,28 @@ impl SpecConn {
         }
     }
 
+    /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new
+    /// to its space, and no other number was recorded; the path table (`paths_took`) and the streams (`streams_took`,
+    /// streams/took.rs) took their frames, all of them, in order.
+    #[verifier::opaque]
+    pub closed spec fn v_dgram_took(&self, o: SpecConn, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+        &&& paths_took(o.paths.paths, self.paths.paths, o.hs.hs_path, path, taken_frames(ps, took))
+        &&& streams_took(o.streams.streams, self.streams.streams, taken_frames(ps, took))
+        &&& forall|k: PacketKind, pn: u64| #[trigger] self.v_recv(k).received_pns().contains(pn) <==> o.v_recv(k).received_pns().contains(pn)
+            || took_pn(ps, took, k, pn)
+        &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
+        &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
+            && ps[i].pn == ps[j].pn)
+    }
+
     /// HANDSHAKE_DONE's state.
     pub closed spec fn v_done_state(&self) -> HsDone {
         self.hs.hs_done
+    }
+
+    /// What was drawn for each of our connection IDs, by sequence number: the ID, then its reset token.
+    pub closed spec fn v_draws_spec(&self) -> Seq<Seq<u8>> {
+        self.cids.issued_g
     }
 
     pub closed spec fn v_events_spec(&self) -> Seq<StreamEvent> {
@@ -1223,6 +1242,11 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
     &&& forall|k: PacketKind| #[trigger] acks_told(o.v_recv(k), c.v_recv(k), k, d.packets)
     // §4.1: within the peer's limits.
     &&& within_limits(c.v_streams_view(), d.packets)
+    // Master clause A: every STREAM frame carries what the application wrote there (RFC 9000 §2.2).
+    &&& forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
+    // Master clause B: our connection IDs and their reset tokens are the ones drawn (conn/cid_log.rs).
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.v_draws_spec(), #[trigger] d.packets[i])
     // RFC 9001 §4.9.1: each packet is of a space live before the send (a discarded one sends nothing).
     &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.

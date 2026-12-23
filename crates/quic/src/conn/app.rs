@@ -49,6 +49,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -117,6 +118,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -274,6 +276,8 @@ impl Connection {
             conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), write_fin(id, data@.len(), fin, r), None),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), write_of(id, data@, r)),
+            write_open(old(self).view_spec().streams.streams, id, data@.len(), fin, r),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
@@ -286,7 +290,7 @@ impl Connection {
                 if r is Err {
                     Connection::lemma_write_refused(o, id, data@.len());
                 }
-                Connection::lemma_conn_app(o, *self, write_fin(id, data@.len(), fin, r), None);
+                Connection::lemma_conn_app(o, *self, write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r));
             }
             r
         };
@@ -310,7 +314,8 @@ impl Connection {
             // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2), and the
             // map work (`c_wmap`).
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
-            Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None),
+            Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r)),
+            write_open(old(self).streams, id, data@.len(), fin, r),
             Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost o = *self;
@@ -347,7 +352,7 @@ impl Connection {
             cw.rx_measure() <= o.rx_measure(),
             r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == o.send_room_spec(id)),
             r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> cw.fin_written(id) == (fin && n == data@.len()),
-            Connection::streams_app(o, cw, write_fin(id, data@.len(), fin, r), None),
+            Connection::streams_app(o, cw, write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r)),
             !(r matches Ok(n) && n == data@.len()) ==> c == cw,
             r matches Ok(n) && n == data@.len() ==> {
                 &&& c == (Connection { streams: c.streams, ..cw })
@@ -360,13 +365,13 @@ impl Connection {
         ensures
             c == (Connection { streams: c.streams, ..o }),
             Self::stream_write_ensures(o, c, id, data, fin, r),
-            Connection::streams_app(o, c, write_fin(id, data@.len(), fin, r), None),
+            Connection::streams_app(o, c, write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r)),
     {
         c.lemma_keeps_streams(o);
         assert(c.settled());
         assert(c.out_log() == o.out_log());
         assert(c.events_spec() == o.events_spec());
-        Connection::lemma_app_then_quiet(o, cw, c, write_fin(id, data@.len(), fin, r), None);
+        Connection::lemma_app_then_quiet(o, cw, c, write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r));
     }
 
     /// `stream_write_core_b` up to its flush (split for the rlimit): the bytes the room takes (`send_room_b`), written.
@@ -389,7 +394,8 @@ impl Connection {
                 == data@.len()),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 5
                 * c_swap() + c_ins(),
-            Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None),
+            Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r)),
+            write_open(old(self).streams, id, data@.len(), fin, r),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -400,7 +406,7 @@ impl Connection {
         };
         proof {
             Connection::lemma_streams_conn(o, *self);
-            Connection::lemma_ev_app(o, *self, write_fin(id, data@.len(), fin, r), None);
+            Connection::lemma_ev_app(o, *self, write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r));
         }
         r
     }
@@ -426,7 +432,8 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(s), id) + 1 + 3 * c_find() + 5
                 * c_swap() + c_ins(),
             // QS-4b: nothing written, or a write that may end `id`'s sending part by our FIN.
-            *final(s) == *old(s) || peer_app(*old(s), *final(s), write_fin(id, data@.len(), fin, r), None),
+            (*final(s) == *old(s) && (r matches Ok(n) ==> n == 0)) || peer_app(*old(s), *final(s), write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r)),
+            write_open(Some(*old(s)), id, data@.len(), fin, r),
             inits_kept(*old(s), *final(s)),
             grants_still(*old(s), *final(s)),
     {
@@ -451,6 +458,9 @@ impl Connection {
                 // The refusal is `write_ensures`' `Ok <==>` at the `n` bytes the room allows.
                 assert(data@.subrange(0, n as int).len() == n);
                 assert(n as int <= s0.send_room_spec(id));
+                if w is Ok {
+                    lemma_written_open(s0, id, n as nat);
+                }
             }
             match w {
                 Ok(()) => Ok(n),
@@ -477,6 +487,7 @@ impl Connection {
             conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), None, Some(id)),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
@@ -486,7 +497,7 @@ impl Connection {
             let ghost o = *self;
             self.stream_reset_body_b(id, code, Tracked(bud));
             proof {
-                Connection::lemma_conn_app(o, *self, None, Some(id));
+                Connection::lemma_conn_app(o, *self, None, Some(id), None);
             }
         };
         proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
@@ -509,7 +520,7 @@ impl Connection {
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
-            Connection::streams_app(*old(self), *final(self), None, Some(id)),
+            Connection::streams_app(*old(self), *final(self), None, Some(id), None),
             Connection::rs_kept(*old(self), *final(self)),
             conn_reset_queued(old(self).view_spec(), final(self).view_spec(), id, code),
     {
@@ -520,7 +531,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
-            Connection::lemma_ev_app(o, *self, None, Some(id));
+            Connection::lemma_ev_app(o, *self, None, Some(id), None);
             self.lemma_keeps_streams(o);
         }
     }
