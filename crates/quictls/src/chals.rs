@@ -71,17 +71,6 @@ proof fn lemma_same_trans(a: Paths, b: Paths, c: Paths)
     }
 }
 
-/// A step that starts none.
-pub proof fn lemma_started_none(a: Paths, b: Paths, r: SpecRand)
-    requires
-        chals_same(a, b),
-    ensures
-        started(a, b, r),
-{
-    lemma_none(a, a, r.conn);
-    lemma_none(a, b, r.refeed);
-}
-
 /// The pipeline's pass over a datagram.
 proof fn lemma_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires

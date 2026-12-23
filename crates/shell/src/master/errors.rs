@@ -333,16 +333,6 @@ pub open spec fn under_old_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
 }
 
-/// The 1-RTT packet `p` at `off` of `h[at]`, received by now, opens under keys of generation `g`, though the client used newer
-/// ones for a lower packet number.
-pub open spec fn under_old_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
-    &&& 0 <= at < h.len() && h[at] is Recv && ev_now(h[at]) <= time_of(h, a)
-    &&& packet_at(ev_data(h[at]), off) && ours(h, l, a, p.dcid)
-    &&& p.kind is OneRtt && hs_complete(h, cfg, l, a)
-    &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { gen, p: q, .. } && q.kind is OneRtt && gen > g && q.pn < p.pn)
-    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
-}
-
 /// The packets of `d` from its `n`-th on.
 pub open spec fn packets_from(d: Seq<u8>, n: nat) -> nat
     decreases d.len() - n,
