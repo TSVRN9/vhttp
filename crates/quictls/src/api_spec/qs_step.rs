@@ -150,6 +150,8 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& forall|i: int| 0 <= i < s.log.len() ==> !crate::api_spec::qs_acts::is_tls(#[trigger] s.log[i])
     // TLS is at its start with the transport parameters this server sends (RFC 9001 §8.2).
     &&& tls_start(s.tls, s.tls.cfg, spec_server_tp_bytes(c.hs.local_tp@))
+    // and RFC 9000 §18 reads them back
+    &&& quic::tp::rfc_transport_params(spec_server_tp_bytes(c.hs.local_tp@), false) == Ok::<quic::tp::SpecTp, u64>(c.hs.local_tp@)
     // Nothing heard on any stream, nothing written, h3 new.
     &&& quic::h3_server_api::h3s_fresh(s.h3s)
     &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()

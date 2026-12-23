@@ -602,7 +602,7 @@ proof fn lemma_accepted_life(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
 {
     let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
         new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev)
-            && new.slots[c].q.tls.cfg == old.cfg.chains && units_frame(old, new, Some(c));
+            && new.slots[c].q.tls.cfg == old.cfg.chains && units_frame(old, new, Some(c)) && quic::api_spec::p10a::tp_for(tp, old.cfg.params, token_od(old, d, from, now));
     let q = new.slots[c].q;
     lemma_sent_accept(d, 0, now, rnd, tp, q, ev);
     assert(sent_log(q) =~= Seq::<Seq<SpecOutPacket>>::empty());
@@ -611,9 +611,14 @@ proof fn lemma_accepted_life(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     assert(new.hist[n] == (Ev::Recv { now, from, bytes: d }));
     assert(new.hist[r] == old.hist[r]);
     let (p, off, code) = lemma_first_named(d, 0, now, rnd, tp, q, ev);
+    crate::tp_ids::lemma_ids_born(old, new.hist, d, from, now, rnd, tp, q, ev, n, p.dcid);
     if begun(q.log) {
-        (c, lemma_told_first(new.hist, new.cfg.chains, q.tls.tp, q.log, rnd.tls, n, r))
+        let l = lemma_told_first(new.hist, new.cfg.chains, q.tls.tp, q.log, rnd.tls, n, r);
+        assert(l.odcid == p.dcid);
+        assert(is_rx(l.acts[0]));
+        (c, l)
     } else {
+        crate::tp_ids::lemma_ids_unheard(new.hist, new.cfg, p.dcid, n);
         (c, first_life(n, off, p, code))
     }
 }
@@ -628,6 +633,7 @@ spec fn life_begun(h: Seq<Ev>, cfg: SpecConfig, n: int, l: Life, q: SpecQuicServ
     &&& l.acts[0] is Opened || l.acts[0] is Refused
     &&& slot_told(h, cfg, l, q)
     &&& begins(h, l, l.acts[0])
+    &&& first_ids(h, cfg, l, l.acts[0])
     &&& unheard(l) ==> !begun(q.log)
     &&& q.stash is None
 }

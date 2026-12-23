@@ -14,6 +14,7 @@ use crate::master::handshake::*;
 use crate::master::opened::*;
 use crate::master::*;
 use crate::theorem::*;
+use crate::tp_ids::*;
 use quic::datagram::SpecPlain;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_acts::done_at;
@@ -37,9 +38,17 @@ pub open spec fn begins(h: Seq<Ev>, l: Life, x: Act) -> bool {
     }
 }
 
+/// The parameters a life sends name the IDs of the datagram that began it.
+pub open spec fn first_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act) -> bool {
+    match x {
+        Act::Opened { at, .. } | Act::Refused { at, .. } => ids_told(h, cfg, l.tp, l.odcid, at),
+        _ => true,
+    }
+}
+
 /// Act `x`, after `a`, came when `act_ok` has it: a packet in this turn or held back, a call of TLS with a turn's draw.
 pub open spec fn came(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
-    &&& a.len() == 0 ==> begins(h, l, x)
+    &&& a.len() == 0 ==> begins(h, l, x) && first_ids(h, cfg, l, x)
     &&& match x {
         Act::Opened { at, p, .. } | Act::Refused { at, p, .. } => 0 <= at < h.len() && h[at] is Recv && (this_turns(h, a, at) || held_back(
             h, cfg, l, a, at, p)),
@@ -317,6 +326,9 @@ proof fn lemma_came_same(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
     match a[i] {
         Act::Opened { at, .. } | Act::Refused { at, .. } => {
             assert(h2[at] == h[at]);
+            if b.len() == 0 {
+                lemma_ids_on(h, h2, cfg, l.tp, l.odcid, at);
+            }
             lemma_tick_same(h, h2, at);
             let n = lemma_before_prefix(b);
             assert forall|k: int| 0 <= k < b.take(n).len() implies ((#[trigger] b.take(n)[k]) matches Act::Tls { rand, .. } ==> 0 <= rand < h.len()) by {
@@ -459,7 +471,7 @@ proof fn lemma_came_held(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
 pub proof fn lemma_came_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, r: int)
     requires
         rx_acts(l.acts, at),
-        l.acts.len() > 0 && begins(h, l, l.acts[0]),
+        l.acts.len() > 0 && begins(h, l, l.acts[0]) && first_ids(h, cfg, l, l.acts[0]),
         0 <= at < h.len() && h[at] is Recv,
         0 <= r < h.len() && h[r] is Rand && tick_of(h, r) > 0,
         forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tls { rand, .. } ==> rand == r),

@@ -23,6 +23,8 @@ use loader::load::LoadErr;
 use crate::master::{cost_ok, key_drawn, mem_bounded, params_ok};
 #[cfg(verus_keep_ghost)]
 use crate::outs::{accounted, lemma_accounted};
+#[cfg(verus_keep_ghost)]
+use crate::tp_ids::params_plain;
 #[allow(unused_imports)]
 use crate::master::Res;
 #[cfg(verus_keep_ghost)]
@@ -214,7 +216,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 // T, F and G of the master statement (`crate::master`)
                 &&& accounted(s.hist(), s.cfg_spec())
                 &&& mem_bounded(s.res())
-                &&& params_ok(s.cfg_spec())
+                &&& params_ok(s.cfg_spec()) && params_plain(s.cfg_spec())
                 &&& key_drawn(s.hist(), s.cfg_spec())
                 &&& cost_ok(s.hist(), s.res())
                 &&& timers_armed(s.view())
@@ -335,7 +337,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // T, F and G of the master statement (`crate::master`), for every turn so far
             accounted(r.hist(), r.cfg_spec()),
             mem_bounded(r.res()),
-            params_ok(r.cfg_spec()),
+            params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
@@ -494,7 +496,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.last_used() <= X_TURN(),
             accounted(r.hist(), r.cfg_spec()),
             mem_bounded(r.res()),
-            params_ok(r.cfg_spec()),
+            params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
             timers_armed(r.view()),
