@@ -416,13 +416,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             u.lemma_wf();
             lemma_slot_push(sched@.ts, last);
-            lemma_turn_books(v0, v4, run4, units4, steps@, used, u.mem_len(), u.tables_mem());
-            lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
-            lemma_key_kept(v0.hist, v4.hist, v0.cfg);
-            assert(ended_ok(v0, v4)) by {
-                reveal(told_kept);
-                lemma_ended_ok(v0, v4);
-            }
+            lemma_turn_kept(v0, v4, run4, units4, steps@, used, u.mem_len(), u.tables_mem());
             sched2 = lemma_sched_turn(
                 sched@, run@, run2, runt, run4, units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, dgrams_next, dgrams_next2,
             );
@@ -869,6 +863,19 @@ fn retry_key_of(pool: &[u8; RAND_POOL]) -> (k: [u8; 32])
     k
 }
 
+/// `lemma_ended_ok` from what a turn's halves keep of who was told.
+proof fn lemma_told_ended(v0: SpecServer, v4: SpecServer)
+    requires
+        told_kept(v0, v4),
+        units_inv(v4),
+        crate::dropped::slots_sound(v4),
+    ensures
+        ended_ok(v0, v4),
+{
+    reveal(told_kept);
+    lemma_ended_ok(v0, v4);
+}
+
 /// The master statement's T, F and G at the end of a turn, and `crate::requests`' answer to an empty backlog.
 proof fn lemma_turn_books(
     v0: SpecServer,
@@ -905,6 +912,48 @@ proof fn lemma_turn_books(
     lemma_mem_bounded(v4, mem, tables, steps.push(used));
     lemma_explained_held(v4, run4, units4);
     lemma_rested(v4);
+}
+
+/// What a whole turn keeps and what it cost, from its two halves.
+proof fn lemma_turn_kept(
+    v0: SpecServer,
+    v4: SpecServer,
+    run4: Seq<SpecServer>,
+    units4: Seq<Unit>,
+    steps: Seq<nat>,
+    used: nat,
+    mem: nat,
+    tables: nat,
+)
+    requires
+        key_drawn(v0.hist, v0.cfg),
+        told_kept(v0, v4),
+        crate::dropped::slots_sound(v4),
+        explained(v4, run4, units4),
+        units_inv(v4),
+        cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps }),
+        turn_events_ok(v0.hist, v4.hist, v0.last_now),
+        v0.size <= n_max(),
+        used <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
+        crate::theorem::mem_ok(v4),
+        v4.slots.dom().finite(),
+        mem == slots_mem(v4.slots) + tables,
+        tables <= mem_tables(),
+        mem <= MEM_TOTAL(),
+    ensures
+        v4.hist.len() >= v0.hist.len(),
+        v4.hist.take(v0.hist.len() as int) == v0.hist,
+        key_drawn(v4.hist, v0.cfg),
+        ended_ok(v0, v4),
+        accounted(v4.hist, v4.cfg),
+        cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used) }),
+        mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used) }),
+        rested(v4),
+{
+    lemma_turn_books(v0, v4, run4, units4, steps, used, mem, tables);
+    lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
+    lemma_key_kept(v0.hist, v4.hist, v0.cfg);
+    lemma_told_ended(v0, v4);
 }
 
 /// The events of a step of `Server::part`: the two observations, then the transmit's sends.
