@@ -125,16 +125,6 @@ pub proof fn lemma_like_in(ns: Seq<Node>, a: SSt, b: SSt)
     assert forall|i: int| 0 <= i < b.obs@.len() implies cks_in(ns, (#[trigger] b.obs@[i]).cs@) by { assert(cks_in(ns, a.obs@[i].cs@)); }
 }
 
-/// A copy of the state is as good.
-pub proof fn lemma_mir_like(ns: Seq<Node>, st: SSt, z: SSt, b: Bk, v: Vw, p: Pt)
-    requires st_like(st, z), mir_ok(ns, st, b, v, p),
-    ensures mir_ok(ns, z, b, v, p),
-{
-    hide(st_ok);
-    lemma_like(cx_of(b, v), ns, b.q, st, z, p.c);
-    lemma_told_like(v, p.ch.nu, ns, b.q, st, z);
-}
-
 proof fn lemma_told_like(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, ns: Seq<Node>, q: Rho, st: SSt, z: SSt)
     requires st_like(st, z), told_own(v, nu, ns, q, st.obs@),
     ensures told_own(v, nu, ns, q, z.obs@),
