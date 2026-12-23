@@ -851,6 +851,12 @@ proof fn lemma_wait_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
         act_mem(t, x, s.mem) && act_mir(t, x, b.kn, v1.mem, v1.l, c0.stk) && act_clear(t, x, v1.mem, v1.l) && act_dest(t, x, b.kn, v1.mem, v1.l, back_of(c0.stk, above(t, acts.drop_last(), u, i).lo))
     }),
 {
+    hide(footing);
+    hide(loaded);
+    hide(rel);
+    hide(calm);
+    hide(reach);
+    hide(crate::eff_abi::mem_rep);
     let (x, a, c0, dl) = (acts[i], acts.last(), c_to(t, acts, b, v1.mem), acts.drop_last());
     reveal(waits);
     lemma_last_ok(t, we, f, b, v1, acts, stk, s);
