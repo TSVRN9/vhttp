@@ -241,6 +241,9 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-58 RETIRE_CONNECTION_ID of the ID its own packet goes to | 9000 19.16 | `is_seq` |
 | MM-59 datagrams that elicit nothing went past the window on a PTO | 9002 6.2.4 | the probes' exemption is for those that elicit an ACK |
 | MM-64 a server that is never idle owes no answer | 9114 4.1 | `moves`: whatever is owed at a clock read (`Duty`) is met within a stated number of turns |
+| MM-65 the close of a refused first packet has no address | `current_path`: a connection a refused packet begins is on the path that packet came from |
+| MM-66 IDs issued later excuse a turn from its datagram | `unlucky` counts a draw as known only by what was before the turn (`id_known`) |
+| MM-67 the KEY_UPDATE_ERROR closes of RFC 9001 §6.4 and §6.2 refused | `may_close`: a packet opened under old keys (`under_old_keys`), and an ACK in one for a packet under newer keys. Allowed, not demanded: ours picks the keys by the packet number and so never removes such a protection |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
 | (ours) a request had to be answered though bytes of other responses waited for the client's credit | - | `clogged`: it may wait then; see Choices |
 

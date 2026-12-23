@@ -52,6 +52,7 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
             Act::Opened { at, p, .. } if a.len() == 1 || p.kind is OneRtt && !probing(p.frames) && largest_opened(a, p.kind) == Some(
                 p.pn,
             ) => ev_peer(h[at]),
+            Act::Refused { at, .. } if a.len() == 1 => ev_peer(h[at]),
             _ => {
                 let x = current_path(h, cfg, l, a.drop_last());
                 if given_up(h, cfg, l, a, x) {
@@ -448,11 +449,19 @@ pub open spec fn gone_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
     ||| !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)
 }
 
-/// The pool `h[at]` drew held too few fresh connection IDs (`starved`, over the IDs of the connections `ls`): more than
-/// `DRAW_K` of its 8-byte draws are in use already or equal one another.
+/// `x` was known when the turn that drew the pool `h[at]` began: drawn as an ID in an earlier turn, or a client's first choice,
+/// the one the turn's datagram brings included. What the server does later has no say.
+pub open spec fn id_known(h: Seq<Ev>, ls: Seq<Life>, at: int, x: Seq<u8>) -> bool {
+    ||| was_drawn(h, tick_of(h, at), Use::Id, x)
+    ||| exists|j: int| 0 <= j < ls.len() && until_tick(#[trigger] ls[j], tick_of(h, at)) is Some && ls[j].odcid == x
+    ||| at + 1 < h.len() && h[at + 1] is Recv && (initial_of(ev_data(h[at + 1])) matches Some((dcid, _, _)) && dcid == x)
+}
+
+/// The pool `h[at]` drew held too few fresh connection IDs (`starved`): more than `DRAW_K` of its 8-byte draws were known
+/// already or equal one another.
 pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     h[at] matches Ev::Rand { bytes } && vstd::set_lib::set_int_range(0, n_cands()).filter(
-        |c: int| (exists|j: int| 0 <= j < ls.len() && #[trigger] ours(h, ls[j], ls[j].acts, cand(bytes, c))) || exists|c2: int|
+        |c: int| id_known(h, ls, at, cand(bytes, c)) || exists|c2: int|
             0 <= c2 < n_cands() && c2 != c && #[trigger] cand(bytes, c2) == cand(bytes, c),
     ).len() > DRAW_K
 }
