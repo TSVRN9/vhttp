@@ -548,8 +548,8 @@ pub open spec fn qs_ensures_transmit(old: SpecQuicServer, new: SpecQuicServer, n
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
 }
 
-/// `QuicServer::retire_closed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
-/// cost. Stand-in for T12's `retire_closed_ensures` (the split's f_ensures replaces it with no change of meaning).
+/// `QuicServer::retire_closed`'s postcondition over the view, less `wf` and the cost, and what the shell's tail needs besides:
+/// one already retired stays swept, and one not Closed is left as it is.
 pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& v_crypto_held_ok(new.v_conn_spec())
     &&& new.v_one_rtt_forgotten()

@@ -331,10 +331,12 @@ fn tail_send<'a, S: QsNeeds<'a>>(
 }
 
 /// The shell's own calls on connection `q` (slot `c`) after its main call: one `Unit::Slot` step each
-/// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. `retire`, which does nothing to a
-/// connection still open, comes first, so that the CID poll takes the original DCID its Initial keys' discard gives up, and one tail leaves it `drained` but for its
-/// backlog (`tail_done`). The poll comes before any answer, so the log it applies holds only the main call's fresh `ks`
-/// (`tail_pre`, SCT-R10); after an answer `retire` runs again, for the connection it may have ended; and the table ends mirroring the connection (`tail_post`).
+/// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. `retire` comes first; it does nothing to a
+/// connection still open. The CID poll then takes the original DCID that a Closed connection's Initial keys' discard gives
+/// up, so that one tail leaves a connection Closed at its start `drained` but for its backlog (`tail_done`). The poll comes
+/// before any answer, so the log it applies holds only the main call's fresh `ks` (`tail_pre`, SCT-R10) and the table ends
+/// mirroring the connection (`tail_post`). After an answer `retire` runs again, for a connection the answer ended; the CID
+/// updates that gives are the next tail's to poll.
 pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     q: &mut S,
     route: &mut R,
