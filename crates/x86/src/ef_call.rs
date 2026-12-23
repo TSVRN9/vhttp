@@ -671,7 +671,7 @@ proof fn lemma_mac_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, m
 
 /// MIR is at the callee's first block.
 proof fn lemma_mir_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), told(v, p.ch.nu, p.s.mem),
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), told(v, p.ch.nu, p.s.mem), pinned(b_in(t, x, ns, m, st, b, v, p)),
     ensures mir_ok(c.a.ns@, c.st, b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), p), facts_ok(c.a.ns@, b_in(t, x, ns, m, st, b, v, p).q, c.facts@),
 {
     let (b2, v2, ca) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), c.a.ns@);
@@ -751,6 +751,7 @@ pub proof fn thm_enter(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, 
     lemma_foot_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_may_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_mac_in(t, we, w, c, x, ns, m, st, b, v, p);
+    lemma_pinned(w, t.funs[c.f as int].g, c.a.ns@, c.m, b2, p);
     lemma_mir_in(t, we, c, x, ns, m, st, b, v, p);
     let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts);
     assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }

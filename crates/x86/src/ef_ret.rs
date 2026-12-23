@@ -744,7 +744,7 @@ proof fn lemma_calm_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
 /// MIR is in the caller, but for the write of the result.
 proof fn lemma_mir_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: Rets, stk: Seq<EFr>, p: Pt)
     requires
-        gone(t, we, f, b, v1, acts, stk, p.s), takes_t(t, acts.last(), y), told(v1, p.ch.nu, p.s.mem), p.ch.ob.len() == v1.mem.objs.len(), p.ch.mp.len() == v1.mem.maps.len(),
+        gone(t, we, f, b, v1, acts, stk, p.s), takes_t(t, acts.last(), y), told(v1, p.ch.nu, p.s.mem), p.ch.ob.len() == v1.mem.objs.len(), p.ch.mp.len() == v1.mem.maps.len(), pinned(b_to(t, b, v1, acts, stk, p.s)),
     ensures mir_ok(y.r.a.ns@, y.st0, b_to(t, b, v1, acts, stk, p.s), v_to(v1, acts.last()), Pt { c: c_to(t, acts, b, v1.mem), ..p }),
 {
     let (a, b2, c0) = (acts.last(), b_to(t, b, v1, acts, stk, p.s), c_to(t, acts, b, v1.mem));
@@ -1190,8 +1190,9 @@ pub proof fn thm_back(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, ns: Seq<No
     lemma_sizes_to(t, we, f, b, v1, acts, stk, p.s);
     lemma_takes(t, a, y, ex, b2.q);
     lemma_mac_to(t, we, w, f, b, v1, acts, y, p, stk);
-    lemma_mir_to(t, we, f, b, v1, acts, y, stk, p);
     lemma_begun_to(t, we, f, b, v1, acts, stk, p.s);
+    lemma_pinned(w, fun(t, a).g, y.r.a.ns@, y.r.m, b2, p);
+    lemma_mir_to(t, we, f, b, v1, acts, y, stk, p);
     lemma_dest_to(t, we, f, b, v1, acts, y, stk, p.s);
     lemma_parts(v, v2, t.funs[f as int].res@, ex.skip(16), cs, ns, b.q, y.rs@, y.r.a.ns@, b2.q, bs);
     assert(back_cfg(p.c) == c0);

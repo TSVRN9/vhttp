@@ -553,7 +553,7 @@ proof fn lemma_told_left(we: We, need: u64, l: Lie, p: Pt, l1: Lie, p1: Pt, v: V
 
 /// MIR is at the cut.
 proof fn lemma_mir_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
-    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1), known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1), known(t, we, c0, c1, k, need, b, v, p, l1, p1), pinned(b_left(t, c0, b, v, l1, p1)),
     ensures mir_ok(c1.a.ns@, c1.st, b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), p1), facts_ok(c1.a.ns@, b_left(t, c0, b, v, l1, p1).q, c1.facts@),
 {
     hide(mem_rep);
@@ -607,8 +607,10 @@ pub proof fn thm_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need:
     lemma_known(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     assert(mem_rep(b.kn, p1.c.mem, l1, p1.s) && whole_objs(p1.c.mem) && p1.c.stk == p.c.stk) by { reveal(left); reveal(footing); }
     lemma_mac_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
-    lemma_mir_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     lemma_foot_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    assert(b1.q.gs.len() == 0) by { reveal(footing); }
+    lemma_pinned(w, t.funs[c0.f as int].g, c1.a.ns@, c1.m, b1, p1);
+    lemma_mir_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     lemma_quiet(t, we, c0, c1, k, need, b, v, p, l1, p1);
     let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts);
     assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }

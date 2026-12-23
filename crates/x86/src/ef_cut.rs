@@ -465,7 +465,7 @@ pub proof fn lemma_obs_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: R
 
 /// MIR's half.
 proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
-    requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
+    requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p), pinned(next(t, c, ns, ids, b, v, p)),
     ensures mir_ok(c.a.ns@, c.st, next(t, c, ns, ids, b, v, p), v_next(v, ps), p), facts_ok(c.a.ns@, next(t, c, ns, ids, b, v, p).q, c.facts@),
 {
     let (b2, v2, cs, q3) = (next(t, c, ns, ids, b, v, p), v_next(v, ps), c.a.ns@, vars_at(ns, b.q, ids));
@@ -560,8 +560,9 @@ pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     let (b2, f) = (next(t, c, ns, ids, b, v, p), c.f as nat);
     let hs = t.funs[f as int].hs@;
     lemma_mac_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
-    lemma_mir_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     lemma_foot_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    lemma_pinned(w, t.funs[c.f as int].g, c.a.ns@, c.m, b2, p);
+    lemma_mir_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     assert(c.f < t.funs.len() && ids.len() == c.nv) by { reveal(joins); }
     let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts);
     assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }

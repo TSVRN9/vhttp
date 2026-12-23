@@ -95,6 +95,14 @@ pub open spec fn mac_ok(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt) -> b
     same_run(w.z, b.z) && put(g, b.q, b.z, b.lay, b.s0) && msim(ns, b.q, b.lay, b.s0, m, p.s) && p.k == b.k
 }
 
+/// Where the machine is at a cut, `pinned` holds.
+pub proof fn lemma_pinned(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
+    requires mac_ok(w, g, ns, m, b, p), b.q.gs.len() == 0,
+    ensures pinned(b),
+{
+    reveal(pinned);
+}
+
 /// MIR's writes to seen objects were to bytes that the machine has, and to none of the allocator's own.
 pub open spec fn kept(ns: Seq<Node>, st: SSt, b: Bk) -> bool {
     &&& lmem(ns, b.q, st.log@).dom() == b.s0.mem.dom()
@@ -111,9 +119,13 @@ pub open spec fn told(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u64, u8>) -> b
 
 pub open spec fn bytes_at(mm: Map<u64, u8>, a: nat, n: nat) -> Seq<u8> { Seq::new(n, |i: int| mm[wrap(a + i)]) }
 
+/// The bytes that the machine's code may read and write are those that its caller lets it: `tv_sym::pin`, which a term for a load asks for.
+#[verifier::opaque]
+pub open spec fn pinned(b: Bk) -> bool { pin(b.q, b.lay, b.s0) && b.q.gs.len() == 0 }
+
 /// MIR is in the state `st`.
 pub open spec fn mir_ok(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
-    kept(ns, st, b) && told(v, p.ch.nu, lmem(ns, b.q, st.log@)) && st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && calm(b, v) && reach(b, v) && settled(b.f, v, p.ch, p.c)
+    pinned(b) && kept(ns, st, b) && told(v, p.ch.nu, lmem(ns, b.q, st.log@)) && st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && calm(b, v) && reach(b, v) && settled(b.f, v, p.ch, p.c)
         && b.low.len() < p.c.stk.len() && (p.c.stk[b.low.len() as int].dest, p.c.stk[b.low.len() as int].next) == b.back
 }
 
