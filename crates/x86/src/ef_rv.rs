@@ -563,7 +563,7 @@ fn cast_num(a: &mut Arena, c: &Dump, x: &SV, to: Ty) -> (r: Option<Vec<Ck>>)
 }
 
 /// The same chunks.
-fn copied(cs: &Vec<Ck>) -> (r: Vec<Ck>)
+pub fn copied(cs: &Vec<Ck>) -> (r: Vec<Ck>)
     ensures r@ == cs@,
 {
     let r = cs.clone();

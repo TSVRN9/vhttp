@@ -25,7 +25,7 @@ use ctmir::sem_eff_sys::{can_w, holds, kread, kwrite, obj_at, outs_apart, total,
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_heap::apart;
 #[cfg(verus_keep_ghost)]
-use crate::ef_past::*;
+use crate::ef_older::*;
 use vstd::prelude::*;
 
 verus! {

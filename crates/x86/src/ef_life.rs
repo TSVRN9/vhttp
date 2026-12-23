@@ -11,6 +11,8 @@ use crate::ef_go::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
+use crate::ef_older::*;
+#[cfg(verus_keep_ghost)]
 use crate::ef_past::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::{calm, cx_of, mir_ok, on_copy, on_obj, reach, settled, told, Bk};
@@ -75,7 +77,8 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
     lemma_at_old(cx_of(b, v), ns, b.q, st, p.c);
     assert forall|k: nat| #[trigger] seen(v2.mem, v2.l, k) implies k < n && seen(v.mem, v.l, k) && v2.mem.objs[k as int].wr == v.mem.objs[k as int].wr by { assert((v.l.at)(k) is Some); }
     assert(told(v2, ch1.nu, crate::tv_mem::lmem(ns, b.q, r.log@))) by {
-        lemma_new(p.ch.nu, v.mem, v2.mem);
+        lemma_older_new(v.mem, v2.mem);
+        if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); }
     }
     assert(calm(b, v2)) by { lemma_grown_calm(b, v, v2); }
     assert(reach(b, v2)) by {
@@ -238,7 +241,19 @@ proof fn lemma_dead_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt,
     lemma_ch_refl(p.ch);
     lemma_grown(ns, st, r, b, v, v2, p, p.ch, c2);
     assert(amid(p, p.ch, mem2, fr) == (Pt { ch: p.ch, c: c2, ..p }));
+    lemma_dead_did(w, bd, p, n);
     assert(comes(w, did(w, bd, p, StatementKind::StorageDead(n)), ns, f0, r, b, p, p.ch, v2, Ok((mem2, fr))));
+}
+
+/// The statement itself.
+proof fn lemma_dead_did(w: Side, bd: Body, p: Pt, n: usize)
+    requires n < p.c.stk.last().locs.len(),
+    ensures ({ let fr = p.c.stk.last(); forall|e: EEnv| #[trigger] (did(w, bd, p, StatementKind::StorageDead(n)))(e) == Ok::<(Mem, EFr), Er>((kill(p.c.mem, fr.locs[n as int]), fr)) }),
+{
+    hide(ctmir::sem_eff_ev::place);
+    hide(ctmir::sem_eff_ev::rval);
+    hide(ctmir::sem_eff_ev::oper);
+    hide(live);
 }
 
 // ---- StorageLive ----

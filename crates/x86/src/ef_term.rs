@@ -90,7 +90,7 @@ pub proof fn lemma_fr_kept(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr)
 }
 
 /// And all of them.
-proof fn lemma_frs_kept(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: Seq<SFr>, f: Seq<EFr>, w: int)
+pub proof fn lemma_frs_kept(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: Seq<SFr>, f: Seq<EFr>, w: int)
     requires kept(v, v2), w >= 0, f.len() == w + a.len(), forall|i: int| 0 <= i < a.len() ==> fr_ok(v, ns, q, #[trigger] a[i], f[w + i]),
     ensures forall|i: int| 0 <= i < a.len() ==> fr_ok(v2, ns, q, #[trigger] a[i], f[w + i]),
 {
@@ -124,7 +124,7 @@ proof fn lemma_obs_less(v: Vw, mem2: Mem, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, o
 }
 
 /// Who dies in `kill_all`.
-proof fn lemma_who_dies(mem: Mem, ids: Seq<nat>, n: nat)
+pub proof fn lemma_who_dies(mem: Mem, ids: Seq<nat>, n: nat)
     requires n <= ids.len(),
     ensures less(mem, kill_all(mem, ids, n), |k: nat| ids.take(n as int).contains(k)),
     decreases n,
