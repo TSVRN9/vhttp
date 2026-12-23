@@ -1789,6 +1789,67 @@ impl Paths {
         }
     }
 
+    /// `abandon_at`: path `i`'s challenge given up and its state settled (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_abandoned(a: Paths, b: Paths, i: int)
+        requires
+            a.wf(),
+            0 <= i < a.paths@.len(),
+            timed(a.paths@[i]@),
+            b.paths@.len() == a.paths@.len(),
+            forall|k: int| 0 <= k < a.paths@.len() && k != i ==> b.paths@[k] == a.paths@[k],
+            b.paths@[i].id == a.paths@[i].id,
+            b.paths@[i]@ == (SpecPath {
+                challenge: None,
+                state: if a.paths@[i]@.state is Validated {
+                    PathState::Validated
+                } else {
+                    PathState::Unvalidated
+                },
+                mtu_failed: a.paths@[i]@.mtu_failed || mtu_fail(a.paths@[i]@),
+                ..a.paths@[i]@
+            }),
+            path_wf(b.paths@[i]),
+            b.active == a.active,
+            b.retired == a.retired,
+            b.next == a.next,
+            b.nh <= MAX_PATHS,
+            b.hist_spec() == if mtu_fail(a.paths@[i]@) {
+                hist_drop(a.hist_spec(), a.paths@[i].id)
+            } else {
+                a.hist_spec()
+            },
+        ensures
+            b.wf(),
+            kept(a, b, a.paths@[i].id),
+            b.last_validated_spec() == if mtu_fail(a.path(a.paths@[i].id))
+                && a.last_validated_spec() == Some(a.paths@[i].id) {
+                a.prev_validated_spec()
+            } else {
+                a.last_validated_spec()
+            },
+            b.hist_spec() == if mtu_fail(a.path(a.paths@[i].id)) {
+                hist_drop(a.hist_spec(), a.paths@[i].id)
+            } else {
+                a.hist_spec()
+            },
+            b.path(a.paths@[i].id) == (SpecPath {
+                challenge: None,
+                state: if a.path(a.paths@[i].id).state is Validated {
+                    PathState::Validated
+                } else {
+                    PathState::Unvalidated
+                },
+                mtu_failed: a.path(a.paths@[i].id).mtu_failed || mtu_fail(a.path(a.paths@[i].id)),
+                ..a.path(a.paths@[i].id)
+            }),
+            b.timed_count() < a.timed_count(),
+    {
+        Paths::lemma_set(a, b, i);
+        lemma_tcount_update(a.paths@, i, b.paths@[i]);
+        assert(b.paths@ =~= a.paths@.update(i, b.paths@[i]));
+    }
+
     /// `on_timeout`'s abandon step: entry `i` is the lowest expired one; its challenge is
     /// cleared (split from `on_timeout` for the rlimit).
     #[verifier::spinoff_prover]
@@ -1852,9 +1913,7 @@ impl Paths {
             },
         }
         proof {
-            Paths::lemma_set(a, *self, i as int);
-            lemma_tcount_update(a.paths@, i as int, self.paths@[i as int]);
-            assert(self.paths@ == a.paths@.update(i as int, self.paths@[i as int]));
+            Paths::lemma_abandoned(a, *self, i as int);
         }
         id
     }

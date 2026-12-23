@@ -505,9 +505,25 @@ proof fn lemma_fed_facts(
         err == Some(ReqError::HeadTooLarge) ==> n_heads(new.v_req_hist(id).1) == 0,
 {
     let h = new.v_req_hist(id);
+    let e0 = fed_e0(old, id);
+    assert(h.1 == e0 + fed_ne(old, new, id)) by {
+        lemma_take_skip(h.1, e0);
+    }
+    assert(n_heads(h.1) <= 1 && (err == Some(ReqError::HeadTooLarge) ==> n_heads(h.1) == 0)) by {
+        lemma_stream_heads(h.1, h.0, fin);
+    }
     lemma_req_outs_w(id, fed_ne(old, new, id), t0, err, cx, a);
-    assert(h.1 =~= fed_e0(old, id) + fed_ne(old, new, id));
-    lemma_stream_heads(h.1, h.0, fin);
+}
+
+/// A history that starts with `e` is `e` and the rest.
+proof fn lemma_take_skip(s: Seq<SpecReqEvent>, e: Seq<SpecReqEvent>)
+    requires
+        s.len() >= e.len(),
+        s.take(e.len() as int) == e,
+    ensures
+        s == e + s.skip(e.len() as int),
+{
+    assert(s =~= e + s.skip(e.len() as int));
 }
 
 /// `lemma_wnew_req` for a stream h3 feeds (neither rejected nor idle): the request grammar's one head.

@@ -26,6 +26,12 @@ seed 0's text (`tools/rlreplay.py`) and are Z3 only, so of a five-seed run about
 The time is spread: of 12,015 fns, the slowest 10 hold 4% of Z3's time, 100 hold 24%, 1,000 hold 70%. The heaviest modules are
 `tls::hs_exec` (135 s), `ctmir::sem_sanity` (83 s), `tls::flight_s` (77 s) and `tls::ch_machine` (56 s).
 
+**The shell's queries are slow for their size, not their proof** (2026-12-23). A million rlimit takes about 2 s of Z3 in shell and 0.5 s in quic, both under load. The query of
+`shell::ended::lemma_unit_ends` is 1.7 MB: 617 KB of quic's connection and h3-server specs, 323 KB of vstd, 237 KB of the shell's own. Taking
+axioms out in chunks while it stays provable leaves a tenth of the 2,890 asserts and takes it from 5.2M to 1.4M rlimit and from about 10 s to 1.4 s.
+No axiom alone is dear: the largest gain of removing a single one was 0.7M. So the lever is what a lemma's types and specs reach: a lemma over the part of
+the state it needs, not over the server's whole view. Not done: it reshapes the shell's specs.
+
 ## Replay by exact text (`tools/incr/z3.py`)
 
 Verus talks to Z3 as text on a pipe: one process per module, plus one per spun-off fn, bit-vector or nonlinear query.

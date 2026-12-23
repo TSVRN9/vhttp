@@ -321,11 +321,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_pre() + x_seal(),
     {
-        hide(qsg_conn_ok);
-        hide(kp_pre);
-        hide(qsg_inv);
-        hide(x_seal);
-        hide(x_pre);
         let ghost v0 = self.view();
         self.pre_transmit(now, Tracked(b));
         let ghost m = self.view();
@@ -349,9 +344,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
     {
-        hide(qsg_inv);
-        hide(x_seal);
-        hide(x_pre);
         proof {
             self.s.lemma_wf();
             lemma_ledger_transmit(self.s.mem_len(), self.mem_len());
@@ -623,6 +615,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::told::lemma_told_of(v0, self.view());
             crate::talked::lemma_quiet_pump(v0.h3s, m, self.view().h3s, ev@);
             crate::cids::lemma_reset_ended(v0.h3s.conn, m, self.view().h3s, ev@);
+            crate::ended::lemma_left_pump(m, self.view().h3s, Seq::empty(), ev@);
+            reveal(qs_left_kept);
             assert(qs_ensures_on_reset_candidate(v0, self.view(), tail@, now, Seq::empty(), ev@));
             assert(conn_step_on_reset_candidate(v0.h3s.conn, m.conn, tail@, now) && h3s_conn_only(v0.h3s, m)
                 && h3s_step_pump(m, self.view().h3s, Seq::empty(), ev@));
@@ -796,7 +790,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// A Closed connection's CRYPTO stores and its Initial and Handshake send contexts to their teardown slots
-    /// (`crypto_drop`, then `discard_closed`), then the key sync. A no-op on the connection unless Closed.
+    /// (`crypto_drop`, then `discard_closed`), then the key sync. A no-op unless Closed.
     #[verifier::spinoff_prover]
     pub fn retire(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -829,12 +823,19 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             proof {
                 lemma_crypto_kept_trans(self.s.view().conn, c1, v0.h3s.conn);
                 quic::conn::lemma_cids_by_trans(v0.h3s.conn, c1, self.s.view().conn, Seq::empty());
+                if v0.h3s.conn.v_closed_retired() {
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(v0.h3s.conn);
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(c1);
+                    crate::ended::lemma_swept_same(v0, SpecQuicServer { h3s: self.s.view(), ..v0 });
+                }
             }
         } else {
             proof {
                 lemma_keeps_later_refl(v0.h3s.conn);
                 lemma_keeps_later_crypto_kept(v0.h3s.conn, v0.h3s.conn);
+                assert(qs_ensures_retire_closed(v0, v0));
             }
+            return;
         }
         let ghost c2 = self.s.view().conn;
         proof {
@@ -845,8 +846,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(c2.v_phase_spec() == v0.h3s.conn.v_phase_spec());
             assert(self.s.view().h3 == v0.h3s.h3);
         }
+        let ghost h2 = self.s.view();
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
+            assert(self.view().h3s == h2);
             assert(qs_ensures_retire_closed(v0, self.view()));
             assert(self.view().h3s.conn.paths == v0.h3s.conn.paths);
         }

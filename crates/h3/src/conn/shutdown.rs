@@ -4,12 +4,37 @@ use byteq::budget::{tick, Budget};
 
 verus! {
 
+/// `send_goaway_b`: the GOAWAY frames sent and the ids' order with one more (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_goaways_push(g0: Seq<u64>, id: u64)
+    requires
+        forall|i: int, j: int| 0 <= i < j < g0.len() ==> g0[j] <= g0[i],
+        g0.len() > 0 ==> id <= g0.last(),
+    ensures
+        goaway_frames(g0.push(id)) == goaway_frames(g0) + spec_frame_bytes(FRAME_GOAWAY, spec_varint(id)),
+        forall|i: int, j: int| 0 <= i < j < g0.push(id).len() ==> g0.push(id)[j] <= g0.push(id)[i],
+        g0.push(id).take(g0.len() as int) == g0,
+{
+    let g1 = g0.push(id);
+    assert(g1.drop_last() =~= g0);
+    assert forall|i: int, j: int| 0 <= i < j < g1.len() implies g1[j] <= g1[i] by {
+        if j < g0.len() {
+            assert(g0[j] <= g0[i]);
+        } else if i < g0.len() - 1 {
+            assert(g0[g0.len() - 1] <= g0[i]);
+        }
+    }
+    assert(g1.take(g0.len() as int) =~= g0);
+}
+
 impl H3Conn {
 
     /// `shutdown`'s ensures over the one fresh output buffer `shutdown_b` returns.
     pub open spec fn shutdown_ensures_b(old: H3Conn, new: H3Conn, new_out: Seq<Output>) -> bool {
         &&& step(old, new, Seq::<Output>::empty(), new_out)
         &&& new.closed() == old.closed()
+        // A closed connection is left as it is.
+        &&& old.closed() ==> new == old
         &&& frame(old, new, None::<u64>)
         &&& new.peer_max_field_section() == old.peer_max_field_section()
         &&& !old.closed() && goaway_id(old.highest_accepted(), old.goaways())
@@ -62,6 +87,7 @@ impl H3Conn {
             final(out).cap() == old(out).cap(),
             step(*old(self), *final(self), old(out)@, final(out)@),
             final(self).closed() == old(self).closed(),
+            old(self).closed() ==> *final(self) == *old(self),
             frame(*old(self), *final(self), None::<u64>),
             final(self).peer_max_field_section() == old(self).peer_max_field_section(),
             !old(self).closed() && goaway_id(old(self).highest_accepted(), old(self).goaways())
@@ -104,6 +130,7 @@ impl H3Conn {
     }
 
     /// `send_goaway` on the Budget API, into a buffer with room for its one output.
+    #[verifier::spinoff_prover]
     fn send_goaway_b(&mut self, id: u64, out: &mut CapVec<Output>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -148,17 +175,8 @@ impl H3Conn {
             lemma_writes_one(w@, 3);
             let g0 = self.goaways@;
             let g1 = g0.push(id);
-            assert(g1.drop_last() =~= g0);
-            assert(goaway_frames(g1) == goaway_frames(g0) + data@);
+            lemma_goaways_push(g0, id);
             assert(ctrl_preamble() + goaway_frames(g0) + data@ =~= ctrl_preamble() + goaway_frames(g1));
-            assert forall|i: int, j: int| 0 <= i < j < g1.len() implies g1[j] <= g1[i] by {
-                if j < g0.len() {
-                    assert(g0[j] <= g0[i]);
-                } else if i < g0.len() - 1 {
-                    assert(g0[g0.len() - 1] <= g0[i]);
-                }
-            }
-            assert(g1.take(g0.len() as int) =~= g0);
         }
         self.goaway = Some(id);
         self.goaways = Ghost(self.goaways@.push(id));

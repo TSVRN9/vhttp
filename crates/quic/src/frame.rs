@@ -860,7 +860,6 @@ proof fn lemma_two_varints_rt(x: u64, y: u64, rest: Seq<u8>)
             &&& rfc_vint(body + rest, spec_varint(x).len() as int) == Some((y, body.len() as int))
         }),
 {
-    hide(rfc_varint_decode);
     let (vx, vy) = (spec_varint(x), spec_varint(y));
     let b = vx + vy + rest;
     assert(b =~= vx + (vy + rest));

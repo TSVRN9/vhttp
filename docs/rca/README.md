@@ -31,6 +31,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 
 ## Files
 
+- `2026-12-22-seed-drift-after-merge.md`: three batches red on a seed in fns nobody had edited; the seed gate now names the fns a merge may push over (C11).
 - `2026-12-22-pto-beside-loss-time.md`: a PTO was armed and fired beside another packet number space's loss time; the timer is specified over all spaces from RFC 9002 A.8 and A.9 (C20).
 - `2026-12-22-pto-without-room.md`: a PTO was armed, fired and backed off when the anti-amplification budget had no room for a probe (C20).
 - `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
@@ -104,3 +105,9 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-evidence-off-history.md`: four carryover rows were closed on a commit of an unmerged local branch; carryovers.py now requires `commit:` evidence to be an ancestor of HEAD (C3).
 - `2026-12-22-llvm-suffix-digests.md`: ct-binary listed imported anonymous constants under LLVM's `.llvm.<module hash>` suffix, which moves with any line of crypto's source; the `I` lines now hold the constant's content (C13).
 - `2026-12-22-shellcheck.md`: the gates asked `/bin/sh` for `pipefail`, a `for x in $(cmd)` hid cmd's failure in two gates, and a check passed when it could read no script; one shell (`#!/bin/bash --posix`) and ShellCheck, both in lint-scripts.sh (C4).
+- `2026-12-22-citations-deleted-with-code.md`: deleting an unshipped fn took the only citations of 15 RFC 8446 MUSTs with it, and prepush.sh did not run duvet; it does now, and the citations stand in the shipped flight (C4).
+- `2026-12-22-steps-pinned-not-in-prepush.md`: two exec splits in crypto, made for the rlimit, took more steps than `expected-steps.txt` pins, and prepush.sh did not run ct-check; it does now, and the splits are proof fns (C4).
+- `2026-12-23-proved-of-unshipped-code.md`: 124 of 526 `proved:` items in requirements.md named exec fns the server never runs; proof_callers.py now fails on one, and the rows name the shipped fns (C4).
+- `2026-12-23-test-port-race.md`: the os tests named the server a port that another test's socket could take first; the helper now waits until the server itself holds it and tries another port otherwise (C19).
+- `2026-12-22-turn-starves.md`: a due timer took the whole turn, so a timer due on every turn starved the backlog and the socket, and earliest-first starved a timer; each wait now has a bound proved over the run (C35, new).
+- `2026-12-22-schedule-invented-views.md`: the first `turns_fair` bound its views by an `exists` alone, so made-up views met it; they are now those of `server_ok`'s run (C28's shape).

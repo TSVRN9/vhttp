@@ -462,39 +462,42 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(c3);
             lemma_unfold_v_events_spec(c0);
             let v4 = self.view();
-            reveal(h3s_step_pump);
-            assert(v4.reset_ids == v0.reset_ids);
-            assert((v4.v_conn_spec().rs is Some) == (v0.v_conn_spec().rs is Some));
-            assert(v4.v_conn_spec().v_out_log() == v0.v_conn_spec().v_out_log());
-            assert(app_grew(Seq::empty(), app@));
-            assert(!v4.v_started_spec() ==> v4.v_h3_spec() == v0.v_h3_spec()
-                && v4.v_conn_spec().v_events_spec() == v0.v_conn_spec().v_events_spec());
-            assert(!v0.v_started_spec() && !(v0.v_conn_spec().v_live(PacketKind::OneRtt)
-                && v0.v_conn_spec().v_phase_spec() is Open) ==> !v4.v_started_spec());
-            assert(v0.v_started_spec() ==> v4.v_started_spec());
-            assert(v4.v_started_spec() ==> v4.v_conn_spec().v_events_spec().len() == 0);
-            assert(v0.v_started_spec() ==> v_fed(
-                v0.v_h3_spec(),
-                event_views(v0.v_conn_spec().v_events_spec()),
-                v4.v_h3_spec(),
-            ));
-            if !v0.started && v4.started {
-                assert(h1.v_ctrl_bytes() == ctrl_preamble());
-                assert(v_fed(h1, event_views(c0.v_events_spec()), v4.h3));
+            assert(h3s_step_pump(v0, v4, Seq::empty(), app@)) by {
+                reveal(h3s_step_pump);
+                assert(v4.reset_ids == v0.reset_ids);
+                assert((v4.v_conn_spec().rs is Some) == (v0.v_conn_spec().rs is Some));
+                assert(v4.v_conn_spec().v_out_log() == v0.v_conn_spec().v_out_log());
+                assert(app_grew(Seq::empty(), app@));
+                assert(!v4.v_started_spec() ==> v4.v_h3_spec() == v0.v_h3_spec()
+                    && v4.v_conn_spec().v_events_spec() == v0.v_conn_spec().v_events_spec());
+                assert(!v0.v_started_spec() && !(v0.v_conn_spec().v_live(PacketKind::OneRtt)
+                    && v0.v_conn_spec().v_phase_spec() is Open) ==> !v4.v_started_spec());
+                assert(v0.v_started_spec() ==> v4.v_started_spec());
+                assert(v4.v_started_spec() ==> v4.v_conn_spec().v_events_spec().len() == 0);
+                assert(v0.v_started_spec() ==> v_fed(
+                    v0.v_h3_spec(),
+                    event_views(v0.v_conn_spec().v_events_spec()),
+                    v4.v_h3_spec(),
+                ));
+                if !v0.started && v4.started {
+                    assert(h1.v_ctrl_bytes() == ctrl_preamble());
+                    assert(v_fed(h1, event_views(c0.v_events_spec()), v4.h3));
+                }
+                assert(h3s_ensures_pump(v0, v4, Seq::empty(), app@));
             }
-            assert(h3s_ensures_pump(v0, v4, Seq::empty(), app@));
-            if !v4.started {
-                // Not started: no poll, and flush keeps the lifecycle, so the phase and close are start_h3's.
-                assert(c3 == c1);
-                lemma_unfold_v_phase_spec(c4);
-                lemma_unfold_v_phase_spec(c1);
-                lemma_unfold_v_close_spec(c4);
-                lemma_unfold_v_close_spec(c1);
-                if !cl {
-                    assert(c1 == c0);
+            assert(h3s_start_ok(v0, v4)) by {
+                if !v4.started {
+                    // Not started: no poll, and flush keeps the lifecycle, so the phase and close are start_h3's.
+                    assert(c3 == c1);
+                    lemma_unfold_v_phase_spec(c4);
+                    lemma_unfold_v_phase_spec(c1);
+                    lemma_unfold_v_close_spec(c4);
+                    lemma_unfold_v_close_spec(c1);
+                    if !cl {
+                        assert(c1 == c0);
+                    }
                 }
             }
-            assert(h3s_start_ok(v0, v4));
         }
         app
     }

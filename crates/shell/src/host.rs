@@ -4,7 +4,7 @@
 use byteq::wipe::*;
 use vstd::prelude::*;
 
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, RAND_DRAW, RAND_POOL};
 use crate::server::{Server, ServerConfig};
 use crate::sockaddr::*;
 use crate::sys::*;
@@ -19,7 +19,9 @@ use crate::theorem::{server_ok, server_ok_run, Ev, SpecConfig, SpecServer, Unit}
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::fair::{asks_of, backlog_served, lemma_run_in, placed, run_at, run_in, sched_real, socket_asked, woven, Run};
+use crate::fair::{asides_apart, asks_of, backlog_served, lemma_apart_new, lemma_run_in, placed, run_at, run_in, sched_real, socket_asked, theorem_timers, timers_looked, woven, Run};
+#[cfg(verus_keep_ghost)]
+use crate::waits::{few_asides, no_wait_over, theorem_few_asides, theorem_waits};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
@@ -250,11 +252,18 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 /// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`). Every wait of `l` is
 /// that of the turn it was made in (`asks_of`, `placed`): one that could block, only with an empty backlog, no
 /// request owed an answer (clause E2) and no timer due; none past a connection's timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock, but for a turn
-/// that drew no fresh connection IDs, sent `MAX_POLLS` datagrams or read the clock's last value (`wake::woke_ok`). Among the
-/// turns with none due, a connection waits in the backlog no longer than its place there says (`backlog_served`, but for a turn
-/// that drew no fresh connection IDs), and of any two one takes a datagram or asks the socket and gets none (`socket_asked`).
-/// Open: turns with a timer due are not counted, so a timer due on every turn puts both off for ever. A turn's label is tied
-/// to the views it goes between, not to each of the run's units between them, so units with no event can be read in or out.
+/// that drew no fresh connection IDs or read the clock's last value (`wake::woke_ok`). A connection
+/// waits in the backlog no longer than its place there says (`backlog_served`, but for a turn that drew no fresh connection
+/// IDs), and of any two turns one takes a datagram or asks the socket and gets none (`socket_asked`), whether or not a timer is
+/// due: both count every turn but one that had a timer due and drew the same connection ID twice (`Src::Timer`).
+/// Of any `MAX_CONNS` turns in a row one looks at each slot's timer, and serves it if it is due (`timers_looked`).
+/// The three as one bound on what any connection waits: 204 turns, and as many more for each bad draw (`waits::no_wait_over`),
+/// with no more asides among them than turns, and one (`waits::few_asides`).
+/// The steps of the run between two views are those of the turn between them: at most one is a datagram's, a backlog step or
+/// a stopping server's; a datagram's or a backlog step is there exactly if the turn's label says so, the backlog step on the
+/// connection named, whose next request it answers if one is due and whose closed slot it drops unless a backlog is left; a stopping server's only in an aside
+/// (`compose::stretch`).
+/// At every view each connection is as a transmit poll left it that found nothing to send, a step of the same run (`flushed`).
 /// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
 pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]
@@ -263,9 +272,10 @@ pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
 
 pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& server_ok_run(h, cfg, run, units) && run.len() > 0
-    &&& run_at(r, run.last(), next) && woven(r, run) && run_in(r, h)
+    &&& run_at(r, run.last(), next) && woven(r, run, units) && run_in(r, h)
     &&& asks_of(r.ts) == asks(l) && placed(r)
-    &&& backlog_served(r) && socket_asked(r)
+    &&& backlog_served(r) && socket_asked(r) && timers_looked(r) && no_wait_over(r) && few_asides(r)
+    &&& crate::dropped::ended_dropped(r)
 }
 
 /// `turns_fair` of a server whose `carried` holds.
@@ -276,14 +286,23 @@ proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
         placed(r),
         asks_of(r.ts) == asks(l),
         backlog_served(r),
+        crate::dropped::ended_dropped(r),
         socket_asked(r),
+        asides_apart(r.ts),
     ensures
         turns_fair(l, v.hist, v.cfg),
 {
+    theorem_few_asides(r);
     lemma_run_in(r, v, next);
+    theorem_timers(r, v, next);
     reveal(sched_real);
     reveal(explained);
-    let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] explained(v, run, units) && woven(r, run);
+    let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] explained(v, run, units) && woven(r, run, units);
+    assert(no_wait_over(r)) by {
+        reveal(run_at);
+        reveal(woven);
+        theorem_waits(r);
+    }
     assert(turns_of(r, next, run, units, l, v.hist, v.cfg));
 }
 
@@ -1176,15 +1195,15 @@ impl<S: Sys> Io for Host<S> {
         micros_x(s, ns)
     }
 
-    /// The pool, `RAND_CHUNK` bytes a call. There is no fallback: without fresh bytes the process ends.
-    fn random(&mut self, out: &mut [u8; RAND_POOL])
+    /// The two pools, `RAND_CHUNK` bytes a call. There is no fallback: without fresh bytes the process ends.
+    fn random(&mut self, out: &mut [u8; RAND_POOL], more: &mut [u8; RAND_POOL])
         ensures
             final(self).t.same(&old(self).t),
             turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
             // the pool is the kernel's bytes, each used once
             exists|got: Strs| #[trigger]
-                random_calls(old(self).t.log(), got) == final(self).t.log() && joined(got).len() >= RAND_POOL && final(out)@
-                    == joined(got).take(RAND_POOL as int),
+                random_calls(old(self).t.log(), got) == final(self).t.log() && joined(got).len() >= RAND_DRAW && final(out)@ + final(more)@
+                    == joined(got).take(RAND_DRAW as int),
             final(self).until == old(self).until,
     {
         broadcast use {group_wire, lemma_asked_more};
@@ -1196,20 +1215,20 @@ impl<S: Sys> Io for Host<S> {
             lemma_turned_refl(l0, sock);
         }
         let mut at: usize = 0;
-        while at < RAND_POOL
+        while at < RAND_DRAW
             invariant
-                at <= RAND_POOL,
+                at <= RAND_DRAW,
                 self.t.sock() == sock && self.t.same(&old(self).t),
                 self.until == old(self).until,
                 turned(l0, self.t.log(), sock),
                 self.t.log() == random_calls(l0, got),
                 sends(self.t.log()) == sends(l0) && gets(self.t.log()) == gets(l0),
                 joined(got).len() >= at,
-                at < RAND_POOL ==> joined(got).len() == at,
+                at < RAND_DRAW ==> joined(got).len() == at,
                 joined(got).len() == got.len() * RAND_CHUNK,
-                got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < RAND_POOL,
-                out@.take(at as int) == joined(got).take(at as int),
-            decreases RAND_POOL - at,
+                got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < RAND_DRAW,
+                (out@ + more@).take(at as int) == joined(got).take(at as int),
+            decreases RAND_DRAW - at,
         {
             let mut b = [0u8; RAND_CHUNK];
             let ghost l1 = self.t.log();
@@ -1234,17 +1253,23 @@ impl<S: Sys> Io for Host<S> {
                 assert(joined(got) =~= j0 + b@);
             }
             let mut j: usize = 0;
-            while j < RAND_CHUNK && at < RAND_POOL
+            while j < RAND_CHUNK && at < RAND_DRAW
                 invariant
                     j <= RAND_CHUNK,
-                    at0 < RAND_POOL,
-                    at0 + j == at <= RAND_POOL,
+                    at0 < RAND_DRAW,
+                    at0 + j == at <= RAND_DRAW,
                     j0.len() == at0,
-                    out@.take(at as int) == (j0 + b@).take(at as int),
+                    (out@ + more@).take(at as int) == (j0 + b@).take(at as int),
                 decreases RAND_CHUNK - j,
             {
-                out[at] = b[j];
-                assert(out@.take(at + 1) =~= out@.take(at as int).push(b@[j as int]));
+                let ghost all0 = out@ + more@;
+                if at < RAND_POOL {
+                    out[at] = b[j];
+                } else {
+                    more[at - RAND_POOL] = b[j];
+                }
+                assert(out@ + more@ =~= all0.update(at as int, b@[j as int]));
+                assert((out@ + more@).take(at + 1) =~= all0.take(at as int).push(b@[j as int]));
                 assert((j0 + b@).take(at + 1) =~= (j0 + b@).take(at as int).push(b@[j as int]));
                 at += 1;
                 j += 1;
@@ -1256,7 +1281,7 @@ impl<S: Sys> Io for Host<S> {
         proof {
             assert(got.len() == DRAWS);
             lemma_pools_drawn(l0, got);
-            assert(out@ =~= out@.take(RAND_POOL as int));
+            assert(out@ + more@ =~= (out@ + more@).take(RAND_DRAW as int));
         }
     }
 
@@ -1458,6 +1483,9 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
         Ok(s) => {
             let mut io = Host { t: io.t.loaded(), until: io.until };
             let ghost cfg = s.cfg_spec();
+            proof {
+                lemma_apart_new(s.view(), s.next_spec());
+            }
             let end = crate::run(s, &mut io);
             let l = io.t.history();
             proof {

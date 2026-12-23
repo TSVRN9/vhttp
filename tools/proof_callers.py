@@ -25,8 +25,12 @@ that impl and the declaration, not the other impls. Fails if:
   - a proof fn is reached from no root even with every exec fn a root (a closed group, printed whole: no list excuses it);
   - a proof fn only exec fns that do not ship reach is not named in tools/proof-unshipped.txt (`KEY` a line: found when this check
     came, 2026-12-22, carryover cl-proof-unshipped, reported and not failing), or a line there names one that is reached now, or no proof fn;
+  - a `proved:` item of docs/requirements.md names an exec fn that does not ship and is not in tools/proved-unshipped.txt (what is
+    proved of code nobody runs says nothing of the server: docs/rca/2026-12-23-proved-of-unshipped-code.md), or a line there names one
+    that ships now or that no row cites;
   - a listed key has a caller now, or names no proof fn, or names more than one, or is listed twice, or has no reason;
-  - tools/proof-uncalled.txt has more than MAX_UNCALLED lines, or tools/proof-unshipped.txt more than MAX_UNSHIPPED (lower
+  - tools/proof-uncalled.txt has more than MAX_UNCALLED lines, or tools/proof-unshipped.txt more than MAX_UNSHIPPED, or
+    tools/proved-unshipped.txt more than MAX_PROVED (lower
     it in the commit that deletes lines; raise it only with the lines that need it, for review).
 KEY is `crate::name`, or `crate::module::path::name` (`..::Type::name`, `..::<Type as Trait>::name` in an impl) when the
 crate has more than one proof fn of that name. Limits (carryover sc-proof-uncalled): cfg attributes are not read; an exec fn
@@ -47,6 +51,8 @@ import rust_names  # noqa: E402
 MAX_UNCALLED = 83  # lower this in the commit that deletes lines
 MAX_UNSHIPPED = 212  # the same for tools/proof-unshipped.txt
 LIST, HELD = 'tools/proof-uncalled.txt', 'tools/proof-unshipped.txt'
+MAX_PROVED = 17  # the same for tools/proved-unshipped.txt
+PROVED = 'tools/proved-unshipped.txt'
 GHOST = re.compile(r'\b(?:spec|uninterp|axiom)\b')
 
 
@@ -158,13 +164,27 @@ class Graph:
         start |= {d.path for d in tree.defs if d.path in self.exec and d.name in ids}
         return self.reach(start | outside) & self.exec
 
+    def text(self, rel):
+        try:
+            return open(os.path.join(self.root, rel), encoding='utf-8').read()
+        except FileNotFoundError:
+            return ''   # a fixture; the other gates fail a tree without them
+
+    def proved_unshipped(self):
+        """{name: line numbers} of the `proved:` items of docs/requirements.md that name exec fns, none of which ships."""
+        res = {}
+        for n, l in enumerate(self.text('docs/requirements.md').split('\n'), 1):
+            for x in re.findall(r'\bproved:([\w:,]+)', l) if l.startswith('|') else ():
+                for f in x.split(','):
+                    hit = [p for p in self.exec if ('::' + p).endswith('::' + f)]
+                    # a trait's fn ships with any impl of it: the impl has the declaration's ensures
+                    if hit and not self.shipped & (set(hit) | {i for p in hit for i in self.impls.get(p, ())}):
+                        res.setdefault(f, []).append(n)
+        return res
+
     def cited(self):
         """The proof fns TRUSTED.md, docs/requirements.md and docs/carryovers.tsv cite as closing evidence."""
-        def text(rel):
-            try:
-                return open(os.path.join(self.root, rel), encoding='utf-8').read()
-            except FileNotFoundError:
-                return ''   # a fixture; the other gates fail a tree without them
+        text = self.text
         names = set(re.findall(r'`((?:\w+::)*\w+)(?:\(\))?`', text('TRUSTED.md')))
         for x in re.findall(r'\bproved:([\w:,]+)', text('docs/requirements.md')):
             names |= set(x.split(','))
@@ -271,6 +291,15 @@ def main(argv):
     for top, ks in g.holders({g.key[k] for k in new}):
         bad.append('%s: only exec fns that do not ship use %s (%s): call it from what ships, or delete it' % (
             ', '.join(ks), 'it' if len(ks) == 1 else 'them', ', '.join(top[:3])))
+    old = {l.strip(): n for n, l in enumerate(g.text(PROVED).split('\n'), 1) if l.strip() and not l.startswith('#')}
+    now = g.proved_unshipped()
+    for f in sorted(set(now) - set(old)):
+        bad.append('docs/requirements.md:%s: proved:%s is an exec fn that does not ship: name the shipped fn whose ensures says it'
+                   % (','.join(map(str, now[f][:4])), f))
+    for f in sorted(set(old) - set(now)):
+        bad.append('%s:%d: no row cites %s as an unshipped fn any more (delete the line, lower MAX_PROVED)' % (PROVED, old[f], f))
+    if len(old) > MAX_PROVED:
+        bad.append('%s has %d lines, more than MAX_PROVED = %d' % (PROVED, len(old), MAX_PROVED))
     if len(listed) > MAX_UNCALLED:
         bad.append('tools/proof-uncalled.txt has %d lines, more than MAX_UNCALLED = %d' % (len(listed), MAX_UNCALLED))
     if len(held) > MAX_UNSHIPPED:
@@ -280,6 +309,8 @@ def main(argv):
     print('proof-callers: ok (%d proof fns, %d listed uncalled)' % (len(g.key), len(listed)))
     if held:
         print('proof-callers: not failing, open: %d proof fns only unshipped exec fns use (%s; --unshipped groups them)' % (len(held), HELD))
+    if old:
+        print('proof-callers: not failing, open: %d names of unshipped exec fns are cited by proved: (%s)' % (len(old), PROVED))
 
 
 if __name__ == '__main__':

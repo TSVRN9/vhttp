@@ -916,6 +916,38 @@ proof fn lemma_tail_buf(m: Seq<u8>, nb: int, r: int, buf: Seq<u8>, n: int, bits:
     lemma_i2osp_be8(bits);
 }
 
+/// `lemma_tail_buf` from `sha256_cat`'s nine writes to the copied tail `b` (split from it for the rlimit, in proof
+/// code: the exec steps are pinned).
+#[verifier::spinoff_prover]
+proof fn lemma_tail_lay(prefix: Seq<u8>, msg: Seq<u8>, nb: int, off: int, r: int, b: Seq<u8>, buf: Seq<u8>, n: int, bits: u64)
+    requires
+        0 <= nb,
+        0 <= off,
+        0 <= r < 64,
+        msg.len() == off + r,
+        prefix.len() + off == 64 * nb,
+        n == if r < 56 {
+            64int
+        } else {
+            128int
+        },
+        bits as nat == (prefix.len() + msg.len()) * 8,
+        b.len() == 128,
+        forall|j: int| 0 <= j < r ==> b[j] == msg[off + j],
+        forall|j: int| r <= j < 128 ==> b[j] == 0u8,
+        buf == b.update(r, 0x80u8).update(n - 8, (bits >> 56) as u8).update(n - 7, (bits >> 48) as u8).update(
+            n - 6, (bits >> 40) as u8).update(n - 5, (bits >> 32) as u8).update(n - 4, (bits >> 24) as u8).update(
+            n - 3, (bits >> 16) as u8).update(n - 2, (bits >> 8) as u8).update(n - 1, bits as u8),
+    ensures
+        sha256_pad(prefix + msg).skip(64 * nb) == buf.take(n),
+{
+    let m = prefix + msg;
+    assert forall|j: int| 0 <= j < r implies buf[j] == m[64 * nb + j] by {
+        assert(b[j] == msg[off + j]);
+    }
+    lemma_tail_buf(m, nb, r, buf, n, bits);
+}
+
 /// The blocks of the final buffer's first n bytes: one compress (n = 64) or two (n = 128).
 proof fn lemma_tail_blocks(h: Seq<u32>, buf: Seq<u8>, n: int)
     requires
@@ -1019,9 +1051,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
 {
     // Keeps Z3 from unfolding the 64-round sha256_compress body, which only compress's ensures needs.
     hide(sha256_compress);
-    // Likewise sha256_pad's Seq concatenations: the lemmas state what the body needs. Without this the
-    // query cost swings past --rlimit 4 when an unrelated change reorders the crate's SMT context.
-    hide(sha256_pad);
+    // One hide only: a second one costs more than sha256_pad's body does (5.1M against 4.6M on five seeds).
     let ghost m = prefix@ + msg@;
     let ghost pad = sha256_pad(m);
     let ghost target = sha256_blocks(SHA256_H0@, pad);
@@ -1102,6 +1132,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
             work = work + 1;
         }
     }
+    let ghost b1 = buf@;
     buf[r] = 0x80;
     let n: usize = if r < 56 {
         64
@@ -1118,8 +1149,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
     buf[n - 2] = (bits >> 8) as u8;
     buf[n - 1] = bits as u8;
     proof {
-        assert(bits as nat == 8 * m.len());
-        lemma_tail_buf(m, nb, r as int, buf@, n as int, bits);
+        lemma_tail_lay(prefix@, msg@, nb, off as int, r as int, b1, buf@, n as int, bits);
     }
     let ghost h0 = h@;
     proof {

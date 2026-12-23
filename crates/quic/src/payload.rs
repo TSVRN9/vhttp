@@ -209,7 +209,25 @@ pub open spec fn prepend(acc: Seq<SpecFrame>, r: Result<Seq<SpecFrame>, u64>) ->
 // Proofs
 // =============================================================================
 
+/// A frame's type reads back in front of its body, and the body is what follows it (split from `lemma_frame_step` for the
+/// rlimit: here the frame's codec is out of sight).
+#[verifier::spinoff_prover]
+proof fn lemma_type_step(ty: u64, body: Seq<u8>, tail: Seq<u8>)
+    requires
+        ty <= FRAME_HANDSHAKE_DONE,
+    ensures
+        rfc_frame_type(spec_varint(ty) + body + tail) == Ok::<(u64, nat), u64>((ty, spec_varint(ty).len())),
+        (spec_varint(ty) + body + tail).skip(spec_varint(ty).len() as int) == body + tail,
+{
+    let c = spec_varint(ty) + body + tail;
+    assert(c =~= spec_varint(ty) + (body + tail));
+    theorem_serialize_matches_rfc(ty);
+    lemma_skip0(c);
+    lemma_varint_at(c, 0, ty, body + tail);
+}
+
 /// One frame written in front of `tail` reads back: its type, then its body.
+#[verifier::spinoff_prover]
 proof fn lemma_frame_step(f: SpecFrame, tail: Seq<u8>, k: PacketKind)
     requires
         frame_wf(f),
@@ -228,19 +246,8 @@ proof fn lemma_frame_step(f: SpecFrame, tail: Seq<u8>, k: PacketKind)
             )
         }),
 {
-    // Each fact about the type comes from `lemma_varint_at`, and the body's from the frame
-    // round trip; unfolding the decoder or the frame codec only adds noise.
-    hide(rfc_varint_decode);
-    hide(rfc_frame_body);
-    hide(spec_frame_body);
-    hide(spec_frame_type);
-    hide(frame_wf);
-    let ty = spec_frame_type(f);
-    let c = spec_frame_bytes(f) + tail;
-    assert(c =~= spec_varint(ty) + (spec_frame_body(f) + tail));
-    theorem_serialize_matches_rfc(ty);
-    lemma_skip0(c);
-    lemma_varint_at(c, 0, ty, spec_frame_body(f) + tail);
+    assert(spec_frame_type(f) <= FRAME_HANDSHAKE_DONE);
+    lemma_type_step(spec_frame_type(f), spec_frame_body(f), tail);
     theorem_frame_roundtrip(f, tail);
 }
 
@@ -321,9 +328,6 @@ proof fn lemma_frames_received(b: Seq<u8>, p: int, k: PacketKind)
         0
     }),
 {
-    hide(rfc_frame_body);
-    hide(frame_wf);
-    hide(spec_frame_type);
     if p < b.len() {
         let c = b.skip(p);
         lemma_decode_len_bounds(c);
@@ -741,6 +745,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
 /// each one permitted in that packet type.
 // `k` is read only by `requires`, which a plain `cargo build` erases.
 #[allow(unused_variables)]
+#[verifier::spinoff_prover]
 pub fn serialize_payload(frames: &[Frame], k: PacketKind, out: &mut Vec<u8>)
     requires
         frames.len() >= 1,

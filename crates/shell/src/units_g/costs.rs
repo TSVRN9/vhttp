@@ -61,7 +61,7 @@ pub open spec fn x_tm() -> nat {
 }
 
 /// The tail's calls (`tail::tail`): the CID poll and its route operations, the request getter (C34) and
-/// `RESP_PER_UNIT` responses, the Closed check and the retire.
+/// `RESP_PER_UNIT` responses, and the two retires.
 pub open spec fn x_tail() -> nat {
     RESP_PER_UNIT as nat * (c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
         * x_rt() + 3 * x_q(0)

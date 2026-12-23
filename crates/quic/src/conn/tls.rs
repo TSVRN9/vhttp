@@ -65,7 +65,6 @@ impl Connection {
             b.crypto_backlog() + n == a.crypto_backlog(),
             b.pend == a.pend,
     {
-        hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
@@ -333,7 +332,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -384,6 +383,7 @@ impl Connection {
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
             Connection::streams_opened(*old(self), *final(self)),
+            !(old(self).phase_spec() is Open) ==> final(self).streams == old(self).streams,
     {
         if now > self.now {
             proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -436,7 +436,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -582,7 +582,7 @@ impl Connection {
         let r_rk = {
             self.discard_closed_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, Seq::empty()); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, Seq::empty()); }
         r_rk
     }
 
@@ -609,7 +609,7 @@ impl Connection {
             self.crypto_read_body_b(level, max, out, Tracked(bud))
         };
         proof {
-            lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
+            lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
             super::bridge::lemma_bridge_phase_spec();
             super::bridge::lemma_bridge_close_spec();
         }
@@ -650,7 +650,7 @@ impl Connection {
                 Connection::lemma_rec_step_w(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -672,7 +672,7 @@ impl Connection {
             self.free_teardown_body_b(Tracked(bud))
         };
         proof {
-            lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
+            lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
             super::bridge::lemma_step_free_teardown(o_rk, *self, Ghost(0));
         }
         r_rk
@@ -714,7 +714,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); }
         r_rk
     }
 
@@ -760,6 +760,7 @@ impl Connection {
             // received history kept (`retire_one_rtt`).
             old(self).phase_spec() is Closed ==> final(self).streams_view() is None && final(self).events_spec().len() == 0
                 && final(self).recv(PacketKind::OneRtt).range_count() == 0,
+            old(self).phase_spec() is Closed && old(self).closed_retired() ==> final(self).cid_updates == old(self).cid_updates,
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::pns_kept(*final(self), *old(self)),
@@ -821,8 +822,6 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
-        hide(crate::reassembly::rfc_received);
-        hide(crate::reassembly::rfc_contiguous);
         let ghost o_rk = *self;
         let r_rk = {
             proof { reveal(parts::wf_parts); }
@@ -848,7 +847,7 @@ impl Connection {
                 }
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -896,9 +895,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             Connection::rs_kept(*old(self), *final(self)),
     {
-        // The bound needs only `lemma_wf`; unfolded, these make a missing fact an rlimit failure.
-        hide(crate::reassembly::rfc_received);
-        hide(crate::reassembly::rfc_contiguous);
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
                 reveal(Connection::read_same);
@@ -1054,6 +1050,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= c_bstep(),
             Connection::streams_delivered(*old(self), *final(self)),
+            old(self).streams is None ==> final(self).streams is None && final(self).events == old(self).events,
             Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
@@ -1110,6 +1107,7 @@ impl Connection {
             old(self).stream_backlog() ==> final(self).rx_measure() < old(self).rx_measure(),
             old(bud).n() - final(bud).n() <= c_dsome(),
             Connection::streams_delivered(*old(self), *final(self)),
+            old(self).streams is None ==> final(self).streams is None && final(self).events == old(self).events,
             // QS-G (G9): the events queued weigh at most the pump's budget plus one.
             Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
             Connection::rs_kept(*old(self), *final(self)),
@@ -1486,6 +1484,7 @@ impl Connection {
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
+            Connection::ended_less(*old(self), *final(self)),
             // §8.1: an open, not yet complete connection whose ALPN is not `h3` closes with 0x0178.
             old(self).phase_spec() is Open && !old(self).live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
                 ==> final(self).phase_spec() is Closing
@@ -1522,6 +1521,7 @@ impl Connection {
         if !matches!(self.lc.phase(), Phase::Open) || self.complete {
             proof {
                 reveal(crate::crx::crx_ok);
+                Connection::lemma_retired_same(*old(self), *self);
             }
             return;
         }
@@ -1755,7 +1755,7 @@ impl Connection {
             self.crypto_write_body_b(level, data, Tracked(bud))
         };
         proof {
-            lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
+            lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
             super::bridge::lemma_bridge_phase_spec();
             super::bridge::lemma_bridge_close_spec();
         }

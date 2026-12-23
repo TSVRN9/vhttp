@@ -192,6 +192,7 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     lemma_sat_crypto(zc);
     super::trans::lemma_v_pto_pos(z);
     super::trans::lemma_v_pto_pos(zc);
+    reveal(crate::conn::conn_left_ok);
 }
 
 /// A datagram that records no packet, adds no path, discards no space and validates no path but the handshake's, and
@@ -684,9 +685,12 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.paths.paths.ids().len() > 0,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
+        // A Closed witness holds no recovery (RFC 9000 §10.2, `conn_left_ok`).
+        z.lc.lc.phase_spec() is Closed ==> z.rs is None,
     ensures
         conn_inv(z),
 {
+    reveal(crate::conn::conn_left_ok);
     reveal(crate::api::recovery::burst_ok);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
@@ -1179,26 +1183,20 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     assert(crate::conn::conn_rec_kept(zo, zs));
 }
 
-/// The stream ops after the datagram: release, the events polled, one backlog step, an empty write, a reset and a
-/// STOP_SENDING.
-proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
+/// The stream ops after the datagram: the release, the events polled, one backlog step (in two for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_step_stream_release(w.zs, w.zr, 0),
         conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec()),
         conn_step_backlog_step(w.ze, w.zb),
-        conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0)),
-        conn_step_stream_reset(w.zw, w.zt, 0, 0),
-        conn_step_stream_stop_sending(w.zt, w.zu, 0, 0),
 {
     reveal(crate::api::recovery::burst_ok);
     lemma_sat_open_limits(w, p);
     lemma_sat_crypto(w.zs);
     crate::conn::lemma_rec_kept_same(w.zr, w.ze);
-    crate::conn::lemma_rec_kept_same(w.zb, w.zw);
-    crate::conn::lemma_rec_kept_same(w.zw, w.zt);
-    crate::conn::lemma_rec_kept_same(w.zt, w.zu);
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::conn::conn_rec_kept);
     assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
@@ -1206,6 +1204,26 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
     super::unfold::lemma_unfold_v_done_state(w.ze);
     super::unfold::lemma_unfold_v_done_state(w.zb);
     reveal(done_rec_to);
+    let eb = p.evb;
+    assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
+    assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
+}
+
+/// The stream ops after those: an empty write, a reset and a STOP_SENDING.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_app_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0)),
+        conn_step_stream_reset(w.zw, w.zt, 0, 0),
+        conn_step_stream_stop_sending(w.zt, w.zu, 0, 0),
+{
+    reveal(crate::api::recovery::burst_ok);
+    lemma_sat_open_limits(w, p);
+    crate::conn::lemma_rec_kept_same(w.zb, w.zw);
+    crate::conn::lemma_rec_kept_same(w.zw, w.zt);
+    crate::conn::lemma_rec_kept_same(w.zt, w.zu);
     let eb = p.evb;
     assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
@@ -1243,7 +1261,8 @@ proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_hs(w, p);
     lemma_sat_open_dgram(w, p);
     lemma_sat_open_send(w, p);
-    lemma_sat_open_app(w, p);
+    lemma_sat_open_app_a(w, p);
+    lemma_sat_open_app_b(w, p);
     lemma_sat_open_close(w, p);
     reveal(conn_sat_open_trace);
 }

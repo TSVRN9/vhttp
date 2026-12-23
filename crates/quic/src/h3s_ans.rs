@@ -837,19 +837,6 @@ proof fn lemma_resp_state(
     reveal(one_response_f);
 }
 
-/// `lemma_resp_state` for a body piece.
-proof fn lemma_body_state(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<h3::conn::Output>, r: Result<(), ()>)
-    requires
-        h3_step_send_body(h0, h1, id, data, fin, Seq::empty(), o1, r),
-    ensures
-        h3_writes_only(outs_view(o1), id),
-        r is Err ==> o1.len() == 0,
-        r is Ok ==> !h0.v_closed() && h0.v_req_body_open(id) && !h1.v_req_answerable(id) && (h1.v_req_known(id)
-            && h1.v_req_state(id)->0.send_open ==> h1.v_req_state(id)->0.resp_open),
-{
-    h3::api_spec::h3_codes::lemma_added_empty(o1);
-}
-
 /// The outputs of a call that writes only stream `id` leave the others' `emitted`.
 proof fn lemma_emitted_only(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>, id: u64)
     requires
@@ -919,7 +906,16 @@ pub proof fn lemma_ans_body(
         ans_ok(c, h1, es, Seq::empty(), emitted_after(em, outs_view(o1)), hd),
 {
     hide(h3_step_send_body);
-    lemma_body_state(h0, h1, id, data, fin, o1, r);
+    // `lemma_resp_state` for a body piece
+    assert({
+        &&& h3_writes_only(outs_view(o1), id)
+        &&& r is Err ==> o1.len() == 0
+        &&& r is Ok ==> !h0.v_closed() && h0.v_req_body_open(id) && !h1.v_req_answerable(id) && (h1.v_req_known(id)
+            && h1.v_req_state(id)->0.send_open ==> h1.v_req_state(id)->0.resp_open)
+    }) by {
+        reveal(h3_step_send_body);
+        h3::api_spec::h3_codes::lemma_added_empty(o1);
+    }
     lemma_emitted_only(em, outs_view(o1), id);
     if r is Err {
         lemma_emitted_none(em, outs_view(o1));

@@ -159,8 +159,6 @@ pub proof fn lemma_dispatch(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, ty: u
     ensures
         rfc_req(b + t, ph, acc, f) == dispatch(ty, len, ph, acc, t, f),
 {
-    hide(rfc_headers);
-    hide(rfc_end);
     lemma_frame_header_prefix(b, t);
     assert((b + t).skip(b.len() as int) =~= t);
     assert(b.skip(b.len() as int) =~= Seq::<u8>::empty());

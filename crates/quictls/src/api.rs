@@ -80,6 +80,8 @@ pub open spec fn qs_inv(v: SpecQuicServer) -> bool {
     &&& v_crypto_held_ok(v.v_conn_spec())
     &&& v.keys.len() == 3
     &&& h3s_inv(v.h3s)
+    // h3's tables are within the transport's stream credit (`H3Api`'s own invariant).
+    &&& h3::api::h3_load_ok(v.h3s.h3)
     &&& qs_kp_inv(v)
 }
 
@@ -738,6 +740,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         qs_inv(q),
         pump_step(q, now, r, q, Seq::empty(), (0, 0, 1)),
 {
+    reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
     reveal(pump_step);
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
@@ -757,11 +760,7 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
-    // The walks and the pipeline stay atoms: the lemmas state what this uses of them (rlimit under other seeds).
-    hide(quic::api_spec::p4d_pipe::rfc_open_datagram_kp);
-    hide(quic::protect::rfc_open_datagram);
-    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
-    hide(crate::qsg::kp::kp_moved);
+    // The lemmas state what this uses of the walks and the pipeline.
     let keys = seq![None::<SpecKeyPair>, None, None];
     let c0 = h0.conn;
     let o = rx_of_kp(c0, keys, None, 0, nn, d, now);
@@ -845,6 +844,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         qs_ensures_on_reset_candidate(r.0, r.1, tail, now, Seq::empty(), Seq::empty()),
         qs_reset_step(r.0, tail, now, r.1, Seq::empty()),
 {
+    reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
     let q1 = sat_qs_inv(c1, t);
     let m = sat_h3s_pump(c1);

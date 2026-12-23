@@ -11,7 +11,7 @@ use crate::handler::StaticHandler;
 use crate::theorem::*;
 use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::units::units_inv;
+use crate::units::{cids_drawn, timer_left, units_inv, UnitOut};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::{armed, timers_armed};
 use quic::admission::RetryKey;
@@ -260,6 +260,12 @@ pub proof fn lemma_ring_popped(i0: Seq<u32>, i1: Seq<u32>, c: u32, popped: bool)
     }
     assert(ring_view(m.push(c)) =~= ring_view(m).push(c as u64));
     reveal(crate::fair::ring_grew);
+}
+
+/// What a datagram unit on pool `p` leaves of its slot's timer and of the route table.
+pub open spec fn dgram_end(old: SpecServer, now: u64, r: UnitOut, new: SpecServer, p: Seq<u8>) -> bool {
+    &&& timer_left(old, now, r, new)
+    &&& old.slots.contains_key(r.1@) ==> cids_drawn(old.route, new.route, p, N_RANGES as int)
 }
 
 /// The server's own transport parameters are ones a connection can run with: none is refused for them.

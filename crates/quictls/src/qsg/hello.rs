@@ -90,10 +90,6 @@ proof fn lemma_step_hello(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
         spec_step(cfg, tp, s, m, rand) matches Ok((s2, evs)) ==> no_complete(evs, 0) && (past_hello(s2.phase)
             ==> gives_params(evs, 0)),
 {
-    hide(rfc_client_hello);
-    hide(rfc_negotiate);
-    hide(spec_message_hash);
-    hide(spec_hello_retry_request_bytes);
     if let Ok((s2, evs)) = spec_step(cfg, tp, s, m, rand) {
         let ch = rfc_client_hello(m.skip(4))->Ok_0;
         let hrr = s.phase is HrrSent;

@@ -1528,6 +1528,8 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
+            Connection::ended_less(*old(self), *final(self)),
             Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_phase(*old(self), *final(self)),
@@ -1549,6 +1551,7 @@ impl Connection {
             old(self).lc.phase_spec() is Open && old(self).idle_term() is Some && t >= old(self).idle_term()->0 ==> !(final(self).lc.phase_spec() is Open),
             Connection::rs_kept(*old(self), *final(self)),
     {
+        let ghost o_e5 = *self;
         proof { reveal(Connection::moved_phase); reveal(Connection::moved_dcid); }
         // Step 1: the closing and draining deadlines.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1577,6 +1580,7 @@ impl Connection {
             }
         }
         proof {
+            Connection::lemma_retired_same(o_e5, *self);
         }
     }
 
@@ -2181,6 +2185,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_ended_less(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2) and the streams' step (G1): kept, or closed with no event.
             crate::api_spec::conn_step::frame_on_timeout(old(self).view_spec(), final(self).view_spec()),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -2194,7 +2199,7 @@ impl Connection {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); }
+        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); }
         r_rk
     }
 
@@ -2326,6 +2331,8 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
+            Connection::ended_less(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -2352,15 +2359,16 @@ impl Connection {
             final(self).lc.phase_spec() is Open ==> forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==>
                 final(self).now < expiry(final(self).paths.path(q), r.0),
     {
-        hide(Connection::timed_out);
-        hide(Connection::reverted);
-        hide(Connection::deadline_passed);
         let ghost o = *self;
         if now > self.now {
             self.now = now;
         }
         let ghost s1 = *self;
-        proof { assert(Connection::moved_stamp(o, s1)) by { reveal(Connection::moved_stamp); } }
+        proof {
+            assert(Connection::moved_stamp(o, s1)) by { reveal(Connection::moved_stamp); }
+            Connection::lemma_retired_same(o, s1);
+            assert(Connection::ended_less(o, s1));
+        }
         let t = self.now;
         let pto0 = self.pto();
         self.timeout_phase(t);
@@ -2408,6 +2416,8 @@ impl Connection {
             // A timer is due (or the connection is ending).
             old(self).lc.phase_spec() is Open ==> !old(self).timers_later(if now > old(self).now_spec() { now } else { old(self).now_spec() }),
         ensures
+            // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
+            Connection::ended_less(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -2430,9 +2440,6 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
-        hide(Connection::timed_out);
-        hide(Connection::burst_timed);
-        hide(pto_ran);
         let ghost o = *self;
         let (pto0, Ghost(s2)) = self.timeout_ends(now, Tracked(bud));
         let ghost s5 = *self;
@@ -2516,6 +2523,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_timeout(),
         ensures
+            // An ended connection stays so, with no more left to free (RFC 9000 §10.2).
+            Connection::ended_less(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),

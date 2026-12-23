@@ -10,8 +10,10 @@
 pub mod backlog;
 pub mod compose;
 pub mod cost;
+pub mod dropped;
 pub mod ended;
 pub mod fair;
+pub mod flushed;
 pub mod handler;
 pub mod host;
 pub mod io;
@@ -26,6 +28,7 @@ pub mod taken;
 pub mod theorem;
 pub mod units;
 pub mod units_g;
+pub mod waits;
 pub mod wake;
 pub mod wire;
 
@@ -89,7 +92,10 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         fair::run_at(r.sched(), r.view(), r.next_spec()),
         fair::sched_real(r.sched(), r.view()),
         fair::backlog_served(r.sched()),
+        // clause E5: a connection that has ended is dropped
+        dropped::ended_dropped(r.sched()),
         fair::socket_asked(r.sched()),
+        fair::asides_apart(s0.sched().ts) ==> fair::asides_apart(r.sched().ts),
 {
     let mut s = s0;
     let mut p = Phase::Serve;
@@ -100,10 +106,20 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
             p is Serve || io.asked(),
             s.cfg_spec() == s0.cfg_spec(),
             server::carried(s0, *old(io)) ==> server::carried(s, *io),
+            fair::asides_apart(s0.sched().ts) ==> fair::asides_apart(s.sched().ts),
     {
+        let ghost v0 = s.view();
+        let ghost r0 = s.sched();
         s = server::Server::turn(s, io);
+        let ghost r1 = s.sched();
         proof {
             reveal(theorem::told_kept);
+            if fair::asides_apart(s0.sched().ts) {
+                fair::lemma_asides_apart(r0, r1, r1, units::timer_due(v0, s.now_spec()));
+                assert forall|r2: fair::Run| #[trigger] fair::run_aside(r1, r2) implies fair::asides_apart(r2.ts) by {
+                    fair::lemma_asides_apart(r0, r1, r2, units::timer_due(v0, s.now_spec()));
+                }
+            }
         }
         p = match p {
             Phase::Serve => if io.stopped() {

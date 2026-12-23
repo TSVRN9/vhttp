@@ -241,6 +241,83 @@ pub proof fn lemma_tok_remove(
     }
 }
 
+/// `lemma_tbc_push`'s entries: each of `t2` is at its key's place and is the list's.
+#[verifier::spinoff_prover]
+proof fn lemma_tbc_push_at(
+    t: T3<[u8; 16]>,
+    t2: T3<[u8; 16]>,
+    key: Seq<u8>,
+    s: Seq<(Seq<u8>, ConnId)>,
+    arr: [u8; 16],
+    c: ConnId,
+)
+    requires
+        tbc_idx(t, key, s),
+        find_key(s, arr@) is None,
+        ok3(t2),
+        cnt3(t2) == cnt3(t) + 1,
+        forall|x: u64, y: u64, z: u64| #[trigger] g3(t2, x, y, z) == if x == c && y == tkey(key, arr@).1 && z == tkey(key, arr@).2 {
+            Some(arr)
+        } else {
+            g3(t, x, y, z)
+        },
+        forall|x: u64| #[trigger] c3at(t2, x) == c3at(t, x) + if x == c { 1nat } else { 0 },
+    ensures
+        forall|c2: u64, a: u64, b: u64| #[trigger]
+            g3(t2, c2, a, b) matches Some(arr2) ==> tkey(key, arr2@).1 == a && tkey(key, arr2@).2 == b && find_key(
+                s.push((arr@, c)),
+                arr2@,
+            ) == Some(c2),
+{
+    reveal(tbc_idx);
+    let s2 = s.push((arr@, c));
+    assert forall|c2: u64, a: u64, b: u64| #[trigger]
+        g3(t2, c2, a, b) matches Some(arr2) ==> tkey(key, arr2@).1 == a && tkey(key, arr2@).2 == b && find_key(s2, arr2@) == Some(
+        c2,
+    ) by {
+        if let Some(arr2) = g3(t2, c2, a, b) {
+            lemma_find_push(s, (arr@, c), arr2@);
+            if !(c2 == c && a == tkey(key, arr@).1 && b == tkey(key, arr@).2) {
+                assert(g3(t, c2, a, b) == Some(arr2));
+            }
+        }
+    }
+}
+
+/// `lemma_tbc_push`'s keys: each of the list has its entry in `t2`.
+#[verifier::spinoff_prover]
+proof fn lemma_tbc_push_has(
+    t: T3<[u8; 16]>,
+    t2: T3<[u8; 16]>,
+    key: Seq<u8>,
+    s: Seq<(Seq<u8>, ConnId)>,
+    arr: [u8; 16],
+    c: ConnId,
+)
+    requires
+        tbc_idx(t, key, s),
+        find_key(s, arr@) is None,
+        ok3(t2),
+        cnt3(t2) == cnt3(t) + 1,
+        forall|x: u64, y: u64, z: u64| #[trigger] g3(t2, x, y, z) == if x == c && y == tkey(key, arr@).1 && z == tkey(key, arr@).2 {
+            Some(arr)
+        } else {
+            g3(t, x, y, z)
+        },
+        forall|x: u64| #[trigger] c3at(t2, x) == c3at(t, x) + if x == c { 1nat } else { 0 },
+    ensures
+        forall|c2: u64, x: Seq<u8>| x.len() == 16 && find_key(s.push((arr@, c)), x) == Some(c2) ==> #[trigger] gb(t2, key, c2, x) is Some,
+{
+    reveal(tbc_idx);
+    let s2 = s.push((arr@, c));
+    assert forall|c2: u64, x: Seq<u8>| x.len() == 16 && find_key(s2, x) == Some(c2) implies #[trigger] gb(t2, key, c2, x) is Some by {
+        lemma_find_push(s, (arr@, c), x);
+        if find_key(s, x) is Some {
+            assert(gb(t, key, c2, x) is Some);
+        }
+    }
+}
+
 pub proof fn lemma_tbc_push(
     t: T3<[u8; 16]>,
     t2: T3<[u8; 16]>,
@@ -269,23 +346,8 @@ pub proof fn lemma_tbc_push(
     reveal(set_ok);
     reveal(conns_ok);
     let s2 = s.push((arr@, c));
-    assert forall|c2: u64, a: u64, b: u64| #[trigger]
-        g3(t2, c2, a, b) matches Some(arr2) ==> tkey(key, arr2@).1 == a && tkey(key, arr2@).2 == b && find_key(s2, arr2@) == Some(
-        c2,
-    ) by {
-        if let Some(arr2) = g3(t2, c2, a, b) {
-            lemma_find_push(s, (arr@, c), arr2@);
-            if !(c2 == c && a == tkey(key, arr@).1 && b == tkey(key, arr@).2) {
-                assert(g3(t, c2, a, b) == Some(arr2));
-            }
-        }
-    }
-    assert forall|c2: u64, x: Seq<u8>| x.len() == 16 && find_key(s2, x) == Some(c2) implies #[trigger] gb(t2, key, c2, x) is Some by {
-        lemma_find_push(s, (arr@, c), x);
-        if find_key(s, x) is Some {
-            assert(gb(t, key, c2, x) is Some);
-        }
-    }
+    lemma_tbc_push_at(t, t2, key, s, arr, c);
+    lemma_tbc_push_has(t, t2, key, s, arr, c);
     assert forall|c2: u64| #[trigger] c3at(t2, c2) == count_of(s2, c2) by {
         lemma_count_push(s, (arr@, c), c2);
         assert(c3at(t, c2) == count_of(s, c2));

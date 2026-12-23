@@ -566,11 +566,6 @@ proof fn lemma_keyed_kp_last(p: SpecOutPacket, keys: Seq<Option<SpecKeyPair>>, r
             }
         }),
 {
-    hide(rfc_protect);
-    hide(rfc_protect_kp);
-    hide(rfc_protect_g);
-    hide(protect_ok);
-    hide(out_packet_len);
     if let Some(kp) = keys[space_idx(p.kind)] {
         if p.kind is OneRtt {
             lemma_protect_g(p, r.1.cur.tx, r.1.phase);
@@ -589,10 +584,6 @@ pub proof fn lemma_keyed_kp_le(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyP
         protect_keyed_kp(ps, keys, k).0.len() <= packets_len(ps),
     decreases ps.len(),
 {
-    hide(rfc_protect);
-    hide(rfc_protect_kp);
-    hide(protect_ok);
-    hide(out_packet_len);
     if ps.len() > 0 {
         let q = ps.drop_last();
         assert forall|i: int| 0 <= i < q.len() implies protect_ok(#[trigger] q[i]) by {
@@ -655,10 +646,6 @@ pub proof fn lemma_protect_kp_len(d: SpecOutDatagram, keys: Seq<Option<SpecKeyPa
         all_keyed(d.packets, keys) && (kp matches Some(k) ==> k.sent + count_1rtt(d.packets) < conf_limit())
             ==> rfc_protect_datagram_kp(d, keys, kp).0.len() == out_datagram_len(d),
 {
-    hide(protect_keyed_kp);
-    hide(protect_keyed);
-    hide(all_keyed);
-    hide(kept_eliciting_initial);
     match kp {
         None => lemma_keyed_len(d.packets, keys),
         Some(k) => {
@@ -707,9 +694,6 @@ proof fn lemma_unprotect_at_kp_bounds(
             (Some(p), n),
         ) ==> frames_crypto(p.frames) <= n && plain_load(p) <= n,
 {
-    hide(rfc_open);
-    hide(rfc_open_1rtt);
-    hide(kp_rx_next);
     let si = space_idx(kind);
     if let Some(k) = keys[si] {
         if !(pkt.len() < o + 20 || pn_exhausted(largest[si])) {
@@ -739,8 +723,6 @@ proof fn lemma_unprotect_kp_bounds(
         rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).0 matches Ok((Some(p), n)) ==> frames_crypto(p.frames)
             <= n && plain_load(p) <= n,
 {
-    hide(rfc_header);
-    hide(rfc_unprotect_at_kp);
     lemma_header_bounds(b);
     if b.len() <= MAX_UDP_PAYLOAD {
         match rfc_header(b, LOCAL_CID_LEN as nat) {
@@ -850,8 +832,6 @@ pub proof fn lemma_open_datagram_kp_crypto(
         d.len() > MAX_UDP_PAYLOAD ==> rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).0.packets.len() == 0
             && rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).0.error is None,
 {
-    hide(open_from_kp);
-    hide(rfc_unprotect_kp);
     if d.len() <= MAX_UDP_PAYLOAD {
         lemma_open_from_kp_bounds(d, 0, keys, kp, f, largest, nn, now, pto);
     }
@@ -871,8 +851,6 @@ pub proof fn lemma_open_datagram_kp_load(
     ensures
         plains_load(rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).0.packets) <= d.len(),
 {
-    hide(open_from_kp);
-    hide(rfc_unprotect_kp);
     if d.len() <= MAX_UDP_PAYLOAD {
         lemma_open_from_kp_bounds(d, 0, keys, kp, f, largest, nn, now, pto);
     }
@@ -933,8 +911,6 @@ proof fn lemma_open_from_kp_none(
         open_from_kp(d, off, keys, None, f, largest, nn, now, pto).2 is None,
     decreases d.len() - off,
 {
-    hide(rfc_unprotect_kp);
-    hide(rfc_unprotect);
     if off < d.len() {
         let b = d.skip(off as int);
         lemma_unprotect_kp_none(b, keys, f, largest, nn, now, pto, nn, now, pto);
@@ -1005,10 +981,6 @@ pub proof fn lemma_open_datagram_kp_none(
         rfc_open_datagram_kp(d, keys, None, f, largest, nn, now, pto).0 == rfc_open_datagram(d, keys, largest),
         rfc_open_datagram_kp(d, keys, None, f, largest, nn, now, pto).1 is None,
 {
-    hide(open_from_kp);
-    hide(open_from);
-    hide(rfc_unprotect_kp);
-    hide(rfc_unprotect);
     if d.len() <= MAX_UDP_PAYLOAD {
         lemma_open_from_kp_none(d, 0, keys, f, largest, nn, now, pto);
         lemma_unprotect_kp_none(d, keys, f, largest, nn, now, pto, nn, now, pto);
@@ -1041,8 +1013,6 @@ pub proof fn lemma_open_datagram_kp_none_eq(
             pto2,
         ),
 {
-    hide(open_from_kp);
-    hide(rfc_unprotect_kp);
     if d.len() <= MAX_UDP_PAYLOAD {
         lemma_open_from_kp_none_eq(d, 0, keys, f, largest, nn, now, pto, nn2, now2, pto2);
         lemma_unprotect_kp_none(d, keys, f, largest, nn, now, pto, nn2, now2, pto2);
@@ -1064,8 +1034,6 @@ pub proof fn lemma_rx_kp_none(
         rx_of_kp(c, keys, None, f, nn, d, now).0 == rx_of(c, keys, d),
         rx_of_kp(c, keys, None, f, nn, d, now).1 is None,
 {
-    hide(rfc_open_datagram_kp);
-    hide(rfc_open_datagram);
     lemma_open_datagram_kp_none(
         d,
         rx_keys(keys, c.v_live(PacketKind::OneRtt)),
@@ -1205,8 +1173,6 @@ pub proof fn lemma_at_kp_err(
             largest,
         ).2,
 {
-    hide(rfc_open);
-    hide(kp_rx_next);
 }
 
 /// Every error `rfc_unprotect_kp` returns is accepted (`lemma_at_kp_err` on the front packet).
@@ -1234,9 +1200,6 @@ pub proof fn lemma_unprotect_kp_err(
             largest,
         ).1 && !unprotect_kp_err_in(b, keys, kp, largest).2,
 {
-    hide(rfc_header);
-    hide(rfc_unprotect_at_kp);
-    hide(at_kp_err_in);
     if b.len() <= MAX_UDP_PAYLOAD {
         match rfc_header(b, LOCAL_CID_LEN as nat) {
             Some(SpecHeader::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {

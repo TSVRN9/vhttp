@@ -143,7 +143,7 @@ pub open spec fn h3s_step_send_response(
     // No timer moves to a time `on_timeout` has passed (`shell::wake`).
     &&& new.conn.v_keeps_later(old.conn)
     // A GOAWAY sent stays sent.
-    &&& h3s_h3_grew(old.h3, new.h3)
+    &&& h3s_h3_called(old.h3, new.h3)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
@@ -238,7 +238,7 @@ pub open spec fn h3s_step_send_body(
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
     // A GOAWAY sent stays sent.
-    &&& h3s_h3_grew(old.h3, new.h3)
+    &&& h3s_h3_called(old.h3, new.h3)
 }
 
 /// The GOAWAY frame naming request `id` (RFC 9114 §7.2.6).
@@ -260,7 +260,7 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& new.held == old.held
     &&& new.h3.v_closed() == old.h3.v_closed()
     &&& new.h3.v_highest_accepted() == old.h3.v_highest_accepted()
-    &&& h3s_h3_grew(old.h3, new.h3)
+    &&& h3s_h3_called(old.h3, new.h3)
     &&& new.started ==> h3s_h3_told(new.h3)
     &&& old.started && !h3s_h3_told(old.h3) ==> {
         let id = goaway_id(old.h3.v_highest_accepted(), Seq::empty());

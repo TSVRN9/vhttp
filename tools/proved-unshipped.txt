@@ -1,0 +1,20 @@
+# The exec fns a `proved:` of docs/requirements.md names though they do not ship, one a line, read by tools/proof_callers.py
+# (docs/rca/2026-12-23-proved-of-unshipped-code.md): the ones left when the gate began to ask (2026-12-23). Open work (carryover
+# cl-proved-unshipped), reported and not failing: name the shipped fn whose ensures says it. Shrinks only (MAX_PROVED).
+SendStream::on_stop_sending
+SendStream::poll_data
+SendStream::retransmit
+SendStream::send_new
+Streams::on_frame
+Streams::open_to
+Streams::poll_credits
+Streams::reset
+decode_field_section_bounded
+encode_field_section
+parse_frame_payload
+parse_prefix_int
+poll_stream
+process_decoder_stream
+process_encoder_stream
+validate_request
+validate_trailers

@@ -1,6 +1,9 @@
 //! The shipped binary as an operator meets it: what it refuses and says, the socket it makes, and that it answers.
+#[path = "common/serve.rs"]
+mod serve;
+use serve::{serve, serve_by};
 use std::net::UdpSocket;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
@@ -44,27 +47,6 @@ fn refusals_name_their_reason() {
     }
 }
 
-struct Server(Child, u16);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// A server on `host`, at a port that was free.
-fn serve(host: &str) -> Server {
-    serve_by(Command::new(env!("CARGO_BIN_EXE_os")), host)
-}
-
-/// The same, started by `cmd`, which is given the server's arguments.
-fn serve_by(mut cmd: Command, host: &str) -> Server {
-    let port = UdpSocket::bind(format!("{host}:0")).unwrap().local_addr().unwrap().port();
-    let args = ["--cert", &format!("{DATA}cert.pem"), "--key", &format!("{DATA}key.pem"), &format!("{host}:{port}")];
-    Server(cmd.args(args).stderr(Stdio::inherit()).spawn().unwrap(), port)
-}
-
 /// Sends a long header of an unknown version until the server answers: a Version Negotiation packet (RFC 9000 §17.2.1)
 /// with our connection IDs back, from the address asked.
 fn negotiates(from: &str, to: &str) {
@@ -90,8 +72,11 @@ fn negotiates(from: &str, to: &str) {
 fn stop_signals_end_the_server() {
     for sig in ["-TERM", "-INT"] {
         // a gate's background job ignores SIGINT, and what is ignored at the start stays ignored
-        let mut env = Command::new("env");
-        env.args(["--default-signal=INT,TERM", env!("CARGO_BIN_EXE_os")]);
+        let env = || {
+            let mut env = Command::new("env");
+            env.args(["--default-signal=INT,TERM", env!("CARGO_BIN_EXE_os")]);
+            env
+        };
         let mut s = serve_by(env, "127.0.0.1");
         // it has answered, so the signals are blocked
         negotiates("127.0.0.1:0", &format!("127.0.0.1:{}", s.1));
@@ -111,8 +96,11 @@ fn stop_signals_end_the_server() {
 /// A SIGINT that was ignored when the server started, as in a shell's background job, stays ignored; SIGTERM ends it.
 #[test]
 fn an_ignored_signal_stays_ignored() {
-    let mut sh = Command::new("sh");
-    sh.args(["-c", "trap '' INT; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_os")]);
+    let sh = || {
+        let mut sh = Command::new("sh");
+        sh.args(["-c", "trap '' INT; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_os")]);
+        sh
+    };
     let mut s = serve_by(sh, "127.0.0.1");
     let to = format!("127.0.0.1:{}", s.1);
     negotiates("127.0.0.1:0", &to);
