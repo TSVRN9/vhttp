@@ -139,7 +139,7 @@ pub open spec fn regs(ns: Seq<Node>, q: Rho, m: MS) -> Seq<u64> { Seq::new(16, |
 
 /// The machine has returned from `funs[f]`, and MIR is at the end of the block that returns, before the activation's locals die (`p`); `m`, `st`: the states there.
 pub open spec fn done(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, cs: Seq<Ck>, bs: Seq<AB>, b: Bk, v: Vw, p: Pt) -> bool {
-    &&& ended(t, we, w, f, ns, facts, m, st, b, v, p) && gives(t, f, ns, facts, m, st, cs) && cks_ok(v, ns, b.q, cs, bs)
+    &&& ended(t, we, w, f, ns, facts, m, st, b, v, p) && gives(t, f, ns, facts, m, st, cs) && cks_ok(v, ns, b.q, cs, bs) && mem_r(p) != p.c.mem
     &&& p.s.rip == b.lay.ret && p.s.gpr[4] == wrap(b.lay.rsp + 8)
 }
 
@@ -148,11 +148,16 @@ pub open spec fn mem_r(p: Pt) -> Mem { left(p.c.mem, p.c.stk.last()) }
 
 pub open spec fn v_r(v: Vw, p: Pt) -> Vw { Vw { mem: mem_r(p), ..v } }
 
+/// No number is settled for `mem`.
+#[verifier::opaque]
+pub open spec fn none_for(nu: Map<(Mem, PV), Seq<u8>>, mem: Mem) -> bool { forall|p: PV| !#[trigger] nu.contains_key((mem, p)) }
+
 /// What dies is the callee's: its private objects and what it made seen.
 proof fn lemma_left(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
     requires mir_ok(ns, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), told(v, p.ch.nu, p.s.mem), st.frs@.len() == 1,
     ensures
         rel(b.kn, mem_r(p), v.l, p.s, b.f, locs_of(b.low)), words_kept(b.kn, v.mem, v.l, mem_r(p), v.l), calm(b, v_r(v, p)), reach(b, v_r(v, p)), told(v_r(v, p), p.ch.nu, p.s.mem),
+        mem_r(p) != p.c.mem ==> none_for(p.ch.nu, mem_r(p)),
         mem_r(p).objs.len() == v.mem.objs.len(), mem_r(p).maps == v.mem.maps, p.c.stk.drop_last() == b.low, p.c.stk.len() == b.low.len() + 1,
 {
     let (fr, m1, v1) = (p.c.stk.last(), mem_r(p), v_r(v, p));
@@ -195,8 +200,10 @@ proof fn lemma_told_left(v: Vw, m1: Mem, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u6
     requires
         told(v, nu, mm), m1.log == v.mem.log, m1.maps == v.mem.maps, m1.objs.len() == v.mem.objs.len(),
         forall|k: int| 0 <= k < m1.objs.len() ==> (#[trigger] m1.objs[k]).live ==> v.mem.objs[k].live, forall|k: int| 0 <= k < m1.objs.len() ==> #[trigger] m1.objs[k] == (ctmir::sem_eff::Obj { live: m1.objs[k].live, ..v.mem.objs[k] }),
-    ensures told(Vw { mem: m1, ..v }, nu, mm),
+    ensures told(Vw { mem: m1, ..v }, nu, mm), m1 != v.mem ==> none_for(nu, m1),
 {
+    reveal(none_for);
+    assert(twins(v.kn, m1, mm)) by { assert forall|k: int| 0 <= k < m1.objs.len() implies (#[trigger] m1.objs[k]).size == v.mem.objs[k].size by {} }
     assert forall|mem: Mem, p: PV| #[trigger] nu.contains_key((mem, p)) implies before(mem, m1) by { assert(before(mem, v.mem)); }
     if exists|p: PV| #[trigger] nu.contains_key((m1, p)) {
         let p = choose|p: PV| #[trigger] nu.contains_key((m1, p));
@@ -740,7 +747,7 @@ proof fn lemma_calm_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
 /// MIR is in the caller, but for the write of the result.
 proof fn lemma_mir_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: Rets, stk: Seq<EFr>, p: Pt)
     requires
-        gone(t, we, f, b, v1, acts, stk, p.s), takes_t(t, acts.last(), y), told(v1, p.ch.nu, p.s.mem), p.ch.ob.len() == v1.mem.objs.len(), p.ch.mp.len() == v1.mem.maps.len(),
+        gone(t, we, f, b, v1, acts, stk, p.s), takes_t(t, acts.last(), y), told(v1, p.ch.nu, p.s.mem), none_for(p.ch.nu, v1.mem), p.ch.ob.len() == v1.mem.objs.len(), p.ch.mp.len() == v1.mem.maps.len(),
     ensures mir_ok(y.r.a.ns@, y.st0, b_to(t, b, v1, acts, stk, p.s), v_to(v1, acts.last()), Pt { c: c_to(t, acts, b, v1.mem), ..p }),
 {
     let (a, b2, c0) = (acts.last(), b_to(t, b, v1, acts, stk, p.s), c_to(t, acts, b, v1.mem));
@@ -765,6 +772,7 @@ proof fn lemma_mir_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: 
     }
     lemma_st_ext(c.a, y.r.a, x, q, y.st0, c0);
     lemma_locs_same(b.low, c0.stk.last());
+    assert(told_own(v2, p.ch.nu, y.r.a.ns@, q, y.st0.obs@)) by { reveal(none_for); crate::ef_told::lemma_own_new(v2, p.ch.nu, y.r.a.ns@, q, y.st0.obs@); }
 }
 
 proof fn lemma_virt_to(kn: Known, mem: Mem, l: Lie, s: MState, s2: MState)
@@ -1016,7 +1024,7 @@ proof fn lemma_some_wait(t: Tab, we: We, f: nat, b: Bk, acts: Seq<Act>, stk: Seq
 
 proof fn lemma_gone(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, cs: Seq<Ck>, bs: Seq<AB>, b: Bk, v: Vw, p: Pt) -> (acts: Seq<Act>)
     requires done(t, we, w, f, ns, facts, m, st, cs, bs, b, v, p),
-    ensures gone(t, we, f, b, v_r(v, p), acts, p.c.stk, p.s), told(v_r(v, p), p.ch.nu, p.s.mem), words_kept(b.kn, v.mem, v.l, mem_r(p), v.l), mem_r(p).objs.len() == v.mem.objs.len(), mem_r(p).maps == v.mem.maps,
+    ensures gone(t, we, f, b, v_r(v, p), acts, p.c.stk, p.s), told(v_r(v, p), p.ch.nu, p.s.mem), none_for(p.ch.nu, mem_r(p)), words_kept(b.kn, v.mem, v.l, mem_r(p), v.l), mem_r(p).objs.len() == v.mem.objs.len(), mem_r(p).maps == v.mem.maps,
 {
     let (hs, v1) = (t.funs[f as int].hs@, v_r(v, p));
     assert(footing(t, we, f, b)) by { reveal(begun); }

@@ -99,19 +99,38 @@ pub open spec fn kept(ns: Seq<Node>, st: SSt, b: Bk) -> bool {
     &&& b.l0.heap ==> forall|x: u64| #[trigger] crate::alloc_rep::own(b.s0, b.kn.recs, x as int) ==> lmem(ns, b.q, st.log@)[x] == b.s0.mem[x]
 }
 
-/// The numbers settled for reads (`Ch::nu`) were settled in memories that there were, and those for the present one are the machine's bytes: each is of a seen object, from the
-/// place read to the object's end.
+/// The numbers settled for reads (`Ch::nu`) were settled in memories that there were, and those for the present one are the machine's bytes from the place read to the end of
+/// the object: of a seen one, or of any copy of a read-only global. `told_own` is for the private ones.
 pub open spec fn told(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u64, u8>) -> bool {
-    &&& all_past(nu, v.mem)
-    &&& forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) ==> (target(v.mem, p, 0) matches Some((id, d)) && seen(v.mem, v.l, id)
-        && nu[(v.mem, p)] == bytes_at(mm, (v.l.at)(id)->Some_0 + d, (v.mem.objs[id as int].size - d) as nat))
+    &&& all_past(nu, v.mem) && twins(v.kn, v.mem, mm)
+    &&& forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) ==> (target(v.mem, p, 0) matches Some((id, d)) && shows_at(v, id, d, nu[(v.mem, p)], mm))
+}
+
+/// `h` is what the machine has from byte `d` of object `id` on, if it has the object.
+pub open spec fn shows_at(v: Vw, id: nat, d: nat, h: Seq<u8>, mm: Map<u64, u8>) -> bool {
+    let n = (v.mem.objs[id as int].size - d) as nat;
+    &&& seen(v.mem, v.l, id) ==> h == bytes_at(mm, (v.l.at)(id)->Some_0 + d, n)
+    &&& forall|a: nat| #[trigger] v.kn.copy.contains((id, a)) ==> h == bytes_at(mm, a + d, n)
+}
+
+/// All copies of a read-only global have the same bytes. A read may take the provenance of a pointer in one, and MIR has one number for it, whichever copy the machine reads.
+pub open spec fn twins(kn: Known, mem: Mem, mm: Map<u64, u8>) -> bool {
+    forall|k: nat, a: nat, b: nat, i: int| #![trigger kn.copy.contains((k, a)), kn.copy.contains((k, b)), wrap(a + i)]
+        kn.copy.contains((k, a)) && kn.copy.contains((k, b)) && k < mem.objs.len() && 0 <= i < mem.objs[k as int].size ==> mm[wrap(a + i)] == mm[wrap(b + i)]
+}
+
+/// The numbers settled for the present memory at a private object are those of its words.
+#[verifier::opaque]
+pub open spec fn told_own(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, ns: Seq<Node>, q: Rho, obs: Seq<Ob>) -> bool {
+    forall|p: PV, i: int| #![trigger nu.contains_key((v.mem, p)), v.ob[i]] nu.contains_key((v.mem, p)) && 0 <= i < obs.len() && obs[i].live
+        ==> (target(v.mem, p, 0) matches Some((id, d)) ==> (id == v.ob[i] ==> tells(ns, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d), 0)))
 }
 
 pub open spec fn bytes_at(mm: Map<u64, u8>, a: nat, n: nat) -> Seq<u8> { Seq::new(n, |i: int| mm[wrap(a + i)]) }
 
 /// MIR is in the state `st`.
 pub open spec fn mir_ok(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
-    kept(ns, st, b) && told(v, p.ch.nu, lmem(ns, b.q, st.log@)) && st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && calm(b, v) && reach(b, v) && settled(b.f, v, p.ch, p.c)
+    kept(ns, st, b) && told(v, p.ch.nu, lmem(ns, b.q, st.log@)) && told_own(v, p.ch.nu, ns, b.q, st.obs@) && st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && calm(b, v) && reach(b, v) && settled(b.f, v, p.ch, p.c)
         && b.low.len() < p.c.stk.len() && (p.c.stk[b.low.len() as int].dest, p.c.stk[b.low.len() as int].next) == b.back
 }
 
@@ -200,6 +219,7 @@ pub proof fn lemma_mir_ext(a0: Arena, a1: Arena, st: SSt, b: Bk, v: Vw, p: Pt)
     ensures mir_ok(a1.ns@, st, b, v, p),
 {
     lemma_st_ext(a0, a1, cx_of(b, v), b.q, st, p.c);
+    crate::ef_told::lemma_own_ext(a0, a1, v, p.ch.nu, b.q, st.obs@);
 }
 
 // ---- the machine goes on ----
@@ -227,6 +247,7 @@ pub proof fn thm_seg_mach(
         let s2 = choose|s2: MState| #[trigger] stepped(a1.ns@, b.q, b.lay, b.s0, m1, go, s2) && goes(b.z, p.s, s2, sl_vals(a1.ns@, b.q, ls), 1);
         let p2 = Pt { s: s2, ..p };
         lemma_st_ext(a0, a1, cx_of(b, v), b.q, st, p.c);
+        crate::ef_told::lemma_own_ext(a0, a1, v, p.ch.nu, b.q, st.obs@);
         assert(mir_ok(a1.ns@, st, b, v, p2));
         assert(facts_ok(a1.ns@, b.q, f0));
         lemma_leads_goes(w.z, b.z, p.s, p.k, s2, sl_vals(a1.ns@, b.q, ls), 1);

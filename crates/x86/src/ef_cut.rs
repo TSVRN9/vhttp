@@ -368,25 +368,6 @@ pub proof fn lemma_in_area(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: in
     assert(h[b].lo <= x < h[b].end);
 }
 
-/// The numbers settled are those that the machine still has.
-proof fn lemma_told_next(kn: Known, v: Vw, s: MState, t: MState, nu: Map<(Mem, PV), Seq<u8>>)
-    requires told(v, nu, s.mem), mem_rep(kn, v.mem, v.l, s), aside(kn, v.mem, v.l, s, t),
-    ensures told(v, nu, t.mem),
-{
-    assert forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) implies (target(v.mem, p, 0) matches Some((id, d)) && seen(v.mem, v.l, id)
-        && nu[(v.mem, p)] == bytes_at(t.mem, (v.l.at)(id)->Some_0 + d, (v.mem.objs[id as int].size - d) as nat)) by {
-        let (id, d) = target(v.mem, p, 0)->Some_0;
-        let (a, n) = ((v.l.at)(id)->Some_0, v.mem.objs[id as int].size);
-        lemma_extent(kn, v.mem, v.l, s, id);
-        assert forall|i: int| 0 <= i < n - d implies t.mem[#[trigger] wrap(a + d + i)] == s.mem[wrap(a + d + i)] by {
-            let y = wrap(a + d + i);
-            assert(s.mem.dom().contains(wrap(a as u64 + (d + i))));
-            assert(within(extent(v.mem, v.l, id), y as int));
-        }
-        assert(bytes_at(t.mem, a + d, (n - d) as nat) =~= bytes_at(s.mem, a + d, (n - d) as nat));
-    }
-}
-
 /// The memories agree at the end of a piece, and the allocator's bytes are where they were. `s2`: a state with the machine's memory then.
 pub proof fn lemma_mem_next(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, s2: MState)
     requires ended(t, we, w, f, ns, facts, m, st, b, v, p), s2.mem == p.s.mem, s2.wr == p.s.wr,
@@ -405,7 +386,7 @@ pub proof fn lemma_mem_next(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, fact
     }
     thm_frame(b.kn, v.mem, v.l, s1, s2);
     if b.l0.heap { lemma_own_same(s1, s2, recs); }
-    lemma_told_next(b.kn, v, s1, s2, p.ch.nu);
+    crate::ef_told::lemma_told_aside(b.kn, v, s1, s2, p.ch.nu);
 }
 
 /// The return address is in place, and the machine wrote where it may.
@@ -473,6 +454,7 @@ proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     lemma_mem_next(t, we, w, c.f as nat, ns, facts, m, st, b, v, p, b2.s0);
     assert(virt(cx_of(b2, v2), cs, b2.q, c.st.log@) == b2.s0);
     lemma_obs_next(v, ps, cs, b2.q, q3, c.st, ns, b.q, st);
+    crate::ef_told::lemma_own_next(v, ps, cs, b2.q, q3, c.st, ns, b.q, st, p.ch.nu);
     assert forall|i: int| 0 <= i < c.st.frs@.len() implies fr_ok(v2, cs, b2.q, #[trigger] c.st.frs@[i], p.c.stk[b.low.len() + i]) by {
         assert(fr_ok(v, ns, b.q, st.frs@[i], p.c.stk[b.low.len() + i]) && fr_same(cs, q3, c.st.frs@[i], ns, b.q, st.frs@[i], ps));
         lemma_fr_next(v, ps, cs, b2.q, q3, c.st.frs@[i], ns, b.q, st.frs@[i], p.c.stk[b.low.len() + i]);

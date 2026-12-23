@@ -244,6 +244,7 @@ pub proof fn thm_put(a: Arena, st: SSt, d: SPl, cs: Seq<Ck>, n: usize, a2: Arena
         assert(forall|k: nat| #[trigger] is_block(v.mem, v.l, k) ==> v.l.heap) by { reveal(mem_rep); }
         thm_laid(v.mem, v.l, b.f, locs_of(p.c.stk), v2.mem, v.l);
         assert(r.log == st.log) by { reveal(with_cs); }
+        assert(v2.mem != v.mem) by { assert(v2.mem.log.len() == v.mem.log.len() + 1); }
         lemma_grown(a2.ns@, st, r, b, v, v2, p, p.ch, c2);
     }
 }

@@ -283,6 +283,7 @@ pub proof fn lemma_go_on(m: MirCrate, bd: Body, t: Tgt, ns: Seq<Node>, st: SSt, 
     lemma_end_stays(b, p.c, c2);
     assert(ch1.ob.len() == p.ch.ob.len() + n);
     assert(ends_so(b, c2) ==> b.low.len() < c2.stk.len() && (c2.stk[b.low.len() as int].dest, c2.stk[b.low.len() as int].next) == b.back) by { reveal(ends_so); }
+    assert(n > 0) by { reveal(call_bytes); }
     lemma_grown(ns, st, r, b, v, v2, p, ch1, c2);
     assert(at_v(p, ch1, c2, v2) == (Pt { ch: ch1, c: c2, ..p }));
 }
