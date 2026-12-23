@@ -241,9 +241,12 @@ pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64) -> bool {
     carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200
 }
 
-/// P8: every frame in `polled` is in `d`.
+/// P8: every frame in `polled` is in `d`, and every STREAM and RESET_STREAM frame in `d` was polled.
 pub open spec fn polled_placed(polled: Seq<SpecFrame>, d: SpecOutDatagram) -> bool {
-    forall|i: int| 0 <= i < polled.len() ==> frame_in_datagram(d, #[trigger] polled[i])
+    &&& forall|i: int| 0 <= i < polled.len() ==> frame_in_datagram(d, #[trigger] polled[i])
+    &&& forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && tx_data(#[trigger] d.packets[i].frames[j])
+            ==> polled.contains(d.packets[i].frames[j])
 }
 
 pub open spec fn frame_in_datagram(d: SpecOutDatagram, f: SpecFrame) -> bool {
@@ -370,7 +373,8 @@ pub(super) open spec fn frame_from(sf: Seq<SpecFrame>, f: SpecFrame, base: int) 
 }
 
 pub(super) open spec fn in_tail(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int) -> bool {
-    forall|i: int| 0 <= i < polled.len() ==> frame_from(sf, #[trigger] polled[i], base)
+    &&& forall|i: int| 0 <= i < polled.len() ==> frame_from(sf, #[trigger] polled[i], base)
+    &&& forall|j: int| base <= j < sf.len() && tx_data(#[trigger] sf[j]) ==> polled.contains(sf[j])
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.3
@@ -593,6 +597,7 @@ pub(super) proof fn lemma_in_tail_lower(polled: Seq<SpecFrame>, sf: Seq<SpecFram
     requires
         b0 <= b1,
         in_tail(polled, sf, b1),
+        forall|j: int| b0 <= j < b1 && j < sf.len() ==> !tx_data(#[trigger] sf[j]),
     ensures
         in_tail(polled, sf, b0),
 {
@@ -606,10 +611,14 @@ pub(super) proof fn lemma_in_tail(sf: Seq<SpecFrame>, mid: int, base: int)
     requires
         0 <= mid,
         base <= mid <= sf.len(),
+        forall|j: int| base <= j < mid ==> !tx_data(#[trigger] sf[j]),
     ensures
         in_tail(sf.skip(mid), sf, base),
 {
     let t = sf.skip(mid);
+    assert forall|j: int| base <= j < sf.len() && tx_data(#[trigger] sf[j]) implies t.contains(sf[j]) by {
+        assert(t[j - mid] == sf[j]);
+    }
     assert forall|i: int| 0 <= i < t.len() implies frame_from(sf, #[trigger] t[i], base) by {
         assert(sf[mid + i] == t[i]);
     }
@@ -822,6 +831,7 @@ pub(super) proof fn lemma_space_pushed(
         out_packet_sized(v),
         v.kind == k,
         in_tail(polled, v.frames, 0),
+        forall|i: int, j: int| 0 <= i < s.len() && 0 <= j < s[i].frames.len() ==> !tx_data(#[trigger] s[i].frames[j]),
         eliciting == exists|i: int| 0 <= i < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[i])),
         pad0 == has_eliciting_initial(s),
         pad1 == (pad0 || (k is Initial && eliciting)),
@@ -841,6 +851,15 @@ pub(super) proof fn lemma_space_pushed(
         let n = choose|n: int| 0 <= n < v.frames.len() && #[trigger] v.frames[n] == polled[i];
         assert(d.packets[s.len() as int] == v);
         assert(d.packets[s.len() as int].frames[n] == polled[i]);
+    }
+    assert forall|i: int, j: int|
+        0 <= i < s2.len() && 0 <= j < s2[i].frames.len() && tx_data(#[trigger] s2[i].frames[j]) implies polled.contains(s2[i].frames[j]) by {
+        if i < s.len() {
+            assert(s2[i] == s[i]);
+            assert(!tx_data(s[i].frames[j]));
+        } else {
+            assert(s2[i] == v);
+        }
     }
     if eliciting && k is Initial {
         let m = choose|m: int| 0 <= m < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[m]));

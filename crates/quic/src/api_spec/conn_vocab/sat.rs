@@ -806,11 +806,11 @@ proof fn lemma_sat_refl(z: SpecConn, s: Streams)
         s.wf(),
     ensures
         conn_peer_step(z, z),
-        forall|src: ISet<SpecFrame>| #[trigger] hist_step(s, s, src, None),
+        forall|src: ISet<SpecFrame>| #[trigger] hist_sent(s, s, src, None, ISet::empty()),
         conn_limits_kept(z, z),
 {
-    assert forall|src: ISet<SpecFrame>| #[trigger] hist_step(s, s, src, None) by {
-        lemma_hist_same(s, s, src);
+    assert forall|src: ISet<SpecFrame>| #[trigger] hist_sent(s, s, src, None, ISet::empty()) by {
+        lemma_hist_refl(s, src);
     }
     let e = z.streams.events;
     assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
@@ -1058,6 +1058,9 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_ack_tp_spec());
     lemma_sat_refl(z, s);
+    super::unfold::lemma_unfold_v_polled(z);
+    crate::streams::lemma_frame_set_empty();
+    assert(z.v_polled() =~= Seq::<SpecFrame>::empty());
     lemma_sat_crypto(z);
     lemma_sat_open_timers(z, tp_peer);
     // QC6CUT5-R1: no probe is owed.

@@ -446,7 +446,8 @@ pub open spec fn stop_resets(s0: Streams, s1: Streams, f: SpecFrame, r: Result<(
 
 /// The open stream's sending part is unchanged when other streams open.
 spec fn parts_kept(s0: Streams, s1: Streams) -> bool {
-    forall|j: u64| #[trigger] s0.tx_part(j) is Some ==> s1.tx_part(j) == s0.tx_part(j)
+    &&& forall|j: u64| #[trigger] s0.tx_part(j) is Some ==> s1.tx_part(j) == s0.tx_part(j)
+    &&& hist::tops_kept(s0, s1)
 }
 
 /// `frame_post` past the result.
@@ -559,6 +560,8 @@ pub open spec fn tx_gained(s0: Streams, s1: Streams, new: Seq<SpecFrame>) -> boo
         )
     &&& forall|q: (u64, u64)| #[trigger] frame_pieces(new).count((None, q)) == 0
     &&& forall|k: Option<u64>| #[trigger] frame_pieces(new).count((k, bad_piece())) == 0
+    &&& tops_moved(s0, s1, frame_set(new))
+    &&& s1.tx_hist() == s0.tx_hist()
 }
 
 /// A STREAM frame with data whose part `s` has not reset: its piece is in flight there, and in range (D10 (b)).
@@ -727,6 +730,14 @@ proof fn lemma_tx_gained_trans(s0: Streams, s1: Streams, s2: Streams, a: Seq<Spe
         tx_gained(s0, s2, a + b),
 {
     broadcast use vstd::multiset::group_multiset_axioms;
+    lemma_frame_set_add(a, b);
+    assert forall|x: u64| #[trigger] s0.wrote(x).len() <= s1.wrote(x).len() by {
+        lemma_same_writes(s0, s1, x);
+    }
+    assert forall|x: u64| #[trigger] s1.wrote(x).len() <= s2.wrote(x).len() by {
+        lemma_same_writes(s1, s2, x);
+    }
+    lemma_moved_trans(s0, s1, s2, frame_set(a), frame_set(b), frame_set(a + b));
     lemma_frame_pieces_add(a, b);
     assert forall|j: u64, q: (u64, u64)| q != bad_piece() implies #[trigger] frame_pieces(a + b).count((Some(j), q))
         + ind(s0.tx_flight(j), q) == ind(s2.tx_flight(j), q) by {
@@ -753,6 +764,9 @@ proof fn lemma_tx_gained_at(s1: Streams, s2: Streams, i: int, ne: Entry, new: Se
         s1.entries@[i].send is Some,
         ne.send is Some,
         gained(s1.entries@[i].send->0.flight_spec(), ne.send->0.flight_spec(), new, ne.id),
+        forall|f: SpecFrame| #[trigger] frame_set(new).contains(f) ==> (f matches SpecFrame::Stream { stream_id, .. } ==> stream_id == ne.id),
+        top_moved(frame_set(new), ne.id, s1.entries@[i].send->0.sent_end_spec(), ne.send->0.sent_end_spec()),
+        s2.tx_hist() == s1.tx_hist(),
     ensures
         tx_gained(s1, s2, new),
 {
@@ -773,6 +787,7 @@ proof fn lemma_tx_gained_at(s1: Streams, s2: Streams, i: int, ne: Entry, new: Se
     assert forall|q: (u64, u64)| #[trigger] frame_pieces(new).count((None, q)) == 0 by {
         assert(None::<u64> != Some(ne.id));
     }
+    lemma_moved_at(s1, s2, i, frame_set(new));
 }
 
 /// `c` extends `b`, which extends `a`: `c`'s frames past `a` are `b`'s past `a`, then `c`'s past `b`.
@@ -864,6 +879,7 @@ proof fn lemma_swap_flight(s0: Streams, s1: Streams, i: int, ne: Entry)
         s1.send_reset(ne.id) || sflight(ne) == sflight(s0.entries@[i]),
     ensures
         tx_kept_but(s0, s1, None),
+        stop_of(ne) == stop_of(s0.entries@[i]) ==> hist::tops_kept(s0, s1),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -871,6 +887,9 @@ proof fn lemma_swap_flight(s0: Streams, s1: Streams, i: int, ne: Entry)
     reveal(wf_entries);
     lemma_part_at(s0, i);
     lemma_part_at(s1, i);
+    if stop_of(ne) == stop_of(s0.entries@[i]) {
+        hist::lemma_tops_swap(s0, s1, i);
+    }
     assert(s1.entries@[i] == ne);
     assert forall|j: u64| !#[trigger] s1.send_reset(j) implies s1.tx_flight(j) == s0.tx_flight(j) && s1.send_reset(j)
         == s0.send_reset(j) by {
@@ -878,6 +897,50 @@ proof fn lemma_swap_flight(s0: Streams, s1: Streams, i: int, ne: Entry)
             lemma_part_other(s0, s1, i, j);
         }
     }
+}
+
+/// An entry removed: no other part's most sent moves.
+proof fn lemma_tops_gone(s0: Streams, s1: Streams, i: int)
+    requires
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.remove(i),
+    ensures
+        hist::tops_kept(s0, s1),
+{
+    assert forall|k: int| 0 <= k < s1.entries@.len() implies hist::top_from(s0, #[trigger] s1.entries@[k]) by {
+        lemma_part_at(s0, if k < i { k } else { k + 1 });
+    }
+    hist::lemma_tops_entries(s0, s1);
+}
+
+/// An entry inserted for a stream not created yet, its part having sent nothing.
+proof fn lemma_tops_push(s0: Streams, s1: Streams, r: int, e: Entry)
+    requires
+        s0.wf(),
+        0 <= r <= s0.entries@.len(),
+        s1.entries@ == s0.entries@.insert(r, e),
+        e.send matches Some(p) ==> p.sent_end_spec() == 0,
+        !created(s0.ids, e.id),
+    ensures
+        hist::tops_kept(s0, s1),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    reveal(wf_wrote);
+    assert(s0.wrote(e.id) == Seq::<u8>::empty());
+    if s0.tx_part(e.id) is Some {
+        let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == e.id;
+        assert(created(s0.ids, s0.entries@[k].id));
+    }
+    assert forall|k: int| 0 <= k < s1.entries@.len() implies hist::top_from(s0, #[trigger] s1.entries@[k]) by {
+        if k != r {
+            lemma_part_at(s0, if k < r { k } else { k - 1 });
+        }
+    }
+    hist::lemma_tops_entries(s0, s1);
 }
 
 /// An inserted entry whose part, if any, has nothing in flight: every flight as before.
@@ -888,9 +951,11 @@ proof fn lemma_push_flight(s0: Streams, s1: Streams, r: int, e: Entry)
         s1.wf(),
         0 <= r <= s0.entries@.len(),
         s1.entries@ == s0.entries@.insert(r, e),
-        e.send matches Some(p) ==> p.flight_spec() == Set::<(u64, u64)>::empty(),
+        e.send matches Some(p) ==> p.flight_spec() == Set::<(u64, u64)>::empty() && p.sent_end_spec() == 0,
+        !created(s0.ids, e.id),
     ensures
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
+        hist::tops_kept(s0, s1),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -921,6 +986,7 @@ proof fn lemma_push_flight(s0: Streams, s1: Streams, r: int, e: Entry)
             assert(s1.entries@[kk] == a[k]);
         }
     }
+    lemma_tops_push(s0, s1, r, e);
 }
 
 /// Every flight and reset code as before: `tx_kept_but(.., None)`.
@@ -1067,9 +1133,13 @@ proof fn lemma_tx_gained_same(s0: Streams, s1: Streams, new: Seq<SpecFrame>)
     requires
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
         frame_pieces(new) == Multiset::<PieceKey>::empty(),
+        forall|f: SpecFrame| #[trigger] frame_set(new).contains(f) ==> !(f is Stream),
+        tops_kept(s0, s1),
+        s1.tx_hist() == s0.tx_hist(),
     ensures
         tx_gained(s0, s1, new),
 {
+    reveal(tops_kept);
     broadcast use vstd::multiset::group_multiset_axioms;
     assert forall|j: u64, q: (u64, u64)| q != bad_piece() implies #[trigger] frame_pieces(new).count((Some(j), q))
         + ind(s0.tx_flight(j), q) == ind(s1.tx_flight(j), q) by {
@@ -5077,7 +5147,7 @@ proof fn lemma_part_push(s0: Streams, s1: Streams, r: int, e: Entry)
         0 <= r <= s0.entries@.len(),
         s1.entries@ == s0.entries@.insert(r, e),
     ensures
-        parts_kept(s0, s1),
+        forall|j: u64| #[trigger] s0.tx_part(j) is Some ==> s1.tx_part(j) == s0.tx_part(j),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -5143,6 +5213,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     ensures
         s1.wf(),
         s1.tx_held() <= s0.tx_held(),
+        hist::tops_kept(s0, s1),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -5230,6 +5301,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     lemma_wrote_ids(s0.ids, s1.ids, s0.fins@);
     lemma_fins_remove(a, i, s0.resets@, s0.removed@, s1.removed@, s0.fins@);
     lemma_rel_remove(a, i, s0.removed@, s1.removed@, s0.released@);
+    lemma_tops_gone(s0, s1, i);
 }
 
 /// `open_one`'s step preserves the invariant.
@@ -5558,14 +5630,46 @@ spec fn out_tx(s: Streams, n: int, out: Seq<Frame>) -> bool {
     forall|k: int| n <= k < out.len() ==> tx_inv(s, (#[trigger] out[k])@)
 }
 
-/// Every frame from index `n` on is a STREAM frame of stream `id` ending at or below `se`.
-spec fn streamed(out: Seq<Frame>, n: int, id: u64, se: u64) -> bool {
-    forall|k: int|
+/// Every frame from index `n` on is a STREAM frame of stream `id` ending at or below `se`, and one ends there unless `se`
+/// is `se0`, the most sent before them.
+spec fn streamed(out: Seq<Frame>, n: int, id: u64, se0: u64, se: u64) -> bool {
+    &&& forall|k: int|
         n <= k < out.len() ==> match (#[trigger] out[k])@ {
             SpecFrame::Stream { stream_id, offset, data, .. } => stream_id == id && offset
                 + data.len() <= se,
             _ => false,
         }
+    &&& se == se0 || exists|k: int| n <= k < out.len() && ends_at((#[trigger] out[k])@, id, se)
+}
+
+/// `streamed` frames move the most sent of their stream, and of no other.
+proof fn lemma_streamed_top(out: Seq<Frame>, n: int, id: u64, se0: u64, se: u64)
+    requires
+        0 <= n <= out.len(),
+        se0 <= se,
+        streamed(out, n, id, se0, se),
+    ensures
+        top_moved(frame_set(frames_view(out.skip(n))), id, se0, se),
+        forall|f: SpecFrame| #[trigger] frame_set(frames_view(out.skip(n))).contains(f) ==> (f matches SpecFrame::Stream {
+            stream_id,
+            ..
+        } ==> stream_id == id),
+{
+    let v = frames_view(out.skip(n));
+    assert forall|f: SpecFrame| #[trigger] frame_set(v).contains(f) implies (f matches SpecFrame::Stream {
+        stream_id,
+        offset,
+        data,
+        ..
+    } ==> stream_id == id && offset + data.len() <= se) by {
+        let i = choose|i: int| 0 <= i < v.len() && v[i] == f;
+        assert(v[i] == out[n + i]@);
+    }
+    if se != se0 {
+        let k = choose|k: int| n <= k < out.len() && ends_at((#[trigger] out[k])@, id, se);
+        assert(v[k - n] == out[k]@);
+        assert(frame_set(v).contains(out[k]@));
+    }
 }
 
 proof fn lemma_out_tx_push(s: Streams, n: int, out: Seq<Frame>, f: Frame)
@@ -5585,18 +5689,25 @@ proof fn lemma_out_tx_push(s: Streams, n: int, out: Seq<Frame>, f: Frame)
     }
 }
 
-proof fn lemma_streamed_push(out: Seq<Frame>, o0: Seq<Frame>, id: u64, se: u64, se2: u64, f: Frame)
+proof fn lemma_streamed_push(out: Seq<Frame>, o0: Seq<Frame>, id: u64, se0: u64, se: u64, se2: u64, f: Frame)
     requires
         out.len() >= o0.len(),
         out.subrange(0, o0.len() as int) == o0,
-        streamed(out, o0.len() as int, id, se),
+        streamed(out, o0.len() as int, id, se0, se),
         se <= se2,
+        se2 == se || ends_at(f@, id, se2),
         f@ matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && offset
             + data.len() <= se2,
     ensures
         out.push(f).subrange(0, o0.len() as int) == o0,
-        streamed(out.push(f), o0.len() as int, id, se2),
+        streamed(out.push(f), o0.len() as int, id, se0, se2),
 {
+    if se2 != se {
+        assert(out.push(f)[out.len() as int] == f);
+    } else if se != se0 {
+        let k = choose|k: int| o0.len() <= k < out.len() && ends_at((#[trigger] out[k])@, id, se);
+        assert(out.push(f)[k] == out[k]);
+    }
     assert(out.push(f).subrange(0, o0.len() as int) =~= out.subrange(0, o0.len() as int));
     assert forall|k: int| o0.len() <= k < out.push(f).len() implies match (#[trigger] out.push(
         f,
@@ -5653,14 +5764,14 @@ proof fn lemma_tx_grows(s1: Streams, s2: Streams, i: int, n: int, o: Seq<Frame>)
 
 /// `out_tx` after `poll_stream` on entry `i` (stream `id`): the frames before it by
 /// `lemma_tx_grows`, the new ones by `streamed`.
-proof fn lemma_out_tx_stream(s: Streams, n: int, o0: Seq<Frame>, out: Seq<Frame>, id: u64)
+proof fn lemma_out_tx_stream(s: Streams, n: int, o0: Seq<Frame>, out: Seq<Frame>, id: u64, se0: u64)
     requires
         out_tx(s, n, o0),
         0 <= n <= o0.len(),
         out.len() >= o0.len(),
         out.subrange(0, o0.len() as int) == o0,
         s.tx_part(id) is Some,
-        streamed(out, o0.len() as int, id, s.tx_part(id)->0.sent_end_spec()),
+        streamed(out, o0.len() as int, id, se0, s.tx_part(id)->0.sent_end_spec()),
     ensures
         out_tx(s, n, out),
 {
@@ -5685,6 +5796,7 @@ proof fn lemma_poll_post(
         out_ok(s0, pre, budget, out, room),
         out_tx(s, pre.len() as int, out),
         credit_tx(s0, s, pre.len() as int, out),
+        tx_gained(s0, s, frames_view(out.skip(pre.len() as int))),
     ensures
         out.len() <= crate::sent::MAX_REC_FRAMES,
         ({
@@ -5704,7 +5816,7 @@ proof fn lemma_poll_post(
         forall|j: u64| #[trigger] s.rx_spec(j).events == s0.rx_spec(j).events,
         forall|j: u64| #[trigger] s.rx_spec(j).taken == s0.rx_spec(j).taken,
         forall|j: u64| #[trigger] s.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev,
-        hist_quiet(s0, s),
+        hist_sent(s0, s, ISet::empty(), None, frame_set(frames_view(out.skip(pre.len() as int)))),
         credits_sent(s0, s, frames_view(out.skip(pre.len() as int))),
 {
     reveal(wf_limits);
@@ -5727,7 +5839,7 @@ proof fn lemma_poll_post(
     assert forall|j: u64| #[trigger] s.rx_spec(j).ins == s0.rx_spec(j).ins by {
         assert(s.rx_spec(j).state == s0.rx_spec(j).state);
     }
-    lemma_hist_same(s0, s, ISet::empty());
+    lemma_hist_poll(s0, s, frames_view(out.skip(pre.len() as int)));
 }
 
 /// `out_tx` at the end of `poll_frames` gives `tx_ok`.
@@ -5865,6 +5977,7 @@ fn emit(
         out_tx(cur, pre.len() as int, old(out)@),
         tx_inv(cur, f@),
         piece_of(f@) is None,
+        !(f@ is Stream),
         no_piece(old(out)@, pre.len() as int),
     ensures
         out_ok(s0, pre, budget, final(out)@, *final(room)),
@@ -6024,7 +6137,7 @@ fn poll_stream(
         out_ok(s0, pre, budget, final(out)@, *final(room)),
         final(out)@.len() >= old(out)@.len(),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
-        streamed(final(out)@, old(out)@.len() as int, id, final(p).sent_end_spec()),
+        streamed(final(out)@, old(out)@.len() as int, id, old(p).sent_end_spec(), final(p).sent_end_spec()),
         gained(old(p).flight_spec(), final(p).flight_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
 {
     hide(out_ok);
@@ -6061,7 +6174,7 @@ fn poll_stream(
             p.held_spec() <= p0.held_spec(),
             out@.len() >= o0.len(),
             out@.subrange(0, o0.len() as int) == o0,
-            streamed(out@, o0.len() as int, id, p.sent_end_spec()),
+            streamed(out@, o0.len() as int, id, p0.sent_end_spec(), p.sent_end_spec()),
             gained(p0.flight_spec(), p.flight_spec(), frames_view(out@.skip(o0.len() as int)), id),
         decreases *room,
     {
@@ -6090,7 +6203,7 @@ fn poll_stream(
             break;
         }
         proof {
-            lemma_streamed_push(ob, o0, id, ps, p.sent_end_spec(), out@.last());
+            lemma_streamed_push(ob, o0, id, p0.sent_end_spec(), ps, p.sent_end_spec(), out@.last());
             assert(ob.push(out@.last()) =~= out@);
             assert(frames_view(out@.skip(o0.len() as int)) =~= frames_view(ob.skip(o0.len() as int)) + seq![
                 out@.last()@,
@@ -6153,7 +6266,8 @@ fn poll_chunk(
         !sent ==> final(out)@ == old(out)@ && *final(p) == *old(p),
         sent ==> *final(room) < *old(room) && final(out)@.len() == old(out)@.len() + 1 && final(out)@.drop_last()
             == old(out)@ && (final(out)@.last()@ matches SpecFrame::Stream { stream_id, offset, data, .. }
-            && stream_id == id && offset + data.len() <= final(p).sent_end_spec()),
+            && stream_id == id && offset + data.len() <= final(p).sent_end_spec() && (final(p).sent_end_spec()
+            == old(p).sent_end_spec() || offset + data.len() == final(p).sent_end_spec())),
         sent ==> gained(old(p).flight_spec(), final(p).flight_spec(), seq![final(out)@.last()@], id),
 {
     hide(out_ok);
@@ -6229,6 +6343,7 @@ proof fn lemma_cursor_post(s0: Streams, s1: Streams, s2: Streams, budget: usize,
     assert forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
         assert(s2.rx_window(j) == s1.rx_window(j));
     }
+    lemma_tops_refl(s1, s2);
     lemma_hist_same(s1, s2, ISet::empty());
     let fresh = frames_view(o1.skip(o0.len() as int));
     assert(tx_gained(s0, s2, fresh));
@@ -6282,17 +6397,27 @@ spec fn sflight(e: Entry) -> Option<Set<(u64, u64)>> {
     }
 }
 
-/// Every sending part is in the state it had at the start, with the same pieces in flight.
+/// The most an entry's sending part sent.
+spec fn stop_of(e: Entry) -> Option<u64> {
+    match e.send {
+        Some(p) => Some(p.sent_end_spec()),
+        None => None,
+    }
+}
+
+/// Every sending part is in the state it had at the start, with the same pieces in flight and nothing more sent.
 spec fn sends_same(s0: Streams, s: Streams) -> bool {
     &&& forall|k: int|
         0 <= k < s.entries@.len() ==> sstate(#[trigger] s.entries@[k]) == sstate(s0.entries@[k])
     &&& forall|k: int|
         0 <= k < s.entries@.len() ==> sflight(#[trigger] s.entries@[k]) == sflight(s0.entries@[k])
+    &&& forall|k: int|
+        0 <= k < s.entries@.len() ==> stop_of(#[trigger] s.entries@[k]) == stop_of(s0.entries@[k])
 }
 
 /// No frame of `out` from `n` on has a piece: the control frames (D10 (b)).
 spec fn no_piece(out: Seq<Frame>, n: int) -> bool {
-    forall|k: int| n <= k < out.len() ==> piece_of(#[trigger] out[k]@) is None
+    forall|k: int| n <= k < out.len() ==> piece_of(#[trigger] out[k]@) is None && !(out[k]@ is Stream)
 }
 
 #[verifier::spinoff_prover]
@@ -6302,8 +6427,13 @@ proof fn lemma_no_piece(out: Seq<Frame>, n: int)
         no_piece(out, n),
     ensures
         frame_pieces(frames_view(out.skip(n))) == Multiset::<PieceKey>::empty(),
+        forall|f: SpecFrame| #[trigger] frame_set(frames_view(out.skip(n))).contains(f) ==> !(f is Stream),
 {
     let v = frames_view(out.skip(n));
+    assert forall|f: SpecFrame| #[trigger] frame_set(v).contains(f) implies !(f is Stream) by {
+        let i = choose|i: int| 0 <= i < v.len() && v[i] == f;
+        assert(v[i] == out[n + i]@);
+    }
     assert forall|i: int| 0 <= i < v.len() implies piece_of(#[trigger] v[i]) is None by {
         assert(v[i] == out[n + i]@);
     }
@@ -6318,7 +6448,13 @@ proof fn lemma_flights_same(s0: Streams, s: Streams)
         sends_same(s0, s),
     ensures
         forall|j: u64| #[trigger] s.tx_flight(j) == s0.tx_flight(j),
+        tops_kept(s0, s),
 {
+    assert forall|k: int| 0 <= k < s.entries@.len() implies top_from(s0, #[trigger] s.entries@[k]) by {
+        lemma_part_at(s0, k);
+        assert(stop_of(s.entries@[k]) == stop_of(s0.entries@[k]));
+    }
+    lemma_tops_entries(s0, s);
     assert forall|j: u64| #[trigger] s.tx_flight(j) == s0.tx_flight(j) by {
         if has_id(s.entries@, j) {
             let k = choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == j;
@@ -6466,6 +6602,7 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
         s0.entries@[i].recv matches Some(r) ==> s0.rx_spec(ne.id) == r.rfc(),
         forall|k: int|
             0 <= k < s1.entries@.len() && k != i ==> #[trigger] s1.entries@[k] == s0.entries@[k],
+        stop_of(ne) == stop_of(s0.entries@[i]) ==> hist::tops_kept(s0, s1),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -6497,6 +6634,10 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
     assert(val(ne, 4) == val(a[i], 4) && val(ne, 6) == val(a[i], 6));
     s0.ids.lemma_wf();
     lemma_queue_step(s0, i, ne, s1.q);
+    if stop_of(ne) == stop_of(s0.entries@[i]) {
+        lemma_part_at(s0, i);
+        hist::lemma_tops_swap(s0, s1, i);
+    }
 }
 
 /// `recv_op_at`'s proof once entry `i` (`e0`) is back as `ne`, its receiving part moved by one control operation
@@ -6673,7 +6814,7 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         s2.tx_held() <= s1.tx_held(),
     ensures
         kept(s0, s2),
-        sends_same(s0, s1) && sstate(ne) == sstate(s1.entries@[i]) && sflight(ne) == sflight(s1.entries@[i])
+        sends_same(s0, s1) && sstate(ne) == sstate(s1.entries@[i]) && sflight(ne) == sflight(s1.entries@[i]) && stop_of(ne) == stop_of(s1.entries@[i])
             ==> sends_same(s0, s2),
 {
     reveal(wf_limits);
@@ -6701,7 +6842,7 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
             assert(s1.rx_spec(j) == s1.entries@[i].recv->0.rfc());
         }
     }
-    if sends_same(s0, s1) && sstate(ne) == sstate(s1.entries@[i]) && sflight(ne) == sflight(s1.entries@[i]) {
+    if sends_same(s0, s1) && sstate(ne) == sstate(s1.entries@[i]) && sflight(ne) == sflight(s1.entries@[i]) && stop_of(ne) == stop_of(s1.entries@[i]) {
         assert forall|k: int| 0 <= k < s2.entries@.len() implies sstate(#[trigger] s2.entries@[k])
             == sstate(s0.entries@[k]) by {
             if k != i {
@@ -6710,6 +6851,12 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         }
         assert forall|k: int| 0 <= k < s2.entries@.len() implies sflight(#[trigger] s2.entries@[k])
             == sflight(s0.entries@[k]) by {
+            if k != i {
+                assert(s2.entries@[k] == s1.entries@[k]);
+            }
+        }
+        assert forall|k: int| 0 <= k < s2.entries@.len() implies stop_of(#[trigger] s2.entries@[k])
+            == stop_of(s0.entries@[k]) by {
             if k != i {
                 assert(s2.entries@[k] == s1.entries@[k]);
             }
@@ -6961,6 +7108,7 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
         s0.entries@[i].recv matches Some(r) ==> s0.rx_spec(ne.id) == r.rfc(),
         forall|k: int|
             0 <= k < s1.entries@.len() && k != i ==> #[trigger] s1.entries@[k] == s0.entries@[k],
+        hist::tops_kept(s0, s1),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -6971,6 +7119,7 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
         assert(s0.rtr@.insert(ne.id, r.trace()) =~= s0.rtr@);
     }
     lemma_swap(s0, s1, i, ne);
+
 }
 
 /// A peer stream is open exactly when it has an entry; an entry's flag is in `released`.
@@ -7019,6 +7168,7 @@ proof fn lemma_release(s0: Streams, s1: Streams, i: int, ne: Entry)
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         forall|k: int|
             0 <= k < s1.entries@.len() && k != i ==> #[trigger] s1.entries@[k] == s0.entries@[k],
+        hist::tops_kept(s0, s1),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -7030,6 +7180,7 @@ proof fn lemma_release(s0: Streams, s1: Streams, i: int, ne: Entry)
     }
     assert(ne.recv == s0.entries@[i].recv && ne.send == s0.entries@[i].send && ne.queued == s0.entries@[i].queued);
     lemma_swap(s0, s1, i, ne);
+
 }
 
 /// Opening our next unidirectional stream `e` preserves the invariant.
@@ -7068,6 +7219,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         s1.tx_held() == s0.tx_held() + val(e, 9),
         s1.td_weight() == s0.td_weight() + val(e, 11),
+        hist::tops_kept(s0, s1),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -7157,6 +7309,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
     assert forall|y: u64| #[trigger] s1.resets@.contains_key(y) implies created(s1.ids, y) by {
         assert(created(s0.ids, y));
     }
+    lemma_tops_push(s0, s1, r, e);
 }
 
 

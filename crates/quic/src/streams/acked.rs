@@ -5,6 +5,8 @@ use crate::sent::RecFrame;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 impl Streams {
     /// `on_frame_acked`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn on_frame_acked_ensures(old: Streams, new: Streams, f: &Frame, r: Ghost<nat>) -> bool {

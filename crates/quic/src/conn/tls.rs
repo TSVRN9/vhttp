@@ -408,6 +408,7 @@ impl Connection {
         self.streams = Some(Streams::new(&self.local_tp, tp));
         self.peer_tp = Some(copy_tp(tp));
         proof {
+            crate::streams::lemma_wf_tops(self.streams->0);
             Connection::lemma_new_conn(*old(self), *self);
             Connection::lemma_ev_fresh(c0, *self);
         }

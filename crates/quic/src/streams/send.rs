@@ -4,6 +4,8 @@ use crate::api::conn::allowed_stream_write_err;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 impl Streams {
     /// How many more bytes `write` accepts on stream `id`: the most `d` that keeps the send queues'
     /// reservations within `MAX_SEND_BUFFER` (`id`'s part's `room_spec`, the other parts' reservations
@@ -239,6 +241,7 @@ impl Streams {
                         e0.send->0.lemma_wf();
                         assert(s0.reset_code(id) is None);
                     }
+                    lemma_tops_swap(s0, *self, i as int);
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
                     lemma_part_at(*self, i as int);
                 }
@@ -875,6 +878,7 @@ impl Streams {
                         e0.send->0.lemma_wf();
                         assert(s0.reset_code(id) is None);
                     }
+                    lemma_tops_swap(s0, *self, i as int);
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
                     lemma_part_at(*self, i as int);
                 }

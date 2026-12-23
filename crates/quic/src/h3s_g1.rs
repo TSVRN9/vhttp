@@ -9,7 +9,7 @@ use vstd::prelude::*;
 
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
-use crate::h3s_resets::{lemma_resets_step, log_said, resets_ok};
+use crate::h3s_resets::{lemma_resets_log, lemma_resets_step, log_said, resets_ok};
 #[cfg(verus_keep_ghost)]
 use crate::streams::Streams;
 use crate::recv_stream::SpecStreamEvent;
@@ -24,7 +24,7 @@ use crate::recv_stream::{event_views, recv_events_ok, ends_stream};
 #[cfg(verus_keep_ghost)]
 use h3::api::h3_inv;
 #[cfg(verus_keep_ghost)]
-use crate::conn::conn_hist_step;
+use crate::conn::{conn_hist_sent, conn_hist_step};
 #[cfg(verus_keep_ghost)]
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -338,15 +338,20 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
     ensures
         h3s_rx_step(c0, c1),
         // Master clause A: an op that writes nothing keeps the bytes written.
-        (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
-        resets_ok(c0) && log_said(c0, c1) && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> resets_ok(c1),
+        (exists|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out)) ==> conn_tx_kept(c0, c1),
+        resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> resets_ok(c1),
+        resets_ok(c0) && conn_peer_inv(c1) && log_said(c0, c1) ==> resets_ok(c1),
 {
-    if exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
+    if exists|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out) {
+        let (src, out) = choose|src: ISet<SpecFrame>, out: ISet<SpecFrame>| #[trigger] conn_hist_sent(c0, c1, src, None, out);
+        lemma_tx_kept_of(c0, c1, src, None, out);
+    }
+    if resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
         let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
-        lemma_tx_kept_of(c0, c1, src, None);
-        if resets_ok(c0) && log_said(c0, c1) {
-            lemma_resets_step(c0, c1, src, None);
-        }
+        lemma_resets_step(c0, c1, src, None);
+    }
+    if resets_ok(c0) && conn_peer_inv(c1) && log_said(c0, c1) {
+        lemma_resets_log(c0, c1);
     }
     reveal(peer_step);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
@@ -369,15 +374,15 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
     ensures
         h3s_rx_step(c0, c1),
         fin is None && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
-        resets_ok(c0) && log_said(c0, c1) && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w)) ==> resets_ok(c1),
+        resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w)) ==> resets_ok(c1),
 {
-    if resets_ok(c0) && log_said(c0, c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w) {
+    if resets_ok(c0) && conn_peer_inv(c1) && c1.v_out_log() == c0.v_out_log() && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w) {
         let (src, w) = choose|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w);
         lemma_resets_step(c0, c1, src, w);
     }
     if fin is None && exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
         let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
-        lemma_tx_kept_of(c0, c1, src, rst);
+        lemma_tx_kept_of(c0, c1, src, rst, ISet::empty());
     }
     reveal(peer_step_by);
     let n = ev_pushed(c0.streams.events, c1.streams.events);

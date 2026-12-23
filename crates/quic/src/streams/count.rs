@@ -14,6 +14,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 /// The low bits of a peer-initiated stream ID of this type (RFC 9000 §2.1): client bidirectional 0, unidirectional 2.
 pub open spec fn peer_bits(bidi: bool) -> u64 {
     if bidi {
@@ -248,6 +250,7 @@ pub(super) open spec fn qs4_rx_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.ids.peer_limit_spec(true) == s0.ids.peer_limit_spec(true)
     &&& s1.ids.peer_limit_spec(false) == s0.ids.peer_limit_spec(false)
     &&& s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec()
+    &&& tops_kept(s0, s1)
 }
 
 /// QS-4b: an op that ends no sending part itself: the FIN records unchanged, the reset records grown only by a
@@ -1209,7 +1212,8 @@ proof fn lemma_frame_hist(
     ensures
         hist_step(s0, s1, iset![f], None),
 {
-    reveal(hist_step);
+    reveal(hist_sent);
+    reveal(tops_kept);
     let src = iset![f];
     assert forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, src) by {
         let w = s0.rx_window(x);

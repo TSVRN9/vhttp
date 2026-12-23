@@ -934,7 +934,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frame_poll_transmit(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_hist_step(old, new, ISet::empty(), None)
+    &&& conn_hist_sent(old, new, ISet::empty(), None, frame_set(new.v_polled()))
+    &&& frames_held(new.v_streams_view(), new.v_polled())
     &&& conn_tx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)

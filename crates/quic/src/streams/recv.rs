@@ -2,6 +2,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
+
 impl Streams {
     /// The exec form of `rfc_stream_frame_check`.
     pub(super) fn check(&self, f: &Frame, id: u64) -> (r: Option<u64>)
@@ -339,6 +341,11 @@ impl Streams {
                 assert(self.rx_trace(j) == s0.rx_trace(j));
             }
             lemma_head_measure(s0, *self, i as int, ne);
+            assert(stop_of(ne) == stop_of(e0)) by {
+                if e0.send is Some {
+                    ne.send->0.lemma_same_but_td(e0.send->0);
+                }
+            }
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         proof {
@@ -400,6 +407,7 @@ impl Streams {
                     _ => true,
                 }
             }),
+            tops_kept(*old(self), *final(self)),
             tx_kept_but(*old(self), *final(self), None),
             // A STOP_SENDING's reset frees the old queue's buffers.
             r@ <= (if f@ is StopSending {
@@ -590,6 +598,9 @@ impl Streams {
             work = work + c;
             lemma_post_before(s0, s1, s2, f@, event_views(old(ev)@), event_views(ev@), r);
             assert(equiv(s2, *self));
+            assert(tops_kept(s2, *self));
+            assert(tops_kept(s0, s1));
+            assert(tops_kept(s0, s2));
             assert forall|j: u64| #[trigger] self.tx_flight(j) == s2.tx_flight(j) by {}
             lemma_post_after(s0, s2, *self, f@, event_views(old(ev)@), event_views(ev@), r);
         }
@@ -746,6 +757,7 @@ impl Streams {
                 }
             }
             assert(post_rest(s0, s1, f@, event_views(ev0), event_views(ev@), r));
+            assert(tops_kept(s0, s1));
         }
         if r.is_ok() {
             let Ghost(cg) = self.gc_after(
@@ -1145,6 +1157,11 @@ impl Streams {
                 assert(self.rx_trace(j) == s0.rx_trace(j));
             }
             lemma_head_measure(s0, *self, i as int, ne);
+            assert(stop_of(ne) == stop_of(e0)) by {
+                if e0.send is Some {
+                    ne.send->0.lemma_same_but_td(e0.send->0);
+                }
+            }
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         proof {
@@ -1209,6 +1226,7 @@ impl Streams {
                     _ => true,
                 }
             }),
+            tops_kept(*old(self), *final(self)),
             tx_kept_but(*old(self), *final(self), None),
             // A STOP_SENDING's reset frees the old queue's buffers.
             old(bud).n() - final(bud).n() <= (if f@ is StopSending {
@@ -1393,6 +1411,9 @@ impl Streams {
         proof {
             lemma_post_before(s0, s1, s2, f@, event_views(old(ev)@), event_views(ev@), r);
             assert(equiv(s2, *self));
+            assert(tops_kept(s2, *self));
+            assert(tops_kept(s0, s1));
+            assert(tops_kept(s0, s2));
             assert forall|j: u64| #[trigger] self.tx_flight(j) == s2.tx_flight(j) by {}
             lemma_post_after(s0, s2, *self, f@, event_views(old(ev)@), event_views(ev@), r);
         }
@@ -1534,6 +1555,7 @@ impl Streams {
                 }
             }
             assert(post_rest(s0, s1, f@, event_views(ev0), event_views(ev@), r));
+            assert(tops_kept(s0, s1));
         }
         if r.is_ok() {
             self.gc_after_b(

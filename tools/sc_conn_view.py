@@ -276,7 +276,7 @@ STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, n
 STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
     'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
 # RFC 9000 §12.3: a silent end in poll_transmit is for want of a packet number (conn/stream_count.rs).
-STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)',
+STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_hist_sent(old, new, ISet::empty(), None, frame_set(new.v_polled()))', 'frames_held(new.v_streams_view(), new.v_polled())',
                                  'conn_tx_ended(old, new)']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.

@@ -1833,7 +1833,8 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
-        conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
+        conn_hist_sent(old.view_spec(), new.view_spec(), ISet::empty(), None, frame_set(new.view_spec().v_polled())),
+        frames_held(new.view_spec().v_streams_view(), new.view_spec().v_polled()),
         conn_tx_ended(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1865,6 +1866,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_burst_live();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
+    lemma_bridge_streams_view();
 }
 
 /// `stream_release_ensures`'s ensures over the views is `conn_step_stream_release`.
