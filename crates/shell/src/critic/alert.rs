@@ -86,7 +86,7 @@ pub open spec fn b_life(cfg: SpecConfig, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8
         odcid: p.dcid,
         tp: b_tp(cfg, pool, p.dcid),
         out: Map::empty(),
-        tokens: IMap::empty().insert(0, (2, crate::io::RAND_POOL + 8)),
+        ids: IMap::empty().insert(0, (2, crate::io::RAND_POOL + 8)),
         chals: IMap::empty(),
         acts: b_acts(p, ch, pool),
     }
@@ -110,7 +110,7 @@ pub open spec fn alert_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
     &&& h.len() >= 5 && h[2] == (Ev::Rand { bytes: two_pools(pool) })
     &&& h[4] == (Ev::Sent { now: read, to: from, bytes: w, ok: true })
     &&& l.odcid == p.dcid && l.tp == b_tp(cfg, pool, p.dcid) && l.out == Map::<u64, Seq<u8>>::empty()
-    &&& l.tokens == IMap::<u64, (int, int)>::empty().insert(0, (2, crate::io::RAND_POOL + 8))
+    &&& l.ids == IMap::<u64, (int, int)>::empty().insert(0, (2, crate::io::RAND_POOL + 8))
     &&& l.acts.len() >= 3
     &&& l.acts[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p })
     &&& l.acts[1] == (Act::Tls { level: Level::Initial, data: ch, rand: 2 })

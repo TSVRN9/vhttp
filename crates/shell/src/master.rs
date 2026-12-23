@@ -58,7 +58,7 @@ use quic::header::SpecHeader;
 #[cfg(verus_keep_ghost)]
 use quic::protect::rfc_unprotect;
 #[cfg(verus_keep_ghost)]
-use quic::stateless::rfc_version_negotiation;
+use quic::stateless::{rfc_reset_answer, rfc_reset_dcid, rfc_reset_token, rfc_version_negotiation};
 #[cfg(verus_keep_ghost)]
 use quic::tp::rfc_transport_params;
 #[cfg(verus_keep_ghost)]
@@ -89,15 +89,19 @@ pub enum Act {
     Read { id: u64, n: nat, fin: bool },
     /// The response to the request on stream `id` is written: from here on it is what we have to send there.
     Reply { id: u64 },
-    /// Packet `pn` of `k` is counted acknowledged; `grow`: the window may grow by it (RFC 9002 §7.8 forbids it when the
-    /// window was not in use).
-    Acked { k: PacketKind, pn: u64, grow: bool },
+    /// Packet `pn` of `k` is found acknowledged by the packet just opened.
+    Acked { k: PacketKind, pn: u64 },
     /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1).
     Lost { k: PacketKind, pn: u64 },
+    /// The congestion controller takes packet `pn` of `k`, acknowledged or lost: it is no longer in flight. `grow`: the
+    /// window may grow by it (RFC 9002 §7.8 forbids it when the window was not in use).
+    Counted { k: PacketKind, pn: u64, grow: bool },
     /// The probe timeout of `k` expired (RFC 9002 §6.2).
     Pto { k: PacketKind },
     /// Persistent congestion on the path to `to` (RFC 9002 §7.6).
     Persist { to: Addr },
+    /// The path to `to`, never validated, is forgotten to make room for another.
+    Dropped { to: Addr },
     /// The datagram `h[at]`, with the key generation of each packet.
     Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
     /// The datagram `h[at]` is the client's stateless reset (RFC 9000 §10.3.1).
@@ -107,13 +111,13 @@ pub enum Act {
 }
 
 /// A connection: the Destination Connection ID of the client's first Initial, our transport parameters as TLS sends
-/// them, the whole content of every stream we send on, where each reset token was drawn, the address each draw of
-/// PATH_CHALLENGE data is for, and the acts in order.
+/// them, the whole content of every stream we send on, the draw each connection ID was made of, by sequence number, the
+/// address each draw of PATH_CHALLENGE data is for, and the acts in order.
 pub struct Life {
     pub odcid: Seq<u8>,
     pub tp: Seq<u8>,
     pub out: Map<u64, Seq<u8>>,
-    pub tokens: vstd::imap::IMap<u64, (int, int)>,
+    pub ids: vstd::imap::IMap<u64, (int, int)>,
     pub chals: vstd::imap::IMap<(int, int), Addr>,
     pub acts: Seq<Act>,
 }
@@ -133,6 +137,8 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         _ => false,
     }
     &&& a.len() > 0 ==> !(a.last() is Gone)
+    // what a packet's ACK frames decide is decided before anything else happens
+    &&& x is Tick || x is Opened || x is Sent ==> settled(h, cfg, l, a) || ending(h, cfg, l, a)
     &&& match x {
         Act::Tick { at } => 0 <= at < h.len() && h[at] is Clock,
         Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
@@ -142,11 +148,14 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
         Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && l.out.contains_key(id),
-        Act::Acked { k, pn, grow } => find_pkt(pkts(h, a), k, pn) is Some && !is_acked(a, k, pn) && ack_got(h, a, k, pn) && (grow
-            ==> window_used(h, cfg, l, a, k, pn)),
+        Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
+            == Some(false),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
+        Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
+            && window_used(h, cfg, l, a, k, pn)),
+        Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
         Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && !shut_in(h, cfg, l, a),
-        Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, j),
+        Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
         Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
         Act::Gone => gone_ok(h, cfg, l, a),
@@ -221,7 +230,8 @@ pub open spec fn tick_of(h: Seq<Ev>, at: int) -> int
 /// each of them the wait it ended was allowed.
 pub open spec fn life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& l.acts.len() > 0
-    &&& tokens_ok(h, l)
+    &&& tokens_ok(h, cfg, l)
+    &&& ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
     &&& forall|i: int| 0 <= i < l.acts.len() ==> act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
     &&& forall|i: int, j: int| 0 <= i < j < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> ((
@@ -394,33 +404,49 @@ pub open spec fn one_clock(h: Seq<Ev>) -> bool {
     forall|at: int| 0 <= at < h.len() ==> #[trigger] clock_ok(h, at)
 }
 
-/// The reset tokens a connection gives its client, by sequence number: its transport parameters' (0), then
-/// NEW_CONNECTION_ID's.
-pub open spec fn token_given(h: Seq<Ev>, l: Life, seq: u64, x: Seq<u8>) -> bool {
-    ||| seq == 0 && (rfc_transport_params(l.tp, false) matches Ok(t) && t.stateless_reset_token == Some(x))
+/// The connection gives its client the reset token `x` with the connection ID `cid`: in its transport parameters, or in a
+/// NEW_CONNECTION_ID frame.
+pub open spec fn token_given(h: Seq<Ev>, l: Life, cid: Seq<u8>, x: Seq<u8>) -> bool {
+    ||| rfc_transport_params(l.tp, false) matches Ok(t) && t.stateless_reset_token == Some(x) && t.initial_source_connection_id == Some(cid)
     ||| exists|i: int| 0 <= i < frames_out(h, l.acts).len() && ((#[trigger] frames_out(h, l.acts)[i]).f matches SpecFrame::NewConnectionId {
-        seq: q,
+        cid: c,
         reset_token,
         ..
-    } && q == seq && reset_token == x)
+    } && c == cid && reset_token == x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
 //# The
 //# same stateless reset token MUST NOT be used for multiple connection
 //# IDs.
-/// Every reset token given is a draw of its own: `l.tokens` says which (the `Rand` event and the offset in it).
-pub open spec fn tokens_ok(h: Seq<Ev>, l: Life) -> bool {
-    &&& forall|seq: u64, x: Seq<u8>| #[trigger] token_given(h, l, seq, x) ==> l.tokens.contains_key(seq) && drawn_at(
-        h,
-        h.len() as int,
-        Use::Token,
-        x,
-        l.tokens[seq].0,
-        l.tokens[seq].1,
-    )
-    &&& forall|m: u64, n: u64| m != n && #[trigger] l.tokens.contains_key(m) && #[trigger] l.tokens.contains_key(n) ==> l.tokens[m]
-        != l.tokens[n]
+/// Every reset token given is the one our static key gives its connection ID (RFC 9000 §10.3.2), so a server that kept nothing
+/// of the connection can still reset it; and no two IDs of the connection have the same.
+pub open spec fn tokens_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    &&& forall|cid: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, cid, x) ==> x == rfc_reset_token(cfg.reset_key, cid)
+    &&& forall|c: Seq<u8>, d: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, c, x) && #[trigger] token_given(h, l, d, x) ==> c == d
+}
+
+/// The connection gives its client the connection ID `c` as its `seq`th: the one of its transport parameters (0), or in a
+/// NEW_CONNECTION_ID frame.
+pub open spec fn id_given(h: Seq<Ev>, l: Life, seq: u64, c: Seq<u8>) -> bool {
+    ||| seq == 0 && (rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_source_connection_id == Some(c))
+    ||| exists|i: int| 0 <= i < frames_out(h, l.acts).len() && ((#[trigger] frames_out(h, l.acts)[i]).f matches SpecFrame::NewConnectionId {
+        seq: q,
+        cid,
+        ..
+    } && q == seq && cid == c)
+}
+
+/// `c` is a connection ID made of the bytes of a draw at `x` (the `Rand` event and the offset in it), or, where those were in use
+/// already, of spare ones of the same draw.
+pub open spec fn id_made_at(h: Seq<Ev>, c: Seq<u8>, x: (int, int)) -> bool {
+    exists|o: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, x.0, o)
+}
+
+/// Every connection ID given has a place in a draw of its own: `l.ids` says which.
+pub open spec fn ids_drawn_for(h: Seq<Ev>, l: Life) -> bool {
+    &&& forall|seq: u64, c: Seq<u8>| #[trigger] id_given(h, l, seq, c) ==> l.ids.contains_key(seq) && id_made_at(h, c, l.ids[seq])
+    &&& forall|m: u64, n: u64| m != n && #[trigger] l.ids.contains_key(m) && #[trigger] l.ids.contains_key(n) ==> l.ids[m] != l.ids[n]
 }
 
 /// No connection ID in use of one is an ID in use of the other while both live.
@@ -434,10 +460,11 @@ pub open spec fn ids_apart(h: Seq<Ev>, cfg: SpecConfig, x: Life, y: Life) -> boo
     )
 }
 
-/// The two connections never give TLS the same random draw, nor their clients the same reset token or challenge data.
+/// The two connections never give TLS the same random draw, nor their clients the same challenge data or a connection ID made at
+/// the same place of a draw.
 pub open spec fn rand_apart(x: Life, y: Life) -> bool {
     &&& x.chals.dom().disjoint(y.chals.dom())
-    &&& forall|m: u64, n: u64| #[trigger] x.tokens.contains_key(m) && #[trigger] y.tokens.contains_key(n) ==> x.tokens[m] != y.tokens[n]
+    &&& forall|m: u64, n: u64| #[trigger] x.ids.contains_key(m) && #[trigger] y.ids.contains_key(n) ==> x.ids[m] != y.ids[n]
     &&& forall|i: int, j: int| #![trigger x.acts[i], y.acts[j]]
         0 <= i < x.acts.len() && 0 <= j < y.acts.len() ==> (x.acts[i] matches Act::Tls { rand: p, .. } ==> (y.acts[j] matches Act::Tls {
             rand: q,
@@ -497,6 +524,12 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         //# Section 17.2.1.
         &&& names_none(h, cfg, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
             + 1] matches Ev::Sent { to, bytes, .. } && to == from && bytes == v))
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+        //# An endpoint that receives packets that it cannot process sends a
+        //# packet in the following layout (see Section 1.3):
+        &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
+            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len() && h[at + 1] is Sent
+            && stateless_reset(h, cfg, ls, at + 1))
         &&& opens_conn(h, cfg, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
             && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || stopped(h, at) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
             >= quic::route::MAX_CONNS || alive(h, ls, at).filter(
@@ -505,14 +538,39 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
     }
 }
 
-/// Every datagram sent is some connection's, or answers a datagram of an unknown version (RFC 9000 §6.1), or is a Retry.
-/// A Stateless Reset, the third answer a server may give without a connection, is never sent.
+/// The datagram `h[at]` is the Stateless Reset (RFC 9000 §10.3) to `h[at - 1]`, whose connection ID no connection there has
+/// issued, retired ones included: back to the address it came from, for that ID, shorter than what came, and its
+/// unpredictable bits are the TLS bytes its turn drew for its work (`work_pool`), which nothing else takes.
+pub open spec fn stateless_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    let d = ev_data(h[at - 1]);
+    &&& reset_answers(h, cfg, at)
+    &&& forall|j: int| #![trigger ls[j]] alive(h, ls, at - 1).contains(j) ==> !issued_to(
+        h,
+        acts_before(ls[j], at - 1),
+        rfc_reset_dcid(d)->Some_0,
+    )
+}
+
+/// The acts of `l` that rest on nothing from `h[at]` on.
+pub open spec fn acts_before(l: Life, at: int) -> Seq<Act> {
+    l.acts.filter(|x: Act| before(x, at))
+}
+
+pub open spec fn reset_answers(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
+    &&& at > 1 && h[at - 1] is Recv && ev_peer(h[at]) == ev_peer(h[at - 1])
+    &&& exists|pool: Seq<u8>| #[trigger] work_pool(h.take(at - 1), pool) && rfc_reset_answer(cfg.reset_key, ev_data(h[at - 1]), tls_part(pool))
+        == Some(ev_data(h[at]))
+}
+
+/// Every datagram sent is some connection's, or answers a datagram of an unknown version (RFC 9000 §6.1), or is a Retry, or a
+/// Stateless Reset.
 pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     ||| exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && takes(ls[j].acts[i], at)
     ||| at > 0 && h[at - 1] is Recv && ev_peer(h[at - 1]) == ev_peer(h[at]) && rfc_version_negotiation(ev_data(h[at - 1])) == Some(
         ev_data(h[at]),
     )
     ||| retry_ok(h, cfg, ls, at)
+    ||| stateless_reset(h, cfg, ls, at)
 }
 
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.
@@ -603,11 +661,11 @@ pub open spec fn params_ok(cfg: SpecConfig) -> bool {
 //# the token MUST be covered by integrity protection against
 //# modification or falsification by clients.
 // scope: For this design to work: our Retry tokens are checked by their seal alone, so its key is the design.
-/// The key of our Retry tokens is 32 bytes the operating system's random source drew for it, before the first clock read: a draw
+/// The key of our Retry tokens is 32 bytes and the static key of our reset tokens 16 others that the operating system's random source drew for them, before the first clock read: a draw
 /// `drawn_at` gives no other use.
 pub open spec fn key_drawn(h: Seq<Ev>, cfg: SpecConfig) -> bool {
-    exists|q: int| 0 <= q < h.len() && tick_of(h, q) == 0 && ((#[trigger] h[q]) matches Ev::Rand { bytes } && bytes.len() >= 48 && cfg.retry_key
-        == bytes.subrange(16, 48))
+    exists|q: int| 0 <= q < h.len() && tick_of(h, q) == 0 && ((#[trigger] h[q]) matches Ev::Rand { bytes } && bytes.len() >= 64 && cfg.retry_key
+        == bytes.subrange(16, 48) && cfg.reset_key == bytes.subrange(48, 64))
 }
 
 /// What the server guarantees of a history `h` under configuration `cfg`, with its own measurements `r`: the connections
@@ -628,7 +686,7 @@ pub open spec fn grows(ls: Seq<Life>, ls2: Seq<Life>) -> bool {
 
 pub open spec fn life_grows(l: Life, m: Life) -> bool {
     &&& l.odcid == m.odcid && l.tp == m.tp
-    &&& l.tokens.submap_of(m.tokens) && l.chals.submap_of(m.chals)
+    &&& l.ids.submap_of(m.ids) && l.chals.submap_of(m.chals)
     &&& l.acts.is_prefix_of(m.acts)
     &&& forall|id: u64| #[trigger] l.out.contains_key(id) ==> m.out.contains_key(id) && l.out[id].is_prefix_of(m.out[id])
 }

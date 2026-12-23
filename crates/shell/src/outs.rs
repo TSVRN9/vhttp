@@ -1,6 +1,6 @@
 //! The lives of a run, sent side (master clause B): over every run of the server there are lives (`lives.rs`) whose `Sent`
 //! acts are, packet by packet, what each connection has sent (`v_out_log`), and every datagram of the history that was sent is
-//! an act of one of them, a Version Negotiation packet, or a Retry (`all_sent`).
+//! an act of one of them, a Version Negotiation packet, a Retry, or a Stateless Reset (`all_sent`).
 #![allow(unused_imports)]
 use vstd::imap::*;
 use vstd::prelude::*;
@@ -13,7 +13,7 @@ use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
 #[cfg(verus_keep_ghost)]
-use quic::stateless::rfc_version_negotiation;
+use quic::stateless::{rfc_reset_answer, rfc_version_negotiation};
 use h3::message::SpecResponse;
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
 use quic::h3_server_api::SendError;
@@ -57,15 +57,14 @@ pub open spec fn taken(ls: Seq<Life>, at: int) -> bool {
     exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && takes(ls[j].acts[i], at)
 }
 
-/// `h[at]` answers the datagram before it with no connection: a Version Negotiation packet, or a Retry.
+/// `h[at]` answers the datagram before it with no connection: a Version Negotiation packet, a Retry, or a Stateless Reset.
 pub open spec fn stateless_at(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
     &&& at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == ev_peer(h[at - 1])
-    &&& rfc_version_negotiation(ev_data(h[at - 1])) == Some(ev_data(h[at])) || exists|c: Seq<u8>| #[trigger] retry_is(
-        h[at - 1],
-        h[at],
-        cfg,
-        c,
-    )
+    &&& {
+        ||| rfc_version_negotiation(ev_data(h[at - 1])) == Some(ev_data(h[at]))
+        ||| exists|c: Seq<u8>| #[trigger] retry_is(h[at - 1], h[at], cfg, c)
+        ||| reset_answers(h, cfg, at)
+    }
 }
 
 /// `e` is the Retry with connection ID `c` to the client Initial `r`: a token only its address can use, no more bytes than came.
@@ -90,7 +89,7 @@ pub open spec fn sends_told(s: SpecServer, w: World) -> bool {
     &&& all_sent(s.hist, s.cfg, w.ls)
 }
 
-/// From `w` to `w2`, one unit on: a slot leads the life it led, or a new one that wrote nothing yet; no life's `out`, `chals` or `tokens` changed; and
+/// From `w` to `w2`, one unit on: a slot leads the life it led, or a new one that wrote nothing yet; no life's `out`, `chals` or `ids` changed; and
 /// one that no slot leads sent nothing.
 pub open spec fn carried(w: World, w2: World) -> bool {
     &&& forall|c: ConnId| #[trigger] w2.who.contains_key(c) ==> if w.who.contains_key(c) {
@@ -99,9 +98,9 @@ pub open spec fn carried(w: World, w2: World) -> bool {
         w2.who[c] >= w.ls.len()
     }
     &&& forall|j: int| 0 <= j < w2.ls.len() ==> if j < w.ls.len() {
-        (#[trigger] w2.ls[j]).out == w.ls[j].out && w2.ls[j].chals == w.ls[j].chals && w2.ls[j].tokens == w.ls[j].tokens && (led(w2, j) || sents(w2.ls[j].acts) == sents(w.ls[j].acts))
+        (#[trigger] w2.ls[j]).out == w.ls[j].out && w2.ls[j].chals == w.ls[j].chals && w2.ls[j].ids == w.ls[j].ids && (led(w2, j) || sents(w2.ls[j].acts) == sents(w.ls[j].acts))
     } else {
-        w2.ls[j].out == Map::<u64, Seq<u8>>::empty() && w2.ls[j].chals == IMap::<(int, int), Addr>::empty() && w2.ls[j].tokens
+        w2.ls[j].out == Map::<u64, Seq<u8>>::empty() && w2.ls[j].chals == IMap::<(int, int), Addr>::empty() && w2.ls[j].ids
             == IMap::<u64, (int, int)>::empty() && led(w2, j)
     }
 }
@@ -195,6 +194,7 @@ pub proof fn lemma_all_sent_more(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, a: Se
             } else {
                 assert(stateless_at(h, cfg, at));
                 assert(h[at - 1] == h2[at - 1]);
+                assert(h.take(at - 1) =~= h2.take(at - 1));
             }
         }
     }
@@ -322,9 +322,17 @@ proof fn lemma_told_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
 }
 
 /// The acts of a transmit unit: its datagrams `h[n]..`, each with the packets that the connection's log gained.
-spec fn sent_acts(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int) -> Seq<Act> {
+pub open spec fn sent_acts(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int) -> Seq<Act> {
     let m = q0.h3s.conn.v_out_log().len() as int;
     Seq::new(k as nat, |i: int| Act::Sent { at: n + i, ps: q1.h3s.conn.v_out_log()[m + i].packets, gens: Seq::empty() })
+}
+
+/// From `w` to `w2` by a transmit unit on slot `c`: its life did `sent_acts`, and nothing else moved.
+#[verifier::opaque]
+pub open spec fn acts_sent(old: SpecServer, c: ConnId, new: SpecServer, w: World, w2: World) -> bool {
+    let n = old.hist.len() as int;
+    &&& w2.who == w.who && w.who.contains_key(c)
+    &&& w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n)))
 }
 
 /// A chain of `k` transmits adds `k` datagrams to the log.
@@ -380,7 +388,9 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
         grows(w.ls, w2.ls),
         carried(w, w2),
         sends_new(old, new, w, w2),
+        acts_sent(old, c, new, w, w2),
 {
+    reveal(acts_sent);
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
     let (n, m) = (old.hist.len() as int, new.hist.len() as int);
     let k = m - n;
@@ -452,7 +462,7 @@ spec fn first_life(n: int, off: nat, p: SpecPlain, code: Option<u64>) -> Life {
         odcid: p.dcid,
         tp: Seq::empty(),
         out: Map::empty(),
-        tokens: IMap::empty(),
+        ids: IMap::empty(),
         chals: IMap::empty(),
         acts: seq![match code {
             None => Act::Opened { at: n, off, gen: 0, seen: 0, p },
@@ -472,13 +482,14 @@ proof fn lemma_accepted_first(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
         sent_log(new.slots[r.0].q) == Seq::<Seq<SpecOutPacket>>::empty(),
         first_packet(d, r.1.0, r.1.1, r.1.2),
 {
+    let kr = rand_keyed(rnd, old.cfg.reset_key);
     let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
-        new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev)
+        new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, kr, tp, Some(new.slots[c].q), ev)
             && units_frame(old, new, Some(c));
     let q = new.slots[c].q;
-    lemma_sent_accept(d, 0, now, rnd, tp, q, ev);
+    lemma_sent_accept(d, 0, now, kr, tp, q, ev);
     assert(sent_log(q) =~= Seq::<Seq<SpecOutPacket>>::empty());
-    (c, lemma_first_packet(d, 0, now, rnd, tp, q, ev))
+    (c, lemma_first_packet(d, 0, now, kr, tp, q, ev))
 }
 
 /// A slot made: its life begins with the first packet of the datagram that opens.
@@ -511,7 +522,7 @@ proof fn lemma_told_made(old: SpecServer, new: SpecServer, w: World, c: ConnId, 
         l.acts.len() == 1,
         l.out == Map::<u64, Seq<u8>>::empty(),
         l.chals == IMap::<(int, int), Addr>::empty(),
-        l.tokens == IMap::<u64, (int, int)>::empty(),
+        l.ids == IMap::<u64, (int, int)>::empty(),
         l.acts[0] is Opened || l.acts[0] is Refused,
         born(l) == old.hist.len(),
         sent_log(new.slots[c].q) == Seq::<Seq<SpecOutPacket>>::empty(),
@@ -631,6 +642,7 @@ proof fn lemma_retry_answers(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
 proof fn lemma_told_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, w: World) -> (w2: World)
     requires
         sends_told(old, w),
+        bits_drawn(old.hist, rnd),
         dispatch_ok(old, d, from, now, rnd, new),
     ensures
         sends_told(new, w2),
@@ -665,6 +677,15 @@ proof fn lemma_told_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
             assert(new.hist[n + 1] == new.hist.last());
             lemma_told_quiet(old, new, w)
         },
+        SpecRoute::Drop => {
+            if let Some(p) = rfc_reset_answer(old.cfg.reset_key, d, rnd.tls) {
+                lemma_told_answer(old, recv, new);
+                assert(new.hist[n + 1] == new.hist.last());
+                assert(new.hist.take(n) =~= old.hist);
+                assert(reset_answers(new.hist, new.cfg, n + 1));
+            }
+            lemma_told_quiet(old, new, w)
+        },
         _ => {
             assert(new.hist == recv && new.slots == old.slots);
             lemma_told_quiet(old, new, w)
@@ -692,21 +713,21 @@ proof fn lemma_told_answer(old: SpecServer, recv: Seq<Ev>, new: SpecServer)
     }
 }
 
-/// One unit.
+/// A due timer, or a step of the backlog.
 #[verifier::spinoff_prover]
-pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World) -> (w2: World)
+proof fn lemma_told_timed(old: SpecServer, u: Unit, new: SpecServer, w: World) -> (w2: World)
     requires
         sends_told(old, w),
         unit_ok(old, u, new),
+        u is Timer || u is Pump,
     ensures
         sends_told(new, w2),
         grows(w.ls, w2.ls),
         carried(w, w2),
         sends_new(old, new, w, w2),
-        u is Transmit || logs_same(old, new),
+        logs_same(old, new),
 {
     match u {
-        Unit::Datagram { d, from, now, rnd } => lemma_told_datagram(old, d, from, now, rnd, new, w),
         Unit::Timer { now, rnd } => {
             let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
@@ -721,6 +742,33 @@ pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
             lemma_sent_pump(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
             lemma_told_slot(old, new, w, c)
         },
+        _ => w,
+    }
+}
+
+/// One unit.
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World) -> (w2: World)
+    requires
+        sends_told(old, w),
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+    ensures
+        sends_told(new, w2),
+        grows(w.ls, w2.ls),
+        carried(w, w2),
+        sends_new(old, new, w, w2),
+        u is Transmit || logs_same(old, new),
+        u matches Unit::Transmit { slot, .. } ==> acts_sent(old, slot, new, w, w2),
+{
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            let at = choose|at: (int, int)| #[trigger] drew_at(old.hist, u, at);
+            lemma_reset_drawn(old.hist, at.0, rnd);
+            lemma_told_datagram(old, d, from, now, rnd, new, w)
+        },
+        Unit::Timer { .. } => lemma_told_timed(old, u, new, w),
+        Unit::Pump { .. } => lemma_told_timed(old, u, new, w),
         Unit::Transmit { slot, now } => lemma_told_sent(old, slot, now, new, w),
         Unit::Observe { e } => if e is Clock {
             lemma_told_clock(old, e, new, w)
@@ -820,9 +868,10 @@ pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
     &&& ticks_told(h, ls)
     &&& owned_once(ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::wrote::said_all(#[trigger] ls[j]) && crate::wrote::out_formed(ls[j])
-        && all_fresh(h, ls[j]) && crate::tokens::toks_in(h, ls[j])
+        && all_fresh(h, ls[j]) && crate::issued::ids_placed(h, ls[j])
+        && crate::recs::acts_rec(h, ls[j].acts)
     &&& crate::challenged::chals_apart(ls)
-    &&& crate::tokens::tokens_apart(ls)
+    &&& crate::issued::ranges_apart(ls)
 }
 
 /// The packets of every datagram the lives sent are those a connection of the run logged in the step that sent it, so they are the
@@ -859,9 +908,9 @@ pub proof fn lemma_acts_logged(run: Seq<SpecServer>, k: int, w: World, w2: World
 }
 
 /// What is proved of `accounts` so far: one clock, and lives that every clock read ticks and that own every datagram sent
-/// but the Version Negotiation packets and the Retries, each datagram one life's; every STREAM frame sent is a piece of
-/// what its life wrote on the stream (`wrote.rs`); and what they sent is what the connections of a run of the server did
-/// (`acts_logged`).
+/// but the Version Negotiation packets, the Retries and the Stateless Resets, each datagram one life's; every STREAM frame sent
+/// is a piece of what its life wrote on the stream (`wrote.rs`); each life's loss recovery took only steps RFC 9002 allows, on
+/// the packets it sent (`recs.rs`); and what they sent is what the connections of a run of the server did (`acts_logged`).
 #[verifier::opaque]
 pub open spec fn accounted(h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& one_clock(h)

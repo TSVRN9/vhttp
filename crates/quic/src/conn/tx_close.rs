@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 impl Connection {
     /// The packet number length the next packet of space `k` takes; None if the space cannot number one.
@@ -73,6 +73,7 @@ impl Connection {
         &&& p.pn == self.sent(k).next_pn_spec()
         &&& p.dcid == self.space_dcid(k)
         &&& packet_drawn(self.issued_g@, p)
+        &&& k is OneRtt || p.scid == self.issued_g@[0]
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
         &&& p.frames.len() == 1
@@ -281,6 +282,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             // COORD-CT121: numbers taken, no record made.
             forall|k: PacketKind| #[trigger] final(self).rs.store(k).ents() == old(self).rs.store(k).ents(),
+            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
     {
         proof { reveal(Connection::tx_frame); }
         let ghost c0 = *self;
@@ -309,6 +311,7 @@ impl Connection {
                 self.tx_fixed(c0),
                 forall|i: int| j <= i < s.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() == c0.sent(spaces@[i]).next_pn_spec(),
                 forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents(),
+                crate::api_spec::ld_run::sents(self.rs.ld().steps) == crate::api_spec::ld_run::sents(c0.rs.ld().steps),
             decreases spaces@.len() - j,
         {
             let k = spaces[j];
@@ -323,6 +326,7 @@ impl Connection {
             proof {
                 super::sizes::lemma_ents_kept(c.rs, self.rs, k);
                 Connection::lemma_tx_levels(c, *self);
+                Connection::lemma_tx_levels(*old(self), c);
                 Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);
@@ -364,6 +368,7 @@ impl Connection {
             old(self).spaces_ok(spaces@),
             exists|i: int| 0 <= i < spaces@.len() && old(self).pn_spent(#[trigger] spaces@[i]),
         ensures
+            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -372,6 +377,7 @@ impl Connection {
             final(self).lc.phase_spec() is Closed,
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            final(self).paths == old(self).paths,
             Connection::tx_ended(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -433,6 +439,7 @@ impl Connection {
             old(self).tx_kept(o),
         ensures
             final(self).hs_done == old(self).hs_done,
+            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -454,6 +461,7 @@ impl Connection {
             final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, old(self).now),
             Connection::streams_cut(*old(self), *final(self)),
             Connection::tx_ended(*old(self), *final(self)),
     {
@@ -462,6 +470,7 @@ impl Connection {
         proof {
             self.paths.lemma_wf();
         }
+        proof { crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now); }
         let q = self.paths.active();
         let (app, code, reason) = match self.lc.close_info() {
             Some((a, c, r)) => (*a, *c, slice_to_vec(r.as_slice())),
@@ -534,6 +543,7 @@ impl Connection {
             old(self).lc.may_send_spec(n),
         ensures
             final(self).hs_done == old(self).hs_done,
+            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -547,6 +557,7 @@ impl Connection {
             final(self).poll_left() < old(self).poll_left(),
             final(self).lc.phase_spec() is Closing && final(self).lc.deadline_spec() == old(self).lc.deadline_spec(),
             final(self).expiries_kept(*old(self)),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, Some(d@), old(self).now),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -573,6 +584,8 @@ impl Connection {
         proof {
             self.lemma_only_logged(c);
             self.lemma_built_sent(c, o, d@);
+            c.lemma_built_plain(o, d@.packets);
+            crate::api_spec::path_heard::lemma_sent_plain(c.paths, self.paths, d@, c0.now);
             assert forall|i: int, j: int| 0 <= i < s.len() && 0 <= j < s[i].frames.len() implies #[trigger] s[i].frames[j]
                 is ConnectionClose by {
                 assert(c0.close_built(s[i], spaces@[i]));

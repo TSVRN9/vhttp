@@ -10,7 +10,7 @@ use crate::compose::slot_tail;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::units::{hs_armed, hs_slot_ok, request_met, tail_served, torn, units_inv, work_due};
+use crate::units::{request_met, slot_inv, slots_inv, tail_served, torn, units_inv, work_due};
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_req_due;
 #[cfg(verus_keep_ghost)]
@@ -172,6 +172,7 @@ pub proof fn lemma_chain_push(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: 
             assert(i == n - 1 && q2[i] == qs.last() && q2[i + 1] == q && t2[i] == ts.last() && t2[i + 1] == t);
         }
     }
+    assert(q2.len() == t2.len());
 }
 
 /// The shell's calls keep the handshake deadline.
@@ -179,7 +180,7 @@ pub proof fn lemma_chain_hs(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Se
     requires
         tail_chain(names, qs, ts, c),
     ensures
-        quictls::api::hs_dl_kept(qs[0], qs.last()),
+        quictls::api::accept_kept(qs[0], qs.last()),
     decreases qs.len(),
 {
     let n = qs.len() as int;
@@ -191,20 +192,30 @@ pub proof fn lemma_chain_hs(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Se
         }
         lemma_chain_hs(names, q2, t2, c);
         assert(route_by_poll(qs[n - 2], qs[n - 2 + 1], c, ts[n - 2], ts[n - 2 + 1]));
-        quictls::api::lemma_hs_dl(qs[n - 2], qs[n - 1]);
+        quictls::api::lemma_accept_kept(qs[n - 2], qs[n - 1]);
     }
 }
 
-/// A slot's deadline is its start's (`units_inv`), kept by a call that keeps the connection's.
-pub proof fn lemma_slot_hs(v: SpecServer, c: ConnId, q: SpecQuicServer)
+/// A slot's deadline is its start's and its reset key the server's (`units_inv`), kept by a call that keeps the connection's.
+pub proof fn lemma_slot_at(v: SpecServer, c: ConnId, q: SpecQuicServer)
     requires
         units_inv(v),
         v.slots.contains_key(c),
-        quictls::api::hs_dl_kept(v.slots[c].q, q),
+        quictls::api::accept_kept(v.slots[c].q, q),
     ensures
-        hs_at(SpecSlot { q, ..v.slots[c] }),
+        slot_from(v.cfg.reset_key, SpecSlot { q, ..v.slots[c] }),
 {
-    reveal(hs_armed);
+    reveal(slots_inv);
+}
+
+/// `units_inv` gives every slot what it keeps from its start (`slot_from`).
+pub proof fn lemma_slots_at(v: SpecServer)
+    requires
+        units_inv(v),
+    ensures
+        slots_at(v),
+{
+    reveal(slots_inv);
 }
 
 /// Every view after the main step is one `Unit::Slot { c }` step from the one before.
@@ -290,7 +301,7 @@ pub proof fn lemma_tail_end(
             ==> base.backlog.contains(d),
         !drop && work_due(qs.last()) ==> base.backlog.contains(c),
         drop ==> !base.timers.contains_key(c) && !base.backlog.contains(c),
-        !drop ==> hs_slot_ok(SpecSlot { q: qs.last(), ..base.slots[c] }, c, base.timers),
+        !drop ==> slot_inv(old.cfg.reset_key, SpecSlot { q: qs.last(), ..base.slots[c] }, c, base.timers),
     ensures
         ({
             let w = tail_views(base, c, qs, ts, drop, td).last();
@@ -350,9 +361,9 @@ pub proof fn lemma_tail_end(
             assert(old.slots.contains_key(d));
         }
     }
-    assert(hs_armed(w.slots, w.timers)) by {
-        reveal(hs_armed);
-        assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) implies hs_slot_ok(w.slots[d], d, w.timers) by {
+    assert(slots_inv(w.cfg.reset_key, w.slots, w.timers)) by {
+        reveal(slots_inv);
+        assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) implies slot_inv(w.cfg.reset_key, w.slots[d], d, w.timers) by {
             if d != c {
                 assert(old.slots.contains_key(d));
             }

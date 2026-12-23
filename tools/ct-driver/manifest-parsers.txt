@@ -42,6 +42,10 @@ root quic::pn::pn_fits
 root quic::pn::pad_to
 root quic::cid::reset_scan
 root quic::route::ct_eq_token
+# the reset tokens (RFC 9000 §10.3.2): made from the static key, and the reset that carries one (the key secret; the
+# datagram answered public)
+root quic::stateless::reset_token
+root quic::stateless::ResetKey::answer
 # the Retry token's MAC compare (RFC 9000 §8.1.4): the MAC and the token's bytes secret
 root quic::admission::mac_eq
 # shell's RSA key checks (SH-CT): the Pratt certificate's nodes and factors and p, q, d, kp, kq

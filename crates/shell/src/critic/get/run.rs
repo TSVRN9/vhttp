@@ -291,7 +291,7 @@ pub open spec fn life(r: Run) -> Life {
         odcid: r.p.dcid,
         tp: b_tp(r.cfg, r.pool1, r.p.dcid),
         out: Map::empty().insert(0, r.resp).insert(3, ctrl_preamble()),
-        tokens: IMap::empty().insert(0, (2, crate::io::RAND_POOL + 8)).insert(1, (2, crate::io::RAND_POOL + 32)),
+        ids: IMap::empty().insert(0, (2, crate::io::RAND_POOL + 8)).insert(1, (2, crate::io::RAND_POOL + 32)),
         chals: IMap::empty(),
         acts: upto(r, 16),
     }

@@ -12,6 +12,10 @@ use crate::api::cost::*;
 use crate::api::recovery::*;
 use crate::api::recovery_inv::*;
 use crate::api_spec::conn_api::*;
+use crate::api::ld_timer::LdEnv;
+#[cfg(verus_keep_ghost)]
+use crate::api::ld_timer::*;
+use crate::api_spec::ld_run::*;
 use crate::datagram::{PathId, MAX_DATAGRAM};
 use crate::payload::PacketKind;
 use crate::rec_link::*;
@@ -320,6 +324,63 @@ pub proof fn lemma_store_room(v: SpecRecovery, k: PacketKind, s: SentStore)
         PacketKind::Handshake => {},
         PacketKind::OneRtt => {},
     }
+}
+
+/// A record's view has the number it is stored under.
+pub proof fn lemma_view_pns(s: SentStore)
+    requires
+        s.wf(),
+    ensures
+        recs_view(s.ents()).len() == s.ents().len(),
+        forall|i: int| 0 <= i < s.ents().len() ==> (#[trigger] recs_view(s.ents())[i]).pn == s.ents()[i].0,
+        forall|i: int| 0 <= i < s.ents().len() ==> (#[trigger] recs_view(s.ents())[i]) == rec_view(s.ents()[i].1),
+{
+    s.lemma_wf();
+    assert forall|i: int| 0 <= i < s.ents().len() implies (#[trigger] recs_view(s.ents())[i]).pn == s.ents()[i].0 by {
+        assert(ent_ok(s.ents()[i], s.next_pn_spec(), s.t_last_spec()));
+    }
+}
+
+/// A range's cut of the store is the run's (`acked_step`).
+proof fn lemma_view_range(s: SentStore, lo: u64, hi: u64, i: int, j: int)
+    requires
+        s.wf(),
+        range_cut(s.ents(), lo, hi, i, j),
+    ensures
+        in_range(recs_view(s.ents()), lo, hi, i, j),
+        recs_view(s.ents().subrange(i, j)) == recs_view(s.ents()).subrange(i, j),
+        recs_view(s.ents().subrange(0, i) + mark_first(s.ents().subrange(j, s.ents().len() as int))) == recs_view(s.ents()).subrange(0, i)
+            + first_after_acked(recs_view(s.ents()).subrange(j, s.ents().len() as int)),
+{
+    lemma_view_pns(s);
+    let (e, v) = (s.ents(), recs_view(s.ents()));
+    assert forall|x: int| 0 <= x < i implies (#[trigger] v[x]).pn < lo by { assert(e[x].0 < lo); }
+    assert forall|x: int| i <= x < j implies lo <= (#[trigger] v[x]).pn <= hi by { assert(lo <= e[x].0 <= hi); }
+    assert forall|x: int| j <= x < v.len() implies (#[trigger] v[x]).pn > hi by { assert(e[x].0 > hi); }
+    assert(recs_view(e.subrange(i, j)) =~= v.subrange(i, j));
+    let t = e.subrange(j, e.len() as int);
+    lemma_recs_view_app(e.subrange(0, i), mark_first(t));
+    assert(recs_view(e.subrange(0, i)) =~= v.subrange(0, i));
+    assert(recs_view(t) =~= v.subrange(j, e.len() as int));
+    assert(recs_view(mark_first(t)) =~= first_after_acked(recs_view(t)));
+}
+
+/// A loss pass's cut of the store is the run's (`lost_step`).
+proof fn lemma_view_lost(s: SentStore, la: u64, now: u64, delay: u64, n: int)
+    requires
+        s.wf(),
+        lost_cut(s.ents(), la, now, delay, n),
+    ensures
+        first_lost(recs_view(s.ents()), la, now, delay, n),
+        recs_view(s.ents().take(n)) == recs_view(s.ents()).take(n),
+        recs_view(s.ents().skip(n)) == recs_view(s.ents()).skip(n),
+{
+    lemma_view_pns(s);
+    let (e, v) = (s.ents(), recs_view(s.ents()));
+    assert forall|x: int| 0 <= x < n implies rfc_lost(#[trigger] v[x], la, now, delay) by { assert(lost_rec(e[x].1, la, now, delay)); }
+    assert forall|x: int| n <= x < v.len() implies !rfc_lost(#[trigger] v[x], la, now, delay) by { assert(!lost_rec(e[x].1, la, now, delay)); }
+    assert(recs_view(e.take(n)) =~= v.take(n));
+    assert(recs_view(e.skip(n)) =~= v.skip(n));
 }
 
 /// The marked tail counts as the unmarked one.
@@ -940,6 +1001,7 @@ fn sent_w(
         final(st).ents() == old(st).ents().push((p.pn, SentRecord { acked_before: old(st).mark_next_spec(), ..p })),
         final(st).next_pn_spec() == old(st).next_pn_spec(),
         final(st).issued() == old(st).issued(),
+        !final(st).mark_next_spec(),
         final(st).largest_acked_spec() == old(st).largest_acked_spec(),
         old(bud).n() - final(bud).n() <= c_st_sent() + x_rec(0),
 {
@@ -994,6 +1056,7 @@ fn range_w(
             {
                 &&& range_cut(old(st).ents(), lo, hi, i, j)
                 &&& moved == (i < j)
+                &&& final(st).mark_next_spec() == (old(st).mark_next_spec() || j == old(st).ents().len())
                 &&& final(st).ents() == old(st).ents().subrange(0, i) + mark_first(
                     old(st).ents().subrange(j, old(st).ents().len() as int),
                 )
@@ -1296,6 +1359,7 @@ fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock)
         final(st).ents().len() == 0,
         final(st).next_pn_spec() == old(st).next_pn_spec(),
         final(st).issued() == old(st).issued(),
+        final(st).mark_next_spec() == old(st).mark_next_spec(),
         final(st).largest_acked_spec() == old(st).largest_acked_spec(),
 {
     let ghost v = rec.v();
@@ -1384,6 +1448,8 @@ pub struct RecSpaces {
     st_h: SentStore,
     st_1: SentStore,
     clock: u64,
+    /// Every step so far (RFC 9002): the history its rules are about.
+    ld: Ghost<LdRun>,
 }
 
 /// T7: the most a connection's recovery holds: the FIFO's slots and `MAX_RECORDS` records at their largest, the
@@ -1416,7 +1482,7 @@ impl RecSpaces {
     /// node and what it owns (`SentRecord::drop_work`; the batches' and the teardown's are counted by `rec_measure`, at
     /// the same 2).
     pub closed spec fn drop_work(&self) -> nat {
-        let RecSpaces { rec: _rec, st_i, st_h, st_1, clock: _ } = *self;
+        let RecSpaces { rec: _rec, st_i, st_h, st_1, clock: _, ld: _ } = *self;
         super::state::FIFO_CAP as nat + 1 + 2 * rec_measure(self.view()) + ents_drop(st_i.ents()) + ents_drop(st_h.ents())
             + ents_drop(st_1.ents())
     }
@@ -1494,7 +1560,479 @@ impl RecSpaces {
         self.rec.has_backlog_core()
     }
 
+    /// Every step the recovery took since its first path (RFC 9002).
+    pub closed spec fn ld(&self) -> LdRun {
+        self.ld@
+    }
+
+    /// The recovery and its stores as the run's state.
+    pub closed spec fn ld_state(&self) -> LdState {
+        LdState {
+            v: self.rec.v(),
+            fl: seq![recs_view(self.st_i.ents()), recs_view(self.st_h.ents()), recs_view(self.st_1.ents())],
+            la: seq![self.st_i.largest_acked_spec(), self.st_h.largest_acked_spec(), self.st_1.largest_acked_spec()],
+            next: seq![self.st_i.next_pn_spec(), self.st_h.next_pn_spec(), self.st_1.next_pn_spec()],
+            mark: seq![self.st_i.mark_next_spec(), self.st_h.mark_next_spec(), self.st_1.mark_next_spec()],
+            clock: self.clock,
+        }
+    }
+
+    /// The run is one RFC 9002 allows, and led here.
+    spec fn wf_ld(&self) -> bool {
+        &&& ld_ok(self.ld@)
+        &&& self.ld@.last() == self.ld_state()
+    }
+
+    /// `act` led from `o` here: it joins the run.
+    #[verifier::opaque]
+    pub open spec fn ld_did(&self, o: RecSpaces, act: LdAct) -> bool {
+        &&& self.ld() == o.ld().then(act, self.ld_state())
+        &&& self.ld().grew(o.ld())
+        &&& ld_ok(self.ld())
+        &&& ld_step(o.ld_state(), act, self.ld_state())
+    }
+
     pub closed spec fn wf(&self) -> bool {
+        &&& self.wf_core()
+        &&& self.wf_ld()
+    }
+
+    /// The run's state counts what is in flight.
+    proof fn lemma_fit(&self)
+        requires
+            self.wf_core(),
+        ensures
+            ld_fit(self.ld_state()),
+    {
+        reveal(ld_fit);
+        self.rec.lemma_wf_r();
+        self.rec.lemma_api_wf();
+        let s = self.ld_state();
+        assert forall|k: PacketKind| store_link(s.v, k, #[trigger] s.fl[sp(k)]) by {
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+    }
+
+    /// `act`'s step is the run's last.
+    proof fn lemma_ld_did(&self, o: RecSpaces, act: LdAct)
+        requires
+            o.wf_ld(),
+            self.wf_core(),
+            self.ld@ == o.ld@.then(act, self.ld_state()),
+            ready(o.ld@.steps, act),
+            ld_step(o.ld_state(), act, self.ld_state()),
+        ensures
+            self.wf_ld(),
+            self.ld_did(o, act),
+    {
+        reveal(RecSpaces::ld_did);
+        self.lemma_fit();
+        lemma_ld_then(o.ld@, act, self.ld_state());
+    }
+
+    /// `p` with another run is `p` in all else.
+    proof fn lemma_ld_frame(&self, p: RecSpaces)
+        requires
+            *self == (RecSpaces { ld: self.ld, ..p }),
+        ensures
+            self.view() == p.view(),
+            self.clock() == p.clock(),
+            forall|k: PacketKind| #[trigger] self.store(k) == p.store(k),
+            forall|k: PacketKind| #[trigger] self.pieces(k) == p.pieces(k),
+            self.wf_core() == p.wf_core(),
+            self.ld_state() == p.ld_state(),
+    {
+        assert forall|k: PacketKind| #[trigger] self.store(k) == p.store(k) by {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+        assert forall|k: PacketKind| #[trigger] self.pieces(k) == p.pieces(k) by {
+            assert(self.store(k) == p.store(k));
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn lemma_did_sent(&self, o: RecSpaces, k: PacketKind, r: SentRecord, probe: bool)
+        requires
+            o.wf_ld(),
+            self.wf_core(),
+            o.store(k).wf(),
+            self.ld@ == o.ld@.then(LdAct::Sent { k, r: rec_view(r), probe }, self.ld_state()),
+            numbered(o.ld@.steps, k),
+            self.others_same(o, k),
+            self.clock() == r.time,
+            r.pn + 1 == o.store(k).next_pn_spec(),
+            forall|i: int| 0 <= i < o.store(k).ents().len() ==> (#[trigger] o.store(k).ents()[i]).0 < r.pn,
+            o.clock() <= r.time,
+            o.view().space_gen[sp(k)] == 0,
+            o.view().cc.contains_key(r.path),
+            r.epoch == o.view().cc[r.path].epoch,
+            r.acked_before == o.store(k).mark_next_spec(),
+            may_send(o.view(), k, rec_view(r), probe),
+            r.ack_eliciting,
+            rec_step_sent(o.view(), self.view(), k, r.pn, r.time, r.path, r.size, true, probe),
+            self.store(k).ents() == o.store(k).ents().push((r.pn, r)),
+            self.store(k).next_pn_spec() == o.store(k).next_pn_spec(),
+            self.store(k).largest_acked_spec() == o.store(k).largest_acked_spec(),
+            !self.store(k).mark_next_spec(),
+        ensures
+            self.wf_ld(),
+            self.ld_did(o, LdAct::Sent { k, r: rec_view(r), probe }),
+    {
+        hide(rec_step_sent);
+        self.lemma_ld_one(o, k);
+        self.lemma_ld_keeps(o, k);
+        o.lemma_ld_state();
+        lemma_view_pns(o.store(k));
+        assert(o.store(k).ents() == o.store(k).ents());
+        assert(recs_view(self.store(k).ents()) =~= recs_view(o.store(k).ents()).push(rec_view(r)));
+        self.lemma_ld_did(o, LdAct::Sent { k, r: rec_view(r), probe });
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn lemma_did_acked(&self, o: RecSpaces, k: PacketKind, lo: u64, hi: u64, i: int, j: int)
+        requires
+            o.wf_ld(),
+            self.wf_core(),
+            o.store(k).wf(),
+            self.ld@ == o.ld@.then(LdAct::Acked { k, lo, hi, i, j }, self.ld_state()),
+            self.others_same(o, k),
+            self.clock() == o.clock(),
+            hi < o.store(k).next_pn_spec(),
+            o.store(k).largest_acked_spec() matches Some(l) && hi <= l < o.store(k).next_pn_spec(),
+            range_cut(o.store(k).ents(), lo, hi, i, j),
+            self.store(k).ents() == o.store(k).ents().subrange(0, i) + mark_first(o.store(k).ents().subrange(j, o.store(k).ents().len() as int)),
+            if i < j {
+                rec_step_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)))
+            } else {
+                self.view() == o.view()
+            },
+            self.store(k).next_pn_spec() == o.store(k).next_pn_spec(),
+            self.store(k).largest_acked_spec() == o.store(k).largest_acked_spec(),
+            self.store(k).mark_next_spec() == (o.store(k).mark_next_spec() || j == o.store(k).ents().len()),
+        ensures
+            self.wf_ld(),
+            self.ld_did(o, LdAct::Acked { k, lo, hi, i, j }),
+    {
+        hide(rec_step_push);
+        self.lemma_ld_one(o, k);
+        self.lemma_ld_keeps(o, k);
+        o.lemma_ld_state();
+        assert(o.store(k).ents() == o.store(k).ents());
+        lemma_view_range(o.store(k), lo, hi, i, j);
+        self.lemma_ld_did(o, LdAct::Acked { k, lo, hi, i, j });
+    }
+
+    /// The first `n` packets left the store lost: declared so (`Lost`), or given up (`Evicted`).
+    #[verifier::spinoff_prover]
+    proof fn lemma_did_lost(&self, o: RecSpaces, k: PacketKind, act: LdAct, n: int)
+        requires
+            o.wf_ld(),
+            self.wf_core(),
+            o.store(k).wf(),
+            self.ld@ == o.ld@.then(act, self.ld_state()),
+            self.others_same(o, k),
+            self.clock() == o.clock(),
+            0 <= n <= o.store(k).ents().len(),
+            match act {
+                LdAct::Lost { k: k2, now, q, n: n2 } => {
+                    &&& k2 == k && n2 == n
+                    &&& o.store(k).largest_acked_spec() is Some
+                    &&& o.view().rtt.contains_key(q)
+                    &&& lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, loss_delay_spec(o.view().rtt[q]), n)
+                },
+                LdAct::Evicted { k: k2 } => k2 == k && n == 1 && probe_owed(o.view()) && o.view().records_total + 3 > MAX_RECORDS,
+                _ => false,
+            },
+            self.store(k).ents() == o.store(k).ents().skip(n),
+            if n > 0 {
+                rec_step_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)))
+            } else {
+                self.view() == o.view()
+            },
+            self.store(k).next_pn_spec() == o.store(k).next_pn_spec(),
+            self.store(k).largest_acked_spec() == o.store(k).largest_acked_spec(),
+            self.store(k).mark_next_spec() == o.store(k).mark_next_spec(),
+        ensures
+            self.wf_ld(),
+            self.ld_did(o, act),
+    {
+        hide(rec_step_push);
+        self.lemma_ld_one(o, k);
+        self.lemma_ld_keeps(o, k);
+        o.lemma_ld_state();
+        assert(o.store(k).ents() == o.store(k).ents());
+        assert(recs_view(o.store(k).ents().take(n)) =~= recs_view(o.store(k).ents()).take(n));
+        assert(recs_view(o.store(k).ents().skip(n)) =~= recs_view(o.store(k).ents()).skip(n));
+        if let LdAct::Lost { now, q, .. } = act {
+            lemma_view_lost(o.store(k), o.store(k).largest_acked_spec()->0, now, loss_delay_spec(o.view().rtt[q]), n);
+        }
+        self.lemma_ld_did(o, act);
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn lemma_did_discard(&self, o: RecSpaces, k: PacketKind)
+        requires
+            o.wf_ld(),
+            self.wf_core(),
+            self.ld@ == o.ld@.then(LdAct::Discard { k }, self.ld_state()),
+            self.others_same(o, k),
+            self.clock() == o.clock(),
+            o.view().space_gen[sp(k)] == 0,
+            rec_step_discard(o.view(), self.view(), k, o.store(k).ents().len()),
+            self.store(k).ents().len() == 0,
+            self.store(k).next_pn_spec() == o.store(k).next_pn_spec(),
+            self.store(k).largest_acked_spec() == o.store(k).largest_acked_spec(),
+            self.store(k).mark_next_spec() == o.store(k).mark_next_spec(),
+        ensures
+            self.wf_ld(),
+            self.ld_did(o, LdAct::Discard { k }),
+    {
+        hide(rec_step_discard);
+        self.lemma_ld_one(o, k);
+        self.lemma_ld_keeps(o, k);
+        o.lemma_ld_state();
+        assert(o.store(k).ents() == o.store(k).ents());
+        assert(recs_view(o.store(k).ents()).len() == o.store(k).ents().len());
+        assert(recs_view(self.store(k).ents()) =~= Seq::<SpecRecord>::empty());
+        self.lemma_ld_did(o, LdAct::Discard { k });
+    }
+
+    /// `lemma_did_lost` for a loss pass by path `q`'s time threshold.
+    proof fn lemma_did_pass(&self, o: RecSpaces, k: PacketKind, now: u64, q: PathId, n: int)
+        requires
+            o.wf(),
+            self.wf_core(),
+            self.ld@ == o.ld@.then(LdAct::Lost { k, now, q, n }, self.ld_state()),
+            self.others_same(o, k),
+            self.clock() == o.clock(),
+            o.store(k).largest_acked_spec() is Some,
+            o.view().rtt.contains_key(q),
+            lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, loss_delay_spec(o.view().rtt[q]), n),
+            self.store(k).ents() == o.store(k).ents().skip(n),
+            if n > 0 {
+                rec_step_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)))
+            } else {
+                self.view() == o.view()
+            },
+            self.store(k).next_pn_spec() == o.store(k).next_pn_spec(),
+            self.store(k).largest_acked_spec() == o.store(k).largest_acked_spec(),
+            self.store(k).mark_next_spec() == o.store(k).mark_next_spec(),
+        ensures
+            self.wf_ld(),
+            self.ld_did(o, LdAct::Lost { k, now, q, n }),
+    {
+        o.lemma_wf();
+        self.lemma_did_lost(o, k, LdAct::Lost { k, now, q, n }, n);
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn lemma_did_loss_time(&self, o: RecSpaces, k: PacketKind, q: PathId)
+        requires
+            o.wf_ld(),
+            self.wf_core(),
+            o.store(k).wf(),
+            self.ld@ == o.ld@.then(LdAct::LossTime { k, q }, self.ld_state()),
+            self.st_i == o.st_i,
+            self.st_h == o.st_h,
+            self.st_1 == o.st_1,
+            self.clock == o.clock,
+            o.view().rtt.contains_key(q),
+            rec_step_loss_time(o.view(), self.view(), k, loss_time_of(o.store(k), loss_delay_spec(o.view().rtt[q]))),
+        ensures
+            self.wf_ld(),
+            self.ld_did(o, LdAct::LossTime { k, q }),
+    {
+        hide(rec_step_loss_time);
+        hide(loss_delay_spec);
+        o.lemma_ld_state();
+        lemma_view_pns(o.store(k));
+        assert(o.store(k).ents() == o.store(k).ents());
+        self.lemma_did_rec(o, LdAct::LossTime { k, q });
+    }
+
+    /// `act` moved no store.
+    #[verifier::spinoff_prover]
+    proof fn lemma_did_rec(&self, o: RecSpaces, act: LdAct)
+        requires
+            o.wf_ld(),
+            self.wf_core(),
+            self.ld@ == o.ld@.then(act, self.ld_state()),
+            self.st_i == o.st_i,
+            self.st_h == o.st_h,
+            self.st_1 == o.st_1,
+            self.clock == o.clock,
+            ready(o.ld@.steps, act),
+            rec_act(o.view(), self.view(), o.ld_state(), act),
+        ensures
+            self.wf_ld(),
+            self.ld_did(o, act),
+    {
+        self.lemma_ld_v(o);
+        o.lemma_ld_state();
+        self.lemma_ld_did(o, act);
+    }
+
+    /// How `act` moved the facts the next steps need (`ready`).
+    pub proof fn lemma_did_facts(&self, o: RecSpaces, act: LdAct)
+        requires
+            self.ld_did(o, act),
+        ensures
+            forall|k: PacketKind| #[trigger] numbered(self.ld().steps, k) == numbered_by(act, k, numbered(o.ld().steps, k)),
+            forall|k: PacketKind| #[trigger] newly(self.ld().steps, k) == newly_by(act, k, newly(o.ld().steps, k)),
+            sents(self.ld().steps) == sents(o.ld().steps) + act_sent(act),
+            !(act is Sent) ==> sents(self.ld().steps) == sents(o.ld().steps),
+    {
+        reveal(RecSpaces::ld_did);
+        lemma_facts_then(o.ld(), act, self.ld_state());
+        assert(sents(o.ld().steps) + Seq::<(PacketKind, SpecRecord)>::empty() =~= sents(o.ld().steps));
+    }
+
+    /// A step taken goes on from the run before it, as a poll's or as a call's that sends nothing.
+    pub broadcast proof fn lemma_did_grew(&self, o: RecSpaces, act: LdAct)
+        requires
+            #[trigger] self.ld_did(o, act),
+        ensures
+            forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
+            dry_act(act) ==> ld_dry(o.ld(), self.ld()),
+            quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
+    {
+        reveal(RecSpaces::ld_did);
+        lemma_kind_then(o.ld(), act, self.ld_state());
+    }
+
+    /// The history's last state holds each store's packets in flight, and the latest send's time.
+    pub proof fn lemma_fl(&self, k: PacketKind)
+        requires
+            self.wf(),
+        ensures
+            self.ld().last().fl[sp(k)] == recs_view(self.store(k).ents()),
+            forall|x: int| 0 <= x < self.store(k).ents().len() ==> (#[trigger] self.store(k).ents()[x]).0 == self.store(k).ents()[x].1.pn,
+            self.ld().last().clock == self.clock(),
+    {
+        self.lemma_wf();
+        self.store(k).lemma_wf();
+    }
+
+    /// `act` alone led here.
+    pub proof fn lemma_did_one(&self, o: RecSpaces, act: LdAct)
+        requires
+            self.ld_did(o, act),
+        ensures
+            crate::api_spec::ld_heard::did_one(o.ld(), self.ld(), act),
+    {
+        reveal(RecSpaces::ld_did);
+        let s = LdStep { act, to: self.ld_state() };
+        assert(o.ld().steps.push(s).last() == s);
+    }
+
+    /// `act`, which `c` causes, led from `o` here.
+    pub proof fn lemma_did_by(&self, o: RecSpaces, act: LdAct, a: LdRun, c: LdCause)
+        requires
+            self.ld_did(o, act),
+            ld_by(a, o.ld(), c),
+            caused(c, act),
+        ensures
+            ld_by(a, self.ld(), c),
+    {
+        reveal(RecSpaces::ld_did);
+        lemma_by_then(a, o.ld(), act, self.ld_state(), c);
+    }
+
+    /// The run's state, by space.
+    pub proof fn lemma_ld_state(&self)
+        ensures
+            self.ld_state().v == self.view(),
+            self.ld_state().clock == self.clock(),
+            self.ld_state().fl.len() == 3,
+            self.ld_state().la.len() == 3,
+            self.ld_state().next.len() == 3,
+            self.ld_state().mark.len() == 3,
+            forall|k: PacketKind| self.ld_state().fl[sp(k)] == recs_view(#[trigger] self.store(k).ents()),
+            forall|k: PacketKind| self.ld_state().la[sp(k)] == #[trigger] self.store(k).largest_acked_spec(),
+            forall|k: PacketKind| self.ld_state().next[sp(k)] == #[trigger] self.store(k).next_pn_spec(),
+            forall|k: PacketKind| self.ld_state().mark[sp(k)] == #[trigger] self.store(k).mark_next_spec(),
+    {
+        assert forall|k: PacketKind| {
+            &&& self.ld_state().fl[sp(k)] == recs_view(#[trigger] self.store(k).ents())
+            &&& self.ld_state().la[sp(k)] == self.store(k).largest_acked_spec()
+            &&& self.ld_state().next[sp(k)] == self.store(k).next_pn_spec()
+            &&& self.ld_state().mark[sp(k)] == self.store(k).mark_next_spec()
+        } by {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+    }
+
+    /// Only space `k`'s store moved: the state by its parts.
+    proof fn lemma_ld_one(&self, o: RecSpaces, k: PacketKind)
+        requires
+            self.others_same(o, k),
+        ensures
+            self.ld_state() == (LdState {
+                v: self.view(),
+                fl: o.ld_state().fl.update(sp(k), recs_view(self.store(k).ents())),
+                la: o.ld_state().la.update(sp(k), self.store(k).largest_acked_spec()),
+                next: o.ld_state().next.update(sp(k), self.store(k).next_pn_spec()),
+                mark: o.ld_state().mark.update(sp(k), self.store(k).mark_next_spec()),
+                clock: self.clock(),
+            }),
+    {
+        let (i, h, z) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+        assert(sp(i) != sp(k) ==> self.store(i) == o.store(i));
+        assert(sp(h) != sp(k) ==> self.store(h) == o.store(h));
+        assert(sp(z) != sp(k) ==> self.store(z) == o.store(z));
+        let (a, b) = (o.ld_state(), self.ld_state());
+        match k {
+            PacketKind::Initial => {},
+            PacketKind::Handshake => {},
+            PacketKind::OneRtt => {},
+        }
+        assert(b.fl =~= a.fl.update(sp(k), recs_view(self.store(k).ents())));
+        assert(b.la =~= a.la.update(sp(k), self.store(k).largest_acked_spec()));
+        assert(b.next =~= a.next.update(sp(k), self.store(k).next_pn_spec()));
+        assert(b.mark =~= a.mark.update(sp(k), self.store(k).mark_next_spec()));
+    }
+
+    /// Only space `k`'s store moved, and what of its state stayed.
+    proof fn lemma_ld_keeps(&self, o: RecSpaces, k: PacketKind)
+        requires
+            self.others_same(o, k),
+        ensures
+            self.store(k).ents() == o.store(k).ents() ==> self.ld_state().fl == o.ld_state().fl,
+            self.store(k).largest_acked_spec() == o.store(k).largest_acked_spec() ==> self.ld_state().la == o.ld_state().la,
+            self.store(k).next_pn_spec() == o.store(k).next_pn_spec() ==> self.ld_state().next == o.ld_state().next,
+            self.store(k).mark_next_spec() == o.store(k).mark_next_spec() ==> self.ld_state().mark == o.ld_state().mark,
+    {
+        self.lemma_ld_one(o, k);
+        o.lemma_ld_state();
+        let a = o.ld_state();
+        assert(a.fl.update(sp(k), a.fl[sp(k)]) =~= a.fl);
+        assert(a.la.update(sp(k), a.la[sp(k)]) =~= a.la);
+        assert(a.next.update(sp(k), a.next[sp(k)]) =~= a.next);
+        assert(a.mark.update(sp(k), a.mark[sp(k)]) =~= a.mark);
+        assert(o.store(k).ents() == o.store(k).ents());
+    }
+
+    /// No store moved.
+    proof fn lemma_ld_v(&self, o: RecSpaces)
+        requires
+            self.st_i == o.st_i,
+            self.st_h == o.st_h,
+            self.st_1 == o.st_1,
+            self.clock == o.clock,
+        ensures
+            self.ld_state() == (LdState { v: self.view(), ..o.ld_state() }),
+    {
+    }
+
+    spec fn wf_core(&self) -> bool {
         &&& self.rec.wf_r()
         &&& rec_exact(self.rec.v())
         &&& space_ok(self.rec.v(), self.st_i, PacketKind::Initial, self.clock)
@@ -1514,6 +2052,8 @@ impl RecSpaces {
             forall|k: PacketKind| store_link(self.view(), k, recs_view(#[trigger] self.store(k).ents())),
             forall|k: PacketKind| (#[trigger] self.store(k)).t_last_spec() <= self.clock(),
             backlog_by(self.view(), self.clock()),
+            ld_ok(self.ld()),
+            self.ld().last() == self.ld_state(),
             forall|k: PacketKind| self.view().space_gen[sp(k)] > 0 ==> (#[trigger] self.store(k)).ents().len() == 0,
     {
         self.rec.lemma_wf_r();
@@ -1552,6 +2092,7 @@ impl RecSpaces {
             old(bud).n() >= x_rec_new(),
         ensures
             r.wf(),
+            r.ld() == (LdRun { first, steps: Seq::empty() }),
             r.view() == rec_init(first),
             r.clock() == 0,
             forall|k: PacketKind| (#[trigger] r.store(k)).ents().len() == 0,
@@ -1566,6 +2107,7 @@ impl RecSpaces {
             st_h: SentStore::new(),
             st_1: SentStore::new(),
             clock: 0,
+            ld: Ghost(LdRun { first, steps: Seq::empty() }),
         };
         proof {
             let v = r.rec.v();
@@ -1609,6 +2151,9 @@ impl RecSpaces {
             lemma_init_link(first, PacketKind::Initial);
             lemma_init_link(first, PacketKind::Handshake);
             lemma_init_link(first, PacketKind::OneRtt);
+            lemma_ld_init(first);
+            let (a, b) = (ld_init(first), r.ld_state());
+            assert(a.fl =~= b.fl && a.la =~= b.la && a.next =~= b.next && a.mark =~= b.mark);
         }
         r
     }
@@ -1627,6 +2172,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Number { k, n }),
             final(self).view() == old(self).view(),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
@@ -1638,6 +2184,7 @@ impl RecSpaces {
             final(self).store(k).mark_next_spec() == old(self).store(k).mark_next_spec(),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
     {
+        let ghost o = *self;
         proof {
             self.lemma_wf();
             self.store(k).lemma_wf();
@@ -1666,6 +2213,13 @@ impl RecSpaces {
                 }
             }
         }
+        self.ld = Ghost(self.ld@.then(LdAct::Number { k, n }, self.ld_state()));
+        proof {
+            self.lemma_ld_one(o, k);
+            self.lemma_ld_keeps(o, k);
+            o.lemma_ld_state();
+            self.lemma_ld_did(o, LdAct::Number { k, n });
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
@@ -1679,6 +2233,7 @@ impl RecSpaces {
             old(self).wf(),
         ensures
             final(self).wf(),
+            r is Ok ==> final(self).ld_did(*old(self), LdAct::Named { k, largest }),
             (r is Err) == (largest >= old(self).store(k).next_pn_spec()),
             r is Err ==> r == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION) && *final(self) == *old(self),
             r is Err ==> allowed_ack_largest_err(largest, old(self).store(k).next_pn_spec()),
@@ -1722,6 +2277,15 @@ impl RecSpaces {
                 PacketKind::Initial => {},
                 PacketKind::Handshake => {},
                 PacketKind::OneRtt => {},
+            }
+        }
+        if r.is_ok() {
+            self.ld = Ghost(self.ld@.then(LdAct::Named { k, largest }, self.ld_state()));
+            proof {
+                self.lemma_ld_one(*old(self), k);
+                self.lemma_ld_keeps(*old(self), k);
+                old(self).lemma_ld_state();
+                self.lemma_ld_did(*old(self), LdAct::Named { k, largest });
             }
         }
         r
@@ -1776,12 +2340,17 @@ impl RecSpaces {
             p.rec_ok(),
             p.size <= MAX_DATAGRAM,
             old(self).view().cc.contains_key(p.path),
-            p.epoch <= old(self).view().cc[p.path].epoch,
+            p.epoch == old(self).view().cc[p.path].epoch,
+            // The number was given to this packet and no other (RFC 9000 §12.3).
+            numbered(old(self).ld().steps, k),
             old(self).view().records_total < MAX_RECORDS,
+            probe ==> old(self).view().probes_owed[sp(k)] > 0,
+            p.ack_eliciting,
             !probe ==> p.size <= send_room_spec(old(self).view(), p.path),
             old(bud).n() >= c_st_sent() + x_rec(0),
         ensures
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Sent { k, r: rec_view(SentRecord { acked_before: old(self).store(k).mark_next_spec(), ..p }), probe }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == p.time,
             final(self).others_same(*old(self), k),
@@ -1811,6 +2380,12 @@ impl RecSpaces {
             self.lemma_after(o, k, c, t);
             lemma_sent_pieces(*self, o, k, e);
         }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Sent { k, r: rec_view(e.1), probe }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            self.lemma_did_sent(o, k, e.1, probe);
+        }
     }
 
     /// The bundle's tie after a worker on space `k`: the others' ties carry over (their stores are untouched, the
@@ -1828,7 +2403,7 @@ impl RecSpaces {
             others_kept(o.rec.v(), self.rec.v(), k),
             forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] self.store(k2) == o.store(k2),
         ensures
-            self.wf(),
+            self.wf_core(),
             self.others_same(o, k),
     {
         assert forall|k2: PacketKind| sp(k2) != sp(k) implies space_ok(self.rec.v(), #[trigger] self.store(k2), k2, t) by {
@@ -1858,7 +2433,8 @@ impl RecSpaces {
         requires
             old(self).wf(),
             lo <= hi,
-            hi < old(self).store(k).next_pn_spec(),
+            // The frame's Largest Acknowledged, checked, is at least the range (`on_ack_largest`).
+            old(self).store(k).largest_acked_spec() matches Some(l) && hi <= l < old(self).store(k).next_pn_spec(),
             old(bud).n() >= c_st_range() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
@@ -1873,6 +2449,7 @@ impl RecSpaces {
                 {
                     &&& range_cut(old(self).store(k).ents(), lo, hi, i, j)
                     &&& moved == (i < j)
+                    &&& final(self).ld_did(*old(self), LdAct::Acked { k, lo, hi, i, j })
                     &&& final(self).store(k).ents() == old(self).store(k).ents().subrange(0, i) + mark_first(
                         old(self).store(k).ents().subrange(j, old(self).store(k).ents().len() as int),
                     )
@@ -1895,11 +2472,11 @@ impl RecSpaces {
             PacketKind::Handshake => range_w(&mut self.rec, &mut self.st_h, k, lo, hi, Ghost(c), Tracked(bud)),
             PacketKind::OneRtt => range_w(&mut self.rec, &mut self.st_1, k, lo, hi, Ghost(c), Tracked(bud)),
         };
-        proof {
-            let (i, j) = choose|i: int, j: int|
+        let ghost (i, j) = choose|i: int, j: int|
                 {
                     &&& range_cut(o.store(k).ents(), lo, hi, i, j)
                     &&& moved == (i < j)
+                    &&& self.store(k).mark_next_spec() == (o.store(k).mark_next_spec() || j == o.store(k).ents().len())
                     &&& self.store(k).ents() == o.store(k).ents().subrange(0, i) + mark_first(
                         o.store(k).ents().subrange(j, o.store(k).ents().len() as int),
                     )
@@ -1909,6 +2486,7 @@ impl RecSpaces {
                         self.view() == o.view()
                     }
                 };
+        proof {
             o.lemma_wf();
             if i < j {
                 lemma_cnt_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)));
@@ -1928,6 +2506,12 @@ impl RecSpaces {
                 false,
             );
         }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Acked { k, lo, hi, i, j }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            self.lemma_did_acked(o, k, lo, hi, i, j);
+        }
         moved
     }
 
@@ -1936,10 +2520,13 @@ impl RecSpaces {
     //# conditions:
     /// D6: the loss pass of space `k` at `now` with time threshold `delay` (its largest acknowledged known): the lost
     /// prefix moves to the backlog as one batch in O(log n), declared lost when `pump_b` reaches it (D18).
-    pub fn on_lost_b(&mut self, k: PacketKind, now: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_lost_b(&mut self, k: PacketKind, now: u64, delay: u64, Ghost(q): Ghost<PathId>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).store(k).largest_acked_spec() is Some,
+            // The time threshold is a path's (§6.1.2).
+            old(self).view().rtt.contains_key(q),
+            delay == loss_delay_spec(old(self).view().rtt[q]),
             old(bud).n() >= c_st_lost() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
@@ -1954,6 +2541,7 @@ impl RecSpaces {
             exists|n: int|
                 {
                     &&& #[trigger] lost_cut(old(self).store(k).ents(), old(self).store(k).largest_acked_spec()->0, now, delay, n)
+                    &&& final(self).ld_did(*old(self), LdAct::Lost { k, now, q, n })
                     &&& final(self).store(k).ents() == old(self).store(k).ents().skip(n)
                     &&& if n > 0 {
                         rec_step_push(old(self).view(), final(self).view(), k, true, recs_view(old(self).store(k).ents().take(n)))
@@ -1974,8 +2562,7 @@ impl RecSpaces {
             PacketKind::Handshake => lost_w(&mut self.rec, &mut self.st_h, k, now, delay, Ghost(c), Tracked(bud)),
             PacketKind::OneRtt => lost_w(&mut self.rec, &mut self.st_1, k, now, delay, Ghost(c), Tracked(bud)),
         }
-        proof {
-            let n = choose|n: int|
+        let ghost n = choose|n: int|
                 {
                     &&& #[trigger] lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, delay, n)
                     &&& self.store(k).ents() == o.store(k).ents().skip(n)
@@ -1985,6 +2572,7 @@ impl RecSpaces {
                         self.view() == o.view()
                     }
                 };
+        proof {
             assert(0 <= n <= o.store(k).ents().len());
             o.lemma_wf();
             if n > 0 {
@@ -1997,6 +2585,12 @@ impl RecSpaces {
             }
             lemma_cut_pieces(*self, o, k, recs_view(self.store(k).ents()), recs_view(o.store(k).ents().take(n)), true);
         }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Lost { k, now, q, n }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            self.lemma_did_pass(o, k, now, q, n);
+        }
     }
 
     /// QC6CUT6-R2: space `k`'s oldest record evicted to the backlog as a lost batch of one (`evict_w`), in O(log n):
@@ -2005,10 +2599,13 @@ impl RecSpaces {
         requires
             old(self).wf(),
             old(self).store(k).ents().len() > 0,
+            probe_owed(old(self).view()),
+            old(self).view().records_total + 3 > MAX_RECORDS,
             old(bud).n() >= c_st_pop() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Evicted { k }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
@@ -2043,6 +2640,12 @@ impl RecSpaces {
             lemma_cut_pieces(*self, o, k, recs_view(self.store(k).ents()), one, true);
             assert(self.view().backlog.len() > 0);
         }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Evicted { k }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            self.lemma_did_lost(o, k, LdAct::Evicted { k }, 1);
+        }
     }
 
     /// The records space `k` holds (`space_count`: its store's and its live batches'), on no budget.
@@ -2075,6 +2678,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Discard { k }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
@@ -2104,6 +2708,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Discard { k }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
@@ -2132,6 +2737,12 @@ impl RecSpaces {
             self.lemma_after(o, k, c, c);
             self.lemma_discard_pieces(o, k);
             lemma_weight_discard(o.view(), self.view(), k, o.store(k).ents().len());
+        }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Discard { k }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            self.lemma_did_discard(o, k);
         }
     }
 
@@ -2167,9 +2778,12 @@ impl RecSpaces {
     pub fn pump_b(&mut self, mad: u64, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(bool, PacketKind, SentRecord)>)
         requires
             old(self).wf(),
+            // The connection pumps at the latest send's time.
+            now == old(self).clock(),
             old(bud).n() >= x_rec(2),
         ensures
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Pump { mad, now }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k: PacketKind| #[trigger] final(self).store(k) == old(self).store(k),
@@ -2220,6 +2834,13 @@ impl RecSpaces {
                 assert(self.view() == o.view());
             }
         }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Pump { mad, now }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_ld_state();
+            self.lemma_did_rec(o, LdAct::Pump { mad, now });
+        }
         match r {
             Some((l, i, p)) => {
                 let k = if i == 0 {
@@ -2244,16 +2865,23 @@ impl RecSpaces {
         ack_delay: u64,
         mad: u64,
         now: u64,
+        Ghost(s): Ghost<SpecRecord>,
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
             old(self).wf(),
             old(self).view().rtt.contains_key(q),
             old(self).clock() <= now,
+            // `s`: the acknowledged packet the sample is of (§5.1), of its path's current epoch (RFC 9000 §9.4).
+            acked_in(old(self).view(), k, s),
+            s.path == q,
+            s.epoch == old(self).view().cc[q].epoch,
+            latest == sub0(now, s.time),
             old(bud).n() >= x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Sample { k, r: s, ack_delay, mad, now }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
@@ -2262,6 +2890,7 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= x_rec(0),
     {
         let ghost v = self.rec.v();
+        let ghost o = *self;
         proof {
             self.lemma_wf();
             lemma_sample_req(v, q, self.clock, now);
@@ -2274,6 +2903,13 @@ impl RecSpaces {
             lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
         }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Sample { k, r: s, ack_delay, mad, now }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_ld_state();
+            self.lemma_did_rec(o, LdAct::Sample { k, r: s, ack_delay, mad, now });
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
@@ -2284,10 +2920,12 @@ impl RecSpaces {
     pub fn on_ack_newly_b(&mut self, k: PacketKind, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            newly(old(self).ld().steps, k),
             old(bud).n() >= x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Newly { k, now }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
@@ -2296,6 +2934,7 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= x_rec(0),
     {
         let ghost v = self.rec.v();
+        let ghost o = *self;
         proof {
             self.lemma_wf();
         }
@@ -2306,6 +2945,13 @@ impl RecSpaces {
             lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Newly { k, now }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_ld_state();
+            self.lemma_did_rec(o, LdAct::Newly { k, now });
         }
     }
 
@@ -2319,6 +2965,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Path { q }),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_add_path(old(self).view(), final(self).view(), q),
@@ -2327,6 +2974,7 @@ impl RecSpaces {
             final(self).view().space_gen == old(self).view().space_gen,
     {
         let ghost v = self.rec.v();
+        let ghost o = *self;
         proof {
             self.lemma_wf();
         }
@@ -2339,6 +2987,13 @@ impl RecSpaces {
             lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
             assert(w.cc.dom() =~= v.cc.dom().insert(q));
             assert(w.backlog == v.backlog && w.space_gen == v.space_gen);
+        }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Path { q }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_ld_state();
+            self.lemma_did_rec(o, LdAct::Path { q });
         }
     }
 
@@ -2357,6 +3012,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Reset { q }),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_validated(old(self).view(), final(self).view(), q),
@@ -2364,6 +3020,7 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= x_rec(0),
     {
         let ghost v = self.rec.v();
+        let ghost o = *self;
         proof {
             self.lemma_wf();
         }
@@ -2375,6 +3032,13 @@ impl RecSpaces {
             lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
         }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Reset { q }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_ld_state();
+            self.lemma_did_rec(o, LdAct::Reset { q });
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
@@ -2382,13 +3046,18 @@ impl RecSpaces {
     //# NOT cause prior unacknowledged packets to be marked as lost.
     /// D7: space `k`'s PTO fired (`others[j]`: space `j` owes a probe too): the backoff doubles and probes are owed
     /// (§6.2.1, §6.2.4); no record changes, so the call has no term per record in flight.
-    pub fn on_pto_fired_b(&mut self, k: PacketKind, others: [bool; 3], Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_pto_fired_b(&mut self, k: PacketKind, others: [bool; 3], Ghost(e): Ghost<LdEnv>, Ghost(t): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            // The timer's PTO is due at `t`, and no space has a loss time (§6.2.1).
+            rfc_loss_time_and_space(old(self).view(), e) is None,
+            rfc_pto_time_and_space(old(self).view(), e) matches Some(x) && x.0 <= t && x.1 == k,
+            others@ == rfc_probe_spaces(old(self).view(), e),
             old(bud).n() >= x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Pto { e, t }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
@@ -2397,6 +3066,7 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= x_rec(0),
     {
         let ghost v = self.rec.v();
+        let ghost o = *self;
         proof {
             self.lemma_wf();
         }
@@ -2407,6 +3077,13 @@ impl RecSpaces {
             lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Pto { e, t }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_ld_state();
+            self.lemma_did_rec(o, LdAct::Pto { e, t });
         }
     }
 
@@ -2420,6 +3097,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) == rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Burst),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
@@ -2429,6 +3107,7 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= x_rec(0),
     {
         let ghost v = self.rec.v();
+        let ghost o = *self;
         proof {
             self.lemma_wf();
         }
@@ -2440,6 +3119,13 @@ impl RecSpaces {
             lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Burst, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_ld_state();
+            self.lemma_did_rec(o, LdAct::Burst);
         }
     }
 
@@ -2454,6 +3140,7 @@ impl RecSpaces {
             old(bud).n() >= 2 * x_rec(0),
         ensures
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Limited { q }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
@@ -2463,6 +3150,7 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= 2 * x_rec(0),
     {
         let ghost v = self.rec.v();
+        let ghost o = *self;
         proof {
             self.lemma_wf();
         }
@@ -2474,6 +3162,13 @@ impl RecSpaces {
             lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Limited { q }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_ld_state();
+            self.lemma_did_rec(o, LdAct::Limited { q });
         }
     }
 
@@ -2510,13 +3205,16 @@ impl RecSpaces {
     //# If packets sent prior to the largest acknowledged packet cannot yet
     //# be declared lost, then a timer SHOULD be set for the remaining time.
     /// D6: space `k`'s loss time set from its store (after `on_lost_b`), in O(log n).
-    pub fn loss_time_b(&mut self, k: PacketKind, delay: u64, Tracked(bud): Tracked<&mut Budget>)
+    pub fn loss_time_b(&mut self, k: PacketKind, delay: u64, Ghost(q): Ghost<PathId>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(self).view().rtt.contains_key(q),
+            delay == loss_delay_spec(old(self).view().rtt[q]),
             old(bud).n() >= c_st_first() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::LossTime { k, q }),
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
@@ -2525,6 +3223,7 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= c_st_first() + x_rec(0),
     {
         let ghost v = self.rec.v();
+        let ghost o = *self;
         proof {
             self.lemma_wf();
         }
@@ -2557,6 +3256,13 @@ impl RecSpaces {
             lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::LossTime { k, q }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_wf();
+            self.lemma_did_loss_time(o, k, q);
         }
     }
 

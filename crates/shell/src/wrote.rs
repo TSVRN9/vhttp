@@ -11,8 +11,9 @@ use crate::draws::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
+use crate::recs::*;
 use crate::theorem::*;
-use crate::tokens::*;
+use crate::issued::*;
 use h3::message::SpecResponse;
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
@@ -161,20 +162,20 @@ proof fn lemma_formed(q: SpecQuicServer, l: Life)
 
 /// `w`'s lives with what the connections of `s` have written, the draws of the challenges they started and of the
 /// tokens they issued.
-pub open spec fn filled(s: SpecServer, w: World, ch: Chals, tk: Toks) -> World {
+pub open spec fn filled(s: SpecServer, w: World, ch: Chals, tk: IdPlaces) -> World {
     World { ls: Seq::new(w.ls.len(), |j: int| fill_one(s, w, ch, tk, j)), ..w }
 }
 
-pub open spec fn fill_one(s: SpecServer, w: World, ch: Chals, tk: Toks, j: int) -> Life {
+pub open spec fn fill_one(s: SpecServer, w: World, ch: Chals, tk: IdPlaces, j: int) -> Life {
     if led(w, j) {
         Life {
             out: out_of(s.slots[leader(w, j)].q),
             chals: sent_to(ch, j, s.slots[leader(w, j)].addrs),
-            tokens: given_of(tk, j),
+            ids: given_of(tk, j),
             ..w.ls[j]
         }
     } else {
-        Life { tokens: given_of(tk, j), ..w.ls[j] }
+        Life { ids: given_of(tk, j), ..w.ls[j] }
     }
 }
 
@@ -291,7 +292,7 @@ proof fn lemma_slot_said(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// The acts say all that `world_ok` asks.
 #[verifier::spinoff_prover]
-proof fn lemma_filled_world(s: SpecServer, w: World, ch: Chals, tk: Toks)
+proof fn lemma_filled_world(s: SpecServer, w: World, ch: Chals, tk: IdPlaces)
     requires
         world_ok(s, w),
     ensures
@@ -331,7 +332,7 @@ proof fn lemma_filled_world(s: SpecServer, w: World, ch: Chals, tk: Toks)
 
 /// The lives after one unit, with what each connection has written by then.
 #[verifier::spinoff_prover]
-proof fn lemma_fill(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, tk: Toks) -> (f: World)
+proof fn lemma_fill(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, tk: IdPlaces) -> (f: World)
     requires
         sends_told(old, w),
         wrote(old, w),
@@ -341,13 +342,13 @@ proof fn lemma_fill(old: SpecServer, new: SpecServer, w: World, w2: World, ch: C
         forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c) ==> spoke_on(old.slots[c].q.h3s, new.slots[c].q.h3s),
         slots_said(new),
         forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).chals.submap_of(fill_one(new, w2, ch, tk, j).chals),
-        forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).tokens.submap_of(given_of(tk, j)),
+        forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).ids.submap_of(given_of(tk, j)),
     ensures
         f == filled(new, w2, ch, tk),
         sends_told(new, f),
         wrote(new, f),
         grows(w.ls, f.ls),
-        f.ls.len() == w2.ls.len(),
+        f.ls.len() == w2.ls.len() && f.who == w2.who,
         forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts,
 {
     hide(spoke_on);
@@ -381,7 +382,7 @@ proof fn lemma_fill(old: SpecServer, new: SpecServer, w: World, w2: World, ch: C
 
 /// What a life wrote only grew.
 #[verifier::spinoff_prover]
-proof fn lemma_fill_grows(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, tk: Toks, j: int)
+proof fn lemma_fill_grows(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, tk: IdPlaces, j: int)
     requires
         world_ok(old, w),
         world_ok(new, w2),
@@ -448,8 +449,8 @@ proof fn lemma_said_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
-/// The lives, where they drew their path challenges, and where their reset tokens.
-pub type Led = (World, Chals, Toks);
+/// The lives, where they drew their path challenges, and where their connection IDs.
+pub type Led = (World, Chals, IdPlaces);
 
 /// What is known of the lives at view `s`, whose units drew before rank `b`.
 pub open spec fn lives_at(s: SpecServer, b: int, r: Led) -> bool {
@@ -461,8 +462,9 @@ pub open spec fn lives_at(s: SpecServer, b: int, r: Led) -> bool {
     &&& all_drawn(s.hist, w.ls)
     &&& chals_told(s, w, r.1, b)
     &&& all_challenged(s.hist, w.ls)
-    &&& toks_told(s, w, r.2, b)
-    &&& forall|j: int| 0 <= j < w.ls.len() ==> toks_in(s.hist, #[trigger] w.ls[j])
+    &&& id_places_told(s, w, r.2, b)
+    &&& forall|j: int| 0 <= j < w.ls.len() ==> ids_placed(s.hist, #[trigger] w.ls[j])
+    &&& recs_told(s, w)
 }
 
 /// `lemma_said_next` where the lives `w` are told.
@@ -591,7 +593,8 @@ spec fn led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, r
     &&& f.ls.len() == w2.ls.len()
     &&& forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts
     &&& chals_told(new, f, r.1, b2)
-    &&& toks_told(new, f, r.2, b2)
+    &&& id_places_told(new, f, r.2, b2)
+    &&& recs_told(new, f)
 }
 
 /// One unit: the lives with what they sent, wrote and drew.
@@ -616,16 +619,18 @@ proof fn lemma_led_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: i
     assert(b2 <= 3 * old.hist.len());
     let w2 = lemma_told_unit(old, u, new, w);
     let (c, mid) = lemma_unit_started(old, u, new, at.0);
-    let tk2 = lemma_led_toks(old, u, new, w, w2, tk, b, b2, at);
+    let tk2 = lemma_led_places(old, u, new, w, w2, tk, b, b2, at);
     let ch2 = lemma_challenged_step(old, new, w, w2, ch, b, c, (mid, at.0), b2, tk2);
     let f = lemma_fill(old, new, w, w2, ch2, tk2);
+    lemma_unit_recs(old, u, new, w, w2);
+    lemma_recs_filled(new, w2, f);
     lemma_led_on(old, u, new, w, w2, ch2, tk2, b2);
     (w2, (f, ch2, tk2))
 }
 
 /// `led_on` of the filled lives.
 #[verifier::spinoff_prover]
-proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, ch: Chals, tk: Toks, b2: int)
+proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, ch: Chals, tk: IdPlaces, b2: int)
     requires
         world_ok(old, w),
         grows(w.ls, w2.ls),
@@ -635,8 +640,9 @@ proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: W
         wrote(new, filled(new, w2, ch, tk)),
         grows(w.ls, filled(new, w2, ch, tk).ls),
         chals_told(new, filled(new, w2, ch, tk), ch, b2),
-        toks_apart(tk, w2.ls.len() as int, b2),
-        forall|d: ConnId| #[trigger] w2.who.contains_key(d) ==> conn_tokens(new.hist, tk, w2.who[d], draws_of(new.slots[d].q)) && ids_differ(
+        recs_told(new, filled(new, w2, ch, tk)),
+        id_places_apart(tk, w2.ls.len() as int, b2),
+        forall|d: ConnId| #[trigger] w2.who.contains_key(d) ==> conn_ids(new.hist, tk, w2.who[d], draws_of(new.slots[d].q)) && ids_differ(
             new.slots[d].q,
         ),
     ensures
@@ -645,16 +651,16 @@ proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: W
     reveal(led_on);
     let f = filled(new, w2, ch, tk);
     assert(f.who == w2.who && f.ls.len() == w2.ls.len());
-    assert forall|j: int| 0 <= j < f.ls.len() implies (#[trigger] f.ls[j]).acts == w2.ls[j].acts && f.ls[j].tokens == given_of(tk, j) by {
+    assert forall|j: int| 0 <= j < f.ls.len() implies (#[trigger] f.ls[j]).acts == w2.ls[j].acts && f.ls[j].ids == given_of(tk, j) by {
         assert(f.ls[j] == fill_one(new, w2, ch, tk, j));
     }
-    assert(toks_told(new, f, tk, b2));
+    assert(id_places_told(new, f, tk, b2));
 }
 
 /// The connections of the table issued distinct IDs.
-proof fn lemma_told_ids(s: SpecServer, w: World, tk: Toks, b: int)
+proof fn lemma_told_ids(s: SpecServer, w: World, tk: IdPlaces, b: int)
     requires
-        toks_told(s, w, tk, b),
+        id_places_told(s, w, tk, b),
         world_ok(s, w),
     ensures
         forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> ids_differ(s.slots[c].q),
@@ -666,9 +672,9 @@ proof fn lemma_told_ids(s: SpecServer, w: World, tk: Toks, b: int)
     }
 }
 
-/// The tokens of the unit's draws.
+/// The connection IDs of the unit's draws.
 #[verifier::spinoff_prover]
-proof fn lemma_led_toks(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, tk: Toks, b: int, b2: int, at: (int, int)) -> (tk2: Toks)
+proof fn lemma_led_places(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, tk: IdPlaces, b: int, b2: int, at: (int, int)) -> (tk2: IdPlaces)
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
         unit_ok(old, u, new),
@@ -677,21 +683,21 @@ proof fn lemma_led_toks(old: SpecServer, u: Unit, new: SpecServer, w: World, w2:
         draws(u) ==> drew_at(old.hist, u, at) && b <= rank(at),
         b2 == if draws(u) { rank(at) + 1 } else { b },
         b2 <= 3 * new.hist.len(),
-        toks_told(old, w, tk, b),
+        id_places_told(old, w, tk, b),
         world_ok(old, w),
         world_ok(new, w2),
         carried(w, w2),
         w.ls.len() <= w2.ls.len(),
     ensures
-        toks_apart(tk2, w2.ls.len() as int, b2),
-        forall|d: ConnId| #[trigger] w2.who.contains_key(d) ==> conn_tokens(new.hist, tk2, w2.who[d], draws_of(new.slots[d].q)) && ids_differ(
+        id_places_apart(tk2, w2.ls.len() as int, b2),
+        forall|d: ConnId| #[trigger] w2.who.contains_key(d) ==> conn_ids(new.hist, tk2, w2.who[d], draws_of(new.slots[d].q)) && ids_differ(
             new.slots[d].q,
         ),
-        forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).tokens.submap_of(given_of(tk2, j)),
+        forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).ids.submap_of(given_of(tk2, j)),
 {
     lemma_told_ids(old, w, tk, b);
     let (e, off) = lemma_unit_issued(old, u, new, at);
-    lemma_toks_step(old, new, w, w2, tk, b, e, off, b2)
+    lemma_id_places_step(old, new, w, w2, tk, b, e, off, b2)
 }
 
 /// The same, with where each draw they sent came from.
@@ -733,7 +739,7 @@ proof fn lemma_led_drawn(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: 
 {
     lemma_drawn_part(old, u, new, b, b2, r, w2, r2);
     lemma_chals_part(old, u, new, b, b2, r, w2, r2);
-    lemma_toks_part(old, u, new, b, b2, r, w2, r2);
+    lemma_id_places_part(old, u, new, b, b2, r, w2, r2);
     lemma_led_lives(old, u, new, r.0, w2, r2, b2);
 }
 
@@ -746,7 +752,7 @@ proof fn lemma_led_lives(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         slots_drawn(new),
         all_drawn(new.hist, r2.0.ls),
         all_challenged(new.hist, r2.0.ls),
-        forall|j: int| 0 <= j < r2.0.ls.len() ==> toks_in(new.hist, #[trigger] r2.0.ls[j]),
+        forall|j: int| 0 <= j < r2.0.ls.len() ==> ids_placed(new.hist, #[trigger] r2.0.ls[j]),
     ensures
         lives_at(new, b2, r2),
         grows(w.ls, r2.0.ls),
@@ -789,7 +795,7 @@ proof fn lemma_chals_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_toks_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: int, r: Led, w2: World, r2: Led)
+proof fn lemma_id_places_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: int, r: Led, w2: World, r2: Led)
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
@@ -797,10 +803,10 @@ proof fn lemma_toks_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: 
         lives_at(old, b, r),
         led_on(old, u, new, r.0, w2, r2, b2),
     ensures
-        forall|j: int| 0 <= j < r2.0.ls.len() ==> toks_in(new.hist, #[trigger] r2.0.ls[j]),
+        forall|j: int| 0 <= j < r2.0.ls.len() ==> ids_placed(new.hist, #[trigger] r2.0.ls[j]),
 {
     reveal(led_on);
-    lemma_unit_toks(old, u, new, r.0, w2, r2.0, r2.2, b2);
+    lemma_unit_id_places(old, u, new, r.0, w2, r2.0, r2.2, b2);
 }
 
 /// The connection IDs the lives sent were drawn for them.
@@ -857,21 +863,22 @@ pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         sends_told(run.last(), w),
         wrote(run.last(), w),
         all_drawn(run.last().hist, w.ls),
+        recs_told(run.last(), w),
         all_challenged(run.last().hist, w.ls),
         chals_apart(w.ls),
-        forall|j: int| 0 <= j < w.ls.len() ==> toks_in(run.last().hist, #[trigger] w.ls[j]),
-        tokens_apart(w.ls),
+        forall|j: int| 0 <= j < w.ls.len() ==> ids_placed(run.last().hist, #[trigger] w.ls[j]),
+        ranges_apart(w.ls),
         acts_logged(run, w.ls),
 {
     let w0 = World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() };
     let ch0 = Chals { cnt: |j: int, p: PathId| 0nat, loc: |j: int, p: PathId, i: int| (0int, 0int) };
-    let tk0 = Toks { cnt: |j: int| 0nat, loc: |j: int, n: int| (0int, 0int) };
+    let tk0 = IdPlaces { cnt: |j: int| 0nat, loc: |j: int, n: int| (0int, 0int) };
     lemma_told_boot(run[0]);
     assert(acts_logged(run, w0.ls)) by { reveal(acts_logged) }
     let k = run.len() - 1;
     let r = lemma_wrote_from(h, cfg, run, units, 0, (w0, ch0, tk0), k);
     lemma_chals_apart(run.last(), r.0, r.1, taken_to(run, units, k));
-    lemma_tokens_apart(run.last(), r.0, r.2, taken_to(run, units, k));
+    lemma_ranges_apart(run.last(), r.0, r.2, taken_to(run, units, k));
     r.0
 }
 

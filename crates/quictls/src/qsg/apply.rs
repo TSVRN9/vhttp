@@ -67,6 +67,8 @@ use quic::conn::reason_cap;
 #[cfg(verus_keep_ghost)]
 use quic::conn::conn_rec_kept;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_on::lemma_on_kept;
+#[cfg(verus_keep_ghost)]
 use tls::server::{secrets_of_flight, spec_rank};
 
 verus! {
@@ -88,11 +90,14 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
+        c.paths.paths == o.paths.paths,
         v_done_step(c, o),
+        c.v_phase_spec() is Open ==> c.now == o.now,
     ensures
         v_fed_kept(c, o),
 {
     lemma_kept_elim(c, o);
+    lemma_on_kept(o, c);
     reveal(conn_rec_kept);
 }
 
@@ -107,11 +112,14 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
+        c.paths.paths == o.paths.paths,
         v_done_step(c, o),
+        c.v_phase_spec() is Open ==> c.now == o.now,
     ensures
         v_fed_kept(c, o),
 {
     lemma_sent_elim(c, o);
+    lemma_on_kept(o, c);
     reveal(conn_rec_kept);
 }
 
@@ -125,11 +133,14 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
+        c.paths.paths == o.paths.paths,
         v_done_step(c, o),
+        c.v_phase_spec() is Open ==> c.now == o.now,
     ensures
         v_fed_kept(c, o),
 {
     lemma_base_elim(c, o);
+    lemma_on_kept(o, c);
     reveal(conn_rec_kept);
 }
 
@@ -334,7 +345,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open && old(self).view().h3s.conn.v_live(level_kind(l)),
             super::out::out_prefix(
                 old(self).view().h3s.conn.v_tls_out().wrote(level_kind(l), data@),
-                tls_out_of(old(self).view().tls.wire),
+                tls_out_of(old(self).view().tls.wire, old(self).view().h3s.conn.v_tls_out().key),
             ),
             // The connection has room for these bytes and what TLS may still send.
             data@.len() + tls::send_bound::send_pot(old(self).view().tls.hs.phase)
@@ -485,6 +496,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     let c = self.view().h3s.conn;
                     lemma_done_same(c, c0);
                     lemma_rx_run_op(c0, c, None, None, None);
+                    lemma_unfold_v_now_spec(c);
+                    lemma_unfold_v_now_spec(c0);
                     lemma_fed_kept_base(c, c0);
                     lemma_base_elim(c, c0);
                     super::out::lemma_tp_taken(c, c0, v0.tls, tp, t@);
@@ -762,6 +775,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_rx_run_op(v0.h3s.conn, self.view().h3s.conn, None, None, None);
+            lemma_unfold_v_now_spec(v0.h3s.conn);
+            lemma_unfold_v_now_spec(self.view().h3s.conn);
             lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
             lemma_batch_kept(v0, self.view());

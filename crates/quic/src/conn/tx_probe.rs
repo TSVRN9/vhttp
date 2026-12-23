@@ -6,28 +6,6 @@ use super::*;
 
 verus! {
 
-/// At most an ACK, which is no HANDSHAKE_DONE, and what it leaves of `room`.
-proof fn lemma_start_ok(a: Seq<SpecFrame>, k: PacketKind, left: nat, room: nat)
-    requires
-        tx_frames(a, k, a.len() as int, left, room),
-        a.len() <= 1,
-        a.len() == 1 ==> a[0] is Ack,
-    ensures
-        hd_ok(a, false),
-        left <= room,
-{
-}
-
-/// `tx_frames` with less left, or more room.
-proof fn lemma_tx_slack(a: Seq<SpecFrame>, k: PacketKind, base: int, left: nat, room: nat, left2: nat, room2: nat)
-    requires
-        tx_frames(a, k, base, left, room),
-        left2 + room <= left + room2,
-    ensures
-        tx_frames(a, k, base, left2, room2),
-{
-}
-
 /// A PING after the frames `a` is no HANDSHAKE_DONE.
 proof fn lemma_ping_hd(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
     requires
@@ -45,39 +23,49 @@ proof fn lemma_ping_hd(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
     }
 }
 
-/// A PING after the packet's ACK, if it has one: one byte of `left`, no piece (split from `ping_start` for the rlimit).
+/// The probe's PING after a packet's leading ACK `fs`, in the byte kept back: `l` bytes of `room - 1` were left.
 #[verifier::spinoff_prover]
-fn place_ping(fs: &mut Vec<Frame>, left: &mut usize, Ghost(k): Ghost<PacketKind>, Ghost(rp): Ghost<RecvPns>, Ghost(room): Ghost<nat>)
+fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<RecvPns>, Ghost(t): Ghost<crate::api_spec::crypto_log::SpecTlsOut>, Ghost(room): Ghost<nat>) -> (left: usize)
     requires
+        l < usize::MAX,
+        room >= 1,
+        tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, l as nat, (room - 1) as nat),
         old(fs)@.len() <= 1,
-        *old(left) >= 1,
-        tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, *old(left) as nat, room),
-        ack_ok(frames_view(old(fs)@), rp),
+        ack_ok(frames_view(old(fs)@), r),
+        no_stream(frames_view(old(fs)@)),
         hd_ok(frames_view(old(fs)@), false),
+        old(fs)@.len() == 1 ==> frames_view(old(fs)@)[0] is Ack,
+        forall|i: int| 0 <= i < old(fs)@.len() ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(old(fs)@)[i])),
     ensures
-        tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, *final(left) as nat, room),
+        left == l,
+        tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, left as nat, room),
         extends(frames_view(old(fs)@), frames_view(final(fs)@)),
-        frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
         final(fs)@.len() == old(fs)@.len() + 1,
-        frames_view(final(fs)@) == frames_view(old(fs)@).push(SpecFrame::Ping),
-        *final(left) + 1 == *old(left),
-        ack_ok(frames_view(final(fs)@), rp),
+        frame_pieces(frames_view(final(fs)@)) == Multiset::<PieceKey>::empty(),
+        crypto_of(frames_view(final(fs)@), k, t),
+        old(fs)@.len() == 1 ==> frames_view(final(fs)@)[0] is Ack,
+        forall|i: int| 0 <= i < old(fs)@.len() ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(final(fs)@)[i])),
+        ack_ok(frames_view(final(fs)@), r),
+        no_stream(frames_view(final(fs)@)),
         hd_ok(frames_view(final(fs)@), false),
+        forall|g: Seq<Seq<u8>>| #[trigger] frames_drawn(g, frames_view(final(fs)@)),
 {
-    hide(hd_ok);
+    let mut left = l + 1;
     let ghost sf0 = frames_view(fs@);
     proof {
         wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
         assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
     }
-    let placed = try_place(Frame::Ping, left, fs, Ghost(k), Ghost(fs@.len() as int), Ghost(room));
+    let placed = try_place(Frame::Ping, &mut left, fs, Ghost(k), Ghost(old(fs)@.len() as int), Ghost(room));
     proof {
         assert(placed);
+        lemma_ack_ok_extends(sf0, frames_view(fs@), r, k, room);
+        lemma_frame_pieces_none(sf0);
         assert(frames_view(fs@) =~= sf0.push(SpecFrame::Ping));
-        lemma_tx_slack(frames_view(fs@), k, sf0.len() as int, *left as nat, room, 0, room);
-        lemma_ack_ok_extends(sf0, frames_view(fs@), rp, k, room);
         lemma_ping_hd(sf0, frames_view(fs@));
+        assert forall|i: int| 0 <= i < sf0.len() implies frames_view(fs@)[i] == #[trigger] sf0[i] by {}
     }
+    left
 }
 
 impl Connection {
@@ -314,42 +302,17 @@ impl Connection {
             // ruling POLLC-R1: the ACK and the PING take at most `FULL_ACK_LEN + 1` bytes.
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
-        hide(Connection::wf);
-        hide(tx_frames);
-        hide(ack_ok);
-        hide(hd_ok);
-        hide(spec_frame_bytes);
-        hide(spec_frame_type);
-        let (mut fs, mut left) = if probe {
-            let (f, l) = self.start_frames(k, room - 1, now);
+        if !probe {
+            let (fs, left) = self.start_frames(k, room, now);
             proof {
-                lemma_start_ok(frames_view(f@), k, l as nat, (room - 1) as nat);
-                lemma_tx_slack(frames_view(f@), k, f@.len() as int, l as nat, (room - 1) as nat, (l + 1) as nat, room as nat);
+                lemma_frame_pieces_none(frames_view(fs@));
             }
-            (f, l + 1)
-        } else {
-            let (f, l) = self.start_frames(k, room, now);
-            proof {
-                lemma_start_ok(frames_view(f@), k, l as nat, room as nat);
-            }
-            (f, l)
-        };
+            let n = fs.len();
+            return (fs, left, n);
+        }
+        let (mut fs, l) = self.start_frames(k, room - 1, now);
         let n = fs.len();
-        let ghost sf0 = frames_view(fs@);
-        proof {
-            lemma_frame_pieces_none(sf0);
-        }
-        if probe {
-            place_ping(&mut fs, &mut left, Ghost(k), Ghost(self.recv(k)), Ghost(room as nat));
-        }
-        proof {
-            let sf = frames_view(fs@);
-            assert forall|i: int| 0 <= i < sf.len() implies !(#[trigger] sf[i] is Crypto) by {
-                if i < sf0.len() {
-                    assert(sf[i] == sf0[i]);
-                }
-            }
-        }
+        let left = place_ping(&mut fs, l, k, Ghost(self.recv(k)), Ghost(self.tls_out@), Ghost(room as nat));
         (fs, left, n)
     }
 
@@ -407,6 +370,7 @@ impl Connection {
     {
         // Passed from `ping_start` and `collect_others_b` unopened (rlimit).
         hide(crypto_of);
+        broadcast use crate::api_spec::ld_run::group_ld_grew;
         proof {
             reveal(Connection::tx_frame);
             // N8: an owed probe's space is live (`rec_inv`), so `rec_room_ok`'s generation conjunct holds.

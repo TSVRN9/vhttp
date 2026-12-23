@@ -59,6 +59,14 @@ fn write(c: &mut Connection, k: PacketKind, n: usize) {
 /// (RFC 9002 §7.6.1). `between`: an Initial packet sent at 600 ms is acknowledged at 700 ms. Gives
 /// the connection and the bytes that go out next.
 fn after_long_loss(between: bool) -> (Connection, usize) {
+    let mut c = long_loss(between);
+    pump(&mut c);
+    let n = fill(&mut c, 1300 * MS).0;
+    (c, n)
+}
+
+/// `after_long_loss` before the lost packets are declared.
+fn long_loss(between: bool) -> Connection {
     let mut c = accepted();
     write(&mut c, PacketKind::Initial, 50);
     drain(&mut c, 0);
@@ -80,9 +88,7 @@ fn after_long_loss(between: bool) -> (Connection, usize) {
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(0, vec![ack(last)]) };
     c.on_datagram_b(0, 1200, vec![hs], None, 1300 * MS, &rnd(2), Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open);
-    pump(&mut c);
-    let n = fill(&mut c, 1300 * MS).0;
-    (c, n)
+    c
 }
 
 /// 9000 more bytes to send at `now`: how many bytes go out, and the last packet number.
@@ -104,6 +110,22 @@ fn an_acknowledged_packet_of_another_space_ends_the_run() {
     assert!(cut <= 2400, "{cut}");
     let halved = after_long_loss(true).1;
     assert!((4000..=6000).contains(&halved), "{halved}");
+}
+
+/// RFC 9002 §7.3.2, §7.6.2: a packet detected lost ends the window. Until it is declared nothing but an ACK goes out: the window it
+/// leaves here is the minimum of 2400 bytes, not the 6000 of an ordinary loss.
+#[test]
+fn nothing_goes_out_by_a_window_that_a_loss_has_ended() {
+    let mut c = long_loss(false);
+    write(&mut c, PacketKind::Handshake, 9000);
+    assert_eq!(eliciting(&drain(&mut c, 1300 * MS)), []);
+    pump(&mut c);
+    let (mut n, mut pns) = (0, 0);
+    while let Some(d) = c.poll_transmit_b(1300 * MS, Tracked::assume_new()) {
+        n += datagram_len(&d);
+        pns += 1;
+    }
+    assert!(pns > 0 && n <= 2400, "{n}");
 }
 
 /// RFC 9002 §7.8: "When this occurs, the congestion window SHOULD NOT be increased". The packets acknowledged before the loss

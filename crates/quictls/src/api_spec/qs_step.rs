@@ -35,6 +35,8 @@ use quic::h3_server_api::SendError;
 use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::tp::{rfc_transport_params, SpecTp};
 use quic::tp::TransportParams;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::tp::spec_server_tp_bytes;
@@ -129,9 +131,11 @@ pub open spec fn transmit_step(
     &&& quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec())
 }
 
-/// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, nothing fed, no stash, no log.
+/// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the
+/// connection's own as a client reads them, nothing fed, no stash, no log.
 pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.v_conn_spec() == c
+    &&& rfc_transport_params(s.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@)
     &&& s.level is Initial
     &&& s.init_end == 0
     &&& s.fed_i == 0
@@ -352,6 +356,8 @@ pub open spec fn pump_step(
     &&& qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
     // Nothing sent: only `transmit` adds to what the connection has sent.
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
+    &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).

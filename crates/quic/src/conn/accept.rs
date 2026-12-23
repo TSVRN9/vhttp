@@ -1,12 +1,15 @@
 //! Accept.
 
 use super::*;
+use crate::stateless::TOKEN_WORK;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::stateless::rfc_reset_token;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::hs_deadline;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// How long a client has to finish the handshake (`hs_timeout_us`).
 const HS_TIMEOUT_US: u64 = 10_000_000;
@@ -17,6 +20,42 @@ fn hs_deadline_at(now: u64) -> (r: u64)
         r == hs_deadline(now),
 {
     crate::lifecycle::sat_add(now, HS_TIMEOUT_US)
+}
+
+/// The first 8 random bytes of `accept`: the CID of the handshake. The next 16 are the reset tokens' static key
+/// (`LocalCids::new` reads them in place, so no copy is left on the stack).
+fn first_draw(rand: &[u8; RAND_LEN]) -> (r: [u8; 8])
+    ensures
+        r@ == rand@.subrange(0, 8),
+{
+    let mut l0 = [0u8; 8];
+    l0.copy_from_slice(slice_subrange(rand.as_slice(), 0, 8));
+    assert(l0@ =~= rand@.subrange(0, 8));
+    l0
+}
+
+/// `wf_cidq` of a connection just accepted: the log holds the original DCID's `Add`, then the first issued CID's.
+proof fn lemma_cidq_first(u: Seq<CidUpdate>, lc: LocalCids, ids: HandshakeIds, l0: Seq<u8>)
+    requires
+        u.len() == 2,
+        u[0] is Add && u[1] is Add,
+        u[0]->Add_0@ == ids@.odcid,
+        u[1]->Add_0@ == l0,
+        ids@.odcid.len() <= MAX_CID_LEN,
+        l0.len() == 8,
+        lc.next_seq_spec() == 1,
+    ensures
+        parts::wf_cidq(u, true, lc, seq![l0], 0, seq![ids@.odcid], Set::empty(), 0, ids),
+{
+    reveal(parts::wf_cidq);
+    let e = Seq::<CidUpdate>::empty();
+    lemma_adds_push(e, u[0]);
+    lemma_adds_push(seq![u[0]], u[1]);
+    assert(seq![u[0]].push(u[1]) =~= u);
+    assert(e.push(u[0]) =~= seq![u[0]]);
+    assert(adds_of(u) =~= seq![ids@.odcid] + seq![l0].subrange(0, 1));
+    super::cid_route::lemma_route_accept_conn(ids@.odcid, l0, u[0], u[1]);
+    assert(u =~= seq![u[0], u[1]]);
 }
 
 impl Connection {
@@ -33,9 +72,9 @@ impl Connection {
     ) -> (r: Option<Connection>)
         requires
             plain_wf(first@),
-            old(bud).n() >= crate::api::cost::x_rec_new(),
+            old(bud).n() >= TOKEN_WORK + crate::api::cost::x_rec_new(),
         ensures
-            old(bud).n() - final(bud).n() <= crate::api::cost::x_rec_new(),
+            old(bud).n() - final(bud).n() <= TOKEN_WORK + crate::api::cost::x_rec_new(),
             r is None <==> (!(first.kind is Initial) || datagram_len < MIN_INITIAL_DATAGRAM
                 || first.dcid@.len() < 8 || first.dcid@.len() > MAX_CID_LEN || first.scid@.len()
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
@@ -45,10 +84,11 @@ impl Connection {
             r matches Some(c) ==> c.tls_left_spec() == CRYPTO_SEND_CAP,
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
             r matches Some(c) ==> c.phase_spec() is Open,
-            r matches Some(c) ==> c.paths.ids() == seq![path],
+            r matches Some(c) ==> c.paths.ids() == seq![path] && c.paths.amp_trace(path).len() == 0 && c.paths.retired_spec() == Map::<PathId, crate::path::SpecPath>::empty(),
             r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.chals(q) == Seq::<(int, Seq<u8>)>::empty(),
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
+            conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
             //# a mismatch between values received from a peer in these transport
             //# parameters and the value sent in the corresponding Destination or
@@ -63,8 +103,12 @@ impl Connection {
             r matches Some(c) ==> c.crypto_backlog() == 0,
             // H34F-R8: no streams yet, none closed, no stream event.
             r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0,
-            r matches Some(c) ==> c.issued_g_spec() == seq![rand@.subrange(0, 24)] && c.add_mark_spec() == 0
+            r matches Some(c) ==> c.issued_g_spec() == seq![rand@.subrange(0, 8)] && c.add_mark_spec() == 0
                 && c.od_add_spec() == seq![first.dcid@],
+            // Its reset tokens are made with the static key the caller gave, the transport parameter's too.
+            r matches Some(c) ==> c.local_cids.key_spec() == rand@.subrange(8, 24) && c.tls_out@.key == rand@.subrange(8, 24)
+                && c.local_tp@.initial_source_connection_id == Some(rand@.subrange(0, 8))
+                && c.local_tp@.stateless_reset_token == Some(rfc_reset_token(rand@.subrange(8, 24), rand@.subrange(0, 8))),
             // N11: nothing routed yet, the log fresh so far.
             r matches Some(c) ==> c.routed_g@ == Set::<Seq<u8>>::empty() && c.dirty_g@ == 0,
             // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
@@ -79,17 +123,15 @@ impl Connection {
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
             return None;
         }
-        let mut l0 = [0u8; 8];
-        l0.copy_from_slice(slice_subrange(rand.as_slice(), 0, 8));
-        assert(l0@ =~= rand@.subrange(0, 8));
-        let mut token0 = [0u8; 16];
-        token0.copy_from_slice(slice_subrange(rand.as_slice(), 8, 24));
+        let l0 = first_draw(rand);
         let ids = match from_first(first.kind, first.dcid.as_slice(), first.scid.as_slice(), l0) {
             Some(h) => h,
             None => return None,
         };
         // Never true (§8.1.3): the client stays unvalidated.
         let _ = token_validates(first.token.as_slice());
+        let (local_cids, token0, _w) = LocalCids::new(l0, slice_subrange(rand.as_slice(), 8, 24));
+        tick(Tracked(bud), TOKEN_WORK as u64);
         let filled = ids.fill_local_tp(local_tp, token0);
         let mut paths = Paths::new(path);
         proof {
@@ -100,17 +142,9 @@ impl Connection {
         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
         cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
         cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));
-        let ghost od0 = cid_updates@[0]->Add_0@;
+        let ghost od0 = ids@.odcid;
         let ghost oa0 = seq![od0];
-        let ghost ig0 = seq![rand@.subrange(0, 24)];
-        proof {
-            assert(l0@ + token0@ =~= rand@.subrange(0, 24));
-            assert(ig0[0].subrange(0, 8) =~= l0@);
-            lemma_adds_push(Seq::<CidUpdate>::empty(), cid_updates@[0]);
-            lemma_adds_push(seq![cid_updates@[0]], cid_updates@[1]);
-            assert(seq![cid_updates@[0]].push(cid_updates@[1]) =~= cid_updates@);
-            assert(Seq::<CidUpdate>::empty().push(cid_updates@[0]) =~= seq![cid_updates@[0]]);
-        }
+        let ghost ig0 = seq![l0@];
         let peer_cids = PeerCids::new(first.scid.as_slice());
         // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
         let rs = RecSpaces::new_b(slot_of(path), Tracked(bud));
@@ -140,7 +174,7 @@ impl Connection {
             dead: None,
             // H34F-R15 (rule 7): reserved once at its proved bound; `poll_stream_events` empties it in place.
             events: Vec::with_capacity(EV_CAP),
-            local_cids: LocalCids::new(l0, token0),
+            local_cids,
             peer_cids,
             cid_updates,
             tokens_registered: Vec::new(),
@@ -154,7 +188,7 @@ impl Connection {
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
             polled: Ghost(Seq::empty()),
-            tls_out: Ghost(SpecTlsOut::none()),
+            tls_out: Ghost(SpecTlsOut::none(local_cids.key_spec())),
             rs,
             pend: Ghost(pend_empty()),
         };
@@ -186,17 +220,8 @@ impl Connection {
                 c.crx_1.lemma_reads_none();
                 lemma_ctx_both(c);
             }
-            assert(c.wf_cidq()) by {
-                reveal(parts::wf_cidq);
-                assert(c.cid_updates@.len() == 2);
-                assert(c.cid_updates@[0]->Add_0@ == c.ids@.odcid);
-                assert(c.cid_updates@[1]->Add_0@.len() == 8);
-                assert(adds_of(c.cid_updates@) =~= c.od_add@ + cids_of(c.issued_g@).subrange(0, 1));
-                super::cid_route::lemma_route_accept_conn(c.ids@.odcid, c.local_cids.active_spec()[0],
-                    c.cid_updates@[0], c.cid_updates@[1]);
-                assert(c.cid_updates@ =~= seq![c.cid_updates@[0], c.cid_updates@[1]]);
-                assert(c.local_cids.active_spec() =~= seq![c.local_cids.active_spec()[0]]);
-            }
+            lemma_cidq_first(c.cid_updates@, c.local_cids, c.ids, l0@);
+            assert(c.wf_cidq());
             lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);
             super::sizes::lemma_sizes_ok_new(rs);
             assert(c.wf_amp()) by {
@@ -229,7 +254,7 @@ impl Connection {
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
     /// `accept` on the budget. It ticks the two CRYPTO send contexts' `SendStream::with_cap`, one `ByteQueue::new(0)`
-    /// each (`2·0 + 1`, R8); their queues' allocations are `write_b`'s, on the first write (ruling L-QC-3).
+    /// each (`2·0 + 1`, R8), and the first CID's reset token; their queues' allocations are `write_b`'s, on the first write (ruling L-QC-3).
     pub fn accept_b(
         first: &PlainPacket,
         datagram_len: usize,
@@ -241,19 +266,20 @@ impl Connection {
     ) -> (r: Option<Connection>)
         requires
             plain_wf(first@),
-            old(bud).n() >= 2 + crate::api::cost::x_rec_new(),
+            old(bud).n() >= c_accept(),
         ensures
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             // N9 (conn/cid_log.rs): the one CID issued is the draw's first; none polled; the original DCID's `Add` waits.
             r matches Some(c) ==> conn_accept_cids(first@, rand@, c.view_spec()),
             // RFC 9002 §7.7: the first allowance is whole.
             r matches Some(c) ==> c.burst_live(),
-            old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
+            old(bud).n() - final(bud).n() <= c_accept(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
             conn_accept_chals(match r { Some(c) => Some(c.view_spec()), None => None }),
             crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
+            conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));
         match r {

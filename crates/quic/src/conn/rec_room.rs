@@ -18,6 +18,8 @@ use crate::sent_store::recs_view;
 
 verus! {
 
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
+
 /// What the loss detection timer reads of the recovery besides the loss times: the last sends, the owed probes, the PTO
 /// backoff and every path's smoothed RTT and variance.
 pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
@@ -32,6 +34,8 @@ pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
 /// time holds back every space's PTO, RFC 9002 §6.2.1, so clearing it would arm a PTO that may be due), and the burst gate
 /// live (the table is full, so an eviction leaves another record in flight).
 pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
+    &&& crate::api_spec::ld_run::sents(b.ld().steps) == crate::api_spec::ld_run::sents(a.ld().steps)
+    &&& b.clock() == a.clock()
     &&& timer_same(a.view(), b.view())
     &&& b.view().burst_sent == a.view().burst_sent
     &&& burst_kept(a.view(), b.view())
@@ -42,6 +46,7 @@ pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
 
 /// One pump step on `rs`: a free round with its stores as they were, one record freed when the pump had work.
 pub open spec fn pump_round(a: RecSpaces, b: RecSpaces) -> bool {
+    &&& crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld())
     &&& rs_freed(a, b)
     &&& forall|k: PacketKind| #[trigger] b.store(k) == a.store(k)
     &&& rec_has_backlog(a.view()) ==> b.view().records_total + 1 == a.view().records_total
@@ -168,9 +173,12 @@ impl Connection {
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
         &&& o.tx_open() ==> c.tx_open()
+        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
         &&& c.written_same(o)
+        &&& c.local_cids.key_spec() == o.local_cids.key_spec()
+        &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
@@ -190,12 +198,14 @@ impl Connection {
     pub(super) fn evict_rec_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(self).room_short(),
             old(self).rs.view().records_total > 3,
             !rec_has_backlog(old(self).rs.view()),
             old(bud).n() >= c_evict(),
         ensures
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
+            crate::api_spec::ld_run::ld_dry(old(self).rs.ld(), final(self).rs.ld()),
             rs_freed(old(self).rs, final(self).rs),
             final(self).rs.view().records_total == old(self).rs.view().records_total,
             rec_has_backlog(final(self).rs.view()),
@@ -226,6 +236,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
+            old(self).room_short(),
             old(self).rs.view().records_total > 3,
             old(bud).n() >= c_free_one(),
         ensures
@@ -254,6 +265,10 @@ impl Connection {
         self.pump_rec_b(Tracked(bud));
         proof {
             lemma_freed_trans(c0.rs, c1.rs, self.rs);
+            let act = crate::api_spec::ld_run::LdAct::Pump { mad: c1.peer_mad_spec(), now: c1.rs.ld().last().clock };
+            crate::api_spec::ld_run::lemma_kind_then(c1.rs.ld(), act, self.rs.ld().steps.last().to);
+            assert(crate::api_spec::ld_run::ld_sent(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
+            assert(crate::api_spec::ld_run::ld_sent(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
             Connection::lemma_quiet_trans(c0, c1, *self);
         }
     }
@@ -501,6 +516,8 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         old(rs).wf(),
         timers::lt_ok(*old(rs)),
         old(rs).view().records_total > 3,
+        crate::api_spec::ld_run::probe_owed(old(rs).view()),
+        old(rs).view().records_total + 3 > MAX_RECORDS,
         !rec_has_backlog(old(rs).view()),
         old(bud).n() >= c_evict(),
     ensures
@@ -508,6 +525,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         timers::lt_ok(*final(rs)),
         rs_freed(*old(rs), *final(rs)),
+        crate::api_spec::ld_run::ld_dry(old(rs).ld(), final(rs).ld()),
         final(rs).view().records_total == old(rs).view().records_total,
         rec_has_backlog(final(rs).view()),
         forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),
@@ -546,6 +564,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
     };
     rs.evict_b(k, Tracked(bud));
     proof {
+        rs.lemma_did_facts(r0, crate::api_spec::ld_run::LdAct::Evicted { k });
         let r1 = *rs;
         let r2 = *rs;
         assert forall|k2: PacketKind| #[trigger] r2.store(k2) == r1.store(k2) by {}

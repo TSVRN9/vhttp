@@ -7,7 +7,7 @@ use crate::api_spec::conn_step::frame_close;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 impl Connection {
     /// Leaving Open: the streams move whole to `dead` in O(1), freed by `backlog_step` (D13). Its measure takes at
@@ -22,6 +22,7 @@ impl Connection {
             old(self).streams is Some ==> (final(self).dead matches Some(d) && d.wf()),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             // H34F-R15: the queue's bound carries once the streams are gone.
             old(self).wf_ev() ==> final(self).wf_ev(),
     {
@@ -100,6 +101,8 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_left_spec() ==> final(self).rec_w() < old(self).rec_w(),
             !final(self).rec_left_spec(),
+            final(self).rs.ld() == old(self).rs.ld() || old(self).phase_spec() is Closed && crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(),
+                crate::api_spec::ld_run::LdAct::Discard { k: PacketKind::OneRtt }),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
@@ -122,6 +125,7 @@ impl Connection {
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
             if did {
+                self.rs.lemma_did_one(c0.rs, crate::api_spec::ld_run::LdAct::Discard { k });
                 Connection::lemma_retire_rs_step(c0, *self);
             } else {
                 Connection::lemma_retire_rs_kept(c0);
@@ -168,6 +172,7 @@ impl Connection {
             ({
                 let (a, b, k) = (c0.rs, c1.rs, PacketKind::OneRtt);
                 &&& b.wf()
+                &&& crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld())
                 &&& crate::recovery::spaces::epochs_kept(a.view(), b.view())
                 &&& b.clock() == a.clock()
                 &&& b.others_same(a, k)
@@ -236,10 +241,41 @@ impl Connection {
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             // QC6-LIFT (CONN-ACK): the clock does not move.
             final(self).now == old(self).now,
     {
         let now = self.now;
+        let none: Vec<u8> = Vec::new();
+        self.close_body(code, false, none.as_slice(), now);
+    }
+
+    /// `close_internal` at `now`, which the closing period starts from (RFC 9000 §10.2).
+    #[verifier::spinoff_prover]
+    pub(super) fn close_at(&mut self, code: u64, now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
+                && final(self).close_spec() == Some((false, code, Seq::<u8>::empty())),
+            !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
+                && final(self).close_spec() == old(self).close_spec(),
+            final(self).crypto_same(*old(self)),
+            // QS-4b: the streams are gone (to `dead`).
+            final(self).streams is None,
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
+    {
         let none: Vec<u8> = Vec::new();
         self.close_body(code, false, none.as_slice(), now);
     }
@@ -253,6 +289,7 @@ impl Connection {
         ensures
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
@@ -301,6 +338,7 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             final(self).poll_left() <= old(self).poll_left(),
     {
         proof { reveal(parts::wf_parts); }
@@ -367,6 +405,7 @@ impl Connection {
             },
             crate::amp::amp_ok(final(self).lc.budget_trace()),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         if now > self.now {
             self.now = now;
@@ -642,6 +681,7 @@ impl Connection {
             final(self).now == old(self).now && final(self).hs_path == old(self).hs_path,
             old(self).live(k) ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs.store(k).ents().len()),
+            old(self).live(k) ==> crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Discard { k }),
             Connection::pns_kept(*final(self), *old(self)),
             !old(self).live(k) ==> *final(self) == *old(self),
     {
@@ -668,7 +708,7 @@ impl Connection {
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
                     // N11: the original DCID put out of use with the Initial keys.
                     super::cid_route::lemma_route_drop_od(self.routed_g@, self.dirty_g@ == 0, l0, self.ids@.odcid,
-                        self.local_cids.active_spec(), self.cid_updates@.last());
+                        self.issued_g@, self.cid_updates@.last());
                 }
             },
             PacketKind::Handshake => {
@@ -689,6 +729,7 @@ impl Connection {
         let ghost r0 = self.rs;
         self.rs.discard_b(k, Tracked(bud));
         proof {
+            self.rs.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Discard { k });
             assert forall|j: PacketKind| #[trigger] self.rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
                 && self.rs.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
                 match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
@@ -697,6 +738,9 @@ impl Connection {
         }
         proof {
             super::timers::lemma_discard_tie(r0, self.rs, k);
+            r0.lemma_wf();
+            assert(r0.view().space_gen.len() == 3);
+            assert(self.rs.view().space_gen =~= r0.view().space_gen.update(crate::api::recovery::sp(k), 1));
             assert(rs_dropped(r0, self.rs, k));
             super::sizes::lemma_sizes_ok_drop(old(self).out_log@, r0, self.rs, k);
             Connection::lemma_epoch_kept(*old(self), *self);

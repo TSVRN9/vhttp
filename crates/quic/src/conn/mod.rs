@@ -181,10 +181,11 @@ mod test_support;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
-/// The randomness each call that needs it takes: `rand[0..96]` is four 24-byte CID slices (CID
-/// and reset token), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the spin bit.
+/// The randomness each call that needs it takes: `rand[0..96]` is four 24-byte slices, each led by the 8 bytes of a CID
+/// (its reset token is made from it, `stateless::reset_token`, so the 16 bytes after it are unused, but for the first
+/// slice's at `accept`: they are the server's static reset key, put there by the shell), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the spin bit.
 pub const RAND_LEN: usize = 129;
 
 pub const H3_ALPN: [u8; 2] = *b"h3";
@@ -357,7 +358,7 @@ pub struct Connection {
     peer_cids: PeerCids,
     cid_updates: Vec<CidUpdate>,
     tokens_registered: Vec<[u8; 16]>,
-    /// N9 (cid_log.rs): the CIDs issued, each with its reset token (`local_cids.draws()`), written by `issue_cids` only; how many of them a
+    /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
     issued_g: Ghost<Seq<Seq<u8>>>,
     add_mark: Ghost<nat>,
@@ -415,7 +416,7 @@ impl Connection {
         self.tls_out@
     }
 
-    /// What was drawn for each of our connection IDs, by sequence number: the ID, then its reset token.
+    /// Our connection IDs as they were drawn, by sequence number.
     pub closed spec fn draws_spec(&self) -> Seq<Seq<u8>> {
         self.issued_g@
     }
@@ -1296,7 +1297,8 @@ impl Connection {
 
     /// RFC 9001 §4.9: the send contexts hold what TLS wrote, and the log only that.
     closed spec fn wf_written(&self) -> bool {
-        parts::wf_written(self.out_log@, self.tls_out@, self.ctx_i.all_written(), self.ctx_h.all_written())
+        parts::wf_written(self.out_log@, self.tls_out@, self.ctx_i.all_written(), self.ctx_h.all_written(),
+            self.local_cids.key_spec())
     }
 
     closed spec fn wf_solo(&self) -> bool {
@@ -2193,9 +2195,10 @@ impl Connection {
         &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
         &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
-        &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
+        &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
@@ -2246,8 +2249,8 @@ impl Connection {
         &&& old.phase_spec() is Closed ==> new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
-        // An open connection's clock is at least `now` (its closing period and a key update start from it).
-        &&& new.phase_spec() is Open ==> now <= new.now_spec()
+        // The connection's clock: `now`, never back (its closing period and a key update start from it).
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // §13.2.1: nothing more to send, so no ACK that could go is due.
         &&& r is None ==> new.acks_later(now)
         // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
@@ -2281,8 +2284,7 @@ impl Connection {
         &&& new.out_log() == old.out_log()
         &&& new.timed_out(old, now)
         &&& new.timers_later(now)
-        &&& now <= new.now_spec()
-        &&& new.now_spec() == now || new.now_spec() == old.now_spec()
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& new.crypto_kept(old)
         &&& drained_kept(new, old)
         &&& new.burst_timed(old, now)
@@ -2302,6 +2304,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The connection's clock: `now`, never back.
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.phase_spec() is Open ==> new.phase_spec() is Closing
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
         &&& old.phase_spec() is Open ==> new.close_spec() == Some((app, code, reason_cap(reason@)))
@@ -2477,6 +2481,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+        &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
         &&& old.phase_spec() is Open && !(new.phase_spec() is Open) ==> {
             &&& new.phase_spec() is Closing
             &&& new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
@@ -2516,6 +2522,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+        &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
         &&& new.crypto_kept(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open
@@ -2542,6 +2550,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The connection's clock: `now`, never back.
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& old.phase_spec() is Open ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty()))
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
@@ -2601,6 +2611,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+        &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
         &&& old.reset_matches(tail@) && old.phase_spec() is Open ==> new.phase_spec() is Draining
         &&& old.reset_matches(tail@) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
@@ -2823,6 +2835,8 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
+        // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+        &&& new.phase_spec() is Open ==> new.now_spec() == old.now_spec()
         &&& new.crypto_kept(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open
@@ -2871,9 +2885,10 @@ impl Connection {
         &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
         &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
-        &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
+        &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).

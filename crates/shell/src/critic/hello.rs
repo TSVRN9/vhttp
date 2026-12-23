@@ -316,7 +316,7 @@ proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
 proof fn lemma_hello_tokens(h: Seq<Ev>, l: Life, p: SpecPlain)
     requires
         hello_life(l, p),
-        l.tokens == IMap::<u64, (int, int)>::empty(),
+        l.ids == IMap::<u64, (int, int)>::empty(),
     ensures
         tokens_ok(h, l),
 {
@@ -563,7 +563,7 @@ proof fn lemma_good_opening(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>,
         h.len() == 4,
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
-        l.tokens == IMap::<u64, (int, int)>::empty(),
+        l.ids == IMap::<u64, (int, int)>::empty(),
         d.len() >= 1200,
         p.kind is Initial,
         p.dcid.len() >= 8,
@@ -591,7 +591,7 @@ pub open spec fn a_life(p: SpecPlain) -> Life {
         odcid: p.dcid,
         tp: Seq::empty(),
         out: Map::empty(),
-        tokens: IMap::empty(),
+        ids: IMap::empty(),
         chals: IMap::empty(),
         acts: Seq::empty().push(Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
     }
@@ -602,7 +602,7 @@ proof fn lemma_a_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: S
         a_run(cfg, read, pool, from, d).len() == 4,
         hello(a_run(cfg, read, pool, from, d), cfg, read, from, d),
         hello_life(a_life(p), p),
-        a_life(p).tokens == IMap::<u64, (int, int)>::empty(),
+        a_life(p).ids == IMap::<u64, (int, int)>::empty(),
 {
 }
 

@@ -502,6 +502,7 @@ pub proof fn lemma_fed_kept_trans(c: SpecConn, b: SpecConn, a: SpecConn)
 {
     quic::api_spec::conn_rx::lemma_rx_run_quiet(a, b, c);
     lemma_frames_same_trans(c, b, a);
+    quic::api_spec::conn_on::lemma_on_trans(a, b, c);
     assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= a.v_crypto_held(k) by {
         assert(b.v_crypto_held(k) <= a.v_crypto_held(k));
     }

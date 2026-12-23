@@ -68,6 +68,15 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     its part. Move: a private fn for what follows the last effect, that takes `Ghost(s): Ghost<Self>` and has the same clauses word for word, its `requires` the invariant of `s` and
     the last callees' ensures. `shell::server::Server::turn` 7.7M (seed 3) to 1.9M, its end `turned` 2.0M (seed 0); `spinoff_prover` alone had made it 7.4M from 6.3M.
 
+10. **An opaque history relation with its own broadcast group.** When: a ghost history must be shown to go on through dozens of
+    frames. Move: one opaque relation (`ld_sent(o, n)`, `ld_quiet(o, n)`, crates/quic/src/api_spec/ld_run.rs) named in each frame,
+    with `broadcast` refl and chain lemmas and one from the leaf step, grouped (`group_ld_grew`). Frames then compose by themselves.
+    Pitfall: `broadcast use` at the top of a module is paid by every fn in it. In conn/tx_build.rs moving it into the seven fns that
+    need it took `add_spaces_b` from 98% to 77% of the cap and `data_datagram_b` from 90% to 79% (dev.sh, seed 0 only).
+11. **Take the last step out of `&self`.** When: an exec fn requires `self.wf()` only to call one method, then works on local values.
+    Move: the work on the locals goes to a free fn that takes the facts it needs as ghost arguments. `ping_start`
+    (conn/tx_probe.rs) was over 8M in any order; with `place_ping` out of it both are under 25% (dev.sh, seed 0 only).
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

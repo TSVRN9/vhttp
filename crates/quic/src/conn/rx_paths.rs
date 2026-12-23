@@ -173,6 +173,7 @@ pub(super) proof fn lemma_took_challenge(o: crate::path::Paths, c: crate::path::
     let a = choose|a: [u8; 8]| a@ == y && c.path(path) == (SpecPath {
         responses: if o.path(path).responses.len() < MAX_RESPONSES { o.path(path).responses.push(a) } else { o.path(path).responses },
         challenges_rcvd: #[trigger] o.path(path).challenges_rcvd.push(a),
+        amp_trace: o.path(path).amp_trace.push(crate::amp::AmpEv::Challenged(a)),
         ..o.path(path)
     });
     assert forall|q: PathId| #[trigger] c.has(q) implies path_took(known_path(o, q), c.path(q), if q == path {
@@ -388,7 +389,8 @@ impl Connection {
     pub(super) proof fn lemma_quiet_took(a: Connection, b: Connection, path: PathId, f: SpecFrame)
         requires
             a.paths.wf(),
-            Connection::rx_quiet(a, b),
+            Connection::rx_hush(a, b),
+            paths_idle(a.paths, b.paths),
             b.paths.ids() == a.paths.ids(),
         ensures
             paths_took(a.paths, b.paths, a.hs_path, path, Seq::empty()),
@@ -412,7 +414,7 @@ impl Connection {
             a.wf(),
             a.paths.has(path),
             !is_stream_layer_frame(f) ==> Connection::streams_cut(a, b) && Connection::rx_ended(a, b),
-            !(f is ConnectionClose) && !(f is PathChallenge) ==> Connection::rx_quiet(a, b) && b.paths.ids() == a.paths.ids(),
+            !(f is ConnectionClose) && !(f is PathChallenge) ==> Connection::rx_hush(a, b) && paths_idle(a.paths, b.paths) && b.paths.ids() == a.paths.ids(),
         ensures
             !is_stream_layer_frame(f) ==> Connection::streams_rx(a, b, src) && Connection::ev_load(a, b) == 0 && (
             b.phase_spec() is Open ==> streams_took(a.streams, b.streams, seq![f])),

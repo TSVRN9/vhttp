@@ -14,7 +14,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, cids_of, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_in_datagram, frames_drawn, has_eliciting_initial, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_in_datagram, frames_drawn, has_eliciting_initial, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -123,6 +123,7 @@ pub open spec fn conn_step_accept(
     &&& conn_accept_paths(r, path)
     &&& conn_accept_chals(r)
     &&& conn_accept_tp(r, first.dcid, local_tp)
+    &&& conn_accept_ld(r, path, now)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_fresh(r)
 }
@@ -150,6 +151,8 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.cids.local_cids.key_spec() == old.cids.local_cids.key_spec()
+    &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
 
 /// `Connection::backlog_step`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -187,6 +190,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_step(old, new)
+    &&& conn_ld_pumped(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -220,6 +224,8 @@ pub open spec fn conn_step_close(
 ) -> bool {
     &&& new.v_paths_kept(old)
     &&& new.v_out_log() == old.v_out_log()
+    // The connection's clock: `now`, never back.
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& old.v_phase_spec() is Open ==> new.v_phase_spec() is Closing
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
     &&& old.v_phase_spec() is Open ==> new.v_close_spec() == Some((app, code, reason_cap(reason)))
@@ -239,6 +245,7 @@ pub open spec fn conn_step_close(
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
 }
@@ -302,6 +309,7 @@ pub open spec fn conn_step_crypto_read(
     &&& frame_crypto_read(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
@@ -357,6 +365,7 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& frame_crypto_write(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
@@ -391,6 +400,8 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.cids.local_cids.key_spec() == old.cids.local_cids.key_spec()
+    &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
 
 /// `Connection::discard_closed`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -419,6 +430,7 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     &&& frame_discard_closed(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_ld_closed(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -466,6 +478,7 @@ pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& frame_free_teardown(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -517,9 +530,10 @@ pub open spec fn conn_step_on_datagram(
     &&& (packets.len() == 0 && old.v_phase_spec() is Open ==> (error matches Some((_, h)) && old.v_gate_spec(path, datagram_len, h) && old.v_has_path(path) ==> new.v_phase_spec() is Closing))
     &&& packets.len() == 0 && old.v_phase_spec() is Open ==> (!(error matches Some((_, h))
         && old.v_gate_spec(path, datagram_len, h)) ==> new.v_phase_spec() is Open)
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
-    &&& rx_rec_steps(old.rs, new.rs, path, packets, new.v_now_spec(),
-        old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path))
+    &&& rx_rec_steps(old.rs, new.rs, old.ld, new.ld, path, packets, new.v_now_spec(),
+        old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path), new.v_rx_paths(old, datagram_len as nat, rand))
     // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
     &&& new.v_crypto_came(old, packets)
     // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
@@ -588,6 +602,8 @@ pub open spec fn conn_step_on_handshake_complete(
         && new.v_close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
     &&& v_complete_close_ok(old, new, alpn)
     &&& new.v_out_log() == old.v_out_log()
+    // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+    &&& new.v_phase_spec() is Open ==> new.v_now_spec() == old.v_now_spec()
     &&& new.v_crypto_kept(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
     &&& new.v_phase_spec() is Open ==> old.v_phase_spec() is Open
@@ -607,6 +623,7 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_ld_completed(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -636,6 +653,8 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: TransportParams, now: u64) -> bool {
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.v_out_log() == old.v_out_log()
+    // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+    &&& new.v_phase_spec() is Open ==> new.v_now_spec() == old.v_now_spec()
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> {
         &&& new.v_phase_spec() is Closing
         &&& new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
@@ -663,6 +682,7 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
 }
@@ -693,6 +713,8 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail: Seq<u8>, now: u64) -> bool {
     &&& new.v_out_log() == old.v_out_log()
+    // The clock stays while the connection is open: only a datagram, the timer and a poll read it then.
+    &&& new.v_phase_spec() is Open ==> new.v_now_spec() == old.v_now_spec()
     &&& old.v_reset_matches(tail) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
     &&& old.v_reset_matches(tail) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
@@ -709,6 +731,7 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
 }
@@ -744,8 +767,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_timed_out(old, now)
     &&& new.v_timers_later(now)
-    &&& now <= new.v_now_spec()
-    &&& new.v_now_spec() == now || new.v_now_spec() == old.v_now_spec()
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
     &&& new.v_burst_timed(old, now)
@@ -757,10 +779,12 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_hist_step(old, new, ISet::empty(), None)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_ld_timed(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_ended_less(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
+    &&& conn_paths_timed(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -785,6 +809,8 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8, now: u64) -> bool {
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.v_out_log() == old.v_out_log()
+    // The connection's clock: `now`, never back.
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& old.v_phase_spec() is Open ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty()))
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
@@ -798,6 +824,7 @@ pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8,
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
 }
@@ -850,6 +877,7 @@ pub open spec fn conn_step_poll_cid_updates(
     &&& frame_poll_cid_updates(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -894,6 +922,7 @@ pub open spec fn conn_step_poll_stream_events(
     &&& conn_poll_step(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
 }
@@ -921,6 +950,8 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.tls_out == old.tls_out
+    &&& new.cids.local_cids.key_spec() == old.cids.local_cids.key_spec()
+    &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
 
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -961,8 +992,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& old.v_phase_spec() is Closed ==> new.v_phase_spec() is Closed
     // A send moves no timer to `now` or before.
     &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
-    // An open connection's clock is at least `now` (its closing period and a key update start from it).
-    &&& new.v_phase_spec() is Open ==> now <= new.v_now_spec()
+    // The connection's clock: `now`, never back (its closing period and a key update start from it).
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     // §13.2.1: nothing more to send, so no ACK that could go is due.
     &&& r is None ==> new.v_acks_later(now)
     // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
@@ -993,13 +1024,17 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_peer_step(old, new)
     &&& conn_hist_sent(old, new, ISet::empty(), None, frame_set(new.v_polled()))
     &&& frames_held(new.v_streams_view(), new.v_polled())
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_ld_sent(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_tx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     &&& conn_chals_sent(old, r)
+    &&& conn_paths_sent(old, new, r)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)
+    &&& crate::api_spec::ld_sent::conn_sent_counted(old, new, r)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_same(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
@@ -1038,6 +1073,7 @@ pub open spec fn conn_step_stream_release(old: SpecConn, new: SpecConn, id: u64)
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
 }
@@ -1075,6 +1111,7 @@ pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, c
     &&& conn_reset_recorded(old, new, id, code)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
 }
@@ -1113,6 +1150,7 @@ pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id:
     &&& conn_stop_kept(old, new, id)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
 }
@@ -1160,6 +1198,7 @@ pub open spec fn conn_step_stream_write(
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
 }

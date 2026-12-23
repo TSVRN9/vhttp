@@ -102,9 +102,10 @@ pub open spec fn kp_pre(v: SpecQuicServer) -> bool {
 }
 
 /// A step that opens and seals nothing: the key phase kept, forgotten (only on a connection no longer open), or
-/// installed (only on an open one). Transitive (`lemma_kp_step_trans`).
+/// installed (only on an open one); the transport parameters TLS sends kept. Transitive (`lemma_kp_step_trans`).
 pub open spec fn kp_step(o: SpecQuicServer, n: SpecQuicServer) -> bool {
-    kp_ok(o) ==> {
+    &&& n.tls.tp == o.tls.tp
+    &&& kp_ok(o) ==> {
         &&& kp_ok(n)
         &&& n.failed_lh == o.failed_lh
         &&& !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open)

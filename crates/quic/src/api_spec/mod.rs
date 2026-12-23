@@ -13,6 +13,8 @@ pub mod crypto_log;
 pub mod conn_ended;
 /// N7 (ruling COORD-R3).
 pub mod conn_paths;
+#[cfg(verus_keep_ghost)]
+pub mod conn_on;
 pub mod conn_rx;
 /// Proof only (ruling H34F-R14).
 #[cfg(verus_keep_ghost)]
@@ -30,6 +32,20 @@ pub mod evict;
 /// Proof only: a packet opens only under its own level's keys (RFC 9001 §4.9.1).
 #[cfg(verus_keep_ghost)]
 pub mod open_kinds;
+/// RFC 9002 over a connection's whole life: every step its loss recovery took.
+pub mod ld_run;
+#[cfg(verus_keep_ghost)]
+pub mod ld_sent;
+#[cfg(verus_keep_ghost)]
+pub mod ld_heard;
+#[cfg(verus_keep_ghost)]
+pub mod rec_at;
+#[cfg(verus_keep_ghost)]
+pub mod ld_fold;
+pub mod path_run;
+pub mod path_heard;
+#[cfg(verus_keep_ghost)]
+pub mod ld_thm;
 pub mod p10a;
 pub mod p4d;
 /// Proof only.

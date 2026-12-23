@@ -1038,12 +1038,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(c1);
                     crate::ended::lemma_swept_same(v0, SpecQuicServer { h3s: self.s.view(), ..v0 });
                 }
+                quic::api_spec::conn_on::lemma_on_kept(v0.h3s.conn, c1);
+                quic::api_spec::conn_on::lemma_on_kept(c1, self.s.view().conn);
+                quic::api_spec::conn_on::lemma_on_trans(v0.h3s.conn, c1, self.s.view().conn);
             }
         } else {
             proof {
                 lemma_keeps_later_refl(v0.h3s.conn);
                 lemma_keeps_later_crypto_kept(v0.h3s.conn, v0.h3s.conn);
                 assert(qs_ensures_retire_closed(v0, v0));
+                quic::api_spec::conn_on::lemma_on_refl(v0.h3s.conn);
             }
             return;
         }

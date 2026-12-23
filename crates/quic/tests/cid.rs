@@ -3,6 +3,7 @@
 use quic::cid::*;
 use quic::codes::{CONNECTION_ID_LIMIT_ERROR, PROTOCOL_VIOLATION};
 use quic::frame::Frame;
+use quic::stateless::reset_token;
 use vstd::prelude::Tracked;
 
 #[allow(non_snake_case)]
@@ -19,8 +20,11 @@ const A: [u8; 8] = [0xa1; 8];
 const B: [u8; 8] = [0xb1; 8];
 
 fn local() -> LocalCids {
-    LocalCids::new([0xa0; 8], T(0xb0))
+    LocalCids::new([0xa0; 8], &KEY).0
 }
+
+/// The static key of `local`'s reset tokens.
+const KEY: [u8; 16] = [0x5c; 16];
 
 fn peer() -> PeerCids {
     PeerCids::new(&[0xc0; 8])
@@ -32,7 +36,7 @@ fn N(p: &mut PeerCids, seq: u64, rpt: u64, cid: &[u8], tok: [u8; 16]) -> Result<
 }
 
 fn ncid(seq: u64, x: u8) -> Frame {
-    Frame::NewConnectionId { seq, retire_prior_to: 0, cid: vec![x; 8], reset_token: T(x) }
+    Frame::NewConnectionId { seq, retire_prior_to: 0, cid: vec![x; 8], reset_token: reset_token(&KEY, &[x; 8]).0 }
 }
 
 /// Sends every pending NEW_CONNECTION_ID frame.
@@ -89,9 +93,6 @@ fn no_reissue() {
     let mut l = local();
     let mut r = [9u8; 24];
     r[..8].copy_from_slice(&[0xa0; 8]);
-    assert!(!l.issue(&r, 4, Tracked::assume_new()));
-    let mut r = [0xb0u8; 24];
-    r[..8].copy_from_slice(&[9; 8]);
     assert!(!l.issue(&r, 4, Tracked::assume_new()));
     assert!(l.issue(&R(1), 4, Tracked::assume_new()));
     assert_eq!(l.seq_of(&[1; 8], Tracked::assume_new()), Some(1));

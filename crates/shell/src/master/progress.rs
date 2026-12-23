@@ -43,7 +43,7 @@ verus! {
 /// The path the connection is on: the address the newest 1-RTT packet came from (RFC 9000 §9.3), else the first's; and
 /// once validating that one failed, the last validated.
 pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> Addr
-    decreases a.len(), 1nat,
+    decreases a.len(), 1nat, 0nat, 0nat,
 {
     if a.len() == 0 {
         arbitrary()
@@ -70,7 +70,7 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 
 /// The address validated last by the first `n` acts, of those not given up by the end of `a`.
 pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Option<Addr>
-    decreases a.len(), 0nat, n,
+    decreases a.len(), 0nat, n, 1nat,
 {
     if n == 0 || n > a.len() {
         None
@@ -341,7 +341,7 @@ pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
 
 /// Three times the current PTO, the closing and draining periods (RFC 9000 §10.2).
 pub open spec fn three_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> int
-    decreases a.len(), 2nat,
+    decreases a.len(), 2nat, 0nat, 0nat,
 {
     3 * rtt_base(rtt(h, cfg, l, a, current_path(h, cfg, l, a)), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt)
 }
@@ -448,7 +448,7 @@ pub open spec fn idle_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long
 /// How long the answer to a challenge sent to `x` at time `t`, after `q`, is waited for: three PTOs, of the current path or
 /// of `x` as it was, whichever is longer.
 pub open spec fn waits_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, t: u64, x: Addr) -> int
-    decreases q.len(), 3nat,
+    decreases q.len(), 3nat, 0nat, 0nat,
 {
     let p = 3 * rtt_base(rtt(h, cfg, l, q, x), their_mad(tls(h, cfg, l, q).1), PacketKind::OneRtt);
     t + if p < three_ptos(h, cfg, l, q) { three_ptos(h, cfg, l, q) } else { p }
@@ -457,7 +457,7 @@ pub open spec fn waits_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
 /// A challenge sent to `x` stayed without its answer for that long; none sent to it since was answered, and the client
 /// did not go on using `x`.
 pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
-    decreases a.len(), 0nat, 0nat,
+    decreases a.len(), 0nat, 0nat, 0nat,
 {
     exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
@@ -711,7 +711,7 @@ pub enum Duty {
     /// To read byte `n` of a stream; to read its end.
     Read(u64, nat),
     Fin(u64),
-    /// To count the packet `pkts(..)[i]`, which the client acknowledged, as no longer in flight.
+    /// To count the packet `pkts(..)[i]`, acknowledged or lost, as no longer in flight.
     Settle(int),
     /// To act on persistent congestion, shown by two packets lost.
     Persist(Addr, int, int),
@@ -772,14 +772,8 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Read(id, n) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && h3_read(a, id).0 <= n < bytes_in(g, id).len(),
         Duty::Fin(id) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && ended_at(g, id, h3_read(a, id).0)
             && !h3_read(a, id).1,
-        Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && ack_got(h, a, pkts(h, a)[i].k, pkts(h, a)[i].pn) && outstanding(
-            h,
-            cfg,
-            l,
-            a,
-            pkts(h, a)[i],
-        ),
-        Duty::Persist(to, i, j) => live && persistent_seen(h, cfg, l, a, to, i, j) && !persisted(h, a, to, j),
+        Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
+        Duty::Persist(to, i, j) => live && persistent_seen(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
         // every request that is here has its response, unless RFC 9114 has the stream aborted
         Duty::Reply(id) => live && owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) && !answered(h, cfg, l, a, id)
             && !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),

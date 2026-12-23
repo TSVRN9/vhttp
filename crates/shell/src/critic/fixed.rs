@@ -122,9 +122,9 @@ pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Se
 /// MM-7b: two connections were given the reset token of one draw.
 pub proof fn lemma_token_twice_rejects(x: Life, y: Life, m: u64, n: u64)
     requires
-        x.tokens.contains_key(m),
-        y.tokens.contains_key(n),
-        x.tokens[m] == y.tokens[n],
+        x.ids.contains_key(m),
+        y.ids.contains_key(n),
+        x.ids[m] == y.ids[n],
     ensures
         !rand_apart(x, y),
 {

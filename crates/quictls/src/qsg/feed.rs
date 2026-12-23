@@ -339,6 +339,7 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
             ==> c.v_crypto_held(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER,
 {
     quic::api_spec::conn_rx::lemma_rx_run_same(o, c);
+    quic::api_spec::conn_on::lemma_on_kept(o, c);
     lemma_read_elim(c, o, Some(k));
     lemma_unfold_v_read_same(c, o);
     lemma_done_same(c, o);

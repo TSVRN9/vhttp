@@ -20,7 +20,7 @@ use crate::master::*;
 use crate::master_proof::lemma_tick_prefix;
 use crate::outs::*;
 use crate::theorem::*;
-use crate::tokens::Toks;
+use crate::issued::IdPlaces;
 use crate::wrote::*;
 use quic::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]
@@ -723,7 +723,7 @@ proof fn lemma_step_placed(old: SpecServer, new: SpecServer, w: World, w2: World
 
 /// The draws of a life grew, and are ones of its challenges.
 #[verifier::spinoff_prover]
-proof fn lemma_step_life(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), b2: int, tk: Toks, j: int)
+proof fn lemma_step_life(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), b2: int, tk: IdPlaces, j: int)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         places_apart(placed_on(old, new, w, w2, ch, mid), w2.ls.len() as int, b2),
@@ -779,7 +779,7 @@ proof fn lemma_step_life(old: SpecServer, new: SpecServer, w: World, w2: World, 
 
 /// One unit: the places of the lives after it (whose tokens are `tk`'s, `tokens.rs`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_challenged_step(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), b2: int, tk: Toks)
+pub proof fn lemma_challenged_step(old: SpecServer, new: SpecServer, w: World, w2: World, ch: Chals, b: int, c: Option<ConnId>, mid: (spec_fn(PathId) -> int, int), b2: int, tk: IdPlaces)
     -> (ch2: Chals)
     requires
         step_on(old, new, w, w2, ch, b, c, mid),

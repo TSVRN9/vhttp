@@ -29,6 +29,8 @@ use quic::frame::SpecFrame;
 use quic::pn::pn_len_ok;
 #[cfg(verus_keep_ghost)]
 use quic::protect::{protect_ok, rfc_protect_g};
+#[cfg(verus_keep_ghost)]
+use quic::stateless::rfc_reset_token;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
 
@@ -250,21 +252,6 @@ pub open spec fn is_seq(g: Seq<Fr>, a: Seq<Act>, q: u64, c: Seq<u8>) -> bool {
         && seq == q && cid == c)
 }
 
-/// The largest packet number of `k` acknowledged.
-pub open spec fn top_acked(a: Seq<Act>, k: PacketKind) -> Option<u64>
-    decreases a.len(),
-{
-    if a.len() == 0 {
-        None
-    } else {
-        let r = top_acked(a.drop_last(), k);
-        match a.last() {
-            Act::Acked { k: j, pn, .. } if j == k && !(r matches Some(m) && m >= pn) => Some(pn),
-            _ => r,
-        }
-    }
-}
-
 /// Packet `j` of `ps` is well-formed and may be sent.
 pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>,
     gens: Seq<nat>, j: int) -> bool {
@@ -276,7 +263,7 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# sender MUST use a packet number size able to represent more than
     //# twice as large a range as the difference between the largest
     //# acknowledged packet number and the packet number being sent.
-    &&& pn_len_ok(p.pn, top_acked(a, p.kind), p.pn_len as nat)
+    &&& pn_len_ok(p.pn, top_named(frames_in(h, a), p.kind), p.pn_len as nat)
     // the keys are ones the client has, or gets from the handshake bytes sent before
     &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !discarded(h, cfg, l, a, p.kind)
     &&& gen_ok(h, cfg, l, a, p, gens[j])
@@ -349,10 +336,10 @@ pub open spec fn gen_got(a: Seq<Act>) -> nat
 }
 
 /// A packet sent with key generation `n` is acknowledged.
-pub open spec fn gen_acked(a: Seq<Act>, n: nat) -> bool {
+pub open spec fn gen_acked(h: Seq<Ev>, a: Seq<Act>, n: nat) -> bool {
     exists|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
         0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt
-            && a[i]->Sent_gens[j] == n && is_acked(a, PacketKind::OneRtt, a[i]->Sent_ps[j].pn)
+            && a[i]->Sent_gens[j] == n && ack_got(h, a, PacketKind::OneRtt, a[i]->Sent_ps[j].pn)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
@@ -367,7 +354,7 @@ pub open spec fn gen_acked(a: Seq<Act>, n: nat) -> bool {
 pub open spec fn gen_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat) -> bool {
     p.kind is OneRtt ==> {
         let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
-        g == n || g == n + 1 && (hs_complete(h, cfg, l, a) && gen_acked(a, n) || exists|at: int, off: nat, seen: nat| #[trigger]
+        g == n || g == n + 1 && (hs_complete(h, cfg, l, a) && gen_acked(h, a, n) || exists|at: int, off: nat, seen: nat| #[trigger]
             authentic(h, cfg, l, a, at, off, seen, g))
     }
 }
@@ -398,7 +385,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     // everything the account rests on happened before
     &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
     &&& forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, now, to, ps, #[trigger] gens_at(gens, j), j)
-    &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, l, at, #[trigger] ps[j])
+    &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
     // sizes (RFC 9000 §14.1)
     &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len()
@@ -427,10 +414,10 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (see Appendix B.2) to be larger than the congestion window, unless
     //# the packet is sent on a PTO timer expiration (see Section 6.2) or
     //# when entering recovery (see Section 7.3.2).
-    &&& counts ==> flight_bytes(h, cfg, l, a, to) + d.len() <= cc(h, a, to).cwnd || probes(h, a) > 0 && some
+    &&& counts ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && some
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    &&& counts ==> burst(h, a, false) + d.len() <= BURST || probes(h, a) > 0 && some
+    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && some
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
     //# All probe packets sent on a PTO MUST be ack-eliciting.
     // so what a PTO lets past the window and the burst limit is (`some`)
@@ -459,14 +446,18 @@ pub open spec fn acks_news(a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
     exists|i: int, j: int| #[trigger] news_at(a, ps, i, j)
 }
 
-/// Packet `j` of `ps` acknowledges the ack-eliciting packet act `i` opened, and no packet of its kind since held an ACK frame.
+/// Packet `j` of `ps` acknowledges the ack-eliciting packet act `i` opened, by number, and no packet of its kind since held an ACK frame.
 pub open spec fn news_at(a: Seq<Act>, ps: Seq<SpecOutPacket>, i: int, j: int) -> bool {
-    &&& 0 <= i < a.len() && 0 <= j < ps.len() && holds_ack(ps[j])
-    &&& a[i] matches Act::Opened { p, .. } && p.kind == ps[j].kind && eliciting(p.frames)
+    &&& 0 <= i < a.len() && 0 <= j < ps.len()
+    &&& a[i] matches Act::Opened { p, .. } && p.kind == ps[j].kind && eliciting(p.frames) && acks_number(ps[j], p.pn)
     &&& forall|n: int, m: int| #![trigger a[n]->Sent_ps[m]]
         i < n < a.len() && a[n] is Sent && 0 <= m < a[n]->Sent_ps.len() && a[n]->Sent_ps[m].kind == ps[j].kind ==> !holds_ack(
             a[n]->Sent_ps[m],
         )
+}
+
+pub open spec fn acks_number(p: SpecOutPacket, pn: u64) -> bool {
+    exists|i: int| 0 <= i < p.frames.len() && ((#[trigger] p.frames[i]) matches SpecFrame::Ack(x) && ack_contains(x, pn))
 }
 
 pub open spec fn holds_ack(p: SpecOutPacket) -> bool {
@@ -521,8 +512,6 @@ pub open spec fn roomy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat
 pub enum Use {
     /// A connection ID: 8 bytes, a draw or a spare.
     Id,
-    /// A stateless reset token: the 16 bytes after a connection ID's draw.
-    Token,
     /// PATH_CHALLENGE data.
     Challenge,
 }
@@ -536,7 +525,6 @@ pub open spec fn spot(u: Use, o: int) -> bool {
 pub open spec fn pool_spot(u: Use, o: int) -> bool {
     match u {
         Use::Id => exists|c: int| 0 <= c < n_cands() && #[trigger] cand_off(c) == o,
-        Use::Token => exists|c: int| 0 <= c < N_RANGES && #[trigger] range_off(c) + 8 == o,
         Use::Challenge => exists|i: int, j: int| 0 <= i < 3 && 0 <= j < 4 && o == #[trigger] chal_off(i, j),
     }
 }
@@ -550,7 +538,7 @@ pub open spec fn drawn_at(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>, q: int, o: in
     // the draw of a turn: the one before every clock read makes the server's own keys (`Server::boot`)
     &&& 0 <= q < at && tick_of(h, q) > 0
     &&& spot(u, o) && 0 <= o && o + x.len() <= ev_rand(h[q]).len()
-    &&& x.len() == if u is Token { 16int } else { 8 }
+    &&& x.len() == 8
     &&& x == ev_rand(h[q]).subrange(o, o + x.len())
 }
 
@@ -570,12 +558,13 @@ pub open spec fn ev_rand(e: Ev) -> Seq<u8> {
 //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
 //# frame so that it can associate the peer's response with the
 //# corresponding PATH_CHALLENGE.
-/// Connection IDs, reset tokens (RFC 9000 §5.1, §10.3) and path challenges are random; and each draw of challenge data
-/// is for one address (`l.chals`), so that only what that address received can validate it.
-pub open spec fn fresh_ok(h: Seq<Ev>, l: Life, at: int, p: SpecOutPacket) -> bool {
+/// Connection IDs (RFC 9000 §5.1) and path challenges are random; a connection ID goes out with the reset token our static
+/// key gives it (§10.3.2); and each draw of challenge data is for one address (`l.chals`), so that only what that address
+/// received can validate it.
+pub open spec fn fresh_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: SpecOutPacket) -> bool {
     &&& p.kind is OneRtt || was_drawn(h, at, Use::Id, p.scid)
     &&& forall|i: int| 0 <= i < p.frames.len() ==> match #[trigger] p.frames[i] {
-        SpecFrame::NewConnectionId { cid, reset_token, .. } => was_drawn(h, at, Use::Id, cid) && was_drawn(h, at, Use::Token, reset_token),
+        SpecFrame::NewConnectionId { cid, reset_token, .. } => was_drawn(h, at, Use::Id, cid) && reset_token == rfc_reset_token(cfg.reset_key, cid),
         SpecFrame::PathChallenge(x) => exists|q: int, o: int| #[trigger] drawn_at(h, at, Use::Challenge, x, q, o) && l.chals.contains_pair(
             (q, o),
             ev_peer(h[at]),

@@ -70,6 +70,18 @@ pub open spec fn conn_chals_sent(old: SpecConn, r: Option<SpecOutDatagram>) -> b
             ==> old.paths.paths.chals(d.path).len() > 0 && old.paths.paths.chals(d.path).last().1 == y)
 }
 
+/// What a poll that sent `r` did to the paths' histories (`path_heard::paths_sent`): RFC 9000 §8.1's count, §8.2.2's
+/// response to each challenge and §8.2.1's challenge, each as it went out.
+pub open spec fn conn_paths_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    super::path_heard::paths_sent(old.paths.paths, new.paths.paths, r, new.now)
+}
+
+/// What the timer did to the paths' histories: it only abandoned validations, each at least three PTOs after its
+/// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4).
+pub open spec fn conn_paths_timed(old: SpecConn, new: SpecConn) -> bool {
+    super::path_heard::paths_step(old.paths.paths, new.paths.paths, super::path_heard::PathWhy::Timer(old.v_pto_spec()), new.now, Seq::empty())
+}
+
 /// A datagram sent goes out on a path held before the send.
 pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r matches Some(d) ==> old.paths.paths.has(d.path)
@@ -99,9 +111,14 @@ pub open spec fn conn_accept_tp(r: Option<SpecConn>, dcid: Seq<u8>, tp: Transpor
     }
 }
 
-/// An accepted connection holds its first path only.
+/// An accepted connection holds its first path only, to which nothing has happened yet: its first datagram is
+/// `on_datagram`'s to count.
 pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
-    r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
+    r matches Some(c) ==> {
+        &&& forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
+        &&& forall|q: PathId| #[trigger] c.paths.paths.ever(q) == (q == p)
+        &&& c.paths.paths.amp_trace(p).len() == 0
+    }
 }
 
 } // verus!

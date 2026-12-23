@@ -616,7 +616,7 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
                 && this.v_closed_for(o, ps, took, e, c))
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> o.v_live(ps[i].kind) && !o.v_recv(ps[i].kind).received_pns().contains(
                 ps[i].pn,
-            ) && (ps[i].dcid == o.v_odcid_spec() || cids_of(this.cids.issued_g).contains(ps[i].dcid))
+            ) && (ps[i].dcid == o.v_odcid_spec() || this.cids.issued_g.contains(ps[i].dcid))
             &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
                 && ps[i].pn == ps[j].pn)
             &&& this.v_phase_spec() is Open ==> forall|k: PacketKind| carries_also(
@@ -1299,7 +1299,7 @@ pub proof fn lemma_unfold_v_refused_new(this: SpecConn, o: SpecConn, ps: Seq<Spe
         this.v_refused_new(o, ps, took, h) == ({
             &&& o.v_live(h.kind)
             &&& !o.v_recv(h.kind).received_pns().contains(h.pn)
-            &&& h.dcid == o.v_odcid_spec() || cids_of(this.cids.issued_g).contains(h.dcid)
+            &&& h.dcid == o.v_odcid_spec() || this.cids.issued_g.contains(h.dcid)
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
         }),
 {
@@ -1369,6 +1369,16 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
     ensures
         this.v_rx_measure() == ({
             this.v_streams_measure() + this.v_dead_measure() + this.v_open_weight() + this.v_ctx_weight()
+        }),
+{
+}
+
+/// `v_rx_paths`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rx_paths(this: SpecConn, old: SpecConn, len: nat, rand: Seq<u8>)
+    ensures
+        this.v_rx_paths(old, len, rand) == ({
+            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand }
         }),
 {
 }
