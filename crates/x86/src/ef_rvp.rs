@@ -239,6 +239,13 @@ proof fn lemma_rel(t: u64, st: u128, ns: u64, n: usize)
 
 pub open spec fn held(lo: u64, hi: u64, k: int, c: u64, x: u64) -> bool { c == b2u(k <= hi - lo) && (k <= hi - lo ==> x == lo + k) }
 
+/// The numbers of the niche's test.
+proof fn lemma_held(lo: u64, hi: u64, l: u64, h: u64, c: u64, x: u64)
+    requires lo <= hi <= 0xffff_ffff, h == hi - lo + 1, c == op_val(Op::Lt, l, h), x == op_val(Op::Add, l, lo),
+    ensures held(lo, hi, l as int, c, x),
+{
+}
+
 /// Whether the tag lies in the niche, and then the variant.
 fn in_niche(a: &mut Arena, lo: u64, hi: u64, st: u128, n: usize, s: usize) -> (r: (usize, usize))
     requires old(a).wf(), old(a).has(s), n_scalar(n), lo <= hi <= 0xffff_ffff,
@@ -303,7 +310,10 @@ fn in_niche(a: &mut Arena, lo: u64, hi: u64, st: u128, n: usize, s: usize) -> (r
             lemma_ext_val(a4, a5, q, l);
             lemma_ext_val(a5, *a, q, c);
             assert(val(a4.ns@, q, h) == hi - lo + 1);
-            reveal(op_val);
+            lemma_ext_val(a4, a5, q, h);
+            assert(val(a5.ns@, q, c) == op_val(Op::Lt, val(a4.ns@, q, l), val(a4.ns@, q, h)));
+            assert(val(a.ns@, q, x) == op_val(Op::Add, val(a5.ns@, q, l), lo));
+            lemma_held(lo, hi, val(a4.ns@, q, l), val(a4.ns@, q, h), val(a5.ns@, q, c), val(a.ns@, q, x));
         }
     }
     (c, x)
