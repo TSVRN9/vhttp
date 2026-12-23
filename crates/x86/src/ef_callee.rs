@@ -260,7 +260,7 @@ fn x_typed(b: &Body, ws: &Vec<SV>) -> (r: bool)
 }
 
 /// `untuple` has a meaning at the type `t`.
-fn x_untuples(c: &Dump, t: Ty) -> (r: bool)
+pub fn x_untuples(c: &Dump, t: Ty) -> (r: bool)
     requires cx_ok(*c),
     ensures r ==> forall|x: EV| x.ty == t ==> #[trigger] untuple(*c.m, x) is Ok,
 {
