@@ -986,6 +986,18 @@ cp -r "$tmp/pc" "$tmp/pcm"; over=$(($(sed -n 's/^MAX_UNSHIPPED = \([0-9]*\).*/\1
 seq -f 'd::l%g' "$over" > "$tmp/pcm/tools/proof-unshipped.txt"
 expect_fail "proof-callers: one lemma more named as open than the cap" "proof-callers: tools/proof-unshipped.txt has $over lines, more than MAX_UNSHIPPED" python3 -I "$root/tools/proof_callers.py" "$tmp/pcm"
 expect_fail "proof-callers: a lemma named as open that ships now" "d::lemma_a no longer hangs on unshipped exec fns alone" pck
+# A requirement's `proved:` names an exec fn that ships, or one listed in tools/proved-unshipped.txt.
+cp -r "$tmp/pc" "$tmp/pcp"; pckp() { python3 -I "$root/tools/proof_callers.py" "$tmp/pcp"; }
+: > "$tmp/pcp/tools/proof-unshipped.txt"
+printf 'proof fn top() { }\npub trait T { fn viat(&self); }\npub struct U;\nimpl T for U { fn viat(&self) { } }\npub fn step() { let u = U; u.viat(); }\npub fn twin() { }\n' > "$tmp/pcp/crates/d/src/lib.rs"
+printf '| 1 | t | 1 | y | 2 | n | proved:step,T::viat |\n' > "$tmp/pcp/docs/requirements.md"
+expect_pass "proof-callers: proved: names a fn that ships and a trait's fn whose impl does" pckp
+printf '| 1 | t | 1 | y | 2 | n | proved:step,twin |\n' > "$tmp/pcp/docs/requirements.md"
+expect_fail "proof-callers: proved: names an exec fn no main reaches" "docs/requirements.md:1: proved:twin is an exec fn that does not ship" pckp
+printf 'twin\n' > "$tmp/pcp/tools/proved-unshipped.txt"
+expect_pass "proof-callers: the same fn, listed as open" pckp
+printf '| 1 | t | 1 | y | 2 | n | proved:step |\n' > "$tmp/pcp/docs/requirements.md"
+expect_fail "proof-callers: a listed fn no row cites" "no row cites twin as an unshipped fn any more" pckp
 printf 'proof fn top() {}\n' > "$tmp/pc/crates/d/src/lib.rs"; printf 'proof fn lemma_x() {}\n' > "$tmp/pc/crates/d/src/dead.rs"
 expect_fail "proof-callers: a file no mod reaches" "no \`mod\` reaches this file" pck
 gaccept() { "$tmp/$1/scripts/acceptance.sh"; }
