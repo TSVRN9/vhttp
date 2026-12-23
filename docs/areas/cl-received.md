@@ -30,8 +30,8 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
   `refused_ok` would be false of it, and `master/errors.rs` justifies its close from the packet's bytes.
 - **The statement is not weakened.** `acts_heard` is `opened_ok` and `refused_ok` less `taken_rest`, a named predicate, and `lemma_heard_rest` proves that
   the two together are exactly the master's clauses.
-- **The lives are a ghost field of `Server`, not a function of its run.** `parts_of` chooses where each unit drew, for a whole run at once, so a longer run may
-  choose anew. Kept lives need only that every earlier draw is before the turn's clock read, and every later one after it (`draws_from`).
+- **The lives are a ghost field of `Server`, and a function of its run** (`led_of`, since cl-exact; docs/areas/cl-exact.md). They could not be one while `parts_of` chose where
+  each unit drew for a whole run at once; `place_of` takes the first part still free, which a longer run does not change.
 - What quiche, quinn and ngtcp2 do was not looked up: nothing here changes what the server does.
 
 ## Left
@@ -46,6 +46,6 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
 | The first act's packet names `l.odcid` itself (its datagram's first header does, and for an `unheard` life the packet does) | The same ensures as for the `unheard` lives: that `accept`'s `rx.packets[0]`, whose `p.dcid == dcid` `accept_mid` has, is the first one taken |
 | 3. `tls_ok` at 1-RTT: that the bytes are the next of the stream, or the client's at all: nothing over the lives ties them to a packet. (TLS refuses any, so such a call is the last.) | `arrived_ok` (quictls, qs_tls.rs) for OneRtt: while open, `v_crypto_base_spec(OneRtt)` is what was fed at OneRtt; then `next_ok` without its exception |
 | 3. C4: the rest of `tp_ok`: that the other parameters are the configuration's, and initial_source_connection_id the ID we send from | quic's `conn_accept_tp` drops them. It should ensure what `fill_local_tp` does: `c.hs.local_tp@` is `tp@` but for the four IDs and tokens, with `initial_source_connection_id == Some(rand.subrange(0, 8))`; then one clause of `ids_told`, and the source ID of what is sent (the sent half) |
-| That the account has no more than the log: `conn_told` has the log's entries in the first `n` acts of the life, and says nothing of a packet or a call of TLS after them, or of a life that is no connection's. Each such act is still checked against the history's bytes (`acts_heard`, `all_came`) | `heard_ok` has it of the lives there are (`told_by` of the whole life); `carried` should say that a life no slot leads received nothing more, then a clause beside `conns_told`: each life is some connection's, told by its log at its last view |
+| ~~That the account has no more than the log~~ | Done (cl-exact): `lives_are`, `critic::exact::lemma_act_invented_rejects`, `lemma_no_connection_rejects` |
 | That TLS is given the CRYPTO bytes that came, not only that what it is given is the next of them | `v_tls_going`, `v_tls_fed` (quictls, `lemma_wf`) have it of the connection while it is open; lift them to the lives |
 | 4. MC-8: `life_ok` of the account, and `lives_apart` | `accounted_by` has `lives_told`, the clauses proved so far. The finished theorem asks `accounts` of the same `Server::story` |
