@@ -717,6 +717,7 @@ proof fn lemma_run_ready(n: SpecQuicServer, od: Seq<u8>, d: Seq<u8>, path: PathI
         largest3(r.0) == seq![None::<u64>, None, None],
         r.0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
 {
+    hide(crate::keys::rfc_initial_keys);
     reveal(accept_run);
     lemma_born_ready(born(n, r.0, od), n, r.0, od, r.1, d.len() as usize, path, now, rand, tp);
 }

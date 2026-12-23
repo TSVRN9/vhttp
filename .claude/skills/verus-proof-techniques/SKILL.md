@@ -101,6 +101,11 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     whole crate) with one parent's `lemma_wf` call scoped in an `assert .. by`. And a fn that passed on both sides can run out on one seed in the join alone (`shell::outs::lemma_told_sent`,
     seed 2; `critic::random::lemma_clocked_datagram`, 8.43M on seed 4 only): seed 0 of the joined crate says nothing of them.
 
+51. **Say a ghost record by equality.** When: a witness is described by a growing list of facts, and a review keeps finding a wrong one that meets them. Move: a step spec fn and its fold
+    over the run; each lemma of the induction that builds the next witness also ensures `w2 == step(old, u, new, w)`; the fold itself never enters the proofs. A `choose` in the step may read
+    only what is before it: take the least candidate, not one for the whole run (`shell::exact::place_of`). Make the step fn `opaque`: `shell::wrote::lemma_wrote_from` took 110% of the cap with it
+    open and hidden there, under 24% opaque (dev, seed 0). And bundle what the induction carries under one opaque name: `shell::story::lemma_story_on` 150% to under 23% with `led_at`.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
