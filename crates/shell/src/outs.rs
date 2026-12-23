@@ -1263,6 +1263,8 @@ proof fn lemma_all_fresh(h: Seq<Ev>, l: Life)
 pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& all_sent(h, cfg, ls)
     &&& ticks_told(h, ls)
+    // each once, in order, and of clock reads there are: the turn an act is in is the last tick before it (`came.rs`)
+    &&& forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j])
     &&& owned_once(ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::wrote::said_all(#[trigger] ls[j]) && crate::wrote::out_formed(ls[j])
         && all_fresh(h, ls[j]) && crate::tokens::toks_in(h, ls[j]) && all_came(h, cfg, ls[j])

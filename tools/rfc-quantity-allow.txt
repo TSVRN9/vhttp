@@ -234,7 +234,7 @@ pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::to_handshake
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::on_complete
 call	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	quictls::v_past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: SpecConn::v_crypto_received is CryptoStream::received, rfc_received over hist, the frames inserted, so a record of inputs and not a running summary: data that extends past end in that flow (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	s.init_end	the end of the Initial data received when TLS left Initial: to_handshake and on_complete (its only writers after accept's 0) set it from crypto_end(Initial) as the level leaves Initial, and qsg_init_ok keeps every Initial byte received by then below it, the byte before it received, and it equal to fed_i: the end of previously received data in that flow (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_key_changes_err	b440e2613a9ad766ace5333b8e2f2b9ff0cafdc6455b73e50363920be720568a
+root	quictls::allowed_qs_key_changes_err	db962761e6605a9c0f9c9b583595727e96de38f034b3eb4e30b4934d548ab5fb
 pin	quictls::allowed_qs_key_changes_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_read
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_tls

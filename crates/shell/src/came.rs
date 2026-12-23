@@ -50,8 +50,9 @@ pub open spec fn first_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act) -> bool
 pub open spec fn came(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
     &&& a.len() == 0 ==> begins(h, l, x) && first_ids(h, cfg, l, x)
     &&& match x {
+        // before its first clock read a life has one datagram; `this_turns` compares with the packets opened alone
         Act::Opened { at, p, .. } | Act::Refused { at, p, .. } => 0 <= at < h.len() && h[at] is Recv && (this_turns(h, a, at) || held_back(
-            h, cfg, l, a, at, p)),
+            h, cfg, l, a, at, p)) && (last_tick(a) is None ==> at == born(l)),
         Act::Tls { rand, .. } => 0 <= rand < h.len() && h[rand] is Rand && tick_of(h, rand) > 0,
         _ => true,
     }
@@ -318,6 +319,7 @@ proof fn lemma_came_same(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
         0 <= i < a.len(),
         came(h, cfg, l, a.take(i), a[i]),
         l.acts == a,
+        a.is_prefix_of(m.acts),
         all_came(h, cfg, l),
     ensures
         came(h2, cfg, m, a.take(i), a[i]),

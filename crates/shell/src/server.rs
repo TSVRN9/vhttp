@@ -227,7 +227,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& s.last_used() == 0
                 // T, F and G of the master statement (`crate::master`)
                 &&& accounted(s.hist(), s.cfg_spec())
-                &&& accounted_by(s.hist(), s.cfg_spec(), s.story())
+                &&& accounted_by(s.hist(), s.cfg_spec(), s.story()) && s.story().run.last() == s.view()
                 &&& mem_bounded(s.res())
                 &&& params_ok(s.cfg_spec()) && params_plain(s.cfg_spec())
                 &&& key_drawn(s.hist(), s.cfg_spec())
@@ -352,8 +352,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.last_used() <= X_TURN(),
             // T, F and G of the master statement (`crate::master`), for every turn so far
             accounted(r.hist(), r.cfg_spec()),
-            // by an account that goes on with the last one's (`crate::story`)
+            // by an account that goes on with the last one's (`crate::story`) and ends at this server's state
             accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
+            r.story().run.last() == r.view(),
             mem_bounded(r.res()),
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
@@ -514,8 +515,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             accounted(r.hist(), r.cfg_spec()),
-            // by an account that goes on with the last one's (`crate::story`)
+            // by an account that goes on with the last one's (`crate::story`) and ends at this server's state
             accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
+            r.story().run.last() == r.view(),
             mem_bounded(r.res()),
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
@@ -656,8 +658,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             // T, F and G of the master statement
             accounted(r.hist(), r.cfg_spec()),
-            // by an account that goes on with the last one's (`crate::story`)
+            // by an account that goes on with the last one's (`crate::story`) and ends at this server's state
             accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
+            r.story().run.last() == r.view(),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
@@ -752,8 +755,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.last_used() <= X_TURN(),
             // T, F and G of the master statement
             accounted(r.hist(), r.cfg_spec()),
-            // by an account that goes on with the last one's (`crate::story`)
+            // by an account that goes on with the last one's (`crate::story`) and ends at this server's state
             accounted_by(r.hist(), r.cfg_spec(), r.story()) && goes_on(s.story(), r.story()),
+            r.story().run.last() == r.view(),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
