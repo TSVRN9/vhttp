@@ -106,12 +106,18 @@ pub proof fn lemma_chain_push(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: 
         qs.push(q)[0] == qs[0],
         ts.push(t)[0] == ts[0],
 {
+    hide(route_by_poll);
+    hide(authority_judged);
     let q2 = qs.push(q);
     let t2 = ts.push(t);
+    let n = qs.len() as int;
     assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1])
         && authority_judged(names, q2[i], q2[i + 1]) by {
         if i < qs.len() - 1 {
             assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
+            assert(q2[i] == qs[i] && q2[i + 1] == qs[i + 1] && t2[i] == ts[i] && t2[i + 1] == ts[i + 1]);
+        } else {
+            assert(i == n - 1 && q2[i] == qs.last() && q2[i + 1] == q && t2[i] == ts.last() && t2[i + 1] == t);
         }
     }
 }

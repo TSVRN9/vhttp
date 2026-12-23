@@ -124,6 +124,7 @@ impl Connection {
         ensures
             c.tls_out == o.tls_out,
             c.initial_done() == o.initial_done(),
+            c.issued_g == o.issued_g,
     {
         reveal(Connection::tx_frame);
     }

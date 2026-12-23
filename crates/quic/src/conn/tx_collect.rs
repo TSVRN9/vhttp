@@ -14,10 +14,20 @@ proof fn lemma_polled_written(o: Option<Streams>, a: Seq<Frame>, b: Seq<Frame>)
         o matches Some(s) ==> forall|i: int| 0 <= i < b.len() - a.len() ==> polled_rule(s, #[trigger] b.skip(a.len() as int)[i]@),
     ensures
         no_stream(frames_view(a)) ==> frames_written(o, frames_view(b)),
+        forall|g: Seq<Seq<u8>>| frames_drawn(g, frames_view(a)) ==> #[trigger] frames_drawn(g, frames_view(b)),
 {
     let (v0, v1) = (frames_view(a), frames_view(b));
     if no_stream(v0) {
         assert forall|i: int| 0 <= i < v1.len() implies frame_written(o, #[trigger] v1[i]) by {
+            if i < v0.len() {
+                assert(v1[i] == v0[i]);
+            } else {
+                assert(b.skip(a.len() as int)[i - v0.len()] == b[i]);
+            }
+        }
+    }
+    assert forall|g: Seq<Seq<u8>>| frames_drawn(g, v0) implies #[trigger] frames_drawn(g, v1) by {
+        assert forall|i: int| 0 <= i < v1.len() implies frame_drawn(g, #[trigger] v1[i]) by {
             if i < v0.len() {
                 assert(v1[i] == v0[i]);
             } else {
@@ -99,6 +109,7 @@ impl Connection {
         &&& self.peer_cids.entries() == o.peer_cids.entries()
         &&& told_same(self.peer_cids, o.peer_cids)
         &&& self.cid_updates == o.cid_updates
+        &&& self.issued_g == o.issued_g
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
         &&& self.tls_out == o.tls_out
@@ -430,6 +441,8 @@ impl Connection {
             assert(self.local_cids == s2.local_cids && self.hs_done == s2.hs_done);
             Connection::lemma_tx_kept_trans(s0, s1, s2);
             Connection::lemma_tx_kept_trans(s0, s2, *self);
+            Connection::lemma_tx_levels(s0, s1);
+            Connection::lemma_tx_levels(s1, s2);
             Connection::lemma_tx_frame_trans(s0, s1, s2);
             Connection::lemma_tx_frame_trans(s0, s2, *self);
         }
@@ -1117,9 +1130,6 @@ impl Connection {
             if old(self).streams is Some {
                 Connection::lemma_stream_poll(*old(self), *self, out0, fs@, np);
             }
-            Connection::lemma_ev_tx(*old(self), *self);
-            Connection::lemma_stx_writes(*old(self), *self);
-            lemma_polled_written(old(self).streams, out0, fs@);
         }
         self.pend = Ghost(np);
         let ghost p = self.polled@ + frames_view(fs@).skip(out0.len() as int);
@@ -1140,6 +1150,8 @@ impl Connection {
                 lemma_polled_from(s0, self.streams->0, old(self).polled@, self.polled@, frames_view(fs@.skip(out0.len() as int)));
             }
             Connection::lemma_ev_tx(*old(self), *self);
+            Connection::lemma_stx_writes(*old(self), *self);
+            lemma_polled_written(old(self).streams, out0, fs@);
             Connection::lemma_sent_polled(*old(self), *self, fresh);
         }
         proof {

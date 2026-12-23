@@ -563,6 +563,7 @@ impl Connection {
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
                     assert(cids_only(self.cid_updates@));
+                    assert(self.issued_g@[0] == g0[0]);
                     assert(self.cid_updates@.last()->Add_0@.len() == 8);
                     assert(s@.subrange(0, 24) =~= x);
                     assert(s@.subrange(0, 8) =~= x.subrange(0, 8));

@@ -1506,6 +1506,7 @@ impl Connection {
         &&& c.recv_1.got_at() == o.recv_1.got_at()
         &&& c.paths == o.paths
         &&& c.ids == o.ids
+        &&& c.issued_g == o.issued_g
         &&& c.lc == o.lc
         &&& c.complete == o.complete
         &&& c.live_i == o.live_i
