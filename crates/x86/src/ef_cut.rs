@@ -46,8 +46,8 @@ use vstd::prelude::*;
 verus! {
 
 /// What is the same for the whole run: the addresses fixed before it, the number of objects MIR begins with, the stack, from `floor` up to `top`, which is past the return address
-/// of the first function of the run; and the image.
-pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub top: u64, pub img: Image }
+/// of the first function of the run; the image, where it is loaded (`base`), and whether the allocator is set up (`heap`).
+pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub top: u64, pub img: Image, pub base: u64, pub heap: bool }
 
 /// A place in the code of `funs[f]` where a piece begins, over an arena of its own whose variables past the entry's are `nv` in number. No term of it reads memory.
 pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize }
@@ -111,7 +111,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
     &&& b.s0.mem == b.q.mem && stands(t, we, f, b.lay, b.q.vars, b.lent, b.since)
-    &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay)
+    &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.base == we.base && b.l0.heap == we.heap
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0

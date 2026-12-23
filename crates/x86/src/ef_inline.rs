@@ -11,7 +11,7 @@ use crate::ef_go::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_life::*;
 #[cfg(verus_keep_ghost)]
-use crate::ef_past::*;
+use crate::ef_older::{aged, older};
 use crate::ef_seg::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_sim::*;

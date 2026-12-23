@@ -52,7 +52,7 @@ verus! {
 /// ones are private to this activation.
 pub open spec fn grown(b: Bk, v: Vw, v2: Vw) -> bool {
     let n = v.mem.objs.len();
-    &&& v2.kn == v.kn && v2.l == v.l && n <= v2.mem.objs.len() && v2.mem.maps == v.mem.maps && older(v.mem, v2.mem)
+    &&& v2.kn == v.kn && v2.l == v.l && n <= v2.mem.objs.len() && v2.mem.maps == v.mem.maps && before(v.mem, v2.mem) && (v2.mem == v.mem || !before(v2.mem, v.mem))
     &&& forall|k: int| 0 <= k < n ==> same_shape(v.mem.objs[k], #[trigger] v2.mem.objs[k]) && (b.rest.contains(k as nat) ==> v2.mem.objs[k] == v.mem.objs[k])
     &&& forall|k: int| n <= k < v2.mem.objs.len() ==> (#[trigger] v2.mem.objs[k]).kind is Stack
     &&& forall|i: int| 0 <= i < v2.ob.len() ==> v.ob.contains(#[trigger] v2.ob[i]) || v2.ob[i] >= n
@@ -77,7 +77,6 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
     lemma_at_old(cx_of(b, v), ns, b.q, st, p.c);
     assert forall|k: nat| #[trigger] seen(v2.mem, v2.l, k) implies k < n && seen(v.mem, v.l, k) && v2.mem.objs[k as int].wr == v.mem.objs[k as int].wr by { assert((v.l.at)(k) is Some); }
     assert(told(v2, ch1.nu, crate::tv_mem::lmem(ns, b.q, r.log@))) by {
-        lemma_older_new(v.mem, v2.mem);
         if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); }
     }
     assert(calm(b, v2)) by { lemma_grown_calm(b, v, v2); }
@@ -169,7 +168,7 @@ proof fn lemma_grown_kill(b: Bk, v: Vw, id: nat)
     ensures grown(b, v, Vw { mem: kill(v.mem, id), ..v }),
 {
     let v2 = Vw { mem: kill(v.mem, id), ..v };
-    lemma_older_kill(v.mem, id);
+    if v.mem.objs[id as int].live { lemma_new_kill(v.mem, id); } else { assert(v2.mem.objs =~= v.mem.objs); }
     assert forall|i: int| 0 <= i < v2.ob.len() implies v.ob.contains(#[trigger] v2.ob[i]) || v2.ob[i] >= v.mem.objs.len() by { assert(v.ob[i] == v2.ob[i]); }
 }
 
@@ -180,9 +179,7 @@ proof fn lemma_grown_live(b: Bk, v: Vw, id: nat, o: Obj)
 {
     let v2 = Vw { mem: Mem { objs: kill(v.mem, id).objs.push(o), ..v.mem }, ob: v.ob.push(v.mem.objs.len()), ..v };
     let n = v.mem.objs.len();
-    lemma_older_kill(v.mem, id);
-    lemma_older_more(kill(v.mem, id), v2.mem, o);
-    lemma_older_trans(v.mem, kill(v.mem, id), v2.mem);
+    assert(before(v.mem, v2.mem)) by { assert forall|k: int| 0 <= k < n implies ((#[trigger] v2.mem.objs[k]).live ==> v.mem.objs[k].live) by { assert(v2.mem.objs[k] == kill(v.mem, id).objs[k]); } }
     assert forall|k: int| 0 <= k < n implies same_shape(v.mem.objs[k], #[trigger] v2.mem.objs[k]) && (b.rest.contains(k as nat) ==> v2.mem.objs[k] == v.mem.objs[k]) by {
         assert(v2.mem.objs[k] == kill(v.mem, id).objs[k]);
         if k == id && b.rest.contains(id) { assert(v2.mem.objs[k] == v.mem.objs[k]); }
@@ -217,15 +214,11 @@ pub proof fn thm_st_dead(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SS
     reveal(stmt_goes);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_dead_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, b: Bk, v: Vw, p: Pt)
     requires died(st, r, n), mir_ok(ns, st, b, v, p), facts_ok(ns, b.q, f0),
     ensures exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::StorageDead(n)), ns, f0, r, b, p, ch1, v1, o),
 {
-    hide(mir_ok);
-    hide(st_ok);
-    hide(laid);
-    hide(crate::ef_place::sized);
-    hide(crate::ef_term::kept);
     lemma_not_rest(ns, st, b, v, p, n as int);
     lemma_have(ns, st, b, v, p);
     let (x, fr) = (cx_of(b, v), p.c.stk.last());
@@ -335,17 +328,11 @@ proof fn lemma_live_runs(w: Side, bd: Body, b: Bk, p: Pt, n: usize, z: usize, al
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_live_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, z: usize, al: nat, b: Bk, v: Vw, p: Pt)
     requires made(w, bd, st, r, n, z, al), mir_ok(ns, st, b, v, p), facts_ok(ns, b.q, f0),
     ensures exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::StorageLive(n)), ns, f0, r, b, p, ch1, v1, o),
 {
-    hide(mir_ok);
-    hide(st_ok);
-    hide(laid);
-    hide(crate::ef_place::sized);
-    hide(crate::ef_term::kept);
-    hide(live);
-    hide(grown);
     lemma_not_rest(ns, st, b, v, p, n as int);
     lemma_have(ns, st, b, v, p);
     lemma_live_runs(w, bd, b, p, n, z, al);
