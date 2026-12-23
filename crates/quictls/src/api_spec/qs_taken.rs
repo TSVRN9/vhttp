@@ -59,7 +59,13 @@ pub open spec fn got_run(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, 
 #[verifier::opaque]
 pub open spec fn gots_of(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>) -> bool {
     &&& log_ext(a, b)
-    &&& forall|i: int| a.len() <= i < b.len() ==> got_from(#[trigger] b[i], d)
+    &&& forall|i: int| a.len() <= i < b.len() ==> got_from(#[trigger] b[i], d) && seen_from(b[i], a.len())
+}
+
+/// The datagram of the packet `e` was taken up when the log had `n` entries or more.
+pub open spec fn seen_from(e: TlsCall, n: nat) -> bool {
+    &&& e matches TlsCall::Got { seen, .. } ==> seen >= n
+    &&& e matches TlsCall::Bad { seen, .. } ==> seen >= n
 }
 
 /// A packet taken is no TLS call.
@@ -78,7 +84,7 @@ proof fn lemma_fold_gots(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, 
     } else {
         let c = b.drop_last();
         assert(gots_of(a, c, d)) by {
-            assert forall|i: int| a.len() <= i < c.len() implies got_from(#[trigger] c[i], d) by {
+            assert forall|i: int| a.len() <= i < c.len() implies got_from(#[trigger] c[i], d) && seen_from(c[i], a.len()) by {
                 assert(b[i] == c[i]);
             }
         }
@@ -254,7 +260,7 @@ pub proof fn lemma_took_run(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall
             }
             lemma_got_later(cfg, tp, a, c, d, p);
             lemma_acts_push(cfg, tp, c, e);
-            assert(e matches TlsCall::Got { d: x, p: q, .. } && x == d && q == p) by {
+            assert(e matches TlsCall::Got { d: x, p: q, seen, .. } && x == d && q == p && seen == a.len()) by {
                 reveal(got_entry);
             }
             lemma_got_push(c, e);
@@ -272,6 +278,7 @@ proof fn lemma_gots_push(a: Seq<TlsCall>, c: Seq<TlsCall>, d: Seq<u8>, e: TlsCal
     requires
         gots_of(a, c, d),
         got_from(e, d),
+        seen_from(e, a.len()),
     ensures
         gots_of(a, c.push(e), d),
 {
@@ -281,7 +288,7 @@ proof fn lemma_gots_push(a: Seq<TlsCall>, c: Seq<TlsCall>, d: Seq<u8>, e: TlsCal
     assert forall|i: int| 0 <= i < a.len() implies b[i] == #[trigger] a[i] by {
         assert(c[i] == a[i]);
     }
-    assert forall|i: int| a.len() <= i < b.len() implies got_from(#[trigger] b[i], d) by {
+    assert forall|i: int| a.len() <= i < b.len() implies got_from(#[trigger] b[i], d) && seen_from(b[i], a.len()) by {
         if i < c.len() {
             assert(b[i] == c[i]);
         }
@@ -292,7 +299,7 @@ proof fn lemma_gots_push(a: Seq<TlsCall>, c: Seq<TlsCall>, d: Seq<u8>, e: TlsCal
 #[verifier::opaque]
 pub open spec fn rx_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>) -> bool {
     &&& log_ext(a, b)
-    &&& forall|i: int| a.len() <= i < b.len() ==> rx_from(#[trigger] b[i], d)
+    &&& forall|i: int| a.len() <= i < b.len() ==> rx_from(#[trigger] b[i], d) && seen_from(b[i], a.len())
 }
 
 /// Entry `e` is a packet of `d`, taken or refused.

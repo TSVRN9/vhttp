@@ -396,7 +396,8 @@ pub open spec fn accepted(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
     &&& old.cfg.reset_key.len() == RESET_KEY_LEN
     &&& exists|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
         new.slots.contains_key(c) && !old.slots.contains_key(c) && tp_for(tp, old.cfg.params, token_od(old, d, from, now))
-            && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[c].q), ev) && new.slots[c].addrs
+            && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[c].q), ev)
+            && new.slots[c].q.tls.cfg == old.cfg.chains && new.slots[c].addrs
             == Map::empty().insert(0, from) && new.slots[c].started == now && units_frame(old, new, Some(c))
 }
 

@@ -5,6 +5,9 @@ use quic::api_spec::p4d_order::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_heard::*;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_held::*;
@@ -273,6 +276,7 @@ pub open spec fn feed_tls_post(
     &&& ended_ok(v0) ==> ended_ok(v)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v.tls == tls_next(v0.tls, l, data, rt)
+    &&& log_by(v0.log, v.log, None, rt)
     &&& ok && !(v0.tls.hs.phase is Failed) ==> !(v.tls.hs.phase is Failed)
     &&& v.tls.hs.phase is Failed && !(v0.tls.hs.phase is Failed) && !was ==> v.keys[2] is None
     &&& was ==> v.keys[2] == v0.keys[2]
@@ -427,6 +431,7 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
 {
     reveal(feed_read_post);
     lemma_kp_same(v0, w);
+    lemma_by_refl(v0.log, None, r.tls);
 }
 
 /// TLS's step keeps its configuration and parameters.
@@ -482,6 +487,7 @@ pub open spec fn tls_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     &&& v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 })
     &&& v1.tls == tls_next(v0.tls, l, data, rt)
     &&& secrets_kept(v0.tls.wire, v1.tls.wire)
+    &&& log_by(v0.log, v1.log, None, rt)
     &&& match spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 {
         Err(e) => res == Err::<(), u64>(e) && v1.tls.wire.out == tls::rfc8446::SpecHsOut::Alert(e),
         Ok(evs) => res is Ok && !(l is OneRtt) && dv == evs && (!(v0.tls.hs.phase is Failed) ==> !(
@@ -531,6 +537,7 @@ proof fn lemma_fed_applied(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
         !was,
         kp_step(v0, v1),
         kp_step(v1, v),
+        tls_only(v1.log, v.log),
         qsg_core_ok(v),
         v == (SpecQuicServer {
             h3s: h3s_moved(v1.h3s, v.h3s),
@@ -554,6 +561,11 @@ proof fn lemma_fed_applied(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
         feed_tls_post(v0, v, l, data, rt, was, ok),
 {
     reveal(tls_called);
+    assert(log_by(v0.log, v.log, None, rt)) by {
+        reveal(tls_only);
+        assert(log_by(v1.log, v.log, None, rt));
+        lemma_by_trans(v0.log, v1.log, v.log, None, rt);
+    }
     if !ok {
         let code = v.h3s.conn.v_close_spec().unwrap().1;
         lemma_feed_refusal_ok(v0, v1, l, data, rt, dv, code);
@@ -638,6 +650,7 @@ proof fn lemma_called_batch(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     reveal(qsg_send_ok);
     reveal(qsg_known_ok);
     let e = called_entry(v0, l, data, rand);
+    lemma_by_push(v0.log, e, rand);
     lemma_other_kept(v0.log, e, v0.keys, t0.cfg, t0.tp);
     lemma_secrets_new(v0.log, t0, l, data, rand);
     lemma_new_data_push(v0.log, t0, v1.tls, e);
@@ -1030,6 +1043,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().tls.wire.out == tls::rfc8446::SpecHsOut::Alert(code),
             spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 == Err::<Seq<SpecTlsEvent>, u64>(code),
             kp_step(v0, old(self).view()),
+            log_by(v0.log, old(self).view().log, None, rt),
             v0.h3s.conn.v_phase_spec() is Open,
             was ==> l is OneRtt,
             old(b).n() >= k_bytes(0),

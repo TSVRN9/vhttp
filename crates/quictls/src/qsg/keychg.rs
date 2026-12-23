@@ -2,6 +2,8 @@
 //! applied if they give keys above a level with data TLS has not consumed.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use super::events::{lemma_only_push, lemma_only_refl, lemma_only_trans, tls_only};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_held::*;
@@ -177,6 +179,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_batch_ok(final(self).view()),
             crate::api_spec::qs_tls::told_at(final(self).view(), dv, 0),
             kp_step(old(self).view(), final(self).view()),
+            tls_only(old(self).view().log, final(self).view().log),
             forall|t: SpecTls, x: Seq<SpecTlsEvent>| #[trigger]
                 secrets_new(old(self).view().log, t, x) ==> secrets_new(final(self).view().log, t, x),
             log_no_secrets(old(self).view().log) ==> log_no_secrets(final(self).view().log),
@@ -189,6 +192,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_new_data_push(va.log, va.tls, va.tls, e);
             crate::api_spec::qs_tls::lemma_told_change(va, self.view(), dv, 0, lower);
             lemma_kp_logged(va, self.view(), e);
+            lemma_only_refl(va.log);
+            lemma_only_push(va.log, va.log, e);
             lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
         }
     }
@@ -271,6 +276,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::api_spec::qs_tls::told_at(final(self).view(), tls_events(ev@), 0),
             // Nothing is installed yet, whatever the batch gives.
             kp_step(old(self).view(), final(self).view()),
+            tls_only(old(self).view().log, final(self).view().log),
             forall|t: SpecTls, dv: Seq<SpecTlsEvent>| #[trigger]
                 secrets_new(old(self).view().log, t, dv) ==> secrets_new(final(self).view().log, t, dv),
             log_no_secrets(old(self).view().log) ==> log_no_secrets(final(self).view().log),
@@ -297,15 +303,22 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let (to_hs, done) = key_events(ev);
         if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial, Tracked(b)) {
             self.close_unread(PROTOCOL_VIOLATION, Ghost(tls_events(ev@)), now, Tracked(b));
+            proof {
+                lemma_only_refl(v0.log);
+            }
             return false;
         }
         if done && self.unconsumed(Level::Handshake, PacketKind::Handshake, Tracked(b)) {
             self.close_unread(PROTOCOL_VIOLATION, Ghost(tls_events(ev@)), now, Tracked(b));
+            proof {
+                lemma_only_refl(v0.log);
+            }
             return false;
         }
         proof {
             lemma_kept_refl(v0.h3s.conn);
             lemma_kp_same(v0, v0);
+            lemma_only_refl(v0.log);
         }
         if to_hs || done {
             self.log_change(Level::Initial, Ghost(tls_events(ev@)));
@@ -318,6 +331,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.log_change(Level::Handshake, Ghost(tls_events(ev@)));
             proof {
                 lemma_kp_step_trans(v0, va, self.view());
+                lemma_only_trans(v0.log, va.log, self.view().log);
             }
         }
         true

@@ -360,6 +360,7 @@ proof fn lemma_fill(old: SpecServer, new: SpecServer, w: World, w2: World, ch: C
     }
     lemma_grows_trans(w.ls, w2.ls, f.ls);
     assert(new.hist.take(new.hist.len() as int) =~= new.hist);
+    crate::heard_step::lemma_heard_filled(new, w2, f);
     lemma_all_sent_more(new.hist, new.hist, new.cfg, w2.ls, f.ls);
     assert forall|j: int| 0 <= j < f.ls.len() implies said_all(#[trigger] f.ls[j]) && out_formed(f.ls[j]) by {
         if led(w2, j) {
@@ -527,6 +528,30 @@ proof fn lemma_wrote_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     )
 }
 
+/// What the lives say of the run's connections, one unit on (split from `lemma_wrote_from` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_wrote_on(run: Seq<SpecServer>, u: Unit, k: int, r1: Led, r: Led)
+    requires
+        0 <= k < run.len() - 1,
+        unit_ok(run[k], u, run[k + 1]),
+        run[k].hist.is_prefix_of(run[k + 1].hist),
+        sends_told(run[k], r1.0),
+        sends_told(run[k + 1], r.0),
+        grows(r1.0.ls, r.0.ls),
+        sends_new(run[k], run[k + 1], r1.0, r.0),
+    ensures
+        acts_logged(run, r1.0.ls) ==> acts_logged(run, r.0.ls),
+        conns_told(run, k, run[k].hist, run[k].cfg, r1.0.ls) && leads_told(run, k, r1.0) ==> conns_told(run, k + 1, run[k + 1].hist,
+            run[k + 1].cfg, r.0.ls) && leads_told(run, k + 1, r.0),
+{
+    if acts_logged(run, r1.0.ls) {
+        lemma_acts_logged(run, k, r1.0, r.0);
+    }
+    if conns_told(run, k, run[k].hist, run[k].cfg, r1.0.ls) && leads_told(run, k, r1.0) {
+        lemma_conns_next(run, k, r1.0, r.0);
+    }
+}
+
 /// The lives of a run at view `k`, from those at an earlier view `k0`: they only grow.
 #[verifier::spinoff_prover]
 pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, r0: Led, k: int) -> (r: Led)
@@ -539,6 +564,8 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         lives_at(run[k], taken_to(run, units, k), r),
         grows(r0.0.ls, r.0.ls),
         acts_logged(run, r0.0.ls) ==> acts_logged(run, r.0.ls),
+        conns_told(run, k0, run[k0].hist, run[k0].cfg, r0.0.ls) && leads_told(run, k0, r0.0) ==> conns_told(run, k, run[k].hist, run[k].cfg, r.0.ls)
+            && leads_told(run, k, r.0),
     decreases k,
 {
     hide(server_ok_run);
@@ -549,9 +576,10 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         let r1 = lemma_wrote_from(h, cfg, run, units, k0, r0, k - 1);
         let r = lemma_wrote_next(h, cfg, run, units, k - 1, r1);
         lemma_grows_trans(r0.0.ls, r1.0.ls, r.0.ls);
-        if acts_logged(run, r0.0.ls) {
-            lemma_acts_logged(run, k - 1, r1.0, r.0);
-        }
+        lemma_run_unit(h, cfg, run, units, k - 1);
+        lemma_lives_head(run[k - 1], taken_to(run, units, k - 1), r1);
+        lemma_lives_head(run[k], taken_to(run, units, k), r);
+        lemma_wrote_on(run, units[k - 1], k - 1, r1, r);
         r
     }
 }
@@ -591,7 +619,7 @@ spec fn led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, r
     &&& grows(w.ls, f.ls)
     &&& f.who == w2.who
     &&& f.ls.len() == w2.ls.len()
-    &&& forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts
+    &&& forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts && f.ls[j].tp == w2.ls[j].tp
     &&& chals_told(new, f, r.1, b2)
     &&& id_places_told(new, f, r.2, b2)
     &&& recs_told(new, f)
@@ -651,7 +679,7 @@ proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: W
     reveal(led_on);
     let f = filled(new, w2, ch, tk);
     assert(f.who == w2.who && f.ls.len() == w2.ls.len());
-    assert forall|j: int| 0 <= j < f.ls.len() implies (#[trigger] f.ls[j]).acts == w2.ls[j].acts && f.ls[j].ids == given_of(tk, j) by {
+    assert forall|j: int| 0 <= j < f.ls.len() implies (#[trigger] f.ls[j]).acts == w2.ls[j].acts && f.ls[j].tp == w2.ls[j].tp && f.ls[j].ids == given_of(tk, j) by {
         assert(f.ls[j] == fill_one(new, w2, ch, tk, j));
     }
     assert(id_places_told(new, f, tk, b2));
@@ -869,12 +897,14 @@ pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         forall|j: int| 0 <= j < w.ls.len() ==> ids_placed(run.last().hist, #[trigger] w.ls[j]),
         ranges_apart(w.ls),
         acts_logged(run, w.ls),
+        conns_told(run, run.len() - 1, run.last().hist, run.last().cfg, w.ls),
 {
     let w0 = World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() };
     let ch0 = Chals { cnt: |j: int, p: PathId| 0nat, loc: |j: int, p: PathId, i: int| (0int, 0int) };
     let tk0 = IdPlaces { cnt: |j: int| 0nat, loc: |j: int, n: int| (0int, 0int) };
     lemma_told_boot(run[0]);
     assert(acts_logged(run, w0.ls)) by { reveal(acts_logged) }
+    lemma_conns_boot(run, w0);
     let k = run.len() - 1;
     let r = lemma_wrote_from(h, cfg, run, units, 0, (w0, ch0, tk0), k);
     lemma_chals_apart(run.last(), r.0, r.1, taken_to(run, units, k));

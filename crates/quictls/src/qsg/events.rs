@@ -5,6 +5,9 @@
 use vstd::prelude::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_heard::*;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
@@ -237,6 +240,68 @@ pub open spec fn log_after(log: Seq<TlsCall>, dv: Seq<SpecTlsEvent>, i: int) -> 
     }
 }
 
+/// `b` is `a` and then entries of TLS's that no call made: a key change, keys installed, bytes sent.
+#[verifier::opaque]
+pub open spec fn tls_only(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    forall|rt: Seq<u8>| #[trigger] log_by(a, b, None, rt)
+}
+
+pub proof fn lemma_only_refl(a: Seq<TlsCall>)
+    ensures
+        tls_only(a, a),
+{
+    reveal(tls_only);
+    assert forall|rt: Seq<u8>| #[trigger] log_by(a, a, None, rt) by {
+        lemma_by_refl(a, None, rt);
+    }
+}
+
+pub proof fn lemma_only_push(a: Seq<TlsCall>, b: Seq<TlsCall>, e: TlsCall)
+    requires
+        tls_only(a, b),
+        e is KeyChange || e is Installed || e is Sent,
+    ensures
+        tls_only(a, b.push(e)),
+{
+    reveal(tls_only);
+    assert forall|rt: Seq<u8>| #[trigger] log_by(a, b.push(e), None, rt) by {
+        lemma_by_push(b, e, rt);
+        assert(log_by(a, b, None, rt));
+        lemma_by_trans(a, b, b.push(e), None, rt);
+    }
+}
+
+pub proof fn lemma_only_trans(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
+    requires
+        tls_only(a, b),
+        tls_only(b, c),
+    ensures
+        tls_only(a, c),
+{
+    reveal(tls_only);
+    assert forall|rt: Seq<u8>| #[trigger] log_by(a, c, None, rt) by {
+        assert(log_by(a, b, None, rt) && log_by(b, c, None, rt));
+        lemma_by_trans(a, b, c, None, rt);
+    }
+}
+
+proof fn lemma_only_after(log: Seq<TlsCall>, dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        i <= dv.len(),
+    ensures
+        tls_only(log, log_after(log, dv, i)),
+    decreases i,
+{
+    if i <= 0 {
+        lemma_only_refl(log);
+    } else {
+        lemma_only_after(log, dv, i - 1);
+        if let Some(c) = ev_call(dv[i - 1]) {
+            lemma_only_push(log, log_after(log, dv, i - 1), c);
+        }
+    }
+}
+
 /// Every install of `q` is a `Secrets` among the first `i` events of `dv`.
 #[verifier::opaque]
 spec fn keys_from(q: Seq<TlsCall>, dv: Seq<SpecTlsEvent>, i: int) -> bool {
@@ -401,6 +466,7 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
         log: v.log,
         ..s
     })
+    &&& tls_only(s.log, v.log)
     &&& kp_step(s, v)
     &&& v_fed_kept(c, s.h3s.conn)
     &&& c.v_out_log() == s.h3s.conn.v_out_log()
@@ -682,6 +748,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             reveal(apply_inv);
             reveal(tls::rfc8446_run::secrets_all);
             assert(tls::rfc8446_run::secrets_on(s.tls.wire, dv[i]));
+            crate::api_spec::qs_tls::lemma_told_gave(v0, dv, i, l, client@, server@);
             if l is Handshake {
                 assert(spec_secrets_level(dv[i], Level::Handshake));
                 assert(v_spec_key_events(dv).0);
@@ -783,6 +850,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 assert(allowed_qs_tp_err(c0, tp@) == allowed_qs_tp_err(s.h3s.conn, tp@));
                 assert(0 <= i < dv.len() && dv[i] is PeerParams && allowed_qs_tp_err(s.h3s.conn, dv[i]->PeerParams_0));
                 assert(allowed_qs_apply_err(s, dv, TRANSPORT_PARAMETER_ERROR));
+                lemma_only_after(s.log, dv, i);
             }
             reveal(apply_inv);
             reveal(qsg_known_ok);
@@ -1010,6 +1078,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 log: final(self).view().log,
                 ..old(self).view()
             }),
+            tls_only(old(self).view().log, final(self).view().log),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
@@ -1038,6 +1107,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 reveal(qsg_done_ok);
                 lemma_told_stop(self.view(), answers(s0.log).len() - dv.len());
                 assert(allowed_qs_apply_err(s0, dv, PROTOCOL_VIOLATION));
+                lemma_only_refl(s0.log);
             }
             return false;
         }
@@ -1058,6 +1128,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 let code = self.view().h3s.conn.v_close_spec().unwrap().1;
                 assert(s1.h3s == s0.h3s);
                 assert(allowed_qs_apply_err(s1, dv, code) == allowed_qs_apply_err(s0, dv, code));
+                lemma_only_trans(s0.log, s1.log, self.view().log);
             }
             return false;
         }
@@ -1068,6 +1139,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
             lemma_batch_end(s1, self.view(), dv);
             reveal(apply_inv);
+            lemma_only_after(s1.log, dv, dv.len() as int);
+            lemma_only_trans(s0.log, s1.log, self.view().log);
             lemma_kp_step_trans(s0, s1, self.view());
             assert(s1.h3s == s0.h3s);
             assert(dv.take(dv.len() as int) =~= dv);
