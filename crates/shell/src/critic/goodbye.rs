@@ -448,15 +448,13 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     ensures
         accounts(h, cfg, ls),
 {
-    reveal(life_fine);
     lemma_parted_events(h);
-    lemma_alone(h, cfg, ls);
-    assert(sent_for(h, cfg, ls, 4)) by {
-        assert(takes(ls[0].acts[2], 4));
-    }
-    assert(received_ok(h, cfg, ls, 3)) by {
+    assert(crate::critic::get::whole::received_fine(h, cfg, ls, 3)) by {
         reveal(heard);
+        reveal(crate::critic::get::whole::received_fine);
     }
+    assert(takes(l.acts[2], 4));
+    crate::critic::get::whole::lemma_accounts_is(h, cfg, l, ls);
 }
 
 proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>,

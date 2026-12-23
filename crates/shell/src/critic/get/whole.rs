@@ -491,7 +491,7 @@ proof fn lemma_received(r: Run, ls: Seq<Life>, i: nat, b: nat)
 }
 
 /// `accounts` from its clauses.
-proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),

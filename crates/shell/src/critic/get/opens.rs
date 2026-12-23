@@ -333,7 +333,27 @@ proof fn lemma_opening(r: Run, i: nat)
     lemma_keys(r, i);
 }
 
-/// It may be taken: the ID is ours, its keys are there, it is new.
+/// The ID is ours, its keys are there, it is new.
+proof fn lemma_take_new(r: Run, i: nat)
+    requires
+        opening(i),
+        good_run(r),
+        bytes_good(r),
+    ensures
+        ours(hist(r), life(r), upto(r, i), our_cid(r)),
+        !discarded(hist(r), r.cfg, life(r), upto(r, i), from_client(r, i).kind),
+        !was_opened(upto(r, i), from_client(r, i).kind, from_client(r, i).pn),
+        i >= 8 ==> hs_complete(hist(r), r.cfg, life(r), upto(r, i)),
+{
+    let a = upto(r, i);
+    lemma_opened(r, i);
+    lemma_discarded(r, i);
+    lemma_complete(r, i);
+    assert(a[2] == act(r, 2));
+    assert(a[2]->Sent_ps[0].scid == our_cid(r));
+}
+
+/// It may be taken.
 proof fn lemma_may_take(r: Run, i: nat)
     requires
         opening(i),
@@ -349,16 +369,11 @@ proof fn lemma_may_take(r: Run, i: nat)
     let d = ev_data(h[place(i)]);
     lemma_opening(r, i);
     lemma_opened(r, i);
-    lemma_discarded(r, i);
-    lemma_complete(r, i);
+    lemma_take_new(r, i);
     lemma_holds_header(d, key_for(r, i), p);
     assert(nth_off(d, 0) == 0);
     assert(packet_at(d, 0));
     assert(a.take(i as int) =~= a);
-    assert(ours(h, l, a, p.dcid)) by {
-        assert(a[2] == act(r, 2));
-        assert(a[2]->Sent_ps[0].scid == p.dcid);
-    }
     assert(d.skip(0) =~= d);
     if p.kind is OneRtt {
         reveal(holds);

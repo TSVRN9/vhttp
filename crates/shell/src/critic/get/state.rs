@@ -106,6 +106,33 @@ pub proof fn lemma_discarded(r: Run, n: nat)
     }
 }
 
+proof fn lemma_keys_early(r: Run, n: nat)
+    requires
+        within(r, n),
+        tls_good(r),
+        events_good(r),
+    ensures
+        keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Initial, 0) == Some(rfc_initial_keys(r.p.dcid)),
+        2 <= n <= 5 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Handshake, 0) == Some(r.hk),
+{
+    lemma_tls(r, n);
+    reveal(events_good);
+}
+
+proof fn lemma_keys_late(r: Run, n: nat)
+    requires
+        6 <= n,
+        within(r, n),
+        tls_good(r),
+        events_good(r),
+    ensures
+        keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 0) == Some(r.ak),
+{
+    lemma_tls(r, n);
+    reveal(events_good);
+    reveal_with_fuel(nth_secret, 1);
+}
+
 /// The keys each kind has.
 pub proof fn lemma_keys(r: Run, n: nat)
     requires
@@ -117,9 +144,10 @@ pub proof fn lemma_keys(r: Run, n: nat)
         2 <= n <= 5 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Handshake, 0) == Some(r.hk),
         n >= 6 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 0) == Some(r.ak),
 {
-    lemma_tls(r, n);
-    reveal(events_good);
-    reveal_with_fuel(nth_secret, 1);
+    lemma_keys_early(r, n);
+    if n >= 6 {
+        lemma_keys_late(r, n);
+    }
 }
 
 /// The client is at one address, validated once its Handshake packet came.

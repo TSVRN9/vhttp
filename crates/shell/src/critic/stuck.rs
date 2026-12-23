@@ -55,21 +55,6 @@ pub open spec fn owes_answer(h: Seq<Ev>, a: Seq<Act>, x: Seq<u8>, y: Addr) -> bo
     times_at(frames_out(h, a), SpecFrame::PathResponse(x), y) < times_at(frames_in(h, a), SpecFrame::PathChallenge(x), y)
 }
 
-/// `owes`, opaque.
-#[verifier::opaque]
-spec fn in_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
-    owes(h, cfg, l, a, until, d)
-}
-
-proof fn lemma_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
-    requires
-        in_debt(h, cfg, l, a, until, d),
-    ensures
-        !asleep_ok(h, cfg, l, a, until),
-{
-    reveal(in_debt);
-}
-
 proof fn lemma_echo_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Seq<u8>, y: Addr, until: Option<u64>)
     requires
         !ending(h, cfg, l, a),
@@ -78,9 +63,9 @@ proof fn lemma_echo_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: S
         roomy(h, cfg, l, a, h.len(), y),
         owes_answer(h, a, x, y),
     ensures
-        in_debt(h, cfg, l, a, until, Duty::Echo(x, y)),
+        crate::critic::fixed::in_debt(h, cfg, l, a, until, Duty::Echo(x, y)),
 {
-    reveal(in_debt);
+    reveal(crate::critic::fixed::in_debt);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
@@ -102,7 +87,7 @@ pub proof fn lemma_no_wait_probed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
         !asleep_ok(h, cfg, l, a, until),
 {
     lemma_echo_owed(h, cfg, l, a, x, y, until);
-    lemma_debt(h, cfg, l, a, until, Duty::Echo(x, y));
+    crate::critic::fixed::lemma_debt(h, cfg, l, a, until, Duty::Echo(x, y));
 }
 
 /// No packet of that answer is allowed.

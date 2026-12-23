@@ -52,7 +52,23 @@ proof fn lemma_base(x: SpecPathRtt, mad: u64, k: PacketKind)
 {
 }
 
-/// The packets sent when the response is out: only the 1-RTT ones count, and the last is the response's.
+/// The last 1-RTT packet sent when the response is out is the response's.
+proof fn lemma_last_one_rtt(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        last_eliciting(hist(r), r.cfg, life(r), upto(r, 13), packets(r, 13), PacketKind::OneRtt) == Some(pkt_of(r.t3, r.from, o_resp(r))),
+{
+    let xs = packets(r, 13);
+    lemma_discarded(r, 13);
+    lemma_opened(r, 13);
+    assert(xs.last() == pkt_of(r.t3, r.from, o_resp(r)));
+    lemma_stream_elicits(o_resp(r).frames);
+    lemma_newest(hist(r), r.cfg, life(r), upto(r, 13), xs, PacketKind::OneRtt);
+}
+
+/// Only the 1-RTT packets count then.
 proof fn lemma_last(r: Run, k: PacketKind)
     requires
         calm_run(r),
@@ -60,17 +76,12 @@ proof fn lemma_last(r: Run, k: PacketKind)
     ensures
         last_eliciting(hist(r), r.cfg, life(r), upto(r, 13), pkts(hist(r), upto(r, 13)), k) matches Some(x) ==> x.time == r.t3,
 {
-    let (h, a) = (hist(r), upto(r, 13));
-    let xs = packets(r, 13);
     lemma_packets(r, 13);
-    lemma_discarded(r, 13);
-    lemma_opened(r, 13);
-    assert(xs.last() == pkt_of(r.t3, r.from, o_resp(r)));
     if k is OneRtt {
-        lemma_stream_elicits(o_resp(r).frames);
-        lemma_newest(h, r.cfg, life(r), a, xs, k);
+        lemma_last_one_rtt(r);
     } else {
-        lemma_none_left(h, r.cfg, life(r), a, xs, k);
+        lemma_discarded(r, 13);
+        lemma_none_left(hist(r), r.cfg, life(r), upto(r, 13), packets(r, 13), k);
     }
 }
 
@@ -518,6 +529,38 @@ proof fn lemma_absent(fs: Seq<Fr>, f: SpecFrame)
     }
 }
 
+/// The response's end went, so its stream is owed no reset.
+proof fn lemma_no_reset_answered(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        !owes_reset(hist(r), r.cfg, life(r), upto(r, 13), 0),
+{
+    lemma_sent(r, 13);
+    assert(sent(r, 13)[6].f == o_resp(r).frames[1]);
+}
+
+/// Nor is another request's, which the client neither reset nor asked us to stop.
+proof fn lemma_no_reset_other(r: Run, id: u64)
+    requires
+        calm_run(r),
+        r.short,
+        id % 4 == 0 && id != 0,
+    ensures
+        !owes_reset(hist(r), r.cfg, life(r), upto(r, 13), id),
+{
+    lemma_got(r, 13);
+    lemma_plain_frames(r);
+    lemma_read(r, 13);
+    lemma_other_streams(r, id);
+    assert(Seq::<u8>::empty().take(0) =~= Seq::<u8>::empty());
+    lemma_unasked(r.cfg);
+    assert forall|c: u64| #[trigger] times_in(got(r, 13), SpecFrame::StopSending { stream_id: id, error_code: c }) == 0 by {
+        lemma_absent(got(r, 13), SpecFrame::StopSending { stream_id: id, error_code: c });
+    }
+}
+
 /// No reset is owed, nor asked for.
 proof fn lemma_no_reset(r: Run, id: u64)
     requires
@@ -526,19 +569,10 @@ proof fn lemma_no_reset(r: Run, id: u64)
     ensures
         !owes_reset(hist(r), r.cfg, life(r), upto(r, 13), id),
 {
-    lemma_got(r, 13);
-    lemma_plain_frames(r);
-    lemma_read(r, 13);
-    lemma_sent(r, 13);
     if id == 0 {
-        assert(sent(r, 13)[6].f == o_resp(r).frames[1]);
+        lemma_no_reset_answered(r);
     } else if id % 4 == 0 {
-        lemma_other_streams(r, id);
-        assert(Seq::<u8>::empty().take(0) =~= Seq::<u8>::empty());
-        lemma_unasked(r.cfg);
-        assert forall|c: u64| #[trigger] times_in(got(r, 13), SpecFrame::StopSending { stream_id: id, error_code: c }) == 0 by {
-            lemma_absent(got(r, 13), SpecFrame::StopSending { stream_id: id, error_code: c });
-        }
+        lemma_no_reset_other(r, id);
     }
 }
 
