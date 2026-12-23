@@ -276,6 +276,22 @@ proof fn lemma_only(old: SpecServer, new: SpecServer, c: ConnId, moved: bool, mi
     assert forall|d: ConnId| #[trigger] new.slots.contains_key(d) implies old.slots.contains_key(d) || d == c by {}
 }
 
+/// The reset key put into a draw (`rand_keyed`) changes no challenge slice of it.
+proof fn lemma_keyed_chals(a: Paths, b: Paths, rnd: SpecRand, key: Seq<u8>)
+    requires
+        rnd.conn.len() == RAND_LEN,
+        chals_from(a, b, rand_keyed(rnd, key).conn, 0, 4),
+    ensures
+        chals_from(a, b, rnd.conn, 0, 4),
+{
+    reveal(chals_from);
+    let k = rand_keyed(rnd, key).conn;
+    assert forall|j: int| 0 <= j < 4 implies rand_chal(k, j) == #[trigger] rand_chal(rnd.conn, j) by {
+        assert(RAND_LEN == 129);
+        assert(rand_chal(k, j) =~= rand_chal(rnd.conn, j));
+    }
+}
+
 /// A datagram unit.
 #[verifier::spinoff_prover]
 proof fn lemma_datagram_started(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int) -> (r: (Option<ConnId>,
@@ -321,14 +337,16 @@ proof fn lemma_datagram_started(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
         },
         SpecRoute::NewInitial if accepted(old, d, from, now, rnd, new) => {
             let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
-                new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev)
+                new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[c].q), ev)
                     && units_frame(old, new, Some(c));
             let q = new.slots[c].q;
-            lemma_started_accept(d, 0, now, rnd, tp, q, ev);
+            let k = rand_keyed(rnd, old.cfg.reset_key);
+            lemma_started_accept(d, 0, now, k, tp, q, ev);
             let b = paths_of(q);
-            let a = choose|a: Paths| #[trigger] chals_from(a, b, rnd.conn, 0, 4) && forall|p: PathId| #[trigger] a.chals(p) == Seq::<
+            let a = choose|a: Paths| #[trigger] chals_from(a, b, k.conn, 0, 4) && forall|p: PathId| #[trigger] a.chals(p) == Seq::<
                 (int, Seq<u8>),
             >::empty();
+            lemma_keyed_chals(a, b, rnd, old.cfg.reset_key);
             lemma_chals_kept(b, b, rnd.refeed, 0);
             lemma_chals_ext(b, b, b, b, rnd.refeed, 0, 4);
             assert(started(a, b, rnd));

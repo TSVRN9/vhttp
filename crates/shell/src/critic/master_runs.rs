@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::runs::{lemma_probe, probe, probe_vn, vn_answer, vn_run};
+use super::runs::{lemma_probe, probe, probe_vn, reset_answer, vn_answer, vn_run};
 #[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
@@ -58,12 +58,13 @@ pub open spec fn client_before(h: Seq<Ev>, i: int) -> bool {
     exists|b: int| 0 <= b < i && b < h.len() && #[trigger] h[b] is Recv && ev_data(h[b]).len() >= MIN_INITIAL_DATAGRAM
 }
 
-/// Whatever the account, a server that sends before a client came sends a Version Negotiation answer, and nothing else.
+/// Whatever the account, a server that sends before a client came sends a Version Negotiation answer or a Stateless Reset, and nothing else.
 pub proof fn lemma_master_unprompted_send_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, i: int)
     requires
         0 <= i < h.len(),
         h[i] is Sent,
         !vn_answer(h, i),
+        !reset_answer(h, cfg, i),
         !client_before(h, i),
     ensures
         !accounts(h, cfg, ls),
@@ -74,10 +75,30 @@ pub proof fn lemma_master_unprompted_send_rejects(h: Seq<Ev>, cfg: SpecConfig, l
             assert(h[i - 1] is Recv);
             assert(client_before(h, i));
         }
+        assert(!stateless_reset(h, cfg, ls, i)) by {
+            if stateless_reset(h, cfg, ls, i) {
+                lemma_reset_answers(h, cfg, i);
+            }
+        }
         let (j, n) = choose|j: int, n: int| #![trigger ls[j].acts[n]]
             0 <= j < ls.len() && 0 <= n < ls[j].acts.len() && takes(ls[j].acts[n], i);
         lemma_life_begins(h, cfg, ls[j], n, i);
     }
+}
+
+proof fn lemma_reset_answers(h: Seq<Ev>, cfg: SpecConfig, i: int)
+    requires
+        reset_answers(h, cfg, i),
+        0 <= i < h.len() && h[i] is Sent,
+    ensures
+        reset_answer(h, cfg, i),
+{
+    let pool = choose|pool: Seq<u8>| #[trigger] work_pool(h.take(i - 1), pool) && quic::stateless::rfc_reset_answer(
+        cfg.reset_key,
+        ev_data(h[i - 1]),
+        tls_part(pool),
+    ) == Some(ev_data(h[i]));
+    assert(super::runs::resets_with(h, cfg, i, tls_part(pool)));
 }
 
 proof fn lemma_life_begins(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, i: int)

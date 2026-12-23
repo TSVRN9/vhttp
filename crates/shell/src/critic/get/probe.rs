@@ -45,8 +45,7 @@ proof fn lemma_none_passed(r: Run, t: int)
     ensures
         !lost_at(hist(r), r.cfg, life(r), upto(r, 16), t),
 {
-    lemma_opened(r, 16);
-    assert(upto(r, 16)[12] == act(r, 12));
+    crate::critic::get::settles::lemma_none_waits(r, 16, t);
 }
 
 /// The timer runs, and once the clock reads its time the server may count it.

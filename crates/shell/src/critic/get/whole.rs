@@ -33,6 +33,8 @@ use quic::codes::*;
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::stateless::{rfc_reset_dcid, rfc_reset_token};
 
 verus! {
 
@@ -159,16 +161,25 @@ proof fn lemma_tokens(r: Run)
 {
     let h = hist(r);
     lemma_params(r);
-    lemma_sent(r, 16);
+    lemma_sent(r, 17);
     lemma_event(r);
     lemma_turns(r);
-    let s = sent(r, 16);
+    let s = sent(r, 17);
     assert forall|i: int| 0 <= i < s.len() implies ((#[trigger] s[i]).f is NewConnectionId ==> s[i].f == spare(r)) by {
         assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
     }
     assert(cand_off(0) == 0 && cand_off(1) == 24);
     crate::critic::hello::lemma_drawn_two(h, 16, Use::Id, r.pool1, 2, 0);
     crate::critic::hello::lemma_drawn_two(h, 16, Use::Id, r.pool1, 2, 24);
+    let l = life(r);
+    let (c0, c1, key) = (our_cid(r), spare_cid(r), r.cfg.reset_key);
+    let (w0, w1): ((int, int), (int, int)) = ((2, crate::io::RAND_POOL as int), (2, crate::io::RAND_POOL + 24));
+    assert(l.ids[0] == w0 && l.ids[1] == w1);
+    assert(drawn_at(h, h.len() as int, Use::Id, c0, w0.0, w0.1) && drawn_at(h, h.len() as int, Use::Id, c1, w1.0, w1.1));
+    assert(id_made_at(h, c0, w0) && id_made_at(h, c1, w1));
+    assert(frames_out(h, l.acts) == s);
+    assert forall|cid: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, cid, x) implies (cid == c0 || cid == c1) && x == rfc_reset_token(key, cid) by {}
+    assert forall|seq: u64, c: Seq<u8>| #[trigger] id_given(h, l, seq, c) implies seq == 0 && c == c0 || seq == 1 && c == c1 by {}
     reveal(tokens_fine);
 }
 
@@ -367,7 +378,13 @@ proof fn lemma_takes_it(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Ac
 /// It is one connection's: it neither opens one nor has an unsupported version.
 #[verifier::opaque]
 pub open spec fn known(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    !opens_conn(h, cfg, ls, at) && !names_none(h, cfg, ls, at)
+    &&& !opens_conn(h, cfg, ls, at) && !names_none(h, cfg, ls, at)
+    &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> known_id(h, ls, at, c)
+}
+
+/// A connection there issued `c`: a datagram to it is owed no reset (RFC 9000 §10.3).
+pub open spec fn known_id(h: Seq<Ev>, ls: Seq<Life>, at: int, c: Seq<u8>) -> bool {
+    exists|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) && issued_id(h, ls[j], c)
 }
 
 /// A datagram to our connection ID, taken up by the one connection there is.
@@ -470,6 +487,12 @@ proof fn lemma_run_names(r: Run, ls: Seq<Life>, i: nat)
     lemma_no_name(hist(r), r.cfg, ls, place(i));
     lemma_names_is(hist(r), r.cfg, life(r), place(i), upto(r, n), our_cid(r));
     lemma_opens_none(hist(r), r.cfg, ls, place(i), our_cid(r));
+    crate::critic::get::opens::lemma_issued_first(r);
+    assert(life(r).acts[0] == act(r, 0) && life(r).acts.last() == act(r, 16));
+    assert(alive(hist(r), ls, place(i)).contains(0)) by {
+        assert(ls[0] == life(r));
+    }
+    assert(known_id(hist(r), ls, place(i), our_cid(r)));
     reveal(known);
 }
 

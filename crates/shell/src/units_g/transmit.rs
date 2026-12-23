@@ -306,7 +306,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& a.v@.slots.contains_key(slot)
         &&& a.slots@[slot as int] matches Some(g0) && g.addrs == g0.addrs && g.hshake == g0.hshake
         &&& self.slots@ == a.slots@.update(slot as int, None)
-        &&& self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.adm == a.adm
+        &&& self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.rst == a.rst && self.tp == a.tp && self.adm == a.adm
         &&& self.free == a.free && self.route == a.route && self.timers == a.timers && self.backlog == a.backlog
         &&& self.hs == a.hs && self.v == a.v
         &&& g.q.wf()
@@ -340,7 +340,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.slots@[c as int]->Some_0.hshake ==> self.hs >= 1,
             addrs_ok(self.slots@[c as int]->Some_0.addrs, self.v@.slots[c].addrs),
             S::qs_paths(self.v@.slots[c].q).subset_of(self.v@.slots[c].addrs.dom()),
-            hs_at(SpecSlot { q, ..self.v@.slots[c] }),
+            slot_from(self.v@.cfg.reset_key, SpecSlot { q, ..self.v@.slots[c] }),
             self.v@.backlog == ring_view(self.backlog.items()),
     {
         super::impl_units::lemma_hs_cap(self.v@);

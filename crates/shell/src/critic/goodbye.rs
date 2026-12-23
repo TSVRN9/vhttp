@@ -279,6 +279,7 @@ proof fn lemma_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: S
         parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
     ensures
         gone_ok(h, cfg, l, l.acts.take(4)),
+        ending(h, cfg, l, l.acts.take(3)),
 {
     let a = l.acts.take(3);
     lemma_closed(h, cfg, l, p, ch, read, pool, from, d, w, false);
@@ -291,6 +292,7 @@ proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         h.len() == 6 && h[5] is Clock,
         l.acts.len() == 5 && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] is Gone,
+        ending(h, cfg, l, l.acts.take(3)),
         gone_ok(h, cfg, l, l.acts.take(4)),
     ensures
         act_fine(h, cfg, l, l.acts.take(3), l.acts[3]),
@@ -340,6 +342,7 @@ proof fn lemma_parted_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
     lemma_turn_draw(h);
     assert(cand_off(0) == 0);
     lemma_drawn_two(h, 6, Use::Id, pool, 2, 0);
+    crate::critic::alert::lemma_first_given(h, cfg, l, pool, p.dcid);
     reveal(tokens_fine);
 }
 

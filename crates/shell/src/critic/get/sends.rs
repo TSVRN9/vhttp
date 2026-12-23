@@ -98,15 +98,48 @@ pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
     &&& burst(h, a, false) + 1200 <= BURST
+    &&& losses_counted(h, cfg, l, a)
+}
+
+/// Where nothing was declared lost, no loss is kept from the controller.
+proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Lost),
+    ensures
+        losses_counted(h, cfg, l, a),
+{
+    assert forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) implies persisted(h, a, to, i, j) by {
+        let n = choose|n: int| 0 < n <= a.len() && #[trigger] persistent_judged(h, cfg, l, a.take(n), to, i, j);
+        let b = a.take(n);
+        let x = pkts(h, b)[i];
+        assert(is_lost(b, x.k, x.pn));
+        let m = choose|m: int| 0 <= m < b.len() && ((#[trigger] b[m]) matches Act::Lost { k, pn } && k == x.k && pn == x.pn);
+        assert(a[m] is Lost);
+    }
+}
+
+/// The bytes in flight of a datagram of one packet, or two.
+proof fn lemma_ps_flight(p: SpecOutPacket, q: SpecOutPacket)
+    ensures
+        ps_flight(just(p)) <= out_packet_len(p),
+        ps_flight(two(p, q)) <= out_packet_len(p) + out_packet_len(q),
+{
+    let e = Seq::<SpecOutPacket>::empty();
+    assert(just(p).drop_last() =~= e && just(p).last() == p);
+    assert(two(p, q).drop_last() =~= just(p) && two(p, q).last() == q);
+    assert(ps_flight(e) == 0);
+    assert(ps_flight(just(p)) <= out_packet_len(p));
 }
 
 /// `sent_allowed` of a datagram on the validated or still small path of a connection that is not ending.
+#[verifier::spinoff_prover]
 proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         0 <= at < h.len() && h[at] is Sent && ev_now(h[at]) == time_of(h, a),
         ps.len() > 0 && gens.len() == ps.len(),
         wired(h, cfg, l, a, ps, gens, ev_data(h[at])),
         ev_data(h[at]).len() <= 1200,
+        ps_flight(ps) <= 1200,
         ps[0].kind is Initial ==> ev_data(h[at]).len() == 1200,
         forall|i: int| 0 < i < ps.len() ==> !((#[trigger] ps[i]).kind is Initial),
         their_tp(tls(h, cfg, l, a).1).max_udp_payload_size >= 1200,
@@ -1135,6 +1168,8 @@ proof fn lemma_path_open(r: Run, n: nat)
     }
     lemma_room(r, n);
     lemma_no_burst(r, n);
+    lemma_opened(r, n);
+    lemma_none_lost(hist(r), r.cfg, life(r), upto(r, n));
     assert(upto(r, n)[0] == act(r, 0));
     assert(ev_peer(hist(r)[3]) == r.from);
     reveal(path_open);
@@ -1150,6 +1185,7 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
         hist(r)[out_at(n)] == (Ev::Sent { now: when(r, n), to: r.from, bytes: w, ok: true }),
         wired(hist(r), r.cfg, life(r), upto(r, n), ps, gens, w),
         w.len() <= 1200,
+        ps_flight(ps) <= 1200,
         ps.len() > 0 && gens.len() == ps.len(),
         ps[0].kind is Initial ==> w.len() == 1200,
         forall|i: int| 0 < i < ps.len() ==> !((#[trigger] ps[i]).kind is Initial),
@@ -1240,6 +1276,10 @@ proof fn lemma_sent_hello(r: Run)
     lemma_fresh(r);
     lemma_fits_hello(r);
     lemma_asks(ps[0].frames, 1);
+    assert(ps_flight(ps) <= 1200) by {
+        reveal(shapes_good);
+        lemma_ps_flight(o_hello(r), o_flight(r));
+    }
     lemma_datagram(r, 2, ps, gens, r.w1);
     lemma_is_sent(r, 2);
 }
@@ -1325,6 +1365,10 @@ proof fn lemma_sent_done(r: Run)
     lemma_fresh(r);
     lemma_fits_done(r);
     lemma_asks(ps[0].frames, 1);
+    assert(ps_flight(ps) <= 1200) by {
+        reveal(shapes_good);
+        lemma_ps_flight(o_done(r), o_done(r));
+    }
     lemma_datagram(r, 6, ps, gens, r.w2);
     lemma_is_sent(r, 6);
 }
@@ -1389,6 +1433,10 @@ proof fn lemma_sent_resp(r: Run)
     lemma_fresh(r);
     lemma_fits_resp(r);
     lemma_asks(ps[0].frames, 1);
+    assert(ps_flight(ps) <= 1200) by {
+        reveal(shapes_good);
+        lemma_ps_flight(o_resp(r), o_resp(r));
+    }
     lemma_datagram(r, 13, ps, gens, r.w3);
     lemma_is_sent(r, 13);
 }

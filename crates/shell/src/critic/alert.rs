@@ -523,6 +523,9 @@ proof fn lemma_first_len(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket)
     let b = a.drop_last();
     assert(b.last() == a[0] && b.len() == 1);
     assert(frames_in(h, b.drop_last()).len() == 0);
+    let g = frames_in(h, a);
+    assert(g =~= frames_in(h, b));
+    assert(g.len() == 1 && g[0].f == a[0]->Opened_p.frames[0]);
     lemma_unacked_len(frames_in(h, a), q.kind, q.pn);
 }
 
@@ -551,6 +554,7 @@ proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     lemma_packet_is(h, cfg, l, a, now, to, ps, gens, 0);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_alert_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8>, now: u64, to: Addr,
     ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
@@ -559,6 +563,7 @@ proof fn lemma_alert_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
         a[1] == (Act::Tls { level: Level::Initial, data: ch, rand: 2 }),
         p.kind is Initial,
         p.scid.len() == 0,
+        p.frames.len() == 1 && p.frames[0] is Crypto,
         pool.len() == crate::io::RAND_POOL,
         ps.len() == 1 && ps[0] == b_close(pool, p.scid),
         gens.len() == 1 && gens[0] == 0,
@@ -573,6 +578,30 @@ proof fn lemma_alert_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
     assert(frames_fine(h, cfg, l, a, now, to, ps, 0)) by {
         reveal(frames_fine);
     }
+    lemma_alert_parts(h, cfg, l, a, p, ch, pool, now, to, ps, gens);
+}
+
+/// What `lemma_packet_parts` asks, of this packet.
+#[verifier::spinoff_prover]
+proof fn lemma_alert_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8>, now: u64, to: Addr,
+    ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        a.len() == 2,
+        a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+        a[1] == (Act::Tls { level: Level::Initial, data: ch, rand: 2 }),
+        p.kind is Initial,
+        p.scid.len() == 0,
+        p.frames.len() == 1 && p.frames[0] is Crypto,
+        pool.len() == crate::io::RAND_POOL,
+        ps.len() == 1 && ps[0] == b_close(pool, p.scid),
+        gens.len() == 1 && gens[0] == 0,
+        tp_ok(h, cfg, l, pool.subrange(0, 8)),
+        frames_fine(h, cfg, l, a, now, to, ps, 0),
+    ensures
+        packet_allowed(h, cfg, l, a, now, to, ps, gens, 0),
+{
+    lemma_close_shape(pool, p.scid);
+    lemma_nothing_out(h, a);
     lemma_packet_parts(h, cfg, l, a, now, to, ps, gens);
 }
 
@@ -584,6 +613,7 @@ proof fn lemma_alert_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
         a[1] == (Act::Tls { level: Level::Initial, data: ch, rand: 2 }),
         p.kind is Initial,
         p.scid.len() == 0,
+        p.frames.len() == 1 && p.frames[0] is Crypto,
         pool.len() == crate::io::RAND_POOL,
         ps.len() == 1 && ps[0] == b_close(pool, p.scid),
         gens.len() == 1 && gens[0] == 0,
@@ -712,6 +742,7 @@ proof fn lemma_alert_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
         gens == Seq::empty().push(0nat),
     ensures
         sent_allowed(h, cfg, l, a, 4, ps, gens),
+        ending(h, cfg, l, a),
 {
     lemma_alert_stops(h, cfg, l, a, ch);
     lemma_alert_owed(h, cfg, l, a);
@@ -872,6 +903,27 @@ proof fn lemma_alert_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, 
     lemma_turn_draw(h);
     assert(cand_off(0) == 0);
     lemma_drawn_two(h, 5, Use::Id, pool, 2, 0);
+    lemma_first_given(h, cfg, l, pool, p.dcid);
+}
+
+/// A life that gave no NEW_CONNECTION_ID frame gave the ID and the token of its transport parameters alone.
+pub proof fn lemma_first_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, pool: Seq<u8>, odcid: Seq<u8>)
+    requires
+        pool.len() == crate::io::RAND_POOL,
+        rfc_transport_params(l.tp, false) == Ok::<SpecTp, u64>(b_params(cfg, pool, odcid)),
+        forall|i: int| 0 <= i < frames_out(h, l.acts).len() ==> !((#[trigger] frames_out(h, l.acts)[i]).f is NewConnectionId),
+        l.ids == IMap::<u64, (int, int)>::empty().insert(0, (2, crate::io::RAND_POOL as int)),
+        drawn_at(h, h.len() as int, Use::Id, pool.subrange(0, 8), 2, crate::io::RAND_POOL + 0),
+    ensures
+        tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
+{
+    let c0 = pool.subrange(0, 8);
+    let w: (int, int) = (2, crate::io::RAND_POOL as int);
+    assert(l.ids[0] == w);
+    assert(drawn_at(h, h.len() as int, Use::Id, c0, w.0, w.1));
+    assert(id_made_at(h, c0, w));
+    assert forall|cid: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, cid, x) implies cid == c0 && x == rfc_reset_token(cfg.reset_key, c0) by {}
+    assert forall|seq: u64, c: Seq<u8>| #[trigger] id_given(h, l, seq, c) implies seq == 0 && c == c0 by {}
 }
 
 pub proof fn lemma_alert_act_0(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
@@ -917,6 +969,7 @@ proof fn lemma_tls_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spe
     lemma_step(h, cfg, l, a, Act::Tls { level: Level::Initial, data: ch, rand: 2 });
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_alert_act_2(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>, n: nat)
     requires
@@ -928,6 +981,7 @@ pub proof fn lemma_alert_act_2(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlai
         act_fine(h, cfg, l, l.acts.take(2), l.acts[2]),
 {
     let a = l.acts;
+    assert(a.take(2).last() == a[1]);
     lemma_alert_sent(h, cfg, l, a.take(2), p, ch, read, pool, from, d, w, a[2]->Sent_ps, a[2]->Sent_gens);
     lemma_step(h, cfg, l, a.take(2), a[2]);
 }
@@ -957,7 +1011,7 @@ pub proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         a.len() > 0,
         !(a.last() is Gone),
         x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
-        x matches Act::Sent { at, ps, gens } ==> sent_allowed(h, cfg, l, a, at, ps, gens),
+        x matches Act::Sent { at, ps, gens } ==> sent_allowed(h, cfg, l, a, at, ps, gens) && ending(h, cfg, l, a),
         x is Tls || x is Sent,
     ensures
         act_fine(h, cfg, l, a, x),
@@ -1149,6 +1203,7 @@ proof fn lemma_b_alerted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, 
 {
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_good_alert_to(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>, n: nat)
     requires
         ch.len() == 241,
@@ -1167,6 +1222,7 @@ proof fn lemma_good_alert_to(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Ad
     let l = b_life(cfg, p, ch, pool);
     lemma_b_sealed(pool, p);
     lemma_b_alerted(cfg, read, pool, from, d, p, ch, w);
+    assert(b_run(cfg, read, pool, from, p, d) == answered_run(cfg, read, pool, from, d, w));
     lemma_alert_run(b_run(cfg, read, pool, from, p, d), cfg, l, Seq::empty().push(l), p, ch, read, pool, from, d, w, n);
 }
 

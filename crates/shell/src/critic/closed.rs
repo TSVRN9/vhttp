@@ -71,14 +71,15 @@ pub proof fn lemma_replacing_id_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
 pub proof fn lemma_early_loss_counts(h: Seq<Ev>, a: Seq<Act>, to: Addr, pn: u64)
     requires
         find_pkt(pkts(h, a), PacketKind::Handshake, pn) matches Some(x) && x.to == to && x.counts && !too_old(h, a, x),
+        !is_acked(a, PacketKind::Handshake, pn),
     ensures
-        cc(h, a.push(Act::Lost { k: PacketKind::Handshake, pn }), to) == cc_on_lost(
+        cc(h, a.push(Act::Counted { k: PacketKind::Handshake, pn, grow: false }), to) == cc_on_lost(
             cc(h, a, to),
             record_of(find_pkt(pkts(h, a), PacketKind::Handshake, pn)->Some_0),
-            time_of(h, a),
+            last_flight(pkts(h, a)),
         ),
 {
-    assert(a.push(Act::Lost { k: PacketKind::Handshake, pn }).drop_last() =~= a);
+    assert(a.push(Act::Counted { k: PacketKind::Handshake, pn, grow: false }).drop_last() =~= a);
 }
 
 /// The findings of this file, for `account::lemma_account_findings`.
@@ -86,7 +87,7 @@ pub proof fn lemma_closed_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 {
     let s = frames_out(h, a);
     let ev = tls(h, cfg, l, a).1;
-    if find_pkt(pkts(h, a), PacketKind::Handshake, pn) matches Some(x) && x.to == to && x.counts && !too_old(h, a, x) {
+    if find_pkt(pkts(h, a), PacketKind::Handshake, pn) matches Some(x) && x.to == to && x.counts && !too_old(h, a, x) && !is_acked(a, PacketKind::Handshake, pn) {
         lemma_early_loss_counts(h, a, to, pn);
     }
     if our_seqs(s, frames_in(h, a)).len() >= their_tp(ev).active_connection_id_limit && !our_seqs(s, frames_in(h, a)).contains(id) {

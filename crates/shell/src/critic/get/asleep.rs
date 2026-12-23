@@ -152,13 +152,12 @@ proof fn lemma_no_pto(r: Run, k: PacketKind, t: int)
 /// No packet waits to be declared lost: the one acknowledged is the first of its space.
 proof fn lemma_no_loss(r: Run, t: int)
     requires
-        r.p.kind is Initial,
+        calm_run(r),
         r.short,
     ensures
         !lost_at(hist(r), r.cfg, life(r), upto(r, 15), t),
 {
-    lemma_opened(r, 15);
-    assert(upto(r, 15)[12] == act(r, 12));
+    crate::critic::get::settles::lemma_none_waits(r, 15, t);
 }
 
 /// No acknowledgement is owed.
@@ -743,6 +742,19 @@ proof fn lemma_issued(s: Seq<Fr>, i: int)
     }
 }
 
+/// A frame of a packet not missing is among those kept.
+proof fn lemma_kept(h: Seq<Ev>, a: Seq<Act>, i: int)
+    requires
+        0 <= i < frames_out(h, a).len(),
+        !missing(h, a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
+    ensures
+        kept_out(h, a).contains(frames_out(h, a)[i]),
+{
+    let x = frames_out(h, a)[i];
+    assert(frames_out(h, a).contains(x));
+    frames_out(h, a).lemma_filter_contains_rev(|x: Fr| !missing(h, a, x.k, x.pn), x);
+}
+
 /// Both IDs we issued stay so: no packet is lost, and the client retired none.
 proof fn lemma_both_issued(r: Run)
     requires
@@ -754,13 +766,14 @@ proof fn lemma_both_issued(r: Run)
 {
     let (h, a) = (hist(r), upto(r, 15));
     let s = kept_out(h, a);
-    let q = |x: Fr| !missing(h, a, x.k, x.pn);
     let x = sent(r, 15)[5];
     lemma_sent(r, 15);
     lemma_opened(r, 15);
     lemma_plain_frames(r);
-    assert(x.f == spare(r) && q(x));
-    frames_out(h, a).lemma_filter_contains_rev(q, x);
+    assert(x.f == spare(r));
+    assert(frames_out(h, a)[5] == x);
+    assert(!missing(h, a, x.k, x.pn));
+    lemma_kept(h, a, 5);
     let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
     lemma_issued(s, i);
 }

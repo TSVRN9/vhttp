@@ -205,6 +205,7 @@ proof fn lemma_all_plain(r: Run)
         (q == o_hello(r) || q == o_flight(r) || q == o_done(r) || q == o_resp(r) || q == c_fin(r) || q == c_get(r) || q == c_close(r)) && 0 <= i
             < q.frames.len() implies is_plain(q.frames[i]) && frame_permitted(spec_frame_type(q.frames[i]), q.kind) && plain_len(q.frames[i]) <= 1100 by {
         assert(i == 0 || i == 1 || i == 2);
+        quic::stateless::lemma_reset_token_len(r.cfg.reset_key, spare_cid(r));
         assert(is_plain(q.frames[i]));
         lemma_permitted(q.kind, q.frames[i]);
     }

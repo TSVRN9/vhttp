@@ -102,6 +102,7 @@ pub proof fn lemma_token_validates_nothing(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         !validated(h, a, ev_peer(h[born(l)])),
 {
     reveal_with_fuel(frames_out, 2);
+    reveal_with_fuel(since_drop, 2);
 }
 
 /// The findings of this file, for `account::lemma_account_findings`: about the datagram `h[at]`.

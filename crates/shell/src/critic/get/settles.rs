@@ -99,6 +99,60 @@ proof fn lemma_fated_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m:
     }
 }
 
+/// The largest number the loss timer waits by is one an ACK frame named.
+pub proof fn lemma_wait_top(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, b: u64)
+    requires
+        tops(frames_in(h, a), k, b),
+    ensures
+        loss_wait(h, cfg, l, a, k) matches Some((m, _)) ==> m <= b,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_tops(frames_in(h, a), k, b);
+        let g = frames_in(h, a.drop_last());
+        assert(tops(g, k, b)) by {
+            assert forall|i: int| 0 <= i < g.len() && (#[trigger] g[i]).k == k implies (g[i].f matches SpecFrame::Ack(x) ==> x.largest <= b) by {
+                assert(frames_in(h, a)[i] == g[i]);
+            }
+        }
+        lemma_wait_top(h, cfg, l, a.drop_last(), k, b);
+    }
+}
+
+/// No 1-RTT ACK of the client's names a number past HANDSHAKE_DONE's packet.
+proof fn lemma_first_named(r: Run, n: nat)
+    requires
+        calm_run(r),
+        within(r, n),
+        n == 15 || n == 16,
+    ensures
+        tops(frames_in(hist(r), upto(r, n)), PacketKind::OneRtt, 0),
+{
+    lemma_got(r, n);
+    let g = got(r, n);
+    let k = PacketKind::OneRtt;
+    assert forall|i: int| 0 <= i < g.len() && (#[trigger] g[i]).k == k implies (g[i].f matches SpecFrame::Ack(x) ==> x.largest <= 0) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
+    }
+}
+
+/// No packet waits for its loss time: the 1-RTT ones are numbered from what the client's ACKs name, and no other keys are left.
+#[verifier::spinoff_prover]
+pub proof fn lemma_none_waits(r: Run, n: nat, t: int)
+    requires
+        calm_run(r),
+        within(r, n),
+        n == 15 || n == 16,
+    ensures
+        !lost_at(hist(r), r.cfg, life(r), upto(r, n), t),
+{
+    lemma_packets(r, n);
+    lemma_discarded(r, n);
+    lemma_opened(r, n);
+    lemma_first_named(r, n);
+    lemma_wait_top(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 0);
+}
+
 /// The packet the connection opened last, by act `n`.
 pub open spec fn newest(n: nat) -> nat {
     if n <= 4 {
@@ -155,6 +209,55 @@ proof fn lemma_done_fate(r: Run)
     assert(names_pkt(fs[2], x.k, x));
 }
 
+/// The client's last packet by then, act `m`, names no packet of ours but HANDSHAKE_DONE's.
+#[verifier::spinoff_prover]
+proof fn lemma_unnamed(r: Run, m: nat, x: Pkt)
+    requires
+        calm_run(r),
+        within(r, m + 1),
+        m == 0 || m == 4 || m == 8,
+        m == 8 ==> x.k is OneRtt ==> x.pn == 1,
+        m == 4 ==> !(x.k is Handshake),
+    ensures
+        ({
+            let o = act(r, m as int);
+            o is Opened && (x.k == o->Opened_p.kind ==> tops(frames_in(hist(r), upto(r, m)), x.k, x.pn) && forall|i: int|
+                0 <= i < o->Opened_p.frames.len() ==> !names_pkt(#[trigger] o->Opened_p.frames[i], x.k, x) && (o->Opened_p.frames[i] matches SpecFrame::Ack(y)
+                    ==> y.largest <= x.pn))
+        }),
+{
+    lemma_got(r, m);
+    lemma_one(0);
+}
+
+/// The client's last packet by then decides nothing of our packet `i`, if that is outstanding.
+#[verifier::spinoff_prover]
+proof fn lemma_unfated(r: Run, n: nat, i: int)
+    requires
+        calm_run(r),
+        within(r, n),
+        1 <= n <= 4 || 6 <= n <= 8 || 13 <= n <= 16,
+        0 <= i < packets(r, n).len(),
+        outstanding(hist(r), r.cfg, life(r), upto(r, n), packets(r, n)[i]),
+    ensures
+        fated(hist(r), r.cfg, life(r), upto(r, n), packets(r, n)[i]) is None,
+{
+    let (h, l, a) = (hist(r), life(r), upto(r, n));
+    let x = packets(r, n)[i];
+    let m = newest(n);
+    lemma_opened(r, n);
+    lemma_discarded(r, n);
+    if n >= 13 {
+        assert(a[12] == act(r, 12));
+        assert(is_acked(a, PacketKind::OneRtt, 0));
+        assert(i == 0 || i == 1 || i == 2 || i == 3);
+    }
+    lemma_opened(r, m);
+    lemma_unnamed(r, m, x);
+    lemma_fated_run(r, n, x);
+    lemma_no_fate(h, r.cfg, l, upto(r, m), act(r, m as int), act(r, m as int)->Opened_p.frames.len() as int, x);
+}
+
 /// Nothing the client's ACKs decided is left to do, once the one packet they name is acknowledged.
 pub proof fn lemma_settled(r: Run, n: nat)
     requires
@@ -166,9 +269,6 @@ pub proof fn lemma_settled(r: Run, n: nat)
 {
     let (h, l, a) = (hist(r), life(r), upto(r, n));
     lemma_packets(r, n);
-    lemma_opened(r, n);
-    lemma_discarded(r, n);
-    let xs = packets(r, n);
     assert forall|i: int| 0 <= i < pkts(h, a).len() && #[trigger] pkts(h, a)[i].counts && outstanding(h, r.cfg, l, a, pkts(h, a)[i]) implies fated(
         h,
         r.cfg,
@@ -176,23 +276,12 @@ pub proof fn lemma_settled(r: Run, n: nat)
         a,
         pkts(h, a)[i],
     ) is None by {
-        let x = xs[i];
-        let m = newest(n);
-        assert(i == 0 || i == 1 || i == 2 || i == 3);
-        lemma_fated_run(r, n, x);
-        lemma_opened(r, m);
-        lemma_one(0);
-        if n >= 13 {
-            assert(a[12] == act(r, 12));
-            assert(is_acked(a, PacketKind::OneRtt, 0));
-            assert(i == 3);
-            lemma_got(r, m);
-        }
-        lemma_no_fate(h, r.cfg, l, upto(r, m), act(r, m as int), act(r, m as int)->Opened_p.frames.len() as int, x);
+        lemma_unfated(r, n, i);
     }
 }
 
 /// The client's ACK of HANDSHAKE_DONE is taken.
+#[verifier::spinoff_prover]
 pub proof fn lemma_acked_act(r: Run)
     requires
         good_run(r),
@@ -213,6 +302,18 @@ pub proof fn lemma_acked_act(r: Run)
     lemma_done_fate(r);
     lemma_fated_run(r, 12, x);
     assert(a.last() == act(r, 11));
+    lemma_acked_step(hist(r), r.cfg, life(r), a, PacketKind::OneRtt, 0, x);
+}
+
+proof fn lemma_acked_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        find_pkt(pkts(h, a), k, pn) == Some(y),
+        y.counts && outstanding(h, cfg, l, a, y),
+        fated(h, cfg, l, a, y) == Some(false),
+    ensures
+        act_fine(h, cfg, l, a, Act::Acked { k, pn }),
+{
     reveal(act_fine);
 }
 

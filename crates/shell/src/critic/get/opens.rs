@@ -354,7 +354,7 @@ proof fn lemma_take_new(r: Run, i: nat)
 }
 
 /// The ID was drawn for the connection, with its first reset token.
-proof fn lemma_issued_first(r: Run)
+pub proof fn lemma_issued_first(r: Run)
     requires
         good_run(r),
     ensures
@@ -364,7 +364,7 @@ proof fn lemma_issued_first(r: Run)
     lemma_event(r);
     lemma_turns(r);
     assert(cand_off(0) == 0);
-    assert(l.ids.contains_key(0) && l.ids[0] == (2int, crate::io::RAND_POOL + 8));
+    assert(l.ids.contains_key(0) && l.ids[0] == (2int, crate::io::RAND_POOL as int));
     crate::critic::hello::lemma_drawn_two(hist(r), hist(r).len() as int, Use::Id, r.pool1, l.ids[0].0, 0);
 }
 

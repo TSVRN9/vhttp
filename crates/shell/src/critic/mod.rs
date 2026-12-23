@@ -106,9 +106,9 @@ pub proof fn lemma_open_findings(
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);
     lemma_open_conn_findings(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
-    if silent::mute(h, cfg) && silent::no_vn(h, route_empty()) {
+    if silent::mute(h, cfg) && silent::asks_nothing(h, route_empty()) {
         silent::lemma_silent_deaf(h, cfg);
-        if d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && frames::refusable(
+        if d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && quic::stateless::rfc_reset_dcid(d) is None && frames::refusable(
             cfg,
             d,
             from,

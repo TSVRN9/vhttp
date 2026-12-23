@@ -183,7 +183,7 @@ pub proof fn lemma_drawn_two(h: Seq<Ev>, at: int, u: Use, pool: Seq<u8>, q: int,
         drawn_at(h, at, u, pool.subrange(a, a + 8), q, crate::io::RAND_POOL + a),
 {
     lemma_two_pools(pool);
-    let n = 8;
+    let n: int = 8;
     let o = crate::io::RAND_POOL + a;
     let x = pool.subrange(a, a + n);
     assert(o - crate::io::RAND_POOL == a);
@@ -383,6 +383,7 @@ proof fn lemma_opened_header(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, lg: Seq
         rfc_unprotect(d, keys, lg) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), n)),
     ensures
         !(rfc_header(d, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
+        p.kind is Initial ==> quic::stateless::rfc_reset_dcid(d) is None,
 {
 }
 
@@ -402,6 +403,8 @@ pub proof fn lemma_received_by_birth(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         forall|j: int| 0 <= j < ls.len() ==> first_whole(h, cfg, #[trigger] ls[j], at),
         forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None,
         !names_none(h, cfg, ls, at),
+        // a long header: no reset is owed (RFC 9000 §10.3)
+        quic::stateless::rfc_reset_dcid(ev_data(h[at])) is None,
     ensures
         received_ok(h, cfg, ls, at),
 {
@@ -513,6 +516,7 @@ pub proof fn lemma_a_header(ch: Seq<u8>)
         ch.len() == 241,
     ensures
         !(rfc_header(a_datagram(ch), LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
+        quic::stateless::rfc_reset_dcid(a_datagram(ch)) is None,
 {
     let keys = Seq::new(3, |i: int| if i == 0 { Some(rfc_initial_keys(a_dcid())) } else { None::<SpecKeyPair> });
     let lg = Seq::new(3, |i: int| None::<u64>);
@@ -527,6 +531,7 @@ proof fn lemma_hello_receives(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
         !names_none(h, cfg, ls, 3),
+        quic::stateless::rfc_reset_dcid(ev_data(h[3])) is None,
         first_whole(h, cfg, l, 3),
     ensures
         received_ok(h, cfg, ls, 3),
@@ -545,6 +550,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
         crate::critic::alert::act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
         !names_none(h, cfg, ls, 3),
+        quic::stateless::rfc_reset_dcid(ev_data(h[3])) is None,
         first_whole(h, cfg, l, 3),
     ensures
         accounts(h, cfg, ls),
@@ -569,6 +575,7 @@ proof fn lemma_good_opening(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>,
         p.dcid.len() >= 8,
         opens_to(d, p.dcid, p, n),
         !(rfc_header(d, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
+        quic::stateless::rfc_reset_dcid(d) is None,
     ensures
         accounts(h, cfg, ls),
 {
@@ -636,6 +643,7 @@ proof fn lemma_good_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d
         p.dcid.len() >= 8,
         opens_to(d, p.dcid, p, n),
         !(rfc_header(d, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
+        quic::stateless::rfc_reset_dcid(d) is None,
     ensures
         accounts(a_run(cfg, read, pool, from, d), cfg, Seq::empty().push(a_life(p))),
 {

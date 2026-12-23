@@ -180,6 +180,9 @@ pub proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: 
     assert(0 <= cand_off(c) && cand_off(c) + 8 <= RAND_POOL);
     assert(pool_spot(Use::Id, cand_off(c)));
     assert(drawn_at(h, h.len() as int, Use::Id, x, q, z + cand_off(c)));
+    let w = (q, z + o);
+    assert(drawn_at(h, h.len() as int, Use::Id, x, w.0, z + cand_off(c)));
+    assert(id_made_at(h, x, w));
 }
 
 /// What the work's random input lets a connection issue was drawn.

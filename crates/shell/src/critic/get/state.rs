@@ -85,7 +85,7 @@ pub proof fn lemma_opened(r: Run, n: nat)
         forall|i: int| 0 <= i < n ==> !((#[trigger] upto(r, n)[i]) is Refused) && !(upto(r, n)[i] is Reset) && ((upto(r, n)[i]) is Acked ==> i == 12) && !(upto(
             r,
             n,
-        )[i] is Lost) && !(upto(r, n)[i] is Pto) && !(upto(r, n)[i] is Persist) && !(upto(r, n)[i] is Gone),
+        )[i] is Lost) && !(upto(r, n)[i] is Pto) && !(upto(r, n)[i] is Persist) && !(upto(r, n)[i] is Dropped) && !(upto(r, n)[i] is Gone),
 {
     assert forall|i: int| 0 <= i < n implies #[trigger] upto(r, n)[i] == act(r, i) by {}
 }
@@ -166,6 +166,26 @@ pub proof fn lemma_keys(r: Run, n: nat)
     }
 }
 
+/// Where no path is forgotten, everything is since.
+pub proof fn lemma_since(a: Seq<Act>, to: Addr)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Dropped),
+    ensures
+        since_drop(a, to) == a,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(!(a[a.len() - 1] is Dropped));
+        assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Dropped) by {
+            assert(a.drop_last()[i] == a[i]);
+        }
+        lemma_since(a.drop_last(), to);
+        assert(a.drop_last().push(a.last()) =~= a);
+    } else {
+        assert(a =~= Seq::empty());
+    }
+}
+
 /// The client is at one address, validated once its Handshake packet came.
 pub proof fn lemma_validated(r: Run, n: nat)
     requires
@@ -180,6 +200,7 @@ pub proof fn lemma_validated(r: Run, n: nat)
     lemma_event(r);
     lemma_sent(r, n);
     lemma_got(r, n);
+    lemma_since(upto(r, n), r.from);
     if n >= 5 {
         assert(upto(r, n)[4] == act(r, 4));
         assert(hist(r)[7] == event(r, 7));

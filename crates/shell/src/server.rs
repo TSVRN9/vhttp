@@ -1978,8 +1978,6 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         old(b).n() >= x_half_max(),
         len <= MAX_RECV,
         dgrams_next@ || old(u).view().backlog.len() == 0,
-        // The turn's draw is the last thing done.
-        old(u).view().hist.len() > 0 && old(u).view().hist.last() == (Ev::Rand { bytes: old(pool)@ }),
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
@@ -2073,7 +2071,6 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         old(u).view().last_now == now,
         held matches Some((len, _)) ==> len <= MAX_RECV,
-        old(u).view().hist.len() > 0 && old(u).view().hist.last() == (Ev::Rand { bytes: old(pool)@ }),
         explained(old(u).view(), run@, units@),
         at_draw(old(u).view().hist, run@, units@, 1, p, old(pool)@),
         old(b).n() >= x_half_max(),
