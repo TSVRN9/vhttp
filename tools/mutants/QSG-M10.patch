@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/pump.rs b/crates/quictls/src/qsg/pump.rs
-index d4952f1fd..800aecfd6 100644
+index 419ac6577..e4b375559 100644
 --- a/crates/quictls/src/qsg/pump.rs
 +++ b/crates/quictls/src/qsg/pump.rs
-@@ -855,8 +855,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -911,8 +911,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                  lemma_held_fed(self.view().h3s.conn, c0);
              }
          } else {
