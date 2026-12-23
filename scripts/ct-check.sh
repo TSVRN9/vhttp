@@ -434,12 +434,12 @@ semconf_stage "$sc/vectors.txt" "$ct/step-budget.txt" "$got"
 
 # The evaluator's and the selftest's own tests (tiny.json fixtures; not part of verify.sh's proofs),
 # then eval_probe over the crypto dump: sha256 and p256_public_key on mir_eval must take the step
-# counts the deleted core interpreter took (eval_probe asserts the steps). The CPU limits are hang guards (`hang`).
+# counts expected-steps.txt pins (eval_probe asserts the steps). The CPU limits are hang guards (`hang`).
 hang 800 cargo test --release --locked -q -p ctmir --test eval --test interp --target-dir "$CT_TARGET_DIR/ctmir-tests" > "$CT_OUT/ctmir-tests.log" 2>&1 \
     || { cat "$CT_OUT/ctmir-tests.log" >&2; fail "ctmir: the eval/interp tests failed (or hit their CPU hang guard)"; }
 hang 600 env CT_DUMP_DIR="$CT_OUT" cargo test --release --locked -q -p ctmir --test eval --target-dir "$CT_TARGET_DIR/ctmir-tests" \
     -- --ignored --exact eval_probe > "$CT_OUT/eval-probe.log" 2>&1 \
-    || { cat "$CT_OUT/eval-probe.log" >&2; fail "ctmir: eval_probe (MIR steps equal the core's) failed (or hit its CPU hang guard)"; }
+    || { cat "$CT_OUT/eval-probe.log" >&2; fail "ctmir: eval_probe (MIR steps equal the pins) failed (or hit its CPU hang guard)"; }
 grep -q '^test result: ok. 1 passed' "$CT_OUT/eval-probe.log" || { cat "$CT_OUT/eval-probe.log" >&2; fail "ctmir: eval_probe did not run exactly one passing test"; }
 
 # Every dump above parses with the verified reader and decodes with no `Unknown` variant (a

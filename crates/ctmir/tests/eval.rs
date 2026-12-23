@@ -189,11 +189,7 @@ fn eval_diverge() {
 
 /// The timing probe: `CT_DUMP_DIR` is a ct-check output dir; `CT_PROBE_EXTRA` optionally names a
 /// file of more crypto vectors (the RSA spike vector, `CT_PROBE_EXTRA_STEPS` its core step count).
-/// Each runs on `mir_eval`, and its steps must equal the deleted core interpreter's for the same
-/// vector (recorded at 65500e1; p256_public_key re-pinned by Task 16 (FD-6): GhostNew row deleted, body translated, each
-/// `Ghost::assume_new_fallback` call now runs its one-block body; sha256 re-pinned by SHA-BLK (+16-step block loads) and
-/// SHA-BLK2 (block-index loop, fixed-count tail copy); both re-pinned by tr-43, whose byteq::wipe calls run byteq's
-/// bodies). Arguments are shaped
+/// Each runs on `mir_eval`, and its steps must equal the pin of the same vector in expected-steps.txt. Arguments are shaped
 /// by hand: a non-`Shr` value at a `&` parameter is wrapped in `Shr`.
 #[test]
 #[ignore]
@@ -203,10 +199,13 @@ fn eval_probe() {
     let pol = ctmir::policy::parse_manifests(&vec![std::fs::read("../../tools/ct-driver/manifest.txt").unwrap()]).unwrap();
     let tb = tabs(&m).unwrap();
     let st = std::fs::read_to_string("../../tools/ct-driver/selftest.txt").unwrap();
-    let mut lines: Vec<(String, Option<u64>)> = vec![
-        (st.lines().find(|l| l.starts_with("crypto::sha256::sha256 616263 ")).unwrap().into(), Some(10974)),
-        (st.lines().find(|l| l.starts_with("crypto::p256::p256_public_key 0000000000000000000000000000000000000000000000000000000000000003 ")).unwrap().into(), Some(150440552)),
-    ];
+    // each path's first vector takes the steps its first pin in expected-steps.txt says
+    let pins = std::fs::read_to_string("../../tools/ct-driver/expected-steps.txt").unwrap();
+    let mut lines: Vec<(String, Option<u64>)> = ["crypto::sha256::sha256", "crypto::p256::p256_public_key"].iter().map(|p| {
+        let l = st.lines().find(|l| l.starts_with(&format!("{p} "))).expect("vector");
+        let n = pins.lines().find_map(|l| l.strip_prefix(&format!("crypto pass {p} steps="))).expect("pin");
+        (l.to_string(), Some(n.parse::<u64>().unwrap()))
+    }).collect();
     if let Ok(p) = std::env::var("CT_PROBE_EXTRA") {
         let want = std::env::var("CT_PROBE_EXTRA_STEPS").ok().map(|s| s.parse::<u64>().unwrap());
         lines.extend(std::fs::read_to_string(p).unwrap().lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(|l| (l.to_string(), want)));
@@ -233,7 +232,7 @@ fn eval_probe() {
         };
         let ret = if ret.len() > 60 { format!("{}..", &ret[..60]) } else { ret };
         println!("probe {path} mir={kind} steps={n} ret={ret}");
-        if let Some(w) = want { assert_eq!((kind, n), ("Done", *w), "{path}: MIR steps differ from core's"); }
+        if let Some(w) = want { assert_eq!((kind, n), ("Done", *w), "{path}: MIR steps differ from the pin"); }
     }
 }
 
