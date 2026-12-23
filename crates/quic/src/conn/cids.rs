@@ -1344,6 +1344,68 @@ impl Connection {
         }
     }
 
+    /// The connection moves to `v`, another path it may send on.
+    #[verifier::spinoff_prover]
+    fn go_home(&mut self, v: PathId)
+        requires
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            old(self).paths.has(v),
+            v != old(self).paths.active_spec(),
+            old(self).is_home(v),
+        ensures
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == v,
+            final(self).not_stale(v),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).lc == old(self).lc,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+        }
+        let ghost s1 = *self;
+        self.paths.set_active(v);
+        proof {
+            self.lemma_active_set_rest(s1, v);
+            self.lemma_active_pairs(s1);
+        }
+    }
+
+    /// The active path may take `current()`'s CID when every other path that holds it has the active path's peer CID (§9.5).
+    #[verifier::spinoff_prover]
+    proof fn lemma_cur_may(&self, a: PathId, cur: Seq<u8>)
+        requires
+            self.wf_rest(),
+            self.paths.has(a),
+            self.paths.path(a).dcid is Some && self.paths.path(a).dcid != Some(cur),
+            peer_has_cid(self.peer_cids.entries(), cur),
+            forall|i: int|
+                0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3
+                    ==> self.peer_cids.entries()[i].1@ != cur,
+            forall|q: PathId|
+                #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur)
+                    ==> self.paths.path(q).peer_used is Some && self.paths.path(q).peer_used == self.paths.path(a).peer_used,
+        ensures
+            self.may_take(a, cur),
+    {
+        if super::hist::cid_in_use(self.paths, cur) {
+            let r = choose|r: PathId| #[trigger] self.paths.has(r) && self.paths.path(r).dcid == Some(cur);
+            assert(r != a);
+            self.lemma_may_share(a, r, cur);
+        } else {
+            self.lemma_may_first(a, cur);
+        }
+    }
+
     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
@@ -1402,14 +1464,7 @@ impl Connection {
         }
         if !taken {
             proof {
-                assert(peer_has_cid(self.peer_cids.entries(), cur@));
-                if super::hist::cid_in_use(self.paths, cur@) {
-                    let r = choose|r: PathId| #[trigger] self.paths.has(r) && self.paths.path(r).dcid == Some(cur@);
-                    assert(r != a);
-                    self.lemma_may_share(a, r, cur@);
-                } else {
-                    self.lemma_may_first(a, cur@);
-                }
+                self.lemma_cur_may(a, cur@);
             }
             self.hold_dcid(a, Some(cur.as_slice()));
             proof {
@@ -1418,12 +1473,7 @@ impl Connection {
             return a;
         }
         if let Some(v) = self.other_home(a, Tracked(bud)) {
-            let ghost s1 = *self;
-            self.paths.set_active(v);
-            proof {
-                self.lemma_active_set_rest(s1, v);
-                self.lemma_active_pairs(s1);
-            }
+            self.go_home(v);
             return v;
         }
         proof {

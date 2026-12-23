@@ -1549,6 +1549,33 @@ fn poll_chunk_b(
     }
 }
 
+/// `poll_frames_b`'s contract, from what its three passes did (`sf`): only the cursor moves after them.
+#[verifier::spinoff_prover]
+proof fn lemma_poll_end(s0: Streams, sf: Streams, s1: Streams, budget: usize, pre: Seq<Frame>, out: Seq<Frame>)
+    requires
+        kept(s0, sf),
+        Streams::poll_frames_ensures(s0, sf, budget, pre, out),
+        hist_sent(s0, sf, ISet::empty(), None, frame_set(frames_view(out.skip(pre.len() as int)))),
+        forall|j: u64| #[trigger] sf.rx_spec(j).taken == s0.rx_spec(j).taken,
+        forall|j: u64| #[trigger] sf.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev,
+        s1 == (Streams { cursor: s1.cursor, ..sf }),
+        pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out.len() == pre.len() ==> !sf.tx_due(),
+    ensures
+        inits_kept(s0, s1),
+        Streams::poll_frames_ensures(s0, s1, budget, pre, out),
+        peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+        hist_sent(s0, s1, ISet::empty(), None, frame_set(frames_view(out.skip(pre.len() as int)))),
+        pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out.len() == pre.len() ==> s1.tx_clear(),
+{
+    lemma_cursor_post(s0, sf, s1, budget, pre, out);
+    assert(s1.tx_due() == sf.tx_due());
+    if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out.len() == pre.len() {
+        lemma_tx_clear(s1);
+    }
+    lemma_peer_step_same_rx(s0, s1);
+    lemma_sent_quiet(s0, sf, s1, ISet::empty(), None, frame_set(frames_view(out.skip(pre.len() as int))));
+}
+
 impl Streams {
     /// `poll_frames` on the Budget API (ruling POLLC-R1). MAX_DATA and the MAX_STREAMS first, then three passes
     /// round robin by stream id from the cursor, each picking from one of the map's pending sets in O(log n) (quinn's
@@ -1649,15 +1676,7 @@ impl Streams {
             c
         };
         proof {
-            lemma_cursor_post(s0, sf, *self, budget, pre, out@);
-            assert(self.tx_due() == sf.tx_due());
-            if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() {
-                lemma_tx_clear(*self);
-            }
-        }
-        proof {
-            lemma_peer_step_same_rx(s0, *self);
-            lemma_sent_quiet(s0, sf, *self, ISet::empty(), None, frame_set(frames_view(out@.skip(pre.len() as int))));
+            lemma_poll_end(s0, sf, *self, budget, pre, out@);
         }
     }
 
