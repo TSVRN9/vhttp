@@ -1,6 +1,7 @@
 //! The shipped binary as an operator meets it: what it refuses and says, the socket it makes, and that it answers.
 use std::net::UdpSocket;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
@@ -53,14 +54,22 @@ impl Drop for Server {
     }
 }
 
-/// A server on `host`, at a port that was free.
+/// A port of this test process's own, below those the kernel gives to a socket that asks for any (Linux: from 32768).
+/// It is not tried first: a socket bound here to try it can outlive its close, in a child another test is starting, and the
+/// server then finds the port taken.
+fn own_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    10_000 + (std::process::id() % 2_000) as u16 * 10 + NEXT.fetch_add(1, Ordering::Relaxed) % 10
+}
+
+/// A server on `host`, at a port of its own.
 fn serve(host: &str) -> Server {
     serve_by(Command::new(env!("CARGO_BIN_EXE_os")), host)
 }
 
 /// The same, started by `cmd`, which is given the server's arguments.
 fn serve_by(mut cmd: Command, host: &str) -> Server {
-    let port = UdpSocket::bind(format!("{host}:0")).unwrap().local_addr().unwrap().port();
+    let port = own_port();
     let args = ["--cert", &format!("{DATA}cert.pem"), "--key", &format!("{DATA}key.pem"), &format!("{host}:{port}")];
     Server(cmd.args(args).stderr(Stdio::inherit()).spawn().unwrap(), port)
 }
