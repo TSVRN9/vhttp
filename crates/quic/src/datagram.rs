@@ -18,7 +18,6 @@ use crate::pn::*;
 
 verus! {
 
-broadcast use byteq::list::lemma_len;
 
 pub type PathId = u64;
 
@@ -611,17 +610,17 @@ fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: 
 ))
     requires
         old(b).n() >= 1 + frames_len(ps@[j as int]@),
-        1 <= ps.len() <= 3,
-        forall|k: int| 0 <= k < ps.len() ==> out_packet_sized(#[trigger] ps@[k]@),
-        1 <= j < ps.len(),
-        best_i < ps.len(),
+        1 <= ps@.len() <= 3,
+        forall|k: int| 0 <= k < ps@.len() ==> out_packet_sized(#[trigger] ps@[k]@),
+        1 <= j < ps@.len(),
+        best_i < ps@.len(),
         best == ps@[best_i as int]@.pn_len + plaintext_len(ps@[best_i as int]@),
         forall|k: int| 0 <= k < j ==> (#[trigger] ps@[k]@).pn_len + plaintext_len(ps@[k]@) <= best,
         total == packets_len(packets_view(ps@).take(j as int)),
         total <= 16434 * j,
     ensures
         old(b).n() - final(b).n() <= 1 + frames_len(ps@[j as int]@),
-        r.0 < ps.len(),
+        r.0 < ps@.len(),
         r.1 == ps@[r.0 as int]@.pn_len + plaintext_len(ps@[r.0 as int]@),
         forall|k: int|
             0 <= k < j + 1 ==> (#[trigger] ps@[k]@).pn_len + plaintext_len(ps@[k]@) <= r.1,
@@ -650,15 +649,15 @@ fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: 
 fn pick(ps: &List<OutPacket>, Tracked(b): Tracked<&mut Budget>) -> (r: (usize, usize, usize))
     requires
         old(b).n() >= c_dgram_len(packets_view(ps@)),
-        1 <= ps.len() <= 3,
-        forall|k: int| 0 <= k < ps.len() ==> out_packet_sized(#[trigger] ps@[k]@),
+        1 <= ps@.len() <= 3,
+        forall|k: int| 0 <= k < ps@.len() ==> out_packet_sized(#[trigger] ps@[k]@),
     ensures
         old(b).n() - final(b).n() <= c_dgram_len(packets_view(ps@)),
-        r.0 < ps.len(),
+        r.0 < ps@.len(),
         r.1 == length_field(ps@[r.0 as int]@),
         r.2 == packets_len(packets_view(ps@)),
         forall|k: int|
-            0 <= k < ps.len() ==> (#[trigger] ps@[k]@).pn_len + plaintext_len(ps@[k]@)
+            0 <= k < ps@.len() ==> (#[trigger] ps@[k]@).pn_len + plaintext_len(ps@[k]@)
                 <= ps@[r.0 as int]@.pn_len + plaintext_len(ps@[r.0 as int]@),
 {
     let ghost s = packets_view(ps@);
@@ -676,10 +675,10 @@ fn pick(ps: &List<OutPacket>, Tracked(b): Tracked<&mut Budget>) -> (r: (usize, u
     while j < ps.len()
         invariant
             s == packets_view(ps@),
-            1 <= ps.len() <= 3,
-            forall|k: int| 0 <= k < ps.len() ==> out_packet_sized(#[trigger] ps@[k]@),
-            1 <= j <= ps.len(),
-            best_i < ps.len(),
+            1 <= ps@.len() <= 3,
+            forall|k: int| 0 <= k < ps@.len() ==> out_packet_sized(#[trigger] ps@[k]@),
+            1 <= j <= ps@.len(),
+            best_i < ps@.len(),
             best == ps@[best_i as int]@.pn_len + plaintext_len(ps@[best_i as int]@),
             forall|k: int|
                 0 <= k < j ==> (#[trigger] ps@[k]@).pn_len + plaintext_len(ps@[k]@) <= best,
@@ -687,7 +686,7 @@ fn pick(ps: &List<OutPacket>, Tracked(b): Tracked<&mut Budget>) -> (r: (usize, u
             total <= 16434 * j,
             old(b).n() >= c_dgram_len(s),
             old(b).n() - b.n() <= j + total,
-        decreases ps.len() - j,
+        decreases ps@.len() - j,
     {
         proof {
             lemma_len_take(s, j as int + 1);
@@ -738,7 +737,7 @@ pub fn pad_datagram(d: &mut OutDatagram, target: usize, Tracked(b): Tracked<&mut
     hide(frames_len);
     let ghost s = old(d)@.packets;
     proof {
-        assert forall|k: int| 0 <= k < d.packets.len() implies out_packet_sized(
+        assert forall|k: int| 0 <= k < d.packets@.len() implies out_packet_sized(
             #[trigger] d.packets@[k]@,
         ) by {
             assert(s[k] == d.packets@[k]@);

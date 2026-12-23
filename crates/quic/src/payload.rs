@@ -16,7 +16,6 @@ use crate::frame::*;
 
 verus! {
 
-broadcast use byteq::list::lemma_len;
 
 /// The packet types whose payloads carry frames. 0-RTT is absent: a server discards 0-RTT
 /// packets before reading their payload.
@@ -480,17 +479,17 @@ pub fn is_ack_eliciting(frames: &List<Frame>, Tracked(b): Tracked<&mut Budget>) 
     ensures
         old(b).n() - final(b).n() <= frames@.len(),
         r == exists|i: int|
-            0 <= i < frames.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
+            0 <= i < frames@.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
 {
     let mut i: usize = 0;
     while i < frames.len()
         invariant
-            i <= frames.len(),
+            i <= frames@.len(),
             old(b).n() >= frames@.len(),
             old(b).n() - b.n() == i,
             forall|j: int|
                 0 <= j < i ==> !ack_eliciting(spec_frame_type(#[trigger] frames@[j]@)),
-        decreases frames.len() - i,
+        decreases frames@.len() - i,
     {
         tick(Tracked(b), 1);
         let ty = frame_type_of(&frames[i]);
@@ -638,7 +637,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind, Tracked(bud): Tracked<&mut Budget>
 #[allow(unused_variables)]
 pub fn serialize_payload(frames: &List<Frame>, k: PacketKind, out: &mut Vec<u8>)
     requires
-        frames.len() >= 1,
+        frames@.len() >= 1,
         frames_sendable(frames_view(frames@), k),
     ensures
         final(out)@ == old(out)@ + spec_frames_bytes(frames_view(frames@)),
@@ -651,11 +650,11 @@ pub fn serialize_payload(frames: &List<Frame>, k: PacketKind, out: &mut Vec<u8>)
     }
     while i < frames.len()
         invariant
-            i <= frames.len(),
+            i <= frames@.len(),
             fs == frames_view(frames@),
             frames_sendable(fs, k),
             start + spec_frames_bytes(fs) == out@ + spec_frames_bytes(fs.skip(i as int)),
-        decreases frames.len() - i,
+        decreases frames@.len() - i,
     {
         proof {
             assert(fs.skip(i as int).skip(1) =~= fs.skip(i as int + 1));

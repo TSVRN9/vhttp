@@ -544,7 +544,7 @@ pub fn serialize_frame_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<
 /// `serialize_payload` into `out`'s free slots: at most 8 units per byte.
 pub fn serialize_payload_c(frames: &List<Frame>, k: PacketKind, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
-        frames.len() >= 1,
+        frames@.len() >= 1,
         frames_sendable(frames_view(frames@), k),
         room(*old(out), spec_frames_bytes(frames_view(frames@)).len()),
         old(bud).n() >= 8 * spec_frames_bytes(frames_view(frames@)).len(),
@@ -563,7 +563,7 @@ pub fn serialize_payload_c(frames: &List<Frame>, k: PacketKind, out: &mut CapVec
     }
     while i < frames.len()
         invariant
-            i <= frames.len(),
+            i <= frames@.len(),
             fs == frames_view(frames@),
             frames_sendable(fs, k),
             all == spec_frames_bytes(fs),
@@ -573,7 +573,7 @@ pub fn serialize_payload_c(frames: &List<Frame>, k: PacketKind, out: &mut CapVec
             n0 >= 8 * all.len(),
             start + all == out@ + spec_frames_bytes(fs.skip(i as int)),
             n0 - bud.n() <= 8 * (out@.len() - start.len()),
-        decreases frames.len() - i,
+        decreases frames@.len() - i,
     {
         proof {
             assert(fs.skip(i as int).skip(1) =~= fs.skip(i as int + 1));

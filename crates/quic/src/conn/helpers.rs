@@ -258,7 +258,7 @@ pub(super) fn scan_frames_b(frames: &List<Frame>, Tracked(bud): Tracked<&mut Bud
         old(bud).n() >= frames@.len(),
     ensures
         old(bud).n() - final(bud).n() == frames@.len(),
-        r.0 == exists|i: int| 0 <= i < frames.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
+        r.0 == exists|i: int| 0 <= i < frames@.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
         r.1 == exists|i: int|
             #![trigger frames@[i]]
             0 <= i < frames@.len() && !(frames@[i] is PathChallenge || frames@[i] is PathResponse

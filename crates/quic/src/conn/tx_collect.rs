@@ -6,7 +6,7 @@ use super::*;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, byteq::list::lemma_len};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames`: each counts as sent,

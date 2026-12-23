@@ -39,22 +39,10 @@ impl<T> View for List<T> {
     }
 }
 
-/// `l.len()` in a specification is `l@.len()`.
-pub broadcast proof fn lemma_len<T>(l: &List<T>)
-    ensures
-        #[trigger] l.spec_len() == l@.len(),
-{
-}
-
 impl<T> List<T> {
     #[verifier::type_invariant]
     closed spec fn inv(self) -> bool {
         forall|i: int| 0 <= i < self.v@.len() ==> (#[trigger] self.v@[i]).val() is Some
-    }
-
-    /// `len` in a specification: `lemma_len` says it is the view's.
-    pub closed spec fn spec_len(&self) -> usize {
-        self.v.len()
     }
 
     /// An empty list: no allocation.
@@ -77,11 +65,9 @@ impl<T> List<T> {
         r
     }
 
-    #[verifier::when_used_as_spec(spec_len)]
     pub fn len(&self) -> (r: usize)
         ensures
             r == self@.len(),
-            r == self.spec_len(),
     {
         self.v.len()
     }

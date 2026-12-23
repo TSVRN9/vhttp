@@ -553,7 +553,7 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
     let mut i: usize = 0;
     while i < r.headers.len()
         invariant
-            i <= r.headers.len(),
+            i <= r.headers@.len(),
             fv == r@.headers,
             fv.len() == r.headers@.len(),
             valid_response_f(r@, false, false) || valid_response_f(r@, true, false),
@@ -564,7 +564,7 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
             b0 == old(bud).n(),
             b0 >= lines_size(fv) + 1,
             b0 - bud.n() == 1 + i,
-        decreases r.headers.len() - i,
+        decreases r.headers@.len() - i,
     {
         let f = &r.headers[i];
         proof {

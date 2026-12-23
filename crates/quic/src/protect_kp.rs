@@ -29,7 +29,6 @@ use crate::protect_b::*;
 
 verus! {
 
-broadcast use byteq::list::lemma_len;
 
 /// `rx_over(kp, f)` from `f` and the key phase's saturated count `kpf` (0 without a key phase).
 fn over(f: u64, kpf: u64) -> (r: bool)
@@ -394,10 +393,10 @@ pub fn open_datagram_kp_b(
             now,
             pto,
         ),
-        forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
+        forall|i: int| 0 <= i < r.packets@.len() ==> plain_wf(#[trigger] r.packets@[i]@),
         r.error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         forall|i: int|
-            0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i == r.packets.len() - 1,
+            0 <= i < r.packets@.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i == r.packets@.len() - 1,
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
         old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
 {
@@ -579,13 +578,13 @@ fn count_1rtt_b(d: &OutDatagram, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
     let mut i: usize = 0;
     while i < d.packets.len()
         invariant
-            i <= d.packets.len() == ps.len(),
+            i <= d.packets@.len() == ps.len(),
             ps == d@.packets,
             c <= i,
             c as nat == count_1rtt(ps.take(i as int)),
             n0 >= ps.len(),
             bud.n() + i == n0,
-        decreases d.packets.len() - i,
+        decreases d.packets@.len() - i,
     {
         proof {
             lemma_count_1rtt_step(ps, i as int);
@@ -747,7 +746,7 @@ fn protect_kept_kp_c(
     let mut i: usize = 0;
     while i < d.packets.len()
         invariant
-            i <= d.packets.len() == ps.len(),
+            i <= d.packets@.len() == ps.len(),
             ps == d@.packets,
             kd == keys.deep_view(),
             forall|j: int| 0 <= j < ps.len() ==> protect_ok(#[trigger] ps[j]),
@@ -761,7 +760,7 @@ fn protect_kept_kp_c(
             crate::api::cost::c_conn_call() == 0x1_0000,
             n0 >= c_protect_byte() * packets_len(ps) + (c_dgram_pkt() - c_scan_pkt()) * ps.len(),
             n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_dgram_pkt() - c_scan_pkt()) * i,
-        decreases d.packets.len() - i,
+        decreases d.packets@.len() - i,
     {
         let p = &d.packets[i];
         assert(ps[i as int] == p@);
