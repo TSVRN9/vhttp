@@ -52,9 +52,9 @@ use vstd::prelude::*;
 verus! {
 
 /// `y` is the one way of a call of `insts[j]`: `st` with the callee's activation.
-pub open spec fn steps_in(m: MirCrate, j: usize, bd: Body, n1: Seq<Node>, fs: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: SPl, to: Option<usize>, n2: Seq<Node>, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw) -> bool {
+pub open spec fn steps_in(m: MirCrate, j: usize, bd: Body, n1: Seq<Node>, fs: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: Option<SPl>, to: Option<usize>, n2: Seq<Node>, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw) -> bool {
     &&& plain(m, j as nat, bd) && locals_fit(m, bd) && sizes_of(m, bd, zs) && passes(m, j as nat, bd, n1, svs, n2, cs)
-    &&& st_like(st, z) && called(z, j, cs, zs, Some(pl), to, y.st) && count(y.st.frs@) <= PER && y.facts@ == fs
+    &&& st_like(st, z) && called(z, j, cs, zs, pl, to, y.st) && count(y.st.frs@) <= PER && y.facts@ == fs
 }
 
 /// **`Call`** of a function with a body.
@@ -65,7 +65,7 @@ pub proof fn thm_end_call(
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), is_call(k, f, ds, d, to), names(w.m, f, t), goes_to(w.m, t, j as nat, g),
         forall|i: int| 0 <= i < ds.len() ==> tidy(w.m, #[trigger] ds[i]), site_goes(w, bd, ds, d, n0, f0, st, a1.ns@, f1, svs, pl),
-        steps_in(w.m, j, cb, a1.ns@, f1, st, svs, pl, to, a2.ns@, cs, zs, z, y),
+        steps_in(w.m, j, cb, a1.ns@, f1, st, svs, Some(pl), to, a2.ns@, cs, zs, z, y),
     ensures term_goes(w, bd, k, n0, f0, st, a2.ns@, seq![y], false),
 {
     hide(mir_ok);
@@ -88,7 +88,7 @@ proof fn lemma_call_from(
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), is_call(k, f, ds, d, to), names(w.m, f, t), goes_to(w.m, t, j as nat, g),
         forall|i: int| 0 <= i < ds.len() ==> tidy(w.m, #[trigger] ds[i]), roomy(b), site_at(w, bd, ds, d, a1.ns@, f1, st, svs, pl, b, v, p, ch1, o),
-        steps_in(w.m, j, cb, a1.ns@, f1, st, svs, pl, to, a2.ns@, cs, zs, z, y),
+        steps_in(w.m, j, cb, a1.ns@, f1, st, svs, Some(pl), to, a2.ns@, cs, zs, z, y),
     ensures exists|c: Ch, r: St| #[trigger] leaves(w, bd, k, a2.ns@, seq![y], false, b, p, c, r),
 {
     hide(mir_ok);
@@ -152,7 +152,7 @@ proof fn lemma_call_ok(
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), is_call(k, f, ds, d, to), names(w.m, f, t), goes_to(w.m, t, j as nat, g),
         forall|i: int| 0 <= i < ds.len() ==> tidy(w.m, #[trigger] ds[i]), roomy(b), site_at(w, bd, ds, d, a1.ns@, f1, st, svs, pl, b, v, p, ch1, Ok((xs, x))),
-        steps_in(w.m, j, cb, a1.ns@, f1, st, svs, pl, to, a2.ns@, cs, zs, z, y),
+        steps_in(w.m, j, cb, a1.ns@, f1, st, svs, Some(pl), to, a2.ns@, cs, zs, z, y),
     ensures exists|c: Ch, r: St| #[trigger] leaves(w, bd, k, a2.ns@, seq![y], false, b, p, c, r),
 {
     hide(mir_ok);
@@ -232,7 +232,7 @@ proof fn lemma_lands(
     w: Side, j: usize, cb: Body, a1: Arena, f1: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: SPl, to: Option<usize>, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, xs: Seq<EV>, x: Pl, tg: Tgt,
 )
     requires
-        ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), steps_in(w.m, j, cb, a1.ns@, f1, st, svs, pl, to, a2.ns@, cs, zs, z, y),
+        ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), steps_in(w.m, j, cb, a1.ns@, f1, st, svs, Some(pl), to, a2.ns@, cs, zs, z, y),
         facts_ok(a1.ns@, b.q, f1), mir_ok(a1.ns@, st, b, v, p), svs_ok(v, a1.ns@, b.q, svs, xs), normals(w.m, xs), pl_ok(v, a1.ns@, b.q, pl, x), tg.j == j, given(w.m, j as nat, xs) is Ok ==> tg.vs == given(w.m, j as nat, xs)->Ok_0,
     ensures given(w.m, j as nat, xs) is Ok, mir_ok(a2.ns@, z, b, v, p), runs_body(w.m, cb, tg, Some(x), block_of(to), a2.ns@, z, y.st, b.q, v, j, cs, zs, Some(pl), to), facts_ok(a2.ns@, b.q, y.facts@),
 {
@@ -247,7 +247,7 @@ proof fn lemma_lands(
     lemma_landed(w.m, j, cb, a1.ns@, svs, a2.ns@, cs, v, b.q, xs);
 }
 
-proof fn lemma_landed(m: MirCrate, j: usize, cb: Body, n1: Seq<Node>, svs: Seq<SV>, n2: Seq<Node>, cs: Seq<Vec<Ck>>, v: Vw, q: Rho, xs: Seq<EV>)
+pub proof fn lemma_landed(m: MirCrate, j: usize, cb: Body, n1: Seq<Node>, svs: Seq<SV>, n2: Seq<Node>, cs: Seq<Vec<Ck>>, v: Vw, q: Rho, xs: Seq<EV>)
     requires passes(m, j as nat, cb, n1, svs, n2, cs), svs_ok(v, n1, q, svs, xs), normals(m, xs),
     ensures given(m, j as nat, xs) matches Ok(tv) && call_bytes(m, cb, tv) is Some && args_ok(v, n2, q, cs, call_bytes(m, cb, tv)->Some_0),
 {
@@ -394,7 +394,7 @@ pub fn end_call(a: &mut Arena, c: &Dump, f: &Operand, ds: &Vec<Operand>, fs: &Ve
         proof { assert(ws@ =~= seq![]); }
         return Some((ws, true));
     }
-    match enters(a, c, fs, st, svs, pl, to, j) {
+    match enters(a, c, fs, st, svs, Some(pl), to, j) {
         Some(ws) => {
             if !x_tidies(c, ds) { return None; }
             proof { lemma_call_ways(*c.m, *f, ds@, to, t, j, g, *old(a), fs@, *st, svs@, pl, *a, ws@); }
@@ -405,13 +405,13 @@ pub fn end_call(a: &mut Arena, c: &Dump, f: &Operand, ds: &Vec<Operand>, fs: &Ve
 }
 
 /// The one way in `ws` is a call of `insts[j]`.
-pub open spec fn one_step(m: MirCrate, j: usize, n1: Seq<Node>, fs: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: SPl, to: Option<usize>, n2: Seq<Node>, ws: Seq<Mw>) -> bool {
+pub open spec fn one_step(m: MirCrate, j: usize, n1: Seq<Node>, fs: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: Option<SPl>, to: Option<usize>, n2: Seq<Node>, ws: Seq<Mw>) -> bool {
     ws.len() == 1 && exists|bd: Body, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt| #[trigger] steps_in(m, j, bd, n1, fs, st, svs, pl, to, n2, cs, zs, z, ws[0])
 }
 
 /// The callee begins.
-fn enters(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, pl: SPl, to: Option<usize>, j: usize) -> (o: Option<Vec<Mw>>)
-    requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), svs_in(old(a).ns@, svs@), pl_in(old(a).ns@, pl), j < c.m.insts@.len(),
+pub fn enters(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, pl: Option<SPl>, to: Option<usize>, j: usize) -> (o: Option<Vec<Mw>>)
+    requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), svs_in(old(a).ns@, svs@), (pl matches Some(x) ==> pl_in(old(a).ns@, x)), j < c.m.insts@.len(),
     ensures final(a).wf(), ext(*old(a), *final(a)), o matches Some(ws) ==> mws_in(final(a).ns@, ws@) && one_step(*c.m, j, old(a).ns@, fs@, *st, svs@, pl, to, final(a).ns@, ws@),
 {
     hide(fit);
@@ -430,7 +430,7 @@ fn enters(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, pl: S
     let ghost cs0 = cs@;
     let z = st_copy(st);
     let ghost z0 = z;
-    let r = match push_call(z, j, cs, &zs, Some(pl), to) { Some(r) => r, None => return None };
+    let r = match push_call(z, j, cs, &zs, pl, to) { Some(r) => r, None => return None };
     if !few(&r) { return None; }
     let y = Mw { facts: crate::tv_seg::facts_clone(fs), st: r };
     let ghost y0 = y;
@@ -444,8 +444,8 @@ fn enters(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, pl: S
     Some(ws)
 }
 
-proof fn lemma_step_in(a0: Arena, a: Arena, st: SSt, z: SSt, fs: Seq<Fact>, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, pl: SPl, to: Option<usize>, r: SSt)
-    requires ext(a0, a), facts_in(a0.ns@, fs), st_in(a0.ns@, st), pl_in(a0.ns@, pl), st_like(st, z), forall|i: int| 0 <= i < cs.len() ==> cks_in(a.ns@, (#[trigger] cs[i])@), called(z, j, cs, zs, Some(pl), to, r),
+proof fn lemma_step_in(a0: Arena, a: Arena, st: SSt, z: SSt, fs: Seq<Fact>, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, pl: Option<SPl>, to: Option<usize>, r: SSt)
+    requires ext(a0, a), facts_in(a0.ns@, fs), st_in(a0.ns@, st), (pl matches Some(x) ==> pl_in(a0.ns@, x)), st_like(st, z), forall|i: int| 0 <= i < cs.len() ==> cks_in(a.ns@, (#[trigger] cs[i])@), called(z, j, cs, zs, pl, to, r),
     ensures st_in(a.ns@, r), facts_in(a.ns@, fs),
 {
     hide(called);
@@ -453,8 +453,8 @@ proof fn lemma_step_in(a0: Arena, a: Arena, st: SSt, z: SSt, fs: Seq<Fact>, j: u
     lemma_facts_ext(a0, a, fs);
     crate::ef_seg::lemma_st_ext(a0, a, arbitrary(), arbitrary(), st, arbitrary());
     lemma_like_in(a.ns@, st, z);
-    lemma_pl_in_ext(a0, a, pl);
-    lemma_called_in(a.ns@, z, j, cs, zs, Some(pl), to, r);
+    if let Some(x) = pl { lemma_pl_in_ext(a0, a, x); }
+    lemma_called_in(a.ns@, z, j, cs, zs, pl, to, r);
 }
 
 proof fn lemma_panic_ways(m: MirCrate, f: Operand, ds: Seq<Operand>, t: Ty, j: usize, g: Option<GenericArgs>, n1: Seq<Node>, f1: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: SPl)
@@ -474,7 +474,7 @@ proof fn lemma_panic_ways(m: MirCrate, f: Operand, ds: Seq<Operand>, t: Ty, j: u
 proof fn lemma_call_ways(m: MirCrate, f: Operand, ds: Seq<Operand>, to: Option<usize>, t: Ty, j: usize, g: Option<GenericArgs>, a1: Arena, f1: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: SPl, a2: Arena, ws: Seq<Mw>)
     requires
         names(m, f, t), goes_to(m, t, j as nat, g), ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), forall|i: int| 0 <= i < ds.len() ==> tidy(m, #[trigger] ds[i]),
-        one_step(m, j, a1.ns@, f1, st, svs, pl, to, a2.ns@, ws),
+        one_step(m, j, a1.ns@, f1, st, svs, Some(pl), to, a2.ns@, ws),
     ensures call_ways(m, f, ds, to, a1.ns@, f1, st, svs, pl, a2.ns@, ws, false),
 {
     hide(is_call);
@@ -482,7 +482,7 @@ proof fn lemma_call_ways(m: MirCrate, f: Operand, ds: Seq<Operand>, to: Option<u
     hide(goes_to);
     hide(tidy);
     hide(steps_in);
-    let (cb, cs, zs, z) = choose|bd: Body, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt| #[trigger] steps_in(m, j, bd, a1.ns@, f1, st, svs, pl, to, a2.ns@, cs, zs, z, ws[0]);
+    let (cb, cs, zs, z) = choose|bd: Body, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt| #[trigger] steps_in(m, j, bd, a1.ns@, f1, st, svs, Some(pl), to, a2.ns@, cs, zs, z, ws[0]);
     assert(ws =~= seq![ws[0]]);
     assert forall|w: Side, bd: Body, k: TerminatorKind, d: Place, n0: Seq<Node>, f0: Seq<Fact>|
         w.m == m && #[trigger] is_call(k, f, ds, d, to) && #[trigger] site_goes(w, bd, ds, d, n0, f0, st, a1.ns@, f1, svs, pl) implies term_goes(w, bd, k, n0, f0, st, a2.ns@, ws, false) by {

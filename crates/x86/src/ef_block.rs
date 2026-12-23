@@ -8,13 +8,13 @@ use crate::ef_assign::{of_place, place_of, thm_rval_deref, thm_rval_place, thm_s
 #[cfg(verus_keep_ghost)]
 use crate::ef_back::mir_rets;
 use crate::ef_callee::*;
+use crate::ef_drop::end_drop;
+#[cfg(verus_keep_ghost)]
+use crate::ef_drop::is_drop;
 use crate::ef_end::*;
 use crate::ef_end_call::end_call;
 #[cfg(verus_keep_ghost)]
 use crate::ef_end_call::call_ways;
-use crate::ef_end_drop::end_drop;
-#[cfg(verus_keep_ghost)]
-use crate::ef_end_drop::{drop_ways, is_drop};
 use crate::ef_end_ret::end_ret;
 use crate::ef_end_rets::end_rets;
 #[cfg(verus_keep_ghost)]
@@ -541,18 +541,20 @@ fn return_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &S
 }
 
 fn drop_x<R: Reads>(a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, d: &Place, to: usize, Ghost(t): Ghost<TerminatorKind>) -> (r: Option<(Vec<Mw>, bool)>)
-    requires old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), is_drop(t, *d, to),
+    requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), is_drop(t, *d, to),
     ensures final(a).wf(), ext(*old(a), *final(a)), tm_done(*c.m, *bd, t, old(a).ns@, fs@, *st, *final(a), r),
 {
     hide(is_drop);
     let ghost a0 = *a;
     let (f1, pl) = R::place_x(a, c, bd, fs, st, d)?;
-    proof { lemma_st_in(a0, *a, *st); }
-    let ws = end_drop(a, c, &f1, st, &pl, to)?;
+    let ghost a1 = *a;
+    proof { lemma_st_in(a0, a1, *st); }
+    let r = end_drop(a, c, &f1, st, &pl, to);
+    proof { lemma_ext_trans(a0, a1, *a); }
+    let ws = r?;
     proof {
         assert forall|w: Side| w.m == *c.m implies #[trigger] term_goes(w, *bd, t, a0.ns@, fs@, *st, a.ns@, ws@, false) by {
-            assert(place_goes(w, *bd, *d, a0.ns@, fs@, *st, a.ns@, f1@, pl));
-            assert(drop_ways(*c.m, a.ns@, f1@, *st, pl, to, ws@));
+            assert(place_goes(w, *bd, *d, a0.ns@, fs@, *st, a1.ns@, f1@, pl));
         }
     }
     Some((ws, false))
