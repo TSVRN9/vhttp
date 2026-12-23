@@ -267,7 +267,7 @@ proof fn lemma_all_ext(a1: Arena, a2: Arena, f1: Seq<Fact>, st: SSt, z: SSt, pl:
     hide(mir_ok);
     lemma_facts_ext(a1, a2, f1);
     lemma_mir_ext(a1, a2, st, b, v, p);
-    lemma_mir_like(a2.ns@, st, z, b, v, p);
+    crate::ef_end::lemma_mir_like(a2.ns@, st, z, b, v, p);
     lemma_pl_ext(a1, a2, v, b.q, pl, x);
 }
 
@@ -276,15 +276,6 @@ proof fn lemma_pl_ext(a: Arena, c: Arena, v: Vw, q: Rho, pl: SPl, x: Pl)
     ensures pl_ok(v, c.ns@, q, pl, x), pl_in(c.ns@, pl),
 {
     lemma_ext(a, c);
-}
-
-/// A copy of the state is as good.
-proof fn lemma_mir_like(ns: Seq<Node>, st: SSt, z: SSt, b: Bk, v: Vw, p: Pt)
-    requires st_like(st, z), mir_ok(ns, st, b, v, p),
-    ensures mir_ok(ns, z, b, v, p),
-{
-    hide(st_ok);
-    lemma_like(cx_of(b, v), ns, b.q, st, z, p.c);
 }
 
 /// A call that never comes back, of a function of the standard library that panics.

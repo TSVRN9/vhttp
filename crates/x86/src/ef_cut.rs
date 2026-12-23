@@ -352,6 +352,7 @@ proof fn lemma_differs(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Se
     requires ended(t, we, w, f, ns, facts, m, st, b, v, p), p.s.mem[y] != lmem(ns, b.q, st.log@)[y],
     ensures priv_at(b.q.may, b.lay, y) || (b.lent.contains(y) && !b.sees), on_stack(we, y), b.s0.wr.contains(y),
 {
+    hide(mir_ok);
     reveal(begun);
     reveal(stands);
     assert(mem_now(ns, b.q, b.lay, b.s0, m.log@, p.s));
