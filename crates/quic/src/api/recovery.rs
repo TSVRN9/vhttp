@@ -1586,6 +1586,11 @@ proof fn lemma_sat_rec_v0()
     }
 }
 
+/// `rec_init(0)` once the Initial and Handshake spaces were discarded (`rec_completed`).
+pub open spec fn sat_rec_done() -> SpecRecovery {
+    SpecRecovery { space_gen: seq![1, 1, 0], ..rec_init(0) }
+}
+
 pub proof fn lemma_sat_rec_chain()
     ensures
         rec_weight(sat_v1()) == rec_weight(sat_v2()),
@@ -1603,9 +1608,37 @@ pub proof fn lemma_sat_rec_chain()
         pump_report(sat_v2()) == Some((false, sat_rec())),
         rec_measure(sat_v3()) < rec_measure(sat_v2()),
         rec_inv(sat_v3()),
+        // RFC 9002 §6.2.2: the handshake's completion, from `rec_init(0)`.
+        rec_completed(rec_init(0), sat_rec_done(), true, true),
+        rec_measure(sat_rec_done()) == rec_measure(rec_init(0)),
+        rec_measure(sat_v1()) == rec_measure(sat_rec_done()),
+        burst_ok(sat_rec_done()),
 {
     lemma_sat_rec_v0();
     let v0 = rec_init(0);
+    let vd = sat_rec_done();
+    lemma_burst_open(vd);
+    assert(rec_completed(v0, vd, true, true)) by {
+        reveal(rec_completed);
+        let m = SpecRecovery { space_gen: seq![1, 0, 0], ..v0 };
+        let cc = |v: SpecRecovery, i: int| Map::new(
+            v.cc.dom(),
+            |q: PathId| SpecPathCc { bytes_in_flight: sub0(v.cc[q].bytes_in_flight, sb(v, i, q)), ..v.cc[q] },
+        );
+        assert(cc(v0, 0) =~= v0.cc);
+        assert(cc(m, 1) =~= m.cc);
+        assert forall|i: int| 0 <= i < 2 implies #[trigger] v0.space_bytes.update(i, Map::empty()) =~= v0.space_bytes by {
+            assert(v0.space_bytes[i] == Map::<PathId, u64>::empty());
+        }
+        assert forall|i: int| 0 <= i < 2 implies #[trigger] v0.loss_time.update(i, None) =~= v0.loss_time
+            && v0.last_sent.update(i, 0) =~= v0.last_sent && v0.probes_owed.update(i, 0) =~= v0.probes_owed
+            && v0.ack_only_last.update(i, None) =~= v0.ack_only_last && v0.mark_next.update(i, false) =~= v0.mark_next
+            && v0.space_count.update(i, 0) =~= v0.space_count by {}
+        assert(v0.space_gen.update(0, 1) =~= m.space_gen);
+        assert(m.space_gen.update(1, 1) =~= vd.space_gen);
+        assert(rec_discard_if(v0, m, PacketKind::Initial, 0, true));
+        assert(rec_discard_if(m, vd, PacketKind::Handshake, 0, true));
+    }
     assert(!lost_pending(v0));
     let v1 = sat_v1();
     assert(v1.cc.dom() =~= v0.cc.dom());
