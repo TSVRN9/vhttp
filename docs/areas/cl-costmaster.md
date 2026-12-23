@@ -45,14 +45,14 @@ Units: one per byte or slot read, copied or wiped; one per flat buffer freed; on
 
 Drops: none left in the turn. Every owner of values frees them on the Budget, and `cost_ctl` refuses any other
 (docs/rca/2026-12-22-owned-slots-leak.md; shell respond_g's three `.._give_their_memory_back` tests).
-Start-up: a run of `cost_ctl` from `Server::boot`, with no open row of its own. What `host::program` does before it and after the
-last turn is outside (sc-boot-outside).
+Start-up: a run of `cost_ctl` from `host::start`, `Server::boot`, `forget_files` and `refusal_line`, with no open row of its own.
+What `host::program` drops as it returns is outside (sc-boot-outside).
 Copies and fills of a length inside the standard library: the `open` rows of `tools/ct-driver/cost-rows.txt`
 (cat-C15-semantic-cost, cl-costcid's).
 
 ## Order
 
-0. `host::start` on the Budget and a root, and the program's end (sc-boot-outside).
+0. The program's end: what `host::program` still drops as it returns (sc-boot-outside).
 1. The per-byte rate: weigh an event by its frame, not by each byte (at the 64 KiB cap the rate still admits 35 * d^2).
 2. The steps a tick stands for: 30000 now (1000000 before). What holds it above 5000 is listed by running `ct-front ctl` with a
    lower `bound`: each is a round, or a stretch between two ticks, that wants a tick of its own.

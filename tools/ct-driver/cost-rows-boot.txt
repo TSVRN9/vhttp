@@ -4,5 +4,19 @@
 root shell::server::Server::boot
 # The operator's files forgotten, once it is done with them.
 root loader::load::forget_files
+# The files read and the socket made; the line that says why not.
+root shell::host::start::<os::Os>
+root shell::host::refusal_line
 # The drop of a list whose elements were taken out and freed one by one: its contract takes only an empty one.
 const byteq::drops::emptied
+# The path copied once, its length ticked first.
+bulk shell::sys::Rec::<os::Os>::open
+# One system call each, as in cost-rows.txt.
+const <os::Os as shell::sys::Sys>::read
+const <os::Os as shell::sys::Sys>::close_fd
+const <os::Os as shell::sys::Sys>::socket
+const <os::Os as shell::sys::Sys>::setsockopt
+const <os::Os as shell::sys::Sys>::bind
+const <os::Os as shell::sys::Sys>::sigaction
+const <os::Os as shell::sys::Sys>::sigblock
+const <os::Os as shell::sys::Sys>::signalfd
