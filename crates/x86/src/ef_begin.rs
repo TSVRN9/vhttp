@@ -1,5 +1,5 @@
 //! **Where the simulation begins** (docs/x86/calls.md §2.1, E0): for every entry of `rt_start` that `_start` makes there is a first pair, `ef_sim::starts_at`. Its
-//! MIR memory has the globals, the allocator's records and the locals of `rt_start`, one object in each stretch of 2^32 addresses from 2^57 on, but
+//! MIR memory has the globals, the allocator's records and the locals of `rt_start`, one object in each stretch of 2^20 addresses from 2^57 on, but
 //! for the records, which lie where the machine has them. Where in its stretch an object starts is the relation's to choose (`at`), for MIR and the
 //! machine must agree modulo 4096.
 #[cfg(verus_keep_ghost)]
@@ -44,10 +44,10 @@ verus! {
 
 pub spec const BASE: nat = 0x200_0000_0000_0000;
 
-pub spec const SLOT: nat = 0x1_0000_0000;
+pub spec const SLOT: nat = 0x10_0000;
 
-/// The most objects at the start.
-pub spec const MOST: nat = 0x1000_0000;
+/// The most objects beside the blocks of the heap: the globals, and the locals of every activation.
+pub spec const MOST: nat = 0x100_0000_0000;
 
 /// Object `k` starts at `at(k)` in its stretch.
 pub open spec fn slot(at: spec_fn(nat) -> nat, k: nat) -> nat { BASE + k * SLOT + at(k) }
@@ -63,7 +63,7 @@ pub open spec fn seats(m: MirCrate, b: Body, at: spec_fn(nat) -> nat) -> bool {
 }
 
 /// An object that fits wherever `seats` puts it.
-pub open spec fn small(n: nat, al: nat) -> bool { n <= 0x8000_0000 && al > 0 && 4096nat % al == 0 }
+pub open spec fn small(n: nat, al: nat) -> bool { n <= 0x8_0000 && al > 0 && 4096nat % al == 0 }
 
 /// **What the check of the body establishes**: `insts[i]` is of the form of `rt_start`, and its locals and the globals are of a size that fits.
 pub open spec fn begin_ok(m: MirCrate, t: Boot, i: nat) -> bool {
@@ -367,9 +367,9 @@ proof fn lemma_seat(at: spec_fn(nat) -> nat, k: nat, n: nat, al: nat)
     let (c, d) = (4096int / al as int, at(k) as int / al as int);
     vstd::arithmetic::div_mod::lemma_fundamental_div_mod(4096, al as int);
     vstd::arithmetic::div_mod::lemma_fundamental_div_mod(at(k) as int, al as int);
-    let v = 0x2000_0000_0000int + k * 0x10_0000;
+    let v = 0x2000_0000_0000int + k * 0x100;
     assert(slot(at, k) == 4096 * v + at(k)) by (nonlinear_arith)
-        requires slot(at, k) == 0x200_0000_0000_0000 + k * 0x1_0000_0000 + at(k), v == 0x2000_0000_0000int + k * 0x10_0000;
+        requires slot(at, k) == 0x200_0000_0000_0000 + k * 0x10_0000 + at(k), v == 0x2000_0000_0000int + k * 0x100;
     assert(slot(at, k) == (c * v + d) * al) by (nonlinear_arith) requires slot(at, k) == 4096 * v + at(k), 4096 == al * c, at(k) == al * d;
     vstd::arithmetic::div_mod::lemma_mod_multiples_basic(c * v + d, al as int);
 }
@@ -431,7 +431,7 @@ pub proof fn theorem_begin(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat)
 fn x_small(n: usize, al: u64) -> (r: bool)
     ensures r == small(n as nat, al as nat),
 {
-    n <= 0x8000_0000 && al > 0 && 4096 % al == 0
+    n <= 0x8_0000 && al > 0 && 4096 % al == 0
 }
 
 /// **The check that `insts[i]` can begin.**

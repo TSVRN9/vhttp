@@ -212,15 +212,11 @@ pub proof fn thm_st_dead(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SS
     reveal(stmt_goes);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_dead_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, b: Bk, v: Vw, p: Pt)
     requires died(st, r, n), mir_ok(ns, st, b, v, p), facts_ok(ns, b.q, f0),
     ensures exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::StorageDead(n)), ns, f0, r, b, p, ch1, v1, o),
 {
-    hide(mir_ok);
-    hide(st_ok);
-    hide(laid);
-    hide(crate::ef_place::sized);
-    hide(crate::ef_term::kept);
     lemma_not_rest(ns, st, b, v, p, n as int);
     lemma_have(ns, st, b, v, p);
     let (x, fr) = (cx_of(b, v), p.c.stk.last());
@@ -250,7 +246,7 @@ pub fn st_live(c: &Dump, bd: &Body, st: SSt, n: usize) -> (o: Option<SSt>)
     assert(st.obs@.len() <= usize::MAX) by { let l = st.obs.len(); }
     if n >= bd.locals.len() { return None; }
     let (z, al) = match x_szal(c, bd.locals[n].ty) { Some(p) => p, None => return None };
-    if z > 0x8000_0000 || al == 0 || 4096 % al != 0 { return None; }
+    if z > 0x8_0000 || al == 0 || 4096 % al != 0 { return None; }
     let r = match alive(st, n, z) { Some(r) => r, None => return None };
     proof {
         assert forall|w: Side, ns: Seq<Node>, f0: Seq<Fact>| w.m == *c.m implies #[trigger] stmt_goes(w, *bd, StatementKind::StorageLive(n), ns, f0, s0, ns, f0, r) by {
@@ -318,17 +314,11 @@ proof fn lemma_live_runs(w: Side, bd: Body, b: Bk, p: Pt, n: usize, z: usize, al
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_live_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, z: usize, al: nat, b: Bk, v: Vw, p: Pt)
     requires made(w, bd, st, r, n, z, al), mir_ok(ns, st, b, v, p), facts_ok(ns, b.q, f0),
     ensures exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::StorageLive(n)), ns, f0, r, b, p, ch1, v1, o),
 {
-    hide(mir_ok);
-    hide(st_ok);
-    hide(laid);
-    hide(crate::ef_place::sized);
-    hide(crate::ef_term::kept);
-    hide(live);
-    hide(grown);
     lemma_not_rest(ns, st, b, v, p, n as int);
     lemma_have(ns, st, b, v, p);
     lemma_live_runs(w, bd, b, p, n, z, al);

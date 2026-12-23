@@ -4,6 +4,8 @@
 //! may yet have to write it there: so the cut after a return (`Rets::r`) may begin with writes of MIR's.
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
+use crate::abi::ctx_of;
+#[cfg(verus_keep_ghost)]
 use crate::abi_pass::byte_of;
 use crate::ef_act::*;
 use crate::ef_cut::*;
@@ -14,6 +16,8 @@ use crate::ef_leaf::{lemma_bytes_kept, lemma_extent, ptrs_kept, whole_objs};
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use crate::ef_past::before;
 use crate::ef_seg::*;
 use crate::ef_sim::*;
 use crate::ef_state::*;
@@ -25,6 +29,8 @@ use crate::ef_wrote::lemma_own_same;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::{byte_rep, extent, is_block, mem_rep, ptr_rep, seen, within};
 use crate::eff_abi::{Known, Lie};
+#[cfg(verus_keep_ghost)]
+use crate::elf::loaded;
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
 use crate::mem_run::{code_in, Fix};
@@ -771,6 +777,27 @@ proof fn lemma_virt_to(kn: Known, mem: Mem, l: Lie, s: MState, s2: MState)
 
 // ---- how the caller's piece begins ----
 
+/// The chain below the caller.
+proof fn lemma_links_to(t: Tab, f: nat, b: Bk, acts: Seq<Act>, u: Up)
+    requires
+        chain(t, acts, me(f, b)), acts.len() > 0, act_ok(t, acts.last()), u == (Up { vs: u.vs, ..up_of(t, acts.last()) }),
+        forall|i: int| 0 <= i < V_CUT ==> #[trigger] u.vs[i] == acts.last().vs[i],
+    ensures chain(t, acts.drop_last(), u),
+{
+    let (a, dl, n) = (acts.last(), acts.drop_last(), acts.len() - 1);
+    reveal(chain);
+    assert(rooted(t, dl, u)) by {
+        reveal(rooted);
+        assert forall|i: int| 0 <= i < dl.len() implies since_ok(dl.take(i), (#[trigger] dl[i]).from) && dl[i].given == lent_of(t, dl.take(i)) by { assert(dl[i] == acts[i]); assert(dl.take(i) =~= acts.take(i)); }
+    }
+    assert forall|i: int| 0 <= i < dl.len() implies #[trigger] act_ok(t, dl[i]) && link(t, dl[i], above(t, dl, u, i)) by {
+        assert(dl[i] == acts[i]);
+        assert(act_ok(t, acts[i]));
+        assert(link(t, acts[i], above(t, acts, me(f, b), i)));
+        if i == n - 1 { lemma_link_up(t, acts[i], up_of(t, a), u); }
+    }
+}
+
 /// Those that wait below the caller.
 proof fn lemma_chain_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s), 
@@ -780,26 +807,14 @@ proof fn lemma_chain_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, s
         chain(t, dl, u) && waits(t, dl, u, b.kn, v1.mem, v1.l, c0.stk, s.mem) && all_stood(t, we, dl)
     }),
 {
-    let (a, b2, dl, c0, n) = (acts.last(), b_to(t, b, v1, acts, stk, s), acts.drop_last(), c_to(t, acts, b, v1.mem), acts.len() - 1);
+    let (a, b2, dl, c0) = (acts.last(), b_to(t, b, v1, acts, stk, s), acts.drop_last(), c_to(t, acts, b, v1.mem));
     let u = me(site(t, a).f as nat, b2);
     lemma_last_ok(t, we, f, b, v1, acts, stk, s);
     assert(a.vs.len() >= V_CUT && site(t, a).st.frs@.len() > 0) by { reveal(act_ok); }
     assert(b.low.len() == a.lo + site(t, a).st.frs@.len()) by { reveal(link); }
     assert(u == (Up { vs: b2.q.vars, ..up_of(t, a) }));
     assert forall|i: int| 0 <= i < V_CUT implies #[trigger] b2.q.vars[i] == a.vs[i] by {}
-    assert(chain(t, dl, u)) by {
-        reveal(chain);
-        assert(rooted(t, dl, u)) by {
-            reveal(rooted);
-            assert forall|i: int| 0 <= i < dl.len() implies since_ok(dl.take(i), (#[trigger] dl[i]).from) && dl[i].given == lent_of(t, dl.take(i)) by { assert(dl[i] == acts[i]); assert(dl.take(i) =~= acts.take(i)); }
-        }
-        assert forall|i: int| 0 <= i < dl.len() implies #[trigger] act_ok(t, dl[i]) && link(t, dl[i], above(t, dl, u, i)) by {
-            assert(dl[i] == acts[i]);
-            assert(act_ok(t, acts[i]));
-            assert(link(t, acts[i], above(t, acts, me(f, b), i)));
-            if i == n - 1 { lemma_link_up(t, acts[i], up_of(t, a), u); }
-        }
-    }
+    lemma_links_to(t, f, b, acts, u);
     assert(waits(t, dl, u, b.kn, v1.mem, v1.l, c0.stk, s.mem)) by {
         assert forall|i: int| 0 <= i < dl.len() implies {
             let x = #[trigger] dl[i];
@@ -892,6 +907,18 @@ proof fn lemma_heap_to(we: We, kn: Known, mem: Mem, l: Lie, s: MState, s2: MStat
     lemma_own_same(s, s2, kn.recs);
 }
 
+/// The image is still in place.
+proof fn lemma_image_to(we: We, b: Bk, b2: Bk)
+    requires
+        loaded(we.img, b.lay.base, b.s0), b.z.ctx == ctx_of(we.img, b.lay), b2.lay.base == b.lay.base, b2.lay.fs == b.lay.fs, b2.z.ctx == b.z.ctx, b2.s0.mem.dom() == b.s0.mem.dom(),
+        b2.s0.wr == b.s0.wr, forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] b2.s0.mem[x] == b.s0.mem[x],
+    ensures loaded(we.img, b2.lay.base, b2.s0), b2.z.ctx == ctx_of(we.img, b2.lay),
+{
+    hide(crate::elf::stays_w);
+    hide(crate::elf::rel_byte);
+    hide(crate::elf::file_byte);
+}
+
 /// The caller's own stack and area.
 proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s), b.z.rsp0 + 8 <= u64::MAX, b.z.ctx.fs == b.lay.fs,
@@ -912,6 +939,8 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
         assert(stk[i].locs[x] < a.from);
     }
     if b.l0.heap { lemma_heap_to(we, b.kn, v1.mem, v1.l, s, b2.s0); }
+    assert(b.lay.base == a.lay.base && b.lay.fs == a.lay.fs) by { reveal(link); }
+    lemma_image_to(we, b, b2);
 }
 
 proof fn lemma_gone_base(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
@@ -919,6 +948,15 @@ proof fn lemma_gone_base(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, 
     ensures v1.kn == b.kn, acts.last().lo <= stk.len(), acts.len() > 0,
 {
     lemma_low_to(t, we, f, b, v1, acts, stk, s);
+}
+
+/// All of the stack is below its top.
+proof fn lemma_under_top(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
+    requires gone(t, we, f, b, v1, acts, stk, s),
+    ensures ({ let b2 = b_to(t, b, v1, acts, stk, s); b2.lay.rsp <= b2.z.rsp0 && forall|i: int| 0 <= i < acts.drop_last().len() ==> (#[trigger] acts.drop_last()[i]).lay.rsp <= b2.z.rsp0 }),
+{
+    reveal(stands);
+    assert forall|i: int| 0 <= i < acts.len() implies (#[trigger] acts[i]).lay.rsp <= b.z.rsp0 by { assert(stood(t, we, acts, i)); }
 }
 
 /// **The caller's piece begins as any does.**
@@ -936,6 +974,7 @@ proof fn lemma_begun_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, s
     lemma_low_to(t, we, f, b, v1, acts, stk, s);
     lemma_gone_base(t, we, f, b, v1, acts, stk, s);
     assert(forall|j: int| 0 <= j < hs.len() ==> (#[trigger] hs[j]).n <= hs[j].off) by { reveal(act_ok); }
+    lemma_under_top(t, we, f, b, v1, acts, stk, s);
     assert(starts(t, dl, me(fa, b2), hs, b2, c0.stk));
     reveal(begun);
 }
@@ -962,11 +1001,11 @@ proof fn lemma_regs_kept(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: 
 
 /// The machine wrote only what it may.
 proof fn lemma_unwritten(t: Tab, we: We, f: nat, b: Bk, mm: Map<u64, u8>)
-    requires footing(t, we, f, b), wrote(b, mm), may_ok(b.q.may, b.lay, b.s0),
+    requires footing(t, we, f, b), same_off(b.q.gs, b.q.may, b.lay, b.s0, mm), may_ok(b.q.may, b.lay, b.s0),
     ensures forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] mm[x] == b.s0.mem[x],
 {
     reveal(stands);
-    assert forall|x: u64| !b.s0.wr.contains(x) implies #[trigger] mm[x] == b.s0.mem[x] by { if own(b.lay, x) { assert(we.floor <= x < we.top); } }
+    assert forall|x: u64| !b.s0.wr.contains(x) implies #[trigger] mm[x] == b.s0.mem[x] by { if own(b.lay, x) { assert(we.floor <= x < we.top); } assert(!xset(b.q.gs, b.s0, x)); }
 }
 
 proof fn lemma_some_wait(t: Tab, we: We, f: nat, b: Bk, acts: Seq<Act>, stk: Seq<EFr>)
@@ -992,6 +1031,7 @@ proof fn lemma_gone(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<F
     lemma_mem_next(t, we, w, f, ns, facts, m, st, b, v, p, p.s);
     lemma_left(ns, st, b, v, p);
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
+    assert(same_off(b.q.gs, b.q.may, b.lay, b.s0, p.s.mem));
     lemma_unwritten(t, we, f, b, p.s.mem);
     thm_chain(t, acts, me(f, b), hs, b, stk, v1, p.c.stk, p.s.mem);
     lemma_deep_next(t, we, f, b, v1);

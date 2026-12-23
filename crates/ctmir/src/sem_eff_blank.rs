@@ -133,6 +133,7 @@ proof fn lemma_rdiscr(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, pl: Pl, dt: Ty)
     ensures rdiscr(m, e, mem, pl, dt) == rdiscr(m, alt(e, u), mem, pl, dt),
 {
     hide(pl_active);
+    reveal(clean_at);
     lemma_active(m, e, u, mem, pl);
 }
 

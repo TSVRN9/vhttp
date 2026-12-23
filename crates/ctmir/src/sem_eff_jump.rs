@@ -6,9 +6,13 @@ use crate::sem::find_from;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff::*;
 #[cfg(verus_keep_ghost)]
+use crate::sem_eff_leaf::{leaf, leaf_of};
+#[cfg(verus_keep_ghost)]
 use crate::sem_eff_ev::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_run::*;
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff_ty::int_val;
 use vstd::prelude::*;
 
 verus! {
@@ -79,6 +83,46 @@ pub proof fn lemma_none(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr
     hide(place);
     hide(oper);
     hide(opers);
+}
+
+/// The statements that do nothing.
+pub open spec fn idle(k: StatementKind) -> bool {
+    k is FakeRead || k is PlaceMention || k is AscribeUserType || k is Coverage || k is ConstEvalCounter || k is Nop
+}
+
+pub proof fn lemma_idle(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, k: StatementKind)
+    requires idle(k),
+    ensures stmt(m, e, b, mem, fr, k) == Ok::<(Mem, EFr), Er>((mem, fr)),
+{
+}
+
+/// `Assume` is undefined unless its operand is 1.
+pub proof fn lemma_assume(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, d: Operand)
+    ensures stmt(m, e, b, mem, fr, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d))) == match oper(m, e, b, mem, fr, d) {
+        Ok(v) => if int_val(v.bs) == Ok::<u128, Er>(1) { Ok::<(Mem, EFr), Er>((mem, fr)) } else { Err(Er::Ub(Uk::Unreachable)) }, Err(r) => Err(r) },
+{
+    hide(oper);
+}
+
+/// A call of a function with a body, on arguments that fit its parameters, as `args` has them.
+pub proof fn lemma_call_body(m: MirCrate, e: EEnv, c: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>, b: Body, args: Seq<Seq<AB>>)
+    requires
+        !e.strict, t.j < m.insts@.len(), ({ let x = m.insts@[t.j as int]; (x.kind is Item || x.kind is Shim) && x.body == Some(b) && leaf_of(x) is None && !(panics(x) && next is None) }),
+        params(m, b, t.vs) matches Ok(ps) && ps.len() == b.arg_count && b.arg_count < b.locals@.len() && param_bytes(m, b, ps, ps.len()) == Ok::<Seq<Seq<AB>>, Er>(args),
+    ensures
+        call(m, e, c, mem, fr, t, dest, next) == match new_locals(m, e, mem, b, args, b.locals@.len()) {
+            Ok((m1, locs)) => St::Go(Cfg { mem: m1, stk: c.stk.update(c.stk.len() - 1, fr).push(EFr { inst: t.j, bb: 0, locs, muts: muts_of(m, b, params(m, b, t.vs)->Ok_0), dest, next }), io: c.io }),
+            Err(r) => stop(c, r),
+        },
+{
+    hide(leaf);
+    hide(leaf_of);
+    hide(panics);
+    hide(params);
+    hide(param_bytes);
+    hide(new_locals);
+    hide(muts_of);
+    hide(set);
 }
 
 proof fn lemma_call_top(m: MirCrate, e: EEnv, c: Cfg, d: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>)

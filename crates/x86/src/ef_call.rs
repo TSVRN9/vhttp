@@ -238,6 +238,9 @@ proof fn lemma_act_slots(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
     ensures ({ let a = act_of(x, ns, st, b, v); forall|i: int| 0 <= i < site(t, a).m.stk@.len() ==> slot_apart(t, a, #[trigger] site(t, a).m.stk@[i]) }),
 {
+    hide(parts);
+    hide(mir_ok);
+    hide(footing);
     let a = act_of(x, ns, st, b, v);
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
     lemma_area(t, we, c, x, ns, m, st, b, v, p);

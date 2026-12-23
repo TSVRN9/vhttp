@@ -136,8 +136,10 @@ proof fn lemma_rref(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, shared: bool, dt: Ty
 proof fn lemma_rdiscr(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, dt: Ty)
     ensures le(rdiscr(m, e, mem, pl, dt), rdiscr(m, lax(e), mem, pl, dt)),
 {
-    hide(pl_active);
+    hide(pl_active); hide(load);
+    reveal(clean_at);
     lemma_active(m, e, mem, pl);
+    if let Some((n, al)) = szal(m, pl.ty) { lemma_load(e, mem, pl.p, n, al); if pl_active(m, e, mem, pl) is Ok { assert(load(e.strict, mem, pl.p, n, al) is Ok) by { reveal(pl_active); } } }
 }
 
 proof fn lemma_rcast(m: MirCrate, e: EEnv, ck: CastKind, x: EV, to: Ty)
