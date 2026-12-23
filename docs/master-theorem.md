@@ -111,9 +111,8 @@ not), **missing**.
 Each is a question for its area: change the code, or show that the RFC allows it and say so in the statement.
 
 - `tls_step` allows an internal error at any step (C2).
-- The loss of a datagram that only probes a path leaves the window alone (`path_datagram`); `cc` halves it, as RFC 9002
-  §7.3.2 has it (B7).
-- Persistent congestion is judged per space (`ptol-pc-spaces`); `persistent_loss` judges over all spaces (B8).
+- Recovery's slot of a forgotten path keeps the bytes in flight of its packets until they are detected, so a new path in it may
+  be held back by them when `may_go` says it has room (E2, B7).
 - A packet that arrived before its keys may be dropped. The statement asks only for packets whose keys are held on arrival
   (E4).
 - `broken`'s `CONNECTION_ID_LIMIT_ERROR` and its rule on one sequence number for two IDs read the received frames only (D1).

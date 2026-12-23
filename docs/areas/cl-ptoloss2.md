@@ -18,7 +18,8 @@ run here, not a fact about one step.
 | 6 | C3 | `log_crypto` lifted to the shell's run | |
 | 7a | B6 to B8 at the top | The histories, their validity and the clock (never past the call's time) through every call of `quictls` (`qsg/recs.rs`) | done |
 | 7b | B6 to B8 at the top | For every life of the shell's run a recovery history whose sends are the life's packets in flight, in order, beside `wrote.rs` (`recs.rs`'s `acts_rec`, in `lives_told`) | done |
-| 7c | B6 to B8 at the top | The statement's changes below, and `act_ok`'s recovery claims from 7b | next |
+| 7c | B6 to B8 at the top | The statement's changes (below) | done |
+| 7d | B6 to B8 at the top | The recovery acts of each unit, made from its steps (7b), and `act_ok`'s claims for them; needs the lives' Opened acts | next |
 | 8 | sc-cf-stateless-reset | The server answers a short header no connection owns with a Stateless Reset (`rfc_reset_answer`); the token is HMAC of the connection ID under one static key (§10.3.2) | done; open: sc-reset-restart, sc-reset-cid-reuse, sc-reset-foreign-id |
 | 9 | bind-maxconns, cat-C10 | Tables grow only on a gated packet; the closes of §5.2.2 and §8.1.2 | |
 | 10 | req-12 | Its transport rows (§5.1.1 routing, §14) | |
@@ -40,14 +41,17 @@ run here, not a fact about one step.
   statement says so: `tokens_ok` and `fresh_ok` ask for the key's token, and `stateless_reset` is the third datagram a server
   sends without a connection. Only the connection IDs are draws.
 
-## For cl-live (the master theorem's statement)
+## Choices in the master statement (7c)
 
-- A packet is detected lost at one point and its record is processed later (the pump), so `lost_ok` should hold at detection.
-- `lost_ok` reads the packet's own path; the server uses the active path's threshold for the whole space.
-- `sent_allowed` should count the packets in flight, not the datagram's length: a datagram of ACKs alone is outside the
-  window (RFC 9002 §7, §2's "in flight").
-- A packet given up to make room for a probe needs a ground: RFC 9002 §6.2.4 lets a PTO mark packets in flight as lost.
-- An acknowledged packet that carried only ACK frames has no record, so `Act::Acked` must come from the ACK, not the record.
-- `ld_fold.rs` gives B7's folds: put `Act::Acked` and `Act::Lost` where the pump declares the packet, and `cc` is `window_run`.
-  `lost_ok` must then accept a ground that held at detection: the RTT estimate may have grown since.
-- `pto_count` stops at 64 doublings, past every time a u64 clock holds.
+- Detection and accounting are two acts. `Acked` and `Lost` are what a packet's ACK frames decide (`fate`: RFC 9002 A.7, frame by
+  frame), or the timer; `Counted` is the controller taking the packet. A packet is in flight until it is counted, which holds the
+  window back at least as long as B.2 does, and nothing but a probe goes out while a loss is not counted (`losses_counted`).
+- `fate` leaves no choice to the witness: an ACK's effects are computed from the history, and `settled` has them done before
+  the next packet, clock read or send.
+- Only packets in flight are tracked (RFC 9002 A.1), so an ACK of an ACK-only packet does nothing.
+- The time threshold is the estimate of the path the connection is on, for every packet of a space, as each ACK frame's own
+  sample leaves it. The timer is the one set when an ACK was last news in the space (`loss_wait`).
+- `Dropped`: a path never validated may be forgotten when the table is full. Its window, estimate and challenge start again.
+- An ACK-only datagram acknowledges something new (mastercheck's MM-78), and the window counts the packets in flight, not the
+  datagram.
+- `lost_ok`'s third ground is RFC 9002 §6.2.4: a packet may be marked lost while a probe is owed (part of MM-69).

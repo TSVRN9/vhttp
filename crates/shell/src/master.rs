@@ -89,15 +89,19 @@ pub enum Act {
     Read { id: u64, n: nat, fin: bool },
     /// The response to the request on stream `id` is written: from here on it is what we have to send there.
     Reply { id: u64 },
-    /// Packet `pn` of `k` is counted acknowledged; `grow`: the window may grow by it (RFC 9002 §7.8 forbids it when the
-    /// window was not in use).
-    Acked { k: PacketKind, pn: u64, grow: bool },
+    /// Packet `pn` of `k` is found acknowledged by the packet just opened.
+    Acked { k: PacketKind, pn: u64 },
     /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1).
     Lost { k: PacketKind, pn: u64 },
+    /// The congestion controller takes packet `pn` of `k`, acknowledged or lost: it is no longer in flight. `grow`: the
+    /// window may grow by it (RFC 9002 §7.8 forbids it when the window was not in use).
+    Counted { k: PacketKind, pn: u64, grow: bool },
     /// The probe timeout of `k` expired (RFC 9002 §6.2).
     Pto { k: PacketKind },
     /// Persistent congestion on the path to `to` (RFC 9002 §7.6).
     Persist { to: Addr },
+    /// The path to `to`, never validated, is forgotten to make room for another.
+    Dropped { to: Addr },
     /// The datagram `h[at]`, with the key generation of each packet.
     Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
     /// The datagram `h[at]` is the client's stateless reset (RFC 9000 §10.3.1).
@@ -132,6 +136,8 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         _ => false,
     }
     &&& a.len() > 0 ==> !(a.last() is Gone)
+    // what a packet's ACK frames decide is decided before anything else happens
+    &&& x is Tick || x is Opened || x is Sent ==> settled(h, cfg, l, a) || ending(h, cfg, l, a)
     &&& match x {
         Act::Tick { at } => 0 <= at < h.len() && h[at] is Clock,
         Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
@@ -141,11 +147,14 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
         Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && l.out.contains_key(id),
-        Act::Acked { k, pn, grow } => find_pkt(pkts(h, a), k, pn) is Some && !is_acked(a, k, pn) && ack_got(h, a, k, pn) && (grow
-            ==> window_used(h, cfg, l, a, k, pn)),
+        Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
+            == Some(false),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
+        Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
+            && window_used(h, cfg, l, a, k, pn)),
+        Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
         Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && !shut_in(h, cfg, l, a),
-        Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, j),
+        Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
         Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
         Act::Gone => gone_ok(h, cfg, l, a),

@@ -273,7 +273,7 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
         //# connection with a connection error of type AEAD_LIMIT_REACHED before
         //# reaching a state where key updates are not possible.
         &&& sealed(a, PacketKind::OneRtt, gen_sent(a)) >= ku_close_at()
-        &&& !(hs_complete(h, cfg, l, a) && gen_acked(a, gen_sent(a)))
+        &&& !(hs_complete(h, cfg, l, a) && gen_acked(h, a, gen_sent(a)))
     })
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
     //# An
@@ -528,7 +528,7 @@ pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> boo
 
 /// The packets of `k` sent with a number past every acknowledged one.
 pub open spec fn sent_since_ack(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> nat {
-    pkts(h, a).filter(|x: Pkt| x.k == k && forall|n: u64| #[trigger] is_acked(a, k, n) ==> n < x.pn).len()
+    pkts(h, a).filter(|x: Pkt| x.k == k && !(top_named(frames_in(h, a), k) matches Some(n) && n >= x.pn)).len()
 }
 
 /// Something received must end the connection.

@@ -215,21 +215,6 @@ pub open spec fn is_seq(g: Seq<Fr>, a: Seq<Act>, q: u64, c: Seq<u8>) -> bool {
         && seq == q && cid == c)
 }
 
-/// The largest packet number of `k` acknowledged.
-pub open spec fn top_acked(a: Seq<Act>, k: PacketKind) -> Option<u64>
-    decreases a.len(),
-{
-    if a.len() == 0 {
-        None
-    } else {
-        let r = top_acked(a.drop_last(), k);
-        match a.last() {
-            Act::Acked { k: j, pn, .. } if j == k && !(r matches Some(m) && m >= pn) => Some(pn),
-            _ => r,
-        }
-    }
-}
-
 /// Packet `j` of `ps` is well-formed and may be sent.
 pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>,
     gens: Seq<nat>, j: int) -> bool {
@@ -241,7 +226,7 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# sender MUST use a packet number size able to represent more than
     //# twice as large a range as the difference between the largest
     //# acknowledged packet number and the packet number being sent.
-    &&& pn_len_ok(p.pn, top_acked(a, p.kind), p.pn_len as nat)
+    &&& pn_len_ok(p.pn, top_named(frames_in(h, a), p.kind), p.pn_len as nat)
     // the keys are ones the client has, or gets from the handshake bytes sent before
     &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !discarded(h, cfg, l, a, p.kind)
     &&& gen_ok(h, cfg, l, a, p, gens[j])
@@ -314,10 +299,10 @@ pub open spec fn gen_got(a: Seq<Act>) -> nat
 }
 
 /// A packet sent with key generation `n` is acknowledged.
-pub open spec fn gen_acked(a: Seq<Act>, n: nat) -> bool {
+pub open spec fn gen_acked(h: Seq<Ev>, a: Seq<Act>, n: nat) -> bool {
     exists|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
         0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt
-            && a[i]->Sent_gens[j] == n && is_acked(a, PacketKind::OneRtt, a[i]->Sent_ps[j].pn)
+            && a[i]->Sent_gens[j] == n && ack_got(h, a, PacketKind::OneRtt, a[i]->Sent_ps[j].pn)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
@@ -329,7 +314,7 @@ pub open spec fn gen_acked(a: Seq<Act>, n: nat) -> bool {
 pub open spec fn gen_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat) -> bool {
     p.kind is OneRtt ==> {
         let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
-        g == n || g == n + 1 && hs_complete(h, cfg, l, a) && gen_acked(a, n)
+        g == n || g == n + 1 && hs_complete(h, cfg, l, a) && gen_acked(h, a, n)
     }
 }
 
@@ -376,10 +361,10 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (see Appendix B.2) to be larger than the congestion window, unless
     //# the packet is sent on a PTO timer expiration (see Section 6.2) or
     //# when entering recovery (see Section 7.3.2).
-    &&& counts ==> flight_bytes(h, cfg, l, a, to) + d.len() <= cc(h, a, to).cwnd || probes(h, a) > 0 && some
+    &&& counts ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && some
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    &&& counts ==> burst(h, a, false) + d.len() <= BURST || probes(h, a) > 0 && some
+    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && some
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
     //# All probe packets sent on a PTO MUST be ack-eliciting.
     // so what a PTO lets past the window and the burst limit is (`some`)
@@ -387,7 +372,10 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
     //# non-ack-eliciting packet, even if there are packet gaps that precede
     //# the received packet.
-    &&& some || ends || exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i)
+    // so it acknowledges something new
+    &&& some || ends || exists|i: int, j: int, n: int| #![trigger unacked(h, cfg, l, a, i), ps[j].frames[n]]
+        0 <= i < a.len() && unacked(h, cfg, l, a, i) && 0 <= j < ps.len() && ps[j].kind == a[i]->Opened_p.kind && 0 <= n < ps[j].frames.len()
+            && (ps[j].frames[n] matches SpecFrame::Ack(x) && ack_contains(x, a[i]->Opened_p.pn))
     // D: once it is ending, only its close, and at most one if the client closed (RFC 9000 §10.2.2)
     &&& ends ==> forall|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose
