@@ -154,6 +154,7 @@ pub proof fn lemma_mir_back(a: Arena, c: Arena, st: SSt, b: Bk, v: Vw, p: Pt)
     ensures mir_ok(c.ns@, st, b, v, p) == mir_ok(a.ns@, st, b, v, p),
 {
     lemma_st_ext(a, c, cx_of(b, v), b.q, st, p.c);
+    crate::ef_told::lemma_own_ext(a, c, v, p.ch.nu, b.q, st.obs@);
 }
 
 pub proof fn lemma_pl_same(a: Arena, c: Arena, v: Vw, q: Rho, d: SPl, pl: Pl)

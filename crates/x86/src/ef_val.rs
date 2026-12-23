@@ -251,8 +251,8 @@ proof fn lemma_told_ext(a: Arena, b: Arena, cs: Seq<Ck>)
 }
 
 pub proof fn lemma_told_ext1(a: Arena, b: Arena, q: Rho, cs: Seq<Ck>, g: Told, o: int)
-    requires ext(a, b), cks_in(a.ns@, cs), tells(a.ns@, q, cs, g, o),
-    ensures tells(b.ns@, q, cs, g, o),
+    requires ext(a, b), cks_in(a.ns@, cs),
+    ensures tells(b.ns@, q, cs, g, o) == tells(a.ns@, q, cs, g, o),
     decreases cs.len(),
 {
     if cs.len() > 0 {
