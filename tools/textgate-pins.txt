@@ -69,18 +69,6 @@ attr crates/crypto/src/rsa.rs # [ cfg ( test ) ]
 mod crates/crypto/src/rsa.rs tests {
 attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
 attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
-attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
 attr crates/ctasm/src/lib.rs # [ cfg ( not ( target_pointer_width = "64" ) ) ]
 mod crates/ctasm/src/lib.rs pub isa ;
 mod crates/ctasm/src/lib.rs pub elf ;
@@ -119,6 +107,7 @@ mod crates/ctasm/src/lib.rs pub seed_wit ;
 mod crates/ctasm/src/lib.rs pub taint ;
 mod crates/ctasm/src/lib.rs pub gdom ;
 mod crates/ctasm/src/lib.rs pub gdom_arith ;
+mod crates/ctasm/src/lib.rs pub gdom_bor ;
 mod crates/ctasm/src/lib.rs pub gdom_cert ;
 mod crates/ctasm/src/lib.rs pub gdom_edge ;
 mod crates/ctasm/src/lib.rs pub gdom_edge_and ;
