@@ -73,6 +73,12 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         && !(closed_by_us(h, a) is Some) {
         crate::critic::drops::lemma_stop_without_goaway(h, cfg, l, a);
     }
+    if n.1 % 4 == 2 && high_all(frames_in(h, a)) < max_data(kept_out(h, a), cfg.params@.initial_max_data) {
+        crate::critic::drops::lemma_uni_credit_never(h, cfg, l, a, n.1);
+    }
+    if cfg.params@.initial_max_streams_uni < 3 && tp_ok(h, cfg, l, p.scid) {
+        crate::critic::drops::lemma_no_uni_streams(h, cfg, l, p.scid);
+    }
     crate::critic::acts::lemma_act_findings(h, cfg, l, l.acts[0], at.0, Seq::empty().push(p), Seq::empty().push(0));
 }
 

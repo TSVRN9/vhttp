@@ -15,6 +15,8 @@ use quic::datagram::{SpecOutPacket, SpecPlain};
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::tp::rfc_transport_params;
 
 verus! {
 
@@ -236,6 +238,37 @@ pub proof fn lemma_stop_without_goaway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         !(closed_by_us(h, a) is Some),
     ensures
         close_ok(h, cfg, l, a, PacketKind::OneRtt, true, h3::codes::H3_NO_ERROR),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.2
+//# Therefore, a receiver MUST NOT wait for a
+//# STREAM_DATA_BLOCKED or DATA_BLOCKED frame before sending a
+//# MAX_STREAM_DATA or MAX_DATA frame; doing so could result in the
+//# sender being blocked for the rest of the connection.
+/// MM-71: the client's control stream and its QPACK streams may fill their window and get no more, for ever: credit on a stream is
+/// owed for request streams alone.
+pub proof fn lemma_uni_credit_never(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        id % 4 == 2,
+        high_all(frames_in(h, a)) < max_data(kept_out(h, a), cfg.params@.initial_max_data),
+    ensures
+        !owes_credit(h, cfg, l, a, id),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
+//# Therefore, the transport parameters sent by both clients
+//# and servers MUST allow the peer to create at least three
+//# unidirectional streams.
+/// MM-72: the parameters sent are the configuration's, and no clause asks anything of those: with no unidirectional stream allowed,
+/// no client can open its control stream.
+pub proof fn lemma_no_uni_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, scid: Seq<u8>)
+    requires
+        cfg.params@.initial_max_streams_uni < 3,
+        tp_ok(h, cfg, l, scid),
+    ensures
+        rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_max_streams_uni < 3,
 {
 }
 
