@@ -4,6 +4,8 @@
 //! An activation of the machine is one or more of MIR, those that LLVM inlined. The machine's frames lie one after the other: from the `rsp` of the call up to the return address
 //! of the code that waits (`zone`). A function writes to its own frame, to what others may see, and to the area lent to it for its result; so `thm_chain`: what a piece does leaves
 //! the waiting ones as they were.
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::{lemma_owned, owned};
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::byte_of;
@@ -125,7 +127,7 @@ pub open spec fn vw(kn: Known, mem: Mem, l: Lie, a: Act) -> Vw { Vw { kn, mem, l
 pub open spec fn act_mir(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>) -> bool {
     let (c, v, q) = (site(t, a), vw(kn, mem, l, a), q_of(a.vs));
     &&& forall|i: int| 0 <= i < c.st.frs@.len() ==> a.lo + i < stk.len() && fr_ok(v, c.a.ns@, q, #[trigger] c.st.frs@[i], stk[a.lo + i])
-    &&& obs_ok(v, c.a.ns@, q, c.st.obs@)
+    &&& obs_ok(v, c.a.ns@, q, c.st.obs@) && owned(v)
     &&& a.lo + c.st.frs@.len() < stk.len()
     &&& forall|i: int, x: int| 0 <= i < a.lo && 0 <= x < stk[i].locs.len() ==> #[trigger] stk[i].locs[x] < a.from
 }
@@ -355,7 +357,7 @@ pub proof fn lemma_pl_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, d: SPl, p: Pl)
 /// Its private objects are where they were.
 proof fn lemma_obs_at(b: Bk, v: Vw, acts: Seq<Act>, i: int)
     requires calm(b, v), b.rest == rest_of(acts), 0 <= i < acts.len(),
-    ensures forall|j: int| 0 <= j < acts[i].ob.len() ==> (#[trigger] acts[i].ob[j]) < b.mem0.objs.len() && v.mem.objs[acts[i].ob[j] as int] == b.mem0.objs[acts[i].ob[j] as int]
+    ensures forall|j: int| 0 <= j < acts[i].ob.len() ==> acts[i].ob.contains(acts[i].ob[j]) && (#[trigger] acts[i].ob[j]) < b.mem0.objs.len() && v.mem.objs[acts[i].ob[j] as int] == b.mem0.objs[acts[i].ob[j] as int]
         && b.mem0.objs.len() <= v.mem.objs.len() && private(v.mem, v.l, acts[i].ob[j]),
 {
     assert forall|j: int| 0 <= j < acts[i].ob.len() implies b.rest.contains(#[trigger] acts[i].ob[j]) by { assert(acts[i].ob.contains(acts[i].ob[j])); }
@@ -388,6 +390,7 @@ proof fn lemma_mir_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
         }
         if let (Some(d), Some(p)) = (s.dest, f.dest) { if !s.out { lemma_pl_view(v0, v1, ns, q, d, p); } }
     }
+    lemma_owned(v0, v1);
     assert(obs_ok(v1, ns, q, c.st.obs@)) by {
         assert forall|j: int| 0 <= j < c.st.obs@.len() implies private(v1.mem, v1.l, #[trigger] v1.ob[j]) && c.st.obs@[j].live == v1.mem.objs[v1.ob[j] as int].live
             && (c.st.obs@[j].live ==> cks_ok(v1, ns, q, c.st.obs@[j].cs@, v1.mem.objs[v1.ob[j] as int].bytes)) by {

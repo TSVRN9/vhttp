@@ -1,6 +1,8 @@
 //! **A call** (docs/x86/calls.md §2.4): a piece ends at the entry of a function that the code called. CALL is a step of the machine like any other (`tv_step_call::sym_call`), and so
 //! is MIR's call, which puts an activation on the stack. The end of the piece is then a pair of two states: that of the caller, which waits from now on (`Site`), and that of the
 //! callee's entry (`Stop`). The mark of `SSt` divides MIR's activations and private objects into theirs.
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::lemma_owned;
 use crate::abi::Layout;
 use crate::ef_act::*;
 use crate::ef_cut::*;
@@ -213,8 +215,20 @@ proof fn lemma_area(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
         &&& t.funs[c.f as int].area matches Some(k) ==> tv(t, a, site(t, a).area) == ar && area_right(fun(t, a), x, b, ar, k)
     }),
 {
+    hide(mir_ok);
+    hide(msim);
+    hide(crate::elf::loaded);
+    hide(texts);
+    hide(deep);
+    hide(may_has);
+    hide(mem_rep);
+    hide(area_right);
+    hide(area_in);
+    hide(area_at);
+    hide(fun_ok);
     lemma_area_parts(t, c, x, ns, m, st, b.q);
     reveal(stands);
+    assert(t.funs[t.sites[x.t as int].f as int].g.stk <= t.funs[t.sites[x.t as int].f as int].need) by { reveal(fun_ok); }
     if let Some(k) = t.funs[c.f as int].area { lemma_area_in(t.funs[t.sites[x.t as int].f as int], x, b, val(ns, b.q, m.g@[7]), k); }
 }
 
@@ -290,6 +304,7 @@ proof fn lemma_act_mir(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
         lemma_fr_next(v, x.ps@, sa, r1, r1, s.st.frs@[i], ns, b.q, st.frs@[i], p.c.stk[lo + i]);
     }
     lemma_obs_next(v, x.ps@, sa, r1, r1, s.st, ns, b.q, st);
+    lemma_owned(v, v_next(v, x.ps@));
     assert(fr_ok(v, ns, b.q, st.frs@[n], p.c.stk[lo + n]));
 }
 
@@ -678,6 +693,7 @@ proof fn lemma_calm_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     let (b2, v2, a) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), act_of(x, ns, st, b, v));
     let o = st.mark.1 as int;
     assert forall|i: int| 0 <= i < v2.ob.len() implies #[trigger] v2.ob[i] >= b2.since && v.ob.contains(v2.ob[i]) by { assert(v2.ob[i] == v.ob[x.ps2@[i] as int] && x.ps2@[i] >= o); }
+    lemma_owned(v, v2);
     assert forall|k: nat| #[trigger] b2.rest.contains(k) implies k < v.mem.objs.len() && private(v.mem, v.l, k) && !v2.ob.contains(k) by {
         if a.ob.contains(k) {
             let i = choose|i: int| 0 <= i < a.ob.len() && a.ob[i] == k;

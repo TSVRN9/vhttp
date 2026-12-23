@@ -1,6 +1,8 @@
 //! **A piece on terms** (docs/x86/calls.md §2.3): the machine's symbolic state (`tv_sym::MS`) and MIR's (`ef_state::SSt`) over one arena and one valuation, and
 //! what `ef_go::goal` is for all pairs that they describe, `seg`. Its rules go backwards, as `ef_go`'s: `seg` of a node follows from `seg` of the nodes that a step of the
 //! machine (`tv_glue::steps`) or a step of MIR (`mir_goes`) leads to. Nothing here runs: a checker walks forwards and has the rules applied as it comes back.
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::owned;
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::ef_frame::{laid, locs_of};
@@ -74,12 +76,12 @@ pub open spec fn same_place(o: Obj, a: Option<nat>, u: Obj, c: Option<nat>) -> b
 }
 
 /// What the piece leaves to the activations below: every object of the cut is where it was, and theirs that are private are as they were. Objects that become seen, and
-/// the private ones of this activation, are its own.
+/// the private ones of this activation, are its own; the latter are locals.
 pub open spec fn calm(b: Bk, v: Vw) -> bool {
     &&& b.mem0.objs.len() <= v.mem.objs.len() && v.l.heap == b.l0.heap
     &&& forall|k: nat| k < b.mem0.objs.len() ==> same_place(#[trigger] b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k))
     &&& forall|k: nat| #[trigger] b.rest.contains(k) ==> k < b.mem0.objs.len() && v.mem.objs[k as int] == b.mem0.objs[k as int] && private(v.mem, v.l, k) && !v.ob.contains(k)
-    &&& b.since <= b.mem0.objs.len() && forall|i: int| 0 <= i < v.ob.len() ==> #[trigger] v.ob[i] >= b.since
+    &&& owned(v) && b.since <= b.mem0.objs.len() && forall|i: int| 0 <= i < v.ob.len() ==> #[trigger] v.ob[i] >= b.since
     &&& forall|k: nat| #[trigger] seen(v.mem, v.l, k) ==> (k >= b.since && v.mem.objs[k as int].wr) || seen(b.mem0, b.l0, k)
 }
 

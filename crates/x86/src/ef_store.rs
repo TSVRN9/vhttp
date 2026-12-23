@@ -305,6 +305,13 @@ proof fn lemma_bytes(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, o: 
     }
 }
 
+proof fn lemma_word_no(ph: nat, d: nat, o: nat, i: int)
+    requires o <= i < o + 8, (ph + d) % 8 == 0, o % 8 == 0,
+    ensures word_of(ph, d + i) == d + o, word_of(0, i - o) == 0,
+{
+    assert((ph + (d + i)) % 8 == i - o);
+}
+
 /// The word of the object around a byte of a `Word` chunk is that chunk.
 proof fn lemma_word_in(b: Seq<AB>, u: Seq<AB>, ph: nat, d: nat, o: nat, i: int, rd: spec_fn(int) -> u8, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8)
     requires
@@ -312,8 +319,9 @@ proof fn lemma_word_in(b: Seq<AB>, u: Seq<AB>, ph: nat, d: nat, o: nat, i: int, 
         forall|k: int| 0 <= k < 8 ==> f(d + o + k) == #[trigger] rd(k),
     ensures word_at(u, ph, d + i) == word_at(b, 0, i - o), rd_le(f, word_of(ph, d + i), 8) == rd_le(rd, word_of(0, i - o), 8),
 {
-    assert(word_of(ph, d + i) == d + o);
-    assert(word_of(0, i - o) == 0);
+    hide(rd_le);
+    hide(word_of);
+    lemma_word_no(ph, d, o, i);
     assert(u.subrange((d + o) as int, (d + o + 8) as int) =~= b.subrange(0, 8));
     lemma_rd_moved(f, rd, (d + o) as int, 0, 8);
 }
@@ -565,7 +573,7 @@ proof fn lemma_seen_rest(n0: Seq<Node>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v
     assert forall|k: nat| #[trigger] is_block(m2, v.l, k) == is_block(v.mem, v.l, k) by {}
     thm_laid(v.mem, v.l, b.f, locs_of(p.c.stk), m2, v.l);
     assert forall|k: nat| #[trigger] seen(m2, v.l, k) == seen(v.mem, v.l, k) by {}
-    assert(calm(b, v2)) by { assert forall|k: nat| #[trigger] b.rest.contains(k) implies k < b.mem0.objs.len() && m2.objs[k as int] == b.mem0.objs[k as int] && private(m2, v.l, k) && !v.ob.contains(k) by { assert(k != id); } }
+    assert(calm(b, v2)) by { crate::ef_place::lemma_owned_same(v, m2); assert forall|k: nat| #[trigger] b.rest.contains(k) implies k < b.mem0.objs.len() && m2.objs[k as int] == b.mem0.objs[k as int] && private(m2, v.l, k) && !v.ob.contains(k) by { assert(k != id); } }
     assert(reach(b, v2)) by {
         assert forall|k: nat, y: u64| #[trigger] on_obj(m2, v.l, k, y) implies b.q.may.contains((y, false)) && (m2.objs[k as int].wr ==> b.q.may.contains((y, true))) && (b.lent.contains(y) ==> k >= b.since && b.sees) by { assert(on_obj(v.mem, v.l, k, y)); }
         assert forall|k: nat, a: nat, y: u64| #[trigger] on_copy(v.kn, m2, k, a, y) implies b.q.may.contains((y, false)) by { assert(on_copy(v.kn, v.mem, k, a, y)); }

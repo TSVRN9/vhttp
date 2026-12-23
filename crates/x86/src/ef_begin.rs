@@ -3,7 +3,7 @@
 //! for the records, which lie where the machine has them. Where in its stretch an object starts is the relation's to choose (`at`), for MIR and the
 //! machine must agree modulo 4096.
 #[cfg(verus_keep_ghost)]
-use crate::ef_frame::{in_slot, is_local, laid, locs_of};
+use crate::ef_frame::{firm, hale, in_slot, is_local, laid, lemma_slot_end, locs_of};
 #[cfg(verus_keep_ghost)]
 use crate::ef_sim::*;
 #[cfg(verus_keep_ghost)]
@@ -336,7 +336,7 @@ pub proof fn lemma_begin(m: MirCrate, i: nat, b: Body, fx: Fx, e: EEnv, d: EEnv,
 /// **The first memory is laid out** as `ef_frame` has it from there on: the globals and the records first, then the locals of `rt_start`.
 pub proof fn thm_first_laid(m: MirCrate, i: nat, b: Body, fx: Fx, e: EEnv, at: spec_fn(nat) -> nat, recs: nat, mode: u64, l: Lie)
     requires
-        takes_two(m, i, b), at_ok(m, b, at), fx_at(m, fx, at), e.glob == fx.glob, recs + 4096 <= BASE, forall|k: nat| (#[trigger] (l.block)(k)) is None,
+        takes_two(m, i, b), at_ok(m, b, at), fx_at(m, fx, at), e.glob == fx.glob, 0 < recs, recs + 4096 <= BASE, forall|k: nat| (#[trigger] (l.block)(k)) is None,
     ensures ({ let c = cfg0(m, i, b, e, at, recs, mode); laid(c.mem, l, first(m), locs_of(c.stk)) }),
 {
     hide(muts_of);
@@ -356,6 +356,12 @@ pub proof fn thm_first_laid(m: MirCrate, i: nat, b: Body, fx: Fx, e: EEnv, at: s
             assert(c.mem.objs[k as int] == local0(m, b, at, recs, mode, j));
             assert(szal(m, b.locals@[j].ty) matches Some((n, al)) && fits_slot(at, first(m) + j as nat, n, al));
             assert(is_local(c.mem, first(m), all, k, j));
+        }
+    }
+    assert(firm(c.mem)) by {
+        reveal(firm);
+        assert forall|k: int| 0 <= k < c.mem.objs.len() implies hale(#[trigger] c.mem.objs[k]) by {
+            if k < first(m) { assert(c.mem.objs[k] == g.objs[k] && !(g.objs[k].kind is Stack)) by { reveal(main_mem); } if k != m.allocs@.len() && g.objs[k].live { lemma_slot_end(k as nat); } } else { assert(c.mem.objs[k] == local0(m, b, at, recs, mode, k - first(m))); lemma_slot_end(k as nat); }
         }
     }
 }
