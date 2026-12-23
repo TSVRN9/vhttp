@@ -56,6 +56,7 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     start (`acks_due` fell). At the exit Z3 tries every combination of which steps did something. Move: assert the fact against the start after the middle step, and
     drop the lemma calls after the last step that no `ensures` needs. `quic::Connection::add_spaces_b` 79% to 27% of the cap in dev (seed 0; 7.4M on seed 2 before).
     Moving its longest proof block into a lemma alone gained nothing: `assume(<one exit's condition>)` (move 15) named the exit that cost.
+    So can a small `assert(P) by { if .. { assert forall .. } }` between two lemma calls: `quictls::QuicServerG::ev_send` 85% to 63% once it was a lemma (`lemma_pp_before`).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
