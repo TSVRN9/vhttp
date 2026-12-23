@@ -278,7 +278,7 @@ pub open spec fn received_rx(old: SpecQuicServer, d: Seq<u8>, now: u64) -> SpecR
 pub open spec fn error_stops(old: SpecConn, c1: SpecConn, rx: SpecRx, path: PathId, len: usize) -> bool {
     &&& conn_error_ends(c1, path, len, rx.packets, rx.error)
     &&& conn_close_refused(old, c1, rx.packets, error_code_v(rx.error))
-    &&& conn_frames_judged(old, c1, path, len, rx.packets, error_code_v(rx.error))
+    &&& conn_frames_judged(old, c1, path, len, rx.packets, rx.error)
     &&& conn_frames_lawful(old, c1, error_code_v(rx.error))
 }
 

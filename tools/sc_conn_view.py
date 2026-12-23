@@ -303,8 +303,8 @@ PATHS_STEP = {
 CLOSE_STEP = {
     'on_datagram': ['crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))',
                     'crate::conn::conn_error_ends(new, path, datagram_len, packets, error)',
-                    'crate::conn::conn_frames_judged(old, new, path, datagram_len, packets, crate::conn::error_code_v(error))',
-                    'crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, crate::conn::error_code_v(error))',
+                    'crate::conn::conn_frames_judged(old, new, path, datagram_len, packets, error)',
+                    'crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, error)',
                     'crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))'],
     'poll_transmit': ['close_tx_ok(old, r)'],
     'crypto_read': ['conn_close_kept(old, new)'],

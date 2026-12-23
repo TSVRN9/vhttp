@@ -1701,8 +1701,8 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_paths_within(old.view_spec(), new.view_spec(), path),
         crate::conn::conn_close_refused(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@), crate::conn::error_code_v(crate::protect::error_view(error))),
         crate::conn::conn_error_ends(new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
-        crate::conn::conn_frames_judged(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::conn::error_code_v(crate::protect::error_view(error))),
-        crate::rfc_conn::conn_rx_logged(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::conn::error_code_v(crate::protect::error_view(error))),
+        crate::conn::conn_frames_judged(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+        crate::rfc_conn::conn_rx_logged(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
         crate::rfc_conn::conn_frames_lawful(old.view_spec(), new.view_spec(), crate::conn::error_code_v(crate::protect::error_view(error))),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures

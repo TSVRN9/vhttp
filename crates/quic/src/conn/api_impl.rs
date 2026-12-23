@@ -81,7 +81,7 @@ impl ConnApi for Connection {
             self.lemma_rx_ok();
             reveal(crate::rfc_conn::conn_frames_lawful);
             if o.view_spec().v_phase_spec() is Open {
-                let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), error_code(er));
+                let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
             } else {
                 reveal(crate::rfc_conn::conn_rx_logged);
                 lemma_lawful_same(o.view_spec(), self.view_spec());

@@ -506,8 +506,8 @@ pub open spec fn conn_step_on_datagram(
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))
     &&& crate::conn::conn_error_ends(new, path, datagram_len, packets, error)
-    &&& crate::conn::conn_frames_judged(old, new, path, datagram_len, packets, crate::conn::error_code_v(error))
-    &&& crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, crate::conn::error_code_v(error))
+    &&& crate::conn::conn_frames_judged(old, new, path, datagram_len, packets, error)
+    &&& crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, error)
     &&& crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
