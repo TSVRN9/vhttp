@@ -14,6 +14,8 @@ use crate::ef_frame::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::{lemma_bytes_kept, lemma_extent, ptrs_kept, whole_objs};
 #[cfg(verus_keep_ghost)]
+use crate::ef_end::{fr_like, ob_like};
+#[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
 use crate::ef_past::before;
@@ -281,6 +283,9 @@ pub open spec fn slot_back(s: Site, u2: Fun, ns: Seq<Node>, q: Rho, k: Slot) -> 
 /// A write of what is there.
 pub open spec fn wr_back(s: Site, u2: Fun, ns: Seq<Node>, q: Rho, w: Wr) -> bool { exists|i: int| #[trigger] in_area(s, u2, ns, q, i, w.n, w.t, val(ns, q, w.at) as int) }
 
+/// The site's activation `i` after the return: the last goes on at the site's block.
+pub open spec fn fr_on(s: Site, i: int) -> SFr { if i == s.st.frs@.len() - 1 { SFr { bb: s.next, ..s.st.frs@[i] } } else { s.st.frs@[i] } }
+
 /// What of the check depends on no valuation.
 pub open spec fn takes_at(u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
     let (cs, rn, z0, n) = (s.a.ns@, y.r.a.ns@, V_CUT + s.nv, s.st.frs@.len() as int);
@@ -291,7 +296,9 @@ pub open spec fn takes_at(u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
     &&& u2.area is Some ==> s.area < cs.len()
     // MIR
     &&& n > 0 && st_in(cs, s.st) && pl_in(cs, s.dest) && s.st.log@.len() == 0 && s.st.mark.1 == s.st.obs@.len()
-    &&& y.st0.log@.len() == 0 && y.st0.mark == s.st.mark && y.st0.obs == s.st.obs && y.st0.frs@ == s.st.frs@.update(n - 1, SFr { bb: s.next, ..s.st.frs@[n - 1] })
+    &&& y.st0.log@.len() == 0 && y.st0.mark == s.st.mark && y.st0.frs@.len() == n && y.st0.obs@.len() == s.st.obs@.len()
+    &&& forall|i: int| 0 <= i < n ==> fr_like(fr_on(s, i), #[trigger] y.st0.frs@[i])
+    &&& forall|i: int| 0 <= i < s.st.obs@.len() ==> ob_like(s.st.obs@[i], #[trigger] y.st0.obs@[i])
     &&& y.rs@.len() == u2.res@.len()
 }
 
@@ -716,6 +723,7 @@ proof fn lemma_frs_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: 
     assert(vw(b.kn, v1.mem, v1.l, a) == v_to(v1, a));
     assert(b.low[a.lo + i] == fr) by { assert(stk.drop_last()[a.lo + i] == stk[a.lo + i]); }
     lemma_fr_vals(v_to(v1, a), c.a.ns@, q_of(a.vs), b2.q, sf, fr);
+    assert(fr_like(fr_on(c, i), y.st0.frs@[i]));
 }
 
 /// What the callee left to the caller, and the caller to those below it.
@@ -765,12 +773,14 @@ proof fn lemma_mir_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: 
         lemma_terms(t, a, y, ex_of(u2.res@, p.s, tv(t, a, c.area)), q);
         assert(vw(b.kn, v1.mem, v1.l, a) == v2);
         lemma_obs_vals(v2, c.a.ns@, q_of(a.vs), q, c.st.obs@);
+        assert(obs_ok(v2, c.a.ns@, q, c.st.obs@));
     }
     lemma_virt_to(b.kn, v1.mem, v1.l, p.s, b2.s0);
     assert(virt(x, c.a.ns@, q, y.st0.log@) == b2.s0);
     assert(st_ok(x, c.a.ns@, q, y.st0, c0));
     assert(st_in(c.a.ns@, y.st0)) by {
-        assert forall|i: int| 0 <= i < y.st0.frs@.len() implies fr_in(c.a.ns@, #[trigger] y.st0.frs@[i]) by { assert(fr_in(c.a.ns@, c.st.frs@[i])); }
+        assert forall|i: int| 0 <= i < y.st0.frs@.len() implies fr_in(c.a.ns@, #[trigger] y.st0.frs@[i]) by { assert(fr_in(c.a.ns@, c.st.frs@[i])); assert(fr_like(fr_on(c, i), y.st0.frs@[i])); }
+        assert forall|i: int| 0 <= i < y.st0.obs@.len() implies cks_in(c.a.ns@, (#[trigger] y.st0.obs@[i]).cs@) by { assert(ob_like(c.st.obs@[i], y.st0.obs@[i])); assert(cks_in(c.a.ns@, c.st.obs@[i].cs@)); }
     }
     lemma_st_ext(c.a, y.r.a, x, q, y.st0, c0);
     lemma_locs_same(b.low, c0.stk.last());

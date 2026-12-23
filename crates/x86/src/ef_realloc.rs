@@ -204,7 +204,7 @@ proof fn lemma_made(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState
     assert(seen(m1, l2, id));
     assert(x % 8 == a % 8) by { lemma_phase_of(kn, m1, l2, v, id); }
     assert(bytes_rep(kn, m1, l2, bs, x, mem_rd(w.mem, a as int))) by {
-        lemma_phase(kn, mem, l, bs, a as nat, x, mem_rd(w.mem, a as int));
+        crate::ef_mem::lemma_phase(kn, mem, l, bs, a as nat, x, mem_rd(w.mem, a as int));
         lemma_bytes_kept(kn, mem, l, m1, l2, bs, x, mem_rd(w.mem, a as int), mem_rd(w.mem, a as int));
     }
     thm_fill(kn, m1, l2, v, w, id, bs);
@@ -298,18 +298,6 @@ proof fn lemma_no_fresh(old: Seq<AB>, n2: nat, ph: nat, i: int)
 {
     let (bs, j) = (moved(old, old.len(), n2), word_of(ph, i));
     if j + 8 > old.len() { assert(bs.subrange(j, j + 8)[7] == AB::Un); }
-}
-
-/// The words are the same for two addresses that agree modulo 8.
-proof fn lemma_phase(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, ph2: nat, f: spec_fn(int) -> u8)
-    requires bytes_rep(kn, mem, l, bs, ph, f), ph % 8 == ph2 % 8,
-    ensures bytes_rep(kn, mem, l, bs, ph2, f),
-{
-    hide(ptr_rep);
-    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem, l, bs, ph2, i, f) by {
-        assert(byte_rep(kn, mem, l, bs, ph, i, f));
-        assert(word_of(ph, i) == word_of(ph2, i));
-    }
 }
 
 proof fn lemma_phase_of(kn: Known, mem: Mem, l: Lie, s: MState, id: nat)
@@ -498,7 +486,7 @@ pub proof fn thm_realloc(
         lemma_given_end(kn, mem, l, s, u, t, v, w, n2, al, a, d);
         lemma_block_even(view(t, kn.recs), n2, al, a);
     }
-    lemma_phase(kn, mem, l, bs, o.addr, a as nat, mem_rd(w.mem, a as int));
+    crate::ef_mem::lemma_phase(kn, mem, l, bs, o.addr, a as nat, mem_rd(w.mem, a as int));
     let x = lemma_made(kn, mem, l, s, u, t, v, w, top, n2, al, k, bs, a, d);
     let (mem1, l1) = (with_obj(mem, x, n2 as nat, al as nat, bs), lie_with(l, m2, a));
     lemma_clear_made(kn, mem, l, s, u, t, v, w, top, n2, al, k, x, bs, a, d);

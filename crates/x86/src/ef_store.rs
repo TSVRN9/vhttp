@@ -268,6 +268,23 @@ proof fn lemma_holds_at(ns: Seq<Node>, q: Rho, c: Ck, t: usize, g: spec_fn(int) 
     assert(nth(val(ns, q, t), k) == byte_of(val(ns, q, t), k));
 }
 
+/// `lemma_bytes` in a chunk that is a word.
+proof fn lemma_bytes_word(v: Vw, ns: Seq<Node>, q: Rho, c: Ck, t: usize, b: Seq<AB>, bs: Seq<AB>, o: nat, u: Seq<AB>, ph: nat, d: nat, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, i: int)
+    requires
+        c.k == CK::Word(t), c.n == 8, o % 8 == 0, (ph + d) % 8 == 0, ck_ok(v, ns, q, c, b), holds1(ns, q, c, g, o as int), o + 8 <= bs.len(), b == bs.subrange(o as int, (o + 8) as int), d + bs.len() <= u.len(),
+        forall|k: int| 0 <= k < bs.len() ==> #[trigger] u[d + k] == bs[k], forall|k: int| 0 <= k < bs.len() ==> #[trigger] g(k) == f(d + k), o <= i < o + 8,
+    ensures byte_rep(v.kn, v.mem, v.l, u, ph, d + i, f),
+{
+    hide(ptr_rep);
+    hide(val);
+    let rd = |k: int| byte_of(val(ns, q, t), k);
+    assert(byte_rep(v.kn, v.mem, v.l, b, 0, i - o, rd));
+    assert(b[i - o] == u[d + i]) by { assert(b[i - o] == bs[i]); assert(u[d + i] == bs[i]); }
+    assert forall|k: int| 0 <= k < 8 implies f(d + o + k) == #[trigger] rd(k) by { lemma_holds_at(ns, q, c, t, g, o as int, k); assert(g(o + k) == f(d + (o + k))); }
+    assert forall|k: int| 0 <= k < 8 implies #[trigger] b[k] == u[d + o + k] by { assert(b[k] == bs[o + k]); assert(u[d + (o + k)] == bs[o + k]); }
+    lemma_word_in(b, u, ph, d, o, i, rd, f, g);
+}
+
 /// Each byte of a value that the machine's memory holds as `cs`, byte `o` on, in an object with the bytes `u`.
 proof fn lemma_bytes(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, o: nat, u: Seq<AB>, ph: nat, d: nat, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, i: int)
     requires
@@ -290,11 +307,8 @@ proof fn lemma_bytes(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, o: 
             CK::Un => { assert(b[i - o] is Un); },
             CK::Int(t) => { assert(b[i - o] is Un || b[i - o] == AB::By(byte_of(val(ns, q, t), i - o), None)); lemma_holds_at(ns, q, c, t, g, o as int, i - o); assert(o as int + (i - o) == i); },
             CK::Word(t) => {
-                let rd = |k: int| byte_of(val(ns, q, t), k);
-                assert(byte_rep(v.kn, v.mem, v.l, b, 0, i - o, rd));
-                assert forall|k: int| 0 <= k < 8 implies f(d + o + k) == #[trigger] rd(k) by { lemma_holds_at(ns, q, c, t, g, o as int, k); assert(g(o + k) == f(d + (o + k))); }
-                assert forall|k: int| 0 <= k < 8 implies #[trigger] b[k] == u[d + o + k] by { assert(b[k] == bs[o + k]); assert(u[d + (o + k)] == bs[o + k]); }
-                lemma_word_in(b, u, ph, d, o, i, rd, f, g);
+                assert(b =~= bs.subrange(o as int, (o + 8) as int));
+                lemma_bytes_word(v, ns, q, c, t, b, bs, o, u, ph, d, f, g, i);
             },
             _ => {},
         }
