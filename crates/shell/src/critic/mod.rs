@@ -28,6 +28,7 @@ pub mod master_runs;
 pub mod outgoing;
 pub mod paths;
 pub mod random;
+pub mod retry;
 pub mod rtt;
 pub mod runs;
 pub mod silent;

@@ -616,6 +616,7 @@ mod crates/shell/src/critic/mod.rs pub master_runs ;
 mod crates/shell/src/critic/mod.rs pub outgoing ;
 mod crates/shell/src/critic/mod.rs pub paths ;
 mod crates/shell/src/critic/mod.rs pub random ;
+mod crates/shell/src/critic/mod.rs pub retry ;
 mod crates/shell/src/critic/mod.rs pub rtt ;
 mod crates/shell/src/critic/mod.rs pub runs ;
 mod crates/shell/src/critic/mod.rs pub silent ;
