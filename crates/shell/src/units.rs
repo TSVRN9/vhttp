@@ -16,6 +16,8 @@ use quictls::api::qs_told;
 use quic::route::MAX_CONNS;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::dry::left_to;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::fair::{head_pumped, ring_grew, ring_popped};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
@@ -98,15 +100,14 @@ pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) ->
 /// The view `boot` leaves: the history `[Start { cfg }]`, no slot, the clock at 0 (`lemma_server_ok_boot`'s start).
 pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
-    &&& s.slots == Map::<ConnId, SpecSlot>::empty()
-    &&& s.last_now == 0
+    &&& first_view(s)
     &&& !s.stop
 }
 
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
 pub open spec fn observable(e: Ev, last_now: u64) -> bool {
     match e {
-        Ev::Clock { read, now } => now == if read > last_now {
+        Ev::Clock { read, now, .. } => now == if read > last_now {
             read
         } else {
             last_now
@@ -316,6 +317,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
+            left_to(old(self).view(), r.1@, r.0, final(self).view()),
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
@@ -338,6 +340,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
+            left_to(old(self).view(), r.1@, r.0, final(self).view()),
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             // the due slot's timers are then later than `now` (or the unit is deferred)
@@ -367,6 +370,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
+            left_to(old(self).view(), r.1@, r.0, final(self).view()),
             // the ring's head was served, unless the unit is deferred
             r.0 matches Some(c) ==> c == r.1@,
             head_pumped(old(self).view(), now, rand_of(final(rnd)@), r.1@, r.2@[0]) && ring_popped(old(self).view().backlog, final(self).view().backlog, r.1@)
@@ -448,11 +452,11 @@ pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
 /// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`), whose satisfiability is `QuicServerApi`'s witness
 /// (`sat_QuicServerApi`).
 #[allow(non_snake_case)]
-pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Addr, q: SpecQuicServer, c: ConnId)
+pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId)
     ensures
         ({
-            let s0 = sat_boot_view(cfg, route);
-            let e = Ev::Clock { read: 7, now: 7 };
+            let s0 = sat_boot_view(cfg, quic::api::route::route_empty());
+            let e = Ev::Clock { read: 7, now: 7, slept: None };
             let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };
             let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
             let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };
@@ -488,8 +492,9 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
                 }
         }),
 {
+    let route = quic::api::route::route_empty();
     let s0 = sat_boot_view(cfg, route);
-    let e = Ev::Clock { read: 7, now: 7 };
+    let e = Ev::Clock { read: 7, now: 7, slept: None };
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };
     let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
     let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };

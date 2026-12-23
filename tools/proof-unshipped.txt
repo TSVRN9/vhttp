@@ -175,6 +175,7 @@ quic::lemma_sat_only_path0
 quic::lemma_sat_open
 quic::lemma_sat_open_app_a
 quic::lemma_sat_open_app_b
+quic::lemma_sat_open_last
 quic::lemma_sat_open_at
 quic::lemma_sat_open_close
 quic::lemma_sat_open_dgram
@@ -199,6 +200,8 @@ quic::lemma_sat_rx_quiet
 quic::lemma_sat_teardown
 quic::lemma_sat_timers
 quic::lemma_sat_tls
+quic::lemma_sat_took
+quic::lemma_sat_took_one
 quic::lemma_slot_next
 quic::lemma_step_free_teardown
 quic::lemma_step_on_tls_alert

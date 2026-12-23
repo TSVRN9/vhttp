@@ -210,6 +210,16 @@ pub open spec fn qs_initiate(v: SpecQuicServer, now: u64) -> SpecQuicServer {
     }
 }
 
+/// The keys `transmit` seals with: our update, when one is due, is made with the first datagram it protects, so that the
+/// client can see it; a call that sends nothing updates nothing.
+pub open spec fn qs_updated(v: SpecQuicServer, now: u64, sends: bool) -> SpecQuicServer {
+    if sends {
+        qs_initiate(v, now)
+    } else {
+        v
+    }
+}
+
 // ---- timers ----------------------------------------------------------------------------------------------------------
 
 /// The key phase's deadline (§6.5's previous keys).

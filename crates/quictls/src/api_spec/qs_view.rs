@@ -20,6 +20,8 @@ use quic::conn::{rand_cids, v_rec_backlog, v_rec_measure};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_rx::conn_rx_run;
+#[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load};
 #[cfg(verus_keep_ghost)]
 use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
@@ -162,6 +164,14 @@ pub open spec fn h3s_moved(o: SpecH3Server, n: SpecH3Server) -> SpecH3Server {
     SpecH3Server { conn: n.conn, ..o }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+//# The server MUST send a HANDSHAKE_DONE
+//# frame as soon as the handshake is complete.
+/// From `o`: 1-RTT is live only because it was, HANDSHAKE_DONE's state untouched, or HANDSHAKE_DONE is owed.
+pub open spec fn v_done_step(c: SpecConn, o: SpecConn) -> bool {
+    c.v_live(PacketKind::OneRtt) ==> (o.v_live(PacketKind::OneRtt) && c.v_done_state() == o.v_done_state()) || c.v_done_state() is Pending
+}
+
 /// quictls's `fed_kept`, over the view.
 pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && v_drained_kept(c, o)
@@ -176,6 +186,36 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.streams.events == o.streams.events
     // N7 (COORD-R3): nor move a path in or out.
     &&& conn_paths_kept(o, c)
+    // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
+    &&& v_done_step(c, o)
+    // Master clause A1: no frame received, and what was read of each stream is still read (qsg/reads.rs).
+    &&& conn_rx_run(o, c, Seq::empty())
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
+//# Endpoints in either role MUST NOT decrypt 1-RTT packets from
+//# their peer prior to completing the handshake.
+/// While the connection is open, its 1-RTT space is live (1-RTT packets are opened and processed) exactly when TLS's
+/// handshake is complete.
+pub open spec fn qs_complete_ok(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open ==> (v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.hs.phase is Complete)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
+//# An endpoint MUST discard its Handshake keys when the TLS handshake is
+//# confirmed (Section 4.1.2).
+//
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# Handshake packet and a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+/// No key of a discarded space is held: Initial's and Handshake's go with their spaces, both by the handshake's
+/// completion, which confirms it for a server (RFC 9001 §4.1.2), and Initial's once a Handshake packet was processed (one
+/// is in the space's received history).
+pub open spec fn qs_keys_discarded(v: SpecQuicServer) -> bool {
+    &&& v.keys[0] is Some ==> v.h3s.conn.v_live(PacketKind::Initial)
+        && v.h3s.conn.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty()
+    &&& v.keys[1] is Some ==> v.h3s.conn.v_live(PacketKind::Handshake)
+    &&& v.h3s.conn.v_live(PacketKind::OneRtt) ==> v.keys[0] is None && v.keys[1] is None
 }
 
 /// N7 (COORD-R3, COORD-R3b): the paths the connection has received on: those it holds, and the stashed datagram's

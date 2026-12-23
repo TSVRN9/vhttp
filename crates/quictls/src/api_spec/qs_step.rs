@@ -109,7 +109,9 @@ pub open spec fn transmit_step(
     r: Option<PathId>,
     out: Seq<u8>,
 ) -> bool {
-    exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(old, now), m, now) && qs_tx_kp(m, now, new, r, out)
+    &&& exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, r is Some), m, now) && qs_tx_kp(m, now, new, r, out)
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held, every byte h3 emitted sent or queued.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, nothing fed, no stash, no log.
@@ -121,7 +123,8 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.fed_h == 0
     &&& s.stash is None
     &&& s.log == Seq::<crate::glue::TlsCall>::empty()
-    // Nothing heard on any stream, nothing written.
+    // Nothing heard on any stream, nothing written, h3 new.
+    &&& quic::h3_server_api::h3s_fresh(s.h3s)
     &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()
     &&& forall|j: u64| #[trigger] s.h3s.v_emitted(j) == Seq::<u8>::empty()
 }
@@ -245,6 +248,8 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     &&& qs_kp_glue(old, v1)
     &&& pump_feed(v1, v2, now, r)
     &&& qs_kp_glue(v1, v2)
+    // The CRYPTO feed keeps the stash: the datagram refed is the one stashed.
+    &&& v2.stash == v1.stash
     &&& pump_refeed(v2, v3, now, r)
     &&& qs_ensures_settle(v3, new, Seq::empty(), ev)
     &&& qs_kp_glue(v3, new)
@@ -263,10 +268,14 @@ pub open spec fn pump_step(
     prog: (nat, nat, nat),
 ) -> bool {
     &&& qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
+    // Nothing sent: only `transmit` adds to what the connection has sent.
+    &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
     &&& qs_paths(new).subset_of(qs_paths(old))
+    // A connection no longer open stays so (RFC 9000 §10).
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)

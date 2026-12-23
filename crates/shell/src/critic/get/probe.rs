@@ -1,0 +1,85 @@
+//! The good run's client falls silent before its close (docs/areas, mastercheck): the probe timeout of the response expires, and the
+//! statement lets the server count it (RFC 9002 §6.2.1).
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::asleep::lemma_stream_elicits;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::calm::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::folds::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::run::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::state::*;
+#[cfg(verus_keep_ghost)]
+use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
+
+verus! {
+
+/// The response's packet is still out after the sleep.
+proof fn lemma_resp_out(r: Run)
+    requires
+        good_run(r),
+    ensures
+        last_eliciting(hist(r), r.cfg, life(r), upto(r, 15), pkts(hist(r), upto(r, 15)), PacketKind::OneRtt) == Some(
+            pkt_of(r.t3, r.from, o_resp(r)),
+        ),
+{
+    let xs = packets(r, 15);
+    lemma_packets(r, 15);
+    lemma_discarded(r, 15);
+    lemma_opened(r, 15);
+    assert(xs.last() == pkt_of(r.t3, r.from, o_resp(r)));
+    lemma_stream_elicits(o_resp(r).frames);
+}
+
+/// No packet waits for its loss time: the only one acknowledged is the first of its space.
+proof fn lemma_none_passed(r: Run, t: int)
+    requires
+        good_run(r),
+    ensures
+        !lost_at(hist(r), r.cfg, life(r), upto(r, 15), t),
+{
+    lemma_opened(r, 15);
+    assert(upto(r, 15)[12] == act(r, 12));
+}
+
+/// The timer runs, and once the clock reads its time the server may count it.
+pub proof fn lemma_good_pto(r: Run)
+    requires
+        good_run(r),
+    ensures
+        pto_at(hist(r), r.cfg, life(r), upto(r, 15), PacketKind::OneRtt) matches Some(t) && r.t3 < t && (t <= r.t4 ==> act_ok(
+            hist(r),
+            r.cfg,
+            life(r),
+            upto(r, 15),
+            Act::Pto { k: PacketKind::OneRtt },
+        )),
+{
+    let (h, l, a) = (hist(r), life(r), upto(r, 15));
+    lemma_resp_out(r);
+    assert forall|t: int| !#[trigger] lost_at(h, r.cfg, l, a, t) by {
+        lemma_none_passed(r, t);
+    }
+    lemma_complete(r, 15);
+    lemma_path(r, 15);
+    lemma_validated(r, 15);
+    lemma_event(r);
+    lemma_upto(r, 14);
+    vstd::arithmetic::power2::lemma_pow2_pos(pto_count(h, r.cfg, l, a));
+    let b = quic::api::recovery::rtt_base(rtt(h, r.cfg, l, a, r.from), their_mad(tls(h, r.cfg, l, a).1), PacketKind::OneRtt);
+    let n = pow2(pto_count(h, r.cfg, l, a));
+    assert(b * n >= 1000) by (nonlinear_arith)
+        requires
+            b >= 1000,
+            n >= 1,
+    ;
+}
+
+} // verus!

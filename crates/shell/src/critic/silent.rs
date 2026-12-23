@@ -1,0 +1,363 @@
+//! The silent server: `server_ok` accepts a server that answers nothing, whatever it receives.
+//!
+//! - `lemma_silent_deaf`: every history of received datagrams, clock reads and random pools with no `Sent` at all is
+//!   accepted, if there is a ground to refuse each datagram (`frames::refusable`). Until MC-4 was fixed none was needed.
+//! - `lemma_stop_dead` (MC-1 from any state): after any history the statement accepts, handshakes done and requests
+//!   whole, the server may stop for good. No unit is ever required to run, so no timer, no backlog, no transmit.
+//! - `lemma_silent_turn`: the same against all of `Server::turn`'s ensures over the history, not `server_ok` alone.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::compose::*;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::wake::*;
+#[cfg(verus_keep_ghost)]
+use quic::api::route::route_empty;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::route_spec;
+#[cfg(verus_keep_ghost)]
+use quic::route::{ConnId, SpecTable};
+
+verus! {
+
+/// The server's clock after `h`: the last read's `now` (0 before the first).
+pub open spec fn clock_after(h: Seq<Ev>) -> u64
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        0
+    } else {
+        match h.last() {
+            Ev::Clock { now, .. } => now,
+            _ => clock_after(h.drop_last()),
+        }
+    }
+}
+
+/// Event `i` of `h` is a random pool, whole.
+pub open spec fn drew(h: Seq<Ev>, i: int) -> bool {
+    0 <= i < h.len() && (h[i] matches Ev::Rand { bytes } && bytes.len() == crate::io::RAND_POOL)
+}
+
+/// What `Io` can hand a server, and nothing the server did: no `Sent` among it. A datagram comes at the last time read,
+/// just after a pool was drawn.
+pub open spec fn heard(h: Seq<Ev>, i: int) -> bool {
+    match h[i] {
+        Ev::Recv { now, bytes, .. } => bytes.len() <= MAX_RECV && now == clock_after(h.take(i)) && drew(h, i - 1)
+            && clock_read(h.take(i)),
+        Ev::Clock { read, now, .. } => now == if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) },
+        Ev::Rand { .. } => true,
+        Ev::DfRequested { .. } => true,
+        _ => false,
+    }
+}
+
+/// No client brings a valid token of ours, for the server sent no Retry, nor a datagram it must make a connection of.
+pub open spec fn tokenless(cfg: SpecConfig, e: Ev) -> bool {
+    e matches Ev::Recv { now, from, bytes } ==> super::frames::refusable(cfg, bytes, from, now)
+}
+
+/// `h` is a boot and then only what the server heard: it never sent a byte.
+pub open spec fn mute(h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    &&& h.len() >= 1 && h[0] == (Ev::Start { cfg })
+    &&& forall|i: int| 1 <= i < h.len() ==> #[trigger] heard(h, i)
+    &&& forall|i: int| 0 <= i < h.len() ==> #[trigger] tokenless(cfg, h[i])
+}
+
+/// No datagram of `h` asks for Version Negotiation under table `t`.
+pub open spec fn no_vn(h: Seq<Ev>, t: SpecTable) -> bool {
+    forall|i: int|
+        0 <= i < h.len() ==> (#[trigger] h[i] matches Ev::Recv { bytes, .. } ==> !(route_spec(t, bytes) is VersionNegotiation))
+}
+
+/// The view of a server with no connection.
+pub open spec fn idle(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> SpecServer {
+    SpecServer {
+        cfg,
+        slots: Map::empty(),
+        route: t,
+        timers: Map::empty(),
+        backlog: Seq::empty(),
+        last_now: clock_after(h),
+        hist: h,
+        size: 0,
+        stop: false,
+    }
+}
+
+/// The random bytes a datagram's unit gets when no connection ID of the pool collides.
+pub proof fn lemma_as_drawn(h: Seq<Ev>)
+    requires
+        h.len() > 0,
+        drew(h, h.len() - 1),
+    ensures
+        h.last() matches Ev::Rand { bytes } && rnd_drawn(h, crate::io::rand_of(bytes)),
+{
+    let p = h.last()->Rand_bytes;
+    assert forall|j: int| 0 <= j < N_RANGES implies #[trigger] spared(p, j, cand(p, j)) by {}
+    assert(pool_drawn(h, p) && drawn_pool(p, p));
+}
+
+/// One heard event extends an idle server's run.
+proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<SpecServer>, units: Seq<Unit>, e: Ev) -> (r: (
+    Seq<SpecServer>,
+    Seq<Unit>,
+))
+    requires
+        t == route_empty(),
+        h.len() > 0,
+        explained(idle(h, cfg, t), run, units),
+        heard(h.push(e), h.len() as int),
+        tokenless(cfg, e),
+        e matches Ev::Recv { bytes, .. } ==> !(route_spec(t, bytes) is VersionNegotiation),
+    ensures
+        explained(idle(h.push(e), cfg, t), r.0, r.1),
+{
+    let v = idle(h, cfg, t);
+    let new = idle(h.push(e), cfg, t);
+    assert(h.push(e).take(h.len() as int) =~= h);
+    assert(h.push(e).drop_last() =~= h);
+    assert(v.slots.dom() =~= Set::<ConnId>::empty());
+    match e {
+        Ev::Recv { now, from, bytes } => {
+            assert(h.push(e).take(h.len() as int) =~= h);
+            assert(h.push(e)[h.len() - 1] == h[h.len() - 1]);
+            assert(drew(h, h.len() - 1));
+            lemma_as_drawn(h);
+            let rnd = crate::io::rand_of(h.last()->Rand_bytes);
+            if route_spec(t, bytes) is NewInitial {
+                super::frames::lemma_no_load(v, bytes, from, now);
+                super::frames::lemma_refused_unasked(v, bytes, from, now, rnd);
+            }
+            lemma_unit_preserves_datagram(v, run, units, bytes, from, now, rnd, new);
+            (run.push(new), units.push(Unit::Datagram { d: bytes, from, now, rnd }))
+        },
+        _ => {
+            lemma_unit_preserves_observe(v, run, units, e, new);
+            (run.push(new), units.push(Unit::Observe { e }))
+        },
+    }
+}
+
+/// A run explaining a mute history from the table `boot` builds, `t`.
+pub proof fn lemma_mute_run(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        mute(h, cfg),
+        no_vn(h, t),
+        t == route_empty(),
+    ensures
+        explained(idle(h, cfg, t), r.0, r.1),
+    decreases h.len(),
+{
+    if h.len() == 1 {
+        let s0 = idle(h, cfg, t);
+        assert(h =~= seq![Ev::Start { cfg }]);
+        assert(h.drop_last() =~= Seq::<Ev>::empty());
+        assert(clock_after(h) == 0) by {
+            reveal_with_fuel(clock_after, 2);
+        }
+        lemma_boot_run(cfg, s0);
+        reveal(explained);
+        (seq![s0], Seq::empty())
+    } else {
+        let g = h.drop_last();
+        let e = h.last();
+        assert(g.push(e) =~= h);
+        assert(heard(h, h.len() - 1));
+        assert forall|i: int| 1 <= i < g.len() implies #[trigger] heard(g, i) by {
+            assert(heard(h, i));
+            assert(g.take(i) =~= h.take(i));
+        }
+        assert forall|i: int| 0 <= i < g.len() implies #[trigger] tokenless(cfg, g[i]) by {
+            assert(tokenless(cfg, h[i]));
+        }
+        assert(tokenless(cfg, h[h.len() - 1]));
+        assert forall|i: int| 0 <= i < g.len() implies (#[trigger] g[i] matches Ev::Recv { bytes, .. } ==> !(route_spec(
+            t,
+            bytes,
+        ) is VersionNegotiation)) by {
+            assert(g[i] == h[i]);
+        }
+        let (run, units) = lemma_mute_run(g, cfg, t);
+        lemma_idle_step(g, cfg, t, run, units, e)
+    }
+}
+
+/// `server_ok` accepts every history without a `Sent`, the clocks and pools as they must be, if there is a ground to refuse
+/// each datagram (RFC 9000 §5.2.2). What is left of MC-1 is `lemma_stop_dead`.
+pub proof fn lemma_silent_deaf(h: Seq<Ev>, cfg: SpecConfig)
+    requires
+        mute(h, cfg),
+        no_vn(h, route_empty()),
+    ensures
+        server_ok(h, cfg),
+{
+    let (run, units) = lemma_mute_run(h, cfg, route_empty());
+    lemma_explained_server_ok(idle(h, cfg, route_empty()), run, units);
+}
+
+/// The same against what `Server::turn` ensures over its views: a turn that receives `d` and answers nothing meets
+/// every clause (its memory and its ticks are 0).
+pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, d: Seq<u8>, from: Addr)
+    requires
+        mute(h, cfg),
+        no_vn(h, route_empty()),
+        pool.len() == crate::io::RAND_POOL,
+        d.len() <= MAX_RECV,
+        !(route_spec(route_empty(), d) is VersionNegotiation),
+        super::frames::refusable(cfg, d, from, if read > clock_after(h) { read } else { clock_after(h) }),
+    ensures
+        ({
+            let now = if read > clock_after(h) { read } else { clock_after(h) };
+            let h1 = h.push(Ev::Clock { read, now, slept: None }).push(Ev::Rand { bytes: pool }).push(Ev::Recv { now, from, bytes: d });
+            let s = idle(h, cfg, route_empty());
+            let r = idle(h1, cfg, route_empty());
+            &&& server_ok(s.hist, cfg) && server_ok(r.hist, cfg)
+            &&& turn_events_ok(s.hist, r.hist, s.last_now)
+            &&& timers_armed(r)
+            &&& !crate::units::timer_due(s, now)
+            &&& mem_ok(r)
+        }),
+{
+    let now = if read > clock_after(h) { read } else { clock_after(h) };
+    let e1 = Ev::Clock { read, now, slept: None };
+    let e2 = Ev::Rand { bytes: pool };
+    let e3 = Ev::Recv { now, from, bytes: d };
+    let ha = h.push(e1);
+    let hb = ha.push(e2);
+    let h1 = hb.push(e3);
+    let n = h.len() as int;
+    assert(ha.take(n) =~= h);
+    assert forall|i: int| 1 <= i < h1.len() implies #[trigger] heard(h1, i) by {
+        if i < n {
+            assert(heard(h, i));
+            assert(h1.take(i) =~= h.take(i));
+        } else if i == n {
+            assert(h1.take(i) =~= h);
+        } else if i == n + 2 {
+            assert(h1.take(i) =~= hb);
+            assert(hb.drop_last() =~= ha);
+            assert(clock_after(ha) == now);
+            assert(h1[n + 1] == e2);
+            assert(hb[n] is Clock);
+        }
+    }
+    assert forall|i: int| 0 <= i < h1.len() implies #[trigger] tokenless(cfg, h1[i]) by {
+        if i < n {
+            assert(tokenless(cfg, h[i]));
+            assert(h1[i] == h[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < h1.len() implies (#[trigger] h1[i] matches Ev::Recv { bytes, .. } ==> !(route_spec(
+        route_empty(),
+        bytes,
+    ) is VersionNegotiation)) by {
+        if i < n {
+            assert(h1[i] == h[i]);
+        }
+    }
+    lemma_silent_deaf(h, cfg);
+    lemma_silent_deaf(h1, cfg);
+    assert(h1.take(n) =~= h);
+    assert(idle(h1, cfg, route_empty()).slots.dom() =~= Set::<ConnId>::empty());
+}
+
+/// The view after a server in view `v` went deaf and heard `g`.
+pub open spec fn deaf(v: SpecServer, g: Seq<Ev>) -> SpecServer {
+    let h = v.hist + g;
+    SpecServer { hist: h, last_now: later_clock(v.last_now, g), ..v }
+}
+
+/// The clock after `g`, from `t`.
+pub open spec fn later_clock(t: u64, g: Seq<Ev>) -> u64
+    decreases g.len(),
+{
+    if g.len() == 0 {
+        t
+    } else {
+        match g.last() {
+            Ev::Clock { now, .. } => now,
+            _ => later_clock(t, g.drop_last()),
+        }
+    }
+}
+
+/// What a server in view `v` that has stopped hears: clock reads, random pools, and datagrams for a new connection.
+pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
+    match g[i] {
+        Ev::Recv { now, from, bytes } => bytes.len() <= MAX_RECV && route_spec(v.route, bytes) is NewInitial && now == later_clock(
+            v.last_now,
+            g.take(i),
+        ) && drew(g, i - 1) && clock_read(v.hist + g.take(i)) && super::frames::refusable(v.cfg, bytes, from, now) && !(initial_adm(
+            v,
+            bytes,
+            from,
+            now,
+        ) is Retry),
+        Ev::Clock { read, now, .. } => now == if read > later_clock(v.last_now, g.take(i)) {
+            read
+        } else {
+            later_clock(v.last_now, g.take(i))
+        },
+        Ev::Rand { .. } => true,
+        _ => false,
+    }
+}
+
+/// MC-1 from any state: a run that explains a history up to view `v` also explains it followed by anything the server
+/// hears and refuses, its connections, requests and timers left as they are however late it gets.
+pub proof fn lemma_stop_dead(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, g: Seq<Ev>) -> (r: (
+    Seq<SpecServer>,
+    Seq<Unit>,
+))
+    requires
+        explained(v, run, units),
+        v.slots.dom().len() <= quic::route::MAX_CONNS,
+        forall|i: int| 0 <= i < g.len() ==> #[trigger] unheard(v, g, i),
+    ensures
+        explained(deaf(v, g), r.0, r.1),
+        server_ok(v.hist + g, v.cfg),
+        deaf(v, g).slots == v.slots,
+        deaf(v, g).timers == v.timers,
+    decreases g.len(),
+{
+    if g.len() == 0 {
+        assert(v.hist + g =~= v.hist);
+        lemma_explained_server_ok(v, run, units);
+        (run, units)
+    } else {
+        let g0 = g.drop_last();
+        let e = g.last();
+        assert forall|i: int| 0 <= i < g0.len() implies #[trigger] unheard(v, g0, i) by {
+            assert(unheard(v, g, i));
+            assert(g0.take(i) =~= g.take(i));
+        }
+        let (run1, units1) = lemma_stop_dead(v, run, units, g0);
+        let a = deaf(v, g0);
+        let b = deaf(v, g);
+        assert(unheard(v, g, g.len() - 1));
+        assert(g.take(g.len() - 1) =~= g0);
+        assert(b.hist =~= a.hist.push(e));
+        let u = match e {
+            Ev::Recv { now, from, bytes } => {
+                assert(g[g.len() - 2] == a.hist.last());
+                lemma_as_drawn(a.hist);
+                let rnd = crate::io::rand_of(a.hist.last()->Rand_bytes);
+                assert(handshakes(a) =~= handshakes(v));
+                super::frames::lemma_refused_unasked(a, bytes, from, now, rnd);
+                lemma_unit_preserves_datagram(a, run1, units1, bytes, from, now, rnd, b);
+                Unit::Datagram { d: bytes, from, now, rnd }
+            },
+            _ => {
+                lemma_unit_preserves_observe(a, run1, units1, e, b);
+                Unit::Observe { e }
+            },
+        };
+        lemma_explained_server_ok(b, run1.push(b), units1.push(u));
+        (run1.push(b), units1.push(u))
+    }
+}
+
+} // verus!

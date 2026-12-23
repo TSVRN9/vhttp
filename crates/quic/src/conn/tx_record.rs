@@ -482,6 +482,7 @@ impl Connection {
     {
         Connection::lemma_tx_levels(c, *self);
         Connection::lemma_pns_sent(*self, c);
+        Connection::lemma_stx_writes(c, *self);
         assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen() by {
             assert(c.recv(j).seen() == o.recv(j).seen());
             match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }

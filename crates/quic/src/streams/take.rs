@@ -45,6 +45,7 @@ pub open spec fn poll_step(s0: Streams, s1: Streams, e: SpecStreamEvent) -> bool
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
+    &&& hist_quiet(s0, s1)
 }
 
 /// `b` is `a` but for what was taken and the `StopSending` pendency: a poll changes nothing else of a receiving part.
@@ -120,6 +121,7 @@ proof fn lemma_poll_noop(s: Streams, e: SpecStreamEvent)
         poll_step(s, s, e),
 {
     s.lemma_rx_history();
+    lemma_hist_same(s, s, ISet::empty());
     s.lemma_tx_history();
     assert(stop_fresh(s, s, Seq::<SpecStreamEvent>::empty()));
 }
@@ -148,6 +150,10 @@ proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
     ensures
         poll_step(s0, s2, e),
 {
+    assert forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s2.rx_spec(x)) by {
+        assert(rx_same_but_take(s0.rx_spec(x), s2.rx_spec(x)));
+    }
+    lemma_hist_same(s0, s2, ISet::empty());
     s2.lemma_rx_history();
     s2.lemma_tx_history();
     assert(stop_fresh(s0, s2, Seq::<SpecStreamEvent>::empty()));
@@ -755,6 +761,7 @@ pub open spec fn poll_steps(s0: Streams, s1: Streams, q: Seq<SpecStreamEvent>) -
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
+    &&& hist_quiet(s0, s1)
 }
 
 /// No event taken: a `poll_steps` of none.
@@ -768,6 +775,7 @@ pub proof fn lemma_poll_steps_refl(s: Streams)
     s.lemma_rx_history();
     s.lemma_tx_history();
     lemma_stop_count_none(e);
+    lemma_hist_same(s, s, ISet::empty());
     assert forall|x: u64| #[trigger] s.rx_spec(x).taken == nmin(
         s.rx_spec(x).taken + rx_of(e, x).len(),
         s.rx_spec(x).events.len(),
@@ -812,6 +820,7 @@ pub proof fn lemma_poll_steps_push(s0: Streams, s1: Streams, s2: Streams, q: Seq
     }
     let n = Seq::<SpecStreamEvent>::empty();
     lemma_send_trans(s0, s1, s2, n, n, None, None);
+    lemma_hist_quiet_trans(s0, s1, s2);
     assert(n + n =~= n);
     assert forall|x: u64| #[trigger] s2.is_removed(x) implies s0.is_removed(x) || s0.is_released(x) by {
         if !s1.is_removed(x) {

@@ -580,6 +580,8 @@ impl RecvPns {
             }) && final(self).unreported() == old(self).unreported().insert(pn),
             final(self).has_new_spec(),
     {
+        hide(ranges_wf);
+        hide(in_ranges);
         let ghost s1 = self.seen@.insert(pn);
         let ghost u1 = if ack_eliciting {
             self.unreported@.insert(pn)

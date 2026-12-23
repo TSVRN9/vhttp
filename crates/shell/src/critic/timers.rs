@@ -1,0 +1,86 @@
+//! What the statement says of the probe timeout and of bursts (docs/areas, mastercheck): RFC 9002 §6.2 and §7.7.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::{rtt_base, BURST};
+#[cfg(verus_keep_ghost)]
+use quic::datagram::SpecOutPacket;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
+
+verus! {
+
+/// MM-24 (fixed): the 1-RTT probe timeout expires before the handshake is confirmed (RFC 9002 §6.2.1).
+pub proof fn lemma_pto_unconfirmed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !hs_complete(h, cfg, l, a),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Pto { k: PacketKind::OneRtt }),
+{
+}
+
+/// MM-25 (fixed): a probe timeout expires while a packet waits for its loss time (§6.2.1).
+pub proof fn lemma_pto_beside_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, t: int)
+    requires
+        lost_at(h, cfg, l, a, t),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Pto { k }),
+{
+}
+
+/// MM-26 (fixed), which was too strict: the packet `x` has keys discarded, and no backoff outlives them (§6.2.2).
+pub proof fn lemma_backoff_outlives_keys_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, j: PacketKind, k: PacketKind)
+    requires
+        !discarded(h, cfg, l, a, j),
+        discarded(h, cfg, l, a.push(x), j),
+    ensures
+        pto_count(h, cfg, l, a.push(x)) == 0,
+{
+    assert(a.push(x).drop_last() =~= a);
+}
+
+/// MM-27 (fixed), which was too strict: the timeout goes by the current path's estimate, wherever the last packet went (A.8).
+pub proof fn lemma_pto_of_old_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Pkt, k: PacketKind, t: int)
+    requires
+        last_eliciting(h, cfg, l, a, pkts(h, a), k) == Some(y),
+        t != y.time + rtt_base(rtt(h, cfg, l, a, current_path(h, cfg, l, a)), their_mad(tls(h, cfg, l, a).1), k) * pow2(pto_count(h, cfg, l, a)),
+    ensures
+        pto_at(h, cfg, l, a, k) != Some(t),
+{
+}
+
+/// Of a datagram that counts as in flight.
+pub open spec fn some_count(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+    exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(ev_now(h[at]), ev_peer(h[at]), ps[i])).counts
+}
+
+/// MM-28 (fixed): a burst goes past its limit (§7.7).
+pub proof fn lemma_burst_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        some_count(h, at, ps),
+        burst(h, a, false) + ev_data(h[at]).len() > BURST,
+        probes(h, a) == 0,
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Senders MUST either use pacing or limit such bursts.
+/// MM-50 (fixed), which was too strict: only a packet of the client's opened a new allowance. A loss detection timer that expired
+/// does too, whether it declares a loss or a probe: `x`.
+pub proof fn lemma_burst_never_over_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act)
+    requires
+        x is Lost || x is Pto,
+    ensures
+        burst(h, a.push(x), false) == 0,
+{
+}
+
+} // verus!
