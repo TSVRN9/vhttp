@@ -19,6 +19,8 @@ pub open spec fn tok_op(t: STok) -> Option<BinOp> {
         Tok::K(K::Ge) => Some(BinOp::Ge),
         Tok::K(K::Plus) => Some(BinOp::Add),
         Tok::K(K::Minus) => Some(BinOp::Sub),
+        Tok::K(K::Bars) => Some(BinOp::Cat),
+        Tok::K(K::As) => Some(BinOp::As),
         Tok::K(K::Star) => Some(BinOp::Mul),
         Tok::K(K::Slash) => Some(BinOp::Div),
         Tok::K(K::Percent) => Some(BinOp::Rem),
@@ -247,6 +249,9 @@ spec fn atom(s: Seq<STok>) -> Option<(SExpr, Seq<STok>)> {
             Tok::K(K::Null) => Some((Expr::Null, s.skip(1))),
             Tok::K(K::True) => Some((Expr::Bool(true), s.skip(1))),
             Tok::K(K::False) => Some((Expr::Bool(false), s.skip(1))),
+            Tok::K(K::Boolean) => Some((Expr::Type(Ty::Bool), s.skip(1))),
+            Tok::K(K::Integer) => Some((Expr::Type(Ty::Int), s.skip(1))),
+            Tok::K(K::Text) => Some((Expr::Type(Ty::Text), s.skip(1))),
             Tok::Id(a) => if s.len() >= 3 && s[1] == Tok::<Name>::K(K::Dot) && s[2] is Id {
                 Some((Expr::Col(Some(a), s[2]->Id_0), s.skip(3)))
             } else {
@@ -957,7 +962,7 @@ proof fn lemma_c_atom(min: int, d: nat, e: SExpr, r: Seq<STok>)
     requires
         d > 0,
         !glue(r),
-        e is Num || e is Str || e is Null || e is Bool || e is Param || e is Sub || e is Col || e is CountStar,
+        e is Num || e is Str || e is Null || e is Bool || e is Type || e is Param || e is Sub || e is Col || e is CountStar,
     ensures
         p_e(min, d, y_expr(e) + r) == p_loop(min, d, e, r),
 {
@@ -1302,6 +1307,8 @@ fn tok_op_exec(t: &Token) -> (r: Option<BinOp>)
         Tok::K(K::Ge) => Some(BinOp::Ge),
         Tok::K(K::Plus) => Some(BinOp::Add),
         Tok::K(K::Minus) => Some(BinOp::Sub),
+        Tok::K(K::Bars) => Some(BinOp::Cat),
+        Tok::K(K::As) => Some(BinOp::As),
         Tok::K(K::Star) => Some(BinOp::Mul),
         Tok::K(K::Slash) => Some(BinOp::Div),
         Tok::K(K::Percent) => Some(BinOp::Rem),
@@ -1348,11 +1355,11 @@ fn prec_exec(o: BinOp) -> (r: i32)
         BinOp::Else => -3,
         BinOp::When => -2,
         BinOp::Then => -1,
-        BinOp::Comma => 0,
+        BinOp::Comma | BinOp::As => 0,
         BinOp::Or => 1,
         BinOp::And => 2,
         BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Like => 4,
-        BinOp::Add | BinOp::Sub => 5,
+        BinOp::Add | BinOp::Sub | BinOp::Cat => 5,
         BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
     }
 }
@@ -1879,6 +1886,9 @@ fn parse_atom(t: &Vec<Token>, i: usize) -> (r: Got)
             K::Null => Some((Expr::Null, i + 1, 1)),
             K::True => Some((Expr::Bool(true), i + 1, 1)),
             K::False => Some((Expr::Bool(false), i + 1, 1)),
+            K::Boolean => Some((Expr::Type(Ty::Bool), i + 1, 1)),
+            K::Integer => Some((Expr::Type(Ty::Int), i + 1, 1)),
+            K::Text => Some((Expr::Type(Ty::Text), i + 1, 1)),
             _ => if is_count_star_exec(t, i) {
                 Some((Expr::CountStar, i + 4, 1))
             } else {

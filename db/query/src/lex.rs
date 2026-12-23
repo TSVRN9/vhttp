@@ -239,6 +239,8 @@ pub open spec fn punct2(a: u8, b: u8) -> Option<K> {
         Some(K::Ge)
     } else if a == b'<' && b == b'>' || a == b'!' && b == b'=' {
         Some(K::Ne)
+    } else if a == b'|' && b == b'|' {
+        Some(K::Bars)
     } else {
         None
     }
@@ -723,6 +725,8 @@ fn punct2_exec(a: u8, b: u8) -> (r: Option<K>)
         Some(K::Ge)
     } else if a == b'<' && b == b'>' || a == b'!' && b == b'=' {
         Some(K::Ne)
+    } else if a == b'|' && b == b'|' {
+        Some(K::Bars)
     } else {
         None
     }

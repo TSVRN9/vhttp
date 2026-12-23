@@ -1,7 +1,11 @@
-//! LIKE and the functions of texts, proved equal to `sem::like`, `sem::chars`, `sem::lower` and `sem::upper`.
+//! LIKE, the functions of texts and CAST from and to them, proved equal to those of `sem`.
+use crate::lex::same;
 #[cfg(verus_only)]
+use crate::lex::{is_digit, number};
 use crate::sem::*;
+use crate::val::*;
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 verus! {
 
@@ -223,6 +227,308 @@ pub fn chars_exec(t: &[u8]) -> (r: usize)
     }
     assert(t@.take(i as int) =~= t@);
     n
+}
+
+/// `t` without the spaces at its start, at its end, or both.
+pub fn trimmed(t: &[u8], left: bool, right: bool) -> (r: Vec<u8>)
+    ensures
+        r@ == {
+            let s = if right { rtrim(t@) } else { t@ };
+            if left { ltrim(s) } else { s }
+        },
+{
+    let mut j = t.len();
+    assert(t@.take(j as int) =~= t@);
+    while right && j > 0 && t[j - 1] == 32
+        invariant
+            j <= t@.len(),
+            right ==> rtrim(t@.take(j as int)) == rtrim(t@),
+            !right ==> j == t@.len(),
+        decreases j,
+    {
+        assert(t@.take(j as int).drop_last() =~= t@.take(j - 1));
+        j -= 1;
+    }
+    let ghost s = t@.take(j as int);
+    assert(s == if right { rtrim(t@) } else { t@ });
+    let mut i = 0;
+    assert(s.skip(0) =~= s);
+    while left && i < j && t[i] == 32
+        invariant
+            i <= j <= t@.len(),
+            s == t@.take(j as int),
+            left ==> ltrim(s.skip(i as int)) == ltrim(s),
+            !left ==> i == 0,
+        decreases j - i,
+    {
+        assert(s.skip(i as int).skip(1) =~= s.skip(i + 1));
+        i += 1;
+    }
+    let r = copy_bytes(slice_subrange(t, i, j));
+    assert(r@ =~= s.skip(i as int));
+    r
+}
+
+pub fn cat_exec(a: &[u8], b: &[u8]) -> (r: Option<Vec<u8>>)
+    ensures
+        match r {
+            Some(v) => text_or_long(a@ + b@) == Ok::<SVal, SqlErr>(Val::Text(v@)),
+            None => text_or_long(a@ + b@) == Err::<SVal, SqlErr>(SqlErr::OutOfRange),
+        },
+{
+    if a.len() > MAX_TEXT || b.len() > MAX_TEXT - a.len() {
+        return None;
+    }
+    let mut v: Vec<u8> = Vec::with_capacity(a.len() + b.len());
+    v.extend_from_slice(a);
+    v.extend_from_slice(b);
+    assert(v@ =~= a@ + b@);
+    Some(v)
+}
+
+/// The digits of `n`, after those that `v` has.
+pub fn push_digits(v: &mut Vec<u8>, n: u64)
+    ensures
+        final(v)@ == old(v)@ + decimal(n as nat),
+    decreases n,
+{
+    if n >= 10 {
+        push_digits(v, n / 10);
+    }
+    v.push((48 + n % 10) as u8);
+    assert(v@ =~= old(v)@ + decimal(n as nat));
+}
+
+pub fn signed_exec(i: i64) -> (r: Vec<u8>)
+    ensures
+        r@ == signed(i as int),
+{
+    let mut v: Vec<u8> = Vec::with_capacity(20);
+    if i < 0 {
+        v.push(b'-');
+        push_digits(&mut v, (-(i as i128)) as u64);
+    } else {
+        push_digits(&mut v, i as u64);
+    }
+    assert(v@ =~= signed(i as int));
+    v
+}
+
+/// More digits do not make a number less.
+proof fn lemma_number_grows(acc: nat, s: Seq<u8>)
+    ensures
+        number(acc, s).0 >= acc,
+    decreases s.len(),
+{
+    if s.len() > 0 && is_digit(s[0]) {
+        lemma_number_grows(acc * 10 + (s[0] - 48) as nat, s.skip(1));
+    }
+}
+
+pub fn read_int_exec(t: &[u8]) -> (r: Result<i64, SqlErr>)
+    ensures
+        read_int(t@) == match r {
+            Ok(i) => Ok::<SVal, SqlErr>(Val::Int(i)),
+            Err(e) => Err(e),
+        },
+{
+    let v = trimmed(t, true, true);
+    let ghost s = v@;
+    let neg = v.len() > 0 && v[0] == b'-';
+    let mut i: usize = if neg || (v.len() > 0 && v[0] == b'+') { 1 } else { 0 };
+    let ghost d = if i == 1 { s.skip(1) } else { s };
+    if i >= v.len() {
+        return Err(SqlErr::BadText);
+    }
+    // stays at this once it is too large
+    let top: i128 = 0x1_0000_0000_0000_0000;
+    let mut n: i128 = 0;
+    assert(s.skip(i as int) =~= d);
+    while i < v.len() && v[i] >= 48 && v[i] <= 57
+        invariant
+            i <= v@.len(),
+            s == v@,
+            top == 0x1_0000_0000_0000_0000,
+            0 <= n <= top,
+            n < top ==> number(0, d) == number(n as nat, s.skip(i as int)),
+            n == top ==> number(0, d).0 >= top && number(0, d).1 == number(0, s.skip(i as int)).1,
+        decreases v@.len() - i,
+    {
+        let ghost u = s.skip(i as int);
+        let ghost n0 = n;
+        proof {
+            assert(u.skip(1) =~= s.skip(i + 1));
+            assert(u[0] == s[i as int]);
+        }
+        let x = n * 10 + (v[i] - 48) as i128;
+        if n < top {
+            n = if x < top { x } else { top };
+        }
+        proof {
+            let c = (u[0] - 48) as nat;
+            lemma_number_grows((n0 * 10 + c) as nat, u.skip(1));
+            lemma_number_rest((n0 * 10 + c) as nat, 0, u.skip(1));
+            lemma_number_rest(c, 0, u.skip(1));
+        }
+        i += 1;
+    }
+    proof {
+        assert(s.skip(i as int).len() == s.len() - i);
+        if i < s.len() {
+            assert(s.skip(i as int)[0] == s[i as int]);
+        }
+    }
+    if i < v.len() {
+        return Err(SqlErr::BadText);
+    }
+    let x = if neg { -n } else { n };
+    if x < i64::MIN as i128 || x > i64::MAX as i128 {
+        Err(SqlErr::OutOfRange)
+    } else {
+        Ok(x as i64)
+    }
+}
+
+/// What follows a number does not depend on its value.
+proof fn lemma_number_rest(a: nat, b: nat, s: Seq<u8>)
+    ensures
+        number(a, s).1 == number(b, s).1,
+    decreases s.len(),
+{
+    if s.len() > 0 && is_digit(s[0]) {
+        lemma_number_rest(a * 10 + (s[0] - 48) as nat, b * 10 + (s[0] - 48) as nat, s.skip(1));
+    }
+}
+
+pub fn read_bool_exec(t: &[u8]) -> (r: Result<bool, SqlErr>)
+    ensures
+        read_bool(t@) == match r {
+            Ok(b) => Ok::<SVal, SqlErr>(Val::Bool(b)),
+            Err(e) => Err(e),
+        },
+{
+    let v = lower_exec(trimmed(t, true, true).as_slice());
+    let s = v.as_slice();
+    if same(s, b"true") || same(s, b"t") || same(s, b"1") {
+        Ok(true)
+    } else if same(s, b"false") || same(s, b"f") || same(s, b"0") {
+        Ok(false)
+    } else {
+        Err(SqlErr::BadText)
+    }
+}
+
+pub fn char_range_exec(t: &[u8], a: i128, b: i128) -> (r: Vec<u8>)
+    ensures
+        r@ == char_range(t@, a as int, b as int),
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut n: usize = 0;
+    let mut i = 0;
+    assert(out@ =~= t@.take(0));
+    while i < t.len()
+        invariant
+            i <= t@.len(),
+            n == chars(t@.take(i as int)),
+            n <= i,
+            out@ == char_range(t@.take(i as int), a as int, b as int),
+        decreases t@.len() - i,
+    {
+        assert(t@.take(i + 1).drop_last() =~= t@.take(i as int));
+        if !goes_on_exec(t[i]) {
+            n += 1;
+        }
+        if a <= n as i128 && (n as i128) < b {
+            out.push(t[i]);
+        }
+        i += 1;
+    }
+    assert(t@.take(i as int) =~= t@);
+    out
+}
+
+/// `p` stands in `t` at `i`.
+fn stands(t: &[u8], i: usize, p: &[u8]) -> (r: bool)
+    requires
+        i + p@.len() <= t@.len(),
+    ensures
+        r == (t@.subrange(i as int, i + p@.len()) == p@),
+{
+    let ghost u = t@.subrange(i as int, i + p@.len());
+    let len = t.len();
+    let mut j = 0;
+    while j < p.len()
+        invariant
+            len == t@.len(),
+            j <= p@.len(),
+            i + p@.len() <= t@.len(),
+            u == t@.subrange(i as int, i + p@.len()),
+            forall|x: int| 0 <= x < j ==> u[x] == #[trigger] p@[x],
+        decreases p@.len() - j,
+    {
+        if t[i + j] != p[j] {
+            assert(u[j as int] != p@[j as int]);
+            return false;
+        }
+        j += 1;
+    }
+    assert(u =~= p@);
+    true
+}
+
+pub fn replaced_exec(t: &[u8], a: &[u8], b: &[u8]) -> (r: Option<Vec<u8>>)
+    ensures
+        match r {
+            Some(v) => text_or_long(replaced(t@, a@, b@)) == Ok::<SVal, SqlErr>(Val::Text(v@)),
+            None => text_or_long(replaced(t@, a@, b@)) == Err::<SVal, SqlErr>(SqlErr::OutOfRange),
+        },
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    let ghost all = replaced(t@, a@, b@);
+    assert(t@.skip(0) =~= t@);
+    assert(out@ + all =~= all);
+    if a.len() > 0 {
+        while i < t.len() && a.len() <= t.len() - i
+            invariant
+                i <= t@.len(),
+                a@.len() > 0,
+                all == replaced(t@, a@, b@),
+                all == out@ + replaced(t@.skip(i as int), a@, b@),
+                out@.len() <= MAX_TEXT,
+            decreases t@.len() - i,
+        {
+            let ghost u = t@.skip(i as int);
+            let ghost o = out@;
+            let ghost n = a@.len() as int;
+            assert(u.take(n) =~= t@.subrange(i as int, i + n));
+            if stands(t, i, a) {
+                if b.len() > MAX_TEXT - out.len() {
+                    assert(all.len() == o.len() + (b@.len() + replaced(u.skip(n), a@, b@).len()));
+                    return None;
+                }
+                out.extend_from_slice(b);
+                i += a.len();
+                assert(u.skip(n) =~= t@.skip(i as int));
+                assert(out@ =~= o + b@);
+                assert(all =~= out@ + replaced(t@.skip(i as int), a@, b@));
+            } else {
+                if out.len() >= MAX_TEXT {
+                    assert(all.len() == o.len() + (1 + replaced(u.skip(1), a@, b@).len()));
+                    return None;
+                }
+                out.push(t[i]);
+                i += 1;
+                assert(u.skip(1) =~= t@.skip(i as int));
+                assert(out@ =~= o + seq![u[0]]);
+                assert(all =~= out@ + replaced(t@.skip(i as int), a@, b@));
+            }
+        }
+    }
+    assert(replaced(t@.skip(i as int), a@, b@) == t@.skip(i as int));
+    let last = slice_subrange(t, i, t.len());
+    assert(last@ =~= t@.skip(i as int));
+    cat_exec(out.as_slice(), last)
 }
 
 pub fn lower_exec(t: &[u8]) -> (r: Vec<u8>)

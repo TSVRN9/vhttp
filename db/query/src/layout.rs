@@ -132,6 +132,8 @@ pub open spec fn op_code(o: BinOp) -> int {
         BinOp::Then => 15,
         BinOp::When => 16,
         BinOp::Else => 17,
+        BinOp::Cat => 18,
+        BinOp::As => 19,
     }
 }
 
@@ -141,6 +143,20 @@ pub open spec fn fun_code(f: Fun) -> int {
         Fun::Length => 1,
         Fun::Lower => 2,
         Fun::Upper => 3,
+        Fun::Trim => 4,
+        Fun::Ltrim => 5,
+        Fun::Rtrim => 6,
+        Fun::ToText => 7,
+        Fun::ToInt => 8,
+        Fun::ToBool => 9,
+    }
+}
+
+pub open spec fn fun3_code(f: Fun3) -> int {
+    match f {
+        Fun3::Substr => 0,
+        Fun3::Replace => 1,
+        Fun3::NullIf => 2,
     }
 }
 
@@ -157,6 +173,7 @@ pub open spec fn expr_code(e: SRExpr) -> int {
         RExpr::Among(_, _) => 7,  // in no schema
         RExpr::Fun(f, _) => 10 + fun_code(f),
         RExpr::Bin(o, _, _) => 20 + op_code(o),
+        RExpr::Fun3(f, _, _, _) => 50 + fun3_code(f),
     }
 }
 
@@ -169,7 +186,7 @@ pub open spec fn expr_row(e: SRExpr) -> SRow
         RExpr::Col(i) => seq![Val::Int(i as i64)],
         RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => expr_row(*x),
         RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => expr_row(*l) + expr_row(*r),
-        RExpr::If(c, l, r) => expr_row(*c) + (expr_row(*l) + expr_row(*r)),
+        RExpr::If(c, l, r) | RExpr::Fun3(_, c, l, r) => expr_row(*c) + (expr_row(*l) + expr_row(*r)),
     }
 }
 

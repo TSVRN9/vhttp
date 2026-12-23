@@ -1,5 +1,6 @@
 //! Evaluation of resolved expressions, proved equal to `sem::eval`.
 use crate::ast::*;
+use crate::bind::same_val;
 use crate::sem::*;
 use crate::text::*;
 use crate::val::*;
@@ -22,6 +23,7 @@ pub open spec fn rv(e: XExpr) -> SRExpr
         RExpr::IsNull(x) => RExpr::IsNull(Box::new(rv(*x))),
         RExpr::Bin(o, l, r) => RExpr::Bin(o, Box::new(rv(*l)), Box::new(rv(*r))),
         RExpr::If(c, a, b) => RExpr::If(Box::new(rv(*c)), Box::new(rv(*a)), Box::new(rv(*b))),
+        RExpr::Fun3(f, c, a, b) => RExpr::Fun3(f, Box::new(rv(*c)), Box::new(rv(*a)), Box::new(rv(*b))),
         RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(rv(*a)), Box::new(rv(*b))),
         RExpr::Fun(f, x) => RExpr::Fun(f, Box::new(rv(*x))),
         RExpr::Among(x, vs) => RExpr::Among(Box::new(rv(*x)), vs@),
@@ -188,6 +190,14 @@ fn strict_op_exec(o: BinOp, a: &Value, b: &Value) -> (r: Result<Value, SqlErr>)
             (Val::Text(t), Val::Text(p)) => Ok(Val::Bool(like_exec(t.as_slice(), p.as_slice()))),
             _ => Err(SqlErr::WrongType),
         }
+    } else if matches!(o, BinOp::Cat) {
+        match (a, b) {
+            (Val::Text(t), Val::Text(p)) => match cat_exec(t.as_slice(), p.as_slice()) {
+                Some(x) => Ok(Val::Text(x)),
+                None => Err(SqlErr::OutOfRange),
+            },
+            _ => Err(SqlErr::WrongType),
+        }
     } else {
         let same = match (a, b) {
             (Val::Bool(_), Val::Bool(_)) => true,
@@ -212,7 +222,61 @@ fn fun_op_exec(f: Fun, a: Value) -> (r: Result<Value, SqlErr>)
         (Fun::Abs, Val::Int(i)) => in_i64_exec(abs_exec(i) as i128),
         (Fun::Length, Val::Text(t)) => in_i64_exec(chars_exec(t.as_slice()) as i128),
         (Fun::Lower, Val::Text(t)) => Ok(Val::Text(lower_exec(t.as_slice()))),
+        (Fun::Trim, Val::Text(t)) => Ok(Val::Text(trimmed(t.as_slice(), true, true))),
+        (Fun::Ltrim, Val::Text(t)) => Ok(Val::Text(trimmed(t.as_slice(), true, false))),
+        (Fun::Rtrim, Val::Text(t)) => Ok(Val::Text(trimmed(t.as_slice(), false, true))),
+        (Fun::ToText, a) => Ok(match a {
+            Val::Int(i) => Val::Text(signed_exec(i)),
+            Val::Bool(true) => Val::Text(copy_bytes(b"true")),
+            Val::Bool(false) => Val::Text(copy_bytes(b"false")),
+            a => a,
+        }),
+        (Fun::ToInt, a) => match a {
+            Val::Text(t) => match read_int_exec(t.as_slice()) {
+                Ok(i) => Ok(Val::Int(i)),
+                Err(e) => Err(e),
+            },
+            Val::Bool(b) => Ok(Val::Int(if b { 1 } else { 0 })),
+            a => Ok(a),
+        },
+        (Fun::ToBool, a) => match a {
+            Val::Text(t) => match read_bool_exec(t.as_slice()) {
+                Ok(b) => Ok(Val::Bool(b)),
+                Err(e) => Err(e),
+            },
+            Val::Int(i) => Ok(Val::Bool(i != 0)),
+            a => Ok(a),
+        },
         (Fun::Upper, Val::Text(t)) => Ok(Val::Text(upper_exec(t.as_slice()))),
+        _ => Err(SqlErr::WrongType),
+    }
+}
+
+fn fun3_op_exec(f: Fun3, a: Value, b: Value, c: Value) -> (r: Result<Value, SqlErr>)
+    ensures
+        resv(r) == fun3_op(f, a@, b@, c@),
+{
+    if matches!(f, Fun3::NullIf) {
+        return Ok(if same_val(&a, &b) { Val::Null } else { a });
+    }
+    match (&a, &b, &c) {
+        (Val::Null, _, _) => return Ok(Val::Null),
+        (_, Val::Null, _) => return Ok(Val::Null),
+        (_, _, Val::Null) => return Ok(Val::Null),
+        _ => {},
+    }
+    match (f, a, b, c) {
+        (Fun3::Substr, Val::Text(t), Val::Int(i), Val::Int(n)) => if n < 0 {
+            Err(SqlErr::OutOfRange)
+        } else if n == i64::MAX {
+            Ok(Val::Text(char_range_exec(t.as_slice(), i as i128, t.len() as i128 + 1)))
+        } else {
+            Ok(Val::Text(char_range_exec(t.as_slice(), i as i128, i as i128 + n as i128)))
+        },
+        (Fun3::Replace, Val::Text(t), Val::Text(p), Val::Text(q)) => match replaced_exec(t.as_slice(), p.as_slice(), q.as_slice()) {
+            Some(x) => Ok(Val::Text(x)),
+            None => Err(SqlErr::OutOfRange),
+        },
         _ => Err(SqlErr::WrongType),
     }
 }
@@ -313,6 +377,12 @@ pub fn eval_exec(e: &XExpr, row: &Vec<Value>) -> (r: Result<Value, SqlErr>)
         RExpr::Fun(f, x) => match eval_exec(x, row) {
             Ok(v) => fun_op_exec(*f, v),
             Err(e) => Err(e),
+        },
+        RExpr::Fun3(f, a, b, c) => {
+            let a = eval_exec(a, row)?;
+            let b = eval_exec(b, row)?;
+            let c = eval_exec(c, row)?;
+            fun3_op_exec(*f, a, b, c)
         },
         RExpr::Among(x, vs) => match eval_exec(x, row) {
             Ok(v) => Ok(vs.among_exec(&v)),

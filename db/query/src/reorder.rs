@@ -511,6 +511,7 @@ pub open spec fn renum(e: SRExpr, at: Seq<usize>) -> SRExpr
         RExpr::IsNull(x) => RExpr::IsNull(Box::new(renum(*x, at))),
         RExpr::Bin(o, l, r) => RExpr::Bin(o, Box::new(renum(*l, at)), Box::new(renum(*r, at))),
         RExpr::If(c, a, b) => RExpr::If(Box::new(renum(*c, at)), Box::new(renum(*a, at)), Box::new(renum(*b, at))),
+        RExpr::Fun3(f, c, a, b) => RExpr::Fun3(f, Box::new(renum(*c, at)), Box::new(renum(*a, at)), Box::new(renum(*b, at))),
         RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(renum(*a, at)), Box::new(renum(*b, at))),
         RExpr::Fun(f, x) => RExpr::Fun(f, Box::new(renum(*x, at))),
         RExpr::Among(x, vs) => RExpr::Among(Box::new(renum(*x, at)), vs),
@@ -538,7 +539,7 @@ proof fn lemma_renum_eval(e: SRExpr, at: Seq<usize>, v: SRow, w: SRow)
             lemma_renum_eval(*l, at, v, w);
             lemma_renum_eval(*r, at, v, w);
         },
-        RExpr::If(c, a, b) => {
+        RExpr::If(c, a, b) | RExpr::Fun3(_, c, a, b) => {
             lemma_renum_eval(*c, at, v, w);
             lemma_renum_eval(*a, at, v, w);
             lemma_renum_eval(*b, at, v, w);

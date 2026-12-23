@@ -6,6 +6,8 @@
 //! (of the first table, then the second, ..), ORDER BY is stable, groups come in key order, and which error is reported is fixed.
 use crate::ast::*;
 #[cfg(verus_only)]
+use crate::lex::number;
+#[cfg(verus_only)]
 use crate::sub::*;
 use crate::val::*;
 #[cfg(verus_only)]
@@ -31,10 +33,13 @@ pub enum SqlErr {
     /// name of a new table or index. Also a comparison that repeats its left operand inside such an operand, see `repeats`.
     TooMany,
     WrongType,
+    /// A text that CAST cannot read as a value of the type.
+    BadText,
     /// A VALUES row of the wrong length, or a subquery with more than one column, or with more than one row where a value should be.
     WrongCount,
     NoSuchParam,
-    /// An integer outside 64 bits, in a literal or as a result; a negative LIMIT or OFFSET.
+    /// An integer outside 64 bits, in a literal or as a result; a negative LIMIT, OFFSET or length of a SUBSTR; a text made that is
+    /// longer than `MAX_TEXT`.
     OutOfRange,
     DivisionByZero,
     /// NULL in a NOT NULL or primary-key column.
@@ -165,7 +170,7 @@ pub open spec fn has_among(e: SRExpr) -> bool
         RExpr::Among(_, _) => true,
         RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => has_among(*x),
         RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => has_among(*l) || has_among(*r),
-        RExpr::If(c, l, r) => has_among(*c) || has_among(*l) || has_among(*r),
+        RExpr::If(c, l, r) | RExpr::Fun3(_, c, l, r) => has_among(*c) || has_among(*l) || has_among(*r),
     }
 }
 
@@ -293,6 +298,7 @@ pub enum RExpr<T, S> {
     /// The first if it is not NULL, else the second.
     Coalesce(Box<RExpr<T, S>>, Box<RExpr<T, S>>),
     Fun(Fun, Box<RExpr<T, S>>),
+    Fun3(Fun3, Box<RExpr<T, S>>, Box<RExpr<T, S>>, Box<RExpr<T, S>>),
     /// `x IN` a list of values, see `among`.
     Among(Box<RExpr<T, S>>, S),
 }
@@ -300,8 +306,24 @@ pub enum RExpr<T, S> {
 /// Functions of one argument: NULL for NULL.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum Fun {
-    Abs, Length, Lower, Upper,
+    Abs, Length, Lower, Upper, Trim, Ltrim, Rtrim,
+    /// CAST, which takes a value of any type.
+    ToText, ToInt, ToBool,
 }
+
+/// Functions of two or three arguments.
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum Fun3 {
+    /// The characters of the first from the place that the second says, as many as the third says.
+    Substr,
+    /// The first with the third in place of the second.
+    Replace,
+    /// NULL if the first is equal to the second, else the first. The third is not used.
+    NullIf,
+}
+
+/// The longest text that an expression makes: as long as a row can be.
+pub const MAX_TEXT: usize = 0x4000_0000;
 
 pub type SRExpr = RExpr<Seq<u8>, Seq<SVal>>;
 
@@ -421,12 +443,154 @@ pub open spec fn upper(b: u8) -> u8 {
     }
 }
 
+/// Without the spaces at the start.
+pub open spec fn ltrim(t: Seq<u8>) -> Seq<u8>
+    decreases t.len(),
+{
+    if t.len() > 0 && t[0] == 32 {
+        ltrim(t.skip(1))
+    } else {
+        t
+    }
+}
+
+/// Without the spaces at the end.
+pub open spec fn rtrim(t: Seq<u8>) -> Seq<u8>
+    decreases t.len(),
+{
+    if t.len() > 0 && t.last() == 32 {
+        rtrim(t.drop_last())
+    } else {
+        t
+    }
+}
+
+/// An integer in decimal.
+pub open spec fn signed(i: int) -> Seq<u8> {
+    if i < 0 {
+        seq![b'-'] + decimal((-i) as nat)
+    } else {
+        decimal(i as nat)
+    }
+}
+
+/// Reads an integer: digits, perhaps with a sign before them and spaces around.
+pub open spec fn read_int(t: Seq<u8>) -> Res<SVal> {
+    let s = ltrim(rtrim(t));
+    let sign = s.len() > 0 && (s[0] == b'-' || s[0] == b'+');
+    let d = if sign { s.skip(1) } else { s };
+    let (n, r) = number(0, d);
+    if d.len() == 0 || r.len() > 0 {
+        Err(SqlErr::BadText)
+    } else {
+        in_i64(if sign && s[0] == b'-' { -(n as int) } else { n as int })
+    }
+}
+
+/// Reads a Boolean: `true`, `t` or `1`, `false`, `f` or `0`, in either case and perhaps with spaces around.
+pub open spec fn read_bool(t: Seq<u8>) -> Res<SVal> {
+    let s = ltrim(rtrim(t)).map_values(|b: u8| lower(b));
+    if s == b"true"@ || s == b"t"@ || s == b"1"@ {
+        Ok(Val::Bool(true))
+    } else if s == b"false"@ || s == b"f"@ || s == b"0"@ {
+        Ok(Val::Bool(false))
+    } else {
+        Err(SqlErr::BadText)
+    }
+}
+
+/// CAST AS TEXT.
+pub open spec fn to_text(a: SVal) -> SVal {
+    match a {
+        Val::Int(i) => Val::Text(signed(i as int)),
+        Val::Bool(b) => Val::Text(if b { b"true"@ } else { b"false"@ }),
+        _ => a,
+    }
+}
+
+pub open spec fn to_int(a: SVal) -> Res<SVal> {
+    match a {
+        Val::Text(t) => read_int(t),
+        Val::Bool(b) => Ok(Val::Int(if b { 1 } else { 0 })),
+        _ => Ok(a),
+    }
+}
+
+pub open spec fn to_bool(a: SVal) -> Res<SVal> {
+    match a {
+        Val::Text(t) => read_bool(t),
+        Val::Int(i) => Ok(Val::Bool(i != 0)),
+        _ => Ok(a),
+    }
+}
+
+/// The characters whose places, from 1, are at least `a` and below `b`.
+pub open spec fn char_range(t: Seq<u8>, a: int, b: int) -> Seq<u8>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        t
+    } else if a <= chars(t) < b {
+        char_range(t.drop_last(), a, b).push(t.last())
+    } else {
+        char_range(t.drop_last(), a, b)
+    }
+}
+
+/// `t` with `b` for each `a`, from the left, none of which overlap.
+pub open spec fn replaced(t: Seq<u8>, a: Seq<u8>, b: Seq<u8>) -> Seq<u8>
+    decreases t.len(),
+{
+    if a.len() == 0 || t.len() < a.len() {
+        t
+    } else if t.take(a.len() as int) == a {
+        b + replaced(t.skip(a.len() as int), a, b)
+    } else {
+        seq![t[0]] + replaced(t.skip(1), a, b)
+    }
+}
+
+pub open spec fn text_or_long(t: Seq<u8>) -> Res<SVal> {
+    if t.len() > MAX_TEXT {
+        Err(SqlErr::OutOfRange)
+    } else {
+        Ok(Val::Text(t))
+    }
+}
+
+pub open spec fn fun3_op(f: Fun3, a: SVal, b: SVal, c: SVal) -> Res<SVal> {
+    if f is NullIf {
+        Ok(if a == b { Val::Null } else { a })
+    } else if a is Null || b is Null || c is Null {
+        Ok(Val::Null)
+    } else {
+        match (f, a, b, c) {
+            (Fun3::Substr, Val::Text(t), Val::Int(i), Val::Int(n)) => if n < 0 {
+                Err(SqlErr::OutOfRange)
+            } else if n == i64::MAX {
+                // no length: to the end
+                Ok(Val::Text(char_range(t, i as int, t.len() as int + 1)))
+            } else {
+                Ok(Val::Text(char_range(t, i as int, i + n)))
+            },
+            (Fun3::Replace, Val::Text(t), Val::Text(p), Val::Text(q)) => text_or_long(replaced(t, p, q)),
+            _ => Err(SqlErr::WrongType),
+        }
+    }
+}
+
 pub open spec fn fun_op(f: Fun, a: SVal) -> Res<SVal> {
     match (f, a) {
         (_, Val::Null) => Ok(Val::Null),
         (Fun::Abs, Val::Int(i)) => in_i64(abs(i as int)),
         (Fun::Length, Val::Text(t)) => in_i64(chars(t) as int),
         (Fun::Lower, Val::Text(t)) => Ok(Val::Text(t.map_values(|b: u8| lower(b)))),
+        (Fun::Trim, Val::Text(t)) => Ok(Val::Text(ltrim(rtrim(t)))),
+        (Fun::Ltrim, Val::Text(t)) => Ok(Val::Text(ltrim(t))),
+        (Fun::Rtrim, Val::Text(t)) => Ok(Val::Text(rtrim(t))),
+        (Fun::ToText, a) => Ok(to_text(a)),
+        (Fun::ToInt, a) => to_int(a),
+        (Fun::ToBool, a) => to_bool(a),
         (Fun::Upper, Val::Text(t)) => Ok(Val::Text(t.map_values(|b: u8| upper(b)))),
         _ => Err(SqlErr::WrongType),
     }
@@ -444,6 +608,11 @@ pub open spec fn strict_op(o: BinOp, a: SVal, b: SVal) -> Res<SVal> {
     } else if o is Like {
         match (a, b) {
             (Val::Text(t), Val::Text(p)) => Ok(Val::Bool(like(t, p))),
+            _ => Err(SqlErr::WrongType),
+        }
+    } else if o is Cat {
+        match (a, b) {
+            (Val::Text(t), Val::Text(p)) => text_or_long(t + p),
             _ => Err(SqlErr::WrongType),
         }
     } else if ty_of(a) == ty_of(b) {
@@ -556,6 +725,12 @@ pub open spec fn eval(e: SRExpr, row: SRow) -> Res<SVal>
         RExpr::Fun(f, x) => match eval(*x, row) {
             Ok(v) => fun_op(f, v),
             Err(e) => Err(e),
+        },
+        RExpr::Fun3(f, a, b, c) => match (eval(*a, row), eval(*b, row), eval(*c, row)) {
+            (Err(e), _, _) => Err(e),
+            (_, Err(e), _) => Err(e),
+            (_, _, Err(e)) => Err(e),
+            (Ok(a), Ok(b), Ok(c)) => fun3_op(f, a, b, c),
         },
         RExpr::Among(x, vs) => match eval(*x, row) {
             Ok(v) => Ok(among(v, vs)),
@@ -1027,6 +1202,12 @@ pub open spec fn bin_ty(o: BinOp, a: OTy, b: OTy) -> Res<Ty> {
         } else {
             Err(SqlErr::WrongType)
         }
+    } else if o is Cat {
+        if fits(a, Ty::Text) && fits(b, Ty::Text) {
+            Ok(Ty::Text)
+        } else {
+            Err(SqlErr::WrongType)
+        }
     } else if is_sep(o) {
         Err(SqlErr::Syntax)
     } else if same_ty(a, b) {
@@ -1038,7 +1219,7 @@ pub open spec fn bin_ty(o: BinOp, a: OTy, b: OTy) -> Res<Ty> {
 
 /// No operator: it stands where it separates something, or the text is no statement.
 pub open spec fn is_sep(o: BinOp) -> bool {
-    o is Comma || o is Then || o is When || o is Else
+    o is Comma || o is As || o is Then || o is When || o is Else
 }
 
 pub open spec fn b_bin(o: BinOp, a: Bound, b: Bound) -> Res<Bound> {
@@ -1151,8 +1332,35 @@ pub open spec fn fun_of(f: Name) -> Option<Fun> {
         Some(Fun::Lower)
     } else if f == b"upper"@ {
         Some(Fun::Upper)
+    } else if f == b"trim"@ {
+        Some(Fun::Trim)
+    } else if f == b"ltrim"@ {
+        Some(Fun::Ltrim)
+    } else if f == b"rtrim"@ {
+        Some(Fun::Rtrim)
     } else {
         None
+    }
+}
+
+pub open spec fn fun3_of(f: Name) -> Option<Fun3> {
+    if f == b"substr"@ || f == b"substring"@ {
+        Some(Fun3::Substr)
+    } else if f == b"replace"@ {
+        Some(Fun3::Replace)
+    } else if f == b"nullif"@ {
+        Some(Fun3::NullIf)
+    } else {
+        None
+    }
+}
+
+/// What stands for the third argument when it is not there, if it need not be.
+pub open spec fn may_lack(f: Fun3) -> Option<SVal> {
+    match f {
+        Fun3::Substr => Some(Val::Int(i64::MAX)),
+        Fun3::Replace => None,
+        Fun3::NullIf => Some(Val::Null),
     }
 }
 
@@ -1170,6 +1378,40 @@ pub open spec fn b_fun(f: Fun, b: Bound) -> Res<Bound> {
         Ok(Bound { e: RExpr::Fun(f, Box::new(b.e)), ty: Some(fun_ty(f).1), aggs: b.aggs })
     } else {
         Err(SqlErr::WrongType)
+    }
+}
+
+/// `CAST(b AS ty)`: from any type to any.
+pub open spec fn b_cast(b: Bound, ty: Ty) -> Bound {
+    let f = match ty {
+        Ty::Text => Fun::ToText,
+        Ty::Int => Fun::ToInt,
+        Ty::Bool => Fun::ToBool,
+    };
+    Bound { e: RExpr::Fun(f, Box::new(b.e)), ty: Some(ty), aggs: b.aggs }
+}
+
+pub open spec fn b_fun3(f: Fun3, a: Bound, b: Bound, c: Bound) -> Res<Bound> {
+    let ty = match f {
+        Fun3::Substr => if fits(a.ty, Ty::Text) && fits(b.ty, Ty::Int) && fits(c.ty, Ty::Int) {
+            Ok(Some(Ty::Text))
+        } else {
+            Err(SqlErr::WrongType)
+        },
+        Fun3::Replace => if fits(a.ty, Ty::Text) && fits(b.ty, Ty::Text) && fits(c.ty, Ty::Text) {
+            Ok(Some(Ty::Text))
+        } else {
+            Err(SqlErr::WrongType)
+        },
+        Fun3::NullIf => if same_ty(a.ty, b.ty) {
+            Ok(if a.ty is None { b.ty } else { a.ty })
+        } else {
+            Err(SqlErr::WrongType)
+        },
+    };
+    match ty {
+        Err(e) => Err(e),
+        Ok(ty) => Ok(Bound { e: RExpr::Fun3(f, Box::new(a.e), Box::new(b.e), Box::new(c.e)), ty, aggs: c.aggs }),
     }
 }
 
@@ -1275,6 +1517,7 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
         Expr::Str(t) => b_lit(Val::Text(t), aggs),
         Expr::Null => b_lit(Val::Null, aggs),
         Expr::Bool(b) => b_lit(Val::Bool(b), aggs),
+        Expr::Type(_) => Err(SqlErr::Syntax),
         Expr::Param(n) => if 1 <= n <= cx.args.params.len() {
             b_lit(cx.args.params[n - 1], aggs)
         } else {
@@ -1406,17 +1649,7 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
                 },
             }
         },
-        Expr::Call(f, x) => if f == b"coalesce"@ {
-            bind_coalesce(*x, cx, aggs)
-        } else {
-            match fun_of(f) {
-                None => Err(SqlErr::Syntax),
-                Some(f) => match bind(*x, cx, aggs) {
-                    Err(e) => Err(e),
-                    Ok(b) => b_fun(f, b),
-                },
-            }
-        },
+        Expr::Call(f, x) => bind_call(f, *x, cx, aggs),
         Expr::CountStar => b_agg(cx, AggFn::Count, RExpr::Lit(Val::Bool(true)), Some(Ty::Int), aggs),
         Expr::Agg(f, x) => match bind(*x, Cx { group: None, ..cx }, Seq::empty()) {
             Err(e) => Err(e),
@@ -1452,6 +1685,77 @@ pub open spec fn bind_in(x: SRExpr, ty: OTy, l: SExpr, cx: Cx, aggs: Seq<SAgg>) 
             Err(e) => Err(e),
             Ok(b) => b_bin(BinOp::Eq, Bound { e: x, ty, aggs }, b),
         },
+    }
+}
+
+pub open spec fn bind_call(f: Name, x: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
+    decreases x, 2int,
+{
+    if f == b"coalesce"@ {
+        bind_coalesce(x, cx, aggs)
+    } else if f == b"cast"@ {
+        bind_cast(x, cx, aggs)
+    } else if fun3_of(f) is Some {
+        bind_args(fun3_of(f)->0, x, cx, aggs)
+    } else {
+        match fun_of(f) {
+            None => Err(SqlErr::Syntax),
+            Some(f) => match bind(x, cx, aggs) {
+                Err(e) => Err(e),
+                Ok(b) => b_fun(f, b),
+            },
+        }
+    }
+}
+
+/// `CAST(x AS type)`: `x` is the whole between the parentheses.
+pub open spec fn bind_cast(x: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
+    decreases x, 1int,
+{
+    match x {
+        Expr::Bin(BinOp::As, x, t) => match *t {
+            Expr::Type(t) => match bind(*x, cx, aggs) {
+                Err(e) => Err(e),
+                Ok(b) => Ok(b_cast(b, t)),
+            },
+            _ => Err(SqlErr::Syntax),
+        },
+        _ => Err(SqlErr::Syntax),
+    }
+}
+
+/// A call of a function of two or three arguments.
+pub open spec fn bind_args(f: Fun3, x: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
+    decreases x, 1int,
+{
+    match x {
+        Expr::Bin(BinOp::Comma, l, last) => match *l {
+            Expr::Bin(BinOp::Comma, a, b) => if f is NullIf {
+                Err(SqlErr::Syntax)
+            } else {
+                match bind(*a, cx, aggs) {
+                    Err(e) => Err(e),
+                    Ok(a) => match bind(*b, cx, a.aggs) {
+                        Err(e) => Err(e),
+                        Ok(b) => match bind(*last, cx, b.aggs) {
+                            Err(e) => Err(e),
+                            Ok(c) => b_fun3(f, a, b, c),
+                        },
+                    },
+                }
+            },
+            _ => match may_lack(f) {
+                None => Err(SqlErr::Syntax),
+                Some(c) => match bind(*l, cx, aggs) {
+                    Err(e) => Err(e),
+                    Ok(a) => match bind(*last, cx, a.aggs) {
+                        Err(e) => Err(e),
+                        Ok(b) => b_fun3(f, a, b, Bound { e: RExpr::Lit(c), ty: ty_of(c), aggs: b.aggs }),
+                    },
+                },
+            },
+        },
+        _ => Err(SqlErr::Syntax),
     }
 }
 
@@ -1927,7 +2231,7 @@ pub open spec fn cols_below(e: SRExpr, n: int) -> bool
         RExpr::Col(i) => i < n,
         RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => cols_below(*x, n),
         RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => cols_below(*l, n) && cols_below(*r, n),
-        RExpr::If(c, l, r) => cols_below(*c, n) && cols_below(*l, n) && cols_below(*r, n),
+        RExpr::If(c, l, r) | RExpr::Fun3(_, c, l, r) => cols_below(*c, n) && cols_below(*l, n) && cols_below(*r, n),
     }
 }
 
@@ -3198,7 +3502,7 @@ pub open spec fn reads_col(e: SRExpr, p: int) -> bool
         RExpr::Col(i) => i == p,
         RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => reads_col(*x, p),
         RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => reads_col(*l, p) || reads_col(*r, p),
-        RExpr::If(c, l, r) => reads_col(*c, p) || reads_col(*l, p) || reads_col(*r, p),
+        RExpr::If(c, l, r) | RExpr::Fun3(_, c, l, r) => reads_col(*c, p) || reads_col(*l, p) || reads_col(*r, p),
     }
 }
 
@@ -3214,6 +3518,7 @@ pub open spec fn less_expr(e: SRExpr, p: int) -> SRExpr
         RExpr::IsNull(x) => RExpr::IsNull(Box::new(less_expr(*x, p))),
         RExpr::Bin(o, l, r) => RExpr::Bin(o, Box::new(less_expr(*l, p)), Box::new(less_expr(*r, p))),
         RExpr::If(c, a, b) => RExpr::If(Box::new(less_expr(*c, p)), Box::new(less_expr(*a, p)), Box::new(less_expr(*b, p))),
+        RExpr::Fun3(f, c, a, b) => RExpr::Fun3(f, Box::new(less_expr(*c, p)), Box::new(less_expr(*a, p)), Box::new(less_expr(*b, p))),
         RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(less_expr(*a, p)), Box::new(less_expr(*b, p))),
         RExpr::Fun(f, x) => RExpr::Fun(f, Box::new(less_expr(*x, p))),
         RExpr::Among(x, vs) => RExpr::Among(Box::new(less_expr(*x, p)), vs),

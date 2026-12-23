@@ -8,6 +8,8 @@ use crate::val::*;
 use crate::values::Values;
 use vstd::prelude::*;
 
+use crate::text::push_digits;
+
 verus! {
 
 pub struct Col {
@@ -798,30 +800,12 @@ fn uniqs_exec(cols: &Vec<ColDef>, cons: &Vec<TabCon>) -> (r: Vec<Vec<Vec<u8>>>)
     out
 }
 
-fn decimal_exec(n: usize) -> (r: Vec<u8>)
-    ensures
-        r@ == decimal(n as nat),
-    decreases n,
-{
-    if n < 10 {
-        let mut v: Vec<u8> = Vec::new();
-        v.push(48 + n as u8);
-        assert(v@ =~= decimal(n as nat));
-        v
-    } else {
-        let mut v = decimal_exec(n / 10);
-        v.push(48 + (n % 10) as u8);
-        v
-    }
-}
-
 fn uniq_name_exec(n: usize) -> (r: Vec<u8>)
     ensures
         r@ == uniq_name(n as nat),
 {
     let mut v = copy_bytes(b"unique_");
-    let mut d = decimal_exec(n);
-    v.append(&mut d);
+    push_digits(&mut v, n as u64);
     v
 }
 

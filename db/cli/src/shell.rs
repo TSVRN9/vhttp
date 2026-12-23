@@ -86,6 +86,7 @@ fn sql_error(e: &SqlErr) -> &'static str {
         SqlErr::PrimaryKey => "PrimaryKey: a table needs exactly one PRIMARY KEY",
         SqlErr::TooMany => "TooMany: too many columns or tables",
         SqlErr::WrongType => "WrongType: a value of the wrong type",
+        SqlErr::BadText => "BadText: CAST cannot read the text as a value of that type",
         SqlErr::WrongCount => "WrongCount: a row of VALUES of the wrong length",
         SqlErr::NoSuchParam => "NoSuchParam: the parameter has no value",
         SqlErr::OutOfRange => "OutOfRange: an integer outside 64 bits, or a negative LIMIT",

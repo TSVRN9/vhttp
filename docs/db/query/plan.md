@@ -16,7 +16,7 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 9 | the planner: IN and OR by the primary key and by indexes (`ways.rs`); the order of joins (`order.rs`) | done |
 | 10 | `IF [NOT] EXISTS` | done |
 | 11 | `RETURNING` | done |
-| 12 | `\|\|`, `SUBSTR`, `REPLACE`, `TRIM`, `CAST` | |
+| 12 | `\|\|`, `SUBSTR`, `REPLACE`, `TRIM`, `NULLIF`, `CAST` | done |
 | 13 | correlated subqueries in UPDATE and DELETE; in IN and ON | |
 | 14 | errors that name the table, the column and the place in the text | |
 | 15 | `ON DELETE CASCADE` and `SET NULL` | |

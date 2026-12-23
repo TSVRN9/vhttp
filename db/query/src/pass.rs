@@ -93,6 +93,7 @@ fn renum_exec<'a>(e: &XExpr<'a>, at: &Vec<usize>) -> (r: XExpr<'a>)
         RExpr::IsNull(x) => RExpr::IsNull(Box::new(renum_exec(x, at))),
         RExpr::Bin(o, l, r) => RExpr::Bin(*o, Box::new(renum_exec(l, at)), Box::new(renum_exec(r, at))),
         RExpr::If(c, a, b) => RExpr::If(Box::new(renum_exec(c, at)), Box::new(renum_exec(a, at)), Box::new(renum_exec(b, at))),
+        RExpr::Fun3(f, c, a, b) => RExpr::Fun3(*f, Box::new(renum_exec(c, at)), Box::new(renum_exec(a, at)), Box::new(renum_exec(b, at))),
         RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(renum_exec(a, at)), Box::new(renum_exec(b, at))),
         RExpr::Fun(f, x) => RExpr::Fun(*f, Box::new(renum_exec(x, at))),
         RExpr::Among(x, vs) => RExpr::Among(Box::new(renum_exec(x, at)), *vs),

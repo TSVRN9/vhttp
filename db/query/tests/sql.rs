@@ -51,6 +51,7 @@ fn err(e: SqlErr) -> &'static str {
         SqlErr::Unique => "unique",
         SqlErr::NotNull => "not null",
         SqlErr::WrongType => "type",
+        SqlErr::BadText => "bad text",
         SqlErr::NoSuchParam => "param",
         SqlErr::NoSuchTable => "table",
         SqlErr::NoSuchColumn => "column",
@@ -876,4 +877,33 @@ fn returning_from_an_upsert() {
     // all is undone when a row cannot be given back
     assert_eq!(db.err("INSERT INTO t VALUES (9, 9), (1, 5) ON CONFLICT (id) DO UPDATE SET n = 0 RETURNING 1 / n"), "zero");
     assert_eq!(db.rows("SELECT * FROM t"), "1,1;2,0;3,3;4,10");
+}
+
+#[test]
+fn texts_and_casts() {
+    let mut db = Db::new(&["CREATE TABLE t (id INT PRIMARY KEY, s TEXT, n INT)", "INSERT INTO t VALUES (1, 'h\u{e9}llo', 7), (2, NULL, -12)"]);
+    let one = |db: &mut Db, e: &str| db.rows(&format!("SELECT {e} FROM t WHERE id = 1"));
+    assert_eq!(db.rows("SELECT s || '-' || s, 'n' || CAST(n AS TEXT) FROM t"), "h\u{e9}llo-h\u{e9}llo,n7;null,n-12");
+    assert_eq!(db.err("SELECT s || n FROM t"), "type");
+    // places count characters, from 1; a place before the first is passed over, as in PostgreSQL
+    assert_eq!(one(&mut db, "SUBSTR(s, 2, 2), SUBSTR(s, 4), SUBSTRING(s, 0, 2), SUBSTR(s, -3, 5), SUBSTR(s, 9)"), "\u{e9}l,lo,h,h,");
+    assert_eq!(db.err("SELECT SUBSTR(s, 1, -1) FROM t"), "range");
+    assert_eq!(one(&mut db, "REPLACE(s, 'l', 'LL'), REPLACE('aaa', 'aa', 'b'), REPLACE(s, '', 'x')"), "h\u{e9}LLLLo,ba,h\u{e9}llo");
+    assert_eq!(one(&mut db, "TRIM('  a b ') || '|', LTRIM('  a ') || '|', RTRIM('  a ') || '|'"), "a b|,a |,  a|");
+    assert_eq!(one(&mut db, "NULLIF(n, 7), NULLIF(n, 8), NULLIF(s, NULL), NULLIF(NULL, 1)"), "null,7,h\u{e9}llo,null");
+    assert_eq!(one(&mut db, "CAST(' +42 ' AS INT), CAST('-9223372036854775808' AS INT), CAST(n AS INT), CAST(n > 1 AS INT)"), "42,-9223372036854775808,7,1");
+    assert_eq!(one(&mut db, "CAST(n > 1 AS TEXT), CAST('F' AS BOOLEAN), CAST(0 AS BOOLEAN), CAST(' true' AS BOOLEAN), CAST(NULL AS INT)"), "true,false,false,true,null");
+    for bad in ["CAST('' AS INT)", "CAST('1x' AS INT)", "CAST('- 1' AS INT)", "CAST('99999999999999999999x' AS INT)", "CAST('yes' AS BOOLEAN)"] {
+        assert_eq!(db.err(&format!("SELECT {bad} FROM t")), "bad text", "{bad}");
+    }
+    assert_eq!(db.err("SELECT CAST('99999999999999999999999999999999999999999999999999' AS INT) FROM t"), "range");
+    for bad in ["SUBSTR(s)", "REPLACE(s, 'a')", "NULLIF(1, 2, 3)", "CAST(s)", "CAST(s, INT)", "LOWER(s AS TEXT)", "INT", "s AS INT + 1", "(1 AS INT)"] {
+        assert_eq!(db.err(&format!("SELECT {bad} FROM t")), "syntax", "{bad}");
+    }
+    // in a CHECK, which is kept with the table; and as names, which they stay
+    db.run("CREATE TABLE u (cast TEXT PRIMARY KEY CHECK (TRIM(cast) = cast AND SUBSTR(cast, 1, 1) || 'x' <> 'ax' AND CAST(cast AS INT) > 3))", vec![]).unwrap();
+    assert_eq!(db.err("INSERT INTO u VALUES (' 5')"), "check");
+    assert_eq!(db.err("INSERT INTO u VALUES ('3')"), "check");
+    db.run("INSERT INTO u VALUES ('5')", vec![]).unwrap();
+    assert_eq!(db.rows("SELECT cast FROM u"), "5");
 }

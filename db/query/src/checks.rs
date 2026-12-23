@@ -32,7 +32,7 @@ pub proof fn lemma_below_more(e: SRExpr, n: int)
             lemma_below_more(*l, n);
             lemma_below_more(*r, n);
         },
-        RExpr::If(c, l, r) => {
+        RExpr::If(c, l, r) | RExpr::Fun3(_, c, l, r) => {
             lemma_below_more(*c, n);
             lemma_below_more(*l, n);
             lemma_below_more(*r, n);
@@ -54,7 +54,7 @@ proof fn lemma_eval_push(e: SRExpr, r: SRow, d: SVal)
             lemma_eval_push(*a, r, d);
             lemma_eval_push(*b, r, d);
         },
-        RExpr::If(c, a, b) => {
+        RExpr::If(c, a, b) | RExpr::Fun3(_, c, a, b) => {
             lemma_eval_push(*c, r, d);
             lemma_eval_push(*a, r, d);
             lemma_eval_push(*b, r, d);
@@ -99,7 +99,7 @@ proof fn lemma_less_expr(e: SRExpr, n: nat, p: int)
             lemma_less_expr(*a, n, p);
             lemma_less_expr(*b, n, p);
         },
-        RExpr::If(c, a, b) => {
+        RExpr::If(c, a, b) | RExpr::Fun3(_, c, a, b) => {
             lemma_less_expr(*c, n, p);
             lemma_less_expr(*a, n, p);
             lemma_less_expr(*b, n, p);
@@ -123,7 +123,7 @@ proof fn lemma_less_eval(e: SRExpr, r: SRow, p: int)
             lemma_less_eval(*a, r, p);
             lemma_less_eval(*b, r, p);
         },
-        RExpr::If(c, a, b) => {
+        RExpr::If(c, a, b) | RExpr::Fun3(_, c, a, b) => {
             lemma_less_eval(*c, r, p);
             lemma_less_eval(*a, r, p);
             lemma_less_eval(*b, r, p);
@@ -232,6 +232,7 @@ fn own(e: &XExpr) -> (r: Option<CExpr>)
             RExpr::IsNull(x) => RExpr::IsNull(Box::new(own(x)?)),
             RExpr::Bin(o, a, b) => RExpr::Bin(*o, Box::new(own(a)?), Box::new(own(b)?)),
             RExpr::If(c, a, b) => RExpr::If(Box::new(own(c)?), Box::new(own(a)?), Box::new(own(b)?)),
+            RExpr::Fun3(f, c, a, b) => RExpr::Fun3(*f, Box::new(own(c)?), Box::new(own(a)?), Box::new(own(b)?)),
             RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(own(a)?), Box::new(own(b)?)),
             RExpr::Fun(f, x) => RExpr::Fun(*f, Box::new(own(x)?)),
             RExpr::Among(_, _) => return None,
@@ -501,7 +502,7 @@ fn reads_col_exec(e: &CExpr, p: usize) -> (r: bool)
         RExpr::Col(i) => *i == p,
         RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => reads_col_exec(x, p),
         RExpr::Bin(_, a, b) | RExpr::Coalesce(a, b) => reads_col_exec(a, p) || reads_col_exec(b, p),
-        RExpr::If(c, a, b) => reads_col_exec(c, p) || reads_col_exec(a, p) || reads_col_exec(b, p),
+        RExpr::If(c, a, b) | RExpr::Fun3(_, c, a, b) => reads_col_exec(c, p) || reads_col_exec(a, p) || reads_col_exec(b, p),
     }
 }
 
@@ -524,6 +525,7 @@ fn less_expr_exec(e: &CExpr, p: usize) -> (r: CExpr)
         RExpr::IsNull(x) => RExpr::IsNull(Box::new(less_expr_exec(x, p))),
         RExpr::Bin(o, a, b) => RExpr::Bin(*o, Box::new(less_expr_exec(a, p)), Box::new(less_expr_exec(b, p))),
         RExpr::If(c, a, b) => RExpr::If(Box::new(less_expr_exec(c, p)), Box::new(less_expr_exec(a, p)), Box::new(less_expr_exec(b, p))),
+        RExpr::Fun3(f, c, a, b) => RExpr::Fun3(*f, Box::new(less_expr_exec(c, p)), Box::new(less_expr_exec(a, p)), Box::new(less_expr_exec(b, p))),
         RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(less_expr_exec(a, p)), Box::new(less_expr_exec(b, p))),
         RExpr::Fun(f, x) => RExpr::Fun(*f, Box::new(less_expr_exec(x, p))),
         RExpr::Among(x, vs) => RExpr::Among(Box::new(less_expr_exec(x, p)), *vs),
@@ -583,6 +585,41 @@ fn op_code_exec(o: BinOp) -> (r: i64)
         BinOp::Then => 15,
         BinOp::When => 16,
         BinOp::Else => 17,
+        BinOp::Cat => 18,
+        BinOp::As => 19,
+    }
+}
+
+fn fun_at(n: i64, Ghost(f): Ghost<Fun>) -> (r: Fun)
+    requires
+        n == fun_code(f),
+    ensures
+        r == f,
+{
+    match n {
+        0 => Fun::Abs,
+        1 => Fun::Length,
+        2 => Fun::Lower,
+        3 => Fun::Upper,
+        4 => Fun::Trim,
+        5 => Fun::Ltrim,
+        6 => Fun::Rtrim,
+        7 => Fun::ToText,
+        8 => Fun::ToInt,
+        _ => Fun::ToBool,
+    }
+}
+
+fn fun3_at(n: i64, Ghost(f): Ghost<Fun3>) -> (r: Fun3)
+    requires
+        n == fun3_code(f),
+    ensures
+        r == f,
+{
+    match n {
+        0 => Fun3::Substr,
+        1 => Fun3::Replace,
+        _ => Fun3::NullIf,
     }
 }
 
@@ -611,7 +648,9 @@ fn op_at(n: i64, Ghost(o): Ghost<BinOp>) -> (r: BinOp)
         14 => BinOp::Comma,
         15 => BinOp::Then,
         16 => BinOp::When,
-        _ => BinOp::Else,
+        17 => BinOp::Else,
+        18 => BinOp::Cat,
+        _ => BinOp::As,
     }
 }
 
@@ -648,6 +687,17 @@ fn push_expr(v: &mut Vec<Value>, e: &CExpr)
             Fun::Length => 11,
             Fun::Lower => 12,
             Fun::Upper => 13,
+            Fun::Trim => 14,
+            Fun::Ltrim => 15,
+            Fun::Rtrim => 16,
+            Fun::ToText => 17,
+            Fun::ToInt => 18,
+            Fun::ToBool => 19,
+        },
+        RExpr::Fun3(f, _, _, _) => match f {
+            Fun3::Substr => 50,
+            Fun3::Replace => 51,
+            Fun3::NullIf => 52,
         },
         RExpr::Bin(op, _, _) => 20 + op_code_exec(*op),
     };
@@ -660,7 +710,7 @@ fn push_expr(v: &mut Vec<Value>, e: &CExpr)
             push_expr(v, a);
             push_expr(v, b);
         },
-        RExpr::If(c, a, b) => {
+        RExpr::If(c, a, b) | RExpr::Fun3(_, c, a, b) => {
             push_expr(v, c);
             push_expr(v, a);
             push_expr(v, b);
@@ -762,6 +812,30 @@ pub fn int_at(v: &Vec<Value>, p: usize, Ghost(n): Ghost<i64>, Ghost(z): Ghost<SR
     }
 }
 
+/// The first number says which form it is.
+proof fn lemma_code(e: SRExpr)
+    ensures
+        ({
+            let n = expr_code(e);
+            &&& 0 <= n < 60
+            &&& n == 0 <==> e is Lit
+            &&& n == 1 <==> e is Col
+            &&& n == 2 <==> e is Not
+            &&& n == 3 <==> e is Neg
+            &&& n == 4 <==> e is IsNull
+            &&& n == 5 <==> e is If
+            &&& n == 6 <==> e is Coalesce
+            &&& n == 7 <==> e is Among
+            &&& 10 <= n < 20 <==> e is Fun
+            &&& 20 <= n < 50 <==> e is Bin
+            &&& 50 <= n <==> e is Fun3
+            &&& e matches RExpr::Fun(f, _) ==> n - 10 == fun_code(f)
+            &&& e matches RExpr::Fun3(f, _, _, _) ==> n - 50 == fun3_code(f)
+            &&& e matches RExpr::Bin(o, _, _) ==> n - 20 == op_code(o)
+        }),
+{
+}
+
 /// Reads the expression `e` at `p`: it and where it ends.
 #[verifier::spinoff_prover]
 fn read_expr(v: &Vec<Value>, p: usize, Ghost(e): Ghost<SRExpr>, Ghost(z): Ghost<SRow>) -> (r: (CExpr, usize))
@@ -775,6 +849,10 @@ fn read_expr(v: &Vec<Value>, p: usize, Ghost(e): Ghost<SRExpr>, Ghost(z): Ghost<
         vals(v@).skip(r.1 as int) == z,
     decreases e,
 {
+    hide(expr_code);
+    proof {
+        lemma_code(e);
+    }
     let ghost w = vals(v@);
     let ghost body = expr_row(e).skip(1);
     assert(expr_row(e) + z =~= seq![Val::Int(expr_code(e) as i64)] + (body + z));
@@ -793,14 +871,21 @@ fn read_expr(v: &Vec<Value>, p: usize, Ghost(e): Ghost<SRExpr>, Ghost(z): Ghost<
         let i = int_at(v, q, Ghost(e->Col_0 as i64), Ghost(z));
         return (RExpr::Col(i as usize), q + 1);
     }
-    if n == 5 {
-        let ghost (c, a, b) = (*e->If_0, *e->If_1, *e->If_2);
+    if n == 5 || n >= 50 {
+        let ghost (c, a, b) = match e {
+            RExpr::If(c, a, b) | RExpr::Fun3(_, c, a, b) => (*c, *a, *b),
+            _ => arbitrary(),
+        };
         assert(body =~= expr_row(c) + (expr_row(a) + expr_row(b)));
         assert(body + z =~= expr_row(c) + (expr_row(a) + (expr_row(b) + z)));
         let (c, q) = read_expr(v, q, Ghost(c), Ghost(expr_row(a) + (expr_row(b) + z)));
         let (a, q) = read_expr(v, q, Ghost(a), Ghost(expr_row(b) + z));
         let (b, q) = read_expr(v, q, Ghost(b), Ghost(z));
-        return (RExpr::If(Box::new(c), Box::new(a), Box::new(b)), q);
+        let (c, a, b) = (Box::new(c), Box::new(a), Box::new(b));
+        return (match n {
+            5 => RExpr::If(c, a, b),
+            _ => RExpr::Fun3(fun3_at(n - 50, Ghost(e->Fun3_0)), c, a, b),
+        }, q);
     }
     if n == 6 || n >= 20 {
         let ghost (a, b) = match e {
@@ -827,10 +912,7 @@ fn read_expr(v: &Vec<Value>, p: usize, Ghost(e): Ghost<SRExpr>, Ghost(z): Ghost<
         2 => RExpr::Not(x),
         3 => RExpr::Neg(x),
         4 => RExpr::IsNull(x),
-        10 => RExpr::Fun(Fun::Abs, x),
-        11 => RExpr::Fun(Fun::Length, x),
-        12 => RExpr::Fun(Fun::Lower, x),
-        _ => RExpr::Fun(Fun::Upper, x),
+        _ => RExpr::Fun(fun_at(n - 10, Ghost(e->Fun_0)), x),
     };
     (r, q)
 }

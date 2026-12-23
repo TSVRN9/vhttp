@@ -12,7 +12,7 @@ pub enum K {
     And, As, Asc, Avg, Begin, Between, Boolean, By, Case, Check, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, Foreign, From, Group, Having,
     Full, In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, References, Returning, Right, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Union, Unique, Update, Values, When, Where,
-    LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
+    LParen, RParen, Comma, Dot, Semi, Star, Bars, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
 }
 
 /// What a subquery is used for, which decides how many of its rows count.
@@ -64,7 +64,9 @@ pub open spec fn toks(s: Seq<Token>) -> Seq<STok> {
 /// The last four only separate: the operands of IN and of a function, and the parts of CASE.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum BinOp {
-    Or, And, Eq, Ne, Lt, Le, Gt, Ge, Like, Add, Sub, Mul, Div, Rem,
+    Or, And, Eq, Ne, Lt, Le, Gt, Ge, Like, Add, Sub, Cat, Mul, Div, Rem,
+    /// `x AS type`, in CAST
+    As,
     Comma, Then, When, Else,
 }
 
@@ -82,6 +84,8 @@ pub enum Expr<T> {
     Str(T),
     Null,
     Bool(bool),
+    /// The name of a type, in CAST.
+    Type(Ty),
     /// `$n`, counted from 1.
     Param(u64),
     /// The `k`-th subquery, counted from 0. `x IN (SELECT ..)` is `In(x, false, Sub(Use::List, k))`.
@@ -129,6 +133,7 @@ pub open spec fn ev(e: PExpr) -> SExpr
         Expr::Str(t) => Expr::Str(t@),
         Expr::Null => Expr::Null,
         Expr::Bool(b) => Expr::Bool(b),
+        Expr::Type(t) => Expr::Type(t),
         Expr::Param(n) => Expr::Param(n),
         Expr::Sub(u, k) => Expr::Sub(u, k),
         Expr::Col(q, c) => Expr::Col(oname(q), c@),

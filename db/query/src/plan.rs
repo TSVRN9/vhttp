@@ -124,7 +124,7 @@ pub fn cols_below_exec(e: &XExpr, n: usize) -> (r: bool)
         RExpr::Col(i) => *i < n,
         RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => cols_below_exec(x, n),
         RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => cols_below_exec(l, n) && cols_below_exec(r, n),
-        RExpr::If(c, l, r) => cols_below_exec(c, n) && cols_below_exec(l, n) && cols_below_exec(r, n),
+        RExpr::If(c, l, r) | RExpr::Fun3(_, c, l, r) => cols_below_exec(c, n) && cols_below_exec(l, n) && cols_below_exec(r, n),
     }
 }
 
@@ -144,7 +144,7 @@ proof fn lemma_eval_ext(e: SRExpr, row: SRow, full: SRow)
         RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => {
             lemma_eval_ext(*x, row, full);
         },
-        RExpr::If(c, l, r) => {
+        RExpr::If(c, l, r) | RExpr::Fun3(_, c, l, r) => {
             lemma_eval_ext(*c, row, full);
             lemma_eval_ext(*l, row, full);
             lemma_eval_ext(*r, row, full);
@@ -486,20 +486,32 @@ fn cmp_bound(o: BinOp, l: &XExpr, r: &XExpr, row: &Row, c: usize, t: Ty, upper: 
     }
 }
 
+proof fn lemma_is_null(c: usize, full: SRow)
+    requires
+        c < full.len(),
+    ensures
+        eval(RExpr::IsNull(Box::new(RExpr::Col(c))), full) == Ok::<SVal, SqlErr>(Val::Bool(full[c as int] is Null)),
+        eval(RExpr::Not(Box::new(RExpr::IsNull(Box::new(RExpr::Col(c))))), full) == Ok::<SVal, SqlErr>(Val::Bool(!(full[c as int] is Null))),
+{
+    let e = RExpr::<Seq<u8>, Seq<SVal>>::Col(c);
+    assert(eval(e, full) == Ok::<SVal, SqlErr>(full[c as int]));
+    assert(eval(RExpr::IsNull(Box::new(e)), full) == Ok::<SVal, SqlErr>(Val::Bool(full[c as int] is Null)));
+}
+
 /// `c IS NULL` holds on NULLs only.
 proof fn lemma_null_bounds(row: SRow, c: usize, t: Ty, upper: bool)
     ensures
         bounds(RExpr::IsNull(Box::new(RExpr::Col(c))), row, c as int, t, upper, Val::Null),
         bounds(RExpr::Not(Box::new(RExpr::IsNull(Box::new(RExpr::Col(c))))), row, c as int, t, false, least()),
 {
-    let e = RExpr::<Seq<u8>, Seq<SVal>>::Col(c);
-    let n = RExpr::IsNull(Box::new(e));
+    hide(eval);
+    let n = RExpr::IsNull(Box::new(RExpr::<Seq<u8>, Seq<SVal>>::Col(c)));
+    let m = RExpr::Not(Box::new(n));
     assert forall|full: SRow| #![trigger ext(row, full)] ext(row, full) && c < full.len() implies eval(n, full) == Ok::<SVal, SqlErr>(
         Val::Bool(full[c as int] is Null),
-    ) by {
-        assert(eval(e, full) == Ok::<SVal, SqlErr>(full[c as int]));
+    ) && eval(m, full) == Ok::<SVal, SqlErr>(Val::Bool(!(full[c as int] is Null))) by {
+        lemma_is_null(c, full);
     }
-    reveal_with_fuel(eval, 3);
 }
 
 /// A bound of a conjunct is one of the condition.

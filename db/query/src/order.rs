@@ -48,7 +48,7 @@ pub open spec fn knows(e: SRExpr, known: Seq<bool>) -> bool
         RExpr::Col(i) => i < known.len() && known[i as int],
         RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => knows(*x, known),
         RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => knows(*l, known) && knows(*r, known),
-        RExpr::If(c, l, r) => knows(*c, known) && knows(*l, known) && knows(*r, known),
+        RExpr::If(c, l, r) | RExpr::Fun3(_, c, l, r) => knows(*c, known) && knows(*l, known) && knows(*r, known),
     }
 }
 
@@ -298,7 +298,7 @@ fn knows_exec(e: &XExpr, known: &Vec<bool>) -> (r: bool)
         RExpr::Among(x, _) => knows_exec(x, known),
         RExpr::Bin(_, l, r) => knows_exec(l, known) && knows_exec(r, known),
         RExpr::Coalesce(l, r) => knows_exec(l, known) && knows_exec(r, known),
-        RExpr::If(c, l, r) => knows_exec(c, known) && knows_exec(l, known) && knows_exec(r, known),
+        RExpr::If(c, l, r) | RExpr::Fun3(_, c, l, r) => knows_exec(c, known) && knows_exec(l, known) && knows_exec(r, known),
     }
 }
 

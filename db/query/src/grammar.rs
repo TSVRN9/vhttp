@@ -27,6 +27,8 @@ pub open spec fn op_tok(o: BinOp) -> K {
         BinOp::Ge => K::Ge,
         BinOp::Add => K::Plus,
         BinOp::Sub => K::Minus,
+        BinOp::Cat => K::Bars,
+        BinOp::As => K::As,
         BinOp::Mul => K::Star,
         BinOp::Div => K::Slash,
         BinOp::Rem => K::Percent,
@@ -38,18 +40,18 @@ pub open spec fn op_tok(o: BinOp) -> K {
     }
 }
 
-/// Precedence, loosest first: OR, AND, NOT, comparison (LIKE, IN, BETWEEN and IS as well), + -, * / %, unary minus. Below 1 are
-/// those that are no operators of an expression: the comma of a list, and THEN, WHEN and ELSE.
+/// Precedence, loosest first: OR, AND, NOT, comparison (LIKE, IN, BETWEEN and IS as well), + - and `||`, * / %, unary minus. Below 1 are
+/// those that are no operators of an expression: the comma of a list and the AS of a CAST, and THEN, WHEN and ELSE.
 pub open spec fn prec(o: BinOp) -> int {
     match o {
         BinOp::Else => -3,
         BinOp::When => -2,
         BinOp::Then => -1,
-        BinOp::Comma => 0,
+        BinOp::Comma | BinOp::As => 0,
         BinOp::Or => 1,
         BinOp::And => 2,
         BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Like => 4,
-        BinOp::Add | BinOp::Sub => 5,
+        BinOp::Add | BinOp::Sub | BinOp::Cat => 5,
         BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
     }
 }
@@ -113,6 +115,7 @@ pub open spec fn y_expr(e: SExpr) -> Seq<STok>
         Expr::Num(n) => seq![Tok::Num(n)],
         Expr::Str(t) => seq![Tok::Str(t)],
         Expr::Null => k(K::Null),
+        Expr::Type(t) => k(ty_tok(t)),
         Expr::Bool(b) => k(if b { K::True } else { K::False }),
         Expr::Param(n) => seq![Tok::Param(n)],
         Expr::Sub(u, k) => seq![Tok::Sub(u, k)],

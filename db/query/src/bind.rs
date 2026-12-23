@@ -91,7 +91,13 @@ fn bin_ty_exec(o: BinOp, a: OTy, b: OTy) -> (r: Result<Ty, SqlErr>)
         } else {
             Err(SqlErr::WrongType)
         }
-    } else if matches!(o, BinOp::Comma | BinOp::Then | BinOp::When | BinOp::Else) {
+    } else if matches!(o, BinOp::Cat) {
+        if fits_exec(a, Ty::Text) && fits_exec(b, Ty::Text) {
+            Ok(Ty::Text)
+        } else {
+            Err(SqlErr::WrongType)
+        }
+    } else if matches!(o, BinOp::Comma | BinOp::As | BinOp::Then | BinOp::When | BinOp::Else) {
         Err(SqlErr::Syntax)
     } else {
         match (a, b) {
@@ -334,6 +340,12 @@ fn fun_of_exec(f: &Vec<u8>) -> (r: Option<Fun>)
         Some(Fun::Lower)
     } else if same(f.as_slice(), b"upper") {
         Some(Fun::Upper)
+    } else if same(f.as_slice(), b"trim") {
+        Some(Fun::Trim)
+    } else if same(f.as_slice(), b"ltrim") {
+        Some(Fun::Ltrim)
+    } else if same(f.as_slice(), b"rtrim") {
+        Some(Fun::Rtrim)
     } else {
         None
     }
@@ -353,6 +365,66 @@ fn b_fun_exec<'a>(f: Fun, b: Typed<'a>, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Res
     } else {
         Err(SqlErr::WrongType)
     }
+}
+
+fn fun3_of_exec(f: &Vec<u8>) -> (r: Option<Fun3>)
+    ensures
+        r == fun3_of(f@),
+{
+    if same(f.as_slice(), b"substr") || same(f.as_slice(), b"substring") {
+        Some(Fun3::Substr)
+    } else if same(f.as_slice(), b"replace") {
+        Some(Fun3::Replace)
+    } else if same(f.as_slice(), b"nullif") {
+        Some(Fun3::NullIf)
+    } else {
+        None
+    }
+}
+
+fn b_cast_exec<'a>(b: Typed<'a>, ty: Ty, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Typed<'a>)
+    ensures
+        tb(r, aggs) == b_cast(tb(b, aggs), ty),
+{
+    let f = match ty {
+        Ty::Text => Fun::ToText,
+        Ty::Int => Fun::ToInt,
+        Ty::Bool => Fun::ToBool,
+    };
+    (RExpr::Fun(f, Box::new(b.0)), Some(ty))
+}
+
+fn b_fun3_exec<'a>(f: Fun3, a: Typed<'a>, b: Typed<'a>, c: Typed<'a>, Ghost(x): Ghost<Seq<Agg>>, Ghost(y): Ghost<Seq<Agg>>, Ghost(aggs): Ghost<
+    Seq<Agg>,
+>) -> (r: Result<Typed<'a>, SqlErr>)
+    ensures
+        boundv(r, aggs) == b_fun3(f, tb(a, x), tb(b, y), tb(c, aggs)),
+{
+    let ty = match f {
+        Fun3::Substr => {
+            if !fits_exec(a.1, Ty::Text) || !fits_exec(b.1, Ty::Int) || !fits_exec(c.1, Ty::Int) {
+                return Err(SqlErr::WrongType);
+            }
+            Some(Ty::Text)
+        },
+        Fun3::Replace => {
+            if !fits_exec(a.1, Ty::Text) || !fits_exec(b.1, Ty::Text) || !fits_exec(c.1, Ty::Text) {
+                return Err(SqlErr::WrongType);
+            }
+            Some(Ty::Text)
+        },
+        Fun3::NullIf => {
+            if !same_ty_exec(a.1, b.1) {
+                return Err(SqlErr::WrongType);
+            }
+            if a.1.is_none() {
+                b.1
+            } else {
+                a.1
+            }
+        },
+    };
+    Ok((RExpr::Fun3(f, Box::new(a.0), Box::new(b.0), Box::new(c.0)), ty))
 }
 
 fn b_coalesce_exec<'a>(a: Typed<'a>, b: Typed<'a>, Ghost(x): Ghost<Seq<Agg>>, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Result<Typed<'a>, SqlErr>)
@@ -445,6 +517,158 @@ fn bind_coalesce_exec<'a>(l: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) 
     }
 }
 
+/// Which shape a list of arguments has in the tree with views is the one that it has in the tree.
+proof fn lemma_shape(x: PExpr)
+    ensures
+        x matches Expr::Bin(o, l, r) ==> ev(x) == Expr::Bin(o, Box::new(ev(*l)), Box::new(ev(*r))),
+        x is Bin <==> ev(x) is Bin,
+        x matches Expr::Type(t) ==> ev(x) == Expr::<Name>::Type(t),
+        x is Type <==> ev(x) is Type,
+{
+}
+
+proof fn lemma_cast(x: SExpr, cx: Cx, aggs: Seq<SAgg>)
+    ensures
+        bind_cast(x, cx, aggs) == match x {
+            Expr::Bin(BinOp::As, e, t) => if *t is Type {
+                match bind(*e, cx, aggs) {
+                    Err(e) => Err::<Bound, SqlErr>(e),
+                    Ok(b) => Ok(b_cast(b, t->Type_0)),
+                }
+            } else {
+                Err(SqlErr::Syntax)
+            },
+            _ => Err(SqlErr::Syntax),
+        },
+{
+}
+
+fn bind_cast_exec<'a>(x: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r: Result<Typed<'a>, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind_cast(ev(*x), cx@, aggsv(old(aggs)@)),
+    decreases x, 9int,
+{
+    hide(b_cast);
+    hide(bind_cast);
+    proof {
+        lemma_shape(*x);
+        lemma_cast(ev(*x), cx@, aggsv(aggs@));
+    }
+    if let Expr::Bin(BinOp::As, e, t) = x {
+        proof {
+            lemma_shape(**t);
+        }
+        if let Expr::Type(t) = &**t {
+            return match bind_exec(e, cx, aggs) {
+                Err(e) => Err(e),
+                Ok(b) => Ok(b_cast_exec(b, *t, Ghost(aggs@))),
+            };
+        }
+    }
+    Err(SqlErr::Syntax)
+}
+
+/// `bind_args` of three arguments.
+proof fn lemma_three(f: Fun3, a: SExpr, b: SExpr, c: SExpr, cx: Cx, aggs: Seq<SAgg>)
+    ensures
+        bind_args(f, Expr::Bin(BinOp::Comma, Box::new(Expr::Bin(BinOp::Comma, Box::new(a), Box::new(b))), Box::new(c)), cx, aggs) == if f is NullIf {
+            Err::<Bound, SqlErr>(SqlErr::Syntax)
+        } else {
+            match bind(a, cx, aggs) {
+                Err(e) => Err(e),
+                Ok(a) => match bind(b, cx, a.aggs) {
+                    Err(e) => Err(e),
+                    Ok(b) => match bind(c, cx, b.aggs) {
+                        Err(e) => Err(e),
+                        Ok(c) => b_fun3(f, a, b, c),
+                    },
+                },
+            }
+        },
+{
+    hide(b_fun3);
+}
+
+/// Of two.
+proof fn lemma_two(f: Fun3, a: SExpr, b: SExpr, cx: Cx, aggs: Seq<SAgg>)
+    requires
+        !(a matches Expr::Bin(BinOp::Comma, _, _)),
+    ensures
+        bind_args(f, Expr::Bin(BinOp::Comma, Box::new(a), Box::new(b)), cx, aggs) == match may_lack(f) {
+            None => Err::<Bound, SqlErr>(SqlErr::Syntax),
+            Some(c) => match bind(a, cx, aggs) {
+                Err(e) => Err(e),
+                Ok(a) => match bind(b, cx, a.aggs) {
+                    Err(e) => Err(e),
+                    Ok(b) => b_fun3(f, a, b, Bound { e: RExpr::Lit(c), ty: ty_of(c), aggs: b.aggs }),
+                },
+            },
+        },
+{
+    hide(b_fun3);
+}
+
+proof fn lemma_one(f: Fun3, x: SExpr, cx: Cx, aggs: Seq<SAgg>)
+    requires
+        !(x matches Expr::Bin(BinOp::Comma, _, _)),
+    ensures
+        bind_args(f, x, cx, aggs) == Err::<Bound, SqlErr>(SqlErr::Syntax),
+{
+}
+
+/// A call of a function of two or three arguments.
+#[verifier::spinoff_prover]
+fn bind_args_exec<'a>(f: Fun3, x: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r: Result<Typed<'a>, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind_args(f, ev(*x), cx@, aggsv(old(aggs)@)),
+    decreases x, 9int,
+{
+    hide(b_fun3);
+    hide(bind_args);
+    let ghost g0 = aggsv(aggs@);
+    proof {
+        lemma_shape(*x);
+    }
+    let (l, last) = match x {
+        Expr::Bin(BinOp::Comma, l, last) => (l, last),
+        _ => {
+            proof {
+                lemma_one(f, ev(*x), cx@, g0);
+            }
+            return Err(SqlErr::Syntax);
+        },
+    };
+    proof {
+        lemma_shape(**l);
+    }
+    if let Expr::Bin(BinOp::Comma, a, b) = &**l {
+        proof {
+            lemma_three(f, ev(**a), ev(**b), ev(**last), cx@, g0);
+        }
+        if matches!(f, Fun3::NullIf) {
+            return Err(SqlErr::Syntax);
+        }
+        let a = bind_exec(a, cx, aggs)?;
+        let ghost g = aggs@;
+        let b = bind_exec(b, cx, aggs)?;
+        let ghost h = aggs@;
+        let c = bind_exec(last, cx, aggs)?;
+        return b_fun3_exec(f, a, b, c, Ghost(g), Ghost(h), Ghost(aggs@));
+    }
+    proof {
+        lemma_two(f, ev(**l), ev(**last), cx@, g0);
+    }
+    let c = match f {
+        Fun3::Substr => (RExpr::Lit(Val::Int(i64::MAX)), Some(Ty::Int)),
+        Fun3::Replace => return Err(SqlErr::Syntax),
+        Fun3::NullIf => (RExpr::Lit(Val::Null), None),
+    };
+    let a = bind_exec(l, cx, aggs)?;
+    let ghost g = aggs@;
+    let b = bind_exec(last, cx, aggs)?;
+    b_fun3_exec(f, a, b, c, Ghost(g), Ghost(aggs@), Ghost(aggs@))
+}
+
 /// `CASE x` compares: the left end of the body.
 fn case_of_exec(b: &PExpr) -> (r: &PExpr)
     ensures
@@ -535,36 +759,50 @@ fn bind_operand<'a>(x: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r:
     }
 }
 
-/// Binds `e`; the aggregates it finds are appended to `aggs`.
-#[verifier::spinoff_prover]
-pub fn bind_exec<'a>(e: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r: Result<Typed<'a>, SqlErr>)
+/// A literal, a parameter or a subquery.
+fn bind_atom<'a>(e: &PExpr, cx: &Env<'_, 'a>, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Result<Typed<'a>, SqlErr>)
+    requires
+        e is Num || e is Str || e is Null || e is Bool || e is Type || e is Param || e is Sub,
+    ensures
+        boundv(r, aggs) == bind(ev(*e), cx@, aggsv(aggs)),
+{
+    hide(bind_call);
+    match e {
+        Expr::Num(n) => if *n <= i64::MAX as u64 {
+            b_lit_exec(Val::Int(*n as i64), Ghost(aggs))
+        } else {
+            Err(SqlErr::OutOfRange)
+        },
+        Expr::Str(t) => b_lit_exec(Val::Text(copy_bytes(t.as_slice())), Ghost(aggs)),
+        Expr::Null => b_lit_exec(Val::Null, Ghost(aggs)),
+        Expr::Bool(b) => b_lit_exec(Val::Bool(*b), Ghost(aggs)),
+        Expr::Type(_) => Err(SqlErr::Syntax),
+        Expr::Param(n) => if 1 <= *n && *n <= cx.args.params.len() as u64 {
+            let i = (*n - 1) as usize;
+            assert(cx@.args.params[i as int] == cx.args.params@[i as int]@);
+            b_lit_exec(cx.args.params[i].copy(), Ghost(aggs))
+        } else {
+            Err(SqlErr::NoSuchParam)
+        },
+        Expr::Sub(u, k) => b_sub_exec(*u, *k, cx, Ghost(aggs)),
+        _ => Err(SqlErr::Syntax),
+    }
+}
+
+/// NOT, minus and IS NULL.
+fn bind_unary<'a>(e: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r: Result<Typed<'a>, SqlErr>)
+    requires
+        e is Not || e is Neg || e is IsNull,
     ensures
         boundv(r, final(aggs)@) == bind(ev(*e), cx@, aggsv(old(aggs)@)),
-    decreases e, 5int,
+    decreases e, 4int,
 {
+    hide(bind_call);
     proof {
         reveal_with_fuel(ev, 2);
         reveal_with_fuel(rv, 3);
     }
     match e {
-        Expr::Num(n) => if *n <= i64::MAX as u64 {
-            b_lit_exec(Val::Int(*n as i64), Ghost(aggs@))
-        } else {
-            Err(SqlErr::OutOfRange)
-        },
-        Expr::Str(t) => b_lit_exec(Val::Text(copy_bytes(t.as_slice())), Ghost(aggs@)),
-        Expr::Null => b_lit_exec(Val::Null, Ghost(aggs@)),
-        Expr::Bool(b) => b_lit_exec(Val::Bool(*b), Ghost(aggs@)),
-        Expr::Param(n) => if 1 <= *n && *n <= cx.args.params.len() as u64 {
-            let i = (*n - 1) as usize;
-            assert(cx@.args.params[i as int] == cx.args.params@[i as int]@);
-            b_lit_exec(cx.args.params[i].copy(), Ghost(aggs@))
-        } else {
-            Err(SqlErr::NoSuchParam)
-        },
-        Expr::Sub(u, k) => b_sub_exec(*u, *k, cx, Ghost(aggs@)),
-        Expr::Col(q, c) => bind_col(q, c, cx, Ghost(aggs@)),
-        Expr::Paren(x) => bind_exec(x, cx, aggs),
         Expr::Not(x) => match bind_exec(x, cx, aggs) {
             Err(e) => Err(e),
             Ok((b, t)) => if fits_exec(t, Ty::Bool) {
@@ -599,12 +837,24 @@ pub fn bind_exec<'a>(e: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r
                 }
             },
         },
-        Expr::Bin(o, l, r) => {
-            let a = bind_exec(l, cx, aggs)?;
-            let ghost g = aggs@;
-            let b = bind_exec(r, cx, aggs)?;
-            b_bin_exec(*o, a, b, Ghost(g), Ghost(aggs@))
-        },
+        _ => Err(SqlErr::Syntax),
+    }
+}
+
+/// An aggregate.
+fn bind_aggregate<'a>(e: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r: Result<Typed<'a>, SqlErr>)
+    requires
+        e is CountStar || e is Agg,
+    ensures
+        boundv(r, final(aggs)@) == bind(ev(*e), cx@, aggsv(old(aggs)@)),
+    decreases e, 4int,
+{
+    hide(bind_call);
+    proof {
+        reveal_with_fuel(ev, 2);
+        reveal_with_fuel(rv, 3);
+    }
+    match e {
         Expr::CountStar => b_agg_exec(cx, AggFn::Count, RExpr::Lit(Val::Bool(true)), Some(Ty::Int), aggs),
         Expr::Agg(f, x) => {
             let inner = Env { scope: cx.scope, args: cx.args, group: None, cols: cx.cols };
@@ -622,6 +872,61 @@ pub fn bind_exec<'a>(e: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r
                 },
             }
         },
+        _ => Err(SqlErr::Syntax),
+    }
+}
+
+/// A call of a function.
+#[verifier::spinoff_prover]
+fn bind_call_exec<'a>(f: &Vec<u8>, x: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r: Result<Typed<'a>, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind_call(f@, ev(*x), cx@, aggsv(old(aggs)@)),
+    decreases x, 10int,
+{
+    hide(b_fun);
+    hide(fun_of);
+    hide(fun3_of);
+    if same(f.as_slice(), b"coalesce") {
+        bind_coalesce_exec(x, cx, aggs)
+    } else if same(f.as_slice(), b"cast") {
+        bind_cast_exec(x, cx, aggs)
+    } else if let Some(f) = fun3_of_exec(f) {
+        bind_args_exec(f, x, cx, aggs)
+    } else {
+        match fun_of_exec(f) {
+            None => Err(SqlErr::Syntax),
+            Some(f) => {
+                let b = bind_exec(x, cx, aggs)?;
+                b_fun_exec(f, b, Ghost(aggs@))
+            },
+        }
+    }
+}
+
+/// Binds `e`; the aggregates it finds are appended to `aggs`.
+#[verifier::spinoff_prover]
+pub fn bind_exec<'a>(e: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r: Result<Typed<'a>, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind(ev(*e), cx@, aggsv(old(aggs)@)),
+    decreases e, 5int,
+{
+    hide(bind_call);
+    proof {
+        reveal_with_fuel(ev, 2);
+        reveal_with_fuel(rv, 3);
+    }
+    match e {
+        Expr::Num(_) | Expr::Str(_) | Expr::Null | Expr::Bool(_) | Expr::Type(_) | Expr::Param(_) | Expr::Sub(_, _) => bind_atom(e, cx, Ghost(aggs@)),
+        Expr::Col(q, c) => bind_col(q, c, cx, Ghost(aggs@)),
+        Expr::Paren(x) => bind_exec(x, cx, aggs),
+        Expr::Not(_) | Expr::Neg(_) | Expr::IsNull(_, _) => bind_unary(e, cx, aggs),
+        Expr::Bin(o, l, r) => {
+            let a = bind_exec(l, cx, aggs)?;
+            let ghost g = aggs@;
+            let b = bind_exec(r, cx, aggs)?;
+            b_bin_exec(*o, a, b, Ghost(g), Ghost(aggs@))
+        },
+        Expr::CountStar | Expr::Agg(_, _) => bind_aggregate(e, cx, aggs),
         _ => bind_more(e, cx, aggs),
     }
 }
@@ -692,6 +997,12 @@ fn bind_more<'a>(e: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r: Re
         boundv(r, final(aggs)@) == bind(ev(*e), cx@, aggsv(old(aggs)@)),
     decreases e, 4int,
 {
+    hide(bind_coalesce);
+    hide(bind_cast);
+    hide(bind_args);
+    hide(fun_of);
+    hide(fun3_of);
+    hide(b_fun);
     hide(b_bin);
     hide(repeats);
     match e {
@@ -705,17 +1016,7 @@ fn bind_more<'a>(e: &PExpr, cx: &Env<'_, 'a>, aggs: &mut Vec<Agg<'a>>) -> (r: Re
         Expr::In(_, _, _) => bind_membership(e, cx, aggs),
         Expr::Between(_, _, _, _) => bind_between(e, cx, aggs),
         Expr::Case(of, b) => bind_whole_case(*of, b, cx, aggs),
-        Expr::Call(f, x) => if same(f.as_slice(), b"coalesce") {
-            bind_coalesce_exec(x, cx, aggs)
-        } else {
-            match fun_of_exec(f) {
-                None => Err(SqlErr::Syntax),
-                Some(f) => {
-                    let b = bind_exec(x, cx, aggs)?;
-                    b_fun_exec(f, b, Ghost(aggs@))
-                },
-            }
-        },
+        Expr::Call(f, x) => bind_call_exec(f, x, cx, aggs),
         _ => Err(SqlErr::Syntax),
     }
 }
@@ -1456,7 +1757,7 @@ pub fn bind_ending_exec<'a>(order: &Vec<OrderItem>, limit: &Option<LimitC>, tys:
     )
 }
 
-fn same_val(a: &Value, b: &Value) -> (r: bool)
+pub fn same_val(a: &Value, b: &Value) -> (r: bool)
     ensures
         r == (a@ == b@),
 {
@@ -1479,6 +1780,7 @@ fn same_expr(a: &XExpr, b: &XExpr) -> (r: bool)
         (RExpr::IsNull(x), RExpr::IsNull(y)) => same_expr(x, y),
         (RExpr::Bin(o, x, u), RExpr::Bin(p, y, v)) => *o == *p && same_expr(x, y) && same_expr(u, v),
         (RExpr::If(c, x, u), RExpr::If(d, y, v)) => same_expr(c, d) && same_expr(x, y) && same_expr(u, v),
+        (RExpr::Fun3(f, c, x, u), RExpr::Fun3(g, d, y, v)) => *f == *g && same_expr(c, d) && same_expr(x, y) && same_expr(u, v),
         (RExpr::Coalesce(x, u), RExpr::Coalesce(y, v)) => same_expr(x, y) && same_expr(u, v),
         (RExpr::Fun(f, x), RExpr::Fun(g, y)) => *f == *g && same_expr(x, y),
         (RExpr::Among(x, vs), RExpr::Among(y, ws)) => same_expr(x, y) && vs.same(ws),

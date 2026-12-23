@@ -13,7 +13,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 `CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`, `CHECK`, `REFERENCES`, `FOREIGN KEY`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `.. RENAME TO u`, `.. RENAME [COLUMN] a TO b`, `.. DROP [COLUMN] a`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, all four CREATE and DROP with `IF [NOT] EXISTS`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`, and `RETURNING` after all that write rows; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `{LEFT | RIGHT | FULL} [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/AVG/MIN/MAX`, `COUNT/SUM/AVG(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
-`CASE` in both forms, `SELECT DISTINCT`, `UNION [ALL]`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
+`CASE` in both forms, `SELECT DISTINCT`, `UNION [ALL]`, `COALESCE`, `NULLIF`, `ABS`, `LENGTH`, `LOWER`, `UPPER`, `TRIM`, `LTRIM`, `RTRIM`, `SUBSTR(t, from [, length])` (also `SUBSTRING`), `REPLACE`, `||`, `CAST(x AS type)`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
 text or shows there is none, and no text has two (`lemma_unambiguous`).
 
@@ -36,6 +36,11 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | The SELECTs of a UNION have equally many columns (`WrongCount`), of the same types (`WrongType`); a column that is NULL alone fits any type. All are bound before the first is run | PostgreSQL's rule, without its conversions |
 | LIKE is case-sensitive, has no escape character, and `_` is one UTF-8 character | the standard, PostgreSQL's case rule; SQLite ignores case by default |
 | Functions are no keywords, an unknown one is `SqlErr::Syntax`; `LOWER` and `UPPER` change ASCII letters only | `length` can still name a column; no tables of Unicode to trust, as in SQLite |
+| `\|\|` takes two texts; a number needs a CAST. It binds as `+` does, which nothing can show, for there is no operator that takes a text and gives a number | the types stay strict; SQLite and PostgreSQL turn the number into a text |
+| `CAST` goes from any type to any (`sem::to_text`, `to_int`, `to_bool`). A text that is no integer, or none of `true t 1 false f 0`, is `SqlErr::BadText`; spaces around are passed over. `CAST` is no keyword: `x AS type` is a pair that only it takes | PostgreSQL; SQLite makes 0 of a text that is no number |
+| `SUBSTR` counts characters from 1, and places before the first count too, so `SUBSTR(t, -1, 3)` is the first character; a length below 0 is `OutOfRange` | PostgreSQL and the standard; in SQLite a negative place counts from the end |
+| `TRIM` takes off spaces only. `REPLACE` of the empty text changes nothing | PostgreSQL and SQLite |
+| A text made by `\|\|` or `REPLACE` has at most `sem::MAX_TEXT` bytes (1 GiB, as a row in the store), else `OutOfRange` | some bound has to be there: five nested REPLACE make a text of `n` bytes into one of `n^6` |
 | Index names are the table's own, so `DROP INDEX` names the table | MySQL and SQL Server; no second name space, and a table's schema holds all about it |
 | Only `CREATE INDEX` and `DROP INDEX` look at the indexes, but for what is UNIQUE | `blind::lemma_indexes_do_not_show`: on databases with the same rows and the same UNIQUE columns, whatever other indexes they have, any other statement has the same result, errors and row order included |
 | `ORDER BY 2` is the second column of the result (`sem::order_key`); a number out of range is `NoSuchColumn`, and any other constant orders by nothing | SQL-92 and all common engines |

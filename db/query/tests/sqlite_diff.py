@@ -108,8 +108,22 @@ def few(cols, depth):
     a, b, c = (num(cols, depth - 1) for _ in range(3))
     return rnd.choice([
         f"ABS({a})", f"COALESCE({a}, {b})", f"COALESCE({a}, {b}, {c})", f"LENGTH('{text()}')",
+        f"LENGTH({word([], cols)})", f"NULLIF({a}, {b})", f"CAST(CAST({a} AS TEXT) AS INTEGER)", f"CAST({a} AS INTEGER)",
         f"CASE WHEN {a} < {b} THEN {c} END", f"CASE WHEN {a} IS NULL THEN {b} WHEN {b} > 1 THEN {c} ELSE {a} END",
         f"CASE {rnd.choice(cols)} WHEN 1 THEN {a} WHEN {b} THEN {c} ELSE 7 END",
+    ])
+
+
+def word(texts, cols, depth=2):
+    """A text. Not all of SUBSTR: a place before the first counts from the end in SQLite, and a CAST of a text that is no number is 0 there."""
+    if depth == 0 or rnd.random() < 0.3:
+        return rnd.choice(texts) if texts and rnd.random() < 0.7 else rnd.choice(["'" + text() + "'", "' " + text() + "  '", "NULL"])
+    a, b, c = (word(texts, cols, depth - 1) for _ in range(3))
+    n = rnd.choice(["0", "1", "2", "1 + 1", "3"])
+    return rnd.choice([
+        f"({a} || {b})", f"({a} || {b} || {c})", f"SUBSTR({a}, {n})", f"SUBSTR({a}, {n}, {rnd.randrange(4)})", f"SUBSTR({a}, {n}, LENGTH({b}))",
+        f"REPLACE({a}, {b}, {c})", f"REPLACE({a}, '{rnd.choice('abB')}', {c})", f"TRIM({a})", f"LTRIM({a})", f"RTRIM({a})", f"UPPER({a})",
+        f"NULLIF({a}, {b})", f"COALESCE({a}, {b})", f"CAST({rnd.choice(cols) if cols else 12} AS TEXT)",
     ])
 
 
@@ -153,7 +167,9 @@ def cond(cols, texts, depth=3):
         no = rnd.choice(["", "NOT "])
         if texts and rnd.random() < 0.5:
             t = rnd.choice(texts)
-            return f"{rnd.choice([t, f'LOWER({t})', f'UPPER({t})'])} {no}LIKE '{pattern()}'"
+            return f"{rnd.choice([t, f'LOWER({t})', f'UPPER({t})', word(texts, cols)])} {no}LIKE '{pattern()}'"
+        if rnd.random() < 0.3:
+            return f"{word(texts, cols)} {rnd.choice(['=', '<>', '<', '>='])} {word(texts, cols)}"
         if rnd.random() < 0.5:
             return f"{operand(cols)} {no}BETWEEN {num(cols, 1)} AND {num(cols, 1)}"
         return f"{operand(cols)} {no}IN ({', '.join(rnd.choice([value(), num(cols, 1)]) for _ in range(rnd.randrange(1, 4)))})"
@@ -334,7 +350,7 @@ def change():
     if k < 3 and rnd.random() < 0.3:
         s = rnd.choice(["t", "t", "u", "v"])
         n = [c for c in COLS[s] if c != "c"]
-        e = [small(n), small(n), "'" + text() + "'" if s == "u" else "c"]
+        e = [small(n), small(n), word([] if s == "u" else ["c"], n, 1) if rnd.random() < 0.4 else "'" + text() + "'" if s == "u" else "c"]
         w = where(n, [] if s == "u" else ["c"])
         if rnd.random() < 0.2:
             return f"INSERT INTO t (a, c) {union(True, True)} ORDER BY 1, 2 LIMIT {rnd.randrange(1, 4)}"

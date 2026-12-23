@@ -55,6 +55,7 @@ fn name(e: db_query::sem::SqlErr) -> &'static str {
         PrimaryKey => "PrimaryKey",
         TooMany => "TooMany",
         WrongType => "WrongType",
+        BadText => "BadText",
         WrongCount => "WrongCount",
         NoSuchParam => "NoSuchParam",
         OutOfRange => "OutOfRange",
