@@ -1219,6 +1219,9 @@ proof fn lemma_sat_budget()
     reveal_with_fuel(crate::amp::recv_sum, 2);
     reveal_with_fuel(crate::amp::sent_sum, 2);
     reveal_with_fuel(crate::amp::validated_in, 2);
+    assert(t2.last() is Sent && t3.last() == crate::amp::AmpEv::Recv(1200));
+    assert(crate::amp::recv_sum(t1) == 400 && crate::amp::sent_sum(t1) == 0);
+    assert(crate::amp::recv_sum(t2) == 400 && crate::amp::sent_sum(t2) == 1200);
 }
 
 /// `ConnApi`'s Open witness (SAT-OPEN; §7.3, as `sat_ConnApi`): the trace `SatOpen` names, built by the components'

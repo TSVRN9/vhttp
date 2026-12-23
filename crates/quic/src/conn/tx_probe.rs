@@ -15,6 +15,7 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
         tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, l as nat, (room - 1) as nat),
         old(fs)@.len() <= 1,
         ack_ok(frames_view(old(fs)@), r),
+        no_stream(frames_view(old(fs)@)),
         old(fs)@.len() == 1 ==> frames_view(old(fs)@)[0] is Ack,
         forall|i: int| 0 <= i < old(fs)@.len() ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(old(fs)@)[i])),
     ensures
@@ -27,6 +28,7 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
         old(fs)@.len() == 1 ==> frames_view(final(fs)@)[0] is Ack,
         forall|i: int| 0 <= i < old(fs)@.len() ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(final(fs)@)[i])),
         ack_ok(frames_view(final(fs)@), r),
+        no_stream(frames_view(final(fs)@)),
 {
     let mut left = l + 1;
     let ghost sf0 = frames_view(fs@);
