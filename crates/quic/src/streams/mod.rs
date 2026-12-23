@@ -7251,6 +7251,21 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
     }
 }
 
+/// The stream of a present sending part has a code recorded only when the part is reset.
+proof fn lemma_code_of(s: Streams, k: int)
+    requires
+        s.wf(),
+        0 <= k < s.entries@.len(),
+    ensures
+        s.entries@[k].send matches Some(p) ==> p.wf() && (s.resets@.contains_key(s.entries@[k].id) ==> p.reset_spec() is Some),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    assert(entry_ok(s.entries@[k], s.rx_bidi, s.rx_uni));
+}
+
 /// The sending part of the entry at `k` is `tx_part` of its ID.
 proof fn lemma_part_at(s: Streams, k: int)
     requires

@@ -95,7 +95,32 @@ pub proof fn lemma_route_shell(a: SpecQuicServer, b: SpecQuicServer, c: ConnId, 
 {
 }
 
+/// Two sequences whose neighbours are related by `p`, each with one more item so related (generic, so the solver sees
+/// no connection's fields).
+#[verifier::spinoff_prover]
+proof fn lemma_steps_push<A, B>(p: spec_fn(A, A, B, B) -> bool, s: Seq<A>, t: Seq<B>, a: A, b: B)
+    requires
+        s.len() == t.len(),
+        s.len() > 0,
+        forall|i: int| 0 <= i < s.len() - 1 ==> p(#[trigger] s[i], s[i + 1], t[i], t[i + 1]),
+        p(s.last(), a, t.last(), b),
+    ensures
+        forall|i: int| 0 <= i < s.push(a).len() - 1 ==> p(#[trigger] s.push(a)[i], s.push(a)[i + 1], t.push(b)[i], t.push(b)[i + 1]),
+        s.push(a).len() == t.push(b).len(),
+        s.push(a)[0] == s[0],
+        t.push(b)[0] == t[0],
+{
+    let (s2, t2) = (s.push(a), t.push(b));
+    assert forall|i: int| 0 <= i < s2.len() - 1 implies p(#[trigger] s2[i], s2[i + 1], t2[i], t2[i + 1]) by {
+        assert(s2[i] == s[i] && t2[i] == t[i]);
+        if i < s.len() - 1 {
+            assert(s2[i + 1] == s[i + 1] && t2[i + 1] == t[i + 1]);
+        }
+    }
+}
+
 /// One more call in the chain.
+#[verifier::spinoff_prover]
 pub proof fn lemma_chain_push(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId, q: SpecQuicServer, t: SpecTable)
     requires
         tail_chain(names, qs, ts, c),
@@ -108,17 +133,16 @@ pub proof fn lemma_chain_push(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: 
 {
     hide(route_by_poll);
     hide(authority_judged);
-    let q2 = qs.push(q);
-    let t2 = ts.push(t);
-    let n = qs.len() as int;
+    let (q2, t2) = (qs.push(q), ts.push(t));
+    let p = |x: SpecQuicServer, y: SpecQuicServer, u: SpecTable, v: SpecTable| route_by_poll(x, y, c, u, v) && authority_judged(names, x, y);
+    assert forall|i: int| 0 <= i < qs.len() - 1 implies p(#[trigger] qs[i], qs[i + 1], ts[i], ts[i + 1]) by {
+        assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
+    }
+    assert(p(qs.last(), q, ts.last(), t));
+    lemma_steps_push(p, qs, ts, q, t);
     assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1])
         && authority_judged(names, q2[i], q2[i + 1]) by {
-        if i < qs.len() - 1 {
-            assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
-            assert(q2[i] == qs[i] && q2[i + 1] == qs[i + 1] && t2[i] == ts[i] && t2[i + 1] == ts[i + 1]);
-        } else {
-            assert(i == n - 1 && q2[i] == qs.last() && q2[i + 1] == q && t2[i] == ts.last() && t2[i + 1] == t);
-        }
+        assert(p(q2[i], q2[i + 1], t2[i], t2[i + 1]));
     }
 }
 

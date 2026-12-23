@@ -230,6 +230,11 @@ impl Streams {
                     if let Some(r) = ne.recv {
                         assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
                     }
+                    // RFC 9000 §13.3: a sending part not reset has no code recorded, so none changes here.
+                    assert(!s0.resets@.contains_key(id)) by {
+                        e0.send->0.lemma_wf();
+                        lemma_code_of(s0, i as int);
+                    }
                     lemma_swap(s0, *self, i as int, ne);
                     assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
                     assert forall|j: u64| j != id implies #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
@@ -879,6 +884,11 @@ impl Streams {
                     assert(ne.recv == s0.entries@[i as int].recv);
                     if let Some(r) = ne.recv {
                         assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
+                    }
+                    // RFC 9000 §13.3: a sending part not reset has no code recorded, so none changes here.
+                    assert(!s0.resets@.contains_key(id)) by {
+                        e0.send->0.lemma_wf();
+                        lemma_code_of(s0, i as int);
                     }
                     lemma_swap(s0, *self, i as int, ne);
                     assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
