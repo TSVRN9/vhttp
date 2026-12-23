@@ -18,19 +18,21 @@ prefix of the run,
 Three times of the 1-RTT level stay apart: the keys exist (our flight is built), 1-RTT packets go (`tx_open`, the flight is
 sent), 1-RTT packets are opened (`live`, the client's Finished is verified). docs/design/half-rtt.md.
 
-## Work, in order
+## State at the stop (2026-12-23)
 
-| # | piece | rows | state |
-|---|---|---|---|
-| 1 | send-only 1-RTT level from our Finished | rfcgap-settings-wait | proved, checks running |
-| 2 | an owed HANDSHAKE_DONE goes out: completion owes it, a `None` leaves none that fits | dq-handshake-done | written |
-| 3 | Initial and Handshake keys stop at 2^23 packets | dq-aead-limit-hs, bind-4d, req-4d | next |
-| 4 | key order over packet numbers across a connection's life: `lemma_kp_order` (p4d_order.rs) carried by every step | req-4d | |
-| 5 | key provenance and constancy in the quictls API | the QT gap of quictls api.rs | |
-| 6 | CRYPTO bytes at their own level, over the log | dq-crypto-level | |
-| 7 | key selection without branches on unauthenticated bits, a CT root | dq-keyphase-timing, req-9t3 | |
-| 8 | `lemma_key_step` over every step, `keys_ok` in the shell's run | the end state | needs 4 and 5 |
-| 9 | a checked scope for RFC quotes | rca-rfc-scope | tools only |
+Closed: rfcgap-settings-wait, bind-4d, req-4d, dq-handshake-done, dq-crypto-level, dq-aead-limit-hs, dq-keyphase-timing,
+cat-C15-crypto-write, rca-rfc-scope, mem-tls-close. Checked with scripts/ready.sh on 19ae6c22.
+
+Open:
+
+- req-9t3 (timing rows).
+- The keys part of the master theorem (phase-cl-live: docs/master-theorem.md, rows B1, B2, B4, B5, C1, C2, C4): the connection's
+  log holds packets opened and refused, TLS calls and keys, but it is not yet mapped to that file's `Act`s, and the keys of
+  packets sent are not yet tied to the log.
+- The merge with phase-cl-live (4aae4d958): saved unfinished in a7c47b584 and undone by the commit after it. Its message says
+  what is resolved and what fails (quictls keys_run.rs and qsg/ops.rs, the shell, 36 mutant patches).
+- Near the cap, 80 to 85% of 8,000,000 in the fast loop: shell timer_unit, part, ev_send and lemma_run_ready, quic
+  on_gated_one_b and add_spaces_b.
 
 ## Built on, not redone
 
