@@ -144,8 +144,7 @@ proof fn lemma_term_drop(m: MirCrate, e: EEnv, c: Cfg, bd: Body, k: TerminatorKi
     hide(ctmir::sem_eff_run::target_of);
     hide(ctmir::sem_eff_ev::oper);
     hide(ctmir::sem_eff_ev::opers);
-    let TerminatorKind::Drop { place: p, target, .. } = k else { return };
-    assert(p == d && target == to);
+    if let TerminatorKind::Drop { place: p, target, .. } = k { assert(p == d && target == to); }
 }
 
 proof fn lemma_drop_err(w: Side, bd: Body, k: TerminatorKind, d: Place, to: usize, p: Pt, ch: Ch, r: Er)
