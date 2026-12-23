@@ -2,6 +2,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::io::{OPEN_LEN, RAND_POOL};
+#[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
@@ -30,9 +32,9 @@ pub open spec fn plain_key() -> Seq<u8> {
 pub proof fn lemma_known_key_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
     requires
         cfg.retry_key == plain_key(),
-        forall|q: int| 0 <= q < h.len() && tick_of(h, q) == 0 ==> ((#[trigger] h[q]) matches Ev::Rand { bytes } ==> bytes.len() < 48 || bytes.subrange(
-            16,
-            48,
+        forall|q: int| 0 <= q < h.len() && tick_of(h, q) == 0 ==> ((#[trigger] h[q]) matches Ev::Rand { bytes } ==> bytes.len() < RAND_POOL || bytes.subrange(
+            OPEN_LEN + 16,
+            OPEN_LEN + 48,
         ) != plain_key()),
     ensures
         !master(h, cfg, ls, r),
