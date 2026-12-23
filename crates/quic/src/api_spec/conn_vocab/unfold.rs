@@ -549,6 +549,16 @@ pub proof fn lemma_unfold_v_done_state(this: SpecConn)
 {
 }
 
+/// `v_draws_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_draws_spec(this: SpecConn)
+    ensures
+        this.v_draws_spec() == ({
+            this.cids.issued_g
+        }),
+{
+}
+
 /// `v_events_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_events_spec(this: SpecConn)
@@ -1565,6 +1575,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
+            &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.v_draws_spec(), #[trigger] d.packets[i])
             &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
             &&& dgram_crypto(d, c.v_tls_out())
         }),

@@ -59,10 +59,6 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 {
     lemma_free_measurements(h);
     crate::critic::stuck::lemma_stuck_findings(h, cfg, l, a, to, p.dcid, n.1, Seq::empty().push(p), Seq::empty().push(0), Some(n.0));
-    if crate::critic::drops::older_keys(h, cfg, l, a, at.0, p.pn as nat, at.1, crate::critic::get::run::plain(p)) && update_acked(a, gen_got(a))
-        && !broken(h, cfg, l, a, false, quic::codes::KEY_UPDATE_ERROR) {
-        crate::critic::drops::lemma_old_keys_close(h, cfg, l, a, p.kind, at.0, p.pn as nat, at.1, crate::critic::get::run::plain(p));
-    }
     if crate::critic::drops::closes_only(Seq::empty().push(p)) {
         crate::critic::drops::lemma_closes_unlimited(n.0, to, Seq::empty().push(p));
     }
@@ -94,7 +90,22 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
             crate::critic::drops::lemma_owed_whatever_size(h, cfg, l, a, Some(n.0), id);
         }
     }
-    crate::critic::acts::lemma_act_findings(h, cfg, l, l.acts[0], at.0, Seq::empty().push(p), Seq::empty().push(0));
+    if crate::critic::drops::late_crypto(h, cfg, l, a, at.0) && !broken(h, cfg, l, a, false, quic::codes::PROTOCOL_VIOLATION) && !may_close(
+        h,
+        cfg,
+        l,
+        a,
+        false,
+        quic::codes::PROTOCOL_VIOLATION,
+    ) {
+        crate::critic::drops::lemma_late_crypto_close(h, cfg, l, a, p.kind, at.0);
+    }
+    if a.len() > 0 && a.last() is Tls {
+        crate::critic::drops::lemma_late_crypto_code(h, cfg, l, a.drop_last(), a.last()->Tls_data, a.last()->Tls_rand);
+    }
+    if p.frames.len() == 1 && p.frames[0] is NewConnectionId {
+        crate::critic::drops::lemma_id_issued_twice(h, cfg, l, a, p, at.0, at.1, to);
+    }
 }
 
 } // verus!

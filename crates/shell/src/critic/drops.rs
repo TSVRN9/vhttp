@@ -179,16 +179,113 @@ pub open spec fn older_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
         && q == p
 }
 
-/// MM-67, too strict: the close with KEY_UPDATE_ERROR that §6.4 demands for it is refused, once the client's newest keys were
-/// acknowledged. (Ours never removes that protection: it picks the keys by the packet number.)
-pub proof fn lemma_old_keys_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, at: int, off: nat, i: int, p: SpecPlain)
+/// MM-67 (fixed), which was too strict: the close with KEY_UPDATE_ERROR that §6.4 demands for it was refused, once the client's
+/// newest keys were acknowledged. (Ours never removes that protection: it picks the keys by the packet number.)
+pub proof fn lemma_old_keys_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, i: int, p: SpecPlain)
     requires
         older_keys(h, cfg, l, a, at, off, i, p),
-        update_acked(a, gen_got(a)),
-        !broken(h, cfg, l, a, false, KEY_UPDATE_ERROR),
+        0 <= at < h.len() && h[at] is Recv && ev_now(h[at]) <= time_of(h, a),
+        packet_at(ev_data(h[at]), off) && ours(h, l, a, p.dcid) && hs_complete(h, cfg, l, a),
     ensures
-        !close_ok(h, cfg, l, a, k, false, KEY_UPDATE_ERROR),
+        may_close(h, cfg, l, a, false, KEY_UPDATE_ERROR),
 {
+    assert(a[i] is Opened);
+    assert(under_old_keys(h, cfg, l, a, at, off, (gen_got(a) - 1) as nat, p));
+}
+
+/// Frame `i` received is CRYPTO data in an Initial packet, past all that had come there, and TLS has left that level.
+pub open spec fn late_crypto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
+    let g = frames_in(h, a);
+    &&& 0 <= i < g.len() && g[i].k is Initial
+    &&& g[i].f matches SpecFrame::Crypto { offset, data } && data.len() > 0 && offset >= in_order_of(
+        crypto_chunks(g.take(i), PacketKind::Initial),
+    ).len()
+    &&& secrets(tls(h, cfg, l, a).1, tls::flight::Level::Handshake) is Some
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+//# *  If the packet is from a previously installed encryption level, it
+//# MUST NOT contain data that extends past the end of previously
+//# received data in that flow.  Implementations MUST treat any
+//# violations of this requirement as a connection error of type
+//# PROTOCOL_VIOLATION.
+/// MM-76, too strict: the close that §4.1.3 demands is refused, for no clause of `broken` or `may_close` is about CRYPTO data at a
+/// level TLS has left. Ours makes that close (`qsg::tls_step::superseded`). And too weak: `frame_broken` finds no fault with any
+/// CRYPTO frame, so a server may pass the violation over.
+pub proof fn lemma_late_crypto_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, i: int)
+    requires
+        late_crypto(h, cfg, l, a, i),
+        !broken(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+        !may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+    ensures
+        !close_ok(h, cfg, l, a, k, false, PROTOCOL_VIOLATION),
+        forall|no_id: bool, g: Seq<Fr>, s: Seq<Fr>, c: u64| !#[trigger] frame_broken(cfg, no_id, g, s, frames_in(h, a)[i], c),
+{
+}
+
+/// MM-76: and once TLS is handed such bytes in order, the one code allowed is TLS's alert, not the one §4.1.3 names.
+pub proof fn lemma_late_crypto_code(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, data: Seq<u8>, r: int)
+    ensures
+        ({
+            let (s, _, stop) = tls(h, cfg, l, a);
+            data.len() > 0 && stop is None && s.phase is WaitFinished ==> tls(
+                h,
+                cfg,
+                l,
+                a.push(Act::Tls { level: tls::flight::Level::Initial, data, rand: r }),
+            ).2 == Some(tls::codes::ALERT_UNEXPECTED_MESSAGE)
+        }),
+{
+    let b = a.push(Act::Tls { level: tls::flight::Level::Initial, data, rand: r });
+    assert(b.drop_last() =~= a);
+}
+
+/// No NEW_CONNECTION_ID went out.
+proof fn lemma_none_issued(s: Seq<Fr>)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> !((#[trigger] s[i]).f is NewConnectionId),
+    ensures
+        seqs_issued(s) == set![0u64],
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        assert(!(s[s.len() - 1].f is NewConnectionId));
+        assert forall|i: int| 0 <= i < s.drop_last().len() implies !((#[trigger] s.drop_last()[i]).f is NewConnectionId) by {
+            assert(!(s[i].f is NewConnectionId));
+        }
+        lemma_none_issued(s.drop_last());
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
+/// MM-77: the ID our handshake packets carried, number 0, is issued again as number 1: a new ID is compared with those of the
+/// NEW_CONNECTION_ID frames before it only, and is drawn when the first was (`fresh_ok`).
+pub proof fn lemma_id_issued_twice(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, i: int, j: int, to: Addr)
+    requires
+        p.frames.len() == 1 && p.frames[0] is NewConnectionId,
+    ensures
+        ({
+            let s = frames_out(h, a);
+            let q = a[i]->Sent_ps[j];
+            &&& 0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && !(q.kind is OneRtt)
+            &&& p.kind is OneRtt && (p.frames[0] matches SpecFrame::NewConnectionId { seq, retire_prior_to, cid, .. } && seq == 1
+                && retire_prior_to == 0 && cid == q.scid)
+            &&& forall|n: int| 0 <= n < s.len() ==> !((#[trigger] s[n]).f is NewConnectionId)
+            &&& their_tp(tls(h, cfg, l, a).1).active_connection_id_limit >= 2
+        }) ==> frame_ok(h, cfg, l, a, frames_out(h, a), p.kind, p.pn, to, p.frames[0]),
+{
+    let s = frames_out(h, a);
+    let g = frames_in(h, a);
+    if forall|n: int| 0 <= n < s.len() ==> !((#[trigger] s[n]).f is NewConnectionId) {
+        lemma_none_issued(s);
+        let two = set![0u64, 1u64];
+        assert(our_seqs(s, g).insert(1).subset_of(two));
+        vstd::set_lib::lemma_len_subset(our_seqs(s, g).insert(1), two);
+        assert(two.len() == 2);
+        assert(set![0u64].len() == 1);
+    }
 }
 
 /// Only closes, without padding.
@@ -302,7 +399,8 @@ pub proof fn lemma_owed_whatever_size(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    crate::critic::fixed::lemma_owing(h, cfg, l, a, until, Duty::Reply(id));
+    crate::critic::fixed::lemma_reply_debt(h, cfg, l, a, until, id);
+    crate::critic::fixed::lemma_debt(h, cfg, l, a, until, Duty::Reply(id));
 }
 
 } // verus!

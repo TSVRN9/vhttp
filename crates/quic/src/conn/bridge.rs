@@ -865,6 +865,17 @@ pub(super) proof fn lemma_bridge_drained_kept()
     }
 }
 
+/// `v_draws_spec` is `draws_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_draws_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_draws_spec()] #![trigger cn.draws_spec()] cn.view_spec().v_draws_spec() == cn.draws_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_draws_spec()] #![trigger cn.draws_spec()] cn.view_spec().v_draws_spec() == cn.draws_spec() by {
+        lemma_unfold_v_draws_spec(cn.view_spec());
+    }
+}
+
 /// `v_events_spec` is `events_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_events_spec()
@@ -1439,6 +1450,7 @@ pub(super) proof fn lemma_bridge_transmit_ok()
     lemma_bridge_recv();
     lemma_bridge_live();
     lemma_bridge_streams_view();
+    lemma_bridge_draws_spec();
     lemma_bridge_tls_out();
     assert forall|o: Connection, c: Connection, d: SpecOutDatagram| #![trigger v_transmit_ok(o.view_spec(), c.view_spec(), d)] #![trigger super::tx_spec::transmit_ok(o, c, d)] v_transmit_ok(o.view_spec(), c.view_spec(), d) == super::tx_spec::transmit_ok(o, c, d) by {
         lemma_unfold_v_transmit_ok(o.view_spec(), c.view_spec(), d);

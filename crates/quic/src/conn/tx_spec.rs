@@ -40,6 +40,8 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     // Master clause A: every STREAM frame carries what the application wrote there (RFC 9000 §2.2).
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.streams_view(), #[trigger] d.packets[i].frames[j])
+    // Master clause B: our connection IDs and their reset tokens are the ones drawn (conn/cid_log.rs).
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.draws_spec(), #[trigger] d.packets[i])
     // RFC 9001 §4.9.1: each packet is of a space live before the send (a discarded one sends nothing).
     &&& forall|i: int| 0 <= i < d.packets.len() ==> o.live((#[trigger] d.packets[i]).kind)
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.

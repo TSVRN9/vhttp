@@ -185,46 +185,24 @@ pub proof fn lemma_refused_birth_wakes_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     assert(longest_ptos(h, cfg, l, a, 1) == longest_ptos(h, cfg, l, a, a.len()));
 }
 
-/// MM-65: a life that a refused packet begins has no address: `current_path` is `arbitrary()`, whoever the client is.
-proof fn lemma_no_address(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
-    requires
-        a.len() == 1,
-        a[0] is Refused,
-    ensures
-        current_path(h, cfg, l, a) == arbitrary::<Addr>(),
-{
-    let x = current_path(h, cfg, l, a.drop_last());
-    assert(x == arbitrary::<Addr>());
-    assert(!given_up(h, cfg, l, a, x));
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
 //# Errors that result in the connection being unusable, such as an
 //# obvious violation of protocol semantics or corruption of state that
 //# affects an entire connection, MUST be signaled using a
 //# CONNECTION_CLOSE frame (Section 19.19).
-/// So its close may go to that one address and to no client, and `asleep_ok`, which asks for the close when an answer may go
-/// there, does not ask for it.
-pub proof fn lemma_refused_birth_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+/// MM-65 (fixed): a life that a refused packet begins had no address (`current_path` was `arbitrary()`), so its close could go
+/// there and to no client. Now it goes to where that packet came from.
+pub proof fn lemma_refused_birth_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         a.len() == 1,
         a[0] is Refused,
         ps.len() > 0 && ps[0].frames.len() > 0 && ps[0].frames[0] is ConnectionClose,
-        sent_allowed(h, cfg, l, a, at, ps, gens),
+        ev_peer(h[at]) != ev_peer(h[a[0]->Refused_at]),
     ensures
-        ev_peer(h[at]) == arbitrary::<Addr>(),
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
-    lemma_no_address(h, cfg, l, a);
+    assert(current_path(h, cfg, l, a) == ev_peer(h[a[0]->Refused_at]));
     assert(!probing(ps[0].frames));
-}
-
-/// The finding of this file, for `account::lemma_account_findings`.
-pub proof fn lemma_act_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
-{
-    let a = Seq::<Act>::empty().push(x);
-    if x is Refused && ps.len() > 0 && ps[0].frames.len() > 0 && ps[0].frames[0] is ConnectionClose && sent_allowed(h, cfg, l, a, at, ps, gens) {
-        lemma_refused_birth_close(h, cfg, l, a, at, ps, gens);
-    }
 }
 
 } // verus!

@@ -263,7 +263,7 @@ pub proof fn lemma_new_slot_accepted(old: SpecServer, u: Unit, new: SpecServer, 
         !old.slots.contains_key(c),
     ensures
         accepted_ok(r.0, 0, r.1, r.2, r.3, Some(new.slots[c].q), r.4),
-        u matches Unit::Datagram { d, .. } && d == r.0,
+        u matches Unit::Datagram { d, rnd, .. } && d == r.0 && rnd == r.2,
 {
     match u {
         Unit::Datagram { d, from, now, rnd } => {

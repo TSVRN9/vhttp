@@ -341,7 +341,7 @@ pub struct Connection {
     peer_cids: PeerCids,
     cid_updates: Vec<CidUpdate>,
     tokens_registered: Vec<[u8; 16]>,
-    /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
+    /// N9 (cid_log.rs): the CIDs issued, each with its reset token (`local_cids.draws()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
     issued_g: Ghost<Seq<Seq<u8>>>,
     add_mark: Ghost<nat>,
@@ -397,6 +397,11 @@ impl Connection {
     /// The bytes TLS wrote per encryption level (`crypto_write`).
     pub closed spec fn tls_out(&self) -> SpecTlsOut {
         self.tls_out@
+    }
+
+    /// What was drawn for each of our connection IDs, by sequence number: the ID, then its reset token.
+    pub closed spec fn draws_spec(&self) -> Seq<Seq<u8>> {
+        self.issued_g@
     }
 
     /// Every datagram `poll_transmit` has returned, in order.

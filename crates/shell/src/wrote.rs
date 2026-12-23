@@ -4,6 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::drawn::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
@@ -331,6 +332,8 @@ proof fn lemma_fill(old: SpecServer, new: SpecServer, w: World, w2: World) -> (f
         sends_told(new, f),
         wrote(new, f),
         grows(w.ls, f.ls),
+        f.ls.len() == w2.ls.len(),
+        forall|j: int| 0 <= j < f.ls.len() ==> (#[trigger] f.ls[j]).acts == w2.ls[j].acts,
 {
     hide(spoke_on);
     let f = filled(new, w2);
@@ -438,10 +441,14 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         sends_told(run[k0], w0),
         wrote(run[k0], w0),
         slots_said(run[k0]),
+        slots_drawn(run[k0]),
+        all_drawn(run[k0].hist, w0.ls),
     ensures
         sends_told(run[k], w),
         wrote(run[k], w),
         slots_said(run[k]),
+        slots_drawn(run[k]),
+        all_drawn(run[k].hist, w.ls),
         grows(w0.ls, w.ls),
     decreases k,
 {
@@ -454,6 +461,13 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         let w2 = lemma_told_unit(run[k - 1], units[k - 1], run[k], w);
         lemma_said_next(h, cfg, run, units, k - 1);
         let f = lemma_fill(run[k - 1], run[k], w, w2);
+        assert(unit_turn(run[k - 1], units[k - 1]));
+        assert(run[k - 1 + 1].hist.take(run[k - 1].hist.len() as int) == run[k - 1].hist);
+        lemma_slots_drawn(run[k - 1], units[k - 1], run[k]);
+        lemma_unit_drawn(run[k - 1], units[k - 1], run[k], w, w2);
+        assert forall|j: int| 0 <= j < f.ls.len() implies drawn_in(run[k].hist, #[trigger] f.ls[j]) by {
+            assert(drawn_in(run[k].hist, w2.ls[j]));
+        }
         lemma_grows_trans(w0.ls, w.ls, f.ls);
         f
     }
@@ -466,6 +480,7 @@ pub proof fn lemma_wrote_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         sends_told(run.last(), w),
         wrote(run.last(), w),
+        all_drawn(run.last().hist, w.ls),
 {
     let w0 = World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() };
     lemma_told_boot(run[0]);

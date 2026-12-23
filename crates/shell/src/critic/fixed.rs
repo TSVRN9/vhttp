@@ -199,6 +199,18 @@ proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id:
     reveal(in_debt);
 }
 
+/// A response still to be written is a debt.
+pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        owed_reply(h, cfg, a, id) is Some,
+        !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
+    ensures
+        in_debt(h, cfg, l, a, until, Duty::Reply(id)),
+{
+    reveal(in_debt);
+}
+
 /// MM-9: a stop the client asked for is not answered with a reset.
 pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, until: Option<u64>)
     requires
