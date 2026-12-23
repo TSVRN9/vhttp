@@ -124,6 +124,9 @@ mod poll;
 // QS-4: the connection's half of h3's stream-count fact (ruling L-H3S-R3).
 mod stream_count;
 mod ev;
+mod ended;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+pub use ended::*;
 #[allow(unused_imports)]
 pub use stream_count::*;
 mod timers;
@@ -2243,6 +2246,8 @@ impl Connection {
         &&& old.phase_spec() is Open ==> forall|k: PacketKind|
             #[trigger] old.live(k) && old.sent(k).next_pn_spec() == pn_end(k) ==> r is None
                 && new.phase_spec() is Closed
+        // Closed stays Closed.
+        &&& old.phase_spec() is Closed ==> new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         // An open connection's clock is at least `now` (its closing period and a key update start from it).
@@ -2307,6 +2312,8 @@ impl Connection {
         &&& !(old.phase_spec() is Open) ==> new.close_spec() == old.close_spec()
         &&& new.events_spec() == old.events_spec()
         &&& new.keeps_later(old)
+        // No timer moves to `now` or before, whatever the clock before: the closing period starts at the later of the two.
+        &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         &&& new.crypto_same(old)
         // `poll_left` counts the close while the connection is open: a close between two polls adds no datagram.
         &&& new.poll_left() <= old.poll_left()
@@ -2333,6 +2340,8 @@ impl Connection {
         // received history kept (`retire_one_rtt`).
         &&& old.phase_spec() is Closed ==> new.streams_view() is None && new.events_spec().len() == 0
             && new.recv(PacketKind::OneRtt).range_count() == 0
+        // One already retired has no CID left to take out of use.
+        &&& old.phase_spec() is Closed && old.closed_retired() ==> new.updates_spec() == old.updates_spec()
         &&& r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()) + c_one_rtt_retire()
     }
 
@@ -2702,6 +2711,8 @@ impl Connection {
         // received history kept (`retire_one_rtt`).
         &&& old.phase_spec() is Closed ==> new.streams_view() is None && new.events_spec().len() == 0
             && new.recv(PacketKind::OneRtt).range_count() == 0
+        // One already retired has no CID left to take out of use.
+        &&& old.phase_spec() is Closed && old.closed_retired() ==> new.updates_spec() == old.updates_spec()
     }
 
 

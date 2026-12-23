@@ -9,6 +9,7 @@ pub mod api_spec;
 pub mod cids;
 pub mod closing;
 pub mod compose;
+pub mod ended;
 pub mod keys;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

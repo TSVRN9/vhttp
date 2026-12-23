@@ -96,6 +96,8 @@ impl Connection {
             Connection::poll_transmit_ensures(o, n, now, None),
             Connection::tx_ended(o, n),
     {
+        Connection::lemma_retired_same(m, n);
+        assert(n.rec_w() == m.rec_w());
         Connection::lemma_ended_same(m, n);
         let (v, w) = (m.rs.view(), n.rs.view());
         let q = path_slot(m.paths.active_spec());

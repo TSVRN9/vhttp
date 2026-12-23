@@ -258,6 +258,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).v@.size),
     {
@@ -310,6 +311,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(old(self).v@, d, from, now, rnd, r.2@[0]),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            forall|p: Seq<u8>| #[trigger] dgram_end(old(self).v@, now, r, final(self).v@, p),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
     {
         let ghost v0 = self.v@;
@@ -345,6 +347,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(old(self).v@, d, from, now, rnd, r.2@[0]),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            forall|p: Seq<u8>| #[trigger] dgram_end(old(self).v@, now, r, final(self).v@, p),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
     {
         let ghost v0 = self.v@;
@@ -393,6 +396,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(a.v@, d@, from, now, rand_of(rnd@), r.2@[0]),
             admitted_ok(a.v@, r.2@[0]),
             unit_end(a.v@, r, final(self).v@),
+            dgram_end(a.v@, now, r, final(self).v@, rnd@),
             ring_grew(a.v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
     {
@@ -478,6 +482,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
+            lemma_cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int);
+            assert(timer_left(v0, now, r, self.v@));
             assert(path_of(s0, from, p as u64, s1.slots[cc]));
             assert(receive_step(s0.q, d@, p as u64, now, rand_of(rnd@), s1.slots[cc].q, ev@));
             assert(delivered(v0, cc, d@, from, now, rand_of(rnd@), s1));
@@ -517,6 +523,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
                 + x_draw() + x_finish(),
@@ -610,6 +617,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
     {
@@ -673,6 +681,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(old(self).v@, d, from, now, rnd, r.2@[0]),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            forall|p: Seq<u8>| #[trigger] dgram_end(old(self).v@, now, r, final(self).v@, p),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
     {
         let ghost v0 = self.v@;
@@ -721,6 +730,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_draw() + quic::api::cost::x_conn(256) + 0x100,
     {
@@ -816,6 +826,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_open(d@.len() as nat),
     {
@@ -980,6 +991,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(a.v@, d@, from, now, rand_of(pool), r.2@[0]),
             admitted_ok(a.v@, r.2@[0]),
             unit_end(a.v@, r, final(self).v@),
+            forall|p: Seq<u8>| #[trigger] dgram_end(a.v@, now, r, final(self).v@, p),
             ring_grew(a.v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_finish(),
     {
@@ -1005,6 +1017,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
+            assert(timer_left(v0, now, r, self.v@));
             assert(accepted_ok(d@, 0, now, rand_of(pool), tpg, Some(s1.slots[cc].q), ev@));
             assert(accepted(v0, d@, from, now, rand_of(pool), s1));
             assert(admitted_ok(v0, s1));
@@ -1027,6 +1040,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             forall|rnd: SpecRand| dispatch_ok(old(self).v@, d@, from, now, rnd, r.2@[0]),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            forall|p: Seq<u8>| #[trigger] dgram_end(old(self).v@, now, r, final(self).v@, p),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
                 + x_finish(),
@@ -1097,6 +1111,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
+            assert(timer_left(v0, now, r, self.v@));
+            assert forall|p: Seq<u8>| #[trigger] dgram_end(v0, now, r, self.v@, p) by {
+                assert(cids_in(v0.route, self.v@.route, ks));
+            }
             assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
                 s0.q,
                 s1.slots[cc].q,

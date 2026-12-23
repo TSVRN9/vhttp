@@ -115,3 +115,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-key-phase-peek.md`: `open_1rtt` branched on the unauthenticated Key Phase bit and packet number to choose its keys, and did not charge the look; `open_sel_ct` is a CT root and its work is in `c_open_pkt` (C7).
 - `2026-12-22-late-new-keys.md`: a packet under newer keys numbered below one opened under older keys was accepted when it came second (RFC 9001 §6.4); `rx_ordered` ranged only over the other order of arrival (C9).
 - `2026-12-22-dev-hides-idle-hide.md`: `dev.sh` dropped a `hide` that crashes Verus on the whole crate and did not say so; it now names every hide it leaves out.
+- `2026-12-22-turn-starves.md`: a due timer took the whole turn, so a timer due on every turn starved the backlog and the socket, and earliest-first starved a timer; each wait now has a bound proved over the run (C35, new).
+- `2026-12-22-schedule-invented-views.md`: the first `turns_fair` bound its views by an `exists` alone, so made-up views met it; they are now those of `server_ok`'s run (C28's shape).

@@ -1222,6 +1222,7 @@ impl Connection {
             Some(k) => k,
             None => {
                 proof {
+                    Connection::lemma_retired_same(*old(self), *self);
                     Connection::lemma_ended_same(*old(self), *self);
                     Connection::lemma_rx_cut(*old(self), *self);
                     reveal(Connection::dgram_frame);
@@ -1762,6 +1763,88 @@ impl Connection {
         Some(known)
     }
 
+    /// What `on_gated_one_b` keeps of a connection whose path table is full: it drops the packet and changes nothing.
+    #[verifier::spinoff_prover]
+    proof fn lemma_gated_dropped(o: Connection, path: PathId, cx: RxCx, i: int, g: nat, ks: Seq<Seq<u8>>)
+        requires
+            o.wf(),
+            o.phase_spec() is Open,
+            cx.path == path,
+        ensures
+            o.took_one(o, path, cx.packets[i]),
+            o.amp_grew(o),
+            o.crypto_kept_g(o, g),
+            Connection::paths_within(o, o, path),
+            Connection::rs_kept(o, o),
+            Connection::streams_rx(o, o),
+            Connection::ev_load(o, o) == 0,
+            Connection::dgram_frame(o, o),
+            Connection::rx_one_work(o, o, Seq::<RxRecEv>::empty(), cx, i),
+            Connection::n9_from(o, o, ks),
+    {
+        o.lemma_grew_same(o);
+        Connection::lemma_dgram_frame_refl(o);
+        Connection::lemma_crypto_kept_g_refl(o, g);
+        Connection::lemma_still_struct(o, o, path);
+        Connection::lemma_rx_cut(o, o);
+        Connection::lemma_one_still(o, o, cx, i);
+        assert(o.paths.wf()) by {
+            reveal(parts::wf_parts);
+        }
+        Connection::lemma_admitted_took(o, o, path, cx.packets[i]);
+        Connection::lemma_got_same(o, o, cx.packets[i].kind, Seq::empty());
+        Connection::lemma_in_pre(o, o, o, cx.packets[i], false);
+        Connection::lemma_one(o, o, path, cx.packets[i], false);
+    }
+
+    /// A packet's refusal, from `o` to `b`, then the close it makes (`close_internal`, from `b` to `c`): what `on_gated_one_b`
+    /// keeps, kept.
+    #[verifier::spinoff_prover]
+    proof fn lemma_gated_shut(o: Connection, b: Connection, c: Connection, path: PathId, g: nat, e: Seq<RxRecEv>, cx: RxCx, i: int)
+        requires
+            b.wf(),
+            c.wf(),
+            cx.path == path,
+            Connection::paths_within(o, b, path),
+            Connection::dgram_frame(o, b),
+            Connection::streams_rx(o, b),
+            b.amp_grew(o),
+            b.crypto_kept_g(o, g),
+            Connection::rx_one_work(o, b, e, cx, i),
+            // `close_internal`'s.
+            c == (Connection { now: c.now, lc: c.lc, streams: c.streams, dead: c.dead, ..b }),
+            c.rx_measure() <= b.rx_measure(),
+            b.phase_spec() is Open ==> c.phase_spec() is Closing,
+            !(b.phase_spec() is Open) ==> c.phase_spec() == b.phase_spec() && c.close_spec() == b.close_spec(),
+            c.crypto_same(b),
+            c.streams is None,
+            c.now == b.now,
+        ensures
+            Connection::paths_within(o, c, path),
+            Connection::dgram_frame(o, c),
+            Connection::streams_rx(o, c),
+            Connection::ev_load(o, c) == Connection::ev_load(o, b),
+            c.amp_grew(o),
+            c.crypto_kept_g(o, g),
+            Connection::rx_one_work(o, c, e, cx, i),
+    {
+        assert(Connection::dgram_frame(b, c)) by { reveal(Connection::dgram_frame); }
+        Connection::lemma_paths_within_ids(o, b, c, path);
+        Connection::lemma_dgram_frame_trans(o, b, c);
+        if !(b.phase_spec() is Open) {
+            Connection::lemma_retired_same(b, c);
+            Connection::lemma_ended_same(b, c);
+        }
+        Connection::lemma_rx_cut(b, c);
+        Connection::lemma_rx_trans(o, b, c);
+        c.lemma_grew_same(b);
+        c.lemma_grew_trans(b, o);
+        Connection::lemma_crypto_kept_g_trans(o, b, c, g, 0);
+        Connection::lemma_dgram_frame_keys(o, b);
+        Connection::lemma_still_struct(b, c, path);
+        Connection::lemma_one_after(o, b, c, e, cx, i);
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
     //# Errors that result in the connection being unusable, such as an
     //# obvious violation of protocol semantics or corruption of state that
@@ -1845,12 +1928,7 @@ impl Connection {
             let ok = self.admit_count(path, datagram_len as u64, Ghost(cx));
             if !ok {
                 proof {
-                    Connection::lemma_rx_cut(*old(self), *self);
-                    Connection::lemma_one_still(*old(self), *self, cx, i);
-                    Connection::lemma_admitted_took(*old(self), *self, path, cx.packets[i]);
-                    Connection::lemma_got_same(*self, *self, p@.kind, Seq::empty());
-                    Connection::lemma_in_pre(*old(self), *self, *self, cx.packets[i], false);
-                    Connection::lemma_one(*old(self), *self, path, cx.packets[i], false);
+                    Connection::lemma_gated_dropped(*old(self), path, cx, i, g, rand_cids(rand@));
                 }
                 return None;
             }
@@ -1886,20 +1964,7 @@ impl Connection {
             let ghost b3 = *self;
             self.close_internal(c);
             proof {
-                assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
-                Connection::lemma_paths_within_ids(*old(self), b3, *self, path);
-                Connection::lemma_dgram_frame_trans(*old(self), b3, *self);
-                if !(b3.phase_spec() is Open) {
-                    Connection::lemma_ended_same(b3, *self);
-                }
-                Connection::lemma_rx_cut(b3, *self);
-                Connection::lemma_rx_trans(*old(self), b3, *self);
-                self.lemma_grew_same(b3);
-                self.lemma_grew_trans(b3, *old(self));
-                Connection::lemma_crypto_kept_g_trans(*old(self), b3, *self, g, 0);
-                Connection::lemma_dgram_frame_keys(*old(self), b3);
-                Connection::lemma_still_struct(b3, *self, path);
-                Connection::lemma_one_after(*old(self), b3, *self, e_add + e1, cx, i);
+                Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i);
                 Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
                 Connection::lemma_one(*old(self), *self, path, cx.packets[i], true);
             }

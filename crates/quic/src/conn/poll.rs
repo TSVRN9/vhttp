@@ -40,7 +40,7 @@ impl Connection {
                 self.lemma_keeps_streams(o);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -385,7 +385,7 @@ impl Connection {
         vec_into_cap(&mut v, &mut r, Tracked(bud));
         proof {
             assert(r@ =~= v1@);
-            Connection::lemma_rx_ended_kept(o, *self);
+            Connection::lemma_retired_same(o, *self); Connection::lemma_rx_ended_kept(o, *self);
             super::bridge::lemma_step_poll_cid_updates(o, *self, v0, v1);
             assert(Seq::<CidUpdate>::empty() + r@ =~= r@);
         }

@@ -246,6 +246,7 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     lemma_sat_crypto(zc);
     super::trans::lemma_v_pto_pos(z);
     super::trans::lemma_v_pto_pos(zc);
+    reveal(crate::conn::conn_left_ok);
 }
 
 /// A datagram that records no packet, adds no path, discards no space and validates no path but the handshake's, and
@@ -829,10 +830,13 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.paths.paths.ids().len() > 0,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
+        // A Closed witness holds no recovery (RFC 9000 §10.2, `conn_left_ok`).
+        z.lc.lc.phase_spec() is Closed ==> z.rs is None,
     ensures
         conn_inv(z),
 {
     lemma_sat_quiet(z);
+    reveal(crate::conn::conn_left_ok);
     reveal(crate::api::recovery::burst_ok);
     super::trans::lemma_v_pto_pos(z);
     crate::conn::lemma_cids_inv_empty(z);
@@ -899,6 +903,21 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zs),
         conn_inv(w.zr),
 {
+    lemma_sat_open_inv_a1(w, p);
+    lemma_sat_open_inv_a2(w, p);
+}
+
+/// The first four of `lemma_sat_open_inv_a`'s.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_a1(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zp),
+        conn_inv(w.zq),
+        conn_inv(w.zo),
+        conn_inv(w.zy),
+{
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
     let tp = w.tp;
@@ -906,6 +925,21 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zq, tp);
     lemma_sat_open_inv1(w.zo, tp);
     lemma_sat_open_inv1(w.zy, tp);
+}
+
+/// The other three.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_a2(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zx),
+        conn_inv(w.zs),
+        conn_inv(w.zr),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    let tp = w.tp;
     lemma_sat_open_inv1(w.zx, tp);
     lemma_sat_open_inv1(w.zs, tp);
     lemma_sat_open_inv1(w.zr, tp);

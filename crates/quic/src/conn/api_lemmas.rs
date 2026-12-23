@@ -93,6 +93,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     // QS-G (G10).
     lemma_bridge_rx_measure();
     c.lemma_rx_measure();
+    c.lemma_left_ok();
     c.lemma_resp_ratio();
     c.lemma_cid_reuse();
     c.lemma_pn_inv();

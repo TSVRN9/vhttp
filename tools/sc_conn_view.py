@@ -277,8 +277,8 @@ STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_tx_ended(old,
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
 STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']
 # CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs), ensured by the op's pub fns like STREAMS_STEP.
-# With it E5 (conn/stream_count.rs): the op ends no connection in silence but on its ground (`conn_rx_ended`). Not
-# on_timeout, whose ground is its own (`v_timed_out`).
+# With it E5 (conn/stream_count.rs): the op ends no connection in silence but on its ground (`conn_rx_ended`). Of
+# on_timeout only its first part, as its ground is its own (`v_timed_out`).
 REC_STEP = {'backlog_step': ['conn_rec_step(old, new)', 'conn_rx_ended(old, new)']}
 # CONN-IF (QC6CUT2-R3): every other op that does not send leaves the recovery's weight no higher (a pump step, an ACK's
 # or a loss's batching and a discard each keep or lower it; `api::recovery::rec_weight`). `rs` is in no frame: the
@@ -287,7 +287,7 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
             'on_handshake_complete', 'on_peer_params', 'on_reset_candidate', 'on_timeout', 'on_tls_alert',
             'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
             'stream_write'):
-    REC_STEP[_op] = ['conn_rec_kept(old, new)'] + (['conn_rx_ended(old, new)'] if _op != 'on_timeout' else [])
+    REC_STEP[_op] = ['conn_rec_kept(old, new)'] + ['conn_rx_ended(old, new)' if _op != 'on_timeout' else 'conn_ended_less(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],

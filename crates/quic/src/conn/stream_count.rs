@@ -26,6 +26,8 @@
 use super::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use super::rec_view::v_rec_measure;
 
 verus! {
 
@@ -105,15 +107,30 @@ pub open spec fn conn_pn_spent(c: SpecConn, k: PacketKind) -> bool {
     c.v_tx_live(k) && (s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4))
 }
 
+/// A Closed connection stays Closed, and what is left to free of it (`backlog_step`'s measure) never grows, so the pumps
+/// that free it are bounded and its slot goes (RFC 9000 §10: an ended connection's state is discarded).
+pub open spec fn conn_ended_less(old: SpecConn, new: SpecConn) -> bool {
+    old.v_phase_spec() is Closed ==> {
+        &&& new.v_phase_spec() is Closed
+        &&& new.v_rx_measure() <= old.v_rx_measure()
+        &&& new.v_crypto_backlog() <= old.v_crypto_backlog()
+        &&& v_rec_measure(new) <= v_rec_measure(old)
+        // A retired one stays retired: no stream, CRYPTO byte or undelivered event comes back.
+        &&& old.v_closed_retired() ==> new.v_closed_retired()
+    }
+}
+
 /// The ground of a silent end off the timers, for every op but `poll_transmit` and `on_timeout` (`v_timed_out`): a
 /// connection it Closed is `conn_stranded`. It composes, as a Closed connection keeps its paths and the peer's IDs.
 pub open spec fn conn_rx_ended(old: SpecConn, new: SpecConn) -> bool {
-    new.v_phase_spec() is Closed && (old.v_phase_spec() is Closed ==> conn_stranded(old)) ==> conn_stranded(new)
+    &&& conn_ended_less(old, new)
+    &&& new.v_phase_spec() is Closed && (old.v_phase_spec() is Closed ==> conn_stranded(old)) ==> conn_stranded(new)
 }
 
 /// The same for `poll_transmit`: a connection it Closed had a live space that can number no packet.
 pub open spec fn conn_tx_ended(old: SpecConn, new: SpecConn) -> bool {
-    new.v_phase_spec() is Closed && !(old.v_phase_spec() is Closed) ==> exists|k: PacketKind| #[trigger] conn_pn_spent(new, k)
+    &&& conn_ended_less(old, new)
+    &&& new.v_phase_spec() is Closed && !(old.v_phase_spec() is Closed) ==> exists|k: PacketKind| #[trigger] conn_pn_spent(new, k)
 }
 
 /// H34F-R7 (no revival, RFC 9000 §10: a closed connection's streams end with it): the phase never returns to Open,
@@ -493,8 +510,22 @@ impl Connection {
             Connection::rx_ended(o, c) <==> conn_rx_ended(o.view_spec(), c.view_spec()),
     {
         super::bridge::lemma_bridge_phase_spec();
+        Connection::lemma_ended_less_view(o, c);
         Connection::lemma_stranded_view(o);
         Connection::lemma_stranded_view(c);
+    }
+
+    /// `ended_less` over the view.
+    pub(super) proof fn lemma_ended_less_view(o: Connection, c: Connection)
+        ensures
+            Connection::ended_less(o, c) <==> conn_ended_less(o.view_spec(), c.view_spec()),
+    {
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_rx_measure();
+        super::bridge::lemma_bridge_crypto_backlog();
+        super::bridge::lemma_bridge_closed_retired();
+        o.lemma_rec_view();
+        c.lemma_rec_view();
     }
 
     proof fn lemma_stranded_view(c: Connection)
@@ -529,6 +560,8 @@ impl Connection {
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_tx_live();
         super::bridge::lemma_bridge_sent();
+        super::bridge::lemma_bridge_closed_retired();
+        Connection::lemma_ended_less_view(o, c);
         if c.phase_spec() is Closed && !(o.phase_spec() is Closed) {
             let k = choose|k: PacketKind| #[trigger] c.tx_live(k) && c.pn_spent(k);
             assert(conn_pn_spent(c.view_spec(), k)) by {
@@ -541,6 +574,7 @@ impl Connection {
     pub(super) proof fn lemma_rx_ended_kept(o: Connection, c: Connection)
         requires
             c.phase_spec() is Closed ==> o.phase_spec() is Closed && c.paths == o.paths && c.peer_cids.entries() == o.peer_cids.entries(),
+            Connection::ended_less(o, c),
         ensures
             conn_rx_ended(o.view_spec(), c.view_spec()),
     {
@@ -783,9 +817,15 @@ impl Connection {
     /// QS4-R2: the transmit chain's streams (`poll_transmit_b`): nothing appended, the streams kept, stepped without a
     /// receive event (`poll_frames` may raise the peer limits) or closed (to `dead`); none created.
     pub open(super) spec fn streams_tx(o: Connection, c: Connection) -> bool {
+        &&& Connection::streams_tx_in(o, c)
+        &&& Connection::tx_ended(o, c)
+    }
+
+    /// `streams_tx` within a poll: recording a datagram whose poll has just Closed the connection adds its records.
+    pub open(super) spec fn streams_tx_in(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
         &&& Connection::no_revival(o, c)
-        &&& Connection::tx_ended(o, c)
+        &&& Connection::tx_ground(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
@@ -800,15 +840,29 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_cut(o, c),
-            Connection::tx_ended(o, c),
+            Connection::tx_ground(o, c),
         ensures
-            Connection::streams_tx(o, c),
+            Connection::streams_tx_in(o, c),
+            Connection::tx_ended(o, c) ==> Connection::streams_tx(o, c),
     {
         reveal(parts::wf_streams);
         assert(o.wf_streams());
         if let Some(s0) = o.streams {
             lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
         }
+    }
+
+    /// Moving the clock and emptying the last poll's ghost, as every poll does first, is `streams_tx`.
+    pub(super) proof fn lemma_stx_clock(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c == (Connection { now: c.now, polled: c.polled, ..o }),
+        ensures
+            Connection::streams_tx(o, c),
+    {
+        Connection::lemma_retired_same(o, c);
+        Connection::lemma_ended_same(o, c);
+        Connection::lemma_stx_cut(o, c);
     }
 
     /// `streams_tx` composes.
@@ -818,6 +872,18 @@ impl Connection {
             Connection::streams_tx(b, c),
         ensures
             Connection::streams_tx(a, c),
+    {
+        Connection::lemma_stx_in_trans(a, b, c);
+    }
+
+    /// `streams_tx_in` composes, to `streams_tx` for a connection not yet Closed.
+    pub(super) proof fn lemma_stx_in_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::streams_tx_in(a, b),
+            Connection::streams_tx_in(b, c),
+        ensures
+            Connection::streams_tx_in(a, c),
+            !(a.phase_spec() is Closed) ==> Connection::streams_tx(a, c),
     {
         let e = Seq::<SpecStreamEvent>::empty();
         if let Some(s0) = a.streams {

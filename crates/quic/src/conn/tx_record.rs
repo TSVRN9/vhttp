@@ -836,7 +836,7 @@ impl Connection {
         &&& c.recv_h == o.recv_h
         &&& c.recv_1 == o.recv_1
         &&& c.tx_timers(o, now)
-        &&& Connection::streams_tx(o, c)
+        &&& Connection::streams_tx_in(o, c)
     }
 
     /// Packet `i` of the pass.
@@ -860,7 +860,7 @@ impl Connection {
             recorded(final(self).rs, d@.packets, i + 1),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
-        hide(Connection::streams_tx);
+        hide(Connection::streams_tx_in);
         let ghost s = d@.packets;
         let p = &d.packets[i];
         proof {
@@ -894,7 +894,7 @@ impl Connection {
                 self.lemma_tx_trans(c, o, now);
                 Connection::lemma_ended_same(c, *self);
                 Connection::lemma_stx_cut(c, *self);
-                Connection::lemma_stx_trans(o, c, *self);
+                Connection::lemma_stx_in_trans(o, c, *self);
             }
         } else {
             proof {
@@ -939,7 +939,7 @@ impl Connection {
             Connection::flight_counted(*old(self), *final(self), d@.packets),
             old(bud).n() - final(bud).n() <= 3 * c_tx_com(),
     {
-        hide(Connection::streams_tx);
+        hide(Connection::streams_tx_in);
         let ghost o = *self;
         let ghost s = d@.packets;
         proof {

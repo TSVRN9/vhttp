@@ -302,6 +302,7 @@ proof fn lemma_emitted_other(em: spec_fn(u64) -> Seq<u8>, o: SpecOutput)
 }
 
 /// One output more.
+#[verifier::spinoff_prover]
 proof fn lemma_emitted_step(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>, k: int)
     requires
         0 <= k < o.len(),
@@ -310,13 +311,24 @@ proof fn lemma_emitted_step(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>, k: 
 {
     let (a, b) = (emitted_after(emitted_after(em, o.take(k)), seq![o[k]]), emitted_after(em, o.take(k + 1)));
     assert forall|j: u64| #[trigger] a(j) == b(j) by {
-        assert(o.take(k + 1).drop_last() =~= o.take(k));
-        assert(o.take(k + 1).last() == o[k]);
         lemma_writes_one(seq![o[k]], j);
-        reveal_with_fuel(writes_on, 1);
+        lemma_writes_step(o, k, j);
         assert(a(j) =~= b(j));
     }
     assert(a =~= b);
+}
+
+/// What the first `k + 1` outputs write on stream `j`: what the first `k` do, then output `k`'s bytes.
+proof fn lemma_writes_step(o: Seq<SpecOutput>, k: int, j: u64)
+    requires
+        0 <= k < o.len(),
+    ensures
+        writes_on(o.take(k + 1), j) == writes_on(o.take(k), j) + writes_on(seq![o[k]], j),
+{
+    assert(o.take(k + 1).drop_last() =~= o.take(k));
+    assert(o.take(k + 1).last() == o[k]);
+    lemma_writes_one(seq![o[k]], j);
+    reveal_with_fuel(writes_on, 1);
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {

@@ -32,6 +32,8 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use crate::io::rand_of;
 #[allow(unused_imports)]
 use crate::io::RAND_POOL;
+#[cfg(verus_keep_ghost)]
+use crate::units::{cids_drawn, part_fresh};
 
 verus! {
 
@@ -467,6 +469,71 @@ pub proof fn lemma_applied_post(
     }
 }
 
+/// Every key of table `t` was in `t0` or is one of `ks`.
+pub open spec fn cids_in(t0: SpecTable, t: SpecTable, ks: Seq<Seq<u8>>) -> bool {
+    forall|k: Seq<u8>| #[trigger] find_key(t.cids, k) is Some ==> find_key(t0.cids, k) is Some || ks.contains(k)
+}
+
+/// A poll's updates applied add keys of `ks` alone.
+pub proof fn lemma_applied_in(
+    t0: SpecTable,
+    c: ConnId,
+    s0: Set<Seq<u8>>,
+    s1: Set<Seq<u8>>,
+    ks: Seq<Seq<u8>>,
+    out: Seq<CidUpdate>,
+    t: SpecTable,
+)
+    requires
+        apply_pre(t0, c, s0, s1, ks, out),
+        applied_ok(t0, c, s0, ks, out, t),
+    ensures
+        cids_in(t0, t, ks),
+{
+    assert forall|k: Seq<u8>| #[trigger] find_key(t.cids, k) is Some && find_key(t0.cids, k) is None implies ks.contains(k) by {
+        assert(moved_by(t0, t, c, k));
+        assert(route_fold(s0, out).contains(k));
+        lemma_fold_in(s0, out, k);
+        assert(!s0.contains(k));
+    }
+}
+
+/// Dropping connection `c`'s entries adds no key.
+pub proof fn lemma_cids_gone(t0: SpecTable, t: SpecTable, td: SpecTable, ks: Seq<Seq<u8>>, c: ConnId)
+    requires
+        cids_in(t0, t, ks),
+        table_wf(t),
+        quic::api::route::route_step_remove_conn(t, td, c),
+    ensures
+        cids_in(t0, td, ks),
+{
+    assert forall|k: Seq<u8>| #[trigger] find_key(td.cids, k) is Some implies find_key(t0.cids, k) is Some || ks.contains(k) by {
+        lemma_drop_find(t.cids, c, k);
+        assert(find_key(t.cids, k) is Some);
+    }
+}
+
+/// `cids_in` for the pool's own ranges is `cids_drawn`: all of them, or the connection's part alone.
+pub proof fn lemma_cids_drawn(t0: SpecTable, t: SpecTable, p: Seq<u8>, m: int)
+    requires
+        p.len() == RAND_POOL,
+        m == N_RANGES && cids_in(t0, t, rand_ranges(rand_of(p))) || m == 4 && cids_in(t0, t, part_ranges(rand_of(p).conn)),
+    ensures
+        cids_drawn(t0, t, p, m),
+{
+    let ks = if m == 4 {
+        part_ranges(rand_of(p).conn)
+    } else {
+        rand_ranges(rand_of(p))
+    };
+    lemma_ranges_cands(p);
+    assert forall|k: Seq<u8>| #[trigger] find_key(t.cids, k) is Some && find_key(t0.cids, k) is None implies exists|j: int|
+        0 <= j < m && #[trigger] cand(p, j) == k by {
+        let j = choose|j: int| 0 <= j < ks.len() && ks[j] == k;
+        assert(cand(p, j) == k);
+    }
+}
+
 /// Distinct keys of a version 1 CID's length, none in the table `t`: the CIDs a unit hands its connection (SCT-R10).
 pub open spec fn ks_fresh(t: SpecTable, ks: Seq<Seq<u8>>) -> bool {
     &&& ks.no_duplicates()
@@ -738,6 +805,42 @@ pub proof fn lemma_ks_pool(p: Seq<u8>, t: SpecTable, od: Option<Seq<u8>>, ks: Se
     }
     assert forall|k: Seq<u8>| #[trigger] ks.contains(k) implies find_key(t.cids, k) is None && k.len()
         <= MAX_CID_LEN && od != Some(k) by {
+        let j = choose|j: int| 0 <= j < ks.len() && ks[j] == k;
+        assert(find_key(t.cids, cand(p, j)) is None);
+    }
+}
+
+/// The connection's part of a fresh pool is fresh.
+pub proof fn lemma_fresh_part(p: Seq<u8>, t: SpecTable, od: Option<Seq<u8>>)
+    requires
+        fresh_pool(p, t, od),
+    ensures
+        part_fresh(p, t),
+{
+    assert forall|i: int, j: int| 0 <= i < j < 4 implies #[trigger] cand(p, i) != #[trigger] cand(p, j) by {
+        assert(find_key(t.cids, cand(p, j)) is None);
+    }
+}
+
+/// A fresh part's ranges are fresh keys (`part_fresh` read as `ks_fresh`).
+pub proof fn lemma_ks_part(p: Seq<u8>, t: SpecTable)
+    requires
+        p.len() == RAND_POOL,
+        part_fresh(p, t),
+    ensures
+        ks_fresh(t, part_ranges(rand_of(p).conn)),
+{
+    let ks = part_ranges(rand_of(p).conn);
+    lemma_ranges_cands(p);
+    assert forall|i: int, j: int| 0 <= i < ks.len() && 0 <= j < ks.len() && i != j implies ks[i] != ks[j] by {
+        assert(ks[i] == cand(p, i) && ks[j] == cand(p, j));
+        if i < j {
+            assert(cand(p, i) != cand(p, j));
+        } else {
+            assert(cand(p, j) != cand(p, i));
+        }
+    }
+    assert forall|k: Seq<u8>| #[trigger] ks.contains(k) implies find_key(t.cids, k) is None && k.len() <= MAX_CID_LEN by {
         let j = choose|j: int| 0 <= j < ks.len() && ks[j] == k;
         assert(find_key(t.cids, cand(p, j)) is None);
     }

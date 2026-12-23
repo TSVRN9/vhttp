@@ -151,6 +151,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
     &&& v.v_burst_live()
+    // RFC 9000 §10.2: an ended connection has nothing left to free exactly when no pump has work on it.
+    &&& crate::conn::conn_left_ok(v)
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -215,6 +217,8 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& frame_crypto_drop(old, new)
     // QS-G: the recovery is kept as by every other op that does not send (`rs` is in no frame).
     &&& conn_rec_kept(old, new)
+    // RFC 9000 §10: a silent end has its ground, and an ended connection has no more left to free.
+    &&& crate::conn::conn_rx_ended(old, new)
 }
 
 /// The bytes `stream_write` attempts: all of `len`, or the stream's room if less (today's `Connection::stream_write`).

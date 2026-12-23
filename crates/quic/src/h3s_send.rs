@@ -241,7 +241,7 @@ proof fn lemma_shut_emits(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
         !h0.v_closed(),
         h3_step_shutdown(h0, h1, Seq::empty(), o1),
     ensures
-        h3s_h3_grew(h0, h1),
+        h3s_h3_called(h0, h1),
         h3s_h3_told(h1),
         h1.v_highest_accepted() == h0.v_highest_accepted(),
         !h3s_h3_told(h0) ==> {
@@ -251,6 +251,7 @@ proof fn lemma_shut_emits(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
             &&& forall|j: u64| j != 3 ==> #[trigger] writes_on(outs_view(o1), j) == Seq::<u8>::empty()
         },
 {
+    crate::api_spec::h3s_ensures::lemma_h3s_idle_frame(h0, h1);
     h3::api_spec::h3_codes::lemma_added_empty(o1);
     assert(v_start_outs(h0) =~= Seq::<SpecOutput>::empty());
     if !h3s_h3_told(h0) {
@@ -276,7 +277,7 @@ proof fn lemma_shut_emits(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
 pub open spec fn h3s_shut_h3(old: SpecH3Server, new: SpecH3Server) -> bool {
     &&& new.h3.v_closed() == old.h3.v_closed()
     &&& new.h3.v_highest_accepted() == old.h3.v_highest_accepted()
-    &&& h3s_h3_grew(old.h3, new.h3)
+    &&& h3s_h3_called(old.h3, new.h3)
     &&& h3s_h3_told(new.h3)
     &&& !h3s_h3_told(old.h3) ==> {
         let id = goaway_id(old.h3.v_highest_accepted(), Seq::empty());
@@ -394,7 +395,7 @@ proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecR
         !h3s_resp_over(resp),
         h3s_answers(v0, id),
         pump_kept(v1.conn, v0.conn),
-        h3s_h3_grew(v0.h3, v1.h3),
+        h3s_h3_called(v0.h3, v1.h3),
         v1.started == v0.started,
         v1.heard == v0.heard,
         v1.reset_ids == v0.reset_ids,
@@ -415,7 +416,7 @@ proof fn lemma_rel_cancelled(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: 
     requires
         v0.pending.len() == 0,
         pump_kept(v1.conn, v0.conn),
-        h3s_h3_grew(v0.h3, v1.h3),
+        h3s_h3_called(v0.h3, v1.h3),
         v1.started == v0.started,
         v1.heard == v0.heard,
         v1.emitted == v0.emitted,
@@ -696,7 +697,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !h3s_resp_over(resp@),
             old(b).n() >= x_h3_send_response(resp@, old(self).mem_len()) + 0x8000,
         ensures
-            h3s_h3_grew(old(self).h3.view(), final(self).h3.view()),
+            h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             // Ruling H3W-R18a: until its write is queued, `id`'s release is the one owed.
             final(self).wf_at(Seq::empty(), Some(id)),
             h3s_held_at(final(self).h3.view(), held_view(final(self).held), None),
@@ -784,7 +785,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !h3s_resp_over(resp@),
             old(b).n() >= x_h3_send_response(resp@, old(self).mem_len()) + 0x8000 + x_flush() + S_STEP,
         ensures
-            h3s_h3_grew(old(self).h3.view(), final(self).h3.view()),
+            h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             final(self).wf(),
             final(self).h3.view().v_req_answerable(id) ==> final(self).held == old(self).held,
             !final(self).h3.view().v_req_answerable(id) ==> held_view(final(self).held) == held_view(old(self).held).remove(id),
@@ -1010,7 +1011,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             id % 4 == 0,
             old(b).n() >= x_cancel(),
         ensures
-            h3s_h3_grew(old(self).h3.view(), final(self).h3.view()),
+            h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             final(self).wf(),
             final(self).started == old(self).started,
             final(self).heard@ == old(self).heard@,
@@ -1109,7 +1110,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             data@.len() <= H3S_BODY_CHUNK,
             old(b).n() >= x_h3_send_body(data@.len() as nat, old(self).mem_len()),
         ensures
-            h3s_h3_grew(old(self).h3.view(), final(self).h3.view()),
+            h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             // Ruling H3W-R18a: until its write is queued, `id`'s release is the one owed.
             final(self).wf_at(Seq::empty(), Some(id)),
             h3s_held_at(final(self).h3.view(), held_view(final(self).held), None),
@@ -1187,7 +1188,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             data@.len() <= H3S_BODY_CHUNK,
             old(b).n() >= x_h3_send_body(data@.len() as nat, old(self).mem_len()) + x_flush() + S_STEP,
         ensures
-            h3s_h3_grew(old(self).h3.view(), final(self).h3.view()),
+            h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             final(self).wf(),
             final(self).held == old(self).held,
             final(self).started == old(self).started,
@@ -1500,7 +1501,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let v1 = self.view();
             assert(h3s_ensures_shutdown(v0, v1, Seq::empty(), ev@));
             assert(v1.held == v0.held && v1.reset_ids == v0.reset_ids);
-            assert(h3s_h3_grew(v0.h3, v1.h3));
+            assert(h3s_h3_called(v0.h3, v1.h3));
             assert(v1.started ==> h3s_h3_told(v1.h3));
             if v0.started && !h3s_h3_told(v0.h3) {
                 let id = goaway_id(v0.h3.v_highest_accepted(), Seq::empty());

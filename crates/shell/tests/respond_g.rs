@@ -524,9 +524,9 @@ impl Io for MockIo {
         self.now += 1;
         self.now
     }
-    fn random(&mut self, out: &mut [u8; RAND_POOL]) {
+    fn random(&mut self, out: &mut [u8; RAND_POOL], more: &mut [u8; RAND_POOL]) {
         self.draws += 1;
-        for (i, x) in out.iter_mut().enumerate() {
+        for (i, x) in out.iter_mut().chain(more.iter_mut()).enumerate() {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
         }
     }

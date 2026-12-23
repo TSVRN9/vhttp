@@ -362,6 +362,63 @@ pub proof fn lemma_issues_retire(old: SpecQuicServer, new: SpecQuicServer)
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
+/// `retire` keeps the CIDs of the log's `Add`s, polled or not: what they are drawn from and that no two are one still hold.
+/// (`lemma_issues_retire` says so only of a log with none.)
+pub proof fn lemma_retire_adds(old: SpecQuicServer, new: SpecQuicServer, ks: Seq<Seq<u8>>)
+    requires
+        qs_retire_step(old, new),
+        forall|i: int| 0 <= i < qlog(old).len() && (#[trigger] qlog(old)[i]) is Add ==> ks.contains(qlog(old)[i]->Add_0@),
+        forall|i: int, j: int|
+            0 <= i < j < qlog(old).len() && (#[trigger] qlog(old)[i]) is Add && (#[trigger] qlog(old)[j]) is Add
+                ==> qlog(old)[i]->Add_0@ != qlog(old)[j]->Add_0@,
+    ensures
+        forall|i: int| 0 <= i < qlog(new).len() && (#[trigger] qlog(new)[i]) is Add ==> ks.contains(qlog(new)[i]->Add_0@),
+        forall|i: int, j: int|
+            0 <= i < j < qlog(new).len() && (#[trigger] qlog(new)[i]) is Add && (#[trigger] qlog(new)[j]) is Add
+                ==> qlog(new)[i]->Add_0@ != qlog(new)[j]->Add_0@,
+{
+    let (o, n) = (old.h3s.conn, new.h3s.conn);
+    lemma_unfold_v_updates_spec(o);
+    lemma_unfold_v_updates_spec(n);
+    if !cids_kept(o, n) {
+        assert(n.cids.issued_g =~= o.cids.issued_g) by {
+            if n.cids.issued_g.len() > o.cids.issued_g.len() {
+                assert(Seq::<Seq<u8>>::empty().contains(n.cids.issued_g[o.cids.issued_g.len() as int]));
+            }
+        }
+    }
+    assert(adds_of(qlog(new)) == adds_of(qlog(old)));
+    lemma_adds_distinct(qlog(old));
+    assert forall|a: int| 0 <= a < adds_of(qlog(new)).len() implies ks.contains(#[trigger] adds_of(qlog(new))[a]) by {
+        lemma_adds_exists(qlog(old), a);
+    }
+    lemma_adds_in(qlog(new), ks);
+}
+
+/// No two `Add`s of one CID in `l`: none twice in `adds_of(l)`.
+proof fn lemma_adds_distinct(l: Seq<CidUpdate>)
+    requires
+        forall|i: int, j: int|
+            0 <= i < j < l.len() && (#[trigger] l[i]) is Add && (#[trigger] l[j]) is Add ==> l[i]->Add_0@ != l[j]->Add_0@,
+    ensures
+        adds_of(l).no_duplicates(),
+    decreases l.len(),
+{
+    if l.len() > 0 {
+        let p = l.drop_last();
+        lemma_adds_distinct(p);
+        if l.last() is Add {
+            let v = l.last()->Add_0@;
+            assert(adds_of(l) == adds_of(p).push(v));
+            assert forall|a: int| 0 <= a < adds_of(p).len() implies #[trigger] adds_of(p)[a] != v by {
+                lemma_adds_exists(p, a);
+                let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i]) is Add && p[i]->Add_0@ == adds_of(p)[a];
+                assert(l[i] is Add && l[l.len() - 1] is Add);
+            }
+        }
+    }
+}
+
 /// `send_response`: h3 and the connection's stream calls keep the log.
 pub proof fn lemma_issues_respond(old: SpecQuicServer, id: u64, resp: SpecResponse, fin: bool, new: SpecQuicServer,
     ev: Seq<AppEvent>, r: Result<(), SendError>)

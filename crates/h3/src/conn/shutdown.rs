@@ -33,6 +33,8 @@ impl H3Conn {
     pub open spec fn shutdown_ensures_b(old: H3Conn, new: H3Conn, new_out: Seq<Output>) -> bool {
         &&& step(old, new, Seq::<Output>::empty(), new_out)
         &&& new.closed() == old.closed()
+        // A closed connection is left as it is.
+        &&& old.closed() ==> new == old
         &&& frame(old, new, None::<u64>)
         &&& new.peer_max_field_section() == old.peer_max_field_section()
         &&& !old.closed() && goaway_id(old.highest_accepted(), old.goaways())
@@ -85,6 +87,7 @@ impl H3Conn {
             final(out).cap() == old(out).cap(),
             step(*old(self), *final(self), old(out)@, final(out)@),
             final(self).closed() == old(self).closed(),
+            old(self).closed() ==> *final(self) == *old(self),
             frame(*old(self), *final(self), None::<u64>),
             final(self).peer_max_field_section() == old(self).peer_max_field_section(),
             !old(self).closed() && goaway_id(old(self).highest_accepted(), old(self).goaways())

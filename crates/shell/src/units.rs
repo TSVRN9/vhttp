@@ -30,6 +30,12 @@ use crate::compose::slot_tail;
 use tls::config::ServerConfig;
 use byteq::budget::Budget;
 #[allow(unused_imports)]
+use quic::conn::MAX_POLL_DGRAMS;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::route::{find_key, SpecTable};
+#[allow(unused_imports)]
+use quic::conn::RAND_LEN;
+#[allow(unused_imports)]
 use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
 use quic::h3s_event::AppEvent;
@@ -37,7 +43,7 @@ use quic::h3s_event::AppEvent;
 use quic::h3_server_api::h3s_req_due;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api_spec::qs_step::{pump_step, timeout_step};
+use quictls::api_spec::qs_step::{pump_step, timeout_step, transmit_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -55,6 +61,10 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use crate::wire::sent_of;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::dropped::{pump_less, slot_sound, slots_sound};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::conn_ended;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::kept;
 
 verus! {
@@ -66,6 +76,7 @@ verus! {
 pub open spec fn units_inv(s: SpecServer) -> bool {
     &&& mem_ok(s)
     &&& s.size <= n_max()
+    &&& s.backlog.len() <= MAX_CONNS
     &&& forall|c: ConnId| #[trigger] s.timers.contains_key(c) ==> s.slots.contains_key(c)
     &&& forall|i: int| 0 <= i < s.backlog.len() ==> s.slots.contains_key(#[trigger] s.backlog[i])
     &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && work_due(s.slots[c].q)
@@ -146,6 +157,45 @@ pub open spec fn sent_since(old: SpecServer, new: SpecServer) -> nat {
     sent_bytes(new.hist.subrange(old.hist.len() as int, new.hist.len() as int))
 }
 
+/// Every connection ID in table `t1` was in `t0` or is one of the first `m` ranges of the drawn pool `p`.
+pub open spec fn cids_drawn(t0: SpecTable, t1: SpecTable, p: Seq<u8>, m: int) -> bool {
+    forall|k: Seq<u8>| #[trigger] find_key(t1.cids, k) is Some ==> find_key(t0.cids, k) is Some || exists|j: int|
+        0 <= j < m && #[trigger] cand(p, j) == k
+}
+
+/// The connection's part of pool `p` holds four distinct connection IDs new to table `t`: what one timer unit may issue.
+pub open spec fn part_fresh(p: Seq<u8>, t: SpecTable) -> bool {
+    &&& forall|j: int| 0 <= j < 4 ==> find_key(t.cids, #[trigger] cand(p, j)) is None
+    &&& forall|i: int, j: int| 0 <= i < j < 4 ==> #[trigger] cand(p, i) != #[trigger] cand(p, j)
+}
+
+/// One of the second four ranges of `p` is a candidate of `q`.
+pub open spec fn clashes(p: Seq<u8>, q: Seq<u8>) -> bool {
+    exists|j: int, c: int| 4 <= j < 8 && 0 <= c < n_cands() && #[trigger] cand(p, j) == #[trigger] cand(q, c)
+}
+
+/// The pool a timer unit runs on a second time in one turn: its connection's part is `p`'s second part, which the first run
+/// drew and did not use; nothing else is in it.
+pub open spec fn again_of(p: Seq<u8>) -> Seq<u8> {
+    Seq::new(RAND_POOL as nat, |i: int| if i < RAND_LEN { p[RAND_LEN + i] } else { 0u8 })
+}
+
+/// Slot `c`'s timer is due.
+pub open spec fn slot_due(s: SpecServer, c: ConnId, now: u64) -> bool {
+    s.timers.contains_key(c) && s.timers[c] <= now
+}
+
+/// What a unit on slot `r.1` leaves of its timer: a slot whose timers `on_timeout(now)` had moved past `now` (`ready`) is still
+/// so unless its timer is due again; and when there is nothing to transmit, the slot is gone or, with its timer, as it was.
+pub open spec fn timer_left(old: SpecServer, now: u64, r: UnitOut, new: SpecServer) -> bool {
+    match r.0 {
+        Some(c) => c == r.1@ && (now < u64::MAX && old.slots.contains_key(c) && ready(old.slots[c].q, now) && !slot_due(new, c, now)
+            ==> ready(new.slots[c].q, now)),
+        None => !new.slots.contains_key(r.1@) || timer_of(new, r.1@) == timer_of(old, r.1@) && old.slots.contains_key(r.1@)
+            && new.slots[r.1@] == old.slots[r.1@],
+    }
+}
+
 pub(crate) mod private {
     pub trait Sealed {
 
@@ -156,6 +206,31 @@ pub(crate) mod private {
 /// A unit's result: the slot `transmit` runs on, and its tail's slot and views (`slot_tail`: the shell's own calls
 /// after the main step, `Unit::Slot` steps from the view after the main step, `vs[0]`, to the unit's last view).
 pub type UnitOut = (Option<ConnId>, Ghost<ConnId>, Ghost<Seq<SpecServer>>);
+
+/// What a backlog step's views `vs` (`slot_tail`) did for connection `c` beyond the step's own progress (`pump_step`): the
+/// next request was answered, unless at some view none was due; and a connection Closed when the step ended is gone, or else
+/// retired with its CID updates polled, and kept only by a backlog, which the next step makes smaller.
+#[verifier::opaque]
+pub open spec fn tail_served(c: ConnId, vs: Seq<SpecServer>) -> bool {
+    &&& exists|j: int| 0 <= j < vs.len() && #[trigger] request_met(c, vs, j)
+    &&& vs[0].slots.contains_key(c) && vs[0].slots[c].q.v_conn_spec().v_phase_spec() is Closed && vs.last().slots.contains_key(c)
+        ==> torn(vs.last().slots[c].q) && vs.last().slots[c].q.v_has_backlog_spec()
+}
+
+/// A Closed connection of which only a backlog can be left (`units_g::tail_view::drained` is this without one): retired, its CID
+/// updates polled, its reset tokens in sync.
+pub open spec fn torn(q: SpecQuicServer) -> bool {
+    &&& q.v_conn_spec().v_phase_spec() is Closed
+    &&& q.v_conn_spec().v_closed_retired()
+    &&& q.v_conn_spec().v_updates_spec().len() == 0
+    &&& q.v_conn_spec().v_tokens_in_sync()
+}
+
+/// At view `j` of `vs` connection `c` has no request due, or the step from it answers the next.
+pub open spec fn request_met(c: ConnId, vs: Seq<SpecServer>, j: int) -> bool {
+    ||| !vs[j].slots.contains_key(c) || !h3s_req_due(vs[j].slots[c].q.h3s)
+    ||| j + 1 < vs.len() && vs[j + 1].slots.contains_key(c) && shell_answered(vs[j].slots[c].q, vs[j + 1].slots[c].q)
+}
 
 /// The tail of a unit's result `r` ends at `new`.
 pub open spec fn tail_ok(r: UnitOut, new: SpecServer) -> bool {
@@ -185,6 +260,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.wf(),
         ensures
             units_inv(self.view()),
+            // each connection keeps its own invariants (`dropped`)
+            slots_sound(self.view()),
             self.hist() == self.view().hist,
             self.size() == self.view().size,
             self.mem_len() <= MEM_TOTAL(),
@@ -317,11 +394,19 @@ pub trait Units<'a>: Sized + private::Sealed {
             unit_frame(old(self).view(), final(self).view(), r.0),
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
+            timer_left(old(self).view(), now, r, final(self).view()),
+            // a datagram for a connection that was there adds no connection ID to the table but the pool's
+            old(self).view().slots.contains_key(r.1@) ==> cids_drawn(
+                old(self).view().route,
+                final(self).view().route,
+                final(rnd)@,
+                N_RANGES as int,
+            ),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
     ;
 
     /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.
-    fn on_timer(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn on_timer(&mut self, at: ConnId, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             timer_due(old(self).view(), now),
@@ -345,7 +430,43 @@ pub trait Units<'a>: Sized + private::Sealed {
                 old(self).view().route,
                 None,
             ),
+            // slot `at`, if it is due
+            slot_due(old(self).view(), at, now) && r.0 is Some ==> r.0 == Some(at),
+            // it ran on a pool whose every range is new to the table, and issued from the first four alone; or it was put off
+            fresh_pool(final(rnd)@, old(self).view().route, None) && r.0 == Some(r.1@) && cids_drawn(
+                old(self).view().route,
+                final(self).view().route,
+                final(rnd)@,
+                4,
+            ) || starved(old(rnd)@, old(self).view().route, None) && final(self).view() == old(self).view() && r.0 is None,
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
+    ;
+
+    /// `on_timer` for slot `c`, due, with connection IDs known to be fresh (`part_fresh`): no draw, so it is never put off.
+    fn on_timer_of(&mut self, c: ConnId, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).wf(),
+            slot_due(old(self).view(), c, now),
+            part_fresh(rnd@, old(self).view().route),
+            old(b).n() >= x_timer(old(self).size()),
+        ensures
+            final(self).wf(),
+            r.0 == Some(c) && r.1@ == c,
+            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
+            tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(c)),
+            unit_frame(old(self).view(), final(self).view(), r.0),
+            ring_grew(old(self).view().backlog, final(self).view().backlog),
+            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
+            old(b).n() - final(b).n() <= x_timer(old(self).size()),
+    ;
+
+    /// Whether slot `c`'s timer is due: one look at the timer index.
+    fn due(&self, c: ConnId, now: u64) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == slot_due(self.view(), c, now),
     ;
 
     /// One backlog step (`pump_step`, at most `B_PUMP` units of a slot's backlog), then the shell's own calls on that
@@ -369,7 +490,12 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the ring's head was served, unless the unit is deferred
             r.0 matches Some(c) ==> c == r.1@,
             head_pumped(old(self).view(), now, rand_of(final(rnd)@), r.1@, r.2@[0]) && ring_popped(old(self).view().backlog, final(self).view().backlog, r.1@)
-                || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None),
+                && unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) && tail_served(r.1@, r.2@)
+                && pump_less(old(self).view(), final(self).view(), r.1@)
+                || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None)
+                && unit_ok(old(self).view(), Unit::Deferred { pool: old(rnd)@ }, r.2@[0]),
+            timer_left(old(self).view(), now, r, final(self).view()),
+            cids_drawn(old(self).view().route, final(self).view().route, final(rnd)@, N_RANGES as int),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),
     ;
 
@@ -378,7 +504,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         requires
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
-            old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
+            old(b).n() >= x_transmit(out_max(), old(self).size()),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
@@ -387,10 +513,12 @@ pub trait Units<'a>: Sized + private::Sealed {
             ),
             final(self).wf(),
             sent_ok(old(self).view(), slot, now, final(self).view()),
-            polled_out(slot, now, final(self).view()),
+            polled_out(old(self).view(), slot, now, final(self).view()),
             admitted_ok(old(self).view(), final(self).view()),
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
+            final(self).view().hist.len() <= old(self).view().hist.len() + MAX_POLL_DGRAMS,
+            now < u64::MAX && ready(old(self).view().slots[slot].q, now) ==> ready(final(self).view().slots[slot].q, now),
             sent_later(old(self).view(), slot, now, final(self).view()),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).view(), final(self).view()), old(self).size()),
     ;
@@ -442,10 +570,11 @@ pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
 }
 
 /// `Units` is satisfiable (design §7.3): a view meeting the invariants `wf` exports (`units_inv`) and `boot`'s
-/// ensures; and for `record`, `on_datagram`, `transmit`, `deadline` and `has_backlog`, an input and a result meeting
-/// the ensures (the cost clauses by spending nothing). `on_timer` and `pump` are met by every slot step of
-/// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`), whose satisfiability is `QuicServerApi`'s witness
-/// (`sat_QuicServerApi`).
+/// ensures; and for `record`, `on_datagram`, `deadline` and `has_backlog`, an input and a result meeting
+/// the ensures (the cost clauses by spending nothing). `on_timer`, `pump` and `transmit` are met by every slot step of
+/// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`, `sat_Units_transmit`), whose satisfiability is `QuicServerApi`'s witness
+/// (`sat_QuicServerApi`). `slots_sound` is each connection's own invariant (`QuicServerApi::lemma_wf`), so with a slot it
+/// is met where that connection meets it; `pump_less` binds only a pump of an ended connection.
 #[allow(non_snake_case)]
 pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId)
     ensures
@@ -469,9 +598,16 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
                 s2,
                 None,
             ) && units_inv(s2)
-            &&& units_inv(t) && sent_ok(t, c, 9, t) && admitted_ok(t, t) && unit_frame(t, t, Some(c))
+            &&& units_inv(t)
+            &&& forall|q1: SpecQuicServer| #[trigger] transmit_step(sat_hs(q), 9, q1, None, Seq::empty()) ==> {
+                let t1 = sat_moved(t, c, q1);
+                sent_ok(t, c, 9, t1) && polled_out(t, c, 9, t1) && admitted_ok(t, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+            }
             &&& deadline_ok(s0, None) && deadline_ok(t, Some(5)) && timer_due(t, 5)
             &&& t.backlog.len() > 0
+            &&& slots_sound(s0) && slots_sound(s1) && slots_sound(s2)
+            &&& forall|q1: SpecQuicServer| #[trigger] slot_sound(q1) ==> slots_sound(sat_moved(t, c, q1))
+            &&& forall|q1: SpecQuicServer| !conn_ended(sat_hs(q)) ==> #[trigger] pump_less(t, sat_moved(t, c, q1), c)
             &&& slot_tail(c, seq![t]) && seq![t].last() == t
             &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
                 timeout_step(sat_hs(q), 5, rand_of(rnd).conn, q1, ev) ==> {
@@ -525,6 +661,15 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
     assert(admitted_ok(s0, s2));
     assert(unit_frame(s0, s2, None));
     assert(units_inv(s2));
+    assert(slots_sound(s0) && slots_sound(s1) && slots_sound(s2)) by {
+        reveal(slots_sound);
+    }
+    assert forall|q1: SpecQuicServer| #[trigger] slot_sound(q1) implies slots_sound(sat_moved(t, c, q1)) by {
+        reveal(slots_sound);
+    }
+    assert forall|q1: SpecQuicServer| !conn_ended(q) implies #[trigger] pump_less(t, sat_moved(t, c, q1), c) by {
+        reveal(pump_less);
+    }
     assert(mem_ok(t));
     assert(t.backlog[0] == c);
     assert(t.backlog.contains(c));
@@ -533,11 +678,6 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
         lemma_unfold_v_hs_dl_spec(q.h3s.conn);
     }
     assert(units_inv(t));
-    assert(sends_chain(t, c, 9, t, seq![q, q], Seq::empty()));
-    assert(t.hist.take(t.hist.len() as int) =~= t.hist);
-    assert(sent_ok(t, c, 9, t));
-    assert(admitted_ok(t, t));
-    assert(unit_frame(t, t, Some(c)));
     assert(deadline_ok(s0, None));
     assert(t.timers.contains_key(c) && t.timers[c] == 5);
     assert(deadline_ok(t, Some(5)));
@@ -545,6 +685,12 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
     assert(t.backlog[0] == c);
     assert(seq![t].last() == t);
     assert(t.slots[c] == slot);
+    assert forall|q1: SpecQuicServer| #[trigger] transmit_step(q, 9, q1, None, Seq::empty()) implies {
+        let t1 = sat_moved(t, c, q1);
+        sent_ok(t, c, 9, t1) && polled_out(t, c, 9, t1) && admitted_ok(t, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+    } by {
+        sat_Units_transmit(t, c, q1, 9);
+    }
     assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
         timeout_step(q, 5, rand_of(rnd).conn, q1, ev) implies {
         let t1 = sat_moved(t, c, q1);
@@ -584,6 +730,30 @@ proof fn lemma_sat_moved(s: SpecServer, c: ConnId, q1: SpecQuicServer)
     assert forall|d: ConnId| #[trigger] t.slots.contains_key(d) implies hs_slot_ok(t.slots[d], d, t.timers) by {
         assert(s.slots.contains_key(d));
     }
+}
+
+/// `transmit`'s contract is met wherever a poll that finds nothing to send is.
+#[allow(non_snake_case)]
+pub proof fn sat_Units_transmit(s: SpecServer, c: ConnId, q1: SpecQuicServer, now: u64)
+    requires
+        units_inv(s),
+        s.slots.contains_key(c),
+        transmit_step(s.slots[c].q, now, q1, None, Seq::empty()),
+        work_due(q1) ==> s.backlog.contains(c),
+    ensures
+        ({
+            let s2 = sat_moved(s, c, q1);
+            sent_ok(s, c, now, s2) && polled_out(s, c, now, s2) && admitted_ok(s, s2) && unit_frame(s, s2, Some(c)) && units_inv(s2)
+        }),
+{
+    let s2 = sat_moved(s, c, q1);
+    assert(s2.slots.dom() =~= s.slots.dom());
+    quictls::api::lemma_hs_dl(s.slots[c].q, q1);
+    assert(s.hist.take(s.hist.len() as int) =~= s.hist);
+    assert(units_frame(s, s2, Some(c)));
+    assert(sends_chain(s, c, now, s2, seq![s.slots[c].q, q1], Seq::empty()));
+    lemma_sat_moved(s, c, q1);
+    assert(units_inv(s2));
 }
 
 /// `on_timer`'s contract is met wherever its slot step is (`timeout_step`, `QuicServerApi::on_timeout`'s relation):
