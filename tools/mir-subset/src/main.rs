@@ -153,6 +153,44 @@ fn main() {
         println!("mir-subset: the executable's {} symbols: {own} have a body in the set, {panic} one that only a panic reaches, {} none: {}", own + panic + none.len(), none.len(), none.join(" "));
         println!("mir-subset: {} functions of the set have no symbol: LLVM inlined them", f.fns.len() - seen.len());
     }
+    // how the block step of the refinement proof (x86::ef_end_call, ef_end_drop) has to take each call and drop
+    let mut ways = BTreeMap::<String, usize>::new();
+    for &j in &f.fns {
+        let Some(b) = m.insts[j].body.as_ref() else { continue };
+        for k in (0..b.blocks.len()).filter(|&k| w.rs[j][k]) {
+            let way = match &b.blocks[k].terminator.kind {
+                TerminatorKind::Call { func, target, .. } => {
+                    let t = x_oper(&cx, b, func).ok();
+                    match t.and_then(|t| t_rigid(&m, &tb, t)) {
+                        Some(RigidTy::FnPtr(_)) => "call through a fn pointer".to_string(),
+                        _ => match t.and_then(|t| ix_calls(&m, &tb, t)).and_then(|r| m.calls[r].resolved).and_then(|i| t_inst_idx(&m, &tb, i)) {
+                            None => "call of nothing the dump resolves".to_string(),
+                            Some(i) => match (&m.insts[i].kind, &m.insts[i].body) {
+                                (InstanceKind::Virtual { .. }, _) => "call through a vtable".to_string(),
+                                (InstanceKind::Intrinsic, _) => format!("intrinsic {}", text(&m.insts[i].path)),
+                                (_, None) => format!("no body {}", text(&m.insts[i].path)),
+                                (_, Some(_)) if target.is_none() => "call that does not return".to_string(),
+                                _ => "call of a body".to_string(),
+                            },
+                        },
+                    }
+                }
+                TerminatorKind::Drop { place, .. } => match x_place(&cx, b, place) {
+                    Ok(q) => match t_rigid(&m, &tb, q.ty) {
+                        Some(RigidTy::Dynamic(_, _)) => "drop of a trait object".to_string(),
+                        _ => match t_drop_row(&m, &tb, q.ty) { Some(d) => if d.empty { "drop without glue" } else if q.meta { "drop of glue, wide" } else { "drop of glue" }, None => "drop without a row" }.to_string(),
+                    },
+                    Err(_) => "drop of a place without a meaning".to_string(),
+                },
+                _ => continue,
+            };
+            *ways.entry(way).or_default() += 1;
+        }
+    }
+    println!("mir-subset: the calls and drops of the set's reachable blocks");
+    let mut ways: Vec<_> = ways.into_iter().collect();
+    ways.sort_by_key(|r| std::cmp::Reverse(r.1));
+    for (s, n) in ways { println!("{n:6} {s}"); }
     // what `sem_eff_idem` needs of the dump, and how often it saves the refinement proof a second copy of a value
     let c = ctmir::sem_eff_xt::x_cx(&m, XEnv { globs: Vec::new(), base: 0, lim: 0, script: Vec::new(), strict: false, num: false }).unwrap_or_else(|| die("too many types"));
     println!("mir-subset: a typed copy of a typed copy {}", if x_fit(&c) { "is the same (x_fit)" } else { "MAY DIFFER: x_fit refuses the layouts" });
