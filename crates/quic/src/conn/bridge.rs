@@ -1519,6 +1519,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
     lemma_bridge_close_spec();
     lemma_bridge_events_spec();
     lemma_bridge_keeps_later();
+    lemma_bridge_timers_later();
     lemma_bridge_crypto_same();
     lemma_bridge_poll_left();
 }
@@ -1602,6 +1603,7 @@ pub(super) proof fn lemma_step_discard_closed(old: Connection, new: Connection, 
     lemma_bridge_streams_view();
     lemma_bridge_events_spec();
     lemma_bridge_recv();
+    lemma_bridge_updates_spec();
 }
 
 /// `free_teardown_ensures`'s ensures over the views is `conn_step_free_teardown`.
@@ -1742,6 +1744,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         frame_on_timeout(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_ended_less(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures

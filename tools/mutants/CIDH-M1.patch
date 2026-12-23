@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
-index 3a5fd6594..cb05d859b 100644
+index 8caeba67d..844a315db 100644
 --- a/crates/quic/src/conn/cids.rs
 +++ b/crates/quic/src/conn/cids.rs
-@@ -1273,13 +1273,13 @@ impl Connection {
+@@ -1318,13 +1318,13 @@ impl Connection {
          }
          let ghost s2 = *self;
          // Closed first: `cur` is never sent with here.

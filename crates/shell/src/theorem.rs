@@ -26,6 +26,8 @@ use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::{hs_dl_kept, hs_open};
 #[allow(unused_imports)]
+use quic::conn::MAX_POLL_DGRAMS;
+#[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use quic::handshake::local_tp_ok;
@@ -176,10 +178,12 @@ pub open spec fn conn_open(q: SpecQuicServer) -> bool {
 }
 
 /// What a server asked to stop keeps from view `a` to `b`: it still is, it has no new connection, a client that was told
-/// stays told, and a connection that ended stays ended.
+/// stays told, and a connection that ended stays ended. And of any server, that no more is left of one that ended
+/// (`dropped::left_kept`).
 #[verifier::opaque]
 pub open spec fn told_kept(a: SpecServer, b: SpecServer) -> bool {
-    a.stop ==> b.stop && forall|c: ConnId| #[trigger] b.slots.contains_key(c) ==> {
+    &&& crate::dropped::left_kept(a, b)
+    &&& a.stop ==> b.stop && forall|c: ConnId| #[trigger] b.slots.contains_key(c) ==> {
         &&& a.slots.contains_key(c)
         &&& qs_told(a.slots[c].q) ==> qs_told(b.slots[c].q)
         &&& !conn_open(a.slots[c].q) ==> !conn_open(b.slots[c].q)
@@ -206,7 +210,7 @@ pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
 }
 
 /// The frame of a unit touching `slot` (Review Focus 2): every other slot keeps its view, `mem_len`, addresses and
-/// timer; with `None`, every slot does.
+/// timer; with `None`, every slot does. No unit moves the clock.
 pub open spec fn units_frame(old: SpecServer, new: SpecServer, slot: Option<ConnId>) -> bool {
     &&& forall|c: ConnId| slot != Some(c) ==> (#[trigger] new.slots.contains_key(c) <==> old.slots.contains_key(c))
     &&& forall|c: ConnId|
@@ -215,6 +219,7 @@ pub open spec fn units_frame(old: SpecServer, new: SpecServer, slot: Option<Conn
     &&& forall|c: ConnId| slot != Some(c) && #[trigger] old.timers.contains_key(c) ==> new.timers[c] == old.timers[c]
     &&& new.cfg == old.cfg
     &&& new.stop == old.stop
+    &&& new.last_now == old.last_now
 }
 
 /// Handshakes in progress: slots whose connection has not completed.
@@ -404,10 +409,11 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         SpecRoute::NewInitial => initial_ok(old, d, from, now, rnd, new),
         SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
             == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
+            now: t,
             to,
             bytes,
             ..
-        } && to == from && bytes == v),
+        } && t == now && to == from && bytes == v),
         SpecRoute::Reset(c) => new.hist == recv && if old.slots.contains_key(c) {
             new.slots.contains_key(c) && units_frame(old, new, Some(c)) && new.slots[c].addrs == old.slots[c].addrs
                 && new.slots[c].started == old.slots[c].started && exists|ev: Seq<AppEvent>| #[trigger]
@@ -489,7 +495,7 @@ pub open spec fn sent_at(
 
 /// The states `transmit` passes through: `chain[0]` is the slot before, each send one `transmit_step`, then the call
 /// that found nothing to send (a `transmit_step` with no datagram, which may still move the connection's ACK timers;
-/// the unit always makes it: `polled_out`), the last the slot after; the k-th send's event carries its bytes, to its
+/// `Units::transmit` always makes it: `polled_out`; a run's step of one send leaves it to a later step), the last the slot after; the k-th send's event carries its bytes, to its
 /// path's address.
 pub open spec fn sends_chain(
     old: SpecServer,
@@ -503,16 +509,17 @@ pub open spec fn sends_chain(
     &&& chain.len() == k + 2 && paths.len() == k
     &&& chain[0] == old.slots[slot].q && chain.last() == new.slots[slot].q
     &&& forall|i: int| 0 <= i < k ==> #[trigger] sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i)
-    &&& chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty())
+    &&& k > 0 && chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty())
     &&& new.slots[slot].addrs == old.slots[slot].addrs
     &&& new.slots[slot].started == old.slots[slot].started
 }
 
-/// A transmit unit on `slot` ends only once the connection has nothing to send at `now`: its last call, from some
-/// state `q`, returned no datagram and left the slot as it is. The poll loop has no cap: `v_poll_left` falls with every
+/// A transmit unit on `slot` ends only once the connection has nothing to send at `now`: its last call, from the state its
+/// sends left (`sends_chain`), returned no datagram and left the slot as it is. The poll loop has no cap: `v_poll_left` falls with every
 /// datagram, from at most `MAX_POLL_DGRAMS` (quic's conn/poll_term.rs), under `MAX_POLLS`.
-pub open spec fn polled_out(slot: ConnId, now: u64, new: SpecServer) -> bool {
-    exists|q: SpecQuicServer| #[trigger] transmit_step(q, now, new.slots[slot].q, None, Seq::empty())
+pub open spec fn polled_out(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
+    exists|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths)
+        && transmit_step(chain[chain.len() - 2], now, chain.last(), None, Seq::empty())
 }
 
 /// One unit, as `turn` dispatches it: the datagram unit (T1), a due timer, a backlog step, or a transmit; every unit
@@ -686,14 +693,28 @@ pub open spec fn turn_events_ok(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool
 // The run, and T1-T6
 // =====================================================================================================================
 
+/// A unit runs at the server's clock: the last one the history has read (`observe_ok`).
+pub open spec fn on_clock(s: SpecServer, u: Unit) -> bool {
+    match u {
+        Unit::Datagram { now, .. } => now == s.last_now,
+        Unit::Timer { now, .. } => now == s.last_now,
+        Unit::Pump { now, .. } => now == s.last_now,
+        Unit::Transmit { now, .. } => now == s.last_now,
+        Unit::Dropped { now, .. } => now == s.last_now,
+        Unit::Part { now, .. } => now == s.last_now,
+        Unit::Observe { .. } | Unit::Slot { .. } | Unit::Deferred { .. } => true,
+    }
+}
+
 /// `run` (the server's views, `run.len() == units.len() + 1`) explains `h`: it starts booted with `cfg` (history
-/// `[Start { cfg }]`, no slot), each step is one unit, and the last view's history is `h`.
+/// `[Start { cfg }]`, no slot), each step is one unit, run at the server's clock, and the last view's history is `h`.
 pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     &&& run.len() == units.len() + 1
     &&& run[0].hist == seq![Ev::Start { cfg }]
     &&& run[0].cfg == cfg
     &&& run[0].slots == Map::<ConnId, SpecSlot>::empty()
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
+    &&& forall|i: int| 0 <= i < units.len() ==> on_clock(run[i], #[trigger] units[i])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
     &&& run.last().hist == h
@@ -1292,8 +1313,8 @@ pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, n: nat)
     ;
 }
 
-// The units' shares of `x_turn` (Task 22): `turn` runs one unit (a datagram, a due timer or a backlog step) and then
-// `transmit` on the slot it touched. A unit's per-call bound is in its own `size()` (rule 7), and a unit may grow the
+// The units' shares of `x_turn` (Task 22): `turn` runs a due timer and then a datagram or a backlog step, each
+// with `transmit` on the slot it touched (`x_two` sums them). A unit's per-call bound is in its own `size()` (rule 7), and a unit may grow the
 // size by `size_step()`, so `transmit` runs at most at `log2(n + size_step()) <= log2(n) + 11`; the shares are set so
 // that both units and `turn`'s own work fit `x_turn` at the turn's starting size (`lemma_units_fit_turn`).
 
@@ -1338,6 +1359,34 @@ pub open spec fn x_pump(n: nat) -> nat {
 /// `Units::transmit` for `d_out` bytes sent in at most `MAX_POLLS` datagrams.
 pub open spec fn x_transmit(d_out: nat, n: nat) -> nat {
     c_turn_byte() * d_out + MAX_POLLS as nat * x_unit(n)
+}
+
+/// Looking for one of a pool's four ranges among another pool's candidates (`units_g::draw::clash`).
+pub open spec fn x_clash() -> nat {
+    0x10_0000
+}
+
+/// A turn's units and their transmits, summed: with a timer due, its unit, the look at its pool (`x_clash`) and its transmit
+/// first (`Units::on_timer`, `Units::transmit`), then a datagram's or a backlog's unit, that connection's timer once more if it
+/// is due again (`Units::on_timer_of`), and a transmit, each at the largest size the ones before it leave. `d_out` is what both transmits send. Below `x_turn` (`lemma_two_fit`).
+pub open spec fn x_two(due: bool, d_in: nat, d_out: nat, n: nat) -> nat {
+    if due {
+        x_timer(n) + x_clash() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 2 * size_step()) + x_timer(
+            n + 3 * size_step(),
+        ) + x_transmit(d_out, n + 4 * size_step())
+    } else {
+        x_datagram(d_in, n) + x_transmit(d_out, n + size_step())
+    }
+}
+
+/// The most bytes one transmit sends: quic's most datagrams in one wake (`MAX_POLL_DGRAMS`), each at most `MAX_DATAGRAM`.
+pub open spec fn out_max() -> nat {
+    MAX_POLL_DGRAMS as nat * MAX_DATAGRAM as nat
+}
+
+/// What a turn's second half may need: a unit on the longest datagram, a timer's, then a transmit, at any size a server reaches.
+pub open spec fn x_half_max() -> nat {
+    x_datagram(MAX_RECV as nat, n_max()) + x_timer(n_max()) + x_transmit(out_max(), n_max())
 }
 
 /// The bytes the `Recv` events of `h` carry (T8's `d_in` over a stretch of the history).
@@ -1443,6 +1492,160 @@ pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
     assert(c_turn_byte() * (d_in + 1) + c_turn_byte() * d_out == c_turn_byte() * (d_in + d_out + 1)) by (
     nonlinear_arith);
     assert((MAX_POLLS as nat + 2) * t == MAX_POLLS as nat * t + 2 * t) by (nonlinear_arith);
+}
+
+/// A unit costs no less at a larger size.
+pub proof fn lemma_x_mono(a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        x_unit(a) <= x_unit(b),
+        forall|d: nat| #[trigger] x_datagram(d, a) <= x_datagram(d, b),
+        forall|d: nat| #[trigger] x_transmit(d, a) <= x_transmit(d, b),
+{
+    lemma_log2_mono(a, b);
+    let sl = c_level_share();
+    assert(sl * (log2(a) + 1) <= sl * (log2(b) + 1)) by (nonlinear_arith)
+        requires
+            log2(a) <= log2(b),
+    ;
+    assert(MAX_POLLS as nat * x_unit(a) <= MAX_POLLS as nat * x_unit(b)) by (nonlinear_arith)
+        requires
+            x_unit(a) <= x_unit(b),
+    ;
+}
+
+/// More bytes cost no less.
+pub proof fn lemma_bytes_mono(a: nat, b: nat, n: nat)
+    requires
+        a <= b,
+    ensures
+        x_datagram(a, n) <= x_datagram(b, n),
+        x_transmit(a, n) <= x_transmit(b, n),
+{
+    let c = c_turn_byte();
+    assert(c * (a + 1) <= c * (b + 1) && c * a <= c * b) by (nonlinear_arith)
+        requires
+            a <= b,
+    ;
+}
+
+/// Four units' growth adds at most 12 to the trees' height term.
+proof fn lemma_log2_four(n: nat)
+    ensures
+        log2(n + 4 * size_step()) <= log2(n) + 12,
+{
+    if n >= 4 * size_step() {
+        lemma_log2_mono(n + 4 * size_step(), 2 * n);
+        lemma_log2_double(n);
+    } else {
+        lemma_log2_mono(n + 4 * size_step(), 8191);
+        assert(log2(8191) == 12) by (compute);
+    }
+}
+
+/// The two units and their transmits fit `x_turn` of the turn's own bytes at its starting size: `x_turn` has a unit's
+/// share twice over for each of `MAX_POLLS + 2` calls, and the halves make `2 * MAX_POLLS + 3`.
+pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
+    ensures
+        x_two(due, d_in, d_out, n) <= x_turn(d_in, d_out, n),
+{
+    lemma_log2_four(n);
+    let m = n + 4 * size_step();
+    lemma_x_mono(n, m);
+    lemma_x_mono(n + size_step(), m);
+    lemma_x_mono(n + 2 * size_step(), m);
+    lemma_x_mono(n + 3 * size_step(), m);
+    let (l, k) = (log2(n), log2(m));
+    let u = x_unit(m);
+    let p = MAX_POLLS as nat;
+    let c = c_turn_byte();
+    assert(c * (d_in + 1) + c * d_out == c * (d_in + d_out + 1)) by (nonlinear_arith);
+    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + (2 * p + 3) * u + x_clash()) by {
+        assert(x_transmit(0, m) == p * u) by (nonlinear_arith)
+            requires
+                x_transmit(0, m) == c * 0 + p * u,
+        ;
+        assert((2 * p + 3) * u == p * u + p * u + 3 * u) by (nonlinear_arith);
+        assert(x_transmit(d_out, m) == c * d_out + p * u);
+    }
+    let sl = c_level_share();
+    assert(sl * (k + 1) <= sl * (l + 13)) by (nonlinear_arith)
+        requires
+            k <= l + 12,
+    ;
+    assert(sl * (l + 13) == sl * (l + 1) + sl * 12) by (nonlinear_arith);
+    let y = sl * (l + 1);
+    assert(c_turn_level() * (l + 1) == 4 * y) by (nonlinear_arith)
+        requires
+            c_turn_level() == 4 * sl,
+            y == sl * (l + 1),
+    ;
+    assert(u <= c_unit_share() + y + sl * 12);
+    assert(2051 * u + x_clash() <= 1026 * (c_turn_unit() + 4 * y));
+}
+
+/// A turn's budget covers its second half once a timer's unit and its transmit of `out` bytes are paid.
+pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
+    requires
+        n0 <= n_max(),
+        n1 <= n_max(),
+        out <= out_max(),
+    ensures
+        x_timer(n0) + x_clash() + x_transmit(out, n1) + x_half_max() <= X_TURN(),
+{
+    lemma_x_mono(n0, n_max());
+    lemma_x_mono(n1, n_max());
+    lemma_bytes_mono(out, out_max(), n_max());
+    assert(log2(n_max()) == 24) by (compute);
+    let (c, p, u) = (c_turn_byte(), MAX_POLLS as nat, x_unit(n_max()));
+    let full = (MAX_POLLS * MAX_DATAGRAM) as nat;
+    assert(X_TURN() == c * (MAX_RECV as nat + full + 1) + (p + 2) * (c_turn_unit() + c_turn_level() * 25)) by {
+        lemma_turn_values();
+    }
+    assert(u == c_unit_share() + c_level_share() * 25);
+    assert(x_timer(n_max()) == u);
+    assert(x_transmit(out_max(), n_max()) == c * out_max() + p * u);
+    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + c * out_max() + p * u);
+    lemma_turn_values();
+    assert(x_transmit(out, n1) <= x_transmit(out, n_max()));
+    assert(x_timer(n0) <= u);
+    assert(u == 0x4000_0000_0000 + 0x4000 * 25);
+    assert(p * u == 1024 * u);
+    assert(full == 1024 * 1200 && out_max() == 673 * 1200);
+    assert(X_TURN() == 0x800_0000 * (65535 + 1024 * 1200 + 1) + 1026 * (0x8000_0000_0000 + 0x1_0000 * 25));
+}
+
+/// The halves' costs, each at the size it ran at, sum to at most `x_two`; `n2`: the size after the first half, `n4` at the
+/// last transmit.
+pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: nat, n2: nat, n4: nat)
+    requires
+        due ==> n1 <= n0 + size_step() && n2 <= n1 + size_step() && n4 <= n2 + 2 * size_step(),
+        !due ==> n2 == n0 && o1 == 0 && n4 <= n2 + size_step(),
+    ensures
+        (if due { x_timer(n0) + x_clash() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2) + (if due {
+            x_timer(n2 + size_step())
+        } else {
+            0
+        }) + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
+{
+    let c = c_turn_byte();
+    assert(c * o1 + c * o2 == c * (o1 + o2)) by (nonlinear_arith);
+    let s = size_step();
+    if due {
+        lemma_x_mono(n1, n0 + s);
+        lemma_x_mono(n2, n0 + 2 * s);
+        lemma_x_mono(n2 + s, n0 + 3 * s);
+        lemma_x_mono(n4, n0 + 4 * s);
+        let p = MAX_POLLS as nat;
+        assert(x_transmit(o1, n0 + s) == c * o1 + p * x_unit(n0 + s));
+        assert(x_transmit(0, n0 + s) == p * x_unit(n0 + s)) by (nonlinear_arith)
+            requires
+                x_transmit(0, n0 + s) == c * 0 + p * x_unit(n0 + s),
+        ;
+    } else {
+        lemma_x_mono(n4, n0 + s);
+    }
 }
 
 /// The shares' relation to the turn's constants: half the per-unit, a quarter of the per-level, and the per-level

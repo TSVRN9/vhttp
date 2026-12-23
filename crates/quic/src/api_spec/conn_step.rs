@@ -213,6 +213,8 @@ pub open spec fn conn_step_close(
     &&& !(old.v_phase_spec() is Open) ==> new.v_close_spec() == old.v_close_spec()
     &&& new.v_events_spec() == old.v_events_spec()
     &&& new.v_keeps_later(old)
+    // No timer moves to `now` or before, whatever the clock before: the closing period starts at the later of the two.
+    &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
     &&& new.v_crypto_same(old)
     // `poll_left` counts the close while the connection is open: a close between two polls adds no datagram.
     &&& new.v_poll_left() <= old.v_poll_left()
@@ -390,6 +392,8 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     // received history kept (`retire_one_rtt`).
     &&& old.v_phase_spec() is Closed ==> new.v_streams_view() is None && new.v_events_spec().len() == 0
         && new.v_recv(PacketKind::OneRtt).range_count() == 0
+    // One already retired has no CID left to take out of use.
+    &&& old.v_phase_spec() is Closed && old.v_closed_retired() ==> new.v_updates_spec() == old.v_updates_spec()
     // The frame (design §9.10): every field the op never writes.
     &&& frame_discard_closed(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
@@ -704,6 +708,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_peer_step(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_ended_less(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -898,6 +903,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& old.v_phase_spec() is Open ==> forall|k: PacketKind|
         #[trigger] old.v_live(k) && old.v_sent(k).next_pn_spec() == pn_end(k) ==> r is None
             && new.v_phase_spec() is Closed
+    // Closed stays Closed.
+    &&& old.v_phase_spec() is Closed ==> new.v_phase_spec() is Closed
     // A send moves no timer to `now` or before.
     &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
     // An open connection's clock is at least `now` (its closing period and a key update start from it).

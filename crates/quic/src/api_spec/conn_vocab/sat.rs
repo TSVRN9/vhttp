@@ -192,6 +192,7 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     lemma_sat_crypto(zc);
     super::trans::lemma_v_pto_pos(z);
     super::trans::lemma_v_pto_pos(zc);
+    reveal(crate::conn::conn_left_ok);
 }
 
 /// A datagram that records no packet, adds no path, discards no space and validates no path but the handshake's, and
@@ -684,9 +685,12 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.paths.paths.ids().len() > 0,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
+        // A Closed witness holds no recovery (RFC 9000 §10.2, `conn_left_ok`).
+        z.lc.lc.phase_spec() is Closed ==> z.rs is None,
     ensures
         conn_inv(z),
 {
+    reveal(crate::conn::conn_left_ok);
     reveal(crate::api::recovery::burst_ok);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);

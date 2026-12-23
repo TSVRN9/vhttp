@@ -109,3 +109,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-steps-pinned-not-in-prepush.md`: two exec splits in crypto, made for the rlimit, took more steps than `expected-steps.txt` pins, and prepush.sh did not run ct-check; it does now, and the splits are proof fns (C4).
 - `2026-12-23-proved-of-unshipped-code.md`: 124 of 526 `proved:` items in requirements.md named exec fns the server never runs; proof_callers.py now fails on one, and the rows name the shipped fns (C4).
 - `2026-12-23-test-port-race.md`: the os tests named the server a port that another test's socket could take first; the helper now waits until the server itself holds it and tries another port otherwise (C19).
+- `2026-12-22-turn-starves.md`: a due timer took the whole turn, so a timer due on every turn starved the backlog and the socket, and earliest-first starved a timer; each wait now has a bound proved over the run (C35, new).
+- `2026-12-22-schedule-invented-views.md`: the first `turns_fair` bound its views by an `exists` alone, so made-up views met it; they are now those of `server_ok`'s run (C28's shape).

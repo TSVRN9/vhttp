@@ -194,20 +194,11 @@ impl Connection {
             self.start_frames(k, room, now)
         };
         let n = fs.len();
-        let ghost sf0 = frames_view(fs@);
         proof {
-            lemma_frame_pieces_none(sf0);
+            lemma_frame_pieces_none(frames_view(fs@));
         }
         if probe {
-            proof {
-                wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
-                assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
-            }
-            let placed = try_place(Frame::Ping, &mut left, &mut fs, Ghost(k), Ghost(n as int), Ghost(room as nat));
-            proof {
-                assert(placed);
-                lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), k, room as nat);
-            }
+            place_ping(&mut left, &mut fs, Ghost(self.recv(k)), Ghost(self.tls_out@), Ghost(k), Ghost(room as nat));
         }
         (fs, left, n)
     }
@@ -286,6 +277,35 @@ impl Connection {
             }
         }
         (fs, n)
+    }
+}
+
+/// `ping_start`'s PING, after at most an ACK: the byte kept back for it is there.
+fn place_ping(left: &mut usize, fs: &mut Vec<Frame>, Ghost(rx): Ghost<RecvPns>, Ghost(out): Ghost<SpecTlsOut>, Ghost(k): Ghost<PacketKind>, Ghost(room): Ghost<nat>)
+    requires
+        old(fs)@.len() <= 1,
+        old(fs)@.len() == 1 ==> frames_view(old(fs)@)[0] is Ack,
+        *old(left) >= 1,
+        tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, *old(left) as nat, room),
+        ack_ok(frames_view(old(fs)@), rx),
+    ensures
+        final(fs)@.len() == old(fs)@.len() + 1,
+        *final(left) == *old(left) - 1,
+        extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+        tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, *final(left) as nat, room),
+        ack_ok(frames_view(final(fs)@), rx),
+        frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
+        crypto_of(frames_view(final(fs)@), k, out),
+{
+    let ghost sf0 = frames_view(fs@);
+    proof {
+        wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
+        assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
+    }
+    let placed = try_place(Frame::Ping, left, fs, Ghost(k), Ghost(fs@.len() as int), Ghost(room));
+    proof {
+        assert(placed);
+        lemma_ack_ok_extends(sf0, frames_view(fs@), rx, k, room);
     }
 }
 
