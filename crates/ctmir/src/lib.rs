@@ -77,6 +77,7 @@ pub mod contract_int;
 pub mod sem_eff;
 pub mod sem_eff_ty;
 pub mod sem_eff_ev;
+pub mod sem_eff_idem;
 pub mod sem_eff_io;
 pub mod sem_eff_jump;
 pub mod sem_eff_keep;
