@@ -108,3 +108,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-citations-deleted-with-code.md`: deleting an unshipped fn took the only citations of 15 RFC 8446 MUSTs with it, and prepush.sh did not run duvet; it does now, and the citations stand in the shipped flight (C4).
 - `2026-12-22-steps-pinned-not-in-prepush.md`: two exec splits in crypto, made for the rlimit, took more steps than `expected-steps.txt` pins, and prepush.sh did not run ct-check; it does now, and the splits are proof fns (C4).
 - `2026-12-23-proved-of-unshipped-code.md`: 124 of 526 `proved:` items in requirements.md named exec fns the server never runs; proof_callers.py now fails on one, and the rows name the shipped fns (C4).
+- `2026-12-23-test-port-race.md`: the os tests named the server a port that another test's socket could take first; the helper now waits until the server itself holds it and tries another port otherwise (C19).
