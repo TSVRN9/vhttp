@@ -318,13 +318,14 @@ hang $t "$front_bin" ctl "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/co
 grep '^unpaid \|^unknown ' "$u.txt" | LC_ALL=C sort > "$u-lines.txt" || true
 diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt"
 # each refused root alone, since two may share a line; `flat_fill` is the one not refused yet
-for f in $(sed -n 's/^root ct_rel_flat::\(flat_.*\)$/\1/p' "$rx/cost-rows-flat.txt"); do
+sed -n 's/^root ct_rel_flat::\(flat_.*\)$/\1/p' "$rx/cost-rows-flat.txt" > "$u-roots.txt"
+while read -r f; do
     { grep -v '^root ' "$rx/cost-rows-flat.txt"; echo "root ct_rel_flat::$f"; } > "$u-one-rows.txt"
     want=3 crc=0
     [ "$f" != flat_fill ] || want=0
     hang $t "$front_bin" ctl "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u-one.txt" "$u-one-rows.txt" || crc=$?
     [ "$crc" -eq "$want" ] || fail "cost: the fixture $f alone exited $crc ($want expected)"
-done
+done < "$u-roots.txt"
 echo "ct-check: flat-tick fixtures refused $(wc -l < "$fx/expected-flat.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
 # another signature (refused), rel-nested's `::budget::tick` is nested in a fn (no marker). Each whole report against

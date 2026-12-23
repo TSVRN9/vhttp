@@ -689,6 +689,21 @@ fn build_table(seen: &Vec<bool>, Tracked(b): Tracked<&mut Budget>) -> (r: Option
     Some(SchemeTable { d, idx })
 }
 
+/// The chains `build_config` takes: one to `MAX_CHAINS`, each a Certificate message can hold, and their schemes.
+pub open spec fn chains_fit(chains: Vec<CertChain>) -> bool {
+    &&& 1 <= chains@.len() <= MAX_CHAINS
+    &&& forall|i: int|
+        0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(chains@[i].der.deep_view())
+    &&& n_schemes(chains.deep_view()) <= MAX_SCHEMES
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# The server's certificate_list MUST always be non-empty.
+/// What `build_config` may refuse with: the chains it was given (`v`), when they do not fit.
+pub open spec fn allowed_config_err(chains: Vec<CertChain>, v: Vec<CertChain>) -> bool {
+    !chains_fit(chains) && v@ == chains@
+}
+
 /// Checks every chain's size (`cert_chain_fits`, the `serialize_certificate` precondition, and `MAX_CERT_CHAIN`), the
 /// number of chains and of schemes, and builds the scheme table; the keys arrive well formed from the trusted loader.
 /// Refused chains are given back: they hold the key, which the caller wipes (tr-43).
@@ -697,12 +712,9 @@ pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) ->
         old(b).n() >= c_build_config(chains.deep_view()),
         forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i].key@),
     ensures
-        r is Ok <==> (1 <= chains@.len() <= MAX_CHAINS && (forall|i: int|
-            0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(
-                chains@[i].der.deep_view(),
-            )) && n_schemes(chains.deep_view()) <= MAX_SCHEMES),
+        r is Ok <==> chains_fit(chains),
         r matches Ok(c) ==> c@ == chains.deep_view() && c.wf() && c.held() == chains@,
-        r matches Err(v) ==> v@ == chains@,
+        r matches Err(v) ==> allowed_config_err(chains, v),
         // T7: one chain of the sizes the loader gives.
         r matches Ok(c) ==> (chains@.len() == 1 && chains@[0].small() ==> c.mem_len() <= CFG_MEM),
         0 <= old(b).n() - final(b).n() <= c_build_config(chains.deep_view()),

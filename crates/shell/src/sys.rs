@@ -185,7 +185,7 @@ impl<S: Sys> Rec<S> {
     }
 
     /// A tick a byte of the path, which `Sys::open` copies once to end it with a zero.
-    pub fn open(&mut self, path: &Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: i64)
+    pub fn open_file(&mut self, path: &Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: i64)
         requires
             old(b).n() >= path@.len() + 1,
         ensures

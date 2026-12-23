@@ -506,7 +506,7 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, Tracked(b): Tracked<&mut Bu
             == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
 {
     let ghost l0 = h.log();
-    let r = h.open(path, Tracked(b));
+    let r = h.open_file(path, Tracked(b));
     let ghost b0 = b.n();
     if r < 0 || r > i32::MAX as i64 {
         proof {

@@ -10,7 +10,7 @@ root shell::host::refusal_line
 # The drop of a list whose elements were taken out and freed one by one: its contract takes only an empty one.
 const byteq::drops::emptied
 # The path copied once, its length ticked first.
-bulk shell::sys::Rec::<os::Os>::open
+bulk shell::sys::Rec::<os::Os>::open_file
 # One system call each, as in cost-rows.txt.
 const <os::Os as shell::sys::Sys>::read
 const <os::Os as shell::sys::Sys>::close_fd
