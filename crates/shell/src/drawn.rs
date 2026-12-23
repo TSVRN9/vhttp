@@ -6,7 +6,9 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::compose::lemma_new_slot_accepted;
-use crate::io::{rand_of, RAND_POOL};
+#[cfg(verus_keep_ghost)]
+use crate::io::rand_of;
+use crate::io::RAND_POOL;
 use crate::lives::*;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
@@ -19,6 +21,8 @@ use quic::conn::{packet_drawn, rand_cids};
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::h3s_event::AppEvent;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::route_spec;
 use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quictls::api::{qs_goaway_step, qs_reset_step};
@@ -26,7 +30,9 @@ use quictls::api::{qs_goaway_step, qs_reset_step};
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
-use quictls::cids::{drew, qs_rand_cids};
+use quictls::api_spec::qs_view::qs_rand_cids;
+#[cfg(verus_keep_ghost)]
+use quictls::cids::drew;
 #[cfg(verus_keep_ghost)]
 use quictls::drawn::{draws_of, lemma_drew, lemma_drew_accept, lemma_drew_none, lemma_transmit_drawn};
 #[cfg(verus_keep_ghost)]

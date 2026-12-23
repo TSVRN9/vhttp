@@ -475,6 +475,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         v_cids_inv(new.h3s.conn),
         new.h3s.conn.cids.add_mark == 0,
         new.h3s.conn.cids.od_add == seq![initial_od(d)->Some_0],
+        new.h3s.conn.cids.issued_g.len() > 0,
         forall|a: int| 0 <= a < new.h3s.conn.cids.issued_g.len() ==> qs_rand_cids(r).contains(
             #[trigger] new.h3s.conn.cids.issued_g[a],
         ),
