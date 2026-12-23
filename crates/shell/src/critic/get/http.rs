@@ -293,6 +293,7 @@ proof fn lemma_get_valid()
     lemma_get_found(lit_path(), 3);
     lemma_get_found(lit_host(), 4);
     lemma_token(lit_get());
+    h3::message::lemma_uri_examples();
     assert(lit_get() != lit_connect()) by { assert(lit_connect().len() == 7); }
     let f = get_fields();
     reveal_with_fuel(request_headers, 5);

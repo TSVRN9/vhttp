@@ -10,7 +10,9 @@ use crate::compose::slot_tail;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::units::{hs_armed, hs_slot_ok, units_inv, work_due};
+use crate::units::{hs_armed, hs_slot_ok, request_met, tail_served, torn, units_inv, work_due};
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_req_due;
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_step_remove_conn;
 #[cfg(verus_keep_ghost)]
@@ -41,11 +43,61 @@ pub open spec fn drop_view(base: SpecServer, c: ConnId, td: SpecTable) -> SpecSe
 /// N8's premise (`quictls::api::lemma_drained_droppable`, with `qs_inv` and `conn_inv` from `lemma_wf`): a Closed,
 /// retired connection with nothing backlogged, its CID updates polled and its reset tokens in sync, which is droppable.
 pub open spec fn drained(q: SpecQuicServer) -> bool {
-    &&& q.v_conn_spec().v_phase_spec() is Closed
-    &&& q.v_conn_spec().v_closed_retired()
+    &&& torn(q)
     &&& !q.v_has_backlog_spec()
-    &&& q.v_conn_spec().v_updates_spec().len() == 0
-    &&& q.v_conn_spec().v_tokens_in_sync()
+}
+
+/// What the shell's own calls `qs` did: the next request answered, unless none was due before one of them; a connection
+/// Closed at their start is retired, its CID updates polled.
+#[verifier::opaque]
+pub open spec fn tail_done(qs: Seq<SpecQuicServer>) -> bool {
+    &&& exists|j: int| 0 <= j < qs.len() && #[trigger] met_at(qs, j)
+    &&& qs[0].v_conn_spec().v_phase_spec() is Closed ==> torn(qs.last())
+}
+
+pub open spec fn met_at(qs: Seq<SpecQuicServer>, j: int) -> bool {
+    !h3s_req_due(qs[j].h3s) || j + 1 < qs.len() && shell_answered(qs[j], qs[j + 1])
+}
+
+/// The views `vs` show slot `c`'s connection as `qs` has it.
+#[verifier::opaque]
+pub open spec fn tail_shows(c: ConnId, qs: Seq<SpecQuicServer>, vs: Seq<SpecServer>) -> bool {
+    &&& 0 < qs.len() <= vs.len()
+    &&& forall|j: int| 0 <= j < qs.len() ==> (#[trigger] vs[j]).slots.contains_key(c) && vs[j].slots[c].q == qs[j]
+}
+
+pub proof fn lemma_tail_shows(base: SpecServer, c: ConnId, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, drop: bool, td: SpecTable)
+    requires
+        qs.len() > 0,
+    ensures
+        tail_shows(c, qs, tail_views(base, c, qs, ts, drop, td)),
+{
+    reveal(tail_shows);
+    let vs = tail_views(base, c, qs, ts, drop, td);
+    assert forall|j: int| 0 <= j < qs.len() implies (#[trigger] vs[j]).slots.contains_key(c) && vs[j].slots[c].q == qs[j] by {
+        assert(vs[j] == kept_view(base, c, qs[j], ts[j]));
+    }
+}
+
+/// `tail_served` of a backlog step whose slot is gone, or stays because it is not drained.
+pub proof fn lemma_tail_served(c: ConnId, qs: Seq<SpecQuicServer>, vs: Seq<SpecServer>)
+    requires
+        tail_done(qs),
+        tail_shows(c, qs, vs),
+        vs.last().slots.contains_key(c) ==> vs.last().slots[c].q == qs.last() && !drained(qs.last()),
+    ensures
+        tail_served(c, vs),
+{
+    reveal(tail_done);
+    reveal(tail_shows);
+    reveal(tail_served);
+    let j = choose|j: int| 0 <= j < qs.len() && #[trigger] met_at(qs, j);
+    assert(vs[j].slots[c].q == qs[j]);
+    if j + 1 < qs.len() {
+        assert(vs[j + 1].slots[c].q == qs[j + 1]);
+    }
+    assert(request_met(c, vs, j));
+    assert(vs[0].slots[c].q == qs[0]);
 }
 
 /// The unit's views from its main step on: one per call on slot `c`, then, with `drop`, the slot removed (table `td`).
@@ -232,6 +284,7 @@ pub proof fn lemma_tail_end(
         base_ok(old, base, c),
         qs.len() > 0 && qs.len() == ts.len(),
         base.slots[c].mem <= mem_conn(),
+        base.backlog.len() <= MAX_CONNS,
         forall|i: int| 0 <= i < base.backlog.len() ==> base.slots.contains_key(#[trigger] base.backlog[i]),
         forall|d: ConnId| #[trigger] old.slots.contains_key(d) && d != c && work_due(old.slots[d].q)
             ==> base.backlog.contains(d),

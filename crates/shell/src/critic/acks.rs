@@ -79,13 +79,8 @@ proof fn lemma_news_after(a: Seq<Act>, ps: Seq<SpecOutPacket>, n: int, m: int)
     ensures
         exists|i: int| n < i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && eliciting(p.frames)),
 {
-    let (i, j) = choose|i: int, j: int| #![trigger a[i], ps[j]]
-        0 <= i < a.len() && 0 <= j < ps.len() && holds_ack(ps[j]) && (a[i] matches Act::Opened { p, .. } && p.kind == ps[j].kind && eliciting(
-            p.frames,
-        )) && forall|n: int, m: int| #![trigger a[n]->Sent_ps[m]]
-            i < n < a.len() && a[n] is Sent && 0 <= m < a[n]->Sent_ps.len() && a[n]->Sent_ps[m].kind == ps[j].kind ==> !holds_ack(
-                a[n]->Sent_ps[m],
-            );
+    let (i, j) = choose|i: int, j: int| #[trigger] news_at(a, ps, i, j);
+    assert(holds_ack(a[n]->Sent_ps[m]));
     assert(!(i < n));
 }
 

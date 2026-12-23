@@ -37,7 +37,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::h3s_ensures::{h3s_h3_told, h3s_own_kept, h3s_talked};
+use quic::api_spec::h3s_ensures::{h3s_h3_idle, h3s_h3_told, h3s_own_kept, h3s_talked};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
@@ -341,6 +341,27 @@ pub open spec fn qs_told_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& b.v_conn_spec().v_phase_spec() is Open ==> a.v_conn_spec().v_phase_spec() is Open
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# Once its closing or draining state ends, an endpoint SHOULD discard
+//# all connection state.
+/// An ended connection stays ended, and what is left to free of it (`v_backlog_measure`: the connection's and h3's
+/// part) never grows, so the pumps that free it are bounded. Transitive.
+#[verifier::opaque]
+pub open spec fn qs_left_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    a.h3s.conn.v_phase_spec() is Closed ==> {
+        &&& quic::conn::conn_ended_less(a.h3s.conn, b.h3s.conn)
+        &&& h3s_left_kept(a.h3s, b.h3s)
+        &&& a.stash is None ==> b.stash is None
+    }
+}
+
+/// h3's part: a closed h3 stays closed and tracks no stream more; one that tracks none starts none, once the connection
+/// is retired (it has no event left to hand up).
+pub open spec fn h3s_left_kept(a: SpecH3Server, b: SpecH3Server) -> bool {
+    &&& a.h3.closed ==> b.h3.closed && h3::api::h3_load(b.h3) <= h3::api::h3_load(a.h3)
+    &&& a.conn.v_closed_retired() && h3s_h3_idle(a.h3) ==> h3s_h3_idle(b.h3)
+}
+
 /// `QuicServer::accept`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `accept_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, local_tp: TransportParams, a0: Seq<AppEvent>, a1: Seq<AppEvent>, res0: Option<SpecQuicServer>) -> bool {
@@ -500,6 +521,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
             })) || (old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open))
     &&& old.v_conn_spec().v_stream_backlog() ==> prog.2 >= 1
     &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
+    // RFC 9000 §10.2: with a backlog or without, what is left to free of an ended connection does not grow.
+    &&& qs_left_kept(old, new)
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
     // What h3 wrote on its own is the answer the stream's bytes ask for.
@@ -528,8 +551,8 @@ pub open spec fn qs_ensures_transmit(old: SpecQuicServer, new: SpecQuicServer, n
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
 }
 
-/// `QuicServer::retire_closed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
-/// cost. Stand-in for T12's `retire_closed_ensures` (the split's f_ensures replaces it with no change of meaning).
+/// `QuicServer::retire_closed`'s postcondition over the view, less `wf` and the cost, and what the shell's tail needs besides:
+/// one already retired stays swept, and one not Closed is left as it is.
 pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     // Nothing sent: only `transmit` adds to what the connection has sent.
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
@@ -542,6 +565,16 @@ pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServ
     &&& new.v_conn_spec().v_phase_spec() is Closed ==> new.v_conn_spec().v_closed_retired()
     // N9 (SCT-R10): no CID issued, none polled.
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
+    // One already retired takes no CID out of use.
+    &&& old.v_conn_spec().v_phase_spec() is Closed && old.v_conn_spec().v_closed_retired() && qs_swept(old) ==> qs_swept(new)
+    // One not Closed is left as it is.
+    &&& !(old.v_conn_spec().v_phase_spec() is Closed) ==> new == old
+}
+
+/// The CID updates are polled and the reset tokens in step (`lemma_drained_droppable`).
+pub open spec fn qs_swept(q: SpecQuicServer) -> bool {
+    &&& q.v_conn_spec().v_updates_spec().len() == 0
+    &&& q.v_conn_spec().v_tokens_in_sync()
 }
 
 /// `QuicServer::on_timeout`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -576,6 +609,7 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
     &&& crate::told::h3s_told_kept(old.h3s, new.h3s)
     // A connection it ended silently had nowhere to send.
     &&& quic::conn::conn_rx_ended(old.h3s.conn, new.h3s.conn)
+    &&& qs_left_kept(old, new)
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
     &&& h3s_own_kept(old.h3s, new.h3s)

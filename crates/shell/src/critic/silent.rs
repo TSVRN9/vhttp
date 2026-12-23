@@ -10,7 +10,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::compose::*;
 #[cfg(verus_keep_ghost)]
-use crate::draws::unspent;
+use crate::draws::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -40,7 +40,7 @@ pub open spec fn clock_after(h: Seq<Ev>) -> u64
 
 /// Event `i` of `h` is a random pool, whole.
 pub open spec fn drew(h: Seq<Ev>, i: int) -> bool {
-    0 <= i < h.len() && (h[i] matches Ev::Rand { bytes } && bytes.len() == crate::io::RAND_POOL)
+    0 <= i < h.len() && (h[i] matches Ev::Rand { bytes } && bytes.len() == crate::io::RAND_DRAW)
 }
 
 /// What `Io` can hand a server, and nothing the server did: no `Sent` among it. A datagram comes at the last time read,
@@ -89,17 +89,49 @@ pub open spec fn idle(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> SpecServer {
     }
 }
 
-/// The random bytes a datagram's unit gets when no connection ID of the pool collides.
-pub proof fn lemma_as_drawn(h: Seq<Ev>)
+/// The random bytes a datagram's unit gets when no connection ID of its pool, the draw's second, collides.
+pub open spec fn work_rand(h: Seq<Ev>) -> quictls::api_spec::qs_view::SpecRand {
+    crate::io::rand_of(crate::io::second_of(ev_bytes(h.last())))
+}
+
+pub open spec fn ev_bytes(e: Ev) -> Seq<u8> {
+    e->Rand_bytes
+}
+
+/// A datagram's unit, the first on the draw just made, takes it.
+pub proof fn lemma_as_drawn(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, d: Seq<u8>, from: Addr, now: u64, new: SpecServer)
     requires
         h.len() > 0,
         drew(h, h.len() - 1),
+        clock_read(h),
+        run.len() == units.len() + 1 && run.last().hist == h,
+        taken(run, units, 3 * (h.len() - 1)),
+        turn_on(h, new.hist),
     ensures
-        h.last() matches Ev::Rand { bytes } && rnd_drawn(h, crate::io::rand_of(bytes)),
+        ({
+            let u = Unit::Datagram { d, from, now, rnd: work_rand(h) };
+            &&& exists|at: (int, int)| #[trigger] drew_at(h, u, at)
+            &&& draws_once(run.push(new), units.push(u))
+        }),
 {
-    let p = h.last()->Rand_bytes;
-    assert forall|j: int| 0 <= j < N_RANGES implies #[trigger] spared(p, j, cand(p, j)) by {}
-    assert(pool_drawn(h, p) && drawn_pool(p, p));
+    let bytes = h.last()->Rand_bytes;
+    let (p, m) = (crate::io::first_of(bytes), crate::io::second_of(bytes));
+    let g = h.take(h.len() - 1);
+    assert(clock_read(g)) by {
+        let i = choose|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock;
+        assert(g[i] is Clock);
+    }
+    assert(p + m =~= bytes);
+    lemma_draw_start(h, run, units, p, m);
+    lemma_drawn_refl(p);
+    lemma_drawn_refl(m);
+    assert(quiet_on(h, h)) by {
+        assert(h.take(h.len() as int) =~= h);
+    }
+    lemma_none_drew_refl(run, units);
+    lemma_kept_draw(h, run, units, h, run, units);
+    lemma_draw_on(h, run, units, h, run, units, 0, 1, p, p, m);
+    lemma_draw_unit(h, run, units, 1, p, m, Unit::Datagram { d, from, now, rnd: work_rand(h) }, 1, p, m, new);
 }
 
 /// A datagram heard extends an idle server's run.
@@ -109,7 +141,7 @@ proof fn lemma_idle_datagram(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq
         t == route_empty(),
         h.len() > 0,
         explained(idle(h, cfg, t), run, units),
-        unspent(run, units),
+        taken(run, units, 3 * (h.len() - 1)),
         heard(h.push(Ev::Recv { now, from, bytes }), h.len() as int),
         tokenless(cfg, Ev::Recv { now, from, bytes }),
         !(route_spec(t, bytes) is VersionNegotiation),
@@ -124,8 +156,12 @@ proof fn lemma_idle_datagram(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq
     assert(v.slots.dom() =~= Set::<ConnId>::empty());
     assert(h.push(e)[h.len() - 1] == h[h.len() - 1]);
     assert(drew(h, h.len() - 1));
-    lemma_as_drawn(h);
-    let rnd = crate::io::rand_of(h.last()->Rand_bytes);
+    assert(h.push(e)[h.len() as int] == e);
+    assert(run.len() == units.len() + 1 && run.last() == v) by {
+        reveal(explained);
+    }
+    lemma_as_drawn(h, run, units, bytes, from, now, new);
+    let rnd = work_rand(h);
     if route_spec(t, bytes) is NewInitial {
         super::frames::lemma_no_load(v, bytes, from, now);
         super::frames::lemma_refused_unasked(v, bytes, from, now, rnd);
@@ -145,10 +181,10 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
         explained(idle(h, cfg, t), run, units),
         heard(h.push(e), h.len() as int),
         tokenless(cfg, e),
-        e matches Ev::Recv { bytes, .. } ==> !(route_spec(t, bytes) is VersionNegotiation) && unspent(run, units),
+        e matches Ev::Recv { bytes, .. } ==> !(route_spec(t, bytes) is VersionNegotiation) && taken(run, units, 3 * (h.len() - 1)),
     ensures
         explained(idle(h.push(e), cfg, t), r.0, r.1),
-        !(e is Recv) ==> unspent(r.0, r.1),
+        !(e is Recv) ==> taken(r.0, r.1, 3 * h.len() as int),
 {
     match e {
         Ev::Recv { now, from, bytes } => lemma_idle_datagram(h, cfg, t, run, units, now, from, bytes),
@@ -171,7 +207,7 @@ pub proof fn lemma_mute_run(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> (r: (S
         t == route_empty(),
     ensures
         explained(idle(h, cfg, t), r.0, r.1),
-        !(h.last() is Recv) ==> unspent(r.0, r.1),
+        !(h.last() is Recv) ==> taken(r.0, r.1, 3 * (h.len() - 1)),
     decreases h.len(),
 {
     if h.len() == 1 {
@@ -183,7 +219,7 @@ pub proof fn lemma_mute_run(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> (r: (S
         }
         lemma_boot_run(cfg, s0);
         reveal(explained);
-        reveal(unspent);
+        lemma_draws_none(seq![s0]);
         (seq![s0], Seq::empty())
     } else {
         let g = h.drop_last();
@@ -232,7 +268,7 @@ pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq
     requires
         mute(h, cfg),
         no_vn(h, route_empty()),
-        pool.len() == crate::io::RAND_POOL,
+        pool.len() == crate::io::RAND_DRAW,
         d.len() <= MAX_RECV,
         !(route_spec(route_empty(), d) is VersionNegotiation),
         super::frames::refusable(cfg, d, from, if read > clock_after(h) { read } else { clock_after(h) }),
@@ -334,6 +370,36 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
     }
 }
 
+/// `lemma_stop_dead`'s step for a datagram: heard and refused.
+proof fn lemma_dead_hears(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, g: Seq<Ev>) -> (u: Unit)
+    requires
+        g.len() > 0 && g.last() is Recv,
+        explained(deaf(v, g.drop_last()), run, units),
+        v.slots.dom().len() <= quic::route::MAX_CONNS,
+        unheard(v, g, g.len() - 1),
+        g.len() > 1 && !(g[g.len() - 2] is Recv) ==> taken(run, units, 3 * (v.hist.len() + g.len() - 2)),
+    ensures
+        explained(deaf(v, g), run.push(deaf(v, g)), units.push(u)),
+{
+    let g0 = g.drop_last();
+    let e = g.last();
+    let (a, b) = (deaf(v, g0), deaf(v, g));
+    assert(g.take(g.len() - 1) =~= g0);
+    assert(b.hist =~= a.hist.push(e));
+    let (now, from, bytes) = (e->Recv_now, e->Recv_from, e->Recv_bytes);
+    assert(g[g.len() - 2] == a.hist.last());
+    assert(b.hist.take(a.hist.len() as int) =~= a.hist && b.hist[a.hist.len() as int] == e);
+    assert(run.len() == units.len() + 1 && run.last() == a) by {
+        reveal(explained);
+    }
+    lemma_as_drawn(a.hist, run, units, bytes, from, now, b);
+    let rnd = work_rand(a.hist);
+    assert(handshakes(a) =~= handshakes(v));
+    super::frames::lemma_refused_unasked(a, bytes, from, now, rnd);
+    lemma_unit_preserves_datagram(a, run, units, bytes, from, now, rnd, b);
+    Unit::Datagram { d: bytes, from, now, rnd }
+}
+
 /// MC-1 from any state: a run that explains a history up to view `v` also explains it followed by anything the server
 /// hears and refuses, its connections, requests and timers left as they are however late it gets.
 pub proof fn lemma_stop_dead(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, g: Seq<Ev>) -> (r: (
@@ -349,7 +415,7 @@ pub proof fn lemma_stop_dead(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
         server_ok(v.hist + g, v.cfg),
         deaf(v, g).slots == v.slots,
         deaf(v, g).timers == v.timers,
-        g.len() > 0 && !(g.last() is Recv) ==> unspent(r.0, r.1),
+        g.len() > 0 && !(g.last() is Recv) ==> taken(r.0, r.1, 3 * (v.hist.len() + g.len() - 1)),
     decreases g.len(),
 {
     if g.len() == 0 {
@@ -370,15 +436,7 @@ pub proof fn lemma_stop_dead(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
         assert(g.take(g.len() - 1) =~= g0);
         assert(b.hist =~= a.hist.push(e));
         let u = match e {
-            Ev::Recv { now, from, bytes } => {
-                assert(g[g.len() - 2] == a.hist.last());
-                lemma_as_drawn(a.hist);
-                let rnd = crate::io::rand_of(a.hist.last()->Rand_bytes);
-                assert(handshakes(a) =~= handshakes(v));
-                super::frames::lemma_refused_unasked(a, bytes, from, now, rnd);
-                lemma_unit_preserves_datagram(a, run1, units1, bytes, from, now, rnd, b);
-                Unit::Datagram { d: bytes, from, now, rnd }
-            },
+            Ev::Recv { .. } => lemma_dead_hears(v, run1, units1, g),
             _ => {
                 lemma_unit_preserves_observe(a, run1, units1, e, b);
                 Unit::Observe { e }

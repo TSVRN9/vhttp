@@ -165,8 +165,8 @@ proof fn lemma_tokens(r: Run)
         assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
     }
     assert(range_off(0) == 0 && range_off(1) == 24);
-    assert(drawn_at(h, 16, Use::Token, r.pool1.subrange(8, 24), 2, 8));
-    assert(drawn_at(h, 16, Use::Token, r.pool1.subrange(32, 48), 2, 32));
+    crate::critic::hello::lemma_drawn_two(h, 16, Use::Token, r.pool1, 2, 8);
+    crate::critic::hello::lemma_drawn_two(h, 16, Use::Token, r.pool1, 2, 32);
     reveal(tokens_fine);
 }
 

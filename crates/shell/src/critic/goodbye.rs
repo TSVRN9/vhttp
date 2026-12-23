@@ -339,7 +339,7 @@ proof fn lemma_parted_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
     lemma_parted_out(h, l, b_close(pool, p.scid));
     lemma_turn_draw(h);
     assert(range_off(0) == 0);
-    assert(drawn_at(h, 6, Use::Token, pool.subrange(8, 24), 2, 8));
+    lemma_drawn_two(h, 6, Use::Token, pool, 2, 8);
     reveal(tokens_fine);
 }
 

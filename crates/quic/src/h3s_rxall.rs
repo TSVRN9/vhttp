@@ -674,8 +674,26 @@ pub proof fn lemma_rx_unread(v: SpecH3Server)
     }
 }
 
+/// The first part of a prefix is a prefix.
+proof fn lemma_part_of_prefix(m: Map<nat, u8>, n: nat, a: Seq<u8>, b: Seq<u8>)
+    requires
+        a + b == rfc_prefix(m, n),
+    ensures
+        a.len() <= n,
+        a == rfc_prefix(m, a.len()),
+{
+    let p = rfc_prefix(m, n);
+    assert(p.len() == n);
+    assert forall|i: int| 0 <= i < a.len() implies a[i] == rfc_prefix(m, a.len())[i] by {
+        assert((a + b)[i] == a[i]);
+        assert(p[i] == m[i as nat]);
+    }
+    assert(a =~= rfc_prefix(m, a.len()));
+}
+
 /// `x`'s bytes h3 read are the first `h3s_read(v, x).0` of those its receiving part holds, in order; a FIN read is at the
 /// stream's final size. A request stream h3 reads, or whose request it handed over, holds no other bytes.
+#[verifier::spinoff_prover]
 pub proof fn lemma_read_prefix(v: SpecH3Server, x: u64)
     requires
         h3s_rx_ok(v),
@@ -707,11 +725,7 @@ pub proof fn lemma_read_prefix(v: SpecH3Server, x: u64)
     lemma_data_of_add(f, h.skip(k));
     let m = rfc_received(r.ins);
     assert(data_of(h) == rfc_prefix(m, r.delivered));
-    assert(data_of(f) =~= rfc_prefix(m, data_of(f).len())) by {
-        assert forall|i: int| 0 <= i < data_of(f).len() implies data_of(f)[i] == m[i as nat] by {
-            assert(data_of(h)[i] == data_of(f)[i]);
-        }
-    }
+    lemma_part_of_prefix(m, r.delivered, data_of(f), data_of(h.skip(k)));
     if rx_over(f) && f.last() is Data {
         assert(recv_event_ok(h[k - 1], x, k - 1 == h.len() - 1));
         assert(k == h.len());

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 073430fa3..c2e3345e0 100644
+index b9325c173..1a1d2358a 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -2019,7 +2019,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
+@@ -2033,7 +2033,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
          old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
  {
      let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);

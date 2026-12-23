@@ -19,9 +19,13 @@ use tls::codes::TLS_RAND_LEN;
 
 verus! {
 
-/// The bytes one `random` call fills: the three connection pools and the TLS random of `quictls`' `Rand`, then
+/// One of the two pools a `random` call fills: the three connection pools and the TLS random of `quictls`' `Rand`, then
 /// `DRAW_K` 8-byte spares a unit redraws colliding CID ranges from (SCT-R10).
 pub const RAND_POOL: usize = crate::theorem::SPARE_OFF + 8 * crate::theorem::DRAW_K;
+
+/// One draw (`Io::random`): two pools, the first for a turn's timer, the second for its other unit. One `Rand` event holds
+/// both, the first's bytes and then the second's.
+pub const RAND_DRAW: usize = 2 * RAND_POOL;
 
 /// The same process behind it, and a stop once asked for stays so.
 pub open spec fn kept<I: Io>(a: I, b: I) -> bool {
@@ -72,11 +76,11 @@ pub trait Io {
     ;
 
     /// Fresh random bytes; any bytes are accepted (§5.5).
-    fn random(&mut self, out: &mut [u8; RAND_POOL])
+    fn random(&mut self, out: &mut [u8; RAND_POOL], more: &mut [u8; RAND_POOL])
         ensures
             final(self).origin() == old(self).origin(),
             old(self).asked() ==> final(self).asked(),
-            final(self).seen() == old(self).seen().drew(final(out)@),
+            final(self).seen() == old(self).seen().drew(final(out)@ + final(more)@),
     ;
 
     /// Whether the operator has asked the server to stop; once it has, always.
@@ -115,6 +119,15 @@ pub open spec fn rand_of(p: Seq<u8>) -> SpecRand {
         complete: p.subrange(2 * RAND_LEN as int, 3 * RAND_LEN as int),
         tls: p.subrange(3 * RAND_LEN as int, 3 * RAND_LEN as int + TLS_RAND_LEN as int),
     }
+}
+
+/// The two pools of one draw (`Io::random`): a turn's timer runs on the first, its work on the second.
+pub open spec fn first_of(bytes: Seq<u8>) -> Seq<u8> {
+    bytes.subrange(0, RAND_POOL as int)
+}
+
+pub open spec fn second_of(bytes: Seq<u8>) -> Seq<u8> {
+    bytes.subrange(RAND_POOL as int, RAND_DRAW as int)
 }
 
 } // verus!

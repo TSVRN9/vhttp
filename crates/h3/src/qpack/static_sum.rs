@@ -11,6 +11,8 @@ use super::static_table::*;
 use crate::message::*;
 #[allow(unused_imports)]
 use crate::req_machine::*;
+#[allow(unused_imports)]
+use crate::uri::*;
 use vstd::prelude::*;
 
 verus! {
@@ -18,205 +20,205 @@ verus! {
 /// The table: entry `i`'s summary.
 spec fn tab_sum(i: nat) -> LineSum {
     if i == 0 {
-        LineSum { class: NC_AUTHORITY, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_AUTHORITY, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 1 {
-        LineSum { class: NC_PATH, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_PATH, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 2 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 3 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 4 {
-        LineSum { class: NC_CONTENT_LENGTH, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_CONTENT_LENGTH, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 5 {
-        LineSum { class: NC_COOKIE, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_COOKIE, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 6 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 7 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 8 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 9 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 10 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 11 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 12 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 13 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 14 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 15 {
-        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: true, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: true, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 16 {
-        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 17 {
-        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 18 {
-        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 19 {
-        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 20 {
-        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 21 {
-        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 22 {
-        LineSum { class: NC_SCHEME, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: true, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_SCHEME, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: true, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 23 {
-        LineSum { class: NC_SCHEME, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: true, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_SCHEME, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: true, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 24 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 25 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 26 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 27 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 28 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 29 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 30 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 31 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 32 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 33 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 34 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 35 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 36 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 37 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 38 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 39 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 40 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 41 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 42 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 43 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 44 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 45 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 46 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 47 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 48 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 49 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 50 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 51 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 52 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 53 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 54 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 55 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 56 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 57 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 58 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 59 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 60 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 61 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 62 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 63 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 64 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 65 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 66 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 67 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 68 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 69 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 70 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 71 {
-        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 72 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 73 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 74 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 75 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 76 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 77 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 78 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 79 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 80 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 81 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 82 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 83 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 84 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 85 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
     } else if i == 86 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 87 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 88 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 89 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 90 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 91 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 92 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 93 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 94 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false }
     } else if i == 95 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 96 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     } else if i == 97 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else if i == 98 {
-        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true }
+        LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true }
     } else {
-        LineSum { class: NC_AUTHORITY, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+        LineSum { class: NC_AUTHORITY, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false }
     }
 }
 
@@ -269,7 +271,7 @@ spec fn sum_auto(n: Seq<u8>, v: Seq<u8>) -> LineSum {
         pseudo: is_pseudo(n),
         value_ok: value_result(value_run(value_init(), v)),
         no_at: af_no_at(af_run(af_init(), v)),
-        af: af_form(af_run(af_init(), v)),
+        af: af_form(af_run(af_init(), v)) && uri_authority(uri_run(v)),
         trailers: lit_ok(lit_trailers(), v),
         connect: lit_ok(lit_connect(), v),
         http: lit_ci_ok(lit_http(), v),
@@ -277,6 +279,8 @@ spec fn sum_auto(n: Seq<u8>, v: Seq<u8>) -> LineSum {
         cl: cl_result(cl_run(cl_init(), v)),
         eq_prev: true,
         tok: value_tok(value_run(value_init(), v)),
+        auth: uri_authority(uri_run(v)),
+        sch: uri_scheme(uri_run(v)),
     }
 }
 
@@ -328,6 +332,7 @@ proof fn lemma_sum_auto(n: Seq<u8>, v: Seq<u8>)
     theorem_name(n);
     theorem_value(v);
     theorem_af(v);
+    theorem_uri(v);
     theorem_cl(v);
     theorem_lit(lit_method(), false, n);
     theorem_lit(lit_scheme(), false, n);
@@ -373,108 +378,108 @@ pub fn static_sum(i: u8) -> (r: LineSum)
         r.eq_prev,
 {
     let r = match i {
-        0 => LineSum { class: NC_AUTHORITY, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        1 => LineSum { class: NC_PATH, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        2 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        3 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        4 => LineSum { class: NC_CONTENT_LENGTH, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        5 => LineSum { class: NC_COOKIE, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        6 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        7 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        8 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        9 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        10 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        11 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        12 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        13 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        14 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        15 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: true, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        16 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        17 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        18 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        19 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        20 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        21 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        22 => LineSum { class: NC_SCHEME, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: true, https: false, cl: false, eq_prev: true, tok: true },
-        23 => LineSum { class: NC_SCHEME, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: true, cl: false, eq_prev: true, tok: true },
-        24 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        25 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        26 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        27 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        28 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        29 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        30 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        31 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        32 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        33 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        34 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        35 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        36 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        37 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        38 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        39 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        40 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        41 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        42 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        43 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        44 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        45 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        46 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        47 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        48 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        49 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        50 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        51 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        52 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        53 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        54 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        55 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        56 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        57 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        58 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        59 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        60 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        61 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        62 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        63 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        64 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        65 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        66 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        67 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        68 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        69 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        70 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        71 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        72 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        73 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        74 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        75 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        76 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        77 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        78 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        79 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        80 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        81 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        82 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        83 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        84 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        85 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        86 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        87 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        88 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        89 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        90 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        91 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        92 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        93 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        94 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true },
-        95 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        96 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false },
-        97 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
-        98 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true },
+        0 => LineSum { class: NC_AUTHORITY, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        1 => LineSum { class: NC_PATH, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        2 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        3 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        4 => LineSum { class: NC_CONTENT_LENGTH, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        5 => LineSum { class: NC_COOKIE, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        6 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        7 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        8 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        9 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        10 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        11 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        12 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        13 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        14 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        15 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: true, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        16 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        17 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        18 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        19 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        20 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        21 => LineSum { class: NC_METHOD, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        22 => LineSum { class: NC_SCHEME, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: true, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        23 => LineSum { class: NC_SCHEME, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: true, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        24 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        25 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        26 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        27 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        28 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        29 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        30 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        31 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        32 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        33 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        34 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        35 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: false },
+        36 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        37 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        38 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        39 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        40 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        41 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        42 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        43 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        44 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        45 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        46 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        47 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        48 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        49 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        50 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        51 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        52 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        53 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        54 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        55 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        56 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        57 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        58 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        59 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        60 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        61 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        62 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        63 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        64 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        65 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        66 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        67 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        68 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        69 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        70 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        71 => LineSum { class: NC_OTHER, name_ok: false, pseudo: true, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        72 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        73 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        74 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        75 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: false },
+        76 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        77 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        78 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        79 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        80 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        81 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        82 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        83 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        84 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        85 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false },
+        86 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        87 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        88 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        89 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        90 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        91 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        92 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        93 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: false },
+        94 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: true, eq_prev: true, tok: true, auth: true, sch: false },
+        95 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        96 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: true, sch: false },
+        97 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
+        98 => LineSum { class: NC_OTHER, name_ok: true, pseudo: false, value_ok: true, no_at: true, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: true, auth: true, sch: true },
         _ => {
             assert(false);
-            LineSum { class: NC_OTHER, name_ok: false, pseudo: false, value_ok: false, no_at: false, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false }
+            LineSum { class: NC_OTHER, name_ok: false, pseudo: false, value_ok: false, no_at: false, af: false, trailers: false, connect: false, http: false, https: false, cl: false, eq_prev: true, tok: false, auth: false, sch: false }
         },
     };
     proof {

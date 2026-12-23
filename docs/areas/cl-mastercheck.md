@@ -23,7 +23,7 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-12 | A slot's pump may forget every request of an open connection (`qs_retire_step` never asked that the connection is closed). | `conns::lemma_retire_h3_rejects` | 9114 §4.1 | closed by phase-cl-httpgapsh: the retire keeps h3 and the requests held |
 | MC-13 | The same step may replace a held request by any other. | `conns::lemma_retire_h3_rejects` | 9114 §4.1 | closed, as MC-12 |
 | MC-14 | A datagram that may be a stateless reset, but is none of the client's, may leave an open connection with any keys, 1-RTT ones too (`qs_h3s_only` takes them from the state after). That it changes TLS, or skips the connection's own step, is fixed: `qs_reset_step`. | `conns::lemma_reset_swaps_keys`; `lemma_reset_swaps_tls_rejects` | 9000 §10.3.1 | partly open |
-| MC-15 | A transmit unit may send nothing whatever is owed: `polled_out` is not in `unit_step`. | `conns::lemma_transmit_sends_nothing` | 9000 §13.2.1 | open |
+| MC-15 | A transmit unit could send nothing whatever is owed. Now it ends in a call that returned no datagram (`sends_chain`), which no connection with an ACK due gives. What else such a call says of the frames owed is clause E1 of docs/master-theorem.md. | `conns::lemma_transmit_sends_nothing_rejects` | 9000 §13.2.1 | fixed by phase-cl-outsdrop2; E1's rest open |
 | MC-16 | A datagram may leave any TLS state and any Initial and Handshake keys. | `keys::lemma_receive_any_tls` | 9001 §5, 8446 §4 | open |
 | MC-17 | It may install any 1-RTT keys, made of no handshake, when none were held before `settle`. | `keys::lemma_receive_any_one_rtt_keys` | 9001 §5.1 | open |
 | MC-18 | `poll_transmit` could close an open connection and tell nobody. | quic `conn_vocab::critic::lemma_poll_closes_silently_rejects` | 9000 §10 | fixed by 3d12e35c: `conn_tx_ended`, only when a space can number no packet |
@@ -35,7 +35,7 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-28 | h3's pump may empty the queue of responses not yet written, or put other bytes in it, and forget the requests held. What h3 emitted is exact since `h3s_pump_emits`; the queue (`pending`) is not tied to it. | `http::lemma_pump_swaps_queue` | 9114 §4.1 | open |
 | MC-29 | The bytes of any STREAM frame sent could be any others of the same length. | quic `conn_vocab::critic::lemma_poll_sends_other_bytes_rejects` | 9000 §2.2, 9114 §4.1 | fixed on phase-cl-stage: `frame_written` |
 
-MC-14 and MC-15 are steps of `unit_ok`; MC-16 to MC-20, MC-28 and MC-29 are steps of the relations it is made of, taken alone:
+MC-14 is a step of `unit_ok`; MC-16 to MC-20, MC-28 and MC-29 are steps of the relations it is made of, taken alone:
 `conn_inv` and the server's `inv` hold of the real server but are not in `server_ok`, so they do not help its reader.
 
 Read, not yet lemmas:
@@ -60,41 +60,20 @@ Read, not yet lemmas:
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
   can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
 
-## Findings against `master::master` (statement at b6a5faba; `turn` ensures its clauses T1, F and G)
+## Findings against `master::master` (`turn` ensures T1, F, G, `params_ok` and `key_drawn`)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `stuck.rs`, `busy.rs`, `drops.rs`):
+Open, each with a lemma `critic::lemma_open_findings` calls. MM-86, 89, 91 and 93 have a row in docs/carryovers.tsv too:
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
 | MM-10 | The measurements `r` are anyone's: zeros meet F and G. About the server only through `turn`'s `res()`. | `lemma_free_measurements` | - |
-| MM-60 | What is left of it: the client probes from a second address and left us no ID to send there. The answer may not go, and the server may not wait while it owes one, if its own path has room. (The client's move without an ID is fixed: `mute`.) | `stuck::lemma_no_wait_probed`, `lemma_no_answer` | 9000 §9.5 |
 | MM-62 | Verus knows nothing of what a literal `b"GET"` holds, so nothing proved said that a request h3 decodes is one the handler serves. Fixed for the handler (`handler::lemma_methods`, by arrays of characters). Open for `H3_ALPN` (quic/conn) and the `LABEL_*` of quictls/keys.rs: readable, but no proof can compare them with RFC 9001 A.1's bytes. | `handler::lemma_methods` | - |
-| MM-63 | Ours does not meet it: it keeps four PATH_RESPONSEs for an address (`MAX_RESPONSES`) and drops the fifth challenge of a turn, while the statement, as the RFC, has every one answered. quiche keeps a few too. | `stuck::lemma_no_wait_probed` | 9000 §8.2.2 |
-| MM-68 | Closes have no limit: one without padding does not count for the window or the burst, and nothing ties it to a packet received, so a server may repeat it to a validated address without end. By reading, the reverse too: nothing asks for the close again when the client, who lost it, goes on sending. Ours keeps to three times the bytes received (`Lifecycle::may_send_close`). | `drops::lemma_closes_unlimited` | 9000 §10.2.1 |
 | MM-69 | Too strict: a server may not abort reading (STOP_SENDING) a unidirectional stream of unknown type, one of the two choices RFC 9114 gives. By reading, `may_close` also lacks the PROTOCOL_VIOLATION for a PATH_RESPONSE that answers no challenge (9000 §19.18), and `confirms` resets window and round trip for a change of port alone, which 9000 §9.4 excepts; nor may a server mark packets lost in place of a probe (9002 §6.2.4, MAY). Ours does none of these. | `drops::lemma_unknown_stream_kept` | 9114 §6.2 |
-| MM-70 | Asked to stop, a server may close every connection at once with H3_NO_ERROR and no GOAWAY, so that a client cannot tell which of its requests were acted on. By reading, no GOAWAY is ever owed (`owes_stream` ends stream 3 at the SETTINGS). Ours sends it before the end (`part_call`). | `drops::lemma_stop_without_goaway` | 9114 §5.2 (SHOULD) |
-| MM-71 | The client's control stream and QPACK streams may fill their window and never get more: `owes_credit` asks for MAX_STREAM_DATA on request streams alone. Ours gives it on every stream (`poll_credits`). | `drops::lemma_uni_credit_never` | 9000 §4.2 |
-| MM-72 | The transport parameters are the configuration's, and nothing is asked of those: with fewer than three unidirectional streams, or none, no client can speak HTTP/3 and the statement holds. Boot asks for three (`local_tp_ok`). | `drops::lemma_no_uni_streams` | 9114 §6.2 |
-| MM-73 | Too strict, and **ours does not meet it**: to a client whose SETTINGS_MAX_FIELD_SECTION_SIZE is smaller than the response's header section ours sends no response but RESET_STREAM and STOP_SENDING with H3_REQUEST_CANCELLED (quic test `response_over_peer_limit_cancels_request`). `frame_ok` refuses the reset, and `asleep_ok` owes the response. | `drops::lemma_cancelled_for_size`, `lemma_owed_whatever_size` | 9114 §4.2.2 |
-| MM-74 | `moves` is met by one clock read, of the 1024 (times `rounds`) after the debt, at which the duty is not owed, and what cannot go at that moment is not owed. So a server may leave request 0 unanswered for ever while the client makes others: one of their responses half sent (`clogged`) once in each stretch is enough. HANDSHAKE_DONE, resets, retirements, credit, path answers and lost stream bytes may be kept for ever by a server that fills the window with other data once in each. `asleep_ok` has the same exception, so a sleep at that moment is allowed too. A way out: count the clock reads at which the duty is owed, not the stretch, and allow at most the bound of them until it is met. | `busy::lemma_excused_by_others` | 9114 §4.1, 9001 §4.1.2 |
-| MM-75 | Too strict: a duty that comes back is one duty. A client that sends the same PATH_CHALLENGE data in every packet is answered each time one turn later, and after 1024 busy turns the server is refused, for the count is never even at a clock read; by reading the same goes for `Credit` (spent as fast as it is given) and `Probe`. A client can do this to any server. The index should say which: the n-th answer to `x`, credit past byte n, the n-th probe. | `busy::lemma_answered_late_refused` | 9000 §8.2.1, §8.2.2 |
-| MM-76 | Too strict, and too weak. CRYPTO data past the end of a level TLS has left MUST close with PROTOCOL_VIOLATION; no clause of `broken` or `may_close` is about it, so that close, which ours makes, is refused. A server that passes the violation over is accepted, and once TLS is handed such bytes the one code allowed is TLS's alert, 0x10a. A second ground, the same way: bytes a level left unread when TLS gave the next level its keys, as when a client sends more behind its ClientHello or its Finished. | `drops::lemma_late_crypto_close`, `lemma_late_crypto_code`, `lemma_left_behind_close`, `lemma_left_behind_passes` | 9001 §4.1.3 |
-| MM-77 | The ID of our handshake packets, number 0, may be issued again as number 1: a new ID is compared with those of NEW_CONNECTION_ID frames only. Ours never does it (`fresh_pool`). | `drops::lemma_id_issued_twice` | 9000 §5.1 |
-| MM-78 | A packet that holds nothing but ACKs may go while some ack-eliciting packet is unacknowledged, whether or not it acknowledges that one. So until the ACK is due any number may go in answer to one packet, past window and burst limit; one is allowed. | `acks::lemma_acks_without_end` | 9000 §13.2.1 |
-| MM-79 | No `Duty` issues a connection ID, or sends one again that was lost: the client may never get a second one, and cannot move to another address with an unused ID. The good run is such a run. Ours issues and resends them. | `get::built::lemma_no_spare_id` | 9000 §5.1.1, §13.3 |
-| MM-80 | A datagram from an address new to the connection (`known_addr`) need never be taken up. A client whose NAT gives it another port, or that moves, has lost its connection, though we never sent `disable_active_migration`. Ours validates the path and goes on. | `ends::lemma_move_ignored` | 9000 §9 |
-| MM-81 | One close in one packet meets `Duty::Close`, whatever its kind: in a Handshake packet alone, a client that lacks our Initial cannot read it. Ours closes in every packet number space it still has. | `ends::lemma_close_unreadable` | 9000 §10.2.3 |
-| MM-82 | Too strict, and **ours does not meet it**: a request that crosses our GOAWAY, on a stream at or past its identifier, may have no response (`goaways_ok`) and is owed one all the same, though the reset with H3_REQUEST_REJECTED is allowed. Ours goes on for `DRAIN` (5 s) after its GOAWAY, resets such a request and sleeps. | `goaway::lemma_rejected_is_owed` | 9114 §5.2 |
 | MM-83 | Too strict, small: a server that keeps only the bytes of its close may not send them again, as the packet number was used. Ours takes a new number each time, so it is not touched. | `ends::lemma_same_close_refused` | 9000 §10.2.1 |
 | MM-84 | Too strict: a server that closes with PROTOCOL_VIOLATION on a client that sent different bytes for one place of a stream is refused; the RFC allows that. Ours makes no such close, so it is not touched. | `drops::lemma_changed_data_close` | 9000 §2.2 |
-| MM-85 | Frames from a terminal state: a response acknowledged to its end may be sent again without end, and be reset after that. `frame_ok` looks at no acknowledgement. Ours sends nothing from there (`DataRecvd`). | `closed::lemma_sent_after_all_acked`, `lemma_reset_after_all_acked` | 9000 §3.3 |
 | MM-86 | Too strict: a server may not replace the client's connection IDs at once, by a NEW_CONNECTION_ID whose Retire Prior To retires the excess: those to be retired count against the limit. | `closed::lemma_replacing_id_refused` | 9000 §5.1.1 |
-| MM-87 | A lost RESET_STREAM or STOP_SENDING need not be sent again. A server that resets a request for its own reason (H3_REQUEST_REJECTED, header section too large) owes nothing more once the frame has gone, lost or not, and the client waits for ever; no `Duty` is about STOP_SENDING. Ours sends both again (`on_reset_lost`, `stop_lost`). | `debt::lemma_lost_reset_forgotten`, `lemma_lost_stop_forgotten` | 9000 §13.3 |
-| MM-88 | Too strict: frames of a packet declared lost are owed again though the client has acknowledged it since; a server that sends them no second time, as it SHOULD, is refused. Ours sends them again, so it is not touched. | `debt::lemma_acknowledged_is_owed` | 9000 §13.3 |
 | MM-89 | Too strict: one congestion controller, NewReno, to the byte. No other may be used (9002 §7), nor may the loss of a packet sent before the client had its keys be ignored (§7.4); by reading, nor may one packet go past the window on entering recovery (§7.3.2). Ours is that NewReno. | `closed::lemma_early_loss_counts` | 9002 §7 |
-| MM-90 | After an apparent migration no challenge is owed to the path the client left (`owes_challenge` is about `current_path` alone), so one who sends the client's packets on from elsewhere, ahead of them, keeps the connection. By reading, no second validation in 1200 bytes is owed either where the first challenge went in a smaller datagram (§8.2.1; ours misses one such case, carryover `dq-second-probe`). Ours challenges both paths (`migrate_to`). | `debt::lemma_left_path_unasked` | 9000 §9.3.3 |
 | MM-91 | Retry, too strict and too weak: a client that comes back with an expired Retry token may not be told so with INVALID_TOKEN, as the RFC says a server SHOULD, and need not be told anything. Ours says nothing, and the client waits until it gives up. | `retry::lemma_invalid_token_refused`, `lemma_stale_token_unanswered` | 9000 §8.1.2 |
-| MM-92 | Nothing says where the key of the Retry tokens comes from: with 32 zero bytes, which let anyone make a token of ours, `retry_ok` holds. `Server::boot` ensures that ours was drawn; `master` alone does not say it. | `retry::lemma_known_key_retry`, `lemma_forged_token` | 9000 §8.1.4 |
 | MM-93 | Too strict, small: an address that returned our Retry's token is not `validated`, so the limit of three times the bytes received stays until its first Handshake packet. The RFC lets a server lift it. | `retry::lemma_token_validates_nothing` | 9000 §8.1 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
@@ -124,7 +103,22 @@ Closed by 23985400: MM-49 (a 1-RTT packet kept until the handshake completes, `h
 Closed by dc457a06 (live): MM-65 (a refused first packet gives the address; `acts::lemma_refused_birth_close_rejects`), MM-66 (what
 was not known when the turn began excuses nothing; `busy::lemma_excused_later_rejects`), MM-67 (both KEY_UPDATE_ERROR grounds are in
 `may_close`; `drops::lemma_old_keys_close_rejects`).
-Closed by b6a5faba (live): MM-64 (a server never idle owes no answer; `busy::lemma_never_answered_rejects`), but see MM-74.
+Closed by b6a5faba (live): MM-64 (a server never idle owes no answer; `busy::lemma_never_answered_rejects`).
+
+Closed on phase-cl-theorem, where the statement of live meets the findings; each clause is named in docs/master-theorem.md, each lemma is over the
+history that showed the hole:
+- `stuck`: MM-60 and MM-63 (`lemma_no_wait_probed_rejects`, `lemma_unanswered_rejects`). `busy`: MM-74 (`lemma_excused_by_others_rejects`), MM-75
+  (`lemma_answered_late_rejects`).
+- `drops`: MM-68 (`lemma_closes_unlimited_rejects`), MM-70 (`lemma_stop_without_goaway_rejects`), MM-72 (`lemma_no_uni_streams_rejects`), MM-73
+  (`lemma_cancelled_for_size_rejects`), MM-76 (`lemma_late_crypto_rejects`), MM-77 (`lemma_id_issued_twice_rejects`).
+- `debt`: MM-71 (`lemma_uni_credit_never_rejects`), MM-73 and MM-82 (`lemma_owed_whatever_rejects`), MM-79 (`lemma_no_spare_id_rejects`), MM-87
+  (`lemma_lost_reset_rejects`, `lemma_lost_stop_rejects`), MM-88 (`lemma_acknowledged_owed_rejects`), MM-90 (`lemma_left_path_unasked_rejects`).
+- `acks`: MM-78 (`lemma_acks_without_end_rejects`). `ends`: MM-80 (`lemma_move_ignored_rejects`), MM-81 (`lemma_close_unreadable_rejects`).
+  `goaway`: MM-82 (`lemma_rejected_is_owed_rejects`). `closed`: MM-85 (`lemma_sent_after_all_acked_rejects`). `retry`: MM-92 (`lemma_known_key_rejects`).
+
+Closed in the statement is not proved of the server. MM-90's duty, a challenge to the path the client left, is an open obligation: ours skips it where
+that path is not validated yet or the turn's challenges are used up (carryover `mm-left-path`). MM-92's `key_drawn` is proved: `Server::boot`, `turn`,
+`stop` and `part` ensure it.
 
 Rows marked proved, by reading (2026-12-22): T1 has no gap I found (the wait comes before the clock read, and all of a turn has
 its read's time). F is as MM-10 says. G leaves out the work of `wait`, `observe`, `wipe579` and `boot`, which take no meter.

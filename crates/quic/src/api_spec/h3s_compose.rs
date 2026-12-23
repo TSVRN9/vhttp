@@ -162,7 +162,7 @@ pub open spec fn h3s_step_send_response(
     // No timer moves to a time `on_timeout` has passed (`shell::wake`).
     &&& new.conn.v_keeps_later(old.conn)
     // A GOAWAY sent stays sent.
-    &&& h3s_h3_grew(old.h3, new.h3)
+    &&& h3s_h3_called(old.h3, new.h3)
     // The other requests stay as they were.
     &&& h3s_app_call(old.h3, new.h3, id)
 }
@@ -263,7 +263,7 @@ pub open spec fn h3s_step_send_body(
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
     // A GOAWAY sent stays sent.
-    &&& h3s_h3_grew(old.h3, new.h3)
+    &&& h3s_h3_called(old.h3, new.h3)
     // Every request waiting for the application still waits, and the other streams stay as they were.
     &&& new.held == old.held
     &&& h3s_app_call(old.h3, new.h3, id)
@@ -288,7 +288,7 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& new.held == old.held
     &&& new.h3.v_closed() == old.h3.v_closed()
     &&& new.h3.v_highest_accepted() == old.h3.v_highest_accepted()
-    &&& h3s_h3_grew(old.h3, new.h3)
+    &&& h3s_h3_called(old.h3, new.h3)
     // A GOAWAY touches no request.
     &&& v_frame(old.h3, new.h3, None)
     &&& new.started ==> h3s_h3_told(new.h3)

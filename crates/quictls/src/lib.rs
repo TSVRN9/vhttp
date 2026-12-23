@@ -11,6 +11,7 @@ pub mod cids;
 pub mod closing;
 pub mod compose;
 pub mod drawn;
+pub mod ended;
 pub mod keys;
 pub mod qsg;
 pub mod glue;

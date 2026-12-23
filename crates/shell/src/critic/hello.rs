@@ -157,6 +157,39 @@ pub proof fn lemma_a_opens(ch: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest:
     lemma_first_unprotects(a_packet(ch), k, keys, largest, ch);
 }
 
+/// What a turn with no timer due draws, its work's pool being `pool`.
+pub open spec fn two_pools(pool: Seq<u8>) -> Seq<u8> {
+    Seq::new(crate::io::RAND_POOL as nat, |i: int| 0u8) + pool
+}
+
+pub proof fn lemma_two_pools(pool: Seq<u8>)
+    ensures
+        pool.len() == crate::io::RAND_POOL ==> crate::io::second_of(two_pools(pool)) == pool,
+        two_pools(pool).len() == crate::io::RAND_POOL + pool.len(),
+{
+    if pool.len() == crate::io::RAND_POOL {
+        assert(crate::io::second_of(two_pools(pool)) =~= pool);
+    }
+}
+
+/// What a turn drew at `a` of its work's pool, `two_pools` having it.
+pub proof fn lemma_drawn_two(h: Seq<Ev>, at: int, u: Use, pool: Seq<u8>, q: int, a: int)
+    requires
+        pool.len() == crate::io::RAND_POOL,
+        0 <= q < at && q < h.len() && tick_of(h, q) > 0,
+        h[q] == (Ev::Rand { bytes: two_pools(pool) }),
+        pool_spot(u, a) && 0 <= a && a + (if u is Token { 16int } else { 8 }) <= crate::io::RAND_POOL,
+    ensures
+        drawn_at(h, at, u, pool.subrange(a, a + if u is Token { 16int } else { 8 }), q, crate::io::RAND_POOL + a),
+{
+    lemma_two_pools(pool);
+    let n = if u is Token { 16int } else { 8 };
+    let o = crate::io::RAND_POOL + a;
+    let x = pool.subrange(a, a + n);
+    assert(o - crate::io::RAND_POOL == a);
+    assert(ev_rand(h[q]).subrange(o, o + x.len()) =~= x);
+}
+
 /// The server boots, reads its clock, draws its pool and receives `d`.
 pub open spec fn hello(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>) -> bool {
     &&& h.len() >= 4
@@ -548,7 +581,7 @@ proof fn lemma_good_opening(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>,
 
 /// The history and its one connection, written out.
 pub open spec fn a_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>) -> Seq<Ev> {
-    Seq::empty().push(Ev::Start { cfg }).push(Ev::Clock { read, now: read, slept: None }).push(Ev::Rand { bytes: pool }).push(
+    Seq::empty().push(Ev::Start { cfg }).push(Ev::Clock { read, now: read, slept: None }).push(Ev::Rand { bytes: two_pools(pool) }).push(
         Ev::Recv { now: read, from, bytes: d },
     )
 }

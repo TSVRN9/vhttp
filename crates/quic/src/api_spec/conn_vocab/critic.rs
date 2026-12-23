@@ -95,6 +95,8 @@ pub proof fn lemma_datagram_rewinds_numbers(
     let c2 = renumbered(new, sent_1);
     lemma_same_req(old, new, c2, path);
     reveal(crate::conn::conn_rec_kept);
+    assert forall|k: PacketKind| #[trigger] c2.v_crypto_held(k) == new.v_crypto_held(k) by {}
+    assert(new.v_closed_retired() ==> c2.v_closed_retired());
     if new.v_phase_spec() is Open {
         let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_took(old, path, packets, took);
         lemma_same_took(old, new, c2, path, packets, took);

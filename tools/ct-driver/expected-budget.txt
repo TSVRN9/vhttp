@@ -17,6 +17,7 @@ cost-rel h3::frame::put_varint_c
 cost-rel h3::frame::settings_ok_b
 cost-rel h3::message::authority_form_x_b
 cost-rel h3::message::authority_ok_x_b
+cost-rel h3::message::authority_x_b
 cost-rel h3::message::connect_x_b
 cost-rel h3::message::cookie_scan_b
 cost-rel h3::message::copy_line_b
@@ -24,14 +25,18 @@ cost-rel h3::message::eq_bytes_w_b
 cost-rel h3::message::eq_ci_x_b
 cost-rel h3::message::field_name_ok_w_b
 cost-rel h3::message::field_value_ok_w_b
+cost-rel h3::message::host_given_x_b
 cost-rel h3::message::is_conn_specific_x_w_b
 cost-rel h3::message::is_http_scheme_b
 cost-rel h3::message::is_request_pseudo_x_b
 cost-rel h3::message::no_at_x_b
 cost-rel h3::message::parse_cl_w_b
 cost-rel h3::message::path_ok_x_b
+cost-rel h3::message::port_form_x_b
 cost-rel h3::message::request_authority_x_b
+cost-rel h3::message::scheme_x_b
 cost-rel h3::message::token_x_b
+cost-rel h3::message::uri_x_b
 cost-rel h3::qpack::field_section::copy_bytes_b
 cost-rel h3::qpack::field_section::copy_entry_b
 cost-rel h3::qpack::field_section::decode_field_line_b
@@ -74,6 +79,8 @@ cost-rel quictls::keys::next_keys
 cost-rel quictls::keys::next_secret
 cost-rel quictls::keys::packet_keys_b
 cost-rel quictls::qsg::kp::derive_next
+cost-rel shell::units_g::draw::among
+cost-rel shell::units_g::draw::clash
 cost-rel tls::flight_s::c_vec_b
 cost-rel tls::flight_s::concat4_b
 cost-rel tls::flight_s::ser_36_b
@@ -265,6 +272,7 @@ none quic::ack_track::RecvPns::on_packet_b Unresolved
 none quic::ack_track::add_range Unresolved
 none quic::ack_track::insert_pn Unresolved
 none quic::admission::RetryKey::check Unresolved
+none quic::api::conn::sat_ConnApi_open Unresolved
 none quic::api_spec::evict::sat_conn_evicts Unresolved
 none quic::cid::LocalCids::ever_has Unsupported
 none quic::cid::LocalCids::find_cid Unsupported
@@ -819,6 +827,8 @@ none shell::timers::TimerIndex::sift_up Unresolved
 none shell::units_g::events::drop_event Unresolved
 none shell::units_g::events::drop_events Unsupported
 none shell::units_g::impl_units::path_for Unresolved
+none shell::units_g::tail::tail_reply Unresolved
+none shell::units_g::tail::tail_retire Unresolved
 none tls::flight_s::build_flight_s_b Unresolved
 none tls::flight_s::flight_end_b Unresolved
 none tls::flight_s::flight_events_b Unresolved

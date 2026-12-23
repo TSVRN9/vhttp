@@ -90,16 +90,31 @@ pub proof fn lemma_answered_late_rejects(h: Seq<Ev>, a: Seq<Act>, n: int, m: int
 pub proof fn lemma_excused_later_rejects(h: Seq<Ev>, ls: Seq<Life>, r: int)
     requires
         h[r] is Rand,
-        forall|c: int| 0 <= c < n_cands() ==> !#[trigger] id_known(h, ls, r, cand(ev_rand(h[r]), c)),
-        forall|c: int, c2: int|
-            0 <= c < n_cands() && 0 <= c2 < n_cands() && c != c2 ==> #[trigger] cand(ev_rand(h[r]), c) != #[trigger] cand(ev_rand(h[r]), c2),
+        all_fresh(h, ls, r, crate::io::first_of(ev_rand(h[r]))),
+        all_fresh(h, ls, r, crate::io::second_of(ev_rand(h[r]))),
+        !pools_clash(crate::io::first_of(ev_rand(h[r])), crate::io::second_of(ev_rand(h[r]))),
     ensures
         !unlucky(h, ls, r),
 {
-    let bytes = ev_rand(h[r]);
+    lemma_all_fresh(h, ls, r, crate::io::first_of(ev_rand(h[r])));
+    lemma_all_fresh(h, ls, r, crate::io::second_of(ev_rand(h[r])));
+}
+
+/// Pool `p` holds distinct IDs, none known when the turn of `h[r]` began.
+pub open spec fn all_fresh(h: Seq<Ev>, ls: Seq<Life>, r: int, p: Seq<u8>) -> bool {
+    &&& forall|c: int| 0 <= c < n_cands() ==> !#[trigger] id_known(h, ls, r, cand(p, c))
+    &&& forall|c: int, c2: int| 0 <= c < n_cands() && 0 <= c2 < n_cands() && c != c2 ==> #[trigger] cand(p, c) != #[trigger] cand(p, c2)
+}
+
+proof fn lemma_all_fresh(h: Seq<Ev>, ls: Seq<Life>, r: int, p: Seq<u8>)
+    requires
+        all_fresh(h, ls, r, p),
+    ensures
+        !few_fresh(h, ls, r, p),
+{
+    reveal(few_fresh);
     let bad = vstd::set_lib::set_int_range(0, n_cands()).filter(
-        |c: int| id_known(h, ls, r, cand(bytes, c)) || exists|c2: int|
-            0 <= c2 < n_cands() && c2 != c && #[trigger] cand(bytes, c2) == cand(bytes, c),
+        |c: int| id_known(h, ls, r, cand(p, c)) || exists|c2: int| 0 <= c2 < n_cands() && c2 != c && #[trigger] cand(p, c2) == cand(p, c),
     );
     assert(bad =~= Set::<int>::empty());
 }

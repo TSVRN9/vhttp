@@ -90,7 +90,7 @@ pub open spec fn vn_hist(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, 
 /// The statement accepts it, from the table `boot` builds, and the turn's events are the ones `turn` promises.
 pub proof fn lemma_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool)
     requires
-        pool.len() == crate::io::RAND_POOL,
+        pool.len() == crate::io::RAND_DRAW,
     ensures
         server_ok(vn_run(cfg, read, pool, from, ok), cfg),
         turn_events_ok(vn_run(cfg, read, pool, from, ok).take(1), vn_run(cfg, read, pool, from, ok), 0),
@@ -102,7 +102,7 @@ pub proof fn lemma_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr
 /// Of the datagram, only what the server makes of it counts.
 proof fn lemma_vn_accepted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>, x: Seq<u8>)
     requires
-        pool.len() == crate::io::RAND_POOL,
+        pool.len() == crate::io::RAND_DRAW,
         d.len() == 1200,
         !opener(d),
         route_spec(route_empty(), d) == SpecRoute::VersionNegotiation(x),
@@ -118,7 +118,7 @@ proof fn lemma_vn_accepted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr
 proof fn lemma_vn_events(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>, x: Seq<u8>)
     requires
         h == vn_hist(cfg, read, pool, from, ok, d, x),
-        pool.len() == crate::io::RAND_POOL,
+        pool.len() == crate::io::RAND_DRAW,
         d.len() == 1200,
     ensures
         turn_events_ok(h.take(1), h, 0),
@@ -129,12 +129,11 @@ proof fn lemma_vn_events(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, 
 proof fn lemma_vn_mute(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>, x: Seq<u8>)
     requires
         h == vn_hist(cfg, read, pool, from, ok, d, x),
-        pool.len() == crate::io::RAND_POOL,
+        pool.len() == crate::io::RAND_DRAW,
     ensures
         mute(h.take(3), cfg),
         super::silent::clock_after(h.take(3)) == read,
         h.take(3).last() == (Ev::Rand { bytes: pool }),
-        rnd_drawn(h.take(3), crate::io::rand_of(pool)),
 {
     let g = h.take(3);
     assert(h.take(1).drop_last() =~= Seq::<Ev>::empty());
@@ -145,7 +144,6 @@ proof fn lemma_vn_mute(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, fr
         assert(super::silent::clock_after(h.take(1)) == 0);
     }
     assert(g.last() == h[2]);
-    super::silent::lemma_as_drawn(g);
     assert(g.drop_last() =~= h.take(2));
     assert(h.take(2).last() == h[1]);
     assert(super::silent::clock_after(g) == read) by {
@@ -156,7 +154,7 @@ proof fn lemma_vn_mute(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, fr
 proof fn lemma_vn_explained(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>, x: Seq<u8>)
     requires
         h == vn_hist(cfg, read, pool, from, ok, d, x),
-        pool.len() == crate::io::RAND_POOL,
+        pool.len() == crate::io::RAND_DRAW,
         d.len() == 1200,
         !opener(d),
         route_spec(route_empty(), d) == SpecRoute::VersionNegotiation(x),
@@ -170,10 +168,17 @@ proof fn lemma_vn_explained(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8
     let (run, units) = lemma_mute_run(g, cfg, t);
     let v = idle(g, cfg, t);
     let new = SpecServer { hist: h, ..v };
-    let rnd = crate::io::rand_of(pool);
+    let rnd = super::silent::work_rand(g);
     assert(v.slots.dom() =~= Set::<ConnId>::empty());
     assert(h =~= g.push(Ev::Recv { now: read, from, bytes: d }).push(h[4]));
     assert(h.take(4) =~= g.push(Ev::Recv { now: read, from, bytes: d }));
+    assert(run.len() == units.len() + 1 && run.last() == v) by {
+        reveal(explained);
+    }
+    assert(crate::draws::turn_on(g, h)) by {
+        assert(h.take(3) == g);
+    }
+    super::silent::lemma_as_drawn(g, run, units, d, from, read, new);
     lemma_unit_preserves_datagram(v, run, units, d, from, read, rnd, new);
     lemma_explained_server_ok(new, run.push(new), units.push(Unit::Datagram { d, from, now: read, rnd }));
 }

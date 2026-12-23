@@ -161,6 +161,17 @@ pub proof fn lemma_no_spare_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     lemma_debt(h, cfg, l, a, until, d);
 }
 
+/// Credit a stream of the client's waits for is a debt.
+proof fn lemma_credit_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_stream_data(h, cfg, a, id, n),
+    ensures
+        owing(h, cfg, l, a, until, Duty::StreamData(id, n)),
+{
+    reveal(owing);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.2
 //# Therefore, a receiver MUST NOT wait for a
 //# STREAM_DATA_BLOCKED or DATA_BLOCKED frame before sending a
@@ -179,9 +190,7 @@ pub proof fn lemma_uni_credit_never_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 {
     let n = max_stream_data(kept_out(h, a), id, cfg.params@.initial_max_stream_data_uni);
     assert(owes_stream_data(h, cfg, a, id, n));
-    assert(owing(h, cfg, l, a, until, Duty::StreamData(id, n))) by {
-        reveal(owing);
-    }
+    lemma_credit_debt(h, cfg, l, a, until, id, n);
     lemma_debt(h, cfg, l, a, until, Duty::StreamData(id, n));
 }
 

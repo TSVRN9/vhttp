@@ -5,6 +5,9 @@ use std::time::Duration;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
 
+/// The polls a server gets to bind its port or exit.
+const POLLS: u32 = 12_000;
+
 /// The running server and its port; killed when dropped.
 pub struct Server(pub Child, pub u16);
 
@@ -27,7 +30,10 @@ pub fn serve_by(cmd: impl Fn() -> Command, host: &str) -> Server {
         let port = UdpSocket::bind(format!("{host}:0")).unwrap().local_addr().unwrap().port();
         let args = ["--cert", &format!("{DATA}cert.pem"), "--key", &format!("{DATA}key.pem"), &format!("{host}:{port}")];
         let mut s = Server(cmd().args(args).stderr(Stdio::inherit()).spawn().unwrap(), port);
+        let mut polls = 0;
         while s.0.try_wait().unwrap().is_none() {
+            assert!(polls < POLLS, "the server neither bound {host}:{port} nor exited in {POLLS} polls");
+            polls += 1;
             if holds(s.0.id(), port) {
                 return s;
             }

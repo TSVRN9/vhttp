@@ -1182,6 +1182,7 @@ impl Connection {
             Some(k) => k,
             None => {
                 proof {
+                    Connection::lemma_retired_same(*old(self), *self);
                     Connection::lemma_ended_same(*old(self), *self);
                     Connection::lemma_rx_cut(*old(self), *self);
                     reveal(Connection::dgram_frame);
@@ -1778,6 +1779,7 @@ impl Connection {
                     Connection::lemma_paths_within_ids(*old(self), b3, *self, path);
                     Connection::lemma_dgram_frame_trans(*old(self), b3, *self);
                     if !(b3.phase_spec() is Open) {
+                        Connection::lemma_retired_same(b3, *self);
                         Connection::lemma_ended_same(b3, *self);
                     }
                     Connection::lemma_rx_cut(b3, *self);

@@ -30,10 +30,10 @@ use tls::server::{SpecPhase, SpecServerHs};
 
 verus! {
 
-/// The random bytes of `h[r]` that TLS uses.
+/// The random bytes of `h[r]` that TLS uses: only a turn's work feeds it, and that runs on the second pool.
 pub open spec fn tls_rand(h: Seq<Ev>, r: int) -> Seq<u8> {
     match h[r] {
-        Ev::Rand { bytes } => crate::io::rand_of(bytes).tls,
+        Ev::Rand { bytes } => crate::io::rand_of(crate::io::second_of(bytes)).tls,
         _ => Seq::empty(),
     }
 }

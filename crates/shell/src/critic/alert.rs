@@ -86,7 +86,7 @@ pub open spec fn b_life(cfg: SpecConfig, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8
         odcid: p.dcid,
         tp: b_tp(cfg, pool, p.dcid),
         out: Map::empty(),
-        tokens: IMap::empty().insert(0, (2, 8)),
+        tokens: IMap::empty().insert(0, (2, crate::io::RAND_POOL + 8)),
         chals: IMap::empty(),
         acts: b_acts(p, ch, pool),
     }
@@ -107,10 +107,10 @@ pub open spec fn b_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, p:
 pub open spec fn alert_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>) -> bool {
     &&& hello(h, cfg, read, from, d)
-    &&& h.len() >= 5 && h[2] == (Ev::Rand { bytes: pool })
+    &&& h.len() >= 5 && h[2] == (Ev::Rand { bytes: two_pools(pool) })
     &&& h[4] == (Ev::Sent { now: read, to: from, bytes: w, ok: true })
     &&& l.odcid == p.dcid && l.tp == b_tp(cfg, pool, p.dcid) && l.out == Map::<u64, Seq<u8>>::empty()
-    &&& l.tokens == IMap::<u64, (int, int)>::empty().insert(0, (2, 8))
+    &&& l.tokens == IMap::<u64, (int, int)>::empty().insert(0, (2, crate::io::RAND_POOL + 8))
     &&& l.acts.len() >= 3
     &&& l.acts[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p })
     &&& l.acts[1] == (Act::Tls { level: Level::Initial, data: ch, rand: 2 })
@@ -593,14 +593,14 @@ proof fn lemma_alert_fresh(h: Seq<Ev>, l: Life, pool: Seq<u8>, to: Seq<u8>)
     requires
         h.len() >= 5,
         h[1] is Clock,
-        h[2] == (Ev::Rand { bytes: pool }),
+        h[2] == (Ev::Rand { bytes: two_pools(pool) }),
         pool.len() == crate::io::RAND_POOL,
     ensures
         fresh_ok(h, l, 4, b_close(pool, to)),
 {
     lemma_turn_draw(h);
     assert(cand_off(0) == 0);
-    assert(drawn_at(h, 4, Use::Id, pool.subrange(0, 8), 2, 0));
+    lemma_drawn_two(h, 4, Use::Id, pool, 2, 0);
 }
 
 /// Where the client is, and what came from there.
@@ -848,7 +848,7 @@ proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps
 proof fn lemma_alert_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8>)
     requires
         l == b_life(cfg, p, ch, pool),
-        h.len() == 5 && h[1] is Clock && h[2] == (Ev::Rand { bytes: pool }),
+        h.len() == 5 && h[1] is Clock && h[2] == (Ev::Rand { bytes: two_pools(pool) }),
         pool.len() == crate::io::RAND_POOL,
         rfc_transport_params(l.tp, false) == Ok::<SpecTp, u64>(b_params(cfg, pool, p.dcid)),
     ensures
@@ -864,7 +864,7 @@ proof fn lemma_alert_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, 
     assert(s.len() == 1 && s[0].f is ConnectionClose);
     lemma_turn_draw(h);
     assert(range_off(0) == 0);
-    assert(drawn_at(h, 5, Use::Token, pool.subrange(8, 24), 2, 8));
+    lemma_drawn_two(h, 5, Use::Token, pool, 2, 8);
 }
 
 pub proof fn lemma_alert_act_0(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,

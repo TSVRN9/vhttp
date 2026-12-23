@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use crate::challenged::*;
 use crate::drawn::*;
 #[cfg(verus_keep_ghost)]
-use crate::draws::draws;
+use crate::draws::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
@@ -451,7 +451,7 @@ proof fn lemma_said_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 /// The lives, where they drew their path challenges, and where their reset tokens.
 pub type Led = (World, Chals, Toks);
 
-/// What is known of the lives at view `s`, whose units drew before `h[b]`.
+/// What is known of the lives at view `s`, whose units drew before rank `b`.
 pub open spec fn lives_at(s: SpecServer, b: int, r: Led) -> bool {
     let w = r.0;
     &&& sends_told(s, w)
@@ -487,7 +487,15 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         lemma_run_unit(h, cfg, run, units, k - 1);
         let w2 = lemma_told_unit(run[k - 1], units[k - 1], run[k], r1.0);
         lemma_said_next(h, cfg, run, units, k - 1);
-        let r = lemma_wrote_unit(run[k - 1], units[k - 1], run[k], taken_to(run, units, k - 1), taken_to(run, units, k), r1);
+        let r = lemma_wrote_unit(
+            run[k - 1],
+            units[k - 1],
+            run[k],
+            taken_to(run, units, k - 1),
+            taken_to(run, units, k),
+            parts_of(run, units)[k - 1],
+            r1,
+        );
         lemma_grows_trans(r0.0.ls, r1.0.ls, r.0.ls);
         r
     }
@@ -512,8 +520,10 @@ proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         unit_ok(run[k], units[k], run[k + 1]),
         unit_turn(run[k], units[k]),
         run[k].hist.is_prefix_of(run[k + 1].hist),
-        draws(units[k]) ==> taken_to(run, units, k) < run[k].hist.len(),
-        taken_to(run, units, k + 1) == if draws(units[k]) { run[k].hist.len() as int } else { taken_to(run, units, k) },
+        draws(units[k]) ==> drew_at(run[k].hist, units[k], parts_of(run, units)[k]) && taken_to(run, units, k) <= rank(
+            parts_of(run, units)[k],
+        ),
+        taken_to(run, units, k + 1) == if draws(units[k]) { rank(parts_of(run, units)[k]) + 1 } else { taken_to(run, units, k) },
 {
     lemma_taken_to(run, units, k);
     assert(run[k + 1].hist.take(run[k].hist.len() as int) == run[k].hist);
@@ -541,13 +551,13 @@ spec fn led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, r
 
 /// One unit: the lives with what they sent, wrote and drew.
 #[verifier::spinoff_prover]
-proof fn lemma_led_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: int, r: Led) -> (r2: (World, Led))
+proof fn lemma_led_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: int, at: (int, int), r: Led) -> (r2: (World, Led))
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
         old.hist.is_prefix_of(new.hist),
-        draws(u) ==> b < old.hist.len(),
-        b2 == if draws(u) { old.hist.len() as int } else { b },
+        draws(u) ==> drew_at(old.hist, u, at) && b <= rank(at),
+        b2 == if draws(u) { rank(at) + 1 } else { b },
         lives_at(old, b, r),
         slots_said(new),
         forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c) ==> spoke_on(old.slots[c].q.h3s, new.slots[c].q.h3s),
@@ -557,12 +567,12 @@ proof fn lemma_led_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: i
     hide(spoke_on);
     let (w, ch, tk) = r;
     assert(old.hist[0] is Start && old.hist.len() > 0);
-    assert(0 <= b <= old.hist.len()) by {
-    }
+    assert(0 <= b <= 3 * old.hist.len());
+    assert(b2 <= 3 * old.hist.len());
     let w2 = lemma_told_unit(old, u, new, w);
-    let (c, mid) = lemma_unit_started(old, u, new);
-    let tk2 = lemma_led_toks(old, u, new, w, w2, tk, b, b2);
-    let ch2 = lemma_challenged_step(old, new, w, w2, ch, b, c, mid, b2, tk2);
+    let (c, mid) = lemma_unit_started(old, u, new, at.0);
+    let tk2 = lemma_led_toks(old, u, new, w, w2, tk, b, b2, at);
+    let ch2 = lemma_challenged_step(old, new, w, w2, ch, b, c, (mid, at.0), b2, tk2);
     let f = lemma_fill(old, new, w, w2, ch2, tk2);
     lemma_led_on(old, u, new, w, w2, ch2, tk2, b2);
     (w2, (f, ch2, tk2))
@@ -613,15 +623,15 @@ proof fn lemma_told_ids(s: SpecServer, w: World, tk: Toks, b: int)
 
 /// The tokens of the unit's draws.
 #[verifier::spinoff_prover]
-proof fn lemma_led_toks(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, tk: Toks, b: int, b2: int) -> (tk2: Toks)
+proof fn lemma_led_toks(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, tk: Toks, b: int, b2: int, at: (int, int)) -> (tk2: Toks)
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
         unit_ok(old, u, new),
         unit_turn(old, u),
         old.hist.is_prefix_of(new.hist),
-        draws(u) ==> b < old.hist.len(),
-        b2 == if draws(u) { old.hist.len() as int } else { b },
-        b2 <= new.hist.len(),
+        draws(u) ==> drew_at(old.hist, u, at) && b <= rank(at),
+        b2 == if draws(u) { rank(at) + 1 } else { b },
+        b2 <= 3 * new.hist.len(),
         toks_told(old, w, tk, b),
         world_ok(old, w),
         world_ok(new, w2),
@@ -635,19 +645,19 @@ proof fn lemma_led_toks(old: SpecServer, u: Unit, new: SpecServer, w: World, w2:
         forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).tokens.submap_of(given_of(tk2, j)),
 {
     lemma_told_ids(old, w, tk, b);
-    let (e, off) = lemma_unit_issued(old, u, new);
+    let (e, off) = lemma_unit_issued(old, u, new, at);
     lemma_toks_step(old, new, w, w2, tk, b, e, off, b2)
 }
 
 /// The same, with where each draw they sent came from.
 #[verifier::spinoff_prover]
-proof fn lemma_wrote_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: int, r: Led) -> (r2: Led)
+proof fn lemma_wrote_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: int, at: (int, int), r: Led) -> (r2: Led)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
         old.hist.is_prefix_of(new.hist),
-        draws(u) ==> b < old.hist.len(),
-        b2 == if draws(u) { old.hist.len() as int } else { b },
+        draws(u) ==> drew_at(old.hist, u, at) && b <= rank(at),
+        b2 == if draws(u) { rank(at) + 1 } else { b },
         lives_at(old, b, r),
         slots_said(new),
         forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c) ==> spoke_on(old.slots[c].q.h3s, new.slots[c].q.h3s),
@@ -655,7 +665,7 @@ proof fn lemma_wrote_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
         lives_at(new, b2, r2),
         grows(r.0.ls, r2.0.ls),
 {
-    let (w2, r2) = lemma_led_unit(old, u, new, b, b2, r);
+    let (w2, r2) = lemma_led_unit(old, u, new, b, b2, at, r);
     lemma_led_drawn(old, u, new, b, b2, r, w2, r2);
     r2
 }
@@ -667,7 +677,7 @@ proof fn lemma_led_drawn(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: 
         slots_said(new),
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
-        u is Transmit ==> b2 <= old.hist.len(),
+        u is Transmit ==> b2 <= 3 * old.hist.len(),
         lives_at(old, b, r),
         led_on(old, u, new, r.0, w2, r2, b2),
     ensures
@@ -703,7 +713,7 @@ proof fn lemma_drawn_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
         unit_turn(old, u),
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
-        u is Transmit ==> b2 <= old.hist.len(),
+        u is Transmit ==> b2 <= 3 * old.hist.len(),
         lives_at(old, b, r),
         led_on(old, u, new, r.0, w2, r2, b2),
     ensures
@@ -720,7 +730,7 @@ proof fn lemma_chals_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
-        u is Transmit ==> b2 <= old.hist.len(),
+        u is Transmit ==> b2 <= 3 * old.hist.len(),
         lives_at(old, b, r),
         led_on(old, u, new, r.0, w2, r2, b2),
     ensures
@@ -735,7 +745,7 @@ proof fn lemma_toks_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: 
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
-        u is Transmit ==> b2 <= old.hist.len(),
+        u is Transmit ==> b2 <= 3 * old.hist.len(),
         lives_at(old, b, r),
         led_on(old, u, new, r.0, w2, r2, b2),
     ensures

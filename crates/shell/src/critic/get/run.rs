@@ -187,7 +187,7 @@ pub open spec fn event(r: Run, i: int) -> Ev {
     } else if i == 1 {
         Ev::Clock { read: r.t1, now: r.t1, slept: None }
     } else if i == 2 {
-        Ev::Rand { bytes: r.pool1 }
+        Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool1) }
     } else if i == 3 {
         Ev::Recv { now: r.t1, from: r.from, bytes: r.d1 }
     } else if i == 4 {
@@ -195,7 +195,7 @@ pub open spec fn event(r: Run, i: int) -> Ev {
     } else if i == 5 {
         Ev::Clock { read: r.t2, now: r.t2, slept: None }
     } else if i == 6 {
-        Ev::Rand { bytes: r.pool2 }
+        Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool2) }
     } else if i == 7 {
         Ev::Recv { now: r.t2, from: r.from, bytes: r.d2 }
     } else if i == 8 {
@@ -203,7 +203,7 @@ pub open spec fn event(r: Run, i: int) -> Ev {
     } else if i == 9 {
         Ev::Clock { read: r.t3, now: r.t3, slept: None }
     } else if i == 10 {
-        Ev::Rand { bytes: r.pool3 }
+        Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool3) }
     } else if i == 11 {
         Ev::Recv { now: r.t3, from: r.from, bytes: r.d3 }
     } else if i == 12 {
@@ -211,7 +211,7 @@ pub open spec fn event(r: Run, i: int) -> Ev {
     } else if i == 13 {
         Ev::Clock { read: r.t4, now: r.t4, slept: Some(Some(nap(r))) }
     } else if i == 14 {
-        Ev::Rand { bytes: r.pool4 }
+        Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool4) }
     } else {
         Ev::Recv { now: r.t4, from: r.from, bytes: r.d4 }
     }
@@ -291,7 +291,7 @@ pub open spec fn life(r: Run) -> Life {
         odcid: r.p.dcid,
         tp: b_tp(r.cfg, r.pool1, r.p.dcid),
         out: Map::empty().insert(0, r.resp).insert(3, ctrl_preamble()),
-        tokens: IMap::empty().insert(0, (2, 8)).insert(1, (2, 32)),
+        tokens: IMap::empty().insert(0, (2, crate::io::RAND_POOL + 8)).insert(1, (2, crate::io::RAND_POOL + 32)),
         chals: IMap::empty(),
         acts: upto(r, 16),
     }
@@ -345,6 +345,7 @@ pub open spec fn keys_from(ev: Seq<SpecTlsEvent>, k: PacketKind) -> Option<SpecK
 #[verifier::opaque]
 pub open spec fn tls_good(r: Run) -> bool {
     let tp = b_tp(r.cfg, r.pool1, r.p.dcid);
+    &&& r.pool1.len() == crate::io::RAND_POOL && r.pool2.len() == crate::io::RAND_POOL
     &&& tls::server::spec_on_crypto(r.cfg.chains, tp, tls_new(), Level::Initial, r.ch, crate::io::rand_of(r.pool1).tls) == (r.s1, Ok::<
         Seq<SpecTlsEvent>,
         u64,
@@ -379,7 +380,7 @@ pub open spec fn ours_wf(r: Run) -> bool {
 pub open spec fn roomy_run(r: Run) -> bool {
     &&& r.t1 <= r.t2 <= r.t3 <= r.t4 && r.t3 + 1000 <= u64::MAX
     // two draws are not the same
-    &&& r.pool1.len() == crate::io::RAND_POOL && spare_cid(r) != our_cid(r)
+    &&& r.pool1.len() == crate::io::RAND_POOL && r.pool2.len() == crate::io::RAND_POOL && spare_cid(r) != our_cid(r)
     &&& r.p.kind is Initial && r.p.pn < 10 && r.p.dcid.len() == 8 && r.p.scid.len() == 0
     &&& r.p.frames == seq![SpecFrame::Crypto { offset: 0, data: r.ch }]
     &&& r.ch.len() > 0 && r.fin.len() > 0 && r.req.len() > 0

@@ -17,6 +17,7 @@ use crate::qpack::int::PREFIX_INT_MAX;
 use crate::req_spec::allowed_hdr_err;
 #[allow(unused_imports)]
 use crate::request::{Phase, ReqError};
+use crate::uri::*;
 use vstd::prelude::*;
 
 verus! {
@@ -783,7 +784,7 @@ pub open spec fn no_at(s: Seq<u8>) -> bool {
 }
 
 pub open spec fn is_digit(c: u8) -> bool {
-    48 <= c && c <= 57
+    48 <= c && c <= 57  // rfc-quantity: c: a character of the :scheme value, matched against DIGIT (RFC 3986 §3.1)
 }
 
 /// How many bytes at the end of `s` are digits.
@@ -808,8 +809,13 @@ pub open spec fn empty_host(a: Seq<u8>) -> bool {
 // RFC 9110 §9.3.6 / §7.1: a CONNECT request-target is authority-form, `uri-host ":" port`, and
 // the deprecated userinfo is excluded. `port` is `1*DIGIT` here: a tunnel needs a port.
 /// `uri-host ":" port` with a non-empty host, a non-empty all-digit port and no `@`. The port is
-/// the maximal run of trailing digits, so the byte before it must be the `:`.
+/// the maximal run of trailing digits, so the byte before it must be the `:`. All of it is an `authority` (RFC 3986 §3.2).
 pub open spec fn authority_form(a: Seq<u8>) -> bool {
+    port_form(a) && rfc_authority(a)
+}
+
+/// `authority_form` but for the characters of the host.
+pub open spec fn port_form(a: Seq<u8>) -> bool {
     let d = trailing_digits(a);
     no_at(a) && d > 0 && d + 2 <= a.len() && a[a.len() - d - 1] == 58u8
 }
@@ -830,14 +836,27 @@ pub open spec fn authority_form(a: Seq<u8>) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2
 //# A recipient that processes such a URI
 //# reference MUST reject it as invalid.
-/// An empty host identifier is refused with or without a port (`empty_host`).
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.3.1
+//# ":authority":  Contains the authority portion of the target URI
+//# (Section 3.2 of [URI]).
+/// An empty host identifier is refused with or without a port (`empty_host`), and an `:authority` RFC 3986 §3.2 does not
+/// allow whatever the scheme (RFC 9114 §4.1.2: an invalid value; RFC 9110 §2.2 lets a server refuse it).
 pub open spec fn authority_ok(scheme: Seq<u8>, a: Option<Seq<u8>>, h: Option<Seq<u8>>) -> bool {
-    !(eq_ci(scheme, lit_http()) || eq_ci(scheme, lit_https())) || match (a, h) {
-        (None, None) => false,
-        (Some(x), None) => !empty_host(x) && no_at(x),
-        (None, Some(y)) => !empty_host(y) && no_at(y),
-        (Some(x), Some(y)) => !empty_host(x) && x == y && no_at(x),
+    if eq_ci(scheme, lit_http()) || eq_ci(scheme, lit_https()) {
+        match (a, h) {
+            (None, None) => false,
+            (Some(x), None) => host_given(x),
+            (None, Some(y)) => host_given(y),
+            (Some(x), Some(y)) => host_given(x) && x == y,
+        }
+    } else {
+        a matches Some(x) ==> rfc_authority(x)
     }
+}
+
+/// An http or https authority: `host [ ":" port ]` with a host.
+pub open spec fn host_given(x: Seq<u8>) -> bool {
+    !empty_host(x) && no_at(x) && rfc_authority(x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.3.1
@@ -1021,7 +1040,7 @@ spec fn joined(s: Fields) -> Fields {
 //# of [URI].
 /// Any violation is `Err(H3_MESSAGE_ERROR)`. An invalid pseudo-header value is refused whatever the scheme (§4.1.2): a
 /// `:method` that is no `token` (RFC 9110 §9.1, `rfc_token`), a `:path` that is neither "path-absolute" nor an OPTIONS
-/// request's `*` (`rfc_path_ok`), an empty `:scheme` (RFC 3986 §3.1: it starts with a letter).
+/// request's `*` (`rfc_path_ok`), a `:scheme` RFC 3986 §3.1 does not allow (`rfc_scheme`).
 pub open spec fn rfc_validate_request(f: Fields) -> Result<SpecRequestHead, u64> {
     if !common_ok(f) {
         Err(H3_MESSAGE_ERROR)
@@ -1039,7 +1058,7 @@ pub open spec fn rfc_validate_request(f: Fields) -> Result<SpecRequestHead, u64>
             } else {
                 let h = lookup(f, lit_host());
                 match (lookup(f, lit_scheme()), lookup(f, lit_path())) {
-                    (Some(scheme), Some(path)) => if rfc_token(meth) && scheme.len() > 0
+                    (Some(scheme), Some(path)) => if rfc_token(meth) && rfc_scheme(scheme)
                         && rfc_path_ok(meth, path) && authority_ok(scheme, a, h) {
                         Ok(
                             SpecRequestHead::Request(
@@ -1836,9 +1855,9 @@ proof fn lemma_trailing_digits(s: Seq<u8>, i: int)
     }
 }
 
-fn authority_form_x(a: &[u8]) -> (r: (bool, Ghost<nat>))
+fn port_form_x(a: &[u8]) -> (r: (bool, Ghost<nat>))
     ensures
-        r.0 == authority_form(a@),
+        r.0 == port_form(a@),
         r.1@ <= 2 * a@.len() + 2,
 {
     let mut i = a.len();
@@ -1866,6 +1885,84 @@ fn authority_form_x(a: &[u8]) -> (r: (bool, Ghost<nat>))
     }
 }
 
+/// `s` through the automaton of `uri`.
+fn uri_x(s: &[u8]) -> (r: (Uri, Ghost<nat>))
+    ensures
+        uri_ok(r.0, s@),
+        r.1@ == s@.len() + 1,
+{
+    let mut u = uri_new();
+    let mut i = 0;
+    let ghost mut work: nat = 1;
+    assert(s@.take(0) =~= Seq::empty());
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            work == i + 1,
+            uri_ok(u, s@.take(i as int)),
+        decreases s.len() - i,
+    {
+        proof {
+            work = work + 1;
+            assert(s@.take(i as int).push(s@[i as int]) =~= s@.take(i + 1));
+        }
+        uri_push(&mut u, s[i], Ghost(s@.take(i as int)));
+        i += 1;
+    }
+    assert(s@.take(s@.len() as int) =~= s@);
+    (u, Ghost(work))
+}
+
+fn authority_x(s: &[u8]) -> (r: (bool, Ghost<nat>))
+    ensures
+        r.0 == rfc_authority(s@),
+        r.1@ == s@.len() + 1,
+{
+    let (u, w) = uri_x(s);
+    (uri_is_authority(&u, Ghost(s@)), w)
+}
+
+fn scheme_x(s: &[u8]) -> (r: (bool, Ghost<nat>))
+    ensures
+        r.0 == rfc_scheme(s@),
+        r.1@ == s@.len() + 1,
+{
+    let (u, w) = uri_x(s);
+    (uri_is_scheme(&u, Ghost(s@)), w)
+}
+
+fn authority_form_x(a: &[u8]) -> (r: (bool, Ghost<nat>))
+    ensures
+        r.0 == authority_form(a@),
+        r.1@ <= 3 * a@.len() + 3,
+{
+    let (p, Ghost(wp)) = port_form_x(a);
+    if p {
+        let (u, Ghost(wu)) = authority_x(a);
+        (u, Ghost(wp + wu))
+    } else {
+        (false, Ghost(wp))
+    }
+}
+
+fn host_given_x(x: &[u8]) -> (r: (bool, Ghost<nat>))
+    ensures
+        r.0 == host_given(x@),
+        r.1@ <= 2 * x@.len() + 2,
+{
+    if x.len() > 0 && x[0] != 58 {
+        let (na, Ghost(wn)) = no_at_x(x);
+        if na {
+            let (u, Ghost(wu)) = authority_x(x);
+            (u, Ghost(wn + wu))
+        } else {
+            (false, Ghost(wn))
+        }
+    } else {
+        (false, Ghost(0))
+    }
+}
+
 /// A present value's length, 0 when absent.
 spec fn olen(o: Option<Seq<u8>>) -> nat {
     match o {
@@ -1874,41 +1971,48 @@ spec fn olen(o: Option<Seq<u8>>) -> nat {
     }
 }
 
+/// The longer of two present values' lengths.
+#[verifier::inline]
+spec fn omax(a: Option<&[u8]>, h: Option<&[u8]>) -> nat {
+    if olen(opt_view(a)) >= olen(opt_view(h)) { olen(opt_view(a)) } else { olen(opt_view(h)) }
+}
+
 fn authority_ok_x(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>) -> (r: (bool, Ghost<nat>))
     ensures
         r.0 == authority_ok(scheme@, opt_view(a), opt_view(h)),
-        r.1@ <= 2 * olen(opt_view(a)) + olen(opt_view(h)) + 24,
+        r.1@ <= 3 * omax(a, h) + 26,
 {
+    hide(host_given);
     let (e1, Ghost(w1)) = eq_ci_x(scheme, &x_http());
     let (e2, Ghost(w2)) = eq_ci_x(scheme, &x_https());
     let ghost w: nat = w1 + w2 + 9;
     if !(e1 || e2) {
-        return (true, Ghost(w));
+        return match a {
+            Some(x) => {
+                let (u, Ghost(wu)) = authority_x(x);
+                (u, Ghost(w + wu))
+            },
+            None => (true, Ghost(w)),
+        };
     }
     match (a, h) {
         (None, None) => (false, Ghost(w)),
-        (Some(x), None) => if x.len() > 0 && x[0] != 58 {
-            let (na, Ghost(wn)) = no_at_x(x);
-            (na, Ghost(w + wn))
-        } else {
-            (false, Ghost(w))
+        (Some(x), None) => {
+            let (g, Ghost(wg)) = host_given_x(x);
+            (g, Ghost(w + wg))
         },
-        (None, Some(y)) => if y.len() > 0 && y[0] != 58 {
-            let (na, Ghost(wn)) = no_at_x(y);
-            (na, Ghost(w + wn))
-        } else {
-            (false, Ghost(w))
+        (None, Some(y)) => {
+            let (g, Ghost(wg)) = host_given_x(y);
+            (g, Ghost(w + wg))
         },
-        (Some(x), Some(y)) => if x.len() > 0 && x[0] != 58 {
+        (Some(x), Some(y)) => {
             let (eq, Ghost(we)) = eq_bytes_w(x, y);
             if eq {
-                let (na, Ghost(wn)) = no_at_x(x);
-                (na, Ghost(w + we + wn))
+                let (g, Ghost(wg)) = host_given_x(x);
+                (g, Ghost(w + we + wg))
             } else {
                 (false, Ghost(w + we))
             }
-        } else {
-            (false, Ghost(w))
         },
     }
 }
@@ -2425,6 +2529,7 @@ proof fn lemma_connect_allowed_err_rejects()
     assert(a.drop_last() =~= seq![97u8, 58u8]);
     reveal_with_fuel(trailing_digits, 2);
     assert(trailing_digits(a) == 1);
+    lemma_uri_examples();
 }
 
 /// A CONNECT request's head: the `:authority` value in authority-form, copied.
@@ -2437,7 +2542,7 @@ fn connect_x(av: Option<&[u8]>) -> (r: (Result<RequestHead, u64>, Ghost<nat>))
             Err(c) => c == H3_MESSAGE_ERROR && !(opt_view(av) matches Some(a) && authority_form(a)),
         },
         r.0 matches Err(c) ==> connect_allowed_err(opt_view(av), c),
-        r.1@ <= 4 * olen(opt_view(av)) + 3,
+        r.1@ <= 5 * olen(opt_view(av)) + 4,
 {
     match av {
         Some(auth) => {
@@ -2475,10 +2580,11 @@ fn connect_x(av: Option<&[u8]>) -> (r: (Result<RequestHead, u64>, Ghost<nat>))
 //# 0x3f) followed by the "query" production; see Sections 3.3 and 3.4
 //# of [URI].
 /// The error `request_x` may return, `validate_request`'s requirements restated: H3_MESSAGE_ERROR when `:method` is no
-/// token, `:scheme` is empty, `:path` neither starts with `/` nor is an OPTIONS request's `*`, or the authority is not
+/// token, `:scheme` no scheme, `:path` neither starts with `/` nor is an OPTIONS request's `*`, or the authority is not
 /// acceptable (RFC 9114 §4.3.1, cited at `rfc_validate_request`, `rfc_path_ok` and `authority_ok`). Each is an invalid
 /// value whatever the scheme (§4.1.2, "invalid values for pseudo-header fields"): `:path` is "path-absolute" (RFC 3986
-/// §3.3: it starts with `/`), a method is a `token` (RFC 9110 §9.1) and a scheme starts with a letter (RFC 3986 §3.1).
+/// §3.3: it starts with `/`), a method is a `token` (RFC 9110 §9.1), a scheme is RFC 3986 §3.1's (`rfc_scheme`) and an
+/// authority §3.2's (`rfc_authority`).
 spec fn request_allowed_err(
     meth: Seq<u8>,
     scheme: Seq<u8>,
@@ -2487,7 +2593,28 @@ spec fn request_allowed_err(
     h: Option<Seq<u8>>,
     c: u64,
 ) -> bool {
-    c == H3_MESSAGE_ERROR && !(rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path) && authority_ok(scheme, a, h))
+    c == H3_MESSAGE_ERROR && !(rfc_token(meth) && rfc_scheme(scheme) && rfc_path_ok(meth, path) && authority_ok(scheme, a, h))
+}
+
+/// Values both grammars take, by the automaton.
+pub proof fn lemma_uri_examples()
+    ensures
+        rfc_scheme(lit_https()),
+        rfc_authority(seq![97u8]),
+        rfc_authority(seq![97u8, 58u8]),
+        rfc_authority(seq![97u8, 58u8, 49u8]),
+        rfc_authority(seq![91u8, 58u8, 58u8, 49u8, 93u8, 58u8, 49u8]),
+{
+    theorem_uri(lit_https());
+    theorem_uri(seq![97u8]);
+    theorem_uri(seq![97u8, 58u8]);
+    theorem_uri(seq![97u8, 58u8, 49u8]);
+    theorem_uri(seq![91u8, 58u8, 58u8, 49u8, 93u8, 58u8, 49u8]);
+    assert(uri_scheme(uri_run(lit_https()))) by (compute);
+    assert(uri_authority(uri_run(seq![97u8]))) by (compute);
+    assert(uri_authority(uri_run(seq![97u8, 58u8]))) by (compute);
+    assert(uri_authority(uri_run(seq![97u8, 58u8, 49u8]))) by (compute);
+    assert(uri_authority(uri_run(seq![91u8, 58u8, 58u8, 49u8, 93u8, 58u8, 49u8]))) by (compute);
 }
 
 /// `request_allowed_err` is not vacuous: `GET https /` with `:authority` `a` is never refused, nor is any code but
@@ -2507,6 +2634,19 @@ proof fn lemma_request_allowed_err_rejects()
         // refused whatever the rest is.
         forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, a: Option<Seq<u8>>, h: Option<Seq<u8>>|
             !rfc_token(m) || !rfc_path_ok(m, p) ==> #[trigger] request_allowed_err(m, s, p, a, h, H3_MESSAGE_ERROR),
+        // RFC 3986 §3.1, §3.2: a value that is no scheme or no authority is refused whatever the rest is; `[::1]:1` is never.
+        forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, a: Option<Seq<u8>>, h: Option<Seq<u8>>|
+            !rfc_scheme(s) ==> #[trigger] request_allowed_err(m, s, p, a, h, H3_MESSAGE_ERROR),
+        forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, x: Seq<u8>, h: Option<Seq<u8>>|
+            !rfc_authority(x) ==> #[trigger] request_allowed_err(m, s, p, Some(x), h, H3_MESSAGE_ERROR),
+        !request_allowed_err(
+            seq![71u8, 69u8, 84u8],
+            lit_https(),
+            seq![47u8],
+            Some(seq![91u8, 58u8, 58u8, 49u8, 93u8, 58u8, 49u8]),
+            None,
+            H3_MESSAGE_ERROR,
+        ),
         // RFC 9110 §4.2.1, §4.2.2: an http or https authority with an empty host is refused whatever the rest is.
         forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, x: Seq<u8>, h: Option<Seq<u8>>|
             http_scheme(s) && empty_host(x) ==> #[trigger] request_allowed_err(m, s, p, Some(x), h, H3_MESSAGE_ERROR),
@@ -2516,6 +2656,8 @@ proof fn lemma_request_allowed_err_rejects()
     assert(eq_ci(lit_https(), lit_https()));
     assert(no_at(seq![97u8]));
     assert(no_at(seq![97u8, 58u8]));
+    assert(no_at(seq![91u8, 58u8, 58u8, 49u8, 93u8, 58u8, 49u8]));
+    lemma_uri_examples();
     lemma_token(seq![71u8, 69u8, 84u8]);
     lemma_token(seq![71u8]);
     lemma_token(lit_options());
@@ -2593,7 +2735,7 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
         ({
             let (meth, scheme, path) = (fields@[m as int].value@, fields@[sc as int].value@, fields@[pa as int].value@);
             let (a, h) = (opt_view(av), opt_view(hv));
-            let ok = rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path) && authority_ok(scheme, a, h);
+            let ok = rfc_token(meth) && rfc_scheme(scheme) && rfc_path_ok(meth, path) && authority_ok(scheme, a, h);
             match r.0 {
                 Ok(hd) => ok && hd@ == SpecRequestHead::Request(
                     SpecRequest {
@@ -2632,12 +2774,13 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
     let scheme = fields[sc].value.as_slice();
     let (tok, Ghost(wt)) = token_x(&fields[m].value);
     let (pok, Ghost(wp)) = path_ok_x(&fields[m].value, &fields[pa].value);
-    if !(tok && scheme.len() > 0 && pok) {
-        return (Err(H3_MESSAGE_ERROR), Ghost(wt + wp));
+    let (sok, Ghost(ws)) = scheme_x(scheme);
+    if !(tok && sok && pok) {
+        return (Err(H3_MESSAGE_ERROR), Ghost(wt + wp + ws));
     }
     let (aok, Ghost(wa)) = authority_ok_x(scheme, av, hv);
     if !aok {
-        return (Err(H3_MESSAGE_ERROR), Ghost(wt + wp + wa));
+        return (Err(H3_MESSAGE_ERROR), Ghost(wt + wp + ws + wa));
     }
     let (headers, Ghost(wb)) = build_headers(fields);
     let (method, Ghost(c1)) = copy_bytes(&fields[m].value);
@@ -2646,7 +2789,7 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
     let (path, Ghost(c4)) = copy_bytes(&fields[pa].value);
     (
         Ok(RequestHead::Request(Request { method, scheme: sch, authority, path, headers })),
-        Ghost(wt + wp + wa + wb + c1 + c2 + c3 + c4),
+        Ghost(wt + wp + ws + wa + wb + c1 + c2 + c3 + c4),
     )
 }
 
@@ -3478,11 +3621,11 @@ fn no_at_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     true
 }
 
-fn authority_form_x_b(a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+fn port_form_x_b(a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
         old(bud).n() >= 2 * a@.len() + 2,
     ensures
-        r == authority_form(a@),
+        r == port_form(a@),
         old(bud).n() - final(bud).n() <= 2 * a@.len() + 2,
 {
     let ghost b0 = bud.n();
@@ -3510,40 +3653,121 @@ fn authority_form_x_b(a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     }
 }
 
+/// `uri_x` on the Budget API.
+fn uri_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Uri)
+    requires
+        old(bud).n() >= s@.len() + 1,
+    ensures
+        uri_ok(r, s@),
+        old(bud).n() - final(bud).n() == s@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut u = uri_new();
+    let mut i = 0;
+    assert(s@.take(0) =~= Seq::empty());
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            b0 == old(bud).n(),
+            b0 >= s@.len() + 1,
+            b0 - bud.n() == i + 1,
+            uri_ok(u, s@.take(i as int)),
+        decreases s.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        proof {
+            assert(s@.take(i as int).push(s@[i as int]) =~= s@.take(i + 1));
+        }
+        uri_push(&mut u, s[i], Ghost(s@.take(i as int)));
+        i += 1;
+    }
+    assert(s@.take(s@.len() as int) =~= s@);
+    u
+}
+
+fn authority_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= s@.len() + 1,
+    ensures
+        r == rfc_authority(s@),
+        old(bud).n() - final(bud).n() == s@.len() + 1,
+{
+    let u = uri_x_b(s, Tracked(bud));
+    uri_is_authority(&u, Ghost(s@))
+}
+
+fn scheme_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= s@.len() + 1,
+    ensures
+        r == rfc_scheme(s@),
+        old(bud).n() - final(bud).n() == s@.len() + 1,
+{
+    let u = uri_x_b(s, Tracked(bud));
+    uri_is_scheme(&u, Ghost(s@))
+}
+
+fn authority_form_x_b(a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 3 * a@.len() + 3,
+    ensures
+        r == authority_form(a@),
+        old(bud).n() - final(bud).n() <= 3 * a@.len() + 3,
+{
+    if port_form_x_b(a, Tracked(bud)) {
+        authority_x_b(a, Tracked(bud))
+    } else {
+        false
+    }
+}
+
+fn host_given_x_b(x: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 2 * x@.len() + 2,
+    ensures
+        r == host_given(x@),
+        old(bud).n() - final(bud).n() <= 2 * x@.len() + 2,
+{
+    if x.len() > 0 && x[0] != 58 {
+        if no_at_x_b(x, Tracked(bud)) {
+            authority_x_b(x, Tracked(bud))
+        } else {
+            false
+        }
+    } else {
+        false
+    }
+}
+
 fn authority_ok_x_b(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
-        old(bud).n() >= 2 * olen(opt_view(a)) + olen(opt_view(h)) + 24,
+        old(bud).n() >= 3 * omax(a, h) + 26,
     ensures
         r == authority_ok(scheme@, opt_view(a), opt_view(h)),
-        old(bud).n() - final(bud).n() <= 2 * olen(opt_view(a)) + olen(opt_view(h)) + 24,
+        old(bud).n() - final(bud).n() <= 3 * omax(a, h) + 26,
 {
+    hide(host_given);
     tick(Tracked(bud), 9);
     let e1 = eq_ci_x_b(scheme, &x_http(), Tracked(bud));
     let e2 = eq_ci_x_b(scheme, &x_https(), Tracked(bud));
     if !(e1 || e2) {
-        return true;
+        return match a {
+            Some(x) => authority_x_b(x, Tracked(bud)),
+            None => true,
+        };
     }
     match (a, h) {
         (None, None) => false,
-        (Some(x), None) => if x.len() > 0 && x[0] != 58 {
-            no_at_x_b(x, Tracked(bud))
-        } else {
-            false
-        },
-        (None, Some(y)) => if y.len() > 0 && y[0] != 58 {
-            no_at_x_b(y, Tracked(bud))
-        } else {
-            false
-        },
-        (Some(x), Some(y)) => if x.len() > 0 && x[0] != 58 {
+        (Some(x), None) => host_given_x_b(x, Tracked(bud)),
+        (None, Some(y)) => host_given_x_b(y, Tracked(bud)),
+        (Some(x), Some(y)) => {
             let eq = eq_bytes_w_b(x, y, Tracked(bud));
             if eq {
-                no_at_x_b(x, Tracked(bud))
+                host_given_x_b(x, Tracked(bud))
             } else {
                 false
             }
-        } else {
-            false
         },
     }
 }
@@ -3756,7 +3980,7 @@ pub fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>)
 /// `connect_x` on the Budget API.
 fn connect_x_b(av: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<RequestHead, u64>)
     requires
-        old(bud).n() >= 4 * olen(opt_view(av)) + 3,
+        old(bud).n() >= 5 * olen(opt_view(av)) + 4,
     ensures
         match r {
             Ok(h) => opt_view(av) matches Some(a) && authority_form(a) && h@ == SpecRequestHead::Connect {
@@ -3765,7 +3989,7 @@ fn connect_x_b(av: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: Res
             Err(c) => c == H3_MESSAGE_ERROR && !(opt_view(av) matches Some(a) && authority_form(a)),
         },
         r matches Err(c) ==> connect_allowed_err(opt_view(av), c),
-        old(bud).n() - final(bud).n() <= 4 * olen(opt_view(av)) + 3,
+        old(bud).n() - final(bud).n() <= 5 * olen(opt_view(av)) + 4,
 {
     match av {
         Some(auth) => {
@@ -3865,7 +4089,7 @@ fn request_x_b(
         ({
             let (meth, scheme, path) = (fields@[m as int].value@, fields@[sc as int].value@, fields@[pa as int].value@);
             let (a, h) = (opt_view(av), opt_view(hv));
-            let ok = rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path) && authority_ok(scheme, a, h);
+            let ok = rfc_token(meth) && rfc_scheme(scheme) && rfc_path_ok(meth, path) && authority_ok(scheme, a, h);
             match r {
                 Ok(hd) => ok && hd@ == SpecRequestHead::Request(
                     SpecRequest {
@@ -3904,7 +4128,8 @@ fn request_x_b(
     let scheme = fields[sc].value.as_slice();
     let tok = token_x_b(&fields[m].value, Tracked(bud));
     let pok = path_ok_x_b(&fields[m].value, &fields[pa].value, Tracked(bud));
-    if !(tok && scheme.len() > 0 && pok) {
+    let sok = scheme_x_b(scheme, Tracked(bud));
+    if !(tok && sok && pok) {
         return Err(H3_MESSAGE_ERROR);
     }
     let aok = authority_ok_x_b(scheme, av, hv, Tracked(bud));

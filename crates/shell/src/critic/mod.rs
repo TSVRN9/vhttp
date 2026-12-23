@@ -124,7 +124,7 @@ pub proof fn lemma_open_findings(
         0 <= i < g.len() ==> #[trigger] silent::unheard(v, g, i) {
         let _ = silent::lemma_stop_dead(v, run, units, g);
     }
-    if d.len() == crate::io::RAND_POOL {
+    if d.len() == crate::io::RAND_DRAW {
         runs::lemma_good_vn(cfg, now, d, from, true);
     }
     master_runs::lemma_master_good_vn(cfg, now, d, from, true);
@@ -176,7 +176,6 @@ proof fn lemma_open_slot_findings(
     }
     if conns::open_slot(s, c) {
         let q = s.slots[c].q;
-        conns::lemma_transmit_sends_nothing(s, c, now);
         if receive_step(q, d, path, now, rnd, new, ev) && new.v_conn_spec().v_phase_spec() is Open {
             keys::lemma_receive_any_tls(q, d, path, now, rnd, new, ev, q.tls, new.keys);
             if receive_mid_kp(q, d, path, now, rnd, new, ev, mids.0, mids.1, mids.2, mids.3, mids.4) && mids.4.kp is None

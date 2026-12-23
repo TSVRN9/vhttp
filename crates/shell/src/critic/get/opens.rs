@@ -364,8 +364,8 @@ proof fn lemma_issued_first(r: Run)
     lemma_event(r);
     lemma_turns(r);
     assert(cand_off(0) == 0);
-    assert(l.tokens.contains_key(0) && l.tokens[0] == (2int, 8int));
-    assert(drawn_at(hist(r), hist(r).len() as int, Use::Id, our_cid(r), l.tokens[0].0, 0));
+    assert(l.tokens.contains_key(0) && l.tokens[0] == (2int, crate::io::RAND_POOL + 8));
+    crate::critic::hello::lemma_drawn_two(hist(r), hist(r).len() as int, Use::Id, r.pool1, l.tokens[0].0, 0);
 }
 
 /// It may be taken.

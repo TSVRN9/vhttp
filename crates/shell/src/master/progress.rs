@@ -529,16 +529,31 @@ pub open spec fn gone_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
 pub open spec fn id_known(h: Seq<Ev>, ls: Seq<Life>, at: int, x: Seq<u8>) -> bool {
     ||| was_drawn(h, tick_of(h, at), Use::Id, x)
     ||| exists|j: int| 0 <= j < ls.len() && until_tick(#[trigger] ls[j], tick_of(h, at)) is Some && ls[j].odcid == x
-    ||| at + 1 < h.len() && h[at + 1] is Recv && (initial_of(ev_data(h[at + 1])) matches Some((dcid, _, _)) && dcid == x)
+    ||| exists|q: int| #[trigger] brings(h, q, x) && tick_of(h, q) == tick_of(h, at)
 }
 
-/// The pool `h[at]` drew held too few fresh connection IDs (`starved`): more than `DRAW_K` of its 8-byte draws were known
+/// The datagram `h[q]` is a client's first, to the connection ID `x`.
+pub open spec fn brings(h: Seq<Ev>, q: int, x: Seq<u8>) -> bool {
+    0 <= q < h.len() && h[q] is Recv && (initial_of(ev_data(h[q])) matches Some((dcid, _, _)) && dcid == x)
+}
+
+/// Pool `p` of the draw `h[at]` held too few fresh connection IDs (`starved`): more than `DRAW_K` of its 8-byte draws were known
 /// already or equal one another.
-pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
-    h[at] matches Ev::Rand { bytes } && vstd::set_lib::set_int_range(0, n_cands()).filter(
-        |c: int| id_known(h, ls, at, cand(bytes, c)) || exists|c2: int|
-            0 <= c2 < n_cands() && c2 != c && #[trigger] cand(bytes, c2) == cand(bytes, c),
+#[verifier::opaque]
+pub open spec fn few_fresh(h: Seq<Ev>, ls: Seq<Life>, at: int, p: Seq<u8>) -> bool {
+    vstd::set_lib::set_int_range(0, n_cands()).filter(
+        |c: int| id_known(h, ls, at, cand(p, c)) || exists|c2: int|
+            0 <= c2 < n_cands() && c2 != c && #[trigger] cand(p, c2) == cand(p, c),
     ).len() > DRAW_K
+}
+
+/// The turn's draw `h[at]` left its timer or its work without connection IDs: one of the two pools held too few fresh ones, or
+/// both held the same.
+pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    h[at] matches Ev::Rand { bytes } && {
+        let (p, q) = (crate::io::first_of(bytes), crate::io::second_of(bytes));
+        few_fresh(h, ls, at, p) || few_fresh(h, ls, at, q) || pools_clash(p, q)
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.5

@@ -952,10 +952,10 @@ proof fn lemma_fresh(r: Run)
     lemma_event(r);
     lemma_turns(r);
     assert(cand_off(0) == 0);
-    assert(drawn_at(hist(r), 4, Use::Id, our_cid(r), 2, 0));
+    crate::critic::hello::lemma_drawn_two(hist(r), 4, Use::Id, r.pool1, 2, 0);
     assert(cand_off(1) == 24 && range_off(1) == 24);
-    assert(drawn_at(hist(r), 8, Use::Id, spare_cid(r), 2, 24));
-    assert(drawn_at(hist(r), 8, Use::Token, r.pool1.subrange(32, 48), 2, 32));
+    crate::critic::hello::lemma_drawn_two(hist(r), 8, Use::Id, r.pool1, 2, 24);
+    crate::critic::hello::lemma_drawn_two(hist(r), 8, Use::Token, r.pool1, 2, 32);
 }
 
 /// The keys our packet of kind `k` is protected with.
@@ -1221,6 +1221,59 @@ proof fn lemma_sent_hello(r: Run)
     lemma_is_sent(r, 2);
 }
 
+proof fn lemma_packet_done(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+        shapes_good(r),
+    ensures
+        pkt_fine(hist(r), r.cfg, life(r), upto(r, 6), when(r, 6), r.from, just(o_done(r)), act(r, 6)->Sent_gens, 0),
+{
+    let (q, gens) = (o_done(r), act(r, 6)->Sent_gens);
+    lemma_protectable(r);
+    lemma_frames_done(r);
+    lemma_done_shape(r);
+    lemma_one_packet(r, 6, q, gens);
+}
+
+/// `lemma_may_send` for a datagram of one 1-RTT packet.
+proof fn lemma_one_packet(r: Run, n: nat, q: SpecOutPacket, gens: Seq<nat>)
+    requires
+        sending(n),
+        good_run(r),
+        bytes_good(r),
+        gens.len() == 1 && gens[0] == 0,
+        protect_ok(q),
+        q.kind is OneRtt,
+        q.dcid == Seq::<u8>::empty(),
+        q.pn_len == 4 && forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is RetireConnectionId),
+        numbered(n, q),
+        frames_fine(hist(r), r.cfg, life(r), upto(r, n), when(r, n), r.from, just(q), 0),
+    ensures
+        pkt_fine(hist(r), r.cfg, life(r), upto(r, n), when(r, n), r.from, just(q), gens, 0),
+{
+    assert(just(q)[0] == q);
+    lemma_may_send(r, n, just(q), gens, 0);
+}
+
+/// What `lemma_one_packet` asks of the packet itself.
+proof fn lemma_done_shape(r: Run)
+    ensures
+        ({
+            let (q, gens) = (o_done(r), act(r, 6)->Sent_gens);
+            &&& gens.len() == 1 && gens[0] == 0
+            &&& q.kind is OneRtt
+            &&& q.dcid == Seq::<u8>::empty()
+            &&& q.pn_len == 4 && forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is RetireConnectionId)
+            &&& numbered(6, q)
+        }),
+{
+    let fs = o_done(r).frames;
+    assert forall|i: int| 0 <= i < fs.len() implies !((#[trigger] fs[i]) is RetireConnectionId) by {
+        assert(i == 0 || i == 1 || i == 2);
+    }
+}
+
 proof fn lemma_fits_done(r: Run)
     requires
         good_run(r),
@@ -1229,12 +1282,8 @@ proof fn lemma_fits_done(r: Run)
     ensures
         fits(hist(r), r.cfg, life(r), upto(r, 6), when(r, 6), r.from, act(r, 6)->Sent_ps, act(r, 6)->Sent_gens),
 {
-    let gens = act(r, 6)->Sent_gens;
-    let ps = act(r, 6)->Sent_ps;
-    lemma_protectable(r);
-    lemma_frames_done(r);
-    lemma_may_send(r, 6, ps, gens, 0);
-    lemma_fits(hist(r), r.cfg, life(r), upto(r, 6), when(r, 6), r.from, ps, gens);
+    lemma_packet_done(r);
+    lemma_fits(hist(r), r.cfg, life(r), upto(r, 6), when(r, 6), r.from, act(r, 6)->Sent_ps, act(r, 6)->Sent_gens);
 }
 
 proof fn lemma_sent_done(r: Run)
@@ -1257,6 +1306,38 @@ proof fn lemma_sent_done(r: Run)
     lemma_is_sent(r, 6);
 }
 
+proof fn lemma_packet_resp(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+        shapes_good(r),
+    ensures
+        pkt_fine(hist(r), r.cfg, life(r), upto(r, 13), when(r, 13), r.from, just(o_resp(r)), act(r, 13)->Sent_gens, 0),
+{
+    lemma_protectable(r);
+    lemma_frames_resp(r);
+    lemma_resp_shape(r);
+    lemma_one_packet(r, 13, o_resp(r), act(r, 13)->Sent_gens);
+}
+
+/// What `lemma_one_packet` asks of the response's packet itself.
+proof fn lemma_resp_shape(r: Run)
+    ensures
+        ({
+            let (q, gens) = (o_resp(r), act(r, 13)->Sent_gens);
+            &&& gens.len() == 1 && gens[0] == 0
+            &&& q.kind is OneRtt
+            &&& q.dcid == Seq::<u8>::empty()
+            &&& q.pn_len == 4 && forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is RetireConnectionId)
+            &&& numbered(13, q)
+        }),
+{
+    let fs = o_resp(r).frames;
+    assert forall|i: int| 0 <= i < fs.len() implies !((#[trigger] fs[i]) is RetireConnectionId) by {
+        assert(i == 0 || i == 1);
+    }
+}
+
 proof fn lemma_fits_resp(r: Run)
     requires
         good_run(r),
@@ -1265,12 +1346,8 @@ proof fn lemma_fits_resp(r: Run)
     ensures
         fits(hist(r), r.cfg, life(r), upto(r, 13), when(r, 13), r.from, act(r, 13)->Sent_ps, act(r, 13)->Sent_gens),
 {
-    let gens = act(r, 13)->Sent_gens;
-    let ps = act(r, 13)->Sent_ps;
-    lemma_protectable(r);
-    lemma_frames_resp(r);
-    lemma_may_send(r, 13, ps, gens, 0);
-    lemma_fits(hist(r), r.cfg, life(r), upto(r, 13), when(r, 13), r.from, ps, gens);
+    lemma_packet_resp(r);
+    lemma_fits(hist(r), r.cfg, life(r), upto(r, 13), when(r, 13), r.from, act(r, 13)->Sent_ps, act(r, 13)->Sent_gens);
 }
 
 proof fn lemma_sent_resp(r: Run)

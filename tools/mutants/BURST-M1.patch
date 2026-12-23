@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 56b5c2211..cf9268e82 100644
+index 3e62ac913..f388fee20 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2062,7 +2062,6 @@ impl Connection {
+@@ -2076,7 +2076,6 @@ impl Connection {
          let ghost s00 = *self;
          self.record_packet(k, pn, eliciting, now, Tracked(bud));
          let ghost s01 = *self;

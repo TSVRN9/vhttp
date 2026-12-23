@@ -51,8 +51,10 @@ pub proof fn lemma_tls(r: Run, n: nat)
         lemma_tls(r, m);
         lemma_event(r);
         lemma_each(m as int);
-        assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
         reveal(tls_good);
+        crate::critic::hello::lemma_two_pools(r.pool1);
+        crate::critic::hello::lemma_two_pools(r.pool2);
+        assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
     }
 }
 

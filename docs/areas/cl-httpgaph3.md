@@ -29,8 +29,7 @@ the RFCs, with none of their MUSTs left open.
 2. rfcgap-settings-wait (RFC 9114 §7.2.4.2): session halfrtt's branch has it.
 3. cat-C11 and tr-51: their h3 parts are done; what is left of the rows belongs to quic and tls.
 
-Waiting for a ruling: rfcgap-authority-chars (an `:authority` or `:scheme` RFC 3986 does not allow is accepted). Refusing
-it adds to `request_allowed_err`, which needs the owner's word.
+Done on phase-cl-theorem, after the owner's ruling: rfcgap-authority-chars (`h3::uri`).
 
 By design, not a gap: h3 cannot make its caller finish a response, so `send_response` gives FIN exactly when `fin` says so;
 that the shell always passes it (RFC 9114 §4.1: the server MUST close the stream after a final response) is the shell's.

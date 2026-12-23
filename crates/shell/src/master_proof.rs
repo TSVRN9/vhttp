@@ -343,7 +343,7 @@ proof fn lemma_initial_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
         one_answer(old.hist.push(Ev::Recv { now, from, bytes: d }), new.hist, now),
 {
     hide(admitted_ok);
-    hide(rnd_drawn);
+    hide(drew_at);
 }
 
 proof fn lemma_datagram_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
@@ -419,7 +419,7 @@ proof fn lemma_clocked_unit(old: SpecServer, u: Unit, new: SpecServer)
         clocked(new.hist, new.last_now),
 {
     hide(admitted_ok);
-    hide(rnd_drawn);
+    hide(drew_at);
     hide(dispatch_ok);
     hide(sends_chain);
     if !(u is Observe) {

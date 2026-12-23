@@ -162,6 +162,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             // H34F-R7: the streams go only with a matching token, which leaves Open.
             final(self).streams is None && old(self).reset_matches(tail@) || final(self).streams == old(self).streams,
+            Connection::ended_less(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {
@@ -175,6 +176,9 @@ impl Connection {
             proof {
                 Connection::lemma_streams_conn(cs, *self);
             }
+        }
+        proof {
+            Connection::lemma_retired_same(*old(self), *self);
         }
     }
 }

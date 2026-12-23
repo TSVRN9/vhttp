@@ -405,7 +405,8 @@ impl Connection {
         let u = Connection::unpolled(m);
         assert(Connection::tx_ended(o, u)) by {
             reveal(Connection::pn_out);
-            Connection::lemma_unpolled_ended(m, m);
+            Connection::lemma_retired_same(m, u);
+            assert forall|k: PacketKind| #[trigger] u.crypto_held(k) == m.crypto_held(k) by {}
             assert forall|k: PacketKind| #[trigger] u.live(k) == m.live(k) && u.pn_spent(k) == m.pn_spent(k) by {}
             assert forall|k: PacketKind| #[trigger] m.live(k) == u.live(k) && u.pn_spent(k) == m.pn_spent(k) by {}
         }

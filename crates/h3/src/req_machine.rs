@@ -7,6 +7,8 @@
 use crate::codes::H3_MESSAGE_ERROR;
 #[allow(unused_imports)]
 use crate::message::*;
+#[allow(unused_imports)]
+use crate::uri::*;
 use vstd::prelude::*;
 
 verus! {
@@ -261,7 +263,7 @@ pub proof fn theorem_value(q: Seq<u8>)
     lemma_value_inv(q);
 }
 
-/// An authority: `no_at`, and `authority_form` by the run of trailing digits and the byte before it.
+/// An authority: `no_at`, and `port_form` by the run of trailing digits and the byte before it.
 pub struct AfS {
     pub n: nat,
     pub d: nat,
@@ -342,7 +344,7 @@ pub proof fn lemma_af_inv(q: Seq<u8>)
 pub proof fn theorem_af(q: Seq<u8>)
     ensures
         af_no_at(af_run(af_init(), q)) == no_at(q),
-        af_form(af_run(af_init(), q)) == authority_form(q),
+        af_form(af_run(af_init(), q)) == port_form(q),
 {
     lemma_af_inv(q);
 }
@@ -642,7 +644,7 @@ pub open spec fn val_result(s: ValS) -> Result<SpecRequestHead, u64> {
                 }
             } else {
                 match (s.scheme, s.path) {
-                    (Some(scheme), Some(path)) => if rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path)
+                    (Some(scheme), Some(path)) => if rfc_token(meth) && rfc_scheme(scheme) && rfc_path_ok(meth, path)
                         && authority_ok(scheme, s.authority, s.host) {
                         Ok(
                             SpecRequestHead::Request(

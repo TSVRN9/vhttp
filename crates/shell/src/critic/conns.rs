@@ -19,11 +19,15 @@ use quic::h3_server_api::{h3s_held_at, h3s_held_ok};
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
+use quic::datagram::PathId;
+#[cfg(verus_keep_ghost)]
 use quic::route::{ConnId, SpecRoute, MAX_CONNS};
 #[cfg(verus_keep_ghost)]
 use quictls::api::{qs_inv, qs_reset_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::{kp_synced, sec_synced};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::transmit_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
@@ -100,24 +104,42 @@ pub proof fn lemma_reset_swaps_keys(
     let tail = d.subrange(d.len() - 16, d.len() as int);
     let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q, r, tail, now, Seq::empty(), ev)
         && qs_reset_step(q, tail, now, r, ev);
-    assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q, r2, tail, now, Seq::empty(), ev));
+    assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q, r2, tail, now, Seq::empty(), ev)) by {
+        reveal(quictls::api_spec::qs_ensures::qs_left_kept);
+    }
     assert(qs_reset_step(q, tail, now, r2, ev)) by {
         reveal(qs_reset_step);
     }
     assert(units_frame(s, swapped(t, c, r2), Some(c)));
 }
 
-/// MC-15: nor is a connection's transmit unit held to anything: it may end before it starts, whatever the connection
-/// owes (ACKs, handshake flight, a response), without the poll that would say so (`polled_out` is not in `unit_step`).
-pub proof fn lemma_transmit_sends_nothing(s: SpecServer, c: ConnId, now: u64)
+/// After a transmit call that returned no datagram no ACK is due.
+proof fn lemma_dry_acks(a: SpecQuicServer, now: u64, b: SpecQuicServer)
     requires
-        open_slot(s, c),
+        transmit_step(a, now, b, None, Seq::empty()),
     ensures
-        unit_ok(s, Unit::Transmit { slot: c, now }, s),
+        b.v_conn_spec().v_acks_later(now),
 {
-    let q = s.slots[c].q;
-    assert(sends_chain(s, c, now, s, seq![q, q], Seq::empty()));
-    assert(s.hist.take(s.hist.len() as int) =~= s.hist);
+    reveal(transmit_step);
+    reveal(quictls::api_spec::qs_kp::qs_tx_kp);
+}
+
+/// MC-15 (fixed: `sends_chain` ends in a call that returned no datagram): a transmit unit that sends nothing while an ACK is due.
+pub proof fn lemma_transmit_sends_nothing_rejects(s: SpecServer, c: ConnId, now: u64)
+    requires
+        !s.slots[c].q.v_conn_spec().v_acks_later(now),
+    ensures
+        !unit_ok(s, Unit::Transmit { slot: c, now }, s),
+{
+    if sent_ok(s, c, now, s) {
+        assert forall|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| !(#[trigger] sends_chain(s, c, now, s, chain, paths)) by {
+            if sends_chain(s, c, now, s, chain, paths) {
+                assert(chain[1int] == s.slots[c].q);
+                assert(transmit_step(chain[0], now, chain[1int], None, Seq::empty()));
+                lemma_dry_acks(chain[0], now, chain[1int]);
+            }
+        }
+    }
 }
 
 } // verus!

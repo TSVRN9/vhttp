@@ -150,13 +150,43 @@ pub proof fn lemma_token_kept(p2: Seq<u8>, p: Seq<u8>, j: int)
     assert(p2.subrange(o + 8, o + 24) =~= p.subrange(o + 8, o + 24));
 }
 
-/// Range `j` of the pool a turn drew, its ID redrawn or not, is an ID and a token drawn.
-#[verifier::spinoff_prover]
-proof fn lemma_range_drawn(h: Seq<Ev>, p: Seq<u8>, p2: Seq<u8>, j: int)
+/// Where the pools of a draw start in its bytes.
+pub open spec fn half_off(first: bool) -> int {
+    if first {
+        0
+    } else {
+        RAND_POOL as int
+    }
+}
+
+/// The turn's draw comes after a clock read, and its pools are its bytes.
+pub proof fn lemma_half(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>)
     requires
-        h[0] is Start,
-        clock_read(h),
-        pool_drawn(h, p),
+        h.len() > 0 && h[0] is Start,
+        half_at(h, q, first, p),
+    ensures
+        0 <= q < h.len(),
+        tick_of(h, q) > 0,
+        p.len() == RAND_POOL && ev_rand(h[q]).len() == 2 * RAND_POOL,
+        forall|a: int, b: int| 0 <= a <= b <= RAND_POOL ==> #[trigger] p.subrange(a, b) == ev_rand(h[q]).subrange(half_off(first) + a, half_off(first) + b),
+{
+    let i = choose|i: int| 0 <= i < h.take(q).len() && #[trigger] h.take(q)[i] is Clock;
+    assert(h[i] is Clock);
+    lemma_tick_pos(h, q, i);
+    assert forall|a: int, b: int| 0 <= a <= b <= RAND_POOL implies #[trigger] p.subrange(a, b) == ev_rand(h[q]).subrange(
+        half_off(first) + a,
+        half_off(first) + b,
+    ) by {
+        assert(p.subrange(a, b) =~= ev_rand(h[q]).subrange(half_off(first) + a, half_off(first) + b));
+    }
+}
+
+/// Range `j` of a pool a turn drew, its ID redrawn or not, is an ID and a token drawn.
+#[verifier::spinoff_prover]
+proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: Seq<u8>, j: int)
+    requires
+        h.len() > 0 && h[0] is Start,
+        half_at(h, q, first, p),
         drawn_pool(p2, p),
         0 <= j < N_RANGES,
     ensures
@@ -164,57 +194,101 @@ proof fn lemma_range_drawn(h: Seq<Ev>, p: Seq<u8>, p2: Seq<u8>, j: int)
         id_drawn(h, h.len() as int, p2.subrange(range_off(j), range_off(j) + 24)),
 {
     reveal(id_drawn);
-    let q = h.len() - 1;
     let o = range_off(j);
+    let z = half_off(first);
     lemma_token_kept(p2, p, j);
+    lemma_half(h, q, first, p);
     let x = p2.subrange(o, o + 24);
-    assert(tick_of(h, q) > 0) by {
-        let i = choose|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock;
-        lemma_tick_pos(h, q, i);
-    }
     assert(x.subrange(0, 8) =~= cand(p2, j));
     assert(spared(p, j, cand(p2, j)));
     let c = choose|c: int| (c == j || N_RANGES <= c < n_cands()) && #[trigger] cand(p, c) == cand(p2, j);
     assert(0 <= cand_off(c) && cand_off(c) + 8 <= RAND_POOL);
-    assert(spot(Use::Id, cand_off(c)));
-    assert(drawn_at(h, h.len() as int, Use::Id, x.subrange(0, 8), q, cand_off(c)));
+    assert(pool_spot(Use::Id, cand_off(c)));
+    assert(drawn_at(h, h.len() as int, Use::Id, x.subrange(0, 8), q, z + cand_off(c)));
     assert(x.subrange(8, 24) =~= p2.subrange(o + 8, o + 24));
-    assert(spot(Use::Token, o + 8));
-    assert(drawn_at(h, h.len() as int, Use::Token, x.subrange(8, 24), q, o + 8));
+    assert(pool_spot(Use::Token, o + 8));
+    assert(drawn_at(h, h.len() as int, Use::Token, x.subrange(8, 24), q, z + o + 8));
 }
 
-/// What a unit's random input lets a connection issue was drawn.
+/// What the work's random input lets a connection issue was drawn.
 #[verifier::spinoff_prover]
-proof fn lemma_rnd_ids(h: Seq<Ev>, rnd: SpecRand)
+proof fn lemma_rnd_ids(h: Seq<Ev>, rnd: SpecRand, at: (int, int))
     requires
-        h[0] is Start,
-        clock_read(h),
-        rnd_drawn(h, rnd),
+        h.len() > 0 && h[0] is Start,
+        work_drew(h, at.0, rnd),
     ensures
         forall|x: Seq<u8>| #[trigger] qs_rand_cids(rnd).contains(x) ==> id_drawn(h, h.len() as int, x),
-        forall|x: Seq<u8>| #[trigger] rand_cids(rnd.conn).contains(x) ==> id_drawn(h, h.len() as int, x),
 {
-    let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| pool_drawn(h, p) && #[trigger] drawn_pool(p2, p) && rnd == rand_of(p2);
+    let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, at.0, false, p) && #[trigger] drawn_pool(p2, p) && rnd == rand_of(p2);
     let k = qs_rand_cids(rnd);
     assert forall|j: int| 0 <= j < 12 implies id_drawn(h, h.len() as int, #[trigger] k[j]) by {
-        lemma_range_drawn(h, p, p2, j);
-        let part = p2.subrange(RAND_LEN * (j / 4), RAND_LEN * (j / 4) + RAND_LEN);
-        let m = j % 4;
-        assert(k[j] == part.subrange(24 * m, 24 * m + 24)) by {
-            if j < 4 {
-                assert(k[j] == rand_cids(rnd.conn)[j]);
-            } else if j < 8 {
-                assert(k[j] == rand_cids(rnd.refeed)[j - 4]);
-            } else {
-                assert(k[j] == rand_cids(rnd.complete)[j - 8]);
-            }
+        lemma_range_drawn(h, at.0, false, p, p2, j);
+        lemma_work_cid(p2, j);
+    }
+}
+
+/// The draw of connection ID `j` among those of the work's random input.
+pub proof fn lemma_work_cid(p2: Seq<u8>, j: int)
+    requires
+        p2.len() == RAND_POOL,
+        0 <= j < 12,
+    ensures
+        qs_rand_cids(rand_of(p2)).len() == 12,
+        qs_rand_cids(rand_of(p2))[j] == p2.subrange(range_off(j), range_off(j) + 24),
+{
+    let rnd = rand_of(p2);
+    let k = qs_rand_cids(rnd);
+    let part = p2.subrange(RAND_LEN * (j / 4), RAND_LEN * (j / 4) + RAND_LEN);
+    let m = j % 4;
+    assert(k[j] == part.subrange(24 * m, 24 * m + 24)) by {
+        if j < 4 {
+            assert(k[j] == rand_cids(rnd.conn)[j]);
+        } else if j < 8 {
+            assert(k[j] == rand_cids(rnd.refeed)[j - 4]);
+        } else {
+            assert(k[j] == rand_cids(rnd.complete)[j - 8]);
         }
-        assert(k[j] =~= p2.subrange(range_off(j), range_off(j) + 24));
     }
-    assert forall|x: Seq<u8>| #[trigger] rand_cids(rnd.conn).contains(x) implies id_drawn(h, h.len() as int, x) by {
-        let i = choose|i: int| 0 <= i < 4 && rand_cids(rnd.conn)[i] == x;
-        assert(k[i] == x);
+    assert(k[j] =~= p2.subrange(range_off(j), range_off(j) + 24));
+}
+
+/// The same of a timer's, `again` or not.
+pub proof fn lemma_timer_cid(p2: Seq<u8>, again: bool, j: int)
+    requires
+        p2.len() == RAND_POOL,
+        0 <= j < 4,
+    ensures
+        ({
+            let o = if again { RAND_LEN as int } else { 0 };
+            let r = if again { j + 4 } else { j };
+            let k = rand_cids(p2.subrange(o, o + RAND_LEN));
+            k.len() == 4 && k[j] == p2.subrange(range_off(r), range_off(r) + 24)
+        }),
+{
+    let o = if again { RAND_LEN as int } else { 0 };
+    let r = if again { j + 4 } else { j };
+    let c = p2.subrange(o, o + RAND_LEN);
+    assert(range_off(r) == o + 24 * j);
+    assert(rand_cids(c)[j] =~= p2.subrange(range_off(r), range_off(r) + 24));
+}
+
+/// What a timer's random input lets a connection issue was drawn.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_ids(h: Seq<Ev>, conn: Seq<u8>, at: (int, int))
+    requires
+        h.len() > 0 && h[0] is Start,
+        timer_drew(h, at.0, at.1 == 2, conn),
+    ensures
+        forall|x: Seq<u8>| #[trigger] rand_cids(conn).contains(x) ==> id_drawn(h, h.len() as int, x),
+{
+    let again = at.1 == 2;
+    let o = if again { RAND_LEN as int } else { 0 };
+    let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, at.0, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(o, o + RAND_LEN);
+    assert forall|j: int| 0 <= j < 4 implies id_drawn(h, h.len() as int, #[trigger] rand_cids(conn)[j]) by {
+        lemma_range_drawn(h, at.0, true, p, p2, if again { j + 4 } else { j });
+        lemma_timer_cid(p2, again, j);
     }
+    lemma_timer_cid(p2, again, 0);
 }
 
 /// A connection that issued draws `ks` only.
@@ -382,13 +456,13 @@ proof fn lemma_slots_same(old: SpecServer, new: SpecServer)
 
 /// A slot made.
 #[verifier::spinoff_prover]
-proof fn lemma_born_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+proof fn lemma_born_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: (int, int))
     requires
         slots_drawn(old),
         accepted(old, d, from, now, rnd, new),
         old.hist.is_prefix_of(new.hist),
-        clock_read(old.hist),
-        rnd_drawn(old.hist, rnd),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        work_drew(old.hist, at.0, rnd),
     ensures
         slots_drawn(new),
 {
@@ -397,7 +471,7 @@ proof fn lemma_born_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
             && units_frame(old, new, Some(c));
     let q = new.slots[c].q;
     lemma_drew_accept(d, 0, now, rnd, tp, q, ev);
-    lemma_rnd_ids(old.hist, rnd);
+    lemma_rnd_ids(old.hist, rnd, at);
     let (h, h2) = (old.hist, new.hist);
     assert forall|i: int| 0 <= i < draws_of(q).len() implies id_drawn(h, h.len() as int, #[trigger] draws_of(q)[i]) by {
         assert(qs_rand_cids(rnd).contains(draws_of(q)[i]));
@@ -408,13 +482,13 @@ proof fn lemma_born_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
 
 /// A datagram unit.
 #[verifier::spinoff_prover]
-proof fn lemma_datagram_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+proof fn lemma_datagram_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: (int, int))
     requires
         slots_drawn(old),
         dispatch_ok(old, d, from, now, rnd, new),
         old.hist.is_prefix_of(new.hist),
-        clock_read(old.hist),
-        rnd_drawn(old.hist, rnd),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        work_drew(old.hist, at.0, rnd),
     ensures
         slots_drawn(new),
 {
@@ -423,7 +497,7 @@ proof fn lemma_datagram_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
             lemma_drew(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0));
-            lemma_rnd_ids(old.hist, rnd);
+            lemma_rnd_ids(old.hist, rnd, at);
             lemma_conn_drew(old.hist, new.hist, old.slots[c].q, new.slots[c].q, qs_rand_cids(rnd));
             lemma_slots_frame(old, new, c);
         },
@@ -442,7 +516,7 @@ proof fn lemma_datagram_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
             lemma_slots_frame(old, new, c);
         },
         SpecRoute::NewInitial => if accepted(old, d, from, now, rnd, new) {
-            lemma_born_drawn(old, d, from, now, rnd, new);
+            lemma_born_drawn(old, d, from, now, rnd, new, at);
         } else {
             lemma_slots_same(old, new);
         },
@@ -477,17 +551,19 @@ pub proof fn lemma_slots_drawn(old: SpecServer, u: Unit, new: SpecServer)
         unit_ok(old, u, new),
         unit_turn(old, u),
         old.hist.is_prefix_of(new.hist),
+        old.hist.len() > 0 && old.hist[0] is Start,
     ensures
         slots_drawn(new),
 {
+    let at = choose|at: (int, int)| #[trigger] drew_at(old.hist, u, at);
     match u {
-        Unit::Datagram { d, from, now, rnd } => lemma_datagram_drawn(old, d, from, now, rnd, new),
+        Unit::Datagram { d, from, now, rnd } => lemma_datagram_drawn(old, d, from, now, rnd, new, at),
         Unit::Timer { now, rnd } => {
             let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
                     old.slots[c].q, now, rnd.conn, new.slots[c].q, ev) && units_frame(old, new, Some(c));
             lemma_drew(old.slots[c].q, new.slots[c].q, Seq::empty(), 0, now, rnd, rnd.conn, ev, (0, 0, 0));
-            lemma_rnd_ids(old.hist, rnd);
+            lemma_timer_ids(old.hist, rnd.conn, at);
             lemma_conn_drew(old.hist, new.hist, old.slots[c].q, new.slots[c].q, rand_cids(rnd.conn));
             lemma_slots_frame(old, new, c);
         },
@@ -496,7 +572,7 @@ pub proof fn lemma_slots_drawn(old: SpecServer, u: Unit, new: SpecServer)
                 old.backlog.contains(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
                     old.slots[c].q, now, rnd, new.slots[c].q, ev, prog) && units_frame(old, new, Some(c));
             lemma_drew(old.slots[c].q, new.slots[c].q, Seq::empty(), 0, now, rnd, Seq::empty(), ev, prog);
-            lemma_rnd_ids(old.hist, rnd);
+            lemma_rnd_ids(old.hist, rnd, at);
             lemma_conn_drew(old.hist, new.hist, old.slots[c].q, new.slots[c].q, qs_rand_cids(rnd));
             lemma_slots_frame(old, new, c);
         },

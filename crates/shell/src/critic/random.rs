@@ -9,17 +9,24 @@ use super::runs::{lemma_grows, lemma_run_prefix};
 use super::silent::clock_after;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::SpecRand;
 
 verus! {
 
 /// Event `i` of `h` is at the server's one clock, and a datagram comes just after a random pool.
 pub open spec fn on_time(h: Seq<Ev>, i: int) -> bool {
     match h[i] {
-        Ev::Recv { now, .. } => now == clock_after(h.take(i)) && h[i - 1] is Rand,
+        Ev::Recv { now, .. } => now == clock_after(h.take(i)) && one_draw(h.take(i)),
         Ev::Sent { now, .. } => now == clock_after(h.take(i)),
         Ev::Clock { read, now, .. } => now == if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) },
         _ => true,
     }
+}
+
+/// The last clock read of `h` was followed by a random draw, and no datagram was taken since.
+pub open spec fn one_draw(h: Seq<Ev>) -> bool {
+    exists|q: int| #[trigger] turn_draw(h, q) && work_free(h, q)
 }
 
 /// A view whose history is on time, and whose clock is its history's.
@@ -37,7 +44,7 @@ proof fn lemma_append(h: Seq<Ev>, g: Seq<Ev>, now: u64)
         g.take(h.len() as int) == h,
         now == clock_after(h),
         forall|i: int| 1 <= i < h.len() ==> #[trigger] on_time(h, i),
-        forall|i: int| h.len() <= i < g.len() ==> (#[trigger] g[i] matches Ev::Recv { now: t, .. } && t == now && g[i - 1] is Rand)
+        forall|i: int| h.len() <= i < g.len() ==> (#[trigger] g[i] matches Ev::Recv { now: t, .. } && t == now && i == h.len() && one_draw(h))
             || (g[i] matches Ev::Sent { now: t, .. } && t == now),
     ensures
         clock_after(g) == now,
@@ -54,9 +61,9 @@ proof fn lemma_append(h: Seq<Ev>, g: Seq<Ev>, now: u64)
                 assert(g.take(h.len() as int)[i] == g[i]);
             }
         }
-        assert forall|i: int| h.len() <= i < f.len() implies (#[trigger] f[i] matches Ev::Recv { now: t, .. } && t == now && f[i - 1]
-            is Rand) || (f[i] matches Ev::Sent { now: t, .. } && t == now) by {
-            assert(f[i] == g[i] && f[i - 1] == g[i - 1]);
+        assert forall|i: int| h.len() <= i < f.len() implies (#[trigger] f[i] matches Ev::Recv { now: t, .. } && t == now && i == h.len()
+            && one_draw(h)) || (f[i] matches Ev::Sent { now: t, .. } && t == now) by {
+            assert(f[i] == g[i]);
         }
         lemma_append(h, f, now);
         assert(g[n] is Recv || g[n] is Sent);
@@ -66,6 +73,146 @@ proof fn lemma_append(h: Seq<Ev>, g: Seq<Ev>, now: u64)
                 assert(f.take(i) =~= g.take(i));
             } else {
                 assert(g.take(i) =~= f);
+                assert(n == h.len() ==> f =~= h);
+            }
+        }
+    }
+}
+
+/// What `initial_ok` adds to the history: the datagram, then at most datagrams sent at its time.
+proof fn lemma_initial_hist(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, t: SpecServer)
+    requires
+        initial_ok(s, d, from, now, rnd, t),
+    ensures
+        dispatched(s, d, from, now, t),
+{
+    let r = s.hist.push(Ev::Recv { now, from, bytes: d });
+    if t.hist == r {
+        assert(r.take(r.len() as int) =~= r);
+    }
+}
+
+/// `t`'s history is `s`'s, the datagram, and datagrams sent at its time.
+spec fn dispatched(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, t: SpecServer) -> bool {
+    let r = s.hist.push(Ev::Recv { now, from, bytes: d });
+    &&& t.hist.len() >= r.len() && t.hist.take(r.len() as int) == r
+    &&& forall|i: int| r.len() <= i < t.hist.len() ==> (#[trigger] t.hist[i] matches Ev::Sent { now: x, .. } && x == now)
+}
+
+/// `dispatched`, from the datagram unit's step.
+proof fn lemma_dispatched(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, t: SpecServer)
+    requires
+        dispatch_ok(s, d, from, now, rnd, t),
+    ensures
+        dispatched(s, d, from, now, t),
+{
+    let r = s.hist.push(Ev::Recv { now, from, bytes: d });
+    if quic::api_spec::conn_api::route_spec(s.route, d) is NewInitial {
+        lemma_initial_hist(s, d, from, now, rnd, t);
+    } else {
+        assert(r.take(r.len() as int) =~= r);
+    }
+}
+
+/// `lemma_clocked_step` for `Unit::Datagram`.
+proof fn lemma_clocked_datagram(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        clocked(s),
+        unit_ok(s, u, t),
+        unit_turn(s, u),
+        t.hist.take(s.hist.len() as int) == s.hist,
+        t.hist.len() >= s.hist.len(),
+        u is Datagram,
+    ensures
+        clocked(t),
+{
+    let n = s.hist.len() as int;
+    assert forall|i: int| 0 <= i < n implies t.hist[i] == #[trigger] s.hist[i] by {
+        assert(t.hist.take(n)[i] == t.hist[i]);
+    }
+    if let Unit::Datagram { d, from, now, rnd } = u {
+        let at = choose|at: (int, int)| #[trigger] drew_at(s.hist, u, at);
+        assert(turn_draw(s.hist, at.0) && work_free(s.hist, at.0));
+        lemma_dispatched(s, d, from, now, rnd, t);
+        assert(t.hist.take(n + 1)[n] == t.hist[n]);
+        assert(t.hist[n] == Ev::Recv { now, from, bytes: d });
+        lemma_append(s.hist, t.hist, now);
+    }
+}
+
+/// `lemma_clocked_step` for `Unit::Dropped`.
+proof fn lemma_clocked_dropped(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        clocked(s),
+        unit_ok(s, u, t),
+        unit_turn(s, u),
+        t.hist.take(s.hist.len() as int) == s.hist,
+        t.hist.len() >= s.hist.len(),
+        u is Dropped,
+    ensures
+        clocked(t),
+{
+    let n = s.hist.len() as int;
+    assert forall|i: int| 0 <= i < n implies t.hist[i] == #[trigger] s.hist[i] by {
+        assert(t.hist.take(n)[i] == t.hist[i]);
+    }
+    if let Unit::Dropped { d, from, now, pool } = u {
+        let q = choose|q: int| #[trigger] half_at(s.hist, q, false, pool);
+        assert(turn_draw(s.hist, q) && work_free(s.hist, q));
+        lemma_append(s.hist, t.hist, now);
+    }
+}
+
+/// `lemma_clocked_step` for `Unit::Transmit`.
+proof fn lemma_clocked_transmit(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        clocked(s),
+        unit_ok(s, u, t),
+        unit_turn(s, u),
+        t.hist.take(s.hist.len() as int) == s.hist,
+        t.hist.len() >= s.hist.len(),
+        u is Transmit,
+    ensures
+        clocked(t),
+{
+    let n = s.hist.len() as int;
+    assert forall|i: int| 0 <= i < n implies t.hist[i] == #[trigger] s.hist[i] by {
+        assert(t.hist.take(n)[i] == t.hist[i]);
+    }
+    if let Unit::Transmit { slot, now } = u {
+        let (chain, paths) = choose|chain: Seq<quictls::api_spec::qs_view::SpecQuicServer>, paths: Seq<quic::datagram::PathId>|
+            #[trigger] sends_chain(s, slot, now, t, chain, paths);
+        assert forall|i: int| n <= i < t.hist.len() implies (#[trigger] t.hist[i] matches Ev::Sent { now: x, .. } && x == now) by {
+            assert(sent_at(t.hist, n, s.slots[slot], now, paths, chain, i - n));
+        }
+        lemma_append(s.hist, t.hist, now);
+    }
+}
+
+/// `lemma_clocked_step` for `Unit::Observe`.
+proof fn lemma_clocked_observe(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        clocked(s),
+        unit_ok(s, u, t),
+        unit_turn(s, u),
+        t.hist.take(s.hist.len() as int) == s.hist,
+        t.hist.len() >= s.hist.len(),
+        u is Observe,
+    ensures
+        clocked(t),
+{
+    let n = s.hist.len() as int;
+    assert forall|i: int| 0 <= i < n implies t.hist[i] == #[trigger] s.hist[i] by {
+        assert(t.hist.take(n)[i] == t.hist[i]);
+    }
+    if let Unit::Observe { e } = u {
+        assert(t.hist.drop_last() =~= s.hist);
+        assert forall|i: int| 1 <= i < t.hist.len() implies #[trigger] on_time(t.hist, i) by {
+            if i < n {
+                assert(on_time(s.hist, i));
+                assert(s.hist.take(i) =~= t.hist.take(i));
+            } else {
+                assert(t.hist.take(i) =~= s.hist);
             }
         }
     }
@@ -81,39 +228,11 @@ proof fn lemma_clocked_step(s: SpecServer, u: Unit, t: SpecServer)
     ensures
         clocked(t),
 {
-    let n = s.hist.len() as int;
-    assert forall|i: int| 0 <= i < n implies t.hist[i] == #[trigger] s.hist[i] by {
-        assert(t.hist.take(n)[i] == t.hist[i]);
-    }
     match u {
-        Unit::Datagram { d, from, now, rnd } => {
-            assert(s.hist.last() is Rand);
-            assert(t.hist.take(n + 1)[n] == t.hist[n]);
-            assert(t.hist[n] == Ev::Recv { now, from, bytes: d });
-            lemma_append(s.hist, t.hist, now);
-        },
-        Unit::Dropped { d, from, now, pool } => {
-            lemma_append(s.hist, t.hist, now);
-        },
-        Unit::Transmit { slot, now } => {
-            let (chain, paths) = choose|chain: Seq<quictls::api_spec::qs_view::SpecQuicServer>, paths: Seq<quic::datagram::PathId>|
-                #[trigger] sends_chain(s, slot, now, t, chain, paths);
-            assert forall|i: int| n <= i < t.hist.len() implies (#[trigger] t.hist[i] matches Ev::Sent { now: x, .. } && x == now) by {
-                assert(sent_at(t.hist, n, s.slots[slot], now, paths, chain, i - n));
-            }
-            lemma_append(s.hist, t.hist, now);
-        },
-        Unit::Observe { e } => {
-            assert(t.hist.drop_last() =~= s.hist);
-            assert forall|i: int| 1 <= i < t.hist.len() implies #[trigger] on_time(t.hist, i) by {
-                if i < n {
-                    assert(on_time(s.hist, i));
-                    assert(s.hist.take(i) =~= t.hist.take(i));
-                } else {
-                    assert(t.hist.take(i) =~= s.hist);
-                }
-            }
-        },
+        Unit::Datagram { .. } => lemma_clocked_datagram(s, u, t),
+        Unit::Dropped { .. } => lemma_clocked_dropped(s, u, t),
+        Unit::Transmit { .. } => lemma_clocked_transmit(s, u, t),
+        Unit::Observe { .. } => lemma_clocked_observe(s, u, t),
         _ => {
             assert(t.hist == s.hist);
         },

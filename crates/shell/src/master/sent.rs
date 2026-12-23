@@ -456,13 +456,17 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 
 /// `ps` acknowledges packets of a kind of which an ack-eliciting one came since the last ACK frame we sent for that kind.
 pub open spec fn acks_news(a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
-    exists|i: int, j: int| #![trigger a[i], ps[j]]
-        0 <= i < a.len() && 0 <= j < ps.len() && holds_ack(ps[j]) && (a[i] matches Act::Opened { p, .. } && p.kind == ps[j].kind && eliciting(
-            p.frames,
-        )) && forall|n: int, m: int| #![trigger a[n]->Sent_ps[m]]
-            i < n < a.len() && a[n] is Sent && 0 <= m < a[n]->Sent_ps.len() && a[n]->Sent_ps[m].kind == ps[j].kind ==> !holds_ack(
-                a[n]->Sent_ps[m],
-            )
+    exists|i: int, j: int| #[trigger] news_at(a, ps, i, j)
+}
+
+/// Packet `j` of `ps` acknowledges the ack-eliciting packet act `i` opened, and no packet of its kind since held an ACK frame.
+pub open spec fn news_at(a: Seq<Act>, ps: Seq<SpecOutPacket>, i: int, j: int) -> bool {
+    &&& 0 <= i < a.len() && 0 <= j < ps.len() && holds_ack(ps[j])
+    &&& a[i] matches Act::Opened { p, .. } && p.kind == ps[j].kind && eliciting(p.frames)
+    &&& forall|n: int, m: int| #![trigger a[n]->Sent_ps[m]]
+        i < n < a.len() && a[n] is Sent && 0 <= m < a[n]->Sent_ps.len() && a[n]->Sent_ps[m].kind == ps[j].kind ==> !holds_ack(
+            a[n]->Sent_ps[m],
+        )
 }
 
 pub open spec fn holds_ack(p: SpecOutPacket) -> bool {
@@ -523,7 +527,13 @@ pub enum Use {
     Challenge,
 }
 
+/// Where in a draw's bytes a value for use `u` may start: in the first of its two pools, or in the second.
 pub open spec fn spot(u: Use, o: int) -> bool {
+    pool_spot(u, o) || pool_spot(u, o - crate::io::RAND_POOL)
+}
+
+/// The same within one pool.
+pub open spec fn pool_spot(u: Use, o: int) -> bool {
     match u {
         Use::Id => exists|c: int| 0 <= c < n_cands() && #[trigger] cand_off(c) == o,
         Use::Token => exists|c: int| 0 <= c < N_RANGES && #[trigger] range_off(c) + 8 == o,
