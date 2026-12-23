@@ -1388,6 +1388,35 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 }
 
+/// `timer_unit`'s end: its unit (`s1`), the connection IDs it drew, and that the connection's timers are later than `now`.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_done(v0: SpecServer, s1: SpecServer, v3: SpecServer, cc: ConnId, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>)
+    requires
+        v0.slots.dom().finite(),
+        v0.slots.dom().len() <= MAX_CONNS,
+        v0.timers.contains_key(cc) && v0.timers[cc] <= now,
+        v0.slots.contains_key(cc),
+        s1.slots.dom() == v0.slots.dom().insert(cc),
+        rnd.len() == RAND_POOL,
+        timeout_step(v0.slots[cc].q, now, rand_of(rnd).conn, s1.slots[cc].q, ev),
+        units_frame(v0, s1, Some(cc)),
+        s1.slots[cc].started == v0.slots[cc].started,
+        s1.slots[cc].addrs == v0.slots[cc].addrs,
+        s1.hist == v0.hist,
+        s1.route == v0.route,
+        cids_in(v0.route, v3.route, part_ranges(rand_of(rnd).conn)),
+    ensures
+        unit_ok(v0, Unit::Timer { now, rnd: rand_of(rnd) }, s1),
+        cids_drawn(v0.route, v3.route, rnd, 4),
+        now < u64::MAX ==> woken(s1.slots[cc].q, now),
+{
+    lemma_timer_end(v0, s1, cc, now, rand_of(rnd), ev);
+    lemma_cids_drawn(v0.route, v3.route, rnd, 4);
+    if now < u64::MAX {
+        lemma_timeout_woken(v0.slots[cc].q, now, rand_of(rnd).conn, s1.slots[cc].q, ev);
+    }
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// The timer unit on slot `c`, due, once the connection's part of its pool is fresh (`part_fresh`): its `on_timeout`,
     /// then `finish`.
@@ -1429,7 +1458,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_unit_covers(0, v0.size);
             g.q.lemma_wf();
-            g.q.lemma_wf();
             lemma_q_le(quictls::api::qs_events(q0), QS_EVENTS_CAP as nat, g.q.mem_len());
         }
         let ev = g.q.on_timeout(now, &draw, Tracked(b));
@@ -1446,20 +1474,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ..v0
         };
         proof {
-            assert(timeout_step(q0, now, rr@, g.q.view(), ev@));
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
         }
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
-            let s1 = r.2@[0];
-            let rs = rand_of(rnd@);
-            assert(rr@ == rs.conn);
-            lemma_timer_end(v0, s1, cc, now, rs, ev@);
-            lemma_cids_drawn(v0.route, self.v@.route, rnd@, 4);
-            if now < u64::MAX {
-                lemma_timeout_woken(q0, now, rr@, g.q.view(), ev@);
-            }
+            assert(rr@ == rand_of(rnd@).conn);
+            lemma_timer_done(v0, r.2@[0], self.v@, cc, now, rnd@, ev@);
         }
         r
     }

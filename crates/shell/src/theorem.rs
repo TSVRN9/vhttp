@@ -1738,7 +1738,14 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
             y == sl * (l + 1),
     ;
     assert(u <= c_unit_share() + y + sl * 12);
-    assert(2051 * u + x_clash() <= 1026 * (c_turn_unit() + 4 * y));
+    let t = c_turn_unit();
+    assert(sl * 12 == 0x3_0000) by (compute);
+    assert(2051 * u + 0x10_0000 <= 1026 * (t + 4 * y)) by (nonlinear_arith)
+        requires
+            u <= 0x4000_0000_0000 + y + 0x3_0000,
+            t == 0x8000_0000_0000,
+    ;
+    assert((2 * p + 3) * u == 2051 * u && (p + 2) * (t + 4 * y) == 1026 * (t + 4 * y));
 }
 
 /// A turn's budget covers its second half once a timer's unit and its transmit of `out` bytes are paid.

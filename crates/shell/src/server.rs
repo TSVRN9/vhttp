@@ -405,12 +405,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             u.lemma_wf();
             lemma_slot_push(sched@.ts, last);
-            lemma_turn_rested(v0, v4, run4, units4);
-            sched2 = lemma_sched_turn(
-                sched@, run@, run2, runt, run4, units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, dgrams_next, dgrams_next2,
+            sched2 = lemma_turn_end(
+                sched@, (run@, units@), (run2, units2), (runt, unitst), (run4, units4), (v0, v2, vt, v4), (e1, e2), (p0, q0), last,
+                (dgrams_next, dgrams_next2), used, steps@, u.mem_len(), u.tables_mem(),
             );
-            lemma_turn_src(v0.backlog, dgrams_next, timer_due(v0, now), last, v4.backlog, dgrams_next2);
-            lemma_turn_measured(v0, v4, run4, units4, used, steps@, u.mem_len(), u.tables_mem());
             lemma_reads_tied(old(io).seen(), v0.hist, s.held_spec());
         }
         let timer_at2 = if timer_at + 1 >= MAX_CONNS as u64 {
@@ -727,6 +725,89 @@ proof fn lemma_turn_rested(v0: SpecServer, v4: SpecServer, run: Seq<SpecServer>,
     lemma_rested(v4);
     reveal(told_kept);
     lemma_ended_ok(v0, v4);
+}
+
+/// `Server::turn`'s end: the schedule with the turn on it, and what the turn makes of the clock, the steps, the memory and the
+/// connections. `v`: before the turn, after its observations, after its first half, after it; `a0` to `a4`: the runs to them.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_end(
+    r: Run,
+    a0: (Seq<SpecServer>, Seq<Unit>),
+    a2: (Seq<SpecServer>, Seq<Unit>),
+    at: (Seq<SpecServer>, Seq<Unit>),
+    a4: (Seq<SpecServer>, Seq<Unit>),
+    v: (SpecServer, SpecServer, SpecServer, SpecServer),
+    e: (Ev, Ev),
+    p: (Seq<u8>, Seq<u8>),
+    t: Turn,
+    n: (bool, bool),
+    used: nat,
+    steps: Seq<nat>,
+    mem: nat,
+    tables: nat,
+) -> (q: Run)
+    requires
+        run_at(r, v.0, n.0),
+        woven(r, a0.0, a0.1),
+        ran(a0.0, a0.1, a2.0, a2.1, None) && ran(a2.0, a2.1, at.0, at.1, None),
+        ran(at.0, at.1, a4.0, a4.1, Some(t)),
+        explained(v.3, a4.0, a4.1),
+        timers_armed(v.3),
+        units_inv(v.3),
+        slots_sound(v.3),
+        flushed(a4.0, a4.1, a4.0.len() - 1),
+        v.1 == (SpecServer { hist: v.0.hist.push(e.0).push(e.1), last_now: v.3.last_now, ..v.0 }),
+        e.0 matches Ev::Clock { now, .. } && now == v.3.last_now,
+        e.1 == (Ev::Rand { bytes: p.0 + p.1 }),
+        p.0.len() == RAND_POOL && p.1.len() == RAND_POOL,
+        timer_half(v.1, v.2),
+        half_left(v.1, v.2),
+        told_kept(v.0, v.3),
+        cids_after(v.1.route, v.2.route, p.0),
+        if t.src is Timer {
+            v.3 == v.2 && t.pumped is None && !t.starved && pools_clash(p.0, p.1)
+        } else {
+            work_tied(v.2, v.3, v.3.last_now, p.1, t, timer_due(v.1, v.3.last_now))
+        },
+        turn_fair(v.0.backlog, n.0, timer_due(v.0, v.3.last_now), t, v.3.backlog, n.1),
+        turn_events_ok(v.0.hist, v.3.hist, v.0.last_now),
+        sleep_ok(v.0, t.ask),
+        timer_due(v.0, v.3.last_now) && v.3.last_now < u64::MAX ==> woke_ok(v.0, v.3),
+        slot_looked(v.0, v.3, slot_at(r.ts)),
+        v.0.size <= n_max(),
+        used <= x_turn(turn_in(v.0.hist, v.3.hist), turn_out(v.0.hist, v.3.hist), v.0.size),
+        cost_ok(v.0.hist, Res { conns: Seq::empty(), mem: 0, steps }),
+        crate::theorem::mem_ok(v.3),
+        v.3.slots.dom().finite(),
+        mem == slots_mem(v.3.slots) + tables,
+        tables <= mem_tables(),
+        mem <= MEM_TOTAL(),
+    ensures
+        rested(v.3),
+        !(t.src is Aside),
+        run_at(q, v.3, n.1),
+        run_step(r, q, timer_due(v.0, v.3.last_now)),
+        q.ts.last() == t && q.ts == r.ts.push(t),
+        turn_tied(v.0, v.3, t),
+        asks_of(q.ts) == asks_of(r.ts) + ask_seq(t.ask),
+        backlog_served(q),
+        ended_dropped(q),
+        socket_asked(q),
+        woven(q, a4.0, a4.1),
+        sched_real(q, v.3),
+        placed(r) && (t.ask matches Some(a) ==> a.after == reads_of(v.0.hist).len()) ==> placed(q),
+        one_clock(v.3.hist),
+        cost_ok(v.3.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used) }),
+        mem_bounded(Res { conns: slot_bytes(v.3.slots), mem, steps: steps.push(used) }),
+{
+    let (v0, v2, vt, v4) = v;
+    let now = v4.last_now;
+    lemma_turn_rested(v0, v4, a4.0, a4.1);
+    lemma_turn_src(v0.backlog, n.0, timer_due(v0, now), t, v4.backlog, n.1);
+    lemma_turn_measured(v0, v4, a4.0, a4.1, used, steps, mem, tables);
+    lemma_sched_turn(
+        r, a0.0, a2.0, at.0, a4.0, a0.1, a2.1, at.1, a4.1, v0, v2, vt, v4, e.0, e.1, now, p.0, p.1, t, n.0, n.1,
+    )
 }
 
 /// What a turn, `Server::turn`'s or `Server::part`'s, makes of the clock, the steps and the memory.
