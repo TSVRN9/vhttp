@@ -176,13 +176,18 @@ pub open spec fn refused_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     >((code, p))
 }
 
-/// With what is left, that is the master theorem's clause.
+/// With what is left, that is the master theorem's clause, and nothing else is missing from it.
 pub proof fn lemma_heard_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain, code: u64)
-    requires
-        taken_rest(h, l, a, at, gen, p),
     ensures
-        opened_heard(h, cfg, l, a, at, off, gen, seen, p) <==> opened_ok(h, cfg, l, a, at, off, gen, seen, p),
-        refused_heard(h, cfg, l, a, at, off, gen, seen, p, code) <==> refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
+        opened_ok(h, cfg, l, a, at, off, gen, seen, p) == (opened_heard(h, cfg, l, a, at, off, gen, seen, p) && taken_rest(h, l, a, at, gen, p)),
+        refused_ok(h, cfg, l, a, at, off, gen, seen, p, code) == (refused_heard(h, cfg, l, a, at, off, gen, seen, p, code) && taken_rest(
+            h,
+            l,
+            a,
+            at,
+            gen,
+            p,
+        )),
 {
 }
 

@@ -29,7 +29,13 @@ pub struct Story {
 /// `y` explains `h` and accounts for it: `server_ok` and `accounted`, of this run and these lives.
 #[verifier::opaque]
 pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
-    server_ok_run(h, cfg, y.run, y.units) && lives_told(h, cfg, y.ls) && acts_logged(y.run, y.ls)
+    server_ok_run(h, cfg, y.run, y.units) && lives_told(h, cfg, y.ls) && acts_logged(y.run, y.ls) && conns_told(
+        y.run,
+        y.run.len() - 1,
+        h,
+        cfg,
+        y.ls,
+    )
 }
 
 /// `z` is `y` and what came after it: no step is another, and each life is the one it was, with more acts (`grows`).
@@ -41,7 +47,10 @@ pub open spec fn goes_on(y: Story, z: Story) -> bool {
 /// What the server knows of the lives `r` between two turns, when every draw of its history is spent.
 #[verifier::opaque]
 pub open spec fn led_ok(v: SpecServer, run: Seq<SpecServer>, r: Led) -> bool {
-    lives_at(v, 3 * v.hist.len() as int, r) && acts_logged(run, r.0.ls)
+    &&& lives_at(v, 3 * v.hist.len() as int, r)
+    &&& acts_logged(run, r.0.ls)
+    &&& conns_told(run, run.len() - 1, v.hist, v.cfg, r.0.ls)
+    &&& leads_told(run, run.len() - 1, r.0)
 }
 
 /// The units after `units0` begin with a clock read.
@@ -208,6 +217,51 @@ proof fn lemma_logged_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, ls: Seq<Li
     }
 }
 
+/// What is told of the connections of the views to `m` is told of them in a longer run.
+#[verifier::spinoff_prover]
+proof fn lemma_conns_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, m: int, h: Seq<Ev>, cfg: SpecConfig, w: World)
+    requires
+        0 <= m < run0.len(),
+        run0.is_prefix_of(run),
+        conns_told(run0, m, h, cfg, w.ls),
+        leads_told(run0, m, w),
+    ensures
+        conns_told(run, m, h, cfg, w.ls),
+        leads_told(run, m, w),
+{
+    reveal(conns_told);
+    reveal(leads_told);
+    assert forall|k: int, c: quic::route::ConnId| 0 <= k <= m && #[trigger] run[k].slots.contains_key(c) implies exists|j: int, b: int|
+        0 <= j < w.ls.len() && #[trigger] conn_told(run, h, cfg, w.ls[j], b, k, c) by {
+        assert(run0[k].slots.contains_key(c));
+        let (j, b) = choose|j: int, b: int| 0 <= j < w.ls.len() && #[trigger] conn_told(run0, h, cfg, w.ls[j], b, k, c);
+        lemma_made_on(run0, run, b, k, c);
+        assert(conn_told(run, h, cfg, w.ls[j], b, k, c));
+    }
+    assert forall|c: quic::route::ConnId| #[trigger] w.who.contains_key(c) implies exists|b: int| #[trigger] made_at(run, b, m, c) && begun_as(
+        run[b],
+        run[b + 1],
+        c,
+        w.ls[w.who[c]],
+    ) by {
+        let b = choose|b: int| #[trigger] made_at(run0, b, m, c) && begun_as(run0[b], run0[b + 1], c, w.ls[w.who[c]]);
+        lemma_made_on(run0, run, b, m, c);
+    }
+}
+
+proof fn lemma_made_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, b: int, k: int, c: quic::route::ConnId)
+    requires
+        run0.is_prefix_of(run),
+        made_at(run0, b, k, c),
+    ensures
+        made_at(run, b, k, c),
+        run[b] == run0[b] && run[b + 1] == run0[b + 1] && run[k] == run0[k],
+{
+    assert forall|i: int| b < i <= k implies (#[trigger] run[i]).slots.contains_key(c) by {
+        assert(run0[i].slots.contains_key(c));
+    }
+}
+
 /// The lives a turn on: those there were, and what the turn added.
 #[verifier::spinoff_prover]
 pub proof fn lemma_story_on(v0: SpecServer, run0: Seq<SpecServer>, units0: Seq<Unit>, r0: Led, v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
@@ -231,6 +285,7 @@ pub proof fn lemma_story_on(v0: SpecServer, run0: Seq<SpecServer>, units0: Seq<U
     assert(run[k0] == v0);
     lemma_after(v.hist, v.cfg, run, units, units0);
     lemma_logged_on(run0, run, r0.0.ls);
+    lemma_conns_on(run0, run, k0, v0.hist, v0.cfg, r0.0);
     let r = lemma_wrote_from(v.hist, v.cfg, run, units, k0, 3 * v0.hist.len() as int, r0, run.len() - 1);
     lemma_lives_late(v, bound(run, units, k0, 3 * v0.hist.len() as int, run.len() - 1), r);
     reveal(goes_on);
