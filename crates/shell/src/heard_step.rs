@@ -170,6 +170,46 @@ pub open spec fn step_acts(log: Seq<TlsCall>, n: int, r: int, xs: Seq<Act>) -> b
     }
 }
 
+/// The act of one more entry `e`, that the logs keep.
+#[verifier::spinoff_prover]
+proof fn lemma_grow_one(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, log0: Seq<TlsCall>, y: Seq<TlsCall>, e: TlsCall, d: Option<Seq<u8>>, rt: Seq<u8>,
+    at: int, r: int) -> (x: Act)
+    requires
+        log0.is_prefix_of(y),
+        norm(raw(h, a0)) == norm(log0),
+        norm(raw(h, a0 + ys)) == norm(y),
+        acts_in(h, a0 + ys),
+        rx_acts(ys, at),
+        kept(e),
+        heard(e, log0.len(), d, rt),
+        d matches Some(v) ==> 0 <= at < h.len() && h[at] is Recv && ev_data(h[at]) == v,
+        drew_tls(h, r, rt),
+        e matches TlsCall::Got { seen, .. } ==> seen <= y.len(),
+        e matches TlsCall::Bad { seen, .. } ==> seen <= y.len(),
+    ensures
+        norm(raw(h, (a0 + ys).push(x))) == norm(y.push(e)),
+        acts_in(h, (a0 + ys).push(x)),
+        rx_acts(seq![x], at),
+        x matches Act::Tls { rand, .. } ==> rand == r,
+        x is Tls || is_entry(e, x),
+        d is None ==> x is Tls,
+{
+    let b = a0 + ys;
+    let s = if e is Fed {
+        0
+    } else {
+        let t = if e is Got { e->Got_seen } else { e->Bad_seen };
+        lemma_seen_at(h, a0, ys, log0, y, t)
+    };
+    let x = act_of(e, at, r, s as nat);
+    lemma_norm_push(y, e);
+    assert(raw(h, b.push(x)) =~= raw(h, b).push(raw1(h, x)));
+    lemma_norm_push(raw(h, b), raw1(h, x));
+    assert(plain(raw1(h, x), seen_in(raw(h, b), raw1(h, x))) == plain(e, seen_in(y, e)));
+    lemma_in_push(h, a0, ys, x, at);
+    x
+}
+
 /// What the acts `a0` were to the log `log0`, `a0` and those of the step's entries are to `log`, up to entry `n`.
 #[verifier::spinoff_prover]
 proof fn lemma_grow(h: Seq<Ev>, a0: Seq<Act>, log0: Seq<TlsCall>, log: Seq<TlsCall>, d: Option<Seq<u8>>, rt: Seq<u8>, at: int, r: int, n: int)
@@ -206,19 +246,13 @@ proof fn lemma_grow(h: Seq<Ev>, a0: Seq<Act>, log0: Seq<TlsCall>, log: Seq<TlsCa
         if !kept(e) {
             ys
         } else {
-            let s = if e is Fed {
-                0
-            } else {
-                let t = if e is Got { e->Got_seen } else { e->Bad_seen };
-                lemma_seen_at(h, a0, ys, log0, y, t)
-            };
-            let x = act_of(e, at, r, s as nat);
+            let x = lemma_grow_one(h, a0, ys, log0, y, e, d, rt, at, r);
             let xs = ys.push(x);
             assert(a0 + xs =~= b.push(x));
-            assert(raw(h, b.push(x)) =~= raw(h, b).push(raw1(h, x)));
-            lemma_norm_push(raw(h, b), raw1(h, x));
-            assert(plain(raw1(h, x), seen_in(raw(h, b), raw1(h, x))) == plain(e, seen_in(y, e)));
-            lemma_in_push(h, a0, ys, x, at);
+            assert(rx_acts(xs, at)) by {
+                assert(seq![x][0] == x);
+                assert forall|i: int| 0 <= i < ys.len() implies xs[i] == #[trigger] ys[i] by {}
+            }
             assert(step_acts(log, log0.len() as int, r, xs)) by {
                 assert(x is Tls || is_entry(log[n - 1], x));
                 assert forall|i: int| 0 <= i < ys.len() implies xs[i] == #[trigger] ys[i] by {}
