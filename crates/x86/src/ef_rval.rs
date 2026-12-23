@@ -18,7 +18,7 @@ use crate::ef_way::under;
 use crate::tv_term::*;
 use ctmir::json::bytes_eq;
 use ctmir::json::Json;
-use ctmir::mir::{BinOp, Body, MirCrate, Operand, Rvalue, Ty, TyConst};
+use ctmir::mir::{BinOp, Body, CastKind, MirCrate, Operand, Rvalue, Ty, TyConst, UnOp};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::{enc, EEnv, EFr, Er, Mem};
 use ctmir::sem_eff::{AB, EV};
@@ -104,6 +104,28 @@ proof fn lemma_rval_two(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, op: Bi
     hide(rchecked);
 }
 
+proof fn lemma_rval_one(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, x: Operand, j: Json, op: UnOp, ck: CastKind, dt: Ty)
+    requires !e.strict,
+    ensures
+        rval(m, e, b, mem, fr, Rvalue::UnaryOp(op, x), dt) == (match oper(m, e, b, mem, fr, x) { Ok(v) => runary(m, op, v, dt), Err(r) => Err(r) }),
+        rval(m, e, b, mem, fr, Rvalue::Cast(ck, x, dt), dt) == (match oper(m, e, b, mem, fr, x) { Ok(v) => rcast(m, e, ck, v, dt), Err(r) => Err(r) }),
+        !(x is RuntimeChecks) ==> rval(m, e, b, mem, fr, Rvalue::Use(x, j), dt) == same(oper(m, e, b, mem, fr, x), dt),
+{
+    hide(oper);
+    hide(place);
+    hide(runary);
+    hide(rcast);
+}
+
+proof fn lemma_rval_rest(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)
+    requires rv is Aggregate || rv is Use && rv->Use_0 is RuntimeChecks,
+    ensures as_vals(m, e, b, mem, fr, rv, dt),
+{
+    hide(oper);
+    hide(place);
+    hide(ragg);
+}
+
 /// `strict` asks more (`sem_eff_strict`).
 pub proof fn lemma_rval_of(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)
     requires !e.strict, args(rv) is Some, rv matches Rvalue::Cast(_, _, to) ==> to == dt,
@@ -111,28 +133,22 @@ pub proof fn lemma_rval_of(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, rv:
 {
     hide(oper);
     hide(opers);
+    hide(rval);
+    hide(place);
+    hide(repeat_of);
     hide(runary);
     hide(rcast);
     hide(ragg);
     hide(rbin);
     hide(rchecked);
-    hide(repeat_of);
-    hide(place);
-    hide(as_vals);
     match rv {
-        Rvalue::Repeat(x, k) => {
-            lemma_rval_repeat(m, e, b, mem, fr, x, k, dt);
-            lemma_opers_two(m, e, b, mem, fr, x, x);
-            assert(as_vals(m, e, b, mem, fr, rv, dt)) by { reveal(as_vals); }
-        },
-        Rvalue::BinaryOp(op, x, y) | Rvalue::CheckedBinaryOp(op, x, y) => {
-            lemma_rval_two(m, e, b, mem, fr, op, x, y, dt);
-            lemma_opers_two(m, e, b, mem, fr, x, y);
-            assert(as_vals(m, e, b, mem, fr, rv, dt)) by { reveal(as_vals); }
-        },
-        Rvalue::Use(Operand::RuntimeChecks(_), _) => { reveal(as_vals); reveal(opers); },
-        Rvalue::Use(x, _) | Rvalue::UnaryOp(_, x) | Rvalue::Cast(_, x, _) => { reveal(as_vals); lemma_opers_two(m, e, b, mem, fr, x, x); },
-        _ => { reveal(as_vals); },
+        Rvalue::Aggregate(_, _) | Rvalue::Use(Operand::RuntimeChecks(_), _) => lemma_rval_rest(m, e, b, mem, fr, rv, dt),
+        Rvalue::Repeat(x, k) => { lemma_rval_repeat(m, e, b, mem, fr, x, k, dt); lemma_opers_two(m, e, b, mem, fr, x, x); },
+        Rvalue::BinaryOp(op, x, y) | Rvalue::CheckedBinaryOp(op, x, y) => { lemma_rval_two(m, e, b, mem, fr, op, x, y, dt); lemma_opers_two(m, e, b, mem, fr, x, y); },
+        Rvalue::Use(x, j) => { lemma_rval_one(m, e, b, mem, fr, x, j, UnOp::Not, CastKind::IntToInt, dt); lemma_opers_two(m, e, b, mem, fr, x, x); },
+        Rvalue::UnaryOp(op, x) => { lemma_rval_one(m, e, b, mem, fr, x, Json::Null, op, CastKind::IntToInt, dt); lemma_opers_two(m, e, b, mem, fr, x, x); },
+        Rvalue::Cast(ck, x, _) => { lemma_rval_one(m, e, b, mem, fr, x, Json::Null, UnOp::Not, ck, dt); lemma_opers_two(m, e, b, mem, fr, x, x); },
+        _ => {},
     }
 }
 

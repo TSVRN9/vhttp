@@ -124,7 +124,7 @@ proof fn lemma_obs_less(v: Vw, mem2: Mem, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, o
 }
 
 /// Who dies in `kill_all`.
-proof fn lemma_who_dies(mem: Mem, ids: Seq<nat>, n: nat)
+pub proof fn lemma_who_dies(mem: Mem, ids: Seq<nat>, n: nat)
     requires n <= ids.len(),
     ensures less(mem, kill_all(mem, ids, n), |k: nat| ids.take(n as int).contains(k)),
     decreases n,
