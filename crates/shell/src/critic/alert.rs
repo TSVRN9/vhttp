@@ -1108,6 +1108,7 @@ pub proof fn lemma_good_alert(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: A
     lemma_good_alert_to(cfg, read, pool, from, a_datagram(ch), a_plain(ch), ch, 1200);
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_a_plain_header(ch: Seq<u8>)
     requires
         ch.len() == 241,
