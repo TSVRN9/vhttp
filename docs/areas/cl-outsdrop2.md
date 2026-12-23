@@ -15,7 +15,7 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 | 3b | A turn's label names a step of `server_ok`'s run (`compose::stretch`) | proved; offered |
 | 4 | Every socket wait on record (`Seen::asks`), tied to the turns (`carried`, `host::turns_fair`); a turn waits only with an empty backlog and no timer due, past no timer (`fair::sleep_ok`) | approved at a68dd6dc |
 | 5 | E6 as one statement: a bound, in turns, on how long any connection waits (`waits::no_wait_over`) | proved; offered |
-| 6 | The shell's half of E1: between turns every connection is as a transmit poll left it that found nothing to send (`flushed`) | proved |
+| 6 | The shell's half of E1: between turns every connection is as a transmit poll left it that found nothing to send (`flushed`) | proved; offered |
 
 ## Decisions (step 1b)
 
