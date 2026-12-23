@@ -86,6 +86,7 @@ pub mod sem_eff_leaf;
 pub mod sem_eff_search;
 pub mod sem_eff_strict;
 pub mod sem_eff_blank;
+pub mod sem_eff_upto;
 pub mod sem_eff_kept;
 pub mod sem_eff_noptr;
 pub mod sem_eff_whole8;

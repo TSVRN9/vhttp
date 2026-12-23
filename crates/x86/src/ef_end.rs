@@ -461,7 +461,7 @@ proof fn lemma_same_at(n: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
 }
 
 /// `Assume` of an operand `sv`: the fact that its number is 1.
-pub fn st_assume(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option<Vec<Fact>>)
+pub fn st_taken(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option<Vec<Fact>>)
     requires old(a).wf(), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), cks_in(old(a).ns@, sv.cs@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -477,7 +477,7 @@ pub fn st_assume(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option
         assert(gs@ =~= fs@.push(Fact { t, v: 1 }));
         assert(int_is(a0.ns@, a.ns@, *sv, t));
         assert forall|w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>| #[trigger] oper_goes(w, bd, d, n0, f0, *st, a0.ns@, fs@, *sv) implies
-            stmt_goes(w, bd, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), n0, f0, *st, a.ns@, gs@, *st) by { thm_st_assume(w, bd, d, n0, f0, *st, a0, fs@, *sv, *a, t); }
+            stmt_goes(w, bd, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), n0, f0, *st, a.ns@, gs@, *st) by { thm_st_taken(w, bd, d, n0, f0, *st, a0, fs@, *sv, *a, t); }
     }
     Some(gs)
 }
@@ -486,7 +486,7 @@ pub fn st_assume(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option
 pub open spec fn int_is(n1: Seq<Node>, n2: Seq<Node>, sv: SV, t: usize) -> bool { forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, n1, q, sv.cs@, bs) ==> num_ok(int_val(bs), val(n2, q, t)) }
 
 /// **`Assume`.**
-pub proof fn thm_st_assume(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize)
+pub proof fn thm_st_taken(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize)
     requires ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), oper_goes(w, bd, d, n0, f0, st, a1.ns@, f1, sv), int_is(a1.ns@, a2.ns@, sv, t),
     ensures stmt_goes(w, bd, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), n0, f0, st, a2.ns@, f1.push(Fact { t, v: 1 }), st),
 {
@@ -526,7 +526,7 @@ proof fn lemma_assume_at(w: Side, bd: Body, d: Operand, st: SSt, a1: Arena, f1: 
     let (k, f2) = (StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), f1.push(Fact { t, v: 1 }));
     let fr = p.c.stk.last();
     let o = match r { Ok(x) => if int_val(x.bs) == Ok::<u128, Er>(1) { Ok::<(Mem, EFr), Er>((p.c.mem, fr)) } else { Err(Er::Ub(Uk::Unreachable)) }, Err(x) => Err(x) };
-    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies did(w, bd, p, k)(e) == o by { ctmir::sem_eff_jump::lemma_assume(w.m, e, bd, p.c.mem, fr, d); }
+    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies did(w, bd, p, k)(e) == o by { ctmir::sem_eff_jump::lemma_took_on(w.m, e, bd, p.c.mem, fr, d); }
     if o is Ok {
         let x = r->Ok_0;
         assert(cks_ok(v, a1.ns@, b.q, sv.cs@, x.bs));

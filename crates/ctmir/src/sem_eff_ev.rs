@@ -660,12 +660,27 @@ pub open spec fn build_arr(z: nat, vs: Seq<EV>, n: nat, k: nat) -> Result<Seq<AB
     }
 }
 
+/// The tag `y` is a number without provenance, or, where the layout says it is a pointer (`ptr`), one whole pointer. Of another tag nothing can be said: its number depends on where an
+/// object lies, and the value is no valid one of the enum.
+pub open spec fn clean(y: Seq<AB>, ptr: bool) -> bool { (forall|i: int| 0 <= i < y.len() ==> ((#[trigger] y[i]) matches AB::By(_, p) ==> p is None)) || (ptr && prov_of(y) is Some) }
+
+pub open spec fn ptr_tag(l: LayoutShape) -> bool { l.variants matches VariantsShape::Multiple { tag: Scalar::Initialized { value: Primitive::Pointer(_), .. }, .. } }
+
+/// The tag of the value at `pl` is `clean`.
+#[verifier::opaque]
+pub open spec fn clean_at(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> bool {
+    match (szal(m, pl.ty), layout(m, pl.ty)) {
+        (Some((n, al)), Some(l)) => match (load(e.strict, mem, pl.p, n, al), tag_at(l)) { (Ok(bs), Some((off, k, _))) => clean(part(bs, off, k), ptr_tag(l)), _ => true },
+        _ => true,
+    }
+}
+
 /// `Discriminant`, at the destination's integer type; 0 for a type without variants.
 pub open spec fn rdiscr(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, dt: Ty) -> Result<Seq<AB>, Er> {
     match (prim(m, dt), adt_row(m, pl.ty)) {
         (Some(it), Some(row)) => if !(rigid(m, pl.ty) is Some && rigid(m, pl.ty)->Some_0 is Adt) { Err(Er::Unsup) } else if row.kind is Enum {
             match pl_active(m, e, mem, pl) {
-                Ok(k) => if k < row.variants@.len() && row.variants@[k as int].discr is Some && dec(enc_int(it, row.variants@[k as int].discr->Some_0)) == Some(row.variants@[k as int].discr->Some_0 as nat) { Ok(enc_int(it, row.variants@[k as int].discr->Some_0)) } else { Err(Er::Unsup) },
+                Ok(k) => if !clean_at(m, e, mem, pl) { Err(Er::Ub(Uk::Invalid)) } else if k < row.variants@.len() && row.variants@[k as int].discr is Some && dec(enc_int(it, row.variants@[k as int].discr->Some_0)) == Some(row.variants@[k as int].discr->Some_0 as nat) { Ok(enc_int(it, row.variants@[k as int].discr->Some_0)) } else { Err(Er::Unsup) },
                 Err(r) => Err(r),
             }
         } else { Ok(enc(0, pbytes(it), None)) },

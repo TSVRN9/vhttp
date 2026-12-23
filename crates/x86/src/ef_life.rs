@@ -11,6 +11,8 @@ use crate::ef_go::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
+use crate::ef_older::*;
+#[cfg(verus_keep_ghost)]
 use crate::ef_past::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::{calm, cx_of, mir_ok, on_copy, on_obj, reach, settled, told, Bk};
@@ -50,7 +52,7 @@ verus! {
 /// ones are private to this activation.
 pub open spec fn grown(b: Bk, v: Vw, v2: Vw) -> bool {
     let n = v.mem.objs.len();
-    &&& v2.kn == v.kn && v2.l == v.l && n <= v2.mem.objs.len() && v2.mem.maps == v.mem.maps && before(v.mem, v2.mem) && (v2.mem == v.mem || !before(v2.mem, v.mem))
+    &&& v2.kn == v.kn && v2.l == v.l && n <= v2.mem.objs.len() && v2.mem.maps == v.mem.maps && older(v.mem, v2.mem)
     &&& forall|k: int| 0 <= k < n ==> same_shape(v.mem.objs[k], #[trigger] v2.mem.objs[k]) && (b.rest.contains(k as nat) ==> v2.mem.objs[k] == v.mem.objs[k])
     &&& forall|k: int| n <= k < v2.mem.objs.len() ==> (#[trigger] v2.mem.objs[k]).kind is Stack
     &&& forall|i: int| 0 <= i < v2.ob.len() ==> v.ob.contains(#[trigger] v2.ob[i]) || v2.ob[i] >= n
@@ -80,11 +82,13 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
     lemma_at_old(cx_of(b, v), ns, b.q, st, p.c);
     assert forall|k: nat| #[trigger] seen(v2.mem, v2.l, k) implies k < n && seen(v.mem, v.l, k) && v2.mem.objs[k as int].wr == v.mem.objs[k as int].wr by { assert((v.l.at)(k) is Some); }
     assert(told(v2, ch1.nu, crate::tv_mem::lmem(ns, b.q, r.log@))) by {
+        lemma_older_new(v.mem, v2.mem);
         if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); }
         assert forall|k: int| 0 <= k < v.mem.objs.len() && k < v2.mem.objs.len() implies (#[trigger] v2.mem.objs[k]).size == v.mem.objs[k].size by { assert(same_shape(v.mem.objs[k], v2.mem.objs[k])); }
         let s1 = virt(cx_of(b, v), ns, b.q, st.log@);
         crate::ef_told::lemma_twins(v.kn, v.mem, v.l, s1, v2.mem, s1);
     }
+    lemma_older_new(v.mem, v2.mem);
     if v2.mem != v.mem { lemma_new(p.ch.nu, v.mem, v2.mem); crate::ef_told::lemma_own_new(v2, ch1.nu, ns, b.q, r.obs@); } else { reveal(obs_less); crate::ef_told::lemma_own_less(v, v2, ch1.nu, ns, b.q, st.obs@, r.obs@); }
     assert(calm(b, v2)) by { lemma_grown_calm(b, v, v2); }
     assert(reach(b, v2)) by {
@@ -175,7 +179,7 @@ proof fn lemma_grown_kill(b: Bk, v: Vw, id: nat)
     ensures grown(b, v, Vw { mem: kill(v.mem, id), ..v }),
 {
     let v2 = Vw { mem: kill(v.mem, id), ..v };
-    if v.mem.objs[id as int].live { lemma_new_kill(v.mem, id); } else { assert(v2.mem.objs =~= v.mem.objs); }
+    lemma_older_kill(v.mem, id);
     assert forall|i: int| 0 <= i < v2.ob.len() implies v.ob.contains(#[trigger] v2.ob[i]) || v2.ob[i] >= v.mem.objs.len() by { assert(v.ob[i] == v2.ob[i]); }
 }
 
@@ -186,7 +190,9 @@ proof fn lemma_grown_live(b: Bk, v: Vw, id: nat, o: Obj)
 {
     let v2 = Vw { mem: Mem { objs: kill(v.mem, id).objs.push(o), ..v.mem }, ob: v.ob.push(v.mem.objs.len()), ..v };
     let n = v.mem.objs.len();
-    assert(before(v.mem, v2.mem)) by { assert forall|k: int| 0 <= k < n implies ((#[trigger] v2.mem.objs[k]).live ==> v.mem.objs[k].live) by { assert(v2.mem.objs[k] == kill(v.mem, id).objs[k]); } }
+    lemma_older_kill(v.mem, id);
+    lemma_older_more(kill(v.mem, id), v2.mem, o);
+    lemma_older_trans(v.mem, kill(v.mem, id), v2.mem);
     assert forall|k: int| 0 <= k < n implies same_shape(v.mem.objs[k], #[trigger] v2.mem.objs[k]) && (b.rest.contains(k as nat) ==> v2.mem.objs[k] == v.mem.objs[k]) by {
         assert(v2.mem.objs[k] == kill(v.mem, id).objs[k]);
         if k == id && b.rest.contains(id) { assert(v2.mem.objs[k] == v.mem.objs[k]); }
@@ -228,12 +234,9 @@ proof fn lemma_unloc_less(l: LK, obs: Seq<Ob>, obs2: Seq<Ob>)
     reveal(obs_less);
 }
 
-/// The relation after `StorageDead`.
-proof fn lemma_dead_rel(ns: Seq<Node>, st: SSt, r: SSt, n: usize, b: Bk, v: Vw, p: Pt)
-    requires died(st, r, n), mir_ok(ns, st, b, v, p),
-    ensures
-        p.c.stk.len() > 0, n < p.c.stk.last().locs.len(), p.c.stk.last().locs[n as int] < p.c.mem.objs.len(),
-        ({ let mem2 = kill(p.c.mem, p.c.stk.last().locs[n as int]); mir_ok(ns, r, b, Vw { mem: mem2, ..v }, Pt { c: Cfg { mem: mem2, ..p.c }, ..p }) }),
+proof fn lemma_dead_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, b: Bk, v: Vw, p: Pt)
+    requires died(st, r, n), mir_ok(ns, st, b, v, p), facts_ok(ns, b.q, f0),
+    ensures exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::StorageDead(n)), ns, f0, r, b, p, ch1, v1, o),
 {
     hide(mir_ok);
     hide(st_ok);
@@ -249,27 +252,26 @@ proof fn lemma_dead_rel(ns: Seq<Node>, st: SSt, r: SSt, n: usize, b: Bk, v: Vw, 
     let v2 = Vw { mem: mem2, ..v };
     let c2 = Cfg { mem: mem2, ..p.c };
     assert(p.c.stk.update(p.c.stk.len() - 1, fr) =~= p.c.stk);
-    assert(mid(p.c, mem2, fr) == c2);
-    assert(ends_so(b, mid(p.c, mem2, fr)));
+    assert(mid(p.c, mem2, fr) == c2 && ends_so(b, c2));
     thm_dead_st(x, ns, b.q, st, r, b.f, p.c, n as nat);
     lemma_grown_kill(b, v, id);
     assert(cx_of(b, v2) == (Cx { v: v2, ..x }));
+    lemma_ch_refl(p.ch);
     lemma_grown(ns, st, r, b, v, v2, p, p.ch, c2);
+    assert(amid(p, p.ch, mem2, fr) == (Pt { ch: p.ch, c: c2, ..p }));
+    lemma_dead_did(w, bd, p, n);
+    assert(comes(w, did(w, bd, p, StatementKind::StorageDead(n)), ns, f0, r, b, p, p.ch, v2, Ok((mem2, fr))));
 }
 
-proof fn lemma_dead_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, b: Bk, v: Vw, p: Pt)
-    requires died(st, r, n), mir_ok(ns, st, b, v, p), facts_ok(ns, b.q, f0),
-    ensures exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::StorageDead(n)), ns, f0, r, b, p, ch1, v1, o),
+/// The statement itself.
+proof fn lemma_dead_did(w: Side, bd: Body, p: Pt, n: usize)
+    requires n < p.c.stk.last().locs.len(),
+    ensures ({ let fr = p.c.stk.last(); forall|e: EEnv| #[trigger] (did(w, bd, p, StatementKind::StorageDead(n)))(e) == Ok::<(Mem, EFr), Er>((kill(p.c.mem, fr.locs[n as int]), fr)) }),
 {
-    hide(mir_ok);
-    lemma_dead_rel(ns, st, r, n, b, v, p);
-    let fr = p.c.stk.last();
-    let mem2 = kill(p.c.mem, fr.locs[n as int]);
-    let v2 = Vw { mem: mem2, ..v };
-    assert(p.c.stk.update(p.c.stk.len() - 1, fr) =~= p.c.stk);
-    lemma_ch_refl(p.ch);
-    assert(amid(p, p.ch, mem2, fr) == (Pt { c: Cfg { mem: mem2, ..p.c }, ..p }));
-    assert(comes(w, did(w, bd, p, StatementKind::StorageDead(n)), ns, f0, r, b, p, p.ch, v2, Ok((mem2, fr))));
+    hide(ctmir::sem_eff_ev::place);
+    hide(ctmir::sem_eff_ev::rval);
+    hide(ctmir::sem_eff_ev::oper);
+    hide(live);
 }
 
 // ---- StorageLive ----
@@ -283,7 +285,7 @@ pub fn st_live(c: &Dump, bd: &Body, st: SSt, n: usize) -> (o: Option<SSt>)
     assert(st.obs@.len() <= usize::MAX) by { let l = st.obs.len(); }
     if n >= bd.locals.len() { return None; }
     let (z, al) = match x_szal(c, bd.locals[n].ty) { Some(p) => p, None => return None };
-    if z > 0x8000_0000 || al == 0 || 4096 % al != 0 { return None; }
+    if z > 0x8_0000 || al == 0 || 4096 % al != 0 { return None; }
     let r = match alive(st, n, z) { Some(r) => r, None => return None };
     proof {
         assert forall|w: Side, ns: Seq<Node>, f0: Seq<Fact>| w.m == *c.m implies #[trigger] stmt_goes(w, *bd, StatementKind::StorageLive(n), ns, f0, s0, ns, f0, r) by {

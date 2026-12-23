@@ -55,7 +55,7 @@ number, made along the run, and beside it the answers to `mmap` (`ef_sim::Ch`; `
 machine has the object.** LLVM merges equal constants, keeps one copy for two locals, builds a result where the caller wants it. So the relation gives each live public
 object a machine place of its own (`eff_abi::Lie::at`), and its MIR address only needs room: a heap block's is computed from its place in the
 allocator, every other object lies below (that both have room: `ef_room.rs`): a global or a
-local has 2^32 addresses to itself, the locals of all activations numbered through, so a call, a return and a loop that makes a local anew find
+local has 2^20 addresses to itself (the largest local has 65535 bytes), the locals of all activations numbered through, so a call, a return and a loop that makes a local anew find
 their places by counting (`ef_frame::laid`). A local that LLVM keeps in registers or removes is *private*: it has a MIR address and no
 machine place, and its bytes are terms.
 
@@ -95,7 +95,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_state.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes; values are proved (`bytes.md`) |
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_frame.rs`, `ef_term.rs`, `ef_callee.rs` | proved on memory (`thm_call`, `thm_ret`, `thm_live`, `thm_dead`; `thm_laid`: all else keeps the layout, which the start has, `ef_begin::thm_first_laid`) and on terms: after a call, a return, `StorageLive`, `StorageDead` or a jump the symbolic state is that of MIR's configuration (`thm_called`, `thm_popped`, `thm_alive`, `thm_dead_st`, `thm_jumped`), and values and places mean what they did (`kept`). The callee of a named function with its untupled arguments (`target`), the glue a drop calls (`drop_to`), the sizes of the locals (`sizes`). `Goto`, `SwitchInt` and `Assert` are ways with the facts that lead there (`ef_branch.rs`: `thm_switch`, `thm_assert`). Open: the copy of each argument at its parameter's type and the write of the result (E3: `ef_norm.rs`, `set`); calls through a vtable or a function pointer; `spread_arg`; intrinsics |
 | E5 permission facts in the machine's steps, and frame bytes that others may reach | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs`, `tv_words.rs` | proved for permissions of constant length; `tests/tv_can.rs`. Refused: a load after a write that may meet it, and a length that is a term |
-| E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_go.rs`, `ef_seg.rs`, .. | x86-tvcall. `ef_go.rs` is proved: `goal`, what is left to show from a pair, and its rules from the end of a piece backwards (machine steps, a step of MIR, undefined, a panic, the related pair; `lemma_closed` gives `theorem_main` its premise). `ef_seg.rs`, the same on terms (§2.3), is proved. `ef_act.rs`, `ef_cut.rs`: the relation at a cut with the activations that wait (§2.4), what a piece leaves of them, and arrival, are proved. Open: a call, a return, and the walk itself |
+| E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_go.rs`, `ef_seg.rs`, .. | x86-tvcall. `ef_go.rs` is proved: `goal`, what is left to show from a pair, and its rules from the end of a piece backwards (machine steps, a step of MIR, undefined, a panic, the related pair; `lemma_closed` gives `theorem_main` its premise). `ef_seg.rs`, the same on terms (§2.3), is proved. `ef_act.rs`, `ef_cut.rs`: the relation at a cut with the activations that wait (§2.4), what a piece leaves of them, and arrival, are proved. `ef_call.rs`: a call puts the caller into the chain (`thm_enter`). `ef_ret.rs`, `ef_back.rs`: a return takes it out (`thm_back`, `thm_seg_ret`). Open: the walk itself |
 | E7 leaves: the allocator, `sys6`, exit (§2.5) | `ef_leaf.rs`, `ef_sys.rs`, `ef_out.rs`, `rt_mid.rs`, `rt_re.rs`, `rt_al.rs`, `ef_re.rs`, `ef_al.rs`, `ef_piece.rs`, `ef_piece_heap.rs`, `ef_piece_sys.rs` | x86-tvdiv. Proved, each from the call to the return with MIR's step: `__rust_alloc`, `__rust_alloc_zeroed`, `__rust_dealloc`, `__rust_realloc`, every system call that returns, `mmap`, and `exit`, which ends both runs. No caller yet: the walk of E6 is to apply them |
 | E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |
 
@@ -135,7 +135,22 @@ a call of its code (`Site`, `Act`). No function gets a claim of its own, so recu
   function has objects there that others see (`Fun::sees`).
 
 Proved: `thm_chain`, a piece leaves all that wait as they were; `thm_arrive`, a node that `joins` the cut is at it, with the hypothesis `begun` for the next piece. `begun` is the
-`hy` that `ef_seg::seg` carries. Open: a call puts the caller into the chain; a return takes it out; the walk.
+`hy` that `ef_seg::seg` carries. `thm_enter` (`ef_call.rs`): at the entry of a callee the caller's activation is one that waits. `ef_seg::told` says of every number the run was told
+(`Ch::nu`) that the memory it was told in is `before` the present one, so no later step can ask for it again.
+
+**A waiting activation keeps for its return** (all opaque, opened by the lemmas of their own file): `stands`, its frame lies on the part `We` gives to the stack; `rooted`, the first
+function never returns, so whoever returns has a caller; `Act::from`, the objects made since its piece began; `Act::given`, the bytes lent by those below it, where it sees only its own objects.
+
+**A return** (`ef_ret.rs`, `ef_back.rs`). `gives` is what the check of a node before RET says: every callee-saved register is as at the entry, `rsp` is one word up, the log is MIR's but for the
+area lent, and the result's bytes `cs` are where `Fun::res` says (a register, or an offset of the area), piece by piece. The caller's cut after the call (`Rets`) is checked once per site,
+over fresh variables for the registers that a callee may change and for the parts of the result: `takes`. MIR makes the whole return in one step, so it comes last:
+
+- `mir_rets(w, n0, f0, st, n1, y, cs, rt)`, owed by the step rules for the block that ends in `Return`: under some choices the step is undefined, or it is `ret_to`, MIR's return from the
+  state `y` (after the block's statements, the activation still there) with the result `cs`. `lemma_ret_to` says that `ret_to` is what `sem_eff_run::ret` does.
+- `mir_sets(w, ns, facts, st0, d, cs, st1)`, owed by the rule for a write: the bytes `cs` written to the place `d` lead from `st0` to `st1`, or the write is undefined.
+- `thm_seg_ret`: with both, for every site that calls the function, `seg` holds before RET.
+
+Open: the walk.
 
 ### 2.5 The leaves
 

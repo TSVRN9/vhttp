@@ -122,7 +122,7 @@ pub fn local(a: &mut Arena, st: &SSt, f: usize, b: &Body, n: usize) -> (r: Optio
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some(p) ==> pl_in(final(a).ns@, p) && n < st.frs@[f as int].locs@.len() && forall|v: Vw, q: Rho, fr: EFr|
             #[trigger] fr_ok(v, old(a).ns@, q, st.frs@[f as int], fr) && v.mem.objs[fr.locs[n as int] as int].live && (forall|k: nat| (#[trigger] (v.l.at)(k)) is Some ==> !crate::eff_abi::frozen(v.mem, k))
-                ==> (loc_pl(*b, v.mem, fr, n as nat) matches Ok(pl) && pl_ok(v, final(a).ns@, q, p, pl)),
+                && crate::ef_place::seats(v.kn, v.mem, v.l) ==> (loc_pl(*b, v.mem, fr, n as nat) matches Ok(pl) && pl_ok(v, final(a).ns@, q, p, pl)),
 {
     let ghost a0 = *a;
     assert(fr_in(a0.ns@, st.frs@[f as int]));
@@ -135,9 +135,11 @@ pub fn local(a: &mut Arena, st: &SSt, f: usize, b: &Body, n: usize) -> (r: Optio
     let r = SPl { p, meta: None, ty: b.locals[n].ty, var: None };
     proof {
         assert forall|v: Vw, q: Rho, fr: EFr| #[trigger] fr_ok(v, a0.ns@, q, st.frs@[f as int], fr) && v.mem.objs[fr.locs[n as int] as int].live
-            && (forall|k: nat| (#[trigger] (v.l.at)(k)) is Some ==> !crate::eff_abi::frozen(v.mem, k))
+            && (forall|k: nat| (#[trigger] (v.l.at)(k)) is Some ==> !crate::eff_abi::frozen(v.mem, k)) && crate::ef_place::seats(v.kn, v.mem, v.l)
             implies (loc_pl(*b, v.mem, fr, n as nat) matches Ok(pl) && pl_ok(v, a.ns@, q, r, pl)) by {
             assert(loc_ok(v, a0.ns@, q, k, fr.locs[n as int]));
+            reveal(crate::ef_place::seats);
+            assert(k is Pub ==> crate::eff_abi::seen(v.mem, v.l, fr.locs[n as int]));
             if let LK::Pub(t) = k { vstd::arithmetic::div_mod::lemma_small_mod(val(a0.ns@, q, t) as nat, 0x1_0000_0000_0000_0000); }
         }
     }

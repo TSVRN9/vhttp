@@ -8,8 +8,6 @@ use crate::ef_leaf::whole_objs;
 use crate::ef_life::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::{private, thm_private};
-#[cfg(verus_keep_ghost)]
-use crate::ef_past::lemma_new_put;
 use crate::ef_rv::bytes_of;
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::{cx_of, lemma_mir_ext, mir_ok, Bk};
@@ -186,7 +184,7 @@ proof fn lemma_grown_put(b: Bk, v: Vw, id: nat, off: nat, bs: Seq<AB>)
     ensures grown(b, v, Vw { mem: put_bytes(v.mem, id, off, bs), ..v }),
 {
     let v2 = Vw { mem: put_bytes(v.mem, id, off, bs), ..v };
-    lemma_new_put(v.mem, id, off, bs);
+    crate::ef_older::lemma_older_put(v.mem, id, off, bs);
     assert forall|i: int| 0 <= i < v2.ob.len() implies v.ob.contains(#[trigger] v2.ob[i]) || v2.ob[i] >= v.mem.objs.len() by { assert(v.ob[i] == v2.ob[i]); }
 }
 
@@ -242,8 +240,11 @@ pub proof fn thm_put(a: Arena, st: SSt, d: SPl, cs: Seq<Ck>, n: usize, a2: Arena
         let (v2, c2) = (v_put(v, pl, bs), p_put(p, pl, bs).c);
         assert(v2.mem == put_bytes(v.mem, id, off as nat, bs));
         assert(cx_of(b, v2) == (Cx { v: v2, ..cx_of(b, v) }));
+        assert forall|k: nat| #[trigger] is_block(v2.mem, v.l, k) == is_block(v.mem, v.l, k) by {}
+        assert(forall|k: nat| #[trigger] is_block(v.mem, v.l, k) ==> v.l.heap) by { reveal(mem_rep); }
         thm_laid(v.mem, v.l, b.f, locs_of(p.c.stk), v2.mem, v.l);
         assert(r.log == st.log) by { reveal(with_cs); }
+        assert(v2.mem != v.mem) by { assert(v2.mem.log.len() == v.mem.log.len() + 1); }
         lemma_grown(a2.ns@, st, r, b, v, v2, p, p.ch, c2);
     }
 }

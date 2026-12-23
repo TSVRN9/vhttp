@@ -54,7 +54,7 @@ pub open spec fn svs_ok(v: Vw, ns: Seq<Node>, q: Rho, a: Seq<SV>, x: Seq<EV>) ->
 
 pub open spec fn svs_in(ns: Seq<Node>, a: Seq<SV>) -> bool { forall|i: int| 0 <= i < a.len() ==> cks_in(ns, (#[trigger] a[i]).cs@) }
 
-proof fn lemma_svs_ext(a: Arena, b: Arena, vs: Seq<SV>)
+pub proof fn lemma_svs_ext(a: Arena, b: Arena, vs: Seq<SV>)
     requires ext(a, b), svs_in(a.ns@, vs),
     ensures svs_in(b.ns@, vs), forall|v: Vw, q: Rho, xs: Seq<EV>| #[trigger] svs_ok(v, a.ns@, q, vs, xs) ==> svs_ok(v, b.ns@, q, vs, xs),
 {
@@ -319,7 +319,7 @@ pub fn sizes(c: &Dump, b: &Body) -> (r: Option<Vec<usize>>)
         decreases b.locals@.len() - x,
     {
         let (z, al) = match x_szal(c, b.locals[x].ty) { Some(p) => p, None => return None };
-        if z > 0x8000_0000 || al == 0 || 4096 % al != 0 { return None; }
+        if z > 0x8_0000 || al == 0 || 4096 % al != 0 { return None; }
         zs.push(z);
         x += 1;
     }
