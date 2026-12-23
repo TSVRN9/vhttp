@@ -1246,6 +1246,71 @@ impl Connection {
         }
     }
 
+    /// `rewrite_active` with nowhere to send: the connection closes silently, and the paths are put in a `wf` state under
+    /// the CID in use, `cur`.
+    #[verifier::spinoff_prover]
+    fn strand(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            old(self).paths.has(a),
+            old(self).stranded(),
+            cur@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), cur@),
+            forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
+        ensures
+            old(bud).n() - final(bud).n() <= c_path_walk(),
+            final(self).phase_spec() is Closed,
+            final(self).stranded(),
+            final(self).close_spec() == old(self).close_spec(),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == a,
+            final(self).not_stale(a),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).peer_cids == old(self).peer_cids,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
+        }
+        let ghost s2 = *self;
+        // Closed first: `cur` is never sent with here.
+        self.lc.close_silently();
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+        }
+        self.put_dcid(a, Some(cur));
+        proof {
+            self.lemma_unheld_edit(s2, a);
+            assert forall|q1: PathId, q2: PathId|
+                #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != a && q2 != a implies self.pair_ok(q1, q2) by {
+                assert(s2.paths.has(q1));
+                assert(s2.paths.has(q2));
+                assert(s2.pair_ok(q1, q2));
+            }
+        }
+        let ghost s3 = *self;
+        self.repair_pairs(a, Tracked(bud));
+        proof {
+            assert(peer_has_cid(self.peer_cids.entries(), cur@));
+            Connection::lemma_still_stranded(s2, s3, *self);
+        }
+    }
+
     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
@@ -1335,30 +1400,7 @@ impl Connection {
                 assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
             }
         }
-        let ghost s2 = *self;
-        // Closed first: `cur` is never sent with here.
-        self.lc.close_silently();
-        let ghost cs = *self;
-        self.bury_streams();
-        proof {
-            Connection::lemma_streams_conn(cs, *self);
-        }
-        self.put_dcid(a, Some(cur.as_slice()));
-        proof {
-            self.lemma_unheld_edit(s0, a);
-            assert forall|q1: PathId, q2: PathId|
-                #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != a && q2 != a implies self.pair_ok(q1, q2) by {
-                assert(s0.paths.has(q1));
-                assert(s0.paths.has(q2));
-                assert(s0.pair_ok(q1, q2));
-            }
-        }
-        let ghost s3 = *self;
-        self.repair_pairs(a, Tracked(bud));
-        proof {
-            assert(peer_has_cid(self.peer_cids.entries(), cur@));
-            Connection::lemma_still_stranded(s2, s3, *self);
-        }
+        self.strand(a, cur.as_slice(), Tracked(bud));
         a
     }
 

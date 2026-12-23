@@ -145,6 +145,8 @@ pub open spec fn h3s_step_send_response(
         ==> h3s_cancel_conn(old.conn, new.conn, id)
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // The call closes nothing and ends no close.
+    &&& new.conn.lc == old.conn.lc
     // No timer moves to a time `on_timeout` has passed (`shell::wake`).
     &&& new.conn.v_keeps_later(old.conn)
     // A GOAWAY sent stays sent.
@@ -242,6 +244,8 @@ pub open spec fn h3s_step_send_body(
     &&& new.heard == old.heard
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // The call closes nothing and ends no close.
+    &&& new.conn.lc == old.conn.lc
     // A GOAWAY sent stays sent.
     &&& h3s_h3_grew(old.h3, new.h3)
 }
@@ -284,6 +288,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& conn_no_revival(old.conn, new.conn)
     &&& crate::conn::conn_rx_ended(old.conn, new.conn)
     &&& conn_paths_kept(old.conn, new.conn)
+    // The call closes nothing and ends no close.
+    &&& new.conn.lc == old.conn.lc
 }
 
 /// `pipeline::receive` on the connection (the first half of `QuicServerApi::receive`): only the connection moves.

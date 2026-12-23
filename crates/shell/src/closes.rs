@@ -2,10 +2,13 @@
 //! every datagram the server sends for it afterwards is that close and nothing else, at the highest key level it holds,
 //! and a datagram with a packet in error, or with CRYPTO bytes TLS refuses, ends the connection it reaches with that
 //! error's code. An HTTP/3 or QPACK connection error in any unit that runs h3 ends the connection with an application
-//! close carrying its code (`unit_h3_closes`). Each clause follows
+//! close carrying its code (`unit_h3_closes`). And no connection is closed but for a reason closed_why.rs names
+//! (`closes_said`). Each clause follows
 //! from the run alone (`lemma_closes`): it is the connection's own theorem (quictls closing.rs) at each unit.
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
+use crate::closed_why::{closes_said, lemma_closes_said};
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -165,6 +168,8 @@ pub open spec fn close_kept(old: SpecServer, new: SpecServer, c: ConnId) -> bool
 pub open spec fn closes_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     &&& forall|i: int, c: ConnId| 0 <= i < units.len() ==> #[trigger] close_kept(run[i], run[i + 1], c)
     &&& forall|i: int| 0 <= i < units.len() ==> unit_closes(run[i], #[trigger] units[i], run[i + 1])
+    // and it closes for no other reason (D1)
+    &&& forall|i: int| 0 <= i < units.len() ==> closes_said(run[i], #[trigger] units[i], run[i + 1])
 }
 
 /// Every step of the shell's on a connection keeps the close it recorded.
@@ -402,6 +407,10 @@ pub proof fn lemma_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert forall|i: int| 0 <= i < units.len() implies unit_closes(run[i], #[trigger] units[i], run[i + 1]) by {
         assert(unit_ok(run[i], units[i], run[i + 1]));
         lemma_unit_closes(run[i], units[i], run[i + 1]);
+    }
+    assert forall|i: int| 0 <= i < units.len() implies closes_said(run[i], #[trigger] units[i], run[i + 1]) by {
+        assert(unit_ok(run[i], units[i], run[i + 1]));
+        lemma_closes_said(run[i], units[i], run[i + 1]);
     }
 }
 

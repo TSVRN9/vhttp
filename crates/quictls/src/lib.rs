@@ -10,6 +10,7 @@ pub mod cids;
 pub mod closing;
 pub mod closing_h3;
 pub mod closing_tls;
+pub mod closing_why;
 pub mod compose;
 pub mod keys;
 pub mod qsg;

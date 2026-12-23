@@ -392,6 +392,7 @@ proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecR
         !h3s_resp_over(resp),
         h3s_answers(v0, id),
         pump_kept(v1.conn, v0.conn),
+        v1.conn.lc == v0.conn.lc,
         h3s_h3_grew(v0.h3, v1.h3),
         v1.started == v0.started,
         v1.heard == v0.heard,
@@ -413,6 +414,7 @@ proof fn lemma_rel_cancelled(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: 
     requires
         v0.pending.len() == 0,
         pump_kept(v1.conn, v0.conn),
+        v1.conn.lc == v0.conn.lc,
         h3s_h3_grew(v0.h3, v1.h3),
         v1.started == v0.started,
         v1.heard == v0.heard,
@@ -779,6 +781,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).started == old(self).started,
             final(self).heard@ == old(self).heard@,
             pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().lc == old(self).conn.view().lc,
             pq_call(old(self).pend.view(), final(self).pend.view()),
             r is Err ==> allowed_h3_response_err(old(self).h3.view(), id, resp@, fin) && final(self).emitted@
                 == old(self).emitted@,
@@ -835,6 +838,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).started == old(self).started,
             final(self).heard@ == old(self).heard@,
             pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().lc == old(self).conn.view().lc,
             pq_call(old(self).pend.view(), final(self).pend.view()),
             forall|j: u64| #[trigger] final(self).emitted@(j) == old(self).emitted@(j) + writes_on(a, j),
             final(self).held == old(self).held,
@@ -1006,6 +1010,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !final(self).h3.view().v_req_answerable(id),
             !final(self).h3.view().v_closed(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().lc == old(self).conn.view().lc,
             old(self).h3.view().v_req_answerable(id) ==> h3s_cancel_conn(
                 old(self).conn.view(),
                 final(self).conn.view(),
@@ -1179,6 +1184,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).started == old(self).started,
             final(self).heard@ == old(self).heard@,
             pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().lc == old(self).conn.view().lc,
             pq_call(old(self).pend.view(), final(self).pend.view()),
             r is Err ==> allowed_h3_body_err(old(self).h3.view(), id, data@) && final(self).emitted@
                 == old(self).emitted@,

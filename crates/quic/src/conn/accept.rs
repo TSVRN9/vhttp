@@ -250,6 +250,7 @@ impl Connection {
             // Nothing received or sent yet (rfc_conn.rs).
             r matches Some(c) ==> c.view_spec().rx_log.len() == 0 && crate::rfc_conn::conn_tied(c.view_spec()),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
+            conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));
         match r {

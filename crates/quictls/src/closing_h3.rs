@@ -75,7 +75,7 @@ pub proof fn lemma_settle_h3_closes(o: SpecQuicServer, n: SpecQuicServer, a0: Se
     }
 }
 
-proof fn lemma_pump_h3_closes(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+pub proof fn lemma_pump_h3_closes(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         h3s_step_pump(o, n, a0, a1),
     ensures
