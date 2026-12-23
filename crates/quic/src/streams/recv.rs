@@ -1764,6 +1764,7 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): 
         val(*final(e), 8) == val(*old(e), 8),
         val(*final(e), 9) <= val(*old(e), 9),
         fin_of(*final(e)) == fin_of(*old(e)),
+        wrote_kept(*old(e), *final(e)),
         stop == (f@ is StopSending && (old(e).send matches Some(p) && (p.state() is Ready || p.state() is Send || p.state() is DataSent))),
         !stop ==> {
             &&& final(e).recv == old(e).recv

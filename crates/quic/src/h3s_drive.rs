@@ -527,6 +527,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(c3);
             lemma_unfold_v_events_spec(c0);
             let v4 = self.view();
+            assert(h3s_pump_emits(v0, v4)) by {
+                if !v0.started && v4.started {
+                    let o = choose|o: Seq<Output>| #[trigger] h3_step_start(v0.h3, h1, Seq::empty(), o) && h3s_em_step(
+                        v0.emitted,
+                        outs_view(o),
+                        m1,
+                    );
+                    assert(h3_step_start(v0.h3, h1, Seq::empty(), o) && h3s_em_step(v0.emitted, outs_view(o), m1)
+                        && h3s_fed_em(h1, m1, event_views(c0.v_events_spec()), v4.h3, v4.emitted));
+                }
+                reveal(h3s_pump_emits);
+            }
             assert(h3s_step_pump(v0, v4, Seq::empty(), app@)) by {
                 reveal(h3s_step_pump);
                 assert(v4.reset_ids == v0.reset_ids);
@@ -549,18 +561,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     assert(v_fed(h1, event_views(c0.v_events_spec()), v4.h3));
                 }
                 assert(h3s_ensures_pump(v0, v4, Seq::empty(), app@));
-            }
-            assert(h3s_pump_emits(v0, v4)) by {
-                if !v0.started && v4.started {
-                    let o = choose|o: Seq<Output>| #[trigger] h3_step_start(v0.h3, h1, Seq::empty(), o) && h3s_em_step(
-                        v0.emitted,
-                        outs_view(o),
-                        m1,
-                    );
-                    assert(h3_step_start(v0.h3, h1, Seq::empty(), o) && h3s_em_step(v0.emitted, outs_view(o), m1)
-                        && h3s_fed_em(h1, m1, event_views(c0.v_events_spec()), v4.h3, v4.emitted));
-                }
-                reveal(h3s_pump_emits);
             }
             assert(h3s_start_ok(v0, v4)) by {
                 if !v4.started {

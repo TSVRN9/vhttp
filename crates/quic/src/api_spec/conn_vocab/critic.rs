@@ -174,18 +174,21 @@ pub open spec fn plain_len(f: SpecFrame) -> nat {
         SpecFrame::Crypto { data, .. } => 2 + wire::varint::rfc_varint_min_len(data.len() as u64) + data.len(),
         SpecFrame::Stream { data, .. } => 2 + wire::varint::rfc_varint_min_len(data.len() as u64) + data.len(),
         SpecFrame::Ping | SpecFrame::HandshakeDone => 1,
+        SpecFrame::NewConnectionId { .. } => 28,
         _ => 4,
     }
 }
 
-/// The frames the good run is made of: one packet acknowledged at once, data from offset 0, PING, HANDSHAKE_DONE, and a close with
-/// H3_NO_ERROR.
+/// The frames the good run is made of: one packet acknowledged at once, data from offset 0, PING, HANDSHAKE_DONE, a connection ID,
+/// and a close with H3_NO_ERROR.
 pub open spec fn is_plain(f: SpecFrame) -> bool {
     match f {
         SpecFrame::Ack(a) => a.largest < 64 && a.delay == 0 && a.first_range == 0 && a.ranges.len() == 0 && a.ecn is None,
         SpecFrame::Crypto { offset, data } => offset == 0 && data.len() < 16384,
         SpecFrame::Stream { stream_id, offset, data, .. } => stream_id < 64 && offset == 0 && data.len() < 16384,
         SpecFrame::Ping | SpecFrame::HandshakeDone => true,
+        SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => seq < 64 && retire_prior_to == 0 && cid.len() == 8
+            && reset_token.len() == 16,
         SpecFrame::ConnectionClose { app, error_code, frame_type, reason } => app && error_code == 0x100 && frame_type == 0 && reason.len() == 0,
         _ => false,
     }
@@ -212,6 +215,9 @@ pub proof fn lemma_plain_len(f: SpecFrame)
         SpecFrame::Stream { stream_id, data, .. } => {
             wire::varint::theorem_serialize_matches_rfc(stream_id);
             wire::varint::theorem_serialize_matches_rfc(data.len() as u64);
+        },
+        SpecFrame::NewConnectionId { seq, .. } => {
+            wire::varint::theorem_serialize_matches_rfc(seq);
         },
         _ => {
             wire::varint::theorem_serialize_matches_rfc(0x100);
