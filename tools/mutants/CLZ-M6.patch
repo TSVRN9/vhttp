@@ -1,5 +1,5 @@
 diff --git a/crates/shell/src/server.rs b/crates/shell/src/server.rs
-index a9084081b..d5c50624d 100644
+index 95cabea9a..b0d77f8dd 100644
 --- a/crates/shell/src/server.rs
 +++ b/crates/shell/src/server.rs
 @@ -403,7 +403,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
@@ -9,4 +9,4 @@ index a9084081b..d5c50624d 100644
 -        wipe579(&mut pool);
          wipe579(&mut more);
          assert(pool@ == zeroed(579) && more@ == zeroed(579));
-         let ghost v4 = u.view();
+         let ghost used: nat = if X_TURN() >= b.n() {

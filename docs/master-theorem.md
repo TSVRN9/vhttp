@@ -163,7 +163,7 @@ Against the statement itself (the same file, MM rows):
 | MM-6 a violation met by silence | `errors_seen`; `asleep_ok`: a CONNECTION_CLOSE is owed when the amplification limit lets it go |
 | MM-7 secrets on the wire, draws used twice | `was_drawn` takes the use (`Use`, `spot`): no spot is TLS's; `tokens_ok`, `rand_apart` and `ids_apart` keep them apart |
 | MM-8 free fields | a close carries no reason and frame type 0; the ACK delay is `ack_delay_field`; the window grows only if it was used |
-| MM-9 frames never owed | `owes_reset`, `owes_retire`, `owes_challenge`, `owes_credit` |
+| MM-9 frames never owed | `owes_reset`, `owes_retire`, `owes_challenge`, `owes_data`, `owes_stream_data`, `owes_streams` |
 | MM-10 anyone's measurements | `Server::turn` ensures F and G of its own `mem_len` and `last_used`, so `r` is not free there |
 | MM-11 the handshake deadline | `gone_ok` allows it (RFC 9000 §21.6), at `hs_deadline` and not before |
 | MM-12 our reset token | `tokens_ok`: drawn for this use, for this connection only |
@@ -181,7 +181,7 @@ A second review read the statement against the RFCs, for lawful servers it refus
 |---|---|
 | R1 stream 3 only had to exist | `asleep_ok`: its whole content is owed (`answered(.., 3)`) |
 | R2 one PATH_CHALLENGE's data for two addresses | `l.chals`: each draw of challenge data is for one address (`fresh_ok`, `rand_apart`) |
-| R3 credit owed while bytes are missing | `owes_credit` counts bytes received, not the highest offset |
+| R3 credit owed while bytes are missing | `owes_data` and `owes_stream_data` count bytes received, not the highest offset |
 | R4 the client's RESET_STREAM was not looked at | `asleep_ok`, `frame_ok` (ResetStream), `owes_reset` |
 | R5 old read keys owed for ever | `tries_gen`: the previous generation for three PTOs only (RFC 9001 §6.5) |
 | R6 KEY_UPDATE_ERROR | `may_close` (§6.2); `opened_ok` refuses a packet that goes back a generation (§6.4) |
