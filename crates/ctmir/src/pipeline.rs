@@ -5,7 +5,8 @@
 //!   well-typed arguments that agree on the parameters the root's `checked` line does not list as
 //!   secret, have the same trace and steps and agree on the outputs the line does not mark secret,
 //!   unless the traces first differ at two declassify events (`theorem_ct` carried by
-//!   `theorem_sim`).
+//!   `theorem_sim`); and no run on well-typed arguments meets UB or gets stuck (`crate::guard::never_ub`,
+//!   `never_stuck`): what the line leaves out is a run that panics or never ends.
 //! - **Cost** (`cost_mir`): a `bounded <path> deg=<d> steps <= <text>` line means every completed
 //!   run of the root on well-typed arguments takes at most `p` steps at its entry frame, `<text>`
 //!   being `poly_text_spec(p)` (`theorem_cost` carried by `theorem_sim` and
@@ -1318,11 +1319,8 @@ fn check_root(m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Vec<u8>, keys: &mut Key
         },
     };
     let (decl, shs) = match decls(Ghost(*m), Ghost(r@), &p, pol, &infos) { Ok(d) => d, Err(ts) => return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts) };
-    if let Err(why) = no_ub_root(m, tb, pol, r, &p, &infos) {
-        let mut ts = Vec::new();
-        ts.push(why);
-        return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
-    }
+    // told only of a root whose labels hold: a leak is the better reason
+    let ub = no_ub_root(m, tb, pol, r, &p, &infos);
     let i0 = infos[0].inst;
     // the fns the `checked` lines are for: each under all its declared secrets
     let nf = infos.len();
@@ -1355,6 +1353,11 @@ fn check_root(m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Vec<u8>, keys: &mut Key
             return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
         },
     };
+    if let Err(why) = ub {
+        let mut ts = Vec::new();
+        ts.push(why);
+        return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
+    }
     if let Some(path) = root_clash(cks, &infos, nf, &ls, &shs) {
         let mut ts = Vec::new();
         ts.push(cat(b"AmbiguousLabels two different checked lines for ", path.as_slice()));
