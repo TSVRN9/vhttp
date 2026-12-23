@@ -180,6 +180,7 @@ quic::lemma_sat_crypto
 quic::lemma_sat_dgram_fx
 quic::lemma_sat_ev_caps
 quic::lemma_sat_ev_data
+quic::lemma_sat_got
 quic::lemma_sat_inv
 quic::lemma_sat_only_path0
 quic::lemma_sat_open
@@ -193,6 +194,7 @@ quic::lemma_sat_open_inv
 quic::lemma_sat_open_inv1
 quic::lemma_sat_open_inv_a
 quic::lemma_sat_open_inv_b
+quic::lemma_sat_open_inv_c
 quic::lemma_sat_open_judged
 quic::lemma_sat_open_limits
 quic::lemma_sat_open_send
