@@ -63,7 +63,22 @@ pub proof fn lemma_more_vars(ns: Seq<Node>, q: Rho, q2: Rho, i: usize)
 /// `ids[k]` is variable `k`, for `n` variables.
 pub open spec fn all_vars(ns: Seq<Node>, ids: Seq<usize>, n: nat) -> bool { n <= usize::MAX && ids.len() == n && forall|k: int| 0 <= k < n ==> (#[trigger] ids[k]) < ns.len() && ns[ids[k] as int] == Node::Var(k as usize) }
 
-/// The nodes of `b`, and a node for each of `n` variables.
+/// The variable's node, if the arena has one.
+fn var_at(ns: &Vec<Node>, k: usize) -> (r: Option<usize>)
+    ensures r matches Some(i) ==> i < ns@.len() && ns@[i as int] == Node::Var(k),
+{
+    let mut i: usize = 0;
+    while i < ns.len()
+        invariant i <= ns@.len(),
+        decreases ns@.len() - i,
+    {
+        if let Node::Var(v) = ns[i] { if v == k { return Some(i); } }
+        i += 1;
+    }
+    None
+}
+
+/// The nodes of `b`, and a node for each of `n` variables: the one that `b` has, where it has one, because the comparisons of terms go by the node.
 pub fn with_vars(b: &Arena, n: usize) -> (r: (Arena, Vec<usize>))
     requires b.wf(),
     ensures r.0.wf(), ext(*b, r.0), all_vars(r.0.ns@, r.1@, n as nat), plain(b.ns@) ==> plain(r.0.ns@),
@@ -83,12 +98,13 @@ pub fn with_vars(b: &Arena, n: usize) -> (r: (Arena, Vec<usize>))
     proof { assert(ns@ =~= b.ns@); assert(b.ns@.len() <= usize::MAX); }
     while k < n
         invariant
-            k <= n, l == b.ns@.len(), ns@.len() == l + k, ns@.take(l as int) =~= b.ns@, all_vars(ns@, ids@, k as nat), b.wf(),
+            k <= n, l == b.ns@.len(), l <= ns@.len(), ns@.take(l as int) =~= b.ns@, all_vars(ns@, ids@, k as nat), b.wf(),
             forall|j: int| l <= j < ns@.len() ==> (#[trigger] ns@[j]) is Var,
         decreases n - k,
     {
-        ids.push(ns.len());
-        ns.push(Node::Var(k));
+        let ghost n0 = ns@;
+        match var_at(&ns, k) { Some(i) => { ids.push(i); }, None => { ids.push(ns.len()); ns.push(Node::Var(k)); } }
+        proof { assert(ns@.take(l as int) =~= n0.take(l as int)); }
         k += 1;
     }
     let a = Arena { ns };

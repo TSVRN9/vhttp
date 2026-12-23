@@ -165,26 +165,25 @@ the machine goes from `a` to `b` in `h`, and under every environment that follow
 | `thm_piece_exit` | `rt_exit` | `ending` with `EOut::Exit` |
 | `thm_leaf_piece`, `thm_leaf_ub` | a block that comes to the call (`comes_to`) | from `served` the `piece` of `ef_sim`; from an undefined leaf its `ending` |
 
-**From terms to `goal`** (`ef_seg_leaf::thm_seg_leaf`, on `ef_routine_x::thm_routine`). A block of MIR that calls a leaf, the machine at the routine's first instruction, has `ef_seg::seg`, the statement that the walk composes. What has to hold of the terms, and what decides it:
+**From terms to `goal`** (`ef_seg_leaf::thm_seg_leaf`, on `ef_routine_x::thm_routine`). A block of MIR that calls a leaf, the machine at the routine's first instruction, has `ef_seg::seg`, the statement that the walk composes. `ef_seg_leaf::leaf_x` is the one check to call: it decides
+`checked`, all that the terms have to show. `tests/leaf_call.rs` has it accept a call written by hand, and refuse nine altered ones.
 
-| Hypothesis | Says | Decided by |
+| Hypothesis of `thm_seg_leaf` | Says | Decided by |
 |---|---|---|
+| `checked` | the node is the cut at the entry (`joins`); registers and slot hold MIR's arguments, the alignment is a known 2^j, j <= 40, the number of the system call is known (`rou_ok`); the cut after the return is over the variables of the one before and nine new ones (`comes_back`); the return address lies a multiple of 16 below the entry's rsp; the result's place is a private object of the function, or the result has no bytes, and its size is that of the type (`dest_to`, `way`); with the result written and MIR in its next block the next cut is joined (`lands`) | `leaf_x` |
+| `exits` | the instance called for `rt_exit` is not one that panics | `exits_x`, once for a program |
 | `row` | the image has the routine there | the checks of the image (`runtime.md` §6) |
-| `rou_ok` | registers and slot hold MIR's arguments, the alignment is a known 2^j, j <= 40, the number of the system call is known | `ef_routine_x::rou_x` |
-| `comes_back` | the cut after the return, over the variables of the cut at the entry and nine new ones | `ef_left_x::comes_back_x` |
-| `dest_to` | the place of the result, on the terms of that cut | `ef_dest_x::dest_x` |
-| `lands` | the result written, MIR in its next block, and the next cut joined | `ef_dest_x::lands_x` |
-| `joins` | the node at the call is the cut at the entry | `ef_arrive::joins_x` |
-| `stmts_go`, `leaf_goes` | the step of MIR up to the call | nothing yet: the producer is E4's. An 8-byte argument must have one provenance (`whole_args`) |
-| `sends_plain` | no byte sent to the kernel is part of a pointer | nothing yet |
-| `way`, the rest | the result's place is a private object of the function, or the result has no bytes; its size is that of the type | nothing yet: a comparison |
-| `exits` | the instance called for `rt_exit` is not one that panics | nothing yet: a look at `insts` |
+| `stmts_go`, `leaf_goes` | the block's step of MIR up to the call. The result's place takes a write (`fits`), an 8-byte argument has one provenance (`whole_args`) | nothing yet: the producer is E4's |
+| `sends_plain` | where MIR gives the system call a meaning, no byte sent to the kernel is part of a pointer | nothing yet |
+| `holds_at` | the next cut has the invariant | the walk |
 | `we.heap`, `recs`, `env_ok` | the heap is set up, and its table where the image has it | hypotheses on where the simulation begins |
 
-No function calls these checks yet: the walk of E6 has to. A call of a routine by a jump instead of CALL is refused.
+No function calls these checks yet: the walk of E6 has to. `rt_exit` needs a cut after the call though it never returns; any that a return would come to does.
 
-**What the walk has to show at such a call**, the hypotheses that are not about the image: the arguments are MIR's (`num_at`, `args_ok`); the alignment is a power of two up to 2^40; the bytes from `rsp` up to the
-return address, and the frame of `__rust_realloc` and `__rust_alloc_zeroed`, are part of no object and not of the heap (`clear`, `enters_ef`); the bytes sent to the kernel are no part of a pointer. No theorem here says anything
+**Calls that `leaf_x` refuses**, counted in the static file of 22 December: 73 of the 693 calls of `__rust_dealloc` are a jump; at 12 calls of the allocator (`finish_grow`, `try_allocate_in`) the alignment is a parameter, so the cut
+has to have it as a fact; `Asm::sys6`, one of the 12 callers of `rt_sys6`, takes the number as a parameter. A result stored where others can see it is refused too.
+
+**What the walk has to show at such a call**, the hypotheses that are not about the image: the arguments are MIR's (`num_at`, `args_ok`); the alignment is a power of two up to 2^40; the bytes sent to the kernel are no part of a pointer. No theorem here says anything
 of the leaks: `main_refines` has no leakage clause.
 
 ## 3. Calls of the byte routines
