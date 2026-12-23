@@ -342,6 +342,7 @@ fn lt_any(a: u64, b: u64) -> (r: u64)
 
 /// All ones for 1, zero for 0.
 #[inline]
+#[ct::secret(x)]
 fn byte_mask(x: u8) -> (r: u8)
     requires
         x <= 1,

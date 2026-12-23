@@ -77,6 +77,7 @@ pub struct SpecKeyPair {
 
 impl PacketKeys {
     /// Every octet zeroed (RFC 8446 §6, tr-43).
+    #[ct::secret(self)]
     pub fn wipe(&mut self)
         ensures
             final(self)@ == (SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }),
