@@ -1,15 +1,8 @@
 diff --git a/crates/quic/src/conn/rec_room.rs b/crates/quic/src/conn/rec_room.rs
-<<<<<<< HEAD
 index ad66d52ba..7688d94d8 100644
 --- a/crates/quic/src/conn/rec_room.rs
 +++ b/crates/quic/src/conn/rec_room.rs
 @@ -511,7 +511,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
-=======
-index d40521349..0e2a39bcc 100644
---- a/crates/quic/src/conn/rec_room.rs
-+++ b/crates/quic/src/conn/rec_room.rs
-@@ -517,7 +517,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
->>>>>>> origin/phase-cl-live
          assert(r0.view().space_count[1] == r0.store(h).ents().len());
          assert(r0.view().space_count[2] == r0.store(o).ents().len());
      }

@@ -16,6 +16,7 @@ impl Connection {
             old(self).wf(),
             old(self).sent(k).next_pn_spec() < pn_end(k),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).sent_kept(*old(self), k),
@@ -67,6 +68,7 @@ impl Connection {
             old(self).wf(),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec(),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).sends_kept(*old(self)),
@@ -246,6 +248,7 @@ impl Connection {
             // RFC 9001 §4.9.
             dgram_crypto(d@, old(self).tls_out@),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).pend == old(self).pend,
@@ -440,8 +443,6 @@ impl Connection {
         &&& forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone ==> self.complete
         &&& self.tx_live(p.kind)
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
-        &&& frames_written(self.streams, p.frames)
-        &&& packet_drawn(self.issued_g@, p)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -454,9 +455,7 @@ impl Connection {
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
         &&& self.tls_out == o.tls_out
-        &&& self.issued_g == o.issued_g
         &&& self.out_log@ == o.out_log@
-        &&& writes_kept(o.streams, self.streams)
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
         &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
         &&& forall|j: PacketKind| o.sent(j).next_pn_spec() <= #[trigger] self.sent(j).next_pn_spec()
@@ -552,10 +551,6 @@ impl Connection {
             no_path_frames(p.frames),
             crypto_of(p.frames, p.kind, c.tls_out@),
             self.tls_out == c.tls_out,
-            frames_written(c.streams, p.frames),
-            packet_drawn(c.issued_g@, p),
-            self.issued_g == c.issued_g,
-            writes_kept(c.streams, self.streams),
             self.paths == c.paths,
             self.ids == c.ids,
             self.lc == c.lc,
@@ -599,7 +594,6 @@ impl Connection {
         assert forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone implies o.complete by {
             assert(p.frames[j] is HandshakeDone ==> c.complete);
         }
-        lemma_written_kept(o.streams, c.streams, p.frames);
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -790,15 +784,6 @@ impl Connection {
             assert(o.packet_built(d.packets[i]));
         }
         assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_live((#[trigger] d.packets[i]).kind) by {
-            assert(o.packet_built(d.packets[i]));
-        }
-        assert forall|i: int| 0 <= i < d.packets.len() implies packet_drawn(o.issued_g@, #[trigger] d.packets[i]) by {
-            assert(o.packet_built(d.packets[i]));
-        }
-        assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies frame_written(
-            o.streams,
-            #[trigger] d.packets[i].frames[j],
-        ) by {
             assert(o.packet_built(d.packets[i]));
         }
         c.lemma_built_dcid(o, d);
@@ -1134,6 +1119,7 @@ impl Connection {
             old(self).unrec_fits(p@, q, pd),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             // COORD-CT121: the record carries `p`'s length.
@@ -1211,6 +1197,7 @@ impl Connection {
             ack_ok(p@.frames, old(self).recv(k)),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).pend == old(self).pend,
             rs_pn(old(self).rs, final(self).rs, k),
@@ -1281,7 +1268,6 @@ impl Connection {
         &&& c.sent(k).next_pn_spec() == p.pn + 1
         &&& c.paths == o.paths
         &&& c.ids == o.ids
-        &&& c.issued_g == o.issued_g
         &&& c.lc == o.lc
         &&& c.complete == o.complete
         &&& c.live_i == o.live_i

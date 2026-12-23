@@ -962,24 +962,6 @@ pub proof fn lemma_stop_ev_push(id: u64, window: u64, t: Seq<SpecRecvIn>, i: Spe
     }
 }
 
-/// Only a STREAM frame adds to the pieces held, itself.
-pub proof fn lemma_ins_push(id: u64, window: u64, t: Seq<SpecRecvIn>, i: SpecRecvIn)
-    ensures
-        rfc_recv(id, window, t.push(i)).ins == rfc_recv(id, window, t).ins || (i matches SpecRecvIn::Data { off, data, .. }
-            && rfc_recv(id, window, t.push(i)).ins == rfc_recv(id, window, t).ins.push((off, data))),
-        // Only a frame moves the final size.
-        !(i is Data) && !(i is Reset) ==> rfc_recv(id, window, t.push(i)).final_size == rfc_recv(id, window, t).final_size,
-{
-    lemma_recv_push(id, window, t, i);
-    let s = rfc_recv(id, window, t);
-    if s.err is None {
-        reveal(rfc_recv_step);
-        if let SpecRecvIn::Deliver { max } = i {
-            lemma_deliver_fields(id, s, max);
-        }
-    }
-}
-
 /// The first queued event holds every byte not yet taken: a second queued event is a `Reset` (EVCAP-R4).
 pub proof fn lemma_unpolled_head(id: u64, s: SpecRecv)
     requires

@@ -69,8 +69,6 @@ impl Streams {
             },
         }
         proof {
-            s0.ids.lemma_wf();
-            self.ids.lemma_wf();
             lemma_quiet_step(s0, *self);
         }
         Ghost(work)
@@ -143,8 +141,6 @@ impl Streams {
             },
         }
         proof {
-            s0.ids.lemma_wf();
-            self.ids.lemma_wf();
             lemma_quiet_step(s0, *self);
         }
     }
@@ -398,8 +394,6 @@ impl Streams {
             },
         }
         proof {
-            s0.ids.lemma_wf();
-            self.ids.lemma_wf();
             lemma_quiet_step(s0, *self);
         }
     }
@@ -456,8 +450,6 @@ impl Streams {
             },
         }
         proof {
-            s0.ids.lemma_wf();
-            self.ids.lemma_wf();
             lemma_quiet_step(s0, *self);
         }
     }
@@ -739,8 +731,6 @@ impl Streams {
             },
         }
         proof {
-            s0.ids.lemma_wf();
-            self.ids.lemma_wf();
             lemma_quiet_step(s0, *self);
         }
     }
@@ -797,8 +787,6 @@ impl Streams {
             },
         }
         proof {
-            s0.ids.lemma_wf();
-            self.ids.lemma_wf();
             lemma_quiet_step(s0, *self);
         }
     }

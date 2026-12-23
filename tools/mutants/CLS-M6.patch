@@ -1,15 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-<<<<<<< HEAD
 index 4801cc871..dc2bd9925 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
 @@ -1490,7 +1490,7 @@ impl Connection {
-=======
-index 56b5c2211..c24844bfc 100644
---- a/crates/quic/src/conn/rx.rs
-+++ b/crates/quic/src/conn/rx.rs
-@@ -1442,7 +1442,7 @@ impl Connection {
->>>>>>> origin/phase-cl-live
                  }
              }
              let ghost b4 = *self;

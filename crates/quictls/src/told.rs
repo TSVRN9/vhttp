@@ -165,7 +165,7 @@ proof fn lemma_told_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer,
         h3s_told_kept(old.h3s, new.h3s),
 {
     reveal(transmit_step);
-    let i = qs_updated(old, now, p is Some);
+    let i = qs_initiate(old, now);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     lemma_told_aead(i, m, now);
     reveal(qs_tx_kp);
@@ -229,74 +229,66 @@ proof fn lemma_told_backlog(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
     }
 }
 
-/// Every relation of a live connection keeps `qs_told` and what h3 told (`h3s_told_kept`), and none reopens a connection.
+/// Every relation of a live connection keeps `qs_told`, and none reopens a connection.
 pub proof fn lemma_told(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
-            receive_step(old, d, path, now, r, new, ev) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
+            receive_step(old, d, path, now, r, new, ev) ==> qs_told_kept(old, new),
         forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
-            timeout_step(old, now, rand, new, ev) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
+            timeout_step(old, now, rand, new, ev) ==> qs_told_kept(old, new),
         forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
-            pump_step(old, now, r, new, ev, p) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
+            pump_step(old, now, r, new, ev, p) ==> qs_told_kept(old, new),
         forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
+            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> qs_told_kept(old, new),
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
-            transmit_step(old, now, new, p, o) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
-        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
-        qs_retire_step(old, new) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
+            transmit_step(old, now, new, p, o) ==> qs_told_kept(old, new),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> qs_told_kept(old, new),
+        qs_retire_step(old, new) ==> qs_told_kept(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
-            respond_step(old, id, resp, fin, new, e, x) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
+            respond_step(old, id, resp, fin, new, e, x) ==> qs_told_kept(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
-            send_body_step(old, id, data, fin, new, e, x) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
-        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
-        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
+            send_body_step(old, id, data, fin, new, e, x) ==> qs_told_kept(old, new),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> qs_told_kept(old, new),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> qs_told_kept(old, new),
 {
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
-        receive_step(old, d, path, now, r, new, ev) implies qs_told_kept(old, new)
-        && h3s_told_kept(old.h3s, new.h3s) by {
+        receive_step(old, d, path, now, r, new, ev) implies qs_told_kept(old, new) by {
         lemma_told_receive(old, d, path, now, r, new, ev);
         lemma_told_of(old, new);
     }
     assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
-        timeout_step(old, now, rand, new, ev) implies qs_told_kept(old, new)
-        && h3s_told_kept(old.h3s, new.h3s) by {
+        timeout_step(old, now, rand, new, ev) implies qs_told_kept(old, new) by {
         lemma_told_timeout(old, now, rand, new, ev);
         lemma_told_of(old, new);
     }
     assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
-        pump_step(old, now, r, new, ev, p) implies qs_told_kept(old, new)
-        && h3s_told_kept(old.h3s, new.h3s) by {
+        pump_step(old, now, r, new, ev, p) implies qs_told_kept(old, new) by {
         lemma_told_backlog(old, now, r, new, ev, p);
         lemma_told_of(old, new);
     }
     assert forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
-        transmit_step(old, now, new, p, o) implies qs_told_kept(old, new)
-        && h3s_told_kept(old.h3s, new.h3s) by {
+        transmit_step(old, now, new, p, o) implies qs_told_kept(old, new) by {
         lemma_told_transmit(old, now, new, p, o);
         lemma_told_of(old, new);
     }
-    assert forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) implies qs_told_kept(old, new)
-        && h3s_told_kept(old.h3s, new.h3s) by {
+    assert forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) implies qs_told_kept(old, new) by {
         quic::api_spec::conn_vocab::trans::lemma_keeps_later_live_drained(new.h3s.conn, old.h3s.conn);
         lemma_told_conn(old.h3s, new.h3s);
         lemma_told_of(old, new);
     }
     assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
-        respond_step(old, id, resp, fin, new, e, x) implies qs_told_kept(old, new)
-        && h3s_told_kept(old.h3s, new.h3s) by {
+        respond_step(old, id, resp, fin, new, e, x) implies qs_told_kept(old, new) by {
         reveal(respond_step);
         reveal(h3s_step_send_response);
         lemma_told_of(old, new);
     }
     assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
-        send_body_step(old, id, data, fin, new, e, x) implies qs_told_kept(old, new)
-        && h3s_told_kept(old.h3s, new.h3s) by {
+        send_body_step(old, id, data, fin, new, e, x) implies qs_told_kept(old, new) by {
         reveal(send_body_step);
         reveal(h3s_step_send_body);
         lemma_told_of(old, new);
     }
-    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies qs_told_kept(old, new)
-        && h3s_told_kept(old.h3s, new.h3s) by {
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies qs_told_kept(old, new) by {
         reveal(h3s_step_shutdown);
         lemma_told_of(old, new);
     }

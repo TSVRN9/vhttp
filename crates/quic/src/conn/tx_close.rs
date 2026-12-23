@@ -72,7 +72,6 @@ impl Connection {
         &&& p.kind == k
         &&& p.pn == self.sent(k).next_pn_spec()
         &&& p.dcid == self.space_dcid(k)
-        &&& packet_drawn(self.issued_g@, p)
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
         &&& p.frames.len() == 1
@@ -271,6 +270,7 @@ impl Connection {
             forall|i: int| 0 <= i < s.len() ==> old(self).close_built(#[trigger] s[i], spaces@[i]),
             forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -291,6 +291,7 @@ impl Connection {
         while j < spaces.len()
             invariant
                 Connection::tx_frame(*old(self), *self),
+                self.hs_done == old(self).hs_done,
                 Connection::streams_cut(c0, *self),
                 c0 == *old(self),
                 o.wf(),
@@ -321,7 +322,6 @@ impl Connection {
             proof {
                 super::sizes::lemma_ents_kept(c.rs, self.rs, k);
                 Connection::lemma_tx_levels(c, *self);
-                Connection::lemma_tx_issued(c, *self);
                 Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);
@@ -431,6 +431,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -531,6 +532,7 @@ impl Connection {
             old(self).lc.phase_spec() is Closing,
             old(self).lc.may_send_spec(n),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),

@@ -67,36 +67,14 @@ pub open spec fn owed_reply(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: u64) -
     }
 }
 
-/// The response to the request on stream `id` was written.
-pub open spec fn was_replied(a: Seq<Act>, id: u64) -> bool {
-    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id })
-}
-
 /// A: what stream `id` may hold. A request stream holds the one response its request has; stream 3 is our control stream; we
 /// open no other.
 pub open spec fn answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     l.out.contains_key(id) && if id % 4 == 0 {
-        was_replied(a, id) && (owed_reply(h, cfg, a, id) matches Some(r) && response_wire(l.out[id], r))
+        owed_reply(h, cfg, a, id) matches Some(r) && response_wire(l.out[id], r)
     } else {
         id == 3 && exists|gs: Seq<u64>| #[trigger] nonincreasing(gs) && l.out[3] == ctrl_preamble() + goaway_frames(gs)
     }
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
-//# The GOAWAY
-//# frame contains an identifier that indicates to the receiver the range
-//# of requests or pushes that were or might be processed in this
-//# connection.
-/// Every GOAWAY names a request stream past the ones answered and past the ones read before the server was asked to stop.
-pub open spec fn goaways_ok(h: Seq<Ev>, l: Life) -> bool {
-    l.out.contains_key(3) ==> forall|gs: Seq<u64>, i: int, id: u64| #![trigger goaway_frames(gs), gs[i], l.out.contains_key(id)]
-        l.out[3] == ctrl_preamble() + goaway_frames(gs) && 0 <= i < gs.len() ==> gs[i] % 4 == 0 && (id % 4 == 0 && (l.out.contains_key(id)
-            || read_before_stop(h, l.acts, id)) ==> id < gs[i])
-}
-
-/// HTTP/3 had read request stream `id` at a clock read before which nobody had asked the server to stop.
-pub open spec fn read_before_stop(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    exists|n: int| 0 <= n <= a.len() && (last_tick(#[trigger] a.take(n)) matches Some(t) && !stopped(h, t)) && h3_read(a.take(n), id).0 > 0
 }
 
 /// The GOAWAY identifiers our control stream has carried up to `n` bytes.

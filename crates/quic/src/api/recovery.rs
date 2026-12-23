@@ -1555,11 +1555,6 @@ pub open spec fn sat_v1() -> SpecRecovery {
     }
 }
 
-/// `sat_v1` once a packet is received: a new burst allowance (RFC 9002 §7.7).
-pub open spec fn sat_v1r() -> SpecRecovery {
-    SpecRecovery { burst_sent: 0, ..sat_v1() }
-}
-
 pub open spec fn sat_batch() -> SpecRecBatch {
     SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0, floor: 0 }
 }
@@ -1636,9 +1631,6 @@ pub proof fn lemma_sat_rec_chain()
         rec_step_sent(rec_init(0), sat_v1(), PacketKind::Initial, 0, 0, 0, MAX_DATAGRAM as u64, true, false),
         MAX_DATAGRAM <= send_room_spec(rec_init(0), 0),
         rec_inv(sat_v1()),
-        rec_inv(sat_v1r()),
-        rec_weight(sat_v1r()) == rec_weight(sat_v1()),
-        rec_step_burst_reset(sat_v1(), sat_v1r()),
         rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
         rec_inv(sat_v2()),
         seq(sat_tree()).len() == 1,
@@ -1709,9 +1701,6 @@ pub proof fn lemma_sat_rec_chain()
     }
     assert(v3.backlog =~= Seq::<SpecRecBatch>::empty());
     assert(stale_left(v3) == 0);
-    assert(sat_v1r().backlog == v1.backlog && sat_v1r().space_gen == v1.space_gen);
-    assert(stale_left(sat_v1r()) == 0);
-    assert forall|i: int, q: u64| #[trigger] sb(sat_v1r(), i, q) == sb(v1, i, q) by {}
     assert(v3.teardown == v1.teardown && v2.teardown == v1.teardown);
     assert(v3.space_count == v1.space_count.update(0, 0));
     assert(v3.cc.dom() =~= v0.cc.dom());

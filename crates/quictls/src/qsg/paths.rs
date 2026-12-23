@@ -290,7 +290,7 @@ pub proof fn lemma_paths_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
         qs_paths(new) == qs_paths(old),
 {
     reveal(transmit_step);
-    let i = qs_updated(old, now, p is Some);
+    let i = qs_initiate(old, now);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     reveal(qs_tx_kp);

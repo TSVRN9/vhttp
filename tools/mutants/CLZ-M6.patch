@@ -1,5 +1,4 @@
 diff --git a/crates/shell/src/server.rs b/crates/shell/src/server.rs
-<<<<<<< HEAD
 index f57501802..fd4ad22cc 100644
 --- a/crates/shell/src/server.rs
 +++ b/crates/shell/src/server.rs
@@ -11,16 +10,3 @@ index f57501802..fd4ad22cc 100644
          assert(pool@ == zeroed(579));
          let ghost v2 = u.view();
          proof {
-=======
-index d9920cb..1a75abb 100644
---- a/crates/shell/src/server.rs
-+++ b/crates/shell/src/server.rs
-@@ -1624,7 +1624,6 @@ fn turn_work<'a, U: Units<'a>, I: Io>(
-         Tracked(&mut b),
-     );
-     // the turn's randomness is done with (tr-43)
--    wipe579(&mut pool);
-     assert(pool@ == zeroed(579));
-     let ghost v3 = u.view();
-     let ghost b3 = b.n();
->>>>>>> origin/phase-cl-live

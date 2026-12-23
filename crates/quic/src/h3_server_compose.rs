@@ -56,39 +56,6 @@ pub proof fn lemma_h3s_fed_push(
     assert(evs.push(e).last() == e);
 }
 
-/// Nothing fed, nothing emitted.
-pub proof fn lemma_h3s_fed_em_none(h: SpecH3, m: spec_fn(u64) -> Seq<u8>)
-    ensures
-        h3s_fed_em(h, m, Seq::empty(), h, m),
-{
-    reveal(h3s_fed_em);
-}
-
-/// `lemma_h3s_fed_push`, with what h3 emitted.
-pub proof fn lemma_h3s_fed_em_push(
-    h0: SpecH3,
-    m0: spec_fn(u64) -> Seq<u8>,
-    evs: Seq<SpecStreamEvent>,
-    hm: SpecH3,
-    mm: spec_fn(u64) -> Seq<u8>,
-    e: SpecStreamEvent,
-    h1: SpecH3,
-    m1: spec_fn(u64) -> Seq<u8>,
-    o0: Seq<Output>,
-    o1: Seq<Output>,
-)
-    requires
-        h3s_fed_em(h0, m0, evs, hm, mm),
-        v_one_call(hm, h1, e, o0, o1),
-        h3s_em_step(mm, h3::conn::added(o0, o1), m1),
-    ensures
-        h3s_fed_em(h0, m0, evs.push(e), h1, m1),
-{
-    reveal(h3s_fed_em);
-    assert(evs.push(e).drop_last() =~= evs);
-    assert(evs.push(e).last() == e);
-}
-
 // =====================================================================================================================
 // The glue's relations from the connection's steps
 // =====================================================================================================================

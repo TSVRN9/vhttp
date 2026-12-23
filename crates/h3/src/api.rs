@@ -313,45 +313,6 @@ pub open spec fn h3_ctrl_ok(v: SpecH3) -> bool {
         ) == Ok::<SpecFrame, u64>(SpecFrame::Goaway(g[i]))
 }
 
-/// Our control stream is short: its preamble, and at most 24 bytes a GOAWAY frame (three varints).
-pub proof fn lemma_ctrl_short(v: SpecH3)
-    requires
-        h3_ctrl_ok(v),
-    ensures
-        v.v_ctrl_bytes().len() <= 10 + 24 * v.v_goaways().len(),
-{
-    reveal(h3_ctrl_ok);
-    let g = v.v_goaways();
-    crate::conn::helpers::lemma_preamble_bytes();
-    lemma_goaways_short(g);
-}
-
-proof fn lemma_goaways_short(g: Seq<u64>)
-    requires
-        forall|i: int|
-            0 <= i < g.len() ==> rfc_frame_payload(FRAME_GOAWAY, spec_varint(#[trigger] g[i])) == Ok::<SpecFrame, u64>(
-                SpecFrame::Goaway(g[i]),
-            ),
-    ensures
-        goaway_frames(g).len() <= 24 * g.len(),
-    decreases g.len(),
-{
-    if g.len() > 0 {
-        let d = g.drop_last();
-        assert forall|i: int| 0 <= i < d.len() implies rfc_frame_payload(FRAME_GOAWAY, spec_varint(#[trigger] d[i])) == Ok::<
-            SpecFrame,
-            u64,
-        >(SpecFrame::Goaway(d[i])) by {
-            assert(d[i] == g[i]);
-        }
-        lemma_goaways_short(d);
-        let p = spec_varint(g[g.len() - 1]);
-        lemma_decode_len_bounds(p);
-        lemma_varint_len(FRAME_GOAWAY);
-        lemma_varint_len(p.len() as u64);
-    }
-}
-
 /// The streams h3 tracks (ruling QSG-R3): its two tables' entries.
 pub open spec fn h3_load(v: SpecH3) -> nat {
     v.rstate.dom().len() + v.uset.len()

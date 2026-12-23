@@ -119,8 +119,7 @@ pub open spec fn frames_out(h: Seq<Ev>, a: Seq<Act>) -> Seq<Fr>
 }
 
 /// A sent packet, as loss detection and congestion control see it (RFC 9002 §2, A.1): `eliciting` it holds a frame
-/// other than ACK, PADDING and CONNECTION_CLOSE; `counts` it is in flight, that is ack-eliciting or padded; `probe` it
-/// only validates a path.
+/// other than ACK, PADDING and CONNECTION_CLOSE; `counts` it is in flight, that is ack-eliciting or padded.
 pub struct Pkt {
     pub k: PacketKind,
     pub pn: u64,
@@ -129,16 +128,10 @@ pub struct Pkt {
     pub size: nat,
     pub eliciting: bool,
     pub counts: bool,
-    pub probe: bool,
 }
 
 pub open spec fn eliciting(fs: Seq<SpecFrame>) -> bool {
     exists|i: int| 0 <= i < fs.len() && ack_eliciting(spec_frame_type(#[trigger] fs[i]))
-}
-
-/// PATH_CHALLENGE and PATH_RESPONSE frames, with or without PADDING, and nothing else.
-pub open spec fn path_probe(fs: Seq<SpecFrame>) -> bool {
-    eliciting(fs) && forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i]) is PathChallenge || fs[i] is PathResponse || fs[i] is Padding
 }
 
 pub open spec fn pkt_of(now: u64, to: Addr, p: SpecOutPacket) -> Pkt {
@@ -150,7 +143,6 @@ pub open spec fn pkt_of(now: u64, to: Addr, p: SpecOutPacket) -> Pkt {
         size: out_packet_len(p),
         eliciting: eliciting(p.frames),
         counts: eliciting(p.frames) || p.padding > 0,
-        probe: path_probe(p.frames),
     }
 }
 

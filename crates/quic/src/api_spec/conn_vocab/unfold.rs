@@ -616,7 +616,7 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
                 && this.v_closed_for(o, ps, took, e, c))
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> o.v_live(ps[i].kind) && !o.v_recv(ps[i].kind).received_pns().contains(
                 ps[i].pn,
-            ) && (ps[i].dcid == o.v_odcid_spec() || cids_of(this.cids.issued_g).contains(ps[i].dcid))
+            ) && (ps[i].dcid == o.v_odcid_spec() || this.cids.issued_g.contains(ps[i].dcid))
             &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
                 && ps[i].pn == ps[j].pn)
             &&& this.v_phase_spec() is Open ==> forall|k: PacketKind| carries_also(
@@ -635,7 +635,6 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
     ensures
         this.v_dgram_took(o, path, ps, took) == ({
             &&& paths_took(o.paths.paths, this.paths.paths, o.hs.hs_path, path, taken_frames(ps, took))
-            &&& streams_took(o.streams.streams, this.streams.streams, taken_frames(ps, took))
             &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) <==> o.v_recv(k).received_pns().contains(pn)
                 || took_pn(ps, took, k, pn)
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
@@ -656,12 +655,12 @@ pub proof fn lemma_unfold_v_done_state(this: SpecConn)
 {
 }
 
-/// `v_draws_spec`'s body.
+/// `v_done_step`'s body.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_draws_spec(this: SpecConn)
+pub proof fn lemma_unfold_v_done_step(this: SpecConn, o: SpecConn)
     ensures
-        this.v_draws_spec() == ({
-            this.cids.issued_g
+        this.v_done_step(o) == ({
+            this.live.complete ==> (o.live.complete && this.hs.hs_done == o.hs.hs_done) || this.hs.hs_done is Pending
         }),
 {
 }
@@ -1299,7 +1298,7 @@ pub proof fn lemma_unfold_v_refused_new(this: SpecConn, o: SpecConn, ps: Seq<Spe
         this.v_refused_new(o, ps, took, h) == ({
             &&& o.v_live(h.kind)
             &&& !o.v_recv(h.kind).received_pns().contains(h.pn)
-            &&& h.dcid == o.v_odcid_spec() || cids_of(this.cids.issued_g).contains(h.dcid)
+            &&& h.dcid == o.v_odcid_spec() || this.cids.issued_g.contains(h.dcid)
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
         }),
 {
@@ -1815,9 +1814,6 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
-            &&& forall|i: int, j: int|
-                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
-            &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.v_draws_spec(), #[trigger] d.packets[i])
             &&& forall|i: int|
                 0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
             &&& dgram_crypto(d, c.v_tls_out())

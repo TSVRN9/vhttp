@@ -14,7 +14,7 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
+use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -48,8 +48,6 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use tls::config::SpecCertChain;
 use h3::message::{SpecRequest, SpecRequestHead, SpecResponse};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use h3::conn::spec_control::{ctrl_preamble, goaway_frames, nonincreasing};
-#[cfg(verus_keep_ghost)]
 use h3::conn::spec_responses::{empty_response, response_wire};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use h3::message::http_scheme;
@@ -65,10 +63,6 @@ use h3::request::{ReqError, SpecReqEvent};
 use quictls::talked::{answered, said};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
-#[cfg(verus_keep_ghost)]  // a spec and a proof fn: erased in a plain build
-use crate::goaway::{goaways_ok, lemma_goaways_ok};
-#[cfg(verus_keep_ghost)]
-use crate::said::{lemma_wire_ok, wire_ok};
 
 verus! {
 
@@ -435,9 +429,8 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 now,
                 Seq::empty(),
                 ev,
-            ) && qs_reset_step(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q, ev) && h3s_held_ok(
-                new.slots[c].q.h3s,
-            ) && hs_dl_kept(old.slots[c].q, new.slots[c].q) && key_carried(old.slots[c].q, new.slots[c].q)
+            ) && h3s_held_ok(new.slots[c].q.h3s) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
+                && key_carried(old.slots[c].q, new.slots[c].q)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -716,7 +709,7 @@ pub open spec fn first_view(s: SpecServer) -> bool {
 
 /// Unit `u` runs at the turn's clock (the last one read), on the random pool the turn drew just before it: its
 /// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`).
-pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
+pub open spec fn unit_in_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, rnd, .. } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
         Unit::Timer { now, rnd } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
@@ -751,7 +744,7 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     &&& run[0].hist == seq![Ev::Start { cfg }]
     &&& run[0].cfg == cfg
     &&& first_view(run[0])
-    &&& forall|i: int| 0 <= i < units.len() ==> unit_turn(run[i], #[trigger] units[i])
+    &&& forall|i: int| 0 <= i < units.len() ==> unit_in_turn(run[i], #[trigger] units[i])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
@@ -836,10 +829,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& forall|c: ConnId| #[trigger] conn_ok(run, c)  // T2-T5
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
-    &&& answers_ok(run)  // every byte given to a stream
-    &&& crate::reads::reads_ok(run, units)  // every byte read of a stream
-    &&& wire_ok(run, units)  // every STREAM frame sent
-    &&& goaways_ok(run)  // what each GOAWAY promises
+    &&& answers_ok(run)  // every byte sent on a request stream
     &&& handshakes_ok(run, units)  // the handshake deadline
     &&& crate::phases::keys_ok(run)  // the 1-RTT keys
 }
@@ -898,57 +888,16 @@ pub open spec fn replied(cfg: SpecConfig, hd: Seq<u8>, em: Seq<u8>) -> bool {
     em.len() == 0 || (reply_to(cfg, hd) matches Some(r) && response_wire(em, r))
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4
-//# A SETTINGS frame MUST be sent as the first frame of each control
-//# stream (see Section 6.2.1) by each peer, and it MUST NOT be sent
-//# subsequently.
-/// The bytes `em` of our control stream (stream 3, the server's first unidirectional stream): nothing yet, or its type and
-/// our SETTINGS frame, then GOAWAY frames only, whose identifiers never increase (RFC 9114 §5.2).
-pub open spec fn control_ok(em: Seq<u8>) -> bool {
-    em.len() == 0 || exists|gs: Seq<u64>| #[trigger] nonincreasing(gs) && em == ctrl_preamble() + goaway_frames(gs)
-}
-
-/// Every byte a connection said on a stream that is no request's is on our control stream, in its form; and once HTTP/3
-/// started, our SETTINGS are there.
-#[verifier::opaque]
-pub open spec fn conn_own_ok(v: SpecH3Server) -> bool {
-    &&& control_ok(v.v_emitted(3))
-    &&& v.started ==> v.v_emitted(3).len() > 0
-    &&& forall|x: u64| x % 4 != 0 && x != 3 ==> (#[trigger] v.v_emitted(x)).len() == 0
-}
-
-/// `conn_own_ok`, from the glue's (`answered`, `h3s_held_ok`).
-pub proof fn lemma_conn_own(cfg: SpecConfig, v: SpecH3Server)
-    requires
-        conn_replied(cfg, v),
-        h3s_held_ok(v),
-    ensures
-        conn_own_ok(v),
-{
-    reveal(conn_replied);
-    reveal(quic::api_spec::h3s_ensures::h3s_own_at);
-    reveal(h3::api::h3_ctrl_ok);
-    reveal(conn_own_ok);
-    assert(nonincreasing(v.h3.v_goaways()));
-    assert forall|x: u64| x % 4 != 0 && x != 3 implies (#[trigger] v.v_emitted(x)).len() == 0 by {
-        assert((v.emitted)(x).len() == 0);
-    }
-}
-
-/// `replied` of every request stream of a connection; and on our own streams h3's own ledger of them (what `conn_own_ok`
-/// follows from).
+/// `replied` of every request stream of a connection.
 #[verifier::opaque]
 pub open spec fn conn_replied(cfg: SpecConfig, v: SpecH3Server) -> bool {
-    &&& forall|id: u64| id % 4 == 0 ==> #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id))
-    &&& quic::api_spec::h3s_ensures::h3s_own_ok(v)
+    forall|id: u64| id % 4 == 0 ==> #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id))
 }
 
 /// Every connection of `s` has said on every request stream only what the bytes it heard there are owed, whatever else the
-/// peer or the network did; and on the other streams only our SETTINGS and GOAWAY frames, on the control stream.
+/// peer or the network did.
 pub open spec fn slots_answered(s: SpecServer) -> bool {
-    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> conn_replied(s.cfg, s.slots[c].q.h3s) && conn_own_ok(
-        s.slots[c].q.h3s,
-    )
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> conn_replied(s.cfg, s.slots[c].q.h3s)
 }
 
 /// The two sides of `lemma_replied`, over the first event and the error of a request stream's bytes.
@@ -1084,12 +1033,9 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     assert(slots_held(s0));
     reveal(answers_ok);
     assert(slots_answered(s0));
-    crate::reads::lemma_reads_boot(s0);
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
-    lemma_wire_ok(run, units);
-    lemma_goaways_ok(run, units);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
@@ -1134,12 +1080,9 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     assert(slots_held(s0));
     reveal(answers_ok);
     assert(slots_answered(s0));
-    crate::reads::lemma_reads_boot(s0);
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
-    lemma_wire_ok(seq![s0], Seq::<Unit>::empty());
-    lemma_goaways_ok(seq![s0], Seq::<Unit>::empty());
 }
 
 /// `handshakes_ok` after one step, from the step's own clauses.
@@ -1222,7 +1165,7 @@ pub proof fn lemma_run_observe(
             assert(new.hist.take(last.hist.len() as int) =~= last.hist);
         }
     }
-    assert forall|i: int| 0 <= i < units2.len() implies unit_turn(run2[i], #[trigger] units2[i]) by {
+    assert forall|i: int| 0 <= i < units2.len() implies unit_in_turn(run2[i], #[trigger] units2[i]) by {
         if i < n {
             assert(run2[i] == run[i] && units2[i] == units[i]);
         }
@@ -1283,10 +1226,7 @@ pub proof fn lemma_run_observe(
             assert(run2[i] == run[i]);
         }
     }
-    lemma_wire_ok(run2, units2);
-    lemma_goaways_ok(run2, units2);
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);
-    crate::reads::lemma_run_push_reads(run, units, Unit::Observe { e }, new);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).

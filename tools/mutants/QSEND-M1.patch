@@ -1,15 +1,8 @@
 diff --git a/crates/quictls/src/qsg/ops.rs b/crates/quictls/src/qsg/ops.rs
-<<<<<<< HEAD
 index 63f7b8ed4..0e8951b41 100644
 --- a/crates/quictls/src/qsg/ops.rs
 +++ b/crates/quictls/src/qsg/ops.rs
 @@ -557,7 +557,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
-=======
-index b639c81ff..b897ad5bb 100644
---- a/crates/quictls/src/qsg/ops.rs
-+++ b/crates/quictls/src/qsg/ops.rs
-@@ -617,7 +617,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
->>>>>>> origin/phase-cl-live
              lemma_ledger_end(self.s.mem_len(), self.mem_len());
          }
          let e: [u8; 0] = [];

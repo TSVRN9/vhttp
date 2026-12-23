@@ -111,7 +111,7 @@ pub proof fn lemma_close_dgram(old: SpecQuicServer, now: u64, new: SpecQuicServe
         ({
             let c0 = old.v_conn_spec();
             let c1 = new.v_conn_spec();
-            let i = qs_updated(old, now, r is Some);
+            let i = qs_initiate(old, now);
             let l = c1.v_out_log().last();
             &&& c0.v_phase_spec() is Draining || c0.v_phase_spec() is Closed ==> r is None
             &&& c0.v_phase_spec() is Closing && r is Some ==> c1.v_out_log() == c0.v_out_log().push(l)
@@ -124,7 +124,7 @@ pub proof fn lemma_close_dgram(old: SpecQuicServer, now: u64, new: SpecQuicServe
         }),
 {
     reveal(transmit_step);
-    let i = qs_updated(old, now, r is Some);
+    let i = qs_initiate(old, now);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, r, out);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some
@@ -260,7 +260,7 @@ pub proof fn lemma_end_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServ
         end_ok(old, new, None, true),
 {
     reveal(transmit_step);
-    let i = qs_updated(old, now, p is Some);
+    let i = qs_initiate(old, now);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some

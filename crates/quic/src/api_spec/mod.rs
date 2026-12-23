@@ -13,7 +13,6 @@ pub mod crypto_log;
 pub mod conn_ended;
 /// N7 (ruling COORD-R3).
 pub mod conn_paths;
-pub mod conn_rx;
 /// Proof only (ruling H34F-R14).
 #[cfg(verus_keep_ghost)]
 pub mod conn_events;

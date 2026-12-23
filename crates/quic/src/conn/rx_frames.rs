@@ -558,9 +558,7 @@ impl Connection {
             // The opens paid from the peer's stream credit.
             old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
-            forall|src: ISet<SpecFrame>| src.contains(f@) ==> #[trigger] Connection::streams_rx(*old(self), *final(self), src),
-            // Master clause A1: the frame's piece is the next one its stream holds.
-            r is Ok ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
+            Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6-LIFT (CONN-ACK).
@@ -588,12 +586,6 @@ impl Connection {
         proof {
             // H34F-R15: the queue still matches the streams (`Streams::on_frame_b` is a `peer_step`, Err or not).
             Connection::lemma_ev_plain(*old(self), *self);
-        }
-        let ghost sm = self.streams->0;
-        proof {
-            assert forall|src: ISet<SpecFrame>| src.contains(f@) implies #[trigger] hist_step(s0, sm, src, None) by {
-                lemma_hist_more(s0, sm, iset![f@], src, None);
-            }
         }
         if let Err(c) = r {
             proof {

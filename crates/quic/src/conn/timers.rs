@@ -2191,7 +2191,6 @@ impl Connection {
             // The frame (G2) and the streams' step (G1): kept, or closed with no event.
             crate::api_spec::conn_step::frame_on_timeout(old(self).view_spec(), final(self).view_spec()),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
-            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             // N7 (COORD-R3): no path added or removed (a failed one is kept, §8.2.4).
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.

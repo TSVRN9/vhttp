@@ -37,35 +37,12 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.live(PacketKind::OneRtt)
-    // Master clause A: every STREAM frame carries what the application wrote there (RFC 9000 §2.2).
-    &&& forall|i: int, j: int|
-        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.streams_view(), #[trigger] d.packets[i].frames[j])
-    // Master clause B: our connection IDs and their reset tokens are the ones drawn (conn/cid_log.rs).
-    &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.draws_spec(), #[trigger] d.packets[i])
     // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing). The 1-RTT
     // level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.tls_out())
-}
-
-/// `transmit_ok`'s last conjunct, from the state after a step that wrote nothing.
-pub(super) proof fn lemma_datagram_written(o: Option<Streams>, m: Option<Streams>, d: SpecOutDatagram)
-    requires
-        writes_kept(o, m),
-        forall|i: int, j: int|
-            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(m, #[trigger] d.packets[i].frames[j]),
-    ensures
-        forall|i: int, j: int|
-            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o, #[trigger] d.packets[i].frames[j]),
-{
-    assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies frame_written(
-        o,
-        #[trigger] d.packets[i].frames[j],
-    ) by {
-        lemma_written_kept(o, m, d.packets[i].frames);
-    }
 }
 
 /// A packet of `s` is in its space's packet number list.
@@ -314,35 +291,6 @@ pub open spec fn done_report(o: HsDone, r: Option<(bool, SpecRecord)>) -> HsDone
 #[verifier::opaque]
 pub open spec fn acked_done(v: Option<SpecRecovery>) -> bool {
     v matches Some(v) && exists|i: int, j: int|
-        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
-            && done_rec((#[trigger] v.backlog[i].records[j]).frames)
-}
-
-/// Record `j` of batch `i` is an `acked_done`.
-pub(super) proof fn lemma_acked_at(v: SpecRecovery, i: int, j: int)
-    requires
-        0 <= i < v.backlog.len(),
-        !v.backlog[i].lost,
-        v.backlog[i].next <= j < v.backlog[i].records.len(),
-        done_rec(v.backlog[i].records[j].frames),
-    ensures
-        acked_done(Some(v)),
-{
-    reveal(acked_done);
-}
-
-/// The batch and record of an `acked_done`.
-pub(super) proof fn lemma_acked_where(v: SpecRecovery) -> (r: (int, int))
-    requires
-        acked_done(Some(v)),
-    ensures
-        0 <= r.0 < v.backlog.len(),
-        !v.backlog[r.0].lost,
-        v.backlog[r.0].next <= r.1 < v.backlog[r.0].records.len(),
-        done_rec(v.backlog[r.0].records[r.1].frames),
-{
-    reveal(acked_done);
-    choose|i: int, j: int|
         0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
             && done_rec((#[trigger] v.backlog[i].records[j]).frames)
 }

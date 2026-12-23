@@ -1,15 +1,8 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-<<<<<<< HEAD
 index 0dc0c5f26..f29de275c 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
 @@ -481,7 +481,7 @@ impl Connection {
-=======
-index b2fbbd1f1..debbfdcc6 100644
---- a/crates/quic/src/conn/tls.rs
-+++ b/crates/quic/src/conn/tls.rs
-@@ -470,7 +470,7 @@ impl Connection {
->>>>>>> origin/phase-cl-live
          if now > self.now {
              self.now = now;
          }

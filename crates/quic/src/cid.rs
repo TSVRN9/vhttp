@@ -258,11 +258,6 @@ impl LocalCids {
         self.ever_spec().map_values(|e: ([u8; 8], [u8; 16])| e.0@)
     }
 
-    /// What was drawn for each sequence number: the CID, then its reset token.
-    pub open spec fn draws(&self) -> Seq<Seq<u8>> {
-        self.ever_spec().map_values(|e: ([u8; 8], [u8; 16])| e.0@ + e.1@)
-    }
-
     pub closed spec fn next_seq_spec(&self) -> u64 {
         self.next_seq
     }
@@ -314,31 +309,11 @@ impl LocalCids {
         lemma_distinct_below(self.pending@, self.next_seq, self.active@);
     }
 
-    /// An active entry holds what was drawn for its sequence number.
-    pub proof fn lemma_active_drawn(&self)
-        requires
-            self.wf(),
-        ensures
-            forall|i: int| 0 <= i < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).0 < self.draws().len()
-                && self.draws()[self.active_spec()[i].0 as int] == self.active_spec()[i].1@ + self.active_spec()[i].2@,
-    {
-    }
-
-    /// One CID was issued at the start, and none is ever taken back.
-    pub proof fn lemma_draws_some(&self)
-        requires
-            self.wf(),
-        ensures
-            self.draws().len() > 0,
-    {
-    }
-
     pub fn new(cid0: [u8; 8], token0: [u8; 16]) -> (r: LocalCids)
         ensures
             r.wf(),
             r.active_spec() == seq![(0u64, cid0, token0)],
             r.issued() == seq![cid0@],
-            r.draws() == seq![cid0@ + token0@],
             r.next_seq_spec() == 1,
             r.max_sent_spec() == 0,
             r.pending_spec().len() == 0,
@@ -350,7 +325,6 @@ impl LocalCids {
         let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1) };
         assert(r.active@ =~= seq![(0u64, cid0, token0)]);
         assert(r.issued() =~= seq![cid0@]);
-        assert(r.draws() =~= seq![cid0@ + token0@]);
         r
     }
 
@@ -491,7 +465,6 @@ impl LocalCids {
                 &&& final(self).active_spec().last().1@ == rand@.subrange(0, 8)
                 &&& final(self).active_spec().last().2@ == rand@.subrange(8, 24)
                 &&& final(self).issued() == old(self).issued().push(rand@.subrange(0, 8))
-                &&& final(self).draws() == old(self).draws().push(rand@.subrange(0, 24))
                 &&& final(self).next_seq_spec() == old(self).next_seq_spec() + 1
                 &&& final(self).pending_spec() == old(self).pending_spec().push(
                     old(self).next_seq_spec(),
@@ -572,8 +545,6 @@ impl LocalCids {
             }
             assert(self.active@.drop_last() =~= a0);
             assert(self.issued() =~= old(self).issued().push(rand@.subrange(0, 8)));
-            assert(rand@.subrange(0, 8) + rand@.subrange(8, 24) =~= rand@.subrange(0, 24));
-            assert(self.draws() =~= old(self).draws().push(rand@.subrange(0, 24)));
         }
         true
     }

@@ -16,7 +16,6 @@ impl H3Conn {
             <= VARINT_MAX ==> new.goaways() == old.goaways().push(
             goaway_id(old.highest_accepted(), old.goaways()) as u64,
         )
-        &&& old.closed() || goaway_id(old.highest_accepted(), old.goaways()) > VARINT_MAX ==> new.goaways() == old.goaways()
         &&& !old.closed() ==> new.ctrl_bytes().len() > 0
         &&& added(Seq::<Output>::empty(), new_out) == shutdown_outs(old)
         &&& new.highest_accepted() == old.highest_accepted()
@@ -69,8 +68,6 @@ impl H3Conn {
                 <= VARINT_MAX ==> final(self).goaways() == old(self).goaways().push(
                 goaway_id(old(self).highest_accepted(), old(self).goaways()) as u64,
             ),
-            old(self).closed() || goaway_id(old(self).highest_accepted(), old(self).goaways()) > VARINT_MAX
-                ==> final(self).goaways() == old(self).goaways(),
             !old(self).closed() ==> final(self).ctrl_bytes().len() > 0,
             added(old(out)@, final(out)@) == shutdown_outs(*old(self)),
             final(self).highest_accepted() == old(self).highest_accepted(),

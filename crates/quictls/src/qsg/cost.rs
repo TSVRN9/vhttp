@@ -93,19 +93,15 @@ pub proof fn lemma_protect_le(d: SpecOutDatagram)
     ;
 }
 
-/// The key update's charge past its inputs: the next keys derived, the rotation, the secrets advanced.
-pub open spec fn x_update() -> nat {
-    super::kp::x_kp_keys() + quic::api::cost::x_conn(0) + 2 * crate::keys::x_next_secret()
-}
-
-/// `transmit`'s charge up to the poll: the key update's inputs, and AEAD_LIMIT_REACHED.
+/// `pre_transmit`'s charge: the key update's inputs and derivations, and AEAD_LIMIT_REACHED.
 pub open spec fn x_pre() -> nat {
-    k_h3s() + super::receive::x_aead()
+    k_h3s() + super::kp::x_kp_keys() + quic::api::cost::x_conn(0) + 2 * crate::keys::x_next_secret()
+        + super::receive::x_aead()
 }
 
-/// `seal`'s charge: `H3ServerApi::transmit`, the key update, the protection and the key sync.
+/// `seal`'s charge: `H3ServerApi::transmit`, the protection and the key sync.
 pub open spec fn x_seal() -> nat {
-    0x10_0000 * (MAX_DATAGRAM as nat + 1) + k_h3s() + x_update() + x_protect_copy() + 4 * k_h3s() + 1
+    0x10_0000 * (MAX_DATAGRAM as nat + 1) + k_h3s() + x_protect_copy() + 4 * k_h3s() + 1
 }
 
 /// `transmit`: `H3ServerApi::transmit`, the sync, and the datagram's copy into its `CapVec` (`new` and `push_slice_b`).

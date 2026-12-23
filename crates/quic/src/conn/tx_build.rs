@@ -685,6 +685,7 @@ impl Connection {
             super::hist::dgram_held(old(self).paths, d@),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).lc == old(self).lc,
@@ -891,6 +892,7 @@ impl Connection {
             old(self).tx_kept(o),
             old(bud).n() >= c_tx_one(),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             r is None ==> final(self).now == old(self).now,
             final(self).wf(),
@@ -1166,7 +1168,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx(),
             Connection::streams_tx(*old(self), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
-            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_tx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
@@ -1416,7 +1417,6 @@ impl Connection {
             budget <= MAX_DATAGRAM,
             // What `build_space_packet_b` gave.
             Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
-            writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
             d.packets == d0.packets.push(v),
@@ -1674,7 +1674,6 @@ impl Connection {
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
             Connection::lemma_tx_levels(*old(self), *self);
-            Connection::lemma_stx_writes(*old(self), *self);
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, can_pad, budget, *old(pad), *pad, eliciting);
         }
     }
@@ -2005,6 +2004,7 @@ impl Connection {
             d@.path == s00.paths.active_spec(),
             old(bud).n() >= 3 * c_tx_com(),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(s00, *final(self)),
             final(self).wf(),
             final(self).settled(),

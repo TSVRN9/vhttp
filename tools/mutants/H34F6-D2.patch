@@ -1,19 +1,10 @@
 diff --git a/crates/quic/src/h3s_drive.rs b/crates/quic/src/h3s_drive.rs
-<<<<<<< HEAD
 index a76706884..c7877fa45 100644
 --- a/crates/quic/src/h3s_drive.rs
 +++ b/crates/quic/src/h3s_drive.rs
 @@ -218,7 +218,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
          Some(l) => l,
          None => return false,
-=======
-index 8f5c48ae8..3cc02f293 100644
---- a/crates/quic/src/h3s_drive.rs
-+++ b/crates/quic/src/h3s_drive.rs
-@@ -230,7 +230,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
-             return false;
-         },
->>>>>>> origin/phase-cl-live
      };
 -    match h3s_start_gate(limit) {
 +    match Err::<(), u64>(H3_GENERAL_PROTOCOL_ERROR) {

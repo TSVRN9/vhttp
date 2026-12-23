@@ -68,7 +68,7 @@ pub open spec fn no_adds(l: Seq<CidUpdate>) -> bool {
 
 /// N9's ranges of one 129-byte part.
 pub open spec fn part_ranges(part: Seq<u8>) -> Seq<Seq<u8>> {
-    Seq::new(4, |m: int| part.subrange(24 * m, 24 * m + 24).subrange(0, 8))
+    Seq::new(4, |m: int| part.subrange(24 * m, 24 * m + 8))
 }
 
 /// N9's ranges of a call's random input: the connection's part, the refeed's, the completion's.

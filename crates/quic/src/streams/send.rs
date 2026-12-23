@@ -166,7 +166,7 @@ impl Streams {
             Self::reset_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our reset (RFC 9000 §3.1).
-            peer_app(*old(self), *final(self), None, Some(id), None),
+            peer_app(*old(self), *final(self), None, Some(id)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -240,10 +240,7 @@ impl Streams {
             }
         }
         proof {
-            assert forall|x: u64| #[trigger] self.wrote(x) == s0.wrote(x) + write_on(None, x) by {
-                assert(s0.wrote(x) + Seq::<u8>::empty() =~= s0.wrote(x));
-            }
-            lemma_app_step(s0, *self, None, Some(id), None);
+            lemma_app_step(s0, *self, None, Some(id));
         }
     }
 
@@ -549,15 +546,12 @@ impl Streams {
             } && data@.len() <= old(self).send_room_spec(id)),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our FIN (RFC 9000 §3.1).
-            peer_app(*old(self), *final(self), if fin && r is Ok { Some(id) } else { None }, None, if r is Ok { Some((id, data@)) } else { None }),
+            peer_app(*old(self), *final(self), if fin && r is Ok { Some(id) } else { None }, None),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + 4 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
-            assert forall|x: u64| #[trigger] self.wrote(x) == self.wrote(x) + write_on(None, x) by {
-                assert(self.wrote(x) + Seq::<u8>::empty() =~= self.wrote(x));
-            }
-            lemma_app_step(*self, *self, None, None, None);
+            lemma_app_step(*self, *self, None, None);
         }
         // Before any swap, so a refusal changes nothing.
         if data.len() as u64 > self.send_room_b(id, Tracked(bud)) {
@@ -580,11 +574,7 @@ impl Streams {
             assert forall|x: u64| #[trigger] self.resets@.contains_key(x) == s0.resets@.contains_key(x) by {
                 assert(self.reset_code(x) == s0.reset_code(x));
             }
-            let ghost w = if r is Ok { Some((id, data@)) } else { None };
-            assert forall|x: u64| #[trigger] self.wrote(x) == s0.wrote(x) + write_on(w, x) by {
-                assert(s0.wrote(x) + Seq::<u8>::empty() =~= s0.wrote(x));
-            }
-            lemma_app_step(s0, *self, if fin && r is Ok { Some(id) } else { None }, None, w);
+            lemma_app_step(s0, *self, if fin && r is Ok { Some(id) } else { None }, None);
         }
         r
     }
@@ -614,7 +604,7 @@ impl Streams {
                 &&& final(self).rx_uni == old(self).rx_uni
                 &&& qs4_rx_kept(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
-                &&& final(self).fins@ == if r is Ok { hist_write(old(self).fins@, id, data@, fin) } else { old(self).fins@ }
+                &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
                 &&& final(self).released == old(self).released
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
@@ -670,9 +660,10 @@ impl Streams {
         }
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
-        self.fins = Ghost(hist_write(self.fins@, k, data@, fin));
+        if fin {
+            self.fins = Ghost(self.fins@.insert(k));
+        }
         proof {
-            lemma_wrote_part(s0.entries@, i as int, s0.resets@, s0.removed@, s0.fins@);
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             assert(ne.recv == s0.entries@[i as int].recv);
             if let Some(r) = ne.recv {
@@ -707,7 +698,7 @@ impl Streams {
             final(self).rx_conn == old(self).rx_conn,
             qs4_rx_kept(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
-            final(self).fins@ == if r is Ok { hist_write(old(self).fins@, id, data@, fin) } else { old(self).fins@ },
+            final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
             final(self).released == old(self).released,
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
@@ -756,10 +747,10 @@ impl Streams {
             lemma_entries_bound(s0);
         }
         let Ghost(r) = self.entries.em_insert_due_b(e, Tracked(bud));
-        self.fins = Ghost(hist_write(self.fins@, id, data@, fin));
+        if fin {
+            self.fins = Ghost(self.fins@.insert(id));
+        }
         proof {
-            assert(!created(s0.ids, id));
-            lemma_wrote_none(s0.ids, s0.fins@, id);
             lemma_wt(0, 0, 0, 0);
             lemma_push_local(s0, *self, r as int, e);
             lemma_backlog_ins(s0, *self, r as int, e);
@@ -796,7 +787,7 @@ impl Streams {
             Self::reset_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our reset (RFC 9000 §3.1).
-            peer_app(*old(self), *final(self), None, Some(id), None),
+            peer_app(*old(self), *final(self), None, Some(id)),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -871,10 +862,7 @@ impl Streams {
             }
         }
         proof {
-            assert forall|x: u64| #[trigger] self.wrote(x) == s0.wrote(x) + write_on(None, x) by {
-                assert(s0.wrote(x) + Seq::<u8>::empty() =~= s0.wrote(x));
-            }
-            lemma_app_step(s0, *self, None, Some(id), None);
+            lemma_app_step(s0, *self, None, Some(id));
         }
     }
 }

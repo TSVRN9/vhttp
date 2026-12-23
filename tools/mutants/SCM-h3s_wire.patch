@@ -1,15 +1,8 @@
 diff --git a/crates/quic/src/h3s_pump.rs b/crates/quic/src/h3s_pump.rs
-<<<<<<< HEAD
 index 0aa92e866..e3d4afa81 100644
 --- a/crates/quic/src/h3s_pump.rs
 +++ b/crates/quic/src/h3s_pump.rs
 @@ -638,6 +638,7 @@ pub open spec fn x_apply() -> nat {
-=======
-index a75123851..10533f491 100644
---- a/crates/quic/src/h3s_pump.rs
-+++ b/crates/quic/src/h3s_pump.rs
-@@ -632,6 +632,7 @@ pub open spec fn x_apply() -> nat {
->>>>>>> origin/phase-cl-live
  pub open spec fn allowed_h3s_wire_err(c: u64, r: u64) -> bool {
      ||| c <= VARINT_MAX && r == c
      ||| c > VARINT_MAX && r == H3_INTERNAL_ERROR

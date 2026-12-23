@@ -38,7 +38,7 @@ use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{
-    adds_of, cids_kept, cids_of, conn_cids_by, conn_cids_ran, conn_close_kept, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
+    adds_of, cids_kept, conn_cids_by, conn_cids_ran, conn_close_kept, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
     lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_trans, lemma_cids_ran_trans, rand_cids, v_cids_inv,
     conn_rx_ended,
 };
@@ -66,7 +66,7 @@ pub open spec fn no_adds(l: Seq<CidUpdate>) -> bool {
 
 /// N9's ranges of one 129-byte part.
 pub open spec fn part_ranges(part: Seq<u8>) -> Seq<Seq<u8>> {
-    Seq::new(4, |m: int| part.subrange(24 * m, 24 * m + 24).subrange(0, 8))
+    Seq::new(4, |m: int| part.subrange(24 * m, 24 * m + 8))
 }
 
 /// N9's ranges of a call's random input: the connection's part, the refeed's, the completion's.
@@ -85,25 +85,12 @@ pub open spec fn issues_from(l0: Seq<CidUpdate>, l1: Seq<CidUpdate>, ks: Seq<Seq
     }
 }
 
-/// The call issued CIDs drawn as `ks` only (`issued_g`, by sequence number, holds each draw: the CID and its reset token).
-pub open spec fn drew(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u8>>) -> bool {
-    quic::conn::issued_from(a.h3s.conn.cids.issued_g, b.h3s.conn.cids.issued_g, ks)
-}
-
 /// The client's original DCID: the first header's, when it is a long-header Initial.
 pub open spec fn initial_od(d: Seq<u8>) -> Option<Seq<u8>> {
     match rfc_long_header(d) {
         Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => Some(dcid),
         _ => None,
     }
-}
-
-/// A part's ranges are the CIDs of its draws.
-pub proof fn lemma_part_ranges(part: Seq<u8>)
-    ensures
-        cids_of(rand_cids(part)) == part_ranges(part),
-{
-    assert(cids_of(rand_cids(part)) =~= part_ranges(part));
 }
 
 /// Each draw's ranges are among the call's.
@@ -113,7 +100,7 @@ pub proof fn lemma_rand_cids_in(r: SpecRand)
         forall|x: Seq<u8>| rand_cids(r.refeed).contains(x) ==> qs_rand_cids(r).contains(x),
         forall|x: Seq<u8>| rand_cids(r.complete).contains(x) ==> qs_rand_cids(r).contains(x),
         forall|x: Seq<u8>| Seq::<Seq<u8>>::empty().contains(x) ==> qs_rand_cids(r).contains(x),
-        cids_of(qs_rand_cids(r)) == rand_ranges(r),
+        qs_rand_cids(r) == rand_ranges(r),
 {
     let (a, b, c) = (rand_cids(r.conn), rand_cids(r.refeed), rand_cids(r.complete));
     let k = qs_rand_cids(r);
@@ -129,10 +116,10 @@ pub proof fn lemma_rand_cids_in(r: SpecRand)
         let i = choose|i: int| 0 <= i < c.len() && c[i] == x;
         assert(k[8 + i] == x);
     }
-    lemma_part_ranges(r.conn);
-    lemma_part_ranges(r.refeed);
-    lemma_part_ranges(r.complete);
-    assert(cids_of(k) =~= cids_of(a) + cids_of(b) + cids_of(c));
+    assert(a =~= part_ranges(r.conn));
+    assert(b =~= part_ranges(r.refeed));
+    assert(c =~= part_ranges(r.complete));
+    assert(k =~= rand_ranges(r));
 }
 
 /// `conn_cids_by` for one draw's ranges holds for the call's.
@@ -247,19 +234,14 @@ pub proof fn lemma_pipe_cids(
 pub proof fn lemma_issues_of(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u8>>, ks2: Seq<Seq<u8>>)
     requires
         conn_cids_ran(a.h3s.conn, b.h3s.conn, ks),
-        cids_of(ks) == ks2,
+        ks == ks2,
     ensures
-        drew(a, b, ks),
         issues_from(qlog(a), qlog(b), ks2),
-        ks.len() == 0 ==> ks2 == Seq::<Seq<u8>>::empty(),
         routed_kept(a, b),
 {
     lemma_unfold_v_updates_spec(a.h3s.conn);
     lemma_unfold_v_updates_spec(b.h3s.conn);
     lemma_cids_by_log(a.h3s.conn, b.h3s.conn, ks);
-    if ks.len() == 0 {
-        assert(ks2 =~= Seq::<Seq<u8>>::empty());
-    }
 }
 
 /// `receive`: the pipeline (`r.conn`), TLS's step, the refeed (`r.refeed`) and its feed, then `settle`.
@@ -269,7 +251,6 @@ pub proof fn lemma_issues_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId,
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
-        drew(old, new, qs_rand_cids(r)),
         issues_from(qlog(old), qlog(new), rand_ranges(r)),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -308,7 +289,6 @@ pub proof fn lemma_issues_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, 
     requires
         timeout_step(old, now, rand, new, ev),
     ensures
-        drew(old, new, rand_cids(rand)),
         issues_from(qlog(old), qlog(new), part_ranges(rand)),
         routed_kept(old, new),
 {
@@ -318,7 +298,7 @@ pub proof fn lemma_issues_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, 
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     lemma_pump_cids(m, new.h3s, Seq::empty(), ev);
     lemma_cids_ran_trans(old.h3s.conn, m.conn, new.h3s.conn, rand_cids(rand));
-    lemma_part_ranges(rand);
+    assert(rand_cids(rand) =~= part_ranges(rand));
     lemma_issues_of(old, new, rand_cids(rand), part_ranges(rand));
 }
 
@@ -327,7 +307,6 @@ pub proof fn lemma_issues_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: 
     requires
         qs_reset_step(old, d, now, new, ev),
     ensures
-        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -336,7 +315,7 @@ pub proof fn lemma_issues_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: 
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, d, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     lemma_pump_cids(m, new.h3s, Seq::empty(), ev);
-    lemma_issues_of(old, new, Seq::empty(), cids_of(Seq::empty()));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
 /// The reset's pump ends nothing silently that its own step did not (`qs_ensures_on_reset_candidate`).
@@ -355,12 +334,11 @@ pub proof fn lemma_issues_transmit(old: SpecQuicServer, now: u64, new: SpecQuicS
     requires
         transmit_step(old, now, new, p, o),
     ensures
-        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
 {
     reveal(transmit_step);
-    let i = crate::api_spec::qs_kp::qs_updated(old, now, p is Some);
+    let i = crate::api_spec::qs_kp::qs_initiate(old, now);
     let m = choose|m: SpecQuicServer|
         #[trigger] crate::api_spec::qs_kp::qs_aead_close(i, m, now) && crate::api_spec::qs_kp::qs_tx_kp(m, now, new, p, o);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
@@ -369,7 +347,7 @@ pub proof fn lemma_issues_transmit(old: SpecQuicServer, now: u64, new: SpecQuicS
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
     lemma_cids_ran_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn, Seq::empty());
-    lemma_issues_of(old, new, Seq::empty(), cids_of(Seq::empty()));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
 /// `retire`: `crypto_drop` and `discard_closed` issue nothing.
@@ -377,12 +355,11 @@ pub proof fn lemma_issues_retire(old: SpecQuicServer, new: SpecQuicServer)
     requires
         qs_retire_step(old, new),
     ensures
-        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
-    lemma_issues_of(old, new, Seq::empty(), cids_of(Seq::empty()));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
 /// `send_response`: h3 and the connection's stream calls keep the log.
@@ -391,7 +368,6 @@ pub proof fn lemma_issues_respond(old: SpecQuicServer, id: u64, resp: SpecRespon
     requires
         respond_step(old, id, resp, fin, new, ev, r),
     ensures
-        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -399,7 +375,7 @@ pub proof fn lemma_issues_respond(old: SpecQuicServer, id: u64, resp: SpecRespon
     reveal(respond_step);
     reveal(h3s_step_send_response);
     lemma_kept_cids(old.h3s.conn, new.h3s.conn);
-    lemma_issues_of(old, new, Seq::empty(), cids_of(Seq::empty()));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
 /// `send_body`: h3 and the connection's stream calls keep the log.
@@ -408,7 +384,6 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     requires
         send_body_step(old, id, data, fin, new, ev, r),
     ensures
-        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
@@ -416,7 +391,7 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     reveal(send_body_step);
     reveal(h3s_step_send_body);
     lemma_kept_cids(old.h3s.conn, new.h3s.conn);
-    lemma_issues_of(old, new, Seq::empty(), cids_of(Seq::empty()));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
 /// `goaway`: h3 and the connection's stream calls keep the log.
@@ -424,14 +399,13 @@ pub proof fn lemma_issues_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: S
     requires
         qs_goaway_step(old, new, ev),
     ensures
-        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(h3s_step_shutdown);
     lemma_kept_cids(old.h3s.conn, new.h3s.conn);
-    lemma_issues_of(old, new, Seq::empty(), cids_of(Seq::empty()));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
 /// `end`: the connection's close keeps the log.
@@ -439,12 +413,11 @@ pub proof fn lemma_issues_end(old: SpecQuicServer, new: SpecQuicServer, now: u64
     requires
         qs_end_step(old, new, now),
     ensures
-        drew(old, new, Seq::empty()),
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
-    lemma_issues_of(old, new, Seq::empty(), cids_of(Seq::empty()));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
 /// The pipeline's part of `accept`: the connection `c0` it created holds one CID, the draw's first, and the client's
@@ -456,7 +429,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures
         initial_od(d) is Some,
-        c0.cids.issued_g == seq![rand.subrange(0, 24)],
+        c0.cids.issued_g == seq![rand.subrange(0, 8)],
         c0.cids.add_mark == 0,
         c0.cids.od_add == seq![initial_od(d)->Some_0],
         c0.cids.routed_g == Set::<Seq<u8>>::empty(),
@@ -508,12 +481,11 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         v_cids_inv(new.h3s.conn),
         new.h3s.conn.cids.add_mark == 0,
         new.h3s.conn.cids.od_add == seq![initial_od(d)->Some_0],
-        new.h3s.conn.cids.issued_g.len() > 0,
         forall|a: int| 0 <= a < new.h3s.conn.cids.issued_g.len() ==> qs_rand_cids(r).contains(
             #[trigger] new.h3s.conn.cids.issued_g[a],
         ),
         qlog(new) == new.h3s.conn.cids.cid_updates,
-        cids_of(qs_rand_cids(r)) == rand_ranges(r),
+        qs_rand_cids(r) == rand_ranges(r),
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
         // Nothing sent yet.
@@ -531,7 +503,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     lemma_unfold_v_updates_spec(cn);
     let g = cn.cids.issued_g;
     assert(v_cids_inv(cn));
-    assert(g[0] == r.conn.subrange(0, 24));
+    assert(g[0] == r.conn.subrange(0, 8));
     assert(ks[0] == rand_cids(r.conn)[0]);
     assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {
         if a == 0 {
@@ -602,14 +574,9 @@ pub proof fn lemma_issues_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand
     lemma_accept_state(d, path, now, r, tp, new, ev);
     let cn = new.h3s.conn;
     let od = initial_od(d)->Some_0;
-    let g = cn.cids.issued_g;
-    let ks = qs_rand_cids(r);
-    assert forall|a: int| 0 <= a < cids_of(g).len() implies cids_of(ks).contains(#[trigger] cids_of(g)[a]) by {
-        assert(ks.contains(g[a]));
-        let i = choose|i: int| 0 <= i < ks.len() && ks[i] == g[a];
-        assert(cids_of(ks)[i] == cids_of(g)[a]);
-    }
-    lemma_accept_log(cn.cids.cid_updates, cids_of(g), od, cids_of(ks));
+    assert(cn.cids.od_add + cn.cids.issued_g.subrange(0, cn.cids.issued_g.len() as int) == seq![od]
+        + cn.cids.issued_g.subrange(0, cn.cids.issued_g.len() as int));
+    lemma_accept_log(cn.cids.cid_updates, cn.cids.issued_g, od, qs_rand_cids(r));
 }
 
 /// N9 in the shell's form (`QsNeeds::lemma_issues`): the CIDs a call issues come from its random input's CID ranges,
@@ -792,7 +759,7 @@ pub proof fn lemma_routed(
     }
     if pump_step(old, now, r, new, ev, prog) {
         reveal(pump_step);
-        lemma_issues_of(old, new, qs_rand_cids(r), cids_of(qs_rand_cids(r)));
+        lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
     }
     if qs_reset_step(old, d, now, new, ev) {
         lemma_issues_reset(old, d, now, new, ev);
@@ -866,7 +833,7 @@ pub proof fn lemma_hs_dl(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
         pump_step(old, now, r, new, ev, p) implies hs_dl_kept(old, new) by {
         reveal(pump_step);
-        lemma_issues_of(old, new, qs_rand_cids(r), cids_of(qs_rand_cids(r)));
+        lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
     }
     assert forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         qs_reset_step(old, d, now, new, ev) implies hs_dl_kept(old, new) by {
