@@ -3975,6 +3975,29 @@ fn zmod(ts: &Vec<(EV, i128)>, m: i128) -> bool {
     true
 }
 
+/// `x - y` is zero (`m == 0`) or has every coefficient a multiple of `m`: `ev_comb`'s answer without the sum (most
+/// pairs `pair_bound` tries fail here).
+fn sub_zero(x: &Vec<(EV, i128)>, y: &Vec<(EV, i128)>, m: i128) -> bool {
+    if m < 0 { return false; }
+    let mut k = 0;
+    while k < x.len()
+        invariant k <= x.len(), m >= 0,
+        decreases x.len() - k,
+    {
+        match x[k].1.checked_sub(coef(y, x[k].0)) { Some(d) => if d != 0 && (m == 0 || d % m != 0) { return false; }, None => return false }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < y.len()
+        invariant k <= y.len(), m >= 0,
+        decreases y.len() - k,
+    {
+        if y[k].1 != 0 && (m == 0 || y[k].1 % m != 0) && coef(x, y[k].0) == 0 { return false; }
+        k += 1;
+    }
+    true
+}
+
 /// `x` and `y` share a variable.
 fn meets(x: &Vec<(EV, i128)>, y: &Vec<(EV, i128)>) -> bool {
     let mut k = 0;
@@ -4013,20 +4036,14 @@ fn pair_bound(rows: &Vec<Row>, g: &Vec<(EV, i128)>, m: i128, budget: &mut u64) -
                             *budget = *budget - 1;
                             let rb = &rows[bb];
                             if meets(&rb.ts, &rr) && -CLIM < rb.c && rb.c < CLIM {
-                                match ev_comb(&rr, 1, &rb.ts, -1) {
-                                    Some(r2) => {
-                                        let ok2 = if m == 0 { r2.len() == 0 } else { zmod(&r2, m) };
-                                        if ok2 {
-                                            match (ev_comb(&ra.ts, 1, &rb.ts, 1), ix_comb(&ra.li, 1, &rb.li, 1), ix_comb(&ra.le, 1, &rb.le, 1)) {
-                                                (Some(d), Some(li), Some(le)) => match ra.c.checked_add(rb.c) {
-                                                    Some(c) => { if d.len() > 0 && c > i128::MIN { out.push((d, -c, li, le)); } },
-                                                    None => {},
-                                                },
-                                                _ => {},
-                                            }
-                                        }
-                                    },
-                                    None => {},
+                                if sub_zero(&rr, &rb.ts, m) {
+                                    match (ev_comb(&ra.ts, 1, &rb.ts, 1), ix_comb(&ra.li, 1, &rb.li, 1), ix_comb(&ra.le, 1, &rb.le, 1)) {
+                                        (Some(d), Some(li), Some(le)) => match ra.c.checked_add(rb.c) {
+                                            Some(c) => { if d.len() > 0 && c > i128::MIN { out.push((d, -c, li, le)); } },
+                                            None => {},
+                                        },
+                                        _ => {},
+                                    }
                                 }
                             }
                             bb += 1;
@@ -4461,8 +4478,9 @@ fn gover_mem(st: &GSt) -> bool {
 
 fn fail(msg: &[u8], pc: u64) -> Vec<u8> { cat(&cat(msg, b" at pc 0x"), &crate::infer::hex(pc)) }
 
-/// The work item to take next (INF-5): the shallowest frame (highest `rsp`), latest first among equals, so a
-/// caller's pending paths reach a callee's entry before the callee is walked again.
+/// The work item to take next (INF-5): the deepest frame (lowest `rsp`), so a call is walked to its returns before its
+/// caller goes on, then the lowest address, so a loop's body is settled before the code after it (a quarter fewer visits
+/// than the shallowest frame first).
 fn pick_work(w: &Vec<(u64, AbsState, GRel)>) -> usize {
     if w.len() == 0 { return 0; }
     let mut best = w.len() - 1;
@@ -4474,7 +4492,7 @@ fn pick_work(w: &Vec<(u64, AbsState, GRel)>) -> usize {
     {
         k -= 1;
         let x = rsp_lo(&w[k].1);
-        if x > key { key = x; best = k; }
+        if x < key || (x == key && w[k].0 < w[best].0) { key = x; best = k; }
     }
     best
 }
