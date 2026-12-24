@@ -317,6 +317,24 @@ pub open spec fn step_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     &&& slots_moved(old, new)
 }
 
+/// The run's draws stay apart (split from `lemma_run_push_run` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_run_push_draws(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        run_ok(run.last().hist, cfg, run, units),
+        step_ok(run.last(), u, new),
+        draws(u) ==> draws_once(run.push(new), units.push(u)),
+    ensures
+        draws_once(run.push(new), units.push(u)),
+{
+    if !draws(u) {
+        lemma_taken_rest(run, units, u, new);
+        let b = choose|b: int| taken(run, units, b);
+        lemma_none_drew(run, units, run.push(new), units.push(u), b);
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
     requires
         run_ok(run.last().hist, cfg, run, units),
@@ -325,14 +343,14 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     ensures
         run_ok(new.hist, cfg, run.push(new), units.push(u)),
 {
+    hide(draws_once);
+    hide(unit_ok);
+    hide(unit_turn);
+    hide(first_view);
     let run2 = run.push(new);
     let units2 = units.push(u);
     let n = units.len() as int;
-    if !draws(u) {
-        lemma_taken_rest(run, units, u, new);
-        let b = choose|b: int| taken(run, units, b);
-        lemma_none_drew(run, units, run2, units2, b);
-    }
+    lemma_run_push_draws(cfg, run, units, u, new);
     assert forall|i: int| 0 <= i < units2.len() implies run2[i].hist.len() <= (#[trigger] run2[i + 1]).hist.len() by {
         if i < n {
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
