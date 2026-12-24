@@ -451,7 +451,7 @@ pub fn rsa() -> tls::config::SigningKey {
 /// One chain per `(key, chain_schemes)`, each a placeholder 2-byte DER (not `key_wf`).
 pub fn dummy_cfg(keys: Vec<(tls::config::SigningKey, Vec<u16>)>) -> tls::config::ServerConfig {
     tls::config::build_config(
-        keys.into_iter()
+        &mut keys.into_iter()
             .map(|(key, chain_schemes)| tls::config::CertChain { der: vec![vec![0x30, 0x00]], chain_schemes, key })
             .collect(),
     )
@@ -481,7 +481,7 @@ pub fn rsa_key() -> crypto::rsa::RsaPrivateKey {
 
 /// The real fixtures as one-chain configs.
 pub fn rsa_cfg() -> tls::config::ServerConfig {
-    tls::config::build_config(vec![tls::config::CertChain {
+    tls::config::build_config(&mut vec![tls::config::CertChain {
         der: vec![RSA_CERT.to_vec()],
         chain_schemes: vec![],
         key: tls::config::SigningKey::Rsa(tls::config::RsaKey(rsa_key())),
@@ -496,7 +496,7 @@ pub fn ecdsa_cfg() -> tls::config::ServerConfig {
 
 /// The ECDSA fixture chain with `chain_schemes` (`ServerConfig` is built only by `build_config`).
 pub fn ecdsa_cfg_schemes(chain_schemes: Vec<u16>) -> tls::config::ServerConfig {
-    tls::config::build_config(vec![tls::config::CertChain {
+    tls::config::build_config(&mut vec![tls::config::CertChain {
         der: vec![ECDSA_CERT.to_vec()],
         chain_schemes,
         key: tls::config::SigningKey::EcdsaP256(ECDSA_D),

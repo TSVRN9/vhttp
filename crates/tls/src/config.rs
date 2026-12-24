@@ -170,6 +170,21 @@ impl SchemeTable {
     }
 }
 
+impl ServerConfig {
+    /// The chains the configuration holds, keys included.
+    pub closed spec fn held(&self) -> Seq<CertChain> {
+        self.chains@
+    }
+
+    /// The chains back, with their keys: who drops a configuration it has built forgets them.
+    pub fn into_chains(self) -> (r: Vec<CertChain>)
+        ensures
+            r@ == self.held(),
+    {
+        self.chains
+    }
+}
+
 impl View for ServerConfig {
     type V = Seq<SpecCertChain>;
 
@@ -317,17 +332,18 @@ pub(crate) fn key_scheme_of(k: &SigningKey) -> (r: u16)
 
 /// The signing key for the P-256 scalar `d` and its public point, or `None` unless
 /// `1 <= d <= n - 1` (the range `ServerConfig::wf` needs; `p256_public_key` checks it).
-pub fn p256_signing_key(d: [u8; 32]) -> (r: (Option<(SigningKey, [u8; 65])>, Ghost<nat>))
+/// `d` stays the caller's to wipe: only a key that is returned holds a copy.
+pub fn p256_signing_key(d: &[u8; 32]) -> (r: (Option<(SigningKey, [u8; 65])>, Ghost<nat>))
     ensures
         r.0 is Some <==> scalar_valid(d@),
         r.0 matches Some((k, q)) ==> k@ == SpecSigningKey::EcdsaP256(d@) && key_wf(k@)
             && spec_p256_public_key(d@) == Some(q@),
         r.1@ == (if r.0 is Some { c_p256_public_key() } else { 0 }),
 {
-    let (q, w) = p256_public_key(&d);
+    let (q, w) = p256_public_key(d);
     match q {
         None => (None, w),
-        Some(q) => (Some((SigningKey::EcdsaP256(d), q)), w),
+        Some(q) => (Some((SigningKey::EcdsaP256(*d), q)), w),
     }
 }
 
@@ -642,19 +658,23 @@ fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
 
 /// Checks every chain's size (`cert_chain_fits`, the `serialize_certificate` precondition, and `MAX_CERT_CHAIN`), the
 /// number of chains and of schemes, and builds the scheme table; the keys arrive well formed from the trusted loader.
-pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<nat>))
+/// The chains hold the signing keys, so they are taken only once nothing can refuse them: a refusal leaves them as they
+/// were, the caller's to forget.
+pub fn build_config(chains: &mut Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<nat>))
     requires
-        forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i].key@),
+        forall|i: int| 0 <= i < old(chains)@.len() ==> key_wf(#[trigger] old(chains)@[i].key@),
     ensures
-        r.0 is Some <==> (1 <= chains@.len() <= MAX_CHAINS && (forall|i: int|
-            0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(
-                chains@[i].der.deep_view(),
-            )) && n_schemes(chains.deep_view()) <= MAX_SCHEMES),
-        r.0 matches Some(c) ==> c@ == chains.deep_view() && c.wf(),
+        r.0 is None ==> *final(chains) == *old(chains),
+        r.0 matches Some(c) ==> final(chains)@.len() == 0 && c.held() == old(chains)@,
+        r.0 is Some <==> (1 <= old(chains)@.len() <= MAX_CHAINS && (forall|i: int|
+            0 <= i < old(chains)@.len() ==> cert_chain_ok(#[trigger] old(chains)@[i].der.deep_view()) && chain_capped(
+                old(chains)@[i].der.deep_view(),
+            )) && n_schemes(old(chains).deep_view()) <= MAX_SCHEMES),
+        r.0 matches Some(c) ==> c@ == old(chains).deep_view() && c.wf(),
         // T7: one chain of the sizes the loader gives.
-        r.0 matches Some(c) ==> (chains@.len() == 1 && chains@[0].small() ==> c.mem_len() <= CFG_MEM),
-        r.1@ <= c_build_config(chains.deep_view()),
-        r.0 is Some ==> r.1@ == c_build_config(chains.deep_view()),
+        r.0 matches Some(c) ==> (old(chains)@.len() == 1 && old(chains)@[0].small() ==> c.mem_len() <= CFG_MEM),
+        r.1@ <= c_build_config(old(chains).deep_view()),
+        r.0 is Some ==> r.1@ == c_build_config(old(chains).deep_view()),
 {
     let ghost cs = chains.deep_view();
     if chains.len() == 0 || chains.len() > MAX_CHAINS {
@@ -665,6 +685,7 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
     while i < chains.len()
         invariant
             i <= chains@.len(),
+            *chains == *old(chains),
             cs == chains.deep_view(),
             forall|j: int| 0 <= j < i ==> cert_chain_ok(#[trigger] chains@[j].der.deep_view()) && chain_capped(
                 chains@[j].der.deep_view(),
@@ -693,7 +714,7 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
         assert(cs.take(i as int) =~= cs);
         lemma_c_build_config_parts(cs);
     }
-    let (seen, Ghost(w3)) = mark_schemes(&chains);
+    let (seen, Ghost(w3)) = mark_schemes(chains);
     assert(seen@ =~= uses_flags(chains.deep_view()));
     let (tab, Ghost(w4)) = build_table(&seen);
     let tab = match tab {
@@ -705,10 +726,12 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
         && chain_capped(chains.deep_view()[j].der) by {
         assert(chains.deep_view()[j] == chains@[j]@);
     }
-    let (cm, sm, kb, Ghost(w5)) = build_masks(&chains, &tab);
-    let (cert_msgs, Ghost(w6)) = build_cert_msgs(&chains);
+    let (cm, sm, kb, Ghost(w5)) = build_masks(chains, &tab);
+    let (cert_msgs, Ghost(w6)) = build_cert_msgs(chains);
     let ghost ch = chains@;
-    let c = ServerConfig { chains, tab, cm, sm, kb, cert_msgs };
+    let mut held: Vec<CertChain> = Vec::new();
+    core::mem::swap(chains, &mut held);
+    let c = ServerConfig { chains: held, tab, cm, sm, kb, cert_msgs };
     proof {
         if ch.len() == 1 && ch[0].small() {
             c.lemma_cfg_mem();

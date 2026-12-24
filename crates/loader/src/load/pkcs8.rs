@@ -1130,6 +1130,7 @@ pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
     ensures
         r.0 == (lay8_key(*l, b@) is Some),
         r.0 ==> lay8_key(*l, b@) == Some(r.1@),
+        !r.0 ==> r.1 is P256,
         r.2@ == c_pkcs8_fill(*l),
 {
     match l {
@@ -1298,6 +1299,28 @@ pub proof fn lemma_pkcs8_size(b: Seq<u8>)
     }
 }
 
+/// `pkcs8_fill` into `k`, the caller's. A refused fill leaves the scalar it copied zeroed (tr-43): only an
+/// ECPrivateKey's version can be refused there.
+fn fill_in(l: &Lay8, b: &[u8], k: &mut KeyDer) -> (r: (bool, Ghost<nat>))
+    requires
+        lay8_in(*l, b@.len()),
+    ensures
+        r.0 == (lay8_key(*l, b@) is Some),
+        r.0 ==> lay8_key(*l, b@) == Some(final(k)@),
+        !r.0 ==> (*final(k) matches KeyDer::P256 { d } && d@ == byteq::wipe::zeroed(32)),
+        r.1@ == c_pkcs8_fill(*l),
+{
+    let (ok, v, Ghost(w)) = pkcs8_fill(l, b);
+    *k = v;
+    if !ok {
+        if let KeyDer::P256 { d } = k {
+            byteq::wipe::wipe32(d);
+        }
+        return (false, Ghost(w));
+    }
+    (true, Ghost(w))
+}
+
 /// `spec_pkcs8`: the shape pass (`der_shape`, a CT root), the parse on the shape (`pkcs8_lay`, public), the copies
 /// (`pkcs8_fill`, a CT root); the one branch on a secret is on the fill's accept bit. The work is linear in `b`'s length
 /// (der_shape's 25 per octet, the layout's constant, the fill's copies), and an RSA key's integers fit in `b`.
@@ -1324,7 +1347,8 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
     let Some(l) = lay else {
         return (None, Ghost(w0 + w1));
     };
-    let (ok, mut k, Ghost(w2)) = pkcs8_fill(&l, b);
+    let mut k = KeyDer::Other;
+    let (ok, Ghost(w2)) = fill_in(&l, b, &mut k);
     proof {
         lemma_pkcs8_size(b@);
         assert(w2 <= b@.len()) by {
@@ -1337,11 +1361,6 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
         }
     }
     if !ok {
-        // only an ECPrivateKey's version can be refused here: its scalar is forgotten (tr-43)
-        if let KeyDer::P256 { d } = &mut k {
-            byteq::wipe::wipe32(d);
-            assert(d@ == byteq::wipe::zeroed(32));
-        }
         return (None, Ghost(w0 + w1 + w2));
     }
     (Some(k), Ghost(w0 + w1 + w2))
@@ -1357,11 +1376,18 @@ mod tests {
     #[test]
     fn key_and_cert_files() {
         let k = std::fs::read("../os/tests/data/key.pem").unwrap();
-        let blocks = pem(&k).0.unwrap();
+        let mut blocks = vec![];
+        assert!(pem(&k, &mut blocks).0);
         assert_eq!(blocks.len(), 1);
         assert!(matches!(pkcs8(&blocks[0].der).0, Some(KeyDer::P256 { .. })));
         let c = std::fs::read("../os/tests/data/cert.pem").unwrap();
-        assert!(!pem(&c).0.unwrap().is_empty());
+        let mut certs = vec![];
+        assert!(pem(&c, &mut certs).0 && !certs.is_empty());
+        // a file refused after its first block leaves that block zeroed
+        let (mut held, mut two) = (vec![], k.clone());
+        two.extend_from_slice(b"-----BEGIN X-----\n!\n");
+        assert!(!pem(&two, &mut held).0 && held.len() == 1);
+        assert!(!held[0].der.is_empty() && held[0].der.iter().all(|b| *b == 0));
     }
 
     #[test]
