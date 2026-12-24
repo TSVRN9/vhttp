@@ -487,6 +487,7 @@ proof fn lemma_ack_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
     lemma_one(n);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_crypto_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, data: Seq<u8>)
     requires
         data == tls_messages(tls(h, cfg, l, a).1, level_of(k)),
@@ -510,6 +511,7 @@ pub open spec fn sent_before(h: Seq<Ev>, a: Seq<Act>, now: u64, to: Addr, ps: Se
 }
 
 /// A packet of up to three frames.
+#[verifier::spinoff_prover]
 pub proof fn lemma_few_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int)
     requires
         1 <= ps[j].frames.len() <= 3,
@@ -519,6 +521,7 @@ pub proof fn lemma_few_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         frames_fine(h, cfg, l, a, now, to, ps, j),
 {
+    hide(frame_ok);
     reveal(frame_fine);
     reveal(frames_fine);
     reveal(sent_before);
@@ -843,6 +846,14 @@ proof fn lemma_second_control(r: Run, n: nat, q: SpecOutPacket, id: u64, data: S
     lemma_control_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
 }
 
+/// The response's stream carries the response.
+proof fn lemma_reply_out(r: Run)
+    ensures
+        life(r).out[0] == r.resp,
+{
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_second_reply(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq<u8>)
     requires
         good_run(r),
@@ -868,6 +879,7 @@ proof fn lemma_second_reply(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq
     lemma_limits_theirs(r, n);
     lemma_roomy_for(r.tp, frames_in(hist(r), upto(r, n)), id, data.len(), all);
     lemma_response(r);
+    lemma_reply_out(r);
     lemma_unbegun(r, n, id);
     lemma_reply_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
 }
