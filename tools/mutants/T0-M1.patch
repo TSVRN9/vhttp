@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 196b604e3..6c3bab420 100644
+index 6544007c8..4019a49ec 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -483,8 +483,6 @@ impl Connection {
+@@ -485,8 +485,6 @@ impl Connection {
          requires
              self.tx_timers(m, t),
              m.tx_timers(o, t),
