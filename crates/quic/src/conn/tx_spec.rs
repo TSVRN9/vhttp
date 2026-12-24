@@ -748,9 +748,14 @@ pub(super) open spec fn min_pn_len(pn: u64, la: Option<u64>, n: nat) -> bool {
 /// The frames so far: sendable in space `k`, ack-eliciting from `base` on, and with `left` bytes
 /// still within `room`.
 pub(super) open spec fn tx_frames(sf: Seq<SpecFrame>, k: PacketKind, base: int, left: nat, room: nat) -> bool {
+    &&& tx_sized(sf, k, base, left, room)
+    &&& data_frames(sf)
+}
+
+/// The same less `data_frames`: a close's packet too.
+pub(super) open spec fn tx_sized(sf: Seq<SpecFrame>, k: PacketKind, base: int, left: nat, room: nat) -> bool {
     &&& 0 <= base <= sf.len()
     &&& frames_sendable(sf, k)
-    &&& data_frames(sf)
     &&& forall|i: int| base <= i < sf.len() ==> ack_eliciting(spec_frame_type(#[trigger] sf[i]))
     &&& spec_frames_bytes(sf).len() + left <= room
     // D19: every frame of the packet, ACK included, fits one record's descriptors.
