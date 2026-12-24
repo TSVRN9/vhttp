@@ -749,8 +749,8 @@ pub enum Duty {
     /// Our control stream.
     Control,
     /// To send: the `n`-th probe of a kind, byte `o` of a stream (or its end), byte `o` of a CRYPTO stream, HANDSHAKE_DONE, a
-    /// PATH_CHALLENGE to an address, a RESET_STREAM, a STOP_SENDING, a RETIRE_CONNECTION_ID, a connection ID (the `n`-th
-    /// NEW_CONNECTION_ID frame), the answer to the challenge `x` that act `n` opened.
+    /// PATH_CHALLENGE to an address, a RESET_STREAM, a STOP_SENDING, a RETIRE_CONNECTION_ID, a connection ID (one more than the `n`
+    /// issued in packets not lost: the same one again is no progress), the answer to the challenge `x` that act `n` opened.
     Probe(PacketKind, nat),
     Stream(u64, nat),
     Crypto(PacketKind, nat),
@@ -819,7 +819,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Reset(id) => up && owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => up && owes_stop(h, a, id),
         Duty::Retire(seq) => up && owes_retire(h, a, seq),
-        Duty::NewId(n) => up && owes_id(h, cfg, l, a) && n == frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len(),
+        Duty::NewId(n) => up && owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
         Duty::Echo(n, x) => up && owes_echo(h, a, n, x),
         Duty::Data(n) => up && owes_data(h, cfg, a, n),
         Duty::StreamData(id, n) => up && owes_stream_data(h, cfg, a, id, n),

@@ -172,7 +172,7 @@ pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
     match d {
         Duty::Reset(id) => owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => owes_stop(h, a, id),
-        Duty::NewId(n) => owes_id(h, cfg, l, a) && n == frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len(),
+        Duty::NewId(n) => owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
         Duty::Echo(n, x) => owes_echo(h, a, n, x) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
         Duty::Challenge(y) => owes_left(h, cfg, l, a, y) && may_reach(h, cfg, l, a, y),
         Duty::StreamData(id, n) => owes_stream_data(h, cfg, a, id, n),
@@ -208,7 +208,7 @@ proof fn lemma_due_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
 proof fn lemma_due_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: nat)
     requires
         free(h, cfg, l, a),
-        owes_id(h, cfg, l, a) && n == frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len(),
+        owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
     ensures
         debt(h, cfg, l, a, until, Duty::NewId(n)),
 {
@@ -338,9 +338,30 @@ pub proof fn lemma_no_spare_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    let d = Duty::NewId(frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len());
+    let d = Duty::NewId(seqs_issued(kept_out(h, a)).len());
     lemma_free_owes(h, cfg, l, a, until, d);
     lemma_debt(h, cfg, l, a, until, d);
+}
+
+/// MM-104 (fixed): in place of the connection ID its client lacks, a server sends one it gave before, again and again. Each such
+/// frame made the duty a new one, so `moves` never counted; now it stays what it was.
+pub proof fn lemma_same_id_again_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act)
+    requires
+        x is Sent && x->Sent_ps.len() == 1 && x->Sent_ps[0].frames.len() == 1,
+        x->Sent_ps[0].frames[0] matches SpecFrame::NewConnectionId { seq, .. } && seqs_issued(kept_out(h, a)).contains(seq),
+        kept_out(h, a.push(x)) == kept_out(h, a) + frames_of(ev_now(h[x->Sent_at]), ev_peer(h[x->Sent_at]), x->Sent_ps),
+    ensures
+        seqs_issued(kept_out(h, a.push(x))).len() == seqs_issued(kept_out(h, a)).len(),
+{
+    let p = x->Sent_ps[0];
+    let (now, to) = (ev_now(h[x->Sent_at]), ev_peer(h[x->Sent_at]));
+    let g = frames_of(now, to, x->Sent_ps);
+    reveal_with_fuel(frames_of, 2);
+    assert(x->Sent_ps.drop_last().len() == 0);
+    assert(g =~= seq![Fr { k: p.kind, pn: p.pn, now, peer: to, f: p.frames[0] }]);
+    let k = kept_out(h, a) + g;
+    assert(k.drop_last() =~= kept_out(h, a) && k.last() == g[0]);
+    assert(seqs_issued(k) =~= seqs_issued(kept_out(h, a)));
 }
 
 /// Credit a stream of the client's waits for is a debt.
