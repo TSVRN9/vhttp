@@ -948,6 +948,7 @@ proof fn lemma_failed_step(v0: SpecQuicServer, vf: SpecQuicServer, v: SpecQuicSe
         v == (SpecQuicServer { h3s: v.h3s, ..vf }),
         v.h3s.conn.v_frames_same(v0.h3s.conn),
         v.h3s.conn.v_pns_same(v0.h3s.conn),
+        v.h3s.conn.rx_log == v0.h3s.conn.rx_log,
         v.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
         v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v.h3s.conn.v_phase_spec() is Open),
