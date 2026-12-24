@@ -696,13 +696,16 @@ proof fn lemma_applied_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicS
 {
     hide(told_at);
     hide(batch_stop);
-    if v.h3s.conn.v_phase_spec() is Open {
-        lemma_tls_told_on(v0, v);
-    } else if kp_ok(v0) {
-        lemma_scid_same(v.h3s.conn, v1.h3s.conn);
-        reveal(tls_only);
-        lemma_batch_closed(v1, v, dv, batch_stop(v1, dv)->0);
-        reveal(tls_told);
+    if kp_ok(v0) {
+        assert(v0.h3s.conn.v_phase_spec() is Open);
+        if v.h3s.conn.v_phase_spec() is Open {
+            lemma_tls_told_on(v0, v);
+        } else {
+            lemma_scid_same(v.h3s.conn, v1.h3s.conn);
+            reveal(tls_only);
+            lemma_batch_closed(v1, v, dv, batch_stop(v1, dv)->0);
+            reveal(tls_told);
+        }
     }
 }
 

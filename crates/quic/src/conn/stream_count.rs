@@ -188,6 +188,14 @@ pub open spec fn conn_close_kept(old: SpecConn, new: SpecConn) -> bool {
     new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing)
 }
 
+/// `conn_close_kept`, and what the connection closed for stands (`rfc_conn::frame_ended`): it processes no packet more, and is judged by
+/// the same transport parameters of ours and connection ID of the client's.
+pub open spec fn conn_why_kept(old: SpecConn, new: SpecConn) -> bool {
+    &&& conn_close_kept(old, new)
+    &&& !(old.v_phase_spec() is Open) ==> new.rx_log == old.rx_log && new.hs.local_tp == old.hs.local_tp && new.hs.ids@.client_scid
+        == old.hs.ids@.client_scid
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10
 //# An endpoint MAY discard connection state if it does not have a
 //# validated path on which it can send packets; see Section 8.2.

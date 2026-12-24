@@ -688,6 +688,7 @@ pub open spec fn logs(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecConn, 
     &&& conn_rx_run(v.h3s.conn, c, got_frames(b, v.log.len() as int))
     &&& taken_same(c, b)
     &&& c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec()
+    &&& !(v.h3s.conn.v_phase_spec() is Open) ==> b == v.log
     &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app
         && reason_in(v.h3s.conn.v_out_log(), v.log, b, x) && closed_told(c, v.log, b, x))
 }
@@ -754,7 +755,6 @@ proof fn lemma_logs_reset(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c1: SpecC
     assert(fs + Seq::<quic::frame::SpecFrame>::empty() =~= fs);
     if c2.v_phase_spec() is Closing {
         reveal(closed_told);
-        assert(c1.out_log.take(c1.out_log.len() as int) =~= c1.out_log);
         if quic::rfc_conn::frame_ended(c1) {
             quic::rfc_conn::lemma_frame_ended_kept(c1, c2);
         }

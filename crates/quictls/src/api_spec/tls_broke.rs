@@ -82,10 +82,15 @@ pub open spec fn closed_by_tls(v: SpecQuicServer) -> bool {
     v.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && tls_broke(v.tls.cfg, v.tls.tp, v.log, v.h3s.conn.v_client_scid_spec(), c)
 }
 
-/// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then.
+/// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then; one that had ended calls TLS no more, and
+/// logs nothing.
 #[verifier::opaque]
 pub open spec fn tls_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
-    o.h3s.conn.v_phase_spec() is Open && !(n.h3s.conn.v_phase_spec() is Open) ==> closed_by_tls(n)
+    if o.h3s.conn.v_phase_spec() is Open {
+        !(n.h3s.conn.v_phase_spec() is Open) ==> closed_by_tls(n)
+    } else {
+        n.tls == o.tls && n.log == o.log
+    }
 }
 
 /// No packet processed: the client's connection ID kept.
@@ -100,23 +105,11 @@ pub proof fn lemma_scid_same(c: SpecConn, o: SpecConn)
     unfold::lemma_unfold_v_client_scid_spec(o);
 }
 
-/// Two steps; the second does nothing to a connection that ended.
-pub proof fn lemma_tls_told_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
-    requires
-        tls_told(a, b),
-        b.h3s.conn.v_phase_spec() is Open ==> tls_told(b, c),
-        !(b.h3s.conn.v_phase_spec() is Open) ==> c.h3s.conn == b.h3s.conn && c.tls == b.tls && c.log == b.log,
-    ensures
-        tls_told(a, c),
-{
-    reveal(tls_told);
-    reveal(closed_by_tls);
-}
-
 /// The connection did not end.
 pub proof fn lemma_tls_told_on(o: SpecQuicServer, n: SpecQuicServer)
     requires
         o.h3s.conn.v_phase_spec() is Open ==> n.h3s.conn.v_phase_spec() is Open,
+        !(o.h3s.conn.v_phase_spec() is Open) ==> n.tls == o.tls && n.log == o.log,
     ensures
         tls_told(o, n),
 {

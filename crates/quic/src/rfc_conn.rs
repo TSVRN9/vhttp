@@ -1280,16 +1280,16 @@ pub open spec fn frame_ended(v: SpecConn) -> bool {
 pub proof fn lemma_frame_ended_kept(old: SpecConn, new: SpecConn)
     requires
         frame_ended(old),
-        conn_close_kept(old, new),
-        new.rx_log == old.rx_log,
-        old.out_log.len() <= new.out_log.len() && new.out_log.take(old.out_log.len() as int) == old.out_log,
-        ends_of(new) == ends_of(old),
+        !(old.v_phase_spec() is Open),
+        crate::conn::conn_why_kept(old, new),
+        crate::conn::log_grown(old.out_log, new.out_log),
     ensures
         frame_ended(new),
 {
     reveal(frame_ended);
     let j = choose|j: int| #[trigger] lawful_at(old, Some(j));
     let (p, l) = (ends_of(old), old.rx_log);
+    assert(new.out_log.take(old.out_log.len() as int) =~= old.out_log);
     lemma_judged_longer(p, l.drop_last(), old.out_log, new.out_log);
     let n = l.last().sent as int;
     assert(new.out_log.take(n) =~= old.out_log.take(n));

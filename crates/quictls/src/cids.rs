@@ -227,6 +227,18 @@ pub proof fn lemma_refeed_cids(
     reveal(h3s_step_refeed_kp);
 }
 
+/// The pipeline's two steps issue from its draw only.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
+    requires
+        pipe_mid(c0, rx, d, path, now, rand, c1, c2),
+    ensures
+        conn_cids_by(c0, c1, rand_cids(rand)),
+        conn_cids_by(c1, c2, rand_cids(rand)),
+{
+    reveal(quic::rfc_conn::conn_ends_last);
+}
+
 /// The pipeline's receive issues from its draw only.
 pub proof fn lemma_pipe_cids(
     o: SpecH3Server,
@@ -248,7 +260,9 @@ pub proof fn lemma_pipe_cids(
         conn_cids_by(o.conn, n.conn, rand_cids(rand)),
 {
     reveal(h3s_step_receive_kp);
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(o.conn, rx_of_kp(o.conn, keys, kp, f, nn, d, now).0, d, path, now, rand, c1, n.conn);
+    let rx = rx_of_kp(o.conn, keys, kp, f, nn, d, now).0;
+    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(o.conn, rx, d, path, now, rand, c1, n.conn);
+    lemma_mid_cids(o.conn, rx, d, path, now, rand, c1, n.conn);
     lemma_cids_by_trans(o.conn, c1, n.conn, rand_cids(rand));
 }
 
@@ -563,7 +577,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         conn_issued_by(c0, c, rand_cids(rand)),
         c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
         c0.out_log.len() == 0,
-        conn_close_kept(c0, c),
+        quic::conn::conn_why_kept(c0, c),
         quic::conn::conn_rx_ended(c0, c),
         c0.v_phase_spec() is Open,
         log_crypto(c0.out_log, c0.tls_out),
@@ -808,7 +822,7 @@ pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& quic::conn::crypto_step(a.v_conn_spec(), b.v_conn_spec())
     &&& reset_kept(a.h3s.conn, b.h3s.conn)
     &&& b.tls.tp == a.tls.tp
-    &&& conn_close_kept(a.h3s.conn, b.h3s.conn)
+    &&& quic::conn::conn_why_kept(a.h3s.conn, b.h3s.conn)
 }
 
 /// The static key the connection makes its reset tokens with (`quic::stateless`).
@@ -917,6 +931,38 @@ pub proof fn lemma_routed_poll(old: SpecQuicServer, new: SpecQuicServer, out: Se
     lemma_fold_tokens(qs_routed(old), l, out);
 }
 
+/// `lemma_routed` at the calls that take no datagram, timer or poll.
+#[verifier::spinoff_prover]
+proof fn lemma_routed_app(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        qs_retire_step(old, new) ==> routed_kept(old, new),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, e, x) ==> routed_kept(old, new),
+        forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+            send_body_step(old, id, data, fin, new, e, x) ==> routed_kept(old, new),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> routed_kept(old, new),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> routed_kept(old, new),
+{
+    hide(routed_kept);
+    if qs_retire_step(old, new) {
+        lemma_issues_retire(old, new);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) implies routed_kept(old, new) by {
+        lemma_issues_respond(old, id, resp, fin, new, e, x);
+    }
+    assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+        send_body_step(old, id, data, fin, new, e, x) implies routed_kept(old, new) by {
+        lemma_issues_body(old, id, data, fin, new, e, x);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies routed_kept(old, new) by {
+        lemma_issues_goaway(old, new, e);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies routed_kept(old, new) by {
+        lemma_issues_end(old, new, t);
+    }
+}
+
 /// N11's clauses (the shell's `QsNeeds::lemma_routed`, in one call).
 pub proof fn lemma_routed(
     old: SpecQuicServer,
@@ -976,23 +1022,7 @@ pub proof fn lemma_routed(
     if transmit_step(old, now, new, p, o) {
         lemma_issues_transmit(old, now, new, p, o);
     }
-    if qs_retire_step(old, new) {
-        lemma_issues_retire(old, new);
-    }
-    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
-        respond_step(old, id, resp, fin, new, e, x) implies routed_kept(old, new) by {
-        lemma_issues_respond(old, id, resp, fin, new, e, x);
-    }
-    assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
-        send_body_step(old, id, data, fin, new, e, x) implies routed_kept(old, new) by {
-        lemma_issues_body(old, id, data, fin, new, e, x);
-    }
-    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies routed_kept(old, new) by {
-        lemma_issues_goaway(old, new, e);
-    }
-    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies routed_kept(old, new) by {
-        lemma_issues_end(old, new, t);
-    }
+    lemma_routed_app(old, new);
 }
 
 /// Whether the handshake is still under its deadline (`p10a::hs_deadline`): Open, not complete.

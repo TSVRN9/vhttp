@@ -442,6 +442,8 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     // the streams took the frames of the packets entered, and no other
     &&& conn_rx_run(o.h3s.conn, n.h3s.conn, got_frames(n.log, o.log.len() as int))
     &&& n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec()
+    // a connection that had ended enters nothing
+    &&& !(o.h3s.conn.v_phase_spec() is Open) ==> n.log == o.log
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c) && closed_told(n.h3s.conn, o.log, n.log, c))
 }
