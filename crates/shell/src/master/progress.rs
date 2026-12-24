@@ -632,12 +632,14 @@ pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     //# The design of QUIC relies on endpoints retaining a stable address for
     //# the duration of the handshake.
     ||| !(p.kind is OneRtt) && x != current_path(h, cfg, l, a)
-    ||| exists|n: int| a.len() <= n <= b.len() && #[trigger] full_record(h, b.take(n), p.kind, p.pn) && opened_before(b.take(n), at, off)
+    ||| exists|n: int| a.len() <= n <= b.len() && #[trigger] full_record(h, b.take(n), p.kind, p.pn) && in_order_at(b, n, at, off)
 }
 
-/// Of the datagram `h[at]`, `a` has opened only packets in front of offset `off`.
-pub open spec fn opened_before(a: Seq<Act>, at: int, off: nat) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: m, off: o, .. } ==> m == at ==> o < off)
+/// The packet at offset `off` of the datagram `h[at]` had its turn after the first `n` acts of `b`: they opened what came before it, no
+/// packet behind it, and the acts after them none in front of it.
+pub open spec fn in_order_at(b: Seq<Act>, n: int, at: int, off: nat) -> bool {
+    &&& forall|i: int| 0 <= i < n ==> ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } ==> m < at || m == at && o < off)
+    &&& forall|i: int| n <= i < b.len() ==> ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } ==> m > at || m == at && o >= off)
 }
 
 /// After `a`, the record of the packets opened of `k` is full, and either `pn` lies below what it keeps, or its lowest run waits for an ACK.
@@ -652,14 +654,16 @@ pub open spec fn full_record(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) ->
 //# an endpoint communicated using the max_ack_delay transport parameter;
 //# see Section 18.2.
 /// `s` begins `MAX_ACK_RANGES` separate runs of opened packets of `k`, and the lowest holds the ack-eliciting packet of act `i`, which
-/// no ACK frame sent acknowledges. A record of `MAX_ACK_RANGES` runs has no room for one more without forgetting that packet
-/// before its one acknowledgement; so what comes until the ACK leaves, which is due (`due_at`), may be dropped.
+/// no ACK frame sent acknowledges. No more runs lie above that packet: it is not `forgotten`, so its ACK is still owed (`unacked`), and a
+/// server that let it go has no excuse here. A record of `MAX_ACK_RANGES` runs has no room for one more without forgetting that
+/// packet before its one acknowledgement; so what comes until the ACK leaves, which is due (`due_at`), may be dropped. That goes for
+/// a number that would only lengthen or join runs too, which would forget nothing (row gate-acks-full).
 pub open spec fn ack_awaited(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, s: Seq<u64>, i: int) -> bool {
     &&& s.len() == quic::ack_track::MAX_ACK_RANGES
     &&& forall|x: int, y: int| 0 <= x < y < s.len() ==> #[trigger] s[x] < #[trigger] s[y]
     &&& forall|x: int| 0 <= x < s.len() ==> was_opened(a, k, #[trigger] s[x]) && (s[x] == 0 || !was_opened(a, k, (s[x] - 1) as u64))
     &&& 0 <= i < a.len()
-    &&& a[i] matches Act::Opened { p, .. } && p.kind == k && eliciting(p.frames) && s[0] <= p.pn && !acked_out(h, a, k, p.pn) && forall|q: u64|
+    &&& a[i] matches Act::Opened { p, .. } && p.kind == k && eliciting(p.frames) && s[0] <= p.pn && !forgotten(a, k, p.pn) && !acked_out(h, a, k, p.pn) && forall|q: u64|
         s[0] <= q <= p.pn ==> #[trigger] was_opened(a, k, q)
 }
 

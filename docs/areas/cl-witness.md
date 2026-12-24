@@ -48,6 +48,7 @@ breach alone.
 | `crypto_given`, `crypto_said`, `params_told` | `spoken`: `ungiven`, `unspoken`; `sourced`: `other_params` |
 | `moves` | `busy`: `never_answered`, `excused_by_others`, `excused_later`, `pings_are_no_progress`, `same_bytes_again`; `debt`: `same_id_again` |
 | `retry_first`, `retry_made` | `caused`: `retry_names_another`, `retry_of_an_old_draw`, `retry_unlawful`, `retries_of_one_id`, `retry_to_a_new_ones_id` |
+| `passed_over` in `received_ok` | `acks`: `acked_record_drops`, `filled_behind_drops`, `room_again_drops`, `short_record_drops` |
 | `received_ok` | `caused`: `dead_unreset`, `version_untold`; `drops`: `first_datagram_rest`; `ends`: `move_ignored`; `fixed`: `error_ignored`; `reset_ignored`, `reset_ignored_by_all` |
 | `life_ok`: `tokens_ok`, `goaways_ok` | `fixed`: `any_reset_token`; `goaway`: `any_goaway`, `goaway_serves_none` |
 | `act_ok`: the first act; after the last | `received`: `first_elsewhere`, `first_left_out`; `born_after_the_stop`; `after_gone` |
