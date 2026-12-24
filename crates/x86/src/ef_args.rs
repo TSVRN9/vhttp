@@ -85,7 +85,7 @@ pub proof fn lemma_num_in(v: Vw, ns: Seq<Node>, q: Rho, a: SV, vs: Seq<EV>, i: i
     }
 }
 
-proof fn lemma_cap8()
+pub proof fn lemma_cap8()
     ensures ctmir::sem_eff_agree_b::cap(8) == 0x1_0000_0000_0000_0000,
 {
     reveal_with_fuel(ctmir::sem_eff_agree_b::cap, 9);
@@ -102,7 +102,7 @@ pub proof fn lemma_num32_in(v: Vw, ns: Seq<Node>, q: Rho, a: SV, vs: Seq<EV>, i:
 }
 
 /// The bytes of a number are those of a pointer to nothing.
-proof fn lemma_int_ptr(v: Vw, bs: Seq<AB>, w: u64)
+pub proof fn lemma_int_ptr(v: Vw, bs: Seq<AB>, w: u64)
     requires bs.len() == 8, ints(bs, w),
     ensures dec_pv(bs) matches Some(p) ==> p.prov is None && p.addr == w,
 {

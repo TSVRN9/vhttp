@@ -278,3 +278,57 @@ fn term(a: &x86::tv_term::Arena, t: usize) -> String {
         Can(w, x, n) => format!("can{}({}, {})", if w { "w" } else { "r" }, term(a, x), term(a, n)),
     }
 }
+
+/// Blocks of MIR (`BODY`: `instance:block`, with commas between), to see what the walk refused.
+#[test]
+fn bodies() {
+    let (Ok(bs), Some(In { m, .. })) = (std::env::var("BODY"), load()) else { return };
+    for b in bs.split(',') {
+        let (i, k) = b.split_once(':').unwrap();
+        let (i, k): (usize, usize) = (i.parse().unwrap(), k.parse().unwrap());
+        eprintln!("---- {b} of {}", String::from_utf8_lossy(&m.insts[i].name));
+        let Some(bd) = &m.insts[i].body else { eprintln!("no body: {:?}", m.insts[i].kind); continue };
+        for s in &bd.blocks[k].statements { eprintln!("  {}", tidy(&format!("{:?}", s.kind))); }
+        let t = &bd.blocks[k].terminator.kind;
+        eprintln!("  {}", tidy(&format!("{t:?}")));
+        if let ctmir::mir::TerminatorKind::Call { func: ctmir::mir::Operand::Constant(c), .. } = t {
+            let ty = m.tys.iter().find(|t| t.id == c.const_.ty).map(|t| format!("{:?}", t.kind)).unwrap_or_default();
+            let j = m.calls.iter().find(|r| r.fn_ty == c.const_.ty).and_then(|r| r.resolved).and_then(|r| m.insts.iter().position(|i| i.id == r));
+            eprintln!("  calls {} {}", j.map(|j| format!("{j} {} {:?}", String::from_utf8_lossy(&m.insts[j].path), m.insts[j].kind)).unwrap_or_default(), ty.chars().take(300).collect::<String>());
+        }
+    }
+}
+
+fn tidy(s: &str) -> String { s.replace("Place ", "").replace("projection: ", "").replace(" { span: ", "{").chars().take(400).collect() }
+
+/// Which leaves of `ctmir` the blocks of the file's functions call, and how often (`LEAFS`).
+#[test]
+fn leaves() {
+    let (Ok(_), Some(In { m, .. })) = (std::env::var("LEAFS"), load()) else { return };
+    let mut n = BTreeMap::<String, usize>::new();
+    for i in &m.insts {
+        let Some(b) = &i.body else { continue };
+        for k in &b.blocks {
+            let ctmir::mir::TerminatorKind::Call { func: ctmir::mir::Operand::Constant(c), .. } = &k.terminator.kind else { continue };
+            let Some(ctmir::mir::TyKind::RigidTy(ctmir::mir::RigidTy::FnDef(d, g))) = m.tys.iter().find(|t| t.id == c.const_.ty).map(|t| &t.kind) else { continue };
+            let Some(j) = m.calls.iter().find(|c| c.def == *d && c.args == *g).and_then(|c| c.resolved).and_then(|r| m.insts.iter().position(|i| i.id == r)) else { *n.entry("unresolved".into()).or_default() += 1; continue };
+            if let Some(l) = ctmir::sem_eff_xl::x_leaf_of(&m.insts[j]) { let _ = l; *n.entry(String::from_utf8_lossy(&m.insts[j].path).into_owned() + " " + &String::from_utf8_lossy(&m.insts[j].krate)).or_default() += 1; }
+        }
+    }
+    let mut v: Vec<_> = n.into_iter().collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.1));
+    for (k, c) in v { eprintln!("  {c} {k}"); }
+}
+
+/// How many registers the arguments of each function take by rustc's convention, and its locals' types (`ARGS`).
+#[test]
+fn arguments() {
+    let (Ok(_), Some(In { m, img, ss, .. })) = (std::env::var("ARGS"), load()) else { return };
+    let Ready { z, .. } = ready(&m, &img, &ss);
+    for s in &ss {
+        let Some(b) = s.inst.and_then(|i| m.insts[i].body.as_ref()) else { continue };
+        let r = matches!(travel(&z, b.locals[0].ty), Some(None)) as usize;
+        let v: Vec<_> = (1..=b.arg_count).map(|k| match travel(&z, b.locals[k].ty) { Some(Some(p)) => p.len().to_string(), Some(None) => "m".into(), None => "?".into() }).collect();
+        eprintln!("ARG {:x} {} {} {r} {}", s.at, s.size, s.inst.unwrap(), v.join(","));
+    }
+}

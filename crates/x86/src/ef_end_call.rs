@@ -32,6 +32,10 @@ use ctmir::sem_eff_ev::{oper, opers, place};
 use ctmir::sem_eff_idem::{fit, lemma_opers, tidy};
 use ctmir::sem_eff_idem::x_tidy;
 use ctmir::sem_eff_okx::x_rust_call;
+use crate::ef_prim::*;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_leaf::Leaf;
+use ctmir::sem_eff_xl::x_leaf_of;
 use ctmir::sem_eff_xr::x_panics;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_jump::{lemma_call_same, lemma_call_term, lemma_locals_new};
@@ -394,6 +398,12 @@ pub fn end_call(a: &mut Arena, c: &Dump, f: &Operand, ds: &Vec<Operand>, fs: &Ve
         proof { assert(ws@ =~= seq![]); }
         return Some((ws, true));
     }
+    if x_leaf_of(&c.m.insts[j]).is_some() {
+        let k = match to { Some(k) => k, None => return None };
+        let r = prim_call(a, c, fs, st, &svs, &pl, k, j, t);
+        proof { if let Some(ws) = r { lemma_prim_ways(*c.m, *f, ds@, k, t, j, g, *old(a), fs@, *st, svs@, pl, *a, ws@); } }
+        return match r { Some(ws) => Some((ws, false)), None => None };
+    }
     match enters(a, c, fs, st, svs, Some(pl), to, j) {
         Some(ws) => {
             if !x_tidies(c, ds) { return None; }
@@ -487,6 +497,21 @@ proof fn lemma_call_ways(m: MirCrate, f: Operand, ds: Seq<Operand>, to: Option<u
     assert forall|w: Side, bd: Body, k: TerminatorKind, d: Place, n0: Seq<Node>, f0: Seq<Fact>|
         w.m == m && #[trigger] is_call(k, f, ds, d, to) && #[trigger] site_goes(w, bd, ds, d, n0, f0, st, a1.ns@, f1, svs, pl) implies term_goes(w, bd, k, n0, f0, st, a2.ns@, ws, false) by {
         thm_end_call(w, bd, k, f, ds, d, to, t, j, g, cb, n0, f0, st, a1, f1, svs, pl, a2, cs, zs, z, ws[0]);
+    }
+}
+
+proof fn lemma_prim_ways(m: MirCrate, f: Operand, ds: Seq<Operand>, to: usize, t: Ty, j: usize, g: Option<GenericArgs>, a1: Arena, f1: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: SPl, a2: Arena, ws: Seq<Mw>)
+    requires names(m, f, t), goes_to(m, t, j as nat, g), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), one_on(m, j, g, a1, f1, st, svs, pl, to, a2, ws),
+    ensures call_ways(m, f, ds, Some(to), a1.ns@, f1, st, svs, pl, a2.ns@, ws, false),
+{
+    hide(is_call);
+    hide(names);
+    hide(goes_to);
+    let (l, ar, rs, z, st1) = choose|l: Leaf, ar: Arena, rs: Seq<Ck>, z: SSt, st1: SSt| #[trigger] steps_on(m, j, l, g, a1, f1, st, svs, pl, to, ar, rs, z, a2, st1, ws[0]);
+    assert(ws =~= seq![ws[0]]);
+    assert forall|w: Side, bd: Body, k: TerminatorKind, d: Place, n0: Seq<Node>, f0: Seq<Fact>|
+        w.m == m && #[trigger] is_call(k, f, ds, d, Some(to)) && #[trigger] site_goes(w, bd, ds, d, n0, f0, st, a1.ns@, f1, svs, pl) implies term_goes(w, bd, k, n0, f0, st, a2.ns@, ws, false) by {
+        thm_prim(w, bd, k, f, ds, d, to, t, j, l, g, n0, f0, st, a1, f1, svs, pl, ar, rs, z, a2, st1, ws[0]);
     }
 }
 

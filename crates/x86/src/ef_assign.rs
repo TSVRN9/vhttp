@@ -70,7 +70,7 @@ pub open spec fn writes(m: MirCrate, n0: Seq<Node>, st: SSt, d: SPl, cs: Seq<Ck>
 }
 
 /// The last activation is there, and to put it back changes nothing.
-proof fn lemma_amid(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, m2: Mem)
+pub proof fn lemma_amid(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, m2: Mem)
     requires mir_ok(ns, st, b, v, p),
     ensures amid(p, p.ch, m2, p.c.stk.last()) == p_mem(p, m2), p.c.mem == v.mem,
 {
@@ -78,7 +78,7 @@ proof fn lemma_amid(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, m2: Mem)
 }
 
 /// What `set` does where it is defined, and that it is undefined otherwise.
-proof fn lemma_set_to(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>)
+pub proof fn lemma_set_to(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>)
     requires szal(m, pl.ty) matches Some((n, _)) && bs.len() == n, pl.meta is None, !e.strict,
     ensures match set(m, e, mem, pl, bs) { Ok(m2) => m2 == set_to(mem, pl, bs), Err(r) => r is Ub },
 {
