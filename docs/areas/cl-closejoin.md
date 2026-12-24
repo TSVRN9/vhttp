@@ -18,5 +18,13 @@ New here:
 - **MC-19 is closed**: ptoland's `conn_rec_kept` keeps each space's next packet number in every phase, so a datagram that rewinds one is
   refused (`lemma_datagram_renumbers_rejects`).
 
+The landing's review found three statements too weak and closed them (docs/rca/2026-12-23-free-witness-closes.md): `accept_error_ok` held of
+every datagram and connection; the state between two packets of a datagram was tied to nothing but what frames are judged by, so a
+packet after the first could be dropped without a reason (`gate_follows`, frame_stop.rs, now says what the gate is); and a close
+made by a transmit unit's own call was only stated from the next unit on (`sends_close`, shell closes.rs).
+
+Still open, as before the branch: a packet dropped because its space's record counts it as a duplicate (`is_duplicate_spec`) is in no log, so
+nothing says it was one: clause E4 of docs/master-theorem.md.
+
 Left: clause D over the history (`broken`, `may_close`, `ending` in shell master/errors.rs), as docs/areas/cl-closes.md's "Next" has it, and the
 lift of `conn_ends_last` to the acts of the lives (docs/areas/cl-received.md).

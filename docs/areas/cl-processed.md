@@ -14,9 +14,11 @@ life with a packet its connection took or closed for. All of it is ghost: no pro
 
 - **The gate is judged in the state between packets**, which no caller sees. `gate_moves` says how each thing the gate reads moves over one packet
   (packet numbers received, IDs of ours added and retired, keys discarded, path and responses owed), and `packet_runs` carries it, so the verdict is a fact
-  of the run that `on_datagram` ensures, not of the code's variables.
+  of the run that `on_datagram` ensures, not of the code's variables. `gate_follows` (cl-closejoin's landing) stays beside it: what the gate says of the next packet of a
+  long-header datagram, where `gate_moves` gives the state it is read from, for every kind.
 - **One `took` for the marks, what they did and the log** (`conn_took_logged` stands inside the same `exists|took|`): with an `exists` of its own, the log could be of
-  other packets than those that moved the connection.
+  other packets than those that moved the connection. The states between packets are bound too: from `conn_counted` of the old connection, by `packet_runs`, to the new one
+  (docs/rca/2026-12-23-free-witness-closes.md).
 - **Marks in both directions.** A packet the gate passes and the log leaves out is refused, and so is one it drops and the log has
   (`lemma_datagram_hides_packet_rejects`, `lemma_datagram_hides_second_rejects`, `lemma_datagram_invents_packet_rejects`).
 - **The first entry carries its kind and ID, not its offset**: that it is a packet of the datagram, and opens there, `acts_ok` has of every entry.
@@ -28,4 +30,6 @@ life with a packet its connection took or closed for. All of it is ghost: no pro
   `all_heard` over the log's `Got` entries, as `recs_on` does. shell: with `recovered` and `conns_told`, match each `Named`, `Acked` and `Sample` step with an `Opened` act's ACK frame, both ways.
 - **Piece 4.** The three clauses of `taken_rest` (docs/areas/cl-received.md, Left). The reason of a drop is now in reach: a packet that `took` does not mark, before one that ends
   the connection, is one the gate refused, so a clause of the account can name which conjunct of `gate_spec` it failed (RFC 9000 §5.2, §12.2, §13.1).
+  Until then a packet dropped as a duplicate (`is_duplicate_spec`) is in no log, and nothing over the run says that it was one (rows E4 and D2 of docs/master-theorem.md):
+  the clause must read the space's record at the drop, and say of an entry left out that its number was received before, or lies below what the record still holds.
 - Not done here because each is about as much work again as pieces 1 and 2: three crates' contracts for 3, and a new entry kind in the log for 4.

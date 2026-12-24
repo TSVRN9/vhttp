@@ -32,7 +32,7 @@ use quic::api_spec::conn_step::conn_step_on_timeout;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp, rfc_protect_datagram_kp, rx_of_kp};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::{accept_datagram_step, all_to_spec, header_dcid, pipe_mid};
+use quic::api_spec::pipe_step::{accept_datagram_step, accept_mid, all_to_spec, header_dcid, pipe_mid};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -376,14 +376,10 @@ pub open spec fn accepted_rx(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>) -> SpecRx 
 
 /// The datagram that opens a connection (RFC 9000 §17.2.2): a packet of it in error stops the new connection as in
 /// `receive_error_ok`, under the Initial keys `k`.
-pub open spec fn accept_error_ok(d: Seq<u8>, path: PathId, q: SpecQuicServer) -> bool {
-    exists|k: Seq<Option<SpecKeyPair>>, c0: SpecConn, c1: SpecConn| #[trigger] error_stops(
-        c0,
-        c1,
-        accepted_rx(d, k),
-        path,
-        d.len() as usize,
-    ) && k.len() == 3 && k[1] is None && k[2] is None && c0.v_phase_spec() is Open && conn_close_kept(c1, q.v_conn_spec())
+pub open spec fn accept_error_ok(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer) -> bool {
+    exists|ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c0: SpecConn, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2) && #[trigger] accept_mid(d, path, now, r.conn, tp, k, c0, c)
+            && error_stops(c0, c, accepted_rx(d, k), path, d.len() as usize) && conn_close_kept(c, q.v_conn_spec())
 }
 
 pub proof fn lemma_receive_error(
@@ -435,14 +431,14 @@ pub proof fn lemma_accept_error(
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
-        accept_error_ok(d, path, q),
+        accept_error_ok(d, path, now, r, tp, q),
 {
     reveal(accepted_ok);
     reveal(accept_mid_kp);
     reveal(accept_datagram_step);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
+    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, r.conn, tp, k, c0, c);
     lemma_settle_cids(s2, q, Seq::empty(), ev);
     assert(error_stops(c0, c, accepted_rx(d, k), path, d.len() as usize));
 }

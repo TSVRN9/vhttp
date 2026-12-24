@@ -31,9 +31,13 @@ use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
 use quictls::closing::{
-    accept_error_ok, close_sent, has_ended, lemma_accept_error, lemma_close_dgram, lemma_close_kept, lemma_pump_error,
+    accept_error_ok, close_dgram_ok, close_sent, has_ended, lemma_accept_error, lemma_close_dgram, lemma_close_kept, lemma_pump_error,
     lemma_receive_error, pump_error_ok, receive_error_ok,
 };
+#[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
+use quictls::{api_spec::qs_kp::qs_updated, closing_why::lemma_transmit_why};
+#[allow(unused_imports)]
+use quic::{codes::AEAD_LIMIT_REACHED, datagram::SpecOutDatagram};
 #[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
 use quictls::closing_h3::{
     h3_accept_ok, h3_backlog_ok, h3_receive_ok, h3_reset_ok, h3_timeout_ok, lemma_accept_h3_closes,
@@ -61,6 +65,26 @@ pub open spec fn only_close_sent(old: SpecServer, slot: ConnId, now: u64, new: S
         && forall|j: int| 0 <= j < paths.len() ==> #[trigger] close_at(new.hist, old.hist.len() as int, j, chain[j], now, x)
 }
 
+/// Send `j` of a transmit unit closed the connection, from `q` to `q2`: the datagram it sent is that close, for the AEAD's
+/// limits (RFC 9001 §6.6).
+pub open spec fn closing_sent(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer) -> bool {
+    let a = (false, AEAD_LIMIT_REACHED, Seq::<u8>::empty());
+    has_ended(q2, a) && (h[n0 + j] matches Ev::Sent { bytes, .. } && exists|l: SpecOutDatagram| #[trigger] close_dgram_ok(
+        qs_updated(q, now, true), l, a, bytes))
+}
+
+/// A transmit unit, its connection open or ended when it began: from the send that closed it on, every datagram is the
+/// close it has recorded.
+pub open spec fn sends_close(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
+    exists|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths) && {
+        &&& forall|j: int, x: (bool, u64, Seq<u8>)| 0 <= j < paths.len() && #[trigger] has_ended(chain[j], x) ==> close_at(
+            new.hist, old.hist.len() as int, j, chain[j], now, x)
+        &&& forall|j: int| 0 <= j < paths.len() && chain[j].v_conn_spec().v_phase_spec() is Open
+            && chain[j + 1].v_conn_spec().v_phase_spec() is Closing ==> #[trigger] closing_sent(
+            new.hist, old.hist.len() as int, j, chain[j], now, chain[j + 1])
+    }
+}
+
 /// The datagram `d` delivered to the open connection of slot `c`: a packet of it in error ended the connection
 /// (`receive_error_ok`).
 pub open spec fn error_ended(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
@@ -86,6 +110,12 @@ pub open spec fn accepted_tls_ended(old: SpecServer, d: Seq<u8>, from: Addr, now
         d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, q)
 }
 
+/// And a packet of it in error, or a frame that breaks a rule, ended it (`accept_error_ok`).
+pub open spec fn accepted_error_ended(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, q: SpecQuicServer) -> bool {
+    exists|tp: quic::tp::TransportParams| tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && #[trigger] accept_error_ok(
+        d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, q)
+}
+
 /// The datagram `d` delivered to slot `c`: a connection error h3 reported on what it carried closed the connection
 /// with that code (`h3_receive_ok`).
 pub open spec fn h3_error_ended(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
@@ -105,8 +135,8 @@ pub open spec fn delivered_closes(old: SpecServer, d: Seq<u8>, from: Addr, now: 
 
 /// The datagram `d` that opened a connection.
 pub open spec fn accepted_closes(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
-    forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c) ==> accept_error_ok(
-        d, 0, new.slots[c].q) && accepted_tls_ended(old, d, from, now, rnd, new.slots[c].q) && h3_accept_ok(
+    forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c) ==> accepted_error_ended(
+        old, d, from, now, rnd, new.slots[c].q) && accepted_tls_ended(old, d, from, now, rnd, new.slots[c].q) && h3_accept_ok(
         d, 0, now, new.slots[c].q)
 }
 
@@ -142,6 +172,7 @@ pub open spec fn unit_closes(old: SpecServer, u: Unit, new: SpecServer) -> bool 
         old.slots[slot].q,
         x,
     ) ==> only_close_sent(old, slot, now, new, x)
+    &&& u matches Unit::Transmit { slot, now } ==> sends_close(old, slot, now, new)
     &&& u matches Unit::Datagram { d, from, now, rnd } ==> datagram_closes(old, d, from, now, rnd, new)
     // a datagram stashed until TLS completed
     &&& u matches Unit::Pump { now, rnd } ==> forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c)
@@ -226,6 +257,31 @@ proof fn lemma_transmit_closes(old: SpecServer, slot: ConnId, now: u64, new: Spe
     }
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_sends_close(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, slot, now, new),
+    ensures
+        sends_close(old, slot, now, new),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
+        sends_chain(old, slot, now, new, chain, paths);
+    let n0 = old.hist.len() as int;
+    assert forall|j: int, x: (bool, u64, Seq<u8>)| 0 <= j < paths.len() && #[trigger] has_ended(chain[j], x) implies close_at(
+        new.hist, n0, j, chain[j], now, x) by {
+        assert(sent_at(new.hist, n0, old.slots[slot], now, paths, chain, j));
+        lemma_close_dgram(chain[j], now, chain[j + 1], Some(paths[j]), new.hist[n0 + j]->Sent_bytes);
+    }
+    assert forall|j: int| 0 <= j < paths.len() && chain[j].v_conn_spec().v_phase_spec() is Open
+        && chain[j + 1].v_conn_spec().v_phase_spec() is Closing implies #[trigger] closing_sent(
+        new.hist, n0, j, chain[j], now, chain[j + 1]) by {
+        assert(sent_at(new.hist, n0, old.slots[slot], now, paths, chain, j));
+        let bytes = new.hist[n0 + j]->Sent_bytes;
+        lemma_transmit_why(chain[j], now, chain[j + 1], Some(paths[j]), bytes);
+        lemma_close_dgram(chain[j], now, chain[j + 1], Some(paths[j]), bytes);
+    }
+}
+
 /// A datagram delivered to a connection.
 #[verifier::spinoff_prover]
 proof fn lemma_delivered_closes(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
@@ -254,7 +310,7 @@ proof fn lemma_accepted_closes(old: SpecServer, c: ConnId, d: Seq<u8>, from: Add
         new.slots.contains_key(c),
         !old.slots.contains_key(c),
     ensures
-        accept_error_ok(d, 0, new.slots[c].q),
+        accepted_error_ended(old, d, from, now, rnd, new.slots[c].q),
         accepted_tls_ended(old, d, from, now, rnd, new.slots[c].q),
         h3_accept_ok(d, 0, now, new.slots[c].q),
 {
@@ -304,7 +360,7 @@ proof fn lemma_accepted_all(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
 {
     hide(dispatch_ok);
     assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c)
-        implies accept_error_ok(d, 0, new.slots[c].q) && accepted_tls_ended(old, d, from, now, rnd, new.slots[c].q)
+        implies accepted_error_ended(old, d, from, now, rnd, new.slots[c].q) && accepted_tls_ended(old, d, from, now, rnd, new.slots[c].q)
         && h3_accept_ok(d, 0, now, new.slots[c].q) by {
         lemma_accepted_closes(old, c, d, from, now, rnd, new);
     }
@@ -381,6 +437,7 @@ proof fn lemma_unit_closes(old: SpecServer, u: Unit, new: SpecServer)
                 old, slot, now, new, x) by {
                 lemma_transmit_closes(old, slot, now, new, x);
             }
+            lemma_sends_close(old, slot, now, new);
         },
         Unit::Datagram { d, from, now, rnd } => lemma_datagram_closes(old, d, from, now, rnd, new),
         Unit::Timer { now, rnd } => lemma_timer_closes(old, now, rnd, new),

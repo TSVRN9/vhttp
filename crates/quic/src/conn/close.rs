@@ -659,6 +659,7 @@ impl Connection {
                 PacketKind::Initial,
             ),
             k is Initial ==> final(self).recv_h == old(self).recv_h,
+            final(self).recv_1 == old(self).recv_1,
             final(self).out_log() == old(self).out_log(),
             final(self).paths == old(self).paths,
             final(self).lc == old(self).lc,

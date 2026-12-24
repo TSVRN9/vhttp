@@ -2237,6 +2237,10 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
         super::unfold::lemma_unfold_v_has_path(zs, 0);
         assert(z.paths.paths.ids()[0] == 0u64 && zs.paths.paths.ids()[0] == 0u64);
     }
+    assert(crate::conn::gate_follows(z, 0, k, zs)) by {
+        reveal(crate::conn::gate_follows);
+        super::unfold::lemma_unfold_v_recv(zs, k.kind);
+    }
     crate::rfc_conn::lemma_logged_one(z, zs, 0, 1200, 0, k);
     crate::rfc_conn::lemma_ends_last(z, zs, 0, 1200, 0, seq![k], None);
 }
@@ -2298,8 +2302,6 @@ proof fn lemma_sat_open_events(w: SatOpen, p: SatOpenParts)
     lemma_sat_crypto(w.zs);
     crate::conn::lemma_rec_kept_same(w.zr, w.ze);
     assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
-    crate::api::recovery::lemma_sat_rec_chain();
-    reveal(crate::conn::conn_rec_kept);
     crate::api_spec::ld_run::lemma_sat_ld();
 }
 

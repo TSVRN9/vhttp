@@ -1046,6 +1046,7 @@ impl Connection {
                 old(self).recv(j).received_pns()
             },
             Connection::recv_moved(*old(self), *final(self), k, pn),
+            Connection::recv_others(*old(self), *final(self), k),
             Connection::dgram_frame(*old(self), *final(self)),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
@@ -1391,6 +1392,39 @@ impl Connection {
         Connection::lemma_n_none(o, c, path, len, pv, e);
     }
 
+    /// The count (`arrive`, from `o` to `sc`) changes nothing the gate reads: the verdicts and marks from `sc` are those from `o`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_arrived_took(o: Connection, sc: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+        requires
+            o.wf(),
+            sc == (Connection { now: sc.now, chal_used: sc.chal_used, paths: sc.paths, ..o }),
+            sc.paths.has(path) == o.paths.has(path),
+            sc.paths.path(path).responses == o.paths.path(path).responses,
+            paths_idle(o.paths, sc.paths),
+            sc.paths.ids() == o.paths.ids(),
+            forall|q: PathId| #[trigger] sc.paths.state_spec(q) == o.paths.state_spec(q),
+            forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(o, sc, src),
+            c.amp_grew(sc),
+            c.phase_spec() is Open ==> sc.phase_spec() is Open,
+            c.took_all(sc, path, len, ps, e),
+            conn_frames_judged(sc.view_spec(), c.view_spec(), path, len, ps, e),
+        ensures
+            c.took_all(o, path, len, ps, e),
+            conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, e),
+    {
+        assert forall|h: SpecPlain| #[trigger] sc.view_spec().v_gate_spec(path, len, h) == o.view_spec().v_gate_spec(path, len, h) by {
+            Connection::lemma_gate_same(o, sc, path, len, h);
+        }
+        Connection::lemma_judged_counted(o, sc, c, path, len, ps, e);
+        assert forall|k: PacketKind| #[trigger] sc.recv(k).received_pns() == o.recv(k).received_pns() by {
+            assert(sc.recv(k) == o.recv(k));
+        }
+        if c.phase_spec() is Open {
+            Connection::lemma_quiet_streams(o, sc, SpecFrame::Ping);
+        }
+        Connection::lemma_n_arrive(o, sc, c, path, len, ps, e);
+    }
+
     /// `on_datagram_body_b` after the datagram's charge (split out for the rlimit): the count, then the packets.
     #[verifier::spinoff_prover]
     pub(super) fn on_arrived_b(
@@ -1482,22 +1516,12 @@ impl Connection {
         proof {
             assert(forall|h: PlainPacket| sc.gate_spec(path, datagram_len, &h) == old(self).gate_spec(path, datagram_len, &h));
             Connection::lemma_room_kept(*old(self), sc, 0, g, g);
-            assert forall|h: SpecPlain| #[trigger] sc.view_spec().v_gate_spec(path, datagram_len, h) == old(self).view_spec().v_gate_spec(path, datagram_len, h) by {
-                Connection::lemma_gate_same(*old(self), sc, path, datagram_len, h);
-            }
         }
         let ghost cx = RxCx { path, packets: pv, now: sc.now, tp: sc.peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ };
         self.on_counted_all_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
-            Connection::lemma_judged_counted(*old(self), sc, *self, path, datagram_len, pv, crate::protect::error_view(error));
+            Connection::lemma_arrived_took(*old(self), sc, *self, path, datagram_len, pv, crate::protect::error_view(error));
             Connection::lemma_work_arrive(*old(self), sc, *self, cx);
-            assert forall|k: PacketKind| #[trigger] sc.recv(k).received_pns() == old(self).recv(k).received_pns() by {
-                assert(sc.recv(k) == old(self).recv(k));
-            }
-            if sc.phase_spec() is Open {
-                Connection::lemma_quiet_streams(*old(self), sc, SpecFrame::Ping);
-            }
-            Connection::lemma_n_arrive(*old(self), sc, *self, path, datagram_len, pv, crate::protect::error_view(error));
             Connection::lemma_rx_trans(*old(self), sc, *self, packets_frames(crate::protect::plains_view(packets@)));
             Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
             Connection::lemma_n9_trans(Connection { chal_used: 0, ..*old(self) }, sc, *self, rand@);
@@ -2407,6 +2431,8 @@ impl Connection {
             if self.phase_spec() is Open {
                 Connection::lemma_admit_took(*old(self), b2, *self, path, cx.packets[i], true);
                 Connection::lemma_gate_moved(*old(self), b2, *self, path, datagram_len, p0);
+                assert(old(self).paths.wf()) by { reveal(parts::wf_parts); }
+                Connection::lemma_gate_follows(*old(self), b2, *self, path, p0@, r);
             }
             Connection::lemma_one_taken(*old(self), b2, *self, *self, path, datagram_len, first, p0, r, res);
         }
@@ -2464,6 +2490,7 @@ impl Connection {
             forall|q: PathId| q != old(self).hs_path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
+            Connection::recv_others(*old(self), *final(self), PacketKind::Handshake),
             // T4: only the Initial level's judge moves (frame_stop.rs).
             packet_settles(PacketKind::Handshake, old(self).rxq(), final(self).rxq()),
     {
@@ -2556,6 +2583,7 @@ impl Connection {
             r matches Err(c) ==> packet_refused(old(self).out_log(), p@, c),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            r is Ok && final(self).phase_spec() is Open ==> Connection::recv_others(*old(self), *final(self), p.kind),
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             Connection::packet_judged(*old(self), *final(self), p@, r),
     {
@@ -2693,6 +2721,7 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            Connection::recv_others(*old(self), *final(self), k),
             // T4: what the next packet is judged by (frame_stop.rs).
             packet_settles(k, old(self).rxq(), final(self).rxq()),
             Connection::recv_moved(*old(self), *final(self), k, pn),
@@ -2749,6 +2778,13 @@ impl Connection {
                 assert(s1.recv(j) == s01.recv(j));
                 assert(s00.recv(j).received_pns() == old(self).recv(j).received_pns());
             }
+            assert(Connection::recv_others(*old(self), s1, k)) by {
+                assert forall|j: PacketKind| j != k && !(j is Initial && !s1.live_i) implies #[trigger] s1.recv(j) == old(self).recv(j) by {
+                    assert(s1.recv(j) == s01.recv(j));
+                    assert(s01.recv(j) == s00.recv(j));
+                    assert(s00.recv(j) == old(self).recv(j));
+                }
+            }
             s1.rs.lemma_did_one(s01.rs, crate::api_spec::ld_run::LdAct::Burst);
             Connection::lemma_after_record(*old(self), s00, s1, cx, i);
             s1.lemma_grew_same(s00);
@@ -2776,6 +2812,11 @@ impl Connection {
             lemma_took_cat(old(self).paths, s1.paths, s2.paths, old(self).hs_path, path, Seq::empty(), Seq::empty());
             assert(Seq::<SpecFrame>::empty() + Seq::<SpecFrame>::empty() =~= Seq::<SpecFrame>::empty());
             assert forall|j: PacketKind| #[trigger] s2.recv(j) == s1.recv(j) by {}
+            assert(Connection::recv_others(*old(self), s2, k)) by {
+                assert forall|j: PacketKind| j != k && !(j is Initial && !s2.live_i) implies #[trigger] s2.recv(j) == old(self).recv(j) by {
+                    assert(s2.recv(j) == s1.recv(j));
+                }
+            }
         }
         match k {
             PacketKind::OneRtt => {
@@ -2793,6 +2834,11 @@ impl Connection {
                     lemma_took_cat(old(self).paths, s2.paths, self.paths, old(self).hs_path, path, Seq::empty(), Seq::empty());
                     assert forall|j: PacketKind| #[trigger] self.recv(j) == s2.recv(j) by {}
                     assert(Connection::recv_moved(*old(self), *self, k, pn)) by { reveal(Connection::recv_moved); }
+                    assert(Connection::recv_others(*old(self), *self, k)) by {
+                        assert forall|j: PacketKind| j != k && !(j is Initial && !self.live_i) implies #[trigger] self.recv(j) == old(self).recv(j) by {
+                            assert(self.recv(j) == s2.recv(j));
+                        }
+                    }
                 }
             },
             PacketKind::Initial | PacketKind::Handshake => {},
