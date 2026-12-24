@@ -417,6 +417,7 @@ impl SpecConn {
         &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_i) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_i, self.crypto.crx_i)
         &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_h) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_h, self.crypto.crx_h)
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+        &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing
         &&& self.live.live_i ==> o.live.live_i
         &&& self.live.live_h ==> o.live.live_h
         &&& skip != Some(PacketKind::Initial) && self.lc.lc.phase_spec() is Open && self.live.live_i ==> self.crypto.crx_i.base_spec()
@@ -442,6 +443,7 @@ impl SpecConn {
         &&& self.live.live_i == o.live.live_i
         &&& self.live.live_h == o.live.live_h
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+        &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing
     }
 
     /// The nodes in the three teardown slots.
@@ -912,9 +914,10 @@ impl SpecConn {
     }
 
     /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
-    /// largest 1-RTT one was.
+    /// largest 1-RTT one was. A connection closing processed no Handshake packet either.
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
-        self.lc.lc.phase_spec() is Open ==> {
+        &&& self.lc.lc.phase_spec() is Closing ==> self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+        &&& self.lc.lc.phase_spec() is Open ==> {
             &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
             &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
             &&& self.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
@@ -1368,9 +1371,9 @@ impl SpecConn {
     }
 
     /// 1-RTT packets may be sent: the handshake is complete, or the send-only level is open (`HsDone` left `No`, which it
-    /// never returns to).
+    /// never returns to), which the client's transport parameters come before: TLS gives them with its 1-RTT secrets.
     pub closed spec fn v_tx_open(&self) -> bool {
-        self.live.complete || !(self.hs.hs_done is No)
+        self.live.complete || !(self.hs.hs_done is No) && self.hs.peer_tp is Some
     }
 
     /// The spaces took no packet number since `o`.
@@ -1484,6 +1487,8 @@ pub open spec fn v_same_dcid(d: SpecOutDatagram) -> bool {
 pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> bool {
     // P16.
     &&& out_datagram_len(d) <= MAX_DATAGRAM
+    // One packet a level at most.
+    &&& d.packets.len() <= 3
     // P7.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> out_packet_wf(

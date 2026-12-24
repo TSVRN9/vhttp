@@ -424,6 +424,7 @@ impl Connection {
         proof {
             crate::streams::lemma_wf_tops(self.streams->0);
             crate::streams::lemma_wf_recv(self.streams->0);
+            reveal(parts::wf_pn);
             Connection::lemma_new_conn(*old(self), *self);
             Connection::lemma_ev_fresh(c0, *self);
             crate::rfc_close::lemma_tied_new(self.local_tp@, self.streams->0);

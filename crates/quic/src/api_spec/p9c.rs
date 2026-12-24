@@ -68,6 +68,8 @@ pub open spec fn close_carries_at(li: bool, lh: bool, l1: bool, c: (bool, u64, S
     &&& d.packets.len() > 0
     &&& forall|i: int| 0 <= i < d.packets.len() ==> live_at(li, lh, l1, #[trigger] d.packets[i].kind)
     &&& forall|i: int| 0 <= i < d.packets.len() && l1 ==> (#[trigger] d.packets[i]).kind is OneRtt
+    // One 1-RTT packet, so the closes sent are the packets the key protected (RFC 9001 §6.6).
+    &&& l1 ==> d.packets.len() == 1
     &&& forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).frames.len() > 0
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]

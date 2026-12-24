@@ -742,9 +742,10 @@ impl Connection {
     }
 
     /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
-    /// largest 1-RTT one was.
+    /// largest 1-RTT one was. A connection closing processed no Handshake packet either.
     pub closed spec fn pns_same(&self, o: Connection) -> bool {
-        self.lc.phase_spec() is Open ==> {
+        &&& self.lc.phase_spec() is Closing ==> self.recv_h.received_pns() == o.recv_h.received_pns()
+        &&& self.lc.phase_spec() is Open ==> {
             &&& self.recv_i.received_pns() == o.recv_i.received_pns()
             &&& self.recv_h.received_pns() == o.recv_h.received_pns()
             &&& self.recv_1.received_pns() == o.recv_1.received_pns()
@@ -912,6 +913,7 @@ impl Connection {
         &&& !(g > 0 && o.lc.phase_spec() is Open && o.live_i) ==> crate::crypto_stream::arrived_kept(o.crx_i, self.crx_i)
         &&& !(g > 0 && o.lc.phase_spec() is Open && o.live_h) ==> crate::crypto_stream::arrived_kept(o.crx_h, self.crx_h)
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
+        &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing
         &&& self.live_i ==> o.live_i
         &&& self.live_h ==> o.live_h
         &&& skip != Some(PacketKind::Initial) && self.lc.phase_spec() is Open && self.live_i ==> self.crx_i.base_spec()
@@ -937,6 +939,7 @@ impl Connection {
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
+        &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing
     }
 
     /// A level whose space is discarded or not yet live holds no unread in-order byte: its packets

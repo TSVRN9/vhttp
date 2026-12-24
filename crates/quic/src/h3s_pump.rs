@@ -268,6 +268,8 @@ pub proof fn lemma_pump_kept_release(c0: SpecConn, c1: SpecConn, id: u64)
     lemma_rx_run_release(c0, c1, id);
     lemma_unfold_v_close_spec(c0);
     lemma_unfold_v_close_spec(c1);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closes(c0);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closes(c1);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
@@ -307,6 +309,8 @@ pub proof fn lemma_pump_kept_poll(c0: SpecConn, c1: SpecConn, o0: Seq<StreamEven
     lemma_rx_run_poll(c0, c1);
     lemma_unfold_v_close_spec(c0);
     lemma_unfold_v_close_spec(c1);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closes(c0);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closes(c1);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
 }

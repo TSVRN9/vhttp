@@ -7,9 +7,9 @@ verus! {
 
 impl Connection {
     /// 1-RTT packets may be sent: the handshake is complete, or the send-only level is open (`HsDone` left `No`, which it
-    /// never returns to).
+    /// never returns to), which the client's transport parameters come before: TLS gives them with its 1-RTT secrets.
     pub open(super) spec fn tx_open(&self) -> bool {
-        self.complete || !(self.hs_done is No)
+        self.complete || !(self.hs_done is No) && self.peer_tp is Some
     }
 
     /// A packet of space `k` may be built: the space is live, or it is the 1-RTT one and `tx_open`.
@@ -70,7 +70,7 @@ impl Connection {
             r == self.tx_live(k),
     {
         match k {
-            PacketKind::OneRtt => self.complete || !matches!(self.hs_done, HsDone::No),
+            PacketKind::OneRtt => self.complete || !matches!(self.hs_done, HsDone::No) && self.peer_tp.is_some(),
             _ => self.is_live(k),
         }
     }
@@ -121,7 +121,10 @@ impl Connection {
             !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
     {
         let ghost o = *self;
-        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_streams);
+        }
         if matches!(self.hs_done, HsDone::No) && !self.complete && matches!(self.lc.phase(), Phase::Open) && self.streams.is_some() {
             let n = self.ctx_h.written_len();
             if n > 0 && self.ctx_h.sent_end() == n {

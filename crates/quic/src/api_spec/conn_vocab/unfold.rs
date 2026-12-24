@@ -499,6 +499,7 @@ pub proof fn lemma_unfold_v_crypto_recv_kept(this: SpecConn, o: SpecConn, skip: 
             &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_i) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_i, this.crypto.crx_i)
             &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_h) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_h, this.crypto.crx_h)
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+            &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing
             &&& this.live.live_i ==> o.live.live_i
             &&& this.live.live_h ==> o.live.live_h
             &&& skip != Some(PacketKind::Initial) && this.lc.lc.phase_spec() is Open && this.live.live_i ==> this.crypto.crx_i.base_spec()
@@ -528,6 +529,7 @@ pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
             &&& this.live.live_i == o.live.live_i
             &&& this.live.live_h == o.live.live_h
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+            &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing
         }),
 {
 }
@@ -1211,7 +1213,8 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
 pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_pns_same(o) == ({
-            this.lc.lc.phase_spec() is Open ==> {
+            &&& this.lc.lc.phase_spec() is Closing ==> this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+            &&& this.lc.lc.phase_spec() is Open ==> {
                 &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
                 &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
                 &&& this.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
@@ -1822,7 +1825,7 @@ pub proof fn lemma_unfold_v_tx_live(this: SpecConn, k: PacketKind)
 pub proof fn lemma_unfold_v_tx_open(this: SpecConn)
     ensures
         this.v_tx_open() == ({
-            this.live.complete || !(this.hs.hs_done is No)
+            this.live.complete || !(this.hs.hs_done is No) && this.hs.peer_tp is Some
         }),
 {
 }
@@ -1980,6 +1983,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
     ensures
         v_transmit_ok(o, c, d) == ({
             &&& out_datagram_len(d) <= MAX_DATAGRAM
+            &&& d.packets.len() <= 3
             &&& forall|i: int|
                 0 <= i < d.packets.len() ==> out_packet_wf(
                     #[trigger] d.packets[i],

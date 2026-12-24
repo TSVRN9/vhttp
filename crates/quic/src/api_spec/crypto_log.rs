@@ -117,20 +117,19 @@ pub open spec fn spaces_kept(v: SpecConn) -> bool {
         != Set::<u64>::empty())
 }
 
-/// The handshake is where it was in `old`: not newly complete, and no Handshake packet processed since. Said of an open
-/// connection only: a closed one sends no CRYPTO.
+/// The handshake is where it was in `old`: not newly complete, and no Handshake packet processed since, by a connection
+/// closing either, whose close goes under a level's keys. A draining or closed one sends nothing.
 pub open spec fn hs_same(old: SpecConn, new: SpecConn) -> bool {
-    new.lc.lc.phase_spec() is Open ==> {
-        &&& new.live.complete == old.live.complete
-        &&& new.spaces.recv_h.received_pns() == old.spaces.recv_h.received_pns()
-    }
+    &&& new.lc.lc.phase_spec() is Open ==> new.live.complete == old.live.complete
+    &&& new.lc.lc.phase_spec() is Open || new.lc.lc.phase_spec() is Closing ==> new.spaces.recv_h.received_pns()
+        == old.spaces.recv_h.received_pns()
 }
 
-/// `hs_same` but for a Handshake packet among `packets`: without one, none is newly processed.
+/// `hs_same` but for a Handshake packet among `packets`: without one, none is newly processed, by a connection it closes either.
 pub open spec fn hs_moved_by(old: SpecConn, new: SpecConn, packets: Seq<SpecPlain>) -> bool {
-    new.lc.lc.phase_spec() is Open ==> {
-        &&& new.live.complete == old.live.complete
-        &&& (forall|i: int| 0 <= i < packets.len() ==> !((#[trigger] packets[i]).kind is Handshake)) ==> new.spaces.recv_h.received_pns().subset_of(
+    &&& new.lc.lc.phase_spec() is Open ==> new.live.complete == old.live.complete
+    &&& new.lc.lc.phase_spec() is Open || new.lc.lc.phase_spec() is Closing ==> {
+        (forall|i: int| 0 <= i < packets.len() ==> !((#[trigger] packets[i]).kind is Handshake)) ==> new.spaces.recv_h.received_pns().subset_of(
             old.spaces.recv_h.received_pns(),
         )
     }
