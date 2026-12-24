@@ -8,6 +8,8 @@ bug of the server: each is a history that a wrong server could have and that the
      §2.2, RFC 9110 §3.4 leave it owing the bytes). `sent_owed` counts only a STREAM or CRYPTO byte that is owed when it is sent.
   2. `taken_ok` (MM-95): the place `seen` at which a packet's datagram was taken up was free, so it could lie in a turn that was over, before
      the act that made the server discard the packet's keys (RFC 9001 §4.9.2). No `Tick` lies between `seen` and the packet now.
+  3. `stateless_reset` (MM-96): its comment said that nothing else takes the draw a reset shows bytes of; no clause did. The random of a
+     ServerHello could be sent in a reset on another path. `resets_apart` says it, proved of the server (`fed_once::lemma_unfed_upto`).
 
 - **Escape**: the critic lemmas were written beside each clause, from the breach its author had in mind; no one listed the clauses against
   the critics, and a history that is *accepted* leaves no trace in any gate.

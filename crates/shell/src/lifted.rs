@@ -242,6 +242,63 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     crate::numbers::lemma_numbers_rise(h, ls[j]);
 }
 
+/// `h[at]` is no connection's: the unit that sent it, `k`, answered a datagram, in the turn that drew `h[q]`.
+#[verifier::spinoff_prover]
+proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, q: int) -> (k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        1 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+    ensures
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        run[k].hist.len() == at - 1,
+        run[k + 1].hist.len() == at + 1,
+        run[k].hist == h.take(at - 1),
+        run[k].hist.len() > 0 && run[k].hist[0] is Start,
+{
+    hide(server_ok_run);
+    let k = lemma_added(h, cfg, run, units, at);
+    if units[k] is Transmit {
+        lemma_lift_life(h, cfg, run, units, ls, k, at);
+    }
+    lemma_begins(h, cfg, run, units);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    assert(h.take(run[k].hist.len() as int)[0] == h[0]);
+    k
+}
+
+/// `resets_apart`: the unit that made a reset is its turn's one unit of work.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_reset_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, q: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        reset_drew(h, cfg, at, q),
+    ensures
+        crate::fed_once::unfed(ls, q),
+{
+    hide(server_ok_run);
+    let k = lemma_answerer(h, cfg, run, units, ls, at, q);
+    let x = run[k].hist;
+    assert(turn_draw(x, q) && work_free(x, q)) by {
+        let pool = choose|pool: Seq<u8>| at > 1 && #[trigger] half_at(h.take(at - 1), q, false, pool);
+        assert(half_at(x, q, false, pool));
+    }
+    assert(crate::came::turn_at(x, q)) by {
+        assert(q != 1);
+    }
+    crate::fed_once::lemma_unfed_upto(h, cfg, run, units, q, k, units.len() as int);
+    reveal(lives_are);
+}
+
 /// The conjuncts of `accounts` that the lives of a run keep.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
@@ -262,6 +319,13 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         lemma_lift_sent(h, cfg, run, units, ls, at);
+    }
+    assert(resets_apart(h, cfg, ls)) by {
+        assert forall|at: int, q: int, j: int, i: int| #![trigger reset_drew(h, cfg, at, q), ls[j].acts[i]]
+            0 <= at < h.len() && h[at] is Sent && !sent_by_life(ls, at) && reset_drew(h, cfg, at, q) && 0 <= j < ls.len() && 0 <= i
+                < ls[j].acts.len() implies (ls[j].acts[i] matches Act::Tls { rand, .. } ==> rand != q) by {
+            lemma_lift_reset_draw(h, cfg, run, units, ls, at, q);
+        }
     }
     assert(draws_apart(ls)) by {
         crate::fed_once::lemma_fed_upto(h, cfg, run, units, units.len() as int);

@@ -605,7 +605,7 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
 
 /// The datagram `h[at]` is the Stateless Reset (RFC 9000 §10.3) to `h[at - 1]`, whose connection ID no connection there has
 /// issued, retired ones included: back to the address it came from, for that ID, shorter than what came, and its
-/// unpredictable bits are the TLS bytes its turn drew for its work (`work_pool`), which nothing else takes.
+/// unpredictable bits are the TLS bytes its turn drew for its work (`work_pool`), which nothing else takes (`resets_apart`).
 pub open spec fn stateless_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let d = ev_data(h[at - 1]);
     &&& reset_answers(h, cfg, at)
@@ -673,6 +673,21 @@ pub open spec fn draws_apart(ls: Seq<Life>) -> bool {
     forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k])
 }
 
+/// The Stateless Reset `h[at]` has its unpredictable bits from the draw `h[q]`.
+pub open spec fn reset_drew(h: Seq<Ev>, cfg: SpecConfig, at: int, q: int) -> bool {
+    exists|pool: Seq<u8>| at > 1 && #[trigger] half_at(h.take(at - 1), q, false, pool) && rfc_reset_answer(cfg.reset_key, ev_data(h[at - 1]), tls_part(
+        pool,
+    )) == Some(ev_data(h[at]))
+}
+
+/// A draw that a Stateless Reset shows bytes of was given to no call of TLS: neither the bits of the reset nor the ServerHello's random
+/// tell anything of the other (RFC 9000 §10.3, RFC 8446 §4.1.3).
+pub open spec fn resets_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|at: int, q: int, j: int, i: int| #![trigger reset_drew(h, cfg, at, q), ls[j].acts[i]]
+        0 <= at < h.len() && h[at] is Sent && !sent_by_life(ls, at) && reset_drew(h, cfg, at, q) && 0 <= j < ls.len() && 0 <= i
+            < ls[j].acts.len() ==> (ls[j].acts[i] matches Act::Tls { rand, .. } ==> rand != q)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
 //# A QUIC endpoint MUST NOT reuse a packet number within the same packet
 //# number space in one connection.
@@ -696,6 +711,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)
+    &&& resets_apart(h, cfg, ls)
     &&& sents_for(h, cfg, ls)
 }
 

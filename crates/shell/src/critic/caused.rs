@@ -45,6 +45,23 @@ pub proof fn lemma_retry_to_given_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     assert(!sent_for(h, cfg, ls, at));
 }
 
+/// MM-96 (fixed): a server answers one datagram with a Stateless Reset, and gives the draw it took the bits from to TLS as well: the
+/// ServerHello's random is then in the reset, on another path, for anyone who watches both.
+pub proof fn lemma_reset_shows_a_tls_draw_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, q: int, j: int, i: int)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        reset_drew(h, cfg, at, q),
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Tls { rand, .. } && rand == q,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(ls[j].acts[i] is Tls);
+}
+
 /// With `retry_first`, `sent_for` says all that `retry_ok` does: a Retry is only for an ID that names no connection.
 proof fn lemma_retry_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires

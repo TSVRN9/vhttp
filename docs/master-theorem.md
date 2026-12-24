@@ -293,6 +293,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-92 the key of the Retry tokens could be known | `key_drawn` in `master` (RFC 9000 §8.1.4), proved |
 | MM-94 any datagram counted as progress on a debt | `sent_owed` in `moves`: only a byte or end that is owed when it is sent (RFC 9000 §2.2) |
 | MM-95 a packet's datagram could be taken up in a turn that was over, before its keys were discarded | `seen` in `taken_ok`: no `Tick` since (RFC 9001 §4.9.2), proved |
+| MM-96 a Stateless Reset could show bytes of a draw given to TLS | `resets_apart` in `accounts_proved` (RFC 9000 §10.3, RFC 8446 §4.1.3), proved |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
