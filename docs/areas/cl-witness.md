@@ -132,6 +132,10 @@ quic: the round trip of `rfc_protect_g` with `kp` true (W2).
 
 ## Where it stopped (2026-12-24)
 
-`scripts/prepush.sh -k shell` exits 0 on 3d085baab: the gates, the tests of os and shell, ct-check, five seeds of shell (highest 6,568,822,
-`critic::used::lemma_token_going`). `scripts/verify.sh`, mutants and `quick.sh` of other crates were not run. Next: W2, once quic has the round
-trip. Who adds a conjunct to `accounts_proved` also adds it to `retried::lemma_proved` and `get::whole::lemma_proved_is`.
+Witness3 has cl-quicens2, cl-fed and phase-srv-int 4ac9de577, and `retry_once` proved (O3). `scripts/prepush.sh -k shell quictls quic h3`
+on 119dd94c4: the tests, ct-check and five seeds of each crate pass, and every gate but rfc-quantity, red for three digests that are
+cl-fed's (allowed_qs_superseded_err, allowed_qs_key_changes_err, allowed_qs_tp_err) and left to the merge. Highest of five seeds: shell
+6,642,175 (`master_proof::lemma_clocked_unit`), quictls 6,909,338 (`QuicServerG::tls_step`: the next clause on it should split it first),
+quic 6,790,782 (`Connection::collect_frames_b`), h3 5,790,847 (`request::run_b`). `scripts/verify.sh`, mutants (beyond their registry and
+types) and interop were not run. Next: W2, once quic has the round trip. Who adds a conjunct to `accounts_proved` also adds it to
+`retried::lemma_proved` and `get::whole::lemma_proved_is`.
