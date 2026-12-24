@@ -255,6 +255,18 @@ proof fn lemma_first_room(r: Run)
 // The packets
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// What the parameters TLS sends say.
+proof fn lemma_params_say(r: Run)
+    requires
+        good_run(r),
+    ensures
+        rfc_transport_params(life(r).tp, false) == Ok::<SpecTp, u64>(b_params(r.cfg, r.pool1, r.p.dcid)),
+{
+    reveal(b_tp);
+    reveal(ours_wf);
+    quic::tp::theorem_server_tp_roundtrip(b_params(r.cfg, r.pool1, r.p.dcid));
+}
+
 /// The transport parameters TLS sends are this connection's.
 pub proof fn lemma_params(r: Run)
     requires
@@ -905,6 +917,7 @@ pub proof fn lemma_none_issued(s: Seq<Fr>)
 proof fn lemma_new_id_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, to: Addr, f: SpecFrame)
     requires
         f matches SpecFrame::NewConnectionId { seq, retire_prior_to, cid, .. } && seq == 1 && retire_prior_to == 0 && !our_id(h, a, 0, cid),
+        !(rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_source_connection_id == Some(f->NewConnectionId_cid)),
         forall|i: int| 0 <= i < s.len() ==> !((#[trigger] s[i]).f is NewConnectionId),
         their_tp(tls(h, cfg, l, a).1).active_connection_id_limit == 2,
     ensures
@@ -960,6 +973,7 @@ proof fn lemma_third_frame(r: Run)
         }
     }
     lemma_limits_theirs(r, 6);
+    lemma_params_say(r);
     lemma_new_id_frame(h, r.cfg, life(r), a, s, r.from, spare(r));
 }
 

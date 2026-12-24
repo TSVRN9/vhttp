@@ -14,6 +14,7 @@ bug of the server: each is a history that a wrong server could have and that the
      one that was refused, so a life born of a refused packet could take any other datagram's.
   5. `retry_made` and `retry_first` (MM-98): the connection ID a Retry gives could be of any earlier draw, or name a living connection;
      the client's next Initial then goes to that one and is lost (RFC 9000 §17.2.5.1).
+  6. `frame_ok` for NEW_CONNECTION_ID (MM-99): the ID was compared with those in long headers of earlier datagrams, not of its own.
 
 - **Escape**: the critic lemmas were written beside each clause, from the breach its author had in mind; no one listed the clauses against
   the critics, and a history that is *accepted* leaves no trace in any gate.
