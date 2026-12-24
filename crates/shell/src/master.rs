@@ -660,6 +660,16 @@ pub open spec fn numbers_rise(h: Seq<Ev>, l: Life) -> bool {
         h, l.acts)[i].pn < pkts(h, l.acts)[j].pn
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
+//# Endpoints MUST be able to deliver stream data to an application as an
+//# ordered byte stream.
+/// A1: what HTTP/3 has read of each stream is the first bytes, in order, that the STREAM frames of the packets opened before carry, and
+/// an end only a FIN's. `act_ok` asks it of each read, so a life that is `life_ok` has it (`critic::reads`).
+pub open spec fn reads_heard(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Read { id, n, fin } ==> id % 2 == 0 && read_ok(
+        h, l.acts.take(i), id, n, fin))
+}
+
 /// Every datagram sent has its cause.
 pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
@@ -669,7 +679,7 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 /// docs/areas/cl-lift.md).
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
-    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && reads_heard(h, ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)

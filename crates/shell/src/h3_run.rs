@@ -1411,11 +1411,32 @@ pub proof fn lemma_reads_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lives_are(run, units, ls),
         0 <= j < ls.len(),
     ensures
-        reads_well(run[units.len() as int].hist, ls[j].acts),
+        reads_well(h, ls[j].acts),
 {
-    lemma_h3_upto(h, cfg, run, units, units.len() as int);
-    reveal(h3_told);
-    reveal(lives_are);
+    let (n, a) = (units.len() as int, ls[j].acts);
+    lemma_h3_upto(h, cfg, run, units, n);
+    assert(reads_well(run[n].hist, a)) by {
+        reveal(h3_told);
+        reveal(lives_are);
+    }
+    lemma_well_more(run[n].hist, h, a, a);
+}
+
+/// `reads_heard`.
+pub proof fn lemma_lift_reads(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        reads_heard(h, ls[j]),
+{
+    lemma_reads_run(h, cfg, run, units, ls, j);
+    reveal(reads_well);
+    assert forall|i: int| 0 <= i < ls[j].acts.len() implies ((#[trigger] ls[j].acts[i]) matches Act::Read { id, n, fin } ==> id % 2 == 0
+        && read_ok(h, ls[j].acts.take(i), id, n, fin)) by {
+        assert(read_well(h, ls[j].acts, i));
+    }
 }
 
 } // verus!

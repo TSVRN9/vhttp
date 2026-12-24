@@ -87,4 +87,35 @@ pub proof fn lemma_read_unheard_rejects(h: Seq<Ev>, a: Seq<Act>, i: int, id: u64
     assert(!read_well(h, a, i));
 }
 
+/// A life that is `life_ok` has `reads_heard`.
+pub proof fn lemma_life_reads(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        reads_heard(h, l),
+{
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Read { id, n, fin } ==> id % 2 == 0 && read_ok(
+        h,
+        l.acts.take(i),
+        id,
+        n,
+        fin,
+    )) by {
+        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+    }
+}
+
+/// A history with a life that read bytes no packet carried is refused.
+pub proof fn lemma_unheard_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, id: u64, n: nat, fin: bool)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] == (Act::Read { id, n, fin }),
+        n > bytes_in(frames_in(h, ls[j].acts.take(i)), id).len() || fin && !ended_at(frames_in(h, ls[j].acts.take(i)), id, n),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(!reads_heard(h, ls[j]));
+}
+
 } // verus!
