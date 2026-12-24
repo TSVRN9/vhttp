@@ -423,7 +423,9 @@ proof fn lemma_foot_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
         reveal(stirs);
         assert forall|x: u64| #[trigger] on_stack(we, x) implies !crate::alloc_rep::own(b1.s0, b1.kn.recs, x as int) && !areas(b1.s0, b1.kn.recs, x as int) by { assert(on_stack(we, x)); }
     }
-    assert(may_has(b1, t.funs[c0.f as int].hs@));
+    lemma_may_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    assert(b1.q.may =~= crate::ef_cut::may_next(b1, t.funs[c0.f as int].hs@, v_left(v, l1, p1)));
+    crate::ef_cut::lemma_may_free(we, b1, t.funs[c0.f as int].hs@, v_left(v, l1, p1));
     crate::ef_one::lemma_lone_older(b.mem0, p1.c.mem, b.f);
     crate::ef_cut::lemma_anchored_older(b.kn, b.mem0, p1.c.mem, we.glob);
 }
@@ -497,6 +499,7 @@ proof fn lemma_may_one(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
         }
     } else if b.lent.contains(x) || in_hole(hs, b.lay, x) {
         if b.lent.contains(x) { assert(b.q.may.contains((x, true)) && b.q.may.contains((x, false))); } else { assert(in_hole(hs, b.lay, x)); assert(b.q.may.contains((x, true)) && b.q.may.contains((x, false))); }
+    } else if !wr && free(b_left(t, c0, b, v, l1, p1), x) {
     } else {
         let (j, a) = choose|j: nat, a: nat| #[trigger] on_copy(b.kn, m1, j, a, x);
         lemma_there_ro(b.kn, m1, l1, p1.s, j, a, x);
@@ -718,7 +721,7 @@ pub proof fn thm_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need:
     assert(b.low.len() < s1.len() && s1.take(b.low.len() as int) == b.low && back_of(s1, b.low.len()) == b.back) by { reveal(mir_ok); }
     thm_chain(t, acts, me(f, b), hs, b, stk, v1, s1, p1.s.mem);
     lemma_same_up(t, acts, me(f, b), me(f, b1), b.kn, v1.mem, v1.l, s1, p1.s.mem);
-    lemma_may_made(b, hs, v1);
+    lemma_may_made(Bk { s0: MState { gpr: b.s0.gpr, ..p1.s }, mem0: v1.mem, l0: v1.l, ..b }, hs, v1);
     assert(starts(t, acts, me(f, b1), hs, b1, s1));
     assert(begun(t, we, f, b1)) by { reveal(begun); }
 }

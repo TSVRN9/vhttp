@@ -998,6 +998,33 @@ proof fn lemma_heap_to(we: We, kn: Known, mem: Mem, l: Lie, s: MState, s2: MStat
 }
 
 /// The caller's own stack and area.
+proof fn lemma_may_ok_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
+    requires gone(t, we, f, b, v1, acts, stk, s), b.z.rsp0 + 8 <= u64::MAX, b.z.ctx.fs == b.lay.fs,
+    ensures ({ let (b2, hs) = (b_to(t, b, v1, acts, stk, s), fun(t, acts.last()).hs@); may_ok(b2.q.may, b2.lay, s) && holes_ok(hs, b2.q.may, b2.lay)
+        && forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) ==> b2.q.may.contains((x, true)) }),
+{
+    let (hs, b2) = (fun(t, acts.last()).hs@, b_to(t, b, v1, acts, stk, s));
+    assert forall|z: u64, wr: bool| #[trigger] b2.q.may.contains((z, wr)) implies s.mem.dom().contains(z) && b2.q.may.contains((z, false)) && (wr ==> s.wr.contains(z) && !(b2.lay.rsp <= z < b2.lay.rsp + 8)) by {
+        lemma_may_to(t, we, f, b, v1, acts, stk, s, z, wr);
+    }
+    assert forall|z: u64| own(b2.lay, z) && #[trigger] b2.q.may.contains((z, false)) implies in_hole(hs, b2.lay, z) by { lemma_may_to(t, we, f, b, v1, acts, stk, s, z, false); }
+}
+
+proof fn lemma_has_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
+    requires gone(t, we, f, b, v1, acts, stk, s), b.z.rsp0 + 8 <= u64::MAX, b.z.ctx.fs == b.lay.fs, deep(we, b_to(t, b, v1, acts, stk, s)),
+    ensures crate::ef_cut::may_has(b_to(t, b, v1, acts, stk, s), fun(t, acts.last()).hs@),
+{
+    let (a, b2) = (acts.last(), b_to(t, b, v1, acts, stk, s));
+    let (c, hs) = (site(t, a), fun(t, a).hs@);
+    lemma_last_ok(t, we, f, b, v1, acts, stk, s);
+    lemma_gone_foot(t, we, f, b, v1, acts, stk, s);
+    lemma_may_ok_to(t, we, f, b, v1, acts, stk, s);
+    assert(b2.q.may =~= may_next(b2, hs, v1));
+    assert(b2.lay.rsp <= we.top && forall|x: u64| #[trigger] b2.lent.contains(x) ==> b2.lay.rsp + 8 <= x) by { reveal(stands); }
+    lemma_virt_to(b.kn, v1.mem, v1.l, s, b2.s0);
+    crate::ef_cut::lemma_may_free(we, b2, fun(t, a).hs@, v1);
+}
+
 proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s), b.z.rsp0 + 8 <= u64::MAX, b.z.ctx.fs == b.lay.fs,
     ensures footing(t, we, site(t, acts.last()).f as nat, b_to(t, b, v1, acts, stk, s)),
@@ -1009,6 +1036,7 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     lemma_deep_to(t, we, f, b, v1, acts, stk, s);
     crate::ef_one::lemma_lone_calm(b, v1, b.f);
     crate::ef_cut::lemma_anchored(b, v1, we.glob);
+    lemma_has_to(t, we, f, b, v1, acts, stk, s);
     lemma_put_to(t, we, f, b, v1, acts, stk, s, ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)));
     lemma_virt_to(b.kn, v1.mem, v1.l, s, b2.s0);
     assert(b2.q.vars[V_GPR + 7] == a.vs[V_GPR + 7]) by { reveal(act_ok); }

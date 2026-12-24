@@ -689,14 +689,16 @@ pub open spec fn why(b2: Bk, hs: Seq<Hole>, v: Vw, y: u64, wr: bool, k: nat, a: 
     ||| on_obj(v.mem, v.l, k, y) && (wr ==> v.mem.objs[k as int].wr)
     ||| b2.lent.contains(y) || in_hole(hs, b2.lay, y)
     ||| !wr && on_copy(v.kn, v.mem, k, a, y)
+    ||| !wr && free(b2, y)
 }
 
 pub proof fn lemma_why(b2: Bk, b1: Bk, hs: Seq<Hole>, v: Vw, y: u64, wr: bool) -> (r: (nat, nat))
-    requires may_next(b1, hs, v).contains((y, wr)), b1.lay == b2.lay, b1.lent == b2.lent,
+    requires may_next(b1, hs, v).contains((y, wr)), b1.lay == b2.lay, b1.lent == b2.lent, b1.floor == b2.floor, b1.s0.mem == b2.s0.mem,
     ensures why(b2, hs, v, y, wr, r.0, r.1),
 {
     if exists|k: nat| #[trigger] on_obj(v.mem, v.l, k, y) && (wr ==> v.mem.objs[k as int].wr) { (choose|k: nat| #[trigger] on_obj(v.mem, v.l, k, y) && (wr ==> v.mem.objs[k as int].wr), 0) }
     else if b2.lent.contains(y) || in_hole(hs, b2.lay, y) { (0, 0) }
+    else if !wr && free(b2, y) { (0, 0) }
     else { choose|k: nat, a: nat| #[trigger] on_copy(v.kn, v.mem, k, a, y) }
 }
 
@@ -713,6 +715,7 @@ proof fn lemma_may_byte(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
 {
     let (b2, hs, s) = (b_in(t, x, ns, m, st, b, v, p), c.m.hs@, t.sites[x.t as int]);
     assert(b2.lay.rsp == b.lay.rsp - x.d && we.floor <= b2.lay.rsp - b2.lay.stk);
+    if !wr && free(b2, y) { return; }
     if on_obj(v.mem, v.l, k, y) && (wr ==> v.mem.objs[k as int].wr) {
         assert(b.q.may.contains((y, false)) && (wr ==> b.q.may.contains((y, true))));
         if we.floor <= y < b2.lay.rsp + 8 { lemma_none_low(t, we, c, x, ns, m, st, b, v, p, k, y); }
@@ -930,7 +933,7 @@ pub proof fn lemma_may_made(b1: Bk, hs: Seq<Hole>, v: Vw)
     ensures may_is(may_next(b1, hs, v), hs, b1.lay, v.kn, v.mem, v.l, b1.lent),
 {
     assert forall|y: u64, wr: bool| #[trigger] may_next(b1, hs, v).contains((y, wr)) implies (exists|k: nat| #[trigger] on_obj(v.mem, v.l, k, y) && (wr ==> v.mem.objs[k as int].wr))
-        || (!wr && exists|k: nat, a: nat| #[trigger] on_copy(v.kn, v.mem, k, a, y)) || b1.lent.contains(y) || in_hole(hs, b1.lay, y) by { let _ = lemma_why(b1, b1, hs, v, y, wr); }
+        || !wr || b1.lent.contains(y) || in_hole(hs, b1.lay, y) by { if wr { let _ = lemma_why(b1, b1, hs, v, y, wr); } }
 }
 
 /// The chain that the callee begins with.

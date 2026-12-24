@@ -268,9 +268,9 @@ pub open spec fn lent_of(t: Tab, acts: Seq<Act>) -> ISet<u64> { ISet::new(|x: u6
 /// The number of objects when the activation above `acts` was called.
 pub open spec fn since_ok(acts: Seq<Act>, n: nat) -> bool { acts.len() > 0 ==> n == acts.last().len }
 
-/// What `Rho::may` is at a cut, and nothing else: the bytes of the seen objects, of the read-only globals, the area lent, and the holes of the function's own frame.
+/// What `Rho::may` is at a cut, and nothing else: the bytes of the seen objects, of the read-only globals, the area lent, the holes of the function's own frame, and to read, more (`ef_cut::may_has`).
 pub open spec fn may_is(may: ISet<(u64, bool)>, hs: Seq<Hole>, lay: Layout, kn: Known, mem: Mem, l: Lie, lent: ISet<u64>) -> bool {
-    forall|x: u64, w: bool| #[trigger] may.contains((x, w)) ==> (exists|k: nat| #[trigger] on_obj(mem, l, k, x) && (w ==> mem.objs[k as int].wr)) || (!w && exists|k: nat, a: nat| #[trigger] on_copy(kn, mem, k, a, x)) || lent.contains(x) || in_hole(hs, lay, x)
+    forall|x: u64, w: bool| #[trigger] may.contains((x, w)) ==> (exists|k: nat| #[trigger] on_obj(mem, l, k, x) && (w ==> mem.objs[k as int].wr)) || !w || lent.contains(x) || in_hole(hs, lay, x)
 }
 
 // ---- a piece leaves them alone ----

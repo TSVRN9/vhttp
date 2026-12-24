@@ -65,9 +65,10 @@ pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, p
 /// Byte `x` is in an area of the allocator.
 pub open spec fn areas(s: MState, hp: u64, x: int) -> bool { exists|c: int| 0 <= c < 64 && (#[trigger] crate::alloc_rep::view(s, hp)[c]).lo <= x < crate::alloc_rep::view(s, hp)[c].end }
 
-/// `may` has the holes of the function's frame and the area lent, to write too.
+/// `may` has the holes of the function's frame and the area lent, to write too; what may be read is just what is free and the holes.
 pub open spec fn may_has(b: Bk, hs: Seq<Hole>) -> bool {
-    forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, false)) && b.q.may.contains((x, true))
+    &&& forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, false)) && b.q.may.contains((x, true))
+    &&& forall|x: u64| #[trigger] b.q.may.contains((x, false)) <==> free(b, x) || in_hole(hs, b.lay, x)
 }
 
 pub open spec fn on_stack(we: We, x: u64) -> bool { we.floor <= x < we.top }
@@ -131,7 +132,7 @@ pub proof fn lemma_at_hand(t: Tab, we: We, f: int, lay: Layout, s: MState)
 /// What of the beginning concerns no activation below.
 pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
-    &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
+    &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.floor == we.floor && b.sees == u.sees
     &&& b.s0.mem == b.q.mem && stands(t, we, f, b.lay, b.q.vars, b.lent, b.since, times(b.low, u.inst as nat))
     &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.base == we.base && b.l0.heap == we.heap && lone_below(b.mem0, b.f)
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
@@ -311,12 +312,35 @@ pub open spec fn may_next(b: Bk, hs: Seq<Hole>, v: Vw) -> ISet<(u64, bool)> {
         ||| exists|k: nat| #[trigger] on_obj(v.mem, v.l, k, e.0) && (e.1 ==> v.mem.objs[k as int].wr)
         ||| !e.1 && exists|k: nat, a: nat| #[trigger] on_copy(v.kn, v.mem, k, a, e.0)
         ||| b.lent.contains(e.0) || in_hole(hs, b.lay, e.0)
+        ||| !e.1 && free(b, e.0)
     })
+}
+
+/// What may be read there is free or in a hole.
+pub proof fn lemma_may_free(we: We, b: Bk, hs: Seq<Hole>, v: Vw)
+    requires
+        b.q.may == may_next(b, hs, v), b.floor == we.floor, deep(we, b), b.mem0 == v.mem, b.l0 == v.l, mem_rep(v.kn, v.mem, v.l, b.s0), may_ok(b.q.may, b.lay, b.s0), holes_ok(hs, b.q.may, b.lay),
+        forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x), forall|x: u64| #[trigger] b.lent.contains(x) ==> b.lay.rsp + 8 <= x, b.lay.rsp <= we.top,
+        forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, true)),
+    ensures may_has(b, hs),
+{
+    hide(mem_rep);
+    assert forall|x: u64| #[trigger] b.q.may.contains((x, false)) implies free(b, x) || in_hole(hs, b.lay, x) by {
+        if we.floor <= x < b.lay.rsp && !in_hole(hs, b.lay, x) {
+            assert(!own(b.lay, x));
+            if exists|k: nat| #[trigger] on_obj(v.mem, v.l, k, x) {} else {
+                let (k, a) = choose|k: nat, a: nat| #[trigger] on_copy(v.kn, v.mem, k, a, x);
+                crate::ef_call::lemma_copy_ro(v.kn, v.mem, v.l, b.s0, k, a, x);
+                assert(b.s0.wr.contains(x));
+            }
+        }
+    }
 }
 
 /// The piece that begins at `p`.
 pub open spec fn b_next(b: Bk, hs: Seq<Hole>, vars: Seq<u64>, v: Vw, p: Pt) -> Bk {
-    Bk { q: Rho { vars, mem: p.s.mem, may: may_next(b, hs, v), ..b.q }, s0: MState { gpr: b.s0.gpr, ..p.s }, mem0: v.mem, l0: v.l, ..b }
+    let b1 = Bk { s0: MState { gpr: b.s0.gpr, ..p.s }, mem0: v.mem, l0: v.l, ..b };
+    Bk { q: Rho { vars, mem: p.s.mem, may: may_next(b1, hs, v), ..b.q }, ..b1 }
 }
 
 pub open spec fn v_next(v: Vw, ps: Seq<usize>) -> Vw { Vw { ob: Seq::new(ps.len(), |i: int| v.ob[ps[i] as int]), ..v } }
@@ -341,9 +365,9 @@ pub open spec fn next(t: Tab, c: Stop, ns: Seq<Node>, ids: Seq<usize>, b: Bk, v:
 }
 
 /// What may be reached next might be reached before.
-proof fn lemma_may_less(b: Bk, hs: Seq<Hole>, v: Vw)
-    requires reach(b, v), may_has(b, hs),
-    ensures forall|x: u64, w: bool| #[trigger] may_next(b, hs, v).contains((x, w)) ==> b.q.may.contains((x, w)),
+proof fn lemma_may_less(b: Bk, b1: Bk, hs: Seq<Hole>, v: Vw)
+    requires reach(b, v), may_has(b, hs), b1.lay == b.lay, b1.lent == b.lent, b1.floor == b.floor, b1.s0.mem.dom() == b.s0.mem.dom(),
+    ensures forall|x: u64, w: bool| #[trigger] may_next(b1, hs, v).contains((x, w)) ==> b.q.may.contains((x, w)),
 {
 }
 
@@ -371,7 +395,8 @@ proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     reveal(begun);
     let (b2, hs, cs) = (next(t, c, ns, ids, b, v, p), t.funs[c.f as int].hs@, c.a.ns@);
     let q3 = vars_at(ns, b.q, ids);
-    lemma_may_less(b, hs, v);
+    lemma_may_less(b, b2, hs, v);
+    assert(b2.q.may =~= may_next(b2, hs, v));
     lemma_code(b.q.gs, b.q.may, b.z, b.lay, b.s0, p.s);
     crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
     lemma_at_hand(t, we, c.f as int, b.lay, b2.s0);

@@ -58,6 +58,7 @@ verus! {
 pub struct Bk {
     pub z: Fix, pub lay: Layout, pub q: Rho, pub s0: MState, pub k: nat, pub low: Seq<EFr>, pub io: Io, pub kn: Known, pub f: nat, pub mem0: Mem, pub l0: Lie, pub rest: ISet<nat>,
     pub since: nat, pub lent: ISet<u64>, pub sees: bool, pub back: (Option<Pl>, Option<nat>),
+    pub floor: u64,
 }
 
 pub open spec fn cx_of(b: Bk, v: Vw) -> Cx { Cx { v, s0: b.s0, low: b.low, io: b.io } }
@@ -67,6 +68,10 @@ pub open spec fn on_obj(mem: Mem, l: Lie, k: nat, x: u64) -> bool { seen(mem, l,
 
 /// Byte `x` is one of a copy of the read-only global `k`.
 pub open spec fn on_copy(kn: Known, mem: Mem, k: nat, a: nat, x: u64) -> bool { frozen(mem, k) && kn.copy.contains((k, a)) && within((a as int, mem.objs[k as int].size as int), x as int) }
+
+/// Byte `x` is mapped, and off the stack below the activation and its own frame. Such a byte stays so as long as the activation, whatever MIR does with the object there: a machine may read it
+/// before MIR does, and beside what MIR reads.
+pub open spec fn free(b: Bk, x: u64) -> bool { b.s0.mem.dom().contains(x) && !(b.floor <= x < b.lay.rsp) }
 
 /// The run may read the bytes of every seen object, and write those of one that may be written. One that lies in the area lent for the result is this activation's own.
 pub open spec fn reach(b: Bk, v: Vw) -> bool {
