@@ -414,6 +414,72 @@ pub proof fn lemma_datagram_moves_record_rejects(old: SpecConn, new: SpecConn, p
     reveal(crate::conn::conn_frames_judged);
 }
 
+/// The one packet of a datagram is taken, the connection goes on, and the space's debt is not what the packet makes it (RFC
+/// 9000 §13.2.1): refused.
+proof fn lemma_datagram_debt_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, p: SpecPlain, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        old.v_has_path(path),
+        old.v_gate_spec(path, len, p),
+        forall|t: u64| !#[trigger] new.v_recv(p.kind).noted(old.v_recv(p.kind), p.pn, t, crate::payload::frames_elicit(p.frames)),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, seq![p], error, now, rand),
+{
+    let ps = seq![p];
+    if conn_step_on_datagram(old, new, path, len, ps, error, now, rand) {
+        let took = lemma_step_marks(old, new, path, len, ps, error, now, rand);
+        reveal(crate::conn::conn_marked);
+        reveal(crate::conn::packet_stops);
+        reveal(crate::conn::packet_runs);
+        reveal(crate::conn::gate_moves);
+        reveal_with_fuel(crate::conn::marks_run, 2);
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(old, path, len, v0)
+            && #[trigger] crate::conn::marks_from(v0, path, len, ps, n, v, new, error, took);
+        assert(v0.v_gate_spec(path, len, p));
+        assert(v0.v_recv(p.kind) == old.v_recv(p.kind));
+        if n == 1 {
+            assert(ps.take(1).last() == p);
+            assert(v.v_recv(p.kind).noted(old.v_recv(p.kind), p.pn, v0.v_now_spec(), crate::payload::frames_elicit(p.frames)));
+            assert(new.v_recv(p.kind) == v.v_recv(p.kind));
+        }
+    }
+}
+
+/// An ack-eliciting packet is taken and never noted as owed an ACK: its number is not among those to report, or no such packet
+/// is counted, or none has a time (RFC 9000 §13.2.1). Refused.
+pub proof fn lemma_datagram_owes_no_ack_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, p: SpecPlain, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        old.v_has_path(path),
+        old.v_gate_spec(path, len, p),
+        crate::payload::frames_elicit(p.frames),
+        !new.v_recv(p.kind).unreported().contains(p.pn) || new.v_recv(p.kind).eliciting_since_ack() == 0 || new.v_recv(p.kind).first_unacked() is None,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, seq![p], error, now, rand),
+{
+    reveal(crate::ack_track::RecvPns::noted);
+    lemma_datagram_debt_rejects(old, new, path, len, p, error, now, rand);
+}
+
+/// A packet that elicits no ACK lets one go (§13.2.1: "MUST NOT send a non-ack-eliciting packet in response to a
+/// non-ack-eliciting packet"): refused.
+pub proof fn lemma_datagram_owes_ack_for_ack_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, p: SpecPlain, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        old.v_has_path(path),
+        old.v_gate_spec(path, len, p),
+        !crate::payload::frames_elicit(p.frames),
+        new.v_recv(p.kind).eliciting_since_ack() != old.v_recv(p.kind).eliciting_since_ack(),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, seq![p], error, now, rand),
+{
+    reveal(crate::ack_track::RecvPns::noted);
+    lemma_datagram_debt_rejects(old, new, path, len, p, error, now, rand);
+}
+
 /// The Initial packet `p` with a PING ran: a Handshake packet `q` that passed the gate before it still does.
 proof fn lemma_ping_ran(v0: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, m: SpecConn, p: SpecPlain, q: SpecPlain)
     requires

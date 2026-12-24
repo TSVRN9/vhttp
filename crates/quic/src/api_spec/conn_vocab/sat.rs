@@ -803,6 +803,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& w.tp.max_idle_timeout == 0
     &&& w.tp_peer.max_idle_timeout == 0
     &&& w.tp_peer.max_ack_delay == 25
+    &&& z.hs.local_tp.max_ack_delay == 25
     &&& w.tp_peer@.initial_source_connection_id == Some(Seq::<u8>::empty())
     &&& w.pkt == SpecPlain {
         kind: PacketKind::OneRtt,
@@ -858,7 +859,8 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
     }
     &&& w.zs.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0)
     &&& w.zs.spaces.recv_1.largest_spec() == Some(0u64)
-    &&& w.zs.spaces.recv_1.eliciting_since_ack() == 0
+    &&& sat_owed(w.zs.spaces.recv_1)
+    &&& w.zs.spaces.recv_1.noted(w.zo.spaces.recv_1, 0, 0, true)
     &&& w.zs.spaces.recv_1.grew_by(w.zo.spaces.recv_1, 0, 0)
     &&& w.zr == SpecConn { streams: SpecStreams { streams: Some(p.s2), ..w.zs.streams }, ..w.zs }
     &&& w.ze == SpecConn { streams: SpecStreams { streams: Some(p.se), events: Seq::empty(), ..w.zr.streams }, ..w.zr }
@@ -1530,6 +1532,14 @@ proof fn lemma_sat_refl(z: SpecConn, s: Streams)
     lemma_peer_step_refl(s, ev_pushed(e, e));
 }
 
+/// One ack-eliciting packet taken at time 0 and no ACK sent since.
+#[verifier::opaque]
+pub open spec fn sat_owed(r: crate::ack_track::RecvPns) -> bool {
+    &&& r.eliciting_since_ack() == 1
+    &&& r.first_unacked() == Some(0u64)
+    &&& !r.ack_blocked()
+}
+
 /// An Open, complete view with fresh CRYPTO, spaces, timers and CIDs, and well-formed streams: what
 /// `conn_sat_open_at`'s witnesses read.
 pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
@@ -1552,7 +1562,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
         && crate::api::recovery::rec_limited(v, 0)
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
-    &&& z.spaces.recv_1.eliciting_since_ack() == 0
+    &&& z.spaces.recv_1.eliciting_since_ack() == 0 || sat_owed(z.spaces.recv_1) && z.hs.local_tp.max_ack_delay == 25
     &&& sat_tops(z)
     &&& z.paths.paths.ids() == seq![0u64]
     &&& z.paths.paths.active_spec() == 0
@@ -1569,26 +1579,29 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.polled.len() == 0
 }
 
-/// No timer at all on a ready view: no idle timeout negotiated, no ACK owed, nothing in flight, no challenge.
+/// No timer on a ready view but that of the one ACK owed, `max_ack_delay` after its packet came at time 0: no idle timeout
+/// negotiated, nothing in flight, no challenge.
 proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
     ensures
         z.v_idle_term() is None,
-        forall|k: PacketKind| #[trigger] z.v_ack_term(k) is None,
+        forall|k: PacketKind| k != PacketKind::OneRtt ==> #[trigger] z.v_ack_term(k) is None,
+        z.v_ack_term(PacketKind::OneRtt) matches Some(t) ==> t == 25_000,
         forall|k: PacketKind| #[trigger] z.v_rs_term(k) is None,
         forall|q: PathId| #[trigger] z.paths.paths.has(q) ==> !timed(z.paths.paths.path(q)),
         forall|t: u64| #[trigger] z.v_timers_later(t),
-        forall|t: u64| #[trigger] z.v_acks_later(t),
-        z.v_timers_cover(None),
-        z.v_rec_armed(None),
-        z.v_ld_alone(None),
+        z.v_acks_later(0),
+        z.v_timers_cover(z.v_ack_term(PacketKind::OneRtt)),
+        z.v_rec_armed(z.v_ack_term(PacketKind::OneRtt)),
+        z.v_ld_alone(z.v_ack_term(PacketKind::OneRtt)),
         forall|t: u64| #[trigger] z.v_pto_timed(z, t),
 {
+    reveal(sat_owed);
     assert forall|q: PathId| #[trigger] z.paths.paths.has(q) implies q == 0 by {
         assert(z.paths.paths.ids().contains(q));
     }
-    assert forall|k: PacketKind| #[trigger] z.v_ack_term(k) is None by {
+    assert forall|k: PacketKind| k != PacketKind::OneRtt implies #[trigger] z.v_ack_term(k) is None by {
         match k {
             PacketKind::Initial => {},
             PacketKind::Handshake => {},
@@ -2334,6 +2347,11 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
     assert(crate::conn::frame_runs(crate::conn::rxq_of(z), k.kind, k.dcid, k.frames[0], crate::conn::rxq_of(zs))) by {
         reveal(crate::conn::frame_stop);
         reveal(crate::conn::frame_moves);
+    }
+    // A STREAM frame elicits an ACK.
+    assert(crate::payload::frames_elicit(k.frames)) by {
+        assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);
+        assert(crate::payload::ack_eliciting(spec_frame_type(k.frames[0])));
     }
     assert(crate::conn::gate_moves(z, 0, k, zs)) by {
         reveal(crate::conn::gate_moves);
