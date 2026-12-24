@@ -2120,9 +2120,10 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_cols(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        hide(Connection::pns_same);
         let ghost (s00, d00) = (*self, d@.packets);
         proof {
-            self.lemma_tx_same(s00, now);
+            self.lemma_tx_refl(now);
             assert(has_eliciting_initial(d@.packets) == *pad);
             lemma_init_first_empty();
             assert(d@.packets =~= Seq::<SpecOutPacket>::empty());
@@ -2656,6 +2657,7 @@ impl Connection {
         self.polled = Ghost(Seq::empty());
         let r = self.build_close(Ghost(o));
         proof {
+            assert(self.pns_same(o));
             Connection::lemma_stx_start(*old(self), *self);
             Connection::lemma_probes_out_shut(*self);
             assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= old(self).local_cids.sent_spec());

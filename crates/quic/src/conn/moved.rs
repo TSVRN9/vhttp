@@ -115,8 +115,10 @@ impl Connection {
         &&& c.tls_out == o.tls_out
         // RFC 9002: loss recovery's history only goes on.
         &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
-        // RFC 9001 §4.9.1: a send processes no Handshake packet (`initial_done`).
+        // A send processes no packet; of the Handshake space, `initial_done` reads it (RFC 9001 §4.9.1).
+        &&& c.recv_i.received_pns() == o.recv_i.received_pns()
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
+        &&& c.recv_1.received_pns() == o.recv_1.received_pns()
     }
 
     /// What `tx_frame` keeps of the levels: TLS's bytes, the CIDs issued, and what `live` and `tx_live` read.
