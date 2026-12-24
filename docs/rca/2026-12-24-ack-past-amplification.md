@@ -6,6 +6,6 @@
 - **Escape**: the probe timeout beside it had the exception, and the critic's good histories have no migration. No lemma compared each disjunct of `due_at` with the term `next_timeout` covers for it.
 - **Class**: C12, semantics unfaithful.
 - **Fix**: `ack_room`: the address is validated, or the limit leaves 600 bytes, more than the longest datagram that is one ACK. A server with that much room is still held to its delay.
-- **Catch**: critic lemmas both ways: `acks::lemma_ack_no_room` (with no room, only a loss time, a probe that may go or the idle timeout is due), `acks::lemma_ack_overslept_rejects` (with room, a server that sleeps past the delay is
+- **Catch**: critic lemmas both ways: `acks::lemma_ack_no_room_rejects` (with no room, only a loss time, a probe that may go or the idle timeout is due), `acks::lemma_ack_overslept_rejects` (with room, a server that sleeps past the delay is
   refused). The table in docs/areas/cl-owes.md sets each disjunct beside quic's term. A proof of `asleep_ok` of the server's own lives would catch the class; it is open (row `owes-lift`).
 - **Evidence**: both lemmas verify. There is no concrete history with a migration.

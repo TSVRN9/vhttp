@@ -119,7 +119,7 @@ pub proof fn lemma_acks_without_end_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 
 /// MM-94 (fixed), which was too strict: the client came from an address not validated yet and sent little, and the server spent three
 /// times that on its challenge. The acknowledgement of what came may not go (RFC 9000 §8), so no wait is too long for its sake.
-pub proof fn lemma_ack_no_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
+pub proof fn lemma_ack_no_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
     requires
         !ending(h, cfg, l, a),
         !validated(h, a, current_path(h, cfg, l, a)),

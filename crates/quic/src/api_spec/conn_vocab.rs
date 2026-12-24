@@ -1195,7 +1195,8 @@ impl SpecConn {
     /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
-    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed HANDSHAKE_DONE (`owed_clear`).
+    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed
+    /// HANDSHAKE_DONE, NEW_CONNECTION_ID or RETIRE_CONNECTION_ID (`owed_clear`).
     pub closed spec fn v_streams_out(&self) -> bool {
         self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> self.v_owed_clear()
     }

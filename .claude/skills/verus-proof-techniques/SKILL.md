@@ -155,6 +155,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     by groups of constructors it still took 122% to 150%, with 1, 5 or 13 `hide`s 115% to 150%; six lemmas with the constructor written out (`Duty::Reset(id)`) and a parent with `hide(debt)` 14 s
     for the module, each under 25% (dev, seed 0).
     A lemma that only joins a predicate's conjuncts wants no `hide` (move 14 again): `critic::alert::lemma_accounts_made` ran out with six, under 20% with none.
+62. **A new condition in a spec that dozens of lemmas unfold: opaque from the start.** When: one conjunct more in a big `match` or disjunction (`master::due_at`, `conn::owed_clear`). With `ack_room` open four lemmas of
+    `shell::critic::debt` that never mention it went over the cap (101% to 150%); opaque, 25%, and one `reveal` in the critic lemma about it. `cids_clear` the same: `add_spaces_b` 150% to 40% (dev, seed 0). Not measured: other seeds.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
