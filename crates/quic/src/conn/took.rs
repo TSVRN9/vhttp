@@ -370,7 +370,8 @@ impl Connection {
             b.odcid_spec() == o.odcid_spec(),
             b.rxq() == o.rxq(),
             b.paths.has(path) == o.paths.has(path),
-            forall|h: SpecPlain| #[trigger] b.view_spec().v_gate_spec(path, len, h) == o.view_spec().v_gate_spec(path, len, h),
+            gate_kept(o.view_spec(), b.view_spec(), path, len),
+            no_room(b.view_spec(), path) == no_room(o.view_spec(), path),
         ensures
             c.took_all(o, path, len, ps, e),
     {
@@ -400,7 +401,7 @@ impl Connection {
             b.amp_grew(o),
             c.amp_grew(b),
             c.rxq() == b.rxq(),
-            c.paths.has(path) == b.paths.has(path),
+            gate_kept(b.view_spec(), c.view_spec(), path, len),
         ensures
             c.took_all(o, path, len, ps, e),
     {

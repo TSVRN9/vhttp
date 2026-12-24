@@ -9,7 +9,7 @@ use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::v_count_ch;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_gate_spec;
+use crate::api_spec::conn_vocab::unfold::{self, lemma_unfold_v_gate_spec};
 #[cfg(verus_keep_ghost)]
 use crate::cid::{local_has_seq, peer_clash, peer_has_seq, peer_same, tok_is};
 #[allow(unused_imports)]
@@ -524,6 +524,45 @@ pub open spec fn packet_runs(v: SpecConn, path: PathId, len: usize, first: Seq<u
     }
 }
 
+/// The path table takes no path `path`: it is full, or a path it let go had that ID or a later one of its slot.
+pub open spec fn no_room(v: SpecConn, path: PathId) -> bool {
+    !v.v_has_path(path) && (v.paths.paths.ids().len() >= crate::path::MAX_PATHS || !v.paths.paths.fresh_id(path))
+}
+
+/// `v2` takes the packets of a datagram of `len` bytes on `path` that `v` does, from the same record of packet numbers.
+pub open spec fn gate_kept(v: SpecConn, v2: SpecConn, path: PathId, len: usize) -> bool {
+    &&& v2.v_has_path(path) == v.v_has_path(path)
+    &&& forall|k: PacketKind| #[trigger] v2.v_recv(k) == v.v_recv(k)
+    &&& forall|p: SpecPlain| #[trigger] v2.v_gate_spec(path, len, p) == v.v_gate_spec(path, len, p)
+}
+
+/// The gate reads neither the clock nor a path's traffic nor a challenge of ours, only the PATH_CHALLENGEs a path owes.
+pub proof fn lemma_gate_kept(v: SpecConn, v2: SpecConn, path: PathId, len: usize)
+    requires
+        v2.hs == v.hs,
+        v2.live == v.live,
+        v2.cids.local_cids == v.cids.local_cids,
+        v2.spaces.recv_i == v.spaces.recv_i,
+        v2.spaces.recv_h == v.spaces.recv_h,
+        v2.spaces.recv_1 == v.spaces.recv_1,
+        v2.paths.paths.has(path) == v.paths.paths.has(path),
+        v.paths.paths.has(path) ==> v2.paths.paths.path(path).responses == v.paths.paths.path(path).responses,
+    ensures
+        gate_kept(v, v2, path, len),
+{
+    unfold::lemma_unfold_v_has_path(v, path);
+    unfold::lemma_unfold_v_has_path(v2, path);
+    assert forall|k: PacketKind| #[trigger] v2.v_recv(k) == v.v_recv(k) by {
+        unfold::lemma_unfold_v_recv(v, k);
+        unfold::lemma_unfold_v_recv(v2, k);
+    }
+    assert forall|p: SpecPlain| #[trigger] v2.v_gate_spec(path, len, p) == v.v_gate_spec(path, len, p) by {
+        lemma_unfold_v_gate_spec(v, path, len, p);
+        lemma_unfold_v_gate_spec(v2, path, len, p);
+        assert(v2.v_recv(p.kind) == v.v_recv(p.kind));
+    }
+}
+
 /// `p` was taken and stopped the datagram: a frame of it broke a rule and the connection closes with that code; or the
 /// connection ended without one (`frame_ends`); or its path could not be added and the datagram is dropped (§9).
 #[verifier::opaque]
@@ -532,7 +571,7 @@ pub open spec fn packet_stops(v: SpecConn, path: PathId, len: usize, first: Seq<
     &&& match v2.v_phase_spec() {
         Phase::Closing => v2.v_close_spec() matches Some((app, c, why)) && !app && why == Seq::<u8>::empty()
             && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, Some(c)),
-        Phase::Open => !v.v_has_path(path) && !v2.v_has_path(path) && rxq_of(v2) == rxq_of(v),
+        Phase::Open => no_room(v, path) && gate_kept(v, v2, path, len) && rxq_of(v2) == rxq_of(v),
         _ => v2.v_close_spec() is None && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, None),
     }
 }
@@ -662,8 +701,8 @@ proof fn lemma_marks_first(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
 pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecConn) -> bool {
     &&& rxq_of(v0) == rxq_of(old)
     &&& v0.v_phase_spec() is Open
-    &&& v0.v_has_path(path) == old.v_has_path(path)
-    &&& forall|p: SpecPlain| #[trigger] v0.v_gate_spec(path, len, p) == old.v_gate_spec(path, len, p)
+    &&& gate_kept(old, v0, path, len)
+    &&& no_room(v0, path) == no_room(old, path)
 }
 
 /// The connection closed with `err`, the packet pipeline's error.
@@ -678,7 +717,7 @@ pub open spec fn err_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
 }
 
 /// The first `n` packets ran from `v0` to `v`; packet `n` stopped the datagram, or there is none and the connection is
-/// open but for the pipeline's own error (`conn_error_ends`).
+/// open but for the pipeline's own error (`conn_error_ends`). Left open, `new` takes the next packet as `v` would.
 pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, n: int, v: SpecConn, new: SpecConn, err: Option<(u64, SpecPlain)>) -> bool {
     &&& 0 <= n <= ps.len()
     &&& packets_run(v0, path, len, ps[0].dcid, ps.take(n), v)
@@ -687,7 +726,7 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
         packet_stops(v, path, len, ps[0].dcid, ps[n], new)
     } else {
         if new.v_phase_spec() is Open {
-            rxq_of(new) == rxq_of(v)
+            rxq_of(new) == rxq_of(v) && gate_kept(v, new, path, len)
         } else {
             ended_by(new, error_code_v(err)) && err_taken(v, path, len, ps[0].dcid, err)
         }
@@ -706,7 +745,7 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
 pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>) -> bool {
     &&& old.v_phase_spec() is Open && ps.len() > 0 ==> exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0)
         && #[trigger] packets_from(v0, path, len, ps, n, v, new, err)
-    &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old)
+    &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len)
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
         old, path, len, (err->0).1.dcid, err)
 }
@@ -747,7 +786,7 @@ pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len
 /// A datagram without packets has no frame to judge.
 pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, err: Option<(u64, SpecPlain)>)
     requires
-        if new.v_phase_spec() is Open { rxq_of(new) == rxq_of(old) } else {
+        if new.v_phase_spec() is Open { rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) } else {
             old.v_phase_spec() is Open ==> ended_by(new, error_code_v(err)) && err_taken(old, path, len, (err->0).1.dcid, err)
         },
     ensures
@@ -1093,6 +1132,7 @@ impl Connection {
             p@.dcid == first && o.gate_spec(path, len, &p),
             o.phase_spec() is Open,
             !o.paths.has(path),
+            o.paths.ids().len() >= crate::path::MAX_PATHS || !o.paths.fresh_id(path),
         ensures
             Connection::one_judged(o, o, path, len, first, p@, None),
     {
@@ -1236,7 +1276,7 @@ impl Connection {
             ps.len() > 0,
             Connection::pkts_judged(o, m, path, len, ps[0].dcid, ps, r),
             r is None ==> c == m,
-            r is Some ==> m.phase_spec() is Open && (if c.phase_spec() is Open { c.rxq() == m.rxq() } else { Connection::err_ended(m, c, path, len, ps[0].dcid, err) }),
+            r is Some ==> m.phase_spec() is Open && (if c.phase_spec() is Open { c == m } else { Connection::err_ended(m, c, path, len, ps[0].dcid, err) }),
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
@@ -1261,7 +1301,7 @@ impl Connection {
     pub(super) proof fn lemma_dgram_empty(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
         requires
             ps.len() == 0,
-            if c.phase_spec() is Open { c.rxq() == o.rxq() } else { Connection::err_ended(o, c, path, len, (err->0).1.dcid, err) },
+            if c.phase_spec() is Open { c == o } else { Connection::err_ended(o, c, path, len, (err->0).1.dcid, err) },
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
@@ -1273,27 +1313,12 @@ impl Connection {
         assert(ps =~= Seq::<SpecPlain>::empty());
     }
 
-    /// The gate reads neither the clock nor a path's traffic, only its pending PATH_CHALLENGEs.
-    pub(super) proof fn lemma_gate_same(o: Connection, s: Connection, path: PathId, len: usize, h: SpecPlain)
-        requires
-            s == (Connection { now: s.now, chal_used: s.chal_used, paths: s.paths, ..o }),
-            s.paths.has(path) == o.paths.has(path),
-            s.paths.path(path).responses == o.paths.path(path).responses,
-        ensures
-            s.view_spec().v_gate_spec(path, len, h) == o.view_spec().v_gate_spec(path, len, h),
-    {
-        lemma_unfold_v_gate_spec(s.view_spec(), path, len, h);
-        lemma_unfold_v_gate_spec(o.view_spec(), path, len, h);
-        super::bridge::lemma_bridge_recv();
-        assert(s.recv(h.kind) == o.recv(h.kind));
-    }
-
     /// The challenges of a move (`ask_moved`), after the packets, change nothing of the verdict.
     pub(super) proof fn lemma_judged_asked(o: Connection, m: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
         requires
             c.rxq() == m.rxq(),
             c.lc == m.lc,
-            c.paths.has(path) == m.paths.has(path),
+            gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_frames_judged(o.view_spec(), m.view_spec(), path, len, ps, err),
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
@@ -1317,7 +1342,7 @@ impl Connection {
         requires
             c.rxq() == m.rxq(),
             c.lc == m.lc,
-            c.paths.has(path) == m.paths.has(path),
+            gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_marked(o.view_spec(), m.view_spec(), path, len, ps, err, took),
         ensures
             conn_marked(o.view_spec(), c.view_spec(), path, len, ps, err, took),
@@ -1343,7 +1368,8 @@ impl Connection {
             s.rxq() == o.rxq(),
             s.phase_spec() == o.phase_spec(),
             s.paths.has(path) == o.paths.has(path),
-            forall|h: SpecPlain| #[trigger] s.view_spec().v_gate_spec(path, len, h) == o.view_spec().v_gate_spec(path, len, h),
+            gate_kept(o.view_spec(), s.view_spec(), path, len),
+            no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
             conn_marked(s.view_spec(), c.view_spec(), path, len, ps, err, took),
         ensures
             conn_marked(o.view_spec(), c.view_spec(), path, len, ps, err, took),
@@ -1366,7 +1392,8 @@ impl Connection {
             s.rxq() == o.rxq(),
             s.phase_spec() == o.phase_spec(),
             s.paths.has(path) == o.paths.has(path),
-            forall|h: SpecPlain| #[trigger] s.view_spec().v_gate_spec(path, len, h) == o.view_spec().v_gate_spec(path, len, h),
+            gate_kept(o.view_spec(), s.view_spec(), path, len),
+            no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
             conn_frames_judged(s.view_spec(), c.view_spec(), path, len, ps, err),
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),

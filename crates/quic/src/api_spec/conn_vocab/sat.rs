@@ -2015,6 +2015,7 @@ proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
     lemma_sat_rx_quiet(o, n, 0, Seq::empty(), n.v_now_spec(), o.v_peer_ack_tp_spec(), 400, sat_rand());
     assert(n.v_amp_trace(0).take(1) =~= n.v_amp_trace(0));
     reveal(recv_counted);
+    crate::conn::lemma_gate_kept(o, n, 0, 400);
     crate::conn::lemma_judged_empty(o, n, 0, 400, None);
     crate::rfc_conn::lemma_lawful_none(o, n);
     crate::rfc_conn::lemma_logged_none(o, n, 0, 400, 0, Seq::empty(), None);
