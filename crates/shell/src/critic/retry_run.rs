@@ -44,7 +44,7 @@ pub open spec fn first_initial(d: Seq<u8>, pool: Seq<u8>) -> bool {
 }
 
 /// An Initial of our version is neither an unknown version nor a packet that is owed a Stateless Reset.
-proof fn lemma_initial_is(d: Seq<u8>)
+pub proof fn lemma_initial_is(d: Seq<u8>)
     requires
         initial_of(d) is Some,
         d.len() > 0,
@@ -59,12 +59,17 @@ proof fn lemma_initial_is(d: Seq<u8>)
 
 /// One turn: the clock was read once.
 pub open spec fn one_turn(h: Seq<Ev>) -> bool {
-    h.len() == 5 && h[0] is Start && h[1] is Clock && h[2] is Rand && h[3] is Recv && h[4] is Sent
+    h.len() == 5 && first_turn(h)
+}
+
+/// The history begins with that turn.
+pub open spec fn first_turn(h: Seq<Ev>) -> bool {
+    h.len() >= 5 && h[0] is Start && h[1] is Clock && h[2] is Rand && h[3] is Recv && h[4] is Sent
 }
 
 proof fn lemma_one_turn(h: Seq<Ev>)
     requires
-        one_turn(h),
+        first_turn(h),
     ensures
         tick_of(h, 0) == 0 && tick_of(h, 1) == 1 && tick_of(h, 2) == 1 && tick_of(h, 3) == 1 && tick_of(h, 4) == 1,
 {
@@ -74,7 +79,7 @@ proof fn lemma_one_turn(h: Seq<Ev>)
 /// The ID is of this turn's draw.
 proof fn lemma_id_now(h: Seq<Ev>, pool: Seq<u8>)
     requires
-        one_turn(h),
+        first_turn(h),
         h[2] == (Ev::Rand { bytes: two_pools(pool) }),
         pool.len() == crate::io::RAND_POOL,
     ensures
@@ -94,7 +99,7 @@ proof fn lemma_tokenless(h: Seq<Ev>, cfg: SpecConfig, at: int)
     lemma_no_token(cfg.retry_key, initial_of(ev_data(h[at]))->Some_0.2, ev_peer(h[at]).b@, ev_now(h[at]));
 }
 
-proof fn lemma_retry_events(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>)
+pub proof fn lemma_retry_events(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>)
     ensures
         ({
             let h = retry_run(cfg, read, pool, from, ok, d);
@@ -126,7 +131,7 @@ proof fn lemma_token_len(key: Seq<u8>, e: u64, addr: Seq<u8>, od: Seq<u8>)
 }
 
 /// Its connection IDs are at most 20 bytes (RFC 9000 §17.2).
-proof fn lemma_ids_short(d: Seq<u8>)
+pub proof fn lemma_ids_short(d: Seq<u8>)
     ensures
         initial_of(d) matches Some((dcid, scid, _)) ==> dcid.len() <= 20 && scid.len() <= 20,
 {
@@ -149,11 +154,11 @@ proof fn lemma_retry_short(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr
 }
 
 /// The Retry is one the server may send.
-proof fn lemma_retry_is_made(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>)
+pub proof fn lemma_retry_is_made(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>)
     requires
         pool.len() == crate::io::RAND_POOL,
         first_initial(d, pool),
-        one_turn(h),
+        first_turn(h),
         h[2] == (Ev::Rand { bytes: two_pools(pool) }),
         h[3] == (Ev::Recv { now: read, from, bytes: d }),
         ev_peer(h[4]) == from && ev_now(h[4]) == read && ev_data(h[4]) == retry_for(cfg, read, pool, from, d),
@@ -229,6 +234,7 @@ proof fn lemma_no_life(h: Seq<Ev>, cfg: SpecConfig)
 }
 
 /// The Initial of RFC 9001 Appendix A.2 is such a one, whatever ClientHello it brings.
+#[verifier::spinoff_prover]
 pub proof fn lemma_a_is_first(ch: Seq<u8>, pool: Seq<u8>)
     requires
         ch.len() == 241,

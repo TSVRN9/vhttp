@@ -10,6 +10,7 @@ does it let through. Everything here is ghost.
 | start, whole handshake, one GET answered, an ACK counted, a sleep, the client's close | `get::built::lemma_good_get_page` |
 | the same, then silence: the state goes by the idle timeout, and a stray byte that comes later is owed nothing (`Run::idle`, `get/idle.rs`) | the same |
 | start, an Initial without a token, the Retry (`lemma_a_is_first`: RFC 9001 A.2's Initial is such a one) | `retry_run::lemma_master_good_retry` |
+| the same, then the client's second Initial with the Retry's ID and token, and the connection it begins; the token is `Valid` of its first ID | `retried::lemma_good_retried` |
 | start, an unknown version, Version Negotiation | `master_runs::lemma_master_good_vn` |
 | an Initial that opens to an error, its close, the closing period, the end | `alert::lemma_good_alert`, `goodbye::lemma_good_end` |
 
@@ -19,9 +20,9 @@ three PTOs. `late` bounds the PTO for any round trip there was (`idle::lemma_rtt
 
 Not witnessed (carryover `cl-witness`):
 
-- **W1, a connection after a Retry.** The Retry's run has no connection. The next Initial carries the token, so `token_in` is `Valid(o)`: that
-  needs `is_token` to fix `o` and the expiry (`admission::lemma_mac_input_inj` has the injectivity), and a run whose `b_params` has
-  `retry_source_connection_id`.
+- **W1, the rest of a connection after a Retry.** `retried` has its beginning, and `lemma_retried_params` that the parameters the RFC wants of it
+  are the ones `tp_ok` asks for. No run goes on from there to a response: `critic/get` has the first Initial at event 3 and no token in it. That
+  a datagram opens as the second Initial is a premise (`comes_back`): quic's `rfc_protect` writes no token.
 - **W2, a key update.** Act 16 of the good run opened with generation 1. It needs of quic the round trip of `rfc_protect_g(p, k, true)`:
   `protect::theorem_unprotect_protect` is for `rfc_protect`, phase 0. In shell, `bytes::holds` says the Key Phase bit is 0 and
   `opens::lemma_one_taken` tries generation 0 first; both need the bit as a parameter.

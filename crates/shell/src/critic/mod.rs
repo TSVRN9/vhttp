@@ -34,6 +34,7 @@ pub mod outgoing;
 pub mod paths;
 pub mod random;
 pub mod retry;
+pub mod retried;
 pub mod retry_run;
 pub mod rtt;
 pub mod runs;
