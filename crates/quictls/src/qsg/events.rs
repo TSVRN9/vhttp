@@ -733,6 +733,7 @@ proof fn lemma_kp_wrote(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServe
         v1.h3s.conn.v_pns_same(v0.h3s.conn),
         v1.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.h3s.conn.v_phase_spec() is Open) ==> !(v1.h3s.conn.v_phase_spec() is Open),
+        v1.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
         e is Sent,
         v2 == (SpecQuicServer { log: v1.log.push(e), ..v1 }),
     ensures
@@ -790,13 +791,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             let c0 = v0.h3s.conn;
             self.s.lemma_wf();
             lemma_sent_elim(c, c0);
-            lemma_kp_wrote(s, v0, v1, self.view(), e);
             lemma_other_kept(v1.log, e, v1.keys, v1.tls.cfg, v1.tls.tp);
             lemma_fed_kept_trans(c, c0, s.h3s.conn);
             lemma_hs_known_ids(c, c0);
             lemma_sent_send(c, c0, s.h3s.conn, dv, i, l, data@);
             lemma_unfold_v_crypto_kept_sent(c, c0);
             lemma_recv_told(c, c0, None, 0);
+            lemma_kp_wrote(s, v0, v1, self.view(), e);
             lemma_told_sent(v0, v1, l, data@, answers(v0.log).len() - dv.len() + i);
             lemma_told_next(v0, v1, dv, i);
             lemma_told_log(v1, self.view(), dv, i + 1, e);

@@ -692,6 +692,11 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     crate::api_spec::qs_held::lemma_other_kept(none, e, r.keys, r.tls.cfg, r.tls.tp);
     crate::api_spec::qs_acts::lemma_acts_born(r.tls.cfg, r.tls.tp, Seq::empty());
     reveal(crate::api_spec::qs_link::taken_same);
+    reveal(crate::api_spec::qs_acts::hs_last);
+    assert(!(t.hs.phase is Complete)) by {
+        crate::api_spec::qs_link::lemma_ran_done(r);
+        reveal_with_fuel(crate::api_spec::qs_tls::tls_fold, 2);
+    }
     reveal(installed);
     reveal(crate::api_spec::qs_gen::gen_ok);
     reveal(crate::api_spec::qs_kp::qs_slots_ok);

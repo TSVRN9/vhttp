@@ -924,6 +924,42 @@ proof fn lemma_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Se
     reveal(called);
 }
 
+/// `v` without its 1-RTT keys, unless `was`.
+pub open spec fn app_dropped(v: SpecQuicServer, was: bool) -> SpecQuicServer {
+    if was {
+        v
+    } else {
+        SpecQuicServer { keys: v.keys.update(2, None), kp: None, sec: None, ..v }
+    }
+}
+
+/// `tls_failed`: the 1-RTT keys dropped (`vf`), then the close (`v`).
+#[verifier::spinoff_prover]
+proof fn lemma_failed_step(v0: SpecQuicServer, vf: SpecQuicServer, v: SpecQuicServer, was: bool)
+    requires
+        v0.keys.len() == 3,
+        vf == app_dropped(v0, was),
+        v == (SpecQuicServer { h3s: v.h3s, ..vf }),
+        v.h3s.conn.v_frames_same(v0.h3s.conn),
+        v.h3s.conn.v_pns_same(v0.h3s.conn),
+        v.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
+        v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
+        !(v.h3s.conn.v_phase_spec() is Open),
+    ensures
+        kp_step(v0, v),
+{
+    hide(crate::keys::rfc_initial_keys);
+    hide(quic::api_spec::p4d::kp_inv);
+    lemma_ext_refl(v0.log);
+    lemma_no_rx_refl(v0.log);
+    if kp_ok(v0) {
+        lemma_held_forget(v0.log, v0.keys, vf.keys, v0.tls.cfg, v0.tls.tp);
+        lemma_slots_forget(v0, vf);
+        lemma_taken_kept(v.h3s.conn, v0.h3s.conn, v0.log);
+        lemma_logged_same(v0.h3s.conn.v_out_log(), v0.kp, v.kp);
+    }
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// At most `max` of level `l`'s in-order CRYPTO bytes, by move, counted in the fed counts.
     #[verifier::spinoff_prover]
@@ -1109,32 +1145,33 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         //# connections, with the exception of the PSKs associated with session
         //# tickets, which SHOULD be discarded if possible.
         let ghost v0 = self.view();
+        self.drop_app(was);
+        let ghost vf = self.view();
+        let rc = if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR };
+        self.shut(rc, now, Tracked(b));
+        proof {
+            lemma_failed_step(v0, vf, self.view(), was);
+            lemma_upto_kept(v0, self.view(), answers(v0.log).len() as int);
+        }
+    }
+
+    /// The 1-RTT keys, their key phase and their secrets forgotten, unless `was`.
+    #[verifier::spinoff_prover]
+    fn drop_app(&mut self, was: bool)
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).view() == app_dropped(old(self).view(), was),
+    {
         if !was {
             forget_pair(&mut self.keys[2]);
             self.kp = None;
             forget_sec(&mut self.sec);
-        }
-        let ghost vf = self.view();
-        let rc = if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR };
-        proof {
-            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
-            assert(v0.keys[2] == old(self).keys@[2].deep_view());
-            assert(self.keys.deep_view()[1] == self.keys@[1].deep_view());
-            assert(v0.keys[1] == old(self).keys@[1].deep_view());
-            lemma_ext_refl(v0.log);
-            lemma_no_rx_refl(v0.log);
-            if kp_ok(v0) {
-                lemma_held_forget(v0.log, v0.keys, self.view().keys, v0.tls.cfg, v0.tls.tp);
-                lemma_slots_forget(v0, vf);
+            proof {
+                assert(self.keys.deep_view() =~= old(self).keys.deep_view().update(2, None));
             }
-        }
-        self.shut(rc, now, Tracked(b));
-        proof {
-            if kp_ok(v0) {
-                lemma_taken_kept(self.view().h3s.conn, v0.h3s.conn, v0.log);
-                lemma_logged_same(v0.h3s.conn.v_out_log(), v0.kp, self.view().kp);
-            }
-            lemma_upto_kept(v0, self.view(), answers(v0.log).len() as int);
         }
     }
 

@@ -37,7 +37,9 @@ verus! {
 /// While open, the packets processed and the CRYPTO bytes held are the log's.
 #[verifier::opaque]
 pub open spec fn taken_same(c: SpecConn, log: Seq<TlsCall>) -> bool {
-    c.v_phase_spec() is Open ==> {
+    // Initial is live after a Handshake packet only if that one ended the connection
+    &&& c.v_live(PacketKind::Initial) ==> hs_last(log)
+    &&& c.v_phase_spec() is Open ==> {
         &&& forall|k: PacketKind, pn: u64| #[trigger] was_got(log, k, pn) <==> c.v_recv(k).received_pns().contains(pn)
         &&& forall|k: PacketKind| rfc_received(#[trigger] c.v_crypto_frames(k)) == rfc_received(got_crypto(log, k))
     }
@@ -57,6 +59,7 @@ pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
         c.v_frames_same(o),
         c.v_pns_same(o),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
     ensures
         taken_same(c, log),
 {
@@ -96,6 +99,9 @@ pub proof fn lemma_link_tls(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     lemma_acts_push(o.tls.cfg, o.tls.tp, o.log, e);
     lemma_got_push(o.log, e);
     reveal(taken_same);
+    if hs_last(o.log) {
+        lemma_hs_push(o.log, e);
+    }
 }
 
 /// The bytes read at `l` for TLS are the next of the client's, as the packets taken carried them.
@@ -271,7 +277,7 @@ proof fn lemma_may_take_now(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a
 }
 
 /// TLS's state is the log's run.
-proof fn lemma_ran_done(v: SpecQuicServer)
+pub proof fn lemma_ran_done(v: SpecQuicServer)
     requires
         ran_ok(v.log, v.tls),
     ensures

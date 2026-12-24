@@ -545,6 +545,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_wf();
             self.s.lemma_wf();
             lemma_dgram_le(self.s.mem_len());
         }

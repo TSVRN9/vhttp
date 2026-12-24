@@ -255,6 +255,7 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
         c1.v_phase_spec() is Open ==> c1.v_dgram_took(c0, path, ps, took),
         forall|k: PacketKind, pn: u64| #[trigger] was_got(b, k, pn) <==> was_got(a, k, pn) || took_pn(ps, took, k, pn),
         forall|k: PacketKind| #[trigger] got_crypto(b, k) == got_crypto(a, k) + taken_crypto(ps, took, k),
+        c1.v_live(PacketKind::Initial) ==> hs_last(b),
     ensures
         taken_same(c1, b),
 {
@@ -310,6 +311,59 @@ proof fn lemma_run_len(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq
     }
 }
 
+/// `a` has no Handshake packet, and the packets of `b` after it were seen when it was the log.
+spec fn run_fresh(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    &&& forall|pn: u64| !#[trigger] was_got(a, PacketKind::Handshake, pn)
+    &&& forall|i: int| a.len() <= i < b.len() ==> seen_by(#[trigger] b[i], a.len())
+}
+
+/// The entries of a run were seen when it began.
+proof fn lemma_run_seen(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>)
+    ensures
+        ({
+            let b = got_run(cfg, tp, a, d, ps, took);
+            forall|i: int| a.len() <= i < b.len() ==> seen_by(#[trigger] b[i], a.len())
+        }),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        let t = took.drop_last();
+        lemma_run_seen(cfg, tp, a, d, ps, t);
+        let (r, b) = (got_run(cfg, tp, a, d, ps, t), got_run(cfg, tp, a, d, ps, took));
+        assert forall|i: int| a.len() <= i < b.len() implies seen_by(#[trigger] b[i], a.len()) by {
+            if i < r.len() {
+                assert(b[i] == r[i]);
+            }
+        }
+    }
+}
+
+/// Initial live after a datagram: it was before, so no Handshake packet had been taken, and those of this one are its own.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_fresh(v: SpecQuicServer, c1: SpecConn, path: PathId, len: usize, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, took: Seq<bool>)
+    requires
+        rx_ready(v),
+        conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
+        c1.v_live(PacketKind::Initial),
+    ensures
+        run_fresh(v.log, got_run(v.tls.cfg, v.tls.tp, v.log, d, ps, took)),
+{
+    let c0 = v.h3s.conn;
+    assert(c0.v_live(PacketKind::Initial)) by {
+        reveal(conn_step_on_datagram);
+        let g = quic::crypto_count::plains_crypto(ps);
+        lemma_unfold_v_crypto_kept_g(c1, c0, g);
+        lemma_kept_told(c1, c0, None, g);
+    }
+    reveal(rx_ready);
+    reveal(taken_same);
+    assert forall|pn: u64| !#[trigger] was_got(v.log, PacketKind::Handshake, pn) by {
+        assert(!c0.v_recv(PacketKind::Handshake).received_pns().contains(pn));
+    }
+    lemma_run_seen(v.tls.cfg, v.tls.tp, v.log, d, ps, took);
+}
+
 /// The entry of the packet a datagram was refused for, after those it processed (`g`): the log the connection's close is for.
 #[verifier::spinoff_prover]
 proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
@@ -328,6 +382,8 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         c1.v_close_spec() matches Some((app, c, _)) && !app && c == code,
         e is Some && c1.v_refused_new(v.h3s.conn, ps, took, e->Some_0.1),
         e->Some_0.0 == code,
+        // no Handshake packet before this datagram, and those since saw what it did
+        c1.v_live(PacketKind::Initial) ==> run_fresh(v.log, g),
     ensures
         acts_ok(v.tls.cfg, v.tls.tp, b),
         odcid_of(b) == odcid_of(v.log),
@@ -359,6 +415,17 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     lemma_acts_push(cfg, tp, g, x);
     lemma_rx_push(a, g, d, x);
     let b = g.push(x);
+    if run_fresh(a, g) {
+        lemma_ext_push(g, x);
+        reveal(rx_ext);
+        lemma_ext_trans(a, g, b);
+        assert forall|i: int| a.len() <= i < b.len() implies seen_by(#[trigger] b[i], a.len()) by {
+            if i < g.len() {
+                assert(b[i] == g[i]);
+            }
+        }
+        lemma_hs_fresh(a, b);
+    }
     assert(taken_same(c1, b)) by {
         reveal(taken_same);
     }
@@ -408,6 +475,13 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         reveal(gots_of);
         reveal(log_ext);
         assert(g[0] == a[0]);
+    }
+    if c1.v_live(PacketKind::Initial) {
+        lemma_rx_fresh(v, c1, path, len, d, ps, e, now, rand, took);
+        assert(log_ext(a, g)) by {
+            reveal(gots_of);
+        }
+        lemma_hs_fresh(a, g);
     }
     lemma_taken_step(c0, c1, a, g, path, ps, took, e);
     reveal(enters_first);
@@ -487,6 +561,12 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
             lemma_unfold_v_crypto_kept_g(c1, v.h3s.conn, g);
             lemma_kept_told(c1, v.h3s.conn, None, g);
         }
+        assert(c1.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial)) by {
+            reveal(conn_step_on_datagram);
+            let g = quic::crypto_count::plains_crypto(ps);
+            lemma_unfold_v_crypto_kept_g(c1, v.h3s.conn, g);
+            lemma_kept_told(c1, v.h3s.conn, None, g);
+        }
         lemma_logs_none(v, c1, d);
         lemma_app_refl(v.log);
         v.log
@@ -510,6 +590,7 @@ proof fn lemma_logs_none(v: SpecQuicServer, c: SpecConn, d: Seq<u8>)
         link_ok(v),
         c == v.h3s.conn || !(c.v_phase_spec() is Open),
         c == v.h3s.conn || !(v.h3s.conn.v_phase_spec() is Open),
+        c.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
     ensures
         logs(v, c, v.log, d),
 {
@@ -687,6 +768,7 @@ proof fn lemma_born_ready(v: SpecQuicServer, n: SpecQuicServer, c0: SpecConn, od
     }
     assert(taken_same(c0, v.log)) by {
         reveal(taken_same);
+        reveal(hs_last);
         reveal(was_got);
         assert forall|k: PacketKind| #[trigger] c0.v_crypto_frames(k) == got_crypto(v.log, k) by {
             reveal_with_fuel(got_crypto, 2);
