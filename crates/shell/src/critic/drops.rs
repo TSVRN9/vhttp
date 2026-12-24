@@ -62,44 +62,6 @@ pub proof fn lemma_no_retired_own_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 {
 }
 
-/// MM-130 (fixed), which was too strict: a NEW_CONNECTION_ID that uses number 0 again, or gives the ID of the client's first packet
-/// another number, may end the connection (§19.15).
-pub proof fn lemma_first_id_again_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
-    requires
-        0 <= i < frames_in(h, a).len(),
-        frames_in(h, a)[i].f matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq == 0 || cid == first_scid(a)),
-    ensures
-        may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
-{
-}
-
-/// MM-131 (fixed), which was too strict: a client that retires number 0 in a packet to it may be closed (§19.16) though we have sent
-/// nothing with a long header yet: our transport parameters name that ID.
-pub proof fn lemma_retired_named_id_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int)
-    requires
-        0 <= i < a.len() && a[i] is Opened && 0 <= j < a[i]->Opened_p.frames.len(),
-        a[i]->Opened_p.frames[j] == SpecFrame::RetireConnectionId(0),
-        quic::tp::rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_source_connection_id == Some(a[i]->Opened_p.dcid),
-    ensures
-        may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
-{
-}
-
-/// MM-132 (fixed), which was too strict: a CRYPTO frame past the buffer when it came may end the connection (§7.5) though a later frame
-/// of its packet fills the gap before it.
-pub proof fn lemma_buffer_passed_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, k: PacketKind, i: int)
-    requires
-        0 <= n <= frames_in(h, a).len(),
-        ({
-            let x = crypto_chunks(frames_in(h, a).take(n), k);
-            0 <= i < x.len() && x[i].0 + x[i].1.len() > in_order_of(x).len() + 4096
-        }),
-    ensures
-        may_close(h, cfg, l, a, false, CRYPTO_BUFFER_EXCEEDED),
-{
-    assert(past_buffer(frames_in(h, a).take(n), k, i));
-}
-
 /// MM-34 (fixed): a connection is closed for the integrity limit that its own packets are far from (RFC 9001 §6.6).
 pub proof fn lemma_integrity_by_history_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires

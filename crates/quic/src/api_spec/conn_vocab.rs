@@ -896,7 +896,7 @@ impl SpecConn {
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
-    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
+    /// largest 1-RTT one was. Nor did the client's first connection IDs change, which its Initial packets name.
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
         &&& self.hs.ids@.odcid == o.hs.ids@.odcid && self.hs.ids@.client_scid == o.hs.ids@.client_scid
         &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()

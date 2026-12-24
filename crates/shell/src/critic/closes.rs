@@ -205,40 +205,8 @@ pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     }
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
-//# Generating these errors is not mandatory, because
-//# requiring that an endpoint generate these errors also means that the
-//# endpoint needs to maintain the final size state for closed streams,
-//# which could mean a significant state commitment.
-/// MM-133 (fixed): a STREAM frame `x` that goes against a final size, or a STOP_SENDING for a stream of ours that nothing went out on, does
-/// not have to end the connection: a life that goes on after it is no longer refused for it.
-pub proof fn lemma_should_passes(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr)
-    requires
-        ({
-            ||| x.f matches SpecFrame::Stream { stream_id, offset, data, .. } && {
-                &&& stream_id % 2 == 0 && !past_streams(cfg, s, stream_id)
-                &&& exists|n: nat| #[trigger] final_size(g, stream_id, n) && offset + data.len() > n
-            }
-            ||| x.f matches SpecFrame::StopSending { stream_id, .. } && stream_id % 4 == 3 && never_opened(s, stream_id)
-        }),
-    ensures
-        !frame_ends(cfg, no_id, g, s, x),
-        x.f is Stream ==> frame_broken(cfg, no_id, g, s, x, FINAL_SIZE_ERROR),
-        x.f is StopSending ==> frame_broken(cfg, no_id, g, s, x, STREAM_STATE_ERROR),
-{
-    assert forall|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) implies may_pass(g, x, c) by {
-        if let SpecFrame::Stream { stream_id, offset, data, .. } = x.f {
-            let n = choose|n: nat| #[trigger] final_size(g, stream_id, n) && offset + data.len() > n;
-            assert(final_size(g, stream_of(x.f)->0, n));
-            assert(c == FINAL_SIZE_ERROR || c == FLOW_CONTROL_ERROR);
-        } else {
-            assert(c == STREAM_STATE_ERROR);
-        }
-    }
-}
-
 /// The MUSTs still end it: here data past the credit of a stream whose client kept to its final sizes (RFC 9000 §4.1).
-pub proof fn lemma_credit_ends(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr)
+proof fn lemma_credit_ends(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr)
     requires
         x.f matches SpecFrame::Stream { stream_id, offset, data, .. } && {
             &&& stream_id % 4 == 0 && offset + data.len() > max_stream_data(s, stream_id, cfg.params@.initial_max_stream_data_bidi_remote)
@@ -312,6 +280,35 @@ pub proof fn lemma_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k
         assert(must_end(h, cfg, ls[k], a));
         assert(only_closes(ls[k].acts[n]->Sent_ps));
     }
+}
+
+/// MM-133 left out the SHOULDs alone: a life that took in data past the credit of a stream (RFC 9000 §4.1), from a client that kept to its
+/// final sizes, and then sends anything but a close is refused.
+pub proof fn lemma_past_credit_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, i: int, j: int, n: int, m: int, x: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= i < n < ls[k].acts.len(),
+        ls[k].acts[i] is Opened,
+        ({
+            let a = ls[k].acts.take(n);
+            let g = frames_in(h, a.take(i + 1));
+            let s = frames_out(h, a.take(i));
+            &&& frames_in(h, a.take(i)).len() <= j < g.len()
+            &&& g[j].f matches SpecFrame::Stream { stream_id, offset, data, .. } && {
+                &&& stream_id % 4 == 0 && offset + data.len() > max_stream_data(s, stream_id, cfg.params@.initial_max_stream_data_bidi_remote)
+                &&& forall|z: nat| !#[trigger] final_size(g.take(j), stream_id, z)
+            }
+            &&& sizes_kept(g.take(j))
+        }),
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && !(ps[m].frames[x] is ConnectionClose),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    let a = ls[k].acts.take(n);
+    let g = frames_in(h, a.take(i + 1));
+    lemma_credit_ends(cfg, first_scid(a).len() == 0, g.take(j), frames_out(h, a.take(i)), g[j]);
+    assert(act_ends(h, cfg, a, i));
+    lemma_goes_on_rejects(h, cfg, ls, k, i, n, m, x);
 }
 
 } // verus!

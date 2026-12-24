@@ -6,6 +6,6 @@
 - **Escape**: `life_ok` is an open conjunct, so nothing compared `may_close` with the reasons the server has (`frame_may`, quic). Lifting D1 did.
 - **Class**: C6, a state that no statement covers: an ID the handshake gave without a frame, and a moment inside a packet.
 - **Fix**: `may_close` has the client's first ID as its number 0, `names_id` (the ID our transport parameters name), and `past_buffer` over each prefix of the frames.
-- **Catch**: `critic/drops.rs`: `lemma_first_id_again_closes`, `lemma_retired_named_id_closes`, `lemma_buffer_passed_closes`. `lemma_groundless_close_rejects` still refuses a close without a ground. The proof that every
-  transport close of a life has a ground compares the whole list.
+- **Catch**: the proof that every transport close of a life has a ground (`closes_known`) compares the whole list; `shell::closing_frame` has one lemma for each of the three: `lemma_clash_acts`, `lemma_retire_acts`,
+  `lemma_buffer_acts`. `critic/drops.rs`'s `lemma_groundless_close_rejects` still refuses a close without a ground.
 - **Evidence**: those lemmas.

@@ -6,5 +6,6 @@
 - **Escape**: `life_ok` is an open conjunct, so nothing compared `must_close` with what the server ends for (`frame_must`, quic). Lifting D2 did.
 - **Class**: one definition used for two questions: which code fits, and whether the connection has to end.
 - **Fix**: `must_end` with `act_ends`: `frame_broken` but for `may_pass`, which has those three and the credit counted past a final size that was broken. `broken` still gives the codes of a close.
-- **Catch**: `critic/closes.rs`: `lemma_should_passes`, and `lemma_credit_ends` that a MUST still ends it. The proof of `errors_end` for every life compares the whole list with quic's.
-- **Evidence**: those lemmas; `frame_ends.rs`.
+- **Catch**: the proof of `errors_end` for every life compares the whole list with quic's (`frame_ends.rs`, `lemma_none_ends`): a SHOULD among the MUSTs breaks it. That a MUST still ends the connection:
+  `critic/closes.rs`, `lemma_past_credit_rejects`.
+- **Evidence**: those lemmas.
