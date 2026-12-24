@@ -134,6 +134,8 @@ fn all_functions() {
         bads.sort_by_key(|b| b.0);
         let mut new: Vec<x86::ef_act::Site> = vec![];
         let (mut again, mut drops) = (vec![], vec![]);
+        // the locals that got a place: the function is walked again from its entry
+        let (mut moved, mut fresh) = (Vec::<(x86::ef_state::Spot, u64)>::new(), std::collections::BTreeSet::new());
         let mut calls: Vec<(x86::ef_led::Lc, x86::ef_cut::Stop)> = vec![];
         for (i, mut lg) in bads {
             let f = match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.sites[k].f };
@@ -152,6 +154,9 @@ fn all_functions() {
                 continue;
             }
             if let Some(h) = lg.hit.take() {
+                let ps: Vec<_> = places(&h, &t.t.funs[h.to], &t.t.cuts[h.to]).into_iter().filter(|(p, n)| *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
+                if !ps.is_empty() { moved.extend(ps); fresh.insert(f); continue; }
+                if fresh.contains(&f) { continue; }
                 let gone = unknown(&h, &t.t.cuts[h.to]);
                 if !gone.is_empty() { drops.push((h.to, gone)); again.push(i); continue; }
                 let bad = match site(&h, &t.t.funs[f], &t.t.funs[h.to]) {
@@ -178,7 +183,8 @@ fn all_functions() {
                 (Sort::End, Some((mut a, f, st, _))) => deep(|| format!("{}{}", if st.frs.len() != 1 { "" } else { "last: " }, refused(&t.rd, &mut a, &t.c, f, st))),
                 (Sort::Gives, Some((a, fs, st, m1))) => format!("result: {}", deep(|| ungiven(&t.rd, a, &t.c, &fs, &st, &m1, &t.t.funs[f]))),
                 _ => sort(l.sort).into() };
-            why.entry(format!("{mach} / {w}")).or_default().push(format!("{:x} {} {} {}{}", l.pc, l.inst, l.bb, if let At::Cut(..) = i { "" } else { "(after a call) " }, s.name));
+            let holes = if t.t.funs[f].hs.is_empty() { "" } else { "+ " };
+            why.entry(format!("{mach} / {w}")).or_default().push(format!("{holes}{:x} {} {} {}{}", l.pc, l.inst, l.bb, if let At::Cut(..) = i { "" } else { "(after a call) " }, s.name));
         }
         eprintln!("round {round}: {:?}, {} looked at, {} sites, {} leaf calls, {} new, {} functions lost", t0.elapsed(), todo.len(), t.t.sites.len(), t.t.leafs.len(), new.len() + calls.len(), lost.iter().filter(|x| **x).count());
         (us, sites, cuts, leafs) = (t.t.funs, t.t.sites, t.t.cuts, t.t.leafs);
@@ -197,6 +203,26 @@ fn all_functions() {
         new.retain(|s| !lost[s.f]);
         sites.extend(new);
         again.extend((old..sites.len()).filter(|&k| !us[sites[k].to].never).map(At::Ret));
+        for (p, n) in moved {
+            for &f in &fresh { if us[f].inst == p.root { us[f].hs.push(x86::tv_sym::Hole { off: p.pos, n }); } }
+            r.spots.push(p);
+        }
+        for &f in &fresh { lost[f] = false; cuts[f].m.hs = us[f].hs.iter().map(|h| x86::tv_sym::Hole { off: h.off, n: h.n }).collect(); }
+        if !fresh.is_empty() {
+            // without the sites, the leafs and the later cuts of those, and with new numbers for the rest
+            let (ks, cs): (Vec<bool>, Vec<bool>) = (sites.iter().map(|s| !fresh.contains(&s.f)).collect(), cuts.iter().enumerate().map(|(i, c)| i < n || !fresh.contains(&c.f)).collect());
+            let nth = |v: &[bool], i: usize| v[..i].iter().filter(|x| **x).count();
+            again = again.into_iter().filter_map(|i| match i { At::Cut(i) => cs[i].then(|| At::Cut(nth(&cs, i))), At::Ret(k) => ks[k].then(|| At::Ret(nth(&ks, k))) }).collect();
+            again.extend(fresh.iter().map(|&f| At::Cut(f)));
+            leafs.retain(|l| !fresh.contains(&l.c0.f));
+            for l in &mut leafs { if !matches!(l.r, x86::ef_routine_x::Rou::Exit) { l.to = nth(&cs, l.to); } }
+            let mut i = 0;
+            sites.retain(|_| { i += 1; ks[i - 1] });
+            let mut i = 0;
+            cuts.retain(|_| { i += 1; cs[i - 1] });
+            again.sort();
+            again.dedup();
+        }
         todo = again;
         if todo.is_empty() || t0.elapsed().as_secs() > 70 { break; }
     }

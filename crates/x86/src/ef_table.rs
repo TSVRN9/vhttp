@@ -583,9 +583,22 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, c.facts@); }
     let f1 = crate::ef_cans::rds_open(Ghost(c.a), &c.cans, &mut a, &c.facts);
     let ghost a3 = a;
-    let facts = opening(z, c.f, &mut a, &bs, &f1);
+    let f2 = opening(z, c.f, &mut a, &bs, &f1);
+    let ghost a4 = a;
+    let facts = crate::ef_holes::hole_facts_x(Ghost(tab(z.t)), Ghost(c.f as nat), &z.t.funs[c.f], &mut a, &f2);
     let ghost (a2, gf) = (a, facts@);
-    proof { lemma_ext_trans(a1, a3, a2); lemma_ext_trans(a0, a1, a2); }
+    proof {
+        assert forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, c.f as nat, b) && crate::ef_seg::pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(a2.ns@, b.q, f1@) implies facts_ok(a2.ns@, b.q, gf) by {
+            crate::tv_cut::lemma_facts_ext(a3, a4, f1@);
+            crate::tv_cut::lemma_facts_ext(a3, a2, f1@);
+            crate::tv_cut::lemma_facts_ext(a4, a2, f2@);
+            assert(facts_ok(a3.ns@, b.q, f1@));
+            assert(facts_ok(a4.ns@, b.q, f1@));
+            assert(facts_ok(a4.ns@, b.q, f2@));
+            reveal(crate::ef_holes::hole_facts);
+        }
+    }
+    proof { lemma_ext_trans(a3, a4, a2); lemma_ext_trans(a1, a3, a2); lemma_ext_trans(a0, a1, a2); }
     let (m, st) = (ms_clone(&c.m, c.m.pc), st_copy(&c.st));
     let ghost (gm, gs) = (m, st);
     let h = Went { mir: false, mach: m.pc == OUT };

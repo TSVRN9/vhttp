@@ -190,7 +190,16 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
         let mut cs = vec![Ck { n: z, k: CK::Un }];
         if 1 <= k && k <= b.arg_count {
             let (mut v, mut o) = (vec![], 0);
-            for bs in travel(c, l.ty).ok_or("an argument")?.ok_or("an argument in memory")? {
+            let Some(way) = travel(c, l.ty).ok_or("an argument")? else {
+                // the caller's copy of it: its address is in the register
+                let t = var(&mut a, V_GPR + *ARGS.get(r).ok_or("an argument on the stack")?);
+                r += 1;
+                used.push(t);
+                cans.push(Rd { t, n: z as u64 });
+                locs.push(LK::Pub(t, z));
+                continue;
+            };
+            for bs in way {
                 let t = var(&mut a, V_GPR + *ARGS.get(r).ok_or("an argument on the stack")?);
                 r += 1;
                 assert!(!used.contains(&t), "two arguments in one register");
@@ -212,13 +221,54 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
             // an argument without bytes is written as no chunks
             cs = v;
         }
-        locs.push(LK::Priv(k));
+        locs.push(LK::Priv(obs.len()));
         obs.push(Ob { cs, live: true, al, pos: 0 });
     }
     let n = obs.len();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.at, log: vec![], x: vec![], hs: vec![] };
     let st = SSt { frs: vec![SFr { inst, bb: 0, locs, out: true, dest: None, next: None }], obs, log: vec![], mark: (1, n) };
     Ok((u, Stop { f, a, facts, m, st, nv: 0, cans }))
+}
+
+/// Which private locals the call at the node `h` needs to have a place in the frame, and where the machine has them: the callee's cut has a word where MIR has a pointer to one, or takes
+/// the local itself in memory. Also those that such a one points to. With each, its size.
+pub fn places(h: &x86::ef_walk::Hit, u2: &Fun, c2: &Stop) -> Vec<(x86::ef_state::Spot, u64)> {
+    let (st, m, n) = (&h.st, &h.m, h.st.frs.len() - 1);
+    let mut v: Vec<(x86::ef_state::Spot, u64)> = vec![];
+    let of = |o: usize| (0..=n).find_map(|i| st.frs[i].locs.iter().position(|l| matches!(l, LK::Priv(x) if *x == o)).map(|loc| (i, loc)));
+    let below = |t: usize| x86::ef_match::past(&h.a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).filter(|p| *p > 0 && *p < 1 << 28);
+    let reg = |t: usize| match c2.a.ns[t] { Node::Var(k) if k >= V_GPR && k < V_CUT => Some(m.g[k - V_GPR]), _ => None };
+    let fixed = |t: usize| x86::tv_term::known(&h.a, &h.facts, t);
+    let mut todo: Vec<(usize, u64)> = vec![];
+    for (l, k) in st.frs[n].locs.iter().zip(&c2.st.frs[0].locs) {
+        let LK::Priv(o) = l else { continue };
+        match k {
+            LK::Pub(t, _) => if let Some(p) = reg(*t).and_then(below) { todo.push((*o, p)); },
+            LK::Priv(o2) => for (c, d) in st.obs[*o].cs.iter().zip(&c2.st.obs[*o2].cs) {
+                if let (CK::Own { ob, off }, CK::Word(t)) = (&c.k, &d.k) { if let (Some(p), Some(off)) = (reg(*t).and_then(below), fixed(*off)) { todo.push((*ob, p + off)); } }
+            },
+        }
+    }
+    let _ = u2;
+    let mut i = 0;
+    while i < todo.len() {
+        let (o, p) = todo[i];
+        i += 1;
+        // what the machine has where the object holds a pointer to another
+        let mut d = 0;
+        for c in &st.obs[o].cs {
+            if let CK::Own { ob, off } = c.k {
+                let t = m.stk.iter().find(|s| s.off + d == p && s.n == 8).map(|s| s.t).or_else(|| m.log.iter().rev().find(|w| below(w.at).is_some_and(|q| q + d == p) && w.n == 8).map(|w| w.t));
+                if let (Some(q), Some(off)) = (t.and_then(below), fixed(off)) { if !todo.iter().any(|x| x.0 == ob) { todo.push((ob, q + off)); } }
+            }
+            d += c.n as u64;
+        }
+        let Some((f, loc)) = of(o) else { continue };
+        if d == 0 { continue; }
+        let up = if f > 0 { st.frs[f - 1].bb } else { 0 };
+        v.push((x86::ef_state::Spot { root: st.frs[0].inst, up, inst: st.frs[f].inst, loc, pos: p }, d));
+    }
+    v
 }
 
 /// The bytes that a reference to a sized type is of.

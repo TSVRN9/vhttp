@@ -430,7 +430,7 @@ fn total_x(cs: &Vec<Ck>, from: usize) -> (r: Option<usize>)
 }
 
 /// The term for the place.
-proof fn lemma_x(a1: Arena, a: Arena, rsp: usize, x: usize, pos: u64)
+pub proof fn lemma_x(a1: Arena, a: Arena, rsp: usize, x: usize, pos: u64)
     requires a1.has(rsp), a1.ns@[rsp as int] == Node::Var(V_RSP), forall|q: Rho| #[trigger] val(a.ns@, q, x) == op_val(Op::Add, val(a1.ns@, q, rsp), wrap(0 - pos)),
     ensures forall|q: Rho| q.vars.len() > V_RSP ==> #[trigger] val(a.ns@, q, x) == wrap(q.vars[V_RSP as int] - pos),
 {
