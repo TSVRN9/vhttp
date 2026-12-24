@@ -319,17 +319,67 @@ proof fn lemma_hs_post(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
         feeds_stopped(v0, v, now, r, max, false),
         conn_cids_by(v0.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
 {
-    hide(qsg_core_ok);
+    hide(qs_ensures_feed);
     reveal(hs_part);
     lemma_hs_stop(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
     lemma_hs_stopped(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
+    lemma_hs_cids(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
+    lemma_hs_levels(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
+}
+
+/// The CIDs issued by the two feeds are the call's draws.
+proof fn lemma_hs_cids(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat,
+    fed_i: bool, ok1: bool, w1: (SpecQuicServer, Seq<u8>), fed_h: bool, o2: bool, w2: (SpecQuicServer, Seq<u8>))
+    requires
+        hs_part(v0, v1, Level::Initial, now, r, max, fed_i, ok1, w1),
+        hs_part(v1, v, Level::Handshake, now, r, max, fed_h, o2, w2),
+    ensures
+        conn_cids_by(v0.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
+{
+    lemma_part_cids(v0, v1, Level::Initial, now, r, max, fed_i, ok1, w1);
+    lemma_part_cids(v1, v, Level::Handshake, now, r, max, fed_h, o2, w2);
+    lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v.h3s.conn, qs_rand_cids(r));
+}
+
+/// One feed's CIDs, or none.
+proof fn lemma_part_cids(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: SpecRand, max: nat, go: bool, ok: bool,
+    w: (SpecQuicServer, Seq<u8>))
+    requires
+        hs_part(o, n, l, now, r, max, go, ok, w),
+    ensures
+        conn_cids_by(o.h3s.conn, n.h3s.conn, qs_rand_cids(r)),
+{
+    reveal(hs_part);
+    if !go {
+        lemma_kept_refl(o.h3s.conn);
+    }
+}
+
+/// `lemma_hs_post`'s levels (split for the rlimit).
+proof fn lemma_hs_levels(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat,
+    fed_i: bool, ok1: bool, w1: (SpecQuicServer, Seq<u8>), fed_h: bool, o2: bool, w2: (SpecQuicServer, Seq<u8>))
+    requires
+        hs_part(v0, v1, Level::Initial, now, r, max, fed_i, ok1, w1),
+        hs_part(v1, v, Level::Handshake, now, r, max, fed_h, o2, w2),
+        fed_i == (v0.level is Initial),
+        fed_h == (ok1 && !(v1.level is OneRtt)),
+        qsg_core_ok(v1),
+        qsg_core_ok(v),
+        conn_inv(v0.h3s.conn),
+        conn_inv(v.h3s.conn),
+        !v0.h3s.conn.v_live(PacketKind::OneRtt),
+        held_ok_plus(v0.h3s.conn, max),
+        !(v0.level is Initial) ==> v_crypto_drained(v0.h3s.conn, PacketKind::Initial),
+    ensures
+        levels_post(v0, v, false, r.tls),
+{
+    hide(qsg_core_ok);
+    reveal(hs_part);
     let c0 = v0.h3s.conn;
     let c1 = v1.h3s.conn;
     lemma_kept_refl(c0);
-    assert(conn_cids_by(c0, c1, qs_rand_cids(r)));
     if fed_h {
         lemma_fed_kept_trans(v.h3s.conn, c1, c0);
-        lemma_cids_by_trans(c0, c1, v.h3s.conn, qs_rand_cids(r));
         if !fed_i {
             lemma_kp_refl(v0);
         }

@@ -975,6 +975,7 @@ impl Connection {
     /// `discard_closed`'s ensures read of the CRYPTO levels, the spaces, the phase, the measures and the log.
     proof fn lemma_one_rtt_retired(o: Connection, c: Connection)
         requires
+            !(o.phase_spec() is Open),
             c == (Connection { recv_1: c.recv_1, events: c.events, ..o }),
             c.recv_1.received_pns() == o.recv_1.received_pns(),
         ensures

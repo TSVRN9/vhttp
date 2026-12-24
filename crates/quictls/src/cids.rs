@@ -44,7 +44,7 @@ use quic::conn::{
     lemma_poll_reset, lemma_reset_routed, rand_cids, reset_inv, reset_kept, tokens_kept, v_cids_inv,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::conn::{lemma_fold_tokens, log_fresh, log_grown, route_fold, route_valid};
+use quic::conn::{lemma_fold_tokens, log_fresh, log_grown, peer_tp_stands, route_fold, route_valid};
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 use quic::payload::PacketKind;
@@ -159,6 +159,7 @@ proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
         b.cids == a.cids,
         b.hs.hs_dl == a.hs.hs_dl,
         b.hs.local_tp == a.hs.local_tp,
+        peer_tp_stands(a, b),
         b.v_out_log() == a.v_out_log(),
         b.v_crypto_kept(a),
         conn_close_kept(a, b),

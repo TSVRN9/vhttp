@@ -1165,6 +1165,13 @@ spec fn rec_after(r0: RecSpaces, r1: RecSpaces, k: PacketKind, n: u64, m: Multis
     &&& crate::recovery::spaces::epochs_kept(r0.view(), r1.view())
 }
 
+/// `sp` numbers the spaces apart.
+proof fn lemma_same_sp()
+    ensures
+        forall|j: PacketKind, k: PacketKind| #[trigger] sp(j) == #[trigger] sp(k) ==> j == k,
+{
+}
+
 /// `commit_record_b`'s work on `rs` alone (split for the rlimit): packet `p` of space `k` recorded as sent on `q` at
 /// `max(now, clock)`, which it returns, with its descriptors (D19); an owed probe of `k` is consumed (A.9), unless `p` is a
 /// path datagram's (`pd`), which is never a probe: the window's room holds it (§7).
@@ -1254,17 +1261,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         assert(rs.store(k).ents().len() > 0);
         assert(sents(rs.ld().steps) =~= sents(r0.ld().steps).push((k, crate::sent_store::rec_view(rs.store(k).ents().last().1))));
         assert(rs.view().cc.dom() =~= r0.view().cc.dom());
-        assert forall|j: PacketKind| #[trigger] rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
-            && rs.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
-            if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
-                assert(rs.store(j) == r0.store(j));
-            } else {
-                assert(j == k) by {
-                    match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                }
-            }
-        }
+        lemma_same_sp();
         assert(rec_after(r0, *rs, k, p@.pn, frame_pieces(p@.frames))) by { reveal(rec_after); }
     }
     t

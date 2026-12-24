@@ -4,6 +4,23 @@ use super::*;
 
 verus! {
 
+/// Frames none of which elicits an ACK give out no connection ID.
+proof fn lemma_quiet_ids(fs: Seq<Frame>, n: int)
+    requires
+        fs.len() <= n,
+        forall|i: int| 0 <= i < n ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(fs)[i])),
+    ensures
+        ids_of(frames_view(fs)) == Seq::<(u64, Seq<u8>)>::empty(),
+{
+    assert(no_new_id(frames_view(fs))) by {
+        assert forall|i: int| 0 <= i < fs.len() implies !(#[trigger] frames_view(fs)[i] is NewConnectionId) by {
+            assert(!ack_eliciting(spec_frame_type(frames_view(fs)[i])));
+        }
+    }
+    lemma_ids_none(frames_view(fs));
+    assert(ids_of(frames_view(fs)) =~= Seq::<(u64, Seq<u8>)>::empty());
+}
+
 /// No CRYPTO frame of `sf` from index `n` on.
 pub(super) open spec fn no_crypto_from(sf: Seq<SpecFrame>, n: int) -> bool {
     forall|i: int| n <= i < sf.len() ==> !(#[trigger] sf[i] is Crypto)
@@ -1627,7 +1644,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof { reveal(Connection::tx_frame); }
         proof {
             Connection::lemma_parts_facts(*old(self));
             Connection::lemma_streams_facts(*old(self));
@@ -1648,13 +1664,7 @@ impl Connection {
         }
         if !eliciting && !(head == 1 && self.ack_due(k, now)) {
             proof {
-                assert(no_new_id(frames_view(fs@))) by {
-                    assert forall|i: int| 0 <= i < fs@.len() implies !(#[trigger] frames_view(fs@)[i] is NewConnectionId) by {
-                        assert(!ack_eliciting(spec_frame_type(frames_view(fs@)[i])));
-                    }
-                }
-                lemma_ids_none(frames_view(fs@));
-                assert(ids_of(frames_view(fs@)) =~= Seq::<(u64, Seq<u8>)>::empty());
+                lemma_quiet_ids(fs@, head as int);
             }
             return None;
         }

@@ -1849,8 +1849,18 @@ proof fn lemma_sat_open_done(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand()),
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
+    lemma_sat_open_done_h3(w, p);
+    lemma_sat_open_done_h2(w, p);
+}
+
+/// The completion with `h3`.
+proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand()),
+{
     lemma_sat_only_path0(w.zp);
-    crate::conn::lemma_cids_inv_polled(w.zq);
     reveal(crate::api::recovery::burst_ok);
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::conn::conn_rec_kept);
@@ -1858,17 +1868,34 @@ proof fn lemma_sat_open_done(w: SatOpen, p: SatOpenParts)
     crate::conn::lemma_cids_inv_polled(w.zy);
     lemma_sat_crypto(w.zy);
     super::unfold::lemma_unfold_v_done_state(w.zy);
-    crate::conn::lemma_rec_kept_same(w.zq, w.zx);
     lemma_sat_crypto(w.zp);
-    lemma_sat_crypto(w.zq);
-    super::unfold::lemma_unfold_v_done_state(w.zq);
     super::unfold::lemma_unfold_v_done_state(w.zo);
-    super::unfold::lemma_unfold_v_done_state(w.zx);
-    lemma_sat_refl(w.zq, p.s0);
     lemma_sat_refl(w.zy, p.s0);
     assert(sat_h2()[1] != sat_h3()[1]);
     assert(crate::conn::ld_drops(sat_ld1(), sat_ldi(), PacketKind::Initial, true));
     assert(crate::conn::ld_drops(sat_ldi(), sat_ld2(), PacketKind::Handshake, true));
+}
+
+/// The completion with another protocol, which closes.
+proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
+{
+    lemma_sat_only_path0(w.zp);
+    crate::conn::lemma_cids_inv_polled(w.zq);
+    reveal(crate::api::recovery::burst_ok);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    crate::conn::lemma_rec_kept_same(w.zq, w.zx);
+    lemma_sat_crypto(w.zp);
+    lemma_sat_crypto(w.zq);
+    super::unfold::lemma_unfold_v_done_state(w.zq);
+    super::unfold::lemma_unfold_v_done_state(w.zx);
+    lemma_sat_refl(w.zq, p.s0);
+    assert(sat_h2()[1] != sat_h3()[1]);
 }
 
 /// The send of `sat_ping` before completion.

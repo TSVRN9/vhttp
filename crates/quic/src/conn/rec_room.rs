@@ -487,6 +487,10 @@ impl Connection {
             && n.tx_open()) by {
             assert(m.live(d.packets[i].kind) == o.live(d.packets[i].kind));
         }
+        assert forall|i: int| 0 <= i < d.packets.len() implies n.packet_said(o, #[trigger] d.packets[i]) by {
+            assert(n.packet_said(m, d.packets[i]));
+            super::tx_spec::lemma_retire_same(d.packets[i].frames, m.peer_cids, o.peer_cids);
+        }
     }
 
     /// `poll_transmit`'s postcondition, from the state after its free rounds back to its argument: a free round moves
