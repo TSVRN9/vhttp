@@ -96,6 +96,7 @@ pub mod ef_leaf;
 pub mod ef_end_call;
 pub mod ef_end_ret;
 pub mod ef_end_rets;
+pub mod ef_hit;
 pub mod ef_inline;
 pub mod ef_site;
 pub mod ef_life;

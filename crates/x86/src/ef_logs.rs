@@ -273,8 +273,21 @@ pub fn read(a: &mut Arena, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (
     requires old(a).wf(), old(a).has(at), facts_in(old(a).ns@, fs@), n_ok(n), log_in(old(a).ns@, log@),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(t) ==> final(a).has(t) && reads(old(a).ns@, fs@, log@, at, n, final(a).ns@, t),
 {
+    let ghost a0 = *a;
     let r = crate::ef_bare::log_bare(a, fs, log, at, n);
     proof { reveal(reads); }
+    if r.is_some() { return r; }
+    let ghost a1 = *a;
+    proof { crate::tv_mem::lemma_lmem_ext(a0, a1, rho0(), log@); }
+    let r = crate::ef_hit::hit(a, log, at, n);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| #[trigger] val(a1.ns@, q, at) == val(a0.ns@, q, at) && lmem(a1.ns@, q, log@) == lmem(a0.ns@, q, log@) by { lemma_ext_val(a0, a1, q, at); crate::tv_mem::lemma_lmem_ext(a0, a1, q, log@); }
+        if let Some(t) = r {
+            assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a0.ns@, q, at)] pin(q, lay, s0) && no_x(q.gs) && facts_ok(a0.ns@, q, fs@)
+                implies le_bytes(lmem(a0.ns@, q, log@), val(a0.ns@, q, at), n as nat) == val(a.ns@, q, t) by { assert(val(a1.ns@, q, at) == val(a0.ns@, q, at)); }
+        }
+    }
     r
 }
 
