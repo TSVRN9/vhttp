@@ -49,7 +49,8 @@ proof fn lemma_sent_step(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
         }),
 {
     reveal(led_next);
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
     let c = u->Transmit_slot;
     assert(old.slots.dom().contains(c));
     assert(r.0.who.dom().contains(c));

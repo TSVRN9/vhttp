@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::challenged::*;
 use crate::drawn::*;
 use crate::exact::*;
+use crate::h3_told::*;
 #[cfg(verus_keep_ghost)]
 use crate::draws::*;
 use crate::lives::*;

@@ -348,7 +348,7 @@ proof fn lemma_told_clock(old: SpecServer, e: Ev, new: SpecServer, w: World) -> 
 }
 
 /// Acts that received nothing, after others.
-proof fn lemma_idle_more(a: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_idle_more(a: Seq<Act>, xs: Seq<Act>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> !is_rx(#[trigger] xs[i]),
     ensures
@@ -1131,9 +1131,9 @@ proof fn lemma_told_dgram(old: SpecServer, u: Unit, new: SpecServer, w: World) -
         carried(w, w2),
         sends_new(old, new, w, w2),
         logs_same(old, new),
-        w2 == acts_next(old, u, new, w),
+        w2 == moved_next(old, u, new, w),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     let at = choose|at: (int, int)| #[trigger] drew_at(old.hist, u, at);
     lemma_drew_tls(old.hist, u, at, rnd);
@@ -1157,9 +1157,9 @@ proof fn lemma_told_timer(old: SpecServer, u: Unit, new: SpecServer, w: World) -
         carried(w, w2),
         sends_new(old, new, w, w2),
         logs_same(old, new),
-        w2 == acts_next(old, u, new, w),
+        w2 == moved_next(old, u, new, w),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     let (now, rnd) = (u->Timer_now, u->Timer_rnd);
     let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
         old.timers.contains_key(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
@@ -1185,9 +1185,9 @@ proof fn lemma_told_pumped(old: SpecServer, u: Unit, new: SpecServer, w: World) 
         carried(w, w2),
         sends_new(old, new, w, w2),
         logs_same(old, new),
-        w2 == acts_next(old, u, new, w),
+        w2 == moved_next(old, u, new, w),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     let (now, rnd) = (u->Pump_now, u->Pump_rnd);
     let (c0, ev0, prog0) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
         old.backlog.contains(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
@@ -1216,9 +1216,9 @@ proof fn lemma_told_called(old: SpecServer, u: Unit, new: SpecServer, w: World) 
         carried(w, w2),
         sends_new(old, new, w, w2),
         logs_same(old, new),
-        w2 == acts_next(old, u, new, w),
+        w2 == moved_next(old, u, new, w),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     match u {
         Unit::Slot { c } => if new.slots.contains_key(c) {
             lemma_call_sent(old.slots[c].q, new.slots[c].q);
@@ -1237,9 +1237,9 @@ proof fn lemma_told_called(old: SpecServer, u: Unit, new: SpecServer, w: World) 
     }
 }
 
-/// One unit.
+/// One unit, before what HTTP/3 read and answered (`h3_told.rs`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World) -> (w2: World)
+pub proof fn lemma_told_moved(old: SpecServer, u: Unit, new: SpecServer, w: World) -> (w2: World)
     requires
         sends_told(old, w),
         unit_ok(old, u, new),
@@ -1252,9 +1252,9 @@ pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
         sends_new(old, new, w, w2),
         u is Transmit || logs_same(old, new),
         u matches Unit::Transmit { slot, .. } ==> acts_sent(old, slot, new, w, w2),
-        w2 == acts_next(old, u, new, w),
+        w2 == moved_next(old, u, new, w),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     match u {
         Unit::Datagram { .. } => lemma_told_dgram(old, u, new, w),
         Unit::Timer { .. } => lemma_told_timer(old, u, new, w),

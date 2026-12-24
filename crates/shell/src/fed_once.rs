@@ -178,10 +178,10 @@ proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, w: World)
         world_ok(old, w),
         unit_ok(old, u, new),
     ensures
-        u is Datagram || u is Pump ==> one_fed(w.ls, acts_next(old, u, new, w).ls, draw_ix(old.hist)) || none_fed(w.ls, acts_next(old, u, new, w).ls),
-        !(u is Datagram || u is Pump) ==> none_fed(w.ls, acts_next(old, u, new, w).ls),
+        u is Datagram || u is Pump ==> one_fed(w.ls, moved_next(old, u, new, w).ls, draw_ix(old.hist)) || none_fed(w.ls, moved_next(old, u, new, w).ls),
+        !(u is Datagram || u is Pump) ==> none_fed(w.ls, moved_next(old, u, new, w).ls),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     let r = draw_ix(old.hist);
     assert forall|c: ConnId| old.slots.contains_key(c) implies w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len() by {
         assert(old.slots.dom().contains(c));
@@ -288,6 +288,24 @@ proof fn lemma_unfed_on(a: Seq<Life>, b: Seq<Life>, hi: int, top: int)
     }
 }
 
+/// What HTTP/3 read and answered called no TLS.
+proof fn lemma_said_fed(old: SpecServer, u: Unit, new: SpecServer, w: World)
+    ensures
+        none_fed(moved_next(old, u, new, w).ls, acts_next(old, u, new, w).ls),
+{
+    crate::h3_told::lemma_moved(old, u, new, w);
+    let (a, b) = (moved_next(old, u, new, w).ls, acts_next(old, u, new, w).ls);
+    assert forall|j: int, i: int| #![trigger b[j].acts[i]] 0 <= j < b.len() && 0 <= i < b[j].acts.len() implies !(b[j].acts[i] is Tls)
+        || a[j].acts.contains(b[j].acts[i]) by {
+        assert(crate::h3_told::said_on(a[j], b[j]));
+        if i < a[j].acts.len() {
+            assert(b[j].acts[i] == a[j].acts[i]);
+        } else {
+            assert(crate::h3_told::is_said(b[j].acts[i]));
+        }
+    }
+}
+
 /// The ghosts beside the acts are no acts.
 proof fn lemma_same_acts(a: Seq<Life>, b: Seq<Life>, hi: int)
     requires
@@ -324,17 +342,19 @@ pub proof fn lemma_fed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         lemma_place_of(run, units, i);
         let (old, u, new, r) = (run[i], units[i], run[k], led_of(run, units, i));
         let (hi, top) = (drawn_to(run, units, i), drawn_to(run, units, k));
-        let w2 = acts_next(old, u, new, r.0);
+        let (m, w2) = (moved_next(old, u, new, r.0), acts_next(old, u, new, r.0));
         lemma_unit_fed(old, u, new, r.0);
-        if (u is Datagram || u is Pump) && one_fed(r.0.ls, w2.ls, draw_ix(old.hist)) {
+        if (u is Datagram || u is Pump) && one_fed(r.0.ls, m.ls, draw_ix(old.hist)) {
             let p = place_of(run, units, i);
             crate::taken::lemma_prefix(h, cfg, run, units, i);
             lemma_turn_at(old.hist, u, p);
             lemma_draw_ix(old.hist, p.0);
-            lemma_fed_on(r.0.ls, w2.ls, p.0, hi);
+            lemma_fed_on(r.0.ls, m.ls, p.0, hi);
         } else {
-            lemma_unfed_on(r.0.ls, w2.ls, hi, top);
+            lemma_unfed_on(r.0.ls, m.ls, hi, top);
         }
+        lemma_said_fed(old, u, new, r.0);
+        lemma_unfed_on(m.ls, w2.ls, top, top);
         reveal(led_next);
         lemma_same_acts(w2.ls, led_of(run, units, k).0.ls, top);
     }

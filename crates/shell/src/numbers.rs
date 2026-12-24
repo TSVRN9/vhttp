@@ -238,9 +238,9 @@ proof fn lemma_unit_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
         unit_ok(old, u, new),
         !(u is Transmit),
     ensures
-        none_sent(w.ls, acts_next(old, u, new, w).ls),
+        none_sent(w.ls, moved_next(old, u, new, w).ls),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     let (n, r) = (old.hist.len() as int, draw_ix(old.hist));
     assert forall|c: ConnId| old.slots.contains_key(c) implies w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len() by {
         assert(old.slots.dom().contains(c));
@@ -323,7 +323,8 @@ proof fn lemma_transmit_rises(old: SpecServer, u: Unit, new: SpecServer, w: Worl
     ensures
         lives_rise(acts_next(old, u, new, w).ls),
 {
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    reveal(moved_next);
     let c = u->Transmit_slot;
     lemma_slot_rises(old, c, u->Transmit_now, new);
     assert(w.who.contains_key(c)) by {
@@ -354,6 +355,11 @@ pub proof fn lemma_rise_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             lemma_transmit_rises(old, u, new, w);
         } else {
             lemma_unit_silent(old, u, new, w);
+            crate::h3_told::lemma_moved(old, u, new, w);
+            let m = moved_next(old, u, new, w);
+            assert forall|j: int| 0 <= j < w2.ls.len() implies sents((#[trigger] w2.ls[j]).acts) == sents(m.ls[j].acts) by {
+                crate::h3_told::lemma_said_sents(m.ls[j], w2.ls[j]);
+            }
             assert(all_rise(Seq::<Seq<SpecOutPacket>>::empty())) by {
                 reveal(all_rise);
             }
