@@ -22,7 +22,7 @@ use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::{
     lemma_unfold_v_crypto_kept, lemma_unfold_v_crypto_kept_bg, lemma_unfold_v_crypto_kept_g, lemma_unfold_v_hs_dl_spec,
-    lemma_unfold_v_live, lemma_unfold_v_written_same, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out,
+    lemma_unfold_v_live, lemma_unfold_v_pns_same, lemma_unfold_v_written_same, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out,
     lemma_unfold_v_out_log, lemma_unfold_v_tls_out, lemma_unfold_v_updates_spec,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -38,7 +38,7 @@ use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{
-    adds_of, cids_kept, cids_same, conn_cids_by, conn_cids_ran, conn_close_kept, conn_issued_by, conn_rx_ended, lemma_adds_at,
+    adds_of, cids_kept, cids_same, conn_cids_by, conn_cids_ran, conn_close_kept, conn_issued_by, conn_rx_ended, first_same, lemma_adds_at,
     lemma_adds_exists,
     lemma_adds_in, lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_reset, lemma_cids_by_trans, lemma_cids_ran_trans,
     lemma_poll_reset, lemma_reset_routed, rand_cids, reset_inv, reset_kept, tokens_kept, v_cids_inv,
@@ -171,6 +171,7 @@ proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     lemma_unfold_v_crypto_kept_g(b, a, 0);
     lemma_unfold_v_crypto_kept_bg(b, a, None, 0);
     lemma_unfold_v_written_same(b, a);
+    lemma_unfold_v_pns_same(b, a);
     lemma_unfold_v_tls_out(a);
     lemma_unfold_v_tls_out(b);
     lemma_unfold_v_out_log(a);
@@ -376,6 +377,10 @@ proof fn lemma_sent_cids(o: SpecH3Server, n: SpecH3Server, now: u64, dg: Option<
         lemma_log_push(a.out_log, a.tls_out, dg->Some_0);
     }
     assert(tokens_kept(a, b));
+    assert(first_same(a, b)) by {
+        lemma_unfold_v_crypto_kept(b, a);
+        lemma_unfold_v_pns_same(b, a);
+    }
     assert(cids_same(a, b));
 }
 
@@ -867,13 +872,14 @@ pub proof fn lemma_issued_token(v: SpecQuicServer, key: Seq<u8>, i: int)
     reveal(tokens_of_key);
 }
 
-/// A connection ID `x` the connection has issued is routed to it, once its polls took fresh logs and no `Add` waits.
+/// A connection ID `x` the connection has issued is routed to it, and the client's first while that is in use, once its polls took fresh
+/// logs and no `Add` waits.
 pub proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>)
     requires
         qs_resets_with(v, key),
         qs_clean(v),
         no_adds(qlog(v)),
-        qs_issued(v).contains(x),
+        qs_issued(v).contains(x) || quic::conn::first_used(v.h3s.conn) && x == v.h3s.conn.hs.ids@.odcid,
     ensures
         qs_routed(v).contains(x),
 {

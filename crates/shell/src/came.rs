@@ -97,7 +97,7 @@ pub proof fn lemma_turn_at(h: Seq<Ev>, u: Unit, at: (int, int))
 
 // ---- clocks --------------------------------------------------------------------------------------------------------------
 
-proof fn lemma_tick_same(h: Seq<Ev>, h2: Seq<Ev>, at: int)
+pub proof fn lemma_tick_same(h: Seq<Ev>, h2: Seq<Ev>, at: int)
     requires
         h.is_prefix_of(h2),
         at < h.len(),
