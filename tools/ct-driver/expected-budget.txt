@@ -436,6 +436,7 @@ none quic::conn::rx::<impl quic::conn::Connection>::on_counted_open_b Unsupporte
 none quic::conn::rx::<impl quic::conn::Connection>::on_counted_pkts_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_datagram_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_datagram_body_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::on_frame_app_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frame_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frame_rec_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frames_b Unsupported
