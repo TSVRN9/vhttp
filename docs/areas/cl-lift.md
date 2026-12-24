@@ -14,13 +14,16 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `one_clock` | T1 | proved | `master_proof.rs` |
 | `draws_apart`: `rand_apart` of every two lives, the draws given to TLS too | T2 | proved | `lifted.rs`, `fed_once.rs` |
 | `sents_for`: every datagram sent has its cause | B11 | proved | `lifted::lemma_lift_sent`, `named.rs` |
+| `reads_heard`, `replies_owed` of each life: what HTTP/3 read, and the response owed to it (were only in `act_ok`) | A1, A3 | proved | `h3_run.rs`, `owed.rs` |
+| `crypto_given`, `crypto_said` of each life: TLS's calls and the CRYPTO frames sent (were only in `act_ok`) | C1, C3 | proved | `fed.rs`, `spoken.rs` |
+| `params_told` of each life: the transport parameters | C4 | proved | `sourced.rs` |
 | `life_ok` of each life | A to E | **open** | below |
 | `ids_apart` of every two lives | T2 | **open** | below |
 | `moves` | E6 | **open** | below |
 | `received_ok` | E4 | **open** | below |
 | `retry_first` | B11 | **open** | below |
 
-Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`, `retry_first`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Twelve are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`, `retry_first`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
@@ -32,11 +35,12 @@ Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`,
 - **D3** (`sent_allowed`, after a close only the close): the run says it from the view on that the connection had ended (`sends_close`); the acts know of a close by its frame. Needs of quic, in
   `conn_step_poll_transmit`: a datagram polled from an Open connection has no CONNECTION_CLOSE frame. P3 (`only_close`) speaks of Closing alone. With it, `closed_by_us(acts) is Some` gives a connection that ended.
 - **D1, D2** (`close_ok`, `ending`): `closes_said` and `frame_must` are over the connection's log. Needs that log's packets as the acts' (`acts_heard` has it), and
-  for the reasons that are not frames (HTTP/3, TLS) the folds `h3_seen` and `tls` of the acts as the connection's state: `tls` is (`ran::tls_at`, cl-tlsens), `h3_seen` not yet.
+  for the reasons that are not frames (HTTP/3, TLS) the folds `h3_seen` and `tls` of the acts as the connection's state: `tls` is (`ran::tls_at`, cl-tlsens), and `h3_seen` (`h3_run::lemma_seen_run`, cl-fed).
 - **B2** (`wire`): a `Sent` act has no generations yet (`gens` is empty, `cl-exact`), and `wire` of it is false until it has. Needs of quictls: `transmit_step` to name the generation each packet was
   sealed under. `ran_ok` it has (cl-tlsens). The history's bytes are the logged packets' (`acts_logged`).
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
-- **E2** (`Duty::Reply`), **E6** (`moves`): need `h3_seen` of the acts as HTTP/3's state, as D2 does; `moves` counts turns by the acts' ticks (`life_timed`), and `no_wait_over` by the units.
+- **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.
+- **E6** (`moves`): needs `h3_seen` of the acts as HTTP/3's state (there now), as D2 does; it counts turns by the acts' ticks (`life_timed`), and `no_wait_over` by the units.
 - **E4** (`received_ok`): `all_came` gives that each act was in time. Needs of quic: a packet dropped as a duplicate is one that its space's record holds.
 - **`tokens_ok`**, second half (one token, one ID): not provable of a MAC as a spec fn; it is an assumption about HMAC or it goes.
 

@@ -179,3 +179,10 @@ rlimit before and after. Say what you did not measure.
 hides; bundle what is passed on in opaque predicates (`stepped`, `worlds_on`), and state the step for one slot's two views `p`, `q`
 (`went_on(p, q)`, `stood_still(p, q)`) with no `SpecServer` in it. `shell::h3_run`: four lemmas over 150% and two over 125% to none
 above 20%, the module from 167 s to 25 s (dev, seed 0).
+
+**One step of one connection as an opaque fact, and one lemma that gives it.** When: an induction over the run whose cases each reveal the step fn, the invariant and the account. Move: an opaque `known(h, cfg, l, q)` (a view and its
+life) and an opaque `step_known(old, u, new, w, g)`, both ensured by one lemma over the run; the clause's own lemmas reveal those two alone. `shell::owed`: three lemmas from 150% to under 50% (dev, seed 0); the next
+clauses, `shell::sourced` and `shell::spoken`, took them as they are and stayed under 20% and 36%. Not measured: the other seeds.
+
+**A clause under a `match` over acts: a lemma for one act of one kind.** `shell::spoken::lemma_lift_given` 150% with two `hide`s and a `forall` over all kinds; with the act's kind in a helper's requires (`lemma_given_at`), none
+above 15% (dev, seed 0).
