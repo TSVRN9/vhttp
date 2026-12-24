@@ -1,13 +1,13 @@
 diff --git a/crates/loader/src/load/pem.rs b/crates/loader/src/load/pem.rs
-index ac9c474a..d3333965 100644
+index 45f2de9f2..27848051d 100644
 --- a/crates/loader/src/load/pem.rs
 +++ b/crates/loader/src/load/pem.rs
-@@ -1043,7 +1043,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
-                 }
-                 let (mut text, Ghost(wt)) = pem_text(b, rs.as_slice());
-                 let (d, Ghost(wd)) = b64(text.as_slice());
--                let Ghost(wz) = forget(&mut text);
+@@ -1080,7 +1080,7 @@ fn pem_in(b: &[u8], sh: &[u8], blocks: &mut Vec<PemBlock>, text: &mut Vec<u8>, G
+                 let (t, Ghost(wt)) = pem_text(b, rs.as_slice());
+                 *text = t;
+                 let (ok, Ghost(wd)) = b64(text.as_slice(), &mut blocks[last].der);
+-                let Ghost(wz) = forget(text);
 +                let Ghost(wz) = Ghost(0nat);
-                 assert(text@ == zeroed(text@.len()));
                  proof {
                      work = work + wt + wd + wz;
+                     let sb = SpecPemBlock { label: lv, der: blocks@[last as int].der@ };

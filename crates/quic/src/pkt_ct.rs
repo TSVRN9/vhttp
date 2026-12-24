@@ -10,6 +10,7 @@ use crypto::aes::*;
 use crypto::bytes::*;
 use crypto::gcm::*;
 use crypto::gcm_sel::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -509,6 +510,28 @@ pub open spec fn selected(code: u8, cur: SpecKeys, next: SpecKeys, prev: SpecKey
     SpecKeys { key: k.key, iv: k.iv, hp: cur.hp }
 }
 
+/// `open_ct` with keys that are a copy: opened or not, the copy is zeroed (tr-43).
+#[ct::secret(k)] #[ct::public(pkt, o, largest)]
+fn open_wiped(pkt: &[u8], o: usize, k: &mut PacketKeys, largest: Option<u64>) -> (r: (Option<(u64, u8, Vec<u8>)>, Ghost<nat>))
+    requires
+        o >= 1,
+        o + 20 <= pkt@.len() <= MAX_UDP_PAYLOAD,
+        largest matches Some(l) ==> l < PN_MAX,
+    ensures
+        final(k)@ == (SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }),
+        match rfc_open_ct(pkt@, o as nat, old(k)@, largest) {
+            None => r.0 is None,
+            Some((pn, b0, pt)) => r.0 matches Some((p, b, v)) && p == pn && b == b0 && v@ == pt + zeros(
+                (spec_pn_len(b0) - 1) as nat,
+            ),
+        },
+        r.1@ <= c_open_ct(pkt@.len()),
+{
+    let r = open_ct(pkt, o, k, largest);
+    k.wipe();
+    r
+}
+
 /// RFC 9001 §6.3, §6.5, §9.5 on receipt under a key phase (a CT root): `select_ct`, then `open_ct` with the keys it chose.
 /// Which keys those are comes out with an authentic packet alone; of any other there is only that it failed.
 #[verifier::spinoff_prover]
@@ -551,8 +574,7 @@ pub fn open_sel_ct(
     hide(rfc_open_ct);
     hide(rfc_decode_pn);
     let (code, mut k, Ghost(ws)) = select_ct(pkt, o, largest, cur, next, prev, has_prev, phase, first, has_first);
-    let (r, Ghost(w)) = open_ct(pkt, o, &k, largest);
-    k.wipe();
+    let (r, Ghost(w)) = open_wiped(pkt, o, &mut k, largest);
     match r {
         None => (None, Ghost(ws + w)),
         Some((pn, b0, v)) => (Some((pn, b0, v, code)), Ghost(ws + w)),
