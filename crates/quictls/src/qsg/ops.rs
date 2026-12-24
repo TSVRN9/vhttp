@@ -283,7 +283,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// The key update when due and permitted (RFC 9001 §6.1, §6.5; `qs_initiate`) of `v0`, the state `transmit` was
-    /// called in: `(confirmed, acked, pto)` are its `kp_inputs`, and nothing since has moved the key phase. `m0` is the state
+    /// called in: `(confirmed, acked, pto)` are its `kp_inputs`, confirmed only while it is open, and nothing since has moved the key phase. `m0` is the state
     /// before the poll: the log of what was sent already holds the datagram polled, which this update comes before.
     #[verifier::spinoff_prover]
     fn initiate_kp(
@@ -302,7 +302,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             with_kp(m0, v0) == m0,
             m0.keys == v0.keys,
             inputs == (
-                v0.h3s.conn.v_live(PacketKind::OneRtt),
+                v0.h3s.conn.v_live(PacketKind::OneRtt) && v0.h3s.conn.v_phase_spec() is Open,
                 v0.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked,
                 v0.h3s.conn.v_pto_spec(),
             ),
@@ -329,7 +329,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 let did = k.initiate(&nn, confirmed, acked, now, pto, Tracked(b));
                 proof {
                     quic::key_phase::KeyPhase::lemma_wf(&k);
-                    assert(did == (ku_due(k0) && qs_may(v0, k0, now)));
+                    assert(did == (v0.h3s.conn.v_phase_spec() is Open && ku_due(k0) && qs_may(v0, k0, now)));
                 }
                 self.kp = Some(k);
             },
@@ -376,7 +376,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             with_kp(m0, v0) == m0,
             m0.keys == v0.keys,
             inputs == (
-                v0.h3s.conn.v_live(PacketKind::OneRtt),
+                v0.h3s.conn.v_live(PacketKind::OneRtt) && v0.h3s.conn.v_phase_spec() is Open,
                 v0.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked,
                 v0.h3s.conn.v_pto_spec(),
             ),
@@ -475,7 +475,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             with_kp(old(self).view(), v0) == old(self).view(),
             old(self).view().keys == v0.keys,
             inputs == (
-                v0.h3s.conn.v_live(PacketKind::OneRtt),
+                v0.h3s.conn.v_live(PacketKind::OneRtt) && v0.h3s.conn.v_phase_spec() is Open,
                 v0.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked,
                 v0.h3s.conn.v_pto_spec(),
             ),
@@ -549,7 +549,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_dgram_le(self.s.mem_len());
         }
-        let inputs = self.s.kp_inputs(Tracked(b));
+        let (live, acked, pto) = self.s.kp_inputs(Tracked(b));
+        // A connection that is over updates no more (docs/rca/2026-12-24-update-after-the-end.md).
+        let ph = self.s.phase(Tracked(b));
+        let inputs = (live && matches!(ph, Phase::Open), acked, pto);
         self.aead_close(now, Tracked(b));
         let ghost m0 = self.view();
         proof {

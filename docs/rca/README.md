@@ -130,3 +130,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-clauses-that-left-room.md`: clauses of the master statement that a bad server could meet, found by the audit of cl-witness; each has a critic lemma (C6).
 - `2026-12-24-logged-not-sent.md`: quic logs a Handshake close for which there are no keys yet, and quictls sends the datagram without it: the log has a packet that was never sent (open; quic).
 - `2026-12-24-complete-but-not-told.md`: a close between TLS's completion and the connection's went out under Handshake keys that had to be gone; the invariant had said so only while Open, and two tests had pinned the wrong level (C12).
+- `2026-12-24-update-after-the-end.md`: a connection that was over could begin a key update on an ACK from the packet that ended it; `qs_initiate` now asks for an open connection (C12).

@@ -100,7 +100,7 @@ pub open spec fn x_update() -> nat {
 
 /// `transmit`'s charge up to the poll: the key update's inputs, and AEAD_LIMIT_REACHED.
 pub open spec fn x_pre() -> nat {
-    k_h3s() + super::receive::x_aead()
+    2 * k_h3s() + super::receive::x_aead()
 }
 
 /// `seal`'s charge: `H3ServerApi::transmit`, the key update, the protection and the key sync.

@@ -332,9 +332,11 @@ pub open spec fn qs_aead_close(old: SpecQuicServer, new: SpecQuicServer, now: u6
 //# for the selected AEAD permits.
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
 //# An endpoint MUST initiate a key update (Section 6) prior to exceeding any limit set for the AEAD that is in use.
-/// Our key update when due and permitted (`KeyPhaseApi::initiate`; ruling CONN-IF2-R2), the secrets one phase on.
+/// Our key update when due and permitted (`KeyPhaseApi::initiate`; ruling CONN-IF2-R2), the secrets one phase on. Only an open
+/// connection updates: the packet that ends one is not processed, so no acknowledgment in it permits an update (§6.1), and a
+/// connection that is over has only its close to send, which past the limit is not sealed (§6.6).
 pub open spec fn qs_initiate(v: SpecQuicServer, now: u64) -> SpecQuicServer {
-    if v.kp is Some && ku_due(v.kp->Some_0) && qs_may(v, v.kp->Some_0, now) {
+    if v.h3s.conn.v_phase_spec() is Open && v.kp is Some && ku_due(v.kp->Some_0) && qs_may(v, v.kp->Some_0, now) {
         SpecQuicServer {
             kp: Some(rotated(v.kp->Some_0, qs_nn(v), now, v.h3s.conn.v_pto_spec())),
             sec: Some(sec_next(v.sec->Some_0)),
