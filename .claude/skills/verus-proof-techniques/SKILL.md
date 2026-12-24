@@ -156,6 +156,12 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     for the module, each under 25% (dev, seed 0).
     A lemma that only joins a predicate's conjuncts wants no `hide` (move 14 again): `critic::alert::lemma_accounts_made` ran out with six, under 20% with none.
 
+66. **An induction over the run that must not see the run.** When: the step of an induction calls four lemmas over `server_ok_run` and then a step lemma with a long `requires`. Move: one
+    `#[verifier::opaque]` spec of what the run says of one unit (`shell::credit::step_of`), one lemma that proves it, one that uses it: `lemma_within_upto` 115% of the cap to under 17% (dev, seed 0).
+    `hide(run_ok)` there had not been enough. `step_of` serves every such induction (`causes`, `id_nums`).
+67. **A critic lemma from `act_ok` to one arm of `frame_ok`: two lemmas.** `packet_allowed` and the arm unfolded in one body ran out (150%) in `critic::causes` and `critic::id_nums`;
+    with "`frame_ok` and the frame's kind give the named clause" in a lemma of its own, 5% (dev, seed 0).
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
