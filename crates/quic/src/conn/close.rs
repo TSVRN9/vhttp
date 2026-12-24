@@ -508,6 +508,9 @@ impl Connection {
                         m == pto_max(v, ids.take(i as int), mad),
                     decreases n - i,
                 {
+                    assert(self.paths.wf()) by {
+                        reveal(parts::wf_parts);
+                    }
                     let q = slot_of(self.paths.id_at(i));
                     proof {
                         assert(ids[i as int] == q);
@@ -704,7 +707,7 @@ impl Connection {
                 self.ctx_i.retire_b(Tracked(bud));
                 self.recv_i.restart(k);
                 let ghost l0 = self.cid_updates@;
-                self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+                self.cid_updates.push(CidUpdate::Remove(exact_copy(self.ids.odcid())));
                 proof {
                     lemma_adds_push(l0, self.cid_updates@.last());
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);

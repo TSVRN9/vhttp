@@ -2,9 +2,9 @@
 //! the IDs fixed by the client's first Initial, our transport parameters (which carry them),
 //! the check of the client's, address validation tokens (§8.1.3) and ALPN (§7). Sans-IO.
 use vstd::prelude::*;
-use vstd::slice::slice_to_vec;
 use wire::varint::*;
 
+use crate::mem::exact_copy;
 use crate::cid::*;
 use crate::codes::*;
 use crate::payload::*;
@@ -287,7 +287,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
     if dcid.len() < 8 || dcid.len() > MAX_CID_LEN || scid.len() > MAX_CID_LEN {
         return None;
     }
-    Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(scid), local_scid })
+    Some(HandshakeIds { odcid: exact_copy(dcid), client_scid: exact_copy(scid), local_scid })
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
@@ -403,8 +403,8 @@ impl HandshakeIds {
             local_tp_ok(tp@) ==> server_tp_wf(r@) && local_tp_ok(r@),
     {
         let (odcid, retry) = match &tp.original_destination_connection_id {
-            Some(o) => (slice_to_vec(o.as_slice()), Some(slice_to_vec(self.odcid.as_slice()))),
-            None => (slice_to_vec(self.odcid.as_slice()), None),
+            Some(o) => (exact_copy(o.as_slice()), Some(exact_copy(self.odcid.as_slice()))),
+            None => (exact_copy(self.odcid.as_slice()), None),
         };
         TransportParams {
             original_destination_connection_id: Some(odcid),
@@ -421,7 +421,7 @@ impl HandshakeIds {
             max_ack_delay: tp.max_ack_delay,
             disable_active_migration: tp.disable_active_migration,
             active_connection_id_limit: tp.active_connection_id_limit,
-            initial_source_connection_id: Some(slice_to_vec(self.local_scid.as_slice())),
+            initial_source_connection_id: Some(exact_copy(self.local_scid.as_slice())),
             retry_source_connection_id: retry,
         }
     }

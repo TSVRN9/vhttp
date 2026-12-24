@@ -561,7 +561,7 @@ impl Connection {
             let ghost lc0 = self.local_cids;
             proof { self.local_cids.lemma_wf(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
-                self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
+                self.cid_updates.push(CidUpdate::Add(exact_copy(slice_subrange(s, 0, 8))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {

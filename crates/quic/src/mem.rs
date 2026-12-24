@@ -84,8 +84,18 @@ pub proof fn lemma_chunk_bytes_skip(s: Seq<(u64, CapVec<u8>)>, n: int)
     lemma_chunk_bytes_cat(s.take(n), s.skip(n));
 }
 
+/// A copy of `s` in a buffer made at its length, so that its length is what it takes; `slice_to_vec` promises at least that.
+pub fn exact_copy(s: &[u8]) -> (r: Vec<u8>)
+    ensures
+        r@ == s@,
+{
+    let mut r = vec![0u8; s.len()];
+    r.as_mut_slice().copy_from_slice(s);
+    r
+}
+
 } // verus!
 
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<CapVec<u8>>>() <= CHUNK_NODE_BYTES);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<u64>>() <= U64_NODE_BYTES);
-const _: () = assert!(core::mem::size_of::<Option<u64>>() <= U64_SLOT_BYTES);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<u64>>() <= U64_SLOT_BYTES);

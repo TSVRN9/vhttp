@@ -10,6 +10,7 @@ use vstd::prelude::*;
 use wire::varint::*;
 
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 
 use crate::cid::index_of_u64;
 use crate::smallq::SmallQ;
@@ -39,13 +40,15 @@ spec fn joined(out: Seq<(u64, u64)>, a: u64, b: u64, x: u64) -> bool {
 
 /// Each list is allocated once at its cap (`retire` and `prune` rebuild `gone` at its cap), so none grows.
 pub struct EvictedCids {
-    gone: Vec<(u64, u64)>,
+    gone: CapVec<(u64, u64)>,
     pending: SmallQ<u64>,
-    unacked: Vec<u64>,
+    unacked: CapVec<u64>,
 }
 
 impl EvictedCids {
     pub closed spec fn wf(&self) -> bool {
+        &&& self.gone.wf() && self.gone.cap() == EVICT_GONE_CAP
+        &&& self.unacked.wf() && self.unacked.cap() == EVICT_RETIRE_CAP
         &&& self.pending.wf()
         &&& self.pending.cap_spec() == EVICT_RETIRE_CAP + 1
         &&& self.pending@.len() + self.unacked@.len() <= EVICT_RETIRE_CAP
@@ -78,10 +81,10 @@ impl EvictedCids {
         self.owed() < EVICT_RETIRE_CAP && self.gone@.len() < EVICT_GONE_CAP
     }
 
-    /// The heap bytes held, a term per buffer (no `..`): the ring at its capacity, and the two lists as reserved (`new`).
+    /// The heap bytes held, a term per buffer (no `..`): each at its capacity.
     pub closed spec fn heap_bytes(&self) -> nat {
-        let EvictedCids { gone: _gone, pending, unacked: _unacked } = *self;
-        16 * (EVICT_GONE_CAP as nat) + (crate::mem::U64_SLOT_BYTES as nat) * pending.cap_spec() + 8 * (EVICT_RETIRE_CAP as nat)
+        let EvictedCids { gone, pending, unacked } = *self;
+        16 * gone.cap() + (crate::mem::U64_SLOT_BYTES as nat) * pending.cap_spec() + 8 * unacked.cap()
     }
 
     pub proof fn lemma_wf(&self)
@@ -118,9 +121,9 @@ impl EvictedCids {
             forall|s: u64| !#[trigger] r.gone_spec(s),
     {
         EvictedCids {
-            gone: Vec::with_capacity(EVICT_GONE_CAP),
+            gone: CapVec::new(EVICT_GONE_CAP),
             pending: SmallQ::new(EVICT_RETIRE_CAP + 1),
-            unacked: Vec::with_capacity(EVICT_RETIRE_CAP),
+            unacked: CapVec::new(EVICT_RETIRE_CAP),
         }
     }
 
@@ -144,6 +147,7 @@ impl EvictedCids {
         let mut i: usize = 0;
         while i < self.gone.len()
             invariant
+                self.gone.wf(),
                 self.gone@.len() <= EVICT_GONE_CAP,
                 old(bud).n() >= EVICT_GONE_CAP as nat,
                 old(bud).n() - bud.n() == i,
@@ -152,7 +156,7 @@ impl EvictedCids {
             decreases self.gone@.len() - i,
         {
             tick(Tracked(bud), 1);
-            if self.gone[i].0 <= s && s < self.gone[i].1 {
+            if self.gone.index(i).0 <= s && s < self.gone.index(i).1 {
                 assert(self.gone@[i as int].0 <= s);
                 return true;
             }
@@ -178,24 +182,30 @@ impl EvictedCids {
     {
         let ghost g0 = self.gone@;
         tick(Tracked(bud), EVICT_GONE_CAP as u64 + 3);
-        let mut out: Vec<(u64, u64)> = Vec::with_capacity(EVICT_GONE_CAP);
+        // The ranges kept so far are the first `w`.
+        let n = self.gone.len();
+        let mut w: usize = 0;
         let mut a = s;
         let mut b = s + 1;
         let mut i: usize = 0;
-        while i < self.gone.len()
+        while i < n
             invariant
-                *self == *old(self),
-                g0 == self.gone@,
-                self.wf(),
-                i <= g0.len(),
-                out@.len() <= i,
+                self.pending == old(self).pending,
+                self.unacked == old(self).unacked,
+                self.gone.wf() && self.gone.cap() == EVICT_GONE_CAP,
+                old(self).wf(),
+                g0 == old(self).gone@,
+                n == g0.len(),
+                self.gone@.len() == n,
+                w <= i <= n,
+                forall|j: int| i <= j < n ==> #[trigger] self.gone@[j] == g0[j],
                 a <= s < b <= VARINT_MAX + 1,
-                forall|j: int| 0 <= j < out@.len() ==> (#[trigger] out@[j]).0 < out@[j].1 <= VARINT_MAX + 1,
-                forall|x: u64| #[trigger] joined(out@, a, b, x) == (in_ranges(g0.take(i as int), x) || x == s),
+                forall|j: int| 0 <= j < w ==> (#[trigger] self.gone@[j]).0 < self.gone@[j].1 <= VARINT_MAX + 1,
+                forall|x: u64| #[trigger] joined(self.gone@.take(w as int), a, b, x) == (in_ranges(g0.take(i as int), x) || x == s),
             decreases g0.len() - i,
         {
-            let r = self.gone[i];
-            let ghost (o0, a0, b0) = (out@, a, b);
+            let r = *self.gone.index(i);
+            let ghost (o0, a0, b0) = (self.gone@.take(w as int), a, b);
             if r.1 == s {
                 if r.0 < a {
                     a = r.0;
@@ -205,13 +215,15 @@ impl EvictedCids {
                     b = r.1;
                 }
             } else {
-                out.push(r);
+                self.gone.set(w, r);
+                w += 1;
+                assert(self.gone@.take(w as int) =~= o0.push(r));
             }
             proof {
                 lemma_push(g0.take(i as int), r);
                 assert(g0.take(i + 1) =~= g0.take(i as int).push(r));
                 lemma_push(o0, r);
-                assert forall|x: u64| #[trigger] joined(out@, a, b, x) == (in_ranges(g0.take(i + 1), x) || x == s) by {
+                assert forall|x: u64| #[trigger] joined(self.gone@.take(w as int), a, b, x) == (in_ranges(g0.take(i + 1), x) || x == s) by {
                     assert(joined(o0, a0, b0, x) == (in_ranges(g0.take(i as int), x) || x == s));
                     assert(in_ranges(o0.push(r), x) == (in_ranges(o0, x) || r.0 <= x < r.1));
                     assert(in_ranges(g0.take(i as int).push(r), x) == (in_ranges(g0.take(i as int), x) || r.0 <= x < r.1));
@@ -219,11 +231,11 @@ impl EvictedCids {
             }
             i += 1;
         }
-        let ghost o1 = out@;
+        self.gone.cut(w);
+        let ghost o1 = self.gone@;
         assert(g0.take(i as int) =~= g0);
         assert(forall|x: u64| #[trigger] joined(o1, a, b, x) == (in_ranges(g0, x) || x == s));
-        out.push((a, b));
-        self.gone = out;
+        self.gone.push((a, b));
         self.pending.push(s);
         proof {
             lemma_push(o1, (a, b));
@@ -252,31 +264,40 @@ impl EvictedCids {
     {
         let ghost g0 = self.gone@;
         tick(Tracked(bud), EVICT_GONE_CAP as u64 + 3);
-        let mut out: Vec<(u64, u64)> = Vec::with_capacity(EVICT_GONE_CAP);
+        // The ranges kept so far are the first `w`.
+        let n = self.gone.len();
+        let mut w: usize = 0;
         let mut i: usize = 0;
-        while i < self.gone.len()
+        while i < n
             invariant
-                *self == *old(self),
-                g0 == self.gone@,
-                self.wf(),
-                i <= g0.len(),
-                out@.len() <= i,
-                forall|j: int| 0 <= j < out@.len() ==> (#[trigger] out@[j]).0 < out@[j].1 <= VARINT_MAX + 1,
-                forall|x: u64| x >= rpt ==> #[trigger] in_ranges(out@, x) == in_ranges(g0.take(i as int), x),
+                self.pending == old(self).pending,
+                self.unacked == old(self).unacked,
+                self.gone.wf() && self.gone.cap() == EVICT_GONE_CAP,
+                old(self).wf(),
+                g0 == old(self).gone@,
+                n == g0.len(),
+                self.gone@.len() == n,
+                w <= i <= n,
+                forall|j: int| i <= j < n ==> #[trigger] self.gone@[j] == g0[j],
+                forall|j: int| 0 <= j < w ==> (#[trigger] self.gone@[j]).0 < self.gone@[j].1 <= VARINT_MAX + 1,
+                forall|x: u64| x >= rpt ==> #[trigger] in_ranges(self.gone@.take(w as int), x) == in_ranges(g0.take(i as int), x),
             decreases g0.len() - i,
         {
-            let r = self.gone[i];
+            let r = *self.gone.index(i);
+            let ghost o0 = self.gone@.take(w as int);
             proof {
                 lemma_push(g0.take(i as int), r);
                 assert(g0.take(i + 1) =~= g0.take(i as int).push(r));
-                lemma_push(out@, r);
+                lemma_push(o0, r);
             }
             if r.1 > rpt {
-                out.push(r);
+                self.gone.set(w, r);
+                w += 1;
+                assert(self.gone@.take(w as int) =~= o0.push(r));
             }
             i += 1;
         }
-        self.gone = out;
+        self.gone.cut(w);
         proof {
             assert(g0.take(g0.len() as int) =~= g0);
         }
@@ -331,8 +352,8 @@ impl EvictedCids {
     {
         if let Some(i) = index_of_u64(&self.unacked, s, Tracked(bud)) {
             let ghost u0 = self.unacked@;
-            tick(Tracked(bud), EVICT_RETIRE_CAP as u64 + 1);
-            self.unacked.remove(i);
+            tick(Tracked(bud), 1);
+            let _ = self.unacked.remove_b(i, Tracked(bud));
             if again {
                 self.pending.push(s);
             }
@@ -346,7 +367,7 @@ impl EvictedCids {
     }
 }
 
-/// `retire`'s bound: the ranges scanned and rebuilt, the new list made, the old one freed, and the ring's push.
+/// `retire`'s bound: the ranges scanned and moved up in place, the merged one put in, and the ring's push.
 pub open spec fn c_retire() -> nat {
     EVICT_GONE_CAP as nat + 3
 }
