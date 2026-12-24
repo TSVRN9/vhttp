@@ -6,7 +6,6 @@ use vstd::prelude::*;
 
 use crate::master::*;
 use crate::theorem::*;
-use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::stateless::rfc_reset_dcid;
 
@@ -44,7 +43,7 @@ pub proof fn lemma_retry_to_given_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
 }
 
 /// With `retry_first`, `sent_for` says all that `retry_ok` does: a Retry is only for an ID that names no connection.
-pub proof fn lemma_retry_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+proof fn lemma_retry_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         sent_for(h, cfg, ls, at),
         retry_first(h, cfg, ls, at),
@@ -54,7 +53,7 @@ pub proof fn lemma_retry_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: i
 }
 
 /// A connection whose state is gone has no name and is not alive, though it went in this very turn.
-pub proof fn lemma_gone_names_nothing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>)
+proof fn lemma_gone_names_nothing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>)
     requires
         0 <= j < ls.len(),
         gone_by(ls[j], at),
@@ -65,7 +64,7 @@ pub proof fn lemma_gone_names_nothing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
 }
 
 /// One whose state goes only after the datagram came is alive when it comes.
-pub proof fn lemma_gone_later_is_alive(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int, g: int)
+proof fn lemma_gone_later_is_alive(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int, g: int)
     requires
         0 <= j < ls.len(),
         born(ls[j]) < at < g,
@@ -99,14 +98,51 @@ pub proof fn lemma_gone_turns_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     assert(!gone_in(h, a, g));
 }
 
-/// An ID that a connection born in this turn gives only after the datagram names nothing when it comes.
-pub proof fn lemma_given_later_names_nothing(h: Seq<Ev>, l: Life, at: int, c: Seq<u8>)
+/// The clause owes a Stateless Reset for a connection that ended in this very turn: a server that says nothing is refused.
+pub proof fn lemma_dead_unreset_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        until_tick(l, tick_of(h, at)) is None,
-        !issued_to(h, acts_before(l, at), c),
+        0 <= at < h.len() && h[at] is Recv,
+        rfc_reset_dcid(ev_data(h[at])) is Some,
+        forall|j: int| 0 <= j < ls.len() ==> gone_by(#[trigger] ls[j], at),
+        at + 1 < h.len() ==> !(h[at + 1] is Sent),
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
     ensures
-        !names_given(h, l, at, c),
+        !received_ok(h, cfg, ls, at),
 {
+    let c = rfc_reset_dcid(ev_data(h[at]))->Some_0;
+    assert forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) implies !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c) by {
+        lemma_gone_names_nothing(h, cfg, ls, at, j, c);
+    }
+}
+
+/// A Stateless Reset for an ID given by a connection whose state goes only after the datagram is refused.
+pub proof fn lemma_reset_to_living_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, g: int)
+    requires
+        0 <= j < ls.len(),
+        born(ls[j]) < at - 1 < g,
+        ls[j].acts.last() == (Act::Gone { at: g }),
+        issued_to(h, acts_before(ls[j], at - 1), rfc_reset_dcid(ev_data(h[at - 1]))->Some_0),
+    ensures
+        !stateless_reset(h, cfg, ls, at),
+{
+    lemma_gone_later_is_alive(h, ls, at - 1, j, g);
+}
+
+/// So a datagram that only a Retry can explain, and that is no lawful one, is refused by the whole theorem.
+pub proof fn lemma_retry_unlawful_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        !versions_told(h, at),
+        !retry_ok(h, cfg, ls, at),
+        !stateless_reset(h, cfg, ls, at),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    if accounts(h, cfg, ls) {
+        lemma_retry_whole(h, cfg, ls, at);
+    }
 }
 
 } // verus!

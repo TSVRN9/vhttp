@@ -13,5 +13,5 @@
   is one it gave before the datagram (`acts_before`). For Version Negotiation, `names_none` also excludes the IDs issued by a connection alive, so no duty was added.
 - **Catch**: the clause is now an `ensures` of `boot`, `turn`, `part` and `stop` (`accounts_proved`): a statement that refuses what the server lawfully does no longer verifies. The conjuncts still open have no such
   check yet; docs/areas/cl-lift.md lists them.
-- **Evidence**: `critic/caused.rs`: `lemma_gone_names_nothing`, `lemma_given_later_names_nothing` (the two histories are lawful now), and that the excuse is no wider: `lemma_gone_later_is_alive`,
-  `lemma_gone_too_soon_rejects`, `lemma_gone_turns_later_rejects`, `lemma_retry_to_given_rejects`.
+- **Evidence**: `critic/caused.rs`. The first history is lawful now, and owed: `lemma_dead_unreset_rejects` refuses a server that stays silent. The excuse is no wider: `lemma_reset_to_living_rejects`,
+  `lemma_gone_too_soon_rejects`, `lemma_gone_turns_later_rejects`, `lemma_retry_to_given_rejects`. Of the second there is no concrete history; that `lifted::lemma_lift_sent` verifies is the evidence.
