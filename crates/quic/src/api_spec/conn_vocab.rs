@@ -794,10 +794,16 @@ impl SpecConn {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
     //# The server MUST send a HANDSHAKE_DONE
     //# frame as soon as the handshake is complete.
-    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
-    /// leaves when a 1-RTT packet fits (`streams_out`).
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+    //# An endpoint that receives a NEW_CONNECTION_ID frame with a sequence
+    //# number smaller than the Retire Prior To field of a previously
+    //# received NEW_CONNECTION_ID frame MUST send a corresponding
+    //# RETIRE_CONNECTION_ID frame that retires the newly received connection
+    //# ID, unless it has already done so for that sequence number.
+    /// No owed HANDSHAKE_DONE, no NEW_CONNECTION_ID or RETIRE_CONNECTION_ID in its queue, and no owed stream frame
+    /// (`Streams::tx_clear`): what a `poll_transmit` that sends nothing leaves when a 1-RTT packet fits (`streams_out`).
     pub closed spec fn v_owed_clear(&self) -> bool {
-        &&& self.live.complete ==> !(self.hs.hs_done is Pending)
+        &&& self.live.complete ==> !(self.hs.hs_done is Pending) && crate::cid::cids_clear(self.cids.local_cids, self.cids.peer_cids)
         &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 

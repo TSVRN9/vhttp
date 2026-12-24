@@ -4027,6 +4027,12 @@ pub open spec fn evictable_at(e: Seq<PeerEntry>, i: int, c: Seq<u8>) -> bool {
     &&& exists|j: int| 0 <= j < e.len() && j != i && (#[trigger] e[j]).3
 }
 
+/// No NEW_CONNECTION_ID waits in `l`'s queue and no RETIRE_CONNECTION_ID in `p`'s.
+#[verifier::opaque]
+pub open spec fn cids_clear(l: LocalCids, p: PeerCids) -> bool {
+    l.pending_spec().len() == 0 && p.retires_owed() == 0
+}
+
 /// `n` is `o` with every CID below the increased Retire Prior To `rpt` retired.
 pub open spec fn cids_raised(o: PeerCids, n: PeerCids, rpt: u64) -> bool {
     &&& n.largest_rpt_spec() == rpt
