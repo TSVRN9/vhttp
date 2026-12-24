@@ -73,6 +73,8 @@ use ctmir::mir::Ty;
 use ctmir::sem_eff_xt::Cx as Dump;
 #[cfg(verus_keep_ghost)]
 use crate::tv_case::{among, left};
+#[cfg(verus_keep_ghost)]
+use crate::ef_see::sees;
 use vstd::prelude::*;
 
 verus! {
@@ -198,6 +200,26 @@ pub proof fn lemma_led_back(z: Wk, f: nat, a0: Arena, a1: Arena, facts: Seq<Fact
     crate::tv_cut::lemma_facts_ext(a0, a1, facts);
     assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), a0.ns@, facts, m, st, h) by {
         lemma_seg_split(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), a0, a1, facts, m, st, facts, facts, h);
+    }
+}
+
+/// A private object got its place.
+pub proof fn lemma_led_see(z: Wk, f: nat, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, st: SSt, st2: SSt, h: Went)
+    requires ext(a0, a1), facts_in(a0.ns@, facts), ms_in(a0.ns@, gl(z, f).stk, m), st_in(a0.ns@, st), sees(tab(z.t), f, a0.ns@, st, a1.ns@, st2), led(z, f, a1.ns@, facts, m, st2, h),
+    ensures led(z, f, a0.ns@, facts, m, st, h),
+{
+    reveal(led);
+    crate::tv_cut::lemma_facts_ext(a0, a1, facts);
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), a0.ns@, facts, m, st, h) by {
+        let (inv, hy, g) = (inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f));
+        assert(seg(w, inv, hy, g, a1.ns@, facts, m, st2, h));
+        reveal(seg);
+        assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, facts) && hy(b) implies goal(w, inv, p, h) by {
+            assert(exists|v2: Vw| mir_ok(a1.ns@, st2, b, v2, p)) by { reveal(sees); assert(begun(tab(z.t), we, f, b)); }
+            let v2 = choose|v2: Vw| mir_ok(a1.ns@, st2, b, v2, p);
+            crate::ef_seg::lemma_mac_ext(w, g, a0, a1, m, b, p);
+            assert(facts_ok(a1.ns@, b.q, facts));
+        }
     }
 }
 

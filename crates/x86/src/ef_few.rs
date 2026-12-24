@@ -23,7 +23,7 @@ pub spec const DEEP: nat = 0x800_0000;
 /// No site has more of MIR's locals than a piece may have.
 pub open spec fn sites_few(t: Tab) -> bool { forall|k: int| 0 <= k < t.sites.len() ==> count((#[trigger] t.sites[k]).st.frs@) <= PER }
 
-pub open spec fn ample(we: We) -> bool { we.top - we.floor <= DEEP && we.f <= 0x1000_0000 }
+pub open spec fn ample(we: We) -> bool { 0 < we.floor && we.top - we.floor <= DEEP && we.f <= 0x1000_0000 }
 
 /// Activations of MIR that the symbolic ones describe have their locals.
 proof fn lemma_count(stk: Seq<EFr>, lo: nat, fs: Seq<SFr>)

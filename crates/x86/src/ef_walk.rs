@@ -567,9 +567,16 @@ fn deeper(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
 pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
     ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, m, st, h),
-    decreases fuel, 2nat,
+    decreases fuel, 2nat, st.obs@.len(),
 {
     let ghost (a0, f0) = (*a, facts@);
+    if let Some(st1) = crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &st, 0) {
+        let ghost (a1, gs) = (*a, st1);
+        proof { lemma_node_ext(*z, f, bs@, a0, a1, f0, m, st); }
+        let ok = walk(z, f, bs, a, facts, m, st1, h, fuel, lg);
+        proof { if ok { lemma_ext_trans(a0, a1, *a); crate::ef_led::lemma_led_see(*z, f as nat, a0, a1, f0, m, st, gs, h); } }
+        return ok;
+    }
     let f1 = slim(a, facts);
     let f1 = deeper(a, f1);
     let ghost g1 = f1@;
@@ -600,7 +607,7 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
 fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
     ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, m, st, h),
-    decreases fuel, 1nat,
+    decreases fuel, 1nat, 0nat,
 {
     let ghost a0 = *a;
     proof { lemma_ext_refl(*a); }
@@ -685,7 +692,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
 fn split_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, t: usize, ks: &Vec<u64>, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st), old(a).has(t), left(old(a).ns@, facts@, t, ks@, 0), fuel > 0,
     ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
-    decreases fuel, 0nat,
+    decreases fuel, 0nat, 0nat,
 {
     let ghost a0 = *a;
     proof { lemma_ext_refl(a0); }
@@ -745,7 +752,7 @@ fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Ar
         m0.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, m0, st), node(*z, f, bs@, *old(a), facts@, m1, st), ext(a0, *old(a)), go matches Go::Br { c, .. } ==> old(a).has(c),
         crate::tv_glue::steps(z.t.funs@[f as int].g, facts@, a0.ns@, m0, old(a).ns@, m1, go, ls), fuel > 0,
     ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, a0.ns@, facts@, m0, st, h),
-    decreases fuel, 0nat,
+    decreases fuel, 0nat, 0nat,
 {
     let ghost (a1, f0, s0) = (*a, facts@, st);
     let h1 = Went { mir: h.mir, mach: true };
@@ -808,7 +815,7 @@ fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Ar
 fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, st), fuel > 0,
     ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, *m, st, h),
-    decreases fuel, 0nat,
+    decreases fuel, 0nat, 0nat,
 {
     let ghost (a0, s0) = (*a, st);
     let st2 = st_copy(&st);
