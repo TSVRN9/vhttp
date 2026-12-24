@@ -82,7 +82,25 @@ proof fn lemma_left_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
     lemma_left_pump(o.h3s, m, a0, a1);
 }
 
-/// `receive`: the pipeline, TLS and the refeed leave h3 alone; its pump comes last.
+/// `receive`'s steps on a closed connection: the pipeline, TLS and the refeed leave h3 alone; its pump comes last.
+#[verifier::spinoff_prover]
+proof fn lemma_left_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        old.h3s.conn.v_phase_spec() is Closed,
+    ensures
+        h3s_left_kept(old.h3s, new.h3s),
+        old.stash is None ==> new.stash is None,
+{
+    reveal(h3s_step_receive_kp);
+    reveal(h3s_step_refeed_kp);
+    assert(s2.h3s.h3 == old.h3s.h3);
+    assert(s3c.h3s.h3 == old.h3s.h3);
+    lemma_left_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+}
+
+/// `receive`.
 #[verifier::spinoff_prover]
 proof fn lemma_left_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
     ev: Seq<AppEvent>)
@@ -91,18 +109,14 @@ proof fn lemma_left_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     ensures
         qs_left_kept(old, new),
 {
-    reveal(qs_left_kept);
     crate::cids::lemma_issues_receive(old, d, path, now, r, new, ev);
     reveal(receive_step);
     if old.h3s.conn.v_phase_spec() is Closed {
         let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
             s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-        reveal(h3s_step_receive_kp);
-        reveal(h3s_step_refeed_kp);
-        assert(s2.h3s.h3 == old.h3s.h3);
-        assert(s3c.h3s.h3 == old.h3s.h3);
-        lemma_left_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+        lemma_left_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     }
+    reveal(qs_left_kept);
 }
 
 /// `pump_backlog`: h3's drain step drops a stream, `backlog_step` leaves h3 alone, and nothing is fed or refed. The

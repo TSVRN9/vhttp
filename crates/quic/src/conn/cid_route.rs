@@ -1,7 +1,7 @@
 //! N11 (SCT-R10, ruling COORD-R5): the CIDs the shell's table routes to this connection. `routed_g` is the set a
 //! poll last left routed (`route_fold` of the log over it; only `poll_cid_updates` writes it). The log, applied in
 //! order, removes only routed CIDs and keeps at most `PER_CONN` routed after every update, and its result is the
-//! CIDs now routed: the client's original DCID while Initial keys live, then every CID issued, retired ones too
+//! CIDs now routed: the client's original DCID until a Handshake packet is processed, then every CID issued, retired ones too
 //! (`routed_seq`): a packet to a retired CID still reaches the connection, which drops it, so it is never answered with
 //! a Stateless Reset while the connection lives (RFC 9000 §11, §21.11). That
 //! holds while every `Add` so far was of a CID not routed at its point (`log_fresh`), which the shell's fresh draws
@@ -43,7 +43,7 @@ pub closed spec fn log_fresh(s: Set<Seq<u8>>, l: Seq<CidUpdate>) -> bool {
     forall|j: int| 0 <= j < l.len() && (#[trigger] l[j]) is Add ==> !route_fold(s, l.take(j)).contains(l[j]->Add_0@)
 }
 
-/// The CIDs in use: the client's original DCID while Initial keys live, then the CIDs issued, `a`.
+/// The CIDs in use: the client's original DCID while it is (`live`), then the CIDs issued, `a`.
 pub closed spec fn routed_seq(live: bool, od: Seq<u8>, a: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
     (if live {
         seq![od]
@@ -317,19 +317,39 @@ pub proof fn lemma_fold_tokens(s: Set<Seq<u8>>, l: Seq<CidUpdate>, out: Seq<CidU
     }
 }
 
-/// What the invariant gives a reset: while every `Add` was fresh, the log leaves every CID issued routed.
+/// Every CID of `s` was issued, or is the original while that is in use.
+#[verifier::opaque]
+pub open spec fn routed_ours(s: Set<Seq<u8>>, live: bool, od: Seq<u8>, a: Seq<Seq<u8>>) -> bool {
+    forall|x: Seq<u8>| #[trigger] s.contains(x) ==> a.contains(x) || live && x == od
+}
+
+/// What the invariant gives a reset: while every `Add` was fresh, the log leaves every CID issued routed, and no other but the original.
 pub proof fn lemma_issued_routed(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>, live: bool, od: Seq<u8>, a: Seq<Seq<u8>>)
     requires
         routed_inv(r, clean, l, routed_seq(live, od, a)),
         clean && log_fresh(r, l),
     ensures
         forall|i: int| 0 <= i < a.len() ==> route_fold(r, l).contains(#[trigger] a[i]),
+        live ==> route_fold(r, l).contains(od),
+        routed_ours(route_fold(r, l), live, od, a),
 {
+    reveal(routed_ours);
     let s = routed_seq(live, od, a);
     let off: int = if live { 1 } else { 0 };
+    if live {
+        assert(s[0] == od);
+        assert(s.to_set().contains(od));
+    }
     assert forall|i: int| 0 <= i < a.len() implies route_fold(r, l).contains(#[trigger] a[i]) by {
         assert(s[off + i] == a[i]);
         assert(s.to_set().contains(a[i]));
+    }
+    assert forall|x: Seq<u8>| #[trigger] route_fold(r, l).contains(x) implies a.contains(x) || live && x == od by {
+        assert(s.contains(x));
+        let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
+        if i >= off {
+            assert(a[i - off] == x);
+        }
     }
 }
 
@@ -356,6 +376,24 @@ pub proof fn lemma_fold_none(s: Set<Seq<u8>>, l: Seq<CidUpdate>)
         }
         assert(!(l[l.len() - 1] is Add));
         lemma_fold_none(s, p);
+    }
+}
+
+/// The fold over a log that moves no route.
+pub proof fn lemma_fold_still(s: Set<Seq<u8>>, l: Seq<CidUpdate>)
+    requires
+        forall|i: int| 0 <= i < l.len() ==> !((#[trigger] l[i]) is Add) && !(l[i] is Remove),
+    ensures
+        route_fold(s, l) == s,
+    decreases l.len(),
+{
+    if l.len() > 0 {
+        let p = l.drop_last();
+        assert forall|i: int| 0 <= i < p.len() implies !((#[trigger] p[i]) is Add) && !(p[i] is Remove) by {
+            assert(p[i] == l[i]);
+        }
+        assert(!(l[l.len() - 1] is Add) && !(l[l.len() - 1] is Remove));
+        lemma_fold_still(s, p);
     }
 }
 
@@ -408,7 +446,7 @@ pub proof fn lemma_route_issue(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>, 
     lemma_route_add(r, clean, l, routed_seq(live, od, a0), u);
 }
 
-/// The Initial keys discarded: the original DCID out of use and its `Remove` logged.
+/// The first Handshake packet processed: the original DCID out of use and its `Remove` logged.
 pub proof fn lemma_route_drop_od(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>, od: Seq<u8>, a: Seq<Seq<u8>>,
     u: CidUpdate)
     requires

@@ -242,6 +242,12 @@ impl<'a> QsNeeds<'a> for Shipped<'a> {
         quictls::api::lemma_routed(old, new, out, d, path, now, r, rand, ev, prog, tp, p, o);
     }
 
+    proof fn lemma_polled_rests(old: SpecQuicServer, new: SpecQuicServer, out: Seq<quic::route::CidUpdate>) {
+        assert forall|x: Seq<u8>| #[trigger] Self::cid_routed(new).contains(x) implies quictls::drawn::own_id(new, x) by {
+            quictls::drawn::lemma_polled_own(old, new, out, x);
+        }
+    }
+
     proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>) {
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(v.h3s.conn);
         let c = v.v_conn_spec().cids;
@@ -253,6 +259,9 @@ impl<'a> QsNeeds<'a> for Shipped<'a> {
         }
         quic::conn::lemma_fresh_intro(c.routed_g, c.cid_updates);
         assert(c.issued_g == c.local_cids.issued());
+        if quictls::drawn::first_held(v, x) {
+            quictls::drawn::lemma_first_held(v, x);
+        }
         quictls::api::lemma_issued_routed(v, key, x);
     }
 }

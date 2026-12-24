@@ -25,7 +25,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{part_step, initial_od, shell_moved, shell_sent, slot_droppable};
+use crate::theorem::{holds_id, part_step, initial_od, shell_moved, shell_sent, slot_droppable};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::qs_inv;
 use byteq::budget::Budget;
@@ -94,6 +94,33 @@ pub open spec fn issues_from(l0: Seq<CidUpdate>, l1: Seq<CidUpdate>, ks: Seq<Seq
 pub open spec fn polled(s0: Set<Seq<u8>>, out: Seq<CidUpdate>, s1: Set<Seq<u8>>) -> bool {
     &&& s1 == route_fold(s0, out)
     &&& route_valid(s0, out)
+}
+
+/// Every ID the table routes to the connection is its own (`own_id`), and its log adds none: how a unit leaves it.
+pub open spec fn rested<'a, S: QsNeeds<'a>>(q: SpecQuicServer) -> bool {
+    no_adds(qlog(q)) && named::<S>(q)
+}
+
+#[verifier::opaque]
+pub open spec fn named<'a, S: QsNeeds<'a>>(q: SpecQuicServer) -> bool {
+    forall|x: Seq<u8>| #[trigger] S::cid_routed(q).contains(x) ==> quictls::drawn::own_id(q, x)
+}
+
+/// A send, a retire or an answer keeps it.
+pub proof fn lemma_rested_kept<'a, S: QsNeeds<'a>>(a: SpecQuicServer, z: SpecQuicServer)
+    requires
+        rested::<S>(a),
+        S::cid_routed(z) == S::cid_routed(a),
+        no_adds(qlog(z)),
+        shell_sent(a, z) || exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(a, now, z, p, o),
+    ensures
+        rested::<S>(z),
+{
+    reveal(named);
+    assert forall|x: Seq<u8>| #[trigger] S::cid_routed(z).contains(x) implies quictls::drawn::own_id(z, x) by {
+        assert(S::cid_routed(a).contains(x));
+        quictls::drawn::lemma_own_kept(a, z, x);
+    }
 }
 
 pub trait QsNeeds<'a>: QuicServerApi<'a> {
@@ -226,13 +253,25 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
                 == Self::cid_routed(old) && Self::cid_clean(new) == Self::cid_clean(old),
     ;
 
-    /// N12, and of each ID the connection drew.
+    /// After a poll, the connection rests.
+    proof fn lemma_polled_rests(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>)
+        requires
+            qs_poll_cids_step(old, new, out),
+            qs_inv(new),
+            quic::api::conn::conn_inv(new.v_conn_spec()),
+            Self::cid_clean(new),
+        ensures
+            forall|x: Seq<u8>| #[trigger] Self::cid_routed(new).contains(x) ==> quictls::drawn::own_id(new, x),
+    ;
+
+    /// N12, and of each ID the connection drew, and of the client's first while it is in use.
     proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>)
         requires
+            qs_inv(v),
             quictls::api::qs_resets_with(v, key),
             Self::cid_clean(v),
             no_adds(qlog(v)),
-            quictls::api::qs_issued(v).contains(x) || quictls::drawn::draws_of(v).contains(x),
+            holds_id(v, x),
         ensures
             Self::cid_routed(v).contains(x),
     ;

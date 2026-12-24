@@ -456,7 +456,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (Section 8.2) to verify the peer's ownership of the address if
     //# validation is not already underway.
     &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
-    &&& !validated(h, a, to) ==> bytes_to(h, a, to) + d.len() <= 3 * bytes_from(h, cfg, l, at as nat, to)
+    &&& amp_ok(h, l, a, at)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
     //# (see Appendix B.2) to be larger than the congestion window, unless

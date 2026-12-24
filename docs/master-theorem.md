@@ -33,7 +33,11 @@ life or an entry of `out`, `ids` or `chals` left out, doubled, moved or invented
 What this does not say:
 
 - A packet that opens and that the connection dropped, so did not log, is in no act, and the account does not say that it was dropped, or why (`received_ok`, E4). quic does say
-  which are taken: those its gate passes, up to one that ends the connection (`conn_took_logged`, docs/areas/cl-processed.md).
+  which are taken: those its gate passes, up to one that ends the connection (`conn_took_logged`, docs/areas/cl-processed.md); and of a packet number that the gate refuses, why
+  (`RecvPns::grew_by`: received, below the minimum, or the record full with its lowest run not acknowledged). That record is not yet tied to the acts.
+- That the reset tokens of two connection IDs differ (RFC 9000 §10.3.2, "The same stateless reset token MUST NOT be used for multiple connection IDs"). Each is the token
+  the static key gives its ID, and no connection gives an ID twice (`tokens_ok`). The section's own scheme is a pseudorandom function truncated to 16 bytes: that it gives no
+  two IDs one token is no fact of the function, and to assume it of HMAC would add a premise to the theorem.
 - A key update that came too early closes the connection and has no act.
 - The acknowledgments and losses in a life's recovery history are not matched with the packets the life received. The history is the connection's
   own as of its last open state, or its last datagram that was no close (`recovered`, shell/recovered.rs), so none is made up beside the run; but that each acknowledgment in it is of a packet with an `Opened` act needs
@@ -134,7 +138,8 @@ not), **missing**.
 - **A server that drops everything fails.** Every packet that opens must be opened (E4). The exceptions are written out: no
   room for a connection; a fifth address while four are kept (`takes_from`, `MAX_PATHS`), and a handshake packet from elsewhere
   than the handshake's address (`passed_over`); a packet with more challenges than there is room to answer (`MAX_RESPONSES`),
-  which is as if lost and never acknowledged; and a random pool with no fresh connection IDs.
+  which is as if lost and never acknowledged; a packet whose number lies below 32 runs of opened ones (`forgotten`), or that comes while
+  32 runs are held and the lowest has an ack-eliciting packet no ACK has told yet (`ack_awaited`); and a random pool with no fresh connection IDs.
 
 ## Where the implementation may not meet the statement
 
@@ -186,7 +191,7 @@ Against the statement itself (the same file, MM rows):
 | MM-9 frames never owed | `owes_reset`, `owes_retire`, `owes_challenge`, `owes_data`, `owes_stream_data`, `owes_streams` |
 | MM-10 anyone's measurements | `Server::turn` ensures F and G of its own `mem_len` and `last_used`, so `r` is not free there |
 | MM-11 the handshake deadline | `gone_ok` allows it (RFC 9000 §21.6), at `hs_deadline` and not before |
-| MM-12 our reset token | `tokens_ok`: the one the static key gives its connection ID (RFC 9000 §10.3.2), no two IDs of a connection the same |
+| MM-12 our reset token | `tokens_ok`: the one the static key gives its connection ID (RFC 9000 §10.3.2), and no ID given twice |
 
 Found while taking these in: a server that ran out of packet numbers or AEAD budget had no lawful end (`spent`); neither had
 one with no path left (`no_path`), nor one the client reset (`Act::Reset`); a server that reverted to the last validated
@@ -291,12 +296,14 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-87 a RESET_STREAM or STOP_SENDING that was lost | `owes_reset`, `owes_stop` (RFC 9000 §13.3) |
 | MM-88 the frames of a packet declared lost and acknowledged since were owed again | `missing`: not once it is acknowledged (RFC 9000 §13.3) |
 | MM-90 the path the client left was owed no challenge | `owes_left` in `Duty::Challenge` (RFC 9000 §9.3.3): one since the move, none while an earlier one is out or once the client is back. Our server sends it; the duty over the lives is not proved, see E7 |
+| MM-100 a full record's drop was refused: the lowest run waits for its one ACK, or the packets before it in the datagram filled the record | `passed_over` with `full_record` (RFC 9000 §12.3, §13.2.1) |
+| MM-104 the amplification limit left out datagrams to an ID retired, given in the same turn or not yet told, and to the first ID after the Handshake packet that ended the connection: a lawful server was refused | `bytes_for`, `attributed` in `amp_ok` (RFC 9000 §8.1), proved |
 | MM-92 the key of the Retry tokens could be known | `key_drawn` in `master` (RFC 9000 §8.1.4), proved |
 | MM-94 any datagram counted as progress on a debt | `sent_owed` in `moves`: only a byte or end that is owed when it is sent (RFC 9000 §2.2) |
 | MM-95 a packet's datagram could be taken up in a turn that was over, before its keys were discarded | `seen` in `taken_ok`: no `Tick` since (RFC 9001 §4.9.2), proved |
 | MM-96 a Stateless Reset could show bytes of a draw given to TLS | `resets_apart` in `accounts_proved` (RFC 9000 §10.3, RFC 8446 §4.1.3), proved |
 | MM-97 the packets of a second datagram before a life's first clock read, when the first was refused | `this_turns` compares with the refused one too, proved |
-| MM-98 a Retry could give an ID of an old draw, or one that names a connection | `retry_made`: of its own turn's draw (`drawn_now`), proved; `retry_apart` in `retry_first`: no connection's there (it follows from RFC 9000 §17.2.5.1 and §5.2; no sentence says it of a server), open with `retry_first` |
+| MM-98 a Retry could give an ID of an old draw, or one that names a connection | `retry_made`: of its own turn's draw (`drawn_now`), proved; `retry_apart` in `retry_first`: no connection's there (it follows from RFC 9000 §17.2.5.1 and §5.2; no sentence says it of a server), proved |
 | MM-99 the ID number 0 issued again in the datagram that first carries it | `frame_ok`: nor the ID our transport parameters name (RFC 9000 §5.1) |
 | MM-100 an acknowledgement was due though the amplification limit leaves no room for it | `due_at`: `ack_room` (RFC 9000 §8) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |

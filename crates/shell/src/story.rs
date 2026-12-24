@@ -271,6 +271,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     requires
         explained(v, run, units),
         led_ok(run, units, r),
+        ids_own(v),
     ensures
         accounted_by(v.hist, v.cfg, Story { run, units, ls: r.0.ls }),
         accounted(v.hist, v.cfg),

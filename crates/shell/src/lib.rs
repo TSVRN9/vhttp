@@ -9,6 +9,7 @@
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
 pub mod amps;
+pub mod attributed;
 pub mod backlog;
 pub mod blind;
 pub mod came;
@@ -39,12 +40,14 @@ pub mod master;
 pub mod acked_run;
 pub mod judged;
 pub mod judged_run;
+pub mod firsts;
 pub mod lifted;
 pub mod named;
 pub mod causes;
 pub mod credit;
 pub mod id_nums;
 pub mod numbers;
+pub mod shut;
 pub mod master_proof;
 pub mod phases;
 pub mod plain;

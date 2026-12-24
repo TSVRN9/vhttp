@@ -97,7 +97,7 @@ pub proof fn lemma_turn_at(h: Seq<Ev>, u: Unit, at: (int, int))
 
 // ---- clocks --------------------------------------------------------------------------------------------------------------
 
-proof fn lemma_tick_same(h: Seq<Ev>, h2: Seq<Ev>, at: int)
+pub proof fn lemma_tick_same(h: Seq<Ev>, h2: Seq<Ev>, at: int)
     requires
         h.is_prefix_of(h2),
         at < h.len(),
@@ -129,7 +129,7 @@ pub proof fn lemma_tick_at(h: Seq<Ev>, c: int, at: int)
 }
 
 /// The last tick is an act, and no tick comes after it.
-proof fn lemma_tick_last(a: Seq<Act>)
+pub proof fn lemma_tick_last(a: Seq<Act>)
     ensures
         match last_tick(a) {
             Some(t) => exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Tick { at: t }) && forall|k: int| i < k < a.len() ==> !(

@@ -95,7 +95,7 @@ pub open spec fn pathless(ps: Seq<SpecOutPacket>) -> bool {
 pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, to: Addr) -> bool {
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to)
     &&& current_path(h, cfg, l, a) == to
-    &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200
+    &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200 && bytes_for(h, l, at as nat, to) >= 1200
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
     &&& burst(h, a, false) + 1200 <= BURST
     &&& losses_counted(h, cfg, l, a)
@@ -241,6 +241,7 @@ proof fn lemma_first_room(r: Run)
     ensures
         bytes_to(hist(r), upto(r, 2), r.from) == 0,
         bytes_from(hist(r), r.cfg, life(r), 4, r.from) >= 1200,
+        bytes_for(hist(r), life(r), 4, r.from) >= 1200,
 {
     reveal(bytes_good);
     lemma_event(r);
@@ -519,6 +520,7 @@ pub proof fn lemma_few_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         frames_fine(h, cfg, l, a, now, to, ps, j),
 {
+    hide(crate::master::frame_ok);
     reveal(frame_fine);
     reveal(frames_fine);
     reveal(sent_before);
@@ -843,6 +845,27 @@ proof fn lemma_second_control(r: Run, n: nat, q: SpecOutPacket, id: u64, data: S
     lemma_control_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
 }
 
+/// What the frame that holds the response needs of the frames before it.
+#[verifier::spinoff_prover]
+proof fn lemma_second_reply_needs(r: Run, n: nat, q: SpecOutPacket, data: Seq<u8>, s: Seq<Fr>, all: nat)
+    requires
+        good_run(r),
+        n == 13 && q == o_resp(r) && data == r.resp,
+        s == sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1),
+        all == ctrl_preamble().len() + r.resp.len(),
+    ensures
+        !reset_by(s, 0),
+        !all_through(hist(r), upto(r, n), 0),
+        roomy_for(their_tp(tls(hist(r), r.cfg, life(r), upto(r, n)).1), frames_in(hist(r), upto(r, n)), 0, data.len(), all),
+{
+    lemma_second(r, n, q);
+    lemma_unreset(r, 0);
+    lemma_limits_theirs(r, n);
+    lemma_roomy_for(r.tp, frames_in(hist(r), upto(r, n)), 0, data.len(), all);
+    lemma_unbegun(r, n, 0);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_second_reply(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq<u8>)
     requires
         good_run(r),
@@ -863,12 +886,9 @@ proof fn lemma_second_reply(r: Run, n: nat, q: SpecOutPacket, id: u64, data: Seq
     let s = sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1);
     let all = ctrl_preamble().len() + r.resp.len();
     lemma_second(r, n, q);
-    lemma_unreset(r, id);
     lemma_highs(r, Fr { k: PacketKind::OneRtt, pn: q.pn, now: 0, peer: arbitrary(), f: q.frames[1] });
-    lemma_limits_theirs(r, n);
-    lemma_roomy_for(r.tp, frames_in(hist(r), upto(r, n)), id, data.len(), all);
+    lemma_second_reply_needs(r, n, q, data, s, all);
     lemma_response(r);
-    lemma_unbegun(r, n, id);
     lemma_reply_frame(hist(r), r.cfg, life(r), upto(r, n), s, q.pn, r.from, data, all);
 }
 
