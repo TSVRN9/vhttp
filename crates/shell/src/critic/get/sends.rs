@@ -760,7 +760,7 @@ proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 proof fn lemma_limits_theirs(r: Run, n: nat)
     requires
         good_run(r),
-        2 <= n <= 17,
+        2 <= n && within(r, n),
     ensures
         their_tp(tls(hist(r), r.cfg, life(r), upto(r, n)).1) == r.tp,
 {
@@ -1090,6 +1090,25 @@ proof fn lemma_len_g(p: SpecOutPacket, k: quic::aead::SpecKeys)
     quic::protect::lemma_rfc_protect_len(p, k);
 }
 
+proof fn lemma_tx(r: Run, n: nat, k: PacketKind)
+    requires
+        good_run(r),
+        n == 2 && k is Handshake || (n == 6 || n == 13) && k is OneRtt,
+    ensures
+        tx_of(hist(r), r.cfg, life(r), upto(r, n), k, if k is Handshake { r.hk.tx } else { r.ak.tx }),
+{
+    lemma_keys(r, n);
+}
+
+proof fn lemma_tx_initial(r: Run)
+    requires
+        good_run(r),
+    ensures
+        tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Initial, rfc_initial_keys(r.p.dcid).tx),
+{
+    lemma_keys(r, 2);
+}
+
 /// The keys of the packets sent.
 proof fn lemma_txs(r: Run)
     requires
@@ -1100,9 +1119,10 @@ proof fn lemma_txs(r: Run)
         tx_of(hist(r), r.cfg, life(r), upto(r, 6), PacketKind::OneRtt, r.ak.tx),
         tx_of(hist(r), r.cfg, life(r), upto(r, 13), PacketKind::OneRtt, r.ak.tx),
 {
-    lemma_keys(r, 2);
-    lemma_keys(r, 6);
-    lemma_keys(r, 13);
+    lemma_tx_initial(r);
+    lemma_tx(r, 2, PacketKind::Handshake);
+    lemma_tx(r, 6, PacketKind::OneRtt);
+    lemma_tx(r, 13, PacketKind::OneRtt);
 }
 
 proof fn lemma_shut(r: Run)

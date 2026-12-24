@@ -333,12 +333,14 @@ proof fn lemma_bytes_are(r: Run)
 }
 
 /// The master's account accepts a whole connection on the wire: Appendix A.2's Initial with a ClientHello TLS takes, the
-/// server's flight, the client's Finished, HANDSHAKE_DONE with the SETTINGS, a request, its response, and the client's close.
+/// server's flight, the client's Finished, HANDSHAKE_DONE with the SETTINGS, a request, its response, and the client's close, or its
+/// silence until the idle timeout (`idle`).
 pub proof fn lemma_good_get_wire(r: Run)
     requires
         good_run(r),
         sized(r),
         wired_up(r),
+        r.idle ==> crate::critic::get::idle::late(r),
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
 {
@@ -359,6 +361,7 @@ pub proof fn lemma_good_get_page(r: Run)
         loader::load::names::covers(crate::theorem::cert_names(r.cfg), seq![0x61u8]),
         sized(r),
         wired_up(r),
+        r.idle ==> crate::critic::get::idle::late(r),
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
 {
