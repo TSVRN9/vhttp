@@ -230,7 +230,7 @@ pub open spec fn put(a: Seq<Act>, x: Act) -> Seq<Act> {
 }
 
 /// Recovery's acts `ys` after `a`. A life begins with a packet received.
-pub open spec fn add(a: Seq<Act>, ys: Seq<Act>) -> Seq<Act> {
+pub open spec fn join(a: Seq<Act>, ys: Seq<Act>) -> Seq<Act> {
     if a.len() == 0 {
         a
     } else {
@@ -243,16 +243,16 @@ pub open spec fn weave(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: 
     decreases n,
 {
     if n <= 0 {
-        add(b, run_acts(r, addrs, o, stop(r, tx, o, xs, 0)))
+        join(b, run_acts(r, addrs, o, stop(r, tx, o, xs, 0)))
     } else {
-        add(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]), run_acts(r, addrs, stop(r, tx, o, xs, n - 1), stop(r, tx, o, xs, n)))
+        join(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]), run_acts(r, addrs, stop(r, tx, o, xs, n - 1), stop(r, tx, o, xs, n)))
     }
 }
 
 /// ... and the steps after the last act.
 pub open spec fn woven(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>) -> Seq<Act> {
     let n = xs.len() as int;
-    add(weave(r, addrs, tx, o, b, xs, n), run_acts(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int))
+    join(weave(r, addrs, tx, o, b, xs, n), run_acts(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int))
 }
 
 /// `b`, then `xs`, and no step.
@@ -325,9 +325,9 @@ proof fn lemma_strip_add(a: Seq<Act>, ys: Seq<Act>)
     requires
         forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
     ensures
-        strip(add(a, ys)) == strip(a),
-        starts(a) ==> starts(add(a, ys)),
-        a.is_prefix_of(add(a, ys)),
+        strip(join(a, ys)) == strip(a),
+        starts(a) ==> starts(join(a, ys)),
+        a.is_prefix_of(join(a, ys)),
     decreases ys.len(),
 {
     assert(a + ys.take(0) =~= a);
@@ -367,7 +367,7 @@ proof fn lemma_strip_put(a: Seq<Act>, x: Act)
 }
 
 /// Each step's acts are recovery's.
-proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
+pub proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
     ensures
         forall|x: int| 0 <= x < run_acts(r, addrs, i, j).len() ==> is_rec(#[trigger] run_acts(r, addrs, i, j)[x]),
     decreases j - i,
@@ -503,7 +503,7 @@ proof fn lemma_woven_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int,
     lemma_steps_rec(r, addrs, i, j);
     lemma_strip_add(a, run_acts(r, addrs, i, j));
     assert(xs.take(n) =~= xs);
-    assert(add(a, run_acts(r, addrs, i, j)).take(b.len() as int) =~= a.take(b.len() as int));
+    assert(join(a, run_acts(r, addrs, i, j)).take(b.len() as int) =~= a.take(b.len() as int));
 }
 
 #[verifier::spinoff_prover]

@@ -295,6 +295,7 @@ pub proof fn lemma_flying_sent(r: LdRun, m: int, k: PacketKind, pn: u64) -> (x: 
         x < sents(r.steps).len(),
         sents(r.steps)[x].0 == k,
         sents(r.steps)[x].1.pn == pn,
+        sents(r.steps)[x].1.ack_eliciting,
 {
     lemma_flight(r, m, k);
     let s = r.at(m).fl[sp(k)];
@@ -308,6 +309,7 @@ pub proof fn lemma_flying_sent(r: LdRun, m: int, k: PacketKind, pn: u64) -> (x: 
     lemma_sents_grow(r.steps, j + 1, n);
     assert(r.steps.take(n) =~= r.steps);
     assert(sents(r.steps.take(j + 1))[x] == (k, q));
+    lemma_at(r, j);
     assert(sents(r.steps).take(x + 1)[x] == sents(r.steps)[x]);
     x
 }

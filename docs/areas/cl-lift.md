@@ -14,6 +14,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `credit_kept` of each life: no STREAM frame past the client's limits (named out of `frame_ok`) | B9 | proved | `credit.rs` |
 | `causes_kept` of each life: what an ACK or RETIRE_CONNECTION_ID names came (named out of `frame_ok`) | B10, in part | proved | `causes.rs` |
 | `ids_numbered` of each life: the IDs it issued are numbered in order (named out of `frame_ok`) | B10, in part | proved | `id_nums.rs` |
+| `decided_once` of each whole life (`woven::whole`): a packet is acknowledged or lost once, after it was sent, and counted once at most, after that (`recovery_proved`; was only inside `act_ok`) | B7, B8, in part | proved | `judged.rs`, `judged_run.rs` |
 | `owned_once`: each datagram is one connection's | | proved | `outs.rs` |
 | `one_clock` | T1 | proved | `master_proof.rs` |
 | `draws_apart`: `rand_apart` of every two lives, the draws given to TLS too | T2 | proved | `lifted.rs`, `fed_once.rs` |
@@ -25,7 +26,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `received_ok` | E4 | **open** | below |
 | `retry_first` | B11 | **open** | below |
 
-Twelve are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`, `retry_first`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Thirteen are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`, `retry_first`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 

@@ -25,3 +25,10 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
 It is what a reader must trust. Show the lawful history it refuses or the bad one it accepts, fix it from the RFC's text, and add a
 lemma in crates/shell/src/critic that refuses the bad history. Check that some history meets the critic's premises. Moving a clause must
 leave `accounts` as strong as it was. Push such a change by itself, with the clause in the subject.
+
+## From cl-recov2
+- An upper count for a limit and a lower count for an excuse are two folds. One fold for both makes the clause refuse a lawful run (B6: `bytes_from`).
+- Put a fact of a table into the step that uses it, not into an invariant of every view.
+- Before threading a new relation through a crate's ops, read what each `conn_step_*` says already.
+- Where acts of two sources share one list, order them so that the act a verdict is about stands first (a datagram before the steps that send its packets): then "sent before" is a prefix fact.
+- An invariant between acts and a state: say it for one step in one module, carry it over the order of the steps and over the run in another that never reveals it (`shell::judged`, `judged_run`).

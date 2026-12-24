@@ -37,6 +37,7 @@ pub mod lives;
 pub mod outs;
 pub mod master;
 pub mod judged;
+pub mod judged_run;
 pub mod lifted;
 pub mod named;
 pub mod causes;

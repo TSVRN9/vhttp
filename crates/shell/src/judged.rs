@@ -22,6 +22,8 @@ use quic::api_spec::ld_fold::{detects, takes as pumps, waiting, Fate};
 use quic::api_spec::ld_run::{ld_ok, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_sent::elic;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_thm::{lemma_at, lemma_flight, lemma_shaped, lemma_spent, spent};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
@@ -32,9 +34,9 @@ verus! {
 // One act
 // =====================================================================================================================
 
-/// Packet `pn` of `k` left in flight.
+/// Packet `pn` of `k` left, ack-eliciting: every packet that recovery keeps is (`ld_run::sent_step`).
 pub open spec fn flew(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
-    exists|m: int| 0 <= m < flights(h, a).len() && (#[trigger] flights(h, a)[m]).p.kind == k && flights(h, a)[m].p.pn == pn
+    exists|m: int| 0 <= m < flights(h, a).len() && (#[trigger] flights(h, a)[m]).p.kind == k && flights(h, a)[m].p.pn == pn && elic(flights(h, a)[m].p)
 }
 
 pub open spec fn decided(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
@@ -230,7 +232,7 @@ proof fn lemma_waits_apart(a: Seq<Act>, r: LdRun, i: int, m: int, n: int)
 }
 
 /// Only what the acts decided and counted matters.
-proof fn lemma_agrees_as(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int)
+pub proof fn lemma_agrees_as(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int)
     requires
         agrees(a, r, i),
         forall|k: PacketKind, pn: u64| #[trigger] decided(b, k, pn) == decided(a, k, pn),
@@ -249,7 +251,7 @@ proof fn lemma_agrees_as(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int)
 }
 
 /// Acts that neither decide nor count.
-proof fn lemma_idle_acts(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_idle_acts(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     requires
         all_judged(h, a),
         forall|m: int| 0 <= m < ys.len() ==> idle_act(#[trigger] ys[m]),
@@ -282,7 +284,7 @@ proof fn lemma_idle_acts(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
 }
 
 /// Recovery's acts send nothing.
-proof fn lemma_flights_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_flights_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     requires
         forall|m: int| 0 <= m < ys.len() ==> is_rec(#[trigger] ys[m]),
     ensures
@@ -395,6 +397,7 @@ proof fn lemma_flew(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, a
     reveal(tied);
     assert(recorded(sents(r.steps)[x], fs[x], addrs));
     assert(flights(h, a)[x] == fs[x]);
+    assert(sents(r.steps)[x].1.ack_eliciting);
 }
 
 /// The packet that a step takes is of one of the three spaces.
@@ -412,7 +415,7 @@ proof fn lemma_front_space(r: LdRun, i: int)
 
 /// Step `i`.
 #[verifier::spinoff_prover]
-proof fn lemma_judged_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, addrs: Map<PathId, Addr>)
+pub proof fn lemma_judged_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, addrs: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),

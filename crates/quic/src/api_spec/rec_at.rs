@@ -123,6 +123,7 @@ pub proof fn lemma_at_poll(a: SpecConn, b: SpecConn, t: u64, r: Option<SpecOutDa
         r is Some || b.v_phase_spec() is Open,
     ensures
         rec_at(b, t),
+        b.ld.grew(a.ld),
         r matches Some(d) ==> sent_more(sents(a.ld.steps), sents(b.ld.steps), d.packets, path_slot(d.path), t),
         r is None ==> sents(b.ld.steps) == sents(a.ld.steps),
 {

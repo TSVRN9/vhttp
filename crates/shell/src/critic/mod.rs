@@ -13,6 +13,7 @@ pub mod clauses;
 pub mod closed;
 pub mod conns;
 pub mod cost;
+pub mod decided;
 pub mod debt;
 pub mod drops;
 pub mod ends;

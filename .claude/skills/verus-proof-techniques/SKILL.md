@@ -191,6 +191,11 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 68. **After specs grow, run the whole crate: a lemma you never touched can run out.** `shell::heard_fold::lemma_keys_app` (two calls, one unfolding of `keys_of`) went over 12M once `master.rs` gained three
     clauses; `dev.sh` of the changed modules had not shown it. `spinoff_prover` alone did not help. Hiding the key derivations did (dev, seed 0): `rfc_next_keys` 97%, `rfc_packet_keys` 40%, both 50%, both and the two
     `nth_secret`s 18%.
+69. **No tuple `let` over a quantifier whose trigger names a part of it.** When: an opaque spec says `let (s, w) = (.., waiting(..)); forall|n| .. #[trigger] w[n]`, and after `reveal` even a lemma that restates that very conjunct
+    fails ("postcondition not satisfied", cheap). The pattern keeps the projection of the tuple and never matches. Move: one `let` for each. `shell::judged::agrees`: `lemma_waits` failed at 1% of the cap, passes with two `let`s.
+70. **New acts that no fold reads: a second list of lives, and one blindness lemma for each clause.** When: the lives need acts (recovery's) that no clause proved so far reads, and forty inductions go over the lives. Move: leave the lives;
+    a second fold puts the acts in (`shell::woven::whole`), `strip` takes them out again, and `blind.rs` proves each conjunct from the stripped equality. No old induction changed; the dearest new lemma 31% (dev, seed 0).
+71. **A middle state chosen, then handed on.** When: a lemma opens a step with five middle states and goes on to use them. Move: choose them in one lemma, pass them to a second as arguments: 8.35M to 2.83M and 7.0M to 1.6M (`quictls::qsg::rans`, seed 0).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

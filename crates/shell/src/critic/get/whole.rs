@@ -682,8 +682,10 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
     ensures
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
 {
     lemma_alone(h, cfg, ls);
+    crate::critic::decided::lemma_life_decided(h, cfg, l);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
     crate::critic::sealed::lemma_life_sealed(h, cfg, l);
     crate::critic::credit::lemma_life_credit(h, cfg, l);

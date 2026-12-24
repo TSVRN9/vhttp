@@ -557,6 +557,34 @@ pub proof fn lemma_led_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     let w2 = lemma_told_unit(run[k], units[k], run[k + 1], r.0);
 }
 
+/// A slot leads the life it led, or a new one.
+pub open spec fn who_kept(w: World, w2: World) -> bool {
+    forall|c: ConnId| #[trigger] w2.who.contains_key(c) ==> if w.who.contains_key(c) { w2.who[c] == w.who[c] } else { w2.who[c] >= w.ls.len() }
+}
+
+/// Unit `k` of a run is in its turn, and the lives before and after it have their recovery histories, each still its connection's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_led_recs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        unit_turn(run[k], units[k]),
+        recs_told(run[k], led_of(run, units, k).0),
+        recs_told(run[k + 1], led_of(run, units, k + 1).0),
+        who_kept(led_of(run, units, k).0, led_of(run, units, k + 1).0),
+{
+    hide(server_ok_run);
+    let r = led_of(run, units, k);
+    lemma_wrote_upto(h, cfg, run, units, k);
+    lemma_wrote_upto(h, cfg, run, units, k + 1);
+    reveal(led_at);
+    lemma_lives_head(run[k], drawn_to(run, units, k), r);
+    lemma_run_unit(h, cfg, run, units, k);
+    let w2 = lemma_told_unit(run[k], units[k], run[k + 1], r.0);
+    reveal(led_next);
+}
+
 /// Unit `k` of a run, and what the acts of the lives say of the connections before and after it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_led_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)

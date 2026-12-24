@@ -513,7 +513,7 @@ proof fn lemma_dgram_on(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: 
 
 /// One unit, on a slot it does not send for.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_slot_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
@@ -595,6 +595,73 @@ proof fn lemma_rec_born(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a:
         lemma_told_all(new.hist, new.hist, e, a, c0.ld, m);
         lemma_at_on(c0, q.h3s.conn, now);
         lemma_at_later(q.h3s.conn, now, new.last_now);
+    }
+}
+
+/// The recovery history of a connection still open goes on from the one it had, step by step.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ld_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.hist.is_prefix_of(new.hist),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        conn_rec(old.hist, a, old.slots[c].q.h3s.conn, old.slots[c].addrs, old.last_now),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new.slots[c].q.h3s.conn.ld.grew(old.slots[c].q.h3s.conn.ld),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    assert(p.h3s.conn.v_phase_spec() is Open ==> p.h3s.conn.rs is Some && rec_at(p.h3s.conn, old.last_now)) by {
+        reveal(conn_rec);
+    }
+    if u matches Unit::Transmit { slot, .. } && slot == c {
+        let now = u->Transmit_now;
+        assert(sent_ok(old, c, now, new));
+        let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
+        let k = new.hist.len() - old.hist.len();
+        lemma_chain_grew(old, c, now, new, chain, paths, k);
+        if chain[k + 1] != chain[k] {
+            lemma_rec_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
+            quic::api_spec::ld_run::lemma_grew_trans(p.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
+        }
+    } else {
+        lemma_slot_on(old, u, new, c);
+        if p == q {
+            quic::api_spec::ld_run::lemma_by_refl(p.h3s.conn.ld, arbitrary());
+            reveal(quic::api_spec::ld_run::ld_by);
+        } else {
+            lemma_on_grew(p.h3s.conn, q.h3s.conn);
+        }
+    }
+}
+
+proof fn lemma_chain_grew(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open ==> rec_at(old.slots[c].q.h3s.conn, now),
+        0 <= i <= new.hist.len() - old.hist.len(),
+    ensures
+        chain[i].h3s.conn.v_phase_spec() is Open ==> {
+            &&& old.slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& rec_at(chain[i].h3s.conn, now)
+            &&& chain[i].h3s.conn.ld.grew(old.slots[c].q.h3s.conn.ld)
+        },
+    decreases i,
+{
+    let a = old.slots[c].q.h3s.conn;
+    if i == 0 {
+        quic::api_spec::ld_run::lemma_by_refl(a.ld, arbitrary());
+        reveal(quic::api_spec::ld_run::ld_by);
+    } else {
+        let k = i - 1;
+        lemma_chain_grew(old, c, now, new, chain, paths, k);
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, k));
+        lemma_rec_transmit(chain[k], now, chain[i], Some(paths[k]), ev_data(new.hist[old.hist.len() + k]));
+        if chain[i].h3s.conn.v_phase_spec() is Open {
+            quic::api_spec::ld_run::lemma_grew_trans(a.ld, chain[k].h3s.conn.ld, chain[i].h3s.conn.ld);
+        }
     }
 }
 
