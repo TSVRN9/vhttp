@@ -487,14 +487,14 @@ impl Connection {
         ensures
             self.built_ok(o, s),
     {
-        assert(self.tx_open() == c.tx_open() && self.spin == c.spin) by {
+        assert(self.tx_open() == c.tx_open() && self.spin == c.spin && self.now == c.now && self.local_tp == c.local_tp) by {
             reveal(Connection::tx_frame);
         }
         Connection::lemma_tx_levels(c, *self);
         Connection::lemma_pns_sent(*self, c);
         Connection::lemma_stx_writes(c, *self);
-        assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen() by {
-            assert(c.recv(j).seen() == o.recv(j).seen());
+        assert forall|j: PacketKind| #[trigger] self.recv(j).heard() == o.recv(j).heard() by {
+            assert(c.recv(j).heard() == o.recv(j).heard());
             match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
         assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s) by {
@@ -876,6 +876,7 @@ impl Connection {
         &&& c.recv_i == o.recv_i
         &&& c.recv_h == o.recv_h
         &&& c.recv_1 == o.recv_1
+        &&& c.peer_cids == o.peer_cids
         &&& c.tx_timers(o, now)
         &&& Connection::streams_tx_in(o, c)
     }

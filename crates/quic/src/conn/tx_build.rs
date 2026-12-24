@@ -607,6 +607,10 @@ impl Connection {
             initial_padded(d),
     {
         reveal(Connection::sent);
+        assert(self.packet_said(o, p)) by {
+            reveal(frames_timed);
+            reveal(frames_retire);
+        }
         let s = d.packets;
         assert(forall|i: int| 0 <= i < s.len() ==> i == 0 && #[trigger] s[i] == p);
         assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s) by {
@@ -1525,7 +1529,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             polled_placed(old(self).polled@, old(d)@),
             old(self).tx_live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
-            old(d)@.packets.len() == 0 ==> now == old(self).now,
+            now == old(self).now,
             old(self).built_ok(o, old(d)@.packets),
             old(d)@.packets.len() <= 2,
             out_datagram_sized(old(d)@),
@@ -1891,7 +1895,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             polled_placed(old(self).polled@, old(d)@),
             old(self).tx_live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
-            old(d)@.packets.len() == 0 ==> now == old(self).now,
+            now == old(self).now,
             old(self).built_ok(o, old(d)@.packets),
             old(d)@.packets.len() <= 2,
             out_datagram_sized(old(d)@),

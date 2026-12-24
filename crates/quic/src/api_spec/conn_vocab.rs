@@ -45,6 +45,9 @@ use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, told_same};
+#[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 #[allow(unused_imports)]
 use crate::api_spec::evict::*;
@@ -798,6 +801,11 @@ impl SpecConn {
         &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 
+    /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
+    pub closed spec fn v_packet_said(&self, o: SpecConn, p: SpecOutPacket) -> bool {
+        packet_says(p, self.v_recv(p.kind), self.now, self.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
+    }
+
     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
     /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
     /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
@@ -875,12 +883,14 @@ impl SpecConn {
         self.lc.lc.phase_spec()
     }
 
-    /// No packet was processed since `o`: while open, the packet numbers received are the same.
+    /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
+    /// largest 1-RTT one was.
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
         self.lc.lc.phase_spec() is Open ==> {
             &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
             &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
             &&& self.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
+            &&& self.spaces.recv_1.top() == o.spaces.recv_1.top()
         }
     }
 
@@ -1456,6 +1466,8 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (
         #[trigger] d.packets[i].frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
             #[trigger] ack_contains(a, pn) ==> c.v_recv(d.packets[i].kind).seen().contains(pn))
+    // §13.2.5: with the time since the largest came; §19.16: only connection IDs the client gave or told of are retired.
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> c.v_packet_said(o, #[trigger] d.packets[i])
     // P9.
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]

@@ -30,6 +30,7 @@ impl Connection {
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
             final(self).local_cids == old(self).local_cids,
+            final(self).peer_cids == old(self).peer_cids,
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
             crate::api_spec::ld_run::ld_dry(old(self).rs.ld(), final(self).rs.ld()),
             forall|j: PacketKind| #[trigger] numbered(final(self).rs.ld().steps, j) == (numbered(old(self).rs.ld().steps, j) || sp(j) == sp(k)),
@@ -141,18 +142,18 @@ impl Connection {
 
     /// Every space has seen the same packet numbers.
     pub(super) open(super) spec fn seen_kept(&self, o: Connection) -> bool {
-        &&& self.recv_i.seen() == o.recv_i.seen()
-        &&& self.recv_h.seen() == o.recv_h.seen()
-        &&& self.recv_1.seen() == o.recv_1.seen()
+        &&& self.recv_i.heard() == o.recv_i.heard()
+        &&& self.recv_h.heard() == o.recv_h.heard()
+        &&& self.recv_1.heard() == o.recv_1.heard()
     }
 
     pub(super) proof fn lemma_seen_kept(&self, o: Connection)
         requires
             self.seen_kept(o),
         ensures
-            forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen(),
+            forall|j: PacketKind| #[trigger] self.recv(j).heard() == o.recv(j).heard(),
     {
-        assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen() by {
+        assert forall|j: PacketKind| #[trigger] self.recv(j).heard() == o.recv(j).heard() by {
             match j {
                 PacketKind::Initial => {},
                 PacketKind::Handshake => {},
@@ -463,6 +464,12 @@ impl Connection {
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
         &&& frames_written(self.streams, p.frames)
         &&& packet_drawn(self.issued_g@, p)
+        &&& frames_retire(p.frames, self.peer_cids)
+    }
+
+    /// `p`'s ACK has the delay as of now (RFC 9000 §13.2.5).
+    pub(super) open(super) spec fn packet_timed(&self, p: SpecOutPacket) -> bool {
+        frames_timed(p.frames, self.recv(p.kind).heard(), self.now, self.local_tp@.ack_delay_exponent)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -477,12 +484,14 @@ impl Connection {
         &&& self.live_h == o.live_h
         &&& self.tls_out == o.tls_out
         &&& self.issued_g == o.issued_g
+        &&& told_same(self.peer_cids, o.peer_cids)
         &&& self.out_log@ == o.out_log@
         &&& writes_kept(o.streams, self.streams)
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
-        &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
+        &&& forall|j: PacketKind| #[trigger] self.recv(j).heard() == o.recv(j).heard()
         &&& forall|j: PacketKind| o.sent(j).next_pn_spec() <= #[trigger] self.sent(j).next_pn_spec()
         &&& forall|i: int| 0 <= i < s.len() ==> o.packet_built(#[trigger] s[i])
+        &&& forall|i: int| 0 <= i < s.len() ==> self.packet_timed(#[trigger] s[i])
         &&& lone_early(o.complete, s)
         &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s)
         &&& forall|k: PacketKind|
@@ -586,6 +595,7 @@ impl Connection {
         requires
             c.built_ok(o, s),
             self.tx_kept(c),
+            self.now == c.now,
         ensures
             self.built_ok(o, s),
     {
@@ -624,6 +634,11 @@ impl Connection {
             ack_ok(p.frames, c.recv(p.kind)),
             no_path_frames(p.frames),
             crypto_of(p.frames, p.kind, c.tls_out@),
+            frames_retire(p.frames, c.peer_cids),
+            told_same(self.peer_cids, c.peer_cids),
+            c.packet_timed(p),
+            self.now == c.now,
+            self.local_tp == c.local_tp,
             self.tls_out == c.tls_out,
             frames_written(c.streams, p.frames),
             packet_drawn(c.issued_g@, p),
@@ -640,7 +655,7 @@ impl Connection {
             self.sent(p.kind).next_pn_spec() == p.pn + 1,
             forall|j: PacketKind| j != p.kind ==> #[trigger] self.sent(j).next_pn_spec() == c.sent(j).next_pn_spec(),
             forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == c.sent(j).largest_acked_spec(),
-            forall|j: PacketKind| #[trigger] self.recv(j).seen() == c.recv(j).seen(),
+            forall|j: PacketKind| #[trigger] self.recv(j).heard() == c.recv(j).heard(),
             forall|j: PacketKind| #[trigger] acks_told(c.recv(j), self.recv(j), j, seq![p]),
         ensures
             self.built_ok(o, s.push(p)),
@@ -655,7 +670,7 @@ impl Connection {
         }
         assert(c.wf_parts());
         assert(o.sent(k).largest_acked_spec() == c.sent(k).largest_acked_spec());
-        assert(c.recv(k).seen() == o.recv(k).seen());
+        assert(c.recv(k).heard() == o.recv(k).heard());
         assert(o.sent(k).next_pn_spec() <= c.sent(k).next_pn_spec());
         assert(o.complete ==> k is OneRtt) by {
             match k {
@@ -680,6 +695,7 @@ impl Connection {
             assert(p.frames[j] is HandshakeDone ==> c.complete);
         }
         lemma_written_kept(o.streams, c.streams, p.frames);
+        assert(frames_retire(p.frames, o.peer_cids)) by { reveal(frames_retire); }
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -832,6 +848,8 @@ impl Connection {
             forall|j: PacketKind| #[trigger] self.recv(j) == c.recv(j),
             self.complete == c.complete,
             self.tls_out == c.tls_out,
+            self.now == c.now,
+            self.local_tp == c.local_tp,
             o.wf(),
             self.wf(),
             d.path == o.paths.active_spec(),
@@ -868,7 +886,7 @@ impl Connection {
             let k = d.packets[i].kind;
             assert(o.packet_built(d.packets[i]));
             assert(self.recv(k) == c.recv(k));
-            assert(c.recv(k).seen() == o.recv(k).seen());
+            assert(c.recv(k).heard() == o.recv(k).heard());
         }
         assert forall|i: int, j: int|
             0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
@@ -1484,6 +1502,9 @@ impl Connection {
         &&& c.spin == o.spin
         &&& c.issued_g == o.issued_g
         &&& c.lc == o.lc
+        &&& c.now == o.now
+        &&& c.local_tp == o.local_tp
+        &&& told_same(c.peer_cids, o.peer_cids)
         &&& c.complete == o.complete
         &&& c.live_i == o.live_i
         &&& c.live_h == o.live_h
@@ -1495,7 +1516,7 @@ impl Connection {
             == o.sent(j).next_pn_spec()
         &&& forall|j: PacketKind| #[trigger] c.sent(j).largest_acked_spec()
             == o.sent(j).largest_acked_spec()
-        &&& forall|j: PacketKind| #[trigger] c.recv(j).seen() == o.recv(j).seen()
+        &&& forall|j: PacketKind| #[trigger] c.recv(j).heard() == o.recv(j).heard()
         &&& forall|j: PacketKind| #[trigger] acks_told(o.recv(j), c.recv(j), j, seq![p])
     }
 
@@ -1577,6 +1598,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (r: Option<(OutPacket, bool, bool)>)
         requires
+            now == old(self).now,
             // The datagram so far holds nothing of space `k` and `n` ack-eliciting packets, not recorded yet.
             pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
             n <= 3,

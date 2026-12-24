@@ -349,6 +349,8 @@ impl Connection {
                     assert(v.frames[0] is ConnectionClose);
                     lemma_told_one(c.recv(m), self.recv(m), m, v);
                 }
+                assert(frames_retire(v.frames, c.peer_cids)) by { reveal(frames_retire); }
+                assert(c.packet_timed(v)) by { reveal(frames_timed); }
                 self.lemma_built_push(c, o, s.take(j as int), v);
                 assert(s.take(j as int + 1) =~= s.take(j as int).push(v));
                 assert forall|i: int| j + 1 <= i < s.len() implies self.sent(#[trigger] spaces@[i]).next_pn_spec()

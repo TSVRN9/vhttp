@@ -126,6 +126,8 @@ impl Connection {
             Connection::tx_frame(o, c),
             c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open,
         ensures
+            c.now == o.now,
+            c.local_tp == o.local_tp,
             c.tls_out == o.tls_out,
             c.issued_g == o.issued_g,
             o.initial_done() ==> c.initial_done(),

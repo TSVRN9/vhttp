@@ -1019,6 +1019,7 @@ impl Connection {
     /// only after every frame returned `Ok` (P10).
     pub(super) fn record_packet(&mut self, k: PacketKind, pn: u64, eliciting: bool, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            now == old(self).now,
             old(bud).n() >= c_rp_add(),
             old(self).wf(),
             old(self).pend@ == pend_empty(),
@@ -1753,6 +1754,8 @@ impl Connection {
                     proof {
                         Connection::lemma_rx_cut(*old(self), *self);
                         Connection::lemma_n_nil(*self, path, datagram_len, Seq::empty(), cx.packets, None);
+                        super::bridge::lemma_bridge_pns_same();
+                        assert(self.pns_same(*old(self)));
                     }
                     return;
                 },
@@ -2691,6 +2694,7 @@ impl Connection {
     )
         requires
             cx.rand == rand@,
+            now == old(self).now,
             cx.now == now,
             // QC6-LIFT (CONN-ACK): packet `i` of the datagram `cx`.
             0 <= i < cx.packets.len(),

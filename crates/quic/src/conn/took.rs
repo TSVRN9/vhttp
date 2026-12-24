@@ -369,6 +369,7 @@ impl Connection {
             b.complete == o.complete,
             b.odcid_spec() == o.odcid_spec(),
             b.rxq() == o.rxq(),
+            b.pns_same(o),
             b.paths.has(path) == o.paths.has(path),
             forall|h: SpecPlain| #[trigger] b.view_spec().v_gate_spec(path, len, h) == o.view_spec().v_gate_spec(path, len, h),
         ensures
@@ -540,6 +541,8 @@ impl Connection {
         super::bridge::lemma_bridge_has_path();
         reveal(Connection::one_judged);
         let (v0, v, z, f) = (o.view_spec(), b.view_spec(), c.view_spec(), ps[0].dcid);
+        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_now_spec();
         assert(t == !(z.v_phase_spec() is Open)) by { reveal(packet_stops); }
         assert(packets_from(v0, path, len, ps, n, v, z, None)) by {
             lemma_marks_run(v0, path, len, f, ps.take(n), took, v);
@@ -608,6 +611,8 @@ impl Connection {
         assert(took.take(ps.len() as int) =~= took);
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_now_spec();
         let (v0, v, z) = (o.view_spec(), b.view_spec(), c.view_spec());
         lemma_marks_run(v0, path, len, first, ps.take(ps.len() as int), took, v);
         assert(conn_marked(v0, z, path, len, ps, e, took)) by {

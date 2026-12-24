@@ -52,6 +52,9 @@ use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, told_same};
+#[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 #[allow(unused_imports)]
 use crate::api_spec::evict::*;
@@ -1064,6 +1067,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& crate::api_spec::crypto_log::hs_same(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& close_tx_ok(old, r)
+    &&& crate::api_spec::acks::conn_acks_told(old, new, r)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& crypto_step(old, new)
 }

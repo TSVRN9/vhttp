@@ -133,6 +133,21 @@ pub open spec fn ack_delay_field(now: u64, received: u64, exp: u64) -> u64 {
     }
 }
 
+/// What an ACK frame is made from: the space, the packet numbers processed, and the largest with when it was.
+pub ghost struct Heard {
+    pub kind: PacketKind,
+    pub seen: Set<u64>,
+    pub top: Option<(u64, u64)>,
+}
+
+/// `top` once `pn` is processed at `now`.
+pub open spec fn top_after(top: Option<(u64, u64)>, pn: u64, now: u64) -> Option<(u64, u64)> {
+    match top {
+        Some(t) if t.0 > pn => top,
+        _ => Some((pn, now)),
+    }
+}
+
 /// Received packet numbers in one packet number space.
 pub struct RecvPns {
     kind: PacketKind,
@@ -202,6 +217,7 @@ impl RecvPns {
 
     pub closed spec fn wf(&self) -> bool {
         &&& ranges_wf(self.ranges@, self.floor, self.seen@)
+        &&& self.seen@.subset_of(self.received@)
         &&& match self.largest {
             Some(l) => {
                 &&& self.ranges@.len() > 0
@@ -255,6 +271,38 @@ impl RecvPns {
         self.largest_time
     }
 
+    /// The largest packet number received, and when.
+    pub closed spec fn top(&self) -> Option<(u64, u64)> {
+        match self.largest {
+            Some(l) => Some((l, self.largest_time)),
+            None => None,
+        }
+    }
+
+    pub open spec fn heard(&self) -> Heard {
+        Heard { kind: self.kind_spec(), seen: self.seen(), top: self.top() }
+    }
+
+    /// An ACK `build_ack` makes at `now` carries the delay since the largest came.
+    pub proof fn lemma_ack_timed(&self, a: SpecAck, now: u64, exp: u64)
+        requires
+            self.wf(),
+            self.largest_spec() == Some(a.largest),
+            a == self.ack_candidate(a.ranges.len() as nat, if self.kind_spec() is OneRtt { ack_delay_field(now, self.largest_time_spec(), exp) } else { 0 }),
+        ensures
+            crate::api_spec::acks::ack_timed(a, self.heard(), now, exp),
+    {
+    }
+
+    /// What was ever processed is what an ACK may name, and more once the space was discarded.
+    pub proof fn lemma_seen_received(&self)
+        requires
+            self.wf(),
+        ensures
+            self.seen().subset_of(self.received_pns()),
+    {
+    }
+
     /// Ack-eliciting packets received since the last ACK was sent (saturating).
     pub closed spec fn eliciting_since_ack(&self) -> u64 {
         self.eliciting_since_ack
@@ -285,9 +333,10 @@ impl RecvPns {
         self.unacked_low matches Some(u) && self.ranges@.last().1 >= u))
     }
 
-    /// `self` is `o` with `pn` processed: what it refuses, and no more, is what `o` refused and `pn`, but where the range
+    /// `self` is `o` with `pn` processed at `now`: what it refuses, and no more, is what `o` refused and `pn`, but where the range
     /// list is full and forgets.
-    pub open spec fn grew_by(&self, o: RecvPns, pn: u64) -> bool {
+    pub open spec fn grew_by(&self, o: RecvPns, pn: u64, now: u64) -> bool {
+        &&& self.top() == top_after(o.top(), pn, now)
         &&& self.received_pns() == o.received_pns().insert(pn)
         &&& self.range_count() <= o.range_count() + 1
         &&& self.is_duplicate_spec(pn)
@@ -416,6 +465,7 @@ impl RecvPns {
             r.kind_spec() == kind,
             r.seen() == Set::<u64>::empty(),
             r.received_pns() == Set::<u64>::empty(),
+            r.top() is None,
             r.largest_spec() is None,
             r.eliciting_since_ack() == 0,
             !r.has_new_spec(),
@@ -589,7 +639,7 @@ impl RecvPns {
                 Some(now)
             }) && final(self).unreported() == old(self).unreported().insert(pn),
             final(self).has_new_spec(),
-            final(self).grew_by(*old(self), pn),
+            final(self).grew_by(*old(self), pn, now),
     {
         hide(ranges_wf);
         hide(in_ranges);
@@ -635,7 +685,7 @@ impl RecvPns {
         self.seen = Ghost(s1);
         self.received = Ghost(self.received@.insert(pn));
         self.unreported = Ghost(u1);
-        proof { lemma_grew_by(*old(self), *self, pn); }
+        proof { lemma_grew_by(*old(self), *self, pn, now); }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
@@ -907,6 +957,7 @@ impl RecvPns {
             final(self).received_pns() == old(self).received_pns(),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == old(self).largest_spec(),
+            final(self).heard() == old(self).heard(),
             final(self).eliciting_since_ack() == 0,
             final(self).unreported() == Set::<u64>::empty(),
             !final(self).has_new_spec(),
@@ -1075,14 +1126,15 @@ fn add_range(
     }
 }
 
-proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64)
+proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64, now: u64)
     requires
+        c.top() == top_after(o.top(), pn, now),
         o.ranges@.len() <= MAX_ACK_RANGES,
         ranges_grew(o.ranges@, o.floor, c.ranges@, c.floor, pn),
         c.ranges@.len() <= o.ranges@.len() + 1,
         c.received@ == o.received@.insert(pn),
     ensures
-        c.grew_by(o, pn),
+        c.grew_by(o, pn, now),
 {
     reveal(ranges_grew);
     let (r, f, s, g) = (o.ranges@, o.floor, c.ranges@, c.floor);

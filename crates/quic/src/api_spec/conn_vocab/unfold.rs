@@ -1045,6 +1045,16 @@ pub proof fn lemma_unfold_v_owed_clear(this: SpecConn)
 {
 }
 
+/// `v_packet_said`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_packet_said(this: SpecConn, o: SpecConn, p: SpecOutPacket)
+    ensures
+        this.v_packet_said(o, p) == ({
+            packet_says(p, this.v_recv(p.kind), this.now, this.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
+        }),
+{
+}
+
 /// `v_path_fits`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
@@ -1171,6 +1181,7 @@ pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
                 &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
                 &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
                 &&& this.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
+                &&& this.spaces.recv_1.top() == o.spaces.recv_1.top()
             }
         }),
 {
@@ -1937,6 +1948,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (
                 #[trigger] d.packets[i].frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
                     #[trigger] ack_contains(a, pn) ==> c.v_recv(d.packets[i].kind).seen().contains(pn))
+            &&& forall|i: int| 0 <= i < d.packets.len() ==> c.v_packet_said(o, #[trigger] d.packets[i])
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)

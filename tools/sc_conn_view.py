@@ -338,6 +338,7 @@ HS_STEP = {
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
 # `on_datagram`: why a datagram closes the connection, that an error handed over with it does (conn/rfcq.rs),
 # each frame judged in the state the frames before it left (conn/frame_stop.rs), and the packets logged (rfc_conn.rs).
+# `poll_transmit`: what it acknowledges and retires is in that log (api_spec/acks.rs).
 CLOSE_STEP = {
     'on_datagram': ['crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))',
                     'crate::conn::conn_error_ends(new, path, datagram_len, packets, error)',
@@ -345,7 +346,7 @@ CLOSE_STEP = {
                     'crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, error)',
                     'crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))',
                     'crate::rfc_conn::conn_ends_last(old, new)'],
-    'poll_transmit': ['close_tx_ok(old, r)'],
+    'poll_transmit': ['close_tx_ok(old, r)', 'crate::api_spec::acks::conn_acks_told(old, new, r)'],
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],
 }

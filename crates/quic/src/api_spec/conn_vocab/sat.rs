@@ -98,6 +98,9 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& sat_ctx(z.crypto.ctx_i)
     &&& sat_ctx(z.crypto.ctx_h)
     &&& z.spaces.recv_1.range_count() == 0
+    &&& z.spaces.recv_1.received_pns() == Set::<u64>::empty()
+    &&& z.spaces.recv_1.top() is None
+    &&& z.spaces.recv_i.received_pns() == Set::<u64>::empty()
     &&& sat_tops(z)
     &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
     &&& z.spaces.sent_i == (SpecPns { next_pn: 0, largest_acked: None })
@@ -557,6 +560,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         conn_step_on_timeout(z, z, 0, sat_rand()),
         conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0),
 {
+    reveal(crate::api_spec::acks::conn_acks_told);
     crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
     crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
@@ -779,6 +783,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
     &&& z.spaces.recv_i.received_pns() == Set::<u64>::empty()
     &&& z.spaces.recv_1.received_pns() == Set::<u64>::empty()
+    &&& z.spaces.recv_1.top() is None
     &&& z.streams == SpecStreams { streams: None, dead: None, events: Seq::empty() }
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_polled(z)
@@ -854,7 +859,7 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
     &&& w.zs.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0)
     &&& w.zs.spaces.recv_1.largest_spec() == Some(0u64)
     &&& w.zs.spaces.recv_1.eliciting_since_ack() == 0
-    &&& w.zs.spaces.recv_1.grew_by(w.zo.spaces.recv_1, 0)
+    &&& w.zs.spaces.recv_1.grew_by(w.zo.spaces.recv_1, 0, 0)
     &&& w.zr == SpecConn { streams: SpecStreams { streams: Some(p.s2), ..w.zs.streams }, ..w.zs }
     &&& w.ze == SpecConn { streams: SpecStreams { streams: Some(p.se), events: Seq::empty(), ..w.zr.streams }, ..w.zr }
     &&& w.zb == SpecConn {
@@ -1765,6 +1770,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     ensures
         conn_step_poll_transmit(z, z, 0, None),
 {
+    reveal(crate::api_spec::acks::conn_acks_told);
     // No byte may go, so no owed frame fits.
     let k1 = PacketKind::OneRtt;
     super::unfold::lemma_unfold_v_left_for_ack(z);
@@ -1963,6 +1969,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
     ensures
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {
+    lemma_sat_ping_told(o, n);
     crate::conn::lemma_credits_view_same(n);
     assert(crate::conn::ids_of(crate::conn::sent_frames(sat_ping().packets)) =~= Seq::<(u64, Seq<u8>)>::empty()) by {
         reveal_with_fuel(crate::conn::sent_frames, 2);
@@ -2097,6 +2104,15 @@ proof fn lemma_sat_open_rest(w: SatOpen, p: SatOpenParts)
     lemma_sat_refl(w.zd, p.s0);
 }
 
+/// `sat_ping` acknowledges and retires nothing.
+proof fn lemma_sat_ping_told(o: SpecConn, n: SpecConn)
+    ensures
+        crate::api_spec::acks::conn_acks_told(o, n, Some(sat_ping())),
+{
+    reveal(crate::api_spec::acks::conn_acks_told);
+    lemma_sat_ping();
+}
+
 /// `sat_ping` leaves `n` as `v_transmit_ok` has it.
 proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
     requires
@@ -2113,6 +2129,11 @@ proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
     let s = sat_ping().packets;
     lemma_sat_ping();
     assert(s.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
+    assert(n.v_packet_said(o, s[0])) by {
+        super::unfold::lemma_unfold_v_packet_said(n, o, s[0]);
+        reveal(crate::api_spec::acks::frames_timed);
+        reveal(crate::api_spec::acks::frames_retire);
+    }
     assert forall|k: PacketKind| crate::conn::pns_built(#[trigger] crate::conn::packets_pns(s, k), o.v_sent(k).next_pn_spec(), n.v_sent(k).next_pn_spec()) by {
         super::unfold::lemma_unfold_v_sent(o, k);
         super::unfold::lemma_unfold_v_sent(n, k);

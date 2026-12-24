@@ -32,6 +32,8 @@ pub mod grants;
 /// Proof only: RFC 9000 §4 of every datagram sent.
 #[cfg(verus_keep_ghost)]
 pub mod credit;
+/// Proof only: RFC 9000 §13 of every datagram sent.
+pub mod acks;
 /// Round-robin vocabulary (ruling H34F6-R1).
 pub mod h3s_rr;
 pub mod h3s_view;

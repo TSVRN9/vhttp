@@ -220,7 +220,7 @@ proof fn lemma_step_marks(old: SpecConn, new: SpecConn, path: PathId, len: usize
     ensures
         took.len() == packets.len(),
         crate::conn::conn_marked(old, new, path, len, packets, error, took),
-        new.rx_log == old.rx_log + crate::rfc_conn::marked_pkts(path, now, old.out_log.len(), packets, took),
+        new.rx_log == old.rx_log + crate::rfc_conn::marked_pkts(path, crate::rfc_conn::rx_time(old, now), old.out_log.len(), packets, took),
 {
     reveal(crate::rfc_conn::conn_took_logged);
     choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error)
@@ -236,14 +236,14 @@ pub proof fn lemma_datagram_hides_packet_rejects(old: SpecConn, new: SpecConn, p
         old.v_has_path(path),
         packets.len() > 0,
         old.v_gate_spec(path, len, packets[0]),
-        !(old.rx_log.len() < new.rx_log.len() && new.rx_log[old.rx_log.len() as int] == (RxPkt { path, now, sent: old.out_log.len(), p: packets[0] })),
+        !(old.rx_log.len() < new.rx_log.len() && new.rx_log[old.rx_log.len() as int] == (RxPkt { path, now: crate::rfc_conn::rx_time(old, now), sent: old.out_log.len(), p: packets[0] })),
     ensures
         !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
 {
     if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
         let took = lemma_step_marks(old, new, path, len, packets, error, now, rand);
         crate::conn::lemma_first_marked(old, new, path, len, packets, error, took);
-        crate::rfc_conn::lemma_marked_first(path, now, old.out_log.len(), packets, took);
+        crate::rfc_conn::lemma_marked_first(path, crate::rfc_conn::rx_time(old, now), old.out_log.len(), packets, took);
     }
 }
 
@@ -309,7 +309,7 @@ pub proof fn lemma_datagram_hides_second_rejects(old: SpecConn, new: SpecConn, p
                 && b.last() == crate::conn::packet_taken(m, path, len, first, q);
             lemma_ping_ran(v0, path, len, first, a.drop_last(), b.drop_last(), m, p, q);
             assert forall|i: int| 0 <= i < took.len() implies #[trigger] took[i] by {}
-            crate::rfc_conn::lemma_marked_first(path, now, old.out_log.len(), packets, took);
+            crate::rfc_conn::lemma_marked_first(path, crate::rfc_conn::rx_time(old, now), old.out_log.len(), packets, took);
         } else {
             lemma_ping_ran(v0, path, len, first, a, b, v, p, q);
         }
