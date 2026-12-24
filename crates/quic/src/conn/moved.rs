@@ -121,6 +121,8 @@ impl Connection {
         &&& c.recv_i.received_pns() == o.recv_i.received_pns()
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
         &&& c.recv_1.received_pns() == o.recv_1.received_pns()
+        // Nor does it bring back a connection that ended.
+        &&& c.lc.phase_spec() is Open || c.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing
     }
 
     /// What `tx_frame` keeps of the levels: TLS's bytes, the CIDs issued, and what `live` and `tx_live` read.
@@ -133,8 +135,7 @@ impl Connection {
             c.local_tp == o.local_tp,
             c.tls_out == o.tls_out,
             c.issued_g == o.issued_g,
-            // A send closes nothing but for good, so it finds a Closing connection so.
-            o.initial_done() && (c.lc.phase_spec() is Closing ==> !(o.lc.phase_spec() is Draining || o.lc.phase_spec() is Closed)) ==> c.initial_done(),
+            o.initial_done() ==> c.initial_done(),
             c.live_i == o.live_i,
             c.live_h == o.live_h,
             c.complete == o.complete,

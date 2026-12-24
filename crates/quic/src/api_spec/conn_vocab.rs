@@ -319,7 +319,7 @@ impl SpecConn {
     /// handshake's completion been undone. Nor have the peer's transport parameters appeared:
     /// only `on_peer_params` sets them (it ensures `crypto_kept_base`).
     pub closed spec fn v_crypto_kept(&self, o: SpecConn) -> bool {
-        self.v_crypto_kept_g(o, 0) && self.v_pns_same(o) && self.rx_log == o.rx_log
+        self.v_crypto_kept_g(o, 0) && self.v_pns_keyed(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept` without the transport-parameters frame.
@@ -342,7 +342,7 @@ impl SpecConn {
     /// not undone, the connection does not reopen, no space comes back, and while open the read
     /// offset of a live Initial or Handshake space other than `skip` stays where it was.
     pub closed spec fn v_crypto_kept_but(&self, o: SpecConn, skip: Option<PacketKind>) -> bool {
-        self.v_crypto_kept_bg(o, skip, 0) && self.v_pns_same(o) && self.rx_log == o.rx_log
+        self.v_crypto_kept_bg(o, skip, 0) && self.v_pns_keyed(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
@@ -355,7 +355,7 @@ impl SpecConn {
 
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn v_crypto_kept_sent(&self, o: SpecConn) -> bool {
-        &&& self.v_pns_same(o)
+        &&& self.v_pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.v_crypto_recv_kept(o, None, 0)
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
@@ -701,21 +701,23 @@ impl SpecConn {
         &&& o.now <= self.now
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.v_timers_later(t) ==> self.v_timers_later(t)
         &&& self.v_crypto_same(o)
-        &&& self.v_pns_same(o)
+        &&& self.v_pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.v_rx_measure() <= o.v_rx_measure()
     }
 
-    /// Nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
+    /// While open or closing, nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
     /// processed, a closing connection did not complete the handshake, and the closes sent were counted on (RFC 9001 §4.9, §6.6).
     pub closed spec fn v_keyed_same(&self, o: SpecConn) -> bool {
-        &&& o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing && self.lc.lc.phase_spec() is Closing
-        &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
-        &&& self.live.live_i ==> o.live.live_i
-        &&& self.live.live_h ==> o.live.live_h
-        &&& self.lc.lc.phase_spec() is Closing && o.lc.lc.phase_spec() is Closing ==> (self.live.complete ==> o.live.complete) && o.v_closes() <= self.v_closes()
+        self.lc.lc.phase_spec() is Open || self.lc.lc.phase_spec() is Closing ==> {
+            &&& o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing && self.lc.lc.phase_spec() is Closing
+            &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+            &&& self.live.live_i ==> o.live.live_i
+            &&& self.live.live_h ==> o.live.live_h
+            &&& self.lc.lc.phase_spec() is Closing && o.lc.lc.phase_spec() is Closing ==> (self.live.complete ==> o.live.complete) && o.v_closes() <= self.v_closes()
+        }
     }
 
     /// The other half: of the recovery, an Open connection's `r` reads the one loss detection timer only. `r` is later than
@@ -939,11 +941,14 @@ impl SpecConn {
         self.lc.lc.phase_spec()
     }
 
+    /// `pns_same`, and what keys a connection open or closing needs did not grow either.
+    pub open spec fn v_pns_keyed(&self, o: SpecConn) -> bool {
+        self.v_pns_same(o) && self.v_keyed_same(o)
+    }
+
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
     /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
-    /// What keys a connection open or closing needs did not grow either (`keyed_same`).
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
-        &&& self.lc.lc.phase_spec() is Open || self.lc.lc.phase_spec() is Closing ==> self.v_keyed_same(o)
         &&& self.hs.ids@.odcid == o.hs.ids@.odcid
         &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
         &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()

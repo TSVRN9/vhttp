@@ -428,7 +428,7 @@ impl Connection {
     /// What a send leaves alone among what the timer terms read, and the Initial CRYPTO stream.
     pub(super) open(super) spec fn tx_fixed(&self, o: Connection) -> bool {
         &&& self.crypto_same(o)
-        &&& self.pns_same(o)
+        &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.idle == o.idle
         &&& self.local_tp == o.local_tp
@@ -457,7 +457,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn tx_timers(&self, o: Connection, t: u64) -> bool {
         &&& self.crypto_same(o)
-        &&& self.pns_same(o)
+        &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.phase_spec() is Closed || {
             &&& self.lc.phase_spec() == o.lc.phase_spec()
@@ -735,7 +735,7 @@ impl Connection {
         &&& o.now <= self.now
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) ==> self.timers_later(t)
         &&& self.crypto_same(o)
-        &&& self.pns_same(o)
+        &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
@@ -2463,7 +2463,7 @@ impl Connection {
             c.timed_out(o, now),
             c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open,
         ensures
-            c.pns_same(o),
+            c.pns_keyed(o),
     {
         reveal(Connection::moved_timeout);
     }

@@ -1808,8 +1808,8 @@ impl Connection {
                     proof {
                         Connection::lemma_rx_cut(*old(self), *self);
                         Connection::lemma_n_nil(*self, path, datagram_len, Seq::empty(), cx.packets, None);
-                        super::bridge::lemma_bridge_pns_same();
-                        assert(self.pns_same(*old(self)));
+                        super::bridge::lemma_bridge_pns_keyed();
+                        assert(self.pns_keyed(*old(self)));
                     }
                     return;
                 },

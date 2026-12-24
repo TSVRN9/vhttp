@@ -738,29 +738,34 @@ impl Connection {
     /// handshake's completion been undone. Nor have the peer's transport parameters appeared:
     /// only `on_peer_params` sets them (it ensures `crypto_kept_base`).
     pub closed spec fn crypto_kept(&self, o: Connection) -> bool {
-        self.crypto_kept_g(o, 0) && self.pns_same(o) && self.rx_log == o.rx_log
+        self.crypto_kept_g(o, 0) && self.pns_keyed(o) && self.rx_log == o.rx_log
     }
 
-    /// Nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
+    /// While open or closing, nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
     /// processed, a closing connection did not complete the handshake, and the closes sent were counted on (RFC 9001 §4.9, §6.6).
     pub closed spec fn keyed_same(&self, o: Connection) -> bool {
-        &&& o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing && self.lc.phase_spec() is Closing
-        &&& self.recv_h.received_pns() == o.recv_h.received_pns()
-        &&& self.live_i ==> o.live_i
-        &&& self.live_h ==> o.live_h
-        &&& self.lc.phase_spec() is Closing && o.lc.phase_spec() is Closing ==> (self.complete ==> o.complete) && o.closes() <= self.closes()
+        self.lc.phase_spec() is Open || self.lc.phase_spec() is Closing ==> {
+            &&& o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing && self.lc.phase_spec() is Closing
+            &&& self.recv_h.received_pns() == o.recv_h.received_pns()
+            &&& self.live_i ==> o.live_i
+            &&& self.live_h ==> o.live_h
+            &&& self.lc.phase_spec() is Closing && o.lc.phase_spec() is Closing ==> (self.complete ==> o.complete) && o.closes() <= self.closes()
+        }
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
     /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
-    /// What keys a connection open or closing needs did not grow either (`keyed_same`).
     pub closed spec fn pns_same(&self, o: Connection) -> bool {
-        &&& self.lc.phase_spec() is Open || self.lc.phase_spec() is Closing ==> self.keyed_same(o)
         &&& self.ids@.odcid == o.ids@.odcid
         &&& self.recv_i.received_pns() == o.recv_i.received_pns()
         &&& self.recv_h.received_pns() == o.recv_h.received_pns()
         &&& self.recv_1.received_pns() == o.recv_1.received_pns()
         &&& self.lc.phase_spec() is Open ==> self.recv_1.top() == o.recv_1.top()
+    }
+
+    /// `pns_same`, and what keys a connection open or closing needs did not grow either.
+    pub open spec fn pns_keyed(&self, o: Connection) -> bool {
+        self.pns_same(o) && self.keyed_same(o)
     }
 
     /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
@@ -838,7 +843,7 @@ impl Connection {
     /// not undone, the connection does not reopen, no space comes back, and while open the read
     /// offset of a live Initial or Handshake space other than `skip` stays where it was.
     pub closed spec fn crypto_kept_but(&self, o: Connection, skip: Option<PacketKind>) -> bool {
-        self.crypto_kept_bg(o, skip, 0) && self.pns_same(o) && self.rx_log == o.rx_log
+        self.crypto_kept_bg(o, skip, 0) && self.pns_keyed(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept_but`, the positions held growing by at most `g` at each level, and the positions held plus
@@ -882,7 +887,7 @@ impl Connection {
 
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn crypto_kept_sent(&self, o: Connection) -> bool {
-        &&& self.pns_same(o)
+        &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.crypto_recv_kept(o, None, 0)
         &&& self.peer_tp is Some ==> o.peer_tp is Some

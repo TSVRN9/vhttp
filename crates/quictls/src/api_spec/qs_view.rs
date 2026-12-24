@@ -192,7 +192,7 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_crypto_backlog() <= o.v_crypto_backlog()
     // No CRYPTO frame arrives in the glue's own steps (RFC 9000 §19.6): only the pipeline's.
     &&& c.v_frames_same(o)
-    &&& c.v_pns_same(o)
+    &&& c.v_pns_keyed(o)
     &&& c.rx_log == o.rx_log
     // No CRYPTO byte arrives in them.
     &&& forall|p: nat| #[trigger] c.v_crypto_received(PacketKind::Initial, p) ==> o.v_crypto_received(PacketKind::Initial, p)

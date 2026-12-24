@@ -116,7 +116,7 @@ pub open spec fn kp_step(o: SpecQuicServer, n: SpecQuicServer) -> bool {
         &&& log_ext(o.log, n.log)
         &&& no_rx(o.log, n.log)
         &&& n.h3s.conn.v_frames_same(o.h3s.conn)
-        &&& n.h3s.conn.v_pns_same(o.h3s.conn)
+        &&& n.h3s.conn.v_pns_keyed(o.h3s.conn)
         &&& n.h3s.conn.rx_log == o.h3s.conn.rx_log
         &&& n.keys[0] == o.keys[0] || n.keys[0] is None
         &&& o.kp is None ==> n.kp is None || n.kp == Some(kp_at_install(n.keys[2]->Some_0, n.sec->Some_0))
@@ -137,7 +137,7 @@ pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
         n.tls.cfg == o.tls.cfg,
         n.tls.tp == o.tls.tp,
         n.h3s.conn.v_frames_same(o.h3s.conn),
-        n.h3s.conn.v_pns_same(o.h3s.conn),
+        n.h3s.conn.v_pns_keyed(o.h3s.conn),
         n.h3s.conn.rx_log == o.h3s.conn.rx_log,
         n.h3s.conn.v_out_log() == o.h3s.conn.v_out_log(),
         !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open),
@@ -204,7 +204,7 @@ pub proof fn lemma_kp_step_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQu
 pub proof fn lemma_frames_refl(c: quic::api_spec::conn_view::SpecConn)
     ensures
         c.v_frames_same(c),
-        c.v_pns_same(c),
+        c.v_pns_keyed(c),
 {
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_frames_same(c, c);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(c, c);

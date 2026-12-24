@@ -248,7 +248,7 @@ pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
     // Nothing opened, so no CRYPTO frame arrived.
     &&& new.h3s.conn.v_frames_same(old.h3s.conn)
-    &&& new.h3s.conn.v_pns_same(old.h3s.conn)
+    &&& new.h3s.conn.v_pns_keyed(old.h3s.conn)
     &&& new.h3s.conn.rx_log == old.h3s.conn.rx_log
     // The Initial keys are accept's (RFC 9001 §5.2), until they are discarded.
     &&& new.keys[0] == old.keys[0] || new.keys[0] is None

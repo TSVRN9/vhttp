@@ -587,7 +587,7 @@ pub proof fn lemma_frames_same_trans(c: SpecConn, b: SpecConn, a: SpecConn)
         b.v_frames_same(a),
     ensures
         c.v_frames_same(a),
-        c.v_pns_same(b) && b.v_pns_same(a) ==> c.v_pns_same(a),
+        c.v_pns_keyed(b) && b.v_pns_keyed(a) ==> c.v_pns_keyed(a),
 {
     lemma_unfold_v_pns_same(c, b);
     lemma_unfold_v_pns_same(b, a);
@@ -689,7 +689,7 @@ proof fn lemma_kp_wrote(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServe
         super::kp::kp_step(s, v0),
         v1 == (SpecQuicServer { h3s: v1.h3s, ..v0 }),
         v1.h3s.conn.v_frames_same(v0.h3s.conn),
-        v1.h3s.conn.v_pns_same(v0.h3s.conn),
+        v1.h3s.conn.v_pns_keyed(v0.h3s.conn),
         v1.h3s.conn.rx_log == v0.h3s.conn.rx_log,
         v1.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.h3s.conn.v_phase_spec() is Open) ==> !(v1.h3s.conn.v_phase_spec() is Open),

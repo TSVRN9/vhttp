@@ -69,7 +69,7 @@ pub open spec fn keyed(v: SpecQuicServer) -> bool {
 pub proof fn lemma_keyed_kept(o: SpecQuicServer, n: SpecQuicServer)
     requires
         keyed(o),
-        n.h3s.conn.v_pns_same(o.h3s.conn),
+        n.h3s.conn.v_pns_keyed(o.h3s.conn),
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         n.keys == o.keys,
         n.kp == o.kp || (n.kp is Some <==> o.kp is Some) && seals_in(n.h3s.conn, n.kp),
@@ -105,7 +105,7 @@ pub proof fn lemma_live3(c: SpecConn)
 /// No Handshake packet was processed in a step that processed no packet (`v_pns_same`).
 pub proof fn lemma_none_kept(c: SpecConn, o: SpecConn)
     requires
-        c.v_pns_same(o),
+        c.v_pns_keyed(o),
     ensures
         hs_none_kept(c, o),
 {

@@ -375,7 +375,7 @@ pub proof fn lemma_unfold_v_crypto_held(this: SpecConn, k: PacketKind)
 pub proof fn lemma_unfold_v_crypto_kept(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept(o) == ({
-            this.v_crypto_kept_g(o, 0) && this.v_pns_same(o) && this.rx_log == o.rx_log
+            this.v_crypto_kept_g(o, 0) && this.v_pns_keyed(o) && this.rx_log == o.rx_log
         }),
 {
 }
@@ -408,7 +408,7 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
 pub proof fn lemma_unfold_v_crypto_kept_but(this: SpecConn, o: SpecConn, skip: Option<PacketKind>)
     ensures
         this.v_crypto_kept_but(o, skip) == ({
-            this.v_crypto_kept_bg(o, skip, 0) && this.v_pns_same(o) && this.rx_log == o.rx_log
+            this.v_crypto_kept_bg(o, skip, 0) && this.v_pns_keyed(o) && this.rx_log == o.rx_log
         }),
 {
 }
@@ -430,7 +430,7 @@ pub proof fn lemma_unfold_v_crypto_kept_g(this: SpecConn, o: SpecConn, g: nat)
 pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept_sent(o) == ({
-            &&& this.v_pns_same(o)
+            &&& this.v_pns_keyed(o)
             &&& this.rx_log == o.rx_log
             &&& this.v_crypto_recv_kept(o, None, 0)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
@@ -906,7 +906,7 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
             &&& o.now <= this.now
             &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.v_timers_later(t) ==> this.v_timers_later(t)
             &&& this.v_crypto_same(o)
-            &&& this.v_pns_same(o)
+            &&& this.v_pns_keyed(o)
             &&& this.rx_log == o.rx_log
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
             &&& this.v_rx_measure() <= o.v_rx_measure()
@@ -919,11 +919,13 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
 pub proof fn lemma_unfold_v_keyed_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_keyed_same(o) == ({
-            &&& o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing && this.lc.lc.phase_spec() is Closing
-            &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
-            &&& this.live.live_i ==> o.live.live_i
-            &&& this.live.live_h ==> o.live.live_h
-            &&& this.lc.lc.phase_spec() is Closing && o.lc.lc.phase_spec() is Closing ==> (this.live.complete ==> o.live.complete) && o.v_closes() <= this.v_closes()
+            this.lc.lc.phase_spec() is Open || this.lc.lc.phase_spec() is Closing ==> {
+                &&& o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing && this.lc.lc.phase_spec() is Closing
+                &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+                &&& this.live.live_i ==> o.live.live_i
+                &&& this.live.live_h ==> o.live.live_h
+                &&& this.lc.lc.phase_spec() is Closing && o.lc.lc.phase_spec() is Closing ==> (this.live.complete ==> o.live.complete) && o.v_closes() <= this.v_closes()
+            }
         }),
 {
 }
@@ -1247,12 +1249,21 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
 {
 }
 
+/// `v_pns_keyed`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_pns_keyed(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_pns_keyed(o) == ({
+            this.v_pns_same(o) && this.v_keyed_same(o)
+        }),
+{
+}
+
 /// `v_pns_same`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_pns_same(o) == ({
-            &&& this.lc.lc.phase_spec() is Open || this.lc.lc.phase_spec() is Closing ==> this.v_keyed_same(o)
             &&& this.hs.ids@.odcid == o.hs.ids@.odcid
             &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
             &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()

@@ -1021,7 +1021,7 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
     reveal(crate::conn::conn_marked);
     reveal(conn_frames_judged);
     let (sent, t0) = (old.out_log.len(), rx_time(old, now));
-    assert forall|l: Seq<RxPkt>| new.v_pns_same(old) && new.v_phase_spec() is Open implies #[trigger] (SpecConn { rx_log: l, ..new }).v_pns_same(old) by {
+    assert forall|l: Seq<RxPkt>| new.v_pns_keyed(old) && new.v_phase_spec() is Open implies #[trigger] (SpecConn { rx_log: l, ..new }).v_pns_keyed(old) by {
         unfold::lemma_unfold_v_pns_same(new, old);
         unfold::lemma_unfold_v_pns_same(SpecConn { rx_log: l, ..new }, old);
         unfold::lemma_unfold_v_keyed_same(new, old);
