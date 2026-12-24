@@ -109,6 +109,19 @@ proof fn lemma_none_between(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: int, y: int
     }
 }
 
+/// What is owed at every read, while no bytes go out, is owed the whole stretch.
+proof fn lemma_long(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
+    requires
+        0 <= m <= n < clocks(h).len(),
+        forall|k: int| m <= k <= n ==> #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d),
+        forall|i: int| 0 <= i < ls[j].acts.len() ==> #[trigger] no_bytes(h, ls[j], i) || !(clocks(h)[m] < ls[j].acts[i]->Sent_at < clocks(h)[n]),
+    ensures
+        long_debt(h, cfg, ls, j, m, n, d),
+{
+    lemma_all_owed(h, cfg, ls[j], m, n, d);
+    lemma_none_between(h, cfg, ls[j], clocks(h)[m], clocks(h)[n]);
+}
+
 /// MM-94 (fixed): a server that is never idle owes a response (or its handshake flight) for ever, and sends a PING, an ACK or credit now
 /// and then: any datagram counted as progress. Only bytes that are owed do.
 pub proof fn lemma_pings_are_no_progress_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
@@ -122,9 +135,8 @@ pub proof fn lemma_pings_are_no_progress_rejects(h: Seq<Ev>, cfg: SpecConfig, ls
     ensures
         !accounts(h, cfg, ls),
 {
+    lemma_long(h, cfg, ls, j, m, n, d);
     lemma_all_count(h, cfg, ls, j, m, n, d);
-    lemma_all_owed(h, cfg, ls[j], m, n, d);
-    lemma_none_between(h, cfg, ls[j], clocks(h)[m], clocks(h)[n]);
     lemma_excused_by_others_rejects(h, cfg, ls, j, m, n, d);
 }
 

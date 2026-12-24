@@ -17,7 +17,7 @@ Each meets all of `accounts`, the five open conjuncts too. Crypto stays spec fns
 room in both sides' limits, and for the idle end `late`: both sides' idle timeouts not both zero, and the last clock read after the timeout and
 three PTOs. `late` bounds the PTO for any round trip there was (`idle::lemma_rtt_low`).
 
-Not witnessed:
+Not witnessed (carryover `cl-witness`):
 
 - **W1, a connection after a Retry.** The Retry's run has no connection. The next Initial carries the token, so `token_in` is `Valid(o)`: that
   needs `is_token` to fix `o` and the expiry (`admission::lemma_mac_input_inj` has the injectivity), and a run whose `b_params` has
@@ -91,7 +91,7 @@ No critic, since no breach is known to matter: `ids_drawn_for`'s offset (O4).
 Fixed, each with its critic (docs/rca/2026-12-24-clauses-that-left-room.md): MM-94 `moves`, MM-95 `taken_ok`, MM-96 `resets_apart`, MM-97
 `this_turns`, MM-98 `retry_made`/`retry_first`, MM-99 `frame_ok` for NEW_CONNECTION_ID.
 
-Open:
+Open (carryover `cl-witness-audit`):
 
 - **O1** `received_ok`: a second datagram taken in the turn a connection was born in is owed nothing. Our server takes one datagram a turn, so no
   history of it has one; another server's could drop it. With `acts.take(1)` as the acts before it, a lawful packet number decode can be refused.
