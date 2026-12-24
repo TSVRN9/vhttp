@@ -665,10 +665,14 @@ pub open spec fn sat_log() -> Seq<TlsCall> {
 }
 
 /// TLS, the log and the connection agree on completion (`qs_complete_ok`) and on the packets taken (none): what every
-/// reachable state has.
+/// reachable state has. These views hold no key, so their connection is one that needs none (`qs_keyed::keyed`): a Closed one,
+/// as `sat_QuicServerApi`'s may be, sends nothing more.
 pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete) && crate::api_spec::qs_link::taken_same(c,
         sat_log())
+    &&& crate::api_spec::qs_keyed::sends(c) ==> !c.v_live(PacketKind::Initial) && c.v_recv(PacketKind::Handshake).received_pns() == Set::<
+        u64,
+    >::empty()
     // No call of TLS is in the log, so it is at its start.
     &&& crate::api_spec::qs_tls::ran_ok(sat_log(), t)
 }
@@ -682,6 +686,9 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     ensures
         r == qs_around(h3s_around(c), t),
         qs_inv(r),
+        // whatever else a view around `c` holds
+        forall|v: SpecQuicServer|
+            v.h3s.conn == c && v.keys == r.keys && v.kp == r.kp && v.log == r.log ==> #[trigger] crate::api_spec::qs_keyed::keyed(v),
 {
     sat_h3s_fresh(c);
     let r = qs_around(h3s_around(c), t);
@@ -695,6 +702,7 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     reveal(installed);
     reveal(crate::api_spec::qs_gen::gen_ok);
     reveal(crate::api_spec::qs_kp::qs_slots_ok);
+    reveal(crate::api_spec::qs_keyed::keyed);
     quic::api_spec::p4d_order::lemma_logged_none(c.v_out_log(), None);
     r
 }
