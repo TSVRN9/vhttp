@@ -44,6 +44,8 @@ use ctmir::sem_eff_idem::fit;
 use ctmir::sem_eff_xt::cx_ok;
 #[cfg(verus_keep_ghost)]
 use crate::tv_rom::all_rom;
+#[cfg(verus_keep_ghost)]
+use crate::tv_case::left;
 use vstd::prelude::*;
 
 verus! {
@@ -60,7 +62,7 @@ pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
 
 /// How many nodes may still be looked at, and where the walk refused. `at`, if `keep`: what was known at the last refused block.
 /// `ask`: stop at the first call that no site takes, and keep the node in `hit`, for the producer of sites.
-pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt)>, pub ask: bool, pub hit: Option<Hit> }
+pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt, MS)>, pub ask: bool, pub hit: Option<Hit> }
 
 /// A node at the entry of a function: the function whose code runs, the one called, and what is known.
 pub struct Hit { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt }
@@ -354,7 +356,17 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     proof { lemma_view(a0.ns@, g.stk, m, m1); assert(a1.ns@ == a0.ns@); }
     let ghost mc = m1;
     match one(g, &mut a1, &facts, &mut m1) {
-        None => mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg),
+        None => {
+            let c = crate::tv_case::cases_of(&g.code, g.sym, Ghost(g.stk), a, &facts, &m);
+            let ghost g1 = *a;
+            proof { lemma_node_ext(*z, f, bs@, a0, g1, facts@, m, st); }
+            let ok = match c {
+                Some((t, ks)) => split_x(z, f, bs, a, &facts, &m, &st, t, &ks, h, fuel, lg),
+                None => mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg),
+            };
+            proof { if ok { lemma_ext_trans(a0, g1, *a); lemma_led_back(*z, f as nat, a0, g1, facts@, m, st, h); } }
+            ok
+        },
         Some((go, ls)) => {
             *a = a1;
             let ghost g1 = *a;
@@ -374,6 +386,64 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
             ok
         },
     }
+}
+
+/// The node for each value of `ks`, which are those that the facts leave `t`: before a load through a table of the image, which the index must fix.
+fn split_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, t: usize, ks: &Vec<u64>, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st), old(a).has(t), left(old(a).ns@, facts@, t, ks@, 0), fuel > 0,
+    ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
+    decreases fuel, 0nat,
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(a0); }
+    let mut j: usize = 0;
+    while j < ks.len()
+        invariant
+            z_ok(*z), fuel > 0, node(*z, f, bs@, a0, facts@, *m, *st), a0.has(t), grown(a0, *a), j <= ks@.len(),
+            forall|i: int| 0 <= i < j ==> led(*z, f as nat, a0.ns@, one_of(facts@, t, #[trigger] ks@[i]), *m, *st, h),
+        decreases ks.len() - j,
+    {
+        let ghost a1 = *a;
+        let k = konst(a, ks[j]);
+        let ghost a2 = *a;
+        proof { lemma_ext_trans(a0, a1, a2); }
+        let c = bin(a, Op::Eq, t, k, crate::tv_step_opnd::FUEL);
+        let ghost a3 = *a;
+        proof { lemma_ext_trans(a0, a2, a3); lemma_node_ext(*z, f, bs@, a0, a3, facts@, *m, *st); }
+        let mut fs = facts_clone(facts);
+        crate::tv_case::with_eq(a, &mut fs, c, t, ks[j]);
+        let ghost (a4, f4) = (*a, fs@);
+        crate::tv_case::retold(a, &mut fs, t, ks[j]);
+        proof { lemma_ext_trans(a0, a4, *a); lemma_node_ext(*z, f, bs@, a0, *a, facts@, *m, *st); lemma_ext_trans(a2, a4, *a); }
+        let ghost a3 = *a;
+        let (m2, st2) = (ms_clone(m, m.pc), st_copy(st));
+        let ghost (g2, gs, gf, f1) = (m2, st2, fs@, one_of(facts@, t, ks@[j as int]));
+        proof { lemma_view(a3.ns@, z.t.funs@[f as int].g.stk, *m, m2); lemma_like_in(a3.ns@, *st, st2); }
+        if !walk(z, f, bs, a, fs, m2, st2, h, fuel - 1, lg) { return false; }
+        proof {
+            lemma_ext_trans(a0, a3, *a);
+            lemma_led_like(*z, f as nat, a3.ns@, gf, *m, *st, g2, gs, h);
+            assert forall|q: Rho| #[trigger] facts_ok(a3.ns@, q, f1) implies facts_ok(a3.ns@, q, gf) by {
+                assert(f1[facts@.len() as int] == Fact { t, v: ks@[j as int] });
+                assert(facts_ok(a3.ns@, q, facts@)) by { assert forall|i: int| 0 <= i < facts@.len() implies val(a3.ns@, q, (#[trigger] facts@[i]).t) == facts@[i].v by { assert(f1[i] == facts@[i]); } }
+                crate::tv_term::lemma_ext_val(a2, a3, q, t);
+                crate::tv_term::lemma_ext_val(a0, a4, q, t);
+                crate::tv_term::lemma_ext_val(a0, a3, q, t);
+                assert(facts_ok(a4.ns@, q, facts@)) by {
+                    assert forall|i: int| 0 <= i < facts@.len() implies val(a4.ns@, q, (#[trigger] facts@[i]).t) == facts@[i].v by { crate::tv_term::lemma_ext_val(a0, a4, q, facts@[i].t); crate::tv_term::lemma_ext_val(a0, a3, q, facts@[i].t); }
+                }
+                lemma_facts_ext(a4, a3, f4);
+                assert(facts_ok(a4.ns@, q, f4));
+                assert(facts_ok(a3.ns@, q, f4));
+            }
+            lemma_led_weaker(*z, f as nat, a3.ns@, f1, gf, *m, *st, h);
+            assert(facts_in(a0.ns@, f1)) by { assert forall|i: int| 0 <= i < f1.len() implies (#[trigger] f1[i]).t < a0.ns@.len() by { if i < facts@.len() { assert(f1[i] == facts@[i]); } } }
+            lemma_led_back(*z, f as nat, a0, a3, f1, *m, *st, h);
+        }
+        j += 1;
+    }
+    proof { thm_led_cases(*z, f as nat, a0.ns@, facts@, *m, *st, t, ks@, h); }
+    true
 }
 
 /// After the machine's step from `m0` in `a0` to `m1`.
@@ -397,7 +467,9 @@ fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Ar
         Go::Ret => false,
         Go::Br { c, t, f: e } => {
             let ghost gm = m1;
-            if let Some(v) = decide(a, &facts, c) {
+            // what the facts give the condition, or leave of it
+            let v = match decide(a, &facts, c) { Some(v) => Some(v), None => if crate::tv_case::never(a, &facts, c, 1) { Some(0) } else if crate::tv_case::never(a, &facts, c, 0) { Some(1) } else { None } };
+            if let Some(v) = v {
                 if v > 1 { return false; }
                 let ghost a2 = *a;
                 proof { assert(a2.ns@ == a1.ns@); assert(ext(a1, a2)); lemma_node_ext(*z, f, bs@, a1, a2, f0, gm, s0); }
@@ -449,7 +521,7 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     proof { reveal(z_ok); lemma_like_in(a0.ns@, st, st2); }
     let (ws, die) = match block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => {
         say(lg, m, &st, Sort::Block);
-        if lg.keep { lg.at = Some((Arena { ns: a.ns.clone() }, facts.clone(), st)); }
+        if lg.keep { lg.at = Some((Arena { ns: a.ns.clone() }, facts.clone(), st, ms_clone(m, m.pc))); }
         return false;
     } };
     let ghost a1 = *a;

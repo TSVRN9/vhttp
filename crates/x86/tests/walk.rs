@@ -146,7 +146,7 @@ fn all_functions() {
             use x86::isa::Instr;
             let is = dis(&bytes(&img, s.at, s.size), s.at);
             let mach = match is.iter().find(|x| x.0 == l.pc).map(|x| x.1) { Some(Instr::Call { .. }) => "call", Some(Instr::Jmp { .. }) => "jump", Some(Instr::Jcc { .. }) => "branch", Some(Instr::Ret) => "ret", Some(_) => "step", None => "outside" };
-            let w = match (l.sort, lg.at.take()) { (Sort::Block, Some((mut a, f, st))) => deep(|| refused(&t.rd, &mut a, &t.c, f, st)), _ => sort(l.sort).into() };
+            let w = match (l.sort, lg.at.take()) { (Sort::Block, Some((mut a, f, st, m1))) => { if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { node(&a, &f, &st, &m1); } deep(|| refused(&t.rd, &mut a, &t.c, f, st)) } _ => sort(l.sort).into() };
             why.entry(format!("{mach} / {w}")).or_default().push(format!("{:x} {} {} {}{}", l.pc, l.inst, l.bb, if i < n { "" } else { "(after a call) " }, s.name));
         }
         eprintln!("round {round}: {:?}, {} looked at, {} sites, {} new, {} functions lost", t0.elapsed(), todo.len(), t.t.sites.len(), new.len(), lost.iter().filter(|x| **x).count());
@@ -169,7 +169,16 @@ fn all_functions() {
         for f in bad { lost[f] = true; }
     }
     eprintln!("{walked} of {} walked, {} with all they call; {} sites", ss.len(), lost.iter().filter(|x| !**x).count(), sites.len());
-    show(why, 4);
+    show(why, std::env::var("LIST").ok().and_then(|x| x.parse().ok()).unwrap_or(4));
+}
+
+/// What is known at a node (`DUMP`).
+fn node(a: &x86::tv_term::Arena, fs: &[x86::tv_term::Fact], st: &x86::ef_state::SSt, m: &x86::tv_sym::MS) {
+    eprintln!("---- at {:x}", m.pc);
+    for f in fs { eprintln!("  fact {} = {:#x}", term(a, f.t), f.v); }
+    for (k, r) in m.g.iter().enumerate() { eprintln!("  r{k} {}", term(a, *r)); }
+    for w in &m.log { eprintln!("  wrote {} [{}] {}", w.n, term(a, w.at), term(a, w.t)); }
+    eprintln!("  {} frames, block {}", st.frs.len(), st.frs.last().unwrap().bb);
 }
 
 /// The statement of the block that is refused, in short.

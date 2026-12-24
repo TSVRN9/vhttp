@@ -622,6 +622,18 @@ pub fn r_bound(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     match as_const(a, x) { Some(c) => if c < u64::MAX { Some(Rw::Nc(Op::Lt, y, c + 1)) } else { Some(Rw::C(0)) }, None => None }
 }
 
+proof fn lemma_le_off(b: u64, c: u64, k: u64, v: u64)
+    requires op_val(Op::Add, k, c) == v,
+    ensures ({
+        let (lt, eq) = (op_val(Op::Lt, op_val(Op::Add, b, c), v), op_val(Op::Eq, b, k));
+        let r = op_val(Op::Eq, op_val(Op::Lt, v, op_val(Op::Add, b, c)), 0);
+        op_val(Op::Or, lt, eq) == r && op_val(Op::Or, eq, lt) == r
+    }),
+{
+    assert(1u64 | 1 == 1 && 1u64 | 0 == 1 && 0u64 | 1 == 1 && 0u64 | 0 == 0) by (bit_vector);
+    assert((b == k) == (op_val(Op::Add, b, c) == v));
+}
+
 /// `u < v || u == v` is `!(v < u)` (the flags of JBE and JA after CMP).
 pub fn r_le(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
@@ -639,7 +651,27 @@ pub fn r_le(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
         (Node::Bin(Op::Eq, p, q), Node::Bin(Op::Lt, u, v)) => ((u, v), (p, q)),
         _ => return None,
     };
-    if (l.0 == e.0 && l.1 == e.1) || (l.0 == e.1 && l.1 == e.0) { Some(Rw::Not(Op::Lt, l.1, l.0)) } else { None }
+    if (l.0 == e.0 && l.1 == e.1) || (l.0 == e.1 && l.1 == e.0) { return Some(Rw::Not(Op::Lt, l.1, l.0)); }
+    // `r_eq_add` has moved a constant: `z + c < v || z == e` where `e + c` is `v`
+    proof { assert(node_ok(a.ns@[l.0 as int], l.0 as int)); }
+    if let Node::Bin(Op::Add, z, w) = a.ns[l.0] {
+        if z != e.0 { return None; }
+        if let (Some(c), Some(v), Some(k)) = (as_const(a, w), as_const(a, l.1), as_const(a, e.1)) {
+            if k.wrapping_add(c) != v { return None; }
+            proof {
+                lemma_node_bin(*a, l.0, Op::Add, z, w);
+                lemma_node_const(*a, w, c);
+                lemma_node_const(*a, l.1, v);
+                lemma_node_const(*a, e.1, k);
+                let (lt, eq) = if a.ns@[x as int] == Node::Bin(Op::Lt, l.0, l.1) { (x, y) } else { (y, x) };
+                lemma_node_bin(*a, lt, Op::Lt, l.0, l.1);
+                lemma_node_bin(*a, eq, Op::Eq, e.0, e.1);
+                assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Not(Op::Lt, l.1, l.0)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_le_off(val(a.ns@, q, z), c, k, v); }
+            }
+            return Some(Rw::Not(Op::Lt, l.1, l.0));
+        }
+    }
+    None
 }
 
 /// The first `n + 1` bytes are the first `n` and the next one above them.
@@ -1137,8 +1169,38 @@ pub fn known(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
     }
 }
 
-/// An interval for `x`: from its shape, from a fact about it, and from the facts `x < c` and `!(x < c)`.
+/// The interval moved by `c`, if it stays in one piece.
+pub fn moved(l: u64, h: u64, c: u64) -> (r: Option<(u64, u64)>)
+    ensures r matches Some((l2, h2)) ==> forall|b: u64| l <= b <= h ==> l2 <= #[trigger] op_val(Op::Add, b, c) <= h2,
+{
+    if l <= h && (l > u64::MAX - c) == (h > u64::MAX - c) { Some((l.wrapping_add(c), h.wrapping_add(c))) } else { None }
+}
+
+/// An interval for `x`: `range0`, and where `x` is `z + c` and `c` moves the interval of `z` in one piece, that.
 pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
+    requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
+    ensures forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> r.0 <= #[trigger] val(a.ns@, q, x) <= r.1,
+{
+    let (lo, hi) = range0(a, fs, x);
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    if let Node::Bin(Op::Add, z, w) = a.ns[x] {
+        if let Some(c) = as_const(a, w) {
+            let (l, h) = range0(a, fs, z);
+            if let Some((l2, h2)) = moved(l, h, c) {
+                proof {
+                    lemma_node_bin(*a, x, Op::Add, z, w);
+                    lemma_node_const(*a, w, c);
+                    assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies l2 <= #[trigger] val(a.ns@, q, x) <= h2 by { assert(l <= val(a.ns@, q, z) <= h); }
+                }
+                return (if l2 > lo { l2 } else { lo }, if h2 < hi { h2 } else { hi });
+            }
+        }
+    }
+    (lo, hi)
+}
+
+/// An interval for `x`: from its shape, from a fact about it, and from the facts `x < c` and `!(x < c)`.
+pub fn range0(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
     requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
     ensures forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> r.0 <= #[trigger] val(a.ns@, q, x) <= r.1,
 {

@@ -56,6 +56,8 @@ use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
 use ctmir::mir::Ty;
 use ctmir::sem_eff_xt::Cx as Dump;
+#[cfg(verus_keep_ghost)]
+use crate::tv_case::{among, left};
 use vstd::prelude::*;
 
 verus! {
@@ -191,6 +193,41 @@ pub proof fn lemma_led_none(z: Wk, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: M
     reveal(led);
     assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, facts, m, st, h) by {
         lemma_seg_none(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, facts, m, st, h);
+    }
+}
+
+/// One of several values of a term: the facts with it.
+pub open spec fn one_of(f0: Seq<Fact>, t: usize, k: u64) -> Seq<Fact> { f0.push(Fact { t, v: k }) }
+
+/// **A split on the value of a term**, which the facts leave only the values `ks`.
+pub proof fn thm_led_cases(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, m: MS, st: SSt, t: usize, ks: Seq<u64>, h: Went)
+    requires left(ns, f0, t, ks, 0), forall|j: int| 0 <= j < ks.len() ==> led(z, f, ns, one_of(f0, t, #[trigger] ks[j]), m, st, h),
+    ensures led(z, f, ns, f0, m, st, h),
+{
+    reveal(led);
+    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, f0, m, st, h) by {
+        let (inv, hy, g) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f));
+        reveal(seg);
+        assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
+            assert(among(ks, 0, val(ns, b.q, t)));
+            let j = choose|j: int| 0 <= j < ks.len() && #[trigger] ks[j] == val(ns, b.q, t);
+            let f1 = one_of(f0, t, ks[j]);
+            assert(led(z, f, ns, f1, m, st, h));
+            assert(seg(w, inv, hy, g, ns, f1, m, st, h));
+            assert(facts_ok(ns, b.q, f1)) by { assert forall|i: int| 0 <= i < f1.len() implies val(ns, b.q, (#[trigger] f1[i]).t) == f1[i].v by { if i < f0.len() { assert(f0[i] == f1[i]); } } }
+        }
+    }
+}
+
+/// Facts that follow from others.
+pub proof fn lemma_led_weaker(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: Seq<Fact>, m: MS, st: SSt, h: Went)
+    requires led(z, f, ns, f1, m, st, h), forall|q: Rho| #[trigger] facts_ok(ns, q, f0) ==> facts_ok(ns, q, f1),
+    ensures led(z, f, ns, f0, m, st, h),
+{
+    reveal(led);
+    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, f0, m, st, h) by {
+        assert(seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, f1, m, st, h));
+        reveal(seg);
     }
 }
 

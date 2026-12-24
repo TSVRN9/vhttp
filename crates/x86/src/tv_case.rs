@@ -47,6 +47,24 @@ fn atom(a: &Arena, t: usize, fuel: u8) -> (r: usize)
     }
 }
 
+/// A condition that the term selects on (`tv_step_cc::sym_select`: `0 - c` as a mask), which the facts leave open.
+fn chosen(a: &Arena, fs: &Vec<Fact>, t: usize, fuel: u8) -> (r: Option<usize>)
+    requires a.wf(), a.has(t), facts_in(a.ns@, fs@),
+    ensures r matches Some(c) ==> a.has(c) && forall|q: Rho| #[trigger] val(a.ns@, q, c) <= 1,
+    decreases fuel,
+{
+    if fuel == 0 { return None; }
+    proof { assert(node_ok(a.ns@[t as int], t as int)); }
+    match a.ns[t] {
+        Node::Bin(op, x, y) => {
+            if op_eq(op, Op::Sub) && matches!(as_const(a, x), Some(0)) && cmp_node(a, y) && known(a, fs, y).is_none() { return Some(y); }
+            match chosen(a, fs, x, fuel - 1) { Some(c) => Some(c), None => chosen(a, fs, y, fuel - 1) }
+        },
+        Node::Low(_, x) => chosen(a, fs, x, fuel - 1),
+        _ => None,
+    }
+}
+
 /// The facts rule out that `t` is `k`.
 fn ruled_out(a: &mut Arena, fs: &Vec<Fact>, t: usize, k: u64) -> (r: bool)
     requires old(a).wf(), old(a).has(t), facts_in(old(a).ns@, fs@),
@@ -88,6 +106,18 @@ fn ruled_out(a: &mut Arena, fs: &Vec<Fact>, t: usize, k: u64) -> (r: bool)
         j += 1;
     }
     false
+}
+
+/// `ruled_out`, with the arena as it was.
+pub fn never(a: &mut Arena, fs: &Vec<Fact>, t: usize, k: u64) -> (r: bool)
+    requires old(a).wf(), old(a).has(t), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), final(a).ns@ == old(a).ns@, r ==> forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(old(a).ns@, q, t) != k,
+{
+    let ghost a0 = *a;
+    let n = a.ns.len();
+    let r = ruled_out(a, fs, t, k);
+    back_to(a, n, Ghost(a0));
+    r
 }
 
 /// The values the facts leave `t`; `None` if there may be too many.
@@ -137,8 +167,8 @@ fn values(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<Vec<u64>>)
 
 /// If the instruction at `m` reads through a table of the image at an index the facts do not fix: what to split on, and its values. The arena
 /// is as it was if not.
-pub fn cases(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: Option<(usize, Vec<u64>)>)
-    requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), facts_in(old(a).ns@, fs@),
+pub fn cases_of(code: &Vec<u8>, sym: u64, Ghost(stk): Ghost<u64>, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: Option<(usize, Vec<u64>)>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *m), facts_in(old(a).ns@, fs@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some((t, ks)) ==> final(a).has(t) && left(final(a).ns@, fs@, t, ks@, 0),
@@ -146,9 +176,19 @@ pub fn cases(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: Option<(usiz
 {
     let ghost a0 = *a;
     let n = a.ns.len();
-    let r = cases0(cx, a, fs, m);
+    let r = cases0(code, sym, Ghost(stk), a, fs, m);
     if r.is_none() { back_to(a, n, Ghost(a0)); }
     r
+}
+
+pub fn cases(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: Option<(usize, Vec<u64>)>)
+    requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), facts_in(old(a).ns@, fs@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((t, ks)) ==> final(a).has(t) && left(final(a).ns@, fs@, t, ks@, 0),
+        r is None ==> final(a).ns@ == old(a).ns@,
+{
+    cases_of(&cx.code, cx.sym, Ghost(cx.stk), a, fs, m)
 }
 
 /// The arena as it was when it had `n` nodes.
@@ -187,8 +227,8 @@ pub fn decide(a: &mut Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
 }
 
 /// If the instruction at `m` reads through a table of the image at an index the facts do not fix: what to split on, and its values.
-fn cases0(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: Option<(usize, Vec<u64>)>)
-    requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), facts_in(old(a).ns@, fs@),
+fn cases0(code: &Vec<u8>, sym: u64, Ghost(stk): Ghost<u64>, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: Option<(usize, Vec<u64>)>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *m), facts_in(old(a).ns@, fs@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some((t, ks)) ==> final(a).has(t) && left(final(a).ns@, fs@, t, ks@, 0),
@@ -196,9 +236,9 @@ fn cases0(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: Option<(usize, 
     let ghost a0 = *a;
     proof { lemma_ext(a0, *a); }
     let p = m.pc;
-    if p < cx.sym || cx.code.len() < 15 || p - cx.sym > (cx.code.len() - 15) as u64 { return None; }
-    let o = (p - cx.sym) as usize;
-    let (i, _) = match decode(vstd::slice::slice_subrange(cx.code.as_slice(), o, o + 15), p) { Some(x) => x, None => return None };
+    if p < sym || code.len() < 15 || p - sym > (code.len() - 15) as u64 { return None; }
+    let o = (p - sym) as usize;
+    let (i, _) = match decode(vstd::slice::slice_subrange(code.as_slice(), o, o + 15), p) { Some(x) => x, None => return None };
     let (mm, w) = match mem_of(&i) { Some(x) => x, None => return None };
     if w == 0 { return None; }
     let (b, x) = match (mm.base, mm.index) { (Some(b), Some(x)) => (b, x), _ => return None };
@@ -206,7 +246,7 @@ fn cases0(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: Option<(usize, 
     // with scale 1 either register may hold the table's address
     let mut k: u8 = 0;
     while k < 2
-        invariant a.ns@ == a0.ns@, a.wf(), facts_in(a.ns@, fs@), ms_in(a.ns@, cx.stk, *m), a0 == *old(a), a0.wf(), gb < 16, gx < 16,
+        invariant a.ns@ == a0.ns@, a.wf(), facts_in(a.ns@, fs@), ms_in(a.ns@, stk, *m), a0 == *old(a), a0.wf(), gb < 16, gx < 16,
         decreases 2 - k,
     {
         let n = a.ns.len();
@@ -239,6 +279,21 @@ fn through(a: &mut Arena, fs: &Vec<Fact>, b: usize, x: usize) -> (r: Option<(usi
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, fs@); }
     if as_const(a, y).is_some() { return None; }
+    // a condition first: that it holds says more than what the index is
+    if let Some(c) = chosen(a, fs, y, 8) {
+        let (no1, no0) = (never(a, fs, c, 1), never(a, fs, c, 0));
+        let mut ks: Vec<u64> = Vec::new();
+        if !no1 { ks.push(1); }
+        if !no0 { ks.push(0); }
+        proof {
+            lemma_ext_trans(a0, a2, *a);
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies among(ks@, 0, val(a.ns@, q, c)) by {
+                assert(val(a.ns@, q, c) <= 1);
+                if !no1 { assert(ks@[0] == 1); if !no0 { assert(ks@[1] == 0); } } else if !no0 { assert(ks@[0] == 0); }
+            }
+        }
+        return Some((c, ks));
+    }
     let t = atom(a, y, 32);
     let ks = match values(a, fs, t) { Some(ks) => ks, None => return None };
     proof {
@@ -251,6 +306,46 @@ fn through(a: &mut Arena, fs: &Vec<Fact>, b: usize, x: usize) -> (r: Option<(usi
         }
     }
     Some((t, ks))
+}
+
+/// Adds what the facts say once `t` is `k`.
+pub fn retold(a: &mut Arena, fs: &mut Vec<Fact>, t: usize, k: u64)
+    requires old(a).wf(), old(a).has(t), facts_in(old(a).ns@, old(fs)@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(fs)@),
+        forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, final(fs)@) <== facts_ok(final(a).ns@, q, old(fs)@) && val(final(a).ns@, q, t) == k,
+{
+    let ghost (a0, f0) = (*a, fs@);
+    let mut one: Vec<Fact> = Vec::new();
+    one.push(Fact { t, v: k });
+    let (mut j, n): (usize, usize) = (0, fs.len());
+    proof { lemma_ext(a0, *a); }
+    while j < n
+        invariant
+            a.wf(), ext(a0, *a), a0.wf(), a0.has(t), facts_in(a0.ns@, f0), facts_in(a.ns@, fs@), one@ == seq![Fact { t, v: k }], n == f0.len(), n <= fs@.len(), fs@.take(n as int) == f0,
+            forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) <== facts_ok(a.ns@, q, f0) && val(a.ns@, q, t) == k,
+        decreases n - j,
+    {
+        let f = fs[j];
+        let ghost (a1, f1) = (*a, fs@);
+        proof { assert(f0[j as int] == fs@.take(n as int)[j as int]); assert(a0.has(f0[j as int].t)); lemma_ext(a0, a1); }
+        let u = simp(a, &one, f.t, 32);
+        proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a1, *a, f1); }
+        if u != f.t && as_const(a, u).is_none() { fs.push(Fact { t: u, v: f.v }); }
+        proof {
+            assert(fs@.take(n as int) =~= f0);
+            assert forall|q: Rho| facts_ok(a.ns@, q, f0) && val(a.ns@, q, t) == k implies #[trigger] facts_ok(a.ns@, q, fs@) by {
+                lemma_ext_val(a1, *a, q, t);
+                assert(facts_ok(a1.ns@, q, f0)) by { assert forall|i: int| 0 <= i < f0.len() implies val(a1.ns@, q, (#[trigger] f0[i]).t) == f0[i].v by { assert(a0.has(f0[i].t)); lemma_ext_val(a1, *a, q, f0[i].t); } }
+                assert(facts_ok(a1.ns@, q, one@));
+                assert(facts_ok(a1.ns@, q, f1));
+                assert(val(a.ns@, q, u) == val(a1.ns@, q, f.t));
+                assert(val(a1.ns@, q, f0[j as int].t) == f.v);
+                assert forall|i: int| 0 <= i < fs@.len() implies val(a.ns@, q, (#[trigger] fs@[i]).t) == fs@[i].v by { if i < f1.len() { assert(f1[i] == fs@[i]); lemma_ext_val(a1, *a, q, f1[i].t); } }
+            }
+        }
+        j += 1;
+    }
 }
 
 /// The next instruction is RET.
@@ -303,7 +398,7 @@ pub fn a_byte(a: &mut Arena, fs: &Vec<Fact>) -> (r: Option<(usize, Vec<u64>)>)
 }
 
 /// The facts and that `t` is `k`.
-fn with_eq(a: &Arena, fs: &mut Vec<Fact>, c: usize, t: usize, k: u64)
+pub fn with_eq(a: &Arena, fs: &mut Vec<Fact>, c: usize, t: usize, k: u64)
     requires a.wf(), a.has(c), a.has(t), facts_in(a.ns@, old(fs)@),
     ensures
         facts_in(a.ns@, final(fs)@), final(fs)@.len() >= old(fs)@.len(), final(fs)@.take(old(fs)@.len() as int) == old(fs)@,

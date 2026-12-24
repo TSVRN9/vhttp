@@ -233,12 +233,40 @@ fn bound(a: &Arena, f: Fact, x: usize) -> (r: Option<u64>)
     Some(c0)
 }
 
-/// `range`, and the bounds of `bound`.
+/// The interval that `x + d < c` gives `x`.
+fn behind(a: &Arena, f: Fact, x: usize) -> (r: Option<(u64, u64)>)
+    requires a.wf(), a.has(x), a.has(f.t),
+    ensures r matches Some((l, h)) ==> forall|q: Rho| val(a.ns@, q, f.t) == f.v ==> l <= #[trigger] val(a.ns@, q, x) <= h,
+{
+    if f.v != 1 { return None; }
+    proof { assert(node_ok(a.ns@[f.t as int], f.t as int)); }
+    let (y, z) = match a.ns[f.t] { Node::Bin(Op::Lt, y, z) => (y, z), _ => return None };
+    let c = match as_const(a, z) { Some(c) => c, None => return None };
+    proof { assert(node_ok(a.ns@[y as int], y as int)); }
+    let (u, w) = match a.ns[y] { Node::Bin(Op::Add, u, w) => (u, w), _ => return None };
+    let d = match as_const(a, w) { Some(d) => d, None => return None };
+    if u != x || c == 0 || d == 0 { return None; }
+    let l = 0u64.wrapping_sub(d);
+    if c - 1 > u64::MAX - l { return None; }
+    proof {
+        lemma_node_bin(*a, f.t, Op::Lt, y, z);
+        lemma_node_bin(*a, y, Op::Add, u, w);
+        lemma_node_const(*a, z, c);
+        lemma_node_const(*a, w, d);
+        assert forall|q: Rho| val(a.ns@, q, f.t) == f.v implies l <= #[trigger] val(a.ns@, q, x) <= l + c - 1 by {
+            let b = val(a.ns@, q, x);
+            assert(val(a.ns@, q, y) == op_val(Op::Add, b, d) && val(a.ns@, q, y) < c);
+        }
+    }
+    Some((l, l + (c - 1)))
+}
+
+/// `range`, and the bounds of `bound` and `behind`.
 pub fn range_le(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
     requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
     ensures forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> r.0 <= #[trigger] val(a.ns@, q, x) <= r.1,
 {
-    let (lo, mut hi) = range(a, fs, x);
+    let (mut lo, mut hi) = range(a, fs, x);
     let mut k: usize = 0;
     while k < fs.len()
         invariant a.wf(), a.has(x), facts_in(a.ns@, fs@), forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> lo <= #[trigger] val(a.ns@, q, x) <= hi,
@@ -253,6 +281,13 @@ pub fn range_le(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
                 }
                 hi = c;
             }
+        }
+        if let Some((l, h)) = behind(a, f, x) {
+            proof {
+                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies l <= #[trigger] val(a.ns@, q, x) <= h by { assert(val(a.ns@, q, fs@[k as int].t) == f.v); }
+            }
+            if l > lo { lo = l; }
+            if h < hi { hi = h; }
         }
         k += 1;
     }
