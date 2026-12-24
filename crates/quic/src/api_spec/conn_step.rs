@@ -543,7 +543,8 @@ pub open spec fn conn_step_on_datagram(
         packets, took, error) && (new.v_phase_spec() is Open ==> new.v_dgram_took(old, path,
         packets, took))
         // Which they are: each the gate passes, up to the one that ends the connection, and no other (rfc_conn.rs).
-        && crate::rfc_conn::conn_took_logged(old, new, path, datagram_len, now, packets, error, took)
+        && crate::rfc_conn::conn_took_logged(old, new, path, datagram_len, now, packets,
+        error, took)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_datagram(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).

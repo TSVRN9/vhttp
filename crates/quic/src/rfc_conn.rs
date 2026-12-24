@@ -495,28 +495,6 @@ pub open spec fn packet_got(m: SpecConn, path: PathId, len: usize, now: u64, sen
     &&& add == if packet_taken(m, path, len, first, p) { a.push(RxPkt { path, now, sent, p }) } else { a }
 }
 
-/// Every packet run is `packets_got` of some packets.
-proof fn lemma_packets_got(v: SpecConn, path: PathId, len: usize, now: u64, sent: nat, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn) -> (add: Seq<RxPkt>)
-    requires
-        packets_run(v, path, len, first, ps, v2),
-    ensures
-        packets_got(v, path, len, now, sent, first, ps, v2, add),
-    decreases ps.len(),
-{
-    reveal(packets_run);
-    reveal(packets_got);
-    if ps.len() == 0 {
-        Seq::empty()
-    } else {
-        let y = ps.last();
-        let m = choose|m: SpecConn| packets_run(v, path, len, first, ps.drop_last(), m) && #[trigger] packet_runs(m, path, len, first, y, v2);
-        let a = lemma_packets_got(v, path, len, now, sent, first, ps.drop_last(), m);
-        let add = if packet_taken(m, path, len, first, y) { a.push(RxPkt { path, now, sent, p: y }) } else { a };
-        assert(packet_got(m, path, len, now, sent, first, y, v2, a, add));
-        add
-    }
-}
-
 /// A packet of a level discarded is dropped.
 proof fn lemma_taken_opens(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain)
     requires

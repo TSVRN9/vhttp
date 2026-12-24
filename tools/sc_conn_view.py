@@ -318,7 +318,7 @@ REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_chals(r)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path, now)',
-               'conn_accept_rx(r)'],
+               'conn_accept_rx(r, path)'],
     'on_datagram': ['conn_paths_within(old, new, path)', 'conn_chals_drawn(old, new, rand)', 'conn_moved_asked(old, new)'],
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'conn_sent_held(old, r)',
@@ -415,6 +415,8 @@ def step_of(name, text, frames):
             continue
         for a, b in TEXT:
             j = j.replace(a, b)
+        # a relation over the views, read by the ensures itself (`conn_took_logged`): here both are views already
+        j = re.sub(r'\b(old|new)\.view_spec\(\)', r'\1', j)
         j = '\n'.join(code_sub(l, r'\bConnection\b', 'SpecConn') for l in j.split('\n'))
         kept.append('\n'.join(l[4:] if l.startswith('    ') else l for l in com + j.split('\n')))
     fr = frames.get(op)
