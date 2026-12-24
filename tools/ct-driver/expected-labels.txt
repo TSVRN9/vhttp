@@ -35,6 +35,7 @@ checked crypto::bignum::select_n secret=b,x,y ret=s
 checked crypto::bignum::shift_down secret=t ret=p
 checked crypto::bignum::sub_n secret=t,m ret=s
 checked crypto::bytes::copy_at secret=dst,src ret=p
+checked crypto::ecdsa::attempt secret=t,x,h1,sig ret=p
 checked crypto::ecdsa::bits2octets_exec secret=h1 ret=s
 checked crypto::ecdsa::cat33 secret=t ret=s
 checked crypto::ecdsa::cat64 secret=r,s ret=s
@@ -49,6 +50,7 @@ checked crypto::ecdsa::sc_add secret=a,b ret=s
 checked crypto::ecdsa::sc_in secret=a ret=s
 checked crypto::ecdsa::sc_mul secret=a,b ret=s
 checked crypto::ecdsa::sc_out secret=a ret=s
+checked crypto::ecdsa::sign_in secret=ok,x,kk,vv,h1 ret=s
 checked crypto::gcm::aes128_gcm_open secret=key ret=s
 checked crypto::gcm::aes128_gcm_seal secret=key,pt ret=s
 checked crypto::gcm::ctr_block secret=nonce ret=s
@@ -57,6 +59,7 @@ checked crypto::gcm::gctr_write secret=rk,nonce,x,out ret=p
 checked crypto::gcm::gf128_mul_exec secret=x,y ret=s
 checked crypto::gcm::ghash_padded secret=y,h,data ret=s
 checked crypto::gcm::load_be128 secret=src ret=s
+checked crypto::gcm::open_in secret=rk ret=s
 checked crypto::gcm::store_be128 secret=x ret=s
 checked crypto::gcm::tag_ne secret=t,ct ret=p
 checked crypto::hkdf::copy_t secret=buf,t ret=p
@@ -82,6 +85,7 @@ checked crypto::mont::select4 secret=b,x,y ret=s
 checked crypto::mont::sub4 secret=a,b ret=s
 checked crypto::mont::sub_mod secret=a,b ret=s
 checked crypto::p256::ecdh_good secret=ok,inf ret=s
+checked crypto::p256::ecdh_out secret=q,ok ret=s
 checked crypto::p256::fe_add secret=a,b ret=s
 checked crypto::p256::fe_eq secret=a,b ret=s
 checked crypto::p256::fe_from_be secret= ret=p

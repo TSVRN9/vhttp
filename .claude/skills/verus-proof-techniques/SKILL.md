@@ -146,12 +146,27 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 65. **Try the other seeds in dev.** `dev.sh` runs seed 0. A copy of tools/dev.py with `--smt-option smt.random_seed=N` in its argument list shows in 10 s what a five-seed run shows in half an hour:
     `RecvPns::build_ack` 17% on seed 0 and 73% on seed 1 after a first cut (8.5M on seed 3 in the whole crate); its loop's step in one lemma (`lemma_ack_step`) left 16% to 48% over five.
 
-59. **A new fact about a witness said by equality (move 51): its own induction over the step fn.** When: the witness is a fold (`shell::exact::led_of`) and one more property of it is wanted. Move: a new
+58. **Make a forgotten wipe fail.** When: a fn owns a secret buffer and can return early. Move: its owner makes the buffer and at once hands `&mut` to a worker that ensures
+    `final(buf)@ == zeroed(n)` with no condition on the result (docs/areas/cl-wipeerr.md). A second fn boundary costs little: `crypto::gcm::open_in` 81% to 9% in dev without two of
+    its three hides (5.6M in the whole crate, seed 0). Pitfall: `gcm_sel::open_sel_in` was 40% in dev and 11.4M in the whole crate; four sequence asserts and the unfolding of
+    `spec_gcm_open` in two lemmas, the spec hidden in the body, took it below 5.6M there. `quick.sh CRATE` passes such a fn: read `target/quick/CRATE.json`.
+    When the wipe is on one exit of a long fn, prove that exit's `ensures` in one assert before the wipe, and name what the wipe gave after it: `loader::load::load_end` 8.4M
+    (seed 1) to 5.3M, five seeds. A fn of its own for the wipe did as well but is a new fn on the secret-reach check's list, which may not grow.
+59. **The secret-reach check (tools/ct-driver/taint.txt) after moving secrets behind `&mut`.** It keeps one table a fn for all callers, blind to fields. What made it red in the loader, and what
+    cleared it: `mem::swap` (global pointer; assign), `Vec::append` and `Vec::pop` (length write), a borrow of a part taken out of an enum (its tag flows back to every
+    caller of the wipe: move the part into an owner fn, or give it a heap buffer of its own), an `Option` beside secrets (branch on a length instead). Two
+    byteq fns with one body are merged by LLVM into one symbol, and ct-binary.sh then finds neither.
+60. **Lend by `Option<&K>`, and no contract moves.** When: a fn copies a value (a key) only to pass on a part of it. `&A`'s deep view is `A`'s, so `[Option<&K>; 3]`
+    and `[Option<K>; 3]` have one: change the parameter's type, and every `ensures` over `keys.deep_view()` and its proof stand as they were (`quic::protect::lend_keys`;
+    `open_datagram_kp_b`, `unprotect_at_kp` with no proof line changed). To find the copies first, take the `Copy` derive off in a throwaway tree and read the compiler's errors.
+61. **A `Vec`'s view says nothing of the block it left.** `split_off`, `append`, `remove` and a push that grows leave the elements' octets in memory no view names, so a
+    `wiped(v@)` proved after one is true and useless. Keep secrets behind a pointer of their own (`tls::config::SigningKey`).
+62. **A new fact about a witness said by equality (move 51): its own induction over the step fn.** When: the witness is a fold (`shell::exact::led_of`) and one more property of it is wanted. Move: a new
     module with "what one unit adds" read off the step fn (`lemma_unit_fed`, one arm per unit), a step lemma over plain sequences, and the induction; the old induction and its lemmas stay as they
     are. `shell::fed_once` (no TLS draw in two lives) and `shell::numbers` (no packet number twice) took one try each: most dear fn 49% and 44% of the cap (dev, seed 0).
-60. **Do not reveal the step fn and the relation it must meet in one body.** `shell::lifted::lemma_lift_life` 150% with `led_next`, `acts_next`, `later` and `lives_are` revealed together; 49% with
+63. **Do not reveal the step fn and the relation it must meet in one body.** `shell::lifted::lemma_lift_life` 150% with `led_next`, `acts_next`, `later` and `lives_are` revealed together; 49% with
     the step fn's two in a lemma of their own (`lemma_sent_step`), which gives the acts by `+` (dev, seed 0).
-61. **A lemma over any `d: Duty` unfolds every arm: one lemma per constructor, the parent with the one spec hidden.** `shell::critic::debt::lemma_free_debt` ran out when an unrelated spec grew; split in three
+64. **A lemma over any `d: Duty` unfolds every arm: one lemma per constructor, the parent with the one spec hidden.** `shell::critic::debt::lemma_free_debt` ran out when an unrelated spec grew; split in three
     by groups of constructors it still took 122% to 150%, with 1, 5 or 13 `hide`s 115% to 150%; six lemmas with the constructor written out (`Duty::Reset(id)`) and a parent with `hide(debt)` 14 s
     for the module, each under 25% (dev, seed 0).
     A lemma that only joins a predicate's conjuncts wants no `hide` (move 14 again): `critic::alert::lemma_accounts_made` ran out with six, under 20% with none.

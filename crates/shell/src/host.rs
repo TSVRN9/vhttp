@@ -504,21 +504,48 @@ pub proof fn lemma_allowed_start_err_rejects(argv: Strs, calls: Seq<Call>)
 
 /// `read_file` of the key file. What the reads made in here return is secret: a fn of its own, so that a policy can
 /// name it (docs/carryovers.tsv sc-ct-taint-sem).
-fn read_key<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Option<i64>>, Ghost<(i32, Strs)>))
+fn read_key<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>) -> (r: (Result<(), Option<i64>>, Ghost<(i32, Strs)>))
+    requires
+        old(out)@.len() == 0,
     ensures
-        r.0 matches Ok(b) ==> b@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
+        r.0 is Ok ==> final(out)@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
         r.0 matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
+        r.0 is Err ==> final(out)@ == zeroed(joined(r.1@.1).len()),
 {
-    read_file(h, path)
+    read_file(h, path, out)
 }
 
-/// The whole file at `path`: exactly the bytes the reads returned up to the one that returned none.
-fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Option<i64>>, Ghost<(i32, Strs)>))
+/// The whole file at `path` in the caller's `out`: exactly the bytes the reads returned up to the one that returned none. A
+/// refused file leaves only zeros there.
+fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>) -> (r: (Result<(), Option<i64>>, Ghost<(i32, Strs)>))
+    requires
+        old(out)@.len() == 0,
     ensures
-        r.0 matches Ok(b) ==> b@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
+        r.0 is Ok ==> final(out)@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
         r.0 matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
+        r.0 is Err ==> final(out)@ == zeroed(joined(r.1@.1).len()),
+{
+    let mut buf = [0u8; CHUNK];
+    assert(buf@ =~= zeroed(4096));
+    read_chunks(h, path, out, &mut buf)
+}
+
+/// `read_file` through the caller's chunk buffer: whatever the answer, `buf` ends zeroed (tr-43).
+fn read_chunks<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>, out: &mut Vec<u8>, buf: &mut [u8; CHUNK]) -> (r: (
+    Result<(), Option<i64>>,
+    Ghost<(i32, Strs)>,
+))
+    requires
+        old(out)@.len() == 0,
+        old(buf)@ == zeroed(4096),
+    ensures
+        r.0 is Ok ==> final(out)@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
+        r.0 matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
+            == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
+        r.0 is Err ==> final(out)@ == zeroed(joined(r.1@.1).len()),
+        final(buf)@ == zeroed(4096),
 {
     let ghost l0 = h.log();
     let r = h.open(path);
@@ -526,13 +553,13 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
         proof {
             assert(h.log().take(l0.len() as int) =~= l0);
             assert(h.log().skip(l0.len() as int) =~= seq![Call::Open { path: path@, fd: r }]);
+            assert(out@ =~= zeroed(0));
         }
         return (Err(Some(r)), Ghost((0i32, Seq::empty())));
     }
     let fd = r as i32;
     // at its full length from the start: no growing buffer leaves a copy of the key behind
-    let mut out: Vec<u8> = Vec::with_capacity(MAX_FILE);
-    let mut buf = [0u8; CHUNK];
+    *out = Vec::with_capacity(MAX_FILE);
     let ghost mut c: Strs = Seq::empty();
     let ghost first = seq![Call::Open { path: path@, fd: r }];
     assert(h.log() =~= l0 + first + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }));
@@ -545,7 +572,7 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
             h.log() == l0 + first + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }),
         decreases MAX_FILE - out@.len(),
     {
-        let n = h.read(fd, &mut buf);
+        let n = h.read(fd, buf);
         if n < 0 || n > CHUNK as i64 {
             h.close_fd(fd);
             proof {
@@ -553,9 +580,8 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
                 assert(h.log().take(l0.len() as int) =~= l0);
                 assert(h.log().skip(l0.len() as int) =~= w);
             }
-            wipe4096(&mut buf);
-            let _ = forget(&mut out);
-            assert(buf@ == zeroed(4096) && out@ == zeroed(joined(c).len()));
+            wipe4096(buf);
+            let _ = forget(out);
             return (Err(Some(n)), Ghost((fd, c)));
         }
         let n = n as usize;
@@ -567,10 +593,9 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
             }
             assert(out@ == joined(c));
             assert(h.log() == l0 + file_calls(path@, fd, c));
-            // the key's octets are in `out` alone (tr-43); a refused file leaves none
-            wipe4096(&mut buf);
-            assert(buf@ == zeroed(4096));
-            return (Ok(out), Ghost((fd, c)));
+            // the file's octets are in `out` alone (tr-43)
+            wipe4096(buf);
+            return (Ok(()), Ghost((fd, c)));
         }
         if n > MAX_FILE - out.len() {
             h.close_fd(fd);
@@ -581,9 +606,8 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
                 assert(h.log().take(l0.len() as int) =~= l0);
                 assert(h.log().skip(l0.len() as int) =~= w);
             }
-            wipe4096(&mut buf);
-            let _ = forget(&mut out);
-            assert(buf@ == zeroed(4096) && out@ == zeroed(joined(c).len()));
+            wipe4096(buf);
+            let _ = forget(out);
             return (Err(None), Ghost((fd, c)));
         }
         let ghost o0 = out@;
@@ -798,10 +822,20 @@ proof fn lemma_key_failed(l0: Seq<Call>, l1: Seq<Call>, l: Seq<Call>, cert: Seq<
 }
 
 /// Reads the two files the arguments name and makes the socket (`started`): the certificate file, the key file,
-/// the socket, the signals' descriptor, and the calls made.
-pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>, Vec<u8>, i32, i32, Ghost<Seq<Call>>), Refusal>)
+/// the socket, the signals' descriptor, and the calls made. The key file goes into the caller's `key`, which holds nothing but
+/// zeros after a refusal (tr-43).
+pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>, key: &mut Vec<u8>) -> (r: Result<(Vec<u8>, i32, i32, Ghost<Seq<Call>>), Refusal>)
+    requires
+        old(key)@.len() == 0,
     ensures
-        r matches Ok(x) ==> final(h).log() == old(h).log() + x.4@ && started(strs(argv@), files_of(strs(argv@), x.0@, x.1@), x.2, x.3, x.4@),
+        r matches Ok(x) ==> final(h).log() == old(h).log() + x.3@ && started(
+            strs(argv@),
+            files_of(strs(argv@), x.0@, final(key)@),
+            x.1,
+            x.2,
+            x.3@,
+        ),
+        r is Err ==> wiped(final(key)@),
         r matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_start_err(
             strs(argv@),
@@ -811,6 +845,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
 {
     let ghost l0 = h.log();
     let ghost sa = strs(argv@);
+    assert(key@ =~= zeroed(0));
     let a = match args(argv.as_slice()).0 {
         Some(a) => a,
         None => {
@@ -827,9 +862,10 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
     proof {
         lemma_args_in(sa);
     }
-    let (cert, Ghost(cg)) = read_file(h, &argv[a.cert]);
-    let cert = match cert {
-        Ok(b) => b,
+    let mut cert: Vec<u8> = Vec::new();
+    let (got, Ghost(cg)) = read_file(h, &argv[a.cert], &mut cert);
+    match got {
+        Ok(()) => {},
         Err(r) => {
             proof {
                 let new = h.log().skip(l0.len() as int);
@@ -837,18 +873,18 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
             }
             return Err(Refusal::File { i: a.cert, r });
         },
-    };
+    }
     let ghost l1 = h.log();
-    let (key, Ghost(kg)) = read_key(h, &argv[a.key]);
-    let mut key = match key {
-        Ok(b) => b,
+    let (got, Ghost(kg)) = read_key(h, &argv[a.key], key);
+    match got {
+        Ok(()) => {},
         Err(r) => {
             proof {
                 lemma_key_failed(l0, l1, h.log(), sa[a.cert as int], cg.0, cg.1, sa[a.key as int], r);
             }
             return Err(Refusal::File { i: a.key, r });
         },
-    };
+    }
     let ghost l2 = h.log();
     let ghost f = file_calls(sa[a.cert as int], cg.0, cg.1) + file_calls(sa[a.key as int], kg.0, kg.1);
     assert(l2 =~= l0 + f);
@@ -861,8 +897,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
                 lemma_prefix(l0, f, h.log());
                 assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, fd, (0, 0)));
             }
-            let _ = forget(&mut key);
-            assert(key@ == zeroed(joined(kg.1).len()));
+            let _ = forget(key);
             return Err(e);
         },
     };
@@ -877,8 +912,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
                 lemma_prefix(l0, f + socket_calls(sock, at), h.log());
                 assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, sock, acts));
             }
-            let _ = forget(&mut key);
-            assert(key@ == zeroed(joined(kg.1).len()));
+            let _ = forget(key);
             return Err(e);
         },
     };
@@ -893,7 +927,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
         assert(started(sa, files_of(sa, cert@, key@), sock, sig, calls));
         assert(h.log() == old(h).log() + calls);
     }
-    Ok((cert, key, sock, sig, Ghost(calls)))
+    Ok((cert, sock, sig, Ghost(calls)))
 }
 
 // =====================================================================================================================
@@ -1506,6 +1540,22 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
         r.0 == 0 ==> served(r.1@),
         r.0 == 1 ==> not_served(r.1@),
 {
+    // the one owner of the key file's octets: `serve_keyed` leaves only zeros here, however it ends
+    let mut key: Vec<u8> = Vec::new();
+    serve_keyed(s, &mut key)
+}
+
+/// `program` with the key file's octets in the caller's `key`: zeroed whether start-up is refused, the loader refuses, or the
+/// server ran (tr-43).
+fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
+    requires
+        old(key)@.len() == 0,
+    ensures
+        r.0 == 0 || r.0 == 1,
+        r.0 == 0 ==> served(r.1@),
+        r.0 == 1 ==> not_served(r.1@),
+        wiped(final(key)@),
+{
     let mut h = Rec::new(s);
     let argv = h.args();
     let ghost l0 = h.log();
@@ -1513,7 +1563,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     proof {
         assert(l0 =~= seq![Call::Args(sa)]);
     }
-    let (cert, mut key, sock, sig, Ghost(calls)) = match start(&mut h, &argv) {
+    let (cert, sock, sig, Ghost(calls)) = match start(&mut h, &argv, key) {
         Ok(x) => x,
         Err(e) => {
             let ghost l1 = h.log();
@@ -1537,9 +1587,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     let mut cfg: Option<ServerConfig> = None;
     let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), cert.as_slice(), key.as_slice(), true, &mut io, &mut cfg);
     // the key file's octets are done with (tr-43): the configuration has its own key
-    let ghost n = key@.len();
-    let _ = forget(&mut key);
-    assert(key@ == zeroed(n));
+    let _ = forget(key);
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());
     let _ = io.t.history();
     match booted {

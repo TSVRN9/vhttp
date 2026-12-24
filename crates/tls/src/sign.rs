@@ -163,8 +163,9 @@ pub open spec fn c_cv_content() -> nat {
     131 + 64 + 33 + 32
 }
 
-fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+fn sign_ecdsa(d: &Vec<u8>, content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     requires
+        d@.len() == 32,
         content@.len() == 130,
     ensures
         r.0.deep_view() == spec_cv_raw(SpecSigningKey::EcdsaP256(d@), content@, Seq::empty()),

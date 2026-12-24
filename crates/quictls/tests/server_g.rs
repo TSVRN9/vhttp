@@ -13,7 +13,7 @@ use quic::frame::Frame;
 use quic::header::{parse_long_header, Header, LongType};
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
-use quic::protect::{open_datagram, protect};
+use quic::protect::{lend_keys, open_datagram, protect};
 use quic::tp::parse_transport_params;
 use quictls::keys::initial_keys;
 use quictls::glue::Rand;
@@ -103,7 +103,7 @@ fn id(_: &mut Vec<(u16, Vec<u8>)>) {}
 /// for lack of keys).
 fn open_pkts(out: &[u8]) -> Vec<PlainPacket> {
     let ik = initial_keys(&qc::S1);
-    let rx = open_datagram(out, &[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None], &[None; 3]);
+    let rx = open_datagram(out, &lend_keys(&[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None]), &[None; 3]);
     assert!(rx.error.is_none(), "error {:?}", rx.error);
     for p in &rx.packets {
         assert_eq!(p.kind, PacketKind::Initial);
