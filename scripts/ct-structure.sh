@@ -27,7 +27,8 @@ calls crypto::bignum::select_n crypto::bignum::ct_mask 1 eq
 calls crypto::bignum::cond_sub crypto::bignum::ct_mask 1 eq
 calls crypto::p256::p256_public_key crypto::p256::scalar_in_range 1 ge
 calls crypto::p256::p256_ecdh crypto::p256::scalar_in_range 1 ge
-calls crypto::ecdsa::p256_ecdsa_sign crypto::p256::scalar_in_range 2 ge
+calls crypto::ecdsa::p256_ecdsa_sign crypto::p256::scalar_in_range 1 ge
+calls crypto::ecdsa::attempt crypto::p256::scalar_in_range 1 ge
 straight crypto::rsa::pow_step_ct
 straight crypto::bignum::ct_mask
 straight crypto::p256::sel_pt
@@ -38,12 +39,12 @@ straight crypto::p256::scalar_or_one
 calls crypto::p256::scalar_or_one crypto::bignum::ct_mask 1 eq
 callers crypto::p256::scalar_or_one crypto::ecdsa::p256_ecdsa_sign crypto::p256::p256_ecdh
 straight crypto::p256::ecdh_good
-callers crypto::p256::ecdh_good crypto::p256::p256_ecdh
+callers crypto::p256::ecdh_good crypto::p256::ecdh_out
 callers crypto::p256::sel_pt crypto::p256::point_add_ct crypto::p256::scalar_mult_ct
 callers crypto::rsa::pow_step_ct crypto::rsa::rsasp1
 callers crypto::bignum::select_n crypto::rsa::pow_step_ct
 callers crypto::bignum::ct_mask crypto::bignum::cond_sub crypto::bignum::select_n crypto::p256::scalar_or_one crypto::p256::sel_pt
-callers crypto::p256::scalar_in_range crypto::ecdsa::p256_ecdsa_sign crypto::p256::p256_ecdh crypto::p256::p256_public_key
+callers crypto::p256::scalar_in_range crypto::ecdsa::attempt crypto::ecdsa::p256_ecdsa_sign crypto::p256::p256_ecdh crypto::p256::p256_public_key
 nojcc-between crypto::rsa::rsasp1 crypto::rsa::pow_step_ct
 nojcc-between crypto::p256::scalar_mult_ct crypto::p256::sel_pt
 out crypto::rsa::rsa_pss_sha256_sign'

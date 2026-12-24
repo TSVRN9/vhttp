@@ -1,12 +1,12 @@
 diff --git a/crates/crypto/src/ecdsa.rs b/crates/crypto/src/ecdsa.rs
-index 3925ed8a..19a86f7b 100644
+index dbfcd73f4..4babc2548 100644
 --- a/crates/crypto/src/ecdsa.rs
 +++ b/crates/crypto/src/ecdsa.rs
-@@ -228,7 +228,6 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
-                 }
-                 // the key's copy, the nonce and the DRBG states around it are forgotten (tr-43)
-                 wipe32(&mut x);
--                wipe32(&mut t);
-                 wipe32(&mut k2);
-                 wipe32(&mut v2);
-                 wipe32(&mut kk);
+@@ -311,7 +311,6 @@ fn attempt(t: &mut [u8; 32], x: &[u8; 32], h1: &[u8; 32], sig: &mut [u8; 64], Gh
+             }
+         }
+     }
+-    wipe32(t);
+     (good, Ghost(work))
+ }
+ 

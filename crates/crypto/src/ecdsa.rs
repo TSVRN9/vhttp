@@ -259,6 +259,7 @@ spec fn sig_of(x: Seq<u8>, h1: Seq<u8>, i: nat) -> Seq<u8> {
 // One attempt with the candidate nonce t: whether it is suitable and, if so, its signature in `sig`. The nonce is zeroed
 // in every outcome (tr-43).
 #[verifier::spinoff_prover]
+#[inline(never)]
 #[ct::secret(t, x, h1, sig)]
 fn attempt(t: &mut [u8; 32], x: &[u8; 32], h1: &[u8; 32], sig: &mut [u8; 64], Ghost(i): Ghost<nat>) -> (res: (bool, Ghost<nat>))
     requires

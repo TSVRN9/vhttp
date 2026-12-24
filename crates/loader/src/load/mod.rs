@@ -2230,7 +2230,7 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
         // a refused key is not used: its secret parts are zeroed (tr-43)
         let Ghost(wz) = match &mut v[0].key {
             SigningKey::EcdsaP256(d) => {
-                wipe_scalar(d);
+                let _ = wipe_scalar(d);
                 Ghost(0)
             },
             SigningKey::Rsa(k) => {
