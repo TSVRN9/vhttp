@@ -11,7 +11,9 @@ use quic::ack_track::MAX_ACK_RANGES;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::rtt_base;
 #[cfg(verus_keep_ghost)]
-use quic::datagram::SpecOutPacket;
+use quic::datagram::{SpecOutPacket, SpecPlain};
+#[cfg(verus_keep_ghost)]
+use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
@@ -54,6 +56,66 @@ pub proof fn lemma_every_number_kept_rejects(a: Seq<Act>, k: PacketKind, pn: u64
     ensures
         forgotten(a, k, pn),
 {
+}
+
+/// A full record whose lowest run is acknowledged is no reason to drop: a packet passed over with every ack-eliciting one opened
+/// before it acknowledged, and its number not below what is kept, is owed (row gate-acks-full).
+pub proof fn lemma_acked_record_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
+    requires
+        tries_gen(h, cfg, l, a, p.kind, gen),
+        taken_ok(h, cfg, l, a, at, off, gen, a.len(), p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+        p.kind is OneRtt || ev_peer(h[at]) == current_path(h, cfg, l, a),
+        p.frames.filter(|f: SpecFrame| f is PathChallenge).len() == 0,
+        forall|n: int| a.len() <= n <= b.len() ==> #[trigger] echoes_due(h, b.take(n), ev_peer(h[at])) <= quic::path::MAX_RESPONSES,
+        forall|n: int| #![trigger b.take(n)] a.len() <= n <= b.len() ==> !forgotten(b.take(n), p.kind, p.pn) && all_acked(h, b.take(n), p.kind),
+    ensures
+        !all_opened(h, cfg, l, a, b, at),
+{
+    assert forall|n: int| a.len() <= n <= b.len() implies !#[trigger] full_record(h, b.take(n), p.kind, p.pn) by {
+        lemma_none_awaited(h, b.take(n), p.kind);
+    }
+    assert(!passed_over(h, cfg, l, a, b, at, p));
+}
+
+/// Every ack-eliciting packet of `k` opened is in an ACK frame sent.
+pub open spec fn all_acked(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> p.kind == k && eliciting(
+        p.frames,
+    ) ==> acked_out(h, a, k, p.pn))
+}
+
+proof fn lemma_none_awaited(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
+    requires
+        all_acked(h, a, k),
+    ensures
+        forall|s: Seq<u64>, i: int| !#[trigger] ack_awaited(h, a, k, s, i),
+{
+}
+
+/// Fewer than `MAX_ACK_RANGES` runs hold nothing up: with number `m` the only one opened of `k`, no fresh number may be dropped so.
+pub proof fn lemma_short_record_holds_nothing(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64, m: u64)
+    requires
+        forall|q: u64| #[trigger] was_opened(a, k, q) ==> q == m,
+    ensures
+        !full_record(h, a, k, pn),
+{
+    assert forall|s: Seq<u64>, i: int| !#[trigger] ack_awaited(h, a, k, s, i) by {
+        if ack_awaited(h, a, k, s, i) {
+            assert(s[0] < s[1]);
+            assert(was_opened(a, k, s[0]) && was_opened(a, k, s[1]));
+        }
+    }
+    if forgotten(a, k, pn) {
+        let s = choose|s: Seq<u64>| #[trigger] s.len() == MAX_ACK_RANGES && (forall|i: int, j: int|
+            0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]) && forall|i: int|
+            0 <= i < s.len() ==> pn < #[trigger] s[i] && was_opened(a, k, s[i]) && !was_opened(a, k, (s[i] - 1) as u64);
+        assert(s[0] < s[1]);
+        assert(was_opened(a, k, s[0]) && was_opened(a, k, s[1]));
+    }
 }
 
 /// MM-40 (fixed), which was too strict: the server may wait by the longest PTO of the addresses it opened packets from (§10.2).

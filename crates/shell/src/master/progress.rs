@@ -578,7 +578,8 @@ pub open spec fn has_gen(x: Act, g: nat) -> bool {
 }
 
 /// What a server may pass over like a packet lost on the way, with no acknowledgement: a packet with more PATH_CHALLENGEs than
-/// `MAX_RESPONSES` with those its address waits to have answered already; and one of the handshake from elsewhere than its path.
+/// `MAX_RESPONSES` with those its address waits to have answered already; one of the handshake from elsewhere than its path; and one
+/// whose number the record of its space, full as the packets before it left it, cannot take (`full_record`).
 pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, p: SpecPlain) -> bool {
     let x = ev_peer(h[at]);
     ||| exists|n: int| a.len() <= n <= b.len() && #[trigger] echoes_due(h, b.take(n), x) + p.frames.filter(|f: SpecFrame| f is PathChallenge).len()
@@ -587,6 +588,36 @@ pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     //# The design of QUIC relies on endpoints retaining a stable address for
     //# the duration of the handshake.
     ||| !(p.kind is OneRtt) && x != current_path(h, cfg, l, a)
+    ||| exists|n: int| a.len() <= n <= b.len() && #[trigger] full_record(h, b.take(n), p.kind, p.pn)
+}
+
+/// After `a`, the record of the packets opened of `k` is full, and either `pn` lies below what it keeps, or its lowest run waits for an ACK.
+pub open spec fn full_record(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    ||| forgotten(a, k, pn)
+    ||| exists|s: Seq<u64>, i: int| #[trigger] ack_awaited(h, a, k, s, i)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+//# Every packet SHOULD be acknowledged at least once, and ack-eliciting
+//# packets MUST be acknowledged at least once within the maximum delay
+//# an endpoint communicated using the max_ack_delay transport parameter;
+//# see Section 18.2.
+/// `s` begins `MAX_ACK_RANGES` separate runs of opened packets of `k`, and the lowest holds the ack-eliciting packet of act `i`, which
+/// no ACK frame sent acknowledges. A record of `MAX_ACK_RANGES` runs has no room for one more without forgetting that packet
+/// before its one acknowledgement; so what comes until the ACK leaves, which is due (`due_at`), may be dropped.
+pub open spec fn ack_awaited(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, s: Seq<u64>, i: int) -> bool {
+    &&& s.len() == quic::ack_track::MAX_ACK_RANGES
+    &&& forall|x: int, y: int| 0 <= x < y < s.len() ==> #[trigger] s[x] < #[trigger] s[y]
+    &&& forall|x: int| 0 <= x < s.len() ==> was_opened(a, k, #[trigger] s[x]) && (s[x] == 0 || !was_opened(a, k, (s[x] - 1) as u64))
+    &&& 0 <= i < a.len()
+    &&& a[i] matches Act::Opened { p, .. } && p.kind == k && eliciting(p.frames) && s[0] <= p.pn && !acked_out(h, a, k, p.pn) && forall|q: u64|
+        s[0] <= q <= p.pn ==> #[trigger] was_opened(a, k, q)
+}
+
+/// An ACK frame sent acknowledges packet `pn` of `k`.
+pub open spec fn acked_out(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    exists|j: int| 0 <= j < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[j]).k == k && (frames_out(h, a)[j].f matches SpecFrame::Ack(x)
+        && ack_contains(x, pn))
 }
 
 /// The PATH_CHALLENGE frames that came from `x` and have no answer yet.
