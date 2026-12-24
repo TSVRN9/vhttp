@@ -56,6 +56,19 @@ proof fn lemma_sent_step(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
     assert(r.0.who.contains_key(c));
 }
 
+/// A life that grew has its old acts where they were (split from `lemma_lift_life` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_life_keeps(l: Life, l2: Life, i: int)
+    requires
+        life_grows(l, l2),
+        0 <= i < l.acts.len(),
+    ensures
+        i < l2.acts.len(),
+        l2.acts[i] == l.acts[i],
+{
+    assert(l2.acts.take(l.acts.len() as int)[i] == l.acts[i]);
+}
+
 /// A connection's datagram is an act of its life.
 #[verifier::spinoff_prover]
 proof fn lemma_lift_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
@@ -82,8 +95,7 @@ proof fn lemma_lift_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (n, m) = (old.hist.len() as int, r.0.ls[j].acts.len() as int);
     let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n);
     assert(r2.0.ls[j].acts[m + (at - n)] == xs[at - n]);
-    assert(life_grows(r2.0.ls[j], ls[j]));
-    assert(ls[j].acts.take(r2.0.ls[j].acts.len() as int)[m + (at - n)] == xs[at - n]);
+    lemma_life_keeps(r2.0.ls[j], ls[j], m + (at - n));
     assert(takes(ls[j].acts[m + (at - n)], at));
 }
 
