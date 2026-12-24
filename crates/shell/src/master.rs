@@ -737,18 +737,24 @@ pub open spec fn has_close(ps: Seq<SpecOutPacket>) -> bool {
     exists|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose
 }
 
-/// Two CONNECTION_CLOSE frames with one code.
-pub open spec fn same_close(f: SpecFrame, g: SpecFrame) -> bool {
-    f matches SpecFrame::ConnectionClose { app: a, error_code: x, .. } && g matches SpecFrame::ConnectionClose { app: b, error_code: y, .. } && a == b
-        && x == y
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# A CONNECTION_CLOSE of type 0x1d MUST be replaced by a CONNECTION_CLOSE
+//# of type 0x1c when sending the frame in Initial or Handshake packets.
+/// Two CONNECTION_CLOSE frames, in packets of kinds `j` and `k`, with one code; or one is an application's in a 1-RTT packet, and the
+/// other stands for it below 1-RTT.
+pub open spec fn same_close(j: PacketKind, f: SpecFrame, k: PacketKind, g: SpecFrame) -> bool {
+    f matches SpecFrame::ConnectionClose { app: a, error_code: x, .. } && g matches SpecFrame::ConnectionClose { app: b, error_code: y, .. } && {
+        ||| a == b && x == y
+        ||| a && !b && j is OneRtt && !(k is OneRtt) && y == APPLICATION_ERROR
+        ||| b && !a && k is OneRtt && !(j is OneRtt) && x == APPLICATION_ERROR
+    }
 }
 
-/// `qs` has nothing but the close of `ps`: in packets of one kind the code is the same (§10.2.3 has another for an application's
-/// close below 1-RTT).
+/// `qs` has nothing but the close of `ps`.
 pub open spec fn close_again(ps: Seq<SpecOutPacket>, qs: Seq<SpecOutPacket>) -> bool {
     &&& forall|n: int, y: int| 0 <= n < qs.len() && 0 <= y < qs[n].frames.len() ==> #[trigger] qs[n].frames[y] is ConnectionClose
     &&& forall|m: int, x: int, n: int, y: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && 0 <= n < qs.len() && 0 <= y < qs[n].frames.len()
-        && ps[m].kind == qs[n].kind && #[trigger] ps[m].frames[x] is ConnectionClose ==> same_close(ps[m].frames[x], #[trigger] qs[n].frames[y])
+        && #[trigger] ps[m].frames[x] is ConnectionClose ==> same_close(ps[m].kind, ps[m].frames[x], qs[n].kind, #[trigger] qs[n].frames[y])
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
