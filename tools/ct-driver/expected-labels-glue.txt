@@ -119,6 +119,7 @@ quic checked crypto::gcm_sel::aes128_gcm_seal_sel secret=key,nonce,w,d ret=s
 quic checked crypto::gcm_sel::eq_mask8 secret=x ret=s
 quic checked crypto::gcm_sel::keep_sel secret=y,m ret=s
 quic checked crypto::gcm_sel::masks secret=d ret=s
+quic checked crypto::gcm_sel::open_sel_in secret=rk,nonce,w,d ret=s
 quic checked crypto::gcm_sel::sel4 secret=m,a0,a1,a2,a3 ret=s
 quic checked crypto::gcm_sel::sel_block secret=m,t0,t1,t2,t3 ret=s
 quic checked crypto::gcm_sel::shift_sel secret=w,m ret=s
@@ -150,6 +151,7 @@ quic checked quic::pkt_ct::byte_mask secret=x ret=s
 quic checked quic::pkt_ct::lt_any secret=a,b ret=s
 quic checked quic::pkt_ct::open_ct secret=k ret=s
 quic checked quic::pkt_ct::open_sel_ct secret=cur,next,prev,phase,first ret=s
+quic checked quic::pkt_ct::open_wiped secret=k ret=s
 quic checked quic::pkt_ct::seal_ct secret=k,pn,pn_len,frames ret=s
 quic checked quic::pkt_ct::select_ct secret=cur,next,prev,phase,first ret=s
 quic checked quic::pn::decode_pn secret=truncated,pn_len ret=s

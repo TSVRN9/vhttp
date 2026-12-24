@@ -245,6 +245,7 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         v == (SpecQuicServer { h3s: v.h3s, keys: v.keys, kp: v.kp, sec: v.sec, ..v4 }),
         ev.len() <= qs_ev_cap(),
         h3s_held_ok(v.h3s),
+        crate::api_spec::qs_tls::ran_ok(v.log, v.tls),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
 {

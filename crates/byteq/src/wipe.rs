@@ -17,6 +17,23 @@ pub open spec fn zeroed(n: nat) -> Seq<u8> {
     Seq::new(n, |i: int| 0u8)
 }
 
+/// `s` holds nothing but zeros. A fn that can fail and works on a secret buffer takes it from its caller as a `&mut` and
+/// ensures this of it however it ends: an early return that forgets the wipe then fails its own `ensures`
+/// (docs/rca/2026-12-23-key-file-on-refusal.md).
+pub open spec fn wiped(s: Seq<u8>) -> bool {
+    s == zeroed(s.len())
+}
+
+/// A buffer with one octet left is not wiped.
+pub proof fn lemma_wiped_rejects(s: Seq<u8>, i: int)
+    requires
+        0 <= i < s.len(),
+        s[i] != 0,
+    ensures
+        !wiped(s),
+{
+}
+
 #[inline(never)]
 #[ct::secret(a)]
 pub fn wipe12(a: &mut [u8; 12])

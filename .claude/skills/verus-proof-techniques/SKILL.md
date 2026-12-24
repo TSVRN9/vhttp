@@ -146,19 +146,45 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 65. **Try the other seeds in dev.** `dev.sh` runs seed 0. A copy of tools/dev.py with `--smt-option smt.random_seed=N` in its argument list shows in 10 s what a five-seed run shows in half an hour:
     `RecvPns::build_ack` 17% on seed 0 and 73% on seed 1 after a first cut (8.5M on seed 3 in the whole crate); its loop's step in one lemma (`lemma_ack_step`) left 16% to 48% over five.
 
-59. **A new fact about a witness said by equality (move 51): its own induction over the step fn.** When: the witness is a fold (`shell::exact::led_of`) and one more property of it is wanted. Move: a new
+58. **Make a forgotten wipe fail.** When: a fn owns a secret buffer and can return early. Move: its owner makes the buffer and at once hands `&mut` to a worker that ensures
+    `final(buf)@ == zeroed(n)` with no condition on the result (docs/areas/cl-wipeerr.md). A second fn boundary costs little: `crypto::gcm::open_in` 81% to 9% in dev without two of
+    its three hides (5.6M in the whole crate, seed 0). Pitfall: `gcm_sel::open_sel_in` was 40% in dev and 11.4M in the whole crate; four sequence asserts and the unfolding of
+    `spec_gcm_open` in two lemmas, the spec hidden in the body, took it below 5.6M there. `quick.sh CRATE` passes such a fn: read `target/quick/CRATE.json`.
+    When the wipe is on one exit of a long fn, prove that exit's `ensures` in one assert before the wipe, and name what the wipe gave after it: `loader::load::load_end` 8.4M
+    (seed 1) to 5.3M, five seeds. A fn of its own for the wipe did as well but is a new fn on the secret-reach check's list, which may not grow.
+59. **The secret-reach check (tools/ct-driver/taint.txt) after moving secrets behind `&mut`.** It keeps one table a fn for all callers, blind to fields. What made it red in the loader, and what
+    cleared it: `mem::swap` (global pointer; assign), `Vec::append` and `Vec::pop` (length write), a borrow of a part taken out of an enum (its tag flows back to every
+    caller of the wipe: move the part into an owner fn, or give it a heap buffer of its own), an `Option` beside secrets (branch on a length instead). Two
+    byteq fns with one body are merged by LLVM into one symbol, and ct-binary.sh then finds neither.
+60. **Lend by `Option<&K>`, and no contract moves.** When: a fn copies a value (a key) only to pass on a part of it. `&A`'s deep view is `A`'s, so `[Option<&K>; 3]`
+    and `[Option<K>; 3]` have one: change the parameter's type, and every `ensures` over `keys.deep_view()` and its proof stand as they were (`quic::protect::lend_keys`;
+    `open_datagram_kp_b`, `unprotect_at_kp` with no proof line changed). To find the copies first, take the `Copy` derive off in a throwaway tree and read the compiler's errors.
+61. **A `Vec`'s view says nothing of the block it left.** `split_off`, `append`, `remove` and a push that grows leave the elements' octets in memory no view names, so a
+    `wiped(v@)` proved after one is true and useless. Keep secrets behind a pointer of their own (`tls::config::SigningKey`).
+62. **A new fact about a witness said by equality (move 51): its own induction over the step fn.** When: the witness is a fold (`shell::exact::led_of`) and one more property of it is wanted. Move: a new
     module with "what one unit adds" read off the step fn (`lemma_unit_fed`, one arm per unit), a step lemma over plain sequences, and the induction; the old induction and its lemmas stay as they
     are. `shell::fed_once` (no TLS draw in two lives) and `shell::numbers` (no packet number twice) took one try each: most dear fn 49% and 44% of the cap (dev, seed 0).
-60. **Do not reveal the step fn and the relation it must meet in one body.** `shell::lifted::lemma_lift_life` 150% with `led_next`, `acts_next`, `later` and `lives_are` revealed together; 49% with
+63. **Do not reveal the step fn and the relation it must meet in one body.** `shell::lifted::lemma_lift_life` 150% with `led_next`, `acts_next`, `later` and `lives_are` revealed together; 49% with
     the step fn's two in a lemma of their own (`lemma_sent_step`), which gives the acts by `+` (dev, seed 0).
-61. **A lemma over any `d: Duty` unfolds every arm: one lemma per constructor, the parent with the one spec hidden.** `shell::critic::debt::lemma_free_debt` ran out when an unrelated spec grew; split in three
+64. **A lemma over any `d: Duty` unfolds every arm: one lemma per constructor, the parent with the one spec hidden.** `shell::critic::debt::lemma_free_debt` ran out when an unrelated spec grew; split in three
     by groups of constructors it still took 122% to 150%, with 1, 5 or 13 `hide`s 115% to 150%; six lemmas with the constructor written out (`Duty::Reset(id)`) and a parent with `hide(debt)` 14 s
     for the module, each under 25% (dev, seed 0).
     A lemma that only joins a predicate's conjuncts wants no `hide` (move 14 again): `critic::alert::lemma_accounts_made` ran out with six, under 20% with none.
-62. **"Verus does not recognize this trait bound" on a tuple: take the type as a parameter.** Verus takes `(u64, u64): Clone`, and refuses `T::S: Clone` where `T::S` is that tuple, be it a bound of the
+62. **A history written out as `seq![..]` costs again in every lemma that says it.** When: a witness lemma takes the history's parameters and calls it `h`. Move: make the history opaque, one lemma that
+    says each event (`critic::retry_run::lemma_retry_events`), and let every other lemma take any `h` with the events it needs. `lemma_master_good_retry` and `lemma_id_now` ran out (150%); the module is under 50%
+    (dev, seed 0), 17% without the lemma that opens Appendix A.2's Initial.
+63. **A conjunction of negated predicates that two lemmas hand over: one opaque name.** `critic::get::whole::lemma_stray` 150% with `!opens_conn && !names_none && .. is None` passed as three facts, its callees split
+    already; under 12% with the opaque `asks_nothing` (dev, seed 0).
+
+62. **A lemma that carries a predicate from one record to another with the same fields: the fold's equality in a query of its own.** `shell::sealed::lemma_sealed_life` 150% while it proved
+    `forall|k, g| keys_of(.., m, ..) == keys_of(.., l, ..)` inline, under 19% with that `forall` in `lemma_keys_life` and `hide(keys_of)` in the parent (dev, seed 0). And a lemma that opened a
+    step's `choose` and used what it gave (`quictls::qs_sealed::lemma_tx_sealed_of`) ran out at 262%, under 28% with the opening in `lemma_tx_parts`; part of that was a missing fact (move 39).
+63. **A statement over a run that reads a history: induct at the last history, not at each view's.** The relation at view `k` is then said of the final `h`, and nothing has to be carried from one
+    history to a longer one; what is known of the view's own history is moved once, where a unit uses it (`shell::sealed::lemma_unit_sealed`, `lemma_told_idle`). One try, most dear lemma 19% (dev, seed 0).
+64. **"Verus does not recognize this trait bound" on a tuple: take the type as a parameter.** Verus takes `(u64, u64): Clone`, and refuses `T::S: Clone` where `T::S` is that tuple, be it a bound of the
     trait's associated type or of a fn. Move: `fn new<S: Clone>(c: usize) -> CapVec<T> where T: Elem<S = S>`; callers infer `S` (`byteq::capvec`). A newtype around the tuple works too, but
     `ctmir` does not read an index into a `Vec` of it, and two fns of quic lost their `cost-rel` line. `cargo check` and a dev run of the generic crate pass either way: check a crate that calls it.
-63. **A quantity that must not rise: carry the comparison, not the sum.** When: a second resource (bytes) goes along with the budget through hundreds of fns. Move: one closed `owed(b, z)` (`asked + z * left`)
+65. **A quantity that must not rise: carry the comparison, not the sum.** When: a second resource (bytes) goes along with the budget through hundreds of fns. Move: one closed `owed(b, z)` (`asked + z * left`)
     and one clause `owed(final, z) <= owed(old, z)`; calls and loops chain by transitivity, and only a fn that allocates meets a product (`Budget::ask_slots`). The clause on all of h3's budgeted fns moved
     no fn over 71% of the cap (dev.sh, seed 0). Pitfall: it proves at once in a fn that forgot its report, so it needs `scripts/ask-sites.sh`.
 
@@ -168,11 +194,12 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 - The first fn of a module's shared process pays for its context (4M to 5M in quic); `spinoff_prover` often drops that, not always.
 - `rlimit-seeds: near:` lines name what a merge may push over: split those before offering.
 - Always measure the parent and every new helper. A split that moves cost into a helper only relocates it.
+- `dev.sh`'s share of the limit is too low for a fn whose crate has many fuel ids: `critic::busy::lemma_pings_are_no_progress_rejects` was 55% there and 118% in quick.sh. Many modules in one dev run err the other way.
 - Check the exit code, never the output tail.
 - `scripts/dev.sh` says which users of a changed contract it did not recheck; read that line. An `ensures` threaded through a crate also needs the trait impl's `lemma_wf` (`quictls/qsg`), and a lemma another module calls. A fn whose contract did not change can still cross the cap when its module's specs grow (`ping_start`: 131% to 76% with `spinoff_prover`).
 - A module run alone takes 3 to 4.4 GB (quic, quictls, shell): three at once on 16 GB, no more.
 - A Verus run sees `#[cfg(verus_keep_ghost)]` items always: an import that lacks it fails in the plain build only. Run `cargo build` too.
-- One quick.sh at a time in a tree: a second one overwrites the first's result file, and both then read as failed.
+- One quick.sh at a time in a tree: a second one overwrites the first's result file, and both then read as failed. And no edit while it runs: it reads the sources again for its later builds.
 
 - A seed run can fail with no Verus error: a fn between 8M and the hard limit verifies and is still over the cap. The gate's tail may cut the names off; `python3 -I tools/rlseeds.py <crate> --pin tools/verus-pin.txt --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/<crate>/seed-{0,1,2,3,4}.json` prints them, and the first seeds' files can be read while the rest still run.
 

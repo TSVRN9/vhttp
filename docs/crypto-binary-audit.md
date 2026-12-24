@@ -897,6 +897,42 @@ F crypto::sha256::sha256_cat insns=245 jcc=9
 - **2026-12-22, batch 8 on phase-cl-batch8 (cl-retry, cl-declassreq and cl-quicct merged after the cl-zeroise record), rustc 1.98.1, GNU objdump 2.47.20260726.** Dependent extended: quic (`quic::admission`, the Retry token's MAC), 1 `U` line (`U quic crypto::hmac::hmac_sha256_work`), no `D` line, digests and shapes unchanged: cl-declassreq's `ct::declassify` requirements are proof code. Protocol step 2: the line is `U`, a call (the dependents' `D` check passes, so no `crypto::` symbol is defined in libquic and nothing was inlined); no crypto symbol changed, so no symbol read is due.
 - **2026-12-22, batch 11 on phase-cl-batch11 (cl-zeroise2 merged, 38646b8f), rustc 1.98.1, GNU objdump 2.47.20260726.** No crypto source changed; `crates/byteq/src/wipe.rs` gained `wipe12`, `wipe96`, `wipe129` and `wipe579`, and `wipe16` and `wipe32` write their zeros out. One line of the digests file changed: `X byteq ... byteq::wipe::wipe_prefix`. Read whole (update protocol step 2) and compared with the same symbol's dump in the build of 9db339b4, whose digests were the tracked ones: all 38 instructions and their operands are equal, the `cmovb` and the `cmovne` and the five conditional jumps on the public count and length among them. The one difference is a relocation's name, the counter of the `Lanon` constant `panic_bounds_check` is given (64, now 65: the new fns add constants to byteq's unit). `wipe_prefix`'s source did not change either. The other `X` lines, `wipe16`'s and `wipe32`'s included, and all of crypto's lines are equal. Whole-dump md5 (recipe's command on the gate's units): `ac3da89193f17624eec8a339129c9c94`, the cl-zeroise record's. **Clean.** Timing: not re-run (step 4a).
 
+- **2026-12-24, cl-wipeerr on phase-cl-wipeerr, rustc 1.98.1, GNU objdump 2.47.20260726 (built from GNU's binutils-2.47 release) and Ubuntu's 2.42, which give the same digests.** `p256_ecdh`, `p256_ecdsa_sign`, `aes128_gcm_open` and `aes128_gcm_open_sel` hand each secret buffer to one worker that zeroes it in every outcome. Two workers are symbols of their own (`ecdh_out`, `attempt`); `sign_in`, `open_in` and `open_sel_in` are inlined. `aes128_gcm_open_sel`'s object code did not change. Read (update protocol step 2):
+  - `crypto::p256::ecdh_out` (new, whole): `ecdh_good`, then one branch, on its result, the declassified bit (TRUSTED.md); `fe_to_be` inlined, straight-line; both paths meet before the two calls to `wipe_u64x4` over q's x and y. **Clean.**
+  - `crypto::p256::p256_ecdh` (every jump, every call): the six conditional jumps are on the peer's length and octets and its on-curve test, all public, before d is read; after them no jump: `scalar_in_range`, `scalar_or_one`, `scalar_mult_ct`, the wipe of d's copy, `ecdh_out`. **Clean.**
+  - `crypto::ecdsa::attempt` (new, every jump, every call, the two ends): the branch on `scalar_in_range`'s result (the declassified retry bit), and the signs of `r | -r` and `s | -s` (the declassified r = 0, s = 0); the borrows of the modular addition go through `sbb` and masks; the limbs' two copies are wiped before those two jumps, and every path ends in the nonce's wipe. **Clean.**
+  - `crypto::ecdsa::p256_ecdsa_sign` (whole): the loop's two jumps are on the attempt's count and on `attempt`'s result (public); after it x, K and V are wiped on the one path out, and the last jump is on `found & valid`, one bit, the outcome returned: a valid key and an invalid one are told apart only by it. **Clean.**
+  - `crypto::gcm::aes128_gcm_open` (whole): the length test, `tag_ne`'s verdict (declassified), the plaintext's length and the allocator's result; `wipe176` on both ways out. The allocation-failure path aborts. **Clean.**
+  - `X byteq ... byteq::wipe::wipe_prefix`: the counter in the name of its panic's anonymous constant alone (65 to 67); every instruction equal.
+
+  Not updated here: on this machine the base commit too gives another digest than the tracked one for `hkdf_expand_work`, `rsasp1` and `rsa_pss_sha256_sign` and for two imported anonymous constants (`.177`, `.6`), the same as this commit gives. Their cause was not established beyond that no source of theirs changed; they stay as tracked, and so does the `objdump` line, for the machine that recorded them to confirm.
+
+```
+F crypto::ecdsa::attempt insns=410 jcc=3
+test %al,%al | je
+or %rdi,%rsi | js
+or %rdi,%rsi | js
+F crypto::ecdsa::p256_ecdsa_sign insns=426 jcc=3
+cmp $0x2,%ebp | ja
+test %r12b,%r12b | je
+test %r12b,0x7(%rsp) | je
+F crypto::gcm::aes128_gcm_open insns=86 jcc=5
+cmp $0x10,%rbp | jb
+test %al,%al | je
+test %r14,%r14 | je
+test %rax,%rax | je
+test %r14,%r14 | je
+F crypto::p256::ecdh_out insns=120 jcc=1
+test %rax,%rax | je
+F crypto::p256::p256_ecdh insns=243 jcc=6
+cmp $0x41,%r8 | jne
+cmpb $0x4,(%rcx) | jne
+test $0x1,%al | jne
+sbbq $0x0,0x48(%rsp) | jne
+cmpb $0x0,0xf(%rsp) | je
+or %rax,%rcx | js
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.
