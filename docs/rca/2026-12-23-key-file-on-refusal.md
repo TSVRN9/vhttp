@@ -16,8 +16,8 @@
   4. `tls::config::p256_signing_key` took d by value and dropped that copy when it refused it; it borrows d now.
 - **Catch**: contracts. No fn that can fail owns a secret buffer: the owner makes it and at once hands `&mut` to one worker, whose
   `ensures` say it is zeroed in every outcome, `Err` included (`wiped`, `held_wiped`, `chains_wiped`, `cert_forgotten`, or `== zeroed(n)`).
-  A new early return that forgets the wipe fails that `ensures`. Where a value must go back it does so by contract
-  (`build_config`'s `Err(v)`, `fill_or_forget`). The key file: `program` owns it, `serve_keyed` ensures it zeroed however the process
+  A new early return that forgets the wipe fails that `ensures`. What a refusal does not zero it leaves with
+  the caller unchanged, by contract (`build_config`), and the caller, a worker itself, zeroes it. The key file: `program` owns it, `serve_keyed` ensures it zeroed however the process
   ends. The full list, fn by fn, is docs/areas/cl-wipeerr.md. Critic lemmas (`lemma_wiped_rejects`, `lemma_held_wiped_rejects`,
   `lemma_blocks_wiped_rejects`, `lemma_chains_wiped_rejects`) show that one nonzero octet anywhere is refused.
 - **Class status**: closed by proof for a worker's paths, but for `quictls` `accept` (carryover sc-wipe-accept). The form does not reach:

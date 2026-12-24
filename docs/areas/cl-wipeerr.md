@@ -9,7 +9,8 @@ The bug class of docs/rca/2026-12-23-key-file-on-refusal.md, closed by contracts
 - An owner makes the buffer empty, or takes it from a maker that cannot fail, and as its next act calls one worker with `&mut`.
 - The worker may return where it likes. Its `ensures` say `wiped(final(buf)@)`, or, where the length matters, `== zeroed(n)`, with
   no condition on the result. A new early return that forgets the wipe breaks that line.
-- What a refusal must give back by value comes back under a contract: `tls::config::build_config` (`Err(v)`: `v@ == chains@`),
+- A worker that only takes the secret on success leaves it with the caller otherwise, by contract: `tls::config::build_config`
+  (refused: `*final(chains) == *old(chains)`). What must come back by value is zeroed by contract:
   `loader::load::pkcs8::fill_or_forget` (refused: d is zeroed).
 - Five types wipe themselves in a verified `Drop`, which covers every path: `tls::flight::Traffic`, `quictls::glue::Rand`,
   `quic::key_phase::KeyPhase`, `quic::cid::LocalCids`, `quic::stateless::ResetKey`.
@@ -29,7 +30,7 @@ read for this change); a destructor covers every path, a call by hand has nothin
 | loader::load::keyfile_x, pem, pem_in, b64 | PEM text, blocks | `held_wiped`, `blocks_wiped`, `wiped(final(text)@)`, `zeroed(b64_held(..))` on a refusal |
 | loader::load::pkcs8::pkcs8 | the parsed key | `fill_or_forget` is the one step that can fail with it |
 | loader::load::key_x, key_rsa, key_rsa_in, rsa_make, rsa_judged, key_p256 | RSA d, p, q, the primality certificate, P-256 d | each part `== zeroed(old length)` in every outcome; `cert_forgotten` |
-| tls::config::build_config | the chains' keys | a refusal gives them back, equal |
+| tls::config::build_config | the chains' keys | a refusal leaves them with the caller, unchanged (`load_end` then zeroes them) |
 | tls::flight_s::build_flight_s_b, flight_z_b, flight_kx_b, kx_b | ECDHE scalar and shared secret | `kx_b`: d zeroed always, z written only on `Ok`; `flight_z_b`: z zeroed always |
 | tls::flight_s::flight_rest_b, flight_signed_b, flight_events_b | handshake and 1-RTT secrets | `flight_signed_b`: the three and z zeroed; `flight_events_b`: both 1-RTT copies |
 | crypto::gcm::aes128_gcm_open, crypto::gcm_sel::aes128_gcm_open_sel | the AES key schedule | `open_in`, `open_sel_in`: `final(rk)@ == zeroed(176)` |
@@ -55,4 +56,5 @@ added there is not caught (the RCA says so).
 
 ## State
 
-Done: all of the first table but `accept`, whose file another session is changing. Not reached: see the RCA.
+Done: all of the first table but `accept`, whose file another session is changing. Not reached: see the RCA. Open: sc-wipe-accept,
+sc-wipe-take (how `build_config` moves the chains out).
