@@ -16,6 +16,8 @@ use crate::conn::{ack_tells, acks_told, conn_counted, frame_moves, frame_runs, f
 #[cfg(verus_keep_ghost)]
 use crate::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
 use crate::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use crate::lifecycle::spec_ms_to_us;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::payload::frames_elicit;
@@ -318,6 +320,46 @@ pub proof fn lemma_acks_dgram(old: SpecConn, v0: SpecConn, v: SpecConn, new: Spe
     lemma_acks_moved(old, v0, old.out_log, old.rx_log);
     lemma_acks_ran(old.out_log, old.rx_log, v0, path, len, now, first, ps, v, a);
     lemma_acks_moved(v, new, new.out_log, new.rx_log);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+//# Every packet SHOULD be acknowledged at least once, and ack-eliciting
+//# packets MUST be acknowledged at least once within the maximum delay
+//# an endpoint communicated using the max_ack_delay transport parameter;
+/// By when `v` answers packet `x`, counted from when `x` came: a 1-RTT one within the `max_ack_delay` we declared, an Initial or
+/// Handshake one at once.
+pub open spec fn answer_by(v: SpecConn, x: RxPkt) -> u64 {
+    let m = spec_ms_to_us(v.hs.local_tp.max_ack_delay);
+    if !(x.p.kind is OneRtt) {
+        x.now
+    } else if x.now + m > u64::MAX {
+        u64::MAX
+    } else {
+        (x.now + m) as u64
+    }
+}
+
+/// Packet `x`, which `v` processed, elicits an ACK that no datagram since has and that may go now: keys and room for it there are.
+pub open spec fn unanswered(v: SpecConn, x: RxPkt) -> bool {
+    &&& frames_elicit(x.p.frames) && !acked_since(v.out_log, x.sent, x.p.kind, x.p.pn)
+    &&& v.v_live(x.p.kind) && v.v_ack_fits(x.p.kind)
+}
+
+/// The ACK timer of an open connection runs, and ends in time for every packet it has not answered.
+pub proof fn lemma_answer_timed(v: SpecConn, j: int)
+    requires
+        acks_tied(v),
+        0 <= j < v.rx_log.len(),
+        unanswered(v, v.rx_log[j]),
+    ensures
+        v.v_ack_term(v.rx_log[j].p.kind) matches Some(t) && t <= answer_by(v, v.rx_log[j]),
+{
+    reveal(acks_tied);
+    let x = v.rx_log[j];
+    unfold::lemma_unfold_v_live(v, x.p.kind);
+    unfold::lemma_unfold_v_ack_term(v, x.p.kind);
+    assert(rxq_of(v).opens(x.p.kind));
+    assert(answered_or_owed(v.out_log, v.v_recv(x.p.kind), x));
 }
 
 // ---- What the clause refuses.

@@ -1076,9 +1076,10 @@ proof fn lemma_apart_push(ts: Seq<Turn>, t: Turn)
 }
 
 /// What holds of the server between any two steps: every timer and every backlogged slot is a connection's, the timers are the
-/// connections' own deadlines (`wake`), and only connections with nothing to do are off the ring (`requests`).
+/// connections' own deadlines (`wake`), only connections with nothing to do are off the ring (`requests`), and each connection keeps
+/// its own invariants (`dropped`).
 pub open spec fn view_sound(v: SpecServer) -> bool {
-    units_inv(v) && timers_armed(v) && rested(v)
+    units_inv(v) && timers_armed(v) && rested(v) && crate::dropped::slots_sound(v)
 }
 
 /// The schedule is the server's own: `r.views` are views of `run`, in its order, the last its last, and the steps between two

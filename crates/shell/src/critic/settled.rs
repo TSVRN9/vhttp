@@ -9,6 +9,8 @@ use crate::settled::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::owed::{answer_by, unanswered};
+#[cfg(verus_keep_ghost)]
 use quic::lifecycle::Phase;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
@@ -78,6 +80,50 @@ pub proof fn lemma_sleeps_past_ack_rejects(r: Run, k: int, c: ConnId, s: PacketK
         assert(wakes(r.views[k].slots[c].q, a));
         assert(in_time(a, r.views[k].slots[c].q.v_conn_spec().v_ack_term(s)));
     }
+}
+
+/// The server waits longer than `max_ack_delay` after an ack-eliciting packet that it has not answered, whatever its own timer says
+/// (one that forgot the packet, or counts from a later one).
+pub proof fn lemma_sleeps_past_answer_rejects(r: Run, k: int, c: ConnId, j: int, at: nat, d: int)
+    requires
+        0 <= k < r.ts.len(),
+        !(r.ts[k].src is Aside),
+        r.views[k].slots.contains_key(c),
+        ({
+            let q = r.views[k].slots[c].q.v_conn_spec();
+            &&& q.v_phase_spec() is Open && 0 <= j < q.rx_log.len() && unanswered(q, q.rx_log[j])
+            &&& answer_by(q, q.rx_log[j]) < at + d
+        }),
+        r.ts[k].ask matches Some(a) && a.limit == Some((at, d)),
+        d > 0,
+    ensures
+        !settled(r),
+{
+    reveal(settled);
+    reveal(wakes);
+    let a = r.ts[k].ask->0;
+    if settled(r) {
+        assert(wakes(r.views[k].slots[c].q, a));
+        assert(answers(r.views[k].slots[c].q.v_conn_spec(), a));
+    }
+}
+
+/// A connection that must close and has not said so to the client, with room for the CONNECTION_CLOSE (RFC 9000 §10.2.3).
+pub proof fn lemma_close_kept_rejects(r: Run, k: int, c: ConnId)
+    requires
+        0 <= k < r.views.len(),
+        r.views[k].slots.contains_key(c),
+        ({
+            let q = r.views[k].slots[c].q.v_conn_spec();
+            &&& q.v_phase_spec() is Closing && q.v_closes() == 0
+            &&& q.v_budget_at(q.paths.paths.active_spec()) >= quic::conn::CLOSE_DATAGRAM_MAX
+        }),
+    ensures
+        !settled(r),
+{
+    reveal(settled);
+    reveal(owes_none);
+    lemma_unfold_v_close_out(r.views[k].slots[c].q.v_conn_spec());
 }
 
 /// It waits for the client with no limit, while a loss detection timer runs (RFC 9002 §6.2).
