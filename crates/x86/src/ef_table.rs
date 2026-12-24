@@ -1,0 +1,472 @@
+//! **The table of the walk, checked, and the walk from all of it** (docs/x86/calls.md §2.4a): what the producer of the cuts proposes is right in itself, the states after the
+//! returns are computed here, and `walk_all` goes once from each cut and each return.
+use crate::ef_act::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_after::{lemma_takes_ext, rets, site_ok};
+use crate::ef_after::{after, Aft};
+use crate::ef_arrive::plain_x;
+#[cfg(verus_keep_ghost)]
+use crate::ef_arrive::entry_ids;
+use crate::ef_assign::set_st;
+#[cfg(verus_keep_ghost)]
+use crate::ef_assign::thm_sets;
+#[cfg(verus_keep_ghost)]
+use crate::ef_back::mir_sets;
+use crate::ef_cut::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_die::panics;
+use crate::ef_die::check_dies;
+use crate::ef_end::st_copy;
+#[cfg(verus_keep_ghost)]
+use crate::ef_end::{lemma_mir_like, st_like};
+#[cfg(verus_keep_ghost)]
+use crate::ef_proj::lemma_pl_in;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mt::lemma_ext_refl;
+#[cfg(verus_keep_ghost)]
+use crate::ef_seg::*;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff::{AB, Pl};
+#[cfg(verus_keep_ghost)]
+use crate::tv_mem::{log_in, wr_in};
+use crate::ef_enter::fun_ok_x;
+#[cfg(verus_keep_ghost)]
+use crate::ef_few::sites_few;
+use crate::ef_go::Went;
+#[cfg(verus_keep_ghost)]
+use crate::ef_inline::count;
+use crate::ef_led::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_block::Reads;
+use crate::ef_reads::Tables;
+use crate::ef_ret::Rets;
+#[cfg(verus_keep_ghost)]
+use crate::ef_ret::takes;
+#[cfg(verus_keep_ghost)]
+use crate::ef_sim::{Pt, Side};
+use crate::ef_state::*;
+use crate::ef_val::*;
+use crate::ef_walk::*;
+use crate::elf::Image;
+#[cfg(verus_keep_ghost)]
+use crate::tv_glue::lemma_view;
+use crate::tv_mx::ms_clone;
+use crate::tv_seg::{arena_clone, facts_clone};
+use crate::tv_sym::*;
+use crate::tv_term::*;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_idem::fit;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_xt::cx_ok;
+use ctmir::sem_eff_xt::Cx as Dump;
+use vstd::prelude::*;
+
+verus! {
+
+// ---- terms in their arena ----
+
+fn n_ok_x(n: u8) -> (r: bool)
+    ensures r ==> n_ok(n),
+{
+    n == 1 || n == 2 || n == 4 || n == 8
+}
+
+fn off_x(hs: &Vec<Hole>, off: u64, n: u8) -> (r: bool)
+    ensures r ==> off_holes(hs@, off, n),
+{
+    if n as u64 > off { return false; }
+    let mut j: usize = 0;
+    while j < hs.len()
+        invariant j <= hs@.len(), n <= off, forall|i: int| 0 <= i < j ==> off - n >= (#[trigger] hs@[i]).off || hs@[i].off - hs@[i].n >= off,
+        decreases hs.len() - j,
+    {
+        let h = &hs[j];
+        if !(off - n as u64 >= h.off || (h.off >= h.n && h.off - h.n >= off)) { return false; }
+        j += 1;
+    }
+    true
+}
+
+fn log_x(n: usize, log: &Vec<Wr>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> log_in(ns, log@),
+{
+    let mut k: usize = 0;
+    while k < log.len()
+        invariant k <= log@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> wr_in(ns, #[trigger] log@[i]),
+        decreases log.len() - k,
+    {
+        if !(n_ok_x(log[k].n) && log[k].at < n && log[k].t < n) { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// The machine's state of a cut has no XMM register.
+fn ms_x(n: usize, stk: u64, m: &MS, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> ms_in(ns, stk, *m),
+{
+    if m.g.len() != 16 || m.x.len() > 0 || !log_x(n, &m.log, Ghost(ns)) { return false; }
+    let mut k: usize = 0;
+    while k < 16
+        invariant k <= 16, m.g@.len() == 16, n == ns.len(), forall|i: int| 0 <= i < k ==> #[trigger] m.g@[i] < ns.len(),
+        decreases 16 - k,
+    {
+        if m.g[k] >= n { return false; }
+        k += 1;
+    }
+    let mut k: usize = 0;
+    while k < m.stk.len()
+        invariant k <= m.stk@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> slot_in(ns, stk, #[trigger] m.stk@[i]) && off_holes(m.hs@, m.stk@[i].off, m.stk@[i].n),
+        decreases m.stk@.len() - k,
+    {
+        let x = &m.stk[k];
+        if !(n_ok_x(x.n) && x.n as u64 <= x.off && x.off <= stk && x.t < n && off_x(&m.hs, x.off, x.n)) { return false; }
+        k += 1;
+    }
+    true
+}
+
+fn pk_x(n: usize, p: PK, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r == pk_in(ns, p),
+{
+    match p { PK::Word(t) => t < n, PK::Own { off, .. } => off < n }
+}
+
+fn pl_x(n: usize, p: &SPl, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r == pl_in(ns, *p),
+{
+    pk_x(n, p.p, Ghost(ns)) && match p.meta { Some(d) => pk_x(n, d, Ghost(ns)), None => true }
+}
+
+fn fr_x(n: usize, f: &SFr, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> fr_in(ns, *f),
+{
+    let mut k: usize = 0;
+    while k < f.locs.len()
+        invariant k <= f.locs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> ((#[trigger] f.locs@[i]) matches LK::Pub(t) ==> t < ns.len()),
+        decreases f.locs.len() - k,
+    {
+        if let LK::Pub(t) = f.locs[k] { if t >= n { return false; } }
+        k += 1;
+    }
+    match &f.dest { Some(p) => pl_x(n, p, Ghost(ns)), None => true }
+}
+
+fn cks_x(n: usize, cs: &Vec<Ck>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> cks_in(ns, cs@),
+{
+    let mut k: usize = 0;
+    while k < cs.len()
+        invariant k <= cs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> ck_in(ns, #[trigger] cs@[i]),
+        decreases cs.len() - k,
+    {
+        let ok = match cs[k].k { CK::Un => true, CK::Int(t) | CK::Word(t) => t < n, CK::Own { off, .. } => off < n };
+        if !ok { return false; }
+        k += 1;
+    }
+    true
+}
+
+fn st_x(n: usize, st: &SSt, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> st_in(ns, *st),
+{
+    if !log_x(n, &st.log, Ghost(ns)) { return false; }
+    let mut k: usize = 0;
+    while k < st.frs.len()
+        invariant k <= st.frs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> fr_in(ns, #[trigger] st.frs@[i]),
+        decreases st.frs.len() - k,
+    {
+        if !fr_x(n, &st.frs[k], Ghost(ns)) { return false; }
+        k += 1;
+    }
+    let mut k: usize = 0;
+    while k < st.obs.len()
+        invariant k <= st.obs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> cks_in(ns, (#[trigger] st.obs@[i]).cs@),
+        decreases st.obs.len() - k,
+    {
+        if !cks_x(n, &st.obs[k].cs, Ghost(ns)) { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// No variable is past those that the cut has.
+fn under_x(a: &Arena, z: usize) -> (r: bool)
+    ensures r ==> crate::ef_ret::vars_under(a.ns@, z as int),
+{
+    let mut k: usize = 0;
+    while k < a.ns.len()
+        invariant k <= a.ns@.len(), forall|i: int| 0 <= i < k ==> ((#[trigger] a.ns@[i]) matches Node::Var(v) ==> v < z),
+        decreases a.ns.len() - k,
+    {
+        if let Node::Var(v) = a.ns[k] { if v >= z { return false; } }
+        k += 1;
+    }
+    true
+}
+
+// ---- the rows ----
+
+fn stop_x(t: &Vec<Fun>, c: &Stop) -> (r: bool)
+    ensures r ==> forall|z: Tb| #[trigger] z.funs@ == t@ ==> stop_ok(z, *c),
+{
+    if c.f >= t.len() { return false; }
+    let n = c.a.ns.len();
+    let ghost ns = c.a.ns@;
+    st_x(n, &c.st, Ghost(ns)) && crate::tv_fun::arena_ok(&c.a) && plain_x(&c.a) && crate::tv_fun::facts_ok_x(n, &c.facts, Ghost(ns)) && ms_x(n, t[c.f].g.stk, &c.m, Ghost(ns))
+}
+
+/// The locals of MIR's activations are no more than `PER`.
+fn few_x(fs: &Vec<SFr>) -> (r: bool)
+    ensures r ==> count(fs@) <= PER,
+{
+    let mut n: usize = 0;
+    let mut k: usize = 0;
+    proof { reveal_with_fuel(count, 2); }
+    while k < fs.len()
+        invariant k <= fs@.len(), n == count(fs@.take(k as int)), n <= PER,
+        decreases fs.len() - k,
+    {
+        let l = fs[k].locs.len();
+        if l > 0x1_0000 - n { return false; }
+        n += l;
+        proof { assert(fs@.take(k + 1).drop_last() =~= fs@.take(k as int)); assert(fs@.take(k + 1).last() == fs@[k as int]); }
+        k += 1;
+    }
+    proof { assert(fs@.take(k as int) =~= fs@); }
+    true
+}
+
+fn site_x(t: &Vec<Fun>, s: &Site) -> (r: bool)
+    ensures r ==> site_ok(*s) && s.f < t@.len() && s.to < t@.len() && count(s.st.frs@) <= PER && plain(s.a.ns@),
+{
+    if s.f >= t.len() || s.to >= t.len() || s.nv > 0x1000_0000 { return false; }
+    let n = s.a.ns.len();
+    let ghost ns = s.a.ns@;
+    crate::tv_fun::arena_ok(&s.a) && plain_x(&s.a) && under_x(&s.a, V_CUT + s.nv) && ms_x(n, t[s.f].g.stk, &s.m, Ghost(ns)) && s.area < n && crate::tv_fun::facts_ok_x(n, &s.facts, Ghost(ns))
+        && s.st.frs.len() > 0 && s.st.log.len() == 0 && st_x(n, &s.st, Ghost(ns)) && pl_x(n, &s.dest, Ghost(ns)) && s.st.mark.1 == s.st.obs.len() && few_x(&s.st.frs)
+}
+
+/// What `ef_led::ret_ok` says of `y` at the site `s`.
+pub open spec fn back_ok(c: Dump, u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
+    takes(u, u2, s, y) && forall|w: Side| w.m == *c.m ==> #[trigger] mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, s.dest, y.rs@, y.r.st)
+}
+
+/// What is said of a write says of a copy of the state before it what it says of the state.
+proof fn lemma_sets_like(w: Side, ns: Seq<Node>, facts: Seq<Fact>, st0: SSt, z: SSt, d: SPl, cs: Seq<Ck>, st1: SSt)
+    requires mir_sets(w, ns, facts, z, d, cs, st1), st_like(st0, z),
+    ensures mir_sets(w, ns, facts, st0, d, cs, st1),
+{
+    reveal(mir_sets);
+    assert forall|b: Bk, v: Vw, p: Pt, pl: Pl, bs: Seq<AB>| #[trigger] mir_ok(ns, st0, b, v, p) && facts_ok(ns, b.q, facts) && #[trigger] pl_ok(v, ns, b.q, d, pl) && #[trigger] cks_ok(v, ns, b.q, cs, bs)
+        implies crate::ef_back::sets_at(w, ns, st1, b, p, pl, bs) by { lemma_mir_like(ns, st0, z, b, v, p); assert(mir_ok(ns, z, b, v, p)); }
+}
+
+/// **The state after the return to `s`**: what the call leaves, and MIR's write of the result.
+fn back(c: &Dump, u: &Fun, u2: &Fun, s: &Site) -> (r: Option<Rets>)
+    requires cx_ok(*c), site_ok(*s),
+    ensures r matches Some(y) ==> back_ok(*c, *u, *u2, *s, y),
+{
+    let f = after(u, s, u2)?;
+    let ghost f0 = f;
+    let Aft { a, facts, m, st0, rs, nv } = f;
+    let mut a = a;
+    let ghost a0 = a;
+    if !log_x(a.ns.len(), &m.log, Ghost(a.ns@)) { return None; }
+    let st1 = st_copy(&st0);
+    proof {
+        lemma_like_in(a0.ns@, st0, st1);
+        lemma_pl_in(s.a, a0, s.dest);
+    }
+    let ghost g1 = st1;
+    let st = set_st(&mut a, c, st1, &s.dest, &rs)?;
+    if !plain_x(&a) { return None; }
+    let y = Rets { r: Stop { f: s.f, a, facts, m, st, nv }, st0, rs };
+    proof {
+        let y0 = rets(*s, f0, st);
+        assert(takes(*u, *u2, *s, y0));
+        lemma_takes_ext(*u, *s, *u2, y0, y);
+        assert forall|w: Side| w.m == *c.m implies #[trigger] mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, s.dest, y.rs@, y.r.st) by {
+            thm_sets(w, a0, a, facts@, g1, s.dest, rs@, st);
+            lemma_sets_like(w, a.ns@, facts@, st0, g1, s.dest, rs@, st);
+        }
+    }
+    Some(y)
+}
+
+/// Which row of the table is refused.
+#[derive(Clone, Copy)]
+pub enum Bad { Fun(usize), Site(usize), Back(usize), Cut(usize), Die }
+
+fn funs_x(t: &Vec<Fun>) -> (r: Option<usize>)
+    ensures r is None ==> forall|k: int| 0 <= k < t@.len() ==> fun_ok(#[trigger] t@[k]),
+{
+    let mut k: usize = 0;
+    while k < t.len()
+        invariant k <= t@.len(), forall|j: int| 0 <= j < k ==> fun_ok(#[trigger] t@[j]),
+        decreases t.len() - k,
+    {
+        if !fun_ok_x(&t[k]) { return Some(k); }
+        k += 1;
+    }
+    None
+}
+
+fn cuts_x(t: &Vec<Fun>, cs: &Vec<Stop>) -> (r: Option<usize>)
+    ensures r is None ==> forall|k: int, z: Tb| 0 <= k < cs@.len() && z.funs@ == t@ ==> #[trigger] stop_ok(z, cs@[k]),
+{
+    let mut k: usize = 0;
+    while k < cs.len()
+        invariant k <= cs@.len(), forall|j: int, z: Tb| 0 <= j < k && z.funs@ == t@ ==> #[trigger] stop_ok(z, cs@[j]),
+        decreases cs.len() - k,
+    {
+        if !stop_x(t, &cs[k]) { return Some(k); }
+        k += 1;
+    }
+    None
+}
+
+/// What the row of a call and the state after its return have to be.
+pub open spec fn row_ok(c: Dump, t: Seq<Fun>, s: Site, o: Option<Rets>) -> bool {
+    &&& site_ok(s) && s.f < t.len() && s.to < t.len() && count(s.st.frs@) <= PER && plain(s.a.ns@)
+    &&& o matches Some(y) ==> back_ok(c, t[s.f as int], t[s.to as int], s, y)
+}
+
+fn backs(c: &Dump, t: &Vec<Fun>, ss: &Vec<Site>) -> (r: Result<Vec<Option<Rets>>, Bad>)
+    requires cx_ok(*c),
+    ensures r matches Ok(o) ==> o@.len() == ss@.len() && forall|k: int| 0 <= k < o@.len() ==> row_ok(*c, t@, ss@[k], #[trigger] o@[k]),
+{
+    let mut o: Vec<Option<Rets>> = Vec::new();
+    while o.len() < ss.len()
+        invariant cx_ok(*c), o@.len() <= ss@.len(), forall|k: int| 0 <= k < o@.len() ==> row_ok(*c, t@, ss@[k], #[trigger] o@[k]),
+        decreases ss.len() - o.len(),
+    {
+        let k = o.len();
+        let s = &ss[k];
+        if !site_x(t, s) { return Err(Bad::Site(k)); }
+        if t[s.to].never { o.push(None); } else {
+            match back(c, &t[s.f], &t[s.to], s) { Some(y) => o.push(Some(y)), None => return Err(Bad::Back(k)) }
+        }
+    }
+    Ok(o)
+}
+
+/// **The table, checked.** `dies`: entries of the panic code, in an order in which each one's runs end in those before it; `fuel`: the steps of `check_dies`.
+pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites: Vec<Site>, cuts: Vec<Stop>, dies: Vec<u64>, fuel: u64) -> (r: Result<Wk<'a>, Bad>)
+    requires cx_ok(c), fit(*c.m), rd.ok(c),
+    ensures r matches Ok(z) ==> z_ok(z) && z.c == c && z.rd == rd && z.img == img && z.t.funs@ == funs@ && z.t.sites@ == sites@ && z.t.cuts@ == cuts@,
+{
+    if let Some(k) = funs_x(&funs) { return Err(Bad::Fun(k)); }
+    if let Some(k) = cuts_x(&funs, &cuts) { return Err(Bad::Cut(k)); }
+    let rets = match backs(&c, &funs, &sites) { Ok(o) => o, Err(e) => return Err(e) };
+    if !check_dies(img, &dies, fuel) { return Err(Bad::Die); }
+    let z = Wk { c, rd, img, t: Tb { funs, sites, cuts, rets, dies } };
+    proof {
+        assert(sites_few(tab(z.t))) by { assert forall|k: int| 0 <= k < z.t.sites@.len() implies count((#[trigger] z.t.sites@[k]).st.frs@) <= PER by { assert(row_ok(c, funs@, sites@[k], rets@[k])); } }
+        assert(tb_ok(z)) by {
+            assert forall|k: int| 0 <= k < z.t.rets@.len() implies #[trigger] ret_ok(z, k) by { assert(row_ok(c, funs@, sites@[k], rets@[k])); }
+            reveal(tb_ok);
+        }
+        assert forall|k: int| 0 <= k < z.t.sites@.len() implies site_in(z.t, #[trigger] z.t.sites@[k]) by { assert(row_ok(c, funs@, sites@[k], rets@[k])); }
+        reveal(z_ok);
+    }
+    Ok(z)
+}
+
+// ---- the walks ----
+
+/// The entry's variables, as terms.
+fn entry(a: &mut Arena) -> (r: Vec<usize>)
+    requires old(a).wf(),
+    ensures grown(*old(a), *final(a)), entry_ids(final(a).ns@, r@),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let mut bs: Vec<usize> = Vec::new();
+    while bs.len() < V_CUT
+        invariant grown(a0, *a), bs@.len() <= V_CUT, forall|k: int| 0 <= k < bs@.len() ==> (#[trigger] bs@[k]) < a.ns@.len() && a.ns@[bs@[k] as int] == Node::Var(k as usize),
+        decreases V_CUT - bs.len(),
+    {
+        let ghost a1 = *a;
+        let t = intern(a, Node::Var(bs.len()));
+        proof { lemma_ext_trans(a0, a1, *a); }
+        bs.push(t);
+    }
+    bs
+}
+
+/// The walk from one place of the relation.
+fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z),
+    ensures r ==> led(*z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, Went { mir: false, mach: false }),
+{
+    if !stop_x(&z.t.funs, c) { return false; }
+    assert(stop_ok(z.t, *c));
+    let mut a = arena_clone(&c.a);
+    let ghost a0 = a;
+    let bs = entry(&mut a);
+    let ghost a1 = a;
+    let (facts, m, st) = (facts_clone(&c.facts), ms_clone(&c.m, c.m.pc), st_copy(&c.st));
+    let ghost (gm, gs) = (m, st);
+    let h = Went { mir: false, mach: false };
+    proof {
+        crate::tv_cut::lemma_facts_ext(a0, a1, c.facts@);
+        crate::tv_cut::lemma_ms_ext(a0, a1, z.t.funs@[c.f as int].g.stk, c.m);
+        lemma_st_ext(a0, a1, arbitrary(), arbitrary(), c.st, arbitrary());
+        lemma_view(a1.ns@, z.t.funs@[c.f as int].g.stk, c.m, m);
+        lemma_like_in(a1.ns@, c.st, st);
+    }
+    let ok = walk(z, c.f, &bs, &mut a, facts, m, st, h, fuel, lg);
+    proof {
+        if ok {
+            lemma_led_like(*z, c.f as nat, a1.ns@, c.facts@, c.m, c.st, gm, gs, h);
+            lemma_led_back(*z, c.f as nat, a0, a1, c.facts@, c.m, c.st, h);
+        }
+    }
+    ok
+}
+
+/// **The walk from every cut and every return.** Each may look at `each` nodes, and go `fuel` deep.
+pub fn walk_all(z: &Wk, fuel: u64, each: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z),
+    ensures r ==> all_led(*z),
+{
+    let mut ok = true;
+    let mut i: usize = 0;
+    while i < z.t.cuts.len()
+        invariant i <= z.t.cuts@.len(), z_ok(*z), ok ==> forall|j: int| 0 <= j < i ==> from_ok(*z, #[trigger] stop_at(z.t, j)),
+        decreases z.t.cuts.len() - i,
+    {
+        lg.left = each;
+        if !walk_one(z, &z.t.cuts[i], fuel, lg) { ok = false; }
+        i += 1;
+    }
+    let mut k: usize = 0;
+    while k < z.t.rets.len()
+        invariant k <= z.t.rets@.len(), z_ok(*z), ok ==> forall|j: int| 0 <= j < z.t.cuts@.len() + k ==> from_ok(*z, #[trigger] stop_at(z.t, j)),
+        decreases z.t.rets.len() - k,
+    {
+        lg.left = each;
+        if let Some(y) = &z.t.rets[k] { if !walk_one(z, &y.r, fuel, lg) { ok = false; } }
+        k += 1;
+    }
+    proof {
+        if ok {
+            assert forall|j: int| 0 <= j < z.t.cuts@.len() + z.t.rets@.len() implies (#[trigger] stop_at(z.t, j) matches Some(c) ==> led(*z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, Went { mir: false, mach: false })) by {
+                assert(from_ok(*z, stop_at(z.t, j)));
+            }
+        }
+    }
+    ok
+}
+
+pub open spec fn from_ok(z: Wk, o: Option<Stop>) -> bool { o matches Some(c) ==> led(z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, Went { mir: false, mach: false }) }
+
+} // verus!

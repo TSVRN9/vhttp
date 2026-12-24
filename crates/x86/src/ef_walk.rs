@@ -4,7 +4,9 @@
 //! not yet one that a check accepts; and when the machine cannot go on, for what it lacks may be a fact of the next block: that a word may be read, or that the way is not one.
 //! What the walk accepts is `ef_led::led`. It may refuse anything; `Lg` says where it did.
 use crate::ef_act::*;
-use crate::ef_arrive::{entry_ids, joins_x};
+#[cfg(verus_keep_ghost)]
+use crate::ef_arrive::entry_ids;
+use crate::ef_arrive::joins_x;
 use crate::ef_block::{block_x, ret_block_x, Reads};
 use crate::ef_cut::*;
 use crate::ef_end::st_copy;
@@ -89,7 +91,7 @@ proof fn lemma_node_ext(z: Wk, f: usize, bs: Seq<usize>, a0: Arena, a1: Arena, f
     lemma_st_ext(a0, a1, arbitrary(), arbitrary(), st, arbitrary());
 }
 
-proof fn lemma_like_in(ns: Seq<Node>, st: SSt, st2: SSt)
+pub proof fn lemma_like_in(ns: Seq<Node>, st: SSt, st2: SSt)
     requires st_like(st, st2), st_in(ns, st),
     ensures st_in(ns, st2),
 {

@@ -412,7 +412,7 @@ proof fn lemma_call(w: World, pol: Policy, r: Row, g: Sig, ps: Seq<Prog>, k: nat
 
 // ---- the check ----
 
-fn arena_ok(a: &Arena) -> (r: bool)
+pub fn arena_ok(a: &Arena) -> (r: bool)
     ensures r ==> a.wf(),
 {
     let mut k: usize = 0;
@@ -486,7 +486,7 @@ fn svs_ok(n: usize, vs: &Vec<SV>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
     true
 }
 
-fn facts_ok_x(n: usize, fs: &Vec<Fact>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+pub fn facts_ok_x(n: usize, fs: &Vec<Fact>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
     requires n == ns.len(),
     ensures r ==> facts_in(ns, fs@),
 {

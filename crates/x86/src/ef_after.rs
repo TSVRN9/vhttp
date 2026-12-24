@@ -482,4 +482,38 @@ proof fn lemma_takes_it(u: Fun, s: Site, u2: Fun, f: Aft, st: SSt, vs: Seq<usize
     reveal(takes);
 }
 
+/// What the parts say, in a larger arena.
+proof fn lemma_part_back(r: Rp, x: u64, c: Ck, a: Arena, b: Arena, q: Rho)
+    requires ext(a, b), ck_in(a.ns@, c), part_to(r, x, c, a.ns@, q),
+    ensures part_to(r, x, c, b.ns@, q),
+{
+    match c.k { CK::Int(t) | CK::Word(t) => { lemma_ext_val(a, b, q, t); }, _ => {} }
+}
+
+/// The write of the result has added terms to the arena, and made the state `y2.r.st`.
+pub proof fn lemma_takes_ext(u: Fun, s: Site, u2: Fun, y: Rets, y2: Rets)
+    requires
+        takes(u, u2, s, y), ext(y.r.a, y2.r.a), y2.r.a.wf(), plain(y2.r.a.ns@), cks_in(y.r.a.ns@, y.rs@), facts_in(y.r.a.ns@, y.r.facts@), log_in(y.r.a.ns@, y.r.m.log@), s.area < s.a.ns@.len(),
+        y2 == (Rets { r: Stop { a: y2.r.a, st: y2.r.st, ..y.r }, ..y }),
+    ensures takes(u, u2, s, y2),
+{
+    reveal(takes);
+    let (a, b) = (y.r.a, y2.r.a);
+    assert(takes_at(u, u2, s, y2)) by { lemma_ext_trans(s.a, a, b); }
+    assert(area_ok(u, s, u2, a.ns@, y.r.m.stk@, y.r.m.log@)) by {
+        assert forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, vs, ex) implies ({
+            &&& forall|j: int| 0 <= j < y.r.m.stk@.len() ==> slot_back(s, u2, a.ns@, q_of(vs + ex), #[trigger] y.r.m.stk@[j])
+            &&& forall|j: int| 0 <= j < y.r.m.log@.len() ==> wr_back(s, u2, a.ns@, q_of(vs + ex), #[trigger] y.r.m.log@[j])
+        }) by { assert(takes_in(s, u2, y, ex, q_of(vs + ex))); }
+    }
+    lemma_area_ext(u, s, u2, a, b, y.r.m.stk@, y.r.m.log@);
+    assert forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, vs, ex) implies takes_in(s, u2, y2, ex, q_of(vs + ex)) by {
+        let q = q_of(vs + ex);
+        assert(takes_in(s, u2, y, ex, q));
+        crate::tv_cut::lemma_facts_ext(a, b, y.r.facts@);
+        assert forall|i: int| 0 <= i < u2.res@.len() implies part_to(u2.res@[i], ex[16 + i], #[trigger] y2.rs@[i], b.ns@, q) by { lemma_part_back(u2.res@[i], ex[16 + i], y.rs@[i], a, b, q); }
+        assert(area_ok(u, s, u2, b.ns@, y.r.m.stk@, y.r.m.log@));
+    }
+}
+
 } // verus!
