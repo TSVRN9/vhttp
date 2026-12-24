@@ -2284,6 +2284,7 @@ proof fn lemma_sat_open_load(w: SatOpen, p: SatOpenParts)
 }
 
 /// The datagram that opened stream 0: counted on path 0 (RFC 9000 §8.1), the connection still open.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2324,14 +2325,45 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     assert(zo.paths.paths.has(0)) by {
         assert(zo.paths.paths.ids()[0] == 0u64);
     }
+    lemma_sat_dgram_counted(w, p);
+    assert(zs.v_crypto_kept_g(zo, plains_crypto(seq![w.pkt])));
+    assert(frame_on_datagram(zo, zs));
+    lemma_sat_dgram_streams(w, p);
+    lemma_sat_open_load(w, p);
+    assert(crate::conn::conn_rec_kept(zo, zs));
+    lemma_sat_open_tied(w, p);
+}
+
+/// Its bytes are counted on path 0.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_dgram_counted(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        recv_counted(w.zo.v_amp_trace(0), w.zs.v_amp_trace(0), 1200),
+{
+    let (zo, zs) = (w.zo, w.zs);
+    assert(w.zo.paths.paths.amp_trace(0).push(AmpEv::Recv(1200)) =~= w.zs.paths.paths.amp_trace(0));
     assert(zs.v_amp_trace(0) =~= zo.v_amp_trace(0).push(AmpEv::Recv(1200)));
     assert(zs.v_amp_trace(0).take(3) =~= zs.v_amp_trace(0));
     assert(zs.v_amp_trace(0).len() > zo.v_amp_trace(0).len());
     assert(zs.v_amp_trace(0).take(zo.v_amp_trace(0).len() + 1 as int) == zo.v_amp_trace(0).push(AmpEv::Recv(1200)));
     reveal(recv_counted);
     assert(recv_counted(zo.v_amp_trace(0), zs.v_amp_trace(0), 1200));
-    assert(zs.v_crypto_kept_g(zo, plains_crypto(seq![w.pkt])));
-    assert(frame_on_datagram(zo, zs));
+}
+
+/// Its frame's step on stream 0, the peer limits kept.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_dgram_streams(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        w.zo.streams.events == Seq::<StreamEvent>::empty(),
+        conn_peer_step(w.zo, w.zs),
+        conn_hist_step(w.zo, w.zs, packets_frames(seq![w.pkt]), None),
+        conn_limits_kept(w.zo, w.zs),
+{
+    let (zo, zs) = (w.zo, w.zs);
     // H34F-R3: the frame's step on stream 0, the peer limits kept.
     assert(zo.streams.events =~= Seq::<StreamEvent>::empty());
     assert(conn_peer_step(zo, zs));
@@ -2341,9 +2373,6 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     }
     lemma_hist_more(p.s0, p.s1, iset![sat_frame()], src, None);
     assert(conn_limits_kept(zo, zs));
-    lemma_sat_open_load(w, p);
-    assert(crate::conn::conn_rec_kept(zo, zs));
-    lemma_sat_open_tied(w, p);
 }
 
 /// The datagram's packet passes the gate and its frame breaks no rule (conn/frame_stop.rs).
