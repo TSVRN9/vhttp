@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/keychg.rs b/crates/quictls/src/qsg/keychg.rs
-index 29e2ca34b..045f64925 100644
+index 142fb36c3..6d0ebbaef 100644
 --- a/crates/quictls/src/qsg/keychg.rs
 +++ b/crates/quictls/src/qsg/keychg.rs
-@@ -161,7 +161,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -163,7 +163,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                  assert(p < e);
              }
          }

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 4ce970587..3a416cec1 100644
+index 41372a990..2dd685d88 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -1073,7 +1073,7 @@ impl Connection {
+@@ -1074,7 +1074,7 @@ impl Connection {
          proof { reveal(parts::wf_parts); }
          let mi = self.idle_deadline();
          // The handshake's deadline, before it completes.

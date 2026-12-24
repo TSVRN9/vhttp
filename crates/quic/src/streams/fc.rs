@@ -69,6 +69,35 @@ proof fn lemma_credit_sum_at(a: spec_fn(u64) -> Seq<SpecRecvIn>, b: spec_fn(u64)
     }
 }
 
+/// Each stream consumed as much in `a` as in `b`, but for `x`: the sums differ by its credit.
+pub proof fn lemma_credit_moved(a: Streams, b: Streams, x: u64)
+    requires
+        forall|j: u64| j != x ==> credit_before(#[trigger] b.rx_trace(j)) == credit_before(a.rx_trace(j)),
+    ensures
+        b.conn_credit() + credit_before(a.rx_trace(x)) == a.conn_credit() + credit_before(b.rx_trace(x)),
+{
+    lemma_credit_sum_moved(|j: u64| a.rx_trace(j), |j: u64| b.rx_trace(j), x, id_space());
+}
+
+proof fn lemma_credit_sum_moved(a: spec_fn(u64) -> Seq<SpecRecvIn>, b: spec_fn(u64) -> Seq<SpecRecvIn>, x: u64, n: nat)
+    requires
+        n <= id_space(),
+        forall|j: u64| j != x ==> credit_before(#[trigger] b(j)) == credit_before(a(j)),
+    ensures
+        credit_sum(b, n) + (if x < n { credit_before(a(x)) } else { 0 }) == credit_sum(a, n) + (if x < n {
+            credit_before(b(x))
+        } else {
+            0
+        }),
+    decreases n,
+{
+    if n > 0 {
+        lemma_credit_sum_moved(a, b, x, (n - 1) as nat);
+        let j = (n - 1) as u64;
+        assert(j != x ==> credit_before(b(j)) == credit_before(a(j)));
+    }
+}
+
 /// Every stream's term is within the sum.
 proof fn lemma_credit_sum_ge(a: spec_fn(u64) -> Seq<SpecRecvIn>, x: u64, n: nat)
     requires
@@ -100,6 +129,16 @@ proof fn lemma_credit_sum_zero(a: spec_fn(u64) -> Seq<SpecRecvIn>, n: nat)
         reveal_with_fuel(stream_frames, 1);
         reveal_with_fuel(largest_received_offset, 1);
     }
+}
+
+/// No stream received anything.
+pub proof fn lemma_credit_none(s: Streams)
+    requires
+        forall|j: u64| #[trigger] s.rx_trace(j) == Seq::<SpecRecvIn>::empty(),
+    ensures
+        s.conn_credit() == 0,
+{
+    lemma_credit_sum_zero(|j: u64| s.rx_trace(j), id_space());
 }
 
 /// No stream opened: nothing counted.
@@ -184,14 +223,51 @@ pub open spec fn max_stream_data_after(j: u64, m: nat, fs: Seq<SpecFrame>) -> na
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.11
+//# MAX_STREAMS frames that do not increase
+//# the stream limit MUST be ignored.
+/// The largest cumulative stream count we sent for peer streams of this type (§19.11): `m` before the frames `fs`, or
+/// a MAX_STREAMS value for the type among them.
+pub open spec fn max_streams_after(bidi: bool, m: u64, fs: Seq<SpecFrame>) -> u64
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        m
+    } else {
+        let p = max_streams_after(bidi, m, fs.drop_last());
+        match fs.last() {
+            SpecFrame::MaxStreams { bidi: b, max } => if b == bidi && max > p {
+                max
+            } else {
+                p
+            },
+            _ => p,
+        }
+    }
+}
+
 /// From `s0` to `s1` the frames `fs` were returned to be sent, and the limits enforced moved exactly to what they
-/// advertise: the connection's to the largest MAX_DATA, each stream's to its largest MAX_STREAM_DATA. No limit is
-/// enforced before its frame is returned, and none returned is not enforced.
+/// advertise: the connection's to the largest MAX_DATA, each stream's to its largest MAX_STREAM_DATA, each type's stream
+/// count to its largest MAX_STREAMS. No limit is enforced before its frame is returned, and none returned is not
+/// enforced. Nothing else frames are judged by moved: no stream received anything and we opened none.
 #[verifier::opaque]
 pub open spec fn credits_sent(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> bool {
     &&& s1.conn_recv_spec().limit_spec() == max_data_after(s0.conn_recv_spec().limit_spec(), fs)
     &&& forall|j: u64| #[trigger]
         s1.rx_spec(j).limit == max_stream_data_after(j, s0.rx_spec(j).limit, fs)
+    &&& forall|b: bool| #[trigger] s1.peer_limit(b) == max_streams_after(b, s0.peer_limit(b), fs)
+    &&& forall|j: u64| rx_size_same(s0.rx_spec(j), #[trigger] s1.rx_spec(j))
+    &&& local_uni_kept(s0, s1)
+}
+
+/// The same largest offset and final size (§4.5).
+pub open spec fn rx_size_same(a: SpecRecv, b: SpecRecv) -> bool {
+    b.high == a.high && b.final_size == a.final_size
+}
+
+/// Every limit enforced is the same, and everything else frames are judged by.
+pub open spec fn limits_same(s1: Streams, s2: Streams) -> bool {
+    peer_limits_kept(s1, s2) && rx_judges_kept(s1, s2) && local_uni_kept(s1, s2)
 }
 
 /// `credits_sent` for `poll_frames`'s output `out` from index `n` on.
@@ -228,10 +304,9 @@ pub(super) proof fn lemma_credit_tx_other(s0: Streams, s1: Streams, s2: Streams,
         credit_tx(s0, s1, n, o1),
         0 <= n <= o1.len() <= o2.len(),
         o2.subrange(0, o1.len() as int) == o1,
-        s2.conn_recv_spec().limit_spec() == s1.conn_recv_spec().limit_spec(),
-        forall|j: u64| #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit,
+        limits_same(s1, s2),
         forall|k: int|
-            o1.len() <= k < o2.len() ==> !((#[trigger] o2[k])@ is MaxData) && !(o2[k]@ is MaxStreamData),
+            o1.len() <= k < o2.len() ==> !((#[trigger] o2[k])@ is MaxData) && !(o2[k]@ is MaxStreamData) && !(o2[k]@ is MaxStreams),
     ensures
         credit_tx(s0, s2, n, o2),
     decreases o2.len(),
@@ -239,11 +314,13 @@ pub(super) proof fn lemma_credit_tx_other(s0: Streams, s1: Streams, s2: Streams,
     if o2.len() == o1.len() {
         assert(o2 =~= o2.subrange(0, o1.len() as int));
         reveal(credit_tx);
-    reveal(credits_sent);
+        reveal(credits_sent);
+        assert(s2.peer_limit(true) == s1.peer_limit(true) && s2.peer_limit(false) == s1.peer_limit(false));
     } else {
         let p = o2.drop_last();
         assert(p.subrange(0, o1.len() as int) =~= o2.subrange(0, o1.len() as int));
-        assert forall|k: int| o1.len() <= k < p.len() implies !((#[trigger] p[k])@ is MaxData) && !(p[k]@ is MaxStreamData) by {
+        assert forall|k: int| o1.len() <= k < p.len() implies !((#[trigger] p[k])@ is MaxData) && !(p[k]@ is MaxStreamData)
+            && !(p[k]@ is MaxStreams) by {
             assert(p[k] == o2[k]);
         }
         lemma_credit_tx_other(s0, s1, s2, n, o1, p);
@@ -269,6 +346,17 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
                 },
                 _ => s1.rx_spec(j).limit,
             },
+        forall|b: bool| #[trigger]
+            s2.peer_limit(b) == match f@ {
+                SpecFrame::MaxStreams { bidi, max } => if bidi == b && max > s1.peer_limit(b) {
+                    max
+                } else {
+                    s1.peer_limit(b)
+                },
+                _ => s1.peer_limit(b),
+            },
+        forall|j: u64| rx_size_same(s1.rx_spec(j), #[trigger] s2.rx_spec(j)),
+        local_uni_kept(s1, s2),
     ensures
         credit_tx(s0, s2, n, o.push(f)),
 {
@@ -284,13 +372,241 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
 pub(super) proof fn lemma_credits_sent_same(s0: Streams, s1: Streams, s2: Streams, fs: Seq<SpecFrame>)
     requires
         credits_sent(s0, s1, fs),
-        s2.conn_recv_spec().limit_spec() == s1.conn_recv_spec().limit_spec(),
-        forall|j: u64| #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit,
+        limits_same(s1, s2),
     ensures
         credits_sent(s0, s2, fs),
 {
     reveal(credit_tx);
     reveal(credits_sent);
+    assert(s2.peer_limit(true) == s1.peer_limit(true) && s2.peer_limit(false) == s1.peer_limit(false));
+}
+
+/// The frames of `b` after those of `a`: each limit is the largest sent in either.
+proof fn lemma_after_add(j: u64, bidi: bool, m: u64, w: nat, a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    ensures
+        max_data_after(m, a + b) == max_data_after(max_data_after(m, a), b),
+        max_stream_data_after(j, w, a + b) == max_stream_data_after(j, max_stream_data_after(j, w, a), b),
+        max_streams_after(bidi, m, a + b) == max_streams_after(bidi, max_streams_after(bidi, m, a), b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        lemma_after_add(j, bidi, m, w, a, b.drop_last());
+    }
+}
+
+/// `credits_sent` composes.
+pub proof fn lemma_credits_sent_trans(s0: Streams, s1: Streams, s2: Streams, a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    requires
+        credits_sent(s0, s1, a),
+        credits_sent(s1, s2, b),
+    ensures
+        credits_sent(s0, s2, a + b),
+{
+    reveal(credits_sent);
+    let m = s0.conn_recv_spec().limit_spec();
+    lemma_after_add(0, true, m, 0, a, b);
+    assert forall|j: u64| #[trigger]
+        s2.rx_spec(j).limit == max_stream_data_after(j, s0.rx_spec(j).limit, a + b) by {
+        lemma_after_add(j, true, m, s0.rx_spec(j).limit, a, b);
+        assert(s1.rx_spec(j).limit == max_stream_data_after(j, s0.rx_spec(j).limit, a));
+    }
+    assert forall|t: bool| #[trigger] s2.peer_limit(t) == max_streams_after(t, s0.peer_limit(t), a + b) by {
+        lemma_after_add(0, t, s0.peer_limit(t), 0, a, b);
+        assert(s1.peer_limit(t) == max_streams_after(t, s0.peer_limit(t), a));
+    }
+    assert forall|j: u64| rx_size_same(s0.rx_spec(j), #[trigger] s2.rx_spec(j)) by {
+        assert(rx_size_same(s0.rx_spec(j), s1.rx_spec(j)));
+    }
+}
+
+/// Nothing sent, every limit as it was.
+pub proof fn lemma_credits_sent_none(s0: Streams, s1: Streams)
+    requires
+        limits_same(s0, s1),
+    ensures
+        credits_sent(s0, s1, Seq::empty()),
+{
+    reveal(credits_sent);
+    assert(s1.peer_limit(true) == s0.peer_limit(true) && s1.peer_limit(false) == s0.peer_limit(false));
+}
+
+/// The stream a frame we send opens to the client (§3.1), if it is one of its sending part's.
+pub open spec fn frame_opens(f: SpecFrame) -> Option<u64> {
+    match f {
+        SpecFrame::Stream { stream_id, .. } => Some(stream_id),
+        SpecFrame::ResetStream { stream_id, .. } => Some(stream_id),
+        _ => None,
+    }
+}
+
+/// Each unidirectional stream of ours that a frame of `s` opens is created: the client learns of no other.
+pub open spec fn own_seen_made(s: Seq<SpecFrame>, t: Streams) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> match frame_opens(#[trigger] s[i]) {
+        Some(j) => j % 4 == 3 ==> j / 4 < t.ids_spec().local_uni_spec().used_spec(),
+        None => true,
+    }
+}
+
+/// `own_seen_made` for what `poll_frames` returned: a stream with a sending part is created.
+pub proof fn lemma_polled_made(t: Streams, fs: Seq<SpecFrame>)
+    requires
+        t.wf(),
+        forall|k: int| 0 <= k < fs.len() ==> tx_ok(t, #[trigger] fs[k]),
+    ensures
+        own_seen_made(fs, t),
+{
+    assert forall|i: int| 0 <= i < fs.len() implies match frame_opens(#[trigger] fs[i]) {
+        Some(j) => j % 4 == 3 ==> j / 4 < t.ids_spec().local_uni_spec().used_spec(),
+        None => true,
+    } by {
+        if let Some(j) = frame_opens(fs[i]) {
+            assert(tx_ok(t, fs[i]));
+            if j % 4 == 3 {
+                t.lemma_tx_part_made(j);
+            }
+        }
+    }
+}
+
+/// The frames polled went from `p0` to `p1`, and the limits enforced moved to what the ones added say (T4).
+#[verifier::opaque]
+pub open spec fn polled_credits(s0: Streams, s1: Streams, p0: Seq<SpecFrame>, p1: Seq<SpecFrame>) -> bool {
+    &&& p0.len() <= p1.len() && p1.take(p0.len() as int) == p0
+    &&& credits_sent(s0, s1, p1.skip(p0.len() as int))
+    &&& own_seen_made(p1.skip(p0.len() as int), s1)
+}
+
+pub proof fn lemma_polled_same(s0: Streams, s1: Streams, p: Seq<SpecFrame>)
+    requires
+        limits_same(s0, s1),
+    ensures
+        polled_credits(s0, s1, p, p),
+{
+    reveal(polled_credits);
+    lemma_credits_sent_none(s0, s1);
+    assert(p.take(p.len() as int) =~= p);
+    assert(p.skip(p.len() as int) =~= Seq::<SpecFrame>::empty());
+}
+
+/// HANDSHAKE_DONE moves no limit.
+proof fn lemma_done_after(j: u64, bidi: bool, m: u64, w: nat)
+    ensures
+        ({
+            let d = Seq::<SpecFrame>::empty().push(SpecFrame::HandshakeDone);
+            &&& max_data_after(m, d) == m
+            &&& max_stream_data_after(j, w, d) == w
+            &&& max_streams_after(bidi, m, d) == m
+        }),
+{
+    let e = Seq::<SpecFrame>::empty();
+    assert(e.push(SpecFrame::HandshakeDone).drop_last() =~= e);
+    reveal_with_fuel(max_data_after, 2);
+    reveal_with_fuel(max_stream_data_after, 2);
+    reveal_with_fuel(max_streams_after, 2);
+}
+
+/// A HANDSHAKE_DONE joined the frames polled.
+pub proof fn lemma_polled_done(s: Streams, p: Seq<SpecFrame>)
+    ensures
+        polled_credits(s, s, p, p.push(SpecFrame::HandshakeDone)),
+{
+    reveal(polled_credits);
+    reveal(credits_sent);
+    let q = p.push(SpecFrame::HandshakeDone);
+    let d = Seq::<SpecFrame>::empty().push(SpecFrame::HandshakeDone);
+    assert(q.take(p.len() as int) =~= p);
+    assert(q.skip(p.len() as int) =~= d);
+    lemma_done_after(0, true, s.conn_recv_spec().limit_spec(), 0);
+    assert forall|j: u64| #[trigger] s.rx_spec(j).limit == max_stream_data_after(j, s.rx_spec(j).limit, d) by {
+        lemma_done_after(j, true, 0, s.rx_spec(j).limit);
+    }
+    assert forall|b: bool| #[trigger] s.peer_limit(b) == max_streams_after(b, s.peer_limit(b), d) by {
+        lemma_done_after(0, b, s.peer_limit(b), 0);
+    }
+}
+
+/// `credits_sent` without the HANDSHAKE_DONE the frames start with.
+pub proof fn lemma_credits_undone(s0: Streams, s1: Streams, p: Seq<SpecFrame>)
+    requires
+        credits_sent(s0, s1, p),
+        own_seen_made(p, s1),
+        p.len() > 0,
+        p[0] is HandshakeDone,
+    ensures
+        credits_sent(s0, s1, p.skip(1)),
+        own_seen_made(p.skip(1), s1),
+{
+    reveal(credits_sent);
+    let d = Seq::<SpecFrame>::empty().push(SpecFrame::HandshakeDone);
+    let q = p.skip(1);
+    assert(p =~= d + q);
+    let m = s0.conn_recv_spec().limit_spec();
+    lemma_done_after(0, true, m, 0);
+    lemma_after_add(0, true, m, 0, d, q);
+    assert forall|j: u64| #[trigger] s1.rx_spec(j).limit == max_stream_data_after(j, s0.rx_spec(j).limit, q) by {
+        lemma_done_after(j, true, 0, s0.rx_spec(j).limit);
+        lemma_after_add(j, true, 0, s0.rx_spec(j).limit, d, q);
+        assert(s1.rx_spec(j).limit == max_stream_data_after(j, s0.rx_spec(j).limit, p));
+    }
+    assert forall|b: bool| #[trigger] s1.peer_limit(b) == max_streams_after(b, s0.peer_limit(b), q) by {
+        lemma_done_after(0, b, s0.peer_limit(b), 0);
+        lemma_after_add(0, b, s0.peer_limit(b), 0, d, q);
+        assert(s1.peer_limit(b) == max_streams_after(b, s0.peer_limit(b), p));
+    }
+    assert forall|i: int| 0 <= i < q.len() implies match frame_opens(#[trigger] q[i]) {
+        Some(j) => j % 4 == 3 ==> j / 4 < s1.ids_spec().local_uni_spec().used_spec(),
+        None => true,
+    } by {
+        assert(q[i] == p[i + 1]);
+    }
+}
+
+/// `Streams::poll_frames`' frames `fs` joined those polled.
+pub proof fn lemma_polled_from(s0: Streams, s1: Streams, p0: Seq<SpecFrame>, p1: Seq<SpecFrame>, fs: Seq<SpecFrame>)
+    requires
+        credits_sent(s0, s1, fs),
+        own_seen_made(fs, s1),
+        p1 =~= p0 + fs,
+    ensures
+        polled_credits(s0, s1, p0, p1),
+{
+    reveal(polled_credits);
+    assert(p1.take(p0.len() as int) =~= p0);
+    assert(p1.skip(p0.len() as int) =~= fs);
+}
+
+pub proof fn lemma_polled_trans(s0: Streams, s1: Streams, s2: Streams, p0: Seq<SpecFrame>, p1: Seq<SpecFrame>, p2: Seq<SpecFrame>)
+    requires
+        polled_credits(s0, s1, p0, p1),
+        polled_credits(s1, s2, p1, p2),
+    ensures
+        polled_credits(s0, s2, p0, p2),
+{
+    reveal(polled_credits);
+    let (n0, n1) = (p0.len() as int, p1.len() as int);
+    assert(p2.take(n0) =~= p2.take(n1).take(n0));
+    assert(p2.skip(n0) =~= p1.skip(n0) + p2.skip(n1)) by {
+        assert(p2.take(n1) == p1);
+        assert forall|i: int| 0 <= i < n1 implies p2[i] == p1[i] by {
+            assert(p2.take(n1)[i] == p2[i]);
+        }
+    }
+    lemma_credits_sent_trans(s0, s1, s2, p1.skip(n0), p2.skip(n1));
+    reveal(credits_sent);
+    let q = p2.skip(n0);
+    assert forall|i: int| 0 <= i < q.len() implies match frame_opens(#[trigger] q[i]) {
+        Some(j) => j % 4 == 3 ==> j / 4 < s2.ids_spec().local_uni_spec().used_spec(),
+        None => true,
+    } by {
+        if i < n1 - n0 {
+            assert(q[i] == p1.skip(n0)[i]);
+        } else {
+            assert(q[i] == p2.skip(n1)[i - (n1 - n0)]);
+        }
+    }
 }
 
 // ---- Violation and error, both ways ----
@@ -358,6 +674,47 @@ impl Streams {
         &&& frame_recv_in(f) is Some
         &&& rfc_stream_frame_check(self.ids_spec(), f) is None
         &&& !self.is_removed(frame_stream_id(f)->0)
+    }
+
+    /// `final_size_bad` and `flow_bad` over stream `id`'s largest offset, final size and limit (`rx_spec`).
+    pub proof fn lemma_fc_terms(&self, id: u64, f: SpecFrame)
+        requires
+            self.wf(),
+        ensures
+            ({
+                let (r, e, fin) = (self.rx_spec(id), frame_end(f), frame_final(f));
+                let h = counted(r);
+                &&& self.final_size_bad(id, f) <==> (r.final_size matches Some(n) && (e > n || fin && e != n)) || fin && e < h
+                &&& self.flow_bad(id, f) <==> e > r.limit || self.conn_credit() - h + (if fin {
+                    e
+                } else if r.final_size is Some || h > e {
+                    h
+                } else {
+                    e
+                }) > self.conn_recv_spec().limit_spec()
+            }),
+    {
+        let t = self.rx_trace(id);
+        self.lemma_rx_history();
+        assert(self.rx_spec(id).err is None);
+        lemma_recv_anchor(id, self.rx_window(id), t);
+        lemma_recv_inv(id, self.rx_window(id), t);
+        reveal(final_size_trigger);
+        reveal(credit_before);
+        reveal(crate::recv_stream::credit_after);
+    }
+
+    /// A stream is removed only once its final size is known (§3.2, §4.5).
+    pub proof fn lemma_removed_final(&self, id: u64)
+        requires
+            self.wf(),
+            self.is_removed(id),
+        ensures
+            self.rx_spec(id).final_size is Some,
+    {
+        self.lemma_rx_history();
+        assert(self.rx_ended(id) && self.rx_spec(id).err is None);
+        lemma_recv_inv(id, self.rx_window(id), self.rx_trace(id));
     }
 
     /// What the connection's credit count is: the sum over the streams, and what is left of the MAX_DATA sent.

@@ -27,7 +27,7 @@ use quic::h3s_event::AppEvent;
 use quic::h3s_tops::{h3s_accepted, top_one, tops_ok};
 use quic::route::{CidUpdate, ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
-use quictls::api::{lemma_told, qs_poll_cids_step, qs_retire_step};
+use quictls::api::{lemma_told, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
@@ -175,6 +175,7 @@ proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
                     },
                     SpecRoute::Reset(c1) => {
                         assert(c1 == c);
+                        reveal(qs_reset_step);
                     },
                     _ => {},
                 }

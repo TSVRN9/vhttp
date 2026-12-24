@@ -36,7 +36,7 @@ branch is all of them: phase-cl-incr's split proofs, phase-cl-mastercheck (c2184
   log of what was sent (B1's record) holds that datagram from the poll on, before a packet of it is sealed. So `initiate_kp` asks its invariant of the
   state before the poll, and `settle_sealed` has it back once the packets are sealed.
 - **MC-16 and MC-17 fell with the join**, but for the Handshake keys, which the glue's invariant has and the statement does not (docs/areas/cl-mastercheck.md).
-- **A datagram that closes a connection must have earned the code** (tlsland's `v_closed_for`), so MC-20 is open for draining only.
+- **A datagram that closes a connection must have earned the code** (tlsland's `v_closed_for`), and one that drains it carried a CONNECTION_CLOSE, so MC-20 is closed.
 - **The automaton's struct has a private field in its public wrapper** (`Uri`): open, its 25 nested fields cost every query of the section decoder.
 
 ## Open

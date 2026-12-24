@@ -42,38 +42,6 @@ proof fn lemma_polled_written(o: Option<Streams>, a: Seq<Frame>, b: Seq<Frame>)
     }
 }
 
-/// What was polled for a 1-RTT packet, a HANDSHAKE_DONE at `base` and then the streams' frames past `mid`, is in the
-/// packet's tail, and so is every stream frame there (`in_tail`).
-#[verifier::spinoff_prover]
-proof fn lemma_others_polled(q: Seq<SpecFrame>, mid: Seq<SpecFrame>, v: Seq<SpecFrame>, base: int, p: Seq<SpecFrame>)
-    requires
-        0 <= base <= mid.len(),
-        extends(mid, v),
-        no_stream(mid),
-        forall|i: int| 0 <= i < q.len() ==> base < mid.len() && #[trigger] q[i] == mid[base],
-        p == q + v.skip(mid.len() as int),
-    ensures
-        in_tail(p, v, base),
-{
-    let t = v.skip(mid.len() as int);
-    assert forall|j: int| base <= j < mid.len() implies !tx_data(#[trigger] v[j]) by {
-        assert(v[j] == mid[j]);
-    }
-    lemma_in_tail(v, mid.len() as int, base);
-    assert forall|i: int| 0 <= i < p.len() implies frame_from(v, #[trigger] p[i], base) by {
-        if i < q.len() {
-            assert(p[i] == q[i]);
-            assert(v[base] == mid[base]);
-        } else {
-            assert(p[i] == t[i - q.len()]);
-        }
-    }
-    assert forall|j: int| base <= j < v.len() && tx_data(#[trigger] v[j]) implies p.contains(v[j]) by {
-        let i = choose|i: int| 0 <= i < t.len() && t[i] == v[j];
-        assert(p[q.len() + i] == v[j]);
-    }
-}
-
 /// The frames polled from the streams join `q`, which held none of theirs.
 #[verifier::spinoff_prover]
 proof fn lemma_polled_joined(q: Seq<SpecFrame>, a: Seq<Frame>, b: Seq<Frame>, st: Option<Streams>, p: Seq<SpecFrame>)
@@ -428,10 +396,12 @@ impl Connection {
             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
                 PacketKind::OneRtt, old(self).tls_out@),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
+            plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
             final(self).pend == old(self).pend,
             old(self).hs_done is Pending && final(self).hs_done is Sent ==> final(fs)@.len() > old(fs)@.len(),
+            ids_out(old(self).local_cids.sent_spec(), frames_view(old(fs)@), final(self).local_cids.sent_spec(), frames_view(final(fs)@)),
             final(self).hs_done == old(self).hs_done || (old(self).hs_done is Pending && final(self).hs_done is Sent),
             old(self).hs_done is Pending && final(self).hs_done is Sent ==> frames_view(
                 final(fs)@,
@@ -474,6 +444,9 @@ impl Connection {
         self.retire_cid_frames(left, fs, Ghost(base), Ghost(room), Tracked(bud));
         proof {
             // The three steps composed one fact at a time (split for the rlimit).
+            assert(ids_out(s0.local_cids.sent_spec(), v0, self.local_cids.sent_spec(), frames_view(fs@))) by {
+                reveal(ids_out);
+            }
             assert(extends(v0, v1) && extends(v1, v2) && extends(v2, frames_view(fs@)));
             assert(frame_pieces(frames_view(fs@)) == frame_pieces(v0));
             assert(no_crypto_from(frames_view(fs@), v0.len() as int)) by {
@@ -528,6 +501,7 @@ impl Connection {
             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
                 PacketKind::OneRtt, old(self).tls_out@),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
+            plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
             final(self).pend == old(self).pend,
@@ -537,6 +511,7 @@ impl Connection {
             final(fs)@.len() == old(fs)@.len() + 1 ==> final(fs)@.last()@ is HandshakeDone,
             final(fs)@.len() <= old(fs)@.len() + 1,
             final(self).local_cids == old(self).local_cids,
+            ids_of(frames_view(final(fs)@)) == ids_of(frames_view(old(fs)@)),
             final(self).peer_cids == old(self).peer_cids,
             // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
@@ -549,6 +524,7 @@ impl Connection {
         // P9: `collect_others_b` calls this only once the handshake is complete (`hd_ok`).
         if matches!(self.hs_done, HsDone::Pending) {
             let f = Frame::HandshakeDone;
+            let ghost sf1 = frames_view(fs@);
             proof {
                 wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_HANDSHAKE_DONE);
                 assert(spec_frame_bytes(SpecFrame::HandshakeDone).len() == 1);
@@ -558,6 +534,8 @@ impl Connection {
                 proof { lemma_crypto_push(frames_view(old(fs)@), frames_view(fs@), PacketKind::OneRtt, self.tls_out@); }
                 let ghost p = self.polled@.push(SpecFrame::HandshakeDone);
                 proof {
+                    assert(frames_view(fs@) =~= sf1.push(SpecFrame::HandshakeDone));
+                    assert(sf1.push(SpecFrame::HandshakeDone).drop_last() =~= sf1);
                     assert(p[p.len() - 1] == SpecFrame::HandshakeDone);
                     assert forall|x: SpecFrame| self.polled@.contains(x) implies p.contains(x) by {
                         let i = choose|i: int| 0 <= i < self.polled@.len() && self.polled@[i] == x;
@@ -598,6 +576,7 @@ impl Connection {
             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
                 PacketKind::OneRtt, old(self).tls_out@),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
+            plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
             final(self).pend == old(self).pend,
@@ -605,6 +584,7 @@ impl Connection {
             final(self).local_cids.pending_spec().len() + final(fs)@.len() == old(self).local_cids.pending_spec().len()
                 + old(fs)@.len(),
             final(self).peer_cids == old(self).peer_cids,
+            ids_out(old(self).local_cids.sent_spec(), frames_view(old(fs)@), final(self).local_cids.sent_spec(), frames_view(final(fs)@)),
             // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
@@ -613,6 +593,10 @@ impl Connection {
         let ghost s0 = *self;
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.local_cids.pending_spec().len() + fs@.len();
+        proof {
+            assert(sf0.skip(sf0.len() as int) =~= Seq::<SpecFrame>::empty());
+            lemma_ids_out_none(s0.local_cids.sent_spec(), sf0, sf0);
+        }
         proof { self.local_cids.lemma_wf(); }
         loop
             invariant_except_break
@@ -631,11 +615,13 @@ impl Connection {
                 crypto_of(sf0, PacketKind::OneRtt, s0.tls_out@) ==> crypto_of(frames_view(fs@), PacketKind::OneRtt, s0.tls_out@),
                 self.tls_out == s0.tls_out,
                 frames_drawn(s0.issued_g@, sf0) ==> frames_drawn(s0.issued_g@, frames_view(fs@)),
+                plain_frames(sf0) ==> plain_frames(frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 no_crypto_from(frames_view(fs@), sf0.len() as int),
                 self.pend == s0.pend,
                 self.local_cids.pending_spec().len() + fs@.len() == total,
                 self.peer_cids == s0.peer_cids,
+                ids_out(s0.local_cids.sent_spec(), sf0, self.local_cids.sent_spec(), frames_view(fs@)),
                 fs@.len() >= old(fs)@.len(),
                 fs@.len() == old(fs)@.len() ==> *left == *old(left),
                 total - old(fs)@.len() < (ISSUE_CAP_LIFETIME as nat + 1),
@@ -651,7 +637,7 @@ impl Connection {
                 Some(f) => f,
                 None => break,
             };
-            let ghost sf1 = frames_view(fs@);
+            let ghost (g, sf1) = (f@, frames_view(fs@));
             proof {
                 assert(f@ is NewConnectionId);
                 self.local_cids.lemma_wf();
@@ -672,6 +658,9 @@ impl Connection {
             proof { lemma_crypto_push(sf1, frames_view(fs@), PacketKind::OneRtt, self.tls_out@); }
             self.local_cids.commit_pending();
             proof {
+                assert(frames_view(fs@) =~= sf1.push(g));
+                lemma_ids_out_push(c.local_cids.sent_spec(), sf1, g);
+                lemma_ids_out_trans(s0.local_cids.sent_spec(), sf0, c.local_cids.sent_spec(), sf1, self.local_cids.sent_spec(), frames_view(fs@));
                 assert(self.wf_cidq()) by {
                     reveal(parts::wf_cidq);
                     assert(c.wf_cidq());
@@ -709,6 +698,7 @@ impl Connection {
             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
                 PacketKind::OneRtt, old(self).tls_out@),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
+            plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
             final(self).pend == old(self).pend,
@@ -717,6 +707,7 @@ impl Connection {
                 self,
             ).peer_cids.retires_owed() + old(fs)@.len(),
             final(self).local_cids == old(self).local_cids,
+            ids_of(frames_view(final(fs)@)) == ids_of(frames_view(old(fs)@)),
             // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
@@ -743,11 +734,13 @@ impl Connection {
                 crypto_of(sf0, PacketKind::OneRtt, s0.tls_out@) ==> crypto_of(frames_view(fs@), PacketKind::OneRtt, s0.tls_out@),
                 self.tls_out == s0.tls_out,
                 frames_drawn(s0.issued_g@, sf0) ==> frames_drawn(s0.issued_g@, frames_view(fs@)),
+                plain_frames(sf0) ==> plain_frames(frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 no_crypto_from(frames_view(fs@), sf0.len() as int),
                 self.pend == s0.pend,
                 self.peer_cids.retires_owed() + fs@.len() == total,
                 self.local_cids == s0.local_cids,
+                ids_of(frames_view(fs@)) == ids_of(sf0),
                 fs@.len() >= old(fs)@.len(),
                 fs@.len() == old(fs)@.len() ==> *left == *old(left),
                 total - old(fs)@.len() < (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1),
@@ -763,12 +756,16 @@ impl Connection {
                 Some(f) => f,
                 None => break,
             };
-            let ghost sf1 = frames_view(fs@);
+            let ghost (g, sf1) = (f@, frames_view(fs@));
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
             proof { lemma_crypto_push(sf1, frames_view(fs@), PacketKind::OneRtt, self.tls_out@); }
             self.peer_cids.commit_retire();
+            proof {
+                assert(frames_view(fs@) =~= sf1.push(g));
+                assert(sf1.push(g).drop_last() =~= sf1);
+            }
         }
     }
 
@@ -912,10 +909,13 @@ impl Connection {
             final(self).now == old(self).now,
             final(self).streams == old(self).streams,
             final(self).polled == old(self).polled,
+            final(self).local_cids == old(self).local_cids,
+            ids_of(frames_view(final(fs)@)) == ids_of(frames_view(old(fs)@)),
             tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
+            plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_crypto(),
@@ -951,8 +951,8 @@ impl Connection {
         let max_len = *left - head;
         let chunk = self.crypto_poll_b(k, max_len, Tracked(bud));
         if let Some(c) = chunk {
-            let ghost g = SpecFrame::Crypto { offset: c.off, data: c.data@ };
-            let ghost sf0 = frames_view(fs@);
+            let ghost (g, sf1) = (SpecFrame::Crypto { offset: c.off, data: c.data@ }, frames_view(fs@));
+            proof { assert(sf1.push(g).drop_last() =~= sf1); }
             self.crypto_push(k, c, head, left, fs, Ghost(base), Ghost(room), Ghost(*old(self)));
         }
     }
@@ -1118,6 +1118,8 @@ impl Connection {
             frames_drawn(old(self).issued_g@, frames_view(old(fs)@)) ==> frames_drawn(old(self).issued_g@, frames_view(final(fs)@)),
             final(fs)@.len() == old(fs)@.len() ==> final(fs)@ == old(fs)@,
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
+            final(self).local_cids == old(self).local_cids,
+            ids_of(frames_view(final(fs)@)) == ids_of(frames_view(old(fs)@)),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
             old(bud).n() - final(bud).n() <= c_tx_poll(left as nat),
             Connection::streams_tx(*old(self), *final(self)),
@@ -1162,12 +1164,21 @@ impl Connection {
         self.pend = Ghost(np);
         let ghost p = self.polled@ + frames_view(fs@).skip(out0.len() as int);
         proof {
-            let n = Connection { polled: Ghost(p), ..*self };
-            lemma_polled_joined(self.polled@, out0, fs@, n.streams, p);
-            Connection::lemma_ev_tx(*old(self), n);
-            Connection::lemma_stx_writes(*old(self), n);
+            lemma_polled_joined(self.polled@, out0, fs@, self.streams, p);
         }
         self.polled = Ghost(p);
+        proof {
+            if old(self).streams is Some {
+                lemma_polled_made(self.streams->0, frames_view(fs@.skip(out0.len() as int)));
+                lemma_polled_from(s0, self.streams->0, old(self).polled@, self.polled@, frames_view(fs@.skip(out0.len() as int)));
+            }
+            Connection::lemma_ev_tx(*old(self), *self);
+            Connection::lemma_stx_writes(*old(self), *self);
+            if old(self).streams is Some {
+                lemma_polled_no_id(s0, out0, fs@);
+                lemma_polled_ids(frames_view(out0), frames_view(fs@));
+            }
+        }
     }
 
     /// QC6-CUT5: an ack-eliciting packet of space `k` may be recorded on `rs`: a record slot (RFC 9002 A.5; D9's
@@ -1241,6 +1252,174 @@ impl Connection {
         owed || r.rec().window_room(slot_of(q), Tracked(bud)) >= MAX_DATAGRAM as u64
     }
 
+    /// What `collect_others_b` adds to a packet of space `k` whose frames were `f0`, with `left` bytes of its `room` to
+    /// fill: its two arms are fns of their own for the rlimit.
+    pub(super) open(super) spec fn others_added(o: Connection, c: Connection, k: PacketKind, left: usize, f0: Seq<Frame>, f1: Seq<Frame>, room: nat) -> bool {
+        &&& Connection::tx_frame(o, c)
+        &&& c.wf()
+        &&& c.tx_kept(o)
+        &&& c.now == o.now
+        &&& tx_frames(frames_view(f1), k, f0.len() as int, 0, room)
+        &&& extends(frames_view(f0), frames_view(f1))
+        &&& (no_stream(frames_view(f0)) ==> frames_written(o.streams, frames_view(f1)))
+        &&& (frames_drawn(o.issued_g@, frames_view(f0)) ==> frames_drawn(o.issued_g@, frames_view(f1)))
+        &&& (hd_ok(frames_view(f0), false) ==> hd_ok(frames_view(f1), o.complete))
+        &&& in_tail(c.polled@, frames_view(f1), f0.len() as int)
+        &&& (!(k is OneRtt) ==> c.polled == o.polled)
+        &&& ids_out(o.local_cids.sent_spec(), frames_view(f0), c.local_cids.sent_spec(), frames_view(f1))
+        &&& (!(k is OneRtt) ==> c.local_cids.sent_spec() == o.local_cids.sent_spec())
+        &&& pend_kept_but(o.pend@, c.pend@, k)
+        &&& tracks(frames_view(f0), frames_view(f1), pend_of(o.pend@, k), pend_of(c.pend@, k))
+        &&& Connection::streams_tx(o, c)
+        &&& (crypto_of(frames_view(f0), k, o.tls_out@) ==> crypto_of(frames_view(f1), k, o.tls_out@))
+        // ruling POLLC-R1: a 1-RTT packet that gained nothing had a stream poll that found nothing owed.
+        &&& (k is OneRtt && f1.len() == f0.len() && f0.len() < crate::sent::MAX_REC_FRAMES && left >= crate::streams::POLL_MIN ==> c.owed_clear())
+        // The same of an Initial or a Handshake packet's CRYPTO poll (`crypto_out`).
+        &&& (k is OneRtt || f1.len() == f0.len() ==> c.ctxs_same(o))
+        &&& (!(k is OneRtt) && f1.len() == f0.len() && f0.len() < crate::sent::MAX_REC_FRAMES && left >= crate::streams::POLL_MIN ==> !c.crypto_due(k))
+    }
+
+    /// `collect_others_b`'s 1-RTT arm: control frames, then stream data.
+    #[verifier::spinoff_prover]
+    fn others_app_b(
+        &mut self,
+        left: usize,
+        fs: &mut Vec<Frame>,
+        Ghost(room): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).polled@.len() == 0,
+            no_stream(frames_view(old(fs)@)),
+            plain_frames(frames_view(old(fs)@)),
+            room <= MAX_DATAGRAM,
+            tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, old(fs)@.len() as int, left as nat, room),
+            old(bud).n() >= c_tx_fr(PacketKind::OneRtt),
+        ensures
+            Connection::others_added(*old(self), *final(self), PacketKind::OneRtt, left, old(fs)@, final(fs)@, room),
+            old(bud).n() - final(bud).n() <= c_tx_fr(PacketKind::OneRtt),
+    {
+        proof { reveal(Connection::tx_frame); }
+        let n = fs.len();
+        let ghost base = n as int;
+        let ghost f0 = frames_view(fs@);
+        let mut left = left;
+        // HANDSHAKE_DONE (P9), NEW_CONNECTION_ID and RETIRE_CONNECTION_ID wait for the handshake.
+        if self.complete {
+            self.control_frames(&mut left, fs, Ghost(base), Ghost(room), Tracked(bud));
+        } else {
+            proof { lemma_ids_out_same(self.local_cids.sent_spec(), f0); }
+        }
+        let ghost mid = fs@;
+        let ghost c1 = *self;
+        proof {
+            lemma_tx_stream_le(left as nat);
+            assert(old(self).polled@ =~= Seq::<SpecFrame>::empty());
+            Connection::lemma_others_control(*old(self), c1, f0, frames_view(mid), base);
+        }
+        self.stream_frames_b(left, fs, Ghost(base), Ghost(room), Tracked(bud));
+        proof {
+            Connection::lemma_stx_trans(*old(self), c1, *self);
+            Connection::lemma_others_stream(*old(self), c1, *self, f0, frames_view(mid), frames_view(fs@), base);
+            assert(fs@.len() == n ==> fs@ == mid);
+        }
+    }
+
+    /// `others_app_b`'s control frames, as its stream frames find them.
+    #[verifier::spinoff_prover]
+    proof fn lemma_others_control(o: Connection, c1: Connection, f0: Seq<SpecFrame>, mid: Seq<SpecFrame>, base: int)
+        requires
+            o.wf(),
+            c1.wf(),
+            Connection::tx_frame(o, c1),
+            c1.tx_kept(o),
+            c1.streams == o.streams,
+            o.phase_spec() is Open,
+            o.polled@.len() == 0,
+            c1.polled@ == o.polled@ || c1.polled@ == o.polled@.push(SpecFrame::HandshakeDone),
+        ensures
+            c1.phase_spec() is Open,
+            no_stream(c1.polled@),
+            Connection::streams_tx(o, c1),
+    {
+        reveal(Connection::tx_frame);
+        Connection::lemma_stx_cut(o, c1);
+    }
+
+    /// The polled frames and the connection IDs sent, over `others_app_b`'s two steps.
+    #[verifier::spinoff_prover]
+    proof fn lemma_others_stream(o: Connection, c1: Connection, c: Connection, f0: Seq<SpecFrame>, mid: Seq<SpecFrame>, f1: Seq<SpecFrame>, base: int)
+        requires
+            f0.len() == base,
+            extends(f0, mid),
+            extends(mid, f1),
+            plain_frames(mid),
+            o.polled@.len() == 0,
+            c1.polled@ == o.polled@ || c1.polled@ == o.polled@.push(SpecFrame::HandshakeDone) && base < mid.len() && mid[base] is HandshakeDone,
+            c.polled@ == c1.polled@ + f1.skip(mid.len() as int),
+            c1.pend == o.pend,
+            frame_pieces(mid) == frame_pieces(f0),
+            no_crypto_from(mid, base),
+            tracks(mid, f1, c1.pend@.o, c.pend@.o),
+            ids_out(o.local_cids.sent_spec(), f0, c1.local_cids.sent_spec(), mid),
+            c.local_cids == c1.local_cids,
+            ids_of(f1) == ids_of(mid),
+        ensures
+            in_tail(c.polled@, f1, base),
+            tracks(f0, f1, o.pend@.o, c.pend@.o),
+            ids_out(o.local_cids.sent_spec(), f0, c.local_cids.sent_spec(), f1),
+    {
+        assert(o.polled@ =~= Seq::<SpecFrame>::empty());
+        lemma_in_tail(c1.polled@, mid, f1, base);
+        lemma_tracks_trans(f0, mid, f1, o.pend@.o, o.pend@.o, c.pend@.o);
+        reveal(ids_out);
+    }
+
+    /// Its arm for the Initial and Handshake spaces: CRYPTO.
+    #[verifier::spinoff_prover]
+    fn others_crypto_b(
+        &mut self,
+        k: PacketKind,
+        left: usize,
+        fs: &mut Vec<Frame>,
+        Ghost(room): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).polled@.len() == 0,
+            no_stream(frames_view(old(fs)@)),
+            plain_frames(frames_view(old(fs)@)),
+            room <= MAX_DATAGRAM,
+            tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, left as nat, room),
+            old(bud).n() >= c_tx_fr(k),
+            !(k is OneRtt),
+        ensures
+            Connection::others_added(*old(self), *final(self), k, left, old(fs)@, final(fs)@, room),
+            old(bud).n() - final(bud).n() <= c_tx_fr(k),
+    {
+        proof { reveal(Connection::tx_frame); }
+        let n = fs.len();
+        let ghost base = n as int;
+        let ghost f0 = frames_view(fs@);
+        let mut left = left;
+        self.crypto_frame_b(k, &mut left, fs, Ghost(base), Ghost(room), Tracked(bud));
+        proof {
+            let b = frames_view(fs@);
+            lemma_ids_out_same(self.local_cids.sent_spec(), f0);
+            assert(ids_out(old(self).local_cids.sent_spec(), f0, self.local_cids.sent_spec(), b)) by { reveal(ids_out); }
+            assert forall|i: int| 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
+                assert(frame_permitted(spec_frame_type(b[i]), k));
+            }
+            Connection::lemma_stx_cut(*old(self), *self);
+            assert(self.polled@ =~= Seq::<SpecFrame>::empty());
+            lemma_in_tail_none(self.polled@, frames_view(fs@), base);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn collect_others_b(
         &mut self,
@@ -1255,6 +1434,7 @@ impl Connection {
             old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
             no_stream(frames_view(old(fs)@)),
+            plain_frames(frames_view(old(fs)@)),
             room <= MAX_DATAGRAM,
             tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, left as nat, room),
             old(bud).n() >= c_tx_fr(k),
@@ -1270,6 +1450,8 @@ impl Connection {
             hd_ok(frames_view(old(fs)@), false) ==> hd_ok(frames_view(final(fs)@), old(self).complete),
             in_tail(final(self).polled@, frames_view(final(fs)@), old(fs)@.len() as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
+            ids_out(old(self).local_cids.sent_spec(), frames_view(old(fs)@), final(self).local_cids.sent_spec(), frames_view(final(fs)@)),
+            !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_fr(k),
@@ -1283,42 +1465,9 @@ impl Connection {
             !(k is OneRtt) && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
                 >= crate::streams::POLL_MIN ==> !final(self).crypto_due(k),
     {
-        proof { reveal(Connection::tx_frame); }
-        let n = fs.len();
-        let ghost base = n as int;
-        let ghost f0 = frames_view(fs@);
-        let mut left = left;
         match k {
-            PacketKind::OneRtt => {
-                // HANDSHAKE_DONE (P9), NEW_CONNECTION_ID and RETIRE_CONNECTION_ID wait for the handshake.
-                if self.complete {
-                    self.control_frames(&mut left, fs, Ghost(base), Ghost(room), Tracked(bud));
-                }
-                let ghost mid = fs@;
-                let ghost c1 = *self;
-                proof {
-                    lemma_tx_stream_le(left as nat);
-                    Connection::lemma_stx_cut(*old(self), c1);
-                }
-                self.stream_frames_b(left, fs, Ghost(base), Ghost(room), Tracked(bud));
-                proof {
-                    Connection::lemma_stx_trans(*old(self), c1, *self);
-                    lemma_others_polled(c1.polled@, frames_view(mid), frames_view(fs@), base, self.polled@);
-                    assert(fs@.len() == n ==> fs@ == mid);
-                    lemma_tracks_trans(f0, frames_view(mid), frames_view(fs@), old(self).pend@.o, old(self).pend@.o, self.pend@.o);
-                }
-            },
-            _ => {
-                self.crypto_frame_b(k, &mut left, fs, Ghost(base), Ghost(room), Tracked(bud));
-                proof {
-                    let b = frames_view(fs@);
-                    assert forall|i: int| 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
-                        assert(frame_permitted(spec_frame_type(b[i]), k));
-                    }
-                    Connection::lemma_stx_cut(*old(self), *self);
-                    assert(self.polled@ =~= Seq::<SpecFrame>::empty());
-                }
-            },
+            PacketKind::OneRtt => self.others_app_b(left, fs, Ghost(room), Tracked(bud)),
+            _ => self.others_crypto_b(k, left, fs, Ghost(room), Tracked(bud)),
         }
     }
 
@@ -1343,6 +1492,9 @@ impl Connection {
             final(self).now == old(self).now,
             final(self).polled == old(self).polled,
             final(self).pend == old(self).pend,
+            final(self).local_cids == old(self).local_cids,
+            final(self).rx_log == old(self).rx_log,
+            old(self).no_pn(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof {
@@ -1360,6 +1512,7 @@ impl Connection {
             assert(self.tx_live(k) && self.sent(k) == old(self).sent(k));
             self.lemma_spent_ground(k);
             Connection::lemma_stx_cut(*old(self), *self);
+            reveal(Connection::no_pn);
         }
     }
 
@@ -1393,8 +1546,14 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             r is None ==> final(self).now == old(self).now,
             final(self).phase_spec() is Open || final(self).phase_spec() is Closed,
+            !(final(self).phase_spec() is Open) ==> final(self).phase_spec() is Closed && r is None && old(self).no_pn(k),
             r is None ==> final(self).polled@.len() == 0,
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
+            !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
+            final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
+                Some((p, _, _)) => ids_of(p@.frames),
+                None => Seq::empty(),
+            },
             // §13.2.1: a due ACK that fits goes out.
             final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
                 now,
@@ -1458,6 +1617,15 @@ impl Connection {
             lemma_pend_kept(old(self).pend@, self.pend@, k);
         }
         if !eliciting && !(head == 1 && self.ack_due(k, now)) {
+            proof {
+                assert(no_new_id(frames_view(fs@))) by {
+                    assert forall|i: int| 0 <= i < fs@.len() implies !(#[trigger] frames_view(fs@)[i] is NewConnectionId) by {
+                        assert(!ack_eliciting(spec_frame_type(frames_view(fs@)[i])));
+                    }
+                }
+                lemma_ids_none(frames_view(fs@));
+                assert(ids_of(frames_view(fs@)) =~= Seq::<(u64, Seq<u8>)>::empty());
+            }
             return None;
         }
         let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat));

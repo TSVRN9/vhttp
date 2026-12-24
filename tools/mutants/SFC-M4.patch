@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/streams/poll.rs b/crates/quic/src/streams/poll.rs
-index 9037fb8bb..3575bbcde 100644
+index be60964dc..a458635b0 100644
 --- a/crates/quic/src/streams/poll.rs
 +++ b/crates/quic/src/streams/poll.rs
 @@ -519,7 +519,6 @@ impl Streams {
@@ -8,5 +8,5 @@ index 9037fb8bb..3575bbcde 100644
                  let ghost s1 = *self;
 -                self.conn_recv.commit();
                  proof {
-                     assert forall|j: u64| #[trigger] self.rx_spec(j).limit == s1.rx_spec(j).limit by {
+                     assert forall|j: u64| #[trigger] self.rx_spec(j) == s1.rx_spec(j) by {
                          assert(self.rx_trace(j) == s1.rx_trace(j) && self.rx_window(j) == s1.rx_window(j));

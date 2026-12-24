@@ -3298,6 +3298,24 @@ fn second_half<'a, U: Units<'a>, I: Io>(
     (held, Ghost(run4), Ghost(units4), Ghost(din), Ghost(sent_since(vt, v4)), next2, Ghost(tn))
 }
 
+/// `told_kept` over a turn's observations and its two halves (split from `halves` for the rlimit).
+proof fn lemma_halves_told(v0: SpecServer, v2: SpecServer, vt: SpecServer, v4: SpecServer)
+    requires
+        v2.slots == v0.slots,
+        told_kept(v0, v2),
+        told_kept(v2, vt),
+        half_left(v2, vt),
+        told_kept(vt, v4),
+    ensures
+        told_kept(v0, v4),
+{
+    lemma_told_trans(v0, v2, vt);
+    assert(none_new(vt, v0)) by {
+        reveal(half_left);
+    }
+    lemma_told_trans(v0, vt, v4);
+}
+
 /// A turn after its observations (`v0` with `e1` and `e2` gives `v2`): its two halves, and what they make of the whole.
 /// `r.4`: the turn's labels; `r.5`, `r.6`, `r.7`: the view and the run between the halves.
 #[verifier::spinoff_prover]
@@ -3421,11 +3439,7 @@ fn halves<'a, U: Units<'a>, I: Io>(
     proof {
         lemma_turn_done(v0, v2, vt, v4, run4, units4, now, din, out1, out2, e1, e2, bt, b.n(), used);
         assert(v4.hist.take(v2.hist.len() as int)[v0.hist.len() as int] == e1);
-        lemma_told_trans(v0, v2, vt);
-        assert(none_new(vt, v0)) by {
-            reveal(half_left);
-        }
-        lemma_told_trans(v0, vt, v4);
+        lemma_halves_told(v0, v2, vt, v4);
         if now < u64::MAX && timer_due(v0, now) {
             lemma_turn_woke(v0, v2, v4, e1, now, p0, q0, served, at);
         }

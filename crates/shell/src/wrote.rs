@@ -204,6 +204,7 @@ proof fn lemma_moved_spoke(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSe
     if a == b {
         lemma_spoke_same(a);
     } else {
+        reveal(quictls::api::qs_reset_step);
         lemma_spoke_step(a, b);
     }
 }

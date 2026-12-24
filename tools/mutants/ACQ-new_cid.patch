@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/cid.rs b/crates/quic/src/cid.rs
-index a5a4e615b..34e701163 100644
+index 2e6af7e37..fb214666d 100644
 --- a/crates/quic/src/cid.rs
 +++ b/crates/quic/src/cid.rs
-@@ -1303,7 +1303,7 @@ pub open spec fn allowed_new_cid_err(s: PeerCids, seq: u64, rpt: u64, cid: Seq<u
+@@ -1665,7 +1665,7 @@ pub open spec fn allowed_new_cid_err(s: PeerCids, seq: u64, rpt: u64, cid: Seq<u
      } else {
          &&& e == CONNECTION_ID_LIMIT_ERROR
          &&& if peer_same(active, seq, cid, token) {

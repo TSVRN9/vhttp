@@ -77,6 +77,47 @@ use h3::message::SpecResponse;
 
 verus! {
 
+/// What `seal_one` leaves for `settle_sealed`: `v` is `m` past the poll with the key phase the protection of `dg` left, `out` the
+/// bytes for `r`; with no datagram, `m`'s own key phase and no bytes.
+#[verifier::opaque]
+spec fn sealed_as(m: SpecQuicServer, v: SpecQuicServer, dg: Option<quic::datagram::SpecOutDatagram>, r: Option<PathId>, out: Seq<u8>) -> bool {
+    &&& v == (SpecQuicServer { h3s: v.h3s, kp: v.kp, ..m })
+    // all of `kp_pre` but the log, which holds the datagram from the poll on
+    &&& kp_slots(SpecQuicServer { kp: v.kp, ..m })
+    &&& m.h3s.conn.v_phase_spec() is Open ==> !rx_over(v.kp, m.failed_lh)
+    &&& match dg {
+        Some(d) => {
+            let p = rfc_protect_datagram_kp(d, m.keys, m.kp);
+            r == Some(d.path) && out == p.0 && v.kp == p.1 && out.len() <= out_datagram_len(d) <= MAX_DATAGRAM
+        },
+        None => r is None && out.len() == 0 && v.kp == m.kp,
+    }
+}
+
+proof fn lemma_sealed_none(m: SpecQuicServer, v: SpecQuicServer)
+    requires
+        kp_pre(m),
+        v == (SpecQuicServer { h3s: v.h3s, ..m }),
+    ensures
+        sealed_as(m, v, None, None, Seq::empty()),
+{
+    reveal(sealed_as);
+    assert(SpecQuicServer { kp: v.kp, ..m } =~= m);
+}
+
+/// A server with another key phase and secret is as well formed, if they are (`seal`, split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
+    requires
+        qsg_conn_ok(m0),
+        kp_pre(m),
+        m == with_kp(m0, m),
+    ensures
+        qsg_conn_ok(m),
+{
+    lemma_ended_same(m, m0);
+}
+
 /// `qs_tx_kp` from its parts: the poll of `m` (`v1` after it, its key phase as the protection left it) and the key sync.
 #[verifier::spinoff_prover]
 proof fn lemma_tx_sealed(
@@ -347,19 +388,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(final(self).kp),
             out.wf(),
             out@.len() <= out_datagram_len(d@),
-            ({
-                let m = with_kp(m0, qs_updated(v0, now, true));
-                let p = rfc_protect_datagram_kp(d@, m.keys, m.kp);
-                &&& kp_pre(m)
-                &&& out@ == p.0
-                &&& final(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, kp: p.1, ..m })
-                // all of `kp_pre` but the log, which holds the datagram from the poll on
-                &&& kp_slots(SpecQuicServer { kp: p.1, ..m })
-                &&& m.v_conn_spec().v_phase_spec() is Open ==> !rx_over(p.1, m.failed_lh)
-            }),
+            kp_pre(with_kp(m0, qs_updated(v0, now, true))),
+            sealed_as(with_kp(m0, qs_updated(v0, now, true)), final(self).view(), Some(d@), Some(d.path), out@),
             old(b).n() - final(b).n() <= x_update() + x_protect_copy(),
     {
         hide(rfc_protect_datagram_kp);
+        proof {
+            reveal(sealed_as);
+        }
         let ghost m = with_kp(m0, qs_updated(v0, now, true));
         self.initiate_kp(now, inputs, Ghost(v0), Ghost(m0), Tracked(b));
         proof {
@@ -397,16 +433,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_conn_ok(m),
             kp_pre(m),
             h3s_step_transmit(m.h3s, old(self).view().h3s, now, dg),
-            old(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, kp: old(self).view().kp, ..m }),
-            kp_slots(SpecQuicServer { kp: old(self).view().kp, ..m }),
-            m.h3s.conn.v_phase_spec() is Open ==> !rx_over(old(self).view().kp, m.failed_lh),
-            match dg {
-                Some(d) => {
-                    let p = rfc_protect_datagram_kp(d, m.keys, m.kp);
-                    r == Some(d.path) && out == p.0 && old(self).view().kp == p.1 && out.len() <= out_datagram_len(d) <= MAX_DATAGRAM
-                },
-                None => r is None && out.len() == 0 && old(self).view().kp == m.kp,
-            },
+            sealed_as(m, old(self).view(), dg, r, out),
             old(b).n() >= 4 * k_h3s(),
         ensures
             final(self).wf(),
@@ -414,6 +441,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= 4 * k_h3s(),
     {
         hide(rfc_protect_datagram_kp);
+        proof {
+            reveal(sealed_as);
+        }
         let ghost v1 = self.view();
         proof {
             self.s.lemma_wf();
@@ -456,7 +486,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qs_tx_kp(with_kp(old(self).view(), qs_updated(v0, now, r.0 is Some)), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_seal(),
     {
-        hide(rfc_protect_datagram_kp);
         let ghost m0 = self.view();
         proof {
             self.s.lemma_wf();
@@ -467,7 +496,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost dv = quic::h3_server_api::h3s_out_view(dg);
         let ghost m = with_kp(m0, qs_updated(v0, now, dg is Some));
         proof {
-            lemma_transmit_facts(m0.h3s, mm.h3s, now, dv);
+            // What it says of the poll itself is not needed here (rlimit).
+            assert(kept(m0.h3s, mm.h3s) && h3s_conn_only(m0.h3s, mm.h3s) && (dv matches Some(d) ==> out_datagram_len(d)
+                <= MAX_DATAGRAM && forall|i: int| 0 <= i < d.packets.len() ==> protect_ok(#[trigger] d.packets[i]))) by {
+                lemma_transmit_facts(m0.h3s, mm.h3s, now, dv);
+            }
             self.s.lemma_wf();
         }
         let (r, out) = match dg {
@@ -478,6 +511,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             None => {
                 proof {
                     assert(m =~= m0);
+                    lemma_sealed_none(m0, mm);
                 }
                 tick(Tracked(b), 1);
                 (None, CapVec::new(0))
@@ -488,8 +522,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if let Some(k) = &self.kp {
                 k.lemma_wf();
             }
-            assert(dv is None ==> SpecQuicServer { kp: v1.kp, ..m } =~= m);
-            lemma_ended_same(m, m0);
+            lemma_conn_ok_kp(m, m0);
             if r is None {
                 assert(out@ =~= Seq::<u8>::empty());
             }

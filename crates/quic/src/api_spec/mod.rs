@@ -22,6 +22,8 @@ pub mod conn_events;
 pub mod conn_step;
 pub mod conn_view;
 pub mod conn_vocab;
+/// S3: h3's connection errors close the connection.
+pub mod h3s_closes;
 pub mod h3s_compose;
 pub mod h3s_ensures;
 /// Round-robin vocabulary (ruling H34F6-R1).

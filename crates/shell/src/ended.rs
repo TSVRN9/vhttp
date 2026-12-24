@@ -17,7 +17,7 @@ use quic::route::SpecRoute;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::{lemma_accept_end, lemma_end_ground, lemma_end_transmit};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{conn_ended, end_ground, end_ok};
+use quictls::api::{conn_ended, end_ground, end_ok, qs_reset_step};
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
@@ -160,15 +160,7 @@ proof fn lemma_end_reset(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd:
 {
     if old.slots.contains_key(c) {
         let tail = d.subrange(d.len() - 16, d.len() as int);
-        let ev = choose|ev: Seq<AppEvent>| #[trigger]
-            quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
-                old.slots[c].q,
-                new.slots[c].q,
-                tail,
-                now,
-                Seq::empty(),
-                ev,
-            );
+        let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
         lemma_end_ground(old.slots[c].q, new.slots[c].q, tail, 0, now, rnd, Seq::empty(), ev, (0, 0, 0), None, Seq::empty());
     }
 }

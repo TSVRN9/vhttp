@@ -50,7 +50,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_by(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None, ISet::empty(), Some(id)),
             conn_stop_recorded(old(self).view_spec(), final(self).view_spec(), id, code),
-            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -120,7 +120,7 @@ impl Connection {
             // `Some` to `None` arm); otherwise they are kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
-            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -158,6 +158,7 @@ impl Connection {
             old(self).reset_matches(tail@) && old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
             old(self).reset_matches(tail@) ==> !(final(self).phase_spec() is Open),
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
+            final(self).phase_spec() is Closing ==> old(self).phase_spec() is Closing,
             !old(self).reset_matches(tail@) ==> final(self).phase_spec() == old(self).phase_spec(),
             final(self).close_spec() == old(self).close_spec(),
             final(self).phase_spec() is Closing ==> old(self).phase_spec() is Closing,
@@ -315,7 +316,7 @@ impl Connection {
             conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), write_fin(id, data@.len(), fin, r), None),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), write_of(id, data@, r)),
             write_open(old(self).view_spec().streams.streams, id, data@.len(), fin, r),
-            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
@@ -527,7 +528,7 @@ impl Connection {
             // the peer limits kept.
             conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), None, Some(id)),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
-            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
@@ -591,7 +592,7 @@ impl Connection {
             Self::stream_release_ensures(*old(self), *final(self), id),
             old(bud).n() - final(bud).n() <= c_release(),
             conn_release_step(old(self).view_spec(), final(self).view_spec(), id),
-            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             final(self).rx_measure() <= old(self).rx_measure(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),

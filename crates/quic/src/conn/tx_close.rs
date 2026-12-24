@@ -18,11 +18,10 @@ impl Connection {
                 self.sent(k).largest_acked_spec(),
                 n as nat,
             ),
+            r is None ==> self.no_pn(k),
             r is None ==> self.pn_spent(k),
     {
-        proof { reveal(parts::wf_parts); }
-        proof {
-        }
+        proof { reveal(parts::wf_parts); reveal(Connection::no_pn); }
         if self.sent_next_pn(k) >= pn_end_of(k) {
             return None;
         }
