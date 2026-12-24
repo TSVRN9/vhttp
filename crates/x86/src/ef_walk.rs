@@ -53,8 +53,8 @@ pub enum Sort { Fuel, Block, Panic, Lost, Back, End, Gives }
 #[derive(Clone, Copy)]
 pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
 
-/// How many nodes may still be looked at, and where the walk refused.
-pub struct Lg { pub left: u64, pub why: Vec<Why> }
+/// How many nodes may still be looked at, and where the walk refused. `at`, if `keep`: what was known at the last refused block.
+pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt)> }
 
 fn say(lg: &mut Lg, m: &MS, st: &SSt, sort: Sort) {
     let n = st.frs.len();
@@ -414,7 +414,11 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     let st2 = st_copy(&st);
     let ghost gs = st2;
     proof { reveal(z_ok); lemma_like_in(a0.ns@, st, st2); }
-    let (ws, die) = match block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => { say(lg, m, &st, Sort::Block); return false; } };
+    let (ws, die) = match block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => {
+        say(lg, m, &st, Sort::Block);
+        if lg.keep { lg.at = Some((Arena { ns: a.ns.clone() }, facts.clone(), st)); }
+        return false;
+    } };
     let ghost a1 = *a;
     if die && !at_stop(&z.t.dies, m.pc) { say(lg, m, &st, Sort::Panic); return false; }
     proof { if die { assert(crate::ef_die::panics(*z.img, m.pc)) by { reveal(tb_ok); } } }

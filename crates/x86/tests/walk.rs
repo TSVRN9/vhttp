@@ -36,13 +36,14 @@ fn functions_without_calls() {
         let ds = dies(&img, &ss);
         eprintln!("{} entries of the panic code", ds.len());
         let (mut ok, mut why, mut n) = (0, BTreeMap::<String, Vec<String>>::new(), 0);
-        let only = std::env::var("ONLY").ok();
+        let (only, all) = (std::env::var("ONLY").ok(), std::env::var("ALL").is_ok());
+        let r = Tables { rd: rd.clone(), k: known::again(&k) };
         for s in &ss {
             if only.as_ref().is_some_and(|o| !s.name.contains(o.as_str())) { continue; }
             let is = dis(&bytes(&img, s.at, s.size), s.at);
             use x86::isa::{Instr, Target};
             let far = |t: u64| t < s.at || t >= s.at + s.size;
-            if is.iter().any(|(p, i)| match i {
+            if !all && is.iter().any(|(p, i)| match i {
                 Instr::Call { t: Target::Direct(t) } | Instr::Jmp { t: Target::Direct(t) } => (far(*t) || t <= p) && !ds.contains(t),
                 Instr::Call { .. } | Instr::Jmp { .. } => true,
                 Instr::Jcc { t, .. } => far(*t) || t <= p,
@@ -52,7 +53,7 @@ fn functions_without_calls() {
             let (mut u, cut) = match row(&z, &img, s, 0) { Ok(x) => x, Err(e) => { why.entry(e.into()).or_default().push(s.name.clone()); continue } };
             u.g.stops = ds.clone();
             let t = match table(z, Tables { rd: rd.clone(), k: known::again(&k) }, &img, vec![u], vec![], vec![cut], ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
-            let mut lg = Lg { left: 0, why: vec![] };
+            let mut lg = Lg { left: 0, why: vec![], keep: true, at: None };
             if walk_all(&t, 5_000, 20_000, &mut lg) { ok += 1; } else {
                 let w = last(&lg).map_or("no reason".into(), |w| format!("{} at block {} of {}", sort(w.sort), w.bb, w.inst));
                 if let (true, Some(w)) = (std::env::var("SHOW").is_ok(), last(&lg)) {
@@ -63,13 +64,35 @@ fn functions_without_calls() {
                     eprintln!("    {:?}", k.terminator.kind);
                 }
                 if only.is_some() { eprintln!("{} {:?}", s.name, lg.why.iter().map(|w| format!("{:x} {} {} {}", w.pc, w.inst, w.bb, sort(w.sort))).collect::<Vec<_>>()); }
-                why.entry(w.split(" at").next().unwrap().into()).or_default().push(format!("{w}, {}", s.name));
+                if let (true, Some(l), Some((mut a, f, st))) = (all, last(&lg).copied(), lg.at.take()) {
+                    let i = is.iter().find(|x| x.0 == l.pc).map(|x| x.1);
+                    let mach = match i { Some(Instr::Call { .. }) => "call", Some(Instr::Jmp { .. }) => "jump", Some(Instr::Jcc { .. }) => "branch", Some(Instr::Ret) => "ret", _ => "step" };
+                    let w = if matches!(l.sort, Sort::Block) { refused(&r, &mut a, &t.c, f, st) } else { sort(l.sort).into() };
+                    why.entry(format!("{mach} / {w}")).or_default().push(format!("{:x} {} {} {}", l.pc, l.inst, l.bb, s.name));
+                } else { why.entry(w.split(" at").next().unwrap().into()).or_default().push(format!("{w}, {}", s.name)); }
             }
             z = t.c;
         }
         eprintln!("{ok} of {n}");
-        for (w, v) in &why { eprintln!("  {} {w}: {:#?}", v.len(), &v[..v.len().min(40)]); }
+        let mut why: Vec<_> = why.into_iter().collect();
+        why.sort_by_key(|x| std::cmp::Reverse(x.1.len()));
+        for (w, v) in &why { eprintln!("  {} {w}: {:#?}", v.len(), &v[..v.len().min(if all { 3 } else { 40 })]); }
     }).unwrap().join().unwrap();
+}
+
+/// The statement of the block that is refused, in short.
+fn refused(r: &Tables, a: &mut x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, mut f: Vec<x86::tv_term::Fact>, mut st: x86::ef_state::SSt) -> String {
+    let (i, b) = st.frs.last().map(|x| (x.inst, x.bb)).unwrap();
+    let bd = z_body(c.m, i);
+    let short = |s: String| { let s = s.replace("Place ", "").replace("Constant(ConstOperand", "K("); s.split("local:").next().unwrap().split("ty: ").next().unwrap().chars().take(70).collect::<String>() };
+    for k in &bd.blocks[b].statements {
+        match x86::ef_block::stmt_x(r, a, c, bd, &f, st, &k.kind) {
+            Some((f1, s1)) => { f = f1; st = s1; }
+            None => return match &k.kind { ctmir::mir::StatementKind::Assign(_, rv) => short(format!("{rv:?}")), k => short(format!("{k:?}")) },
+        }
+    }
+    if x86::ef_block::term_x(r, a, c, bd, &f, &st, &bd.blocks[b].terminator.kind).is_none() { return format!("T {}", format!("{:?}", bd.blocks[b].terminator.kind).split([' ', '{', '(']).next().unwrap()); }
+    "nothing".into()
 }
 
 fn z_body(m: &ctmir::mir::MirCrate, i: usize) -> &ctmir::mir::Body { m.insts[i].body.as_ref().unwrap() }

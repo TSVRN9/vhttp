@@ -408,7 +408,7 @@ fn storage_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact
 }
 
 /// **One statement.** `SetDiscriminant` and `CopyNonOverlapping` are refused.
-fn stmt_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt, k: &StatementKind) -> (r: Option<(Vec<Fact>, SSt)>)
+pub fn stmt_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt, k: &StatementKind) -> (r: Option<(Vec<Fact>, SSt)>)
     requires old(a).wf(), cx_ok(*c), rd.ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, st),
     ensures final(a).wf(), ext(*old(a), *final(a)), st_done(rd, *c, *bd, *k, old(a).ns@, fs@, st, *final(a), r),
 {
@@ -585,7 +585,7 @@ fn drop_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, 
 }
 
 /// **The terminator.** The return of the piece's first activation is no step of its own (`ret_block_x`, for `ef_ret`): `end_ret` refuses it.
-fn term_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, t: &TerminatorKind) -> (r: Option<(Vec<Mw>, bool)>)
+pub fn term_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, t: &TerminatorKind) -> (r: Option<(Vec<Mw>, bool)>)
     requires old(a).wf(), cx_ok(*c), rd.ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
     ensures final(a).wf(), ext(*old(a), *final(a)), tm_done(rd, *c, *bd, *t, old(a).ns@, fs@, *st, *final(a), r),
 {

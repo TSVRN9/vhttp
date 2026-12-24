@@ -2,7 +2,7 @@
 //! and `walk_all` check what it proposes, and a wrong row is refused.
 use ctmir::json::Json;
 use ctmir::mir::*;
-use ctmir::sem_eff_xt::{x_layout, x_szal, Cx};
+use ctmir::sem_eff_xt::{x_layout, x_prim, x_szal, Cx};
 use std::collections::BTreeMap;
 use x86::ef_act::*;
 use x86::ef_cut::Stop;
@@ -29,7 +29,7 @@ pub fn syms(m: &MirCrate, text: &str) -> Vec<Sym> {
 pub fn bytes(img: &Image, at: u64, n: u64) -> Vec<u8> {
     let g = img.segs.iter().find(|g| g.x && g.vaddr <= at && at - g.vaddr < g.data.len() as u64).unwrap();
     let o = (at - g.vaddr) as usize;
-    g.data[o..o + n as usize].to_vec()
+    g.data[o..g.data.len().min(o + n as usize)].to_vec()
 }
 
 /// The instructions of `code`, with their addresses.
@@ -128,7 +128,8 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     let mut a = Arena { ns: vec![] };
     let mut g: Vec<usize> = (0..16).map(|r| var(&mut a, V_GPR + r)).collect();
     g[4] = var(&mut a, V_RSP);
-    let (mut locs, mut obs) = (vec![], vec![]);
+    // a caller extends a `bool` to 32 bits (rustc's `arg_attrs_for_rust_scalar`: no other type)
+    let (mut locs, mut obs, mut facts) = (vec![], vec![], vec![]);
     for (k, l) in b.locals.iter().enumerate() {
         let z = x_szal(c, l.ty).ok_or("a local's size")?.0;
         let mut cs = vec![Ck { n: z, k: CK::Un }];
@@ -136,7 +137,10 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
             let (mut v, mut o) = (vec![], 0);
             for bs in travel(c, l.ty).ok_or("an argument")?.ok_or("an argument in memory")? {
                 let t = var(&mut a, V_GPR + *ARGS.get(r).ok_or("an argument on the stack")?);
-                r += 1;
+                if matches!(x_prim(c, l.ty), Some(ctcore::syntax::IntTy::Bool)) {
+                    let (l, z) = (intern(&mut a, Node::Low(4, t)), konst(&mut a, 2));
+                    facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, l, z)), v: 1 });
+                }
                 for b in &bs {
                     if b.off > o { v.push(Ck { n: b.off - o, k: CK::Un }); }
                     let s = if bs.len() > 1 && b.off % 8 > 0 { let k = konst(&mut a, 8 * (b.off % 8) as u64); intern(&mut a, Node::Bin(Op::Shr, t, k)) } else { t };
@@ -153,7 +157,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     let n = obs.len();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.at, log: vec![], x: vec![], hs: vec![] };
     let st = SSt { frs: vec![SFr { inst, bb: 0, locs, out: true, dest: None, next: None }], obs, log: vec![], mark: (1, n) };
-    Ok((u, Stop { f, a, facts: vec![], m, st, nv: 0 }))
+    Ok((u, Stop { f, a, facts, m, st, nv: 0 }))
 }
 
 /// The entries of the panic code, each after those that its runs end in.

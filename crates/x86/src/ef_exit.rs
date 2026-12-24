@@ -23,6 +23,8 @@ use crate::tv_words::offset;
 use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
 
+use crate::tv_mx::eq_under;
+
 verus! {
 
 // ---- a part of the result ----
@@ -175,9 +177,11 @@ fn part_same(a: &mut Arena, bs: &Vec<usize>, r: &Rp, fs: &Vec<Fact>, m: &MS, t: 
     proof { lemma_ext_val(a0, a1, rho0(), t); }
     let y = low(a, n, t);
     proof { lemma_ext_trans(a0, a1, *a); lemma_ext_val(a1, *a, rho0(), x); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
-    let b = one_val(a, fs, x, y);
+    let ghost a2 = *a;
+    let b = eq_under(a, fs, x, y);
     proof {
-        if b { lemma_part_same(a0, a1, *a, *r, fs@, *m, t, x, y); }
+        lemma_ext_trans(a0, a2, *a);
+        if b { lemma_part_same(a0, a1, a2, *r, fs@, *m, t, x, y); }
     }
     b
 }
