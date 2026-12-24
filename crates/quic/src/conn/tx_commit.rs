@@ -25,7 +25,7 @@ impl Connection {
             final(self).wf(),
             final(self).sent_kept(*old(self), k),
             final(self).seen_kept(*old(self)),
-            final(self).recv(k) == old(self).recv(k),
+            forall|j: PacketKind| #[trigger] final(self).recv(j) == old(self).recv(j),
             final(self).sent(k).next_pn_spec() == old(self).sent(k).next_pn_spec() + 1,
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
@@ -64,6 +64,9 @@ impl Connection {
         proof {
             reveal(rs_pend_of);
             Connection::lemma_skip_conn(*old(self), *self, k, (n + 1) as u64);
+            assert forall|j: PacketKind| #[trigger] self.recv(j) == old(self).recv(j) by {
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
             reveal(Connection::sent);
             match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
@@ -82,6 +85,8 @@ impl Connection {
             final(self).sends_kept(*old(self)),
             final(self).seen_kept(*old(self)),
             final(self).recv(k).unreported() == Set::<u64>::empty(),
+            !final(self).recv(k).ack_only_allowed_spec(),
+            forall|j: PacketKind| j != k ==> #[trigger] final(self).recv(j) == old(self).recv(j),
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
             final(self).rs == old(self).rs,
@@ -479,6 +484,7 @@ impl Connection {
         &&& forall|j: PacketKind| o.sent(j).next_pn_spec() <= #[trigger] self.sent(j).next_pn_spec()
         &&& forall|i: int| 0 <= i < s.len() ==> o.packet_built(#[trigger] s[i])
         &&& lone_early(o.complete, s)
+        &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s)
         &&& forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec())
     }
@@ -527,6 +533,10 @@ impl Connection {
         assert forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(Seq::empty(), k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()) by {
             assert(packets_pns(Seq::empty(), k) =~= Seq::<u64>::empty());
+        }
+        assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, Seq::empty()) by {
+            assert(self.recv(k) == o.recv(k));
+            lemma_told_same(o.recv(k), k, Seq::empty());
         }
     }
 
@@ -589,6 +599,10 @@ impl Connection {
             assert(self.sent(j) == c.sent(j));
             assert(o.sent(j).next_pn_spec() <= c.sent(j).next_pn_spec());
         }
+        assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s) by {
+            assert(self.recv(k) == c.recv(k));
+            assert(acks_told(o.recv(k), c.recv(k), k, s));
+        }
     }
 
     /// `p`, numbered from `c`'s space `p.kind`, joins `s` once `self` has taken its number.
@@ -627,12 +641,18 @@ impl Connection {
             forall|j: PacketKind| j != p.kind ==> #[trigger] self.sent(j).next_pn_spec() == c.sent(j).next_pn_spec(),
             forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == c.sent(j).largest_acked_spec(),
             forall|j: PacketKind| #[trigger] self.recv(j).seen() == c.recv(j).seen(),
+            forall|j: PacketKind| #[trigger] acks_told(c.recv(j), self.recv(j), j, seq![p]),
         ensures
             self.built_ok(o, s.push(p)),
     {
         reveal(parts::wf_parts);
         let k = p.kind;
         let s2 = s.push(p);
+        assert forall|j: PacketKind| #[trigger] acks_told(o.recv(j), self.recv(j), j, s2) by {
+            assert(acks_told(o.recv(j), c.recv(j), j, s));
+            assert(acks_told(c.recv(j), self.recv(j), j, seq![p]));
+            lemma_told_push(o.recv(j), c.recv(j), self.recv(j), j, s, p);
+        }
         assert(c.wf_parts());
         assert(o.sent(k).largest_acked_spec() == c.sent(k).largest_acked_spec());
         assert(c.recv(k).seen() == o.recv(k).seen());
@@ -727,6 +747,10 @@ impl Connection {
             pns_built(#[trigger] packets_pns(s2, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()) by {
             lemma_pns_padded(s, i, x, k);
             assert(pns_built(packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()));
+        }
+        assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s2) by {
+            assert(acks_told(o.recv(k), self.recv(k), k, s));
+            lemma_told_padded(o.recv(k), self.recv(k), k, s, s2);
         }
         if has_eliciting_initial(s) {
             let (a, b) = choose|a: int, b: int|
@@ -862,6 +886,10 @@ impl Connection {
         }
         assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_live((#[trigger] d.packets[i]).kind) by {
             assert(o.packet_built(d.packets[i]));
+        }
+        assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, d.packets) by {
+            assert(self.recv(k) == c.recv(k));
+            assert(acks_told(o.recv(k), c.recv(k), k, d.packets));
         }
         c.lemma_built_dcid(o, d);
     }
@@ -1373,6 +1401,7 @@ impl Connection {
             p@.frames.len() >= 1,
             ack_ok(p@.frames, old(self).recv(k)),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
+            !ack_only ==> !only_acks(p@),
         ensures
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
@@ -1385,6 +1414,7 @@ impl Connection {
             p@.frames[0] matches SpecFrame::Ack(a) ==> forall|u: u64|
                 #[trigger] old(self).recv(k).unreported().contains(u) ==> ack_contains(a, u),
             p@.frames[0] is Ack ==> final(self).recv(k).unreported() == Set::<u64>::empty(),
+            forall|j: PacketKind| #[trigger] acks_told(old(self).recv(j), final(self).recv(j), j, seq![p@]),
             ack_only ==> final(self).acks_due() < old(self).acks_due(),
             final(self).tx_timers(*old(self), now),
             Connection::streams_cut(*old(self), *final(self)),
@@ -1412,6 +1442,12 @@ impl Connection {
                 self.lemma_tx_trans(s1, s0, now);
                 Connection::lemma_left_kept(s0, s1);
                 Connection::lemma_tx_frame_trans(s0, s1, *self);
+            }
+        }
+        proof {
+            assert forall|j: PacketKind| #[trigger] acks_told(s0.recv(j), self.recv(j), j, seq![p@]) by {
+                assert(s1.recv(j) == s0.recv(j));
+                lemma_told_one(s0.recv(j), self.recv(j), j, p@);
             }
         }
     }
@@ -1460,6 +1496,7 @@ impl Connection {
         &&& forall|j: PacketKind| #[trigger] c.sent(j).largest_acked_spec()
             == o.sent(j).largest_acked_spec()
         &&& forall|j: PacketKind| #[trigger] c.recv(j).seen() == o.recv(j).seen()
+        &&& forall|j: PacketKind| #[trigger] acks_told(o.recv(j), c.recv(j), j, seq![p])
     }
 
     /// `build_space_packet_b`'s outcome from its two steps', the frames collected (`o` to `m`) and the packet number
@@ -1487,6 +1524,7 @@ impl Connection {
             c.sent(k).next_pn_spec() == p.pn + 1,
             c.seen_kept(m),
             !eliciting ==> c.acks_due() < m.acks_due(),
+            forall|j: PacketKind| #[trigger] acks_told(m.recv(j), c.recv(j), j, seq![p]),
         ensures
             Connection::packet_added(o, c, k, room, can_pad, n, p, eliciting),
     {
@@ -1496,6 +1534,10 @@ impl Connection {
         assert(c.seen_kept(o));
         c.lemma_seen_kept(o);
         Connection::lemma_pns_sent(m, o);
+        m.lemma_tx_kept(o);
+        assert forall|j: PacketKind| #[trigger] acks_told(o.recv(j), c.recv(j), j, seq![p]) by {
+            assert(m.recv(j) == o.recv(j));
+        }
         assert forall|j: PacketKind| #[trigger] m.sent(j) == o.sent(j) by {
             match j {
                 PacketKind::Initial => {},
@@ -1615,6 +1657,12 @@ impl Connection {
         let ghost s1 = *self;
         let ghost c1 = *self;
         assert(min_pn_len(s0.sent(k).next_pn_spec(), s0.sent(k).largest_acked_spec(), p@.pn_len as nat));
+        proof {
+            if eliciting {
+                let i = choose|i: int| 0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]));
+                assert(!(p@.frames[i] is Ack) && !(p@.frames[i] is Padding));
+            }
+        }
         self.commit_space_packet_b(k, &p, ack_only, Ghost(now));
         proof {
             Connection::lemma_stx_cut(c1, *self);

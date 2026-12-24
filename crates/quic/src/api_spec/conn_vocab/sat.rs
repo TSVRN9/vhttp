@@ -2086,6 +2086,7 @@ proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
         n.spaces.sent_i == (SpecPns { next_pn: 1, largest_acked: None }),
         n.spaces.sent_h == o.spaces.sent_h,
         n.spaces.sent_1 == o.spaces.sent_1,
+        n.spaces.recv_i == o.spaces.recv_i && n.spaces.recv_h == o.spaces.recv_h && n.spaces.recv_1 == o.spaces.recv_1,
     ensures
         v_transmit_ok(o, n, sat_ping()),
 {
@@ -2096,6 +2097,12 @@ proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
         super::unfold::lemma_unfold_v_sent(o, k);
         super::unfold::lemma_unfold_v_sent(n, k);
         reveal_with_fuel(crate::conn::packets_pns, 2);
+    }
+    assert forall|k: PacketKind| #[trigger] crate::conn::acks_told(o.v_recv(k), n.v_recv(k), k, s) by {
+        super::unfold::lemma_unfold_v_recv(o, k);
+        super::unfold::lemma_unfold_v_recv(n, k);
+        assert(s[0].frames[0] is Ping);
+        crate::conn::lemma_told_same(o.v_recv(k), k, s);
     }
     reveal_with_fuel(crate::conn::packets_pns, 2);
 }

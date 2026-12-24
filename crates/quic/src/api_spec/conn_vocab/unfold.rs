@@ -1946,6 +1946,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|i: int|
                 0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
             &&& dgram_crypto(d, c.v_tls_out())
+            &&& forall|k: PacketKind| #[trigger] acks_told(o.v_recv(k), c.v_recv(k), k, d.packets)
         }),
 {
 }

@@ -82,6 +82,39 @@ pub proof fn lemma_datagram_drains_rejects(
     }
 }
 
+/// An owed ACK forgotten, no packet of its space having gone out (RFC 9000 §13.2.1): refused.
+pub proof fn lemma_poll_forgets_ack_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, k: PacketKind)
+    requires
+        old.v_recv(k).unreported() != Set::<u64>::empty(),
+        new.v_recv(k).unreported() == Set::<u64>::empty(),
+        forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).kind != k,
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        super::unfold::lemma_unfold_v_transmit_ok(old, new, d);
+        assert(crate::conn::acks_told(old.v_recv(k), new.v_recv(k), k, d.packets));
+        reveal(crate::conn::acks_told);
+    }
+}
+
+/// A packet of nothing but an ACK, though no ack-eliciting packet came since the last one (RFC 9000 §13.2.1): refused.
+pub proof fn lemma_poll_lone_ack_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int)
+    requires
+        0 <= i < d.packets.len(),
+        crate::conn::only_acks(d.packets[i]),
+        !old.v_recv(d.packets[i].kind).ack_only_allowed_spec(),
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        super::unfold::lemma_unfold_v_transmit_ok(old, new, d);
+        let k = d.packets[i].kind;
+        assert(crate::conn::acks_told(old.v_recv(k), new.v_recv(k), k, d.packets));
+        reveal(crate::conn::acks_told);
+    }
+}
+
 /// The peer's CONNECTION_CLOSE ends the connection without draining it (RFC 9000 §10.2.2): refused.
 pub proof fn lemma_datagram_close_undrained_rejects(
     old: SpecConn,

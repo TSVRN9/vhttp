@@ -343,6 +343,12 @@ impl Connection {
                 v.frames[i] is PathResponse) by {
                     assert(i == 0);
                 }
+                assert forall|m: PacketKind| #[trigger] acks_told(c.recv(m), self.recv(m), m, seq![v]) by {
+                    match m { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    assert(self.recv(m) == c.recv(m));
+                    assert(v.frames[0] is ConnectionClose);
+                    lemma_told_one(c.recv(m), self.recv(m), m, v);
+                }
                 self.lemma_built_push(c, o, s.take(j as int), v);
                 assert(s.take(j as int + 1) =~= s.take(j as int).push(v));
                 assert forall|i: int| j + 1 <= i < s.len() implies self.sent(#[trigger] spaces@[i]).next_pn_spec()

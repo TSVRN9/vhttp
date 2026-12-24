@@ -466,6 +466,29 @@ impl Connection {
         }
     }
 
+    /// `transmit_ok` from the state after the free rounds back to `poll_transmit`'s argument.
+    proof fn lemma_freed_sent(o: Connection, m: Connection, n: Connection, d: SpecOutDatagram)
+        requires
+            Connection::freed_frame(o, m),
+            writes_kept(o.streams, m.streams),
+            transmit_ok(m, n, d),
+            m.tx_open() ==> n.tx_open(),
+            forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k),
+        ensures
+            transmit_ok(o, n, d),
+    {
+        lemma_datagram_written(o.streams, m.streams, d);
+        assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), n.recv(k), k, d.packets) by {
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            assert(m.recv(k) == o.recv(k));
+            assert(acks_told(m.recv(k), n.recv(k), k, d.packets));
+        }
+        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt
+            && n.tx_open()) by {
+            assert(m.live(d.packets[i].kind) == o.live(d.packets[i].kind));
+        }
+    }
+
     /// `poll_transmit`'s postcondition, from the state after its free rounds back to its argument: a free round moves
     /// nothing the transmit relation reads but `rs`, the streams (quietly) and the pump's report targets.
     pub(super) proof fn lemma_freed_tx(o: Connection, m: Connection, n: Connection, now: u64, r: Option<OutDatagram>)
@@ -493,13 +516,7 @@ impl Connection {
         assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         if let Some(d) = r {
-            lemma_datagram_written(o.streams, m.streams, d@);
-            assert(m.tx_open() ==> n.tx_open());
-            assert forall|i: int| 0 <= i < d@.packets.len() implies o.tx_live((#[trigger] d@.packets[i]).kind) || (
-            d@.packets[i].kind is OneRtt && n.tx_open()) by {
-                assert(m.live(d@.packets[i].kind) == o.live(d@.packets[i].kind));
-            }
-            assert(transmit_ok(o, n, d@));
+            Connection::lemma_freed_sent(o, m, n, d@);
             assert(n.responses_echoed(o, d@));
             assert(o.challenges_recorded(d@));
             assert(o.phase_spec() is Closing ==> only_close(d@) && n.close_sent(o, out_datagram_len(d@)));

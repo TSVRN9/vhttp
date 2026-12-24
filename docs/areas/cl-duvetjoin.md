@@ -24,7 +24,8 @@ merge would have given one commit that does not build until the end.)
 | `sent_within`, `credit_ok` (§4.1, §4.6 over the run, when each datagram was sent) | carry | new **(to do)** |
 | `resets_exact`, `unblocked` (§3.3, §4.5, §13.3, §19.4) | carry | new **(to do)** |
 | `acks_known`, `acks_after`, `conn_got_in` (§13.1, §13.2.5, §5.1.2) | carry | new. `conn_got_in` follows from `packet_runs` (`grew_by`), so `rx.rs` needs no clause of its own **(to do)** |
-| `acks_told` (§13.2.1), `within_limits` (§4.1) | carry | new **(to do)** |
+| `acks_told` (§13.2.1) | carried | a conjunct of `transmit_ok` (`v_transmit_ok`), so of `poll_transmit`'s step; critics `lemma_poll_forgets_ack_rejects`, `lemma_poll_lone_ack_rejects` |
+| `within_limits` (§4.1) | carry | new, with `sent_within` **(to do)** |
 | first DCID (§7.2) | carried | `v_dcid_unshared`: an Initial or Handshake packet goes to the client's first Source Connection ID. Its own source ID is integration's `packet_drawn` |
 | `solicited` (RFC 8446 §4.2) | integration's | `theorem_run_rfc8446` |
 | TLS's transport parameters at accept | integration's | `lemma_out_wf`, `QuicServerApi::lemma_wf` |

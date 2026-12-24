@@ -599,6 +599,8 @@ impl Connection {
             self.sent(PacketKind::OneRtt).next_pn_spec() == p.pn + 1,
             forall|k: PacketKind| !(k is OneRtt) ==> #[trigger] self.sent(k).next_pn_spec() == o.sent(k).next_pn_spec(),
             self.sent(PacketKind::OneRtt).largest_acked_spec() == o.sent(PacketKind::OneRtt).largest_acked_spec(),
+            p.frames.len() > 0,
+            forall|k: PacketKind| #[trigger] self.recv(k) == o.recv(k),
         ensures
             transmit_ok(o, *self, d),
             same_dcid(d),
@@ -607,6 +609,10 @@ impl Connection {
         reveal(Connection::sent);
         let s = d.packets;
         assert(forall|i: int| 0 <= i < s.len() ==> i == 0 && #[trigger] s[i] == p);
+        assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s) by {
+            assert(!(p.frames[0] is Ack) && !(p.frames[0] is Padding));
+            lemma_told_same(o.recv(k), k, s);
+        }
         assert forall|k: PacketKind| #[trigger] pns_ok(packets_pns(s, k), self.sent(k).next_pn_spec()) by {
             lemma_one_packet(p, k);
         }
@@ -742,6 +748,8 @@ impl Connection {
             d.packets == seq![w],
             w.kind is OneRtt,
             w.pn == s0.sent(PacketKind::OneRtt).next_pn_spec(),
+            w.frames.len() > 0,
+            forall|k: PacketKind| #[trigger] self.recv(k) == s0.recv(k),
             w.frames == path_frames_of(s0.paths.path(d.path)),
             out_packet_wf(w, s0.sent(PacketKind::OneRtt).largest_acked_spec()),
             out_datagram_len(d) <= MAX_DATAGRAM,
@@ -838,6 +846,7 @@ impl Connection {
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
+            forall|j: PacketKind| #[trigger] final(self).recv(j) == old(self).recv(j),
             final(self).lc == old(self).lc,
             final(self).settled(),
             final(self).polled == old(self).polled,
@@ -881,6 +890,10 @@ impl Connection {
         }
         self.commit_datagram(q, d);
         proof {
+            assert forall|j: PacketKind| #[trigger] self.recv(j) == s0.recv(j) by {
+                assert(c1.recv(j) == s0.recv(j));
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
             self.lemma_only_logged(c1);
             assert(self.tx_timers(c1, now));
             self.lemma_tx_trans(c1, s0, now);
@@ -1015,6 +1028,7 @@ impl Connection {
                 reveal(Connection::tx_frame);
             }
         }
+        let ghost s1b = *self;
         self.send_path_packet(&d, now, Tracked(bud));
         proof {
             assert(self.spin == s0.spin) by {
@@ -1023,6 +1037,10 @@ impl Connection {
             Connection::lemma_tx_frame_trans(s0, s1, *self);
             assert(s1.poll_left() == s0.poll_left());
             self.lemma_tx_trans(s1, s0, now);
+            assert forall|k: PacketKind| #[trigger] self.recv(k) == s0.recv(k) by {
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                assert(self.recv(k) == s1b.recv(k));
+            }
             self.lemma_path_sent(o, s0, s1, d@, w);
             self.lemma_path_heard(s0, s1, d@, w, expand, now);
         }

@@ -497,6 +497,10 @@ impl Connection {
             assert(c.recv(j).seen() == o.recv(j).seen());
             match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
+        assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s) by {
+            assert(acks_told(o.recv(k), c.recv(k), k, s));
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
         assert forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec() by {
             assert(self.sent(j) == c.sent(j));
         }
