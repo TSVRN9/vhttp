@@ -362,6 +362,46 @@ pub proof fn lemma_next_params(v: SpecTls, level: Level, data: Seq<u8>, rand: Se
     }
 }
 
+/// The client's transport parameters the events `evs` gave: the last given.
+pub open spec fn params_in(evs: Seq<SpecTlsEvent>) -> Option<Seq<u8>>
+    decreases evs.len(),
+{
+    if evs.len() == 0 {
+        None
+    } else {
+        match evs.last() {
+            SpecTlsEvent::PeerParams(p) => Some(p),
+            _ => params_in(evs.drop_last()),
+        }
+    }
+}
+
+/// Events after others.
+pub proof fn lemma_params_cat(a: Seq<SpecTlsEvent>, b: Seq<SpecTlsEvent>)
+    ensures
+        params_in(a + b) == if params_in(b) is Some { params_in(b) } else { params_in(a) },
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        lemma_params_cat(a, b.drop_last());
+    }
+}
+
+/// The record takes the parameters the events give, and keeps its own if they give none.
+pub proof fn lemma_wire_params(w: SpecHsWire, evs: Seq<SpecTlsEvent>)
+    ensures
+        wire_events(w, evs).peer_tp == if params_in(evs) is Some { params_in(evs) } else { w.peer_tp },
+    decreases evs.len(),
+{
+    if evs.len() > 0 {
+        lemma_wire_params(w, evs.drop_last());
+    }
+}
+
 proof fn lemma_run_inv(v: SpecTls, fs: Seq<SpecTlsFeed>)
     requires
         tls_start(v, v.cfg, v.tp),

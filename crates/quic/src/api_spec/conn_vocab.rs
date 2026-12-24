@@ -305,7 +305,7 @@ impl SpecConn {
     /// handshake's completion been undone. Nor have the peer's transport parameters appeared:
     /// only `on_peer_params` sets them (it ensures `crypto_kept_base`).
     pub closed spec fn v_crypto_kept(&self, o: SpecConn) -> bool {
-        self.v_crypto_kept_g(o, 0) && self.v_pns_same(o)
+        self.v_crypto_kept_g(o, 0) && self.v_pns_same(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept` without the transport-parameters frame.
@@ -328,7 +328,7 @@ impl SpecConn {
     /// not undone, the connection does not reopen, no space comes back, and while open the read
     /// offset of a live Initial or Handshake space other than `skip` stays where it was.
     pub closed spec fn v_crypto_kept_but(&self, o: SpecConn, skip: Option<PacketKind>) -> bool {
-        self.v_crypto_kept_bg(o, skip, 0) && self.v_pns_same(o)
+        self.v_crypto_kept_bg(o, skip, 0) && self.v_pns_same(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
@@ -342,6 +342,7 @@ impl SpecConn {
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn v_crypto_kept_sent(&self, o: SpecConn) -> bool {
         &&& self.v_pns_same(o)
+        &&& self.rx_log == o.rx_log
         &&& self.v_crypto_recv_kept(o, None, 0)
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         &&& self.v_tp_same(o)
@@ -673,6 +674,7 @@ impl SpecConn {
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.v_timers_later(t) ==> self.v_timers_later(t)
         &&& self.v_crypto_same(o)
         &&& self.v_pns_same(o)
+        &&& self.rx_log == o.rx_log
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.v_rx_measure() <= o.v_rx_measure()
