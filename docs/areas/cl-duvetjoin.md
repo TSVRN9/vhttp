@@ -20,12 +20,13 @@ merge would have given one commit that does not build until the end.)
 | `conn_spin_by` (spin bit, §17.4) | carried | a conjunct of `n9_from` (kept by `n9_marks`), of `conn_step_on_datagram` and `conn_step_on_handshake_complete`; the timer and the poll keep the bit (their frames); each 1-RTT packet carries it (`v_dcid_unshared`) |
 | `sends_bounded` (§8.1 over the log) | integration's | the paths' histories: `path_ran`, `paths_sent` |
 | `pns_once` (§12.3 over the log) | integration's | `pns_ok` in `conn_inv` |
-| `grants.rs`, `wf_grants`, `conn_credit_kept` (limits are the folds of the credit frames) | carry | new **(to do)** |
-| `sent_within`, `credit_ok` (§4.1, §4.6 over the run, when each datagram was sent) | carry | new **(to do)** |
-| `resets_exact`, `unblocked` (§3.3, §4.5, §13.3, §19.4) | carry | new **(to do)** |
+| `grants.rs`, `wf_grants`, `conn_credit_kept` (limits are the folds of the credit frames) | carried | `api_spec/grants.rs`, `Streams::lemma_send_limits`. No clause of its own on each op: the credit received and the bytes sent stand in `judges_kept` and `credits_sent`, which every op states already (`grants_kept`), move by `streams_move`, and are tied to the logs by `streams_tied`; critic `lemma_credit_lost_rejects` |
+| `sent_within`, `credit_ok` (§4.1, §4.6 over the run, when each datagram was sent) | carried | `api_spec/credit.rs`: `credit_ok` in `conn_tied`, so in `conn_inv` of every connection; in place of `sent_within`, `streams_tied` says that each STREAM and RESET_STREAM frame of the log is counted (`ends_counted`); critics `lemma_past_credit_rejects`, `lemma_early_send_rejects`, `lemma_stream_past_credit_rejects` |
+| `resets_exact`, `same_code`, `sent_up_to` (§3.3, §4.5, §13.3, §19.4) | integration's | `h3s_resets::resets_ok`: `resets_final`, `resets_held`, `resets_sized`, `tops_held` over the log |
+| `unblocked` (§19.13) | dropped | no MUST stands behind it, and `frame_written` refuses STREAM_DATA_BLOCKED outright |
 | `acks_known`, `acks_after`, `conn_got_in` (§13.1, §13.2.5, §5.1.2) | carry | new. `conn_got_in` follows from `packet_runs` (`grew_by`), so `rx.rs` needs no clause of its own **(to do)** |
 | `acks_told` (§13.2.1) | carried | a conjunct of `transmit_ok` (`v_transmit_ok`), so of `poll_transmit`'s step; critics `lemma_poll_forgets_ack_rejects`, `lemma_poll_lone_ack_rejects` |
-| `within_limits` (§4.1) | carry | new, with `sent_within` **(to do)** |
+| `within_limits` (§4.1), a clause of the poll | dropped | `credit_ok` says it of every datagram of the log |
 | first DCID (§7.2) | carried | `v_dcid_unshared`: an Initial or Handshake packet goes to the client's first Source Connection ID. Its own source ID is integration's `packet_drawn` |
 | `solicited` (RFC 8446 §4.2) | integration's | `theorem_run_rfc8446` |
 | TLS's transport parameters at accept | integration's | `lemma_out_wf`, `QuicServerApi::lemma_wf` |

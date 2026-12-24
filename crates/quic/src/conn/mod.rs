@@ -1288,7 +1288,7 @@ impl Connection {
     }
 
     closed spec fn wf_streams(&self) -> bool {
-        parts::wf_streams(self.streams, self.dead, self.lc, self.local_tp)
+        parts::wf_streams(self.streams, self.dead, self.lc, self.local_tp, self.peer_tp)
     }
 
     closed spec fn wf_ev(&self) -> bool {

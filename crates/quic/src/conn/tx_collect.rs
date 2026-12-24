@@ -50,6 +50,7 @@ proof fn lemma_polled_joined(q: Seq<SpecFrame>, a: Seq<Frame>, b: Seq<Frame>, st
         a.len() <= b.len(),
         p == q + frames_view(b).skip(a.len() as int),
         st is None ==> a.len() == b.len(),
+        st matches Some(s) ==> s.wf(),
         st matches Some(s) ==> forall|i: int| 0 <= i < b.len() - a.len() ==> tx_ok(s, (#[trigger] b.skip(a.len() as int)[i])@),
     ensures
         p.subrange(0, q.len() as int) == q,
@@ -64,6 +65,7 @@ proof fn lemma_polled_joined(q: Seq<SpecFrame>, a: Seq<Frame>, b: Seq<Frame>, st
             assert(p[i] == q[i]);
         } else if let Some(s) = st {
             assert(tx_ok(s, (b.skip(a.len() as int)[i - q.len()])@));
+            crate::streams::lemma_end_counted(s, p[i]);
         }
     }
     assert forall|x: SpecFrame| q.contains(x) implies p.contains(x) by {

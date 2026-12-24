@@ -696,6 +696,7 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         // Neither has sent or received, which ties its judge to its logs.
         assert forall|v: SpecConn| v == z || v == zc implies #[trigger] crate::rfc_conn::conn_tied(v) by {
             crate::rfc_conn::lemma_lawful_new(v);
+            crate::api_spec::credit::lemma_credit_new(v);
             reveal(crate::rfc_conn::ids_logged);
             assert(v.cids.local_cids.sent_spec() =~= crate::conn::ids_of(crate::rfc_conn::log_frames(v.out_log)));
         }
@@ -871,7 +872,9 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
 
 /// What the stream ops' ensures give of the trace's streams.
 pub open spec fn sat_open_streams(w: SatOpen, p: SatOpenParts) -> bool {
-    sat_open_streams_of(w.tp, p)
+    &&& sat_open_streams_of(w.tp, p)
+    // §4: the streams start from the client's transport parameters.
+    &&& grants_from(p.s0.grants_spec(), w.tp_peer@)
 }
 
 /// `sat_open_streams` over the local parameters alone (`sat_open_streams_run`).
@@ -1064,7 +1067,16 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
         judges_kept(p.s3, p.s4),
         judges_kept(p.s4, p.s5),
         judges_kept(p.s5, p.s6),
+        grants_from(p.s0.grants_spec(), w.tp_peer@),
+        grants_from(p.s1.grants_spec(), w.tp_peer@),
+        grants_from(p.s2.grants_spec(), w.tp_peer@),
+        grants_from(p.se.grants_spec(), w.tp_peer@),
+        grants_from(p.s3.grants_spec(), w.tp_peer@),
+        grants_from(p.s4.grants_spec(), w.tp_peer@),
+        grants_from(p.s5.grants_spec(), w.tp_peer@),
+        grants_from(p.s6.grants_spec(), w.tp_peer@),
 {
+    assert(grants_after(p.s0.grants_spec(), sat_frame()) == p.s0.grants_spec());
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0), None);
     lemma_peer_stopped(p.s5, p.s6, 0);
@@ -1151,6 +1163,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         local_tp_ok(tp@),
         z.streams.streams matches Some(s) ==> s.wf() && s.peer_limit(true) == tp.initial_max_streams_bidi
             && s.peer_limit(false) == tp.initial_max_streams_uni,
+        z.streams.streams matches Some(s) ==> (z.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@)),
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
         z.streams.events.len() <= EV_CAP,
         crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat,
@@ -1241,6 +1254,8 @@ proof fn lemma_sat_open_ld(w: SatOpen, p: SatOpenParts)
 proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
     requires
         crate::rfc_conn::conn_tied(o),
+        o.v_phase_spec() is Open,
+        crate::conn::conn_peer_inv(o),
         o.polled.len() == 0,
         o.out_log.len() == 0,
         crate::rfc_conn::levels_fresh(crate::conn::rxq_of(o)),
@@ -1325,13 +1340,14 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_fresh_tied(w.zp);
     lemma_fresh_tied(w.zq);
     lemma_fresh_tied(w.zd);
+    lemma_sat_open_limits(w, p);
+    p.s0.lemma_removed_released();
     lemma_sat_ping_tied(w.zd, w.zy);
     lemma_same_pns_tied(w.zy, w.zo);
     lemma_sat_open_judged(w, p);
     let _ = lemma_dgram_tied(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None);
     lemma_sat_open_app_a(w, p);
     lemma_sat_open_app_b(w, p);
-    lemma_sat_open_limits(w, p);
     lemma_same_pns_tied(w.zs, w.zr);
     crate::conn::lemma_poll_judges(w.zr, w.ze);
     lemma_same_pns_tied(w.zr, w.ze);
@@ -1340,8 +1356,12 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_same_pns_tied(w.zw, w.zt);
     lemma_same_pns_tied(w.zt, w.zu);
     lemma_lawful_new(w.zx);
+    crate::api_spec::credit::lemma_credit_new(w.zx);
     lemma_lawful_same(w.zu, w.zc);
     lemma_lawful_same(w.zu, w.za);
+    assert(w.zu.rx_log.take(w.zu.rx_log.len() as int) =~= w.zu.rx_log);
+    crate::api_spec::credit::lemma_credit_same(w.zu, w.zc);
+    crate::api_spec::credit::lemma_credit_same(w.zu, w.za);
 }
 
 #[verifier::spinoff_prover]

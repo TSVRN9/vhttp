@@ -258,6 +258,7 @@ pub open spec fn credits_sent(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> b
     &&& forall|b: bool| #[trigger] s1.peer_limit(b) == max_streams_after(b, s0.peer_limit(b), fs)
     &&& forall|j: u64| rx_size_same(s0.rx_spec(j), #[trigger] s1.rx_spec(j))
     &&& local_uni_kept(s0, s1)
+    &&& grants_kept(s0, s1)
 }
 
 /// The same largest offset and final size (§4.5).
@@ -267,7 +268,7 @@ pub open spec fn rx_size_same(a: SpecRecv, b: SpecRecv) -> bool {
 
 /// Every limit enforced is the same, and everything else frames are judged by.
 pub open spec fn limits_same(s1: Streams, s2: Streams) -> bool {
-    peer_limits_kept(s1, s2) && rx_judges_kept(s1, s2) && local_uni_kept(s1, s2)
+    peer_limits_kept(s1, s2) && rx_judges_kept(s1, s2) && local_uni_kept(s1, s2) && grants_kept(s1, s2)
 }
 
 /// `credits_sent` for `poll_frames`'s output `out` from index `n` on.
@@ -357,6 +358,7 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
             },
         forall|j: u64| rx_size_same(s1.rx_spec(j), #[trigger] s2.rx_spec(j)),
         local_uni_kept(s1, s2),
+        grants_kept(s1, s2),
     ensures
         credit_tx(s0, s2, n, o.push(f)),
 {

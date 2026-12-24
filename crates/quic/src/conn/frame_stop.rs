@@ -347,6 +347,9 @@ pub open spec fn streams_move(s: Streams, f: SpecFrame, s2: Streams) -> bool {
     &&& forall|j: u64| #[trigger] s2.rx_window(j) == s.rx_window(j)
     &&& crate::streams::local_uni_kept(s, s2)
     &&& crate::streams::stop_resets(s, s2, f, Ok(()))
+    // §4.1, §4.6: a credit frame joins the client's credit, nothing else does, and no byte sent is forgotten.
+    &&& s2.grants_spec() == crate::streams::grants_after(s.grants_spec(), f)
+    &&& crate::streams::ends_up(s, s2)
     &&& s2.wf()
 }
 

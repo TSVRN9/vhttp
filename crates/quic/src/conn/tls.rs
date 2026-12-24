@@ -337,6 +337,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
+            peer_tp_stands(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -400,6 +401,7 @@ impl Connection {
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
             Connection::streams_opened(*old(self), *final(self)),
+            old(self).peer_tp is Some ==> final(self).peer_tp == old(self).peer_tp,
             !(old(self).phase_spec() is Open) ==> final(self).streams == old(self).streams,
     {
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {

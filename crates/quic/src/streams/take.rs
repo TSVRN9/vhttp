@@ -45,6 +45,7 @@ pub open spec fn poll_step(s0: Streams, s1: Streams, e: SpecStreamEvent) -> bool
     &&& peer_limits_kept(s0, s1)
     &&& local_uni_kept(s0, s1)
     &&& inits_kept(s0, s1)
+    &&& grants_kept(s0, s1)
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
@@ -135,6 +136,7 @@ proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
         s0.wf(),
         s2.wf(),
         qs4_kept(s0, s2),
+        grants_kept(s0, s2),
         s2.resets == s0.resets,
         s2.failed == s0.failed,
         s2.measure() <= s0.measure(),
@@ -313,6 +315,7 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
     lemma_take_measure(s0, s1, i, ne, k, enq, stop);
     lemma_part_at(s0, i);
     crate::streams::hist::lemma_tops_swap(s0, s1, i);
+    lemma_grants_update(s0, s1, i, ne);
 }
 
 /// The take's credit fits the connection's limit: what is returned is at most what was counted.
@@ -415,11 +418,13 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
         s2.failed == s1.failed,
         s2.fins == s1.fins,
         qs4_kept(s1, s2),
+        grants_kept(s1, s2),
         s2.measure() == s1.measure(),
         forall|j: u64| #[trigger] s2.is_removed(j) == (s1.is_removed(j) || (j == ne.id && s2.is_removed(ne.id))),
         tx_kept_but(s1, s2, None),
     ensures
         qs4_kept(s0, s2),
+        grants_kept(s0, s2),
         s2.resets == s0.resets,
         s2.failed == s0.failed,
         s2.measure() <= s0.measure(),
@@ -436,6 +441,8 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
         forall|x: u64| #[trigger] s2.is_removed(x) ==> s0.is_removed(x) || s0.is_released(x),
         tx_kept_but(s0, s2, None),
 {
+    assert(s1.ends_spec() == s0.ends_spec() && s1.grants_spec() == s0.grants_spec());
+    lemma_grants_trans(s0, s1, s2);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -767,6 +774,7 @@ pub open spec fn poll_steps(s0: Streams, s1: Streams, q: Seq<SpecStreamEvent>) -
     &&& peer_limits_kept(s0, s1)
     &&& local_uni_kept(s0, s1)
     &&& inits_kept(s0, s1)
+    &&& grants_kept(s0, s1)
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()

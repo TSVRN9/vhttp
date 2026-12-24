@@ -330,6 +330,8 @@ PATHS_STEP = {
 HS_STEP = {
     'accept': ['crate::api_spec::crypto_log::hs_fresh(r)'],
     'on_datagram': ['crate::api_spec::crypto_log::hs_moved_by(old, new, packets)'],
+    # RFC 9000 §4: what we may send starts from the client's transport parameters, which stand once known.
+    'on_peer_params': ['peer_tp_stands(old, new)'],
     'poll_transmit': ['crate::api_spec::crypto_log::hs_same(old, new)'],
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops

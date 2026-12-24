@@ -2134,6 +2134,7 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        peer_tp_stands(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_peer_params(old.view_spec(), new.view_spec(), *tp, now),
 {

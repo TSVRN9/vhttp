@@ -14,6 +14,8 @@ use crate::recv_stream::{counted, credit_before, largest_received_offset, lemma_
 #[cfg(verus_keep_ghost)]
 use crate::stream_id::{peer_id_allowed, MAX_OWN_UNI};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::grants::credits;
+#[cfg(verus_keep_ghost)]
 use crate::streams::*;
 #[allow(unused_imports)]
 use crate::tp::SpecTp;
@@ -153,6 +155,9 @@ pub open spec fn streams_tied(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     &&& forall|j: u64| j % 2 == 0 ==> #[trigger] t.rx_spec(j).limit == stream_limit(p, s, j)
     &&& forall|b: bool| #[trigger] t.peer_limit(b) == streams_limit(p, s, b)
     &&& own_seen_made(s, t)
+    // What we may send: the client's credit is of the frames received, and every byte sent is counted against it.
+    &&& t.grants_spec().fs == credits(g)
+    &&& ends_counted(t, s)
 }
 
 /// `stream_stop` is the RFC's: it stops only for `stream_may`'s reasons, with their code, and for each of `stream_must`'s.
@@ -269,6 +274,16 @@ proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
     }
 }
 
+/// Streams that lost a credit frame of `g`, or noted one that did not come, are refused.
+pub proof fn lemma_credit_lost_rejects(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t: Streams)
+    requires
+        t.grants_spec().fs != credits(g),
+    ensures
+        !streams_tied(p, g, s, t),
+{
+    reveal(streams_tied);
+}
+
 /// Streams just made for the transport parameters `p`: nothing received, nothing sent.
 pub proof fn lemma_tied_new(p: SpecTp, t: Streams)
     requires
@@ -278,10 +293,12 @@ pub proof fn lemma_tied_new(p: SpecTp, t: Streams)
         t.conn_recv_spec().limit_spec() == p.initial_max_data,
         t.peer_limit(true) == p.initial_max_streams_bidi,
         t.peer_limit(false) == p.initial_max_streams_uni,
+        t.grants_spec().fs.len() == 0,
     ensures
         streams_tied(p, Seq::empty(), Seq::empty(), t),
 {
     reveal(streams_tied);
+    assert(t.grants_spec().fs =~= credits(Seq::empty()));
     lemma_credit_none(t);
 }
 
@@ -320,6 +337,7 @@ pub proof fn lemma_tied_frame(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     t.ids_spec().lemma_wf();
     t2.ids_spec().lemma_wf();
     assert(own_seen_made(s, t2));
+    lemma_ends_kept(t, t2, s);
 }
 
 /// A frame of another layer changes nothing.
@@ -350,6 +368,7 @@ pub proof fn lemma_tied_kept(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
         assert(rx_judges_same(t.rx_spec(j), t2.rx_spec(j)));
     }
     lemma_same_credit(t, t2);
+    lemma_ends_kept(t, t2, s);
     assert forall|j: u64| (counted(#[trigger] t2.rx_spec(j)), t2.rx_spec(j).final_size) == got(g, j) by {
         assert(rx_judges_same(t.rx_spec(j), t2.rx_spec(j)));
     }
@@ -414,10 +433,18 @@ pub proof fn lemma_tied_plain(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     } else {
         let a = fs.drop_last();
         lemma_tied_plain(p, g, s, t, a);
+        reveal(end_counted);
         reveal(streams_tied);
         assert((s + fs).drop_last() =~= s + a);
         assert((s + fs).last() == fs.last());
         assert(!is_stream_layer_frame(fs[fs.len() - 1]));
+        assert(ends_counted(t, s + fs)) by {
+            assert forall|i: int| 0 <= i < (s + fs).len() implies end_counted(t, #[trigger] (s + fs)[i]) by {
+                if i < (s + a).len() {
+                    assert((s + fs)[i] == (s + a)[i]);
+                }
+            }
+        }
         assert(own_seen_made(s + fs, t)) by {
             assert forall|i: int| 0 <= i < (s + fs).len() implies match frame_opens(#[trigger] (s + fs)[i]) {
                 Some(j) => j % 4 == 3 ==> j / 4 < t.ids_spec().local_uni_spec().used_spec(),
@@ -438,6 +465,7 @@ pub proof fn lemma_tied_sent(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
         t2.wf(),
         credits_sent(t, t2, fs),
         own_seen_made(fs, t2),
+        ends_counted(t2, fs),
     ensures
         streams_tied(p, g, s + fs, t2),
 {
@@ -445,6 +473,14 @@ pub proof fn lemma_tied_sent(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
     reveal(credits_sent);
     lemma_same_credit(t, t2);
     let s2 = s + fs;
+    lemma_ends_kept(t, t2, s);
+    assert forall|i: int| 0 <= i < s2.len() implies end_counted(t2, #[trigger] s2[i]) by {
+        if i < s.len() {
+            assert(s2[i] == s[i]);
+        } else {
+            assert(s2[i] == fs[i - s.len()]);
+        }
+    }
     lemma_after_cat(p.initial_max_data, 0, 0, true, s, fs);
     assert forall|j: u64| (counted(#[trigger] t2.rx_spec(j)), t2.rx_spec(j).final_size) == got(g, j) by {
         assert(rx_size_same(t.rx_spec(j), t2.rx_spec(j)));

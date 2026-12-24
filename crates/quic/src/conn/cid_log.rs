@@ -124,11 +124,17 @@ pub open spec fn reset_inv(v: SpecConn) -> bool {
     }
 }
 
+/// The client's transport parameters, once known, stand: what it lets us send starts from them (RFC 9000 §18.2).
+pub open spec fn peer_tp_stands(o: SpecConn, n: SpecConn) -> bool {
+    o.hs.peer_tp is Some ==> n.hs.peer_tp == o.hs.peer_tp
+}
+
 /// What every connection call keeps of the reset tokens: the static key, our transport parameters (the first CID's token
-/// among them), and that every datagram sent gave its CIDs their tokens (`log_crypto`).
+/// among them) and the client's, and that every datagram sent gave its CIDs their tokens (`log_crypto`).
 pub open spec fn tokens_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.local_cids.reset_key_spec() == o.cids.local_cids.reset_key_spec()
     &&& n.hs.local_tp == o.hs.local_tp
+    &&& peer_tp_stands(o, n)
     &&& n.tls_out.key == o.tls_out.key
     &&& log_crypto(o.out_log, o.tls_out) ==> log_crypto(n.out_log, n.tls_out)
 }
@@ -161,6 +167,7 @@ pub proof fn lemma_poll_reset(o: SpecConn, n: SpecConn)
     requires
         n.cids.local_cids == o.cids.local_cids,
         n.hs.local_tp == o.hs.local_tp,
+        peer_tp_stands(o, n),
         n.tls_out == o.tls_out,
         n.out_log == o.out_log,
         n.cids.issued_g == o.cids.issued_g,
@@ -750,6 +757,7 @@ impl Connection {
             c1.out_log() == c0.out_log(),
             c1.written_same(c0),
             c1.local_tp == c0.local_tp,
+            peer_tp_stands(c0.view_spec(), c1.view_spec()),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
     {
@@ -781,6 +789,7 @@ impl Connection {
             c1.out_log() == c0.out_log(),
             c1.written_same(c0),
             c1.local_tp == c0.local_tp,
+            peer_tp_stands(c0.view_spec(), c1.view_spec()),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
             conn_chals_drawn(c0.view_spec(), c1.view_spec(), rand),

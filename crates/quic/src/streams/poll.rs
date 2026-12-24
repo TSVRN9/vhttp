@@ -86,6 +86,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
@@ -840,6 +842,7 @@ impl Streams {
             let cs = &mut self.conn_send;
             poll_stream(&mut p, id, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
             e.send = Some(p);
+            self.ends = Ghost(self.ends@.insert(k, p.sent_end_spec() as nat));
         }
         let ghost ne = e;
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
@@ -1328,6 +1331,7 @@ fn poll_stream_b(
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
         final(cs).wf(),
+        final(p).max_spec() == old(p).max_spec(),
         final(p).reset_spec() == old(p).reset_spec(),
         final(p).fin_written_spec() == old(p).fin_written_spec(),
         final(p).all_written() == old(p).all_written(),
@@ -1380,6 +1384,7 @@ fn poll_stream_b(
                 None => false,
             },
             out_ok(s0, pre, budget, out@, *room),
+            p.max_spec() == p0.max_spec(),
             p.reset_spec() == p0.reset_spec(),
             p.fin_written_spec() == p0.fin_written_spec(),
             p.all_written() == p0.all_written(),
@@ -1487,6 +1492,7 @@ fn poll_chunk_b(
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
         final(cs).wf(),
+        final(p).max_spec() == old(p).max_spec(),
         final(p).reset_spec() == old(p).reset_spec(),
         final(p).fin_written_spec() == old(p).fin_written_spec(),
         final(p).all_written() == old(p).all_written(),
@@ -1598,6 +1604,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
@@ -2546,6 +2554,7 @@ impl Streams {
             let cs = &mut self.conn_send;
             poll_stream_b(&mut p, id, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
             e.send = Some(p);
+            self.ends = Ghost(self.ends@.insert(k, p.sent_end_spec() as nat));
         }
         let ghost ne = e;
         proof {

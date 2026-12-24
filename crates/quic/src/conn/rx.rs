@@ -1136,12 +1136,23 @@ impl Connection {
             }
         };
         proof {
-            lemma_rx_burst(o_rk.rs_view(), self.rs_view(), o_rk.ld_run(), self.ld_run(), path, crate::protect::plains_view(packets@), self.now_spec(),
-                o_rk.peer_ack_tp_spec(), self.rx_rec_req(o_rk, path), self.rx_paths(o_rk, datagram_len as nat, rand@));
-            Connection::lemma_hs_moved(o_rk, *self, path, crate::protect::plains_view(packets@), self.now_spec(),
-                o_rk.peer_ack_tp_spec(), datagram_len as nat, rand@);
+            Connection::lemma_dgram_recs(o_rk, *self, path, crate::protect::plains_view(packets@), datagram_len as nat, rand@);
         }
         r_rk
+    }
+
+    /// What a datagram's recovery events give over the views.
+    #[verifier::spinoff_prover]
+    proof fn lemma_dgram_recs(o: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, len: nat, rand: Seq<u8>)
+        requires
+            Connection::dgram_out(o, c),
+            rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), path, ps, c.now_spec(), o.peer_ack_tp_spec(), c.rx_rec_req(o, path), c.rx_paths(o, len, rand)),
+        ensures
+            rx_burst_step(o.rs_view(), c.rs_view(), c.rx_rec_req(o, path)),
+            crate::api_spec::crypto_log::hs_moved_by(o.view_spec(), c.view_spec(), ps),
+    {
+        lemma_rx_burst(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), path, ps, c.now_spec(), o.peer_ack_tp_spec(), c.rx_rec_req(o, path), c.rx_paths(o, len, rand));
+        Connection::lemma_hs_moved(o, c, path, ps, c.now_spec(), o.peer_ack_tp_spec(), len, rand);
     }
 
     /// What a datagram's frame gives over the views.

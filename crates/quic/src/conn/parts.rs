@@ -96,17 +96,20 @@ pub(crate) open spec fn wf_cidq(
 /// (9b4).
 /// QS-4b (QS4-R3): the streams' MAX_STREAMS windows (`Streams::init_max_streams`, which no op changes) are our
 /// advertised `initial_max_streams_*`, so the limits `on_peer_stream` enforces, never below them
-/// (`Streams::lemma_limit_floor`), are never stricter than what the peer was told (RFC 9000 §4.6).
+/// (`Streams::lemma_limit_floor`), are never stricter than what the peer was told (RFC 9000 §4.6). What we may send
+/// starts from the peer's own (`grants_from`).
 #[verifier::opaque]
 pub(crate) open spec fn wf_streams(
     streams: Option<Streams>,
     dead: Option<DeadStreams>,
     lc: Lifecycle,
     local_tp: TransportParams,
+    peer_tp: Option<TransportParams>,
 ) -> bool {
     &&& streams matches Some(s) ==> s.wf() && !s.failed_spec() && lc.phase_spec() is Open
         && s.init_max_streams(true) == local_tp@.initial_max_streams_bidi
         && s.init_max_streams(false) == local_tp@.initial_max_streams_uni
+        && (peer_tp matches Some(p) && grants_from(s.grants_spec(), p@))
     &&& !(lc.phase_spec() is Open) ==> streams is None
     &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
 }
