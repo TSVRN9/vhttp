@@ -413,7 +413,7 @@ pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCa
 pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& rx_ext(o.log, n.log, d)
     &&& gens_by(o.log, n.log, top_gen(n.kp))
-    &&& n.h3s.conn.v_phase_spec() is Open ==> kp_led(o.kp, n.kp, n.log, d)
+    &&& n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open && kp_led(o.kp, n.kp, n.log, d)
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c))
 }

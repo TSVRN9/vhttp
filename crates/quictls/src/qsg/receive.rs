@@ -282,6 +282,39 @@ proof fn lemma_g_phase(c: SpecConn, o: SpecConn, g: nat)
     lemma_kept_told(c, o, None, g);
 }
 
+/// Nor does a datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_dgram_phase(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>,
+    e: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        quic::api_spec::conn_step::conn_step_on_datagram(c0, c1, path, len, ps, e, now, rand),
+    ensures
+        !(c0.v_phase_spec() is Open) ==> !(c1.v_phase_spec() is Open),
+{
+    assert(c1.v_crypto_kept_g(c0, quic::crypto_count::plains_crypto(ps))) by {
+        reveal(quic::api_spec::conn_step::conn_step_on_datagram);
+    }
+    lemma_g_phase(c1, c0, quic::crypto_count::plains_crypto(ps));
+}
+
+/// Nor does the pipeline's step.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
+    requires
+        quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
+    ensures
+        !(c0.v_phase_spec() is Open) ==> !(c1.v_phase_spec() is Open),
+{
+    hide(quic::protect::rfc_open_datagram);
+    reveal(quic::api_spec::pipe_step::pipe_receive_step);
+    let rx = quic::api_spec::pipe_step::rx_of(c0, keys, d);
+    let c = choose|c: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c, c1);
+    lemma_dgram_phase(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    if rx.reset_tail is Some {
+        lemma_kept_elim(c1, c);
+    }
+}
+
 /// The pipeline's step keeps the glue's parts and bounds TLS's input (D6): every level within `max` more than it may
 /// hold, the loads within theirs, the events' load grown by at most the datagram's bytes.
 #[verifier::spinoff_prover]

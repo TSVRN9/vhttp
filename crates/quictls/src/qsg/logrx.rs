@@ -616,7 +616,7 @@ pub open spec fn logs(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecConn, 
     &&& odcid_of(b) == odcid_of(v.log)
     &&& rx_ext(v.log, b, d)
     &&& gens_by(v.log, b, top_gen(kp))
-    &&& c.v_phase_spec() is Open ==> kp_led(v.kp, kp, b, d)
+    &&& c.v_phase_spec() is Open ==> v.h3s.conn.v_phase_spec() is Open && kp_led(v.kp, kp, b, d)
     &&& taken_same(c, b)
     &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app
         && reason_in(v.h3s.conn.v_out_log(), v.log, b, x))
@@ -1018,6 +1018,7 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
         n.log == o.log,
         n.kp == o.kp,
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         !(o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing),
     ensures
         rx_logged(o, n, d),

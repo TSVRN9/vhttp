@@ -1,0 +1,348 @@
+//! RFC 9001 §6.1, §6.2 over a connection's life: what every `QuicServerApi` step but `transmit` does to the generation of its 1-RTT
+//! keys while it stays open (`kp_went`): nothing, or one update that the client began in the datagram given.
+#![allow(unused_imports)]  // the lemmas are erased in a plain build
+use vstd::prelude::*;
+
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api_spec::qs_acts::*;
+use crate::api_spec::qs_ensures::*;
+use crate::api_spec::qs_held::*;
+use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_step::*;
+use crate::api_spec::qs_taken::*;
+use crate::api_spec::qs_view::*;
+use crate::api_spec::qs_walk::*;
+use crate::glue::TlsCall;
+use h3::message::SpecResponse;
+use quic::api_spec::conn_vocab::*;
+use quic::api_spec::conn_step::*;
+use quic::api_spec::p4d::*;
+use quic::datagram::PathId;
+use quic::h3_server_api::SendError;
+use quic::h3s_event::AppEvent;
+use quic::payload::PacketKind;
+use quic::route::CidUpdate;
+use tls::flight::Level;
+
+verus! {
+
+/// The key phase as RFC 9001 §6 counts it: its generation, the first packet sent in it, and whether the client's update that began it is
+/// yet to be acknowledged. Before the keys are installed, the first with nothing sent.
+pub open spec fn kp_sum(kp: Option<SpecKeyPhase>) -> (nat, Option<u64>, bool) {
+    match kp {
+        Some(k) => (k.gen, k.first_tx, k.unacked_update is Some),
+        None => (0, None, false),
+    }
+}
+
+/// The client's update took `a` to `b`.
+pub open spec fn sum_turned(a: (nat, Option<u64>, bool), b: (nat, Option<u64>, bool)) -> bool {
+    !a.2 && b == (a.0 + 1, None::<u64>, true)
+}
+
+/// From the key phase `a` and the log `la` to `b` and `lb`, by the datagram `d` if any: the generation is the same or the client began the
+/// next in `d`, and each packet taken was under keys no newer; the keys are installed once.
+#[verifier::opaque]
+pub open spec fn kp_went(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>, d: Option<Seq<u8>>) -> bool {
+    &&& log_ext(la, lb)
+    &&& a is None && b is Some ==> !installed(la, Level::OneRtt) && installed(lb, Level::OneRtt)
+    &&& b is Some ==> kp_sum(b) == kp_sum(a) || sum_turned(kp_sum(a), kp_sum(b)) && d is Some && began(lb, d->Some_0, top_gen(b))
+    &&& b is Some || !installed(lb, Level::OneRtt) ==> gens_by(la, lb, top_gen(b))
+}
+
+/// One step after another.
+#[verifier::spinoff_prover]
+pub proof fn lemma_went_trans(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>, c: Option<SpecKeyPhase>,
+    lc: Seq<TlsCall>, d: Option<Seq<u8>>)
+    requires
+        a is Some ==> installed(la, Level::OneRtt),
+        kp_went(a, la, b, lb, d),
+        kp_went(b, lb, c, lc, d),
+    ensures
+        kp_went(a, la, c, lc, d),
+{
+    reveal(kp_went);
+    lemma_ext_trans(la, lb, lc);
+    if installed(la, Level::OneRtt) {
+        lemma_ext_installed(la, lb, Level::OneRtt);
+    }
+    if installed(lb, Level::OneRtt) {
+        lemma_ext_installed(lb, lc, Level::OneRtt);
+    }
+    if b is Some && d is Some && began(lb, d->Some_0, top_gen(b)) {
+        lemma_began_ext(lb, lc, d->Some_0, top_gen(b));
+    }
+    if c is Some || !installed(lc, Level::OneRtt) {
+        assert(top_gen(b) <= top_gen(c));
+        lemma_gens_cat(la, lb, lc, top_gen(b), top_gen(c));
+    }
+}
+
+proof fn lemma_gens_cat(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, t: nat, u: nat)
+    requires
+        gens_by(a, b, t),
+        gens_by(b, c, u),
+        t <= u,
+        log_ext(b, c),
+    ensures
+        gens_by(a, c, u),
+{
+    reveal(gens_by);
+    reveal(log_ext);
+    assert forall|i: int| a.len() <= i < c.len() implies gen_by(#[trigger] c[i], u) by {
+        if i < b.len() {
+            assert(c[i] == b[i]);
+            assert(gen_by(b[i], t));
+        }
+    }
+}
+
+pub proof fn lemma_went_refl(a: Option<SpecKeyPhase>, l: Seq<TlsCall>, d: Option<Seq<u8>>)
+    ensures
+        kp_went(a, l, a, l, d),
+{
+    reveal(kp_went);
+    reveal(gens_by);
+    lemma_ext_refl(l);
+}
+
+/// A step that opens nothing: the keys are kept, forgotten, or installed.
+#[verifier::spinoff_prover]
+proof fn lemma_went_glue(a: SpecQuicServer, b: SpecQuicServer, d: Option<Seq<u8>>)
+    requires
+        qs_kp_glue(a, b),
+    ensures
+        kp_went(a.kp, a.log, b.kp, b.log, d),
+{
+    reveal(kp_went);
+    reveal(gens_by);
+    reveal(no_rx);
+    reveal(log_ext);
+    if a.kp is None && b.kp is Some {
+        reveal(one_rtt_from);
+        reveal(installed);
+    }
+}
+
+/// The packets of `d`.
+#[verifier::spinoff_prover]
+proof fn lemma_went_rx(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
+    requires
+        rx_logged(a, b, d),
+        b.h3s.conn.v_phase_spec() is Open,
+    ensures
+        kp_went(a.kp, a.log, b.kp, b.log, Some(d)),
+{
+    crate::qsg::logrx::lemma_rx_ext(a, b, d);
+    reveal(kp_went);
+    reveal(rx_logged);
+}
+
+/// While it stays open, a step from `a` to `b` given the datagram `d`.
+pub open spec fn updates_by(a: SpecQuicServer, b: SpecQuicServer, d: Option<Seq<u8>>) -> bool {
+    (a.kp is Some ==> installed(a.log, Level::OneRtt)) && b.h3s.conn.v_phase_spec() is Open ==> kp_went(a.kp, a.log, b.kp, b.log, d)
+}
+
+/// After what came before, a step that opens nothing.
+proof fn lemma_went_next(o: SpecQuicServer, a: SpecQuicServer, b: SpecQuicServer, d: Option<Seq<u8>>)
+    requires
+        o.kp is Some ==> installed(o.log, Level::OneRtt),
+        kp_went(o.kp, o.log, a.kp, a.log, d),
+        qs_kp_glue(a, b),
+    ensures
+        kp_went(o.kp, o.log, b.kp, b.log, d),
+{
+    hide(qs_kp_glue);
+    lemma_went_glue(a, b, d);
+    lemma_went_trans(o.kp, o.log, a.kp, a.log, b.kp, b.log, d);
+}
+
+/// After what came before, the packets of `d`.
+proof fn lemma_went_more(o: SpecQuicServer, a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
+    requires
+        o.kp is Some ==> installed(o.log, Level::OneRtt),
+        kp_went(o.kp, o.log, a.kp, a.log, Some(d)),
+        rx_logged(a, b, d),
+        b.h3s.conn.v_phase_spec() is Open,
+    ensures
+        kp_went(o.kp, o.log, b.kp, b.log, Some(d)),
+{
+    lemma_went_rx(a, b, d);
+    lemma_went_trans(o.kp, o.log, a.kp, a.log, b.kp, b.log, Some(d));
+}
+
+/// AEAD_LIMIT_REACHED's close keeps the key phase and the log, and reopens nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_close_open(a: SpecQuicServer, b: SpecQuicServer, now: u64)
+    requires
+        qs_aead_close(a, b, now),
+    ensures
+        b.kp == a.kp,
+        b.log == a.log,
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
+{
+    crate::qsg::kp::lemma_aead_close_kept(a, b, now);
+}
+
+/// After what came before (`o` to `a`), the packets of `d` if `refed`, then a step that opens nothing.
+#[verifier::opaque]
+spec fn part_ok(refed: bool, d: Seq<u8>, a: SpecQuicServer, m: SpecQuicServer, b: SpecQuicServer) -> bool {
+    if refed { rx_logged(a, m, d) && qs_kp_glue(m, b) } else { b == a }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_part(o: SpecQuicServer, refed: bool, d: Seq<u8>, a: SpecQuicServer, m: SpecQuicServer, b: SpecQuicServer)
+    requires
+        o.kp is Some ==> installed(o.log, Level::OneRtt),
+        a.h3s.conn.v_phase_spec() is Open ==> kp_went(o.kp, o.log, a.kp, a.log, Some(d)),
+        part_ok(refed, d, a, m, b),
+    ensures
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && kp_went(o.kp, o.log, b.kp, b.log, Some(d)),
+{
+    hide(qs_kp_glue);
+    reveal(part_ok);
+    if refed && b.h3s.conn.v_phase_spec() is Open {
+        lemma_glue_open(m, b);
+        assert(a.h3s.conn.v_phase_spec() is Open) by {
+            reveal(rx_logged);
+        }
+        lemma_went_more(o, a, m, d);
+        lemma_went_next(o, m, b, Some(d));
+    }
+}
+
+/// The close and what follows it.
+#[verifier::spinoff_prover]
+proof fn lemma_end_part(o: SpecQuicServer, d: Option<Seq<u8>>, a: SpecQuicServer, c: SpecQuicServer, now: u64, b: SpecQuicServer)
+    requires
+        o.kp is Some ==> installed(o.log, Level::OneRtt),
+        a.h3s.conn.v_phase_spec() is Open ==> kp_went(o.kp, o.log, a.kp, a.log, d),
+        c.kp == a.kp && c.log == a.log,
+        c.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
+        qs_kp_glue(c, b),
+    ensures
+        b.h3s.conn.v_phase_spec() is Open ==> kp_went(o.kp, o.log, b.kp, b.log, d),
+{
+    hide(qs_kp_glue);
+    if b.h3s.conn.v_phase_spec() is Open {
+        lemma_glue_open(c, b);
+        lemma_went_next(o, c, b, d);
+    }
+}
+
+/// The conjunct of `qs_kp_glue` on the phase.
+proof fn lemma_glue_open(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        qs_kp_glue(a, b),
+    ensures
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
+{
+}
+
+/// `receive_mid_kp`'s steps that bear on the key phase.
+#[verifier::spinoff_prover]
+proof fn lemma_receive_front(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer) -> (refed: bool)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        rx_logged(old, s1, d),
+        qs_kp_glue(s1, s2),
+        part_ok(refed, d, s2, s2b, s3),
+        qs_aead_close(s3, s3c, now),
+        qs_kp_glue(s3c, new),
+{
+    reveal(part_ok);
+    !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
+}
+
+/// `receive`.
+#[verifier::spinoff_prover]
+proof fn lemma_receive_updates(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        updates_by(old, new, Some(d)),
+{
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let refed = lemma_receive_front(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    if old.kp is Some ==> installed(old.log, Level::OneRtt) {
+        if s1.h3s.conn.v_phase_spec() is Open {
+            lemma_went_rx(old, s1, d);
+        }
+        lemma_end_part(old, Some(d), s1, s1, now, s2);
+        lemma_part(old, refed, d, s2, s2b, s3);
+        lemma_close_open(s3, s3c, now);
+        lemma_end_part(old, Some(d), s3, s3c, now, new);
+    }
+}
+
+/// `pump_mid_kp`'s.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_front(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
+    s3: SpecQuicServer, s3c: SpecQuicServer) -> (refed: bool)
+    requires
+        pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c),
+    ensures
+        refed ==> old.stash is Some,
+        qs_kp_glue(old, s2),
+        part_ok(refed, old.stash->Some_0.0, s2, s2b, s3),
+        s3c.kp == s3.kp && s3c.log == s3.log,
+        s3c.h3s.conn.v_phase_spec() is Open ==> s3.h3s.conn.v_phase_spec() is Open,
+        qs_kp_glue(s3c, new),
+{
+    reveal(part_ok);
+    if pump_refeeds(old, s2) {
+        lemma_close_open(s3, s3c, now);
+    }
+    pump_refeeds(old, s2)
+}
+
+/// `pump_backlog`: the stash's.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_updates(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, p),
+    ensures
+        updates_by(old, new, stashed(old)),
+{
+    reveal(pump_step);
+    let (s2, s2b, s3, s3c) = choose|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
+        #[trigger] pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c);
+    let refed = lemma_pump_front(old, now, r, new, s2, s2b, s3, s3c);
+    let d = stashed(old);
+    if old.kp is Some ==> installed(old.log, Level::OneRtt) {
+        lemma_went_glue(old, s2, d);
+        if refed {
+            lemma_part(old, refed, d->Some_0, s2, s2b, s3);
+        } else {
+            reveal(part_ok);
+        }
+        lemma_end_part(old, d, s3, s3c, now, new);
+    }
+}
+
+/// The datagram kept until the handshake completes.
+pub open spec fn stashed(v: SpecQuicServer) -> Option<Seq<u8>> {
+    match v.stash {
+        Some(s) => Some(s.0),
+        None => None,
+    }
+}
+
+/// The key phase kept, or forgotten with the 1-RTT keys.
+proof fn lemma_kept_updates(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        b.log == a.log,
+        b.kp is None || kp_sum(b.kp) == kp_sum(a.kp) && a.kp is Some,
+    ensures
+        updates_by(a, b, None),
+{
+    reveal(kp_went);
+    reveal(gens_by);
+    lemma_ext_refl(a.log);
+}
+
+} // verus!

@@ -967,6 +967,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     quic::api_spec::conn_rx::lemma_rx_run_refl(c1);
     lemma_ext_refl(old.log);
     crate::api_spec::qs_acts::lemma_no_rx_refl(old.log);
+    crate::qsg::receive::lemma_pipe_phase(c0, seq![None, None, None], d, path, now, r.conn, c1);
     crate::qsg::logrx::lemma_logged_refl(old, s1, d);
     crate::qsg::kp::lemma_frames_refl(c1);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
