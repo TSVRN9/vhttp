@@ -26,7 +26,7 @@ use crate::eff_abi::Lie;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::{heap_base, low, mem_rep, ptr_rep};
 #[cfg(verus_keep_ghost)]
-use crate::rt_al::{al_row, de_row};
+use crate::rt_al::{al_row, fr_a, fr_n, fr_p, fr_row};
 #[cfg(verus_keep_ghost)]
 use crate::rt_re::{enters_at, frame, re_row, restored, ze_row};
 use crate::rt_re::ReTab;
@@ -241,15 +241,15 @@ proof fn lemma_to_none(w: Side, a: Mid, tg: Tgt, rt: Ty)
     assert forall|e: EEnv| !e.strict implies #[trigger] leaf(w.m, e, a.mem, a.io, Leaf::Realloc, tg.g, tg.vs, rt) == LRes::Err(Er::Ub(Uk::Alloc)) by { lemma_is_heap(w.m, e, a.mem, a.io, Leaf::Realloc, tg.g, tg.vs, rt); }
 }
 
-/// **`__rust_dealloc`.**
+/// **`__rust_dealloc`**, or `rt_free` (`d`).
 #[verifier::spinoff_prover]
-pub proof fn thm_does_dealloc(w: Side, we: We, tab: ReTab, sym: u64, b: Bk, v: Vw, pm: Pt, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
+pub proof fn thm_does_dealloc(w: Side, we: We, tab: ReTab, sym: u64, d: bool, b: Bk, v: Vw, pm: Pt, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
-        de_row(we.img, tab, sym), enters_leaf(we, w, 0, b, v, pm), we.heap, we.kn.recs == wrap(we.base + tab.recs), pm.s.rip == wrap(we.base + sym),
-        tg.vs.len() == 3, ptr_in(we, v, tg.vs, 0, pm.s.gpr[7]), num_in(tg.vs, 1, pm.s.gpr[6]), num_in(tg.vs, 2, pm.s.gpr[2]),
+        fr_row(we.img, tab, sym, d), d ==> pm.s.gpr[7] == we.kn.recs, enters_leaf(we, w, 0, b, v, pm), we.heap, we.kn.recs == wrap(we.base + tab.recs), pm.s.rip == wrap(we.base + sym),
+        tg.vs.len() == 3, ptr_in(we, v, tg.vs, 0, fr_p(d, pm.s)), num_in(tg.vs, 1, fr_n(d, pm.s)), num_in(tg.vs, 2, fr_a(d, pm.s)),
     ensures match r { Ok(g) => does(w, we, 0, Leaf::Dealloc, v, pm, tg, rt, g) && g.bs.len() == 0, Err(u) => halts(w, Leaf::Dealloc, pm, tg, rt, u) },
 {
-    hide(de_row);
+    hide(fr_row);
     hide(enters_leaf);
     hide(num_arg);
     hide(ptr_arg);
@@ -270,7 +270,7 @@ pub proof fn thm_does_dealloc(w: Side, we: We, tab: ReTab, sym: u64, b: Bk, v: V
     }
     assert(v.mem == pm.c.mem) by { reveal(enters_leaf); }
     lemma_enters_heap(we, w, tab, 0, sym, b, v, pm);
-    match thm_piece_dealloc(w, we.img, tab, lay_leaf(we, 0, b, pm), a, sym, we.kn, v.l, heap_base() as int, q, tg, rt) {
+    match thm_piece_dealloc(w, we.img, tab, lay_leaf(we, 0, b, pm), a, sym, d, we.kn, v.l, heap_base() as int, q, tg, rt) {
         None => Err(Uk::Alloc),
         Some((m1, h)) => {
             lemma_left(we, w, 0, b, v, pm, m1, v.l, l, tg, rt, seq![], h);

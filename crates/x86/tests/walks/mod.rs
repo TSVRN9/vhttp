@@ -425,7 +425,7 @@ pub fn runtime(img: &Image, ss: &[Sym], nm: &BTreeMap<String, u64>) -> (ReTab, V
     let (ze, ra) = (of("19___rust_alloc_zeroed"), of("14___rust_realloc"));
     let zeroed = Rou::Zeroed { y: x86::rt_re::check_zeroed(img, &re, ze).unwrap(), j: 0 };
     let realloc = Rou::Realloc { y: x86::rt_re::check_realloc(img, &re, ra).unwrap(), j: 0 };
-    (re, vec![(Rou::Alloc { j: 0 }, of("12___rust_alloc")), (Rou::Dealloc, of("14___rust_dealloc")), (zeroed, ze), (realloc, ra), (Rou::Sys { nr: 0, last: 0 }, nm["rt_sys6"]), (Rou::Exit, nm["rt_exit"])])
+    (re, vec![(Rou::Alloc { j: 0 }, of("12___rust_alloc")), (Rou::Dealloc, of("14___rust_dealloc")), (Rou::Free { recs: re.recs }, re.free), (zeroed, ze), (realloc, ra), (Rou::Sys { nr: 0, last: 0 }, nm["rt_sys6"]), (Rou::Exit, nm["rt_exit"])])
 }
 
 /// The call of a routine at the node `h`, and the cut after it, which `Lc::to` is to number.
@@ -439,7 +439,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         (Leaf::Alloc, Rou::Alloc { .. }) => Rou::Alloc { j: log2(6)? },
         (Leaf::AllocZ, Rou::Zeroed { y, .. }) => Rou::Zeroed { y, j: log2(6)? },
         (Leaf::Realloc, Rou::Realloc { y, .. }) => Rou::Realloc { y, j: log2(2)? },
-        (Leaf::Dealloc, r @ Rou::Dealloc) | (Leaf::Exit, r @ Rou::Exit) => r,
+        (Leaf::Dealloc, r @ (Rou::Dealloc | Rou::Free { .. })) | (Leaf::Exit, r @ Rou::Exit) => r,
         (Leaf::Syscall, Rou::Sys { .. }) => Rou::Sys { nr: known(7).ok_or("a system call's number")?, last: m.stk.iter().find(|s| s.off + 8 == k && s.n == 8).ok_or("a system call's last argument")?.t },
         _ => return Err("another routine than MIR's"),
     };
@@ -509,7 +509,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     let c2 = match r {
         Rou::Exit => None,
         _ => {
-            let cs = match r { Rou::Dealloc => vec![], Rou::Sys { .. } => vec![Ck { n: 8, k: CK::Int(g1[0]) }], _ => vec![Ck { n: 8, k: CK::Word(g1[0]) }] };
+            let cs = match r { Rou::Dealloc | Rou::Free { .. } => vec![], Rou::Sys { .. } => vec![Ck { n: 8, k: CK::Int(g1[0]) }], _ => vec![Ck { n: 8, k: CK::Word(g1[0]) }] };
             let s2 = x86::ef_put::put(&mut a2, copy(&s), &d1, &cs, 8 * cs.len()).ok_or("where a leaf's result goes")?;
             Some(x86::ef_term::jump(s2, c.k.ok_or("a leaf that does not return")?).unwrap())
         }

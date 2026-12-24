@@ -59,7 +59,7 @@ use crate::rt_sys::sys6_call;
 #[cfg(verus_keep_ghost)]
 use crate::step::env_ok;
 #[cfg(verus_keep_ghost)]
-use crate::rt_al::{al_row, de_row};
+use crate::rt_al::{al_row, fr_row};
 #[cfg(verus_keep_ghost)]
 use crate::rt_re::{re_row, ze_row};
 use crate::rt_re::ReTab;
@@ -240,23 +240,38 @@ pub proof fn thm_alloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Wen
     lemma_came(w, t, we, inv, g, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d, r);
 }
 
-/// **`__rust_dealloc`.**
+/// The terms of the arguments of `__rust_dealloc`, or (`f`) of `rt_free`, which has the records' address before them.
+pub open spec fn gives(ns: Seq<Node>, fs: Seq<Fact>, a: Seq<SV>, m: MS, f: bool, recs: u64) -> bool {
+    let (p, n, al) = if f { (6int, 2int, 1int) } else { (7int, 6int, 2int) };
+    a.len() == 3 && passes(ns, fs, a[0], true, m.g@[p]) && passes(ns, fs, a[1], false, m.g@[n]) && passes(ns, fs, a[2], false, m.g@[al]) && (f ==> known_as(ns, fs, m.g@[7], recs))
+}
+
+/// In a file for fixed addresses the records are where it says.
+proof fn lemma_at_recs(w: Side, we: We, tab: ReTab, pc: u64, b: Bk, v: Vw, pm: Pt)
+    requires enters_leaf(we, w, 0, b, v, pm), fr_row(we.img, tab, pc, true),
+    ensures wrap(we.base + tab.recs) == tab.recs,
+{
+    reveal(enters_leaf);
+}
+
+/// **`__rust_dealloc`**, or `rt_free` (`f`).
 #[verifier::spinoff_prover]
-pub proof fn thm_dealloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, tab: ReTab, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
+pub proof fn thm_dealloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, tab: ReTab, f: bool, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
     fr: EFr, tg: Tgt, d: Pl)
     requires
-        there(w, t, we, Leaf::Dealloc, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, we.kn.recs == wrap(we.base + tab.recs), de_row(we.img, tab, x.c0.m.pc), x.need == 0,
-        c.args@.len() == 3, passes(ns, fs, c.args@[0], true, m.g@[7]), passes(ns, fs, c.args@[1], false, m.g@[6]), passes(ns, fs, c.args@[2], false, m.g@[2]), x.y.n == 0, x.y.cs.len() == 0,
+        there(w, t, we, Leaf::Dealloc, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, we.kn.recs == wrap(we.base + tab.recs), fr_row(we.img, tab, x.c0.m.pc, f), x.need == 0,
+        gives(ns, fs, c.args@, m, f, tab.recs), x.y.n == 0, x.y.cs.len() == 0,
     ensures goal(w, inv, p, g),
 {
     let pm = amid(p, ch1, mem, fr);
     let (b0, v0) = (b_at(t, x.c0, ns, x.ids, b, v, pm), v_next(v, x.ps));
     lemma_near(w, t, we, inv, g, Leaf::Dealloc, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d);
     thm_there(w, t, we, Leaf::Dealloc, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d);
-    lemma_ptr(we, ns, fs, b.q, v, x.ps, c.args@, tg.vs, 0, m.g@[7]);
-    lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 1, m.g@[6]);
-    lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 2, m.g@[2]);
-    let r = thm_does_dealloc(w, we, tab, x.c0.m.pc, b0, v0, pm, tg, d.ty);
+    lemma_ptr(we, ns, fs, b.q, v, x.ps, c.args@, tg.vs, 0, m.g@[if f { 6 } else { 7 }]);
+    lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 1, m.g@[if f { 2 } else { 6 }]);
+    lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 2, m.g@[if f { 1 } else { 2 }]);
+    if f { lemma_at_recs(w, we, tab, x.c0.m.pc, b0, v0, pm); }
+    let r = thm_does_dealloc(w, we, tab, x.c0.m.pc, f, b0, v0, pm, tg, d.ty);
     assert(x.y.cs =~= Seq::<Ck>::empty());
     lemma_came(w, t, we, inv, g, Leaf::Dealloc, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d, r);
 }

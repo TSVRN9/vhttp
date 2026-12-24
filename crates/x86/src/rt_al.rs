@@ -58,6 +58,17 @@ pub open spec fn al_row(img: Image, t: ReTab, sym: u64) -> bool { tab_ok(img, t)
 /// **`__rust_dealloc`'s code at `sym`.**
 pub open spec fn de_row(img: Image, t: ReTab, sym: u64) -> bool { tab_ok(img, t) && leap(img, 0, sym, 0, seq![], seq![(Rax::Any, de_go(t))]) }
 
+/// A block is given back at `sym`: by `__rust_dealloc`, or, if `d`, by `rt_free` itself, where `__rust_dealloc` was inlined and the file
+/// is for fixed addresses, so that the address of the records is a number.
+pub open spec fn fr_row(img: Image, t: ReTab, sym: u64, d: bool) -> bool { if d { tab_ok(img, t) && img.fixed && sym == t.free } else { de_row(img, t, sym) } }
+
+/// The block, its size and its alignment: `rt_free` has the records before them.
+pub open spec fn fr_p(d: bool, s: MState) -> u64 { if d { s.gpr[6] } else { s.gpr[7] } }
+
+pub open spec fn fr_n(d: bool, s: MState) -> u64 { if d { s.gpr[2] } else { s.gpr[6] } }
+
+pub open spec fn fr_a(d: bool, s: MState) -> u64 { if d { s.gpr[1] } else { s.gpr[2] } }
+
 /// The registers a function gives back are as in `s`.
 pub open spec fn as_saved(s: MState, u: MState) -> bool { u.gpr[3] == s.gpr[3] && u.gpr[5] == s.gpr[5] && forall|j: int| 12 <= j < 16 ==> #[trigger] u.gpr[j] == s.gpr[j] }
 
@@ -151,9 +162,43 @@ pub proof fn thm_al(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym:
     t
 }
 
+/// **`rt_free`** itself, from its entry.
+#[verifier::spinoff_prover]
+proof fn thm_fr(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, hp: u64) -> (t: MState)
+    requires
+        fr_row(img, tab, sym, true), enters_at(img, z, lay, 0, s, sym), hp == wrap(lay.base + tab.recs), calm(s, hp, lay.rsp, 0), s.gpr[7] == hp,
+        req_ok(view(s, hp), Req::Free { ptr: s.gpr[6], size: s.gpr[2], align: s.gpr[1] }),
+    ensures
+        restored(lay, s, t) && state_ok(t) && reaches(z, s, t) && heap_call(s, t, hp, Req::Free { ptr: s.gpr[6], size: s.gpr[2], align: s.gpr[1] }),
+{
+    hide(heap_ok);
+    hide(view);
+    hide(loose);
+    hide(step);
+    hide(req_ok);
+    hide(loaded);
+    hide(heap_call);
+    hide(tab_ok);
+    let t = lemma_heap(img, tab, z, lay, 0, s, hp, AllocFn::Free);
+    lemma_heap_call(AllocFn::Free, s, t);
+    lemma_back(lay, s, s, t);
+    t
+}
+
+/// **A block given back**, either way.
+pub proof fn thm_de(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, hp: u64, d: bool) -> (t: MState)
+    requires
+        fr_row(img, tab, sym, d), enters_at(img, z, lay, 0, s, sym), hp == wrap(lay.base + tab.recs), calm(s, hp, lay.rsp, 0), d ==> s.gpr[7] == hp,
+        req_ok(view(s, hp), Req::Free { ptr: fr_p(d, s), size: fr_n(d, s), align: fr_a(d, s) }),
+    ensures
+        restored(lay, s, t) && state_ok(t) && reaches(z, s, t) && heap_call(s, t, hp, Req::Free { ptr: fr_p(d, s), size: fr_n(d, s), align: fr_a(d, s) }),
+{
+    if d { thm_fr(img, tab, z, lay, s, sym, hp) } else { thm_de_leap(img, tab, z, lay, s, sym, hp) }
+}
+
 /// **`__rust_dealloc`**: from its entry with a live block, the block is given back and the code returns.
 #[verifier::spinoff_prover]
-pub proof fn thm_de(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, hp: u64) -> (t: MState)
+proof fn thm_de_leap(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, hp: u64) -> (t: MState)
     requires
         de_row(img, tab, sym), enters_at(img, z, lay, 0, s, sym), hp == wrap(lay.base + tab.recs), calm(s, hp, lay.rsp, 0),
         req_ok(view(s, hp), Req::Free { ptr: s.gpr[7], size: s.gpr[6], align: s.gpr[2] }),
@@ -214,6 +259,13 @@ pub fn check_dealloc(img: &Image, t: &ReTab, sym: u64) -> (r: bool)
     let offs: Vec<u64> = Vec::new();
     proof { assert(w@[0].1@ =~= de_go(*t)); assert(wants_v(w@) =~= seq![(Rax::Any, de_go(*t))]); assert(offs@ =~= seq![]); }
     check_leap(img, 0, sym, 0, &offs, &stops, &w)
+}
+
+/// `rt_free` is at `sym`.
+pub fn check_free(img: &Image, t: &ReTab, sym: u64) -> (r: bool)
+    ensures r ==> fr_row(*img, *t, sym, true),
+{
+    img.fixed && sym == t.free && tab_ok_x(img, t)
 }
 
 } // verus!

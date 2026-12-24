@@ -236,14 +236,15 @@ fn gives(r: &Tables, a: &x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, f: &Vec
 fn refused(r: &Tables, a: &mut x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, mut f: Vec<x86::tv_term::Fact>, mut st: x86::ef_state::SSt) -> String {
     let (i, b) = st.frs.last().map(|x| (x.inst, x.bb)).unwrap();
     let bd = z_body(c.m, i);
+    let d = std::env::var("DUMP").is_ok();
     let short = |s: String| { let s = s.replace("Place ", "").replace("Constant(ConstOperand", "K("); s.split("local:").next().unwrap().split("ty: ").next().unwrap().chars().take(70).collect::<String>() };
     for k in &bd.blocks[b].statements {
         match x86::ef_block::stmt_x(r, a, c, bd, &f, st, &k.kind) {
             Some((f1, s1)) => { f = f1; st = s1; }
-            None => return match &k.kind { ctmir::mir::StatementKind::Assign(_, rv) => short(format!("{rv:?}")), k => short(format!("{k:?}")) },
+            None => { if d { eprintln!("  mir {i}:{b} {}", tidy(&format!("{:?}", k.kind))); } return match &k.kind { ctmir::mir::StatementKind::Assign(_, rv) => short(format!("{rv:?}")), k => short(format!("{k:?}")) } },
         }
     }
-    if x86::ef_block::term_x(r, a, c, bd, &f, &st, &bd.blocks[b].terminator.kind).is_none() { return format!("T {}", format!("{:?}", bd.blocks[b].terminator.kind).split([' ', '{', '(']).next().unwrap()); }
+    if x86::ef_block::term_x(r, a, c, bd, &f, &st, &bd.blocks[b].terminator.kind).is_none() { if d { eprintln!("  mir {i}:{b} {}", tidy(&format!("{:?}", bd.blocks[b].terminator.kind))); callee(c.m, &bd.blocks[b].terminator.kind); } return format!("T {}", format!("{:?}", bd.blocks[b].terminator.kind).split([' ', '{', '(']).next().unwrap()); }
     "nothing".into()
 }
 
@@ -316,12 +317,16 @@ fn bodies() {
         for s in &bd.blocks[k].statements { eprintln!("  {}", tidy(&format!("{:?}", s.kind))); }
         let t = &bd.blocks[k].terminator.kind;
         eprintln!("  {}", tidy(&format!("{t:?}")));
+        callee(&m, t);
+    }
+}
+
+fn callee(m: &ctmir::mir::MirCrate, t: &ctmir::mir::TerminatorKind) {
         if let ctmir::mir::TerminatorKind::Call { func: ctmir::mir::Operand::Constant(c), .. } = t {
             let ty = m.tys.iter().find(|t| t.id == c.const_.ty).map(|t| format!("{:?}", t.kind)).unwrap_or_default();
             let j = m.calls.iter().find(|r| r.fn_ty == c.const_.ty).and_then(|r| r.resolved).and_then(|r| m.insts.iter().position(|i| i.id == r));
             eprintln!("  calls {} {}", j.map(|j| format!("{j} {} {:?}", String::from_utf8_lossy(&m.insts[j].path), m.insts[j].kind)).unwrap_or_default(), ty.chars().take(300).collect::<String>());
         }
-    }
 }
 
 fn tidy(s: &str) -> String { s.replace("Place ", "").replace("projection: ", "").replace(" { span: ", "{").chars().take(400).collect() }

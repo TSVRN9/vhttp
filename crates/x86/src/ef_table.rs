@@ -44,7 +44,7 @@ use crate::ef_routine_x::Rou;
 #[cfg(verus_keep_ghost)]
 use crate::ef_routine_x::row;
 use crate::mem_img::holds_x;
-use crate::rt_al::{check_alloc, check_dealloc};
+use crate::rt_al::{check_alloc, check_dealloc, check_free};
 use crate::rt_code::{exit_code_x, sys6_code_x};
 use crate::rt_re::{check_realloc, check_zeroed, ReTab};
 #[cfg(verus_keep_ghost)]
@@ -395,6 +395,7 @@ fn row_x(img: &Image, re: &ReTab, r: &Rou, pc: u64) -> (o: bool)
     match r {
         Rou::Alloc { .. } => check_alloc(img, re, pc),
         Rou::Dealloc => check_dealloc(img, re, pc),
+        Rou::Free { recs } => *recs == re.recs && check_free(img, re, pc),
         Rou::Zeroed { y, .. } => match check_zeroed(img, re, pc) { Some(b) => b == *y, None => false },
         Rou::Realloc { y, .. } => match check_realloc(img, re, pc) { Some(b) => b.0 == y.0 && b.1 == y.1 && b.2 == y.2, None => false },
         Rou::Sys { .. } => { let c = sys6_code_x(); holds_x(img, pc, &c) },
@@ -423,6 +424,7 @@ fn one_routine(a: &Rou, b: &Rou) -> (r: bool)
     match (a, b) {
         (Rou::Alloc { .. }, Rou::Alloc { .. }) | (Rou::Dealloc, Rou::Dealloc) | (Rou::Sys { .. }, Rou::Sys { .. }) | (Rou::Exit, Rou::Exit) => true,
         (Rou::Zeroed { y, .. }, Rou::Zeroed { y: z, .. }) => *y == *z,
+        (Rou::Free { recs }, Rou::Free { recs: z }) => *recs == *z,
         (Rou::Realloc { y, .. }, Rou::Realloc { y: z, .. }) => y.0 == z.0 && y.1 == z.1 && y.2 == z.2,
         _ => false,
     }

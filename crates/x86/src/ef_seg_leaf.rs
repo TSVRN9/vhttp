@@ -200,7 +200,7 @@ pub struct Back { pub c1: Stop, pub d1: SPl, pub bs: Vec<usize>, pub ids: Vec<us
 fn res_x(r: Rou, a: usize) -> (v: Vec<Ck>)
     ensures v@ == res_of(r, a),
 {
-    let v = match r { Rou::Dealloc => Vec::new(), Rou::Sys { .. } => vec![Ck { n: 8, k: CK::Int(a) }], _ => vec![Ck { n: 8, k: CK::Word(a) }] };
+    let v = match r { Rou::Dealloc | Rou::Free { .. } => Vec::new(), Rou::Sys { .. } => vec![Ck { n: 8, k: CK::Int(a) }], _ => vec![Ck { n: 8, k: CK::Word(a) }] };
     proof { assert(v@ =~= res_of(r, a)); }
     v
 }

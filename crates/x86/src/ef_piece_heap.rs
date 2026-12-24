@@ -360,12 +360,12 @@ proof fn lemma_blocks(e: EEnv, mem: Mem, q: PV, n: nat, al: nat)
 {
 }
 
-/// **`__rust_dealloc`** of the pointer `q`, which rdi stands for: undefined, or the block is gone on both sides.
+/// **`__rust_dealloc`** of the pointer `q`, which its register stands for: undefined, or the block is gone on both sides.
 #[verifier::spinoff_prover]
-pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid, sym: u64, kn: Known, l: Lie, top: int, q: PV, t: Tgt, rt: Ty) -> (r: Option<(Mid, How)>)
+pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid, sym: u64, d: bool, kn: Known, l: Lie, top: int, q: PV, t: Tgt, rt: Ty) -> (r: Option<(Mid, How)>)
     requires
-        de_row(img, tab, sym), tally(a.ch, a.mem), enters_ef(img, tab, w.z, lay, 0, a.s, sym, kn, a.mem, l, top), ptr_rep(kn, a.mem, l, q, a.s.gpr[7] as nat),
-        t.vs.len() == 3, ptr_at(t.vs, 0, q), num_at(t.vs, 1, a.s.gpr[6] as nat), num_at(t.vs, 2, a.s.gpr[2] as nat),
+        fr_row(img, tab, sym, d), d ==> a.s.gpr[7] == kn.recs, tally(a.ch, a.mem), enters_ef(img, tab, w.z, lay, 0, a.s, sym, kn, a.mem, l, top), ptr_rep(kn, a.mem, l, q, fr_p(d, a.s) as nat),
+        t.vs.len() == 3, ptr_at(t.vs, 0, q), num_at(t.vs, 1, fr_n(d, a.s) as nat), num_at(t.vs, 2, fr_a(d, a.s) as nat),
     ensures
         match r {
             None => undefined(w, a, t, Leaf::Dealloc, rt),
@@ -373,7 +373,7 @@ pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
                 && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu && stirs(kn.recs, true, frame(lay.rsp, 0), a.s, b.s) && stays(a.mem, l, b.mem, l) && b.mem != a.mem,
         },
 {
-    hide(de_row);
+    hide(fr_row);
     hide(mem_rep);
     hide(whole_objs);
     hide(low);
@@ -384,15 +384,15 @@ pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
     hide(num_arg);
     hide(ptr_arg);
     hide(crate::ef_realloc::clear);
-    let (n, al) = (a.s.gpr[6] as nat, a.s.gpr[2] as nat);
+    let (n, al) = (fr_n(d, a.s) as nat, fr_a(d, a.s) as nat);
     match some_block(a.mem, q, n, al) {
         None => {
             lemma_no_block(w, a, t, Leaf::Dealloc, rt, q, n, al, 0);
             None
         },
         Some(_) => {
-            let id = lemma_mir_block(kn, env1(None), a.mem, l, a.s, q, a.s.gpr[7] as nat, n, al);
-            let g = thm_dealloc_run(img, tab, w.z, lay, a.s, sym, kn, a.mem, l, top, id);
+            let id = lemma_mir_block(kn, env1(None), a.mem, l, a.s, q, fr_p(d, a.s) as nat, n, al);
+            let g = thm_dealloc_run(img, tab, w.z, lay, a.s, sym, d, kn, a.mem, l, top, id);
             let b = Mid { ch: a.ch, mem: kill(a.mem, id), io: a.io, s: g, k: a.k };
             lemma_prefix_refl(a.ch.ob);
             lemma_prefix_refl(a.ch.mp);

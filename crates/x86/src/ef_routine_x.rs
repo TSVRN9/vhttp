@@ -35,7 +35,7 @@ use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
 use crate::mem_img::holds;
 #[cfg(verus_keep_ghost)]
-use crate::rt_al::{al_row, de_row};
+use crate::rt_al::{al_row, fr_row};
 #[cfg(verus_keep_ghost)]
 use crate::rt_code::{exit_code, sys6_code};
 #[cfg(verus_keep_ghost)]
@@ -59,11 +59,12 @@ use vstd::prelude::*;
 verus! {
 
 /// The routine, and what the check needs to be told: `j`, that the alignment is 2^j; `nr`, the number of the system call, and `last`, the term of its last argument.
+/// `Free`: `rt_free` itself, where `__rust_dealloc` was inlined; `recs`, the address of the records, which it is given.
 #[derive(Clone, Copy)]
-pub enum Rou { Alloc { j: u32 }, Zeroed { y: u64, j: u32 }, Dealloc, Realloc { y: (u64, u64, u64), j: u32 }, Sys { nr: u64, last: usize }, Exit }
+pub enum Rou { Alloc { j: u32 }, Zeroed { y: u64, j: u32 }, Dealloc, Free { recs: u64 }, Realloc { y: (u64, u64, u64), j: u32 }, Sys { nr: u64, last: usize }, Exit }
 
 pub open spec fn leaf_is(r: Rou) -> Leaf {
-    match r { Rou::Alloc { .. } => Leaf::Alloc, Rou::Zeroed { .. } => Leaf::AllocZ, Rou::Dealloc => Leaf::Dealloc, Rou::Realloc { .. } => Leaf::Realloc, Rou::Sys { .. } => Leaf::Syscall, Rou::Exit => Leaf::Exit }
+    match r { Rou::Alloc { .. } => Leaf::Alloc, Rou::Zeroed { .. } => Leaf::AllocZ, Rou::Dealloc | Rou::Free { .. } => Leaf::Dealloc, Rou::Realloc { .. } => Leaf::Realloc, Rou::Sys { .. } => Leaf::Syscall, Rou::Exit => Leaf::Exit }
 }
 
 /// `r` calls the routine that is the leaf `l`.
@@ -71,7 +72,7 @@ pub fn one_leaf(l: &Leaf, r: &Rou) -> (o: bool)
     ensures o ==> *l == leaf_is(*r),
 {
     match (l, r) {
-        (Leaf::Alloc, Rou::Alloc { .. }) | (Leaf::AllocZ, Rou::Zeroed { .. }) | (Leaf::Dealloc, Rou::Dealloc) | (Leaf::Realloc, Rou::Realloc { .. }) | (Leaf::Syscall, Rou::Sys { .. }) | (Leaf::Exit, Rou::Exit) => true,
+        (Leaf::Alloc, Rou::Alloc { .. }) | (Leaf::AllocZ, Rou::Zeroed { .. }) | (Leaf::Dealloc, Rou::Dealloc) | (Leaf::Dealloc, Rou::Free { .. }) | (Leaf::Realloc, Rou::Realloc { .. }) | (Leaf::Syscall, Rou::Sys { .. }) | (Leaf::Exit, Rou::Exit) => true,
         _ => false,
     }
 }
@@ -79,7 +80,7 @@ pub fn one_leaf(l: &Leaf, r: &Rou) -> (o: bool)
 /// The image has the routine at `pc`.
 pub open spec fn row(img: Image, tab: ReTab, r: Rou, pc: u64) -> bool {
     match r {
-        Rou::Alloc { .. } => al_row(img, tab, pc), Rou::Zeroed { y, .. } => ze_row(img, tab, pc, y), Rou::Dealloc => de_row(img, tab, pc), Rou::Realloc { y, .. } => re_row(img, tab, pc, y),
+        Rou::Alloc { .. } => al_row(img, tab, pc), Rou::Zeroed { y, .. } => ze_row(img, tab, pc, y), Rou::Dealloc => fr_row(img, tab, pc, false), Rou::Free { recs } => fr_row(img, tab, pc, true) && recs == tab.recs, Rou::Realloc { y, .. } => re_row(img, tab, pc, y),
         Rou::Sys { .. } => holds(img, pc, sys6_code()), Rou::Exit => holds(img, pc, exit_code()),
     }
 }
@@ -89,7 +90,7 @@ pub open spec fn need_of(r: Rou) -> u64 { match r { Rou::Zeroed { .. } => 16, Ro
 
 /// The result, from rax's term `a` after the return.
 pub open spec fn res_of(r: Rou, a: usize) -> Seq<Ck> {
-    match r { Rou::Dealloc => seq![], Rou::Sys { .. } => seq![Ck { n: 8, k: CK::Int(a) }], _ => seq![Ck { n: 8, k: CK::Word(a) }] }
+    match r { Rou::Dealloc | Rou::Free { .. } => seq![], Rou::Sys { .. } => seq![Ck { n: 8, k: CK::Int(a) }], _ => seq![Ck { n: 8, k: CK::Word(a) }] }
 }
 
 pub open spec fn aligned(ns: Seq<Node>, fs: Seq<Fact>, x: usize, j: u32) -> bool { j <= 40 && pow2(j as nat) <= u64::MAX && known_as(ns, fs, x, pow2(j as nat) as u64) }
@@ -103,7 +104,8 @@ pub open spec fn rou_ok(ns: Seq<Node>, fs: Seq<Fact>, m: MS, a: Seq<SV>, k: u64,
     let g = m.g@;
     match r {
         Rou::Alloc { j } | Rou::Zeroed { j, .. } => a.len() == 2 && passes(ns, fs, a[0], false, g[7]) && passes(ns, fs, a[1], false, g[6]) && aligned(ns, fs, g[6], j),
-        Rou::Dealloc => a.len() == 3 && passes(ns, fs, a[0], true, g[7]) && passes(ns, fs, a[1], false, g[6]) && passes(ns, fs, a[2], false, g[2]),
+        Rou::Dealloc => gives(ns, fs, a, m, false, 0),
+        Rou::Free { recs } => gives(ns, fs, a, m, true, recs),
         Rou::Realloc { j, .. } => a.len() == 4 && passes(ns, fs, a[0], true, g[7]) && passes(ns, fs, a[1], false, g[6]) && passes(ns, fs, a[2], false, g[2]) && passes(ns, fs, a[3], false, g[1]) && aligned(ns, fs, g[2], j),
         Rou::Sys { nr, last } => k >= 16 && nr != es::nr_exit() && sys_args(ns, fs, m, a, k, nr, last),
         Rou::Exit => k >= 16 && a.len() == 1 && exists|y: usize| is_int(a[0], 4, y) && #[trigger] low_same(ns, fs, g[7], y),
@@ -127,7 +129,8 @@ pub proof fn thm_routine(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: W
     match r {
         Rou::Alloc { j } => { thm_alloc(w, t, we, inv, g, tab, None, j as nat, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
         Rou::Zeroed { y, j } => { thm_alloc(w, t, we, inv, g, tab, Some(y), j as nat, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
-        Rou::Dealloc => { thm_dealloc(w, t, we, inv, g, tab, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
+        Rou::Dealloc => { assert(gives(ns, fs, c.args@, m, false, tab.recs)); thm_dealloc(w, t, we, inv, g, tab, false, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
+        Rou::Free { recs } => { thm_dealloc(w, t, we, inv, g, tab, true, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
         Rou::Realloc { y, j } => { thm_realloc(w, t, we, inv, g, tab, y, j as nat, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
         Rou::Sys { nr, last } => { thm_sys(w, t, we, inv, g, nr, last, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d); },
         Rou::Exit => {
@@ -210,6 +213,7 @@ pub fn rou_x(a: &Arena, fs: &Vec<Fact>, Ghost(stk): Ghost<u64>, m: &MS, args: &V
     match r {
         Rou::Alloc { j } | Rou::Zeroed { j, .. } => args.len() == 2 && passes_x(a, fs, &args[0], false, m.g[7]) && passes_x(a, fs, &args[1], false, m.g[6]) && aligned_x(a, fs, m.g[6], j),
         Rou::Dealloc => args.len() == 3 && passes_x(a, fs, &args[0], true, m.g[7]) && passes_x(a, fs, &args[1], false, m.g[6]) && passes_x(a, fs, &args[2], false, m.g[2]),
+        Rou::Free { recs } => args.len() == 3 && passes_x(a, fs, &args[0], true, m.g[6]) && passes_x(a, fs, &args[1], false, m.g[2]) && passes_x(a, fs, &args[2], false, m.g[1]) && known_x(a, fs, m.g[7], recs),
         Rou::Realloc { j, .. } => args.len() == 4 && passes_x(a, fs, &args[0], true, m.g[7]) && passes_x(a, fs, &args[1], false, m.g[6]) && passes_x(a, fs, &args[2], false, m.g[2])
             && passes_x(a, fs, &args[3], false, m.g[1]) && aligned_x(a, fs, m.g[2], j),
         Rou::Sys { nr, last } => {
