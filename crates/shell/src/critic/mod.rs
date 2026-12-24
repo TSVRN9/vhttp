@@ -9,6 +9,7 @@ pub mod acts;
 pub mod alert;
 pub mod busy;
 pub mod caused;
+pub mod clauses;
 pub mod closed;
 pub mod conns;
 pub mod cost;
