@@ -331,8 +331,9 @@ pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
         ||| exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && !mute(h, cfg, l, a) && (validated(h, a, current_path(h, cfg, l, a))
             || may_go(h, cfg, l, a))
         ||| lost_at(h, cfg, l, a, t)
-        // an acknowledgement goes out within our max_ack_delay, at once before the handshake is confirmed (RFC 9000 §13.2.1)
-        ||| !mute(h, cfg, l, a) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && t == time_of(h, a.take(i)) + if a[i]->Opened_p.kind
+        // an acknowledgement goes out within our max_ack_delay, at once before the handshake is confirmed (RFC 9000 §13.2.1), but
+        // for the amplification limit, which binds it like any other packet (§8.1)
+        ||| may_answer(h, cfg, l, a) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && t == time_of(h, a.take(i)) + if a[i]->Opened_p.kind
             is OneRtt { cfg.params@.max_ack_delay * 1000 } else { 0 }
         // the idle timeout (RFC 9000 §10.1)
         ||| idle_at(h, cfg, l, a, true) == Some(t)

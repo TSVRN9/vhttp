@@ -103,4 +103,22 @@ pub proof fn lemma_stuck_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// MM-101 (fixed), which was too strict: the server had to wake for an acknowledgement that the amplification limit lets it not send, so
+/// one that kept to the limit could not sleep. With nothing else to wait for, it owes no waking now.
+pub proof fn lemma_ack_held_back_unowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
+    requires
+        !ending(h, cfg, l, a),
+        !roomy(h, cfg, l, a, h.len(), current_path(h, cfg, l, a)),
+        !lost_at(h, cfg, l, a, t),
+        idle_at(h, cfg, l, a, true) != Some(t),
+    ensures
+        !due_at(h, cfg, l, a, t),
+{
+    assert(!validated(h, a, current_path(h, cfg, l, a)));
+}
+
 } // verus!
