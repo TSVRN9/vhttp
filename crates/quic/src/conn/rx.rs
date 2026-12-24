@@ -1136,6 +1136,10 @@ impl Connection {
             self.rx_log = Ghost(l);
             proof {
                 assert(*self == (Connection { rx_log: Ghost(l), ..m }));
+                assert(!(o_rk.phase_spec() is Open) ==> l == o_rk.rx_log@) by {
+                    reveal(crate::rfc_conn::conn_rx_logged);
+                    super::bridge::lemma_bridge_phase_spec();
+                }
                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
                 Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@);
             }
@@ -1154,7 +1158,7 @@ impl Connection {
         ensures
             m.wf() ==> c.wf(),
             m.settled() ==> c.settled(),
-            m.crypto_kept(o) ==> c.crypto_kept(o),
+            m.crypto_kept(o) && c.rx_log == m.rx_log ==> c.crypto_kept(o),
             forall|n: nat| #[trigger] m.crypto_kept_g(o, n) ==> c.crypto_kept_g(o, n),
             c.amp_trace(path) == m.amp_trace(path),
             c.ld_run() == m.ld_run(),

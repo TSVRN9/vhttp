@@ -223,6 +223,7 @@ impl Connection {
         &&& self.issued_g == o.issued_g
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
+        &&& self.rx_log == o.rx_log
         &&& self.tls_out == o.tls_out
         &&& self.rs_view() == o.rs_view()
         // COORD-CT121: nothing recorded (`built_sizes` holds across it).

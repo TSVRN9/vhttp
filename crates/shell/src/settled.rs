@@ -40,7 +40,8 @@ verus! {
 
 /// E1, quic's half: connection `q` holds nothing it may send. No probe that fits is owed (RFC 9002 §6.2.4); where a 1-RTT
 /// packet fits, no HANDSHAKE_DONE, connection ID, retirement, reset, stop, credit, or stream bytes the client's credit lets go; no
-/// CRYPTO byte that fits; no challenge or answer to one that fits. Its acknowledgements go by time: `wakes`.
+/// CRYPTO byte that fits; no challenge or answer to one that fits. Its acknowledgements go by time: `wakes`. All of it is of an Open
+/// connection: that a Closing one has sent its CONNECTION_CLOSE is not said (dq-close-sent).
 #[verifier::opaque]
 pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     let c = q.v_conn_spec();

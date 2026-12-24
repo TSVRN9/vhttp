@@ -738,7 +738,7 @@ impl Connection {
     /// handshake's completion been undone. Nor have the peer's transport parameters appeared:
     /// only `on_peer_params` sets them (it ensures `crypto_kept_base`).
     pub closed spec fn crypto_kept(&self, o: Connection) -> bool {
-        self.crypto_kept_g(o, 0) && self.pns_same(o)
+        self.crypto_kept_g(o, 0) && self.pns_same(o) && self.rx_log == o.rx_log
     }
 
     /// Nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
@@ -838,7 +838,7 @@ impl Connection {
     /// not undone, the connection does not reopen, no space comes back, and while open the read
     /// offset of a live Initial or Handshake space other than `skip` stays where it was.
     pub closed spec fn crypto_kept_but(&self, o: Connection, skip: Option<PacketKind>) -> bool {
-        self.crypto_kept_bg(o, skip, 0) && self.pns_same(o)
+        self.crypto_kept_bg(o, skip, 0) && self.pns_same(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept_but`, the positions held growing by at most `g` at each level, and the positions held plus
@@ -883,6 +883,7 @@ impl Connection {
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn crypto_kept_sent(&self, o: Connection) -> bool {
         &&& self.pns_same(o)
+        &&& self.rx_log == o.rx_log
         &&& self.crypto_recv_kept(o, None, 0)
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.tp_same(o)

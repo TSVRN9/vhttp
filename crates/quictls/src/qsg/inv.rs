@@ -551,6 +551,7 @@ pub proof fn lemma_sent_elim(c: SpecConn, o: SpecConn)
     ensures
         c.v_frames_same(o),
         c.v_pns_same(o),
+        c.rx_log == o.rx_log,
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
         forall|p: nat| #[trigger]
@@ -629,6 +630,7 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
     ensures
         c.v_frames_same(o),
         c.v_pns_same(o),
+        c.rx_log == o.rx_log,
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
         forall|p: nat| #[trigger]
@@ -822,6 +824,7 @@ pub proof fn lemma_read_elim(c: SpecConn, o: SpecConn, skip: Option<PacketKind>)
     ensures
         c.v_frames_same(o),
         c.v_pns_same(o),
+        c.rx_log == o.rx_log,
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
         forall|k: PacketKind, p: nat| #[trigger] c.v_crypto_received(k, p) == o.v_crypto_received(k, p),
@@ -967,6 +970,7 @@ pub proof fn lemma_base_elim(c: SpecConn, o: SpecConn)
     ensures
         c.v_frames_same(o),
         c.v_pns_same(o),
+        c.rx_log == o.rx_log,
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
         forall|p: nat| #[trigger]

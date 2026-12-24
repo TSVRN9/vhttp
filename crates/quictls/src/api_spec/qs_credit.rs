@@ -1,0 +1,102 @@
+//! Flow control of what a connection sent (RFC 9000 §4.1, §4.6), over the log of what it took and what TLS was given: quic's
+//! `credit_ok`, which reads the connection's own record of packets and parameters, in the terms of the log.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_acts::got_pkts;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_link::{rx_pkts, taken_same};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_tls::{answers, fold_ok, params_ok, ran_ok, tls_fold};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::tp_told;
+use crate::api_spec::qs_view::SpecQuicServer;
+use crate::glue::*;
+use quic::api_spec::conn_view::{RxPkt, SpecConn};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::credit::{credit_by, credit_ok, no_data, within_credit};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::grants::{on_stream, rfc_high};
+use quic::datagram::{SpecOutDatagram, SpecPlain};
+use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::rfc_conn::{frames_of, log_frames, pkt_frames, rx_of};
+#[cfg(verus_keep_ghost)]
+use quic::tp::rfc_transport_params;
+use tls::api_spec::SpecTls;
+use tls::config::SpecCertChain;
+#[cfg(verus_keep_ghost)]
+use tls::rfc8446_run::params_in;
+
+verus! {
+
+/// The frames of the packets `ps`, in order.
+pub open spec fn plain_frames(ps: Seq<SpecPlain>) -> Seq<SpecFrame>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        Seq::empty()
+    } else {
+        plain_frames(ps.drop_last()) + ps.last().frames
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+//# Senders MUST NOT send data in excess of either limit.
+/// All the datagrams `out` carry is within the credit of the client: what the transport parameters that TLS read in its ClientHello
+/// gave, and the frames of the packets the log took. Without parameters the server can read, they carry no stream's data.
+#[verifier::opaque]
+pub open spec fn log_credit(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, out: Seq<SpecOutDatagram>) -> bool {
+    match params_in(tls_fold(cfg, tp, log).1) {
+        Some(b) => match rfc_transport_params(b, true) {
+            Ok(p) => within_credit(p, plain_frames(got_pkts(log)), log_frames(out)),
+            Err(_) => no_data(log_frames(out)),
+        },
+        None => no_data(log_frames(out)),
+    }
+}
+
+proof fn lemma_rx_plain(l: Seq<RxPkt>)
+    ensures
+        frames_of(rx_of(l)) == plain_frames(l.map_values(|x: RxPkt| x.p)),
+    decreases l.len(),
+{
+    let m = l.map_values(|x: RxPkt| x.p);
+    if l.len() == 0 {
+        assert(frames_of(rx_of(l)) =~= plain_frames(m));
+    } else {
+        let q = l.drop_last();
+        assert(m.drop_last() =~= q.map_values(|x: RxPkt| x.p));
+        lemma_rx_plain(q);
+        assert(frames_of(rx_of(l)) =~= frames_of(rx_of(q)) + l.last().p.frames);
+    }
+}
+
+/// Of a connection as its invariant has it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_log_credit(v: SpecQuicServer)
+    requires
+        credit_ok(v.h3s.conn),
+        taken_same(v.h3s.conn, v.log),
+        ran_ok(v.log, v.tls),
+        tp_told(v.h3s.conn, v.tls),
+    ensures
+        log_credit(v.tls.cfg, v.tls.tp, v.log, v.h3s.conn.v_out_log()),
+{
+    hide(tls_fold);
+    let c = v.h3s.conn;
+    reveal(log_credit);
+    reveal(credit_ok);
+    reveal(taken_same);
+    reveal(ran_ok);
+    assert(fold_ok(v.log, v.tls) && params_ok(v.log, v.tls));
+    lemma_rx_plain(c.rx_log);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
+    let s = log_frames(c.out_log);
+    if no_data(s) {
+        assert(forall|id: u64| !#[trigger] on_stream(s, id));
+    }
+}
+
+} // verus!

@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/kp.rs b/crates/quictls/src/qsg/kp.rs
-index 817cb2497..3c675ebd7 100644
+index 0ee3559e5..ec3fc9657 100644
 --- a/crates/quictls/src/qsg/kp.rs
 +++ b/crates/quictls/src/qsg/kp.rs
-@@ -808,7 +808,6 @@ pub(super) fn forget_pair(k: &mut Option<KeyPair>)
+@@ -810,7 +810,6 @@ pub(super) fn forget_pair(k: &mut Option<KeyPair>)
      no_unwind
  {
      if let Some(p) = k {
