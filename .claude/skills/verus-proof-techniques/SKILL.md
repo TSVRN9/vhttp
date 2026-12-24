@@ -201,6 +201,7 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 74. **An exec fn that ends in a long proof block: the block in a lemma over `v0`, `v1`.** `quictls::qsg::QuicServerG::ev_send` 92% in quick.sh, 87% in dev, 52% after, the lemma (`lemma_ev_sent`) under 25% (dev,
     seed 0). Its `requires` are the called fn's ensures, copied; say also what the first half used and dropped (there `v_live`).
 75. **`hide` of a spec that the body never reaches crashes Verus** ("use of undeclared variable fuel%"), in quick.sh alone: dev.sh passes. After you move a proof out, look at the `hide`s left behind in every fn of the file.
+76. **A satisfiability witness over the line: its states in one lemma, what holds of them in others.** `quictls::api::sat_qs_receive` 7,133,160 on seed 1; `hide`s in its body made it fail (over 150%), as did calling the helper lemmas beside the states' `let`s; with `sat_qs_receive_states` (shapes in the ensures), `_mid` and `_ends`, 29% (dev). A `hide` that makes a fn dearer says the split is in the wrong place. Seeds other than 0 were not measured when this was written.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

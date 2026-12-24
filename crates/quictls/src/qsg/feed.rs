@@ -967,6 +967,53 @@ proof fn lemma_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Se
     reveal(called);
 }
 
+/// The fed count with a read's bytes fits: it stays within the CRYPTO stream received (split from `feed_read` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_read_counted(v0: SpecQuicServer, c: SpecConn, l: Level, max: u64, out: Seq<u8>)
+    requires
+        qsg_core_ok(v0),
+        conn_inv(v0.h3s.conn),
+        conn_inv(c),
+        conn_step_crypto_read(v0.h3s.conn, c, level_kind(l), max, Seq::empty(), out),
+        c.v_crypto_end_spec(level_kind(l)) <= u64::MAX,
+    ensures
+        !(l is OneRtt) ==> v0.v_fed_spec(l) + out.len() <= u64::MAX,
+{
+    let o = v0.h3s.conn;
+    let k = level_kind(l);
+    lemma_read_elim(c, o, Some(k));
+    reveal(qsg_fed_ok);
+    if out.len() > 0 {
+        assert(o.v_phase_spec() is Open);
+        if !o.v_live(k) {
+            assert(v_crypto_drained(o, k));
+        }
+        assert(c.v_crypto_base_spec(k) <= c.v_crypto_end_spec(k));
+    }
+}
+
+/// `feed_read`'s bytes, counted: owed to TLS, and next in the client's stream (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_read_fed(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: u64, out: Seq<u8>)
+    requires
+        qsg_core_ok(v0),
+        level_rank(l) >= level_rank(v0.level),
+        conn_inv(v0.h3s.conn),
+        conn_inv(w.h3s.conn),
+        conn_step_crypto_read(v0.h3s.conn, w.h3s.conn, level_kind(l), max, Seq::empty(), out),
+        w == (SpecQuicServer { h3s: w.h3s, fed_i: w.fed_i, fed_h: w.fed_h, ..v0 }),
+        w.v_fed_spec(Level::Initial) == v0.v_fed_spec(Level::Initial) + (if l is Initial { out.len() } else { 0 }),
+        w.v_fed_spec(Level::Handshake) == v0.v_fed_spec(Level::Handshake) + (if l is Handshake { out.len() } else { 0 }),
+    ensures
+        told_upto(w, l, out, answers(w.log).len() as int),
+        qsg_owed_ok(w, l, out),
+{
+    lemma_tp_kept_same(w.h3s.conn, v0.h3s.conn);
+    lemma_core_read(v0, w, l, out.len());
+    lemma_read_told(v0, w, l, max, out);
+    lemma_rx_read(v0, w, l, max, out);
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// At most `max` of level `l`'s in-order CRYPTO bytes, by move, counted in the fed counts.
     #[verifier::spinoff_prover]
@@ -1022,17 +1069,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         // Bounds the count: what TLS has been handed is the stream up to the read offset.
         let _ = self.s.crypto_end(k, Tracked(b));
         proof {
-            let c = self.view().h3s.conn;
-            let o = v0.h3s.conn;
-            lemma_read_elim(c, o, Some(k));
-            reveal(qsg_fed_ok);
-            if r@.len() > 0 {
-                assert(o.v_phase_spec() is Open);
-                if !o.v_live(k) {
-                    assert(v_crypto_drained(o, k));
-                }
-                assert(c.v_crypto_base_spec(k) <= c.v_crypto_end_spec(k));
-            }
+            lemma_read_counted(v0, self.view().h3s.conn, l, max as u64, r@);
         }
         if r.len() > 0 {
             match l {
@@ -1042,10 +1079,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
         }
         proof {
-            lemma_tp_kept_same(self.view().h3s.conn, v0.h3s.conn);
-            lemma_core_read(v0, self.view(), l, r@.len());
-            lemma_read_told(v0, self.view(), l, max as u64, r@);
-            lemma_rx_read(v0, self.view(), l, max as u64, r@);
+            lemma_read_fed(v0, self.view(), l, max as u64, r@);
         }
         r
     }
