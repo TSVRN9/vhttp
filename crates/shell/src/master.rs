@@ -547,8 +547,8 @@ pub open spec fn dcid_retried(h: Seq<Ev>, at: int) -> Seq<u8> {
     initial_of(ev_data(h[at - 1]))->Some_0.0
 }
 
-/// The datagram `h[at]` is a Retry to the client Initial `h[at - 1]`: back to the address it came from, a connection ID drawn for it, so
-/// that no other Retry and no connection has it but by chance, a token only that address can use, and no more bytes than came (RFC 9000 §8.1).
+/// The datagram `h[at]` is a Retry to the client Initial `h[at - 1]`: back to the address it came from, a connection ID of its
+/// turn's draw, so that no Retry and no connection of another turn has it but by chance, a token only that address can use, and no more bytes than came (RFC 9000 §8.1).
 pub open spec fn retry_made(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
     let d = ev_data(h[at - 1]);
     let from = ev_peer(h[at - 1]);
@@ -639,12 +639,9 @@ pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -
     ||| stateless_reset(h, cfg, ls, at)
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.1
-//# The client MUST use the value from the Source
-//# Connection ID field of the Retry packet in the Destination Connection
-//# ID field of subsequent packets that it sends.
-/// The connection ID that the Retry `h[at]` gives the client names no connection there: the client's next Initial goes to it, and would
-/// be that one's.
+/// The connection ID that the Retry `h[at]` gives the client names no connection there. No sentence of an RFC asks this of a server by
+/// itself; it follows from two: the client has to send its next Initial to that ID (RFC 9000 §17.2.5.1), and a packet to an ID of an
+/// existing connection is that one's (§5.2), so the client could not connect. A server meets it by looking the ID up (`retry_sent`).
 pub open spec fn retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
     forall|c: Seq<u8>, t: Seq<u8>, j: int| #![trigger rfc_retry_packet(scid, c, t, dcid), ls[j]]

@@ -66,12 +66,31 @@ pub proof fn lemma_reset_shows_a_tls_draw_rejects(h: Seq<Ev>, cfg: SpecConfig, l
 
 /// MM-98 (fixed): a Retry gives its client an ID of an earlier draw: one that another Retry gave, or a connection. Two clients then come
 /// back to one ID, and the second is taken for the first.
-pub proof fn lemma_retry_of_an_old_draw_rejects(h: Seq<Ev>, cfg: SpecConfig, at: int)
+pub proof fn lemma_retry_of_an_old_draw_rejects(h: Seq<Ev>, cfg: SpecConfig, at: int, c: Seq<u8>, t: Seq<u8>)
     requires
-        forall|q: int, o: int, c: Seq<u8>| #[trigger] drawn_at(h, at, Use::Id, c, q, o) ==> tick_of(h, q) != tick_of(h, at),
+        ev_data(h[at]) == rfc_retry_packet(initial_of(ev_data(h[at - 1]))->Some_0.1, c, t, dcid_retried(h, at)),
+        c.len() == 8,
+        !drawn_now(h, at, Use::Id, c),
     ensures
         !retry_made(h, cfg, at),
 {
+    let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
+    assert forall|d: Seq<u8>, u: Seq<u8>| d.len() == 8 && ev_data(h[at]) == #[trigger] rfc_retry_packet(scid, d, u, dcid) implies d == c by {
+        lemma_retry_gives(scid, c, t, d, u, dcid);
+    }
+}
+
+/// A Retry packet gives one connection ID.
+proof fn lemma_retry_gives(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: Seq<u8>, od: Seq<u8>)
+    requires
+        c.len() == d.len(),
+        rfc_retry_packet(scid, c, t, od) == rfc_retry_packet(scid, d, u, od),
+    ensures
+        c == d,
+{
+    let n = 7 + scid.len() as int;
+    assert(rfc_retry_packet(scid, c, t, od).subrange(n, n + c.len()) =~= c);
+    assert(rfc_retry_packet(scid, d, u, od).subrange(n, n + d.len()) =~= d);
 }
 
 /// Or one that names a connection there: the client's next Initial would be that one's, which drops it.

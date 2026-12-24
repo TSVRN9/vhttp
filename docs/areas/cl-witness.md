@@ -96,11 +96,13 @@ Open (carryover `cl-witness-audit`):
 - **O1** `received_ok`: a second datagram taken in the turn a connection was born in is owed nothing. Our server takes one datagram a turn, so no
   history of it has one; another server's could drop it. With `acts.take(1)` as the acts before it, a lawful packet number decode can be refused.
 - **O2** `tokens_ok`, no two IDs with one token: true of a MAC but for collisions, so not provable for every history. It is an open conjunct.
-- **O3** `retry_apart` is not proved of the server; it meets it, as `retry_sent` tries the ID against its table. The proof is a lift of that.
+- **O3** `retry_apart` is no RFC's own sentence (it follows from RFC 9000 §17.2.5.1 and §5.2) and is not proved of the server; it meets it, as `retry_sent` tries the ID against its table. The proof is a lift of that.
 - **O4** `id_made_at` ignores the offset that `l.ids` records, and `l.ids` may hold keys never given. `rand_apart` is only stronger for it.
 - **O5** a server may take an Initial and also answer it with a Retry; the client then drops the Retry (RFC 9000 §17.2.5.2) and nothing is lost.
 - **O6** an ACK's `Wake` is not excused while the amplification limit holds it back: too strict, and a client's own doing.
 - **O7** `takes_from` counts addresses the server forgot (`Dropped`), so it asks less than it could.
+- **O8** `retry_made` asks for an ID of the turn's draw, not for one no other datagram of that turn gave: a server that takes several
+  datagrams a turn could give two clients one ID, or a client the ID of a connection born later in the turn. Ours takes one a turn.
 - MM-90's proof over the lives, MM-91 and MM-93 are open as cl-mastercheck has them.
 
 ## Needed of other crates
