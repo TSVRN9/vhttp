@@ -108,7 +108,7 @@ proof fn lemma_room(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, s: MS
 /// The step.
 proof fn lemma_back(z: Wk, f: nat, w: Side, we: We, a0: Arena, a1: Arena, m: MS, m1: MS, j: int, b: Bk, p: Pt) -> (r: (MState, Seq<Leak>))
     requires
-        run_of(z, w, we), begun(tab(z.t), we, f, b), mac_ok(w, gl(z, f), a0.ns@, m, b, p), ext(a0, a1), ms_in(a0.ns@, gl(z, f).stk, m), gl(z, f).up == 0,
+        run_of(z, w, we), begun(tab(z.t), we, f, b), mac_ok(w, gl(z, f), a0.ns@, m, b, p), ext(a0, a1), ms_in(a0.ns@, gl(z, f).stk, m), gl(z, f).up == 0, m.pc != OUT, m1.pc != OUT,
         code_is(*z.img, m.pc, Instr::Ret, 1), back_to(a0.ns@, gl(z, f).stk, m, m1, j, a1.ns@),
     ensures goes(b.z, p.s, r.0, r.1, 1), mac_ok(w, gl(z, f), a1.ns@, m1, b, Pt { s: r.0, ..p }),
 {
@@ -141,14 +141,15 @@ proof fn lemma_there(a0: Arena, a1: Arena, stk: u64, q: Rho, lay: Layout, s0: MS
 /// **The machine is at a RET in a callee, and goes on behind the call.**
 pub proof fn thm_led_noop(z: Wk, f: nat, a0: Arena, a1: Arena, f0: Seq<Fact>, m: MS, m1: MS, j: int, st: SSt, h: Went)
     requires
-        ext(a0, a1), facts_in(a0.ns@, f0), st_in(a0.ns@, st), ms_in(a0.ns@, gl(z, f).stk, m), gl(z, f).up == 0,
+        ext(a0, a1), facts_in(a0.ns@, f0), st_in(a0.ns@, st), ms_in(a0.ns@, gl(z, f).stk, m), gl(z, f).up == 0, m.pc != OUT, m1.pc != OUT,
         code_is(*z.img, m.pc, Instr::Ret, 1), back_to(a0.ns@, gl(z, f).stk, m, m1, j, a1.ns@),
         led(z, f, a1.ns@, f0, m1, st, Went { mach: true, ..h }),
     ensures led(z, f, a0.ns@, f0, m, st, h),
 {
     reveal(led);
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), a0.ns@, f0, m, st, h) by {
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), a0.ns@, f0, m, st, h) by {
         let (inv, hy, g, h1) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), Went { mach: true, ..h });
+        assert(runs(z, w, we, n));
         assert(seg(w, inv, hy, g, a1.ns@, f0, m1, st, h1));
         reveal(seg);
         lemma_facts_ext(a0, a1, f0);

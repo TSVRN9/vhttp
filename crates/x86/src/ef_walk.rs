@@ -26,11 +26,13 @@ use crate::ef_routine_x::leaf_is;
 use crate::ef_seg_leaf::{exits_x, leaf_x, silent_x};
 use crate::ef_toleaf::LCall;
 use ctmir::sem_eff_leaf::Leaf;
-use crate::ef_seg::Mw;
+use crate::ef_seg::{Mw, OUT};
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_sim::Side;
+#[cfg(verus_keep_ghost)]
+use crate::state::wrap;
 use crate::ef_state::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_val::cks_in;
@@ -44,6 +46,7 @@ use crate::tv_glue::one;
 use crate::tv_mt::lemma_ext_refl;
 use crate::tv_mx::{add_fact, ms_clone};
 use crate::tv_seg::{arena_clone, facts_clone};
+use crate::tv_ret::x_off;
 use crate::tv_step::Go;
 use crate::tv_sym::*;
 use crate::tv_term::*;
@@ -140,14 +143,14 @@ pub proof fn lemma_like_in(ns: Seq<Node>, st: SSt, st2: SSt)
 
 /// The node is at one of the function's cuts.
 fn arrive_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> (r: bool)
-    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    requires m.pc != OUT, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, Went { mir: true, mach: true }),
 {
     let ghost a0 = *a;
     proof { lemma_ext_refl(*a); }
     let mut i: usize = 0;
     while i < z.t.cuts.len()
-        invariant a0 == *old(a), z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *a),
+        invariant a0 == *old(a), m.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *a),
         decreases z.t.cuts.len() - i,
     {
         let c = &z.t.cuts[i];
@@ -177,7 +180,7 @@ fn arrive_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>,
 
 /// The node is one of the calls, at the entry of its callee.
 fn enter_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> (r: bool)
-    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    requires m.pc != OUT, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, Went { mir: true, mach: true }),
 {
     let ghost a0 = *a;
@@ -185,7 +188,7 @@ fn enter_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
     let (d, pc) = match called_from(a, m) { Some(x) => x, None => return false };
     let mut k: usize = 0;
     while k < z.t.sites.len()
-        invariant a0 == *old(a), z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *a),
+        invariant a0 == *old(a), m.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *a),
         decreases z.t.sites.len() - k,
     {
         if z.t.sites[k].f == f && z.t.sites[k].m.pc == pc {
@@ -199,7 +202,7 @@ fn enter_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
 
 /// It is the call at site `k`.
 fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, k: usize, d: u64, Ghost(a0): Ghost<Arena>) -> (r: bool)
-    requires z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *old(a)), k < z.t.sites@.len(), z.t.sites@[k as int].f == f,
+    requires m.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *old(a)), k < z.t.sites@.len(), z.t.sites@[k as int].f == f,
     ensures grown(a0, *final(a)), r ==> led(*z, f as nat, a0.ns@, facts@, *m, *st, Went { mir: true, mach: true }),
 {
     let s = &z.t.sites[k];
@@ -209,7 +212,7 @@ fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     let mut i: usize = 0;
     while i < z.t.cuts.len()
         invariant
-            z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *a), k < z.t.sites@.len(), *s == z.t.sites@[k as int], s.f == f, s.to < z.t.funs@.len(), plain(s.a.ns@),
+            m.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *a), k < z.t.sites@.len(), *s == z.t.sites@[k as int], s.f == f, s.to < z.t.funs@.len(), plain(s.a.ns@),
             *u == z.t.funs@[f as int], *u2 == z.t.funs@[s.to as int], fun_ok(*u), fun_ok(*u2),
         decreases z.t.cuts.len() - i,
     {
@@ -242,7 +245,7 @@ fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
 
 /// The machine is at a routine of the runtime, and MIR's block calls it.
 fn leaf_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, lg: &mut Lg) -> (r: bool)
-    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    requires m.pc != OUT, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
 {
     let ghost a0 = *a;
@@ -258,7 +261,7 @@ fn leaf_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
     let mut i: usize = 0;
     while i < z.t.leafs.len()
         invariant
-            a0 == *old(a), z_ok(*z), a1.wf(), ext(a0, a1), a1.ns@ == a.ns@, grown(a0, *a), node(*z, f, bs@, a1, facts@, *m, *st), node(*z, f, bs@, a0, facts@, *m, *st), st_like(*st, gs), st_in(a0.ns@, gs),
+            a0 == *old(a), m.pc != OUT, z_ok(*z), a1.wf(), ext(a0, a1), a1.ns@ == a.ns@, grown(a0, *a), node(*z, f, bs@, a1, facts@, *m, *st), node(*z, f, bs@, a0, facts@, *m, *st), st_like(*st, gs), st_in(a0.ns@, gs),
             facts_in(a1.ns@, f2@), st_in(a1.ns@, s2), crate::ef_callee::svs_in(a1.ns@, c.args@), pl_in(a1.ns@, c.d),
             forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) ==> #[trigger] leaf_block(w, a0.ns@, facts@, gs, l, c, a1.ns@, f2@, s2),
         decreases z.t.leafs.len() - i,
@@ -320,7 +323,7 @@ fn all_back_x(t: &Tb, f: usize) -> (r: bool)
 /// The machine is at RET, which leads from `m0` in `a0` to `m1`; MIR returns with this block.
 fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, facts: &Vec<Fact>, Ghost(m0): Ghost<MS>, st: &SSt, m1: &MS, Ghost(ls): Ghost<Seq<SL>>, h: Went, lg: &mut Lg) -> (r: bool)
     requires
-        z_ok(*z), node(*z, f, bs@, a0, facts@, m0, *st), node(*z, f, bs@, *old(a), facts@, *m1, *st), ext(a0, *old(a)),
+        m0.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, m0, *st), node(*z, f, bs@, *old(a), facts@, *m1, *st), ext(a0, *old(a)),
         crate::tv_glue::steps(z.t.funs@[f as int].g, facts@, a0.ns@, m0, old(a).ns@, *m1, Go::Ret, ls),
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, a0.ns@, facts@, m0, *st, h),
 {
@@ -341,6 +344,37 @@ fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Are
             lemma_led_like(*z, f as nat, a0.ns@, facts@, m0, *st, m0, gs, h);
         }
     } else { say(lg, m1, st, Sort::Gives); }
+    ok
+}
+
+/// The machine has returned already, and MIR returns with this block.
+fn out_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, lg: &mut Lg) -> (r: bool)
+    requires m.pc == OUT, h.mach, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
+{
+    let ghost a1 = *a;
+    proof { lemma_ext_refl(a1); }
+    match x_off(a, m.g[4], bs[V_RSP]) { Some(c) => if c != 8 { return false; }, None => return false }
+    proof {
+        assert(sp_up(a1.ns@, *m)) by {
+            assert forall|q: Rho| q.vars.len() >= V_CUT implies #[trigger] val(a1.ns@, q, m.g@[4]) == wrap(q.vars[V_RSP as int] + 8) by { assert(a1.ns@[bs@[V_RSP as int] as int] == Node::Var(V_RSP)); }
+        }
+    }
+    let st2 = st_copy(st);
+    proof { reveal(z_ok); lemma_like_in(a1.ns@, *st, st2); }
+    if !all_back_x(&z.t, f) { say(lg, m, st, Sort::Back); return false; }
+    let ghost gs = st2;
+    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => return false };
+    let ghost a2 = *a;
+    proof { lemma_node_ext(*z, f, bs@, a1, a2, facts@, *m, *st); }
+    let ok = gives_x(Ghost(tab(z.t)), Ghost(f as nat), &z.t.funs[f], bs, a, &y.facts, Ghost(z.t.funs@[f as int].g.stk), m, &y.st, &cs);
+    proof { lemma_ext_trans(a1, a2, *a); }
+    if ok {
+        proof {
+            thm_led_out(*z, f as nat, a1, a2, facts@, *m, gs, y, cs@, ty, h);
+            lemma_led_like(*z, f as nat, a1.ns@, facts@, *m, *st, *m, gs, h);
+        }
+    } else { say(lg, m, st, Sort::Gives); }
     ok
 }
 
@@ -448,12 +482,13 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     let ghost (a0, f0) = (*a, facts@);
     let f1 = slim(a, facts);
     let ghost g1 = f1@;
-    if fuel > 0 && lg.left > 0 && (m.pc < z.t.funs[f].g.sym || m.pc - z.t.funs[f].g.sym >= z.t.funs[f].g.code.len() as u64) {
+    if m.pc != OUT && fuel > 0 && lg.left > 0 && (m.pc < z.t.funs[f].g.sym || m.pc - z.t.funs[f].g.sym >= z.t.funs[f].g.code.len() as u64) {
         let mut b = arena_clone(a);
         proof { assert(b.ns@ == a0.ns@); }
         if let Some((m1, j)) = crate::ef_noop::noop(z.img, &z.t.funs[f].g, &mut b, &m) {
             let ghost (a1, gm) = (b, m1);
             *a = b;
+            if m1.pc == OUT { return false; }
             proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); reveal(z_ok); assert(fun_ok(z.t.funs@[f as int])); }
             let ok = walk(z, f, bs, a, f1, m1, st, Went { mir: h.mir, mach: true }, fuel - 1, lg);
             proof {
@@ -480,6 +515,15 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
     proof { lemma_ext_refl(*a); }
     if fuel == 0 || lg.left == 0 || st.frs.len() > DEEP { say(lg, &m, &st, Sort::Fuel); return false; }
     lg.left = lg.left - 1;
+    if m.pc == OUT {
+        let r = if h.mach { out_x(z, f, bs, a, &facts, &m, &st, h, lg) } else { false };
+        if r { return true; }
+        let ghost a1 = *a;
+        proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, m, st); }
+        let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg);
+        proof { if ok { lemma_ext_trans(a0, a1, *a); lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } }
+        return ok;
+    }
     let g = &z.t.funs[f].g;
     if h.mach && at_stop(&g.stops, m.pc) {
         if h.mir {
@@ -607,7 +651,7 @@ fn split_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
 /// After the machine's step from `m0` in `a0` to `m1`.
 fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, facts: Vec<Fact>, Ghost(m0): Ghost<MS>, st: SSt, m1: MS, go: Go, Ghost(ls): Ghost<Seq<SL>>, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires
-        z_ok(*z), node(*z, f, bs@, a0, facts@, m0, st), node(*z, f, bs@, *old(a), facts@, m1, st), ext(a0, *old(a)), go matches Go::Br { c, .. } ==> old(a).has(c),
+        m0.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, m0, st), node(*z, f, bs@, *old(a), facts@, m1, st), ext(a0, *old(a)), go matches Go::Br { c, .. } ==> old(a).has(c),
         crate::tv_glue::steps(z.t.funs@[f as int].g, facts@, a0.ns@, m0, old(a).ns@, m1, go, ls), fuel > 0,
     ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, a0.ns@, facts@, m0, st, h),
     decreases fuel, 0nat,
@@ -617,6 +661,7 @@ fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Ar
     proof { lemma_ext_refl(a1); }
     match go {
         Go::On => {
+            if m1.pc == OUT { return false; }
             let ghost gm = m1;
             let ok = walk(z, f, bs, a, facts, m1, st, h1, fuel - 1, lg);
             proof { if ok { thm_led_mach(*z, f as nat, a0, a1, f0, m0, s0, gm, go, ls, gm, f0, gm, f0, h); } }
@@ -624,6 +669,7 @@ fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Ar
         },
         Go::Ret => false,
         Go::Br { c, t, f: e } => {
+            if t == OUT || e == OUT { return false; }
             let ghost gm = m1;
             // what the facts give the condition, or leave of it
             let v = match decide(a, &facts, c) { Some(v) => Some(v), None => if crate::tv_case::never(a, &facts, c, 1) { Some(0) } else if crate::tv_case::never(a, &facts, c, 0) { Some(1) } else { None } };
@@ -683,7 +729,7 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
         return false;
     } };
     let ghost a1 = *a;
-    if die && !at_stop(&z.t.dies, m.pc) { say(lg, m, &st, Sort::Panic); return false; }
+    if die && (m.pc == OUT || !at_stop(&z.t.dies, m.pc)) { say(lg, m, &st, Sort::Panic); return false; }
     proof { if die { assert(crate::ef_die::panics(*z.img, m.pc)) by { reveal(tb_ok); } } }
     let h1 = Went { mir: true, mach: h.mach };
     let ghost gw = ws@;

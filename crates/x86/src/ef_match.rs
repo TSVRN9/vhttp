@@ -5,6 +5,7 @@
 use crate::ef_act::Site;
 use crate::ef_call::{Ent, Place};
 use crate::ef_cut::Stop;
+use crate::ef_seg::OUT;
 use crate::ef_state::*;
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
@@ -302,10 +303,11 @@ pub fn past(a: &Arena, x: usize, v: usize) -> (r: Option<u64>) {
     }
 }
 
-/// Where the return address is, below that of the entry, and what it is, from the image's base on: the machine is at the first instruction of a callee.
+/// Where the return address is, below that of the entry, and what it is, from the image's base on: the machine is at the first instruction of a callee. After a tail jump it is the entry's own.
 pub fn called_from(a: &Arena, m: &MS) -> (r: Option<(u64, u64)>) {
     if m.g.len() != 16 { return None; }
     let d = 0u64.wrapping_sub(past(a, m.g[4], V_RSP)?);
+    if d == 0 { return Some((0, OUT)); }
     let mut j: usize = 0;
     while j < m.stk.len()
         decreases m.stk.len() - j,

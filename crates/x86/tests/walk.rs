@@ -142,8 +142,8 @@ fn all_functions() {
             if let Some(h) = lg.hit.as_ref().filter(|h| h.leaf.is_some()) {
                 let bad = match leaf_call(h, &t.t.funs[f], &rts) {
                     Err(e) => e,
-                    Ok((l, _)) if calls.iter().any(|y| y.0.c0.f == f && y.0.y.c1.m.pc == l.y.c1.m.pc) => { again.push(i); continue }
-                    Ok((l, _)) if t.t.leafs.iter().filter(|y| y.c0.f == f && y.y.c1.m.pc == l.y.c1.m.pc).count() >= 6 => "too many calls of a leaf",
+                    Ok((l, _)) if calls.iter().any(|y| y.0.c0.f == f && (y.0.y.c1.m.pc, y.0.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)) => { again.push(i); continue }
+                    Ok((l, _)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)).count() >= 6 => "too many calls of a leaf",
                     Ok((l, c)) if ![&l.c0, &l.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => "a leaf's cut that is none",
                     Ok(x) => { calls.push(x); again.push(i); continue }
                 };
@@ -154,8 +154,8 @@ fn all_functions() {
             if let Some(h) = lg.hit.take() {
                 let bad = match site(&h, &t.t.funs[f], &t.t.funs[h.to]) {
                     None => "no site",
-                    Some(x) if t.t.sites.iter().filter(|y| y.f == f && y.m.pc == x.m.pc).count() >= 6 => { let _ = x; "too many sites" }
-                    Some(x) if t.t.sites.iter().chain(&new).any(|y| y.f == f && y.m.pc == x.m.pc && new.iter().any(|z| std::ptr::eq(z, y))) => { let _ = x; again.push(i); continue }
+                    Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc)).count() >= 6 => { let _ = x; "too many sites" }
+                    Some(x) if t.t.sites.iter().chain(&new).any(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && new.iter().any(|z| std::ptr::eq(z, y))) => { let _ = x; again.push(i); continue }
                     Some(x) if t.t.funs[f].need < t.t.funs[h.to].need + 8 => { let _ = x; "recursion" }
                     Some(x) if !x86::ef_table::site_x(&t.t.funs, &x) => "a site that is none",
                     Some(x) if !t.t.funs[h.to].never && x86::ef_table::back(&t.c, &t.t.funs[f], &t.t.funs[h.to], &x).is_none() => "the state after a call",

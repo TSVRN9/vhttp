@@ -80,9 +80,9 @@ pub open spec fn text(t: Tab, b: Bk, f: int) -> bool { b.lay.base + t.funs[f].g.
 /// The run, seen from the code of `funs[f]`.
 pub open spec fn fix_of(t: Tab, b: Bk, f: int) -> Fix { Fix { at: (b.lay.base + t.funs[f].g.sym) as u64, bs: t.funs[f].g.code@, ..b.z } }
 
-/// Below the end of the frame no object is seen but this activation's own, and those are in the frame.
+/// Below the end of the frame no object is seen but this activation's own, and those are in the frame, none at the return address.
 pub open spec fn deep(we: We, b: Bk) -> bool {
-    forall|k: nat, x: u64| #[trigger] on_obj(b.mem0, b.l0, k, x) && we.floor <= x < b.lay.rsp + 8 ==> k >= b.since && x >= b.lay.rsp - b.lay.stk
+    forall|k: nat, x: u64| #[trigger] on_obj(b.mem0, b.l0, k, x) && we.floor <= x < b.lay.rsp + 8 ==> k >= b.since && b.lay.rsp - b.lay.stk <= x < b.lay.rsp
 }
 
 /// The function's entry in the table is right in itself.
@@ -589,12 +589,12 @@ proof fn lemma_foot_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
 /// What a piece makes seen is no lower than its frame.
 pub proof fn lemma_deep_next(t: Tab, we: We, f: nat, b: Bk, v: Vw)
     requires begun(t, we, f, b), calm(b, v), reach(b, v),
-    ensures forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && we.floor <= x < b.lay.rsp + 8 ==> k >= b.since && x >= b.lay.rsp - b.lay.stk,
+    ensures forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && we.floor <= x < b.lay.rsp + 8 ==> k >= b.since && b.lay.rsp - b.lay.stk <= x < b.lay.rsp,
 {
     reveal(begun);
     reveal(stands);
     let hs = t.funs[f as int].hs@;
-    assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && we.floor <= x < b.lay.rsp + 8 implies k >= b.since && x >= b.lay.rsp - b.lay.stk by {
+    assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && we.floor <= x < b.lay.rsp + 8 implies k >= b.since && b.lay.rsp - b.lay.stk <= x < b.lay.rsp by {
         if seen(b.mem0, b.l0, k) {
             assert(same_place(b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k)));
             assert(on_obj(b.mem0, b.l0, k, x));

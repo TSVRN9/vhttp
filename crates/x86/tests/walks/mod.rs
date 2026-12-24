@@ -10,6 +10,7 @@ use ctmir::sem_eff_leaf::Leaf;
 use x86::ef_die::check_dies;
 use x86::ef_led::Lc;
 use x86::ef_routine_x::Rou;
+use x86::ef_seg::OUT;
 use x86::ef_seg_leaf::Back;
 use x86::rt_re::ReTab;
 use x86::ef_state::*;
@@ -206,13 +207,13 @@ fn word_at(img: &Image, at: u64) -> Option<u64> {
     Some(u64::from_le_bytes(g.data[o..o + 8].try_into().unwrap()))
 }
 
-/// Sets `need` to the stack of the function and that of what it calls, with 48 bytes for a routine of the runtime. A function that comes back to itself keeps its own frame, so its calls are refused.
+/// Sets `need` to the stack of the function and that of what it calls, with 16 bytes for each call, which a tail jump asks for, and 48 for a routine of the runtime. A function that comes back to itself keeps its own frame, so its calls are refused.
 pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
     fn go(k: usize, us: &[Fun], to: &[Vec<usize>], got: &mut Vec<Option<u64>>, open: &mut Vec<usize>) -> u64 {
         if let Some(n) = got[k] { return n; }
         if open.contains(&k) { return 0; }
         open.push(k);
-        let n = us[k].g.stk + to[k].iter().map(|&j| go(j, us, to, got, open)).max().unwrap_or(0);
+        let n = us[k].g.stk + to[k].iter().map(|&j| go(j, us, to, got, open) + 16).max().unwrap_or(0);
         open.pop();
         got[k] = Some(n);
         n
@@ -298,7 +299,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     ts.dedup();
     let mut t = Tr { a: &h.a, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0 };
     let rsp = var(&mut t.b, V_RSP);
-    let off = konst(&mut t.b, 0u64.wrapping_sub(d - 8));
+    let off = konst(&mut t.b, 8u64.wrapping_sub(d));
     let sp = intern(&mut t.b, Node::Bin(Op::Add, rsp, off));
     let zero = konst(&mut t.b, 0);
     for x in ts { t.term(x); }
@@ -336,8 +337,8 @@ pub fn runtime(img: &Image, ss: &[Sym], nm: &BTreeMap<String, u64>) -> (ReTab, V
 /// The call of a routine at the node `h`, and the cut after it, which `Lc::to` is to number.
 pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(Lc, Stop), &'static str> {
     let (st, m, (l, c)) = (&h.st, &h.m, h.leaf.as_ref().unwrap());
-    let (k, pc) = x86::ef_match::called_from(&h.a, m).ok_or("a tail call of a leaf")?;
-    if k == 0 { return Err("a tail call of a leaf"); }
+    let (k, pc) = x86::ef_match::called_from(&h.a, m).ok_or("no return address")?;
+    let tail = pc == OUT;
     let known = |r: usize| x86::tv_term::known(&h.a, &h.facts, m.g[r]);
     let log2 = |r: usize| known(r).filter(|x| x.is_power_of_two()).map(|x| x.trailing_zeros()).ok_or("an alignment that is a term");
     let r = match (l, rts.iter().find(|x| x.1 == m.pc).ok_or("no routine")?.0) {
@@ -345,7 +346,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         (Leaf::AllocZ, Rou::Zeroed { y, .. }) => Rou::Zeroed { y, j: log2(6)? },
         (Leaf::Realloc, Rou::Realloc { y, .. }) => Rou::Realloc { y, j: log2(2)? },
         (Leaf::Dealloc, r @ Rou::Dealloc) | (Leaf::Exit, r @ Rou::Exit) => r,
-        (Leaf::Syscall, Rou::Sys { .. }) => Rou::Sys { nr: known(7).ok_or("a system call's number")?, last: m.stk.iter().find(|s| s.off == k - 8 && s.n == 8).ok_or("a system call's last argument")?.t },
+        (Leaf::Syscall, Rou::Sys { .. }) => Rou::Sys { nr: known(7).ok_or("a system call's number")?, last: m.stk.iter().find(|s| s.off + 8 == k && s.n == 8).ok_or("a system call's last argument")?.t },
         _ => return Err("another routine than MIR's"),
     };
     let own = |p: &PK, k: &mut Vec<usize>| if let PK::Own { ob, .. } = p { if !k.contains(ob) { k.push(*ob); } };
@@ -369,7 +370,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     ts.dedup();
     let mut t = Tr { a: &h.a, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0 };
     let rsp = var(&mut t.b, V_RSP);
-    let (o0, o1) = (konst(&mut t.b, 0u64.wrapping_sub(k)), konst(&mut t.b, 0u64.wrapping_sub(k - 8)));
+    let (o0, o1) = (konst(&mut t.b, 0u64.wrapping_sub(k)), konst(&mut t.b, 8u64.wrapping_sub(k)));
     let (s0, s1) = (intern(&mut t.b, Node::Bin(Op::Add, rsp, o0)), intern(&mut t.b, Node::Bin(Op::Add, rsp, o1)));
     let (base, back) = (var(&mut t.b, V_BASE), konst(&mut t.b, pc));
     let ret = intern(&mut t.b, Node::Bin(Op::Add, base, back));
@@ -393,7 +394,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     let s = SSt { frs, obs, log: vec![], mark };
     let copy = |s: &SSt| x86::ef_end::st_copy(s);
     let mut stk0: Vec<Slot> = stk.iter().map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect();
-    stk0.push(Slot { off: k, n: 8, t: ret });
+    if !tail { stk0.push(Slot { off: k, n: 8, t: ret }); }
     let c0 = Stop { f: h.f, a: Arena { ns: t.b.ns.clone() }, facts: facts.clone(), m: MS { g: g.clone(), fl, stk: stk0, pc: m.pc, log: vec![], x: vec![], hs: m.hs.clone() }, st: copy(&s), nv };
     // after the return: nine registers are new, rax the first
     let mut a = t.b;

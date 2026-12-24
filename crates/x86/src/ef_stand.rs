@@ -61,7 +61,7 @@ pub open spec fn bare(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need:
     &&& mem_rep(b.kn, b.mem0, b.l0, b.s0) && crate::ef_one::lone_below(b.mem0, b.f) && b.kn == we.kn && v.kn == b.kn
     &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b.s0, b.kn.recs, x as int) && !areas(b.s0, b.kn.recs, x as int)
     &&& reach(b, v) && holes_ok(u.hs@, b.q.may, b.lay) && v.mem == p.c.mem && laid(p.c.mem, v.l, b.f, locs_of(p.c.stk)) && tally(p.ch, p.c.mem) && whole_objs(p.c.mem)
-    &&& 8 <= k <= b.lay.stk <= b.lay.rsp && we.floor + k + need <= b.lay.rsp && b.lay.rsp + 8 <= we.top && b.lay.rsp % 16 == 8 && p.s.gpr[4] == b.lay.rsp - k
+    &&& c0.m.pc != OUT && k <= b.lay.stk <= b.lay.rsp && we.floor + k + need <= b.lay.rsp && b.lay.rsp + 8 <= we.top && b.lay.rsp % 16 == 8 && p.s.gpr[4] == b.lay.rsp - k
     &&& state_ok(p.s) && !p.s.df && w.z.ctx == b.z.ctx && w.z.rsp0 == b.z.rsp0 && p.s.rip == wrap(we.base + c0.m.pc)
 }
 

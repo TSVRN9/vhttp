@@ -51,6 +51,7 @@ use crate::rt_re::{check_realloc, check_zeroed, ReTab};
 use crate::ef_ret::takes;
 #[cfg(verus_keep_ghost)]
 use crate::ef_sim::{Pt, Side};
+use crate::ef_seg::OUT;
 use crate::ef_state::*;
 use crate::ef_val::*;
 use crate::ef_walk::*;
@@ -567,7 +568,7 @@ proof fn lemma_area_can(t: Tab, we: We, f: nat, b: Bk, n: u64)
 /// The walk from one place of the relation.
 pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z),
-    ensures r ==> led(*z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, Went { mir: false, mach: false }),
+    ensures r ==> led(*z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, first(c.m.pc)),
 {
     if !stop_x(&z.t.funs, c) { return false; }
     assert(stop_ok(z.t, *c));
@@ -581,7 +582,7 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     proof { lemma_ext_trans(a0, a1, a2); }
     let (m, st) = (ms_clone(&c.m, c.m.pc), st_copy(&c.st));
     let ghost (gm, gs) = (m, st);
-    let h = Went { mir: false, mach: false };
+    let h = Went { mir: false, mach: m.pc == OUT };
     proof {
         crate::tv_cut::lemma_ms_ext(a0, a2, z.t.funs@[c.f as int].g.stk, c.m);
         lemma_st_ext(a0, a2, arbitrary(), arbitrary(), c.st, arbitrary());
@@ -625,7 +626,7 @@ pub fn walk_all(z: &Wk, fuel: u64, each: u64, lg: &mut Lg) -> (r: bool)
     }
     proof {
         if ok {
-            assert forall|j: int| 0 <= j < z.t.cuts@.len() + z.t.rets@.len() implies (#[trigger] stop_at(z.t, j) matches Some(c) ==> led(*z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, Went { mir: false, mach: false })) by {
+            assert forall|j: int| 0 <= j < z.t.cuts@.len() + z.t.rets@.len() implies (#[trigger] stop_at(z.t, j) matches Some(c) ==> led(*z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, first(c.m.pc))) by {
                 assert(from_ok(*z, stop_at(z.t, j)));
             }
         }
@@ -633,6 +634,6 @@ pub fn walk_all(z: &Wk, fuel: u64, each: u64, lg: &mut Lg) -> (r: bool)
     ok
 }
 
-pub open spec fn from_ok(z: Wk, o: Option<Stop>) -> bool { o matches Some(c) ==> led(z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, Went { mir: false, mach: false }) }
+pub open spec fn from_ok(z: Wk, o: Option<Stop>) -> bool { o matches Some(c) ==> led(z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, first(c.m.pc)) }
 
 } // verus!

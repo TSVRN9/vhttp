@@ -1,5 +1,5 @@
-//! **Room for MIR's locals** (docs/x86/calls.md §2.4): each activation of the machine that waits takes 16 bytes of the stack, and its site has `PER` of MIR's locals at most, so on a
-//! stack that is no larger than `DEEP` all of them, with those of the piece that runs, find a place (`ef_seg::roomy`).
+//! **Room for MIR's locals** (docs/x86/calls.md §2.4): a callee needs at least 16 bytes less of the stack than the one that waits for it, also after a tail jump, and a site has
+//! `PER` of MIR's locals at most, so on a stack that is no larger than `DEEP` all of them, with those of the piece that runs, find a place (`ef_seg::roomy`).
 use crate::ef_act::*;
 use crate::ef_cut::*;
 #[cfg(verus_keep_ghost)]
@@ -43,10 +43,10 @@ proof fn lemma_count(stk: Seq<EFr>, lo: nat, fs: Seq<SFr>)
 
 /// From an activation that waits to the one above it.
 proof fn lemma_level(t: Tab, b: Bk, a: Act, z: Up, stk: Seq<EFr>)
-    requires act_ok(t, a), link(t, a, z), act_mir(t, a, b.kn, b.mem0, b.l0, stk), z.lay.rsp % 16 == 8,
-    ensures z.lay.rsp + 16 <= a.lay.rsp, locs_of(stk.take(z.lo as int)).len() == locs_of(stk.take(a.lo as int)).len() + count(site(t, a).st.frs@),
+    requires act_ok(t, a), link(t, a, z), act_mir(t, a, b.kn, b.mem0, b.l0, stk),
+    ensures t.funs[z.f as int].need + 16 <= fun(t, a).need, locs_of(stk.take(z.lo as int)).len() == locs_of(stk.take(a.lo as int)).len() + count(site(t, a).st.frs@),
 {
-    assert(z.lay.rsp + 16 <= a.lay.rsp && z.lo == a.lo + site(t, a).st.frs@.len()) by { reveal(act_ok); reveal(link); }
+    assert(t.funs[z.f as int].need + 16 <= fun(t, a).need && z.lo == a.lo + site(t, a).st.frs@.len()) by { reveal(act_ok); reveal(link); }
     let fs = site(t, a).st.frs@;
     assert(a.lo + fs.len() < stk.len()) by { reveal(act_mir); }
     assert forall|j: int| 0 <= j < fs.len() implies (#[trigger] fs[j]).locs@.len() == stk[a.lo + j].locs.len() by { reveal(act_mir); }
@@ -69,48 +69,59 @@ proof fn lemma_sum(n: nat, c: nat, d: int, e: int)
     assert(PER * (d + 16) == PER * d + PER * 16) by (nonlinear_arith);
 }
 
-/// The activation above `acts[i]`: the locals below it are few for the stack that its callers took.
+/// What the function of `z` needs of the stack.
+pub open spec fn needs(t: Tab, z: Up) -> int { t.funs[z.f as int].need as int }
+
+/// The first of them needs no more than there is.
+proof fn lemma_first(t: Tab, we: We, acts: Seq<Act>, u: Up)
+    requires chain(t, acts, u), all_stood(t, we, acts), acts.len() == 0 ==> needs(t, u) <= we.top - we.floor,
+    ensures above(t, acts, u, -1).lo == 0, needs(t, above(t, acts, u, -1)) <= we.top - we.floor,
+{
+    assert(rooted(t, acts, u)) by { reveal(chain); }
+    reveal(rooted);
+    if acts.len() > 0 { assert(stood(t, we, acts, 0)); reveal(stands); }
+}
+
+/// The activation above `acts[i]`: the locals below it are few for the stack that its callers do without.
 proof fn lemma_above(t: Tab, we: We, b: Bk, acts: Seq<Act>, u: Up, stk: Seq<EFr>, i: int)
-    requires chain(t, acts, u), waits(t, acts, u, b.kn, b.mem0, b.l0, stk, b.s0.mem), sites_few(t), all_stood(t, we, acts), u.lay.rsp % 16 == 8, -1 <= i < acts.len(), acts.len() == 0 ==> u.lay.rsp + 8 <= we.top,
+    requires
+        chain(t, acts, u), waits(t, acts, u, b.kn, b.mem0, b.l0, stk, b.s0.mem), sites_few(t), all_stood(t, we, acts), -1 <= i < acts.len(), acts.len() == 0 ==> needs(t, u) <= we.top - we.floor,
     ensures ({
         let z = above(t, acts, u, i);
-        z.lay.rsp % 16 == 8 && z.lay.rsp + 8 <= we.top && 16 * locs_of(stk.take(z.lo as int)).len() <= PER * (we.top - z.lay.rsp)
+        needs(t, z) <= we.top - we.floor && 16 * locs_of(stk.take(z.lo as int)).len() <= PER * (we.top - we.floor - needs(t, z))
     }),
     decreases i + 1,
 {
     let z = above(t, acts, u, i);
     if i < 0 {
-        assert(rooted(t, acts, u)) by { reveal(chain); }
-        reveal(rooted);
-        if acts.len() > 0 { assert(act_ok(t, acts[0])) by { reveal(chain); } reveal(act_ok); }
-        assert(z.lo == 0);
+        lemma_first(t, we, acts, u);
         assert(stk.take(0) =~= Seq::<EFr>::empty());
-        if acts.len() > 0 { assert(stood(t, we, acts, 0)); reveal(stands); }
-        assert(0 <= PER * (we.top - z.lay.rsp)) by (nonlinear_arith) requires we.top - z.lay.rsp >= 0;
+        assert(0 <= PER * (we.top - we.floor - needs(t, z))) by (nonlinear_arith) requires we.top - we.floor - needs(t, z) >= 0;
     } else {
         lemma_above(t, we, b, acts, u, stk, i - 1);
         let a = acts[i];
-        assert(above(t, acts, u, i - 1).lo == a.lo && above(t, acts, u, i - 1).lay.rsp == a.lay.rsp);
+        let y = above(t, acts, u, i - 1);
+        assert(y.lo == a.lo && y.f == site(t, a).f);
         lemma_link_of(t, acts, u, i);
-        assert(a.t < t.sites.len() && z.lay.rsp % 16 == 8) by { if i + 1 < acts.len() { lemma_link_of(t, acts, u, i + 1); } reveal(act_ok); }
+        assert(a.t < t.sites.len()) by { reveal(act_ok); }
         assert(act_mir(t, a, b.kn, b.mem0, b.l0, stk)) by { reveal(waits); }
         lemma_level(t, b, a, z, stk);
         assert(count(site(t, a).st.frs@) <= PER);
-        lemma_sum(locs_of(stk.take(a.lo as int)).len(), count(site(t, a).st.frs@), we.top - a.lay.rsp, we.top - z.lay.rsp);
+        lemma_sum(locs_of(stk.take(a.lo as int)).len(), count(site(t, a).st.frs@), we.top - we.floor - needs(t, y), we.top - we.floor - needs(t, z));
     }
 }
 
 /// **Every piece has room for its locals.**
 pub proof fn thm_roomy(t: Tab, we: We, f: nat, b: Bk)
-    requires begun(t, we, f, b), sites_few(t), ample(we), b.lay.rsp % 16 == 8,
+    requires begun(t, we, f, b), sites_few(t), ample(we),
     ensures roomy(b),
 {
     reveal(begun);
     let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), t.funs[f as int].hs@, b, stk) && all_stood(t, we, acts);
-    assert(we.floor <= b.lay.rsp && b.lay.rsp + 8 <= we.top) by { reveal(stands); }
+    assert(needs(t, me(f, b)) <= we.top - we.floor) by { reveal(stands); }
     lemma_above(t, we, b, acts, me(f, b), stk, acts.len() - 1);
     let n = locs_of(b.low).len();
-    assert(16 * n <= PER * DEEP) by (nonlinear_arith) requires 16 * n <= PER * (we.top - b.lay.rsp), we.top - b.lay.rsp <= DEEP, PER >= 0;
+    assert(16 * n <= PER * DEEP) by (nonlinear_arith) requires 16 * n <= PER * (we.top - we.floor - needs(t, me(f, b))), we.top - we.floor <= DEEP, needs(t, me(f, b)) >= 0, PER >= 0;
 }
 
 } // verus!

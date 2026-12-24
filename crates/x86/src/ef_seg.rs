@@ -92,9 +92,17 @@ pub open spec fn calm(b: Bk, v: Vw) -> bool {
 /// The choices are those made for the objects and mappings that there are, and the objects lie where the counting puts them.
 pub open spec fn settled(f: nat, v: Vw, ch: Ch, c: Cfg) -> bool { ch.ob.len() == c.mem.objs.len() && ch.mp.len() == c.mem.maps.len() && laid(c.mem, v.l, f, locs_of(c.stk)) }
 
+/// The `pc` of a machine that has returned: it is at the return address of the piece's activation, wherever that is (a tail jump leads there, `ef_out`).
+pub const OUT: u64 = 0xffff_ffff_ffff_ffff;
+
+pub open spec fn pc_is(lay: crate::abi::Layout, pc: u64, s: MState) -> bool { if pc == OUT { s.rip == lay.ret } else { at_pc(lay, pc, s) } }
+
+/// The address that a callee returns to when its caller goes on at `pc`: after a tail jump the caller's own return address.
+pub open spec fn ret_to(lay: crate::abi::Layout, pc: u64) -> u64 { if pc == OUT { lay.ret } else { wrap(lay.base + pc) } }
+
 /// The machine is in the state `m`.
 pub open spec fn mac_ok(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt) -> bool {
-    same_run(w.z, b.z) && put(g, b.q, b.z, b.lay, b.s0) && msim(ns, b.q, b.lay, b.s0, m, p.s) && p.k == b.k
+    same_run(w.z, b.z) && put(g, b.q, b.z, b.lay, b.s0) && mrel(ns, b.q, b.lay, b.s0, m, p.s) && pc_is(b.lay, m.pc, p.s) && p.k == b.k
 }
 
 /// Where the machine is at a cut, `pinned` holds.
@@ -246,7 +254,7 @@ pub proof fn thm_seg_mach(
     w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m0: MS, st: SSt, m1: MS, go: Go, ls: Seq<SL>, m2: MS, f2: Seq<Fact>, m3: MS, f3: Seq<Fact>, h: Went,
 )
     requires
-        ext(a0, a1), facts_in(a0.ns@, f0), st_in(a0.ns@, st), steps(g, f0, a0.ns@, m0, a1.ns@, m1, go, ls), !(go is Ret), ms_view(m1, m2), ms_view(m1, m3),
+        ext(a0, a1), facts_in(a0.ns@, f0), st_in(a0.ns@, st), steps(g, f0, a0.ns@, m0, a1.ns@, m1, go, ls), !(go is Ret), ms_view(m1, m2), ms_view(m1, m3), m0.pc != OUT, m2.pc != OUT, m3.pc != OUT,
         go is On ==> m2.pc == m1.pc && f2 == f0,
         go matches Go::Br { c, t, f } ==> forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f0) && val(a1.ns@, q, c) <= 1 ==>
             (m2.pc == (if val(a1.ns@, q, c) == 1 { t } else { f }) && facts_ok(a1.ns@, q, f2))
@@ -259,6 +267,7 @@ pub proof fn thm_seg_mach(
     lemma_view(a1.ns@, g.stk, m1, m3);
     reveal(seg);
     assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m0, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
+        assert(msim(a0.ns@, b.q, b.lay, b.s0, m0, p.s));
         reveal(steps);
         let s2 = choose|s2: MState| #[trigger] stepped(a1.ns@, b.q, b.lay, b.s0, m1, go, s2) && goes(b.z, p.s, s2, sl_vals(a1.ns@, b.q, ls), 1);
         let p2 = Pt { s: s2, ..p };

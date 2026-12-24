@@ -182,6 +182,45 @@ pub proof fn lemma_back(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, p1: Pt, a: nat
     }
 }
 
+/// A part without exchanges.
+proof fn lemma_quiet(w: Side, p: Pt, p1: Pt, h: How)
+    requires part(w, p, p1, h), p1.k == p.k,
+    ensures on(w, p, p1, h.a, h.b, h.tr),
+{
+    reveal(part);
+    assert(h.cs =~= seq![]);
+    assert(io_of(h.cs) =~= seq![]);
+    assert(io_in(p1.c.io).len() == p1.c.io.len() && io_in(p.c.io).len() == p.c.io.len());
+    assert(p1.c.io =~= p.c.io);
+}
+
+/// **One goal after another**: `j` is where the first leads, without an exchange.
+pub proof fn lemma_then(w: Side, inv: spec_fn(Pt) -> bool, j: spec_fn(Pt) -> bool, p: Pt, g: Went)
+    requires goal(w, j, p, Went { mach: true, ..g }), forall|p1: Pt| #[trigger] j(p1) ==> p1.k == p.k && goal(w, inv, p1, Went { mir: false, mach: false }),
+    ensures goal(w, inv, p, g),
+{
+    if has_end(w, p) { reveal(goal); } else {
+        assert(exists|p1: Pt, h: How| #[trigger] comes_to(w, j, p, Went { mach: true, ..g }, p1, h)) by { reveal(goal); }
+        let (p1, h) = choose|p1: Pt, h: How| #[trigger] comes_to(w, j, p, Went { mach: true, ..g }, p1, h);
+        assert(j(p1));
+        lemma_quiet(w, p, p1, h);
+        lemma_more_went(w, inv, p1, Went { mir: g.mir || h.a >= 1, mach: g.mach || h.b >= 1 });
+        lemma_back(w, inv, p, p1, h.a, h.b, h.tr, g);
+    }
+}
+
+/// Less is asked of a piece that has begun.
+proof fn lemma_more_went(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, g: Went)
+    requires goal(w, inv, p, Went { mir: false, mach: false }),
+    ensures goal(w, inv, p, g),
+{
+    reveal(goal);
+    if !has_end(w, p) {
+        let (p1, h) = choose|p1: Pt, h: How| #[trigger] comes_to(w, inv, p, Went { mir: false, mach: false }, p1, h);
+        assert(comes_to(w, inv, p, g, p1, h));
+    }
+}
+
 /// Steps of the machine.
 pub proof fn lemma_mach_step(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, s1: MState, tr: Seq<Leak>, b: nat, g: Went)
     requires leads(w.z, p.s, p.k, s1, tr, seq![], b), goal(w, inv, Pt { s: s1, ..p }, Went { mach: g.mach || b >= 1, ..g }),

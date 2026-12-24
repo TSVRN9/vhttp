@@ -3,6 +3,7 @@
 //! registers that the routine may change. It may refuse any pair.
 use crate::ef_act::*;
 use crate::ef_arrive::plain_x;
+use crate::ef_seg::OUT;
 #[cfg(verus_keep_ghost)]
 use crate::ef_call::inside;
 use crate::ef_cut::*;
@@ -131,13 +132,13 @@ pub fn shapes_x(u: &Fun, c0: &Stop, c1: &Stop, k: u64, need: u64) -> (r: bool)
 {
     if c1.f != c0.f || c0.nv > 0xffff || c1.nv != c0.nv + 9 || !plain_x(&c0.a) || !plain_x(&c1.a) || !fun_ok_x(u) || !holes_same_x(&c0.m.hs, &u.hs) || !holes_same_x(&c1.m.hs, &u.hs) { return false; }
     if c0.m.log.len() != 0 || c0.st.log.len() != 0 || c0.m.g.len() != 16 || c1.m.g.len() != 16 || !is_free(&c1.m.fl) || c1.m.x.len() != 0 || c1.m.log.len() != 0 { return false; }
-    if k < 8 || k > u.g.stk || need > u.need || k > u.need - need { return false; }
+    if c0.m.pc == OUT || (if c1.m.pc == OUT { k != 0 } else { k < 8 }) || k > u.g.stk || need > u.need || k > u.need - need { return false; }
     let mut j: usize = 0;
     while j < u.hs.len()
-        invariant 8 <= k, j <= u.hs@.len(), forall|i: int| 0 <= i < j ==> (#[trigger] u.hs@[i]).off + 8 <= k,
+        invariant j <= u.hs@.len(), forall|i: int| 0 <= i < j ==> (#[trigger] u.hs@[i]).off + 8 <= k,
         decreases u.hs@.len() - j,
     {
-        if u.hs[j].off > k - 8 { return false; }
+        if k < 8 || u.hs[j].off > k - 8 { return false; }
         j += 1;
     }
     let mut j: usize = 0;
@@ -161,7 +162,7 @@ pub open spec fn turned_in(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize
     &&& forall|q: Rho| #[trigger] val(c1.a.ns@, sq(a0.ns@, q, ids), c1.m.g@[4]) == wrap(val(a0.ns@, q, c0.m.g@[4]) + 8)
     &&& forall|r: int| 0 <= r < 16 && r != 4 ==> #[trigger] reg_back(c0, c1, a0, ids, r)
     &&& forall|i: int| 0 <= i < c1.m.stk@.len() ==> slot_back(c1.a.ns@, ids, a0.ns@, c0.facts@, #[trigger] c1.m.stk@[i], c0.m.stk@)
-    &&& exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && forall|q: Rho| #[trigger] val(a0.ns@, q, c0.m.stk@[j].t) == wrap(val(a0.ns@, q, ids[V_BASE as int]) + c1.m.pc)
+    &&& k > 0 ==> exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && forall|q: Rho| #[trigger] val(a0.ns@, q, c0.m.stk@[j].t) == wrap(val(a0.ns@, q, ids[V_BASE as int]) + c1.m.pc)
     &&& forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, c0.facts@) ==> st_same(c1.a.ns@, sq(a0.ns@, q, ids), c1.st, a0.ns@, q, c0.st, same_ids(c0.st.obs@.len()))
 }
 
@@ -260,8 +261,8 @@ pub fn comes_back_x(Ghost(t): Ghost<Tab>, u: &Fun, c0: &Stop, c1: &Stop, k: u64,
         lemma_in_ext(c0.a, a0, stk, c0.m, c0.st);
         assert forall|i: int| 0 <= i < ids@.len() implies #[trigger] ids@[i] < a0.ns@.len() by {}
     }
-    match x_off(&a0, c0.m.g[4], ids[V_RSP]) { Some(c) => if c != (u64::MAX - k) + 1 { return false; }, None => return false }
-    if !ret_back(c0, k, c1.m.pc, &a0, ids[V_BASE]) { return false; }
+    match x_off(&a0, c0.m.g[4], ids[V_RSP]) { Some(c) => if c != 0u64.wrapping_sub(k) { return false; }, None => return false }
+    if k > 0 && !ret_back(c0, k, c1.m.pc, &a0, ids[V_BASE]) { return false; }
     if !term_off_x(&c1.a, c1.m.g[4], &ids, Ghost(a0), &mut a, Ghost(c0.facts@), c0.m.g[4], 8) || !regs_back(c0, c1, &ids, Ghost(a0), &mut a) || !slots_back(c0, c1, &ids, Ghost(a0), &mut a) { return false; }
     let ps = count_x(c0.st.obs.len());
     if !mir_same(&c1.a, &c1.st, &ids, Ghost(a0), &mut a, &c0.facts, &c0.st, &ps) || !facts_join(&c1.a, &c1.facts, &ids, Ghost(a0), &mut a, &c0.facts) { return false; }
@@ -372,7 +373,7 @@ proof fn lemma_regs_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q
 }
 
 proof fn lemma_sp_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q: Rho, q1: Rho)
-    requires turned_in(c0, c1, k, a0, ids), over_at(c0, a0, ids, q, q1), q1.vars.len() >= V_CUT, c0.m.g@[4] < c0.a.ns@.len(), k > 0,
+    requires turned_in(c0, c1, k, a0, ids), over_at(c0, a0, ids, q, q1), q1.vars.len() >= V_CUT, c0.m.g@[4] < c0.a.ns@.len(),
     ensures val(c0.a.ns@, q, c0.m.g@[4]) == wrap(q1.vars[V_RSP as int] - k), val(c1.a.ns@, q1, c1.m.g@[4]) == wrap(q1.vars[V_RSP as int] - k + 8),
 {
     lemma_var_val(a0.ns@, ids, q1, V_RSP as int);
@@ -390,7 +391,7 @@ proof fn lemma_slots_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, 
 }
 
 proof fn lemma_ret_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q: Rho, q1: Rho, stk: u64)
-    requires turned_in(c0, c1, k, a0, ids), over_at(c0, a0, ids, q, q1), q1.vars.len() >= V_CUT, ms_in(c0.a.ns@, stk, c0.m),
+    requires turned_in(c0, c1, k, a0, ids), over_at(c0, a0, ids, q, q1), q1.vars.len() >= V_CUT, ms_in(c0.a.ns@, stk, c0.m), k > 0,
     ensures exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(c0.a.ns@, q, c0.m.stk@[j].t) == wrap(q1.vars[V_BASE as int] + c1.m.pc),
 {
     lemma_var_val(a0.ns@, ids, q1, V_BASE as int);
@@ -411,7 +412,7 @@ proof fn lemma_turned(u: Fun, c0: Stop, c1: Stop, k: u64, need: u64, a0: Arena, 
     lemma_over_at(c0, a0, ids, q, ws);
     lemma_mir_at(c0, c1, k, a0, ids, q, q1);
     lemma_sp_at(c0, c1, k, a0, ids, q, q1);
-    lemma_ret_at(c0, c1, k, a0, ids, q, q1, stk);
+    if k > 0 { lemma_ret_at(c0, c1, k, a0, ids, q, q1, stk); }
     assert forall|r: int| 0 <= r < 16 && r != 4 implies val(c1.a.ns@, q1, #[trigger] c1.m.g@[r]) == if saved(r) { val(c0.a.ns@, q, c0.m.g@[r]) } else { q1.vars[V_CUT + c0.nv + spilt(r)] } by { lemma_regs_at(c0, c1, k, a0, ids, q, q1, r); }
     assert forall|i: int| 0 <= i < c1.m.stk@.len() implies #[trigger] slot_same(c1.a.ns@, q1, c1.m.stk@[i], c0.a.ns@, q, c0.m.stk@) by { lemma_slots_at(c0, c1, k, a0, ids, q, q1, i, stk); }
 }

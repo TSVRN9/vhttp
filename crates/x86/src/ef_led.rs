@@ -109,12 +109,24 @@ pub open spec fn inv_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt|
 /// How the piece began, with what the machine's state then says of its place.
 pub open spec fn hy_of(t: Tb, we: We, f: nat) -> spec_fn(Bk) -> bool { |b: Bk| begun(tab(t), we, f, b) && b.lay.rsp % 16 == 8 }
 
+/// Where a piece in the state `pc` may lead. A machine that has returned stands still until MIR has returned too, so the piece has no step of the machine. MIR's stack gets shorter by it, down to
+/// `n.0`, and no exchange is made (`n.1`: how many there were): such pieces cannot follow one another for ever (`theorem_led`).
+pub open spec fn inv_at(t: Tb, we: We, w: Side, pc: u64, n: (nat, nat)) -> spec_fn(Pt) -> bool {
+    if pc == OUT { |p: Pt| inv_of(t, we, w)(p) && p.c.stk.len() <= n.0 && p.k == n.1 } else { inv_of(t, we, w) }
+}
+
+pub open spec fn hy_at(t: Tb, we: We, f: nat, pc: u64, n: (nat, nat)) -> spec_fn(Bk) -> bool {
+    if pc == OUT { |b: Bk| hy_of(t, we, f)(b) && b.low.len() == n.0 && b.k == n.1 } else { hy_of(t, we, f) }
+}
+
+pub open spec fn runs(z: Wk, w: Side, we: We, n: (nat, nat)) -> bool { run_of(z, w, we) }
+
 pub open spec fn gl(z: Wk, f: nat) -> Gl { z.t.funs@[f as int].g }
 
 /// **From the node the runs come to a related pair or to a common end.**
 #[verifier::opaque]
 pub open spec fn led(z: Wk, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, h: Went) -> bool {
-    forall|w: Side, we: We| #[trigger] run_of(z, w, we) ==> seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, facts, m, st, h)
+    forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) ==> seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, facts, m, st, h)
 }
 
 // ---- what the table has to be ----
@@ -170,7 +182,7 @@ proof fn lemma_seg_hy(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, facts: Seq<
 /// The machine's stack pointer at the entry is where a call leaves it.
 proof fn lemma_aligned(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
     requires mac_ok(w, g, ns, m, b, p),
-    ensures b.lay.rsp % 16 == 8, state_ok(p.s), mem_rel(b.lay, b.s0, p.s), rgs_ok(b.q.gs, b.lay, b.s0), same_off(b.q.gs, b.q.may, b.lay, b.s0, p.s.mem), may_ok(b.q.may, b.lay, b.s0), p.s.rip == wrap(b.lay.base + m.pc),
+    ensures b.lay.rsp % 16 == 8, state_ok(p.s), mem_rel(b.lay, b.s0, p.s), rgs_ok(b.q.gs, b.lay, b.s0), same_off(b.q.gs, b.q.may, b.lay, b.s0, p.s.mem), may_ok(b.q.may, b.lay, b.s0), pc_is(b.lay, m.pc, p.s),
 {
 }
 
@@ -181,8 +193,8 @@ pub proof fn lemma_led_back(z: Wk, f: nat, a0: Arena, a1: Arena, facts: Seq<Fact
 {
     reveal(led);
     crate::tv_cut::lemma_facts_ext(a0, a1, facts);
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), a0.ns@, facts, m, st, h) by {
-        lemma_seg_split(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), a0, a1, facts, m, st, facts, facts, h);
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), a0.ns@, facts, m, st, h) by {
+        lemma_seg_split(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), a0, a1, facts, m, st, facts, facts, h);
     }
 }
 
@@ -193,8 +205,8 @@ pub proof fn lemma_led_like(z: Wk, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: M
 {
     reveal(led);
     lemma_view(ns, gl(z, f).stk, m, m2);
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, facts, m, st, h) by {
-        let (inv, hy, g) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f));
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, facts, m, st, h) by {
+        let (inv, hy, g) = (inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f));
         assert(seg(w, inv, hy, g, ns, facts, m2, st2, h));
         reveal(seg);
         assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts) && hy(b) implies goal(w, inv, p, h) by {
@@ -210,8 +222,8 @@ pub proof fn lemma_led_none(z: Wk, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: M
     ensures led(z, f, ns, facts, m, st, h),
 {
     reveal(led);
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, facts, m, st, h) by {
-        lemma_seg_none(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, facts, m, st, h);
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, facts, m, st, h) by {
+        lemma_seg_none(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, facts, m, st, h);
     }
 }
 
@@ -224,8 +236,8 @@ pub proof fn thm_led_cases(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, m: MS, s
     ensures led(z, f, ns, f0, m, st, h),
 {
     reveal(led);
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, f0, m, st, h) by {
-        let (inv, hy, g) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f));
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, f0, m, st, h) by {
+        let (inv, hy, g) = (inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f));
         reveal(seg);
         assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
             assert(among(ks, 0, val(ns, b.q, t)));
@@ -244,8 +256,9 @@ pub proof fn lemma_led_weaker(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: S
     ensures led(z, f, ns, f0, m, st, h),
 {
     reveal(led);
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, f0, m, st, h) by {
-        assert(seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, f1, m, st, h));
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, f0, m, st, h) by {
+        assert(runs(z, w, we, n));
+        assert(seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, f1, m, st, h));
         reveal(seg);
     }
 }
@@ -256,8 +269,8 @@ pub proof fn lemma_led_begun(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: Se
     ensures led(z, f, ns, f0, m, st, h),
 {
     reveal(led);
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, f0, m, st, h) by {
-        let (inv, hy, g) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f));
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, f0, m, st, h) by {
+        let (inv, hy, g) = (inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f));
         assert(seg(w, inv, hy, g, ns, f1, m, st, h));
         reveal(seg);
         assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
@@ -270,6 +283,7 @@ pub proof fn lemma_led_begun(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: Se
 /// **A step of the machine.**
 pub proof fn thm_led_mach(z: Wk, f: nat, a0: Arena, a1: Arena, f0: Seq<Fact>, m0: MS, st: SSt, m1: MS, go: Go, ls: Seq<SL>, m2: MS, f2: Seq<Fact>, m3: MS, f3: Seq<Fact>, h: Went)
     requires
+        m0.pc != OUT, m2.pc != OUT, m3.pc != OUT,
         ext(a0, a1), facts_in(a0.ns@, f0), st_in(a0.ns@, st), steps(gl(z, f), f0, a0.ns@, m0, a1.ns@, m1, go, ls), !(go is Ret), ms_view(m1, m2), ms_view(m1, m3),
         go is On ==> m2.pc == m1.pc && f2 == f0,
         go matches Go::Br { c, t, f } ==> forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f0) && val(a1.ns@, q, c) <= 1 ==>
@@ -279,7 +293,7 @@ pub proof fn thm_led_mach(z: Wk, f: nat, a0: Arena, a1: Arena, f0: Seq<Fact>, m0
     ensures led(z, f, a0.ns@, f0, m0, st, h),
 {
     reveal(led);
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), a0.ns@, f0, m0, st, h) by {
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m0.pc, n), hy_at(z.t, we, f, m0.pc, n), gl(z, f), a0.ns@, f0, m0, st, h) by {
         thm_seg_mach(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), a0, a1, f0, m0, st, m1, go, ls, m2, f2, m3, f3, h);
     }
 }
@@ -287,7 +301,7 @@ pub proof fn thm_led_mach(z: Wk, f: nat, a0: Arena, a1: Arena, f0: Seq<Fact>, m0
 /// What `panics` asks of the machine's state.
 pub proof fn lemma_at_dead(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
     requires run_of(z, w, we), begun(tab(z.t), we, f, b), mac_ok(w, gl(z, f), ns, m, b, p),
-    ensures state_ok(p.s), loaded(*z.img, 0, p.s), p.s.rip == m.pc, w.z.ctx.code == code_of(*z.img, 0),
+    ensures state_ok(p.s), loaded(*z.img, 0, p.s), m.pc != OUT ==> p.s.rip == m.pc, w.z.ctx.code == code_of(*z.img, 0),
 {
     lemma_aligned(w, gl(z, f), ns, m, b, p);
     assert(footing(tab(z.t), we, f, b)) by { reveal(begun); }
@@ -296,7 +310,7 @@ pub proof fn lemma_at_dead(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, m: MS,
 
 /// The machine is at an entry of the panic code.
 proof fn lemma_dead(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, facts: Seq<Fact>, m: MS)
-    requires run_of(z, w, we), panics(*z.img, m.pc),
+    requires run_of(z, w, we), panics(*z.img, m.pc), m.pc != OUT,
     ensures dead_end(w, hy_of(z.t, we, f), gl(z, f), ns, facts, m),
 {
     let (hy, g) = (hy_of(z.t, we, f), gl(z, f));
@@ -318,16 +332,17 @@ pub open spec fn led_way(z: Wk, f: nat, ns: Seq<Node>, y: Mw, m: MS, h: Went) ->
 pub proof fn thm_led_mir(z: Wk, f: nat, a0: Arena, a1: Arena, f0: Seq<Fact>, m: MS, st: SSt, ws: Seq<Mw>, die: bool, h: Went)
     requires
         tb_ok(z), ext(a0, a1), ms_in(a0.ns@, gl(z, f).stk, m), forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) ==> #[trigger] mir_goes(w, a0.ns@, f0, st, a1.ns@, ws, die),
-        die ==> panics(*z.img, m.pc), leds(z, f, a1.ns@, ws, m, h),
+        die ==> panics(*z.img, m.pc) && m.pc != OUT, leds(z, f, a1.ns@, ws, m, h),
     ensures led(z, f, a0.ns@, f0, m, st, h),
 {
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), a0.ns@, f0, m, st, h) by {
-        let (inv, hy, g) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f));
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), a0.ns@, f0, m, st, h) by {
+        let (inv, hy, g) = (inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f));
         lemma_hy(z, f, w, we);
+        assert(forall|b: Bk| #[trigger] hy(b) ==> hy_of(z.t, we, f)(b));
         if die { lemma_dead(z, f, w, we, a0.ns@, f0, m); }
         assert(segs(w, inv, hy, g, a1.ns@, ws, m, h)) by {
             reveal(segs);
-            assert forall|j: int| 0 <= j < ws.len() implies #[trigger] seg_way(w, inv, hy, g, a1.ns@, ws, j, m, h) by { assert(led_way(z, f, a1.ns@, ws[j], m, h)); reveal(led); }
+            assert forall|j: int| 0 <= j < ws.len() implies #[trigger] seg_way(w, inv, hy, g, a1.ns@, ws, j, m, h) by { assert(led_way(z, f, a1.ns@, ws[j], m, h)); reveal(led); assert(runs(z, w, we, n)); }
         }
         thm_seg_mir(w, inv, hy, g, a0, a1, f0, m, st, ws, die, h);
     }
@@ -336,12 +351,12 @@ pub proof fn thm_led_mir(z: Wk, f: nat, a0: Arena, a1: Arena, f0: Seq<Fact>, m: 
 
 /// **The node is at a cut.**
 pub proof fn thm_led_arrive(z: Wk, i: int, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>)
-    requires 0 <= i < z.t.cuts@.len(), joins(tab(z.t), z.t.cuts@[i], ns, facts, m, st, ids, ps),
+    requires m.pc != OUT, 0 <= i < z.t.cuts@.len(), joins(tab(z.t), z.t.cuts@[i], ns, facts, m, st, ids, ps),
     ensures led(z, z.t.cuts@[i].f as nat, ns, facts, m, st, Went { mir: true, mach: true }),
 {
     let (c, t) = (z.t.cuts@[i], tab(z.t));
     let f = c.f as nat;
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, facts, m, st, Went { mir: true, mach: true }) by {
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, facts, m, st, Went { mir: true, mach: true }) by {
         let (inv, hy, g) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f));
         assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts) && hy(b) implies inv(p) by {
             assert(crate::ef_cut::ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p));
@@ -355,13 +370,13 @@ pub proof fn thm_led_arrive(z: Wk, i: int, ns: Seq<Node>, facts: Seq<Fact>, m: M
 
 /// **The node is a call at a site, and the callee's entry is a cut.**
 pub proof fn thm_led_enter(z: Wk, i: int, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt)
-    requires 0 <= i < z.t.cuts@.len(), calls(tab(z.t), z.t.cuts@[i], x, ns, facts, m, st),
+    requires m.pc != OUT, 0 <= i < z.t.cuts@.len(), calls(tab(z.t), z.t.cuts@[i], x, ns, facts, m, st),
     ensures led(z, z.t.sites@[x.t as int].f as nat, ns, facts, m, st, Went { mir: true, mach: true }),
 {
     let (c, t) = (z.t.cuts@[i], tab(z.t));
     let f = z.t.sites@[x.t as int].f as nat;
     assert(sizes(t, c, x, m, st)) by { reveal(calls); }
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, facts, m, st, Went { mir: true, mach: true }) by {
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, facts, m, st, Went { mir: true, mach: true }) by {
         let (inv, hy, g) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f));
         assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts) && hy(b) implies inv(p) by {
             lemma_sane(t, we, w, f, ns, m, b, p);
@@ -383,6 +398,7 @@ pub open spec fn rt_of(t: Tb) -> Seq<Rets> { Seq::new(t.rets@.len(), |k: int| t.
 /// **The node returns.**
 pub proof fn thm_led_ret(z: Wk, f: nat, a0: Arena, a1: Arena, a2: Arena, f0: Seq<Fact>, m0: MS, st: SSt, m1: MS, ls: Seq<SL>, y: Mw, cs: Seq<Ck>, ty: Ty, h: Went)
     requires
+        m0.pc != OUT,
         tb_ok(z), all_back(z.t, f), ext(a0, a1), ext(a1, a2), facts_in(a0.ns@, f0), st_in(a0.ns@, st), ms_in(a1.ns@, gl(z, f).stk, m1), steps(gl(z, f), f0, a0.ns@, m0, a1.ns@, m1, Go::Ret, ls),
         forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) ==> #[trigger] mir_rets(w, a1.ns@, f0, st, a2.ns@, y, cs, ty), gives(tab(z.t), f, a2.ns@, y.facts@, m1, y.st, cs),
     ensures led(z, f, a0.ns@, f0, m0, st, h),
@@ -392,13 +408,14 @@ pub proof fn thm_led_ret(z: Wk, f: nat, a0: Arena, a1: Arena, a2: Arena, f0: Seq
     assert(rets_ok(t, f, rt)) by {
         assert forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f implies takes(t.funs[t.sites[k].f as int], t.funs[f as int], t.sites[k], #[trigger] rt[k]) by { assert(z.t.sites@[k].to == f); assert(ret_ok(z, k)); }
     }
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), a0.ns@, f0, m0, st, h) by {
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m0.pc, n), hy_at(z.t, we, f, m0.pc, n), gl(z, f), a0.ns@, f0, m0, st, h) by {
         let inv = inv_of(z.t, we, w);
         assert(all_set(t, w, f, rt)) by {
             assert forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f implies ({ let y = #[trigger] rt[k]; mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, t.sites[k].dest, y.rs@, y.r.st) }) by { assert(z.t.sites@[k].to == f); assert(ret_ok(z, k)); }
         }
-        assert(all_in(t, we, w, f, rt, inv)) by {
-            assert forall|k: int, b: Bk, v: Vw, p: Pt| 0 <= k < rt.len() && t.sites[k].to == f && #[trigger] at(t, we, w, rt[k].r, b, v, p) implies inv(p) by { assert(z.t.sites@[k].to == f); assert(stands_at(z.t, we, w, n + k, b, v, p)); }
+        assert forall|n: (nat, nat)| #[trigger] all_in(t, we, w, f, rt, inv, n) by {
+            reveal(all_in);
+            assert forall|k: int, b: Bk, v: Vw, p: Pt| 0 <= k < rt.len() && t.sites[k].to == f && #[trigger] at(t, we, w, rt[k].r, b, v, p) implies inv(p) by { assert(z.t.sites@[k].to == f); assert(stands_at(z.t, we, w, z.t.cuts@.len() + k, b, v, p)); }
         }
         thm_seg_ret(t, we, w, f, rt, inv, a0, a1, a2, f0, m0, st, m1, ls, y, cs, ty, h);
         lemma_seg_hy(z, f, w, we, a0.ns@, f0, m0, st, h);
@@ -420,6 +437,7 @@ pub open spec fn sends(m: MirCrate, r: Rou, ns: Seq<Node>, fs: Seq<Fact>, st: SS
 /// **The node is a call of a routine of the runtime.**
 pub proof fn thm_led_leaf(z: Wk, i: int, a0: Arena, a2: Arena, f0: Seq<Fact>, m: MS, st: SSt, c: LCall, f2: Seq<Fact>, st2: SSt, x: Way, h: Went)
     requires
+        m.pc != OUT,
         0 <= i < z.t.leafs@.len(), lc_ok(z, z.t.leafs@[i]), ext(a0, a2), ms_in(a0.ns@, gl(z, z.t.leafs@[i].c0.f as nat).stk, m),
         forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) ==> #[trigger] leaf_block(w, a0.ns@, f0, st, leaf_is(z.t.leafs@[i].r), c, a2.ns@, f2, st2),
         checked(*z.c.m, tab(z.t), z.t.leafs@[i].r, a2.ns@, f2, m, st2, c, x), sends(*z.c.m, z.t.leafs@[i].r, a2.ns@, f2, st2, c),
@@ -428,7 +446,7 @@ pub proof fn thm_led_leaf(z: Wk, i: int, a0: Arena, a2: Arena, f0: Seq<Fact>, m:
 {
     let (l, t) = (z.t.leafs@[i], tab(z.t));
     let (r, f) = (l.r, l.c0.f as nat);
-    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), a0.ns@, f0, m, st, h) by {
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), a0.ns@, f0, m, st, h) by {
         let inv = inv_of(z.t, we, w);
         assert(leaf_block(w, a0.ns@, f0, st, leaf_is(r), c, a2.ns@, f2, st2));
         reveal(leaf_block);
@@ -451,26 +469,98 @@ pub proof fn thm_led_leaf(z: Wk, i: int, a0: Arena, a2: Arena, f0: Seq<Fact>, m:
 
 // ---- the end ----
 
-/// **The walk went from every cut and from every return.**
-pub open spec fn all_led(z: Wk) -> bool {
-    forall|i: int| 0 <= i < z.t.cuts@.len() + z.t.rets@.len() ==> (#[trigger] stop_at(z.t, i) matches Some(c) ==> led(z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, Went { mir: false, mach: false }))
+/// **The machine has returned, and MIR does.**
+pub proof fn thm_led_out(z: Wk, f: nat, a1: Arena, a2: Arena, f0: Seq<Fact>, m: MS, st: SSt, y: Mw, cs: Seq<Ck>, ty: Ty, h: Went)
+    requires
+        tb_ok(z), all_back(z.t, f), ext(a1, a2), ms_in(a1.ns@, gl(z, f).stk, m), m.pc == OUT, h.mach, sp_up(a1.ns@, m),
+        forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) ==> #[trigger] mir_rets(w, a1.ns@, f0, st, a2.ns@, y, cs, ty), gives(tab(z.t), f, a2.ns@, y.facts@, m, y.st, cs),
+    ensures led(z, f, a1.ns@, f0, m, st, h),
+{
+    let (t, rt, nc) = (tab(z.t), rt_of(z.t), z.t.cuts@.len());
+    reveal(tb_ok);
+    lemma_rets_ok(z, f);
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), a1.ns@, f0, m, st, h) by {
+        let (inv, hy, g) = (inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f));
+        lemma_all_set(z, f, w);
+        lemma_hy(z, f, w, we);
+        assert(all_in(t, we, w, f, rt, inv, n)) by {
+            reveal(all_in);
+            assert forall|k: int, b: Bk, v: Vw, p: Pt| 0 <= k < rt.len() && t.sites[k].to == f && #[trigger] at(t, we, w, rt[k].r, b, v, p) && p.c.stk.len() <= n.0 && p.k == n.1 implies inv(p) by {
+                assert(z.t.sites@[k].to == f);
+                assert(stands_at(z.t, we, w, nc + k, b, v, p));
+            }
+        }
+        assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a1.ns@, m, b, p) && #[trigger] mir_ok(a1.ns@, st, b, v, p) && facts_ok(a1.ns@, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
+            assert(hy_of(z.t, we, f)(b));
+            assert(to_pc(m, OUT) == m);
+            lemma_up(w, g, a1.ns@, m, b, p);
+            lemma_ret_pair(t, we, w, f, rt, inv, a1, a2, m, f0, st, y, cs, ty, b, v, p, h, n);
+        }
+        reveal(seg);
+    }
+    reveal(led);
 }
+
+/// `rsp` is one word above the return address.
+pub open spec fn sp_up(ns: Seq<Node>, m: MS) -> bool { forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(ns, q, m.g@[4]) == wrap(q.vars[V_RSP as int] + 8) }
+
+proof fn lemma_up(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
+    requires mac_ok(w, g, ns, m, b, p), m.pc == OUT, sp_up(ns, m),
+    ensures p.s.rip == b.lay.ret, p.s.gpr[4] == wrap(b.lay.rsp + 8),
+{
+    assert(p.s.gpr[4] == val(ns, b.q, m.g@[4]));
+}
+
+proof fn lemma_rets_ok(z: Wk, f: nat)
+    requires tb_ok(z), all_back(z.t, f),
+    ensures rets_ok(tab(z.t), f, rt_of(z.t)),
+{
+    reveal(tb_ok);
+    let (t, rt) = (tab(z.t), rt_of(z.t));
+    assert forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f implies takes(t.funs[t.sites[k].f as int], t.funs[f as int], t.sites[k], #[trigger] rt[k]) by { assert(z.t.sites@[k].to == f); assert(ret_ok(z, k)); }
+}
+
+proof fn lemma_all_set(z: Wk, f: nat, w: Side)
+    requires tb_ok(z), all_back(z.t, f), w.m == *z.c.m,
+    ensures all_set(tab(z.t), w, f, rt_of(z.t)),
+{
+    reveal(tb_ok);
+    let (t, rt) = (tab(z.t), rt_of(z.t));
+    assert forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f implies ({ let y = #[trigger] rt[k]; mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, t.sites[k].dest, y.rs@, y.r.st) }) by { assert(z.t.sites@[k].to == f); assert(ret_ok(z, k)); }
+}
+
+/// **The walk went from every cut and from every return.** Where the machine has returned already it stands still.
+pub open spec fn all_led(z: Wk) -> bool {
+    forall|i: int| 0 <= i < z.t.cuts@.len() + z.t.rets@.len() ==> (#[trigger] stop_at(z.t, i) matches Some(c) ==> led(z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, first(c.m.pc)))
+}
+
+pub open spec fn first(pc: u64) -> Went { Went { mir: false, mach: pc == OUT } }
 
 /// Then the relation is one of the simulation: from each of its pairs the runs go on to another or end together (`ef_known::taken_up`, its first half).
 pub proof fn theorem_led(z: Wk, w: Side, we: We, p: Pt)
     requires all_led(z), run_of(z, w, we), inv_of(z.t, we, w)(p),
     ensures goal(w, inv_of(z.t, we, w), p, Went { mir: false, mach: false }),
+    decreases p.c.stk.len(),
 {
     let (i, b, v) = choose|i: int, b: Bk, v: Vw| #[trigger] stands_at(z.t, we, w, i, b, v, p);
     let c = stop_at(z.t, i)->Some_0;
-    let (inv, hy, g, h) = (inv_of(z.t, we, w), hy_of(z.t, we, c.f as nat), gl(z, c.f as nat), Went { mir: false, mach: false });
+    let (h, n) = (first(c.m.pc), (b.low.len(), p.k));
+    let (inv, hy, g) = (inv_at(z.t, we, w, c.m.pc, n), hy_at(z.t, we, c.f as nat, c.m.pc, n), gl(z, c.f as nat));
     assert(led(z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, h));
+    assert(runs(z, w, we, n));
     assert(seg(w, inv, hy, g, c.a.ns@, c.facts@, c.m, c.st, h)) by { reveal(led); }
     reveal(at);
     assert(mir_ok(c.a.ns@, c.st, b, v, p));
     lemma_aligned(w, g, c.a.ns@, c.m, b, p);
     assert(hy(b));
-    reveal(seg);
+    assert(goal(w, inv, p, h)) by { reveal(seg); }
+    if c.m.pc == OUT {
+        assert forall|p1: Pt| #[trigger] inv(p1) implies p1.k == p.k && goal(w, inv_of(z.t, we, w), p1, Went { mir: false, mach: false }) by {
+            assert(p1.c.stk.len() < p.c.stk.len());
+            theorem_led(z, w, we, p1);
+        }
+        lemma_then(w, inv_of(z.t, we, w), inv, p, Went { mir: false, mach: false });
+    }
 }
 
 } // verus!

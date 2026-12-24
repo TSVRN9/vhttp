@@ -102,18 +102,18 @@ pub open spec fn act_ok(t: Tab, a: Act) -> bool {
     &&& a.t < t.sites.len() && c.f < t.funs.len() && c.to < t.funs.len()
     &&& a.vs.len() == V_CUT + c.nv && a.vs[V_RET as int] == a.lay.ret && a.vs[V_RSP as int] == a.lay.rsp && a.vs[V_BASE as int] == a.lay.base && a.vs[V_FS as int] == a.lay.fs
     &&& facts_ok(c.a.ns@, q_of(a.vs), c.facts@)
-    &&& a.lay.rsp % 16 == 8 && a.lay.rsp + 8 <= u64::MAX && f.g.stk <= a.lay.rsp && a.lay.rsp - f.g.stk <= sp_of(t, a) <= a.lay.rsp
+    &&& a.lay.rsp % 16 == 8 && a.lay.rsp + 8 <= u64::MAX && f.g.stk <= a.lay.rsp && a.lay.rsp - f.g.stk <= sp_of(t, a) && if c.m.pc == OUT { sp_of(t, a) == a.lay.rsp + 8 } else { sp_of(t, a) <= a.lay.rsp }
     &&& forall|i: int| 0 <= i < c.m.stk@.len() ==> slot_apart(t, a, #[trigger] c.m.stk@[i])
     &&& forall|j: int| 0 <= j < f.hs@.len() ==> (#[trigger] f.hs@[j]).n <= f.hs@[j].off
     &&& forall|i: int| 0 <= i < a.ob.len() ==> a.from <= #[trigger] a.ob[i] < a.len
     &&& forall|x: u64| #[trigger] lent(t, a, x) ==> !(a.lay.rsp <= x < a.lay.rsp + 8)
-    &&& a.from <= a.len && c.st.frs@.len() > 0
+    &&& a.from <= a.len && c.st.frs@.len() > 0 && t.funs[c.to as int].need + 16 <= f.need
 }
 
-/// Its frame in the machine's memory: the return address and the slots.
+/// Its frame in the machine's memory: the return address and the slots. After a tail jump there is none: the callee's return address is this one's.
 #[verifier::opaque]
 pub open spec fn act_mem(t: Tab, a: Act, mem: Map<u64, u8>) -> bool {
-    &&& le_bytes(mem, a.lay.rsp, 8) == a.lay.ret
+    &&& site(t, a).m.pc != OUT ==> le_bytes(mem, a.lay.rsp, 8) == a.lay.ret
     &&& forall|i: int| 0 <= i < site(t, a).m.stk@.len() ==> {
         let k = #[trigger] site(t, a).m.stk@[i];
         le_bytes(mem, (a.lay.rsp - k.off) as u64, k.n as nat) == tv(t, a, k.t)
@@ -139,10 +139,10 @@ pub open spec fn act_dest(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, back: (Op
 
 /// Why byte `x` of the frame may be one of the seen object `k`.
 pub open spec fn on_zone(t: Tab, a: Act, mem: Mem, k: nat, x: u64) -> bool {
-    in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len) || (!mem.objs[k as int].wr && x >= a.lay.rsp)
+    in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len)
 }
 
-/// What others may see in its frame is of no activation below, and is in its holes, or was made in the area lent since; at the return address it may only be read. In the area
+/// What others may see in its frame is of no activation below, and is in its holes, or was made in the area lent since; it is not at the return address. In the area
 /// that it was given are its own objects, if it has any there, and those made since the call.
 #[verifier::opaque]
 pub open spec fn act_clear(t: Tab, a: Act, mem: Mem, l: Lie) -> bool {
@@ -156,7 +156,7 @@ pub open spec fn act_clear(t: Tab, a: Act, mem: Mem, l: Lie) -> bool {
 pub open spec fn link(t: Tab, a: Act, u: Up) -> bool {
     let c = site(t, a);
     &&& c.to == u.f && u.lo == a.lo + c.st.frs@.len()
-    &&& u.lay.ret == wrap(a.lay.base + c.m.pc) && u.lay.rsp + 8 == sp_of(t, a) && u.lay.base == a.lay.base && u.lay.fs == a.lay.fs
+    &&& u.lay.ret == ret_to(a.lay, c.m.pc) && u.lay.rsp + 8 == sp_of(t, a) && u.lay.base == a.lay.base && u.lay.fs == a.lay.fs
     &&& forall|r: int| 0 <= r < 16 && saved(r) ==> u.vs[V_GPR + r] == tv(t, a, #[trigger] c.m.g@[r])
     &&& t.funs[u.f as int].area is Some ==> u.vs[V_GPR + 7] == tv(t, a, c.area)
 }
@@ -263,7 +263,7 @@ proof fn lemma_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Se
 /// The frame of the one that runs is below the frames of those that wait.
 pub proof fn lemma_zones(t: Tab, acts: Seq<Act>, u: Up, i: int)
     requires chain(t, acts, u), 0 <= i < acts.len(),
-    ensures u.lay.rsp + 8 <= sp_of(t, acts[i]), act_ok(t, acts[i]), sp_of(t, acts[i]) <= acts[i].lay.rsp,
+    ensures u.lay.rsp + 8 <= sp_of(t, acts[i]), act_ok(t, acts[i]), sp_of(t, acts[i]) <= acts[i].lay.rsp + 8, site(t, acts[i]).m.pc != OUT ==> sp_of(t, acts[i]) <= acts[i].lay.rsp,
 {
     reveal(chain);
     reveal(act_ok);
@@ -303,8 +303,10 @@ proof fn lemma_mem_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     assert(act_mem(t, a, b.s0.mem)) by { reveal(waits); }
     reveal(act_ok);
     reveal(act_mem);
-    assert forall|x: u64| a.lay.rsp <= x < a.lay.rsp + 8 implies #[trigger] zone(t, a, x) && !in_hole(fun(t, a).hs@, a.lay, x) && !lent(t, a, x) by {}
-    lemma_bytes_same(t, acts, u, hs, b, stk, mm, i, a.lay.rsp, 8);
+    if site(t, a).m.pc != OUT {
+        assert forall|x: u64| a.lay.rsp <= x < a.lay.rsp + 8 implies #[trigger] zone(t, a, x) && !in_hole(fun(t, a).hs@, a.lay, x) && !lent(t, a, x) by {}
+        lemma_bytes_same(t, acts, u, hs, b, stk, mm, i, a.lay.rsp, 8);
+    }
     assert forall|j: int| 0 <= j < site(t, a).m.stk@.len() implies {
         let k = #[trigger] site(t, a).m.stk@[j];
         le_bytes(mm, (a.lay.rsp - k.off) as u64, k.n as nat) == tv(t, a, k.t)

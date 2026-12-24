@@ -63,18 +63,18 @@ pub open spec fn turns(u: Fun, c0: Stop, c1: Stop, k: u64, q: Rho, q1: Rho) -> b
     &&& forall|r: int| 0 <= r < 16 && saved(r) ==> val(n1, q1, #[trigger] c1.m.g@[r]) == val(n0, q, c0.m.g@[r])
     &&& forall|r: int| 0 <= r < 16 && !saved(r) && r != 4 ==> val(n1, q1, #[trigger] c1.m.g@[r]) == q1.vars[V_CUT + c0.nv + spilt(r)]
     &&& forall|i: int| 0 <= i < c1.m.stk@.len() ==> #[trigger] slot_same(n1, q1, c1.m.stk@[i], n0, q, c0.m.stk@)
-    &&& exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(n0, q, c0.m.stk@[j].t) == wrap(q.vars[V_BASE as int] + c1.m.pc)
+    &&& k > 0 ==> exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(n0, q, c0.m.stk@[j].t) == wrap(q.vars[V_BASE as int] + c1.m.pc)
     &&& st_same(n1, q1, c1.st, n0, q, c0.st, same_ids(c0.st.obs@.len()))
 }
 
 pub open spec fn same_ids(n: nat) -> Seq<usize> { Seq::new(n, |i: int| i as usize) }
 
-/// The part of the check about numbers. `need`: the bytes of stack below its return address that the routine uses.
+/// The part of the check about numbers. `k` is 0 at a tail jump: the routine then returns for the function. `need`: the bytes of stack below its return address that the routine uses.
 pub open spec fn shapes(u: Fun, c0: Stop, c1: Stop, k: u64, need: u64) -> bool {
     &&& c1.f == c0.f && plain(c0.a.ns@) && plain(c1.a.ns@) && c1.nv == c0.nv + 9 && fun_ok(u) && c0.m.hs@ == u.hs@ && c1.m.hs@ == u.hs@
     &&& c0.m.log@.len() == 0 && c0.st.log@.len() == 0 && c0.m.g@.len() == 16 && c1.m.g@.len() == 16
     &&& c1.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c1.m.x@.len() == 0 && c1.m.log@.len() == 0
-    &&& 8 <= k <= u.g.stk && k + need <= u.need && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= k
+    &&& (if c1.m.pc == OUT { k == 0 } else { 8 <= k }) && k <= u.g.stk && k + need <= u.need && c0.m.pc != OUT && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= k
     &&& forall|i: int| 0 <= i < c1.m.stk@.len() ==> n_ok((#[trigger] c1.m.stk@[i]).n) && inside(u, k, c1.m.stk@[i].off, c1.m.stk@[i].n as u64)
 }
 
@@ -91,8 +91,8 @@ pub open spec fn comes_back(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64) -> bo
 
 // ---- what a leaf leaves ----
 
-/// The bytes below the return address that the routine uses, and that address.
-pub open spec fn below(sp: u64, need: u64) -> spec_fn(int) -> bool { |x: int| sp - need <= x < sp + 8 }
+/// The bytes below the return address that the routine uses.
+pub open spec fn below(sp: u64, need: u64) -> spec_fn(int) -> bool { |x: int| sp - need <= x < sp }
 
 pub open spec fn may_stir(sp: u64, need: u64, mem: Mem, l: Lie) -> spec_fn(int) -> bool { |x: int| below(sp, need)(x) || writables(mem, l)(x) }
 
@@ -208,7 +208,7 @@ proof fn lemma_stir_between(hp: u64, d: spec_fn(int) -> bool, s: MState, c: MSta
 /// A byte that changed was writable, and is one of the routine's stack, of a seen object that may be written, or not of the stack at all.
 proof fn lemma_changed(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt, x: u64)
     requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), b.s0.mem.dom().contains(x), p1.s.mem[x] != b.s0.mem[x],
-    ensures b.s0.wr.contains(x), b.lay.rsp - k - need <= x < b.lay.rsp - k + 8 || b.q.may.contains((x, true)) || !on_stack(we, x),
+    ensures b.s0.wr.contains(x), b.lay.rsp - k - need <= x < b.lay.rsp - k || b.q.may.contains((x, true)) || !on_stack(we, x),
 {
     hide(mem_rep);
     hide(shapes);
@@ -223,7 +223,7 @@ proof fn lemma_changed(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
 /// Bytes of the stack that no one may write, above the routine's, are as they were.
 proof fn lemma_stay(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt, a: u64, n: nat)
     requires
-        known(t, we, c0, c1, k, need, b, v, p, l1, p1), b.lay.rsp - k + 8 <= a, a + n <= b.z.rsp0 + 8,
+        known(t, we, c0, c1, k, need, b, v, p, l1, p1), b.lay.rsp - k <= a, a + n <= b.z.rsp0 + 8,
         forall|x: u64| a <= x < a + n ==> !#[trigger] b.q.may.contains((x, true)),
     ensures le_bytes(p1.s.mem, a, n) == le_bytes(p.s.mem, a, n),
 {
@@ -357,7 +357,7 @@ proof fn lemma_foot_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
     let b1 = b_left(t, c0, b, v, l1, p1);
     lemma_text(t, we, c0, c1, k, need, b, v, p, l1, p1);
     assert(deep(we, b1)) by {
-        assert forall|j: nat, x: u64| #[trigger] on_obj(b1.mem0, b1.l0, j, x) && we.floor <= x < b1.lay.rsp + 8 implies j >= b1.since && x >= b1.lay.rsp - b1.lay.stk by {
+        assert forall|j: nat, x: u64| #[trigger] on_obj(b1.mem0, b1.l0, j, x) && we.floor <= x < b1.lay.rsp + 8 implies j >= b1.since && b1.lay.rsp - b1.lay.stk <= x < b1.lay.rsp by {
             lemma_obj_byte(t, we, c0, c1, k, need, b, v, p, l1, p1, j, x);
         }
     }
@@ -488,8 +488,11 @@ proof fn lemma_mac_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
     assert(mem_rel(lay, s1, p1.s)) by { reveal(stirs); assert(b.s0.mem.dom().subset_of(s1.mem.dom()) && b.s0.wr.subset_of(s1.wr)); }
     lemma_gprs_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     assert(mrel(n1, b1.q, lay, s1, c1.m, p1.s));
-    let j = choose|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(c0.a.ns@, b.q, c0.m.stk@[j].t) == wrap(b.q.vars[V_BASE as int] + c1.m.pc);
-    assert(p1.s.rip == le_bytes(p.s.mem, (b.lay.rsp - c0.m.stk@[j].off) as u64, 8));
+    assert(p1.s.rip == le_bytes(p.s.mem, (b.lay.rsp - k) as u64, 8));
+    if k > 0 {
+        let j = choose|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(c0.a.ns@, b.q, c0.m.stk@[j].t) == wrap(b.q.vars[V_BASE as int] + c1.m.pc);
+        assert(p1.s.rip == le_bytes(p.s.mem, (b.lay.rsp - c0.m.stk@[j].off) as u64, 8));
+    }
 }
 
 /// The registers.

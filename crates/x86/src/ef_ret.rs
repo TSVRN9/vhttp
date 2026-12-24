@@ -323,7 +323,7 @@ pub open spec fn gone(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk
     &&& footing(t, we, f, b) && acts.len() > 0 && chain(t, acts, me(f, b)) && waits(t, acts, me(f, b), b.kn, v1.mem, v1.l, stk, s.mem) && all_stood(t, we, acts)
     &&& rel(b.kn, v1.mem, v1.l, s, b.f, locs_of(b.low)) && v1.kn == b.kn && b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && since_ok(acts, b.since)
     &&& calm(b, v1) && reach(b, v1) && may_ok(b.q.may, b.lay, b.s0) && s.mem.dom() == b.s0.mem.dom() && s.wr == b.s0.wr && state_ok(s) && !s.df
-    &&& stk.len() == b.low.len() + 1 && stk.drop_last() == b.low
+    &&& stk.len() == b.low.len() + 1 && stk.drop_last() == b.low && le_bytes(s.mem, b.lay.rsp, 8) == b.lay.ret
     &&& loaded(we.img, b.lay.base, s) && forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] s.mem[x] == b.s0.mem[x]
     &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(s, b.kn.recs, x as int) && !areas(s, b.kn.recs, x as int)
     &&& forall|k: nat, x: u64| #[trigger] on_obj(v1.mem, v1.l, k, x) && on_stack(we, x) ==> k < b.since && x >= b.lay.rsp + 8
@@ -551,7 +551,7 @@ proof fn lemma_mac_to(t: Tab, we: We, w: Side, f: nat, b: Bk, v1: Vw, acts: Seq<
         }
         assert forall|z: u64| own(lay, z) && #[trigger] q.may.contains((z, false)) implies in_hole(y.r.m.hs@, lay, z) by { lemma_may_to(t, we, f, b, v1, acts, stk, p.s, z, false); }
     }
-    assert(a.lay.base == b.lay.base && a.lay.fs == b.lay.fs && b.lay.ret == wrap(a.lay.base + c.m.pc)) by { reveal(link); }
+    assert(a.lay.base == b.lay.base && a.lay.fs == b.lay.fs && b.lay.ret == ret_to(a.lay, c.m.pc)) by { reveal(link); }
     lemma_put_to(t, we, f, b, v1, acts, stk, p.s, ex);
     lemma_stk_to(t, we, f, b, v1, acts, y, stk, p.s);
     let u = p.s;
@@ -611,7 +611,7 @@ proof fn lemma_put_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk
     assert(text(t, b2, site(t, a).f as int));
     assert(b2.q.gs =~= fun(t, a).g.gs@);
     assert forall|i: int| 0 <= i < 16 implies #[trigger] b2.q.vars[V_GPR + i] == b2.s0.gpr[i] by {}
-    assert(le_bytes(s.mem, lay.rsp, 8) == lay.ret) by { reveal(act_mem); }
+    assert(le_bytes(s.mem, lay.rsp, 8) == lay.ret) by { reveal(act_mem); reveal(link); }
     let lo = (lay.rsp - lay.stk) as u64;
     assert forall|k: int| 0 <= k < lay.stk implies s.wr.contains(#[trigger] wrap(lo + k)) by { assert(wrap(lo + k) == lo + k); assert(b.s0.wr.contains((lo + k) as u64)); }
     assert forall|x: u64| lay.rsp - lay.stk <= x < lay.rsp + 8 implies #[trigger] s.mem.dom().contains(x) by { assert(b.s0.wr.contains(x)); }
@@ -927,11 +927,13 @@ proof fn lemma_deep_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     lemma_last_ok(t, we, f, b, v1, acts, stk, s);
     assert(a.lay.rsp + 8 <= we.top && a.lay.stk == fun(t, a).g.stk) by { reveal(stands); }
     assert(b.lay.rsp + 8 == sp_of(t, a)) by { reveal(link); }
-    assert(a.lay.rsp - a.lay.stk <= sp_of(t, a)) by { reveal(act_ok); }
-    assert forall|k: nat, x: u64| #[trigger] on_obj(b2.mem0, b2.l0, k, x) && we.floor <= x < b2.lay.rsp + 8 implies k >= b2.since && x >= b2.lay.rsp - b2.lay.stk by {
+    reveal(act_ok);
+    assert forall|k: nat, x: u64| #[trigger] on_obj(b2.mem0, b2.l0, k, x) && we.floor <= x < b2.lay.rsp + 8 implies k >= b2.since && b2.lay.rsp - b2.lay.stk <= x < b2.lay.rsp by {
         assert(on_stack(we, x));
         assert(zone(t, a, x));
         reveal(act_clear);
+        assert(on_zone(t, a, v1.mem, k, x));
+        assert(lent(t, a, x) || in_hole(fun(t, a).hs@, a.lay, x));
     }
 }
 
@@ -1194,6 +1196,15 @@ pub open spec fn back_at(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, bs: Seq
     &&& back_mach(t, we, w, rt[k], p, t.sites[k], b2) && back_mir(rt[k], t.sites[k].dest, bs, p, b2, v2, back_cfg(p.c))
 }
 
+/// The caller's constants have no address in the code.
+proof fn lemma_pin_to(t: Tab, we: We, w: Side, f: nat, y: Rets, b2: Bk, p: Pt)
+    requires begun(t, we, f, b2), mac_ok(w, t.funs[f as int].g, y.r.a.ns@, y.r.m, b2, p),
+    ensures no_x(b2.q.gs), pinned(b2),
+{
+    assert(no_x(b2.q.gs)) by { reveal(begun); crate::ef_cut::lemma_at_hand(t, we, f as int, b2.lay, b2.s0); }
+    lemma_pinned(w, t.funs[f as int].g, y.r.a.ns@, y.r.m, b2, p);
+}
+
 /// **Where the check of a return holds, the pair is in the caller**, at one of the sites that call the function.
 pub proof fn thm_back(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, cs: Seq<Ck>, bs: Seq<AB>, b: Bk, v: Vw, p: Pt) -> (r: (int, Bk, Vw))
     requires done(t, we, w, f, ns, facts, m, st, cs, bs, b, v, p), rets_ok(t, f, rt),
@@ -1211,8 +1222,7 @@ pub proof fn thm_back(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, ns: Seq<No
     lemma_takes(t, a, y, ex, b2.q);
     lemma_mac_to(t, we, w, f, b, v1, acts, y, p, stk);
     lemma_begun_to(t, we, f, b, v1, acts, stk, p.s);
-    assert(no_x(b2.q.gs)) by { reveal(begun); crate::ef_cut::lemma_at_hand(t, we, c.f as int, b2.lay, b2.s0); }
-    lemma_pinned(w, fun(t, a).g, y.r.a.ns@, y.r.m, b2, p);
+    lemma_pin_to(t, we, w, c.f as nat, y, b2, p);
     lemma_mir_to(t, we, f, b, v1, acts, y, stk, p);
     lemma_dest_to(t, we, f, b, v1, acts, y, stk, p.s);
     lemma_parts(v, v2, t.funs[f as int].res@, ex.skip(16), cs, ns, b.q, y.rs@, y.r.a.ns@, b2.q, bs);

@@ -46,6 +46,9 @@ pub open spec fn entry_vars(ns: Seq<Node>, q: Rho, m: MS, ret: u64, ids: Seq<usi
     Seq::new(V_CUT as nat, |i: int| if i == V_BASE { q.vars[V_BASE as int] } else if i == V_FS { q.vars[V_FS as int] } else if i == V_RET { ret } else if i == V_RSP { val(ns, q, m.g@[4]) } else { val(ns, q, m.g@[i - V_GPR]) }) + valn(ns, q, ids)
 }
 
+/// What the callee's return address is when the caller goes on at `pc`.
+pub open spec fn ret_val(q: Rho, pc: u64) -> u64 { if pc == OUT { q.vars[V_RET as int] } else { wrap(q.vars[V_BASE as int] + pc) } }
+
 /// The area lent is there.
 pub open spec fn area_at(ar: Place, q: Rho, y: u64) -> bool {
     match ar { Place::Frame(o) => y == wrap(q.vars[V_RSP as int] - o), Place::Lent(e) => y == wrap(q.vars[V_GPR + 7] + e) }
@@ -61,14 +64,14 @@ pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st
     let s = t.sites[x.t as int];
     let (u, u2, sa, ca) = (t.funs[s.f as int], t.funs[s.to as int], s.a.ns@, c.a.ns@);
     let r1 = vars_at(ns, q, x.ids@);
-    let r2 = q_of(entry_vars(ns, q, m, wrap(q.vars[V_BASE as int] + s.m.pc), x.ids2@));
+    let r2 = q_of(entry_vars(ns, q, m, ret_val(q, s.m.pc), x.ids2@));
     let (sp, n) = (val(ns, q, m.g@[4]), s.st.frs@.len() as int);
     &&& facts_ok(sa, r1, s.facts@) && facts_ok(ca, r2, c.facts@) && logs(ns, q, m.log@, st.log@, but(u))
     // the caller's frame
     &&& sp == wrap(q.vars[V_RSP as int] - x.d) && val(sa, r1, s.m.g@[4]) == wrap(sp + 8)
     &&& forall|r: int| 0 <= r < 16 && saved(r) ==> val(sa, r1, #[trigger] s.m.g@[r]) == val(ns, q, m.g@[r])
     &&& forall|k: int| 0 <= k < s.m.stk@.len() ==> #[trigger] slot_same(sa, r1, s.m.stk@[k], ns, q, m.stk@)
-    &&& exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.d && m.stk@[j].n == 8 && val(ns, q, m.stk@[j].t) == wrap(q.vars[V_BASE as int] + s.m.pc)
+    &&& s.m.pc != OUT ==> exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.d && m.stk@[j].n == 8 && val(ns, q, m.stk@[j].t) == wrap(q.vars[V_BASE as int] + s.m.pc)
     &&& u2.area is Some ==> val(sa, r1, s.area) == val(ns, q, m.g@[7]) && area_at(x.ar, q, val(ns, q, m.g@[7]))
     // the callee's registers
     &&& forall|r: int| 0 <= r < 16 ==> val(ca, r2, #[trigger] c.m.g@[r]) == val(ns, q, m.g@[r])
@@ -94,7 +97,7 @@ pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
     &&& c.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c.m.x@.len() == 0 && c.m.log@.len() == 0 && c.m.stk@.len() == 0 && c.m.g@.len() == 16
     &&& m.g@.len() == 16 && s.m.g@.len() == 16
     // the stack
-    &&& 8 <= x.d <= u.g.stk && x.d % 16 == 0 && x.d + u2.need <= u.need && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
+    &&& (if s.m.pc == OUT { x.d == 0 && u2.need + 16 <= u.need } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && x.d + u2.need <= u.need && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
     &&& forall|k: int| 0 <= k < s.m.stk@.len() ==> n_ok((#[trigger] s.m.stk@[k]).n) && inside(u, x.d, s.m.stk@[k].off, s.m.stk@[k].n as u64)
     &&& u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k)
         && (x.ar matches Place::Frame(o) ==> forall|j: int| 0 <= j < s.m.stk@.len() ==> o - k >= (#[trigger] s.m.stk@[j]).off || s.m.stk@[j].off - s.m.stk@[j].n >= o)
@@ -121,7 +124,7 @@ pub open spec fn act_of(x: Ent, ns: Seq<Node>, st: SSt, b: Bk, v: Vw) -> Act {
 /// The callee's frame.
 pub open spec fn lay_in(t: Tab, x: Ent, b: Bk) -> Layout {
     let s = t.sites[x.t as int];
-    Layout { ret: wrap(b.lay.base + s.m.pc), rsp: (b.lay.rsp - x.d) as u64, stk: t.funs[s.to as int].g.stk, ..b.lay }
+    Layout { ret: ret_to(b.lay, s.m.pc), rsp: (b.lay.rsp - x.d) as u64, stk: t.funs[s.to as int].g.stk, ..b.lay }
 }
 
 pub open spec fn b_in(t: Tab, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt) -> Bk {
@@ -331,12 +334,12 @@ proof fn lemma_act_mir(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
 proof fn lemma_act_clear(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p),
-        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> k >= b.since,
+        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> k >= b.since && y < b.lay.rsp,
     ensures act_clear(t, act_of(x, ns, st, b, v), v.mem, v.l),
 {
     let (a, u) = (act_of(x, ns, st, b, v), t.funs[t.sites[x.t as int].f as int]);
     assert(m.hs@ == u.hs@) by { reveal(sizes); }
-    assert(8 <= x.d <= u.g.stk && we.floor + x.d <= b.lay.rsp) by { reveal(sizes); reveal(stands); }
+    assert(x.d <= u.g.stk && we.floor + x.d <= b.lay.rsp) by { reveal(sizes); reveal(stands); }
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
     assert forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) implies
         (zone(t, a, y) ==> k >= a.from && on_zone(t, a, v.mem, k, y)) && (a.given.contains(y) ==> k >= a.from && (fun(t, a).sees || k >= a.len)) by {
@@ -445,7 +448,7 @@ proof fn lemma_below(t: Tab, acts: Seq<Act>, u: Up)
 proof fn lemma_waits_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, acts: Seq<Act>)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p), waits(t, acts, me(t.sites[x.t as int].f as nat, b), b.kn, v.mem, v.l, p.c.stk, p.s.mem), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
-        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> k >= b.since,
+        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> k >= b.since && y < b.lay.rsp,
     ensures waits(t, acts.push(act_of(x, ns, st, b, v)), me(c.f as nat, b_in(t, x, ns, m, st, b, v, p)), b.kn, v.mem, v.l, p.c.stk, p.s.mem),
 {
     let (a, u, u2) = (act_of(x, ns, st, b, v), me(t.sites[x.t as int].f as nat, b), me(c.f as nat, b_in(t, x, ns, m, st, b, v, p)));
@@ -466,7 +469,7 @@ proof fn lemma_waits_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
 proof fn lemma_none_low(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, k: nat, y: u64)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p), on_obj(v.mem, v.l, k, y), we.floor <= y < b.lay.rsp - x.d + 8,
-        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> y >= b.lay.rsp - b.lay.stk,
+        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> b.lay.rsp - b.lay.stk <= y < b.lay.rsp,
     ensures false,
 {
     assert(b.q.may.contains((y, false)));
@@ -527,11 +530,24 @@ proof fn lemma_stood_in(t: Tab, we: We, acts: Seq<Act>, a: Act)
     }
 }
 
+/// No seen object is on the callee's stack.
+proof fn lemma_deep_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires
+        enters_x(t, we, c, x, ns, m, st, b, v, p),
+        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> b.lay.rsp - b.lay.stk <= y < b.lay.rsp,
+    ensures deep(we, b_in(t, x, ns, m, st, b, v, p)),
+{
+    let b2 = b_in(t, x, ns, m, st, b, v, p);
+    assert forall|k: nat, y: u64| #[trigger] on_obj(b2.mem0, b2.l0, k, y) && we.floor <= y < b2.lay.rsp + 8 implies k >= b2.since && b2.lay.rsp - b2.lay.stk <= y < b2.lay.rsp by {
+        lemma_none_low(t, we, c, x, ns, m, st, b, v, p, k, y);
+    }
+}
+
 /// The function's own stack and what is lent to it.
 proof fn lemma_foot_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s),
-        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> y >= b.lay.rsp - b.lay.stk,
+        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> b.lay.rsp - b.lay.stk <= y < b.lay.rsp,
         b.l0.heap ==> forall|y: u64| #[trigger] on_stack(we, y) ==> !crate::alloc_rep::own(p.s, b.kn.recs, y as int) && !areas(p.s, b.kn.recs, y as int),
     ensures footing(t, we, c.f as nat, b_in(t, x, ns, m, st, b, v, p)),
 {
@@ -542,11 +558,7 @@ proof fn lemma_foot_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     lemma_vars_in(ns, b.q, m, b2.lay.ret, x.ids2@);
     lemma_texts_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_old_in(t, we, c, x, ns, m, st, b, v, p);
-    assert(deep(we, b2)) by {
-        assert forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b2.lay.rsp + 8 implies k >= b2.since && y >= b2.lay.rsp - b2.lay.stk by {
-            lemma_none_low(t, we, c, x, ns, m, st, b, v, p, k, y);
-        }
-    }
+    lemma_deep_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_stands_in(t, we, c, x, ns, m, st, b, v, p);
     assert(may_has(b2, u2.hs@));
     assert(calm(b, v)) by { reveal(mir_ok); }
@@ -575,7 +587,7 @@ pub proof fn lemma_why(b2: Bk, b1: Bk, hs: Seq<Hole>, v: Vw, y: u64, wr: bool) -
 proof fn lemma_may_byte(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, y: u64, wr: bool, k: nat, a: nat)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), why(b_in(t, x, ns, m, st, b, v, p), c.m.hs@, v, y, wr, k, a),
-        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> y >= b.lay.rsp - b.lay.stk,
+        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> b.lay.rsp - b.lay.stk <= y < b.lay.rsp,
     ensures ({
         let b2 = b_in(t, x, ns, m, st, b, v, p);
         &&& p.s.mem.dom().contains(y) && (wr ==> p.s.wr.contains(y) && !(b2.lay.rsp <= y < b2.lay.rsp + 8))
@@ -615,7 +627,7 @@ pub proof fn lemma_copy_ro(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, a: na
 proof fn lemma_may_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s),
-        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> y >= b.lay.rsp - b.lay.stk,
+        forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> b.lay.rsp - b.lay.stk <= y < b.lay.rsp,
     ensures may_ok(b_in(t, x, ns, m, st, b, v, p).q.may, lay_in(t, x, b), p.s), holes_ok(c.m.hs@, b_in(t, x, ns, m, st, b, v, p).q.may, lay_in(t, x, b)),
 {
     let (b2, hs) = (b_in(t, x, ns, m, st, b, v, p), c.m.hs@);
@@ -632,14 +644,14 @@ proof fn lemma_may_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st:
 
 /// The return address is where the callee looks for it.
 proof fn lemma_ret_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
     ensures lay_in(t, x, b).ret == le_bytes(p.s.mem, lay_in(t, x, b).rsp, 8),
 {
 }
 
 /// The callee's stack is there.
 proof fn lemma_stack_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
     ensures mem_rel(lay_in(t, x, b), p.s, p.s),
 {
     hide(mir_ok);
@@ -649,7 +661,7 @@ proof fn lemma_stack_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
     let lo = (lay.rsp - lay.stk) as u64;
     assert(we.floor <= lo);
     assert forall|k: int| 0 <= k < lay.stk implies p.s.wr.contains(#[trigger] wrap(lo + k)) by { assert(wrap(lo + k) == lo + k); assert(b.s0.wr.contains((lo + k) as u64)); }
-    assert forall|a: u64| lay.rsp - lay.stk <= a < lay.rsp + 8 implies #[trigger] p.s.mem.dom().contains(a) by { assert(we.floor <= a < b.lay.rsp); assert(b.s0.wr.contains(a)); }
+    assert forall|a: u64| lay.rsp - lay.stk <= a < lay.rsp + 8 implies #[trigger] p.s.mem.dom().contains(a) by { assert(we.floor <= a < we.top); assert(b.s0.wr.contains(a)); }
 }
 
 /// The callee's code and valuation.
@@ -673,7 +685,7 @@ proof fn lemma_put_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, m
 /// The machine is at the callee's entry.
 proof fn lemma_mac_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires
-        enters_x(t, we, c, x, ns, m, st, b, v, p), mac_ok(w, t.funs[t.sites[x.t as int].f as int].g, ns, m, b, p),
+        enters_x(t, we, c, x, ns, m, st, b, v, p), mac_ok(w, t.funs[t.sites[x.t as int].f as int].g, ns, m, b, p), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
         may_ok(b_in(t, x, ns, m, st, b, v, p).q.may, lay_in(t, x, b), p.s), holes_ok(c.m.hs@, b_in(t, x, ns, m, st, b, v, p).q.may, lay_in(t, x, b)),
     ensures mac_ok(w, t.funs[c.f as int].g, c.a.ns@, c.m, b_in(t, x, ns, m, st, b, v, p), p),
 {
@@ -695,7 +707,7 @@ proof fn lemma_mir_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st:
 {
     let (b2, v2, ca) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), c.a.ns@);
     let (r2, n, lo) = (q_of(b2.q.vars), t.sites[x.t as int].st.frs@.len() as int, b.low.len());
-    assert(r2 == q_of(entry_vars(ns, b.q, m, wrap(b.q.vars[V_BASE as int] + t.sites[x.t as int].m.pc), x.ids2@)));
+    assert(r2 == q_of(entry_vars(ns, b.q, m, ret_val(b.q, t.sites[x.t as int].m.pc), x.ids2@)));
     assert(vals_same(ca, b2.q, r2)) by { assert forall|i: usize| #[trigger] val(ca, b2.q, i) == val(ca, r2, i) by { lemma_plain(ca, b2.q, r2, i); } }
     lemma_obs_next(v, x.ps2@, ca, b2.q, r2, c.st, ns, b.q, st);
     crate::ef_told::lemma_own_next(v, x.ps2@, ca, b2.q, r2, c.st, ns, b.q, st, p.ch.nu);
@@ -770,6 +782,7 @@ pub proof fn thm_enter(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, 
     lemma_deep_next(t, we, f, b, v);
     lemma_foot_in(t, we, c, x, ns, m, st, b, v, p);
     lemma_may_in(t, we, c, x, ns, m, st, b, v, p);
+    lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
     lemma_mac_in(t, we, w, c, x, ns, m, st, b, v, p);
     lemma_pinned(w, t.funs[c.f as int].g, c.a.ns@, c.m, b2, p);
     lemma_mir_in(t, we, c, x, ns, m, st, b, v, p);
