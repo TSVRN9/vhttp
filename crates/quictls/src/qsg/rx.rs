@@ -162,6 +162,7 @@ pub proof fn lemma_rx_kept(c: SpecConn, o: SpecConn, w: SpecHsWire, fed_i: u64, 
 }
 
 /// The bytes read at the end of what `b` holds of the stream are the ones that arrived next.
+#[verifier::spinoff_prover]
 proof fn lemma_starts_read(c: SpecConn, o: SpecConn, k: PacketKind, b: Seq<u8>, data: Seq<u8>)
     requires
         arrived_kept(c.v_crx_spec(k), o.v_crx_spec(k)),
@@ -186,6 +187,9 @@ proof fn lemma_starts_read(c: SpecConn, o: SpecConn, k: PacketKind, b: Seq<u8>, 
             if p < b.len() {
                 assert(t[p as int] == b[p as int]);
             } else {
+                assert(s.base_spec() <= p < s.base_spec() + data.len());
+                assert(s.arrived().contains_key(p));
+                assert(data[p - b.len()] == v_crypto_read_bytes(o, k, data.len())[p - s.base_spec()]);
                 assert(t[p as int] == data[p - b.len()]);
             }
         }

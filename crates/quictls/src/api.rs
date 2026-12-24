@@ -861,6 +861,18 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
     o.2
 }
 
+/// `sat_qs_feed_none`'s S4 clause: a feed of no bytes stops nothing (its own lemma: together they ranged from 0.8M to 9M over the
+/// seeds).
+#[verifier::spinoff_prover]
+proof fn sat_qs_feed_none_exact(s: SpecQuicServer, l: Level, r: SpecRand, max: nat)
+    requires
+        v_crypto_drained(s.v_conn_spec(), crate::glue::level_kind(l)),
+    ensures
+        crate::api_spec::tls_stop::feed_len(s, l, max) == 0,
+        crate::api_spec::tls_stop::feed_exact(s, s, l, max, r.tls, true),
+{
+}
+
 /// A feed of a level with nothing unread moves nothing.
 proof fn sat_qs_feed_none(s: SpecQuicServer, l: Level, now: u64, r: SpecRand, max: nat)
     requires
@@ -871,6 +883,7 @@ proof fn sat_qs_feed_none(s: SpecQuicServer, l: Level, now: u64, r: SpecRand, ma
         qs_ensures_feed(s, s, l, now, r, false, max, true, s, Seq::empty()),
 {
     let c = s.v_conn_spec();
+    sat_qs_feed_none_exact(s, l, r, max);
     crate::qsg::inv::lemma_kept_refl(c);
     crate::api_spec::qs_heard::lemma_by_refl(s.log, None, r.tls);
     assert(quic::conn::cids_kept(c, c));
