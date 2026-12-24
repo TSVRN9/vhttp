@@ -376,6 +376,8 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
 {
     quic::api_spec::conn_rx::lemma_rx_run_same(o, c);
     quic::api_spec::conn_on::lemma_on_kept(o, c);
+    reveal(quic::conn::conn_rec_kept);
+    quic::api_spec::conn_fed::lemma_fed_kept(o, c, None, 0);
     lemma_read_elim(c, o, Some(k));
     lemma_unfold_v_read_same(c, o);
     lemma_done_same(c, o);

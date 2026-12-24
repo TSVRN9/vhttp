@@ -307,6 +307,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         o.paths.paths.path(0).responses.len() <= crate::path::MAX_RESPONSES,
         crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
+        n.paths.paths.retired_spec() == o.paths.paths.retired_spec(),
         n.crypto == o.crypto,
         n.rx_log == o.rx_log,
         packets.len() == 0,
@@ -316,6 +317,9 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         exists|took: Seq<bool>| took.len() == packets.len() && #[trigger] n.v_dgram_in(o, packets, took, None) && (n.v_phase_spec() is Open
             ==> n.v_dgram_took(o, path, packets, took)) && crate::rfc_conn::conn_took_logged(o, n, path, len as usize, 0, packets, None, took),
 {
+    assert forall|q: u64| #[trigger] n.paths.paths.ever(q) implies o.paths.paths.ever(q) by {
+        assert(n.paths.paths.has(q) == o.paths.paths.has(q));
+    }
     crate::api_spec::path_by::lemma_by_none(o.paths.paths, n.paths.paths, Seq::empty(), o.hs.hs_path, crate::conn::RxCx { path, packets, now, tp, len, rand }, true, path, ISet::empty());
     crate::rfc_conn::lemma_logged_none(o, n, path, len as usize, 0, packets, None);
     assert(Seq::new(packets.len(), |i: int| false) =~= Seq::<bool>::empty());
@@ -713,6 +717,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         reveal(crate::api::recovery::burst_ok);
         crate::api_spec::ld_run::lemma_sat_ld();
         crate::api_spec::ld_run::lemma_sat_ldg();
+        lemma_sat_trs(z);
+        lemma_sat_trs(zc);
     }
     lemma_sat_timers(z, zc, tp, tp_peer);
     lemma_sat_tls(z, zc, tp, tp_peer);
@@ -1158,6 +1164,54 @@ proof fn lemma_sat_ping()
     ld_sent::lemma_more_step(a, a, b, s, 0, 0, 0);
 }
 
+/// The histories the witnesses' path 0 has.
+pub open spec fn sat_trace(t: Seq<AmpEv>) -> bool {
+    ||| t == Seq::<AmpEv>::empty()
+    ||| t == seq![AmpEv::Recv(400)]
+    ||| t == seq![AmpEv::Recv(400), AmpEv::Sent(1200)]
+    ||| t == seq![AmpEv::Recv(400), AmpEv::Sent(1200), AmpEv::Recv(1200)]
+}
+
+/// Each is within the limit.
+proof fn lemma_sat_trs(z: SpecConn)
+    requires
+        crate::conn::conn_ld_ok(z),
+        z.paths.paths.ids() == seq![0u64],
+        z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
+        sat_trace(z.paths.paths.path(0).amp_trace),
+    ensures
+        crate::api_spec::conn_fed::trs_lawful(z),
+{
+    use crate::amp::{amp_ok, lemma_amp_push, recv_sum, sent_sum};
+    use crate::api_spec::path_run::run_may;
+    reveal(crate::conn::conn_ld_ok);
+    reveal(crate::api_spec::conn_fed::trs_lawful);
+    crate::api_spec::conn_fed::lemma_lawful_none();
+    let t0 = Seq::<AmpEv>::empty();
+    let t1 = t0.push(AmpEv::Recv(400));
+    let t2 = t1.push(AmpEv::Sent(1200));
+    let t3 = t2.push(AmpEv::Recv(1200));
+    assert(t1.drop_last() =~= t0 && t2.drop_last() =~= t1 && t3.drop_last() =~= t2);
+    assert(recv_sum(t1) == 400 && sent_sum(t1) == 0) by {
+        assert(recv_sum(t0) == 0 && sent_sum(t0) == 0);
+    }
+    assert(recv_sum(t2) == 400 && sent_sum(t2) == 1200);
+    assert(recv_sum(t3) == 1600 && sent_sum(t3) == 1200);
+    lemma_amp_push(t0, AmpEv::Recv(400));
+    lemma_amp_push(t1, AmpEv::Sent(1200));
+    lemma_amp_push(t2, AmpEv::Recv(1200));
+    assert(run_may(t1));
+    assert(run_may(t2));
+    assert(run_may(t3));
+    let t = z.paths.paths.path(0).amp_trace;
+    assert(t =~= t0 || t =~= t1 || t =~= t2 || t =~= t3);
+    assert forall|q: u64| amp_ok(#[trigger] crate::api_spec::path_heard::tr(z.paths.paths, q)) && run_may(crate::api_spec::path_heard::tr(z.paths.paths, q)) by {
+        if z.paths.paths.has(q) {
+            assert(z.paths.paths.ids().contains(q));
+        }
+    }
+}
+
 /// `conn_inv` of a view whose CRYPTO state is fresh and whose streams, if any, keep the limits of `tp`.
 proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     requires
@@ -1192,7 +1246,9 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
         // RFC 9001 §4.9: open and not complete, both handshake spaces are live.
         z.lc.lc.phase_spec() is Open && !z.live.complete ==> z.live.live_i && z.live.live_h,
-        z.paths.paths.ids().len() > 0,
+        z.paths.paths.ids() == seq![0u64],
+        z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
+        sat_trace(z.paths.paths.path(0).amp_trace),
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
         crate::conn::conn_ld_ok(z),
@@ -1203,6 +1259,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         conn_inv(z),
 {
     lemma_sat_quiet(z);
+    lemma_sat_trs(z);
     reveal(crate::conn::conn_left_ok);
     reveal(crate::api::recovery::burst_ok);
     super::trans::lemma_v_pto_pos(z);

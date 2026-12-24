@@ -130,6 +130,8 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& h3s_conn_only(old.h3s, new.h3s)
     // The histories go on, and nothing is sent.
     &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
+    // Nothing is received.
+    &&& quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), None, 0)
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
@@ -724,6 +726,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         quic::api_spec::p4d_pipe::pn_inv(c2),
         quic::api_spec::credit::credit_ok(c2),
         quic::rfc_conn::ids_logged(c2),
+        quic::api_spec::conn_fed::trs_lawful(c2),
         // TLS at its start, which gave no parameters yet.
         t.hs == tls::whole::hs_start(),
         t.wire.peer_tp is None,
@@ -835,6 +838,8 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
     quic::api_spec::conn_on::lemma_on_refl(c);
+    quic::api_spec::conn_fed::lemma_fed_kept(c, c, stash_path(q), 0);
+    reveal(crate::api_spec::qs_link::taken_same);
     reveal(pump_step);
     lemma_ext_refl(q.log);
     crate::api_spec::qs_acts::lemma_no_rx_refl(q.log);
@@ -980,11 +985,13 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     crate::qsg::kp::lemma_frames_refl(c1);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
     quic::api_spec::conn_on::lemma_on_refl(c1);
+    quic::api_spec::conn_fed::lemma_fed_kept(c1, c1, None, 0);
     crate::api_spec::qs_heard::lemma_by_refl(old.log, Some(d), r.tls);
     crate::api_spec::qs_heard::lemma_by_refl(old.log, None, r.tls);
     assert(crate::api_spec::qs_acts::acts_ok(old.tls.cfg, old.tls.tp, old.log));
     sat_qs_tls_none(s1, now, r, feed_max(d));
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
+    reveal(crate::api_spec::qs_link::taken_same);
     reveal(receive_step);
     (old, new)
 }
@@ -1080,6 +1087,7 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         qs_retire_step(r, r),
 {
     quic::api_spec::conn_on::lemma_on_refl(c);
+    quic::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     sat_qs_inv(c, t)
 }
 
@@ -1170,6 +1178,7 @@ pub proof fn sat_QuicServerApi(
         quic::api_spec::p4d_pipe::pn_inv(cp),
         quic::api_spec::credit::credit_ok(cp),
         quic::rfc_conn::ids_logged(cp),
+        quic::api_spec::conn_fed::trs_lawful(cp),
         t.hs == tls::whole::hs_start(),
         t.wire.peer_tp is None,
         crate::api_spec::qs_view::tp_told(cp, t),

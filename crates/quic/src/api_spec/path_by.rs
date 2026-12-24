@@ -39,11 +39,13 @@ pub open spec fn ev_by(e: AmpEv, q: PathId, hs: PathId, src: ISet<SpecPlain>) ->
     }
 }
 
-/// From `a` to `b` the paths' histories only grew, and each validation is by a packet of `src`.
+/// From `a` to `b` the paths' histories only grew, each validation is by a packet of `src`, and a path that is new began with a datagram
+/// received on it.
 #[verifier::opaque]
 pub open spec fn paths_by(a: Paths, b: Paths, hs: PathId, src: ISet<SpecPlain>) -> bool {
     &&& forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q))
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> ev_by(#[trigger] tr(b, q)[n], q, hs, src)
+    &&& forall|q: PathId| #[trigger] b.ever(q) && !a.ever(q) ==> tr(b, q).len() > 0 && tr(b, q)[0] is Recv
 }
 
 pub proof fn lemma_by_same(a: Paths, b: Paths, hs: PathId, src: ISet<SpecPlain>)
@@ -71,6 +73,7 @@ pub proof fn lemma_by_one(a: Paths, b: Paths, id: PathId, e: AmpEv, hs: PathId, 
         forall|q: PathId| q != id ==> #[trigger] b.ever(q) == a.ever(q),
         forall|q: PathId| q != id && b.ever(q) ==> #[trigger] b.path(q) == a.path(q),
         ev_by(e, id, hs, src),
+        a.ever(id) || e is Recv,
     ensures
         paths_by(a, b, hs, src),
 {
@@ -105,6 +108,12 @@ pub proof fn lemma_by_cat(a: Paths, b: Paths, c: Paths, hs: PathId, s1: ISet<Spe
             assert(ev_by(tr(b, q)[n], q, hs, s1));
         } else {
             assert(ev_by(e, q, hs, s2));
+        }
+    }
+    assert forall|q: PathId| #[trigger] c.ever(q) && !a.ever(q) implies tr(c, q).len() > 0 && tr(c, q)[0] is Recv by {
+        if b.ever(q) {
+            assert(tr_grew(tr(b, q), tr(c, q)));
+            assert(tr(c, q)[0] == tr(b, q)[0]);
         }
     }
 }
@@ -143,6 +152,7 @@ pub proof fn lemma_by_none(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx
     requires
         paths_heard(a, b, evs, hs, cx, first),
         cx.packets.len() == 0,
+        forall|q: PathId| #[trigger] b.ever(q) && !a.ever(q) ==> tr(b, q).len() > 0 && tr(b, q)[0] is Recv,
     ensures
         paths_by(a, b, path, src),
 {

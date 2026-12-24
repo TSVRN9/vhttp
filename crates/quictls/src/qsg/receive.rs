@@ -246,6 +246,7 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         ev.len() <= qs_ev_cap(),
         h3s_held_ok(v.h3s),
         crate::api_spec::qs_tls::ran_ok(v.log, v.tls),
+        crate::api_spec::qs_link::rx_pkts(v.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v.log),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
 {
@@ -1102,6 +1103,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ev = self.settle(Tracked(b));
         proof {
             self.s.lemma_wf();
+            self.lemma_credit();
             lemma_received(v0, d@, path, now, qs_rand(*r), self.view(), ev@, g.0, g.1, g.2, v4);
         }
         ev

@@ -1398,6 +1398,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
 {
     crate::api_spec::conn_rx::lemma_rx_run_refl(c);
     crate::api_spec::conn_on::lemma_on_refl(c);
+    crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_send_response);
     let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
@@ -1426,6 +1427,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
 {
     crate::api_spec::conn_rx::lemma_rx_run_refl(c);
     crate::api_spec::conn_on::lemma_on_refl(c);
+    crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_send_body);
     let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
@@ -1451,6 +1453,7 @@ pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
 {
     crate::api_spec::conn_rx::lemma_rx_run_refl(c);
     crate::api_spec::conn_on::lemma_on_refl(c);
+    crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_shutdown);
     lemma_keeps_later_refl(c);
     lemma_keeps_later_crypto_kept(c, c);
