@@ -128,3 +128,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-boot-without-df.md`: a refused DF bit was recorded and the server ran on; `Server::boot` now returns no server without it (C7).
 - `2026-12-24-state-gone-in-turn.md`: the master theorem refused a lawful Stateless Reset for a connection that ended earlier in the turn, and a lawful Retry by IDs given later; its clause is now ensured of the server's own lives (C12).
 - `2026-12-24-clauses-that-left-room.md`: clauses of the master statement that a bad server could meet, found by the audit of cl-witness; each has a critic lemma (C6).
+- `2026-12-24-master-refused-and-let-through.md`: the second pass over the master statement: lawful servers it refused, and bad ones it let through; each has a critic lemma (C6).
+- `2026-12-24-slot-before-open.md`: OPEN: a datagram that opens to nothing takes one of a connection's four address slots for good.

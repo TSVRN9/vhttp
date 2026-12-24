@@ -40,12 +40,13 @@ breach alone.
 | `life_timed`, `numbers_rise` | `fixed`: `deaf_life`; `received`: `ticks_back`; `numbers`: `number_twice` |
 | `owned_once`, `draws_apart` | `owned_twice`; `fixed`: `id_twice` |
 | `resets_apart`, `sents_for` | `caused`: `reset_shows_a_tls_draw`, `uncaused`, `retry_to_given`, `reset_to_living` |
+| `rand_apart` (`id_made_at`) | `fixed`: `id_reused` |
 | `ids_apart` | `id_shared` |
-| `moves` | `busy`: `never_answered`, `excused_by_others`, `excused_later`, `pings_are_no_progress`, `same_bytes_again` |
-| `retry_first`, `retry_made` | `caused`: `retry_names_another`, `retry_of_an_old_draw`, `retry_unlawful` |
-| `received_ok` | `caused`: `dead_unreset`, `version_untold`; `drops`: `first_datagram_rest`; `ends`: `move_ignored`; `fixed`: `error_ignored`; `reset_ignored` |
+| `moves` | `busy`: `never_answered`, `excused_by_others`, `excused_later`, `pings_are_no_progress`, `same_bytes_again`; `debt`: `same_id_again` |
+| `retry_first`, `retry_made` | `caused`: `retry_names_another`, `retry_of_an_old_draw`, `retry_unlawful`, `retries_of_one_id`, `retry_to_a_new_ones_id` |
+| `received_ok` | `caused`: `dead_unreset`, `version_untold`; `drops`: `first_datagram_rest`; `ends`: `move_ignored`; `fixed`: `error_ignored`; `reset_ignored`, `reset_ignored_by_all` |
 | `life_ok`: `tokens_ok`, `goaways_ok` | `fixed`: `any_reset_token`; `goaway`: `any_goaway`, `goaway_serves_none` |
-| `act_ok`: the first act; after the last | `received`: `first_elsewhere`, `first_left_out`; `after_gone` |
+| `act_ok`: the first act; after the last | `received`: `first_elsewhere`, `first_left_out`; `born_after_the_stop`; `after_gone` |
 | `settled` before the next | `unsettled` |
 | `Tick` | `tick_no_clock` |
 | `Opened`, `Refused` | `master_rejects`: `replay`, `taken_rest`, `keys_of_an_earlier_turn`; `acts`: `opened_early`, `kept_too_long`, `refused_again`; `received`: `other_turn`, `untimed_packet`, `other_than_the_refused`; `drops`: `small_initial_owed`, `other_scid_owed`, `counted_twice` |
@@ -81,28 +82,39 @@ breach alone.
 | `close_ok`: its ground | `master_rejects`: `groundless_close`; `fixed`: `hang_up`, `any_reason`; `drops`: `stop_without_goaway`, `integrity_by_history`; `close_misnamed` |
 | in the clear; the second | `app_close_in_clear`, `close_changes` |
 | `ending`, `must_close` | `fixed`: `silent_violation`; `ends`: `close_unreadable`; `drops`: `late_crypto` |
-| `asleep_ok`, each duty | `sleeps_on` for any; `master_rejects`: `sleeps_on_request`, `oversleeps`; `fixed`: `no_probe`, `no_reset`, `no_settings`; `debt`: `no_spare_id`, `uni_credit_never`, `lost_reset`, `lost_stop`, `left_path_unasked`; `stuck`: `unanswered` |
-| `master`: `params_ok`, `key_drawn` | `drops`: `no_uni_streams`; `retry`: `known_key` |
+| `asleep_ok`, each duty | `sleeps_on` for any; `master_rejects`: `sleeps_on_request`, `oversleeps`; `fixed`: `no_probe`, `no_reset`, `no_settings`; `debt`: `no_spare_id`, `uni_credit_never`, `one_stream_holds_all`, `lost_reset`, `lost_stop`, `left_path_unasked`; `stuck`: `unanswered` |
+| `master`: `params_ok`, `key_drawn` | `drops`: `no_uni_streams`, `no_requests`; `retry`: `known_key` |
 
-No critic, since no breach is known to matter: `ids_drawn_for`'s offset (O4).
+And lawful histories that are owed nothing, `lemma_*_unowed`: `drops`: `misaddressed` (with `lemma_retired_unnamed`); `stuck`: `ack_held_back`;
+`clauses`: `token_beside_a_packet`, `late_first_initial`.
 
 ## What the audit found
 
 Fixed, each with its critic (docs/rca/2026-12-24-clauses-that-left-room.md): MM-94 `moves`, MM-95 `taken_ok`, MM-96 `resets_apart`, MM-97
 `this_turns`, MM-98 `retry_made`/`retry_first`, MM-99 `frame_ok` for NEW_CONNECTION_ID.
 
-Open (carryover `cl-witness-audit`):
+MM-100 to MM-111 (docs/rca/2026-12-24-master-refused-and-let-through.md): `addressed`, `due_at`, `opened_by_one`, `owes_streams`, `NewId`, `addrs`,
+`tokens_ok` (made on phase-cl-quicens2), `id_made_at`, a stopped server, `remembered`, `params_ok`, `retry_once`. O2, O4, O6, O7 and O8 of the first pass are among them.
 
-- **O1** `received_ok`: a second datagram taken in the turn a connection was born in is owed nothing. Our server takes one datagram a turn, so no
-  history of it has one; another server's could drop it. With `acts.take(1)` as the acts before it, a lawful packet number decode can be refused.
-- **O2** `tokens_ok`, no two IDs with one token: true of a MAC but for collisions, so not provable for every history. It is an open conjunct.
-- **O3** `retry_apart` is no RFC's own sentence (it follows from RFC 9000 §17.2.5.1 and §5.2) and is not proved of the server; it meets it, as `retry_sent` tries the ID against its table. The proof is a lift of that.
-- **O4** `id_made_at` ignores the offset that `l.ids` records, and `l.ids` may hold keys never given. `rand_apart` is only stronger for it.
+Open (carryover `cl-witness-audit`, and `cl-slot-unopened` for the last):
+
+- **O1** a second datagram taken in the turn a connection was born in is owed nothing, and `this_turns` lets no packet of it be opened then.
+  Our server takes one datagram a turn. Another's may only pass it over, which its client cannot tell from a loss on the way.
+- **O3** `retry_apart` and `retry_once` are no RFC's own sentence (they follow from RFC 9000 §17.2.5.1 and §5.2) and are not proved of the
+  server; it meets them, as `retry_sent` tries the ID against its table and a turn takes one datagram. The proof is a lift of that.
 - **O5** a server may take an Initial and also answer it with a Retry; the client then drops the Retry (RFC 9000 §17.2.5.2) and nothing is lost.
-- **O6** an ACK's `Wake` is not excused while the amplification limit holds it back: too strict, and a client's own doing.
-- **O7** `takes_from` counts addresses the server forgot (`Dropped`), so it asks less than it could.
-- **O8** `retry_made` asks for an ID of the turn's draw, not for one no other datagram of that turn gave: a server that takes several
-  datagrams a turn could give two clients one ID, or a client the ID of a connection born later in the turn. Ours takes one a turn.
+- **O9** `id_made_at`: a spare of a pool may stand for more than one of its IDs. Two parts of a pool are drawn for by two timer units; that
+  they take different spares is not said by `drew_at`, as each unit has a redrawn pool of its own there.
+- **O10** `gone_ok`: a connection that broke a rule, or that we close, may go three PTOs later with its CONNECTION_CLOSE never sent though it could have
+  been. `asleep_ok` and `moves` owe the close, so only a server that is busy all that time gets by. To close it, `end_at` would begin at the
+  close sent, or where none can be.
+- **O11** nothing has a server that was asked to stop send a GOAWAY (RFC 9114 §5.2, SHOULD), nor keeps it from closing with H3_NO_ERROR
+  right after it while requests are unanswered.
+- **O12** a server that refuses a connection with CONNECTION_REFUSED (RFC 9000 §5.2.2, SHOULD for no room) has no ground for that close. Ours
+  drops the Initial or sends a Retry.
+- **O13** `owes_streams` asks for credit once half of it is used, so a client may have as few as 50 request streams at a time, where RFC 9114
+  §6.1 SHOULD has 100.
+- **The server breaks `received_ok`**: docs/rca/2026-12-24-slot-before-open.md.
 - MM-90's proof over the lives, MM-91 and MM-93 are open as cl-mastercheck has them.
 
 ## Needed of other crates

@@ -21,7 +21,17 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
   (docs/rca/2026-12-23-free-witness-closes.md).
 - **Wide excuse.** For each "or it was dropped, gone, full", ask what a server that always takes that way out gets past.
 
+## Three ways it says too much
+Until someone tries the proof nothing shows that our own server breaks a clause. For each duty ask what a lawful server does with:
+- **a packet late or twice there**: its ID is retired, its keys are gone, its connection too; or it is a copy of a client's first.
+- **a packet for another**: a second connection ID in one datagram, a reset token beside a packet that opened.
+- **nothing it can do**: the amplification limit, no ID to send with, the client's credit. Use the same excuse in every duty (`may_answer`).
+Never ask for what holds but by chance (HMAC without collisions, random IDs that differ across turns): it cannot be proved.
+
 ## Change master.rs
+A number or a place kept in a `Life` says nothing until a clause ties it to the bytes (docs/rca/2026-12-24-master-refused-and-let-through.md).
+A comment that says what the server does is not a clause: look for the one that says it.
+`stopped`, `was_drawn` and other `exists` over the history make `act_ok`'s users slow: prove them in a lemma of their own.
 It is what a reader must trust. Show the lawful history it refuses or the bad one it accepts, fix it from the RFC's text, and add a
 lemma in crates/shell/src/critic that refuses the bad history. Check that some history meets the critic's premises. Moving a clause must
 leave `accounts` as strong as it was. Push such a change by itself, with the clause in the subject.
