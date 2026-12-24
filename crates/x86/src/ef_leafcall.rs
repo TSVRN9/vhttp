@@ -7,6 +7,8 @@ use crate::ef_act::Tab;
 use crate::ef_callee::svs_ok;
 use crate::ef_cut::*;
 #[cfg(verus_keep_ghost)]
+use crate::ef_end::{lemma_mir_like, st_like};
+#[cfg(verus_keep_ghost)]
 use crate::ef_go::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_left::*;
@@ -50,12 +52,13 @@ verus! {
 // ---- MIR goes on after the return ----
 
 /// What MIR makes of the state at `c1`: the chunks `cs` go to `d1` (`r`), and the last activation to block `k` (`r2`).
-pub ghost struct Then { pub d1: SPl, pub cs: Seq<Ck>, pub n: usize, pub a2: Arena, pub r: SSt, pub k: usize, pub r2: SSt, pub ids: Seq<usize>, pub ps: Seq<usize> }
+/// `a1` and `r1` are copies of the cut's terms and MIR state.
+pub ghost struct Then { pub a1: Arena, pub r1: SSt, pub d1: SPl, pub cs: Seq<Ck>, pub n: usize, pub a2: Arena, pub r: SSt, pub k: usize, pub r2: SSt, pub ids: Seq<usize>, pub ps: Seq<usize> }
 
 /// **What the check of the way from `c1` to `c2` shows.**
 #[verifier::opaque]
 pub open spec fn lands(t: Tab, c1: Stop, c2: Stop, y: Then) -> bool {
-    &&& c1.f == c2.f && puts(c1.a, c1.st, y.d1, y.cs, y.n, y.a2, y.r) && jumped(y.r, y.k, y.r2) && ext(c1.a, y.a2)
+    &&& c1.f == c2.f && y.a1.ns@ == c1.a.ns@ && st_like(c1.st, y.r1) && puts(y.a1, y.r1, y.d1, y.cs, y.n, y.a2, y.r) && jumped(y.r, y.k, y.r2) && ext(c1.a, y.a2)
     &&& ms_in(c1.a.ns@, t.funs[c1.f as int].g.stk, c1.m) && facts_in(c1.a.ns@, c1.facts@) && joins(t, c2, y.a2.ns@, c1.facts@, c1.m, y.r2, y.ids, y.ps)
 }
 
@@ -87,7 +90,8 @@ pub proof fn thm_then(t: Tab, we: We, w: Side, c1: Stop, c2: Stop, y: Then, b: B
     hide(cks_ok);
     reveal(lands);
     let (g, v2, p2) = (t.funs[c1.f as int].g, v_put(v, pl, bs), p_then(p, pl, bs, y.k));
-    thm_put(c1.a, c1.st, y.d1, y.cs, y.n, y.a2, y.r, b, v, p, pl, bs);
+    lemma_mir_like(c1.a.ns@, c1.st, y.r1, b, v, p);
+    thm_put(y.a1, y.r1, y.d1, y.cs, y.n, y.a2, y.r, b, v, p, pl, bs);
     lemma_jump(y.a2.ns@, y.r, y.k, y.r2, b, v2, p_put(p, pl, bs));
     lemma_mac_ext(w, g, c1.a, y.a2, c1.m, b, p);
     assert(mac_ok(w, g, y.a2.ns@, c1.m, b, p2));

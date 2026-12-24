@@ -66,6 +66,16 @@ pub open spec fn leaf_is(r: Rou) -> Leaf {
     match r { Rou::Alloc { .. } => Leaf::Alloc, Rou::Zeroed { .. } => Leaf::AllocZ, Rou::Dealloc => Leaf::Dealloc, Rou::Realloc { .. } => Leaf::Realloc, Rou::Sys { .. } => Leaf::Syscall, Rou::Exit => Leaf::Exit }
 }
 
+/// `r` calls the routine that is the leaf `l`.
+pub fn one_leaf(l: &Leaf, r: &Rou) -> (o: bool)
+    ensures o ==> *l == leaf_is(*r),
+{
+    match (l, r) {
+        (Leaf::Alloc, Rou::Alloc { .. }) | (Leaf::AllocZ, Rou::Zeroed { .. }) | (Leaf::Dealloc, Rou::Dealloc) | (Leaf::Realloc, Rou::Realloc { .. }) | (Leaf::Syscall, Rou::Sys { .. }) | (Leaf::Exit, Rou::Exit) => true,
+        _ => false,
+    }
+}
+
 /// The image has the routine at `pc`.
 pub open spec fn row(img: Image, tab: ReTab, r: Rou, pc: u64) -> bool {
     match r {

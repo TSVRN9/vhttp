@@ -109,7 +109,7 @@ fn the_way_to_the_next_cut() {
         let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut c1.a, k)).collect();
         let ids: Vec<usize> = (0..9).map(|k| var(&mut c1.a, V_CUT + k)).collect();
         let cs = vec![Ck { n: 8, k: CK::Word(c1.m.g[r]) }];
-        lands_x(Ghost::assume_new(), &fun(), c1, &back(true), &d1, &cs, 8, k, &bs, ids, vec![0]).is_some()
+        lands_x(Ghost::assume_new(), &fun(), &c1, &back(true), &d1, &cs, 8, k, &bs, &ids, &vec![0]).is_some()
     };
     assert!(go(2, 0));
     assert!(!go(3, 0)); // another block of MIR
@@ -117,7 +117,7 @@ fn the_way_to_the_next_cut() {
 }
 
 /// The whole check, `leaf_x`, on a program that has a type of eight bytes.
-fn whole(edit: impl Fn(&mut LCall, &mut Rou, &mut u64, &mut Stop, &mut Back)) -> bool {
+fn whole(edit: impl Fn(&mut LCall, &mut Rou, &mut u64, &mut Stop, &mut Back, &mut Stop)) -> bool {
     let m = ctmir::schema::decode(ctmir::json::parse(include_bytes!("../../ctmir/tests/data/tiny.json")).unwrap()).unwrap();
     let cx = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs: vec![], base: 0, lim: 0, script: vec![], strict: false, num: true }).unwrap();
     let ty = m.tys.iter().map(|t| t.id).find(|t| matches!(ctmir::sem_eff_xt::x_szal(&cx, *t), Some((8, _)))).unwrap();
@@ -127,21 +127,21 @@ fn whole(edit: impl Fn(&mut LCall, &mut Rou, &mut u64, &mut Stop, &mut Back)) ->
     let mut c = LCall { args: vec![sv(n.m.g[7]), sv(n.m.g[6])], d: SPl { ty, ..place(&mut n.a, 0) }, k: Some(2) };
     let d1 = SPl { ty, ..place(&mut c1.a, 0) };
     let (b1, ids) = ((0..V_CUT).map(|k| var(&mut c1.a, k)).collect(), (0..9).map(|k| var(&mut c1.a, V_CUT + k)).collect());
-    let mut y = Back { c1, c2: back(true), d1, bs: b1, ids, ps: vec![0] };
-    let (mut r, mut k) = (Rou::Alloc { j: 3 }, K);
-    edit(&mut c, &mut r, &mut k, &mut c0, &mut y);
-    leaf_x(Ghost::assume_new(), &fun(), &cx, &n.a, &n.facts, &n.m, &n.st, &bs, &c, r, k, c0, vec![], vec![0], y).is_some()
+    let mut y = Back { c1, d1, bs: b1, ids, ps: vec![0] };
+    let (mut r, mut k, mut c2) = (Rou::Alloc { j: 3 }, K, back(true));
+    edit(&mut c, &mut r, &mut k, &mut c0, &mut y, &mut c2);
+    leaf_x(Ghost::assume_new(), &fun(), &cx, &n.a, &n.facts, &n.m, &n.st, &bs, &c, r, k, &c0, &vec![], &vec![0], &y, &c2).is_some()
 }
 
 #[test]
 fn the_whole_check() {
-    assert!(whole(|_, _, _, _, _| {}));
-    assert!(!whole(|c, _, _, _, _| c.k = None));
-    assert!(!whole(|c, _, _, _, _| c.args.truncate(1)));
-    assert!(!whole(|_, r, _, _, _| *r = Rou::Dealloc));
-    assert!(!whole(|_, _, k, _, _| *k = 24)); // the return address is not there, and rsp would not be aligned
-    assert!(!whole(|_, _, _, c0, _| c0.m.pc = 0x1001)); // not where the machine is
-    assert!(!whole(|_, _, _, _, y| y.c2.m.pc += 1));
-    assert!(!whole(|_, _, _, _, y| y.ids[0] = y.ids[1]));
-    assert!(!whole(|_, _, _, _, y| y.ps = vec![]));
+    assert!(whole(|_, _, _, _, _, _| {}));
+    assert!(!whole(|c, _, _, _, _, _| c.k = None));
+    assert!(!whole(|c, _, _, _, _, _| c.args.truncate(1)));
+    assert!(!whole(|_, r, _, _, _, _| *r = Rou::Dealloc));
+    assert!(!whole(|_, _, k, _, _, _| *k = 24)); // the return address is not there, and rsp would not be aligned
+    assert!(!whole(|_, _, _, c0, _, _| c0.m.pc = 0x1001)); // not where the machine is
+    assert!(!whole(|_, _, _, _, _, c2| c2.m.pc += 1));
+    assert!(!whole(|_, _, _, _, y, _| y.ids[0] = y.ids[1]));
+    assert!(!whole(|_, _, _, _, y, _| y.ps = vec![]));
 }

@@ -16,7 +16,16 @@ use crate::ef_enter::calls_x;
 use crate::ef_exit::gives_x;
 use crate::ef_go::Went;
 use crate::ef_led::*;
+use crate::ef_leafs::leaf_block_x;
+#[cfg(verus_keep_ghost)]
+use crate::ef_leafs::{leaf_block, lemma_leaf_ext};
 use crate::ef_match::{at_call, at_cut, called_from};
+use crate::ef_routine_x::{one_leaf, Rou};
+#[cfg(verus_keep_ghost)]
+use crate::ef_routine_x::leaf_is;
+use crate::ef_seg_leaf::{exits_x, leaf_x, silent_x};
+use crate::ef_toleaf::LCall;
+use ctmir::sem_eff_leaf::Leaf;
 use crate::ef_seg::Mw;
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::*;
@@ -64,8 +73,9 @@ pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
 /// `ask`: stop at the first call that no site takes, and keep the node in `hit`, for the producer of sites.
 pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt, MS)>, pub ask: bool, pub hit: Option<Hit> }
 
-/// A node at the entry of a function: the function whose code runs, the one called, and what is known.
-pub struct Hit { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt }
+/// A node at the entry of a function: the function whose code runs, the one called, and what is known. `leaf`: it is a routine of the runtime (`to` says nothing), and MIR is at the
+/// call.
+pub struct Hit { pub f: usize, pub to: usize, pub leaf: Option<(Leaf, LCall)>, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt }
 
 /// The function whose entry is a cut at which the machine is and whose first block MIR is to run, just called.
 fn called(z: &Wk, m: &MS, st: &SSt) -> (r: Option<usize>) {
@@ -95,6 +105,7 @@ pub open spec fn z_ok(z: Wk) -> bool {
     &&& tb_ok(z) && cx_ok(z.c) && fit(*z.c.m) && z.rd.ok(z.c) && z.t.rets@.len() == z.t.sites@.len()
     &&& forall|i: int| 0 <= i < z.t.cuts@.len() ==> stop_ok(z.t, #[trigger] z.t.cuts@[i])
     &&& forall|k: int| 0 <= k < z.t.sites@.len() ==> site_in(z.t, #[trigger] z.t.sites@[k])
+    &&& forall|k: int| 0 <= k < z.t.leafs@.len() ==> lc_ok(z, #[trigger] z.t.leafs@[k])
     &&& forall|k: int| 0 <= k < z.t.funs@.len() ==> fun_ok(#[trigger] z.t.funs@[k])
     &&& forall|k: int| 0 <= k < z.t.funs@.len() ==> all_rom(*z.img, (#[trigger] z.t.funs@[k]).g.gs@, 0)
 }
@@ -229,6 +240,65 @@ fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     false
 }
 
+/// The machine is at a routine of the runtime, and MIR's block calls it.
+fn leaf_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let st1 = st_copy(st);
+    let ghost gs = st1;
+    proof { reveal(z_ok); lemma_like_in(a0.ns@, *st, st1); }
+    let (l, c, f2, s2) = match leaf_block_x(&z.rd, a, &z.c, facts, st1) { Some(x) => x, None => return false };
+    let ghost a1 = *a;
+    proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, *st); }
+    let (_, pc) = match called_from(a, m) { Some(x) => x, None => return false };
+    proof { reveal(z_ok); }
+    let mut i: usize = 0;
+    while i < z.t.leafs.len()
+        invariant
+            a0 == *old(a), z_ok(*z), a1.wf(), ext(a0, a1), a1.ns@ == a.ns@, grown(a0, *a), node(*z, f, bs@, a1, facts@, *m, *st), node(*z, f, bs@, a0, facts@, *m, *st), st_like(*st, gs), st_in(a0.ns@, gs),
+            facts_in(a1.ns@, f2@), st_in(a1.ns@, s2), crate::ef_callee::svs_in(a1.ns@, c.args@), pl_in(a1.ns@, c.d),
+            forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) ==> #[trigger] leaf_block(w, a0.ns@, facts@, gs, l, c, a1.ns@, f2@, s2),
+        decreases z.t.leafs.len() - i,
+    {
+        let y = &z.t.leafs[i];
+        if y.c0.f == f && y.y.c1.m.pc == pc && one_leaf(&l, &y.r) {
+            let mut b = arena_clone(a);
+            let (ids, ps) = at_cut(&y.c0, &mut b, m, &s2);
+            proof {
+                lemma_ext_trans(a0, a1, b);
+                lemma_node_ext(*z, f, bs@, a1, b, facts@, *m, *st);
+                lemma_facts_ext(a1, b, f2@);
+                lemma_st_ext(a1, b, arbitrary(), arbitrary(), s2, arbitrary());
+                crate::ef_callee::lemma_svs_ext(a1, b, c.args@);
+                crate::ef_proj::lemma_pl_in(a1, b, c.d);
+                reveal(z_ok);
+                assert(lc_ok(*z, z.t.leafs@[i as int]));
+                assert(stop_ok(z.t, y.c0) && stop_ok(z.t, y.y.c1));
+            }
+            let x = leaf_x(Ghost(tab(z.t)), &z.t.funs[f], &z.c, &b, &f2, m, &s2, bs, &c, y.r, y.k, &y.c0, &ids, &ps, &y.y, &z.t.cuts[y.to]);
+            if let Some(x) = x {
+                let ghost x = x@;
+                if silent_x(y.r) && match y.r { Rou::Exit => exits_x(z.c.m), _ => true } {
+                    proof {
+                        assert forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) implies #[trigger] leaf_block(w, a0.ns@, facts@, gs, l, c, b.ns@, f2@, s2) by {
+                            lemma_leaf_ext(w, a0.ns@, facts@, gs, l, c, a1, b, f2@, s2);
+                        }
+                        thm_led_leaf(*z, i as int, a0, b, facts@, *m, gs, c, f2@, s2, x, h);
+                        lemma_led_like(*z, f as nat, a0.ns@, facts@, *m, *st, *m, gs, h);
+                    }
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    if lg.ask && lg.hit.is_none() { lg.hit = Some(Hit { f, to: 0, leaf: Some((l, c)), a: Arena { ns: a.ns.clone() }, facts: f2, m: ms_clone(m, m.pc), st: s2 }); }
+    false
+}
+
 /// Every call of `funs[f]` has a state after the return.
 fn all_back_x(t: &Tb, f: usize) -> (r: bool)
     requires t.rets@.len() == t.sites@.len(),
@@ -319,6 +389,17 @@ fn at_stop(ps: &Vec<u64>, p: u64) -> (r: bool)
     false
 }
 
+fn at_routine(z: &Wk, p: u64) -> (r: bool) {
+    let mut k: usize = 0;
+    while k < z.rts.len()
+        decreases z.rts.len() - k,
+    {
+        if z.rts[k].1 == p { return true; }
+        k += 1;
+    }
+    false
+}
+
 /// **The walk** from a node.
 pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
@@ -341,10 +422,17 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
             if lg.ask {
                 if let Some(to) = called(z, &m, &st) {
                     say(lg, &m, &st, Sort::Call);
-                    lg.hit = Some(Hit { f, to, a: Arena { ns: a.ns.clone() }, facts, m, st });
+                    lg.hit = Some(Hit { f, to, leaf: None, a: Arena { ns: a.ns.clone() }, facts, m, st });
                     return false;
                 }
             }
+        }
+        if at_routine(z, m.pc) {
+            let ghost a1 = *a;
+            let ok = leaf_on(z, f, bs, a, &facts, &m, &st, h, lg);
+            proof { lemma_ext_trans(a0, a1, *a); lemma_node_ext(*z, f, bs@, a0, *a, facts@, m, st); }
+            if ok { proof { lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } return true; }
+            if lg.hit.is_some() { say(lg, &m, &st, Sort::Call); return false; }
         }
         let ghost a1 = *a;
         let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg);

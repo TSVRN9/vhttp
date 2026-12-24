@@ -40,6 +40,13 @@ use crate::ef_led::*;
 use crate::ef_block::Reads;
 use crate::ef_reads::Tables;
 use crate::ef_ret::Rets;
+use crate::ef_routine_x::Rou;
+#[cfg(verus_keep_ghost)]
+use crate::ef_routine_x::row;
+use crate::mem_img::holds_x;
+use crate::rt_al::{check_alloc, check_dealloc};
+use crate::rt_code::{exit_code_x, sys6_code_x};
+use crate::rt_re::{check_realloc, check_zeroed, ReTab};
 #[cfg(verus_keep_ghost)]
 use crate::ef_ret::takes;
 #[cfg(verus_keep_ghost)]
@@ -216,7 +223,8 @@ fn under_x(a: &Arena, z: usize) -> (r: bool)
 
 // ---- the rows ----
 
-fn stop_x(t: &Vec<Fun>, c: &Stop) -> (r: bool)
+/// `stop_ok` of a cut, whatever else the table has.
+pub fn stop_x(t: &Vec<Fun>, c: &Stop) -> (r: bool)
     ensures r ==> forall|z: Tb| #[trigger] z.funs@ == t@ ==> stop_ok(z, *c),
 {
     if c.f >= t.len() { return false; }
@@ -305,7 +313,7 @@ pub fn back(c: &Dump, u: &Fun, u2: &Fun, s: &Site) -> (r: Option<Rets>)
 
 /// Which row of the table is refused.
 #[derive(Clone, Copy)]
-pub enum Bad { Fun(usize), Rom(usize), Site(usize), Back(usize), Cut(usize), Die }
+pub enum Bad { Fun(usize), Rom(usize), Site(usize), Back(usize), Cut(usize), Routine(usize), Leaf(usize), Die }
 
 /// The regions of each function are words of the image.
 fn roms_x(img: &Image, t: &Vec<Fun>) -> (r: Option<usize>)
@@ -377,8 +385,88 @@ fn backs(c: &Dump, t: &Vec<Fun>, ss: &Vec<Site>) -> (r: Result<Vec<Option<Rets>>
     Ok(o)
 }
 
-/// **The table, checked.** `dies`: entries of the panic code, in an order in which each one's runs end in those before it; `fuel`: the steps of `check_dies`.
-pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites: Vec<Site>, cuts: Vec<Stop>, dies: Vec<u64>, fuel: u64) -> (r: Result<Wk<'a>, Bad>)
+/// The routine `r` is at `pc`.
+fn row_x(img: &Image, re: &ReTab, r: &Rou, pc: u64) -> (o: bool)
+    ensures o ==> row(*img, *re, *r, pc),
+{
+    match r {
+        Rou::Alloc { .. } => check_alloc(img, re, pc),
+        Rou::Dealloc => check_dealloc(img, re, pc),
+        Rou::Zeroed { y, .. } => match check_zeroed(img, re, pc) { Some(b) => b == *y, None => false },
+        Rou::Realloc { y, .. } => match check_realloc(img, re, pc) { Some(b) => b.0 == y.0 && b.1 == y.1 && b.2 == y.2, None => false },
+        Rou::Sys { .. } => { let c = sys6_code_x(); holds_x(img, pc, &c) },
+        Rou::Exit => { let c = exit_code_x(); holds_x(img, pc, &c) },
+    }
+}
+
+fn rows_x(img: &Image, re: &ReTab, rts: &Vec<(Rou, u64)>) -> (r: Option<usize>)
+    ensures r is None ==> forall|k: int| 0 <= k < rts@.len() ==> row(*img, *re, (#[trigger] rts@[k]).0, rts@[k].1),
+{
+    let mut k: usize = 0;
+    while k < rts.len()
+        invariant k <= rts@.len(), forall|j: int| 0 <= j < k ==> row(*img, *re, (#[trigger] rts@[j]).0, rts@[j].1),
+        decreases rts.len() - k,
+    {
+        if !row_x(img, re, &rts[k].0, rts[k].1) { return Some(k); }
+        k += 1;
+    }
+    None
+}
+
+/// The two are calls of one routine.
+fn one_routine(a: &Rou, b: &Rou) -> (r: bool)
+    ensures r ==> forall|img: Image, re: ReTab, pc: u64| #[trigger] row(img, re, *a, pc) == row(img, re, *b, pc),
+{
+    match (a, b) {
+        (Rou::Alloc { .. }, Rou::Alloc { .. }) | (Rou::Dealloc, Rou::Dealloc) | (Rou::Sys { .. }, Rou::Sys { .. }) | (Rou::Exit, Rou::Exit) => true,
+        (Rou::Zeroed { y, .. }, Rou::Zeroed { y: z, .. }) => *y == *z,
+        (Rou::Realloc { y, .. }, Rou::Realloc { y: z, .. }) => y.0 == z.0 && y.1 == z.1 && y.2 == z.2,
+        _ => false,
+    }
+}
+
+/// A call of a routine that `rts` has.
+fn lc_x(img: &Image, re: &ReTab, rts: &Vec<(Rou, u64)>, t: &Vec<Fun>, cs: &Vec<Stop>, l: &Lc) -> (r: bool)
+    requires forall|k: int| 0 <= k < rts@.len() ==> row(*img, *re, (#[trigger] rts@[k]).0, rts@[k].1),
+    ensures r ==> forall|z: Wk| z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.re == *re ==> #[trigger] lc_ok(z, *l),
+{
+    let c1 = &l.y.c1;
+    if !stop_x(t, &l.c0) || !stop_x(t, c1) || c1.f != l.c0.f || l.to >= cs.len() || !pl_x(c1.a.ns.len(), &l.y.d1, Ghost(c1.a.ns@)) { return false; }
+    let mut k: usize = 0;
+    while k < rts.len()
+        invariant
+            forall|j: int| 0 <= j < rts@.len() ==> row(*img, *re, (#[trigger] rts@[j]).0, rts@[j].1), *c1 == l.y.c1, l.to < cs@.len(), pl_in(c1.a.ns@, l.y.d1), c1.f == l.c0.f,
+            forall|z: Tb| #[trigger] z.funs@ == t@ ==> stop_ok(z, l.c0) && stop_ok(z, *c1),
+        decreases rts.len() - k,
+    {
+        if rts[k].1 == l.c0.m.pc && one_routine(&rts[k].0, &l.r) {
+            proof { assert(row(*img, *re, rts@[k as int].0, rts@[k as int].1)); }
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+fn leafs_x(img: &Image, re: &ReTab, rts: &Vec<(Rou, u64)>, t: &Vec<Fun>, cs: &Vec<Stop>, ls: &Vec<Lc>) -> (r: Option<usize>)
+    requires forall|k: int| 0 <= k < rts@.len() ==> row(*img, *re, (#[trigger] rts@[k]).0, rts@[k].1),
+    ensures r is None ==> forall|k: int, z: Wk| 0 <= k < ls@.len() && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.re == *re ==> #[trigger] lc_ok(z, ls@[k]),
+{
+    let mut k: usize = 0;
+    while k < ls.len()
+        invariant
+            k <= ls@.len(), forall|j: int| 0 <= j < rts@.len() ==> row(*img, *re, (#[trigger] rts@[j]).0, rts@[j].1),
+            forall|j: int, z: Wk| 0 <= j < k && z.t.funs@ == t@ && z.t.cuts@ == cs@ && *z.img == *img && z.re == *re ==> #[trigger] lc_ok(z, ls@[j]),
+        decreases ls.len() - k,
+    {
+        if !lc_x(img, re, rts, t, cs, &ls[k]) { return Some(k); }
+        k += 1;
+    }
+    None
+}
+
+/// **The table, checked.** `re`, `rts`: where the runtime is. `dies`: entries of the panic code, in an order in which each one's runs end in those before it; `fuel`: the steps of `check_dies`.
+pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites: Vec<Site>, cuts: Vec<Stop>, leafs: Vec<Lc>, re: ReTab, rts: Vec<(Rou, u64)>, dies: Vec<u64>, fuel: u64) -> (r: Result<Wk<'a>, Bad>)
     requires cx_ok(c), fit(*c.m), rd.ok(c),
     ensures r matches Ok(z) ==> z_ok(z) && z.c == c && z.rd == rd && z.img == img && z.t.funs@ == funs@ && z.t.sites@ == sites@ && z.t.cuts@ == cuts@,
 {
@@ -386,8 +474,10 @@ pub fn table<'a>(c: Dump<'a>, rd: Tables, img: &'a Image, funs: Vec<Fun>, sites:
     if let Some(k) = roms_x(img, &funs) { return Err(Bad::Rom(k)); }
     if let Some(k) = cuts_x(&funs, &cuts) { return Err(Bad::Cut(k)); }
     let rets = match backs(&c, &funs, &sites) { Ok(o) => o, Err(e) => return Err(e) };
+    if let Some(k) = rows_x(img, &re, &rts) { return Err(Bad::Routine(k)); }
+    if let Some(k) = leafs_x(img, &re, &rts, &funs, &cuts, &leafs) { return Err(Bad::Leaf(k)); }
     if !check_dies(img, &dies, fuel) { return Err(Bad::Die); }
-    let z = Wk { c, rd, img, t: Tb { funs, sites, cuts, rets, dies } };
+    let z = Wk { c, rd, img, re, rts, t: Tb { funs, sites, cuts, rets, leafs, dies } };
     proof {
         assert(sites_few(tab(z.t))) by { assert forall|k: int| 0 <= k < z.t.sites@.len() implies count((#[trigger] z.t.sites@[k]).st.frs@) <= PER by { assert(row_ok(c, funs@, sites@[k], rets@[k])); } }
         assert(tb_ok(z)) by {

@@ -271,7 +271,7 @@ proof fn lemma_all_ext(a1: Arena, a2: Arena, f1: Seq<Fact>, st: SSt, z: SSt, pl:
     lemma_pl_ext(a1, a2, v, b.q, pl, x);
 }
 
-proof fn lemma_pl_ext(a: Arena, c: Arena, v: Vw, q: Rho, pl: SPl, x: Pl)
+pub proof fn lemma_pl_ext(a: Arena, c: Arena, v: Vw, q: Rho, pl: SPl, x: Pl)
     requires ext(a, c), pl_in(a.ns@, pl), pl_ok(v, a.ns@, q, pl, x),
     ensures pl_ok(v, c.ns@, q, pl, x), pl_in(c.ns@, pl),
 {

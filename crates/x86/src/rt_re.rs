@@ -930,22 +930,21 @@ fn re_4(img: &Image, stops: &Vec<u64>, at: u64) -> (r: bool)
     check_leap(img, 48, at, 40, &offs, stops, &w)
 }
 
-/// `__rust_realloc` is at `sym`. The places its calls return to are read from the code and then checked.
-pub fn check_realloc(img: &Image, t: &ReTab, sym: u64) -> (r: bool)
-    ensures r ==> exists|b: (u64, u64, u64)| #[trigger] re_row(*img, *t, sym, b),
+/// `__rust_realloc` is at `sym`. The places its calls return to, which are the result, are read from the code and then checked.
+pub fn check_realloc(img: &Image, t: &ReTab, sym: u64) -> (r: Option<(u64, u64, u64)>)
+    ensures r matches Some(b) ==> re_row(*img, *t, sym, b),
 {
     hide(img_ok);
     hide(tab_ok);
-    if !img_ok_x(img) || !tab_ok_x(img, t) { return false; }
+    if !img_ok_x(img) || !tab_ok_x(img, t) { return None; }
     proof { assert(segs_apart(*img)) by { reveal(img_ok); } }
     let stops: Vec<u64> = vec![t.alloc, t.free, t.cpy, t.set];
     let (none, offs): (Vec<u64>, Vec<u64>) = (Vec::new(), vec![8, 16, 24, 32]);
-    let b0 = match back_of(img, 48, sym, 0, &none, &stops) { Some(b) => b, None => return false };
-    let b1 = match back_of(img, 48, b0, 40, &offs, &stops) { Some(b) => b, None => return false };
-    let b2 = match back_of(img, 48, b1, 40, &offs, &stops) { Some(b) => b, None => return false };
+    let b0 = match back_of(img, 48, sym, 0, &none, &stops) { Some(b) => b, None => return None };
+    let b1 = match back_of(img, 48, b0, 40, &offs, &stops) { Some(b) => b, None => return None };
+    let b2 = match back_of(img, 48, b1, 40, &offs, &stops) { Some(b) => b, None => return None };
     let ok = re_1(img, t, &stops, sym, b0) && re_2(img, t, &stops, b0, b1) && re_3(img, t, &stops, b1, b2) && re_4(img, &stops, b2);
-    proof { if ok { assert(re_row(*img, *t, sym, (b0, b1, b2))); } }
-    ok
+    if ok { Some((b0, b1, b2)) } else { None }
 }
 
 fn ze_1(img: &Image, t: &ReTab, stops: &Vec<u64>, sym: u64, b: u64) -> (r: bool)
@@ -969,19 +968,18 @@ fn ze_2(img: &Image, t: &ReTab, stops: &Vec<u64>, at: u64) -> (r: bool)
 }
 
 /// `__rust_alloc_zeroed` is at `sym`.
-pub fn check_zeroed(img: &Image, t: &ReTab, sym: u64) -> (r: bool)
-    ensures r ==> exists|b: u64| #[trigger] ze_row(*img, *t, sym, b),
+pub fn check_zeroed(img: &Image, t: &ReTab, sym: u64) -> (r: Option<u64>)
+    ensures r matches Some(b) ==> ze_row(*img, *t, sym, b),
 {
     hide(img_ok);
     hide(tab_ok);
-    if !img_ok_x(img) || !tab_ok_x(img, t) { return false; }
+    if !img_ok_x(img) || !tab_ok_x(img, t) { return None; }
     proof { assert(segs_apart(*img)) by { reveal(img_ok); } }
     let stops: Vec<u64> = vec![t.alloc, t.free, t.cpy, t.set];
     let none: Vec<u64> = Vec::new();
-    let b = match back_of(img, 16, sym, 0, &none, &stops) { Some(b) => b, None => return false };
+    let b = match back_of(img, 16, sym, 0, &none, &stops) { Some(b) => b, None => return None };
     let ok = ze_1(img, t, &stops, sym, b) && ze_2(img, t, &stops, b);
-    proof { if ok { assert(ze_row(*img, *t, sym, b)); } }
-    ok
+    if ok { Some(b) } else { None }
 }
 
 } // verus!

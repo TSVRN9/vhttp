@@ -29,6 +29,21 @@ use crate::ef_go::*;
 use crate::ef_reads::Tables;
 use crate::ef_ret::Rets;
 #[cfg(verus_keep_ghost)]
+use crate::ef_leafcall::{ends_at, holds_at, Way};
+#[cfg(verus_keep_ghost)]
+use crate::ef_leafs::{ends_so, leaf_block};
+use crate::ef_routine_x::Rou;
+#[cfg(verus_keep_ghost)]
+use crate::ef_routine_x::{leaf_is, row};
+use crate::ef_seg_leaf::Back;
+#[cfg(verus_keep_ghost)]
+use crate::ef_seg_leaf::{checked, exits, sends_plain, thm_seg_leaf};
+#[cfg(verus_keep_ghost)]
+use crate::ef_toleaf::LCall;
+use crate::rt_re::ReTab;
+#[cfg(verus_keep_ghost)]
+use ctmir::mir::{BasicBlock, Body, MirCrate};
+#[cfg(verus_keep_ghost)]
 use crate::ef_ret::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::*;
@@ -62,17 +77,21 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `rets[k]`: the state after the return to `sites[k]`, if its callee returns; `dies`: the entries of the panic code.
-pub struct Tb { pub funs: Vec<Fun>, pub sites: Vec<Site>, pub cuts: Vec<Stop>, pub rets: Vec<Option<Rets>>, pub dies: Vec<u64> }
+/// A call of a routine of the runtime in the code of `funs[c0.f]`: the cut at its entry, `k` above which the piece's return address is, what `ef_seg_leaf` is told of the way back, and
+/// the number of the cut that MIR and the machine then come to.
+pub struct Lc { pub r: Rou, pub k: u64, pub c0: Stop, pub y: Back, pub to: usize }
 
-/// The program, how its places and operands are read, the image, and the table.
-pub struct Wk<'a> { pub c: Dump<'a>, pub rd: Tables, pub img: &'a Image, pub t: Tb }
+/// `rets[k]`: the state after the return to `sites[k]`, if its callee returns; `leafs`: the calls of the runtime; `dies`: the entries of the panic code.
+pub struct Tb { pub funs: Vec<Fun>, pub sites: Vec<Site>, pub cuts: Vec<Stop>, pub rets: Vec<Option<Rets>>, pub leafs: Vec<Lc>, pub dies: Vec<u64> }
+
+/// The program, how its places and operands are read, the image, the parts of the allocator in it, the routines of the runtime and where they are, and the table.
+pub struct Wk<'a> { pub c: Dump<'a>, pub rd: Tables, pub img: &'a Image, pub re: ReTab, pub rts: Vec<(Rou, u64)>, pub t: Tb }
 
 pub open spec fn tab(t: Tb) -> Tab { Tab { funs: t.funs@, sites: t.sites@ } }
 
-/// A run of the program on its image, and where it lies. A static file is loaded at 0.
+/// A run of the program on its image, and where it lies. A static file is loaded at 0. The allocator is set up.
 pub open spec fn run_of(z: Wk, w: Side, we: We) -> bool {
-    w.m == *z.c.m && z.rd.sees(z.c, w) && one_run(we, w) && we.img == *z.img && we.base == 0 && ample(we) && env_ok_of(w)
+    w.m == *z.c.m && z.rd.sees(z.c, w) && one_run(we, w) && we.img == *z.img && we.base == 0 && ample(we) && env_ok_of(w) && we.heap && we.kn.recs == wrap(we.base + z.re.recs)
 }
 
 pub open spec fn env_ok_of(w: Side) -> bool { crate::step::env_ok(w.z.e) }
@@ -366,6 +385,49 @@ pub proof fn thm_led_ret(z: Wk, f: nat, a0: Arena, a1: Arena, a2: Arena, f0: Seq
         }
         thm_seg_ret(t, we, w, f, rt, inv, a0, a1, a2, f0, m0, st, m1, ls, y, cs, ty, h);
         lemma_seg_hy(z, f, w, we, a0.ns@, f0, m0, st, h);
+    }
+    reveal(led);
+}
+
+/// What the checks of the table show of a call of the runtime.
+pub open spec fn lc_ok(z: Wk, l: Lc) -> bool {
+    &&& stop_ok(z.t, l.c0) && stop_ok(z.t, l.y.c1) && l.y.c1.f == l.c0.f && pl_in(l.y.c1.a.ns@, l.y.d1) && l.to < z.t.cuts@.len()
+    &&& row(*z.img, z.re, l.r, l.c0.m.pc)
+}
+
+/// What is asked of a system call and of `exit` beside `ef_seg_leaf::checked`.
+pub open spec fn sends(m: MirCrate, r: Rou, ns: Seq<Node>, fs: Seq<Fact>, st: SSt, c: LCall) -> bool {
+    (forall|w: Side| w.m == m ==> #[trigger] sends_plain(w, r, c, ns, fs, st)) && (r is Exit ==> forall|w: Side| w.m == m ==> #[trigger] exits(w))
+}
+
+/// **The node is a call of a routine of the runtime.**
+pub proof fn thm_led_leaf(z: Wk, i: int, a0: Arena, a2: Arena, f0: Seq<Fact>, m: MS, st: SSt, c: LCall, f2: Seq<Fact>, st2: SSt, x: Way, h: Went)
+    requires
+        0 <= i < z.t.leafs@.len(), lc_ok(z, z.t.leafs@[i]), ext(a0, a2), ms_in(a0.ns@, gl(z, z.t.leafs@[i].c0.f as nat).stk, m),
+        forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) ==> #[trigger] leaf_block(w, a0.ns@, f0, st, leaf_is(z.t.leafs@[i].r), c, a2.ns@, f2, st2),
+        checked(*z.c.m, tab(z.t), z.t.leafs@[i].r, a2.ns@, f2, m, st2, c, x), sends(*z.c.m, z.t.leafs@[i].r, a2.ns@, f2, st2, c),
+        x.c0 == z.t.leafs@[i].c0, x.c2 == z.t.cuts@[z.t.leafs@[i].to as int],
+    ensures led(z, z.t.leafs@[i].c0.f as nat, a0.ns@, f0, m, st, h),
+{
+    let (l, t) = (z.t.leafs@[i], tab(z.t));
+    let (r, f) = (l.r, l.c0.f as nat);
+    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), a0.ns@, f0, m, st, h) by {
+        let inv = inv_of(z.t, we, w);
+        assert(leaf_block(w, a0.ns@, f0, st, leaf_is(r), c, a2.ns@, f2, st2));
+        reveal(leaf_block);
+        let (bd, k, n1, f1) = choose|bd: Body, k: BasicBlock, n1: Seq<Node>, f1: Seq<Fact>| #[trigger] ends_so(w, bd, k, a0.ns@, f0, st, n1, f1, leaf_is(r), c, a2.ns@, f2, st2);
+        assert(sends_plain(w, r, c, a2.ns@, f2, st2));
+        if r is Exit { assert(exits(w)); } else {
+            assert(holds_at(t, we, w, x.c2, inv)) by {
+                reveal(holds_at);
+                assert forall|p: Pt| #[trigger] ends_at(t, we, w, x.c2, p) implies inv(p) by {
+                    let (b, v) = choose|b: Bk, v: Vw| #[trigger] at(t, we, w, x.c2, b, v, p);
+                    assert(stands_at(z.t, we, w, l.to as int, b, v, p));
+                }
+            }
+        }
+        thm_seg_leaf(w, t, we, inv, h, z.re, r, bd, k, a0, a2, f0, st, n1, f1, st2, f2, st2, m, c, x);
+        lemma_seg_hy(z, f, w, we, a0.ns@, f0, m, st, h);
     }
     reveal(led);
 }

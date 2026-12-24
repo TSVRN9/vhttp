@@ -193,9 +193,9 @@ pub fn place_x(cx: &Cx, d: &SPl, n: usize) -> (r: bool)
     match x_szal(cx, d.ty) { Some((z, _)) => z == n && (z == 0 || matches!(d.p, PK::Own { .. })), None => false }
 }
 
-/// What a producer proposes for a call that returns: the cut after it, the one that the walk goes on to, the place of the result on the terms of the first, the nodes there of the entry's
-/// variables, and what the variables and private objects of the second are there. Nothing of it is trusted.
-pub struct Back { pub c1: Stop, pub c2: Stop, pub d1: SPl, pub bs: Vec<usize>, pub ids: Vec<usize>, pub ps: Vec<usize> }
+/// What a producer proposes for a call that returns: the cut after it, the place of the result on the terms of the first, the nodes there of the entry's
+/// variables, and what the variables and private objects of the cut that the walk goes on to are there. Nothing of it is trusted.
+pub struct Back { pub c1: Stop, pub d1: SPl, pub bs: Vec<usize>, pub ids: Vec<usize>, pub ps: Vec<usize> }
 
 fn res_x(r: Rou, a: usize) -> (v: Vec<Ck>)
     ensures v@ == res_of(r, a),
@@ -212,29 +212,29 @@ pub fn need_x(r: Rou) -> (n: u64)
 }
 
 /// **The check of a call of a routine.** `a`, `fs`, `m`, `st`: the node where MIR makes the call and the machine is at the routine; `bs`: its nodes for the entry's variables; `c0`: the cut there, its
-/// variables the nodes `ids`, its private objects `ps`; `k`: how far below the entry's rsp the return address is. For `Exit`, which does not return, `y.c1` is only asked to be a cut that a return
-/// would come to, and `y.c2` nothing.
-pub fn leaf_x(Ghost(t): Ghost<Tab>, u: &Fun, cx: &Cx, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, bs: &Vec<usize>, c: &LCall, r: Rou, k: u64, c0: Stop, ids: Vec<usize>, ps: Vec<usize>, y: Back) -> (o: Option<Ghost<Way>>)
+/// variables the nodes `ids`, its private objects `ps`; `k`: how far below the entry's rsp the return address is. `c2`: the cut that the walk goes on to. For `Exit`, which does not return, `y.c1` is only asked
+/// to be a cut that a return would come to, and `c2` nothing.
+pub fn leaf_x(Ghost(t): Ghost<Tab>, u: &Fun, cx: &Cx, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, bs: &Vec<usize>, c: &LCall, r: Rou, k: u64, c0: &Stop, ids: &Vec<usize>, ps: &Vec<usize>, y: &Back, c2: &Stop) -> (o: Option<Ghost<Way>>)
     requires
         c0.f < t.funs.len(), t.funs[c0.f as int] == *u, cx_ok(*cx), a.wf(), facts_in(a.ns@, fs@), ms_in(a.ns@, u.g.stk, *m), st_in(a.ns@, *st), log_in(a.ns@, m.log@), entry_ids(a.ns@, bs@), ids_in(a.ns@, ids@),
         svs_in(a.ns@, c.args@), pl_in(a.ns@, c.d), c0.a.wf(), facts_in(c0.a.ns@, c0.facts@), ms_in(c0.a.ns@, u.g.stk, c0.m), st_in(c0.a.ns@, c0.st),
         y.c1.a.wf(), facts_in(y.c1.a.ns@, y.c1.facts@), ms_in(y.c1.a.ns@, u.g.stk, y.c1.m), st_in(y.c1.a.ns@, y.c1.st), pl_in(y.c1.a.ns@, y.d1),
-    ensures o matches Some(x) ==> checked(*cx.m, t, r, a.ns@, fs@, *m, *st, *c, x@) && x@.c0 == c0 && x@.c1 == y.c1 && x@.c2 == y.c2 && x@.k == k,
+    ensures o matches Some(x) ==> checked(*cx.m, t, r, a.ns@, fs@, *m, *st, *c, x@) && x@.c0 == *c0 && x@.c1 == y.c1 && x@.c2 == *c2 && x@.k == k,
 {
     let need = need_x(r);
-    let Back { c1, c2, d1, bs: b1, ids: i1, ps: p1 } = y;
-    if k % 16 != 0 || c1.f != c0.f || !plain_x(&c0.a) || !rou_x(a, fs, Ghost(u.g.stk), m, &c.args, k, r) || !comes_back_x(Ghost(t), u, &c0, &c1, k, need, Ghost(u.g.stk)) { return None; }
+    let c1 = &y.c1;
+    if k % 16 != 0 || c1.f != c0.f || !plain_x(&c0.a) || !rou_x(a, fs, Ghost(u.g.stk), m, &c.args, k, r) || !comes_back_x(Ghost(t), u, c0, c1, k, need, Ghost(u.g.stk)) { return None; }
     let mut a1 = arena_clone(a);
-    if !joins_x(Ghost(t), u, &c0, bs, &mut a1, fs, Ghost(u.g.stk), m, st, &ids, &ps) { return None; }
-    let ghost z = Way { c0, c1, c2, k, need, ids: ids@, ps: ps@, y: arbitrary() };
+    if !joins_x(Ghost(t), u, c0, bs, &mut a1, fs, Ghost(u.g.stk), m, st, ids, ps) { return None; }
+    let ghost z = Way { c0: *c0, c1: *c1, c2: *c2, k, need, ids: ids@, ps: ps@, y: arbitrary() };
     if let Rou::Exit = r { return Some(Ghost(z)); }
     let mut a2 = arena_clone(a);
-    if !dest_x(&c1, bs, &mut a2, fs, &ids, &ps, &c.d, &d1) { return None; }
+    if !dest_x(c1, bs, &mut a2, fs, ids, ps, &c.d, &y.d1) { return None; }
     let cs = res_x(r, c1.m.g[0]);
     let n = if cs.len() == 0 { 0 } else { 8 };
     if !place_x(cx, &c.d, n) { return None; }
     let j = match c.k { Some(j) => j, None => return None };
-    let q = match lands_x(Ghost(t), u, c1, &c2, &d1, &cs, n, j, &b1, i1, p1) { Some(q) => q, None => return None };
+    let q = match lands_x(Ghost(t), u, c1, c2, &y.d1, &cs, n, j, &y.bs, &y.ids, &y.ps) { Some(q) => q, None => return None };
     let ghost x = Way { y: q@, ..z };
     proof { assert forall|w: Side| w.m == *cx.m implies #[trigger] way(w, t, a.ns@, fs@, *c, x) by {} }
     Some(Ghost(x))

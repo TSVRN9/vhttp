@@ -6,7 +6,12 @@ use ctmir::sem_eff_xt::{x_layout, x_prim, x_szal, Cx};
 use std::collections::BTreeMap;
 use x86::ef_act::*;
 use x86::ef_cut::Stop;
+use ctmir::sem_eff_leaf::Leaf;
 use x86::ef_die::check_dies;
+use x86::ef_led::Lc;
+use x86::ef_routine_x::Rou;
+use x86::ef_seg_leaf::Back;
+use x86::rt_re::ReTab;
 use x86::ef_state::*;
 use x86::ef_val::*;
 use x86::elf::Image;
@@ -186,7 +191,7 @@ pub fn targets(img: &Image, s: &Sym) -> Vec<u64> {
     v
 }
 
-/// Sets `need` to the stack of the function and that of what it calls. A function that comes back to itself keeps its own frame, so its calls are refused.
+/// Sets `need` to the stack of the function and that of what it calls, with 48 bytes for a routine of the runtime. A function that comes back to itself keeps its own frame, so its calls are refused.
 pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
     fn go(k: usize, us: &[Fun], to: &[Vec<usize>], got: &mut Vec<Option<u64>>, open: &mut Vec<usize>) -> u64 {
         if let Some(n) = got[k] { return n; }
@@ -199,7 +204,7 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
     }
     let mut got = vec![None; us.len()];
     let ns: Vec<u64> = (0..us.len()).map(|k| go(k, us, to, &mut got, &mut vec![])).collect();
-    for (u, n) in us.iter_mut().zip(ns) { u.need = n; }
+    for (u, n) in us.iter_mut().zip(ns) { u.need = n + 48; }
 }
 
 /// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable.
@@ -299,4 +304,99 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
     Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next })
+}
+
+// ---- the runtime ----
+
+/// Where the runtime is: the parts of the allocator, and its routines, with those of the allocator that call them. The table checks each.
+pub fn runtime(img: &Image, ss: &[Sym], nm: &BTreeMap<String, u64>) -> (ReTab, Vec<(Rou, u64)>) {
+    let re = ReTab { alloc: nm["rt_alloc"], free: nm["rt_free"], cpy: nm["memcpy"], set: nm["memset"], recs: nm["rt_recs"] };
+    let of = |p: &str| ss.iter().find(|s| s.name.ends_with(p)).unwrap().at;
+    let (ze, ra) = (of("19___rust_alloc_zeroed"), of("14___rust_realloc"));
+    let zeroed = Rou::Zeroed { y: x86::rt_re::check_zeroed(img, &re, ze).unwrap(), j: 0 };
+    let realloc = Rou::Realloc { y: x86::rt_re::check_realloc(img, &re, ra).unwrap(), j: 0 };
+    (re, vec![(Rou::Alloc { j: 0 }, of("12___rust_alloc")), (Rou::Dealloc, of("14___rust_dealloc")), (zeroed, ze), (realloc, ra), (Rou::Sys { nr: 0, last: 0 }, nm["rt_sys6"]), (Rou::Exit, nm["rt_exit"])])
+}
+
+/// The call of a routine at the node `h`, and the cut after it, which `Lc::to` is to number.
+pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(Lc, Stop), &'static str> {
+    let (st, m, (l, c)) = (&h.st, &h.m, h.leaf.as_ref().unwrap());
+    let (k, pc) = x86::ef_match::called_from(&h.a, m).ok_or("a tail call of a leaf")?;
+    if k == 0 { return Err("a tail call of a leaf"); }
+    let known = |r: usize| x86::tv_term::known(&h.a, &h.facts, m.g[r]);
+    let log2 = |r: usize| known(r).filter(|x| x.is_power_of_two()).map(|x| x.trailing_zeros()).ok_or("an alignment that is a term");
+    let r = match (l, rts.iter().find(|x| x.1 == m.pc).ok_or("no routine")?.0) {
+        (Leaf::Alloc, Rou::Alloc { .. }) => Rou::Alloc { j: log2(6)? },
+        (Leaf::AllocZ, Rou::Zeroed { y, .. }) => Rou::Zeroed { y, j: log2(6)? },
+        (Leaf::Realloc, Rou::Realloc { y, .. }) => Rou::Realloc { y, j: log2(2)? },
+        (Leaf::Dealloc, r @ Rou::Dealloc) | (Leaf::Exit, r @ Rou::Exit) => r,
+        (Leaf::Syscall, Rou::Sys { .. }) => Rou::Sys { nr: known(7).ok_or("a system call's number")?, last: m.stk.iter().find(|s| s.off == k - 8 && s.n == 8).ok_or("a system call's last argument")?.t },
+        _ => return Err("another routine than MIR's"),
+    };
+    let own = |p: &PK, k: &mut Vec<usize>| if let PK::Own { ob, .. } = p { if !k.contains(ob) { k.push(*ob); } };
+    let mut keep: Vec<usize> = vec![];
+    for f in &st.frs {
+        for l in &f.locs { if let LK::Priv(o) = l { if !keep.contains(o) { keep.push(*o); } } }
+        if let Some(p) = &f.dest { own(&p.p, &mut keep); if let Some(q) = &p.meta { own(q, &mut keep); } }
+    }
+    own(&c.d.p, &mut keep);
+    let mut i = 0;
+    while i < keep.len() { for c in &st.obs[keep[i]].cs { if let CK::Own { ob, .. } = c.k { if !keep.contains(&ob) { keep.push(ob); } } } i += 1; }
+    keep.sort();
+    let ob = |o: usize| keep.binary_search(&o).unwrap();
+    let slots: Vec<&Slot> = m.stk.iter().filter(|s| x86::ef_enter::inside_x(u, k, s.off, s.n as u64)).collect();
+    let mut ts: Vec<usize> = m.g.clone();
+    ts.extend(slots.iter().map(|s| s.t));
+    for f in &st.frs { for l in &f.locs { if let LK::Pub(t) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
+    for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
+    pl_terms(&c.d, &mut ts);
+    ts.sort();
+    ts.dedup();
+    let mut t = Tr { a: &h.a, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0 };
+    let rsp = var(&mut t.b, V_RSP);
+    let (o0, o1) = (konst(&mut t.b, 0u64.wrapping_sub(k)), konst(&mut t.b, 0u64.wrapping_sub(k - 8)));
+    let (s0, s1) = (intern(&mut t.b, Node::Bin(Op::Add, rsp, o0)), intern(&mut t.b, Node::Bin(Op::Add, rsp, o1)));
+    let (base, back) = (var(&mut t.b, V_BASE), konst(&mut t.b, pc));
+    let ret = intern(&mut t.b, Node::Bin(Op::Add, base, back));
+    for x in ts { t.term(x); }
+    let mut g: Vec<usize> = (0..16).map(|r| t.term(m.g[r])).collect();
+    g[4] = s0;
+    let pk = |t: &mut Tr, p: &PK| match p { PK::Word(x) => PK::Word(t.term(*x)), PK::Own { ob: o, off } => PK::Own { ob: ob(*o), off: t.term(*off) } };
+    let pl = |t: &mut Tr, p: &SPl| { let q = pk(t, &p.p); let meta = p.meta.as_ref().map(|d| pk(t, d)); SPl { p: q, meta, ty: p.ty, var: p.var } };
+    let stk: Vec<Slot> = slots.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
+    let frs: Vec<SFr> = st.frs.iter().map(|f| SFr {
+        inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
+        locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x) => LK::Pub(t.term(*x)) }).collect(),
+    }).collect();
+    let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
+        CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
+    } }).collect() }).collect();
+    let d1 = pl(&mut t, &c.d);
+    let facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
+    let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
+    let (nv, mark) = (t.nv, (frs.len(), obs.len()));
+    let s = SSt { frs, obs, log: vec![], mark };
+    let copy = |s: &SSt| x86::ef_end::st_copy(s);
+    let mut stk0: Vec<Slot> = stk.iter().map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect();
+    stk0.push(Slot { off: k, n: 8, t: ret });
+    let c0 = Stop { f: h.f, a: Arena { ns: t.b.ns.clone() }, facts: facts.clone(), m: MS { g: g.clone(), fl, stk: stk0, pc: m.pc, log: vec![], x: vec![], hs: m.hs.clone() }, st: copy(&s), nv };
+    // after the return: nine registers are new, rax the first
+    let mut a = t.b;
+    let g1: Vec<usize> = (0..16).map(|r| match r { 0..=2 => var(&mut a, V_CUT + nv + r), 6..=11 => var(&mut a, V_CUT + nv + r - 3), 4 => s1, _ => g[r] }).collect();
+    let m1 = |g: Vec<usize>| MS { g, fl, stk: stk.iter().map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect(), pc, log: vec![], x: vec![], hs: m.hs.clone() };
+    let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    let ids: Vec<usize> = (0..nv + 9).map(|k| var(&mut a, V_CUT + k)).collect();
+    let mut a2 = Arena { ns: a.ns.clone() };
+    let c2 = match r {
+        Rou::Exit => None,
+        _ => {
+            let cs = match r { Rou::Dealloc => vec![], Rou::Sys { .. } => vec![Ck { n: 8, k: CK::Int(g1[0]) }], _ => vec![Ck { n: 8, k: CK::Word(g1[0]) }] };
+            let s2 = x86::ef_put::put(&mut a2, copy(&s), &d1, &cs, 8 * cs.len()).ok_or("where a leaf's result goes")?;
+            Some(x86::ef_term::jump(s2, c.k.ok_or("a leaf that does not return")?).unwrap())
+        }
+    };
+    let ps = (0..s.obs.len()).collect();
+    let next = Stop { f: h.f, a: a2, facts: facts.clone(), m: m1(g1.clone()), st: c2.unwrap_or_else(|| copy(&s)), nv: nv + 9 };
+    let c1 = Stop { f: h.f, a, facts, m: m1(g1), st: s, nv: nv + 9 };
+    Ok((Lc { r, k, c0, y: Back { c1, d1, bs, ids, ps }, to: 0 }, next))
 }

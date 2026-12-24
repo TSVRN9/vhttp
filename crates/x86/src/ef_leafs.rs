@@ -264,6 +264,44 @@ pub open spec fn ends_so(w: Side, bd: Body, k: BasicBlock, n0: Seq<Node>, f0: Se
     at_block(w, st, bd, k) && stmts_go(w, bd, k.statements@, k.statements@.len(), n0, f0, st, n1, f1, st2) && leaf_goes(w, bd, k.terminator.kind, l, c, n1, f1, st2, n2, f2, st2)
 }
 
+proof fn lemma_leaf_goes_ext(w: Side, bd: Body, t: TerminatorKind, l: Leaf, c: LCall, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, a2: Arena, f1: Seq<Fact>, st1: SSt)
+    requires ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st1), svs_in(a1.ns@, c.args@), pl_in(a1.ns@, c.d), leaf_goes(w, bd, t, l, c, n0, f0, st, a1.ns@, f1, st1),
+    ensures leaf_goes(w, bd, t, l, c, n0, f0, st, a2.ns@, f1, st1),
+{
+    reveal(leaf_goes);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Tgt, Pl, Option<nat>), Er>|
+        #[trigger] leafs(w, bd, t, l, c, a2.ns@, f1, st1, b, p, ch1, v1, o) by {
+        let (ch1, v1, o) = choose|ch1: Ch, v1: Vw, o: Result<(Tgt, Pl, Option<nat>), Er>| #[trigger] leafs(w, bd, t, l, c, a1.ns@, f1, st1, b, p, ch1, v1, o);
+        lemma_leafs_ext(w, bd, t, l, c, a1, a2, f1, st1, b, p, ch1, v1, o);
+    }
+}
+
+proof fn lemma_leafs_ext(w: Side, bd: Body, t: TerminatorKind, l: Leaf, c: LCall, a1: Arena, a2: Arena, f1: Seq<Fact>, st1: SSt, b: Bk, p: Pt, ch1: Ch, v1: Vw, o: Result<(Tgt, Pl, Option<nat>), Er>)
+    requires ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st1), svs_in(a1.ns@, c.args@), pl_in(a1.ns@, c.d), leafs(w, bd, t, l, c, a1.ns@, f1, st1, b, p, ch1, v1, o),
+    ensures leafs(w, bd, t, l, c, a2.ns@, f1, st1, b, p, ch1, v1, o),
+{
+    if let Ok((g, d, k)) = o {
+        let p1 = Pt { ch: ch1, ..p };
+        assert(calls_leaf(w, l, c, a1.ns@, f1, st1, b, v1, p1, g, d));
+        crate::tv_cut::lemma_facts_ext(a1, a2, f1);
+        lemma_mir_ext(a1, a2, st1, b, v1, p1);
+        lemma_svs_ext(a1, a2, c.args@);
+        crate::ef_end_call::lemma_pl_ext(a1, a2, v1, b.q, c.d, d);
+        assert(calls_leaf(w, l, c, a2.ns@, f1, st1, b, v1, p1, g, d));
+    }
+}
+
+/// In a larger arena.
+pub proof fn lemma_leaf_ext(w: Side, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, l: Leaf, c: LCall, a1: Arena, a2: Arena, f2: Seq<Fact>, st2: SSt)
+    requires ext(a1, a2), facts_in(a1.ns@, f2), st_in(a1.ns@, st2), svs_in(a1.ns@, c.args@), pl_in(a1.ns@, c.d), leaf_block(w, n0, f0, st, l, c, a1.ns@, f2, st2),
+    ensures leaf_block(w, n0, f0, st, l, c, a2.ns@, f2, st2),
+{
+    reveal(leaf_block);
+    let (bd, k, n1, f1) = choose|bd: Body, k: BasicBlock, n1: Seq<Node>, f1: Seq<Fact>| #[trigger] ends_so(w, bd, k, n0, f0, st, n1, f1, l, c, a1.ns@, f2, st2);
+    lemma_leaf_goes_ext(w, bd, k.terminator.kind, l, c, n1, f1, st2, a1, a2, f2, st2);
+    assert(ends_so(w, bd, k, n0, f0, st, n1, f1, l, c, a2.ns@, f2, st2));
+}
+
 /// The leaf that `f` names.
 fn which_x(c: &Dump, f: &Operand, ds: &Vec<Operand>, svs: &Vec<SV>) -> (r: Option<(Leaf, Ghost<Callee>)>)
     requires cx_ok(*c), fit(*c.m),

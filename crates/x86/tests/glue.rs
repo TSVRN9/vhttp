@@ -60,12 +60,12 @@ fn the_alloc_crates_calls_are_rows() {
     let Some((mut img, s)) = image() else { return };
     let (re, ze) = (named(&s, &["14___rust_realloc"]), named(&s, &["19___rust_alloc_zeroed"]));
     let t = ReTab { alloc: s["rt_alloc"], free: s["rt_free"], cpy: s["memcpy"], set: s["memset"], recs: s["rt_recs"] };
-    assert!(check_realloc(&img, &t, re), "__rust_realloc");
-    assert!(check_zeroed(&img, &t, ze), "__rust_alloc_zeroed");
-    assert!(!check_realloc(&img, &t, ze) && !check_zeroed(&img, &t, re));
-    assert!(!check_realloc(&img, &ReTab { recs: t.recs + 8, ..t }, re) && !check_zeroed(&img, &ReTab { recs: t.recs + 8, ..t }, ze));
-    assert!(!check_realloc(&img, &ReTab { free: t.alloc, alloc: t.free, ..t }, re));
-    assert!(!check_zeroed(&img, &ReTab { set: t.cpy, cpy: t.set, ..t }, ze));
+    assert!(check_realloc(&img, &t, re).is_some(), "__rust_realloc");
+    assert!(check_zeroed(&img, &t, ze).is_some(), "__rust_alloc_zeroed");
+    assert!(!check_realloc(&img, &t, ze).is_some() && !check_zeroed(&img, &t, re).is_some());
+    assert!(!check_realloc(&img, &ReTab { recs: t.recs + 8, ..t }, re).is_some() && !check_zeroed(&img, &ReTab { recs: t.recs + 8, ..t }, ze).is_some());
+    assert!(!check_realloc(&img, &ReTab { free: t.alloc, alloc: t.free, ..t }, re).is_some());
+    assert!(!check_zeroed(&img, &ReTab { set: t.cpy, cpy: t.set, ..t }, ze).is_some());
     for (sym, n) in [(re, 0x67usize), (ze, 0x2d)] {
         let k = img.segs.iter().position(|g| g.x && g.vaddr <= sym && sym - g.vaddr < g.data.len() as u64).unwrap();
         let at = (sym - img.segs[k].vaddr) as usize;
@@ -73,7 +73,7 @@ fn the_alloc_crates_calls_are_rows() {
         for o in 0..n {
             for x in [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80] {
                 img.segs[k].data[at + o] ^= x;
-                if if sym == re { check_realloc(&img, &t, sym) } else { check_zeroed(&img, &t, sym) } { passed.push((o, x)); }
+                if if sym == re { check_realloc(&img, &t, sym).is_some() } else { check_zeroed(&img, &t, sym).is_some() } { passed.push((o, x)); }
                 img.segs[k].data[at + o] ^= x;
             }
         }
