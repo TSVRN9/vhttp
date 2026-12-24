@@ -1075,6 +1075,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             told(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(self).view().tls.wire.out == tls::rfc8446::SpecHsOut::Alert(code),
+            old(self).view().tls.hs.phase is Failed,
             old(b).n() >= k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -1149,6 +1150,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view() == (SpecQuicServer { tls: old(self).view().tls, log: old(self).view().log, ..v0 }),
             old(self).view().tls == tls_next(v0.tls, l, data, rt),
             old(self).view().tls.wire.out == tls::rfc8446::SpecHsOut::Alert(code),
+            old(self).view().tls.hs.phase is Failed,
             spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 == Err::<Seq<SpecTlsEvent>, u64>(code),
             kp_step(v0, old(self).view()),
             log_by(v0.log, old(self).view().log, None, rt),
@@ -1282,6 +1284,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     lemma_cost_floor(0, 0, 0);
                     lemma_h3s_cost_values();
                     assert(x_apply(EV_CAP as nat, send_max(l)) >= k_bytes(0));
+                    // `tls_left_ok`: the alert is on the record, so TLS has failed.
+                    self.tls.lemma_wf();
                 }
                 self.feed_tls_err(code, was, now, Ghost(v0), Ghost(l), Ghost(data@), Ghost(r.tls@),
                     Ghost(tls_events(ev@)), Tracked(b));

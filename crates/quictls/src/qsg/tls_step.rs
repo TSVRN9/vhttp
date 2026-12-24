@@ -634,6 +634,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 assert(c0.v_crypto_received(PacketKind::Initial, (e - 1) as nat));
                 lemma_superseded_rfc(v0);
                 reveal(qsg_known_ok);
+                reveal(qsg_done_ok);
             }
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
             proof {

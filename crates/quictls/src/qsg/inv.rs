@@ -61,10 +61,15 @@ pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& alert_closed(c, t.wire)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
+//# An endpoint MUST discard its Handshake keys when the TLS handshake is
+//# confirmed (Section 4.1.2).
 /// `qs_complete_ok` over its parts. As `qsg_known_ok`, not so while the events of TLS's last step are being applied.
+/// TLS's handshake once complete is the connection's too, closed or not: its close goes out under the 1-RTT keys.
 #[verifier::opaque]
 pub open spec fn qsg_done_ok(c: SpecConn, t: SpecTls) -> bool {
-    c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete)
+    &&& t.hs.phase is Complete ==> c.v_live(PacketKind::OneRtt)
+    &&& c.v_phase_spec() is Open && c.v_live(PacketKind::OneRtt) ==> t.hs.phase is Complete
 }
 
 /// 1-RTT's space is live once the connection's `complete` is set, and only then.
@@ -731,8 +736,8 @@ pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     lemma_upto_kept(v0, v1, answers(v0.log).len() as int);
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);
+    lemma_kept_elim(v1.h3s.conn, v0.h3s.conn);
     if v1.h3s.conn.v_phase_spec() is Open {
-        lemma_kept_elim(v1.h3s.conn, v0.h3s.conn);
         super::out::lemma_open_kept(v1.h3s.conn, v0.h3s.conn, v0.tls);
     }
 }
