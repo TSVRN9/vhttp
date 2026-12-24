@@ -9,6 +9,7 @@ pub mod acts;
 pub mod alert;
 pub mod busy;
 pub mod caused;
+pub mod clauses;
 pub mod closed;
 pub mod conns;
 pub mod cost;
@@ -33,6 +34,7 @@ pub mod outgoing;
 pub mod paths;
 pub mod random;
 pub mod retry;
+pub mod retry_run;
 pub mod rtt;
 pub mod runs;
 pub mod silent;
@@ -104,7 +106,7 @@ pub proof fn lemma_open_findings(
         get::probe::lemma_good_pto(r);
     }
     if get::run::roomy_run(r) && get::run::tls_good(r) && get::run::events_good(r) && !r.short && r.req == get::http::get_bytes() && r.resp
-        == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) {
+        == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && (r.idle ==> get::idle::late(r)) {
         get::built::lemma_good_get_page(r);
     }
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
@@ -129,11 +131,17 @@ pub proof fn lemma_open_findings(
         runs::lemma_good_vn(cfg, now, d, from, true);
     }
     master_runs::lemma_master_good_vn(cfg, now, d, from, true);
+    if y.5.len() == crate::io::RAND_POOL && retry_run::first_initial(d, y.5) {
+        retry_run::lemma_master_good_retry(cfg, now, y.5, from, true, d);
+    }
     if frames::timed(v, c, now, rnd, t) {
         frames::lemma_timer_unwinds(v, c, now, rnd, t, 0, 0, 0);
     }
     if d.len() == 241 {
         hello::lemma_good_first_packet(cfg, now, Seq::empty(), from, d);
+        if y.5.subrange(0, 8) != hello::a_dcid() {
+            retry_run::lemma_a_is_first(d, y.5);
+        }
         if d[0] != tls::codes::HT_CLIENT_HELLO && y.5.len() == crate::io::RAND_POOL && quic::tp::server_tp_wf(
             alert::b_params(cfg, y.5, hello::a_dcid()),
         ) {
