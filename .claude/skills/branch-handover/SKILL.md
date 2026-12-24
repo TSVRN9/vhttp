@@ -1,0 +1,24 @@
+---
+name: branch-handover
+description: Use when a branch of this repo is about to be handed over for review and merge, or when deciding whether it is far enough to stop.
+---
+
+# Hand a branch over
+
+Stop at a head that can land: three clauses proved and landed beat six half done. What is left goes in an open row of docs/carryovers.tsv.
+
+1. Merge origin/phase-srv-int.
+2. `scripts/prepush.sh -k CRATE..` over the crates you changed. Only rfc-quantity's digests may be red: say for each what changed.
+3. `scripts/rlimit-seeds.sh CRATE 5`: nothing above 7,000,000. Split what is.
+4. ct-check (`scripts/ct-check.sh`) exits 0. ct-binary.sh is red on a machine whose objdump is not 2.47: not yours to fix.
+5. MAX_UNCALLED and MAX_UNSHIPPED have not gone up.
+6. A last commit whose body has, each on lines of its own:
+   - `Ready: <sha that was checked>`
+   - `Roadmap: <what was done>`
+   - every requires added, and every ensures or spec that reads differently, with why
+   - bugs fixed, with their RCA
+   - what has not run
+7. Push, and end your turn. The reviewer reads the branch once, at that head.
+
+A reviewer sends a branch back most often for: a statement that lets a bad server through (skill theorem-clauses), a row closed for
+half of its sentence, a secret copied by a move or a realloc, and a contract changed without a word in the last commit.
