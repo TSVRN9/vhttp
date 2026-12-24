@@ -1,0 +1,380 @@
+//! D1 for frames (docs/master-theorem.md), read off frames alone: what quic says a frame may end the connection with (`rfc_conn::frame_may`,
+//! of the frames it processed and sent) is a violation or a permission as the master theorem has them (`frame_broken`, `may_close`), but for
+//! the count of the client's connection IDs (`ids_counted`).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::credit::*;
+use crate::master::*;
+use crate::theorem::*;
+use quic::ack::ack_contains;
+use quic::api_spec::conn_paths::tp_rest;
+use quic::cid::PEER_CID_CAP;
+use quic::codes::*;
+use quic::conn::{ids_of, log_pns};
+use quic::datagram::SpecOutDatagram;
+use quic::frame::SpecFrame;
+use quic::payload::PacketKind;
+use quic::reassembly::{lemma_contiguous_exists, lemma_received_push, rfc_contiguous, rfc_received};
+use quic::rfc_cids::*;
+use quic::rfc_close::*;
+use quic::rfc_conn::*;
+use quic::rfc_crypto::*;
+use quic::streams::*;
+use quic::tp::SpecTp;
+
+verus! {
+
+// ---- limits and what was used of them ----
+
+/// The largest limits that the frames sent give.
+proof fn lemma_given(s: Seq<Fr>, id: u64, two_way: bool, m: u64)
+    ensures
+        max_data(s, m) == max_data_after(m, bare(s)),
+        max_stream_data(s, id, m) == max_stream_data_after(id, m as nat, bare(s)),
+        max_streams(s, two_way, m) == max_streams_after(two_way, m, bare(s)),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_given(s.drop_last(), id, two_way, m);
+        assert(bare(s).drop_last() =~= bare(s.drop_last()));
+    }
+}
+
+/// What a stream's record says of it: no more than its frames reach, all of it while no frame has the final size; and a frame has the size
+/// that the record does.
+proof fn lemma_got(g: Seq<Fr>, id: u64)
+    ensures
+        got(bare(g), id).0 <= high(g, id),
+        got(bare(g), id).1 is None ==> got(bare(g), id).0 == high(g, id),
+        got(bare(g), id).1 matches Some(n) ==> final_size(g, id, n),
+    decreases g.len(),
+{
+    if g.len() > 0 {
+        let q = g.drop_last();
+        lemma_got(q, id);
+        assert(bare(g).drop_last() =~= bare(q));
+        if let Some(n) = got(bare(g), id).1 {
+            if got(bare(q), id).1 is Some {
+                lemma_final_more(q, g, id, n);
+            } else {
+                assert(g[g.len() - 1] == g.last());
+            }
+        }
+    }
+}
+
+proof fn lemma_final_more(q: Seq<Fr>, g: Seq<Fr>, id: u64, n: nat)
+    requires
+        g.len() > 0,
+        q == g.drop_last(),
+        final_size(q, id, n),
+    ensures
+        final_size(g, id, n),
+{
+    assert forall|i: int| 0 <= i < q.len() implies q[i] == #[trigger] g[i] by {}
+    if ended_at(q, id, n) {
+        let i = choose|i: int| 0 <= i < q.len() && ((#[trigger] q[i]).f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id
+            == id && fin && offset + data.len() == n);
+        assert(g[i].f is Stream);
+        assert(ended_at(g, id, n));
+    } else {
+        let i = choose|i: int| 0 <= i < q.len() && ((#[trigger] q[i]).f matches SpecFrame::ResetStream { stream_id, final_size, .. } && stream_id
+            == id && final_size == n);
+        assert(g[i].f is ResetStream);
+    }
+}
+
+/// The credit counted is no more than the frames reach.
+proof fn lemma_used(g: Seq<Fr>)
+    ensures
+        used(bare(g)) <= high_all(g),
+    decreases g.len(),
+{
+    if g.len() > 0 {
+        let q = g.drop_last();
+        lemma_used(q);
+        assert(bare(g).drop_last() =~= bare(q));
+        if let Some(id) = frame_stream_id(g.last().f) {
+            lemma_got(q, id);
+            lemma_got(g, id);
+        }
+    }
+}
+
+/// The server opens no two-way stream.
+pub open spec fn opened_none(s: Seq<Fr>) -> bool {
+    forall|id: u64| #![trigger never_opened(s, id)] id % 4 == 1 ==> never_opened(s, id)
+}
+
+/// A frame of a stream.
+#[verifier::spinoff_prover]
+proof fn lemma_stream_judged(cfg: SpecConfig, us: SpecTp, g: Seq<Fr>, s: Seq<Fr>, x: Fr, no_id: bool, c: u64)
+    requires
+        tp_rest(us, cfg.params@),
+        opened_none(s),
+        is_stream_layer_frame(x.f),
+        stream_may(us, bare(g), bare(s), x.f, c),
+    ensures
+        frame_broken(cfg, no_id, g, s, x, c),
+{
+    let f = x.f;
+    let id = frame_stream_id(f)->0;
+    let p = cfg.params@;
+    lemma_given(s, id, true, p.initial_max_streams_bidi);
+    lemma_given(s, id, false, p.initial_max_streams_uni);
+    lemma_given(s, id, false, p.initial_max_data);
+    lemma_given(s, id, false, p.initial_max_stream_data_bidi_remote);
+    lemma_given(s, id, false, p.initial_max_stream_data_uni);
+    lemma_got(g, id);
+    lemma_used(g);
+    if id % 4 == 1 {
+        assert(never_opened(s, id));
+    }
+    if unseen(bare(s), id) {
+        assert(never_opened(s, id)) by {
+            assert forall|i: int| 0 <= i < s.len() implies stream_of((#[trigger] s[i]).f) != Some(id) by {
+                assert(frame_opens(bare(s)[i]) != Some(id));
+            }
+        }
+    }
+    if f is Stream || f is ResetStream {
+        if c == FINAL_SIZE_ERROR {
+            if let Some(n) = got(bare(g), id).1 {
+                assert(final_size(g, id, n));
+            }
+        }
+    }
+}
+
+// ---- acknowledgments ----
+
+/// Each packet that a frame sent was in is one the log has.
+pub open spec fn pns_logged(s: Seq<Fr>, log: Seq<SpecOutDatagram>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> log_pns(log, (#[trigger] s[i]).k).contains(s[i].pn)
+}
+
+proof fn lemma_ack_judged(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, log: Seq<SpecOutDatagram>, x: Fr, c: u64)
+    requires
+        pns_logged(s, log),
+        x.f matches SpecFrame::Ack(a) && c == PROTOCOL_VIOLATION && acks_unsent(log, x.k, a),
+    ensures
+        frame_broken(cfg, no_id, g, s, x, c),
+{
+    let a = x.f->Ack_0;
+    let pn = choose|pn: u64| #[trigger] ack_contains(a, pn) && !log_pns(log, x.k).contains(pn);
+    assert(!(exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]).k == x.k && s[i].pn == pn));
+}
+
+// ---- connection IDs ----
+
+/// Each ID in the record is a frame's.
+proof fn lemma_ids_from(s: Seq<Fr>)
+    ensures
+        forall|j: int| 0 <= j < ids_of(bare(s)).len() ==> exists|i: int| 0 <= i < s.len() && ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId {
+            seq,
+            cid,
+            ..
+        } && (seq, cid) == #[trigger] ids_of(bare(s))[j]),
+        forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } ==> ids_of(bare(s)).contains((seq, cid))),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let q = s.drop_last();
+        lemma_ids_from(q);
+        assert(bare(s).drop_last() =~= bare(q));
+        let (a, b) = (ids_of(bare(q)), ids_of(bare(s)));
+        assert(a.is_prefix_of(b));
+        assert forall|j: int| 0 <= j < b.len() implies exists|i: int| 0 <= i < s.len() && ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId {
+            seq,
+            cid,
+            ..
+        } && (seq, cid) == #[trigger] b[j]) by {
+            if j < a.len() {
+                assert(a[j] == b[j]);
+                let i = choose|i: int| 0 <= i < q.len() && ((#[trigger] q[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq, cid) == a[j]);
+                assert(s[i] == q[i]);
+            } else {
+                assert(s[s.len() - 1] == s.last());
+            }
+        }
+        assert forall|i: int| 0 <= i < s.len() implies ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } ==> b.contains((seq, cid))) by {
+            if s[i].f is NewConnectionId {
+                if i < q.len() {
+                    assert(q[i] == s[i]);
+                    let e = (s[i].f->NewConnectionId_seq, s[i].f->NewConnectionId_cid);
+                    assert(a.contains(e));
+                    let j = choose|j: int| 0 <= j < a.len() && a[j] == e;
+                    assert(b[j] == e);
+                } else {
+                    assert(b[b.len() - 1] == (s[i].f->NewConnectionId_seq, s[i].f->NewConnectionId_cid));
+                }
+            }
+        }
+    }
+}
+
+/// What may end the connection at a RETIRE_CONNECTION_ID frame for the ID its own packet went to, `dcid`: `s` are the frames sent, `tp` our
+/// transport parameters.
+pub open spec fn retires_own(tp: Seq<u8>, s: Seq<Fr>, dcid: Seq<u8>, q: u64) -> bool {
+    ||| q == 0 && names_id(tp, dcid)
+    ||| exists|i: int| 0 <= i < s.len() && ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && seq == q && cid == dcid)
+}
+
+proof fn lemma_retire_judged(cfg: SpecConfig, no_id: bool, tp: Seq<u8>, us: SpecTp, g: Seq<Fr>, s: Seq<Fr>, x: Fr, dcid: Seq<u8>, c: u64)
+    requires
+        quic::tp::rfc_transport_params(tp, false) == Ok::<SpecTp, u64>(us),
+        x.f matches SpecFrame::RetireConnectionId(q) && retire_may(us.initial_source_connection_id, bare(s), dcid, q, c),
+    ensures
+        frame_broken(cfg, no_id, g, s, x, c) || c == PROTOCOL_VIOLATION && retires_own(tp, s, dcid, x.f->RetireConnectionId_0),
+{
+    lemma_ids_from(s);
+    let q = x.f->RetireConnectionId_0;
+    let t = ids_of(bare(s));
+    if retire_must(bare(s), q, c) {
+        assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq, .. } && seq >= q) by {
+            if let SpecFrame::NewConnectionId { seq, cid, .. } = s[i].f {
+                let j = choose|j: int| 0 <= j < t.len() && t[j] == (seq, cid);
+                assert(t[j].0 < q);
+            }
+        }
+    } else if t.contains((q, dcid)) {
+        let j = choose|j: int| 0 <= j < t.len() && t[j] == (q, dcid);
+        assert(t[j] == (q, dcid));
+    }
+}
+
+/// The client's IDs are counted: those it has active, or those it made us retire.
+pub open spec fn ids_counted(limit: u64, g: Seq<Fr>, x: Fr, c: u64) -> bool {
+    c == CONNECTION_ID_LIMIT_ERROR && (active_seqs(bare(g.push(x))).len() > limit || told_prior(bare(g.push(x))) > 2 * PEER_CID_CAP)
+}
+
+/// A NEW_CONNECTION_ID frame among `g` contradicts another, or the ID `cs` of the client's first packet.
+pub open spec fn ids_contradict(cs: Seq<u8>, g: Seq<Fr>) -> bool {
+    ||| exists|i: int, j: int| 0 <= i < j < g.len() && (#[trigger] g[i].f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && (
+    #[trigger] g[j].f matches SpecFrame::NewConnectionId { seq: q, cid: d, reset_token: t, .. } && !(seq == q && cid == d && reset_token == t) && (
+    seq == q || cid == d || reset_token == t)))
+    ||| exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq == 0 || cid == cs))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_new_judged(cfg: SpecConfig, cs: Seq<u8>, limit: u64, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64)
+    requires
+        x.f is NewConnectionId,
+        new_cid_may(cs, limit, bare(g), x.f, c),
+    ensures
+        frame_broken(cfg, cs.len() == 0, g, s, x, c) || c == PROTOCOL_VIOLATION && ids_contradict(cs, g.push(x)) || ids_counted(limit, g, x, c),
+{
+    let all = g.push(x);
+    assert(bare(all) =~= bare(g).push(x.f));
+    let (n, d, t) = (x.f->NewConnectionId_seq, x.f->NewConnectionId_cid, x.f->reset_token);
+    if c == PROTOCOL_VIOLATION && cs.len() != 0 {
+        assert(contradicts(cs, bare(g), n, d, t));
+        let (s0, c0, t0) = choose|s0: u64, c0: Seq<u8>, t0: Option<Seq<u8>>| #[trigger] gave(cs, bare(g), s0, c0, t0) && if s0 == n {
+            !(c0 == d && t0 == Some(t))
+        } else {
+            c0 == d || t0 == Some(t)
+        };
+        let k = all.len() - 1;
+        assert(all[k] == x);
+        if s0 == 0 && c0 == cs && t0 is None {
+            assert(all[k].f matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq == 0 || cid == cs));
+        } else {
+            let i = choose|i: int| 0 <= i < bare(g).len() && t0 is Some && gives(#[trigger] bare(g)[i], s0, c0, t0->0);
+            assert(all[i].f == bare(g)[i]);
+            assert(all[i].f is NewConnectionId && all[k].f is NewConnectionId);
+        }
+    }
+}
+
+// ---- CRYPTO ----
+
+/// `g`'s frames are `f`'s, with their packets' kinds.
+pub open spec fn alike(g: Seq<RxFr>, f: Seq<Fr>) -> bool {
+    g.len() == f.len() && forall|i: int| 0 <= i < g.len() ==> (#[trigger] g[i]).k == f[i].k && g[i].f == f[i].f
+}
+
+proof fn lemma_crypto_same(g: Seq<RxFr>, f: Seq<Fr>, k: PacketKind)
+    requires
+        alike(g, f),
+    ensures
+        forall|p: nat| #[trigger] crypto_got(g, k).contains(p) <==> rfc_received(crypto_chunks(f, k)).contains_key(p),
+    decreases g.len(),
+{
+    broadcast use vstd::set_lib::range_set_properties;
+    if g.len() > 0 {
+        let (a, b) = (g.drop_last(), f.drop_last());
+        assert(alike(a, b)) by {
+            assert forall|i: int| 0 <= i < a.len() implies (#[trigger] a[i]).k == b[i].k && a[i].f == b[i].f by {
+                assert(g[i].k == f[i].k);
+            }
+        }
+        lemma_crypto_same(a, b, k);
+        assert(g[g.len() - 1].f == f[f.len() - 1].f && g[g.len() - 1].k == f[f.len() - 1].k);
+        if let SpecFrame::Crypto { offset, data } = g.last().f {
+            if g.last().k == k {
+                lemma_received_push(crypto_chunks(b, k), offset as nat, data);
+                assert forall|p: nat| #[trigger] crypto_got(g, k).contains(p) <==> rfc_received(crypto_chunks(f, k)).contains_key(p) by {
+                    assert(crypto_got(g, k).contains(p) <==> crypto_got(a, k).contains(p) || offset <= p < offset + data.len());
+                }
+            }
+        }
+    } else {
+        assert(crypto_chunks(f, k) =~= Seq::empty());
+    }
+}
+
+/// An offset received is in a chunk.
+proof fn lemma_in_chunk(x: Seq<(nat, Seq<u8>)>, p: nat) -> (i: int)
+    requires
+        rfc_received(x).contains_key(p),
+    ensures
+        0 <= i < x.len() && x[i].0 <= p < x[i].0 + x[i].1.len(),
+    decreases x.len(),
+{
+    let q = x.drop_last();
+    lemma_received_push(q, x.last().0, x.last().1);
+    assert(q.push(x.last()) =~= x);
+    if x.last().0 <= p < x.last().0 + x.last().1.len() {
+        x.len() - 1
+    } else {
+        lemma_in_chunk(q, p)
+    }
+}
+
+/// More than 4096 bytes out of order: a chunk ends more than 4096 past what came in order.
+#[verifier::spinoff_prover]
+proof fn lemma_crypto_judged(g: Seq<RxFr>, f: Seq<Fr>, k: PacketKind) -> (i: int)
+    requires
+        alike(g, f),
+        out_of_order(crypto_got(g, k)).len() > 4096,
+    ensures
+        past_buffer(f, k, i),
+{
+    let x = crypto_chunks(f, k);
+    let m = rfc_received(x);
+    let n = rfc_contiguous(m);
+    let s = out_of_order(crypto_got(g, k));
+    lemma_crypto_same(g, f, k);
+    lemma_contiguous_exists(m);
+    let r = Set::<nat>::range(n, n + 4096);
+    broadcast use vstd::set_lib::range_set_properties;
+    if exists|p: nat| #[trigger] s.contains(p) && p >= n + 4096 {
+        let p = choose|p: nat| #[trigger] s.contains(p) && p >= n + 4096;
+        let i = lemma_in_chunk(x, p);
+        i
+    } else {
+        assert(s.subset_of(r)) by {
+            assert forall|p: nat| #[trigger] s.contains(p) implies r.contains(p) by {
+                if p < n {
+                    let q = choose|q: nat| q < p && !#[trigger] crypto_got(g, k).contains(q);
+                    assert(m.contains_key(q));
+                }
+            }
+        }
+        vstd::set_lib::lemma_len_subset(s, r);
+        arbitrary()
+    }
+}
+
+} // verus!
