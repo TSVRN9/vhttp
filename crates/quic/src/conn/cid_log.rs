@@ -135,6 +135,11 @@ pub open spec fn first_used(v: SpecConn) -> bool {
     v.spaces.recv_h.received_pns() == Set::<u64>::empty()
 }
 
+/// The client's first connection ID is the one it was, and in use as it was.
+pub open spec fn first_same(o: SpecConn, n: SpecConn) -> bool {
+    n.hs.ids@.odcid == o.hs.ids@.odcid && first_used(n) == first_used(o)
+}
+
 /// The client's transport parameters, once known, stand: what it lets us send starts from them (RFC 9000 §18.2).
 pub open spec fn peer_tp_stands(o: SpecConn, n: SpecConn) -> bool {
     o.hs.peer_tp is Some ==> n.hs.peer_tp == o.hs.peer_tp
@@ -179,6 +184,7 @@ pub proof fn lemma_poll_reset(o: SpecConn, n: SpecConn)
         n.cids.local_cids == o.cids.local_cids,
         n.hs.local_tp == o.hs.local_tp,
         peer_tp_stands(o, n),
+        first_same(o, n),
         n.tls_out == o.tls_out,
         n.out_log == o.out_log,
         n.cids.issued_g == o.cids.issued_g,
@@ -558,6 +564,7 @@ pub open spec fn cids_same(o: SpecConn, n: SpecConn) -> bool {
     &&& crypto_step(o, n)
     &&& n.cids.local_cids.ever_spec() == o.cids.local_cids.ever_spec()
     &&& tokens_kept(o, n)
+    &&& first_same(o, n)
 }
 
 /// `cids_same`, the recorded close and the ground of a silent one (carried here so the glue's relations bring them to the
