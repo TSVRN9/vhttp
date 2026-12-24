@@ -602,7 +602,22 @@ fn san(b: &[u8], l0: usize, l1: usize, Tracked(bu): Tracked<&mut Budget>) -> (r:
     acc
 }
 
+/// `spec_end`.
+fn end_x(b: &[u8], i: usize, tag: u8) -> (r: Option<usize>)
+    ensures
+        match r {
+            None => spec_end(b@, Some(i as int), tag) is None,
+            Some(e) => spec_end(b@, Some(i as int), tag) == Some(e as int),
+        },
+{
+    match ex(b, i, tag) {
+        Some((_, e)) => Some(e),
+        None => None,
+    }
+}
+
 /// `spec_exts_pos`.
+#[verifier::spinoff_prover]
 fn exts_pos(b: &[u8]) -> (r: Option<usize>)
     ensures
         match r {
@@ -613,12 +628,12 @@ fn exts_pos(b: &[u8]) -> (r: Option<usize>)
     let Some((s, _)) = ex(b, 0, 0x30) else { return None };
     let Some((t0, _)) = ex(b, s, 0x30) else { return None };
     let p0 = skip_opt(b, t0, 0xa0);
-    let Some((_, p1)) = ex(b, p0, 0x02) else { return None };
-    let Some((_, p2)) = ex(b, p1, 0x30) else { return None };
-    let Some((_, p3)) = ex(b, p2, 0x30) else { return None };
-    let Some((_, p4)) = ex(b, p3, 0x30) else { return None };
-    let Some((_, p5)) = ex(b, p4, 0x30) else { return None };
-    let Some((_, p6)) = ex(b, p5, 0x30) else { return None };
+    let Some(p1) = end_x(b, p0, 0x02) else { return None };
+    let Some(p2) = end_x(b, p1, 0x30) else { return None };
+    let Some(p3) = end_x(b, p2, 0x30) else { return None };
+    let Some(p4) = end_x(b, p3, 0x30) else { return None };
+    let Some(p5) = end_x(b, p4, 0x30) else { return None };
+    let Some(p6) = end_x(b, p5, 0x30) else { return None };
     let p7 = skip_opt(b, p6, 0x81);
     Some(skip_opt(b, p7, 0x82))
 }
