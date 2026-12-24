@@ -507,6 +507,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     lemma_unfold_v_now_spec(c0);
                     lemma_fed_kept_base(c, c0);
                     lemma_base_elim(c, c0);
+                    crate::api_spec::tls_broke::lemma_scid_same(c, c0);
+                    lemma_unfold_v_peer_tp_known_spec(c0);
                     super::out::lemma_tp_taken(c, c0, v0.tls, tp, t@);
                     lemma_batch_kept_base(v0, self.view());
                 }

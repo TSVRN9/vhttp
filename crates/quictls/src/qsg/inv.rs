@@ -683,6 +683,7 @@ pub proof fn lemma_batch_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_kept_elim(c, o);
+    crate::api_spec::tls_broke::lemma_scid_same(c, o);
     super::out::lemma_out_kept(c, o, v0.tls);
     lemma_rx_kept_of(c, o);
     lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
@@ -712,6 +713,7 @@ pub proof fn lemma_batch_sent(v0: SpecQuicServer, v1: SpecQuicServer)
     let o = v0.h3s.conn;
     lemma_sent_elim(c, o);
     lemma_unfold_v_crypto_kept_sent(c, o);
+    crate::api_spec::tls_broke::lemma_scid_same(c, o);
     lemma_unfold_v_tp_same(c, o);
     reveal(super::out::qsg_tp_ok);
     lemma_rx_kept_sent(c, o);
@@ -922,6 +924,7 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
     let o = v0.h3s.conn;
     lemma_read_elim(c, o, Some(crate::glue::level_kind(l)));
     reveal(qsg_known_ok);
+    crate::api_spec::tls_broke::lemma_scid_same(c, o);
     super::out::lemma_out_kept(c, o, v0.tls);
     if c.v_phase_spec() is Open {
         super::out::lemma_open_kept(c, o, v0.tls);

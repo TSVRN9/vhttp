@@ -82,6 +82,20 @@ pub open spec fn closed_by_tls(v: SpecQuicServer) -> bool {
     v.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && tls_broke(v.tls.cfg, v.tls.tp, v.log, v.h3s.conn.v_client_scid_spec(), c)
 }
 
+/// The record of `v` shows nothing that must end the connection: no packet was refused, TLS broke no rule (`tls_broke`), and no frame
+/// it processed broke a MUST (`all_judged`).
+#[verifier::opaque]
+pub open spec fn clean(v: SpecQuicServer) -> bool {
+    let c = v.h3s.conn;
+    &&& none_refused(v.log)
+    &&& forall|e: u64| !#[trigger] tls_broke(v.tls.cfg, v.tls.tp, v.log, c.v_client_scid_spec(), e)
+    &&& quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c), c.rx_log, c.out_log)
+}
+
+pub open spec fn unbroken(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open ==> clean(v)
+}
+
 /// The connection keeps why it ended (`conn_why_kept`), and what it had sent.
 pub open spec fn end_kept(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     &&& quic::conn::conn_why_kept(o.h3s.conn, n.h3s.conn)

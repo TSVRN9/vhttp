@@ -125,6 +125,8 @@ pub open spec fn receive_step(
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
     // TLS is where the calls logged bring it, RFC 8446's server run, and answered what they give.
     &&& ran_ok(new.log, new.tls)
+    // While it is open, nothing received must have ended it.
+    &&& super::tls_broke::unbroken(new)
     &&& log_by(old.log, new.log, Some(d), r.tls)
     &&& h3s_held_ok(new.h3s)
 }
@@ -308,6 +310,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> tls_accepted(q.tls, r.tls)
     // TLS is where the calls logged bring it (RFC 8446's server run).
     &&& res matches Some(q) ==> ran_ok(q.log, q.tls)
+    // While it is open, nothing received must have ended it.
+    &&& res matches Some(q) ==> super::tls_broke::unbroken(q)
     // The log is one the RFC allows, from the client's first Initial on (`born_by`).
     &&& res matches Some(q) ==> acts_ok(q.tls.cfg, q.tls.tp, q.log) && born_by(q.log, d, r.tls)
     // Refused only for a reason of `allowed_accept_err`.
@@ -459,6 +463,8 @@ pub open spec fn pump_step(
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
     // TLS is where the calls logged bring it, RFC 8446's server run, and answered what they give.
     &&& ran_ok(new.log, new.tls)
+    // While it is open, nothing received must have ended it.
+    &&& super::tls_broke::unbroken(new)
     &&& log_by(old.log, new.log, stashed(old), r.tls)
     // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).
     &&& late(old.tls.cfg, old.tls.tp, old.log, new.log)

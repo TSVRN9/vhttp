@@ -46,11 +46,29 @@ pub open spec fn pkts_told(v: SpecQuicServer) -> bool {
     rx_pkts(v.h3s.conn) == got_pkts(v.log)
 }
 
+/// No packet of the log was refused.
+#[verifier::opaque]
+pub open spec fn none_refused(log: Seq<TlsCall>) -> bool {
+    forall|i: int| 0 <= i < log.len() ==> !(#[trigger] log[i] is Bad)
+}
+
+/// An entry that is no refusal leaves it.
+pub proof fn lemma_none_push(log: Seq<TlsCall>, e: TlsCall)
+    requires
+        !(e is Bad),
+    ensures
+        none_refused(log) ==> none_refused(log.push(e)),
+{
+    reveal(none_refused);
+}
+
 /// The packets the connection processed are those the log took, in order, whatever became of it; while it is open, so are the packet
 /// numbers it holds and the CRYPTO bytes. An ended connection's record holds no number the log has not; the log may have one more, the
 /// packet that ended it. And the client's first connection ID is the one the log begins with.
 #[verifier::opaque]
 pub open spec fn taken_same(c: SpecConn, log: Seq<TlsCall>) -> bool {
+    // a packet refused ended the connection
+    &&& c.v_phase_spec() is Open ==> none_refused(log)
     // Initial is live after a Handshake packet only if that one ended the connection
     &&& c.v_live(PacketKind::Initial) ==> hs_last(log)
     &&& c.v_odcid_spec() == odcid_of(log)
@@ -142,6 +160,7 @@ pub proof fn lemma_link_tls(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     hide(may_follow);
     lemma_acts_push(o.tls.cfg, o.tls.tp, o.log, e);
     lemma_got_push(o.log, e);
+    lemma_none_push(o.log, e);
     reveal(taken_same);
     if hs_last(o.log) {
         lemma_hs_push(o.log, e);

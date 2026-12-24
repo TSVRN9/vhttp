@@ -632,7 +632,7 @@ pub open spec fn conn_lawful(v: SpecConn) -> bool {
     exists|end: Option<int>| #[trigger] lawful_at(v, end)
 }
 
-proof fn lemma_judged_longer(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, log2: Seq<SpecOutDatagram>)
+pub proof fn lemma_judged_longer(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, log2: Seq<SpecOutDatagram>)
     requires
         all_judged(p, l, log),
         log.len() <= log2.len() && log2.take(log.len() as int) == log,

@@ -978,6 +978,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         d.len() <= integ_limit(),
         // TLS is handed every unread byte (S4, `feed_stop`), so a step at which nothing moves has none
         c1.v_phase_spec() is Open ==> v_crypto_drained(c1, PacketKind::Initial) && v_crypto_drained(c1, PacketKind::Handshake),
+        crate::api_spec::tls_broke::unbroken(qs_around(h3s_around(c1), t)),
     ensures
         qs_inv(res.0) && qs_inv(res.1),
         receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
@@ -1006,6 +1007,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     assert(crate::api_spec::qs_acts::acts_ok(old.tls.cfg, old.tls.tp, old.log));
     sat_qs_tls_none(s1, now, r, feed_max(d));
     crate::api_spec::tls_broke::lemma_tls_told_on(s1, s1);
+    crate::unbroken::lemma_unbroken_same(qs_around(h3s_around(c1), t), new);
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)

@@ -311,6 +311,7 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
     e: Option<(u64, SpecPlain)>)
     requires
         taken_same(c0, a),
+        none_refused(a) ==> none_refused(b),
         odcid_of(b) == odcid_of(a),
         c0.v_phase_spec() is Open,
         c1.v_dgram_in(c0, ps, took, e),
@@ -338,6 +339,25 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
         assert forall|k: PacketKind| rfc_received(#[trigger] c1.v_crypto_frames(k)) == rfc_received(got_crypto(b, k)) by {
             assert(carries_also(c0.v_crypto_frames(k), c1.v_crypto_frames(k), taken_crypto(ps, took, k)));
             lemma_received_cat(c0.v_crypto_frames(k), got_crypto(a, k), taken_crypto(ps, took, k));
+        }
+    }
+}
+
+/// The packets taken are no refusals.
+proof fn lemma_gots_none(a: Seq<TlsCall>, g: Seq<TlsCall>, d: Seq<u8>)
+    requires
+        gots_of(a, g, d),
+    ensures
+        none_refused(a) ==> none_refused(g),
+{
+    reveal(none_refused);
+    reveal(gots_of);
+    reveal(log_ext);
+    if none_refused(a) {
+        assert forall|i: int| 0 <= i < g.len() implies !(#[trigger] g[i] is Bad) by {
+            if i < a.len() {
+                assert(g[i] == a[i]);
+            }
         }
     }
 }
@@ -568,6 +588,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         reveal(taken_same);
         lemma_run_pkts(top, cfg, tp, a, d, ps, took, path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), c0.rx_log);
     }
+    lemma_gots_none(a, g, d);
     lemma_taken_step(c0, c1, a, g, path, ps, took, e);
     lemma_rx_run_took(c0, c1, path, len, ps, e, now, rand, took);
     lemma_run_frames(top, cfg, tp, a, d, ps, took);
@@ -950,6 +971,7 @@ proof fn lemma_born_ready(v: SpecQuicServer, n: SpecQuicServer, c0: SpecConn, od
         reveal(gen_ok);
     }
     assert(taken_same(c0, v.log)) by {
+        reveal(none_refused);
         reveal(taken_same);
         reveal(hs_last);
         reveal(was_got);

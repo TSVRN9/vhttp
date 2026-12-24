@@ -33,3 +33,6 @@ pub mod pkts_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod why_known;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod unbroken;

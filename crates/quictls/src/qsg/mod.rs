@@ -153,6 +153,20 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.s.mem_len() + self.tls.mem_len() + QSG_OWN_BYTES as nat + stash_bytes(self.stash)
     }
 
+    /// While it is open, nothing received must have ended it.
+    pub proof fn lemma_unbroken(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::tls_broke::unbroken(self.view()),
+    {
+        self.lemma_wf();
+        self.tls.lemma_wf();
+        reveal(inv::qsg_known_ok);
+        out::lemma_out_wf(self.view());
+        crate::unbroken::lemma_unbroken(self.view());
+    }
+
     pub proof fn lemma_wf(&self)
         requires
             self.wf(),
