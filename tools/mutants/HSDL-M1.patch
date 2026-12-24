@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 196b604e3..9b5d49afd 100644
+index acb282747..aac7cf675 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -1616,7 +1616,7 @@ impl Connection {
+@@ -1629,7 +1629,7 @@ impl Connection {
          //# current Probe Timeout (PTO).
          if matches!(self.lc.phase(), Phase::Open) {
              // The handshake's deadline, which no packet moves.
