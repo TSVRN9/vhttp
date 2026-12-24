@@ -147,13 +147,16 @@ pub open spec fn retire_stop(l: LocalCids, dcid: Seq<u8>, seq: u64) -> Option<u6
 }
 
 /// `new_cid_stop`'s frame taken: the client gave `cid` with `seq`, and we retire every sequence number below the largest
-/// Retire Prior To (§5.1.2). One already below it, or a repeat, is not recorded again.
+/// Retire Prior To (§5.1.2), each it passes queued for a RETIRE_CONNECTION_ID (§19.15). One already below it, or a repeat,
+/// is not recorded again.
 pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, p2: PeerCids) -> bool {
     let (m, m2) = (p.received_cids(), p2.received_cids());
     &&& p2.wf()
     &&& p.entries().len() <= limit ==> p2.entries().len() <= limit
     &&& p2.zero_len_spec() == p.zero_len_spec()
     &&& p2.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() }
+    &&& p2.retire_pending_spec() == p.retire_pending_spec() + crate::cid::seq_range(p.largest_rpt_spec(), rpt)
+    &&& p2.retire_unacked_spec() == p.retire_unacked_spec()
     &&& forall|s: u64| s >= p2.largest_rpt_spec() ==> #[trigger] p2.evicted(s) == p.evicted(s)
     &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
         m2 == m
@@ -175,6 +178,9 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
         p.entries().len() <= limit ==> p1.entries().len() <= limit,
         p1.zero_len_spec() == p.zero_len_spec(),
         p1.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() },
+        p1.retire_pending_spec() == p.retire_pending_spec() + crate::cid::seq_range(p.largest_rpt_spec(), rpt),
+        p1.retire_unacked_spec() == p.retire_unacked_spec(),
+        p2.retire_pending_spec() == p1.retire_pending_spec() && p2.retire_unacked_spec() == p1.retire_unacked_spec(),
         forall|s: u64| s >= p1.largest_rpt_spec() ==> #[trigger] p1.evicted(s) == p.evicted(s),
         p1.received_cids() == if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
             p.received_cids()
@@ -332,7 +338,7 @@ pub open spec fn past_floor(q: RxQ, k: PacketKind, f: SpecFrame) -> bool {
 }
 
 /// A STREAM-layer frame `f` that broke no rule: its stream takes it, no other receives anything, and no limit we sent
-/// nor any stream of ours changes.
+/// nor any stream of ours changes. A STOP_SENDING resets our sending part with its code (§3.5).
 pub open spec fn streams_move(s: Streams, f: SpecFrame, s2: Streams) -> bool {
     &&& forall|j: u64| #[trigger] s2.rx_trace(j) == rx_trace_after(s, f, Ok(()), j) + stop_ins(s, s2, f, j)
     &&& forall|j: u64| #[trigger] s.is_removed(j) ==> s2.is_removed(j)
@@ -340,6 +346,7 @@ pub open spec fn streams_move(s: Streams, f: SpecFrame, s2: Streams) -> bool {
     &&& crate::streams::peer_limits_kept(s, s2)
     &&& forall|j: u64| #[trigger] s2.rx_window(j) == s.rx_window(j)
     &&& crate::streams::local_uni_kept(s, s2)
+    &&& crate::streams::stop_resets(s, s2, f, Ok(()))
     &&& s2.wf()
 }
 
@@ -392,19 +399,20 @@ pub open spec fn frames_run(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFr
 }
 
 /// Frame `n` of `fs` is the first to end the connection: with the code `x`, or (`None`) breaking no rule, by the
-/// peer's own CONNECTION_CLOSE or, for a connection ID frame, for want of one to use, which sends nothing.
-pub open spec fn frame_ends(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, n: int, m: RxQ, x: Option<u64>) -> bool {
+/// peer's own CONNECTION_CLOSE (`drains`: the connection then drains, §10.2.2) or, for a connection ID frame, for want of one
+/// to use, which sends nothing.
+pub open spec fn frame_ends(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, n: int, m: RxQ, x: Option<u64>, drains: bool) -> bool {
     &&& 0 <= n < fs.len()
     &&& frames_run(q, k, dcid, fs.take(n), m)
     &&& frame_stop(m, k, dcid, fs[n]) == x
     &&& crate::frame::frame_wf(fs[n])
     &&& x is Some ==> past_floor(m, k, fs[n])
-    &&& x is None ==> fs[n] is ConnectionClose || fs[n] is NewConnectionId
+    &&& x is None ==> if drains { fs[n] is ConnectionClose } else { fs[n] is NewConnectionId }
 }
 
 #[verifier::opaque]
-pub open spec fn frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, x: Option<u64>) -> bool {
-    exists|n: int, m: RxQ| #[trigger] frame_ends(q, k, dcid, fs, n, m, x)
+pub open spec fn frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, x: Option<u64>, drains: bool) -> bool {
+    exists|n: int, m: RxQ| #[trigger] frame_ends(q, k, dcid, fs, n, m, x, drains)
 }
 
 pub proof fn lemma_frames_none(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>)
@@ -430,11 +438,11 @@ pub proof fn lemma_frames_next(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<Spe
     assert(frame_runs(m, k, dcid, a.last(), q2));
 }
 
-pub proof fn lemma_frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, n: int, m: RxQ, x: Option<u64>)
+pub proof fn lemma_frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, n: int, m: RxQ, x: Option<u64>, drains: bool)
     requires
-        frame_ends(q, k, dcid, fs, n, m, x),
+        frame_ends(q, k, dcid, fs, n, m, x, drains),
     ensures
-        frames_end(q, k, dcid, fs, x),
+        frames_end(q, k, dcid, fs, x, drains),
 {
     reveal(frames_end);
 }
@@ -531,9 +539,9 @@ pub open spec fn packet_stops(v: SpecConn, path: PathId, len: usize, first: Seq<
     &&& packet_taken(v, path, len, first, p)
     &&& match v2.v_phase_spec() {
         Phase::Closing => v2.v_close_spec() matches Some((app, c, why)) && !app && why == Seq::<u8>::empty()
-            && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, Some(c)),
+            && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, Some(c), false),
         Phase::Open => !v.v_has_path(path) && !v2.v_has_path(path) && rxq_of(v2) == rxq_of(v),
-        _ => v2.v_close_spec() is None && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, None),
+        ph => v2.v_close_spec() is None && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, None, ph is Draining),
     }
 }
 
@@ -852,6 +860,9 @@ impl Connection {
         &&& c.crx_h == o.crx_h
         &&& c.crx_1 == o.crx_1
         &&& c.local_cids == o.local_cids
+        // §19.15: the RETIRE_CONNECTION_IDs owed for a Retire Prior To.
+        &&& c.peer_cids.retire_pending_spec() == o.peer_cids.retire_pending_spec()
+        &&& c.peer_cids.retire_unacked_spec() == o.peer_cids.retire_unacked_spec()
     }
 
     /// What one frame did (`on_frame_b`): its verdict is the result, and one that ended nothing moved the connection
@@ -864,7 +875,8 @@ impl Connection {
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
         &&& r is Err ==> past_floor(o.rxq(), k, f)
         &&& r is Ok && c.phase_spec() is Open ==> frame_moves(o.rxq(), k, f, c.rxq())
-        &&& r is Ok && !(c.phase_spec() is Open) ==> (f is ConnectionClose || f is NewConnectionId) && c.close_spec() is None
+        &&& r is Ok && !(c.phase_spec() is Open) ==> (if c.phase_spec() is Draining { f is ConnectionClose } else { f is NewConnectionId })
+            && c.close_spec() is None
     }
 
     /// A frame that breaks no rule and moves at most the peer's connection IDs in use, and only for a PATH_RESPONSE.
@@ -873,7 +885,7 @@ impl Connection {
             crate::frame::frame_wf(f),
             r is Ok,
             f is Padding || f is Ping || f is HandshakeDone || f is PathResponse || f is ConnectionClose,
-            f is ConnectionClose ==> !(c.phase_spec() is Open) && c.close_spec() is None,
+            f is ConnectionClose ==> c.phase_spec() is Draining && c.close_spec() is None,
             f is PathResponse ==> peer_uses(o.peer_cids, c.peer_cids),
             !(f is ConnectionClose) ==> c.phase_spec() is Open && c.rxq() == (RxQ { peer_cids: c.peer_cids, ..o.rxq() })
                 && (f is PathResponse || c.peer_cids == o.peer_cids),
@@ -938,10 +950,10 @@ impl Connection {
     /// connection, with the result's code if it broke a rule.
     #[verifier::opaque]
     pub(super) open(super) spec fn frames_judged(o: Connection, c: Connection, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, r: Result<(), u64>) -> bool {
-        &&& r matches Err(e) ==> frames_end(o.rxq(), k, dcid, fs, Some(e))
+        &&& r matches Err(e) ==> frames_end(o.rxq(), k, dcid, fs, Some(e), false)
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
         &&& r is Ok && c.phase_spec() is Open ==> frames_run(o.rxq(), k, dcid, fs, c.rxq())
-        &&& r is Ok && !(c.phase_spec() is Open) ==> frames_end(o.rxq(), k, dcid, fs, None) && c.close_spec() is None
+        &&& r is Ok && !(c.phase_spec() is Open) ==> frames_end(o.rxq(), k, dcid, fs, None, c.phase_spec() is Draining) && c.close_spec() is None
     }
 
     /// Frame `n` ran after the first `n` did (one turn of `on_frames_b`).
@@ -963,7 +975,7 @@ impl Connection {
                 Err(e) => Some(e),
                 Ok(_) => None,
             };
-            lemma_frames_end(o.rxq(), k, dcid, fs, n, a.rxq(), x);
+            lemma_frames_end(o.rxq(), k, dcid, fs, n, a.rxq(), x, r is Ok && c.phase_spec() is Draining);
         }
     }
 
@@ -981,11 +993,12 @@ impl Connection {
     /// What packet `p` did (`on_packet_b`), once taken.
     #[verifier::opaque]
     pub(super) open(super) spec fn packet_judged(o: Connection, c: Connection, p: SpecPlain, r: Result<(), u64>) -> bool {
-        &&& r matches Err(e) ==> frames_end(o.rxq(), p.kind, p.dcid, p.frames, Some(e))
+        &&& r matches Err(e) ==> frames_end(o.rxq(), p.kind, p.dcid, p.frames, Some(e), false)
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
         &&& r is Ok && c.phase_spec() is Open ==> exists|m: RxQ| #[trigger] frames_run(o.rxq(), p.kind, p.dcid, p.frames, m)
             && packet_settles(p.kind, m, c.rxq())
-        &&& r is Ok && !(c.phase_spec() is Open) ==> !(c.phase_spec() is Closing) && c.close_spec() is None && frames_end(o.rxq(), p.kind, p.dcid, p.frames, None)
+        &&& r is Ok && !(c.phase_spec() is Open) ==> !(c.phase_spec() is Closing) && c.close_spec() is None
+            && frames_end(o.rxq(), p.kind, p.dcid, p.frames, None, c.phase_spec() is Draining)
     }
 
     pub(super) proof fn lemma_packet_judged(o: Connection, m: Connection, c: Connection, p: SpecPlain, r: Result<(), u64>, res: Result<(), u64>)

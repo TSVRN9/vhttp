@@ -63,8 +63,7 @@ pub proof fn lemma_datagram_drains_rejects(
     requires
         old.v_phase_spec() is Open,
         new.v_phase_spec() is Draining,
-        forall|i: int, j: int| 0 <= i < packets.len() && 0 <= j < packets[i].frames.len() ==> !((#[trigger] packets[i].frames[j]) is ConnectionClose)
-            && !(packets[i].frames[j] is NewConnectionId),
+        forall|i: int, j: int| 0 <= i < packets.len() && 0 <= j < packets[i].frames.len() ==> !((#[trigger] packets[i].frames[j]) is ConnectionClose),
     ensures
         !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
 {
@@ -77,10 +76,65 @@ pub proof fn lemma_datagram_drains_rejects(
             reveal(crate::conn::frames_end);
             assert(n < packets.len());
             let p = packets[n];
-            let (i, m) = choose|i: int, m: crate::conn::RxQ| #[trigger] crate::conn::frame_ends(crate::conn::rxq_of(v), p.kind, p.dcid, p.frames, i, m, None);
+            let (i, m) = choose|i: int, m: crate::conn::RxQ| #[trigger] crate::conn::frame_ends(crate::conn::rxq_of(v), p.kind, p.dcid, p.frames, i, m, None, true);
             assert(!(packets[n].frames[i] is ConnectionClose));
         }
     }
+}
+
+/// The peer's CONNECTION_CLOSE ends the connection without draining it (RFC 9000 §10.2.2): refused.
+pub proof fn lemma_datagram_close_undrained_rejects(
+    old: SpecConn,
+    new: SpecConn,
+    path: PathId,
+    len: usize,
+    p: SpecPlain,
+    now: u64,
+    rand: Seq<u8>,
+)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Closed,
+        p.frames.len() == 1,
+        p.frames[0] is ConnectionClose,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, seq![p], None, now, rand),
+{
+    let ps = seq![p];
+    if conn_step_on_datagram(old, new, path, len, ps, None, now, rand) {
+        reveal(crate::conn::conn_frames_judged);
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(old, path, len, v0)
+            && #[trigger] crate::conn::packets_from(v0, path, len, ps, n, v, new, None);
+        reveal(crate::conn::packet_stops);
+        reveal(crate::conn::frames_end);
+        assert(n == 0 && ps[n] == p);
+        let (i, m) = choose|i: int, m: crate::conn::RxQ| #[trigger] crate::conn::frame_ends(crate::conn::rxq_of(v), p.kind, p.dcid, p.frames, i, m, None, false);
+        assert(i == 0);
+    }
+}
+
+/// A Retire Prior To that passes a sequence number, with no RETIRE_CONNECTION_ID owed for it (RFC 9000 §19.15): refused.
+pub proof fn lemma_retire_left_out_rejects(p: PeerCids, p2: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, s: u64)
+    requires
+        p.largest_rpt_spec() <= s < rpt,
+        !p2.retire_pending_spec().contains(s),
+    ensures
+        !crate::conn::new_cid_moves(p, limit, seq, rpt, cid, token, p2),
+{
+    let r = p.largest_rpt_spec();
+    if crate::conn::new_cid_moves(p, limit, seq, rpt, cid, token, p2) {
+        assert(p2.retire_pending_spec()[p.retire_pending_spec().len() + (s - r)] == s);
+    }
+}
+
+/// A STOP_SENDING that leaves our sending part running, or resets it with another code (RFC 9000 §3.5): refused.
+pub proof fn lemma_stop_ignored_rejects(s: Streams, s2: Streams, id: u64, code: u64)
+    requires
+        s.tx_part(id) matches Some(p) && p.state() is Send || id % 4 == 0 && s.tx_part(id) is None && !s.ids_spec().peer_created_spec(id),
+        s2.reset_code(id) != Some(code),
+    ensures
+        !crate::conn::streams_move(s, SpecFrame::StopSending { stream_id: id, error_code: code }, s2),
+{
 }
 
 /// A datagram's packet processed after the one with the peer's CONNECTION_CLOSE, or that one with the connection left open:

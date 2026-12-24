@@ -57,6 +57,8 @@ impl Streams {
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            // §3.1: a stream the peer opens can be sent on.
+            x % 4 == 0 ==> (final(self).tx_part(x) matches Some(p) && p.state() is Ready),
             final(self).n_entries() == old(self).n_entries() + 1,
             r@ <= c_open1(),
     {
@@ -87,6 +89,8 @@ impl Streams {
         proof {
             lemma_open_one(s0, *self, x, r as int, e);
             lemma_part_push(s0, *self, r as int, e);
+            lemma_part_at(*self, r as int);
+            assert(self.entries@[r as int] == e);
             assert(!created(s0.ids, x)) by {
                 s0.ids.lemma_wf();
             }
@@ -116,6 +120,7 @@ impl Streams {
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            id % 4 == 0 && !old(self).ids.peer_created_spec(id) ==> (final(self).tx_part(id) matches Some(p) && p.state() is Ready),
             old(self).n_entries() <= final(self).n_entries(),
             r@ <= (final(self).n_entries() - old(self).n_entries()) * c_open1(),
     {
@@ -144,6 +149,8 @@ impl Streams {
                 peer_id_allowed(id, s0.ids.peer_limit_spec(bidi)),
                 parts_kept(s0, *self),
                 forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j),
+                bidi && !s0.ids.peer_created_spec(id) ==> x <= id + 4,
+                x == id + 4 && bidi && !s0.ids.peer_created_spec(id) ==> (self.tx_part(id) matches Some(p) && p.state() is Ready),
                 s0.n_entries() <= self.n_entries(),
                 work <= (self.n_entries() - s0.n_entries()) * c_open1(),
             decreases id + 4 - x,
@@ -453,6 +460,8 @@ impl Streams {
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            // §3.1: a stream the peer opens can be sent on.
+            x % 4 == 0 ==> (final(self).tx_part(x) matches Some(p) && p.state() is Ready),
             final(self).n_entries() == old(self).n_entries() + 1,
             old(bud).n() - final(bud).n() <= c_open1(),
     {
@@ -485,6 +494,8 @@ impl Streams {
         proof {
             lemma_open_one(s0, *self, x, r as int, e);
             lemma_part_push(s0, *self, r as int, e);
+            lemma_part_at(*self, r as int);
+            assert(self.entries@[r as int] == e);
             assert(!created(s0.ids, x)) by {
                 s0.ids.lemma_wf();
             }
@@ -510,6 +521,7 @@ impl Streams {
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            id % 4 == 0 && !old(self).ids.peer_created_spec(id) ==> (final(self).tx_part(id) matches Some(p) && p.state() is Ready),
             old(self).n_entries() <= final(self).n_entries(),
             old(bud).n() - final(bud).n() <= (final(self).n_entries() - old(self).n_entries()) * c_open1(),
             old(bud).n() + final(self).open_debt() <= final(bud).n() + old(self).open_debt(),
@@ -539,6 +551,8 @@ impl Streams {
                 peer_id_allowed(id, s0.ids.peer_limit_spec(bidi)),
                 parts_kept(s0, *self),
                 forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j),
+                bidi && !s0.ids.peer_created_spec(id) ==> x <= id + 4,
+                x == id + 4 && bidi && !s0.ids.peer_created_spec(id) ==> (self.tx_part(id) matches Some(p) && p.state() is Ready),
                 s0.n_entries() <= self.n_entries(),
                 b0 >= c_open(),
                 b0 - bud.n() <= (self.n_entries() - s0.n_entries()) * c_open1(),

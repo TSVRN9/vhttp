@@ -3117,12 +3117,6 @@ impl Connection {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         let ghost lim = self.rx_limits(k);
         proof {
-            if is_stream_layer_frame(f@) {
-                if let SpecFrame::Stream { offset, fin, .. } = f@ {
-                    lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
-                }
-                assert(k is OneRtt);
-            }
             self.lemma_n_live();
             Connection::lemma_dgram_frame_refl(*self);
         }
@@ -3150,12 +3144,11 @@ impl Connection {
                 proof { super::rx_frames::lemma_verdict_rec(lim, dcid@, f@, r); }
                 r
             },
-            Frame::Crypto { offset, data } => {
-                proof { Connection::lemma_room_level(*self, k, data@.len()); }
-                let r = self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud));
-                proof { Connection::lemma_n9_kept_from(*old(self), *self, rand@); }
-                proof { Connection::lemma_frame_crypto(*old(self), *self, cx, i, j, r is Ok, *offset, data@); }
-                proof { super::rx_frames::lemma_verdict_crypto(lim, dcid@, f@, r); }
+            Frame::Crypto { .. } => {
+                let r = self.on_frame_app_b(k, path, dcid, f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
+                proof {
+                    evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *self, e, cx, i, j, r is Ok);
+                }
                 r
             },
             Frame::ResetStream { .. }
@@ -3167,18 +3160,17 @@ impl Connection {
             | Frame::DataBlocked(_)
             | Frame::StreamDataBlocked { .. }
             | Frame::StreamsBlocked { .. } => {
-                // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
-                proof { assert(self.streams is Some) by { reveal(parts::wf_streams); reveal(parts::wf_parts); } }
-                let r = self.on_stream_frame_b(f, now, Tracked(bud));
-                proof { Connection::lemma_n9_kept_from(*old(self), *self, rand@); }
-                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, 0); }
-                proof { super::rx_frames::lemma_verdict_stream(lim, dcid@, f@, r); }
+                let r = self.on_frame_app_b(k, path, dcid, f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
+                proof {
+                    evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *self, e, cx, i, j, r is Ok);
+                }
                 r
             },
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
-                let r = self.on_cid_frame(dcid, f, rand, Tracked(bud));
-                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
-                proof { super::rx_frames::lemma_verdict_cid(lim, old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, r); }
+                let r = self.on_frame_app_b(k, path, dcid, f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
+                proof {
+                    evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *self, e, cx, i, j, r is Ok);
+                }
                 r
             },
             Frame::PathChallenge(d) => {
@@ -3196,10 +3188,129 @@ impl Connection {
         proof {
             assert(super::rx_frames::verdict_ok(lim, dcid@, f@, r));
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
-            if !(f@ is Ack) && !(f@ is PathResponse) && !frame_still(f@) {
+            if f@ is PathChallenge {
                 Connection::lemma_arm_took(*old(self), *self, path, f@, packets_frames(cx.packets));
             }
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
+        }
+        r
+    }
+
+    /// `on_frame_b`'s CRYPTO, stream-layer and connection ID frames (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn on_frame_app_b(
+        &mut self,
+        k: PacketKind,
+        path: PathId,
+        dcid: &[u8],
+        f: &Frame,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+        Ghost(cx): Ghost<RxCx>,
+        Ghost(i): Ghost<int>,
+        Ghost(j): Ghost<int>,
+    ) -> (r: Result<(), u64>)
+        requires
+            cx.rand == rand@,
+            old(self).crypto_room(frame_crypto(f@)),
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).paths.has(path),
+            is_stream_layer_frame(f@) || f@ is NewConnectionId || f@ is RetireConnectionId || f@ is Crypto,
+            // QC6-LIFT (CONN-ACK): `f` is frame `j` of packet `i` of the datagram `cx`, handled at its time.
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            cx.packets[i].frames[j] == f@,
+            cx.packets[i].kind == k,
+            cx.path == path,
+            cx.now == now,
+            now == old(self).now,
+            cx.tp == old(self).peer_ack_tp_spec(),
+            frame_wf(f@),
+            frame_permitted(spec_frame_type(f@), k),
+            !(f@ is HandshakeDone),
+            dcid@.len() <= MAX_CID_LEN,
+            k is OneRtt ==> old(self).complete,
+            old(self).live(k),
+            old(bud).n() >= c_frame(f@) + old(self).open_debt() + c_open(),
+        ensures
+            // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
+            r is Ok && final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, seq![f@]),
+            r is Ok && final(self).phase_spec() is Open ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_g(*old(self), frame_crypto(f@)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
+            Connection::rw_kept(*old(self), *final(self)),
+            Connection::streams_rx(*old(self), *final(self), packets_frames(cx.packets)),
+            // H34F-R14: the events appended weigh at most the frame's load.
+            Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
+            // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
+            f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q))
+                    && crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) }),
+            // §8.2.2, §19.17: a PATH_CHALLENGE's response is owed on the path it came on, with its data, once.
+            f@ matches SpecFrame::PathChallenge(y) ==> challenge_taken(old(self).paths.path(path), final(self).paths.path(path), y)
+                && kept(old(self).paths, final(self).paths, path),
+            // §8.2.2, §8.2.3: a PATH_RESPONSE validates the path whose challenge it answers, whatever path it came on.
+            f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            // QC6-LIFT (CONN-ACK): the frame's recovery event.
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *final(self), e, cx, i, j, r is Ok),
+            // C8: a close carries the error returned (docs/design/rfcq-verus.md).
+            final(self).close_carried(r),
+            // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
+            r matches Err(c) ==> frame_refused(old(self).out_log(), k, f@, c),
+            // T4: the verdict, and what moved (frame_stop.rs).
+            Connection::frame_judged(*old(self), *final(self), k, dcid@, f@, r),
+            // C7, both ways: the frame is refused iff its kind's RFC rule says so, with that rule's code.
+            r matches Err(c) ==> super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c),
+            (exists|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c)) ==> r is Err,
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand@),
+    {
+        let ghost lim = self.rx_limits(k);
+        proof {
+            if is_stream_layer_frame(f@) {
+                if let SpecFrame::Stream { offset, fin, .. } = f@ {
+                    lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
+                }
+                assert(k is OneRtt);
+            }
+            self.lemma_n_live();
+        }
+        let r = match f {
+            Frame::Crypto { offset, data } => {
+                proof { Connection::lemma_room_level(*self, k, data@.len()); }
+                let r = self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud));
+                proof { Connection::lemma_n9_kept_from(*old(self), *self, rand@); }
+                proof { Connection::lemma_frame_crypto(*old(self), *self, cx, i, j, r is Ok, *offset, data@); }
+                proof { super::rx_frames::lemma_verdict_crypto(lim, dcid@, f@, r); }
+                r
+            },
+            Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
+                let r = self.on_cid_frame(dcid, f, rand, Tracked(bud));
+                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
+                proof { super::rx_frames::lemma_verdict_cid(lim, old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, r); }
+                r
+            },
+            _ => {
+                // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
+                proof { assert(self.streams is Some) by { reveal(parts::wf_streams); reveal(parts::wf_parts); } }
+                let r = self.on_stream_frame_b(f, now, Tracked(bud));
+                proof { Connection::lemma_n9_kept_from(*old(self), *self, rand@); }
+                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, 0); }
+                proof { super::rx_frames::lemma_verdict_stream(lim, dcid@, f@, r); }
+                r
+            },
+        };
+        proof {
+            assert(super::rx_frames::verdict_ok(lim, dcid@, f@, r));
+            Connection::lemma_arm_took(*old(self), *self, path, f@, packets_frames(cx.packets));
         }
         r
     }

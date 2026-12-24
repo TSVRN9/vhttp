@@ -11,10 +11,10 @@ merge would have given one commit that does not build until the end.)
 
 | Clause | Decision | Why, and where it is now |
 |---|---|---|
-| `dgram_fx` (`frame_fx.rs`: what each received frame does) | dropped | `packet_runs` is integration's one run over a datagram's packets, bound to the log by `conn_took_logged`; a second `exists` chain over the same packets could be of other states. What it alone said goes into `frame_moves`: next three rows |
-| - STOP_SENDING resets the stream with its code (§3.5) | carry | `streams_move` **(to do)** |
-| - the sequence numbers a Retire Prior To passes are queued (§19.15) | carry | `new_cid_moves` **(to do)** |
-| - the client's CONNECTION_CLOSE leaves the connection Draining (§10.2.2) | carry | `conn_ends_last` **(to do)** |
+| `dgram_fx` (`frame_fx.rs`: what each received frame does) | dropped | `packet_runs` is integration's one run over a datagram's packets, bound to the log by `conn_took_logged`; a second `exists` chain over the same packets could be of other states. What it alone said goes into `frame_moves`: the three rows below |
+| - STOP_SENDING resets the stream with its code (§3.5) | carried | `streams_move` (`streams::stop_resets`), now also for a STOP_SENDING that opens its stream; critic `lemma_stop_ignored_rejects` |
+| - the sequence numbers a Retire Prior To passes are queued (§19.15) | carried | `new_cid_moves`; critic `lemma_retire_left_out_rejects` |
+| - the client's CONNECTION_CLOSE leaves the connection Draining (§10.2.2) | carried | `frame_ends`/`packet_stops`: a CONNECTION_CLOSE that ends the connection drains it, a NEW_CONNECTION_ID closes it; critic `lemma_datagram_close_undrained_rejects` |
 | - challenge echoed, path validated by its response only (§8.2.2, §8.2.3) | integration's | `paths_heard`, `validated_by` (`path_heard.rs`, `path_run.rs`) |
 | `conn_chals_by`, `Paths::drawn_spec` (challenge data drawn, §8.2.1) | integration's | `conn_chals_drawn`, `n9_from`: also which slice of the draw |
 | `conn_spin_by` (spin bit, §17.4) | carried | a conjunct of `n9_from` (kept by `n9_marks`), of `conn_step_on_datagram` and `conn_step_on_handshake_complete`; the timer and the poll keep the bit (their frames); each 1-RTT packet carries it (`v_dcid_unshared`) |

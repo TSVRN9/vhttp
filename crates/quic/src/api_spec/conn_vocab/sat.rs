@@ -2137,6 +2137,30 @@ proof fn lemma_sat_blocked(z: SpecConn)
     assert(!timed(z.paths.paths.path(0)));
 }
 
+/// H34F-R14: the event of the datagram's one frame, within the packet's load.
+proof fn lemma_sat_open_load(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        h3s_events_load(ev_pushed(w.zo.streams.events, w.zs.streams.events)) <= crate::crypto_count::plains_load(seq![w.pkt]),
+{
+    let (zo, zs) = (w.zo, w.zs);
+    assert(zo.streams.events =~= Seq::<StreamEvent>::empty());
+    assert(spec_frame_type(sat_frame()) == 0x0a) by {
+        assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);
+    }
+    // H34F-R14: the one STREAM frame's event, within the packet's load.
+    assert(seq![w.pkt].drop_last() =~= Seq::<SpecPlain>::empty());
+    assert(seq![w.pkt].last() == w.pkt);
+    assert(crate::crypto_count::plains_load(Seq::<SpecPlain>::empty()) == 0);
+    assert(w.pkt.frames.drop_last() =~= Seq::<SpecFrame>::empty());
+    assert(w.pkt.frames.last() == sat_frame());
+    assert(crate::crypto_count::frames_load(Seq::<SpecFrame>::empty()) == 0);
+    assert(crate::crypto_count::frames_load(w.pkt.frames) == crate::crypto_count::frame_load(sat_frame()));
+    assert(crate::crypto_count::plains_load(seq![w.pkt]) == 1 + crate::crypto_count::frame_load(sat_frame()));
+    assert(h3s_events_load(ev_pushed(zo.streams.events, zs.streams.events)) <= crate::crypto_count::plains_load(seq![w.pkt]));
+}
+
 /// The datagram that opened stream 0: counted on path 0 (RFC 9000 §8.1), the connection still open.
 proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     requires
@@ -2195,16 +2219,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     }
     lemma_hist_more(p.s0, p.s1, iset![sat_frame()], src, None);
     assert(conn_limits_kept(zo, zs));
-    // H34F-R14: the one STREAM frame's event, within the packet's load.
-    assert(seq![w.pkt].drop_last() =~= Seq::<SpecPlain>::empty());
-    assert(seq![w.pkt].last() == w.pkt);
-    assert(crate::crypto_count::plains_load(Seq::<SpecPlain>::empty()) == 0);
-    assert(w.pkt.frames.drop_last() =~= Seq::<SpecFrame>::empty());
-    assert(w.pkt.frames.last() == sat_frame());
-    assert(crate::crypto_count::frames_load(Seq::<SpecFrame>::empty()) == 0);
-    assert(crate::crypto_count::frames_load(w.pkt.frames) == crate::crypto_count::frame_load(sat_frame()));
-    assert(crate::crypto_count::plains_load(seq![w.pkt]) == 1 + crate::crypto_count::frame_load(sat_frame()));
-    assert(h3s_events_load(ev_pushed(zo.streams.events, zs.streams.events)) <= crate::crypto_count::plains_load(seq![w.pkt]));
+    lemma_sat_open_load(w, p);
     assert(crate::conn::conn_rec_kept(zo, zs));
     lemma_sat_open_tied(w, p);
 }

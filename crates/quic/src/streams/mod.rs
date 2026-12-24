@@ -434,7 +434,7 @@ pub open spec fn frame_post(
 }
 
 /// §3.5: an accepted STOP_SENDING for a sending part in Ready, Send or Data Sent resets it with
-/// the peer's code.
+/// the peer's code; one for a stream that is not there yet opens it, then resets it.
 pub open spec fn stop_resets(s0: Streams, s1: Streams, f: SpecFrame, r: Result<(), u64>) -> bool {
     match f {
         SpecFrame::StopSending { stream_id, error_code } => r is Ok ==> match s0.tx_part(
@@ -442,7 +442,7 @@ pub open spec fn stop_resets(s0: Streams, s1: Streams, f: SpecFrame, r: Result<(
         ) {
             Some(p) => (p.state() is Ready || p.state() is Send || p.state() is DataSent)
                 ==> s1.reset_code(stream_id) == Some(error_code),
-            None => true,
+            None => stream_id % 4 == 0 && !s0.ids_spec().peer_created_spec(stream_id) ==> s1.reset_code(stream_id) == Some(error_code),
         },
         _ => true,
     }
@@ -4608,6 +4608,8 @@ proof fn lemma_post_before(
     requires
         equiv(s0, s1),
         parts_kept(s0, s1),
+        f matches SpecFrame::StopSending { stream_id, .. } ==> stream_id % 4 == 0 && !s0.ids.peer_created_spec(stream_id)
+            ==> (s1.tx_part(stream_id) matches Some(p) && p.state() is Ready),
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
         post_rest(s1, s2, f, ev0, ev1, r),
     ensures

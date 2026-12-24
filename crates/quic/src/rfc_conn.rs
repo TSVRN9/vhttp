@@ -1115,17 +1115,17 @@ pub proof fn lemma_lawful_none(old: SpecConn, new: SpecConn)
 }
 
 /// The frames of a packet up to the one that ended the connection.
-proof fn lemma_frames_ended(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, x: Option<u64>) -> (n: int)
+proof fn lemma_frames_ended(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, x: Option<u64>, drains: bool) -> (n: int)
     requires
         q.opens(k),
         q_tied(p, g, log, q),
-        frames_end(q, k, dcid, fs, x),
+        frames_end(q, k, dcid, fs, x, drains),
     ensures
         0 <= n < fs.len(),
         rx_judged(p, g, log, rx_frames(k, dcid, fs.take(n + 1)), x),
 {
     reveal(frames_end);
-    let (n, m) = choose|n: int, m: RxQ| #[trigger] frame_ends(q, k, dcid, fs, n, m, x);
+    let (n, m) = choose|n: int, m: RxQ| #[trigger] frame_ends(q, k, dcid, fs, n, m, x, drains);
     lemma_frames_ran(p, g, log, q, k, dcid, fs.take(n), m);
     let (a, b) = (rx_frames(k, dcid, fs.take(n)), rx_frames(k, dcid, fs.take(n + 1)));
     let y = RxFr { k, dcid, f: fs[n] };
@@ -1208,7 +1208,7 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
         let x = if new.v_phase_spec() is Closing { Some((new.v_close_spec()->0).1) } else { None };
         let g = rx_of(l0 + a);
         lemma_taken_opens(v, path, len, first, y);
-        let j = lemma_frames_ended(p, g, log, rxq_of(v), y.kind, y.dcid, y.frames, x);
+        let j = lemma_frames_ended(p, g, log, rxq_of(v), y.kind, y.dcid, y.frames, x, new.v_phase_spec() is Draining);
         let last = RxPkt { path, now, sent: log.len(), p: y };
         let c = pkt_cut(last, j + 1);
         lemma_rx_cat(l0, a);
