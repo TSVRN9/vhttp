@@ -565,6 +565,21 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.phase(Tracked(b))
     }
 
+    /// Path `q` is one of the connection's: a packet that opened came on it.
+    pub fn has_path(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_has_path(q),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.path_state(q, Tracked(b)).is_some()
+    }
+
     pub fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
