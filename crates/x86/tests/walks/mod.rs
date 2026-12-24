@@ -169,3 +169,132 @@ pub fn dies(img: &Image, ss: &[Sym]) -> Vec<u64> {
         if v.len() == n { return v; }
     }
 }
+
+// ---- calls ----
+
+/// The functions that the code of each calls or jumps to, by address.
+pub fn targets(img: &Image, s: &Sym) -> Vec<u64> {
+    let far = |t: &u64| *t < s.at || *t >= s.at + s.size || *t == s.at;
+    let mut v: Vec<u64> = dis(&bytes(img, s.at, s.size), s.at).iter().filter_map(|(_, i)| match i {
+        Instr::Call { t: Target::Direct(t) } | Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } if far(t) => Some(*t),
+        _ => None,
+    }).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Sets `need` to the stack of the function and that of what it calls. A function that comes back to itself keeps its own frame, so its calls are refused.
+pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
+    fn go(k: usize, us: &[Fun], to: &[Vec<usize>], got: &mut Vec<Option<u64>>, open: &mut Vec<usize>) -> u64 {
+        if let Some(n) = got[k] { return n; }
+        if open.contains(&k) { return 0; }
+        open.push(k);
+        let n = us[k].g.stk + to[k].iter().map(|&j| go(j, us, to, got, open)).max().unwrap_or(0);
+        open.pop();
+        got[k] = Some(n);
+        n
+    }
+    let mut got = vec![None; us.len()];
+    let ns: Vec<u64> = (0..us.len()).map(|k| go(k, us, to, &mut got, &mut vec![])).collect();
+    for (u, n) in us.iter_mut().zip(ns) { u.need = n; }
+}
+
+/// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable.
+struct Tr<'a> { a: &'a Arena, b: Arena, to: BTreeMap<usize, usize>, nv: usize }
+
+impl Tr<'_> {
+    /// From the terms that are there already.
+    fn old(&mut self, t: usize) -> Option<usize> {
+        if let Some(x) = self.to.get(&t) { return Some(*x); }
+        let n = match self.a.ns[t] {
+            Node::Var(j) if j < V_CUT => Node::Var(j),
+            Node::Const(c) => Node::Const(c),
+            Node::Bin(o, x, y) => { let x = self.old(x)?; Node::Bin(o, x, self.old(y)?) }
+            Node::Low(n, x) => Node::Low(n, self.old(x)?),
+            _ => return None,
+        };
+        let r = intern(&mut self.b, n);
+        self.to.insert(t, r);
+        Some(r)
+    }
+    fn term(&mut self, t: usize) -> usize {
+        if let Some(r) = self.old(t) { return r; }
+        // `p + k` stays one, for what else is known of `p`
+        if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y); return intern(&mut self.b, Node::Bin(Op::Add, x, y)); } }
+        let r = intern(&mut self.b, Node::Var(V_CUT + self.nv));
+        self.nv += 1;
+        self.to.insert(t, r);
+        r
+    }
+}
+
+fn pk_terms(p: &PK, v: &mut Vec<usize>) { match p { PK::Word(t) => v.push(*t), PK::Own { off, .. } => v.push(*off) } }
+fn pl_terms(p: &SPl, v: &mut Vec<usize>) { pk_terms(&p.p, v); if let Some(d) = &p.meta { pk_terms(d, v); } }
+
+/// The site for a call at the node `h`, of a function that is `area` bytes of the caller's memory for its result.
+pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
+    let (st, m) = (&h.st, &h.m);
+    let n = st.frs.len() - 1;
+    let (d, pc) = x86::ef_match::called_from(&h.a, m)?;
+    let (dest, next) = (st.frs[n].dest?, st.frs[n].next?);
+    // the private objects that the caller's activations and the place of the result reach
+    let mut keep: Vec<usize> = vec![];
+    let own = |p: &PK, k: &mut Vec<usize>| if let PK::Own { ob, .. } = p { k.push(*ob) };
+    for f in &st.frs[..n] {
+        for l in &f.locs { if let LK::Priv(o) = l { keep.push(*o); } }
+        if let Some(p) = &f.dest { own(&p.p, &mut keep); if let Some(q) = &p.meta { own(q, &mut keep); } }
+    }
+    own(&dest.p, &mut keep);
+    let mut i = 0;
+    while i < keep.len() {
+        for c in &st.obs[keep[i]].cs { if let CK::Own { ob, .. } = c.k { keep.push(ob); } }
+        i += 1;
+        let mut seen = std::collections::BTreeSet::new();
+        let done: Vec<usize> = keep[..i].to_vec();
+        seen.extend(done.iter().copied());
+        let rest: Vec<usize> = keep[i..].iter().copied().filter(|x| seen.insert(*x)).collect();
+        keep = done;
+        keep.extend(rest);
+    }
+    keep.sort();
+    keep.dedup();
+    if keep.iter().any(|&o| o >= st.mark.1) { return None; }
+    let ob = |o: usize| keep.binary_search(&o).unwrap();
+    // the slots of the caller's frame that the callee has nothing to do with
+    let lent = u2.area.and_then(|k| x86::ef_match::past(&h.a, m.g[7], V_RSP).map(|o| (0u64.wrapping_sub(o), k)));
+    let slots: Vec<&Slot> = m.stk.iter().filter(|s| x86::ef_enter::inside_x(u, d, s.off, s.n as u64) && lent.is_none_or(|(o, k)| s.off - s.n as u64 >= o || s.off <= o - k)).collect();
+    // all terms, those that others are made of first
+    let mut ts: Vec<usize> = vec![];
+    for r in [3, 5, 12, 13, 14, 15] { ts.push(m.g[r]); }
+    if u2.area.is_some() { ts.push(m.g[7]); }
+    for s in &slots { ts.push(s.t); }
+    for f in &st.frs[..n] { for l in &f.locs { if let LK::Pub(t) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
+    for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
+    pl_terms(&dest, &mut ts);
+    ts.sort();
+    ts.dedup();
+    let mut t = Tr { a: &h.a, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0 };
+    let rsp = var(&mut t.b, V_RSP);
+    let off = konst(&mut t.b, 0u64.wrapping_sub(d - 8));
+    let sp = intern(&mut t.b, Node::Bin(Op::Add, rsp, off));
+    let zero = konst(&mut t.b, 0);
+    for x in ts { t.term(x); }
+    let g: Vec<usize> = (0..16).map(|r| match r { 4 => sp, 3 | 5 | 12.. => t.term(m.g[r]), _ => zero }).collect();
+    let pk = |t: &mut Tr, p: &PK| match p { PK::Word(x) => PK::Word(t.term(*x)), PK::Own { ob: o, off } => PK::Own { ob: ob(*o), off: t.term(*off) } };
+    let pl = |t: &mut Tr, p: &SPl| { let q = pk(t, &p.p); let meta = p.meta.as_ref().map(|d| pk(t, d)); SPl { p: q, meta, ty: p.ty, var: p.var } };
+    let stk = slots.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
+    let frs = st.frs[..n].iter().map(|f| SFr {
+        inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
+        locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x) => LK::Pub(t.term(*x)) }).collect(),
+    }).collect();
+    let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
+        CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
+    } }).collect() }).collect();
+    let dest = pl(&mut t, &dest);
+    let area = if u2.area.is_some() { t.term(m.g[7]) } else { zero };
+    let facts = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
+    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
+    let mark = (n, obs.len());
+    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next })
+}

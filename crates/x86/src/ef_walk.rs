@@ -48,7 +48,7 @@ verus! {
 
 /// Why the walk stopped, for whoever writes the table: the machine's place, MIR's, and which rule refused.
 #[derive(Clone, Copy)]
-pub enum Sort { Fuel, Block, Panic, Lost, Back, End, Gives }
+pub enum Sort { Fuel, Block, Panic, Lost, Back, End, Gives, Call }
 
 /// More frames of MIR than LLVM inlines into one function: MIR goes round where the machine calls.
 pub const DEEP: usize = 24;
@@ -57,7 +57,27 @@ pub const DEEP: usize = 24;
 pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
 
 /// How many nodes may still be looked at, and where the walk refused. `at`, if `keep`: what was known at the last refused block.
-pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt)> }
+/// `ask`: stop at the first call that no site takes, and keep the node in `hit`, for the producer of sites.
+pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt)>, pub ask: bool, pub hit: Option<Hit> }
+
+/// A node at the entry of a function: the function whose code runs, the one called, and what is known.
+pub struct Hit { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt }
+
+/// The function whose entry is a cut at which the machine is and whose first block MIR is to run, just called.
+fn called(z: &Wk, m: &MS, st: &SSt) -> (r: Option<usize>) {
+    let n = st.frs.len();
+    if n < 2 || st.mark.0 != n - 1 || st.frs[n - 1].bb != 0 { return None; }
+    let mut i: usize = 0;
+    while i < z.t.cuts.len()
+        invariant n == st.frs@.len(), n >= 2,
+        decreases z.t.cuts.len() - i,
+    {
+        let c = &z.t.cuts[i];
+        if c.m.pc == m.pc && c.st.frs.len() == 1 && c.st.frs[0].inst == st.frs[n - 1].inst && c.st.frs[0].bb == 0 { return Some(c.f); }
+        i += 1;
+    }
+    None
+}
 
 fn say(lg: &mut Lg, m: &MS, st: &SSt, sort: Sort) {
     let n = st.frs.len();
@@ -313,6 +333,13 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
             let ok = enter_x(z, f, bs, a, &facts, &m, &st);
             proof { lemma_ext_trans(a0, a1, *a); lemma_node_ext(*z, f, bs@, a0, *a, facts@, m, st); }
             if ok { proof { lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } return true; }
+            if lg.ask {
+                if let Some(to) = called(z, &m, &st) {
+                    say(lg, &m, &st, Sort::Call);
+                    lg.hit = Some(Hit { f, to, a: Arena { ns: a.ns.clone() }, facts, m, st });
+                    return false;
+                }
+            }
         }
         let ghost a1 = *a;
         let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg);

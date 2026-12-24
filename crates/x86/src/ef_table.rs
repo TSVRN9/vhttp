@@ -244,7 +244,7 @@ fn few_x(fs: &Vec<SFr>) -> (r: bool)
     true
 }
 
-fn site_x(t: &Vec<Fun>, s: &Site) -> (r: bool)
+pub fn site_x(t: &Vec<Fun>, s: &Site) -> (r: bool)
     ensures r ==> site_ok(*s) && s.f < t@.len() && s.to < t@.len() && count(s.st.frs@) <= PER && plain(s.a.ns@),
 {
     if s.f >= t.len() || s.to >= t.len() || s.nv > 0x1000_0000 { return false; }
@@ -270,7 +270,7 @@ proof fn lemma_sets_like(w: Side, ns: Seq<Node>, facts: Seq<Fact>, st0: SSt, z: 
 }
 
 /// **The state after the return to `s`**: what the call leaves, and MIR's write of the result.
-fn back(c: &Dump, u: &Fun, u2: &Fun, s: &Site) -> (r: Option<Rets>)
+pub fn back(c: &Dump, u: &Fun, u2: &Fun, s: &Site) -> (r: Option<Rets>)
     requires cx_ok(*c), site_ok(*s),
     ensures r matches Some(y) ==> back_ok(*c, *u, *u2, *s, y),
 {
@@ -403,7 +403,7 @@ fn entry(a: &mut Arena) -> (r: Vec<usize>)
 }
 
 /// The walk from one place of the relation.
-fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
+pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z),
     ensures r ==> led(*z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, Went { mir: false, mach: false }),
 {

@@ -20,34 +20,43 @@ fn load() -> Option<In> {
     Some(In { img: x86::elf::read_elf(&std::fs::read(x).unwrap()).expect("read_elf"), m, ss })
 }
 
+/// What the walk is asked for: the dump's tables, the constants of the file, its functions.
+struct Ready<'a> { z: ctmir::sem_eff_xt::Cx<'a>, r: Tables, ds: Vec<u64> }
+
+fn ready<'a>(m: &'a ctmir::mir::MirCrate, img: &Image, ss: &[Sym]) -> Ready<'a> {
+    let tb = ctmir::eval_tab::tabs(m).expect("tabs");
+    let rd = x86::ef_means::readable(m, &tb, &ctmir::sem_eff_search::largest(m, &tb).unwrap()).expect("readable");
+    let k = known::constants(m, img);
+    let globs = (0..m.allocs.len()).map(|j| 0x200_0000_0000_0000 + ((j as u64) << 20) + k.copy.iter().find(|c| c.0 == j).map_or(0, |c| c.1 % 4096)).collect();
+    let z = ctmir::sem_eff_xt::x_cx(m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, num: true }).expect("tables");
+    assert!(ctmir::sem_eff_idem::x_fit(&z));
+    Ready { z, r: Tables { rd, k }, ds: dies(img, ss) }
+}
+
+fn log() -> Lg { Lg { left: 0, why: vec![], keep: true, at: None, ask: false, hit: None } }
+
+/// Runs `f` on a thread with a deep stack.
+fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T { std::thread::scope(|s| std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(s, f).unwrap().join().unwrap()) }
+
+fn show(why: BTreeMap<String, Vec<String>>, n: usize) {
+    let mut why: Vec<_> = why.into_iter().collect();
+    why.sort_by_key(|x| std::cmp::Reverse(x.1.len()));
+    for (w, v) in &why { eprintln!("  {} {w}: {:#?}", v.len(), &v[..v.len().min(n)]); }
+}
+
 /// Functions that call none and have no loop: which the walk takes, and where it refuses.
 #[test]
 fn functions_without_calls() {
     let Some(In { m, img, ss }) = load() else { return };
-    const N: usize = 4;
-    let (all, slow) = (std::env::var("ALL").is_ok(), std::env::var("SLOW").is_ok());
-    let start = std::time::Instant::now();
-    let one = |t: usize| {
-        let tb = ctmir::eval_tab::tabs(&m).expect("tabs");
-        let rd = x86::ef_means::readable(&m, &tb, &ctmir::sem_eff_search::largest(&m, &tb).unwrap()).expect("readable");
-        let k = known::constants(&m, &img);
-        let globs = (0..m.allocs.len()).map(|j| 0x200_0000_0000_0000 + ((j as u64) << 20) + k.copy.iter().find(|c| c.0 == j).map_or(0, |c| c.1 % 4096)).collect();
-        let cx = || ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, num: true }).expect("tables");
-        let cx = cx();
-        assert!(ctmir::sem_eff_idem::x_fit(&cx));
-        let mut z = cx;
-        let ds = dies(&img, &ss);
+    deep(|| {
+        let Ready { mut z, r, ds } = ready(&m, &img, &ss);
         let (mut ok, mut why, mut n) = (0, BTreeMap::<String, Vec<String>>::new(), 0);
-        let (only, all) = (std::env::var("ONLY").ok(), all);
-        let r = Tables { rd: rd.clone(), k: known::again(&k) };
-        if slow { eprintln!("ready after {:?}", start.elapsed()); }
-        for (nth, s) in ss.iter().enumerate() {
-            if nth % N != t { continue; }
+        let only = std::env::var("ONLY").ok();
+        for s in &ss {
             if only.as_ref().is_some_and(|o| !s.name.contains(o.as_str())) { continue; }
-            let is = dis(&bytes(&img, s.at, s.size), s.at);
             use x86::isa::{Instr, Target};
             let far = |t: u64| t < s.at || t >= s.at + s.size;
-            if !all && is.iter().any(|(p, i)| match i {
+            if dis(&bytes(&img, s.at, s.size), s.at).iter().any(|(p, i)| match i {
                 Instr::Call { t: Target::Direct(t) } | Instr::Jmp { t: Target::Direct(t) } => (far(*t) || t <= p) && !ds.contains(t),
                 Instr::Call { .. } | Instr::Jmp { .. } => true,
                 Instr::Jcc { t, .. } => far(*t) || t <= p,
@@ -56,40 +65,111 @@ fn functions_without_calls() {
             n += 1;
             let (mut u, cut) = match row(&z, &img, s, 0) { Ok(x) => x, Err(e) => { why.entry(e.into()).or_default().push(s.name.clone()); continue } };
             u.g.stops = ds.clone();
-            let t = match table(z, Tables { rd: rd.clone(), k: known::again(&k) }, &img, vec![u], vec![], vec![cut], ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
-            let mut lg = Lg { left: 0, why: vec![], keep: true, at: None };
-            let t0 = std::time::Instant::now();
-            if walk_all(&t, 5_000, if all { 400 } else { 20_000 }, &mut lg) { ok += 1; if slow { eprintln!("{:?} {}", t0.elapsed(), s.name); } } else {
-                if slow && t0.elapsed().as_millis() > 500 { eprintln!("{:?} {} size {}", t0.elapsed(), s.name, s.size); }
+            let t = match table(z, Tables { rd: r.rd.clone(), k: known::again(&r.k) }, &img, vec![u], vec![], vec![cut], ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
+            let mut lg = log();
+            if walk_all(&t, 5_000, 20_000, &mut lg) { ok += 1; } else {
                 let w = last(&lg).map_or("no reason".into(), |w| format!("{} at block {} of {}", sort(w.sort), w.bb, w.inst));
                 if let (true, Some(w)) = (std::env::var("SHOW").is_ok(), last(&lg)) {
-                    let b = z_body(&m, w.inst);
-                    let k = &b.blocks[w.bb];
+                    let k = &z_body(&m, w.inst).blocks[w.bb];
                     eprintln!("{} {:x} {}: {} {}", s.name, w.pc, sort(w.sort), String::from_utf8_lossy(&m.insts[w.inst].name), w.bb);
                     for x in &k.statements { eprintln!("    {:?}", x.kind); }
                     eprintln!("    {:?}", k.terminator.kind);
                 }
                 if only.is_some() { eprintln!("{} {:?}", s.name, lg.why.iter().map(|w| format!("{:x} {} {} {}", w.pc, w.inst, w.bb, sort(w.sort))).collect::<Vec<_>>()); }
-                if let (true, Some(l), Some((mut a, f, st))) = (all, last(&lg).copied(), lg.at.take()) {
-                    let i = is.iter().find(|x| x.0 == l.pc).map(|x| x.1);
-                    let mach = match i { Some(Instr::Call { .. }) => "call", Some(Instr::Jmp { .. }) => "jump", Some(Instr::Jcc { .. }) => "branch", Some(Instr::Ret) => "ret", _ => "step" };
-                    let w = if matches!(l.sort, Sort::Block) { refused(&r, &mut a, &t.c, f, st) } else { sort(l.sort).into() };
-                    why.entry(format!("{mach} / {w}")).or_default().push(format!("{:x} {} {} {}", l.pc, l.inst, l.bb, s.name));
-                } else { why.entry(w.split(" at").next().unwrap().into()).or_default().push(format!("{w}, {}", s.name)); }
+                why.entry(w.split(" at").next().unwrap().into()).or_default().push(format!("{w}, {}", s.name));
             }
             z = t.c;
         }
-        (ok, n, why)
-    };
-    let (mut ok, mut n, mut why) = (0, 0, BTreeMap::<String, Vec<String>>::new());
-    std::thread::scope(|sc| {
-        let hs: Vec<_> = (0..N).map(|t| { let one = &one; std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(sc, move || one(t)).unwrap() }).collect();
-        for h in hs { let (a, b, w) = h.join().unwrap(); ok += a; n += b; for (k, v) in w { why.entry(k).or_default().extend(v); } }
-    });
         eprintln!("{ok} of {n}");
-        let mut why: Vec<_> = why.into_iter().collect();
-        why.sort_by_key(|x| std::cmp::Reverse(x.1.len()));
-        for (w, v) in &why { eprintln!("  {} {w}: {:#?}", v.len(), &v[..v.len().min(if all { 3 } else { 40 })]); }
+        show(why, 40);
+    });
+}
+
+/// All functions in one table (`ALL`): from the entries the walk finds the calls, a site is made for each, and it goes on after the returns.
+#[test]
+fn all_functions() {
+    if std::env::var("ALL").is_err() { return; }
+    let Some(In { m, img, ss }) = load() else { return };
+    let t0 = std::time::Instant::now();
+    let Ready { mut z, mut r, ds } = ready(&m, &img, &ss);
+    let mut why = BTreeMap::<String, Vec<String>>::new();
+    let (mut us, mut cuts, mut at) = (vec![], vec![], vec![]);
+    for (k, s) in ss.iter().enumerate() {
+        if ds.contains(&s.at) { continue; }
+        match row(&z, &img, s, us.len()) { Ok((u, c)) => { us.push(u); cuts.push(c); at.push(k); } Err(e) => why.entry(e.into()).or_default().push(s.name.clone()) }
+    }
+    let ts: Vec<Vec<u64>> = at.iter().map(|&k| targets(&img, &ss[k])).collect();
+    for (u, t) in us.iter_mut().zip(&ts) { u.g.stops = ds.clone(); u.g.stops.extend(t.iter().filter(|t| at.iter().any(|&k| ss[k].at == **t))); }
+    let calls: Vec<Vec<usize>> = ts.iter().map(|t| t.iter().filter_map(|t| at.iter().position(|&k| ss[k].at == *t)).collect()).collect();
+    needs(&mut us, &calls);
+    let (n, mut sites, mut todo, mut lost) = (us.len(), vec![], (0..us.len()).collect::<Vec<usize>>(), vec![false; us.len()]);
+    let mut round = 0;
+    loop {
+        round += 1;
+        let t = match table(z, r, &img, us, sites, cuts, ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let work = || deep(|| {
+            let mut out = vec![];
+            loop {
+                let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&i) = todo.get(k) else { return out };
+                let c = if i < n { &t.t.cuts[i] } else { &t.t.rets[i - n].as_ref().unwrap().r };
+                let mut lg = Lg { left: 400, ask: true, ..log() };
+                let ok = x86::ef_table::walk_one(&t, c, 5_000, &mut lg);
+                if !ok { out.push((i, lg)); }
+            }
+        });
+        let mut bads: Vec<(usize, Lg)> = std::thread::scope(|s| { let hs: Vec<_> = (0..4).map(|_| s.spawn(&work)).collect(); hs.into_iter().flat_map(|h| h.join().unwrap()).collect() });
+        bads.sort_by_key(|b| b.0);
+        let mut new: Vec<x86::ef_act::Site> = vec![];
+        let mut again = vec![];
+        for (i, mut lg) in bads {
+            let f = if i < n { i } else { t.t.sites[i - n].f };
+            if lost[f] { continue; }
+            let s = &ss[at[f]];
+            if let Some(h) = lg.hit.take() {
+                let bad = match site(&h, &t.t.funs[f], &t.t.funs[h.to]) {
+                    None => "no site",
+                    Some(x) if t.t.sites.iter().filter(|y| y.f == f && y.m.pc == x.m.pc).count() >= 6 => { let _ = x; "too many sites" }
+                    Some(x) if t.t.sites.iter().chain(&new).any(|y| y.f == f && y.m.pc == x.m.pc && new.iter().any(|z| std::ptr::eq(z, y))) => { let _ = x; again.push(i); continue }
+                    Some(x) if t.t.funs[f].need < t.t.funs[h.to].need + 8 => { let _ = x; "recursion" }
+                    Some(x) if !x86::ef_table::site_x(&t.t.funs, &x) => "a site that is none",
+                    Some(x) if !t.t.funs[h.to].never && x86::ef_table::back(&t.c, &t.t.funs[f], &t.t.funs[h.to], &x).is_none() => "the state after a call",
+                    Some(x) => { new.push(x); again.push(i); continue }
+                };
+                lost[f] = true;
+                why.entry(bad.into()).or_default().push(format!("{:x} {}", h.m.pc, s.name));
+                continue;
+            }
+            lost[f] = true;
+            let Some(l) = last(&lg).copied() else { why.entry("no reason".into()).or_default().push(s.name.clone()); continue };
+            use x86::isa::Instr;
+            let is = dis(&bytes(&img, s.at, s.size), s.at);
+            let mach = match is.iter().find(|x| x.0 == l.pc).map(|x| x.1) { Some(Instr::Call { .. }) => "call", Some(Instr::Jmp { .. }) => "jump", Some(Instr::Jcc { .. }) => "branch", Some(Instr::Ret) => "ret", Some(_) => "step", None => "outside" };
+            let w = match (l.sort, lg.at.take()) { (Sort::Block, Some((mut a, f, st))) => deep(|| refused(&t.rd, &mut a, &t.c, f, st)), _ => sort(l.sort).into() };
+            why.entry(format!("{mach} / {w}")).or_default().push(format!("{:x} {} {} {}{}", l.pc, l.inst, l.bb, if i < n { "" } else { "(after a call) " }, s.name));
+        }
+        eprintln!("round {round}: {:?}, {} looked at, {} sites, {} new, {} functions lost", t0.elapsed(), todo.len(), t.t.sites.len(), new.len(), lost.iter().filter(|x| **x).count());
+        (us, sites, cuts) = (t.t.funs, t.t.sites, t.t.cuts);
+        (z, r) = (t.c, t.rd);
+        let old = sites.len();
+        again.retain(|&i| !lost[if i < n { i } else { sites[i - n].f }]);
+        new.retain(|s| !lost[s.f]);
+        sites.extend(new);
+        again.extend((old..sites.len()).filter(|&k| !us[sites[k].to].never).map(|k| n + k));
+        todo = again;
+        if todo.is_empty() || t0.elapsed().as_secs() > 70 { break; }
+    }
+    for &i in &todo { lost[if i < n { i } else { sites[i - n].f }] = true; }
+    // accepted: with all that they call
+    let walked = lost.iter().filter(|x| !**x).count();
+    loop {
+        let bad: Vec<usize> = (0..n).filter(|&f| !lost[f] && sites.iter().any(|s| s.f == f && lost[s.to])).collect();
+        if bad.is_empty() { break; }
+        for f in bad { lost[f] = true; }
+    }
+    eprintln!("{walked} of {} walked, {} with all they call; {} sites", ss.len(), lost.iter().filter(|x| !**x).count(), sites.len());
+    show(why, 4);
 }
 
 /// The statement of the block that is refused, in short.
@@ -110,7 +190,7 @@ fn refused(r: &Tables, a: &mut x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, m
 fn z_body(m: &ctmir::mir::MirCrate, i: usize) -> &ctmir::mir::Body { m.insts[i].body.as_ref().unwrap() }
 /// Where the walk gave up: a refused return comes before the block that shows it was none.
 fn last(lg: &Lg) -> Option<&x86::ef_walk::Why> { let w = lg.why.last()?; if lg.why.len() > 1 { let v = &lg.why[lg.why.len() - 2]; if matches!(v.sort, Sort::Gives | Sort::End) && (v.inst, v.bb) == (w.inst, w.bb) { return Some(v); } } Some(w) }
-fn sort(s: Sort) -> &'static str { match s { Sort::Fuel => "fuel", Sort::Block => "a block", Sort::Panic => "a panic", Sort::Lost => "lost", Sort::Back => "returns to a site", Sort::End => "the last block", Sort::Gives => "the result" } }
+fn sort(s: Sort) -> &'static str { match s { Sort::Call => "a call", Sort::Fuel => "fuel", Sort::Block => "a block", Sort::Panic => "a panic", Sort::Lost => "lost", Sort::Back => "returns to a site", Sort::End => "the last block", Sort::Gives => "the result" } }
 fn bad(b: x86::ef_table::Bad) -> String { use x86::ef_table::Bad::*; match b { Fun(k) => format!("function {k}"), Site(k) => format!("site {k}"), Back(k) => format!("back {k}"), Cut(k) => format!("cut {k}"), Die => "dies".into() } }
 
 /// The first steps of the function `STEPS`, side by side, to see why a walk stops.
