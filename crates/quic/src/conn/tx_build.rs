@@ -2754,7 +2754,6 @@ impl Connection {
         ensures
             Connection::closing_polled(*old(self), *final(self), now, r),
     {
-        hide(Connection::close_step);
         hide(Connection::closing_polled);
         let ghost o = *old(self);
         self.closing_clock(now);
