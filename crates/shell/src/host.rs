@@ -270,6 +270,7 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 /// connection named, whose next request it answers if one is due and whose closed slot it drops unless a backlog is left; a stopping server's only in an aside
 /// (`compose::stretch`).
 /// At every view each connection is as a transmit poll left it that found nothing to send, a step of the same run (`flushed`).
+/// So none holds output it may send, and no wait lasts past a deadline of any (`settled::settled`: clauses E1 and E3).
 /// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
 pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]
@@ -282,6 +283,7 @@ pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<U
     &&& asks_of(r.ts) == asks(l) && placed(r)
     &&& backlog_served(r) && socket_asked(r) && timers_looked(r) && no_wait_over(r) && few_asides(r)
     &&& crate::dropped::ended_dropped(r)
+    &&& crate::settled::settled(r)
 }
 
 /// `turns_fair` of a server whose `carried` holds.
@@ -308,6 +310,10 @@ proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
         reveal(run_at);
         reveal(woven);
         theorem_waits(r);
+    }
+    assert(crate::settled::settled(r)) by {
+        reveal(run_at);
+        crate::settled::theorem_settled(r, run, units);
     }
     assert(turns_of(r, next, run, units, l, v.hist, v.cfg));
 }

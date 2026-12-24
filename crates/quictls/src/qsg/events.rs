@@ -654,6 +654,7 @@ proof fn lemma_kp_wrote(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServe
         v1 == (SpecQuicServer { h3s: v1.h3s, ..v0 }),
         v1.h3s.conn.v_frames_same(v0.h3s.conn),
         v1.h3s.conn.v_pns_same(v0.h3s.conn),
+        v1.h3s.conn.rx_log == v0.h3s.conn.rx_log,
         v1.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.h3s.conn.v_phase_spec() is Open) ==> !(v1.h3s.conn.v_phase_spec() is Open),
         e is Sent,

@@ -1123,7 +1123,8 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
 #[verifier::opaque]
 pub open spec fn conn_sat_open_at(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
-    &&& next_timeout_ok(z, None)
+    // The ACK owed for the datagram's packet, if one fits (`sat_ConnApi_open`).
+    &&& next_timeout_ok(z, z.v_ack_term(PacketKind::OneRtt))
     &&& conn_step_on_timeout(z, z, 0, sat_rand())
     &&& 0 >= v_crypto_read_len(z, PacketKind::Initial, 0)
     &&& conn_step_crypto_read(z, z, PacketKind::Initial, 0, Seq::empty(), Seq::empty())
@@ -1432,7 +1433,12 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     };
     // The datagram's packet is taken: its number recorded, its frame the stream's, a new burst allowance.
     let mut rx1 = RecvPns::new(PacketKind::OneRtt);
-    rx1.on_packet_b(0, false, 0, Tracked(bud));
+    proof {
+        rx1.lemma_wf();
+        recv_1.lemma_wf();
+    }
+    // A STREAM frame elicits an ACK (RFC 9000 §13.2): the packet is owed one.
+    rx1.on_packet_b(0, true, 0, Tracked(bud));
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zo.paths },
         spaces: SpecSpaces { recv_1: rx1, ..zo.spaces },
@@ -1462,6 +1468,14 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         crx_1.lemma_wf();
         crate::api::recovery::sat_RecoveryApi();
         assert(local_cids.active_spec()[0].1@ =~= pkt.dcid);
+        rx1.lemma_wf();
+        assert(rx1.noted(recv_1, 0, 0, true)) by {
+            reveal(crate::ack_track::RecvPns::noted);
+        }
+        assert(sat_owed(rx1)) by {
+            reveal(crate::ack_track::RecvPns::noted);
+            reveal(sat_owed);
+        }
         assert(reason@.take(0) =~= Seq::<u8>::empty());
         assert(crate::rfc_conn::conn_cids_fresh(zp)) by {
             assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);

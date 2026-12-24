@@ -349,6 +349,25 @@ impl RecvPns {
         &&& self.range_count() < MAX_ACK_RANGES ==> forall|q: u64| #[trigger] self.is_duplicate_spec(q) ==> q == pn || o.is_duplicate_spec(q)
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+    //# Every packet SHOULD be acknowledged at least once, and ack-eliciting
+    //# packets MUST be acknowledged at least once within the maximum delay
+    //# an endpoint communicated using the max_ack_delay transport parameter;
+    /// What `pn`, processed at `now`, makes `self` owe beside what `o` owed: if the packet elicits an ACK, one more such
+    /// packet (saturating), counted from `now` if it is the first, and `pn` among the numbers to report; if not, nothing.
+    #[verifier::opaque]
+    pub open spec fn noted(&self, o: RecvPns, pn: u64, now: u64, elicits: bool) -> bool {
+        if elicits {
+            &&& self.eliciting_since_ack() == (if o.eliciting_since_ack() < u64::MAX { (o.eliciting_since_ack() + 1) as u64 } else { u64::MAX })
+            &&& self.first_unacked() == (if o.first_unacked() is Some { o.first_unacked() } else { Some(now) })
+            &&& self.unreported() == o.unreported().insert(pn)
+        } else {
+            &&& self.eliciting_since_ack() == o.eliciting_since_ack()
+            &&& self.first_unacked() == o.first_unacked()
+            &&& self.unreported() == o.unreported()
+        }
+    }
+
     /// The list is full and its lowest range holds an ack-eliciting packet number no ACK has
     /// reported yet: `is_duplicate` refuses every new packet number until an ACK goes out,
     /// so the ACK is due at once (`ack_deadline`).
@@ -425,6 +444,8 @@ impl RecvPns {
             forall|pn: u64| !#[trigger] self.is_duplicate_spec(pn) ==> !self.seen().contains(pn),
             self.ack_only_sent() <= self.eliciting_rcvd(),
             (self.eliciting_since_ack() > 0) == (self.first_unacked() is Some),
+            // A range list with room refuses no packet for want of an ACK.
+            self.range_count() < MAX_ACK_RANGES ==> !self.ack_blocked(),
             forall|p: u64| #[trigger] self.unreported().contains(p) ==> self.seen().contains(p),
             self.unacked_low_spec() is Some ==> self.eliciting_since_ack() > 0,
             self.unacked_low_spec() is None ==> self.unreported() == Set::<u64>::empty(),
@@ -683,6 +704,7 @@ impl RecvPns {
             }) && final(self).unreported() == old(self).unreported().insert(pn),
             final(self).has_new_spec(),
             final(self).grew_by(*old(self), pn, now),
+            final(self).noted(*old(self), pn, now, ack_eliciting),
     {
         hide(ranges_wf);
         hide(in_ranges);
@@ -728,7 +750,10 @@ impl RecvPns {
         self.seen = Ghost(s1);
         self.received = Ghost(self.received@.insert(pn));
         self.unreported = Ghost(u1);
-        proof { lemma_grew_by(*old(self), *self, pn, now); }
+        proof {
+            lemma_grew_by(*old(self), *self, pn, now);
+            reveal(RecvPns::noted);
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1

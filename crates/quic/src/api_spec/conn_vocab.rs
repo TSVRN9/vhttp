@@ -48,7 +48,7 @@ use crate::recovery::*;
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, told_same};
+use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, retires_other, told_same};
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 #[allow(unused_imports)]
@@ -307,7 +307,7 @@ impl SpecConn {
     /// handshake's completion been undone. Nor have the peer's transport parameters appeared:
     /// only `on_peer_params` sets them (it ensures `crypto_kept_base`).
     pub closed spec fn v_crypto_kept(&self, o: SpecConn) -> bool {
-        self.v_crypto_kept_g(o, 0) && self.v_pns_same(o)
+        self.v_crypto_kept_g(o, 0) && self.v_pns_same(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept` without the transport-parameters frame.
@@ -330,7 +330,7 @@ impl SpecConn {
     /// not undone, the connection does not reopen, no space comes back, and while open the read
     /// offset of a live Initial or Handshake space other than `skip` stays where it was.
     pub closed spec fn v_crypto_kept_but(&self, o: SpecConn, skip: Option<PacketKind>) -> bool {
-        self.v_crypto_kept_bg(o, skip, 0) && self.v_pns_same(o)
+        self.v_crypto_kept_bg(o, skip, 0) && self.v_pns_same(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
@@ -344,6 +344,7 @@ impl SpecConn {
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn v_crypto_kept_sent(&self, o: SpecConn) -> bool {
         &&& self.v_pns_same(o)
+        &&& self.rx_log == o.rx_log
         &&& self.v_crypto_recv_kept(o, None, 0)
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         &&& self.v_tp_same(o)
@@ -675,6 +676,7 @@ impl SpecConn {
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.v_timers_later(t) ==> self.v_timers_later(t)
         &&& self.v_crypto_same(o)
         &&& self.v_pns_same(o)
+        &&& self.rx_log == o.rx_log
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.v_rx_measure() <= o.v_rx_measure()
@@ -796,10 +798,16 @@ impl SpecConn {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
     //# The server MUST send a HANDSHAKE_DONE
     //# frame as soon as the handshake is complete.
-    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
-    /// leaves when a 1-RTT packet fits (`streams_out`).
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+    //# An endpoint that receives a NEW_CONNECTION_ID frame with a sequence
+    //# number smaller than the Retire Prior To field of a previously
+    //# received NEW_CONNECTION_ID frame MUST send a corresponding
+    //# RETIRE_CONNECTION_ID frame that retires the newly received connection
+    //# ID, unless it has already done so for that sequence number.
+    /// No owed HANDSHAKE_DONE, no NEW_CONNECTION_ID or RETIRE_CONNECTION_ID in its queue, and no owed stream frame
+    /// (`Streams::tx_clear`): what a `poll_transmit` that sends nothing leaves when a 1-RTT packet fits (`streams_out`).
     pub closed spec fn v_owed_clear(&self) -> bool {
-        &&& self.live.complete ==> !(self.hs.hs_done is Pending)
+        &&& self.live.complete ==> !(self.hs.hs_done is Pending) && crate::cid::cids_clear(self.cids.local_cids, self.cids.peer_cids)
         &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 
@@ -1191,7 +1199,8 @@ impl SpecConn {
     /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
-    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed HANDSHAKE_DONE (`owed_clear`).
+    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed
+    /// HANDSHAKE_DONE, NEW_CONNECTION_ID or RETIRE_CONNECTION_ID (`owed_clear`).
     pub closed spec fn v_streams_out(&self) -> bool {
         self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> self.v_owed_clear()
     }

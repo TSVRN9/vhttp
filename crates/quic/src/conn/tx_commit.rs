@@ -465,6 +465,7 @@ impl Connection {
         &&& frames_written(self.streams, p.frames)
         &&& packet_drawn(self.issued_g@, p)
         &&& frames_retire(p.frames, self.peer_cids)
+        &&& retires_other(p, self.peer_cids)
     }
 
     /// `p`'s ACK has the delay as of now (RFC 9000 §13.2.5).
@@ -615,6 +616,22 @@ impl Connection {
         }
     }
 
+    /// A 1-RTT packet on the active path goes to an active connection ID of the client's (RFC 9000 §19.16: none it retires).
+    proof fn lemma_goes_active(&self, p: SpecOutPacket, q: PeerCids)
+        requires
+            self.wf(),
+            p.dcid == self.space_dcid(p.kind),
+            q.entries() == self.peer_cids.entries(),
+        ensures
+            retires_other(p, q),
+    {
+        reveal(retires_other);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_dcids);
+        self.paths.lemma_wf();
+        assert(self.paths.has(self.paths.active_spec()));
+    }
+
     /// `p`, numbered from `c`'s space `p.kind`, joins `s` once `self` has taken its number.
     pub(super) proof fn lemma_built_push(&self, c: Connection, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket)
         requires
@@ -696,6 +713,7 @@ impl Connection {
         }
         lemma_written_kept(o.streams, c.streams, p.frames);
         assert(frames_retire(p.frames, o.peer_cids)) by { reveal(frames_retire); }
+        assert(retires_other(p, o.peer_cids)) by { c.lemma_goes_active(p, o.peer_cids); }
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -753,6 +771,9 @@ impl Connection {
             assert(o.packet_built(s[m]));
             assert(s2[m].kind == s[m].kind);
             assert(s2[m].frames == s[m].frames);
+            assert(retires_other(s2[m], o.peer_cids)) by {
+                reveal(retires_other);
+            }
             assert(out_packet_wf(s[m], o.sent(s[m].kind).largest_acked_spec()));
             assert(out_packet_wf(s2[m], o.sent(s[m].kind).largest_acked_spec()));
         }
