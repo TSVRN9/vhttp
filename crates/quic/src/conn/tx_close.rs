@@ -135,7 +135,6 @@ impl Connection {
         ensures
             Connection::close_tx(*self, Some(d)),
     {
-        hide(Connection::close_step);
         hide(close_carries_at);
         let c = self.close_spec()->0;
         self.lemma_built_frame(d@.packets[0], spaces[0]);
