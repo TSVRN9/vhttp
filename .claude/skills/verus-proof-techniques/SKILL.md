@@ -208,6 +208,10 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 80. **A `broadcast use` left at the top of a fn that no longer needs it.** `quic::Connection::poll_transmit_body_b` 7.20M to 4.53M (seed 2; 4.35M to 4.53M on five) by deleting `broadcast use group_ld_grew`:
     try that before a split. And a step relation that gains clauses (`transmit_step`) is opened in a lemma of its own: `shell::shut::lemma_one_sent` 99% to under 15% of the cap (dev, seed 0).
 
+69. **A lemma that must use one more big relation: take what it gives as a `requires`, and call the other lemma in the parent.** `shell::lifted::lemma_lift_first` ran out (150%) when it called
+    `once::lemma_lift_once`, which needs `run_ok` beside `server_ok_run` (a second `hide`); with `!sent_by_life(ls, at) ==> retry_once(h, ls, at)` as its premise and the call in
+    `lemma_accounts_proved` it is not among the dear ones (dev, seed 0).
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
