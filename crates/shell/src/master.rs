@@ -685,6 +685,14 @@ pub open spec fn says_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
     }
 }
 
+/// C4: the transport parameters TLS sends are the configuration's, with this connection's IDs, the source ID the one that each long
+/// header the life sent carries. `packet_allowed` asks it of each, so a life that is `life_ok` has it (`critic::sourced`).
+pub open spec fn params_told(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int, k: int| #![trigger l.acts[i]->Sent_ps[k]]
+        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= k < l.acts[i]->Sent_ps.len() ==> l.acts[i]->Sent_ps[k].kind is OneRtt || tp_ok(
+            h, cfg, l, l.acts[i]->Sent_ps[k].scid)
+}
+
 /// Every datagram sent has its cause.
 pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
@@ -696,6 +704,8 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && reads_heard(h, ls[j])
         && replies_owed(h, cfg, ls[j])
+        // the server's own configuration names no connection (`UnitsApi::lemma_wf`)
+        && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)

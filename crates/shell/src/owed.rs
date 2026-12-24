@@ -410,7 +410,7 @@ pub open spec fn all_known(s: SpecServer, w: World) -> bool {
     forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> known_at(s, w, c)
 }
 
-proof fn lemma_known_at(s: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_known_at(s: SpecServer, w: World, c: ConnId)
     requires
         all_known(s, w),
         s.slots.contains_key(c),
@@ -462,7 +462,7 @@ proof fn lemma_all_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_step_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_step_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -511,7 +511,7 @@ proof fn lemma_life_on(old: SpecServer, u: Unit, new: SpecServer, w: World, g: W
     }
 }
 
-proof fn lemma_world_facts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
+pub proof fn lemma_world_facts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         worlds_on(old, u, new, w, w2),
     ensures
@@ -586,7 +586,7 @@ proof fn lemma_sends_calm(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
 
 /// The unit that sent a datagram, on the slot whose log it is in.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_by(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int, n: int) -> (r: (ConnId, int))
+pub proof fn lemma_sent_by(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int, n: int) -> (r: (ConnId, int))
     requires
         stepped(old, u, new),
         sends_on(old, u, new, w, g),
