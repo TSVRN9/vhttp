@@ -1403,6 +1403,36 @@ pub proof fn lemma_seen_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_seen_of(run[k], w, c, id);
 }
 
+/// So at every view of the run (`story::accounted_by` has it): the state that judges a close by what HTTP/3 read (D1, D2) is the acts'.
+#[verifier::opaque]
+pub open spec fn seen_told(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    forall|k: int, c: ConnId, id: u64|
+        0 <= k <= units.len() && run[k].slots.contains_key(c) && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open
+            ==> #[trigger] seen_at(run, units, k, c, id)
+}
+
+/// Stream `id` of connection `c` at view `k`, and the acts so far of the life the fold gives it.
+pub open spec fn seen_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, id: u64) -> bool {
+    let w = led_of(run, units, k).0;
+    &&& w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len()
+    &&& seen_of(run[k].hist, w.ls[w.who[c]], w.ls[w.who[c]].acts, run[k].slots[c].q, id)
+}
+
+pub proof fn lemma_seen_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        server_ok_run(h, cfg, run, units),
+    ensures
+        seen_told(run, units),
+{
+    hide(server_ok_run);
+    reveal(seen_told);
+    assert forall|k: int, c: ConnId, id: u64|
+        0 <= k <= units.len() && run[k].slots.contains_key(c) && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open implies
+            #[trigger] seen_at(run, units, k, c, id) by {
+        lemma_seen_run(h, cfg, run, units, k, c, id);
+    }
+}
+
 /// Every read of every life of a run is one that the packets before it allow (`read_ok`), and each request is answered once.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reads_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)

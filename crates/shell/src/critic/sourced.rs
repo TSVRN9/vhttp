@@ -32,7 +32,7 @@ pub proof fn lemma_life_params(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 /// A long header from another source ID than the parameters name, or a parameter (here `initial_max_data`) not the configuration's.
-pub proof fn lemma_other_params_reject(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: int)
+pub proof fn lemma_other_params_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: int)
     requires
         params_plain(cfg),
         0 <= j < ls.len(),

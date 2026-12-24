@@ -456,18 +456,6 @@ pub proof fn lemma_run_frames(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCa
     }
 }
 
-/// The packet refused is not taken.
-pub proof fn lemma_got_frames_bad(b: Seq<TlsCall>, e: TlsCall, n: int)
-    requires
-        !(e is Got),
-        0 <= n <= b.len(),
-    ensures
-        got_frames(b.push(e), n) == got_frames(b, n),
-{
-    assert(b.push(e).drop_last() =~= b);
-    assert(got_frames(b, n) + Seq::<SpecFrame>::empty() =~= got_frames(b, n));
-}
-
 /// `streams_took_log` after a step whose new entries carry the frames it took.
 pub proof fn lemma_streams_took_step(o: SpecConn, c: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall>)
     requires

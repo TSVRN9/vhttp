@@ -24,6 +24,8 @@ Clauses C1, C3, C4, A1, A3, E2 of `master::accounts`, and `h3_seen` of the acts.
   and `v_uni_hist`), from the invariant `h3_told` (`lemma_h3_upto`), which also says that a request has a `Reply` act exactly if
   something was written on its stream. `lemma_reads_run`: every read of every life is one `read_ok` allows. Critic: `critic/reads.rs`.
 
+`accounted_by` has `lemma_seen_run`'s claim at every view (`seen_told`), so the entry points ensure it.
+
 ## Left, exactly
 
 - **Nothing left out (E2).** The clauses above say that each act is right. That none is missing is `asleep_ok`'s, by `Duty`: `Reply` (a request that is here is answered), `Read` and `Fin` (what came is read),

@@ -232,6 +232,27 @@ pub open spec fn moved_by(y: Story, k: int) -> World {
     moved_next(y.run[k], y.units[k], y.run[k + 1], lives_by(y, k))
 }
 
+/// The account up to unit `k`: well formed, and the lives after it go on.
+#[verifier::spinoff_prover]
+proof fn lemma_upto_unit(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int)
+    requires
+        accounted_by(h, cfg, y),
+        0 <= k < y.units.len(),
+    ensures
+        world_ok(y.run[k], lives_by(y, k)),
+        grows(lives_by(y, k + 1).ls, y.ls),
+{
+    hide(server_ok_run);
+    reveal(accounted_by);
+    reveal(lives_are);
+    let n = y.units.len() as int;
+    assert(y.run.len() == n + 1) by { reveal(server_ok_run) }
+    lemma_wrote_upto(h, cfg, y.run, y.units, k);
+    assert(world_ok(y.run[k], lives_by(y, k))) by { reveal(led_at) }
+    lemma_wrote_upto(h, cfg, y.run, y.units, k + 1);
+    lemma_wrote_from(h, cfg, y.run, y.units, k + 1, n);
+}
+
 /// Unit `k` of an account: its lives after it are the step fn's, and the account's lives go on from them.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_of(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int)
@@ -248,15 +269,7 @@ proof fn lemma_unit_of(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int)
             ==> lives_by(y, k + 1).ls[j].acts[i] == moved_by(y, k).ls[j].acts[i],
         grows(lives_by(y, k + 1).ls, y.ls),
 {
-    hide(server_ok_run);
-    reveal(accounted_by);
-    reveal(lives_are);
-    reveal(led_at);
-    let n = y.units.len() as int;
-    assert(y.run.len() == n + 1) by { reveal(server_ok_run) }
-    lemma_wrote_upto(h, cfg, y.run, y.units, k);
-    lemma_wrote_from(h, cfg, y.run, y.units, k, k + 1);
-    lemma_wrote_from(h, cfg, y.run, y.units, k + 1, n);
+    lemma_upto_unit(h, cfg, y, k);
     reveal(led_next);
     crate::h3_told::lemma_moved(y.run[k], y.units[k], y.run[k + 1], lives_by(y, k));
 }
