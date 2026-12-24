@@ -38,3 +38,7 @@ With both, quictls ensures `out.len() == packets_len(..)` in `transmit_step`, an
   Then `all_keyed` (in `qs_sealed::lemma_whole`) and `heard_fold::lemma_in_use` give the clause.
 - **B4**: `may_initiate` (`qs_kp.rs`) in terms of the acts: a packet of the current generation acknowledged (`gen_acked`), and `gen_got` for the client's. The acts have the generations now.
 - **D1, D2, E6** read `h3_seen` of the acts as HTTP/3's state: merge phase-cl-fed for it. D1 needs D3 too (quicens2).
+
+## Where this stops
+
+B2 is the landable piece: B5 and B4 need new invariants in quictls, D1, D2 and E6 need `h3_seen` (phase-cl-fed has it now), and each would double the work. Next: B5, then B4.
