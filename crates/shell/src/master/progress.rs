@@ -704,7 +704,7 @@ pub open spec fn ptos(a: Seq<Act>, k: PacketKind) -> nat
     }
 }
 
-/// The addresses the connection opened packets from.
+/// The addresses the connection opened packets from, but for those it forgot since (`Act::Dropped`).
 pub open spec fn addrs(h: Seq<Ev>, a: Seq<Act>) -> Set<Addr>
     decreases a.len(),
 {
@@ -713,12 +713,13 @@ pub open spec fn addrs(h: Seq<Ev>, a: Seq<Act>) -> Set<Addr>
     } else {
         match a.last() {
             Act::Opened { at, .. } => addrs(h, a.drop_last()).insert(ev_peer(h[at])),
+            Act::Dropped { to } => addrs(h, a.drop_last()).remove(to),
             _ => addrs(h, a.drop_last()),
         }
     }
 }
 
-/// The connection takes datagrams from `x`: it did before, or has not yet as many addresses as it keeps, `MAX_PATHS`.
+/// The connection takes datagrams from `x`: it knows the address, or knows fewer than it keeps, `MAX_PATHS`.
 pub open spec fn takes_from(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS
 }

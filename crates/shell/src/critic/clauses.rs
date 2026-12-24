@@ -196,6 +196,31 @@ pub proof fn lemma_forgets_address_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
+/// MM-105 (fixed): a server that forgot a path has room for another, so it takes the client's next address, and may forget no second path
+/// for want of room. Forgotten addresses counted for ever: past `MAX_PATHS` of them a client that moved was lost.
+pub proof fn lemma_forgotten_makes_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, x: Addr, y: Addr)
+    requires
+        addrs(h, a).len() == quic::path::MAX_PATHS && addrs(h, a).contains(to),
+    ensures
+        takes_from(h, a.push(Act::Dropped { to }), x),
+        !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to: y }),
+{
+    let b = a.push(Act::Dropped { to });
+    assert(b.drop_last() =~= a);
+    lemma_addrs_finite(h, a);
+    assert(addrs(h, b) == addrs(h, a).remove(to));
+}
+
+proof fn lemma_addrs_finite(h: Seq<Ev>, a: Seq<Act>)
+    ensures
+        addrs(h, a).finite(),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_addrs_finite(h, a.drop_last());
+    }
+}
+
 /// Persistent congestion is declared with none (RFC 9002 §7.6).
 pub proof fn lemma_persist_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
