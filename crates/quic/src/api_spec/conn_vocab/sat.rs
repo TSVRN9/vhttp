@@ -316,6 +316,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         exists|took: Seq<bool>| took.len() == packets.len() && #[trigger] n.v_dgram_in(o, packets, took, None) && (n.v_phase_spec() is Open
             ==> n.v_dgram_took(o, path, packets, took)) && crate::rfc_conn::conn_took_logged(o, n, path, len as usize, 0, packets, None, took),
 {
+    crate::api_spec::path_by::lemma_by_none(o.paths.paths, n.paths.paths, Seq::empty(), o.hs.hs_path, crate::conn::RxCx { path, packets, now, tp, len, rand }, true, path, ISet::empty());
     crate::rfc_conn::lemma_logged_none(o, n, path, len as usize, 0, packets, None);
     assert(Seq::new(packets.len(), |i: int| false) =~= Seq::<bool>::empty());
     let req = n.v_rx_rec_req(o, path);
@@ -571,6 +572,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::conn::lemma_credits_view_same(z);
     crate::conn::lemma_judged_empty(z, z, 1, 0, None);
     crate::rfc_conn::lemma_lawful_none(z, z);
+    crate::api_spec::path_by::lemma_by_self(z.paths.paths, 1, ISet::empty());
     crate::rfc_conn::lemma_logged_none(z, z, 1, 0, 0, Seq::empty(), None);
     crate::rfc_conn::lemma_ends_last(z, z, 1, 0, 0, Seq::empty(), None);
     assert(!z.paths.paths.has(1));
@@ -1741,6 +1743,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
 {
     crate::conn::lemma_judged_empty(z, z, 1, 0, None);
     crate::rfc_conn::lemma_lawful_none(z, z);
+    crate::api_spec::path_by::lemma_by_self(z.paths.paths, 1, ISet::empty());
     crate::rfc_conn::lemma_logged_none(z, z, 1, 0, 0, Seq::empty(), None);
     crate::rfc_conn::lemma_ends_last(z, z, 1, 0, 0, Seq::empty(), None);
     reveal(conn_sat_open_at);
@@ -2088,6 +2091,7 @@ proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
     crate::conn::lemma_gate_kept(o, n, 0, 400);
     crate::conn::lemma_judged_empty(o, n, 0, 400, None);
     crate::rfc_conn::lemma_lawful_none(o, n);
+    crate::api_spec::path_by::lemma_by_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(400), 0, ISet::empty());
     crate::rfc_conn::lemma_logged_none(o, n, 0, 400, 0, Seq::empty(), None);
     crate::rfc_conn::lemma_ends_last(o, n, 0, 400, 0, Seq::empty(), None);
     let e = o.streams.events;
@@ -2348,6 +2352,9 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
         reveal(crate::conn::gate_follows);
         super::unfold::lemma_unfold_v_recv(zs, k.kind);
     }
+    assert(z.paths.paths.ids()[0] == 0u64 && zs.paths.paths.ids()[0] == 0u64);
+    assert(z.paths.paths.amp_trace(0).push(AmpEv::Recv(1200)) =~= zs.paths.paths.amp_trace(0));
+    crate::api_spec::path_by::lemma_by_one(z.paths.paths, zs.paths.paths, 0, AmpEv::Recv(1200), 0, crate::api_spec::path_by::taken_set(seq![k], seq![true]));
     crate::rfc_conn::lemma_logged_one(z, zs, 0, 1200, 0, k);
     crate::rfc_conn::lemma_ends_last(z, zs, 0, 1200, 0, seq![k], None);
 }

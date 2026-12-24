@@ -313,6 +313,7 @@ mod crates/quic/src/api_spec/mod.rs pub ld_heard ;
 mod crates/quic/src/api_spec/mod.rs pub rec_at ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fold ;
 mod crates/quic/src/api_spec/mod.rs pub path_run ;
+mod crates/quic/src/api_spec/mod.rs pub path_by ;
 mod crates/quic/src/api_spec/mod.rs pub path_heard ;
 mod crates/quic/src/api_spec/mod.rs pub ld_thm ;
 mod crates/quic/src/api_spec/mod.rs pub run_thm ;

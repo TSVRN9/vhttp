@@ -53,6 +53,7 @@ pub mod rec_at;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fold;
 pub mod path_run;
+pub mod path_by;
 pub mod path_heard;
 #[cfg(verus_keep_ghost)]
 pub mod ld_thm;

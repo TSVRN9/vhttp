@@ -17,11 +17,13 @@ quic takes a Handshake packet only on the handshake's own path (`v_gate_spec`, `
 
 ## B6: what is missing, in order
 
-1. **quic.** `path_ev_ok`'s `Answered` names a frame of some packet of the datagram, processed or not. `paths_took` ties it to the packets processed, but only while the connection stays open, and never for the
-   handshake's path; the close that follows a bad frame is a datagram too. Needed: each `Answered` is a PATH_RESPONSE of a packet processed (`rx_log`), each `Validated` a Handshake packet processed on that path.
+1. **quic. Done.** `conn_took_logged` says that each validation a datagram adds to a path is by a packet processed in it (`path_by.rs`, `paths_by`), however the connection ended: a Handshake packet on
+   that path, or a PATH_RESPONSE with the data, on any. `lemma_validated_by` gives the packet's place in `rx_log`; `critic::lemma_datagram_validates_unasked_rejects` refuses a path validated by nothing.
 2. **quictls.** A relation of a call on the paths, with its cause: what `Recv` adds is at most the datagram's length and on its own path, and 1. over the log's `Got` entries. `conn_on` and `chals_same` say neither.
 3. **shell.** Two paths of a slot have different addresses (`path_of` does not say so; `path_for` returns the path that has the address first).
 4. **shell.** For each connection and path: what was received there is at most what the history gave its life from that address (`World::owner`), what was sent at least `bytes_to`, and a validated path's
    address `validated`. With `amp_ok` that is the clause at each `Sent`.
-5. **The statement.** `bytes_from` counts a datagram that `names` attributes: an ID already given when the clock was last read. The server counts each one its route table delivers, so also one to an ID
-   drawn in the turn and not yet told. Either is to be shown the same, or the clause said as RFC 9000 §8.1 has it ("datagrams that are uniquely attributed to a single connection").
+5. **The statement.** `bytes_from` is wrong for a lawful server: it leaves out datagrams to an ID the client retired and to one not yet told when the clock was last read. The connection counts both, as RFC 9000
+   §8.1 asks ("all of the payload bytes received in datagrams that are uniquely attributed to a single connection"): the table routes every ID issued, retired ones too (quic `cid_route.rs`), and none is ever
+   issued twice. It has to count what the table routes, no less and no more: `blocked` reads the same sum as an excuse. So: every ID drawn for the connection before the datagram came, and the client's first ID until
+   the turn after the first Handshake packet (`names_first`). The second needs phase-cl-quicens2, where that packet, and nothing else, takes the first ID out of the table.
