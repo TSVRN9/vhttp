@@ -345,7 +345,7 @@ proof fn lemma_unit_issued(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
             }
         }
     } else {
-        lemma_acts_silent(old, u, new, r.0);
+        lemma_unit_silent(old, u, new, r.0);
         let w1 = acts_next(old, u, new, r.0);
         assert(w2.ls.len() == w1.ls.len() && forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).acts == w1.ls[j].acts) by {
             reveal(led_next);

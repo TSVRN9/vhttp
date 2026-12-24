@@ -279,7 +279,7 @@ proof fn lemma_silent_shut(old: SpecServer, u: Unit, new: SpecServer, w: World)
 {
     hide(unit_ok);
     let w2 = acts_next(old, u, new, w);
-    crate::numbers::lemma_acts_silent(old, u, new, w);
+    crate::numbers::lemma_unit_silent(old, u, new, w);
     reveal(lives_shut);
     assert forall|j: int| 0 <= j < w2.ls.len() implies shut(sents((#[trigger] w2.ls[j]).acts)) by {
         lemma_shut_none(arbitrary());

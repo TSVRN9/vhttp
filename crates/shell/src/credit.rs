@@ -309,7 +309,22 @@ pub open spec fn sends_from(a: Seq<Act>, n: int) -> bool {
     forall|i: int| n <= i < a.len() ==> (#[trigger] a[i]) is Sent
 }
 
+/// One datagram sent: nothing received, and more sent.
+#[verifier::spinoff_prover]
+proof fn lemma_sends_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0,
+        a.last() is Sent,
+    ensures
+        frames_in(h, a) == frames_in(h, a.drop_last()),
+        tls(h, cfg, l, a) == tls(h, cfg, l, a.drop_last()),
+        frames_out(h, a.drop_last()).is_prefix_of(frames_out(h, a)),
+{
+    assert(frames_in(h, a) =~= frames_in(h, a.drop_last()));
+}
+
 /// Sending changes nothing of what was received, and only adds to what was sent.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sends_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, m: int)
     requires
         0 <= n <= m <= a.len(),
@@ -320,6 +335,9 @@ pub proof fn lemma_sends_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         frames_out(h, a.take(m)).is_prefix_of(frames_out(h, a)),
     decreases a.len(),
 {
+    hide(tls);
+    hide(frames_in);
+    hide(frames_out);
     if m == a.len() {
         assert(a.take(m) =~= a);
     } else {
@@ -334,7 +352,7 @@ pub proof fn lemma_sends_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         }
         lemma_sends_tail(h, cfg, l, q, n, m);
         assert(q.take(m) =~= a.take(m));
-        assert(frames_in(h, a) =~= frames_in(h, q));
+        lemma_sends_one(h, cfg, l, a);
     }
 }
 
@@ -608,7 +626,7 @@ proof fn lemma_quiet_within(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
         lives_within(h, cfg, led_next(old, u, new, p, r).0.ls),
 {
     let (ls, ls2) = (r.0.ls, led_next(old, u, new, p, r).0.ls);
-    lemma_acts_silent(old, u, new, r.0);
+    lemma_unit_silent(old, u, new, r.0);
     let w1 = acts_next(old, u, new, r.0);
     assert(ls2.len() == w1.ls.len() && forall|j: int| 0 <= j < ls2.len() ==> (#[trigger] ls2[j]).acts == w1.ls[j].acts) by {
         reveal(led_next);

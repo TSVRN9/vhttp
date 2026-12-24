@@ -571,8 +571,6 @@ proof fn lemma_unit_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }
     } else {
         lemma_unit_silent(old, u, new, w);
-        crate::h3_told::lemma_moved(old, u, new, w);
-        let m = moved_next(old, u, new, w);
         assert(none_sent(w.ls, ls)) by {
             assert forall|j: int| 0 <= j < ls.len() implies sents((#[trigger] ls[j]).acts) == if j < w.ls.len() {
                 sents(w.ls[j].acts)
@@ -580,7 +578,6 @@ proof fn lemma_unit_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
                 Seq::<Seq<SpecOutPacket>>::empty()
             } by {
                 assert(ls[j].acts == w2.ls[j].acts);
-                crate::h3_told::lemma_said_sents(m.ls[j], w2.ls[j]);
             }
         }
         lemma_quiet_sealed(h, cfg, w.ls, ls);

@@ -639,6 +639,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// `on_timeout`'s last step: the key phase's timer (RFC 9001 §6.5).
+    #[verifier::spinoff_prover]
     fn kp_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),

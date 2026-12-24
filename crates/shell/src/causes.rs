@@ -319,7 +319,7 @@ proof fn lemma_quiet_caused(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
 {
     reveal(step_of);
     let (ls, ls2) = (r.0.ls, led_next(old, u, new, p, r).0.ls);
-    lemma_acts_silent(old, u, new, r.0);
+    lemma_unit_silent(old, u, new, r.0);
     let w1 = acts_next(old, u, new, r.0);
     assert(ls2.len() == w1.ls.len() && forall|j: int| 0 <= j < ls2.len() ==> (#[trigger] ls2[j]).acts == w1.ls[j].acts) by {
         reveal(led_next);
