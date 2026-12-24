@@ -118,7 +118,7 @@ impl Connection {
             r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty(),
             r matches Some(c) ==> c.phase_spec() is Open,
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None,
-            r matches Some(c) ==> c.rx_log@.len() == 0,
+            conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
             // Each side has given its handshake connection ID and no other (RFC 9000 §5.1.1).
             r matches Some(c) ==> crate::rfc_conn::conn_cids_fresh(c.view_spec()),
             r matches Some(c) ==> crate::rfc_conn::levels_fresh(rxq_of(c.view_spec())),
@@ -289,7 +289,7 @@ impl Connection {
             r matches Some(c) ==> c.view_spec().rx_log.len() == 0 && crate::rfc_conn::conn_tied(c.view_spec()),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
             conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
-            conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }),
+            conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));
         match r {

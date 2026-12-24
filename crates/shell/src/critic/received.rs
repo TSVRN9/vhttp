@@ -29,8 +29,6 @@ pub proof fn lemma_story_hides_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k:
     requires
         0 <= k < y.run.len(),
         y.run[k].slots.contains_key(c),
-        // its `accept` logged a packet (else the account need not tell: docs/areas/cl-received.md, Left)
-        forall|b: int| #[trigger] made_at(y.run, b, k, c) ==> begun(y.run[b + 1].slots[c].q.log),
         forall|j: int| 0 <= j < y.ls.len() ==> count(raw(h, (#[trigger] y.ls[j]).acts)) < count(y.run[k].slots[c].q.log),
     ensures
         !accounted_by(h, cfg, y),
@@ -128,11 +126,38 @@ pub proof fn lemma_skipped_crypto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     reveal(acts_heard);
 }
 
+/// A life whose first packet went to another ID than the one it goes by, or was no Initial.
+pub proof fn lemma_first_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        l.acts.len() > 0,
+        l.acts[0] == (Act::Opened { at, off, gen, seen, p }) || exists|code: u64| l.acts[0] == (Act::Refused { at, off, gen, seen, p, code }),
+        p.dcid != l.odcid || !(p.kind is Initial),
+    ensures
+        !all_came(h, cfg, l),
+{
+    reveal(all_came);
+    if all_came(h, cfg, l) {
+        assert(came(h, cfg, l, l.acts.take(0), l.acts[0]));
+    }
+}
+
+/// A life that begins with no packet: the one its connection was accepted for is left out.
+pub proof fn lemma_first_left_out_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.acts.len() == 0 || !(l.acts[0] is Opened || l.acts[0] is Refused),
+    ensures
+        !all_came(h, cfg, l),
+{
+    reveal(all_came);
+    if all_came(h, cfg, l) {
+        assert(came(h, cfg, l, l.acts.take(0), l.acts[0]));
+    }
+}
+
 /// Our parameters name another ID than the one the client's first datagram went to, with no Retry.
 pub proof fn lemma_wrong_odcid_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         params_plain(cfg),
-        !unheard(l),
         l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused),
         !(token_in(h, cfg, born(l)) is Valid),
         rfc_transport_params(l.tp, false) matches Ok(t) ==> t.original_destination_connection_id != Some(l.odcid),

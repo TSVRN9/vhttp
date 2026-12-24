@@ -2248,6 +2248,9 @@ impl Connection {
         &&& exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_in(old,
             crate::protect::plains_view(packets@), took, crate::protect::error_view(error)) && (new.phase_spec() is Open ==> new.dgram_took(old, path,
             crate::protect::plains_view(packets@), took))
+            // Which they are: each the gate passes, up to the one that ends the connection, and no other (rfc_conn.rs).
+            && crate::rfc_conn::conn_took_logged(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@),
+            crate::protect::error_view(error), took)
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2942,6 +2945,9 @@ impl Connection {
         &&& exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_in(old,
             crate::protect::plains_view(packets@), took, crate::protect::error_view(error)) && (new.phase_spec() is Open ==> new.dgram_took(old, path,
             crate::protect::plains_view(packets@), took))
+            // Which they are: each the gate passes, up to the one that ends the connection, and no other (rfc_conn.rs).
+            && crate::rfc_conn::conn_took_logged(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@),
+            crate::protect::error_view(error), took)
     }
 }
 

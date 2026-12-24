@@ -1,0 +1,35 @@
+# cl-processed: when a packet of a datagram is processed
+
+quic said what holds of the packets it takes, never that it takes one. Now it says exactly which it takes, and the server's account begins every
+life with a packet its connection took or closed for. All of it is ghost: no proof found a packet wrongly dropped or taken.
+
+| Piece | State | Where |
+|---|---|---|
+| 1. Of each packet of a datagram, up to one that ends the connection: it is taken, or the connection closed for it, exactly when the gate (`v_gate_spec`) passes it in the state the packets before it left. The same run of marks gives the log its entries: `conn_took_logged`, an ensures of `conn_step_on_datagram` | proved | `quic/conn/frame_stop.rs` (`gate_moves`, `packet_runs`, `conn_marked`), `took.rs`, `rx.rs`, `rfc_conn.rs` |
+| 2. A new connection's gate passes the packet it was accepted for (`lemma_first_passes`), so its log begins with that packet (`first_entry`, in `born_logged` and `born_by`); every life is told whole, and its first act's packet names `l.odcid` (`begins`). `unheard`, `unheard_in` and `first_of` are gone | proved | `quic/api_spec/conn_paths.rs`, `pipe_step.rs`; `quictls/qsg/logrx.rs`; `shell/came.rs`, `exact.rs`, `outs.rs` |
+| 3. Row `mm-rec-acts`: an `Ack` event only of a packet that `took` marks, and the steps of a life's recovery history matched with the ACK frames of its `Opened` acts | open | below |
+| 4. The rest of `taken_rest`, and a reason for each packet that opens and is dropped | open | below |
+
+## Decisions
+
+- **The gate is judged in the state between packets**, which no caller sees. `gate_moves` says how each thing the gate reads moves over one packet
+  (packet numbers received, IDs of ours added and retired, keys discarded, path and responses owed), and `packet_runs` carries it, so the verdict is a fact
+  of the run that `on_datagram` ensures, not of the code's variables. `gate_follows` (cl-closejoin's landing) stays beside it: what the gate says of the next packet of a
+  long-header datagram, where `gate_moves` gives the state it is read from, for every kind.
+- **One `took` for the marks, what they did and the log** (`conn_took_logged` stands inside the same `exists|took|`): with an `exists` of its own, the log could be of
+  other packets than those that moved the connection. The states between packets are bound too: from `conn_counted` of the old connection, by `packet_runs`, to the new one
+  (docs/rca/2026-12-23-free-witness-closes.md).
+- **Marks in both directions.** A packet the gate passes and the log leaves out is refused, and so is one it drops and the log has
+  (`lemma_datagram_hides_packet_rejects`, `lemma_datagram_hides_second_rejects`, `lemma_datagram_invents_packet_rejects`).
+- **The first entry carries its kind and ID, not its offset**: that it is a packet of the datagram, and opens there, `acts_ok` has of every entry.
+- **What quiche, quinn and ngtcp2 do was not looked up**: nothing here changes what the server does.
+
+## Left
+
+- **Piece 3.** quic: `rx_ev_recorded` lets an `Ack(i, j)` event come from any packet `i`; it must be one that `took` marks, inside the same `exists`. quictls: compose
+  `all_heard` over the log's `Got` entries, as `recs_on` does. shell: with `recovered` and `conns_told`, match each `Named`, `Acked` and `Sample` step with an `Opened` act's ACK frame, both ways.
+- **Piece 4.** The three clauses of `taken_rest` (docs/areas/cl-received.md, Left). The reason of a drop is now in reach: a packet that `took` does not mark, before one that ends
+  the connection, is one the gate refused, so a clause of the account can name which conjunct of `gate_spec` it failed (RFC 9000 §5.2, §12.2, §13.1).
+  Until then a packet dropped as a duplicate (`is_duplicate_spec`) is in no log, and nothing over the run says that it was one (rows E4 and D2 of docs/master-theorem.md):
+  the clause must read the space's record at the drop, and say of an entry left out that its number was received before, or lies below what the record still holds.
+- Not done here because each is about as much work again as pieces 1 and 2: three crates' contracts for 3, and a new entry kind in the log for 4.

@@ -519,6 +519,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
             peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            local_adds(old(self).local_cids, final(self).local_cids),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); }
         if !self.complete {
@@ -544,6 +545,7 @@ impl Connection {
                 self.lc == old(self).lc,
                 self.clocks_kept(*old(self)),
                 self.local_cids.sent_spec() == old(self).local_cids.sent_spec(),
+                local_adds(old(self).local_cids, self.local_cids),
                 old(bud).n() >= c_issue_cids(),
                 old(bud).n() - bud.n() <= i * (1 + crate::cid::c_lc_issue()),
             decreases 4 - i,
@@ -554,12 +556,14 @@ impl Connection {
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
             let ghost l0 = self.cid_updates@;
             let ghost g0 = self.issued_g@;
+            let ghost lc0 = self.local_cids;
             proof { self.local_cids.lemma_wf(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
+                    lemma_local_adds(old(self).local_cids, lc0, self.local_cids);
                     assert(cids_only(self.cid_updates@));
                     assert(self.issued_g@[0] == g0[0]);
                     assert(self.cid_updates@.last()->Add_0@.len() == 8);
