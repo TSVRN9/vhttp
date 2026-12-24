@@ -2,7 +2,5 @@
 # rfcN#SECTION<TAB>K[,K..]: the K-th MUST duvet extracts from that section. `scripts/duvet.sh list` prints their text.
 # The file only shrinks: annotate the MUST, delete its number here and lower MAX_OPEN in tools/duvet_open.py.
 # A number here says nobody has annotated the MUST, not why: it may be proved and uncited, not bind a server, or be unproved.
-rfc9000#section-8.1.1	1
-rfc9000#section-8.1.4	1,4,5
 rfc9001#section-9.5	1,2
 rfc9110#section-10.1.1	5

@@ -24,7 +24,7 @@ merge would have given one commit that does not build until the end.)
 | `sent_within`, `credit_ok` (§4.1, §4.6 over the run, when each datagram was sent) | carried | `api_spec/credit.rs`: `credit_ok` in `conn_tied`, so in `conn_inv` of every connection; in place of `sent_within`, `streams_tied` says that each STREAM and RESET_STREAM frame of the log is counted (`ends_counted`); critics `lemma_past_credit_rejects`, `lemma_early_send_rejects`, `lemma_stream_past_credit_rejects` |
 | `resets_exact`, `same_code`, `sent_up_to` (§3.3, §4.5, §13.3, §19.4) | integration's | `h3s_resets::resets_ok`: `resets_final`, `resets_held`, `resets_sized`, `tops_held` over the log |
 | `unblocked` (§19.13) | dropped | no MUST stands behind it, and `frame_written` refuses STREAM_DATA_BLOCKED outright |
-| `acks_known`, `acks_after`, `conn_got_in` (§13.1, §13.2.5, §5.1.2) | carry | new. `conn_got_in` follows from `packet_runs` (`grew_by`), so `rx.rs` needs no clause of its own **(to do)** |
+| `acks_known`, `acks_after`, `conn_got_in` (§13.1, §13.2.5, §5.1.2, §19.16) | carried | `api_spec/acks.rs`: `conn_acks_told`, a clause of `poll_transmit`'s step, over the packets logged: an ACK names only processed packets, with the time since the largest came on the connection's clock, and a retirement is of an ID the client gave or told us to retire. What was received is tied to the log by `got_tied` in `conn_tied`, from `packet_runs`; critics `lemma_ack_unprocessed_rejects`, `lemma_ack_delay_rejects`, `lemma_retire_untold_rejects` |
 | `acks_told` (§13.2.1) | carried | a conjunct of `transmit_ok` (`v_transmit_ok`), so of `poll_transmit`'s step; critics `lemma_poll_forgets_ack_rejects`, `lemma_poll_lone_ack_rejects` |
 | `within_limits` (§4.1), a clause of the poll | dropped | `credit_ok` says it of every datagram of the log |
 | first DCID (§7.2) | carried | `v_dcid_unshared`: an Initial or Handshake packet goes to the client's first Source Connection ID. Its own source ID is integration's `packet_drawn` |
@@ -32,6 +32,8 @@ merge would have given one commit that does not build until the end.)
 | TLS's transport parameters at accept | integration's | `lemma_out_wf`, `QuicServerApi::lemma_wf` |
 | the wildcard address refused at boot | integration's | the source address is the path's (`route::Addr::local`) |
 | `closes.rs`, `closing*.rs`, `ended.rs` | integration's | older copies of cl-closes; cl-closejoin's landing stands |
+| Token quotes (§8.1.1, §8.1.4) | carried | at `retry_token`, `token_check` (quic p10a.rs) and `initial_ok` (shell theorem.rs), whose definitions integration had |
+| TLS quotes moved to the statement that says them | integration's | every sentence duvetquic quotes in crates/tls is quoted on integration, at its own statements |
 
 ## Bug fixes of duvetquic
 

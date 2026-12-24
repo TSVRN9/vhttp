@@ -421,6 +421,10 @@ pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
 //# In response to processing an Initial packet containing a token that
 //# was provided in a Retry packet, a server cannot send another Retry
 //# packet; it can only refuse the connection or permit it to proceed.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
+//# If the client IP address has changed, the
+//# server MUST adhere to the anti-amplification limit; see Section 8.
 /// `dispatch_ok`'s clause for a client Initial that matches no connection, decided by `initial_adm` before any
 /// connection is made: refused with nothing sent (the table full, or a token of ours that has expired or was sent to
 /// another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` or by the connection).
