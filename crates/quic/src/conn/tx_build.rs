@@ -2120,7 +2120,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_cols(),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        hide(Connection::pns_same);
         let ghost (s00, d00) = (*self, d@.packets);
         proof {
             self.lemma_tx_refl(now);
