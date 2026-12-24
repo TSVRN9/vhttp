@@ -10,12 +10,12 @@ use quic::frame::SpecFrame;
 
 verus! {
 
-/// From the `m`-th clock read to the `n`-th the connection has `d` to do, and nothing of a stream's bytes goes out meanwhile.
+/// From the `m`-th clock read to the `n`-th the connection has `d` to do, and none of the bytes it owes goes out meanwhile.
 pub open spec fn long_debt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty) -> bool {
     let c = clocks(h);
     &&& 0 <= m <= n < c.len()
     &&& forall|k: int| m <= k <= n ==> #[trigger] in_debt(h, cfg, ls[j], c[k], d)
-    &&& d is Stream || d is Crypto ==> !sent_between(ls[j], c[m], c[n])
+    &&& d is Stream || d is Crypto ==> !sent_between(h, cfg, ls[j], c[m], c[n])
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
@@ -68,6 +68,58 @@ pub proof fn lemma_never_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
         assert(owes_at(h, cfg, ls[j], clocks(h)[k], d));
     }
     lemma_excused_by_others_rejects(h, cfg, ls, j, m, n, d);
+}
+
+/// Act `i` sends no STREAM and no CRYPTO frame, if it sends at all: PINGs, credit, acknowledgements.
+pub open spec fn no_bytes(h: Seq<Ev>, l: Life, i: int) -> bool {
+    l.acts[i] matches Act::Sent { at, ps, .. } ==> forall|n: int| 0 <= n < frames_of(0, ev_peer(h[at]), ps).len() ==> !((
+    #[trigger] frames_of(0, ev_peer(h[at]), ps)[n]).f is Stream) && !(frames_of(0, ev_peer(h[at]), ps)[n].f is Crypto)
+}
+
+proof fn lemma_no_bytes_pay_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        no_bytes(h, l, i),
+    ensures
+        !sent_owed(h, cfg, l, i),
+{
+    hide(debt);
+}
+
+/// MM-94 (fixed): a server that is never idle owes a response (or its handshake flight) for ever, and sends a PING, an ACK or credit now
+/// and then: any datagram counted as progress. Only bytes that are owed do.
+pub proof fn lemma_pings_are_no_progress_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
+    requires
+        0 <= j < ls.len(),
+        d is Stream || d is Crypto,
+        0 <= m && n == m + stall_turns() * rounds(cfg, d) + 1 && n < clocks(h).len(),
+        forall|k: int| m <= k <= n ==> #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d),
+        forall|k: int, q: int| m <= k < n && #[trigger] clocks(h)[k] <= q < clocks(h)[k + 1] ==> !#[trigger] unlucky(h, ls, q),
+        forall|i: int| 0 <= i < ls[j].acts.len() ==> #[trigger] no_bytes(h, ls[j], i) || !(clocks(h)[m] < ls[j].acts[i]->Sent_at < clocks(h)[n]),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    lemma_all_count(h, cfg, ls, j, m, n, d);
+    assert forall|k: int| m <= k <= n implies #[trigger] in_debt(h, cfg, ls[j], clocks(h)[k], d) by {
+        assert(owes_at(h, cfg, ls[j], clocks(h)[k], d));
+    }
+    assert forall|i: int| 0 <= i < ls[j].acts.len() && #[trigger] sent_owed(h, cfg, ls[j], i) implies !(clocks(h)[m] < ls[j].acts[i]->Sent_at
+        < clocks(h)[n]) by {
+        assert(no_bytes(h, ls[j], i) || !(clocks(h)[m] < ls[j].acts[i]->Sent_at < clocks(h)[n]));
+        if no_bytes(h, ls[j], i) {
+            lemma_no_bytes_pay_none(h, cfg, ls[j], i);
+        }
+    }
+    lemma_excused_by_others_rejects(h, cfg, ls, j, m, n, d);
+}
+
+/// Nor do bytes that the client has already, or that wait in a packet not lost: what a frame pays must be owed still.
+pub proof fn lemma_same_bytes_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        l.acts[i] is Sent,
+        forall|n: int, d: Duty| #[trigger] pays(frames_of(0, ev_peer(h[l.acts[i]->Sent_at]), l.acts[i]->Sent_ps)[n], d) ==> !debt(h, cfg, l, l.acts.take(i), None, d),
+    ensures
+        !sent_owed(h, cfg, l, i),
+{
 }
 
 /// MM-75 (fixed), which was too strict: a client that sends the challenge `x` in every packet was one debt never paid. Each packet's

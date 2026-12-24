@@ -1,0 +1,15 @@
+# Clauses of the master statement that left room for a bad server (C6)
+
+Found by reading `master.rs` clause by clause against the RFCs as someone who wants to pass a bad server through (cl-witness). None was a
+bug of the server: each is a history that a wrong server could have and that the statement accepted.
+
+- **Defect**, by clause:
+  1. `moves` (MM-94): any datagram counted as progress. A server never idle that owes a response could send PINGs for ever (RFC 9000
+     §2.2, RFC 9110 §3.4 leave it owing the bytes). `sent_owed` counts only a STREAM or CRYPTO byte that is owed when it is sent.
+
+- **Escape**: the critic lemmas were written beside each clause, from the breach its author had in mind; no one listed the clauses against
+  the critics, and a history that is *accepted* leaves no trace in any gate.
+- **Class**: C6, a statement satisfied by more than it says.
+- **Catch**: a critic lemma per item, named in the text of each; and the table of docs/areas/cl-witness.md, which lists every clause with
+  the critic that refuses its breach, so that a clause without one is seen.
+- **Evidence**: each lemma fails to verify against the clause as it was (its premises are met by a history the old clause accepts).

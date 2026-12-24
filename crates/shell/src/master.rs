@@ -374,11 +374,11 @@ pub open spec fn rounds(cfg: SpecConfig, d: Duty) -> nat {
 /// E: from its `m`-th clock read to its `n`-th the connection has `d` to do. Then the turns in between in which it could have done it
 /// (`owes`: it could not have slept) are at most `stall_turns() * rounds(cfg, d)`, whatever the other connections do; turns
 /// whose random pool was no use do not count. Which of the bytes owed goes first is the server's to choose, so for those what
-/// is bounded is how long it sends nothing.
+/// is bounded is how long it sends none of them.
 pub open spec fn moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty) -> bool {
     let c = clocks(h);
     0 <= m <= n < c.len() && (forall|k: int| m <= k <= n ==> #[trigger] in_debt(h, cfg, ls[j], c[k], d)) && ((d is Stream || d is Crypto)
-        ==> !sent_between(ls[j], c[m], c[n])) ==> chances(h, cfg, ls, j, m, n, d) <= stall_turns() * rounds(cfg, d)
+        ==> !sent_between(h, cfg, ls[j], c[m], c[n])) ==> chances(h, cfg, ls, j, m, n, d) <= stall_turns() * rounds(cfg, d)
 }
 
 /// The turns `m` to `n - 1` in which the connection owes `d`, with a random pool of use.
@@ -401,9 +401,32 @@ pub open spec fn chances(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: 
     }
 }
 
-/// The connection sent a datagram between `h[x]` and `h[y]`.
-pub open spec fn sent_between(l: Life, x: int, y: int) -> bool {
-    exists|i: int| 0 <= i < l.acts.len() && ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } && x < at < y)
+/// The connection sent some of the STREAM or CRYPTO bytes it owed between `h[x]` and `h[y]`.
+pub open spec fn sent_between(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: int, y: int) -> bool {
+    exists|i: int| 0 <= i < l.acts.len() && #[trigger] sent_owed(h, cfg, l, i) && x < l.acts[i]->Sent_at < y
+}
+
+/// Act `i` sent a byte of a stream or of a level's CRYPTO data, or a stream's end, that the connection still owed. Any other datagram
+/// (a PING, an ACK, bytes the client has) brings what is owed no nearer.
+pub open spec fn sent_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int) -> bool {
+    l.acts[i] matches Act::Sent { at, ps, .. } && exists|n: int, d: Duty|
+        0 <= n < frames_of(0, ev_peer(h[at]), ps).len() && #[trigger] pays(frames_of(0, ev_peer(h[at]), ps)[n], d) && debt(
+            h,
+            cfg,
+            l,
+            l.acts.take(i),
+            None,
+            d,
+        )
+}
+
+/// The frame `x` carries the byte, or the end, that `d` is to send.
+pub open spec fn pays(x: Fr, d: Duty) -> bool {
+    match d {
+        Duty::Stream(id, o) => covers(x, id, o),
+        Duty::Crypto(k, o) => x.k == k && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len()),
+        _ => false,
+    }
 }
 
 /// The connection is there at the clock read `h[at]`, and has `d` to do.

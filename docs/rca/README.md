@@ -127,3 +127,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-second-probe.md`: three paths validated below 1200 bytes in one datagram, and the third never probed at 1200; `after_one_rtt` owes a due probe (C7).
 - `2026-12-22-boot-without-df.md`: a refused DF bit was recorded and the server ran on; `Server::boot` now returns no server without it (C7).
 - `2026-12-24-state-gone-in-turn.md`: the master theorem refused a lawful Stateless Reset for a connection that ended earlier in the turn, and a lawful Retry by IDs given later; its clause is now ensured of the server's own lives (C12).
+- `2026-12-24-clauses-that-left-room.md`: clauses of the master statement that a bad server could meet, found by the audit of cl-witness; each has a critic lemma (C6).
