@@ -94,9 +94,10 @@ impl DeepView for CertChain {
     }
 }
 
-/// The chains are private to tls (design §5.2 rule 1): code outside the crate gets a `ServerConfig` only from the
-/// verified `build_config` and `ServerConfig::new`, and the type invariant keeps `wf` on every value, so unverified code can neither build one
-/// that skips the checks nor change one after (TRUSTED.md's "the `chains` field is public" row ends here).
+/// The chains are private to tls (design §5.2 rule 1): code outside the crate gets a `ServerConfig` only from
+/// `ServerConfig::new`, whose `requires` asks for the tables `build_config` made of these very chains, and the type
+/// invariant keeps `wf` on every value, so no verified caller can build one that skips the checks, and nobody can change one
+/// after (TRUSTED.md's "the `chains` field is public" row ends here).
 pub struct ServerConfig {
     pub(crate) chains: Vec<CertChain>,
     pub(crate) tab: SchemeTable,
