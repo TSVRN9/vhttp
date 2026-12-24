@@ -58,3 +58,6 @@ added there is not caught (the RCA says so).
 
 Done: all of the first table but `accept`, whose file another session is changing. Not reached: see the RCA. Open: sc-wipe-accept,
 sc-wipe-take (how `build_config` moves the chains out).
+
+Checked: `prepush.sh -k` over byteq, crypto, loader, tls, quic and shell exits 0 (gates, tests, ct-check, five seeds, highest 6.87M:
+quic's `poll_frames_b`, untouched here). `ct-binary.sh` was red on the machine that built it, in lines the unchanged base has red there too.
