@@ -163,6 +163,31 @@ proof fn lemma_life_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World,
     reveal(from_source);
 }
 
+/// One step of a run.
+#[verifier::spinoff_prover]
+proof fn lemma_step_sourced(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, at: (int, int))
+    requires
+        unit_ok(old, u, new),
+        draws(u) ==> drew_at(old.hist, u, at),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> ids_differ(old.slots[c].q),
+        step_known(old, u, new, w, g),
+        grows(w.ls, g.ls),
+        sourced(old, w),
+        crate::drawn::slots_drawn(old),
+        old.hist.is_prefix_of(new.hist),
+    ensures
+        sourced(new, g),
+{
+    assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies conn_sourced(new.slots[c].q) by {
+        lemma_slot_sourced(old, u, new, w, g, at, c);
+    }
+    assert forall|j: int| 0 <= j < g.ls.len() implies from_source(#[trigger] g.ls[j]) by {
+        lemma_life_sourced(old, u, new, w, g, j);
+    }
+    reveal(sourced);
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_sourced_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -178,18 +203,23 @@ pub proof fn lemma_sourced_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     } else {
         let i = k - 1;
         lemma_sourced_upto(h, cfg, run, units, i);
-        lemma_led_step(h, cfg, run, units, i);
-        lemma_step_known(h, cfg, run, units, i);
-        let (old, u, new) = (run[i], units[i], run[k]);
-        let (w, g) = (led_of(run, units, i).0, led_of(run, units, k).0);
-        assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies conn_sourced(new.slots[c].q) by {
-            lemma_slot_sourced(old, u, new, w, g, place_of(run, units, i), c);
-        }
-        assert forall|j: int| 0 <= j < g.ls.len() implies from_source(#[trigger] g.ls[j]) by {
-            lemma_life_sourced(old, u, new, w, g, j);
-        }
-        reveal(sourced);
+        lemma_unit_sourced(h, cfg, run, units, i);
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_unit_sourced(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        sourced(run[i], led_of(run, units, i).0),
+    ensures
+        sourced(run[i + 1], led_of(run, units, i + 1).0),
+{
+    hide(server_ok_run);
+    lemma_led_step(h, cfg, run, units, i);
+    lemma_step_known(h, cfg, run, units, i);
+    lemma_step_sourced(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, place_of(run, units, i));
 }
 
 /// C4 of every life of a run.
