@@ -47,6 +47,8 @@ use ctmir::sem_eff::target;
 use ctmir::sem_eff_run::step;
 #[cfg(verus_keep_ghost)]
 use crate::ef_bare::*;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_ev::has_prov;
 use vstd::prelude::*;
 
 verus! {
@@ -131,11 +133,16 @@ pub open spec fn told(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u64, u8>) -> b
     &&& forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) ==> (target(v.mem, p, 0) matches Some((id, d)) && shows_at(v, id, d, nu[(v.mem, p)], mm))
 }
 
+/// `h` is what `mm` has from `a` on, where byte `d` of `o` lies, as far as bytes of pointers are there: for no other does a read take a number.
+pub open spec fn shown(o: Obj, d: nat, h: Seq<u8>, mm: Map<u64, u8>, a: int) -> bool {
+    forall|i: int| 0 <= i < o.size - d && d + i < o.bytes.len() && has_prov(o.bytes[d + i]) ==> #[trigger] h[i] == mm[wrap(a + i)]
+}
+
 /// `h` is what the machine has from byte `d` of object `id` on, if it has the object.
 pub open spec fn shows_at(v: Vw, id: nat, d: nat, h: Seq<u8>, mm: Map<u64, u8>) -> bool {
-    let n = (v.mem.objs[id as int].size - d) as nat;
-    &&& seen(v.mem, v.l, id) ==> h == bytes_at(mm, (v.l.at)(id)->Some_0 + d, n)
-    &&& forall|a: nat| #[trigger] v.kn.copy.contains((id, a)) ==> h == bytes_at(mm, a + d, n)
+    let o = v.mem.objs[id as int];
+    &&& seen(v.mem, v.l, id) ==> shown(o, d, h, mm, (v.l.at)(id)->Some_0 as int + d)
+    &&& forall|a: nat| #[trigger] v.kn.copy.contains((id, a)) ==> shown(o, d, h, mm, a as int + d)
 }
 
 /// All copies of a read-only global have the same bytes. A read may take the provenance of a pointer in one, and MIR has one number for it, whichever copy the machine reads.
@@ -148,10 +155,10 @@ pub open spec fn twins(kn: Known, mem: Mem, mm: Map<u64, u8>) -> bool {
 #[verifier::opaque]
 pub open spec fn told_own(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, ns: Seq<Node>, q: Rho, obs: Seq<Ob>) -> bool {
     forall|p: PV, i: int| #![trigger nu.contains_key((v.mem, p)), v.ob[i]] nu.contains_key((v.mem, p)) && 0 <= i < obs.len() && obs[i].live
-        ==> (target(v.mem, p, 0) matches Some((id, d)) ==> (id == v.ob[i] ==> tells(ns, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d), 0)))
+        ==> (target(v.mem, p, 0) matches Some((id, d)) ==> (id == v.ob[i] ==> tells(ns, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d, spots_of(q, obs)), 0)))
 }
 
-pub open spec fn bytes_at(mm: Map<u64, u8>, a: nat, n: nat) -> Seq<u8> { Seq::new(n, |i: int| mm[wrap(a + i)]) }
+
 
 /// The bytes that the machine's code may read and write are those that its caller lets it: `tv_sym::pin`, which a term for a load asks for.
 #[verifier::opaque]
@@ -202,15 +209,15 @@ pub proof fn lemma_pk_ext(a: Arena, b: Arena, v: Vw, q: Rho, k: PK, p: ctmir::se
     match k { PK::Word(t) => lemma_ext_val(a, b, q, t), PK::Own { off, .. } => lemma_ext_val(a, b, q, off) }
 }
 
-proof fn lemma_fr_ext(a: Arena, b: Arena, v: Vw, q: Rho, s: SFr, f: EFr)
+pub proof fn lemma_fr_ext(a: Arena, b: Arena, v: Vw, q: Rho, s: SFr, f: EFr)
     requires ext(a, b), fr_in(a.ns@, s),
     ensures fr_in(b.ns@, s), fr_ok(v, b.ns@, q, s, f) == fr_ok(v, a.ns@, q, s, f),
 {
-    assert forall|i: int| 0 <= i < s.locs@.len() implies ((#[trigger] s.locs@[i]) matches LK::Pub(t) ==> t < b.ns@.len() && val(b.ns@, q, t) == val(a.ns@, q, t)) by {
-        if let LK::Pub(t) = s.locs@[i] { lemma_ext_val(a, b, q, t); }
+    assert forall|i: int| 0 <= i < s.locs@.len() implies ((#[trigger] s.locs@[i]) matches LK::Pub(t, _) ==> t < b.ns@.len() && val(b.ns@, q, t) == val(a.ns@, q, t)) by {
+        if let LK::Pub(t, _) = s.locs@[i] { lemma_ext_val(a, b, q, t); }
     }
     assert forall|i: int, id: nat| 0 <= i < s.locs@.len() implies loc_ok(v, b.ns@, q, #[trigger] s.locs@[i], id) == #[trigger] loc_ok(v, a.ns@, q, s.locs@[i], id) by {
-        if let LK::Pub(t) = s.locs@[i] { lemma_ext_val(a, b, q, t); }
+        if let LK::Pub(t, _) = s.locs@[i] { lemma_ext_val(a, b, q, t); }
     }
     if let Some(d) = s.dest {
         assert(pl_in(a.ns@, d));

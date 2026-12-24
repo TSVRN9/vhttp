@@ -208,7 +208,7 @@ proof fn lemma_holds1_ext(a: Arena, b: Arena, q: Rho, c: Ck, f: spec_fn(int) -> 
     if let Some(t) = term_of(c) { assert(val(b.ns@, q, t) == val(a.ns@, q, t)); }
 }
 
-fn log_all(a: &mut Arena, log: &mut Vec<Wr>, x: usize, cs: &Vec<Ck>, from: usize, o: usize) -> (r: bool)
+pub fn log_all(a: &mut Arena, log: &mut Vec<Wr>, x: usize, cs: &Vec<Ck>, from: usize, o: usize) -> (r: bool)
     requires old(a).wf(), old(a).has(x), cks_in(old(a).ns@, cs@), log_in(old(a).ns@, old(log)@), from <= cs@.len(),
     ensures final(a).wf(), ext(*old(a), *final(a)), r ==> log_in(final(a).ns@, final(log)@) && logged(old(a).ns@, final(a).ns@, cs@.skip(from as int), old(log)@, final(log)@, x, o as nat),
     decreases cs@.len() - from,
@@ -286,7 +286,7 @@ proof fn lemma_bytes_word(v: Vw, ns: Seq<Node>, q: Rho, c: Ck, t: usize, b: Seq<
 }
 
 /// Each byte of a value that the machine's memory holds as `cs`, byte `o` on, in an object with the bytes `u`.
-proof fn lemma_bytes(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, o: nat, u: Seq<AB>, ph: nat, d: nat, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, i: int)
+pub proof fn lemma_bytes(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, o: nat, u: Seq<AB>, ph: nat, d: nat, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, i: int)
     requires
         o <= bs.len(), cks_ok(v, ns, q, cs, bs.skip(o as int)), holds(ns, q, cs, g, o as int), even(cs, o), (ph + d) % 8 == 0 || forall|k: int| 0 <= k < cs.len() ==> !((#[trigger] cs[k]).k is Word),
         d + bs.len() <= u.len(), forall|k: int| 0 <= k < bs.len() ==> #[trigger] u[d + k] == bs[k], forall|k: int| 0 <= k < bs.len() ==> #[trigger] g(k) == f(d + k), o <= i < bs.len(),
@@ -372,7 +372,7 @@ proof fn lemma_seen_put(v: Vw, ns: Seq<Node>, q: Rho, s: MState, t: MState, p: P
     thm_store(v.kn, v.mem, v.l, s, t, strict, p, bs, al, x as nat);
 }
 
-proof fn lemma_total(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>)
+pub proof fn lemma_total(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>)
     requires cks_ok(v, ns, q, cs, bs),
     ensures total(cs) == bs.len(),
     decreases cs.len(),
@@ -396,7 +396,7 @@ proof fn lemma_own_eq(s: MState, t: MState, hp: u64, a: int)
     }
 }
 
-fn evens(cs: &Vec<Ck>, from: usize, o: usize) -> (r: bool)
+pub fn evens(cs: &Vec<Ck>, from: usize, o: usize) -> (r: bool)
     requires from <= cs@.len(),
     ensures r ==> even(cs@.skip(from as int), o as nat),
     decreases cs@.len() - from,
@@ -409,7 +409,7 @@ fn evens(cs: &Vec<Ck>, from: usize, o: usize) -> (r: bool)
     evens(cs, from + 1, o + c.n)
 }
 
-fn no_word(cs: &Vec<Ck>) -> (r: bool)
+pub fn no_word(cs: &Vec<Ck>) -> (r: bool)
     ensures r ==> forall|k: int| 0 <= k < cs@.len() ==> !((#[trigger] cs@[k]).k is Word),
 {
     let mut i: usize = 0;

@@ -220,7 +220,7 @@ proof fn lemma_told_left(v: Vw, m1: Mem, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u6
     }
 }
 
-proof fn lemma_loc_in(stk: Seq<EFr>, i: int) -> (r: (int, int))
+pub proof fn lemma_loc_in(stk: Seq<EFr>, i: int) -> (r: (int, int))
     requires 0 <= i < locs_of(stk).len(),
     ensures 0 <= r.0 < stk.len(), 0 <= r.1 < stk[r.0].locs.len(), stk[r.0].locs[r.1] == locs_of(stk)[i],
     decreases stk.len(),
@@ -730,7 +730,7 @@ proof fn lemma_fr_vals(v: Vw, ns: Seq<Node>, q: Rho, q2: Rho, a: SFr, f: EFr)
 {
     assert forall|i: int| 0 <= i < f.locs.len() implies loc_ok(v, ns, q2, #[trigger] a.locs@[i], f.locs[i]) by {
         assert(loc_ok(v, ns, q, a.locs@[i], f.locs[i]));
-        if let LK::Pub(t) = a.locs@[i] { assert(val(ns, q2, t) == val(ns, q, t)); }
+        if let LK::Pub(t, _) = a.locs@[i] { assert(val(ns, q2, t) == val(ns, q, t)); }
     }
     if !a.out { if let (Some(d), Some(p)) = (a.dest, f.dest) { lemma_pl_vals(v, ns, q, q2, d, p); } }
 }

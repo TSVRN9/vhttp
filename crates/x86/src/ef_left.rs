@@ -578,11 +578,31 @@ proof fn lemma_gprs_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, ne
 
 // ---- MIR ----
 
+/// Every object is where it was, and a private one as it was.
+pub open spec fn same_all(v: Vw, v1: Vw) -> bool {
+    forall|k: nat| k < v.mem.objs.len() ==> #[trigger] (v1.l.at)(k) == (v.l.at)(k) && still(v.mem.objs[k as int], v1.mem.objs[k as int]) && ((v.l.at)(k) is None ==> v1.mem.objs[k as int] == v.mem.objs[k as int])
+}
+
+pub open spec fn still(o: ctmir::sem_eff::Obj, u: ctmir::sem_eff::Obj) -> bool { u.addr == o.addr && u.size == o.size && u.kind == o.kind && (u.live ==> o.live) }
+
+proof fn lemma_all_same(v: Vw, v1: Vw)
+    requires stays(v.mem, v.l, v1.mem, v1.l),
+    ensures same_all(v, v1),
+{
+    reveal(older);
+    assert forall|k: nat| k < v.mem.objs.len() implies #[trigger] (v1.l.at)(k) == (v.l.at)(k) && still(v.mem.objs[k as int], v1.mem.objs[k as int]) && ((v.l.at)(k) is None ==> v1.mem.objs[k as int] == v.mem.objs[k as int]) by {
+        let i = k as int;
+        assert((v1.l.at)(k) == (v.l.at)(k));
+        assert(v.mem.objs[i] == v.mem.objs[k as int]);
+        assert(aged(v.mem.objs[k as int], v1.mem.objs[k as int], v.mem.log.len() == v1.mem.log.len()));
+    }
+}
+
 /// An activation of MIR in the new memory.
 proof fn lemma_fr_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, s: SFr, f: EFr)
     requires
         fr_ok(v, ns, q, s, f), v1.kn == v.kn, v1.ob == v.ob, ptrs_kept(v.kn, v.mem, v.l, v1.mem, v1.l), v.mem.objs.len() <= v1.mem.objs.len(),
-        forall|k: nat| k < v.mem.objs.len() ==> #[trigger] (v1.l.at)(k) == (v.l.at)(k) && v1.mem.objs[k as int].addr == v.mem.objs[k as int].addr && v1.mem.objs[k as int].kind == v.mem.objs[k as int].kind && (v1.mem.objs[k as int].live ==> v.mem.objs[k as int].live),
+        same_all(v, v1),
     ensures fr_ok(v1, ns, q, s, f),
 {
     hide(ptr_rep);
@@ -673,12 +693,7 @@ proof fn lemma_mir_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
     let ps = same_ids(c0.st.obs@.len());
     assert(vals_same(n1, b1.q, q3)) by { assert forall|i: usize| #[trigger] val(n1, b1.q, i) == val(n1, q3, i) by { lemma_plain(n1, b1.q, q3, i); } }
     assert(v_next(v1, ps) == v1) by { assert(v_next(v1, ps).ob =~= v1.ob) by { assert(v.ob.len() == c0.st.obs@.len()); assert(forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < c0.st.obs@.len()); } }
-    assert(forall|j: nat| j < v.mem.objs.len() ==> #[trigger] (v1.l.at)(j) == (v.l.at)(j) && v1.mem.objs[j as int].addr == v.mem.objs[j as int].addr && v1.mem.objs[j as int].kind == v.mem.objs[j as int].kind && (v1.mem.objs[j as int].live ==> v.mem.objs[j as int].live)
-        && ((v.l.at)(j) is None ==> v1.mem.objs[j as int] == v.mem.objs[j as int])) by {
-        reveal(older);
-        assert forall|j: nat| j < v.mem.objs.len() implies #[trigger] (v1.l.at)(j) == (v.l.at)(j) && v1.mem.objs[j as int].addr == v.mem.objs[j as int].addr && v1.mem.objs[j as int].kind == v.mem.objs[j as int].kind && (v1.mem.objs[j as int].live ==> v.mem.objs[j as int].live)
-            && ((v.l.at)(j) is None ==> v1.mem.objs[j as int] == v.mem.objs[j as int]) by { assert(aged(v.mem.objs[j as int], v1.mem.objs[j as int], v.mem.log.len() == v1.mem.log.len())); }
-    }
+    lemma_all_same(v, v1);
     lemma_obs_view(v, v1, n0, b.q, c0.st.obs@);
     lemma_obs_next(v1, ps, n1, b1.q, q3, c1.st, n0, b.q, c0.st);
     assert(told_own(v1, p1.ch.nu, n0, b.q, c0.st.obs@)) by {

@@ -160,10 +160,10 @@ fn fr_x(n: usize, f: &SFr, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
 {
     let mut k: usize = 0;
     while k < f.locs.len()
-        invariant k <= f.locs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> ((#[trigger] f.locs@[i]) matches LK::Pub(t) ==> t < ns.len()),
+        invariant k <= f.locs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> ((#[trigger] f.locs@[i]) matches LK::Pub(t, _) ==> t < ns.len()),
         decreases f.locs.len() - k,
     {
-        if let LK::Pub(t) = f.locs[k] { if t >= n { return false; } }
+        if let LK::Pub(t, _) = f.locs[k] { if t >= n { return false; } }
         k += 1;
     }
     match &f.dest { Some(p) => pl_x(n, p, Ghost(ns)), None => true }

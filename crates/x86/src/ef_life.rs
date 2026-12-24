@@ -66,7 +66,7 @@ pub open spec fn same_shape(o: Obj, u: Obj) -> bool { u.addr == o.addr && u.size
 
 /// `r` has the live objects of `s` that it has with their chunks.
 #[verifier::opaque]
-pub open spec fn obs_less(s: Seq<Ob>, r: Seq<Ob>) -> bool { r.len() == s.len() && forall|i: int| 0 <= i < r.len() ==> ((#[trigger] r[i]).live ==> s[i].live && r[i].cs@ == s[i].cs@) }
+pub open spec fn obs_less(s: Seq<Ob>, r: Seq<Ob>) -> bool { r.len() == s.len() && forall|i: int| 0 <= i < r.len() ==> (#[trigger] r[i]).pos == s[i].pos && (r[i].live ==> s[i].live && r[i].cs@ == s[i].cs@) }
 
 /// **The relation of a piece in the memory after.**
 pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p: Pt, ch1: Ch, c2: Cfg)
@@ -183,7 +183,7 @@ pub proof fn lemma_not_rest(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, n: int)
     assert(loc_ok(v, ns, b.q, st.frs@[k].locs@[n], id));
     if v.mem.objs[id as int].live && b.rest.contains(id) {
         assert(private(v.mem, v.l, id) && !v.ob.contains(id));
-        match st.frs@[k].locs@[n] { LK::Priv(o) => { assert(v.ob[o as int] == id); }, LK::Pub(t) => { assert((v.l.at)(id) is Some); } }
+        match st.frs@[k].locs@[n] { LK::Priv(o) => { assert(v.ob[o as int] == id); }, LK::Pub(t, _) => { assert((v.l.at)(id) is Some); } }
     }
 }
 
@@ -233,7 +233,7 @@ proof fn lemma_anew_in(ns: Seq<Node>, st: SSt, r: SSt, n: usize, z: usize, al: u
         assert(fr_in(ns, st.frs@[i]));
         if i < w { assert(r.frs@.drop_last()[i] == st.frs@.drop_last()[i]); } else {
             let (a, g) = (st.frs@[w], r.frs@[w]);
-            assert forall|l: int| 0 <= l < g.locs@.len() implies ((#[trigger] g.locs@[l]) matches LK::Pub(t) ==> t < ns.len()) by { if l != n { assert(g.locs@[l] == a.locs@[l]); } }
+            assert forall|l: int| 0 <= l < g.locs@.len() implies ((#[trigger] g.locs@[l]) matches LK::Pub(t, _) ==> t < ns.len()) by { if l != n { assert(g.locs@[l] == a.locs@[l]); } }
         }
     }
     assert forall|i: int| 0 <= i < r.obs@.len() implies cks_in(ns, (#[trigger] r.obs@[i]).cs@) by {

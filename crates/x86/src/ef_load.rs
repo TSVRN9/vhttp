@@ -45,17 +45,21 @@ use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::{x_szal, Cx};
 #[cfg(verus_keep_ghost)]
 use crate::ef_bare::*;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff::target;
 use vstd::prelude::*;
 
 verus! {
 
-/// The numbers `f` for a read of `n` bytes at `p` are the bytes that the machine has at `x`.
-pub open spec fn shows(f: Nums, mem: Mem, p: PV, s: MState, x: u64, n: nat) -> bool { forall|i: int| 0 <= i < n ==> #[trigger] f(mem, p)[i] == s.mem[wrap(x + i)] }
+/// The numbers `f` for a read of `n` bytes at `p` are the bytes that the machine has at `x`, where bytes of pointers are.
+pub open spec fn shows(f: Nums, mem: Mem, p: PV, s: MState, x: u64, n: nat) -> bool {
+    target(mem, p, n) matches Some((id, d)) ==> forall|i: int| 0 <= i < n && has_prov(mem.objs[id as int].bytes[d + i]) ==> #[trigger] f(mem, p)[i] == s.mem[wrap(x + i)]
+}
 
 /// Bytes read are represented if those in memory are.
 pub proof fn lemma_read_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, rd: spec_fn(int) -> u8, ns: Seq<u8>, y: Seq<AB>)
     requires
-        bytes_rep(kn, mem, l, bs, ph, rd), y.len() == bs.len(), forall|i: int| 0 <= i < bs.len() ==> #[trigger] ns[i] == rd(i),
+        bytes_rep(kn, mem, l, bs, ph, rd), y.len() == bs.len(), forall|i: int| 0 <= i < bs.len() && has_prov(bs[i]) ==> #[trigger] ns[i] == rd(i),
         forall|i: int| 0 <= i < bs.len() ==> read1(bs[i], ns[i], #[trigger] y[i]),
     ensures bytes_rep(kn, mem, l, y, ph, rd),
 {
@@ -88,6 +92,8 @@ pub proof fn thm_read(kn: Known, l: Lie, s: MState, m: MirCrate, e: EEnv, mem: M
     let (n, al) = szal(m, pl.ty)->Some_0;
     thm_get(m, e, mem, pl);
     thm_load(kn, mem, l, s, e.strict, pl.p, n, al, x as nat);
+    let (id, d) = target(mem, pl.p, n)->Some_0;
+    assert(load(e.strict, mem, pl.p, n, al)->Ok_0 =~= mem.objs[id as int].bytes.subrange(d as int, d as int + n));
     lemma_read_rep(kn, mem, l, load(e.strict, mem, pl.p, n, al)->Ok_0, pl.p.addr, mem_rd(s.mem, x as int), (e.num->Some_0)(mem, pl.p), get(m, e, mem, pl)->Ok_0.bs);
 }
 

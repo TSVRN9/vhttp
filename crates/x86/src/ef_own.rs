@@ -48,7 +48,7 @@ pub open spec fn reads(m: MirCrate, t: Ty, g: nat, np: bool, bs: Seq<AB>, h: Seq
 /// One chunk after the read, from byte `o` on.
 proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np: bool, bs: Seq<AB>, h: Seq<u8>, y: Seq<AB>, o: nat, c: Ck, d: Ck)
     requires
-        reads(m, t, g, np, bs, h, y), o + c.n <= bs.len(), ck_ok(v, ns, q, c, bs.subrange(o as int, (o + c.n) as int)), word_told(ns, q, c, mask(bs, h, 0), o as int), d.n == c.n,
+        reads(m, t, g, np, bs, h, y), o + c.n <= bs.len(), ck_ok(v, ns, q, c, bs.subrange(o as int, (o + c.n) as int)), word_told(ns, q, c, mask(bs, h, 0, seq![]), o as int), d.n == c.n,
         match c.k { CK::Un => d.k is Un, CK::Int(_) => d.k == c.k, CK::Word(w) => d.k == if np { CK::Int(w) } else { c.k }, CK::Own { .. } => d.k == c.k && keeps(m, t, o, true, g), CK::Nil(_) => d.k == c.k, CK::Any => d.k is Any },
     ensures ck_ok(v, ns, q, d, y.subrange(o as int, (o + c.n) as int)),
 {
@@ -66,7 +66,7 @@ proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np:
             let k = Seq::new(8, |i: int| rd(i));
             assert forall|i: int| 0 <= i < 8 implies read1(b[i], k[i], #[trigger] z[i]) by {
                 assert(read1(b[i], h[o + i], z[i]));
-                if has_prov(b[i]) { assert(mask(bs, h, 0)(o + i) == Some(h[o + i])); }
+                if has_prov(b[i]) { assert((mask(bs, h, 0, seq![]).f)(o + i) == Some(h[o + i])); }
             }
             lemma_read_rep(v.kn, v.mem, v.l, b, 0, rd, k, z);
             if np {
@@ -95,7 +95,7 @@ proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np:
 /// The chunks `ds` are `cs`, those of the value from byte `o` on, after the read.
 pub open spec fn retyped(m: MirCrate, t: Ty, g: nat, np: bool, cs: Seq<Ck>, ds: Seq<Ck>, o: nat) -> bool {
     forall|v: Vw, ns: Seq<Node>, q: Rho, bs: Seq<AB>, h: Seq<u8>, y: Seq<AB>| #![trigger cks_ok(v, ns, q, cs, bs.skip(o as int)), reads(m, t, g, np, bs, h, y)]
-        o <= bs.len() && cks_ok(v, ns, q, cs, bs.skip(o as int)) && tells(ns, q, cs, mask(bs, h, 0), o as int) && reads(m, t, g, np, bs, h, y)
+        o <= bs.len() && cks_ok(v, ns, q, cs, bs.skip(o as int)) && tells(ns, q, cs, mask(bs, h, 0, seq![]), o as int) && reads(m, t, g, np, bs, h, y)
             ==> cks_ok(v, ns, q, ds, y.skip(o as int))
 }
 
@@ -112,7 +112,7 @@ proof fn lemma_retyped(m: MirCrate, t: Ty, g: nat, np: bool, cs: Seq<Ck>, d: Ck,
     let (c, n, e) = (cs[0], cs[0].n as int, seq![d] + ds);
     assert(e.drop_first() =~= ds);
     assert forall|v: Vw, ns: Seq<Node>, q: Rho, bs: Seq<AB>, h: Seq<u8>, y: Seq<AB>| #![trigger cks_ok(v, ns, q, cs, bs.skip(o as int)), reads(m, t, g, np, bs, h, y)]
-        o <= bs.len() && cks_ok(v, ns, q, cs, bs.skip(o as int)) && tells(ns, q, cs, mask(bs, h, 0), o as int) && reads(m, t, g, np, bs, h, y)
+        o <= bs.len() && cks_ok(v, ns, q, cs, bs.skip(o as int)) && tells(ns, q, cs, mask(bs, h, 0, seq![]), o as int) && reads(m, t, g, np, bs, h, y)
             implies cks_ok(v, ns, q, e, y.skip(o as int)) by {
         assert(y.len() == bs.len()) by { reveal(reads); }
         assert(bs.skip(o as int).take(n) =~= bs.subrange(o as int, o + n));
@@ -157,18 +157,18 @@ fn retype(c: &Cx, t: Ty, np: bool, cs: &Vec<Ck>, from: usize, o: usize) -> (r: O
 }
 
 /// **The numbers of the words themselves do.**
-pub proof fn lemma_chosen(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, d: nat)
+pub proof fn lemma_chosen(v: Vw, ns: Seq<Node>, q: Rho, pl: Seq<u64>, cs: Seq<Ck>, bs: Seq<AB>, d: nat)
     requires cks_ok(v, ns, q, cs, bs), d <= bs.len(),
-    ensures tells(ns, q, cs, mask(bs, word_nums(ns, q, cs).skip(d as int), d), 0),
+    ensures tells(ns, q, cs, mask(bs, word_nums(ns, q, pl, cs).skip(d as int), d, pl), 0),
 {
-    let w = word_nums(ns, q, cs);
-    lemma_words8(v, ns, q, cs, bs);
-    assert forall|i: int| 0 <= i < w.len() implies ((#[trigger] mask(bs, w.skip(d as int), d)(0 + i)) matches Some(x) ==> x == w[i]) by {}
-    lemma_word_nums(ns, q, cs, mask(bs, w.skip(d as int), d), 0);
+    let w = word_nums(ns, q, pl, cs);
+    lemma_words8(v, ns, q, pl, cs, bs);
+    assert forall|i: int| 0 <= i < w.len() implies ((#[trigger] (mask(bs, w.skip(d as int), d, pl).f)(0 + i)) matches Some(x) ==> x == w[i]) by {}
+    lemma_word_nums(ns, q, pl, cs, mask(bs, w.skip(d as int), d, pl), 0);
 }
 
 /// The numbers `f` for a read at `p`, `off` bytes into a private object with the chunks `cs`, are the bytes of the words there.
-pub open spec fn shows_own(f: spec_fn(Mem, PV) -> Seq<u8>, mem: Mem, p: PV, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, off: nat) -> bool { tells(ns, q, cs, mask(bs, f(mem, p), off), 0) }
+pub open spec fn shows_own(f: spec_fn(Mem, PV) -> Seq<u8>, mem: Mem, p: PV, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, off: nat) -> bool { tells(ns, q, cs, mask(bs, f(mem, p), off, seq![]), 0) }
 
 /// **`sem_eff_ev::get` at `off` (a term) in private object `ob`**, of type `t`: the chunks of the value.
 pub fn read_own(a: &mut Arena, c: &Cx, obs: &Vec<Ob>, ob: usize, off: usize, t: Ty) -> (r: Option<Vec<Ck>>)
@@ -232,23 +232,23 @@ proof fn lemma_read_own(v: Vw, q: Rho, m: MirCrate, e: EEnv, p: Pl, n0: Seq<Node
     assert forall|i: nat| #[trigger] keeps(m, p.ty, i, true, g) && ptr8(bs, i) implies same8(bs, y, i) by { thm_keeps(m, e, v.mem, p, i, true, g); }
     assert(reads(m, p.ty, g, np, bs, h, y));
     let b = v.mem.objs[v.ob[ob as int] as int].bytes;
-    let (g0, g1) = (mask(b, h, d as nat), mask(bs, h, 0));
+    let (g0, g1) = (mask(b, h, d as nat, seq![]), mask(bs, h, 0, seq![]));
     assert(tells(ns, q, cs, g0, 0 + d));
-    assert forall|i: int| 0 <= i < bs.len() implies ((#[trigger] g1(0 + i)) is Some ==> g1(0 + i) == g0(d + i)) by { assert(bs[i] == b[d + i]); }
+    assert forall|i: int| 0 <= i < bs.len() implies ((#[trigger] (g1.f)(0 + i)) is Some ==> (g1.f)(0 + i) == (g0.f)(d + i)) by { assert(bs[i] == b[d + i]); }
     lemma_tells_part(v, ns, q, cs, bs, g0, d, g1, 0);
     assert(bs.skip(0) =~= bs && y.skip(0) =~= y);
 }
 
 /// A word has 8 bytes, and there are as many numbers as bytes.
-proof fn lemma_words8(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>)
+proof fn lemma_words8(v: Vw, ns: Seq<Node>, q: Rho, pl: Seq<u64>, cs: Seq<Ck>, bs: Seq<AB>)
     requires cks_ok(v, ns, q, cs, bs),
-    ensures forall|i: int| 0 <= i < cs.len() ==> ((#[trigger] cs[i]).k is Word ==> cs[i].n == 8), word_nums(ns, q, cs).len() == bs.len(),
+    ensures forall|i: int| 0 <= i < cs.len() ==> ((#[trigger] cs[i]).k is Word || cs[i].k is Own ==> cs[i].n == 8), word_nums(ns, q, pl, cs).len() == bs.len(),
     decreases cs.len(),
 {
     hide(bytes_rep);
     if cs.len() > 0 {
-        lemma_words8(v, ns, q, cs.drop_first(), bs.skip(cs[0].n as int));
-        assert forall|i: int| 0 <= i < cs.len() implies ((#[trigger] cs[i]).k is Word ==> cs[i].n == 8) by { if i > 0 { assert(cs[i] == cs.drop_first()[i - 1]); } }
+        lemma_words8(v, ns, q, pl, cs.drop_first(), bs.skip(cs[0].n as int));
+        assert forall|i: int| 0 <= i < cs.len() implies ((#[trigger] cs[i]).k is Word || cs[i].k is Own ==> cs[i].n == 8) by { if i > 0 { assert(cs[i] == cs.drop_first()[i - 1]); } }
     }
 }
 

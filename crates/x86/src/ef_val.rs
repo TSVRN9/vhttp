@@ -21,6 +21,8 @@ use ctmir::sem_eff_ev::has_prov;
 use ctmir::sem_eff_kept::kept1;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_adds, lemma_pow2_pos, pow2};
+#[cfg(verus_keep_ghost)]
+use crate::state::wrap;
 use vstd::prelude::*;
 
 verus! {
@@ -43,10 +45,10 @@ pub open spec fn ints(bs: Seq<AB>, w: u64) -> bool { forall|i: int| 0 <= i < bs.
 /// The bytes are no part of a pointer, and if they are all there, their number is 0 where `w` is.
 pub open spec fn nil_as(bs: Seq<AB>, w: u64) -> bool { (forall|i: int| 0 <= i < bs.len() ==> !has_prov(#[trigger] bs[i])) && (dec(bs) matches Some(x) ==> (x == 0) == (w == 0)) }
 
-/// If the bytes are all there, they are a pointer `off` bytes into private object `ob`.
+/// Every byte that is there is one of a pointer, and if they all are, that is `off` bytes into private object `ob`.
 pub open spec fn owns(v: Vw, ob: usize, off: u64, bs: Seq<AB>) -> bool {
-    dec_pv(bs) matches Some(p) ==> ob < v.ob.len() && v.ob[ob as int] < v.mem.objs.len() && (p.prov matches Some(Prov::Obj { id, .. }) && id == v.ob[ob as int])
-        && p.addr == v.mem.objs[v.ob[ob as int] as int].addr + off
+    (forall|i: int| 0 <= i < bs.len() ==> #[trigger] bs[i] is Un || has_prov(bs[i])) && (dec_pv(bs) matches Some(p) ==> ob < v.ob.len() && v.ob[ob as int] < v.mem.objs.len() && (p.prov matches Some(Prov::Obj { id, .. }) && id == v.ob[ob as int])
+        && p.addr == v.mem.objs[v.ob[ob as int] as int].addr + off)
 }
 
 pub open spec fn ck_ok(v: Vw, ns: Seq<Node>, q: Rho, c: Ck, bs: Seq<AB>) -> bool {
@@ -190,10 +192,10 @@ pub open spec fn split_at(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, l: Seq<Ck>
     forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, ns0, q, cs, bs) ==> k <= bs.len() && cks_ok(v, ns, q, l, bs.take(k)) && cks_ok(v, ns, q, r, bs.skip(k))
 }
 
-/// Numbers for the bytes of an object. `None`: of that byte nothing is claimed.
-pub type Told = spec_fn(int) -> Option<u8>;
+/// Numbers for the bytes of an object, `None`: of that byte nothing is claimed; and the machine's place that each private object is to get, 0: none (`ef_state::spots_of`).
+pub struct Told { pub f: spec_fn(int) -> Option<u8>, pub pl: Seq<u64> }
 
-/// What `g` says, from byte `o` on, are the bytes of the machine's words in `cs`: the numbers that a read which strips a pointer there gives (`sem_eff_ev::EEnv::num`).
+/// What `g` says, from byte `o` on, are the bytes of the machine's words in `cs`, and where a pointer to a private object is, those of the word that it will be: the numbers that a read which strips a pointer there gives (`sem_eff_ev::EEnv::num`).
 pub open spec fn tells(ns: Seq<Node>, q: Rho, cs: Seq<Ck>, g: Told, o: int) -> bool
     decreases cs.len(),
 {
@@ -201,46 +203,51 @@ pub open spec fn tells(ns: Seq<Node>, q: Rho, cs: Seq<Ck>, g: Told, o: int) -> b
 }
 
 pub open spec fn word_told(ns: Seq<Node>, q: Rho, c: Ck, g: Told, o: int) -> bool {
-    c.k matches CK::Word(t) ==> forall|i: int| 0 <= i < 8 ==> ((#[trigger] g(o + i)) matches Some(x) ==> x == byte_of(val(ns, q, t), i))
+    word_of_ck(ns, q, g.pl, c) matches Some(w) ==> forall|i: int| 0 <= i < 8 ==> ((#[trigger] (g.f)(o + i)) matches Some(x) ==> x == byte_of(w, i))
+}
+
+/// The machine's word for a chunk that may be a pointer, now or once its object has got its place.
+pub open spec fn word_of_ck(ns: Seq<Node>, q: Rho, pl: Seq<u64>, c: Ck) -> Option<u64> {
+    match c.k { CK::Word(t) => Some(val(ns, q, t)), CK::Own { ob, off } => if ob < pl.len() && pl[ob as int] != 0 { Some(wrap(pl[ob as int] + val(ns, q, off))) } else { None }, _ => None }
 }
 
 /// Such numbers: 0 for the other bytes.
-pub open spec fn word_nums(ns: Seq<Node>, q: Rho, cs: Seq<Ck>) -> Seq<u8>
+pub open spec fn word_nums(ns: Seq<Node>, q: Rho, pl: Seq<u64>, cs: Seq<Ck>) -> Seq<u8>
     decreases cs.len(),
 {
-    if cs.len() == 0 { seq![] } else { Seq::new(cs[0].n as nat, |i: int| if let CK::Word(t) = cs[0].k { byte_of(val(ns, q, t), i) } else { 0 }) + word_nums(ns, q, cs.drop_first()) }
+    if cs.len() == 0 { seq![] } else { Seq::new(cs[0].n as nat, |i: int| if let Some(w) = word_of_ck(ns, q, pl, cs[0]) { byte_of(w, i) } else { 0 }) + word_nums(ns, q, pl, cs.drop_first()) }
 }
 
 /// They are such.
-pub proof fn lemma_word_nums(ns: Seq<Node>, q: Rho, cs: Seq<Ck>, g: Told, o: int)
-    requires forall|i: int| 0 <= i < word_nums(ns, q, cs).len() ==> ((#[trigger] g(o + i)) matches Some(x) ==> x == word_nums(ns, q, cs)[i]), forall|i: int| 0 <= i < cs.len() ==> ((#[trigger] cs[i]).k is Word ==> cs[i].n == 8),
+pub proof fn lemma_word_nums(ns: Seq<Node>, q: Rho, pl: Seq<u64>, cs: Seq<Ck>, g: Told, o: int)
+    requires g.pl == pl, forall|i: int| 0 <= i < word_nums(ns, q, pl, cs).len() ==> ((#[trigger] (g.f)(o + i)) matches Some(x) ==> x == word_nums(ns, q, pl, cs)[i]), forall|i: int| 0 <= i < cs.len() ==> ((#[trigger] cs[i]).k is Word || cs[i].k is Own ==> cs[i].n == 8),
     ensures tells(ns, q, cs, g, o),
     decreases cs.len(),
 {
     if cs.len() > 0 {
-        let (n, d, w) = (cs[0].n as int, word_nums(ns, q, cs.drop_first()), word_nums(ns, q, cs));
-        assert forall|i: int| 0 <= i < d.len() implies ((#[trigger] g(o + n + i)) matches Some(x) ==> x == d[i]) by { assert(g(o + (n + i)) matches Some(x) ==> x == w[n + i]); }
-        assert forall|i: int| 0 <= i < cs.len() - 1 implies ((#[trigger] cs.drop_first()[i]).k is Word ==> cs.drop_first()[i].n == 8) by { assert(cs[i + 1] == cs.drop_first()[i]); }
-        lemma_word_nums(ns, q, cs.drop_first(), g, o + n);
-        if let CK::Word(t) = cs[0].k { assert forall|i: int| 0 <= i < 8 implies ((#[trigger] g(o + i)) matches Some(x) ==> x == byte_of(val(ns, q, t), i)) by { assert(g(o + i) is Some ==> g(o + i)->Some_0 == w[i]); } }
+        let (n, d, w) = (cs[0].n as int, word_nums(ns, q, pl, cs.drop_first()), word_nums(ns, q, pl, cs));
+        assert forall|i: int| 0 <= i < d.len() implies ((#[trigger] (g.f)(o + n + i)) matches Some(x) ==> x == d[i]) by { assert((g.f)(o + (n + i)) matches Some(x) ==> x == w[n + i]); }
+        assert forall|i: int| 0 <= i < cs.len() - 1 implies ((#[trigger] cs.drop_first()[i]).k is Word || cs.drop_first()[i].k is Own ==> cs.drop_first()[i].n == 8) by { assert(cs[i + 1] == cs.drop_first()[i]); }
+        lemma_word_nums(ns, q, pl, cs.drop_first(), g, o + n);
+        if let Some(z) = word_of_ck(ns, q, pl, cs[0]) { assert forall|i: int| 0 <= i < 8 implies ((#[trigger] (g.f)(o + i)) matches Some(x) ==> x == byte_of(z, i)) by { assert((g.f)(o + i) is Some ==> (g.f)(o + i)->Some_0 == w[i]); } }
     }
 }
 
 /// The numbers `h` of a read at byte `d` of an object with the bytes `bs`. They matter only where a pointer is.
-pub open spec fn mask(bs: Seq<AB>, h: Seq<u8>, d: nat) -> Told { |i: int| if d <= i < bs.len() && has_prov(bs[i]) { Some(h[i - d]) } else { None } }
+pub open spec fn mask(bs: Seq<AB>, h: Seq<u8>, d: nat, pl: Seq<u64>) -> Told { Told { f: |i: int| if d <= i < bs.len() && has_prov(bs[i]) { Some(h[i - d]) } else { None }, pl } }
 
 /// Where less is said, or elsewhere the same.
 pub proof fn lemma_tells_part(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>, g: Told, o: int, g2: Told, o2: int)
-    requires cks_ok(v, ns, q, cs, bs), tells(ns, q, cs, g, o), forall|i: int| 0 <= i < bs.len() ==> ((#[trigger] g2(o2 + i)) is Some ==> g2(o2 + i) == g(o + i)),
+    requires g2.pl == g.pl || g2.pl.len() == 0, cks_ok(v, ns, q, cs, bs), tells(ns, q, cs, g, o), forall|i: int| 0 <= i < bs.len() ==> ((#[trigger] (g2.f)(o2 + i)) is Some ==> (g2.f)(o2 + i) == (g.f)(o + i)),
     ensures tells(ns, q, cs, g2, o2),
     decreases cs.len(),
 {
     hide(bytes_rep);
     if cs.len() > 0 {
         let n = cs[0].n as int;
-        assert forall|i: int| 0 <= i < bs.len() - n implies ((#[trigger] g2(o2 + n + i)) is Some ==> g2(o2 + n + i) == g(o + n + i)) by { assert(g2(o2 + (n + i)) is Some ==> g2(o2 + (n + i)) == g(o + (n + i))); }
+        assert forall|i: int| 0 <= i < bs.len() - n implies ((#[trigger] (g2.f)(o2 + n + i)) is Some ==> (g2.f)(o2 + n + i) == (g.f)(o + n + i)) by { assert((g2.f)(o2 + (n + i)) is Some ==> (g2.f)(o2 + (n + i)) == (g.f)(o + (n + i))); }
         lemma_tells_part(v, ns, q, cs.drop_first(), bs.skip(n), g, o + n, g2, o2 + n);
-        if let CK::Word(t) = cs[0].k { assert forall|i: int| 0 <= i < 8 implies ((#[trigger] g2(o2 + i)) matches Some(x) ==> x == byte_of(val(ns, q, t), i)) by { assert(g2(o2 + i) is Some ==> g(o + i) is Some); } }
+        if let Some(z) = word_of_ck(ns, q, g2.pl, cs[0]) { assert forall|i: int| 0 <= i < 8 implies ((#[trigger] (g2.f)(o2 + i)) matches Some(x) ==> x == byte_of(z, i)) by { assert((g2.f)(o2 + i) is Some ==> (g.f)(o + i) is Some); } }
     }
 }
 
@@ -274,7 +281,7 @@ pub proof fn lemma_told_ext1(a: Arena, b: Arena, q: Rho, cs: Seq<Ck>, g: Told, o
 /// `lemma_split_in` and `lemma_split_on` for the numbers.
 proof fn lemma_told_in(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, x: Ck, y: Ck, k: int)
     requires
-        cs.len() > 0, y.n == cs[0].n - k, !(x.k is Word), !(y.k is Word),
+        cs.len() > 0, y.n == cs[0].n - k, !(x.k is Word || x.k is Own), !(y.k is Word || y.k is Own),
         forall|q: Rho, g: Told, o: int| #[trigger] tells(ns0, q, cs.drop_first(), g, o) ==> tells(ns, q, cs.drop_first(), g, o),
     ensures split_told(ns0, ns, cs, seq![x], seq![y] + cs.drop_first(), k),
 {
@@ -290,7 +297,7 @@ proof fn lemma_told_in(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, x: Ck, y: Ck,
 
 proof fn lemma_told_on(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, l: Seq<Ck>, r: Seq<Ck>, k: int)
     requires
-        cs.len() > 0, split_told(ns0, ns, cs.drop_first(), l, r, k - cs[0].n), cs[0].k matches CK::Word(t) ==> forall|q: Rho| #[trigger] val(ns, q, t) == val(ns0, q, t),
+        cs.len() > 0, split_told(ns0, ns, cs.drop_first(), l, r, k - cs[0].n), cs[0].k matches CK::Word(t) ==> forall|q: Rho| #[trigger] val(ns, q, t) == val(ns0, q, t), cs[0].k matches CK::Own { off, .. } ==> forall|q: Rho| #[trigger] val(ns, q, off) == val(ns0, q, off),
     ensures split_told(ns0, ns, cs, seq![cs[0]] + l, r, k),
 {
     let d = seq![cs[0]] + l;

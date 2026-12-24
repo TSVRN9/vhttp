@@ -37,14 +37,15 @@ pub proof fn lemma_own_new(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, ns: Seq<Node>, q:
 pub proof fn lemma_own_less(v: Vw, v2: Vw, nu: Map<(Mem, PV), Seq<u8>>, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, obs2: Seq<Ob>)
     requires
         told_own(v, nu, ns, q, obs), v2.mem == v.mem, v2.ob == v.ob, obs2.len() == obs.len(),
-        forall|i: int| 0 <= i < obs2.len() ==> ((#[trigger] obs2[i]).live ==> obs[i].live && obs2[i].cs@ == obs[i].cs@),
+        forall|i: int| 0 <= i < obs2.len() ==> ((#[trigger] obs2[i]).live ==> obs[i].live && obs2[i].cs@ == obs[i].cs@), forall|i: int| 0 <= i < obs2.len() ==> (#[trigger] obs2[i]).pos == obs[i].pos,
     ensures told_own(v2, nu, ns, q, obs2),
 {
     hide(tells);
     reveal(told_own);
     assert forall|p: PV, i: int| #![trigger nu.contains_key((v2.mem, p)), v2.ob[i]] nu.contains_key((v2.mem, p)) && 0 <= i < obs2.len() && obs2[i].live
-        implies (target(v2.mem, p, 0) matches Some((id, d)) ==> (id == v2.ob[i] ==> tells(ns, q, obs2[i].cs@, mask(v2.mem.objs[id as int].bytes, nu[(v2.mem, p)], d), 0))) by {
+        implies (target(v2.mem, p, 0) matches Some((id, d)) ==> (id == v2.ob[i] ==> tells(ns, q, obs2[i].cs@, mask(v2.mem.objs[id as int].bytes, nu[(v2.mem, p)], d, spots_of(q, obs2)), 0))) by {
         assert(nu.contains_key((v.mem, p)) && obs[i].live && v.ob[i] == v2.ob[i]);
+        assert(spots_of(q, obs2) =~= spots_of(q, obs));
     }
 }
 
@@ -66,17 +67,18 @@ proof fn lemma_own_to(n0: Seq<Node>, n1: Seq<Node>, v: Vw, nu: Map<(Mem, PV), Se
     hide(tells);
     reveal(told_own);
     assert forall|p: PV, i: int| #![trigger nu.contains_key((v.mem, p)), v.ob[i]] nu.contains_key((v.mem, p)) && 0 <= i < obs.len() && obs[i].live
-        implies (target(v.mem, p, 0) matches Some((id, d)) ==> (id == v.ob[i] ==> tells(n1, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d), 0))) by {
-        if let Some((id, d)) = target(v.mem, p, 0) { if id == v.ob[i] { assert(tells(n0, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d), 0)); } }
+        implies (target(v.mem, p, 0) matches Some((id, d)) ==> (id == v.ob[i] ==> tells(n1, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d, spots_of(q, obs)), 0))) by {
+        if let Some((id, d)) = target(v.mem, p, 0) { if id == v.ob[i] { assert(tells(n0, q, obs[i].cs@, mask(v.mem.objs[id as int].bytes, nu[(v.mem, p)], d, spots_of(q, obs)), 0)); } }
     }
 }
 
 /// `c` says at the cut what `k` says of the numbers at the pointers in `bs`.
-proof fn lemma_tells_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, bs: Seq<AB>, g: Told, o: int)
+proof fn lemma_tells_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, bs: Seq<AB>, g: Told, g2: Told, o: int)
     requires
-        cks_ok(v, ns, q, k, bs), cks_same(cs, q3, c, ns, q, k, ps), vals_same(cs, q2, q3), tells(ns, q, k, g, o),
-        forall|i: int| 0 <= i < bs.len() ==> ((#[trigger] g(o + i)) is Some ==> has_prov(bs[i])),
-    ensures tells(cs, q2, c, g, o),
+        cks_ok(v, ns, q, k, bs), cks_same(cs, q3, c, ns, q, k, ps), vals_same(cs, q2, q3), tells(ns, q, k, g, o), g2.f == g.f,
+        forall|i: int| 0 <= i < g2.pl.len() && #[trigger] g2.pl[i] != 0 ==> ps[i] < g.pl.len() && g.pl[ps[i] as int] == g2.pl[i],
+        forall|i: int| 0 <= i < bs.len() ==> ((#[trigger] (g.f)(o + i)) is Some ==> has_prov(bs[i])),
+    ensures tells(cs, q2, c, g2, o),
     decreases c.len(),
 {
     hide(crate::eff_abi::byte_rep);
@@ -85,12 +87,13 @@ proof fn lemma_tells_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho
         assert(ck_same(cs, q3, c[0], ns, q, k[0], ps));
         assert forall|i: int| 0 <= i < c.drop_first().len() implies ck_same(cs, q3, #[trigger] c.drop_first()[i], ns, q, k.drop_first()[i], ps) by { assert(ck_same(cs, q3, c[i + 1], ns, q, k[i + 1], ps)); }
         let e = bs.skip(n);
-        assert forall|i: int| 0 <= i < e.len() implies ((#[trigger] g(o + n + i)) is Some ==> has_prov(e[i])) by { assert(g(o + (n + i)) is Some ==> has_prov(bs[n + i])); }
-        lemma_tells_next(v, ps, cs, q2, q3, c.drop_first(), ns, q, k.drop_first(), e, g, o + n);
-        if let CK::Word(t) = c[0].k {
-            assert forall|i: int| 0 <= i < 8 implies ((#[trigger] g(o + i)) matches Some(x) ==> x == crate::abi_pass::byte_of(val(cs, q2, t), i)) by {
+        assert forall|i: int| 0 <= i < e.len() implies ((#[trigger] (g.f)(o + n + i)) is Some ==> has_prov(e[i])) by { assert((g.f)(o + (n + i)) is Some ==> has_prov(bs[n + i])); }
+        lemma_tells_next(v, ps, cs, q2, q3, c.drop_first(), ns, q, k.drop_first(), e, g, g2, o + n);
+        if let Some(w) = word_of_ck(cs, q2, g2.pl, c[0]) {
+            assert forall|i: int| 0 <= i < 8 implies ((#[trigger] (g2.f)(o + i)) matches Some(x) ==> x == crate::abi_pass::byte_of(w, i)) by {
+                assert((g.f)(o + i) == (g2.f)(o + i));
                 assert(bs.take(n)[i] == bs[i]);
-                if !(k[0].k is Word) { assert(!has_prov(bs.take(n)[i])); }
+                if !(k[0].k is Word || k[0].k is Own) { assert(!has_prov(bs.take(n)[i])); }
             }
         }
     }
@@ -98,7 +101,7 @@ proof fn lemma_tells_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho
 
 pub proof fn lemma_own_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: SSt, ns: Seq<Node>, q: Rho, st: SSt, nu: Map<(Mem, PV), Seq<u8>>)
     requires
-        obs_ok(v, ns, q, st.obs@), vals_same(cs, q2, q3), ps.len() == c.obs@.len(), picks(ps, st.obs@.len()),
+        obs_ok(v, ns, q, st.obs@), vals_same(cs, q2, q3), sp0(q2) == sp0(q3), ps.len() == c.obs@.len(), picks(ps, st.obs@.len()),
         forall|i: int| 0 <= i < c.obs@.len() ==> ob_same(cs, q3, #[trigger] c.obs@[i], ns, q, st.obs@[ps[i] as int], ps), told_own(v, nu, ns, q, st.obs@),
     ensures told_own(v_next(v, ps), nu, cs, q2, c.obs@),
 {
@@ -108,17 +111,19 @@ pub proof fn lemma_own_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: R
     reveal(told_own);
     let v2 = v_next(v, ps);
     assert forall|p: PV, i: int| #![trigger nu.contains_key((v2.mem, p)), v2.ob[i]] nu.contains_key((v2.mem, p)) && 0 <= i < c.obs@.len() && c.obs@[i].live
-        implies (target(v2.mem, p, 0) matches Some((id, d)) ==> (id == v2.ob[i] ==> tells(cs, q2, c.obs@[i].cs@, mask(v2.mem.objs[id as int].bytes, nu[(v2.mem, p)], d), 0))) by {
+        implies (target(v2.mem, p, 0) matches Some((id, d)) ==> (id == v2.ob[i] ==> tells(cs, q2, c.obs@[i].cs@, mask(v2.mem.objs[id as int].bytes, nu[(v2.mem, p)], d, spots_of(q2, c.obs@)), 0))) by {
         let j = ps[i] as int;
         assert(ob_same(cs, q3, c.obs@[i], ns, q, st.obs@[j], ps));
         if let Some((id, d)) = target(v2.mem, p, 0) {
             if id == v2.ob[i] {
                 assert(v.ob[j] == id);
                 let (b, h) = (v.mem.objs[id as int].bytes, nu[(v.mem, p)]);
-                assert(tells(ns, q, st.obs@[j].cs@, mask(b, h, d), 0));
+                assert(tells(ns, q, st.obs@[j].cs@, mask(b, h, d, spots_of(q, st.obs@)), 0));
                 assert(private(v.mem, v.l, v.ob[j]));
-                assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] mask(b, h, d)(0 + i)) is Some ==> has_prov(b[i])) by {}
-                lemma_tells_next(v, ps, cs, q2, q3, c.obs@[i].cs@, ns, q, st.obs@[j].cs@, b, mask(b, h, d), 0);
+                assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] (mask(b, h, d, spots_of(q, st.obs@)).f)(0 + i)) is Some ==> has_prov(b[i])) by {}
+                let (pl, pl2) = (spots_of(q, st.obs@), spots_of(q2, c.obs@));
+                assert forall|i: int| 0 <= i < pl2.len() && #[trigger] pl2[i] != 0 implies ps[i] < pl.len() && pl[ps[i] as int] == pl2[i] by { assert(ob_same(cs, q3, c.obs@[i], ns, q, st.obs@[ps[i] as int], ps)); }
+                lemma_tells_next(v, ps, cs, q2, q3, c.obs@[i].cs@, ns, q, st.obs@[j].cs@, b, mask(b, h, d, spots_of(q, st.obs@)), mask(b, h, d, spots_of(q2, c.obs@)), 0);
             }
         }
     }
@@ -168,11 +173,11 @@ pub proof fn lemma_told_aside(kn: Known, v: Vw, s: MState, t: MState, nu: Map<(M
             let a = (v.l.at)(id)->Some_0;
             lemma_extent(kn, v.mem, v.l, s, id);
             assert forall|i: int| 0 <= i < n - d implies t.mem[#[trigger] wrap(a + d + i)] == s.mem[wrap(a + d + i)] by { lemma_seen_still(kn, v.mem, v.l, s, t, id, d + i); }
-            assert(bytes_at(t.mem, a + d, (n - d) as nat) =~= bytes_at(s.mem, a + d, (n - d) as nat));
+            assert(shown(v.mem.objs[id as int], d, nu[(v.mem, p)], t.mem, (a + d) as int));
         }
-        assert forall|a: nat| #[trigger] v.kn.copy.contains((id, a)) implies nu[(v.mem, p)] == bytes_at(t.mem, a + d, (n - d) as nat) by {
+        assert forall|a: nat| #[trigger] v.kn.copy.contains((id, a)) implies shown(v.mem.objs[id as int], d, nu[(v.mem, p)], t.mem, (a + d) as int) by {
             assert forall|i: int| 0 <= i < n - d implies t.mem[#[trigger] wrap(a + d + i)] == s.mem[wrap(a + d + i)] by { lemma_copy_still(kn, v.mem, v.l, s, t, id, a, d + i); assert(a + d + i == a + (d + i)); }
-            assert(bytes_at(t.mem, a + d, (n - d) as nat) =~= bytes_at(s.mem, a + d, (n - d) as nat));
+            assert(shown(v.mem.objs[id as int], d, nu[(v.mem, p)], s.mem, (a + d) as int));
         }
     }
 }
