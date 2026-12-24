@@ -155,7 +155,7 @@ fn unprotect_at_kp(
     scid: Vec<u8>,
     token: Vec<u8>,
     o: usize,
-    keys: &[Option<KeyPair>; 3],
+    keys: &[Option<&KeyPair>; 3],
     largest: &[Option<u64>; 3],
     kp: &mut Option<KeyPhase>,
     f: &mut u64,
@@ -272,7 +272,7 @@ fn unprotect_at_kp(
 #[verifier::spinoff_prover]
 fn unprotect_kp(
     b: &[u8],
-    keys: &[Option<KeyPair>; 3],
+    keys: &[Option<&KeyPair>; 3],
     largest: &[Option<u64>; 3],
     kp: &mut Option<KeyPhase>,
     f: &mut u64,
@@ -398,7 +398,7 @@ fn reset_tail_of(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
 #[verifier::spinoff_prover]
 pub fn open_datagram_kp_b(
     d: &[u8],
-    keys: &[Option<KeyPair>; 3],
+    keys: &[Option<&KeyPair>; 3],
     kp: &mut Option<KeyPhase>,
     f: &mut u64,
     largest: &[Option<u64>; 3],

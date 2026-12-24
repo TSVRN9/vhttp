@@ -23,7 +23,7 @@ fn cv_content_rfc8446_example() {
 
 #[test]
 fn ecdsa_verifies() {
-    let key = SigningKey::EcdsaP256(ECDSA_D);
+    let key = SigningKey::EcdsaP256(ECDSA_D.to_vec());
     let sig = sign_cv(&key, &[0x5a; 32], &[0; 32]).0.unwrap();
     assert_eq!(sig[0], 0x30);
     assert!(sig.len() <= 72);
@@ -47,13 +47,13 @@ fn rsa_verifies() {
 
 #[test]
 fn ecdsa_invalid_scalar() {
-    let key = SigningKey::EcdsaP256([0; 32]);
+    let key = SigningKey::EcdsaP256(vec![0; 32]);
     assert_eq!(sign_cv(&key, &[0x5a; 32], &[0; 32]).0, Err(0x150));
 }
 
 #[test]
 fn wrong_context_fails() {
-    let key = SigningKey::EcdsaP256(ECDSA_D);
+    let key = SigningKey::EcdsaP256(ECDSA_D.to_vec());
     let sig = sign_cv(&key, &[0x5a; 32], &[0; 32]).0.unwrap();
     let mut content = cv_content(&[0x5a; 32]).0;
     assert_eq!(content[64], b'T');

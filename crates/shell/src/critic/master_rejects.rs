@@ -81,6 +81,25 @@ pub proof fn lemma_replay_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 {
 }
 
+/// MM-95 (fixed): the datagram of an entry was "taken up" before the last clock read, in a turn that was over: `seen` was free, so a
+/// packet could be opened with keys that an act of an earlier turn made the server discard (RFC 9001 §4.9.2). What was discarded when
+/// the turn began opens nothing.
+pub proof fn lemma_keys_of_an_earlier_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat,
+    p: SpecPlain)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        discarded(h, cfg, l, a, p.kind),
+    ensures
+        !taken_ok(h, cfg, l, a, at, off, gen, seen, p),
+{
+    if seen < a.len() {
+        assert(a[a.len() - 1] is Tick);
+    } else {
+        assert(a.take(a.len() as int) =~= a);
+    }
+}
+
 /// A packet that is all `acts_heard` asks, but went to an ID not ours, came in a small datagram or under keys too old (`taken_rest`).
 pub proof fn lemma_taken_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain, code: u64)
     requires

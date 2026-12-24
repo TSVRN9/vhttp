@@ -739,6 +739,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
         h3s_own_kept(v0.h3s, v4.h3s),
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
+        crate::api_spec::qs_tls::ran_ok(v4.log, v4.tls),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {

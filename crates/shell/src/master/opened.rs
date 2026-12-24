@@ -172,13 +172,13 @@ pub open spec fn unprotected(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// What both kinds of received packet need: the datagram was received, the packet begins at `off`, the acts since its
-/// datagram was taken up are that datagram's, keys of its kind may be used, and it is not a replay.
+/// datagram was taken up (`seen`) are that datagram's and of its turn, so what was done in earlier turns has been done: keys of its kind may be used, and it is not a replay.
 pub open spec fn taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat,
     p: SpecPlain) -> bool {
     &&& 0 <= at < h.len() && h[at] is Recv
     &&& packet_at(ev_data(h[at]), off)
     &&& seen <= a.len()
-    &&& forall|i: int| seen <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at)
+    &&& forall|i: int| seen <= i < a.len() ==> !((#[trigger] a[i]) is Tick) && (a[i] matches Act::Opened { at: b, .. } ==> b == at)
     &&& p.dcid == l.odcid || issued_id(h, l, p.dcid)
     &&& !discarded(h, cfg, l, a.take(seen as int), p.kind)
     &&& !was_opened(a, p.kind, p.pn)

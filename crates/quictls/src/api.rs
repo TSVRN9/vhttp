@@ -667,8 +667,10 @@ pub open spec fn sat_log() -> Seq<TlsCall> {
 /// TLS, the log and the connection agree on completion (`qs_complete_ok`) and on the packets taken (none): what every
 /// reachable state has.
 pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
-    c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete) && crate::api_spec::qs_link::taken_same(c,
+    &&& c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete) && crate::api_spec::qs_link::taken_same(c,
         sat_log())
+    // No call of TLS is in the log, so it is at its start.
+    &&& crate::api_spec::qs_tls::ran_ok(sat_log(), t)
 }
 
 /// `lemma_wf`'s invariant holds of a view, wherever the connection meets the CRYPTO memory bound.
@@ -732,6 +734,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     assert(qs_aead_close(qs_updated(q, now, false), q, now));
     reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
+    crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
     reveal(transmit_step);
     (q, q2)
 }
