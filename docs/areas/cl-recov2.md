@@ -5,7 +5,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 | Piece | State |
 |---|---|
 | B6 the address a Handshake packet validates | settled by reading, below |
-| B6 over the lives | pieces 1 to 4 done here; 5, the statement and its proof (`amp_kept`), is done with its RCA on branch `claude/phase-cl-recov2-ksljh4` (a8b0e22e5), which has phase-cl-quicens2 merged: it lands after that |
+| B6 over the lives | done: `amp_kept` in `accounts_proved` (`master/limits.rs`, `attributed.rs`, `critic/amp.rs`; docs/rca/2026-12-24-amp-count-refused.md), of the lives with recovery's acts too (`blind.rs`) |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
 | D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), as `dgrams_sealed` does: quictls passes over a 1-RTT packet at the limit, and the log still names it (mm-logged-unsent). Open: that nothing at all goes once a key or the numbers are `spent` (below; row mm-spent-silent) |
 | D5 | open: the server's own lives have no `Reset` act (below; row mm-client-reset) |
