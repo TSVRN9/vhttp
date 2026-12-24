@@ -188,5 +188,5 @@ clauses, `shell::sourced` and `shell::spoken`, took them as they are and stayed 
 above 15% (dev, seed 0).
 
 **An induction over the run: the step in a lemma over two views, not over the run.** `shell::sourced::lemma_sourced_upto` passed on seeds 0, 1 and 4 (under 20% in dev) and ran out on seed 2 in the whole crate, with the step's two
-`forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 20% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
+`forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
 the long run.
