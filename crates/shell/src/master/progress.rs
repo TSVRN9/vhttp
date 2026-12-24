@@ -317,7 +317,7 @@ pub open spec fn stream_over(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
 
 /// The ack-eliciting packet opened by act `i` is in no ACK frame sent, though the server must remember it.
 pub open spec fn unacked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
-    a[i] matches Act::Opened { p, .. } && eliciting(p.frames) && !discarded(h, cfg, l, a, p.kind) && !forgotten(a, p.kind, p.pn) && !(exists|j: int|
+    a[i] matches Act::Opened { p, .. } && eliciting(p.frames) && !discarded(h, cfg, l, a, p.kind) && !let_go(a, p.kind, p.pn) && !(exists|j: int|
         0 <= j < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[j]).k == p.kind && (frames_out(h, a)[j].f matches SpecFrame::Ack(x)
             && ack_contains(x, p.pn)))
 }
@@ -651,10 +651,16 @@ pub open spec fn in_order_at(b: Seq<Act>, n: int, at: int, off: nat) -> bool {
     &&& forall|i: int| n <= i < b.len() ==> ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } ==> m > at || m == at && o >= off)
 }
 
-/// After `a`, the record of the packets opened of `k` is full, and either `pn` lies below what it keeps, or its lowest run waits for an ACK.
+/// After `a`, the record of the packets opened of `k` is full, and either `pn` lies below what it keeps, or its lowest run waits for an ACK
+/// and `pn` would begin one run more. One that lengthens a run or joins two needs no room: it is owed (§13.2.1).
 pub open spec fn full_record(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     ||| forgotten(a, k, pn)
-    ||| exists|s: Seq<u64>, i: int| #[trigger] ack_awaited(h, a, k, s, i)
+    ||| new_run(a, k, pn) && exists|s: Seq<u64>, i: int| #[trigger] ack_awaited(h, a, k, s, i)
+}
+
+/// No packet of `k` was opened whose number is next to `pn`.
+pub open spec fn new_run(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    (pn == 0 || !was_opened(a, k, (pn - 1) as u64)) && (pn == u64::MAX || !was_opened(a, k, (pn + 1) as u64))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
@@ -663,16 +669,15 @@ pub open spec fn full_record(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64) ->
 //# an endpoint communicated using the max_ack_delay transport parameter;
 //# see Section 18.2.
 /// `s` begins `MAX_ACK_RANGES` separate runs of opened packets of `k`, and the lowest holds the ack-eliciting packet of act `i`, which
-/// no ACK frame sent acknowledges. No more runs lie above that packet: it is not `forgotten`, so its ACK is still owed (`unacked`), and a
-/// server that let it go has no excuse here. A record of `MAX_ACK_RANGES` runs has no room for one more without forgetting that
-/// packet before its one acknowledgement; so what comes until the ACK leaves, which is due (`due_at`), may be dropped. That goes for
-/// a number that would only lengthen or join runs too, which would forget nothing (row gate-acks-full).
+/// no ACK frame sent acknowledges. No more runs lie above that packet: the server did not `let_go` of it, its ACK is still owed (`unacked`), and
+/// one that did has no excuse here. A record of `MAX_ACK_RANGES` runs has no room for one more without forgetting that
+/// packet before its one acknowledgement; so a number that begins one, until the ACK leaves, which is due (`due_at`), may be dropped.
 pub open spec fn ack_awaited(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, s: Seq<u64>, i: int) -> bool {
     &&& s.len() == quic::ack_track::MAX_ACK_RANGES
     &&& forall|x: int, y: int| 0 <= x < y < s.len() ==> #[trigger] s[x] < #[trigger] s[y]
     &&& forall|x: int| 0 <= x < s.len() ==> was_opened(a, k, #[trigger] s[x]) && (s[x] == 0 || !was_opened(a, k, (s[x] - 1) as u64))
     &&& 0 <= i < a.len()
-    &&& a[i] matches Act::Opened { p, .. } && p.kind == k && eliciting(p.frames) && s[0] <= p.pn && !forgotten(a, k, p.pn) && !acked_out(h, a, k, p.pn) && forall|q: u64|
+    &&& a[i] matches Act::Opened { p, .. } && p.kind == k && eliciting(p.frames) && s[0] <= p.pn && !let_go(a, k, p.pn) && !acked_out(h, a, k, p.pn) && forall|q: u64|
         s[0] <= q <= p.pn ==> #[trigger] was_opened(a, k, q)
 }
 

@@ -69,12 +69,21 @@ pub open spec fn rose_at(l: Seq<RxPkt>, k: PacketKind, i: int, m: u64) -> bool {
     0 <= i <= l.len() && runs_above(got_pns(l.take(i), k), m)
 }
 
+/// Packet `n` of space `k` was processed, and then `MAX_ACK_RANGES` runs lay above it: its record may have gone, and no ACK of it is due.
+pub open spec fn let_go(l: Seq<RxPkt>, k: PacketKind, n: u64) -> bool {
+    exists|i: int| #[trigger] let_go_at(l, k, i, n)
+}
+
+pub open spec fn let_go_at(l: Seq<RxPkt>, k: PacketKind, i: int, n: u64) -> bool {
+    0 <= i <= l.len() && got_pns(l.take(i), k).contains(n) && fell_below(got_pns(l.take(i), k), n)
+}
+
 /// `lows` begin `MAX_ACK_RANGES` separate runs of numbers processed, and the lowest holds `u`, which waits for its one ACK.
 pub open spec fn awaits_ack(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: PacketKind, lows: Seq<u64>, u: u64) -> bool {
     &&& runs_of(got_pns(l, k), lows)
     &&& lows[0] <= u
     &&& forall|q: u64| lows[0] <= q <= u ==> #[trigger] got_pns(l, k).contains(q)
-    &&& owed_pn(l, log, k, u)
+    &&& owed_pn(l, log, k, u) && !let_go(l, k, u)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -86,7 +95,8 @@ pub open spec fn awaits_ack(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: PacketK
 pub open spec fn refused_for(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: PacketKind, n: u64) -> bool {
     ||| rx_has(l, k, n)
     ||| exists|i: int, m: u64| #[trigger] rose_at(l, k, i, m) && n < m
-    ||| exists|lows: Seq<u64>, u: u64| #[trigger] awaits_ack(l, log, k, lows, u)
+    // a number that lengthens or joins runs would forget none
+    ||| new_run(got_pns(l, k), n) && exists|lows: Seq<u64>, u: u64| #[trigger] awaits_ack(l, log, k, lows, u)
 }
 
 // ---- The record of a connection.
@@ -96,7 +106,7 @@ pub open spec fn refused_for(l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: Packet
 pub open spec fn rec_of(r: RecvPns, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, k: PacketKind) -> bool {
     &&& r.received_pns() == got_pns(l, k)
     &&& r.min_kept() > 0 ==> exists|i: int| #[trigger] rose_at(l, k, i, r.min_kept())
-    &&& forall|n: u64| #[trigger] r.unreported().contains(n) ==> owed_pn(l, log, k, n)
+    &&& forall|n: u64| #[trigger] r.unreported().contains(n) ==> owed_pn(l, log, k, n) && !let_go(l, k, n)
     &&& forall|n: u64| #[trigger] acked_pn(log, k, n) ==> got_pns(l, k).contains(n)
 }
 
@@ -108,7 +118,7 @@ pub open spec fn rec_tied(v: SpecConn) -> bool {
 /// What the record of a space in use refuses, and why (`RecvPns::lemma_dup_why`, `lemma_held_why`).
 pub open spec fn rec_plain(r: RecvPns) -> bool {
     &&& r.received_pns() == r.seen()
-    &&& forall|q: u64| #[trigger] r.is_duplicate_spec(q) == (r.seen().contains(q) || q < r.min_kept() || r.ack_blocked())
+    &&& forall|q: u64| #[trigger] r.is_duplicate_spec(q) == (r.seen().contains(q) || q < r.min_kept() || (r.ack_blocked() && new_run(r.seen(), q)))
     &&& r.ack_blocked() ==> exists|lows: Seq<u64>, u: u64| #[trigger] held_by(r.seen(), r.unreported(), lows, u)
 }
 
@@ -125,7 +135,7 @@ pub proof fn lemma_plain(r: RecvPns)
     ensures
         rec_plain(r),
 {
-    assert forall|q: u64| #[trigger] r.is_duplicate_spec(q) == (r.seen().contains(q) || q < r.min_kept() || r.ack_blocked()) by {
+    assert forall|q: u64| #[trigger] r.is_duplicate_spec(q) == (r.seen().contains(q) || q < r.min_kept() || (r.ack_blocked() && new_run(r.seen(), q))) by {
         r.lemma_dup_why(q);
     }
     if r.ack_blocked() {
@@ -219,7 +229,7 @@ proof fn lemma_rec_less(a: RecvPns, b: RecvPns, l: Seq<RxPkt>, log: Seq<SpecOutD
         let i = choose|i: int| #[trigger] rose_at(l, k, i, a.min_kept());
         assert(rose_at(l, k, i, b.min_kept()));
     }
-    assert forall|n: u64| #[trigger] b.unreported().contains(n) implies owed_pn(l, log, k, n) by {
+    assert forall|n: u64| #[trigger] b.unreported().contains(n) implies owed_pn(l, log, k, n) && !let_go(l, k, n) by {
         assert(a.unreported().contains(n));
     }
 }
@@ -304,7 +314,7 @@ pub proof fn lemma_rec_sent(o: SpecConn, n: SpecConn, d: SpecOutDatagram)
                 lemma_acks_got(o, n, d, k, x);
             }
         }
-        assert forall|x: u64| #[trigger] b.unreported().contains(x) implies owed_pn(l, log, k, x) by {
+        assert forall|x: u64| #[trigger] b.unreported().contains(x) implies owed_pn(l, log, k, x) && !let_go(l, k, x) by {
             assert(acks_told(a, b, k, d.packets));
             lemma_acked_push(o.out_log, d, k, x);
             assert(owed_pn(l, o.out_log, k, x));
@@ -339,11 +349,28 @@ proof fn lemma_more_got(l: Seq<RxPkt>, x: RxPkt, log: Seq<SpecOutDatagram>, k: P
         got_pns(l.push(x), k) == (if x.p.kind == k { got_pns(l, k).insert(x.p.pn) } else { got_pns(l, k) }),
         forall|i: int, m: u64| #[trigger] rose_at(l, k, i, m) ==> rose_at(l.push(x), k, i, m),
         forall|n: u64| #[trigger] owed_pn(l, log, k, n) ==> owed_pn(l.push(x), log, k, n),
+        forall|n: u64| #[trigger] let_go(l.push(x), k, n) ==> let_go(l, k, n) || {
+            let g = got_pns(l.push(x), k);
+            x.p.kind == k && g.contains(n) && fell_below(g, n)
+        },
 {
     let m = l.push(x);
     assert(m.drop_last() =~= l);
     assert forall|i: int, y: u64| #[trigger] rose_at(l, k, i, y) implies rose_at(m, k, i, y) by {
         assert(m.take(i) =~= l.take(i));
+    }
+    assert forall|n: u64| #[trigger] let_go(m, k, n) implies let_go(l, k, n) || (x.p.kind == k && got_pns(m, k).contains(n) && fell_below(got_pns(m, k), n)) by {
+        let i = choose|i: int| #[trigger] let_go_at(m, k, i, n);
+        if i <= l.len() {
+            assert(m.take(i) =~= l.take(i));
+            assert(let_go_at(l, k, i, n));
+        } else {
+            assert(m.take(i) =~= m);
+            if x.p.kind != k {
+                assert(l.take(l.len() as int) =~= l);
+                assert(let_go_at(l, k, l.len() as int, n));
+            }
+        }
     }
     assert forall|n: u64| #[trigger] owed_pn(l, log, k, n) implies owed_pn(m, log, k, n) by {
         let j = choose|j: int| 0 <= j < l.len() && (#[trigger] l[j]).p.kind == k && l[j].p.pn == n && frames_elicit(l[j].p.frames);
@@ -380,13 +407,23 @@ proof fn lemma_rec_grew(a: RecvPns, b: RecvPns, l: Seq<RxPkt>, x: RxPkt, log: Se
             }
         }
     }
-    assert forall|n: u64| #[trigger] b.unreported().contains(n) implies owed_pn(m, log, k, n) by {
+    assert forall|n: u64| #[trigger] b.unreported().contains(n) implies owed_pn(m, log, k, n) && !let_go(m, k, n) by {
+        assert(!fell_below(b.seen(), n));
         if a.unreported().contains(n) {
             assert(owed_pn(l, log, k, n));
         } else {
             assert(m[l.len() as int].p.pn == n);
             assert(!a.seen().contains(n));
             assert(!acked_pn(log, k, n));
+            assert(!let_go(l, k, n)) by {
+                if let_go(l, k, n) {
+                    let i = choose|i: int| #[trigger] let_go_at(l, k, i, n);
+                    lemma_got_pns(l.take(i), k, n);
+                    let j = choose|j: int| 0 <= j < l.take(i).len() && (#[trigger] l.take(i)[j]).p.kind == k && l.take(i)[j].p.pn == n;
+                    assert(l[j] == l.take(i)[j]);
+                    lemma_got_pns(l, k, n);
+                }
+            }
         }
     }
 }

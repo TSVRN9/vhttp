@@ -236,6 +236,12 @@ pub open spec fn forgotten(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     exists|m: int| 0 <= m <= a.len() && #[trigger] below_runs(a.take(m), k, pn)
 }
 
+/// Packet `pn` of `k` was opened, and lay below `MAX_ACK_RANGES` runs then or later: a server may have let it go (§13.2.3), and owes no ACK
+/// of it any more. One opened after those runs had stood above it is owed its ACK like any other.
+pub open spec fn let_go(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    exists|m: int| 0 <= m <= a.len() && #[trigger] below_runs(a.take(m), k, pn) && was_opened(a.take(m), k, pn)
+}
+
 /// ... which `s` begins, after `a`.
 pub open spec fn below_runs(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     exists|s: Seq<u64>| #[trigger] s.len() == quic::ack_track::MAX_ACK_RANGES && (forall|i: int, j: int|

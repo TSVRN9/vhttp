@@ -13,6 +13,8 @@ Found by asking, of each reason quic drops a packet for (`refusals.rs`, `dropped
      the client retired (§5.1.2), of a Handshake packet to the ID the client chose itself (§7.2), and of a packet whose keys a packet before it in
      the datagram made the server discard (RFC 9001 §4.9).
 - And one that accepted too much: `opened_before` let what a later datagram of the turn did excuse the drop of an earlier one's packet.
+- The first fix of `forgotten` was too wide in one place: it also ended the duty to acknowledge (`unacked`) a number opened only after the runs above it had joined to fewer. Ours takes such a number and owes its ACK. The duty now ends
+  by `let_go`: opened, and then or later below 32 runs (`lemma_opened_after_unacked_rejects`).
 - **Escape**: `received_ok` is an open conjunct, so no proof met these cases. The critics refute bad histories; none asks that a lawful one is let through.
 - **Class**: C6, a state that no statement covers.
 - **Fix**: `below_runs` after any prefix of the acts; `ends_in_token`, bound to a connection that is there and to an ID in use (`is_reset_to`); `issued_id` in

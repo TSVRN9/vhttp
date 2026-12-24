@@ -5,13 +5,14 @@
 | 1. quic: a packet number is refused only for what the two logs say (`refusals.rs`, `refused_for`), in the invariant (`rec_tied` in `conn_tied`) | proved |
 | 2. quic, quictls, shell: every packet of a datagram that opened and was dropped has its reason, over the run | proved (`lemma_receive_drops`, `taken::drops_known`) |
 | 3. `received_ok` against the RFC: four findings, MM-130 to MM-133 | fixed (docs/rca/2026-12-24-lawful-drops-refused.md) |
+| 3b. Row gate-acks-full: a held record takes a number that lengthens a run or joins two; the number that waits lies below no 32 runs (`held_by`, `ack_runs::lemma_few_above`) | proved, closed |
 | 4. `received_ok` over the lives, in `accounts_proved` | open: rows cl-quicens2, e4-token-table, and cl-witness2's cl-slot-unopened |
 | 5. E5: the idle and the closing deadline as folds | open: row e5-deadlines |
 
 ## Piece 2
 
 - `dropped_for` (quic) lists the reasons: the packet is not the connection's (`not_ours`: ID, address, keys, size); its path has no room; the connection ended before it; more PATH_CHALLENGEs than are kept; or its number
-  was refused (`refused_for`): it was processed before, it is below a minimum that rose over 32 runs, or a full record's lowest run waits for its ACK. All of it is read off the connection as the datagram
+  was refused (`refused_for`): it was processed before, it is below a minimum that rose over 32 runs, or a full record's lowest run waits for its ACK and the number would begin a run. All of it is read off the connection as the datagram
   found it, its two logs, and the packets before it in the datagram.
 - quictls `drops_by`: the packets that open are the walk's own list (`opened_by`, a function of the state and the datagram, so none can be left out), and those processed are the next in the final log.
 - shell: `taken::took` has it of every datagram for an existing connection, and so has `datagrams_ok`, which `host::served_by` states of the program.
