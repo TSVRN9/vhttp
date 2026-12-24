@@ -83,6 +83,37 @@ pub const ALERT_NO_APPLICATION_PROTOCOL: u64 = 0x178;  // no_application_protoco
 /// Random bytes per handshake: [0..32] ServerHello random, [32..64] ECDHE scalar, [64..96] PSS salt.
 pub const TLS_RAND_LEN: usize = 96;
 
+/// A handshake's random bytes. The ServerHello random is sent in the clear; the ECDHE scalar never leaves. They are
+/// separate arrays, and drawn apart, so that no byte is a public one on one run and a secret one on another
+/// (docs/carryovers.tsv sc-ct-taint-sem).
+pub struct TlsRand {
+    pub hello: [u8; 32],
+    pub scalar: [u8; 32],
+    pub salt: [u8; 32],
+}
+
+impl View for TlsRand {
+    type V = Seq<u8>;
+
+    open spec fn view(&self) -> Seq<u8> {
+        self.hello@ + self.scalar@ + self.salt@
+    }
+}
+
+impl TlsRand {
+    pub proof fn lemma_parts(&self)
+        ensures
+            self@.len() == TLS_RAND_LEN,
+            self@.subrange(0, 32) == self.hello@,
+            self@.subrange(32, 64) == self.scalar@,
+            self@.subrange(64, 96) == self.salt@,
+    {
+        assert(self@.subrange(0, 32) =~= self.hello@);
+        assert(self@.subrange(32, 64) =~= self.scalar@);
+        assert(self@.subrange(64, 96) =~= self.salt@);
+    }
+}
+
 // HKDF-Expand-Label (RFC 8446 §7.1)
 pub const LABEL_PREFIX: [u8; 6] = *b"tls13 ";
 pub const LABEL_DERIVED: [u8; 7] = *b"derived";

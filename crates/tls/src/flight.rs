@@ -37,27 +37,33 @@ pub enum Level {
     OneRtt,
 }
 
-/// `Debug` is hand-written below (outside `verus!`): it never prints the traffic secrets.
+/// The two traffic secrets of a level, zeroed when they go (RFC 8446 §6, tr-43).
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
-pub enum TlsEvent {
-    Send { level: Level, data: Vec<u8> },
-    Secrets { level: Level, client: [u8; 32], server: [u8; 32] },
-    PeerParams(Vec<u8>),
-    Complete,
+pub struct Traffic {
+    pub client: [u8; 32],
+    pub server: [u8; 32],
 }
 
-/// The traffic secrets an event carries, zeroed when it goes (RFC 8446 §6, tr-43).
-impl Drop for TlsEvent {
+impl Drop for Traffic {
     fn drop(&mut self)
         opens_invariants none
         no_unwind
     {
-        if let TlsEvent::Secrets { client, server, .. } = self {
-            wipe32(client);
-            wipe32(server);
-            assert(client@ == zeroed(32) && server@ == zeroed(32));
-        }
+        wipe32(&mut self.client);
+        wipe32(&mut self.server);
+        assert(self.client@ == zeroed(32) && self.server@ == zeroed(32));
     }
+}
+
+/// The secrets are behind a pointer: an event moves without leaving a copy of them, and no byte of an event is a length in
+/// one variant and a secret in another (docs/carryovers.tsv sc-ct-taint-sem: no label fits such a byte).
+/// `Debug` is hand-written below (outside `verus!`): it never prints the traffic secrets.
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
+pub enum TlsEvent {
+    Send { level: Level, data: Vec<u8> },
+    Secrets { level: Level, keys: Box<Traffic> },
+    PeerParams(Vec<u8>),
+    Complete,
 }
 
 pub enum SpecTlsEvent {
@@ -73,10 +79,10 @@ impl DeepView for TlsEvent {
     open spec fn deep_view(&self) -> SpecTlsEvent {
         match self {
             TlsEvent::Send { level, data } => SpecTlsEvent::Send { level: *level, data: data@ },
-            TlsEvent::Secrets { level, client, server } => SpecTlsEvent::Secrets {
+            TlsEvent::Secrets { level, keys } => SpecTlsEvent::Secrets {
                 level: *level,
-                client: client@,
-                server: server@,
+                client: keys.client@,
+                server: keys.server@,
             },
             TlsEvent::PeerParams(p) => SpecTlsEvent::PeerParams(p@),
             TlsEvent::Complete => SpecTlsEvent::Complete,
@@ -463,27 +469,26 @@ pub(crate) proof fn lemma_flight_ok(
 // Exec
 // =============================================================================
 
-/// `rand[0..32]`, the ServerHello random, is the HelloRetryRequest's special random (RFC 8446 §4.1.3). That random
+/// `r`, the ServerHello random, is the HelloRetryRequest's special random (RFC 8446 §4.1.3). That random
 /// is public (sent in the clear), so the early exit leaks nothing.
-pub fn is_hrr_random_at(rand: &[u8; TLS_RAND_LEN]) -> (b: bool)
+pub fn is_hrr_random(r: &[u8; 32]) -> (b: bool)
     ensures
-        b == (rand@.subrange(0, 32) == HRR_RANDOM@),
+        b == (r@ == HRR_RANDOM@),
 {
     let mut i: usize = 0;
     while i < 32
         invariant
             i <= 32,
-            rand@.len() == TLS_RAND_LEN,
-            forall|j: int| 0 <= j < i ==> rand@[j] == HRR_RANDOM@[j],
+            forall|j: int| 0 <= j < i ==> r@[j] == HRR_RANDOM@[j],
         decreases 32 - i,
     {
-        if rand[i] != HRR_RANDOM[i] {
-            assert(rand@.subrange(0, 32)[i as int] != HRR_RANDOM@[i as int]);
+        if r[i] != HRR_RANDOM[i] {
+            assert(r@[i as int] != HRR_RANDOM@[i as int]);
             return false;
         }
         i += 1;
     }
-    assert(rand@.subrange(0, 32) =~= HRR_RANDOM@);
+    assert(r@ =~= HRR_RANDOM@);
     true
 }
 
@@ -569,11 +574,11 @@ impl core::fmt::Debug for TlsEvent {
             TlsEvent::Send { level, data } => {
                 f.debug_struct("Send").field("level", level).field("data", data).finish()
             },
-            TlsEvent::Secrets { level, client, server } => f
+            TlsEvent::Secrets { level, keys } => f
                 .debug_struct("Secrets")
                 .field("level", level)
-                .field("client", &format_args!("<{} bytes redacted>", client.len()))
-                .field("server", &format_args!("<{} bytes redacted>", server.len()))
+                .field("client", &format_args!("<{} bytes redacted>", keys.client.len()))
+                .field("server", &format_args!("<{} bytes redacted>", keys.server.len()))
                 .finish(),
             TlsEvent::PeerParams(p) => f.debug_tuple("PeerParams").field(p).finish(),
             TlsEvent::Complete => f.write_str("Complete"),

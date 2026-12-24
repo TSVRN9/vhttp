@@ -525,24 +525,59 @@ proof fn lemma_keys_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: S
     ensures
         keys_of(h, cfg, l, a, k, g) == Some(key),
 {
-    let y = log.take(m);
     match k {
-        PacketKind::Initial => {
-            assert(y[0] == log[0]);
-        },
-        PacketKind::Handshake => {
-            let i = choose|i: int| #[trigger] installs(y, i, Level::Handshake) && key == entry_keys(y[i]);
-            lemma_installed_secrets(cfg.chains, l.tp, log, m, i, Level::Handshake);
-            assert(y[i] == log[i]);
-            lemma_keys_hs(h, cfg, l, a, log[i]);
-        },
-        PacketKind::OneRtt => {
-            let i = choose|i: int| #[trigger] installs(y, i, Level::OneRtt) && key == gen_keys(y[i]->client, y[i]->server, g);
-            lemma_installed_secrets(cfg.chains, l.tp, log, m, i, Level::OneRtt);
-            assert(y[i] == log[i]);
-            lemma_keys_app(h, cfg, l, a, g, log[i]->client, log[i]->server);
-        },
+        PacketKind::Initial => lemma_keys_at_initial(h, cfg, l, a, log, m, g, key),
+        PacketKind::Handshake => lemma_keys_at_hs(h, cfg, l, a, log, m, g, key),
+        PacketKind::OneRtt => lemma_keys_at_app(h, cfg, l, a, log, m, g, key),
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_keys_at_initial(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, g: nat, key: SpecKeyPair)
+    requires
+        l.odcid == odcid_of(log),
+        0 < m <= log.len(),
+        key_is(log.take(m), PacketKind::Initial, g, key),
+    ensures
+        keys_of(h, cfg, l, a, PacketKind::Initial, g) == Some(key),
+{
+    assert(log.take(m)[0] == log[0]);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_keys_at_hs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, g: nat, key: SpecKeyPair)
+    requires
+        acts_ok(cfg.chains, l.tp, log),
+        l.odcid == odcid_of(log),
+        0 < m <= log.len(),
+        tls(h, cfg, l, a).1 == tls_fold(cfg.chains, l.tp, log.take(m)).1,
+        key_is(log.take(m), PacketKind::Handshake, g, key),
+    ensures
+        keys_of(h, cfg, l, a, PacketKind::Handshake, g) == Some(key),
+{
+    let y = log.take(m);
+    let i = choose|i: int| #[trigger] installs(y, i, Level::Handshake) && key == entry_keys(y[i]);
+    lemma_installed_secrets(cfg.chains, l.tp, log, m, i, Level::Handshake);
+    assert(y[i] == log[i]);
+    lemma_keys_hs(h, cfg, l, a, log[i]);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_keys_at_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, g: nat, key: SpecKeyPair)
+    requires
+        acts_ok(cfg.chains, l.tp, log),
+        l.odcid == odcid_of(log),
+        0 < m <= log.len(),
+        tls(h, cfg, l, a).1 == tls_fold(cfg.chains, l.tp, log.take(m)).1,
+        key_is(log.take(m), PacketKind::OneRtt, g, key),
+    ensures
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, g) == Some(key),
+{
+    let y = log.take(m);
+    let i = choose|i: int| #[trigger] installs(y, i, Level::OneRtt) && key == gen_keys(y[i]->client, y[i]->server, g);
+    lemma_installed_secrets(cfg.chains, l.tp, log, m, i, Level::OneRtt);
+    assert(y[i] == log[i]);
+    lemma_keys_app(h, cfg, l, a, g, log[i]->client, log[i]->server);
 }
 
 proof fn lemma_keys_hs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: TlsCall)

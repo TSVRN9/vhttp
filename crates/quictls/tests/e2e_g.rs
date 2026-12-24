@@ -43,7 +43,7 @@ fn cfg() -> &'static ServerConfig {
 }
 
 pub fn R(n: u8) -> Rand {
-    Rand { conn: qc::rnd(n), refeed: qc::rnd(n + 50), complete: qc::rnd(n + 100), tls: [n; 96] }
+    Rand { conn: qc::rnd(n), refeed: qc::rnd(n + 50), complete: qc::rnd(n + 100), tls: tls::codes::TlsRand { hello: [n; 32], scalar: [n; 32], salt: [n; 32] } }
 }
 
 // ---------------------------------------------------------------------------------------------

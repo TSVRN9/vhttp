@@ -1,12 +1,12 @@
 diff --git a/crates/shell/src/server.rs b/crates/shell/src/server.rs
-index 6df5af009..6dacbcc0d 100644
+index 0209b1066..d80dac876 100644
 --- a/crates/shell/src/server.rs
 +++ b/crates/shell/src/server.rs
-@@ -431,7 +431,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
+@@ -434,7 +434,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
              Tracked(&mut b),
          );
          // the turn's randomness is done with (tr-43)
--        wipe579(&mut pool);
-         wipe579(&mut more);
-         assert(pool@ == zeroed(579) && more@ == zeroed(579));
+-        pool.wipe();
+         more.wipe();
+         assert(pool@ == zeroed(RAND_POOL as nat) && more@ == zeroed(RAND_POOL as nat));
          let ghost used: nat = if X_TURN() >= b.n() {
