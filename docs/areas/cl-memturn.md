@@ -7,7 +7,7 @@ apart into slices that each stand alone. Row ids are those of docs/carryovers.ts
 |---|---|---|---|
 | 1a | quic's lists and rings are made once, at the size that is charged | mem-pushed-len, mem-with-cap | done; what is left of mem-with-cap is below |
 | 1b | What clients that have proved nothing can hold, at every view of the run (`share_ok`) | mem-unproven-share | done |
-| 1c | The certificate names' trie and the TLS configuration at their proved size | mem-exact-flag | waits for phase-cl-wipeerr2, which rewrites the same fns |
+| 1c | The certificate names' trie at its proved size; the TLS configuration is left | mem-exact-flag | trie done; the row is open for `ServerConfig`, see Choices |
 | 2a | A meter of the bytes asked of the allocator beside the Budget (`asked`, `owed`): byteq and quic's receive path | mem-turn-peak, mem-ask-sites | done |
 | 2b | The same clause on every budgeted fn of h3, up to `H3Api` | mem-turn-peak | done |
 | 2c | The rest of quic, then quictls and shell, up to `Server::turn` and `Server::boot` | mem-turn-peak | to do |
@@ -31,6 +31,11 @@ apart into slices that each stand alone. Row ids are those of docs/carryovers.ts
 - **The retired ranges are moved up in place** (`EvictedCids::retire`, `prune`). They were rebuilt in a new list each time. No allocation now, and
   `c_retire` stays what it was (that branch had doubled it, for filling the new list).
 - **`exact_copy` for the connection IDs a connection keeps**: `slice_to_vec` may take more than it copies.
+- **The names' trie is one `CapVec` made with its room** (`Trie::new`), 12 octets a slot, so `NAMES_MEM` (6,291,468) is proved. It was copied at the end into a buffer
+  of its length, under a ghost flag that no proof tied to the capacity. The ticks are the same: filling the room costs what the copy did.
+- **The TLS configuration is not ported.** phase-cl-membound2 made the chains ghost and swapped the keys out of the chains' `Vec` inside `build_config`.
+  cl-wipeerr2 has since settled that `build_config` borrows the chains and `ServerConfig::new` cannot fail, so that a refused key is wiped where it lies. The old
+  commits undo that, to take 851,968 of 1,416,241,152 bytes off the server's cap. The buffers can be made exact under `ConfigTables` instead: row mem-exact-flag.
 - **Left in mem-with-cap**: `Connection.events`, `Connection.cid_updates` and the shell's slots. They are made by `with_capacity` at the size charged. A
   `CapVec` there changes the signature of about 25 fns of quic's streams and of the shell's units, which sessions quicens2, owes and recov are editing.
 

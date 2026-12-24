@@ -71,8 +71,8 @@ pub proof fn lemma_mem_values()
 /// most 102 connections, each at most 13,774,848, and `mem`, the server's whole, at most 1,416,241,152. The area
 /// document on memory (docs/areas) lists the parts of each number. The loaded configuration (chains, keys and names)
 /// is in it. Not in it: what one turn allocates and frees. A buffer counts what it is asked for, by its
-/// length or its reserved capacity, not what the allocator rounds that up to. The names' share still rests on a ghost flag
-/// and on the factor 2 for a `Vec` that grew, neither tied to the capacity by a proof (carryover mem-exact-flag, open).
+/// length or its reserved capacity, not what the allocator rounds that up to. The TLS configuration's share
+/// still rests on the factor 2 for a `Vec` that grew, which no proof ties to the capacity (carryover mem-exact-flag, open).
 pub open spec fn mem_shipped(s: SpecServer, mem: nat) -> bool {
     &&& s.slots.dom().finite()
     &&& s.slots.dom().len() <= 102
