@@ -907,31 +907,31 @@ F crypto::sha256::sha256_cat insns=245 jcc=9
 
   Not updated here: on this machine the base commit too gives another digest than the tracked one for `hkdf_expand_work`, `rsasp1` and `rsa_pss_sha256_sign` and for two imported anonymous constants (`.177`, `.6`), the same as this commit gives. Their cause was not established beyond that no source of theirs changed; they stay as tracked, and so does the `objdump` line, for the machine that recorded them to confirm.
 
-  ```
-  F crypto::ecdsa::attempt insns=410 jcc=3
-  test %al,%al | je
-  or %rdi,%rsi | js
-  or %rdi,%rsi | js
-  F crypto::ecdsa::p256_ecdsa_sign insns=426 jcc=3
-  cmp $0x2,%ebp | ja
-  test %r12b,%r12b | je
-  test %r12b,0x7(%rsp) | je
-  F crypto::gcm::aes128_gcm_open insns=86 jcc=5
-  cmp $0x10,%rbp | jb
-  test %al,%al | je
-  test %r14,%r14 | je
-  test %rax,%rax | je
-  test %r14,%r14 | je
-  F crypto::p256::ecdh_out insns=120 jcc=1
-  test %rax,%rax | je
-  F crypto::p256::p256_ecdh insns=243 jcc=6
-  cmp $0x41,%r8 | jne
-  cmpb $0x4,(%rcx) | jne
-  test $0x1,%al | jne
-  sbbq $0x0,0x48(%rsp) | jne
-  cmpb $0x0,0xf(%rsp) | je
-  or %rax,%rcx | js
-  ```
+```
+F crypto::ecdsa::attempt insns=410 jcc=3
+test %al,%al | je
+or %rdi,%rsi | js
+or %rdi,%rsi | js
+F crypto::ecdsa::p256_ecdsa_sign insns=426 jcc=3
+cmp $0x2,%ebp | ja
+test %r12b,%r12b | je
+test %r12b,0x7(%rsp) | je
+F crypto::gcm::aes128_gcm_open insns=86 jcc=5
+cmp $0x10,%rbp | jb
+test %al,%al | je
+test %r14,%r14 | je
+test %rax,%rax | je
+test %r14,%r14 | je
+F crypto::p256::ecdh_out insns=120 jcc=1
+test %rax,%rax | je
+F crypto::p256::p256_ecdh insns=243 jcc=6
+cmp $0x41,%r8 | jne
+cmpb $0x4,(%rcx) | jne
+test $0x1,%al | jne
+sbbq $0x0,0x48(%rsp) | jne
+cmpb $0x0,0xf(%rsp) | je
+or %rax,%rcx | js
+```
 
 ## Method notes
 

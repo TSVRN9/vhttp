@@ -106,6 +106,15 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     only what is before it: take the least candidate, not one for the whole run (`shell::exact::place_of`). Make the step fn `opaque`: `shell::wrote::lemma_wrote_from` took 110% of the cap with it
     open and hidden there, under 24% opaque (dev, seed 0). And bundle what the induction carries under one opaque name: `shell::story::lemma_story_on` 150% to under 23% with `led_at`.
 
+52. **Make a forgotten wipe fail.** When: a fn owns a secret buffer and can return early. Move: its owner makes the buffer and at once hands `&mut` to a worker that ensures
+    `final(buf)@ == zeroed(n)` with no condition on the result (docs/areas/cl-wipeerr.md). A second fn boundary costs little: `crypto::gcm::open_in` 81% to 9% in dev without two of
+    its three hides (5.6M in the whole crate, seed 0). Pitfall: `gcm_sel::open_sel_in` was 40% in dev and 11.4M in the whole crate; four sequence asserts and the unfolding of
+    `spec_gcm_open` in two lemmas, the spec hidden in the body, took it below 5.6M there. `quick.sh CRATE` passes such a fn: read `target/quick/CRATE.json`.
+53. **The secret-reach check (tools/ct-driver/taint.txt) after moving secrets behind `&mut`.** It keeps one table a fn for all callers, blind to fields. What made it red in the loader, and what
+    cleared it: `mem::swap` (global pointer; assign or `split_off`), `Vec::append` and `Vec::pop` (length write), a borrow of a part taken out of an enum (its tag flows back to every
+    caller of the wipe: move the part into an owner fn, or wipe it by a fn of its own, `byteq::wipe::wipe_scalar`), an `Option` beside secrets (branch on a length instead). Two
+    byteq fns with one body are merged by LLVM into one symbol, and ct-binary.sh then finds neither.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
