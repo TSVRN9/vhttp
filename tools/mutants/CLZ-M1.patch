@@ -1,8 +1,8 @@
 diff --git a/crates/crypto/src/ecdsa.rs b/crates/crypto/src/ecdsa.rs
-index dbfcd73f4..4babc2548 100644
+index 52777b564..18cdd4054 100644
 --- a/crates/crypto/src/ecdsa.rs
 +++ b/crates/crypto/src/ecdsa.rs
-@@ -311,7 +311,6 @@ fn attempt(t: &mut [u8; 32], x: &[u8; 32], h1: &[u8; 32], sig: &mut [u8; 64], Gh
+@@ -312,7 +312,6 @@ fn attempt(t: &mut [u8; 32], x: &[u8; 32], h1: &[u8; 32], sig: &mut [u8; 64], Gh
              }
          }
      }
