@@ -300,7 +300,7 @@ pub open spec fn takes_at(u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
     &&& y.r.f == s.f && ext(s.a, y.r.a) && s.a.wf() && y.r.a.wf() && plain(cs) && plain(rn) && vars_under(cs, z0) && y.r.nv == s.nv + 16 + u2.res@.len() && z0 + 16 + u2.res@.len() <= usize::MAX
     // the machine
     &&& y.r.m.pc == s.m.pc && y.r.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && y.r.m.x@.len() == 0 && y.r.m.hs@ == u.hs@ && y.r.m.g@.len() == 16 && s.m.g@.len() == 16
-    &&& forall|r: int| 0 <= r < 16 ==> (#[trigger] y.r.m.g@[r]) < rn.len() && if saved(r) || r == 4 { y.r.m.g@[r] == s.m.g@[r] && s.m.g@[r] < cs.len() } else { rn[y.r.m.g@[r] as int] == Node::Var((z0 + r) as usize) }
+    &&& forall|r: int| 0 <= r < 16 ==> (#[trigger] y.r.m.g@[r]) < rn.len() && if saved(r) || r == 4 { y.r.m.g@[r] == s.m.g@[r] && s.m.g@[r] < cs.len() } else if r == 0 && u2.area is Some { y.r.m.g@[r] == s.area } else { rn[y.r.m.g@[r] as int] == Node::Var((z0 + r) as usize) }
     &&& u2.area is Some ==> s.area < cs.len()
     // MIR
     &&& n > 0 && st_in(cs, s.st) && pl_in(cs, s.dest) && s.st.log@.len() == 0 && s.st.mark.1 == s.st.obs@.len()
@@ -591,7 +591,7 @@ proof fn lemma_mac_to(t: Tab, we: We, w: Side, f: nat, b: Bk, v1: Vw, acts: Seq<
     }
     assert(mem_now(rn, q, lay, b2.s0, y.r.m.log@, u));
     assert forall|i: int| 0 <= i < 16 implies u.gpr[i] == val(rn, q, #[trigger] y.r.m.g@[i]) by {
-        if saved(i) || i == 4 { assert(u.gpr[i] == tv(t, a, c.m.g@[i])); } else {
+        if saved(i) || i == 4 { assert(u.gpr[i] == tv(t, a, c.m.g@[i])); } else if i == 0 && u2.area is Some { assert(ex[0] == tv(t, a, c.area)); } else {
             assert(rn[y.r.m.g@[i] as int] == Node::Var((V_CUT + c.nv + i) as usize));
             assert(q.vars[V_CUT + c.nv + i] == ex[i]);
         }
