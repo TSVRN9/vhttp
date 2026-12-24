@@ -175,12 +175,13 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     (dev, seed 0), 17% without the lemma that opens Appendix A.2's Initial.
 63. **A conjunction of negated predicates that two lemmas hand over: one opaque name.** `critic::get::whole::lemma_stray` 150% with `!opens_conn && !names_none && .. is None` passed as three facts, its callees split
     already; under 12% with the opaque `asks_nothing` (dev, seed 0).
-
 62. **A lemma that carries a predicate from one record to another with the same fields: the fold's equality in a query of its own.** `shell::sealed::lemma_sealed_life` 150% while it proved
     `forall|k, g| keys_of(.., m, ..) == keys_of(.., l, ..)` inline, under 19% with that `forall` in `lemma_keys_life` and `hide(keys_of)` in the parent (dev, seed 0). And a lemma that opened a
     step's `choose` and used what it gave (`quictls::qs_sealed::lemma_tx_sealed_of`) ran out at 262%, under 28% with the opening in `lemma_tx_parts`; part of that was a missing fact (move 39).
 63. **A statement over a run that reads a history: induct at the last history, not at each view's.** The relation at view `k` is then said of the final `h`, and nothing has to be carried from one
     history to a longer one; what is known of the view's own history is moved once, where a unit uses it (`shell::sealed::lemma_unit_sealed`, `lemma_told_idle`). One try, most dear lemma 19% (dev, seed 0).
+65. **A new condition in a spec that dozens of lemmas unfold: opaque from the start.** When: one conjunct more in a big `match` or disjunction (`master::due_at`, `conn::owed_clear`). With `ack_room` open four lemmas of
+    `shell::critic::debt` that never mention it went over the cap (101% to 150%); opaque, 25%, and one `reveal` in the critic lemma about it. `cids_clear` the same: `add_spaces_b` 150% to 40% (dev, seed 0). Not measured: other seeds.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

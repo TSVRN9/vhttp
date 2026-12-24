@@ -38,6 +38,7 @@ pub mod retry;
 pub mod retry_run;
 pub mod rtt;
 pub mod runs;
+pub mod settled;
 pub mod silent;
 pub mod stuck;
 pub mod timers;
