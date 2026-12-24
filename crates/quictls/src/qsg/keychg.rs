@@ -206,13 +206,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     /// `key_changes`' close on unread bytes: nothing of the batch `dv` is applied but the handshake's end (`done`), which
     /// comes first, so the Handshake keys are gone and the close goes out under the 1-RTT ones.
     #[verifier::spinoff_prover]
-    fn close_unread(&mut self, done: bool, Ghost(dv): Ghost<Seq<SpecTlsEvent>>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>)
+    fn close_unread(&mut self, code: u64, done: bool, Ghost(dv): Ghost<Seq<SpecTlsEvent>>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             crate::api_spec::qs_tls::told_at(old(self).view(), dv, 0),
             old(self).view().h3s.conn.v_phase_spec() is Open,
             !(old(self).view().tls.wire.out is Alert),
+            code <= 0x3fff_ffff_ffff_ffff,
             done == v_spec_key_events(dv).1,
             done ==> tp_known(old(self).view().h3s.conn),
             old(self).view().tls.hs.phase is Complete ==> done || old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
@@ -233,9 +234,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_phase_spec() is Closing,
-            final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
+            final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
             old(b).n() - final(b).n() <= k_bytes(0) + (if done { k_bytes(2) } else { 0 }),
     {
+        hide(qsg_calls_ok);
         let ghost v0 = self.view();
         let ghost m = crate::api_spec::qs_tls::answers(v0.log).len() - dv.len();
         proof {
@@ -253,7 +255,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
         }
         let ghost v1 = self.view();
-        self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+        self.shut(code, now, Tracked(b));
         proof {
             let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, self.view().h3s.conn);
             lemma_kp_same(v1, self.view());
@@ -336,14 +338,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         let (to_hs, done) = key_events(ev);
         if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial, Tracked(b)) {
-            self.close_unread(done, Ghost(tls_events(ev@)), now, r, Tracked(b));
+            self.close_unread(PROTOCOL_VIOLATION, done, Ghost(tls_events(ev@)), now, r, Tracked(b));
             proof {
                 lemma_only_refl(v0.log);
             }
             return false;
         }
         if done && self.unconsumed(Level::Handshake, PacketKind::Handshake, Tracked(b)) {
-            self.close_unread(done, Ghost(tls_events(ev@)), now, r, Tracked(b));
+            self.close_unread(PROTOCOL_VIOLATION, done, Ghost(tls_events(ev@)), now, r, Tracked(b));
             proof {
                 lemma_only_refl(v0.log);
             }
