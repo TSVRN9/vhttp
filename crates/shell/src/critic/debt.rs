@@ -67,6 +67,7 @@ pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// So is our control stream, once the handshake is complete.
+#[verifier::spinoff_prover]
 pub proof fn lemma_control_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         hs_complete(h, cfg, l, a),
@@ -144,6 +145,73 @@ pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
     }
 }
 
+// `free` and what is due make the debt: a lemma for each duty, as over any `d` the whole of `debt` unfolds.
+#[verifier::spinoff_prover]
+proof fn lemma_due_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_reset(h, cfg, l, a, id),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Reset(id)),
+{
+    reveal(free);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_stop(h, a, id),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Stop(id)),
+{
+    reveal(free);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: nat)
+    requires
+        free(h, cfg, l, a),
+        owes_id(h, cfg, l, a) && n == frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len(),
+    ensures
+        debt(h, cfg, l, a, until, Duty::NewId(n)),
+{
+    reveal(free);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_echo(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int, x: Seq<u8>)
+    requires
+        free(h, cfg, l, a),
+        owes_echo(h, a, n, x),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Echo(n, x)),
+{
+    reveal(free);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, y: Addr)
+    requires
+        free(h, cfg, l, a),
+        owes_left(h, cfg, l, a, y),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Challenge(y)),
+{
+    reveal(free);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_data(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_stream_data(h, cfg, a, id, n),
+    ensures
+        debt(h, cfg, l, a, until, Duty::StreamData(id, n)),
+{
+    reveal(free);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
@@ -152,7 +220,16 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         debt(h, cfg, l, a, until, d),
 {
-    reveal(free);
+    hide(debt);
+    match d {
+        Duty::Reset(id) => lemma_due_reset(h, cfg, l, a, until, id),
+        Duty::Stop(id) => lemma_due_stop(h, cfg, l, a, until, id),
+        Duty::NewId(n) => lemma_due_id(h, cfg, l, a, until, n),
+        Duty::Echo(n, x) => lemma_due_echo(h, cfg, l, a, until, n, x),
+        Duty::Challenge(y) => lemma_due_left(h, cfg, l, a, until, y),
+        Duty::StreamData(id, n) => lemma_due_data(h, cfg, l, a, until, id, n),
+        _ => {},
+    }
 }
 
 #[verifier::spinoff_prover]

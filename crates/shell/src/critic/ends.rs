@@ -22,6 +22,7 @@ verus! {
 pub proof fn lemma_move_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, a: Seq<Act>)
     requires
         0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
+        !gone_by(ls[j], at),
         addrs(h, a).len() < quic::path::MAX_PATHS,
         !all_opened(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at),
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
