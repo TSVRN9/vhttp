@@ -2678,22 +2678,24 @@ impl Connection {
         }
     }
 
-    pub(super) fn after_frames_b(
+    /// What each packet's record begins with (RFC 9001 §4.9.1's discard, its number, the new burst allowance, the DCID it used):
+    /// `after_frames_b` up to what only a 1-RTT packet asks for.
+    #[verifier::spinoff_prover]
+    fn packet_recorded_b(
         &mut self,
         k: PacketKind,
         path: PathId,
         pn: u64,
         dcid: &[u8],
         eliciting: bool,
-        non_probing: bool,
         now: u64,
-        rand: &[u8; RAND_LEN],
+        Ghost(rand): Ghost<Seq<u8>>,
         Tracked(bud): Tracked<&mut Budget>,
         Ghost(cx): Ghost<RxCx>,
         Ghost(i): Ghost<int>,
     )
         requires
-            cx.rand == rand@,
+            cx.rand == rand,
             now == old(self).now,
             cx.now == now,
             // QC6-LIFT (CONN-ACK): packet `i` of the datagram `cx`.
@@ -2720,6 +2722,7 @@ impl Connection {
             },
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
+            final(self).hs_path == old(self).hs_path,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -2728,7 +2731,7 @@ impl Connection {
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),
-            old(bud).n() - final(bud).n() <= c_record(k),
+            old(bud).n() - final(bud).n() + crate::cid::c_pc_walk() <= c_record(k),
             Connection::rs_left(*old(self), *final(self)),
             final(self).burst_live(),
             Connection::streams_cut(*old(self), *final(self)),
@@ -2738,7 +2741,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the record's events (the new burst allowance, the Initial discard).
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand@),
+            Connection::n9_from(*old(self), *final(self), rand),
             Connection::recv_others(*old(self), *final(self), k),
             // T4: what the next packet is judged by (frame_stop.rs).
             packet_settles(k, old(self).rxq(), final(self).rxq()),
@@ -2817,9 +2820,9 @@ impl Connection {
                 assert forall|j: PacketKind| #[trigger] s2.recv(j) == s01.recv(j) by {}
             }
             s2.lemma_grew_trans(s1, *old(self));
-            Connection::lemma_n9_trans(*old(self), s00, s01, rand@);
-            Connection::lemma_n9_trans(*old(self), s01, s1, rand@);
-            Connection::lemma_n9_trans(*old(self), s1, s2, rand@);
+            Connection::lemma_n9_trans(*old(self), s00, s01, rand);
+            Connection::lemma_n9_trans(*old(self), s01, s1, rand);
+            Connection::lemma_n9_trans(*old(self), s1, s2, rand);
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, s2, 0, 0);
             Connection::lemma_fixed_frame(s1, s2);
             Connection::lemma_dgram_frame_trans(*old(self), s1, s2);
@@ -2836,6 +2839,81 @@ impl Connection {
                 }
             }
         }
+    }
+
+    pub(super) fn after_frames_b(
+        &mut self,
+        k: PacketKind,
+        path: PathId,
+        pn: u64,
+        dcid: &[u8],
+        eliciting: bool,
+        non_probing: bool,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+        Ghost(cx): Ghost<RxCx>,
+        Ghost(i): Ghost<int>,
+    )
+        requires
+            cx.rand == rand@,
+            now == old(self).now,
+            cx.now == now,
+            // QC6-LIFT (CONN-ACK): packet `i` of the datagram `cx`.
+            0 <= i < cx.packets.len(),
+            cx.path == path,
+            cx.packets[i].kind == k,
+            cx.packets[i].pn == pn,
+            old(self).wf(),
+            old(self).settled(),
+            old(self).paths.has(path),
+            !old(self).recv(k).is_duplicate_spec(pn),
+            // The space is live, so `pn` is new to its history too (§12.3).
+            old(self).live(k),
+            old(self).phase_spec() is Open,
+            pn <= PN_MAX,
+            dcid@.len() <= MAX_CID_LEN,
+            old(bud).n() >= c_record(k),
+        ensures
+            paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
+                old(self).recv(j).received_pns().insert(pn)
+            } else {
+                old(self).recv(j).received_pns()
+            },
+            // C8: no close here (docs/design/rfcq-verus.md).
+            final(self).lc == old(self).lc,
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).paths.has(path),
+            final(self).paths.path(path).peer_used == Some(dcid@),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).crypto_kept_g(*old(self), 0),
+            old(bud).n() - final(bud).n() <= c_record(k),
+            Connection::rs_left(*old(self), *final(self)),
+            final(self).burst_live(),
+            Connection::streams_cut(*old(self), *final(self)),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            // QC6-LIFT (CONN-ACK): the record's events (the new burst allowance, the Initial discard).
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand@),
+            Connection::recv_others(*old(self), *final(self), k),
+            // T4: what the next packet is judged by (frame_stop.rs).
+            packet_settles(k, old(self).rxq(), final(self).rxq()),
+            Connection::recv_moved(*old(self), *final(self), k, pn),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            crate::api::cost::lemma_rec_cost_values();
+        }
+        self.packet_recorded_b(k, path, pn, dcid, eliciting, now, Ghost(rand@), Tracked(bud), Ghost(cx), Ghost(i));
+        let ghost s2 = *self;
+        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s2, e, cx, i);
         match k {
             PacketKind::OneRtt => {
                 self.after_one_rtt(path, non_probing, pn, now, rand, Tracked(bud));
