@@ -289,7 +289,10 @@ pub proof fn lemma_got_push(a: Seq<TlsCall>, e: TlsCall)
         !(e is Got) ==> forall|k: PacketKind| #[trigger] got_crypto(a.push(e), k) == got_crypto(a, k),
         e matches TlsCall::Got { p, .. } ==> forall|k: PacketKind| #[trigger]
             got_crypto(a.push(e), k) == got_crypto(a, k) + if p.kind == k { crypto_chunks(p.frames) } else { Seq::empty() },
-        got_pkts(a.push(e)) == if e matches TlsCall::Got { p, .. } { got_pkts(a).push(p) } else { got_pkts(a) },
+        got_pkts(a.push(e)) == match e {
+            TlsCall::Got { p, .. } => got_pkts(a).push(p),
+            _ => got_pkts(a),
+        },
 {
     reveal(was_got);
     let b = a.push(e);
