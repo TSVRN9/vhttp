@@ -5,7 +5,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 | Piece | State |
 |---|---|
 | B6 the address a Handshake packet validates | settled by reading, below; not proved yet |
-| B6 over the lives | open: the plan below |
+| B6 over the lives | pieces 1 to 4 done here; 5, the statement and its proof, is done on a tree with phase-cl-quicens2 merged and lands after it |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open |
 | D4 | open: needs `gens` of a `Sent` act (phase-cl-tlsens2) |
 | D5 | open |
@@ -19,11 +19,23 @@ quic takes a Handshake packet only on the handshake's own path (`v_gate_spec`, `
 
 1. **quic. Done.** `conn_took_logged` says that each validation a datagram adds to a path is by a packet processed in it (`path_by.rs`, `paths_by`), however the connection ended: a Handshake packet on
    that path, or a PATH_RESPONSE with the data, on any. `lemma_validated_by` gives the packet's place in `rx_log`; `critic::lemma_datagram_validates_unasked_rejects` refuses a path validated by nothing.
-2. **quictls.** A relation of a call on the paths, with its cause: what `Recv` adds is at most the datagram's length and on its own path, and 1. over the log's `Got` entries. `conn_on` and `chals_same` say neither.
-3. **shell.** Two paths of a slot have different addresses (`path_of` does not say so; `path_for` returns the path that has the address first).
-4. **shell.** For each connection and path: what was received there is at most what the history gave its life from that address (`World::owner`), what was sent at least `bytes_to`, and a validated path's
-   address `validated`. With `amp_ok` that is the clause at each `Sent`.
-5. **The statement.** `bytes_from` is wrong for a lawful server: it leaves out datagrams to an ID the client retired and to one not yet told when the clock was last read. The connection counts both, as RFC 9000
-   §8.1 asks ("all of the payload bytes received in datagrams that are uniquely attributed to a single connection"): the table routes every ID issued, retired ones too (quic `cid_route.rs`), and none is ever
-   issued twice. It has to count what the table routes, no less and no more: `blocked` reads the same sum as an excuse. So: every ID drawn for the connection before the datagram came, and the client's first ID until
-   the turn after the first Handshake packet (`names_first`). The second needs phase-cl-quicens2, where that packet, and nothing else, takes the first ID out of the table.
+2. **quictls. Done.** `conn_fed`, `feds_*` (quic `api_spec/conn_fed.rs`, quictls `feds.rs`): what a call adds to each path's history. A datagram's `Recv` is its length on its own path, a validation
+   is by a packet of the log.
+3. **shell. Done.** `addrs_apart` in `amp_told` (`amps.rs`): each path of a slot has an address of its own, carried over the run.
+4. **shell. Done.** `lemma_amps_upto` (`amps.rs`): every datagram a life sent is within three times what the life received from that address (`recv_by`, by `World::owner`), or the address is `validated`.
+5. **The statement. Decided.** `bytes_from` is wrong for a lawful server: it leaves out datagrams to an ID the client retired and to one not yet told when the clock was last read. The connection counts both, as
+   RFC 9000 §8.1 asks ("all of the payload bytes received in datagrams that are uniquely attributed to a single connection"): the table routes every ID issued, retired ones too (quic `cid_route.rs`), and none is ever
+   issued twice. So the limit counts, in a sum of its own (`bytes_for`), every datagram that began the connection, that names an ID drawn for it (`l.ids`) before the datagram came, or that names the client's first ID
+   while no packet was opened after a Handshake packet: a connection that a Handshake packet ended keeps the first ID in the table, though the act is `Opened`. An excuse for silence (`shut_in`, `roomy`) goes on
+   reading `bytes_from`, which counts less: a sum too large there would claim that the server can send when it cannot.
+   What the proof needs of the table (`names_own`: the ID a datagram is routed by is one of the connection's own) rests on quic of phase-cl-quicens2, where a Handshake packet, and nothing else, takes the first ID out.
+
+## B7 and B8: the plan
+
+The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of the connection's recovery history (`ld.steps`). In order, each landable by itself:
+
+1. **quic.** The ACK frames of the packets `took` marks, in order, are what the history's steps between two sends are by: a relation of two histories and a list of frames (`acks_ran`), threaded where
+   `dgram_took` threads the CRYPTO bytes. Today an `Ack` event may be of any packet of the datagram.
+2. **quictls.** The same over the log's `Got` entries.
+3. **shell.** The acts themselves: `exact::heard_more` puts them after the `Opened` act that caused them, so `seen`, which counts acts, moves with them, and `heard::raw` drops them.
+4. **shell.** `act_ok`'s arms for them, from `ld_ok`.
