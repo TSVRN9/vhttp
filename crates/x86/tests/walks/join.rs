@@ -38,6 +38,21 @@ impl J<'_> {
                 }
             }
         }
+        // one is a sum with a constant: the same sum of a pair that there is, though on the other side it may be written otherwise, or be a constant itself
+        let sum = |a: &Arena, t: usize| { let (k, x) = match a.ns[t] { Node::Low(k, x) => (k, x), _ => (8, t) }; match a.ns[x] { Node::Bin(Op::Add, _, c) => if let Node::Const(c) = a.ns[c] { Some((k, c)) } else { None }, _ => None } };
+        for (k, c) in [sum(&self.a[0], o), sum(&self.a[1], n)].into_iter().flatten() {
+            for i in 0..self.all.len() {
+                let (p, q) = self.all[i];
+                if (p, q) == (o, n) { continue; }
+                let mut same = |s: usize, u: usize, t: usize| { let y = bin_c(&mut self.a[s], Op::Add, u, c, 8); let y = low(&mut self.a[s], k, y); x86::tv_mx::eq_under(&mut self.a[s], self.f[s], y, t) };
+                if !same(0, p, o) || !same(1, q, n) { continue; }
+                let x = self.term(p, q);
+                let r = bin_c(&mut self.out, Op::Add, x, c, 8);
+                let r = low(&mut self.out, k, r);
+                self.to.insert((o, n), r);
+                return r;
+            }
+        }
         let r = intern(&mut self.out, Node::Var(V_CUT + self.ps.len()));
         self.ps.push((o, n));
         self.ids[0].push(o);
@@ -214,7 +229,12 @@ pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<
     if is.len() != c.nv { return Some("the variables"); }
     ids.extend(is);
     if !mach_same(&c.a, &c.m, &ids, Ghost::assume_new(), &mut a, &fs, Ghost::assume_new(), m) { return Some("the machine"); }
-    if !mir_same(&c.a, &c.st, &ids, Ghost::assume_new(), &mut a, &fs, st, &ps) { return Some("MIR"); }
+    if !mir_same(&c.a, &c.st, &ids, Ghost::assume_new(), &mut a, &fs, st, &ps) {
+        if std::env::var("MERGE").is_ok() {
+            for (i, o) in c.st.obs.iter().enumerate() { if ps[i] >= st.obs.len() || !ob_join(&c.a, o, &ids, Ghost::assume_new(), &mut a, &fs, &st.obs[ps[i]], &ps) { eprintln!("  OBJECT {i}: {} is not {}; {:?}", cks(&c.a, &o.cs), st.obs.get(ps[i]).map(|o| cks(&a, &o.cs)).unwrap_or_default(), ids[V_CUT..].iter().enumerate().map(|(k, x)| format!("v{} = {}", V_CUT + k, show(&a, *x, 8))).collect::<Vec<_>>()); } }
+        }
+        return Some("MIR");
+    }
     if !facts_join(&c.a, &c.facts, &ids, Ghost::assume_new(), &mut a, &fs) { return Some("a fact"); }
     if !x86::ef_cans::rds_join(&c.a, &c.cans, &ids, Ghost::assume_new(), &mut a, &fs, &m.log) { return Some("what may be read"); }
     None

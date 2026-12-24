@@ -13,6 +13,33 @@ mod walks;
 use walks::*;
 
 /// How many ways to one call are told apart.
+/// How many nodes a walk from one cut may have: more where the code has no loop, as there it ends.
+const NODES: [u64; 2] = [400, 900];
+
+/// Whether the code of `is` comes to a place twice, as far as its direct jumps tell.
+fn loops(is: &[(u64, x86::isa::Instr)]) -> bool {
+    use x86::isa::{Instr, Target};
+    let at: BTreeMap<u64, usize> = is.iter().enumerate().map(|(k, x)| (x.0, k)).collect();
+    let next = |k: usize| -> Vec<usize> {
+        let t = match is[k].1 { Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } => at.get(&t).copied(), _ => None };
+        let ends = matches!(is[k].1, Instr::Jmp { .. } | Instr::Ret | Instr::Ud2);
+        t.into_iter().chain((!ends && k + 1 < is.len()).then_some(k + 1)).collect()
+    };
+    // 1: on the way from where the search began; 2: seen with all that follows
+    let mut c = vec![0u8; is.len()];
+    for r in 0..is.len() {
+        if c[r] != 0 { continue; }
+        let mut way = vec![(r, 0)];
+        c[r] = 1;
+        while let Some((k, i)) = way.pop() {
+            let Some(&n) = next(k).get(i) else { c[k] = 2; continue };
+            way.push((k, i + 1));
+            if c[n] == 1 { return true; }
+            if c[n] == 0 { c[n] = 1; way.push((n, 0)); }
+        }
+    }
+    false
+}
 const WAYS: usize = 4;
 
 struct In { m: ctmir::mir::MirCrate, img: Image, ss: Vec<Sym>, nm: BTreeMap<String, u64> }
@@ -118,6 +145,7 @@ fn all_functions() {
     if std::env::var("SHOW").is_ok() { eprintln!("{} still", us.iter().filter(|u| u.still).count()); }
     let calls_of = calls;
     let (n, mut sites, mut todo, mut lost) = (us.len(), vec![], (0..us.len()).map(At::Cut).collect::<Vec<At>>(), vec![false; us.len()]);
+    let nodes: Vec<u64> = at.iter().map(|k| NODES[!loops(&dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at)) as usize]).collect();
     let mut leafs: Vec<x86::ef_led::Lc> = vec![];
     let mut missed = BTreeMap::<usize, String>::new();
     let mut round = 0;
@@ -136,10 +164,10 @@ fn all_functions() {
                 let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(&i) = todo.get(k) else { return out };
                 let c = match i { At::Cut(i) => &t.t.cuts[i], At::Ret(k) => &t.t.rets[k].as_ref().unwrap().r };
-                let mut lg = Lg { left: 400, ask: true, ..log() };
+                let mut lg = Lg { left: nodes[c.f], ask: true, ..log() };
                 let t1 = std::time::Instant::now();
                 let ok = x86::ef_table::walk_one(&t, c, 5_000, &mut lg);
-                if t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), 400 - lg.left, ss[at[c.f]].name); }
+                if t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), nodes[c.f] - lg.left, ss[at[c.f]].name); }
                 if !ok { out.push((i, lg)); }
             }
         });
