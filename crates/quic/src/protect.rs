@@ -989,7 +989,7 @@ pub(crate) proof fn lemma_open_wf(pkt: Seq<u8>, kind: PacketKind, o: nat, k: Spe
 
 /// The facts `Connection` relies on (3d's `accept`, `on_datagram` and `close` require them):
 /// a drop or packet consumes 1 to `b.len()` bytes, and a 1-RTT packet all of them; every packet
-/// and error header is `plain_wf`; every error code fits a varint.
+/// and error header is `plain_wf`; every error code fits a varint, and is FRAME_ENCODING_ERROR or PROTOCOL_VIOLATION.
 pub proof fn lemma_unprotect_wf(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
@@ -1002,7 +1002,7 @@ pub proof fn lemma_unprotect_wf(
         rfc_unprotect(b, keys, largest) matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()),
         rfc_unprotect(b, keys, largest) matches Ok((Some(p), n)) ==> plain_wf(p)
             && (p.kind is OneRtt ==> n == b.len()),
-        rfc_unprotect(b, keys, largest) matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h),
+        rfc_unprotect(b, keys, largest) matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h) && (c == FRAME_ENCODING_ERROR || c == PROTOCOL_VIOLATION),
         // A long header within a UDP payload: any packet or drop consumes exactly `packet_end`
         // (RFC 9000 §12.2), and 0-RTT is dropped whatever the keys (RFC 9001 §4.6.2).
         b.len() <= MAX_UDP_PAYLOAD ==> (rfc_header(b, LOCAL_CID_LEN as nat) matches Some(
@@ -1583,13 +1583,24 @@ pub(crate) fn parse_opened(Ghost(pkt): Ghost<Seq<u8>>, kind: PacketKind, Ghost(o
     }
 }
 
+/// A `match`, since the cost model's dump has no body for `Option::as_ref`.
+fn lend(k: &Option<KeyPair>) -> (r: Option<&KeyPair>)
+    ensures
+        r.deep_view() == k.deep_view(),
+{
+    match k {
+        Some(k) => Some(k),
+        None => None,
+    }
+}
+
 /// The keys lent, not copied: whoever opens a datagram holds three pointers, and the octets stay in the one place whose
 /// owner wipes them (docs/rca/2026-12-23-key-file-on-refusal.md).
 pub fn lend_keys(keys: &[Option<KeyPair>; 3]) -> (r: [Option<&KeyPair>; 3])
     ensures
         r.deep_view() == keys.deep_view(),
 {
-    let r = [keys[0].as_ref(), keys[1].as_ref(), keys[2].as_ref()];
+    let r = [lend(&keys[0]), lend(&keys[1]), lend(&keys[2])];
     assert(r.deep_view() =~= keys.deep_view());
     r
 }

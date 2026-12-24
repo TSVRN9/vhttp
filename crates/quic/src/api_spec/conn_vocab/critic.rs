@@ -126,6 +126,189 @@ pub proof fn lemma_datagram_when_ended_rejects(
     reveal(crate::rfc_conn::conn_ends_last);
 }
 
+/// What the step's marks (`conn_took_logged`) say of its log.
+proof fn lemma_step_marks(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>) -> (took: Seq<bool>)
+    requires
+        conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+    ensures
+        took.len() == packets.len(),
+        crate::conn::conn_marked(old, new, path, len, packets, error, took),
+        new.rx_log == old.rx_log + crate::rfc_conn::marked_pkts(path, now, old.out_log.len(), packets, took),
+{
+    reveal(crate::rfc_conn::conn_took_logged);
+    choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error)
+        && crate::rfc_conn::conn_took_logged(old, new, path, len, now, packets, error, took)
+}
+
+/// An entry left out: the first packet of a datagram on a path the connection knows passes the gate, and the log does not have
+/// it next. Refused (`conn_took_logged`), so no packet is dropped in silence.
+pub proof fn lemma_datagram_hides_packet_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        old.v_has_path(path),
+        packets.len() > 0,
+        old.v_gate_spec(path, len, packets[0]),
+        !(old.rx_log.len() < new.rx_log.len() && new.rx_log[old.rx_log.len() as int] == (RxPkt { path, now, sent: old.out_log.len(), p: packets[0] })),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
+        let took = lemma_step_marks(old, new, path, len, packets, error, now, rand);
+        crate::conn::lemma_first_marked(old, new, path, len, packets, error, took);
+        crate::rfc_conn::lemma_marked_first(path, now, old.out_log.len(), packets, took);
+    }
+}
+
+/// An entry invented: the datagram's one packet does not pass the gate, and the log grew. Refused.
+pub proof fn lemma_datagram_invents_packet_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        old.v_has_path(path),
+        packets.len() == 1,
+        !old.v_gate_spec(path, len, packets[0]),
+        new.rx_log != old.rx_log,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
+        let took = lemma_step_marks(old, new, path, len, packets, error, now, rand);
+        crate::conn::lemma_first_marked(old, new, path, len, packets, error, took);
+        reveal_with_fuel(crate::rfc_conn::marked_pkts, 2);
+        assert(!took[0]);
+        assert(old.rx_log + Seq::<RxPkt>::empty() =~= old.rx_log);
+    }
+}
+
+/// A later packet left out: an Initial packet with a PING and, coalesced behind it, a Handshake packet, both of which pass the
+/// gate. The connection goes on and the log has not grown by both. Refused: what the gate reads between two packets is
+/// pinned (`gate_moves`), so the second cannot be called a duplicate, or its key gone.
+pub proof fn lemma_datagram_hides_second_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        old.v_has_path(path),
+        packets.len() == 2,
+        packets[0].kind is Initial,
+        packets[1].kind is Handshake,
+        packets[0].frames == seq![SpecFrame::Ping],
+        packets[1].dcid == packets[0].dcid,
+        old.v_gate_spec(path, len, packets[0]),
+        old.v_gate_spec(path, len, packets[1]),
+        new.rx_log.len() != old.rx_log.len() + 2,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
+        let took = lemma_step_marks(old, new, path, len, packets, error, now, rand);
+        let (p, q, first) = (packets[0], packets[1], packets[0].dcid);
+        crate::conn::lemma_first_marked(old, new, path, len, packets, error, took);
+        reveal(crate::conn::conn_marked);
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(old, path, len, v0)
+            && #[trigger] crate::conn::marks_from(v0, path, len, packets, n, v, new, error, took);
+        assert(v0.v_gate_spec(path, len, p) && v0.v_gate_spec(path, len, q));
+        reveal(crate::conn::packet_stops);
+        reveal_with_fuel(crate::conn::marks_run, 3);
+        if n == 0 {
+            assert(false);
+        }
+        let (a, b) = (packets.take(n), took.take(n));
+        assert(b.len() == n && a[0] == p && b[0] == took[0]);
+        if n == 2 {
+            assert(a.last() == q && b.last() == took[1]);
+            let m = choose|m: SpecConn| crate::conn::marks_run(v0, path, len, first, a.drop_last(), b.drop_last(), m) && #[trigger] crate::conn::packet_runs(m, path, len, first, q, v)
+                && b.last() == crate::conn::packet_taken(m, path, len, first, q);
+            lemma_ping_ran(v0, path, len, first, a.drop_last(), b.drop_last(), m, p, q);
+            assert forall|i: int| 0 <= i < took.len() implies #[trigger] took[i] by {}
+            crate::rfc_conn::lemma_marked_first(path, now, old.out_log.len(), packets, took);
+        } else {
+            lemma_ping_ran(v0, path, len, first, a, b, v, p, q);
+        }
+    }
+}
+
+/// The first packet passes the gate and is dropped, as if the path table had no room for its path; it has. Refused.
+pub proof fn lemma_datagram_no_room_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        !old.v_has_path(path) && !crate::conn::no_room(old, path),
+        packets.len() == 1,
+        old.v_gate_spec(path, len, packets[0]),
+        new.v_phase_spec() is Open,
+        !new.v_has_path(path),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
+        let took = lemma_step_marks(old, new, path, len, packets, error, now, rand);
+        reveal(crate::conn::conn_marked);
+        reveal(crate::conn::packet_stops);
+        reveal(crate::conn::packet_runs);
+        reveal(crate::conn::gate_moves);
+        reveal_with_fuel(crate::conn::marks_run, 2);
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(old, path, len, v0)
+            && #[trigger] crate::conn::marks_from(v0, path, len, packets, n, v, new, error, took);
+        assert(v0.v_gate_spec(path, len, packets[0]));
+        if n == 1 {
+            assert(packets.take(1).last() == packets[0]);
+            assert(v.v_has_path(path));
+        }
+    }
+}
+
+/// A datagram without a packet that opens moves the record of the numbers received, so that packets to come would be called
+/// duplicates. Refused.
+pub proof fn lemma_datagram_moves_record_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>, k: PacketKind)
+    requires
+        new.v_phase_spec() is Open,
+        new.v_recv(k) != old.v_recv(k),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, Seq::empty(), error, now, rand),
+{
+    reveal(crate::conn::conn_frames_judged);
+}
+
+/// The Initial packet `p` with a PING ran: a Handshake packet `q` that passed the gate before it still does.
+proof fn lemma_ping_ran(v0: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, m: SpecConn, p: SpecPlain, q: SpecPlain)
+    requires
+        ps.len() == 1,
+        ps[0] == p,
+        crate::conn::marks_run(v0, path, len, first, ps, took, m),
+        p.kind is Initial,
+        q.kind is Handshake,
+        p.frames == seq![SpecFrame::Ping],
+        p.dcid == first,
+        q.dcid == first,
+        v0.v_gate_spec(path, len, p),
+        v0.v_gate_spec(path, len, q),
+        v0.v_has_path(path),
+    ensures
+        crate::conn::packet_taken(m, path, len, first, q),
+        m.v_has_path(path),
+{
+    reveal_with_fuel(crate::conn::marks_run, 2);
+    assert(ps.last() == p);
+    assert(crate::conn::packet_runs(v0, path, len, first, p, m));
+    reveal(crate::conn::packet_runs);
+    reveal(crate::conn::gate_moves);
+    let x = choose|x: crate::conn::RxQ| #[trigger] crate::conn::frames_run(crate::conn::rxq_of(v0), p.kind, p.dcid, p.frames, x)
+        && crate::conn::packet_settles(p.kind, x, crate::conn::rxq_of(m));
+    assert(x == crate::conn::rxq_of(v0)) by {
+        reveal_with_fuel(crate::conn::frames_run, 2);
+        reveal(crate::conn::frame_moves);
+        assert(p.frames.last() == SpecFrame::Ping);
+    }
+    reveal_with_fuel(v_count_ch, 2);
+    assert(p.frames.drop_last() =~= Seq::<SpecFrame>::empty());
+    super::unfold::lemma_unfold_v_count_ch(p.frames);
+    super::unfold::lemma_unfold_v_count_ch(p.frames.drop_last());
+    assert(v_count_ch(p.frames) == 0);
+    assert(m.v_recv(q.kind) == v0.v_recv(q.kind));
+}
+
 /// MC-20's other half (fixed): a datagram closes an open connection with a code that neither a packet taken nor the
 /// error handed over is the ground of (RFC 9000 §10.2, `v_closed_for`).
 pub proof fn lemma_datagram_closes_ungrounded_rejects(

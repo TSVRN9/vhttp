@@ -16,3 +16,13 @@ Found in the review of phase-cl-closejoin, before it landed.
   `gate_follows`; 3 has `sends_close` over every state of the unit's chain. The class itself has no mechanical catch: a review reads each
   `exists` of a new conjunct of `server_ok_run` for a witness that no step names.
 - **Evidence**: 1 no longer holds without the accepting step; 2 and 3 are ensures of `ConnApi::on_datagram` and of `Server::turn`.
+
+## Three more, in the review of phase-cl-processed (2026-12-23)
+
+- **Defect**: `conn_took_logged` and `packet_runs` say which packets of a datagram the gate passes, but
+  4. a packet from an address with no path could be passed over as "the path could not be added" whether or not the table had room;
+  5. the state the first packet is judged in (`conn_counted`) was held to the old connection's verdicts only, not to its path table or its record of numbers;
+  6. the new connection was not held to the state the last packet left, so a datagram could leave any record, and the next one be dropped as duplicates.
+- **Escape**: as above: the code's proof had each fact in hand (`admit_path` refuses only when full; nothing runs after the last packet) and dropped it at an `ensures`.
+- **Catch**: the statement: `no_room` and `gate_kept` (crates/quic/src/conn/frame_stop.rs), ensures of `ConnApi::on_datagram`. The critic's
+  `lemma_datagram_no_room_rejects` and `lemma_datagram_moves_record_rejects` refuse 4 and 6.

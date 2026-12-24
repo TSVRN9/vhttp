@@ -381,13 +381,12 @@ pub open spec fn hears(y: Story, k: int, c: ConnId) -> bool {
 }
 
 /// A packet that a connection took or refused, or a call of its TLS, `log[x]` of the log it left, left out of its life, or there with
-/// another datagram, offset, generation, packet, error, bytes or draw, or elsewhere. Not of an `unheard` life: `docs/areas/cl-exact.md`.
+/// another datagram, offset, generation, packet, error, bytes or draw, or elsewhere.
 pub proof fn lemma_heard_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int, c: ConnId, x: int)
     requires
         0 <= k < y.units.len(),
         hears(y, k, c),
         lives_by(y, k).who.contains_key(c),
-        !unheard(lives_by(y, k).ls[lives_by(y, k).who[c]]),
         y.run[k].slots[c].q.log.len() <= x < y.run[k + 1].slots[c].q.log.len(),
         kept(y.run[k + 1].slots[c].q.log[x]),
         ({
@@ -424,7 +423,6 @@ pub proof fn lemma_first_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, 
         y.run[k + 1].slots != y.run[k].slots,
         ({
             let log = y.run[k + 1].slots[new_slot(y.run[k], y.run[k + 1])].q.log;
-            &&& begun(log)
             &&& 1 <= x < log.len()
             &&& kept(log[x])
             &&& act_at(y, lives_by(y, k).ls.len() as int, count(log.take(x)) - count(log.take(1))) != Some(

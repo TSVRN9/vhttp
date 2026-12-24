@@ -285,6 +285,16 @@ impl RecvPns {
         self.unacked_low matches Some(u) && self.ranges@.last().1 >= u))
     }
 
+    /// `self` is `o` with `pn` processed: what it refuses, and no more, is what `o` refused and `pn`, but where the range
+    /// list is full and forgets.
+    pub open spec fn grew_by(&self, o: RecvPns, pn: u64) -> bool {
+        &&& self.received_pns() == o.received_pns().insert(pn)
+        &&& self.range_count() <= o.range_count() + 1
+        &&& self.is_duplicate_spec(pn)
+        &&& o.range_count() < MAX_ACK_RANGES ==> forall|q: u64| #[trigger] o.is_duplicate_spec(q) ==> self.is_duplicate_spec(q)
+        &&& self.range_count() < MAX_ACK_RANGES ==> forall|q: u64| #[trigger] self.is_duplicate_spec(q) ==> q == pn || o.is_duplicate_spec(q)
+    }
+
     /// The list is full and its lowest range holds an ack-eliciting packet number no ACK has
     /// reported yet: `is_duplicate` refuses every new packet number until an ACK goes out,
     /// so the ACK is due at once (`ack_deadline`).
@@ -579,6 +589,7 @@ impl RecvPns {
                 Some(now)
             }) && final(self).unreported() == old(self).unreported().insert(pn),
             final(self).has_new_spec(),
+            final(self).grew_by(*old(self), pn),
     {
         hide(ranges_wf);
         hide(in_ranges);
@@ -589,6 +600,7 @@ impl RecvPns {
             self.unreported@
         };
         proof {
+            assert(self.ranges@.len() <= MAX_ACK_RANGES) by { reveal(ranges_wf); }
             lemma_not_seen(self.ranges@, self.floor, self.seen@, pn);
             lemma_unreported_pre(self.ranges@, self.unacked_low, self.unreported@, u1, pn);
         }
@@ -623,6 +635,7 @@ impl RecvPns {
         self.seen = Ghost(s1);
         self.received = Ghost(self.received@.insert(pn));
         self.unreported = Ghost(u1);
+        proof { lemma_grew_by(*old(self), *self, pn); }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
@@ -937,6 +950,55 @@ fn ack_pair(v: &Vec<(u64, u64)>, i: usize) -> (g: (u64, u64))
     (plo - hi - 2, hi - lo)
 }
 
+/// The ranges `s` above the floor `g` refuse `pn` and all that `r` above `f` did; and nothing more, unless `s` is full.
+#[verifier::opaque]
+pub open spec fn ranges_grew(r: Seq<(u64, u64)>, f: u64, s: Seq<(u64, u64)>, g: u64, pn: u64) -> bool {
+    &&& ranged(s, g, pn)
+    &&& forall|q: u64| #[trigger] ranged(r, f, q) ==> ranged(s, g, q)
+    &&& s.len() < MAX_ACK_RANGES ==> forall|q: u64| #[trigger] ranged(s, g, q) ==> q == pn || ranged(r, f, q)
+}
+
+/// `q` is below the floor `f` or in one of the ranges `r`.
+pub open spec fn ranged(r: Seq<(u64, u64)>, f: u64, q: u64) -> bool {
+    q < f || in_ranges(r, q)
+}
+
+proof fn lemma_grew_inserted(r: Seq<(u64, u64)>, s: Seq<(u64, u64)>, f: u64, pn: u64)
+    requires
+        insert_post(r, s, pn, f),
+    ensures
+        ranges_grew(r, f, s, f, pn),
+{
+    reveal(ranges_grew);
+}
+
+/// The lowest range dropped, its numbers are below the new floor.
+proof fn lemma_grew_dropped(r: Seq<(u64, u64)>, s: Seq<(u64, u64)>, f: u64, pn: u64)
+    requires
+        ranges_grew(r, f, s, f, pn),
+        s.len() == MAX_ACK_RANGES + 1,
+        f <= s.last().1 <= PN_MAX,
+    ensures
+        ranges_grew(r, f, s.drop_last(), (s.last().1 + 1) as u64, pn),
+{
+    let (t, g) = (s.drop_last(), (s.last().1 + 1) as u64);
+    assert forall|q: u64| ranged(s, f, q) implies ranged(t, g, q) by {
+        if in_ranges(s, q) {
+            let i = choose|i: int| #![trigger s[i]] 0 <= i < s.len() && s[i].0 <= q <= s[i].1;
+            if i < t.len() {
+                assert(t[i] == s[i]);
+            }
+        }
+    }
+    assert(ranges_grew(r, f, t, g, pn)) by {
+        reveal(ranges_grew);
+        assert(ranged(s, f, pn));
+        assert forall|q: u64| #[trigger] ranged(r, f, q) implies ranged(t, g, q) by {
+            assert(ranged(s, f, q));
+        }
+    }
+}
+
 /// Adds `pn` to the ranges, dropping the lowest range past `MAX_ACK_RANGES` and raising the
 /// floor above it. `unrep` (the unreported packet numbers, `pn` possibly among them) stays
 /// inside the ranges: the caller refuses any `pn` that would force out a range holding one.
@@ -966,6 +1028,8 @@ fn add_range(
             pn
         },
         forall|p: u64| #[trigger] unrep.contains(p) ==> in_ranges(final(v)@, p),
+        final(v)@.len() <= old(v)@.len() + 1,
+        ranges_grew(old(v)@, *old(floor), final(v)@, *final(floor), pn),
 {
     hide(ranges_wf);
     hide(ranges_inv);
@@ -979,6 +1043,7 @@ fn add_range(
     let ghost mid = v@;
     proof {
         lemma_insert_inv(r0, mid, *floor, seen, pn, unrep);
+        lemma_grew_inserted(r0, mid, *floor, pn);
     }
     if v.len() > MAX_ACK_RANGES {
         match v.pop() {
@@ -997,10 +1062,39 @@ fn add_range(
                 proof {
                     lemma_drop_lowest(mid, *floor, seen.insert(pn));
                     lemma_drop_keeps(r0, mid, *floor, pn, unrep);
+                    assert(*floor <= mid.last().1 <= PN_MAX) by {
+                        reveal(ranges_inv);
+                        assert(mid.last() == mid[mid.len() - 1]);
+                    }
+                    lemma_grew_dropped(r0, mid, *floor, pn);
                 }
                 *floor = hi + 1;
             },
             None => {},
+        }
+    }
+}
+
+proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64)
+    requires
+        o.ranges@.len() <= MAX_ACK_RANGES,
+        ranges_grew(o.ranges@, o.floor, c.ranges@, c.floor, pn),
+        c.ranges@.len() <= o.ranges@.len() + 1,
+        c.received@ == o.received@.insert(pn),
+    ensures
+        c.grew_by(o, pn),
+{
+    reveal(ranges_grew);
+    let (r, f, s, g) = (o.ranges@, o.floor, c.ranges@, c.floor);
+    assert(ranged(s, g, pn));
+    if o.range_count() < MAX_ACK_RANGES {
+        assert forall|q: u64| #[trigger] o.is_duplicate_spec(q) implies c.is_duplicate_spec(q) by {
+            assert(ranged(r, f, q));
+        }
+    }
+    if c.range_count() < MAX_ACK_RANGES {
+        assert forall|q: u64| #[trigger] c.is_duplicate_spec(q) implies q == pn || o.is_duplicate_spec(q) by {
+            assert(ranged(s, g, q));
         }
     }
 }
