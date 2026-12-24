@@ -38,7 +38,7 @@ Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`,
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`), **E6** (`moves`): need `h3_seen` of the acts as HTTP/3's state, as D2 does; `moves` counts turns by the acts' ticks (`life_timed`), and `no_wait_over` by the units.
 - **E4** (`received_ok`): `all_came` gives that each act was in time. Needs of quic: a packet dropped as a duplicate is one that its space's record holds.
-- **`tokens_ok`**, second half (one token, one ID): gone (MM-106): not provable of a MAC as a spec fn, and the first half leaves only its collisions.
+- **`tokens_ok`**, second half (one token, one ID): not provable of a MAC as a spec fn; it is an assumption about HMAC or it goes.
 
 ## Decisions
 

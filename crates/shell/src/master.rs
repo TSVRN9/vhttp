@@ -498,10 +498,10 @@ pub open spec fn token_given(h: Seq<Ev>, l: Life, cid: Seq<u8>, x: Seq<u8>) -> b
 //# same stateless reset token MUST NOT be used for multiple connection
 //# IDs.
 /// Every reset token given is the one our static key gives its connection ID (RFC 9000 §10.3.2), so a server that kept nothing
-/// of the connection can still reset it. Two IDs with one token would be a collision of that MAC (`critic::fixed::lemma_shared_token`);
-/// that there is none is a property of HMAC, no more the server's to promise than that no one guesses its keys.
+/// of the connection can still reset it; and no two IDs of the connection have the same.
 pub open spec fn tokens_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    forall|cid: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, cid, x) ==> x == rfc_reset_token(cfg.reset_key, cid)
+    &&& forall|cid: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, cid, x) ==> x == rfc_reset_token(cfg.reset_key, cid)
+    &&& forall|c: Seq<u8>, d: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, c, x) && #[trigger] token_given(h, l, d, x) ==> c == d
 }
 
 /// The connection gives its client the connection ID `c` as its `seq`th: the one of its transport parameters (0), or in a
