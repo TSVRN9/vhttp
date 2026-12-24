@@ -2326,6 +2326,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_timers_later();
     lemma_bridge_now_spec();
     lemma_bridge_acks_later();
+    lemma_bridge_recv();
     lemma_bridge_probes_out();
     lemma_bridge_streams_out();
     lemma_bridge_half_opened();

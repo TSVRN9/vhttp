@@ -11,10 +11,13 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `life_timed` of each life: every clock read of its life, once, in order (was inside `life_ok`) | B1, E1 | proved | `lifted::lemma_lift_timed` |
 | `numbers_rise` of each life: no packet number twice (was only inside `packet_allowed`) | B3 | proved | `numbers.rs` |
 | `dgrams_sealed` of each life: a datagram as long as its packets is those, under the keys and generations its act names (was only inside `sent_allowed`) | B2 | proved | `sealed.rs` |
+| `credit_kept` of each life: no STREAM frame past the client's limits (named out of `frame_ok`) | B9 | proved | `credit.rs` |
+| `causes_kept` of each life: what an ACK or RETIRE_CONNECTION_ID names came (named out of `frame_ok`) | B10, in part | proved | `causes.rs` |
+| `ids_numbered` of each life: the IDs it issued are numbered in order (named out of `frame_ok`) | B10, in part | proved | `id_nums.rs` |
 | `owned_once`: each datagram is one connection's | | proved | `outs.rs` |
 | `one_clock` | T1 | proved | `master_proof.rs` |
 | `draws_apart`: `rand_apart` of every two lives, the draws given to TLS too | T2 | proved | `lifted.rs`, `fed_once.rs` |
-| `resets_apart`: a draw that a Stateless Reset shows is given to no call of TLS | T2 | proved | `lifted::lemma_lift_reset_draw` |
+| `resets_apart`: no Stateless Reset shows bytes of a draw given to TLS | T2, B11 | proved | `lifted::lemma_lift_reset_draw` |
 | `sents_for`: every datagram sent has its cause | B11 | proved | `lifted::lemma_lift_sent`, `named.rs` |
 | `life_ok` of each life | A to E | **open** | below |
 | `ids_apart` of every two lives | T2 | proved | `firsts::lemma_lift_apart` (cl-quicens2.md) |
@@ -23,7 +26,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md) |
 | `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
 
-Twelve are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Fifteen are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 

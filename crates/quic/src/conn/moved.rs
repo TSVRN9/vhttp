@@ -108,6 +108,8 @@ impl Connection {
         &&& c.paths.ids() == o.paths.ids()
         &&& c.rx_log == o.rx_log
         &&& Connection::n9_tx(o, c)
+        // Nor does it retire one of the client's connection IDs or take one into use.
+        &&& c.peer_cids.entries() == o.peer_cids.entries()
         &&& c.paths.retired_spec() == o.paths.retired_spec()
         // A send owes nothing new (conn/poll_term.rs).
         &&& Connection::left_kept(o, c)

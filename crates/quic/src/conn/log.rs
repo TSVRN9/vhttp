@@ -72,8 +72,8 @@ pub open spec fn ack_tells(p: SpecOutPacket, k: PacketKind, r: RecvPns) -> bool 
 /// What sending the packets `s` does to space `k`'s receive state, `r0` before and `r1` after: nothing, or they carry
 /// an ACK of all it had not reported. So no owed ACK is forgotten without being sent (then `acks_later` bounds its
 /// delay). A packet of nothing but an ACK needs an ack-eliciting packet received since the last ACK, and leaves none, so
-/// `s` has one at most, and the next needs another such packet. That receiving one is what owes the ACK is not said here
-/// (dq-ack-due).
+/// `s` has one at most, and the next needs another such packet. That receiving one is what owes the ACK is `RecvPns::noted`,
+/// in `gate_moves`.
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
 //# Since packets containing only ACK frames are not congestion
 //# controlled, an endpoint MUST NOT send more than one such packet in

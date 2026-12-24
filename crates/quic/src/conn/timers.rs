@@ -429,6 +429,7 @@ impl Connection {
     pub(super) open(super) spec fn tx_fixed(&self, o: Connection) -> bool {
         &&& self.crypto_same(o)
         &&& self.pns_same(o)
+        &&& self.rx_log == o.rx_log
         &&& self.idle == o.idle
         &&& self.local_tp == o.local_tp
         &&& self.peer_tp == o.peer_tp
@@ -457,6 +458,7 @@ impl Connection {
     pub(super) open(super) spec fn tx_timers(&self, o: Connection, t: u64) -> bool {
         &&& self.crypto_same(o)
         &&& self.pns_same(o)
+        &&& self.rx_log == o.rx_log
         &&& self.lc.phase_spec() is Closed || {
             &&& self.lc.phase_spec() == o.lc.phase_spec()
             &&& self.paths.ids() == o.paths.ids()
@@ -505,6 +507,7 @@ impl Connection {
             self.crypto_same(o),
             // `pns_same`, of a connection that is not open.
             Connection::tx_frame(o, *self),
+            self.rx_log == o.rx_log,
         ensures
             self.tx_timers(o, t),
     {
@@ -733,6 +736,7 @@ impl Connection {
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) ==> self.timers_later(t)
         &&& self.crypto_same(o)
         &&& self.pns_same(o)
+        &&& self.rx_log == o.rx_log
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.rx_measure() <= o.rx_measure()

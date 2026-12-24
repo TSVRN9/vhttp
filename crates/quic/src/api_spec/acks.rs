@@ -11,6 +11,8 @@ use crate::ack_track::{ack_delay_field, Heard};
 use crate::ack_track::RecvPns;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_view::{RxPkt, SpecConn};
+#[cfg(verus_keep_ghost)]
+use crate::cid::peer_has_cid;
 use crate::cid::PeerCids;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{gate_moves, packet_runs, packet_taken};
@@ -65,14 +67,24 @@ pub open spec fn frames_retire(fs: Seq<SpecFrame>, q: PeerCids) -> bool {
     forall|j: int| 0 <= j < fs.len() ==> ((#[trigger] fs[j]) matches SpecFrame::RetireConnectionId(s) ==> q.may_retire(s))
 }
 
-/// Packet `p`'s ACK and RETIRE_CONNECTION_ID frames, from its space's packets `r` and the client's IDs `q`.
-pub open spec fn packet_says(p: SpecOutPacket, r: RecvPns, now: u64, exp: u64, q: PeerCids) -> bool {
-    frames_timed(p.frames, r.heard(), now, exp) && frames_retire(p.frames, q)
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
+//# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST NOT
+//# refer to the Destination Connection ID field of the packet in which
+//# the frame is contained.
+/// A packet that retires a connection ID goes to one of `q`'s active ones; what it retires is none of them (`may_retire`).
+#[verifier::opaque]
+pub open spec fn retires_other(p: SpecOutPacket, q: PeerCids) -> bool {
+    p.kind is OneRtt ==> forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is RetireConnectionId ==> peer_has_cid(q.entries(), p.dcid)
 }
 
-/// The client told `a` and `b` to retire the same, and gave them the same IDs.
+/// Packet `p`'s ACK and RETIRE_CONNECTION_ID frames, from its space's packets `r` and the client's IDs `q`.
+pub open spec fn packet_says(p: SpecOutPacket, r: RecvPns, now: u64, exp: u64, q: PeerCids) -> bool {
+    frames_timed(p.frames, r.heard(), now, exp) && frames_retire(p.frames, q) && retires_other(p, q)
+}
+
+/// The client told `a` and `b` to retire the same, and gave them the same IDs, of which the same are active.
 pub open spec fn told_same(a: PeerCids, b: PeerCids) -> bool {
-    a.largest_rpt_spec() == b.largest_rpt_spec() && a.received_cids() == b.received_cids()
+    a.largest_rpt_spec() == b.largest_rpt_spec() && a.received_cids() == b.received_cids() && a.entries() == b.entries()
 }
 
 // ---- The same, over the log.

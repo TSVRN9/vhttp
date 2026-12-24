@@ -16,7 +16,7 @@ use crate::keys::*;
 use quic::aead::{SpecKeyPair, SpecKeys};
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
-use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::conn_view::{RxPkt, SpecConn};
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::opened::*;
 use quic::api_spec::p4d::*;
@@ -34,13 +34,19 @@ use tls::server::*;
 
 verus! {
 
-/// While open, the packets processed and the CRYPTO bytes held are the log's. An ended connection's record holds no packet
-/// number the log has not; the log may have one more, the packet that ended it. And the client's first connection ID is the one the log
-/// begins with.
+/// The packets the connection processed, in order (`rx_log`).
+pub open spec fn rx_pkts(c: SpecConn) -> Seq<SpecPlain> {
+    c.rx_log.map_values(|x: RxPkt| x.p)
+}
+
+/// The packets the connection processed are those the log took, in order, whatever became of it; while it is open, so are the packet
+/// numbers it holds and the CRYPTO bytes. An ended connection's record holds no number the log has not; the log may have one more, the
+/// packet that ended it. And the client's first connection ID is the one the log begins with.
 #[verifier::opaque]
 pub open spec fn taken_same(c: SpecConn, log: Seq<TlsCall>) -> bool {
     &&& c.v_odcid_spec() == odcid_of(log)
     &&& forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) ==> was_got(log, k, pn)
+    &&& rx_pkts(c) == got_pkts(log)
     &&& c.v_phase_spec() is Open ==> {
         &&& forall|k: PacketKind, pn: u64| #[trigger] was_got(log, k, pn) <==> c.v_recv(k).received_pns().contains(pn)
         &&& forall|k: PacketKind| rfc_received(#[trigger] c.v_crypto_frames(k)) == rfc_received(got_crypto(log, k))
@@ -60,6 +66,7 @@ pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
         taken_same(o, log),
         c.v_frames_same(o),
         c.v_pns_same(o),
+        c.rx_log == o.rx_log,
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
     ensures
         taken_same(c, log),

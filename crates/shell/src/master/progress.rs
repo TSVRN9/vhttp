@@ -322,6 +322,32 @@ pub open spec fn unacked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: i
             && ack_contains(x, p.pn)))
 }
 
+/// The most bytes of a datagram that is one packet of nothing but an ACK of `n` ranges: 61 of the packet's header and tag, 26 of a frame with
+/// one range, 16 for each more.
+pub open spec fn ack_datagram(n: nat) -> int {
+    71 + 16 * if n == 0 { 1 } else { n as int }
+}
+
+/// `s` rises, and each of it begins a run of packet numbers of `k` opened: an ACK of them all has a range for each run.
+pub open spec fn run_starts(a: Seq<Act>, k: PacketKind, s: Seq<u64>) -> bool {
+    &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]
+    &&& forall|i: int| 0 <= i < s.len() ==> was_opened(a, k, #[trigger] s[i]) && (s[i] == 0 || !was_opened(a, k, (s[i] - 1) as u64))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8
+//# Therefore, after receiving packets from an address that is not yet
+//# validated, an endpoint MUST limit the amount of data it sends to the
+//# unvalidated address to three times the amount of data received from
+//# that address.
+/// The amplification limit lets an acknowledgement of `k`'s packets go to where the client is: one of every run opened, or of the
+/// `MAX_ACK_RANGES` a server need remember (`forgotten`).
+#[verifier::opaque]
+pub open spec fn ack_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    let to = current_path(h, cfg, l, a);
+    validated(h, a, to) || forall|s: Seq<u64>| #[trigger] run_starts(a, k, s) && s.len() <= quic::ack_track::MAX_ACK_RANGES ==> bytes_to(h, a, to)
+        + ack_datagram(s.len()) <= 3 * bytes_from(h, cfg, l, h.len(), to)
+}
+
 /// Everything the connection may be waiting for with the client silent, and when: `t` is a time by which it must act.
 pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     if ending(h, cfg, l, a) {
@@ -332,7 +358,8 @@ pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
             || may_go(h, cfg, l, a))
         ||| lost_at(h, cfg, l, a, t)
         // an acknowledgement goes out within our max_ack_delay, at once before the handshake is confirmed (RFC 9000 §13.2.1)
-        ||| !mute(h, cfg, l, a) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && t == time_of(h, a.take(i)) + if a[i]->Opened_p.kind
+        // unless the amplification limit leaves no room for one
+        ||| !mute(h, cfg, l, a) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && ack_room(h, cfg, l, a, a[i]->Opened_p.kind) && t == time_of(h, a.take(i)) + if a[i]->Opened_p.kind
             is OneRtt { cfg.params@.max_ack_delay * 1000 } else { 0 }
         // the idle timeout (RFC 9000 §10.1)
         ||| idle_at(h, cfg, l, a, true) == Some(t)

@@ -119,10 +119,16 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
     //# The server MUST send a HANDSHAKE_DONE
     //# frame as soon as the handshake is complete.
-    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
-    /// leaves when a 1-RTT packet fits (`streams_out`).
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+    //# An endpoint that receives a NEW_CONNECTION_ID frame with a sequence
+    //# number smaller than the Retire Prior To field of a previously
+    //# received NEW_CONNECTION_ID frame MUST send a corresponding
+    //# RETIRE_CONNECTION_ID frame that retires the newly received connection
+    //# ID, unless it has already done so for that sequence number.
+    /// No owed HANDSHAKE_DONE, no NEW_CONNECTION_ID or RETIRE_CONNECTION_ID in its queue, and no owed stream frame
+    /// (`Streams::tx_clear`): what a `poll_transmit` that sends nothing leaves when a 1-RTT packet fits (`streams_out`).
     pub open(super) spec fn owed_clear(&self) -> bool {
-        &&& self.complete ==> !(self.hs_done is Pending)
+        &&& self.complete ==> !(self.hs_done is Pending) && crate::cid::cids_clear(self.local_cids, self.peer_cids)
         &&& self.streams matches Some(s) ==> s.tx_clear()
     }
 
@@ -137,7 +143,8 @@ impl Connection {
     /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
-    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed HANDSHAKE_DONE (`owed_clear`).
+    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed
+    /// HANDSHAKE_DONE, NEW_CONNECTION_ID or RETIRE_CONNECTION_ID (`owed_clear`).
     pub open(super) spec fn streams_out(&self) -> bool {
         self.lc.phase_spec() is Open && self.stream_fits() ==> self.owed_clear()
     }

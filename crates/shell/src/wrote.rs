@@ -595,6 +595,23 @@ pub proof fn lemma_led_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_lives_head(run[k], drawn_to(run, units, k), led_of(run, units, k));
 }
 
+/// From view `k` to the next: the lives grow, and are again those of the connections there.
+pub proof fn lemma_led_grown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        sends_told(run[k + 1], led_of(run, units, k + 1).0),
+        grows(led_of(run, units, k).0.ls, led_of(run, units, k + 1).0.ls),
+{
+    hide(server_ok_run);
+    lemma_wrote_upto(h, cfg, run, units, k);
+    assert(run.len() == units.len() + 1) by { reveal(server_ok_run) }
+    lemma_wrote_from(h, cfg, run, units, k, k + 1);
+    assert(lives_at(run[k + 1], drawn_to(run, units, k + 1), led_of(run, units, k + 1))) by { reveal(led_at) }
+    lemma_lives_head(run[k + 1], drawn_to(run, units, k + 1), led_of(run, units, k + 1));
+}
+
 /// What the lives say of the run's connections, one unit on (split from `lemma_wrote_from` for the rlimit).
 #[verifier::spinoff_prover]
 proof fn lemma_wrote_on(run: Seq<SpecServer>, u: Unit, k: int, r1: Led, r: Led)
