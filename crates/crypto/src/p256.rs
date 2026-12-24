@@ -265,21 +265,42 @@ pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
     // the key's copy is forgotten (tr-43)
     wipe32(&mut d1);
     assert(d1@ == zeroed(32));
+    (ecdh_out(&mut q, ok, Ghost(d), Ghost(peer)), Ghost(w))
+}
+
+// The x-coordinate of the shared point, or None: in both outcomes the point is zeroed (tr-43); the caller owns the x returned.
+#[inline(never)]
+#[ct::secret(q, ok)]
+fn ecdh_out(q: &mut AffPt, ok: bool, Ghost(d): Ghost<&[u8]>, Ghost(peer): Ghost<&[u8]>) -> (r: Option<[u8; 32]>)
+    requires
+        d@.len() == 32,
+        ok == scalar_valid(d@),
+        pt_ok(*old(q)),
+        sec1_decode(peer@) is Some,
+        ok ==> pt_view(*old(q)) == scalar_mult(os2ip(d@), sec1_decode(peer@)->0),
+    ensures
+        final(q).x@ == Seq::new(4, |i: int| 0u64),
+        final(q).y@ == Seq::new(4, |i: int| 0u64),
+        r.deep_view() == spec_p256_ecdh(d@, peer@),
+{
+    hide(point_add);
+    hide(scalar_mult);
+    hide(finv);
     let good = ecdh_good(ok as u64, q.inf);
     proof {
         crate::ct::outcome(crate::ct::Site::Ecdh { d, peer });
     }
     // ct: declassify d in [1, n - 1] and P != O (ECDH failure is a public outcome, D8)
-    if crate::ct::declassify(good) == 0 {
-        return (None, Ghost(w));
-    }
-    let z = fe_to_be(&q.x);
-    assert(z.deep_view() =~= z@);
-    // the shared point is forgotten; the caller owns z (tr-43)
+    let r = if crate::ct::declassify(good) == 0 {
+        None
+    } else {
+        let z = fe_to_be(&q.x);
+        assert(z.deep_view() =~= z@);
+        Some(z)
+    };
     wipe_u64x4(&mut q.x);
     wipe_u64x4(&mut q.y);
-    assert(forall|i: int| 0 <= i < 4 ==> q.x@[i] == 0 && q.y@[i] == 0);
-    (Some(z), Ghost(w))
+    r
 }
 
 /// `p256_ecdh`'s work when the peer's point decodes and d is valid (SH-COST; one unit per loop iteration): the

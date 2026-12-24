@@ -1280,20 +1280,22 @@ pub proof fn lemma_kc_pq_le(c: &KeyCert)
     lemma_factors_size_nonneg(c.fs@);
 }
 
+/// `c` is what is left of the certificate `o` once it is forgotten: kp, kq and every node's and factor's octets are
+/// zeros, as many as there were.
+pub open spec fn cert_forgotten(c: KeyCert, o: KeyCert) -> bool {
+    &&& c.kp@ == zeroed(o.kp@.len())
+    &&& c.kq@ == zeroed(o.kq@.len())
+    &&& c.nodes@.len() == o.nodes@.len()
+    &&& c.fs@.len() == o.fs@.len()
+    &&& forall|i: int| 0 <= i < c.nodes@.len() ==> wiped((#[trigger] c.nodes@[i]).q@) && wiped(c.nodes@[i].a@)
+    &&& forall|i: int| 0 <= i < c.fs@.len() ==> wiped((#[trigger] c.fs@[i]).r@) && wiped(c.fs@[i].c@)
+}
+
 /// The certificate forgotten (tr-43): kp and kq, and every node's and factor's octets, which name p and q. One unit per
 /// octet, per node and per factor, at most the certificate's size.
 pub fn forget_cert(c: &mut KeyCert) -> (w: Ghost<nat>)
     ensures
-        final(c).kp@ == zeroed(old(c).kp@.len()),
-        final(c).kq@ == zeroed(old(c).kq@.len()),
-        forall|i: int| 0 <= i < final(c).nodes@.len() ==> (#[trigger] final(c).nodes@[i]).q@ == zeroed(
-            final(c).nodes@[i].q@.len(),
-        ) && final(c).nodes@[i].a@ == zeroed(final(c).nodes@[i].a@.len()),
-        forall|i: int| 0 <= i < final(c).fs@.len() ==> (#[trigger] final(c).fs@[i]).r@ == zeroed(
-            final(c).fs@[i].r@.len(),
-        ) && final(c).fs@[i].c@ == zeroed(final(c).fs@[i].c@.len()),
-        final(c).nodes@.len() == old(c).nodes@.len(),
-        final(c).fs@.len() == old(c).fs@.len(),
+        cert_forgotten(*final(c), *old(c)),
         w@ == kc_size(*old(c)),
 {
     let Ghost(w0) = forget(&mut c.kp);
