@@ -2226,6 +2226,7 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
     };
     assert(work + 2 * fk <= c_load(sa, sf));
     assert(r is Err ==> v@.len() == 1 && v@[0].key.octets() <= 2 * fk);
+    assert(r matches Err(e) ==> allowed_load_err(sa, sf, e));
     if r.is_err() {
         // a refused key is not used: its secret parts are zeroed (tr-43)
         let Ghost(wz) = match &mut v[0].key {
@@ -2241,6 +2242,8 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
             },
         };
         proof {
+            assert(key_wiped(v@[0].key));
+            assert(chains_wiped(v@));
             work = work + wz;
         }
     }

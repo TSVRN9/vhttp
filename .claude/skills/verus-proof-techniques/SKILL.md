@@ -127,11 +127,13 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     `lemma_retired(o, n, i)`, with `n`'s fields in its requires and `n.wf()` as its ensures: 0.2M to 0.2M on five seeds. The same for `issue`
     (2.6M to 6.8M over the seeds, then 0.1M to 0.1M). Making the relation with an `exists` opaque (`order_kept`) did not help.
 
-52. **Make a forgotten wipe fail.** When: a fn owns a secret buffer and can return early. Move: its owner makes the buffer and at once hands `&mut` to a worker that ensures
+58. **Make a forgotten wipe fail.** When: a fn owns a secret buffer and can return early. Move: its owner makes the buffer and at once hands `&mut` to a worker that ensures
     `final(buf)@ == zeroed(n)` with no condition on the result (docs/areas/cl-wipeerr.md). A second fn boundary costs little: `crypto::gcm::open_in` 81% to 9% in dev without two of
     its three hides (5.6M in the whole crate, seed 0). Pitfall: `gcm_sel::open_sel_in` was 40% in dev and 11.4M in the whole crate; four sequence asserts and the unfolding of
     `spec_gcm_open` in two lemmas, the spec hidden in the body, took it below 5.6M there. `quick.sh CRATE` passes such a fn: read `target/quick/CRATE.json`.
-53. **The secret-reach check (tools/ct-driver/taint.txt) after moving secrets behind `&mut`.** It keeps one table a fn for all callers, blind to fields. What made it red in the loader, and what
+    When the wipe is on one exit of a long fn, prove that exit's `ensures` in one assert before the wipe, and name what the wipe gave after it: `loader::load::load_end` 8.4M
+    (seed 1) to 5.3M, five seeds. A fn of its own for the wipe did as well but is a new fn on the secret-reach check's list, which may not grow.
+59. **The secret-reach check (tools/ct-driver/taint.txt) after moving secrets behind `&mut`.** It keeps one table a fn for all callers, blind to fields. What made it red in the loader, and what
     cleared it: `mem::swap` (global pointer; assign or `split_off`), `Vec::append` and `Vec::pop` (length write), a borrow of a part taken out of an enum (its tag flows back to every
     caller of the wipe: move the part into an owner fn, or wipe it by a fn of its own, `byteq::wipe::wipe_scalar`), an `Option` beside secrets (branch on a length instead). Two
     byteq fns with one body are merged by LLVM into one symbol, and ct-binary.sh then finds neither.
