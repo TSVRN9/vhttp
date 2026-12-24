@@ -192,7 +192,7 @@ pub proof fn lemma_plain_cat(ps: Seq<quic::datagram::SpecPlain>, p: quic::datagr
 }
 
 /// The frames of the acts are those of the entries they are.
-proof fn lemma_in_raw(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_in_raw(h: Seq<Ev>, a: Seq<Act>)
     ensures
         bare(frames_in(h, a)) == plain_frames(got_pkts(raw(h, a))),
     decreases a.len(),
@@ -310,7 +310,7 @@ pub open spec fn sends_from(a: Seq<Act>, n: int) -> bool {
 }
 
 /// Sending changes nothing of what was received, and only adds to what was sent.
-proof fn lemma_sends_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, m: int)
+pub proof fn lemma_sends_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, m: int)
     requires
         0 <= n <= m <= a.len(),
         sends_from(a, n),
@@ -466,7 +466,7 @@ proof fn lemma_life_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 /// A life with no datagram more has none among the acts it gained.
-proof fn lemma_none_sent(a: Seq<Act>, b: Seq<Act>, i: int)
+pub proof fn lemma_none_sent(a: Seq<Act>, b: Seq<Act>, i: int)
     requires
         a.is_prefix_of(b),
         sents(a) == sents(b),
@@ -627,7 +627,7 @@ proof fn lemma_quiet_within(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
 
 /// What the run says of one unit, for `lemma_transmit_within` and `lemma_quiet_within`.
 #[verifier::opaque]
-spec fn step_of(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, r: Led, r2: Led) -> bool {
+pub open spec fn step_of(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, r: Led, r2: Led) -> bool {
     &&& world_ok(old, r.0)
     &&& unit_ok(old, u, new)
     &&& sends_told(new, r2.0)
@@ -637,7 +637,7 @@ spec fn step_of(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: Spec
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_step_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_step_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

@@ -242,7 +242,7 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     crate::numbers::lemma_numbers_rise(h, ls[j]);
 }
 
-/// `credit_kept`.
+/// `credit_kept` and `causes_kept`.
 proof fn lemma_lift_credit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -251,9 +251,11 @@ proof fn lemma_lift_credit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         0 <= j < ls.len(),
     ensures
         credit_kept(h, cfg, ls[j]),
+        causes_kept(h, ls[j]),
 {
     hide(server_ok_run);
     crate::credit::lemma_within_upto(h, cfg, run, units, units.len() as int);
+    crate::causes::lemma_caused_upto(h, cfg, run, units, units.len() as int);
     reveal(lives_are);
 }
 
@@ -271,7 +273,7 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
 {
     hide(server_ok_run);
     lemma_begins(h, cfg, run, units);
-    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) by {
+    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) by {
         lemma_lift_timed(h, ls, j);
         lemma_lift_numbers(h, cfg, run, units, ls, j);
         lemma_lift_credit(h, cfg, run, units, ls, j);

@@ -87,9 +87,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         //# An endpoint MUST NOT include delays that it
         //# does not control when populating the ACK Delay field in an ACK frame.
         SpecFrame::Ack(x) => {
-            &&& forall|n: u64| #[trigger] ack_contains(x, n) ==> was_opened(a, k, n)
-            // the history has no ECN marks to report (RFC 9000 §13.4.1)
-            &&& x.ecn is None
+            &&& frame_caused(a, g, k, f)
             // an Initial or Handshake packet is acknowledged at once (§13.2.1): no delay of ours
             &&& x.delay == if k is OneRtt {
                 ack_delay_field(time_of(h, a), opened_time(h, a, k, x.largest), cfg.params@.ack_delay_exponent)
@@ -157,9 +155,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             &&& !our_id(h, a, 0, cid)
             &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
         },
-        // an ID the client gave, or told us to retire (the frame that gave it may be lost: RFC 9000 §19.15)
-        SpecFrame::RetireConnectionId(q) => q == 0 || told_to_retire(g, q) || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
-            SpecFrame::NewConnectionId { seq, .. } && seq == q),
+        SpecFrame::RetireConnectionId(_) => frame_caused(a, g, k, f),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
         //# PATH_CHALLENGE frames include a different
         //# payload each time they are sent.
@@ -177,6 +173,34 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             && frame_type == 0 && reason.len() == 0,
         SpecFrame::HandshakeDone => k is OneRtt && hs_complete(h, cfg, l, a),
     }
+}
+
+/// What frame `f` of a packet of space `k` tells the client of its own packets, they said: `a` holds the acts before, `g` their frames.
+/// A 1-RTT ACK's delay is `frame_ok`'s.
+pub open spec fn frame_caused(a: Seq<Act>, g: Seq<Fr>, k: PacketKind, f: SpecFrame) -> bool {
+    match f {
+        SpecFrame::Ack(x) => {
+            &&& forall|n: u64| #[trigger] ack_contains(x, n) ==> was_opened(a, k, n)
+            // the history has no ECN marks to report (RFC 9000 §13.4.1)
+            &&& x.ecn is None
+            // an Initial or Handshake packet is acknowledged at once (§13.2.1)
+            &&& k is OneRtt || x.delay == 0
+        },
+        // an ID the client gave, or told us to retire (the frame that gave it may be lost: RFC 9000 §19.15)
+        SpecFrame::RetireConnectionId(q) => q == 0 || told_to_retire(g, q) || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
+            SpecFrame::NewConnectionId { seq, .. } && seq == q),
+        _ => true,
+    }
+}
+
+/// Every frame of the packets `ps`, sent after the acts `a`, is `frame_caused`.
+pub open spec fn dgram_caused(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> frame_caused(a, frames_in(h, a), ps[j].kind, #[trigger] ps[j].frames[i])
+}
+
+/// B10 of the ACK and RETIRE_CONNECTION_ID frames of a life, but for a 1-RTT ACK's delay.
+pub open spec fn causes_kept(h: Seq<Ev>, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_caused(h, l.acts.take(n), ps))
 }
 
 /// Frame `x` carries byte `o` of stream `id`, or its end, at `o`.

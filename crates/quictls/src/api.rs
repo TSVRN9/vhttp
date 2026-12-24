@@ -744,6 +744,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         assert(Seq::<TlsCall>::empty().push(e) =~= q2.log);
     }
     crate::api_spec::qs_credit::lemma_log_credit(q2);
+    reveal(crate::api_spec::qs_link::taken_same);
     reveal(transmit_step);
     (q, q2)
 }
