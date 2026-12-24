@@ -937,6 +937,18 @@ proof fn sat_qs_tls_none(s: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     }
 }
 
+/// A datagram to a connection that ended adds no packet processed.
+proof fn lemma_pipe_ended(c0: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
+    requires
+        pipe_receive_step(c0, seq![None, None, None], d, path, now, rand, c1),
+        !(c0.v_phase_spec() is Open),
+    ensures
+        c1.rx_log == c0.rx_log,
+{
+    reveal(pipe_receive_step);
+    reveal(quic::rfc_conn::conn_rx_logged);
+}
+
 /// `receive`, wherever the pipeline's relation is met under no key and the datagram does not complete the handshake.
 #[verifier::spinoff_prover]
 pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, path: PathId, now: u64, r: SpecRand) -> (res: (
@@ -955,6 +967,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
+        // nor is one processed
+        c1.rx_log == c0.rx_log,
         // nor a frame for a stream
         quic::api_spec::conn_rx::conn_rx_run(c0, c1, Seq::empty()),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
@@ -1235,6 +1249,9 @@ pub proof fn sat_QuicServerApi(
     }
     assert(quic::api_spec::conn_rx::conn_rx_run(c, cr, Seq::empty())) by {
         reveal(quic::api_spec::conn_rx::conn_rx_run);
+    }
+    assert(cr.rx_log == c.rx_log) by {
+        lemma_pipe_ended(c, d, path, now, rnd.conn, cr);
     }
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);

@@ -142,6 +142,34 @@ pub proof fn lemma_refeed_post_cids(v0: SpecQuicServer, v: SpecQuicServer, d: Se
     lemma_cids_by_trans(v0.h3s.conn, s2b.h3s.conn, v.h3s.conn, qs_rand_cids(r));
 }
 
+/// `rx_post` up to TLS's step.
+pub open spec fn rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand) -> bool {
+    &&& h3s_step_receive_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.conn, s1.h3s, s1.kp,
+        s1.failed_lh)
+    &&& s1.sec == sec_after(v0.kp, s1.kp, v0.sec)
+    &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 })
+    &&& rx_logged(v0, s1, d)
+    &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
+    &&& s2.stash == s1.stash
+    &&& qs_kp_glue(s1, s2)
+    &&& crate::api_spec::tls_broke::tls_told(s1, s2)
+}
+
+/// `rx_post`'s refeed, from `s2` through `s2b` to `v`.
+pub open spec fn refed_half(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand) -> bool {
+    &&& qs_ensures_refeed(s2, v, d, path, now, r, feed_max(d))
+    &&& h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
+        s2b.failed_lh)
+    &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
+    &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
+    &&& rx_logged(s2, s2b, d)
+    &&& qs_kp_glue(s2b, v)
+    &&& crate::api_spec::tls_broke::tls_told(s2b, v)
+    &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb)
+    &&& v.stash == s2.stash
+}
+
 /// `receive`'s steps before the stash (`receive_mid` up to `s3 = v`), and what `settle` needs of `v`.
 #[verifier::opaque]
 pub open spec fn rx_post(
@@ -155,27 +183,9 @@ pub open spec fn rx_post(
     s2: SpecQuicServer,
     s2b: SpecQuicServer,
 ) -> bool {
-    &&& h3s_step_receive_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.conn, s1.h3s, s1.kp,
-        s1.failed_lh)
-    &&& s1.sec == sec_after(v0.kp, s1.kp, v0.sec)
-    &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 })
-    &&& rx_logged(v0, s1, d)
-    &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
-    &&& s2.stash == s1.stash
-    &&& qs_kp_glue(s1, s2)
-    &&& crate::api_spec::tls_broke::tls_told(s1, s2)
+    &&& rx_half(v0, s1, s2, d, path, now, r)
     &&& if !v0.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        &&& qs_ensures_refeed(s2, v, d, path, now, r, feed_max(d))
-        &&& h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
-            s2b.failed_lh)
-        &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
-        &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
-        &&& rx_logged(s2, s2b, d)
-        &&& qs_kp_glue(s2b, v)
-        &&& crate::api_spec::tls_broke::tls_told(s2b, v)
-        &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
-            qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb)
-        &&& v.stash == s2.stash
+        refed_half(s2, s2b, v, d, path, now, r)
     } else {
         s2b == s2 && v == s2
     }
@@ -445,38 +455,120 @@ pub proof fn lemma_settle_mono(a: nat, c: nat)
     ;
 }
 
-/// `lemma_rx_post` with the refeed (apart for rlimit).
+/// `rx_half` of the pipeline and TLS's step.
 #[verifier::spinoff_prover]
-proof fn lemma_rx_post_refed(
-    v0: SpecQuicServer,
-    s1: SpecQuicServer,
-    s2: SpecQuicServer,
-    s2b: SpecQuicServer,
-    v: SpecQuicServer,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    r: SpecRand,
-    was: bool,
-    refed: bool,
-)
+proof fn lemma_rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand)
     requires
-        refed,
-        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
         rx_step_post(v0, s1, s2, d, path, now, r),
-        qsg_core_ok(s2),
+    ensures
+        rx_half(v0, s1, s2, d, path, now, r),
+        s2.stash == v0.stash,
+        ev_load(s2.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+{
+    reveal(rx_step_post);
+    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
+}
+
+/// `refed_half` of the refeed, and what `rx_post` says of `v` alone.
+#[verifier::spinoff_prover]
+proof fn lemma_refed_half(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand)
+    requires
+        refeed_post(s2, v, d, path, now, r, feed_max(d), s2b),
+    ensures
+        refed_half(s2, s2b, v, d, path, now, r),
+        v.stash == s2.stash,
+        qsg_core_ok(v),
+        kp_ok(v),
+        ended_ok(s2) ==> ended_ok(v),
+        v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn),
+        v_loads_ok(v.h3s.conn),
+        ev_load(v.h3s.conn) <= ev_load(s2.h3s.conn) + d.len(),
+{
+    hide(qsg_core_ok);
+    reveal(refeed_post);
+}
+
+/// `refeed_maybe` that did.
+#[verifier::spinoff_prover]
+proof fn lemma_maybe_refed(s2: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, was: bool,
+    s2b: SpecQuicServer)
+    requires
+        refeed_maybe(s2, v, d, path, now, r, was, true, s2b),
+    ensures
+        !was,
+        s2.v_conn_spec().v_live(PacketKind::OneRtt),
+        refeed_post(s2, v, d, path, now, r, feed_max(d), s2b),
+{
+    reveal(refeed_maybe);
+}
+
+/// What `rx_post` says of `v` after a refeed, but for the length of its keys.
+#[verifier::opaque]
+spec fn refed_ends(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>) -> bool {
+    &&& qsg_core_ok(v)
+    &&& ended_ok(v)
+    &&& kp_ok(v)
+    &&& v.stash == v0.stash
+    &&& v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn)
+    &&& v_loads_ok(v.h3s.conn)
+    &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * d.len()
+}
+
+/// `refed_ends` from the steps.
+#[verifier::spinoff_prover]
+proof fn lemma_refed_ends(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>,
+    path: PathId, now: u64, r: SpecRand)
+    requires
+        rx_step_post(v0, s1, s2, d, path, now, r),
+        refeed_post(s2, v, d, path, now, r, feed_max(d), s2b),
         ended_ok(s2),
-        refeed_maybe(s2, v, d, path, now, r, was, refed, s2b),
+    ensures
+        refed_ends(v0, v, d),
+{
+    lemma_rx_half(v0, s1, s2, d, path, now, r);
+    lemma_refed_half(s2, s2b, v, d, path, now, r);
+    reveal(refed_ends);
+}
+
+/// `rx_post` from its halves.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_joined(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>,
+    path: PathId, now: u64, r: SpecRand)
+    requires
+        !v0.v_conn_spec().v_live(PacketKind::OneRtt),
+        s2.v_conn_spec().v_live(PacketKind::OneRtt),
+        rx_half(v0, s1, s2, d, path, now, r),
+        refed_half(s2, s2b, v, d, path, now, r),
+        refed_ends(v0, v, d),
         v.keys.len() == 3,
     ensures
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
 {
     hide(qsg_core_ok);
+    hide(rx_half);
+    hide(refed_half);
+    reveal(refed_ends);
     reveal(rx_post);
-    reveal(rx_step_post);
-    reveal(refeed_maybe);
-    reveal(refeed_post);
-    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
+}
+
+/// `lemma_rx_post` with the refeed (apart for rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_rx_post_refed(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>,
+    path: PathId, now: u64, r: SpecRand)
+    requires
+        !v0.v_conn_spec().v_live(PacketKind::OneRtt),
+        s2.v_conn_spec().v_live(PacketKind::OneRtt),
+        rx_step_post(v0, s1, s2, d, path, now, r),
+        ended_ok(s2),
+        refeed_post(s2, v, d, path, now, r, feed_max(d), s2b),
+        v.keys.len() == 3,
+    ensures
+        rx_post(v0, v, d, path, now, r, s1, s2, s2b),
+{
+    lemma_refed_ends(v0, s1, s2, s2b, v, d, path, now, r);
+    lemma_rx_half(v0, s1, s2, d, path, now, r);
+    lemma_refed_half(s2, s2b, v, d, path, now, r);
+    lemma_rx_joined(v0, s1, s2, s2b, v, d, path, now, r);
 }
 
 /// `lemma_rx_post` without the refeed.
@@ -539,7 +631,8 @@ pub proof fn lemma_rx_post(
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
 {
     if refed {
-        lemma_rx_post_refed(v0, s1, s2, s2b, v, d, path, now, r, was, refed);
+        lemma_maybe_refed(s2, v, d, path, now, r, was, s2b);
+        lemma_rx_post_refed(v0, s1, s2, s2b, v, d, path, now, r);
     } else {
         lemma_rx_post_not(v0, s1, s2, s2b, v, d, path, now, r, was, refed);
     }

@@ -40,6 +40,12 @@ pub open spec fn rx_pkts(c: SpecConn) -> Seq<SpecPlain> {
     c.rx_log.map_values(|x: RxPkt| x.p)
 }
 
+/// The packets the connection processed are those the log took, in order.
+#[verifier::opaque]
+pub open spec fn pkts_told(v: SpecQuicServer) -> bool {
+    rx_pkts(v.h3s.conn) == got_pkts(v.log)
+}
+
 /// The packets the connection processed are those the log took, in order, whatever became of it; while it is open, so are the packet
 /// numbers it holds and the CRYPTO bytes. An ended connection's record holds no number the log has not; the log may have one more, the
 /// packet that ended it. And the client's first connection ID is the one the log begins with.

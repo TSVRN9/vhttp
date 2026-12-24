@@ -796,6 +796,18 @@ pub open spec fn pump_refeed_post(was: bool, v2: SpecQuicServer, now: u64, r: Sp
     )
 }
 
+/// The stash is no part of what the log says.
+proof fn lemma_unstashed_logged(v0: SpecQuicServer, v1: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+    requires
+        v1 == (SpecQuicServer { stash: None, ..v0 }),
+        crate::api_spec::qs_taken::rx_logged(v1, n, d),
+    ensures
+        crate::api_spec::qs_taken::rx_logged(v0, n, d),
+{
+    reveal(crate::api_spec::qs_taken::rx_logged);
+    reveal(crate::api_spec::qs_link::pkts_told);
+}
+
 /// `pump_refeed`'s outcome when it refeeds the stash `d` of `v0`: to `vf`, then AEAD_LIMIT_REACHED's check to `va`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQuicServer, d: Seq<u8>, p: PathId,
@@ -841,9 +853,7 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
     }
     reveal(refeed_post2);
     reveal(conn_rec_kept);
-    assert(crate::api_spec::qs_taken::rx_logged(v0, s2b, d)) by {
-        reveal(crate::api_spec::qs_taken::rx_logged);
-    }
+    lemma_unstashed_logged(v0, v1, s2b, d);
     assert(pump_refeed_post(was, v0, now, r, s2b, vf, va));
     assert(qs_nn(v1) == qs_nn(v0));
     assert(pump_refed(v0, vf, now, r, d, p, s2b));

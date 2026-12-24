@@ -444,6 +444,8 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec()
     // a connection that had ended enters nothing
     &&& !(o.h3s.conn.v_phase_spec() is Open) ==> n.log == o.log
+    // what the connection processed is entered, each packet once
+    &&& super::qs_link::pkts_told(o) ==> super::qs_link::pkts_told(n)
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c) && closed_told(n.h3s.conn, o.log, n.log, c))
 }
@@ -481,6 +483,7 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& first_entry(n.log, crate::cids::initial_od(d)->Some_0)
     &&& streams_took_log(c, n.log)
     &&& c.v_client_scid_spec() == scid_of(n.log)
+    &&& super::qs_link::pkts_told(n)
     &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x)
         && closed_told(c, a, n.log, x))
 }

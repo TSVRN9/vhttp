@@ -903,6 +903,10 @@ pub proof fn lemma_logged(v: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServe
 {
     reveal(logs);
     reveal(rx_logged);
+    assert(pkts_told(n)) by {
+        reveal(pkts_told);
+        reveal(taken_same);
+    }
     lemma_quiet(m, n, d);
 }
 
@@ -1027,6 +1031,10 @@ proof fn lemma_born_logged(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, d: Seq<
         link_ok(SpecQuicServer { log: b, ..n }),
         born_logged(SpecQuicServer { log: b, ..n }, d),
 {
+    assert(pkts_told(SpecQuicServer { log: b, ..n })) by {
+        reveal(pkts_told);
+        reveal(taken_same);
+    }
     reveal(born_logged);
 }
 
@@ -1151,6 +1159,7 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
         n.log == o.log,
         n.kp == o.kp,
+        n.h3s.conn.rx_log == o.h3s.conn.rx_log,
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         !(o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing),
         conn_rx_run(o.h3s.conn, n.h3s.conn, Seq::empty()),
@@ -1160,6 +1169,7 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
 {
     lemma_ext_refl(o.log);
     lemma_gens_refl(o.log, top_gen(n.kp));
+    reveal(pkts_told);
     reveal(rx_ext);
     reveal(rx_logged);
 }
