@@ -2511,12 +2511,8 @@ proof fn lemma_sat_open_released(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_stream_release(w.zs, w.zr, 0),
 {
-    reveal(crate::api::recovery::burst_ok);
     lemma_sat_open_limits(w, p);
-    lemma_sat_crypto(w.zs);
     crate::conn::lemma_rec_kept_same(w.zs, w.zr);
-    crate::api::recovery::lemma_sat_rec_chain();
-    reveal(crate::conn::conn_rec_kept);
     crate::api_spec::ld_run::lemma_sat_ld();
 }
 

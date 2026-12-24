@@ -212,6 +212,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     `log_by` and `conn_rx_run` revealed at its end; one lemma for the log and one for the phase, each reveal in a lemma of its own over two states, 8% and 9% (dev, seed 0).
 70. **Which hide, again (moves 14, 24).** `quictls::receive::lemma_rx_post` 117% with `hide(qsg_core_ok)`, 80% with none, 54% with `hide(qs_ensures_feed)` alone, 149% with `kp_ok`; `quic::lemma_read_done` from
     7.0M in the whole crate to 72% in dev without its one hide (seed 0). None of them had changed: the specs around them had grown.
+71. **An entry fn whose exits each prove a long contract: one exit fn for all that end early.** `quic::Connection::poll_transmit_body_b` 7.57M (seed 3): each of four returns cost about a third. One fn for a connection that is not open
+    (`poll_shut_b`, which ensures the contract's bundle) took it from 92% to 41% (dev, seed 3); asserts before each return had gained 10%. In `collect_frames_b` the two lemma calls that only the early return reads went
+    into its arm: 89% to 72% (seed 2). Lemma calls nothing reads: `sat::lemma_sat_open_released` had four, 81% to under 50% without them (seed 3).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
