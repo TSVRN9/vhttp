@@ -27,3 +27,6 @@ pub mod glue;
 pub mod said;
 pub mod talked;
 pub mod told;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod why_known;

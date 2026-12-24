@@ -82,6 +82,22 @@ pub open spec fn closed_by_tls(v: SpecQuicServer) -> bool {
     v.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && tls_broke(v.tls.cfg, v.tls.tp, v.log, v.h3s.conn.v_client_scid_spec(), c)
 }
 
+/// The connection keeps why it ended (`conn_why_kept`), and what it had sent.
+pub open spec fn end_kept(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    &&& quic::conn::conn_why_kept(o.h3s.conn, n.h3s.conn)
+    &&& quic::conn::log_grown(o.h3s.conn.v_out_log(), n.h3s.conn.v_out_log())
+}
+
+/// From `o` to `n` neither a packet nor TLS closed the connection: a close is HTTP/3's or the server's own, or for the AEAD's limits.
+/// Nothing is logged.
+#[verifier::opaque]
+pub open spec fn aside_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    &&& end_kept(o, n)
+    &&& n.tls == o.tls && n.log == o.log
+    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _))
+        && (app || c == quic::codes::AEAD_LIMIT_REACHED))
+}
+
 /// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then; one that had ended calls TLS no more, and
 /// logs nothing.
 #[verifier::opaque]
@@ -89,7 +105,7 @@ pub open spec fn tls_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     if o.h3s.conn.v_phase_spec() is Open {
         !(n.h3s.conn.v_phase_spec() is Open) ==> closed_by_tls(n)
     } else {
-        n.tls == o.tls && n.log == o.log
+        n.tls == o.tls && n.log == o.log && end_kept(o, n)
     }
 }
 
@@ -109,7 +125,7 @@ pub proof fn lemma_scid_same(c: SpecConn, o: SpecConn)
 pub proof fn lemma_tls_told_on(o: SpecQuicServer, n: SpecQuicServer)
     requires
         o.h3s.conn.v_phase_spec() is Open ==> n.h3s.conn.v_phase_spec() is Open,
-        !(o.h3s.conn.v_phase_spec() is Open) ==> n.tls == o.tls && n.log == o.log,
+        !(o.h3s.conn.v_phase_spec() is Open) ==> n.tls == o.tls && n.log == o.log && end_kept(o, n),
     ensures
         tls_told(o, n),
 {

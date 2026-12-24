@@ -847,6 +847,9 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     }
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
     crate::api_spec::tls_broke::lemma_tls_told_on(q, q);
+    assert(crate::api_spec::tls_broke::aside_told(q, q)) by {
+        reveal(crate::api_spec::tls_broke::aside_told);
+    }
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
         reveal(pump_refeed);

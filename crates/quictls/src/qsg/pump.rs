@@ -773,6 +773,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     if v0.h3s.conn.v_phase_spec() is Open {
         lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     }
+    crate::why_known::lemma_settle_aside(v3, v4, ev);
     lemma_pump_kp(v0, v2, v3, v4, was, now, r);
     super::sends::lemma_pump_sent(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     super::recs::lemma_pump_recs(v0, va, v1, v2, v3, v4, drained, now, r, ev);
@@ -888,6 +889,7 @@ pub proof fn lemma_pump_kp(v0: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicS
         exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v2, now, r, s2b, s3, v3),
         kp_ok(v3),
         kp_step(v3, v4),
+        crate::api_spec::tls_broke::aside_told(v3, v4),
     ensures
         exists|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger]
             pump_mid_kp(v0, now, r, v4, s2, s2b, s3, s3c),

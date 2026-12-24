@@ -499,6 +499,7 @@ proof fn lemma_ended_again(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicS
 proof fn lemma_step_told(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer, was: bool, rt: Seq<u8>, cont: bool)
     requires
         qsg_core_ok(v0),
+        cids_kept(v0.h3s.conn, va.h3s.conn),
         tls::api_spec::tls_left_ok(v0.tls),
         cont ==> va == v0,
         !cont ==> vb == va,
@@ -529,6 +530,7 @@ proof fn lemma_step_told(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicSer
             reveal(closed_by_tls);
             reveal(tls_told);
         } else {
+            assert(vb.h3s == va.h3s);
             reveal(tls_told);
         }
     }

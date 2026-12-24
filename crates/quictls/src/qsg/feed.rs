@@ -748,6 +748,7 @@ proof fn lemma_ended_read(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: 
 proof fn lemma_feed_told(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServer, l: Level, max: nat, data: Seq<u8>, rt: Seq<u8>, was: bool, ok: bool)
     requires
         feed_read_post(v0, w, l, max, data),
+        cids_kept(v0.h3s.conn, w.h3s.conn),
         v == w && data.len() == 0 || feed_tls_post(w, v, l, data, rt, was, ok),
     ensures
         kp_ok(v0) ==> tls_told(v0, v),

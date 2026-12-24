@@ -610,6 +610,8 @@ pub open spec fn pump_mid_kp(
     &&& super::tls_broke::tls_told(old, s2)
     &&& pump_refeed_kp(pump_refeeds(old, s2), old.stash, s2, now, r, s2b, s3, s3c)
     &&& qs_kp_glue(s3c, new)
+    // h3's pump closes for h3's reasons alone
+    &&& super::tls_broke::aside_told(s3c, new)
     // no refeed: the key phase and its secrets kept, forgotten only with the 1-RTT keys (`kp_synced`, `sec_synced`), or
     // installed with them; always so once 1-RTT is complete
     &&& !pump_refeeds(old, s2) ==> qs_kp_glue(old, new)
