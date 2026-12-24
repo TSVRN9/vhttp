@@ -97,7 +97,7 @@ proof fn lemma_none_awaited(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
 }
 
 /// Fewer than `MAX_ACK_RANGES` runs hold nothing up: with number `m` the only one opened of `k`, no fresh number may be dropped so.
-pub proof fn lemma_short_record_holds_nothing(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64, m: u64)
+pub proof fn lemma_short_record_drops_rejects(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64, m: u64)
     requires
         forall|q: u64| #[trigger] was_opened(a, k, q) ==> q == m,
     ensures

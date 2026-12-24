@@ -496,7 +496,8 @@ impl SpecConn {
 
     /// Of the datagram's packets `ps`, `took` marks those processed: each in a space with keys, with a number new to it, to a
     /// connection ID of ours. While the connection is open, their CRYPTO bytes are held. If the datagram closed it, one of
-    /// them or the error `e` handed over is why.
+    /// them or the error `e` handed over is why. However it ended, no other packet number was recorded, and none if it was not
+    /// open.
     #[verifier::opaque]
     pub closed spec fn v_dgram_in(&self, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>) -> bool {
         &&& o.v_phase_spec() is Open && self.v_phase_spec() is Closing ==> (self.v_close_spec() matches Some((app, c, _)) && !app
@@ -886,8 +887,8 @@ impl SpecConn {
         self.lc.lc.phase_spec()
     }
 
-    /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
-    /// largest 1-RTT one was.
+    /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
+    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
         &&& self.hs.ids@.odcid == o.hs.ids@.odcid
         &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()

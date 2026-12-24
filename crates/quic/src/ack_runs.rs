@@ -17,6 +17,14 @@ pub open spec fn runs_of(s: Set<u64>, lows: Seq<u64>) -> bool {
     &&& forall|i: int| 0 <= i < lows.len() ==> s.contains(#[trigger] lows[i]) && (lows[i] == 0 || !s.contains((lows[i] - 1) as u64))
 }
 
+/// `lows` begin the separate runs of `s`, a full record's, and the lowest holds `u`, which `unrep` has: no ACK has told of it yet.
+pub open spec fn held_by(s: Set<u64>, unrep: Set<u64>, lows: Seq<u64>, u: u64) -> bool {
+    &&& runs_of(s, lows)
+    &&& lows[0] <= u
+    &&& forall|q: u64| lows[0] <= q <= u ==> #[trigger] s.contains(q)
+    &&& unrep.contains(u)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
 //# The data required for detecting duplicates can be limited by
 //# maintaining a minimum packet number below which all packets are

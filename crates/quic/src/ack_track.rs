@@ -349,6 +349,7 @@ impl RecvPns {
         &&& self.seen() == o.seen().insert(pn)
         &&& self.min_kept() > o.min_kept() ==> runs_above(self.seen(), self.min_kept())
         &&& forall|q: u64| #[trigger] self.is_duplicate_spec(q) == (self.seen().contains(q) || q < self.min_kept() || self.ack_blocked())
+        &&& self.ack_blocked() ==> exists|lows: Seq<u64>, u: u64| #[trigger] held_by(self.seen(), self.unreported(), lows, u)
     }
 
     /// The minimum packet number of §12.3: every one below it is refused.
@@ -386,10 +387,7 @@ impl RecvPns {
             self.wf(),
             self.ack_blocked(),
         ensures
-            runs_of(self.seen(), w.0),
-            w.0[0] <= w.1,
-            forall|q: u64| w.0[0] <= q <= w.1 ==> #[trigger] self.seen().contains(q),
-            self.unreported().contains(w.1),
+            held_by(self.seen(), self.unreported(), w.0, w.1),
     {
         let r = self.ranges@;
         let u = self.unacked_low->0;
@@ -1258,6 +1256,10 @@ proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64, now: u64)
     }
     if c.min_kept() > o.min_kept() {
         lemma_min_rises(o, c, pn);
+    }
+    if c.ack_blocked() {
+        let w = c.lemma_held_why();
+        assert(held_by(c.seen(), c.unreported(), w.0, w.1));
     }
     reveal(ranges_grew);
     let (r, f, s, g) = (o.ranges@, o.floor, c.ranges@, c.floor);
