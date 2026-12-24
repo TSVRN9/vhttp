@@ -257,7 +257,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         if !df {
             return Err(None);
         }
-        let (mut sip, mut rkey, mut skey, Ghost(pool0)) = boot_keys(io);
+        // the route, Retry and reset keys: here alone, lent to who fills them and to who uses and zeroes them
+        let mut sip = [0u8; 16];
+        let mut rkey = [0u8; 32];
+        let mut skey = [0u8; 16];
+        let Ghost(pool0) = boot_keys(io, &mut sip, &mut rkey, &mut skey);
         let booted = boot_units::<U>(args, cert, key, &mut sip, &mut rkey, &mut skey, cfg);
         match booted {
             Err(e) => Err(Some(e)),
@@ -1032,33 +1036,52 @@ proof fn lemma_part_flushed(
     lemma_flushed_on(v.0, run0, units0, v.2, run4, units4, t, Some(aside()));
 }
 
-/// The one draw of boot, and the route, Retry and reset keys copied from it. The pools are zeroed (tr-43); it cannot fail.
-fn boot_keys<I: Io>(io: &mut I) -> (r: ([u8; 16], [u8; 32], [u8; 16], Ghost<Seq<u8>>))
+/// The one draw of boot, and the route, Retry and reset keys copied from it into the caller's arrays: none is returned by
+/// value, which would leave copies in the frames between. The pools are zeroed (tr-43); it cannot fail.
+fn boot_keys<I: Io>(io: &mut I, sip: &mut [u8; 16], rkey: &mut [u8; 32], skey: &mut [u8; 16]) -> (r: Ghost<Seq<u8>>)
     ensures
-        r.0@.len() == 16 && r.1@ == r.3@.subrange(OPEN_LEN + 16, OPEN_LEN + 48) && r.2@ == r.3@.subrange(OPEN_LEN + 48, OPEN_LEN + 64),
+        final(sip)@ == r@.subrange(OPEN_LEN as int, OPEN_LEN + 16),
+        final(rkey)@ == r@.subrange(OPEN_LEN + 16, OPEN_LEN + 48),
+        final(skey)@ == r@.subrange(OPEN_LEN + 48, OPEN_LEN + 64),
         kept(*old(io), *final(io)),
-        final(io).seen() == old(io).seen().drew(r.3@),
-        r.3@.len() == 2 * RAND_POOL,
+        final(io).seen() == old(io).seen().drew(r@),
+        r@.len() == 2 * RAND_POOL,
 {
     let mut pool = Pool::zero();
     let mut more = Pool::zero();
     io.random(&mut pool, &mut more);
-    let sip: [u8; 16] = [
-        pool.sec[0], pool.sec[1], pool.sec[2], pool.sec[3], pool.sec[4], pool.sec[5], pool.sec[6], pool.sec[7],
-        pool.sec[8], pool.sec[9], pool.sec[10], pool.sec[11], pool.sec[12], pool.sec[13], pool.sec[14], pool.sec[15],
-    ];
     let ghost pool0 = pool@ + more@;
-    let rkey = retry_key_of(&pool);
-    let skey: [u8; 16] = [
-        pool.sec[48], pool.sec[49], pool.sec[50], pool.sec[51], pool.sec[52], pool.sec[53], pool.sec[54], pool.sec[55],
-        pool.sec[56], pool.sec[57], pool.sec[58], pool.sec[59], pool.sec[60], pool.sec[61], pool.sec[62], pool.sec[63],
-    ];
-    assert(pool0.subrange(OPEN_LEN + 16, OPEN_LEN + 48) =~= pool@.subrange(OPEN_LEN + 16, OPEN_LEN + 48));
+    key16_of(&pool, 0, sip);
+    retry_key_of(&pool, rkey);
+    key16_of(&pool, 48, skey);
+    assert(sip@ =~= pool0.subrange(OPEN_LEN as int, OPEN_LEN + 16));
+    assert(rkey@ =~= pool0.subrange(OPEN_LEN + 16, OPEN_LEN + 48));
     assert(skey@ =~= pool0.subrange(OPEN_LEN + 48, OPEN_LEN + 64));
     pool.wipe();
     more.wipe();
     assert(pool@ == zeroed(RAND_POOL as nat) && more@ == zeroed(RAND_POOL as nat));
-    (sip, rkey, skey, Ghost(pool0))
+    Ghost(pool0)
+}
+
+/// 16 octets of the secret part of the pool drawn at boot, from `at` on.
+fn key16_of(pool: &Pool, at: usize, k: &mut [u8; 16])
+    requires
+        at <= 48,
+    ensures
+        final(k)@ == pool@.subrange(OPEN_LEN + at, OPEN_LEN + at + 16),
+{
+    let mut i: usize = 0;
+    while i < 16
+        invariant
+            i <= 16,
+            at <= 48,
+            forall|j: int| 0 <= j < i ==> k@[j] == pool.sec@[at + j],
+        decreases 16 - i,
+    {
+        k[i] = pool.sec[at + i];
+        i += 1;
+    }
+    assert(k@ =~= pool@.subrange(OPEN_LEN + at, OPEN_LEN + at + 16));
 }
 
 /// `U::boot` over boot's copies of the route, Retry and reset keys: booted or refused, the copies are zeroed (tr-43).
@@ -1092,11 +1115,10 @@ fn boot_units<'a, U: Units<'a>>(
 }
 
 /// The Retry token key: bytes 16 to 47 of the secret part of the pool drawn at boot.
-fn retry_key_of(pool: &Pool) -> (k: [u8; 32])
+fn retry_key_of(pool: &Pool, k: &mut [u8; 32])
     ensures
-        k@ == pool@.subrange(OPEN_LEN + 16, OPEN_LEN + 48),
+        final(k)@ == pool@.subrange(OPEN_LEN + 16, OPEN_LEN + 48),
 {
-    let mut k = [0u8; 32];
     let mut i: usize = 0;
     while i < 32
         invariant
@@ -1108,7 +1130,6 @@ fn retry_key_of(pool: &Pool) -> (k: [u8; 32])
         i += 1;
     }
     assert(k@ =~= pool@.subrange(OPEN_LEN + 16, OPEN_LEN + 48));
-    k
 }
 
 /// `lemma_ended_ok` from what a turn's halves keep of who was told.

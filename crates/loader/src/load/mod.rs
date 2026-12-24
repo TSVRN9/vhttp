@@ -1323,7 +1323,7 @@ fn key_p256(d: &mut [u8; 32], c: Ghost<Seq<u8>>, lone: bool, Ghost(kd): Ghost<Se
                 && k.parts_small(),
             Err(e) => allowed_key_err(kd, cert_of(c@, lone), e),
         },
-        r.1@ <= c_p256_public_key(),
+        r.1@ <= c_p256_public_key() + 32,
 {
     reveal(spec_key);
     if !lone {
@@ -1336,6 +1336,13 @@ fn key_p256(d: &mut [u8; 32], c: Ghost<Seq<u8>>, lone: bool, Ghost(kd): Ghost<Se
         None => (Err(LoadErr::KeyRange), w),
         Some((k, q)) => (Ok((k, PubKey::P256(q))), w),
     }
+}
+
+/// A P-256 scalar is 32 of its key's octets.
+proof fn lemma_p256_room(kd: Seq<u8>)
+    ensures
+        spec_pkcs8(kd) matches Some(SpecKeyDer::P256 { d }) ==> d.len() == 32 && 32 <= kd.len(),
+{
 }
 
 /// The signing key and the public key its certificate must hold (`spec_key`). `lone`: the key file holds no certificate.
@@ -1359,6 +1366,9 @@ fn key_x(kd: &[u8], kc: &Vec<u8>, lone: bool) -> (r: (Result<(SigningKey, PubKey
         None => (Err(LoadErr::KeyFormat), Ghost(w0)),
         Some(KeyDer::Other) => (Err(LoadErr::KeyAlgorithm), Ghost(w0)),
         Some(KeyDer::P256 { mut d }) => {
+            proof {
+                lemma_p256_room(kd@);
+            }
             let (r, Ghost(w1)) = key_p256(&mut d, Ghost(kc@), lone, Ghost(kd@));
             (r, Ghost(w0 + w1))
         },
@@ -1390,7 +1400,7 @@ proof fn lemma_chains_wiped_rejects(v: Seq<CertChain>, i: int, j: int)
     requires
         0 <= i < v.len(),
         match v[i].key {
-            SigningKey::EcdsaP256(d) => 0 <= j < 32 && d@[j] != 0,
+            SigningKey::EcdsaP256(d) => 0 <= j < d@.len() && d@[j] != 0,
             SigningKey::Rsa(k) => 0 <= j < k.0.p@.len() && k.0.p@[j] != 0,
         },
     ensures
@@ -1969,14 +1979,19 @@ pub fn load(argv: &[Vec<u8>], cert: &[u8], key: &[u8], Tracked(bu): Tracked<&mut
     };
     let mut h = Held { bs: Vec::new(), kd: Vec::new(), kc: Vec::new() };
     let mut v: Vec<CertChain> = Vec::new();
-    load_back(argv, key, Ghost(sf), a, listen, chain, &mut h, &mut v, Ghost(w0), Ghost(w2), Tracked(bu))
+    let (br, Ghost(w)) = load_back(argv, key, Ghost(sf), a, listen, chain, &mut h, &mut v, Ghost(w0), Ghost(w2), Tracked(bu));
+    // nothing refuses the chain now: the configuration takes it, and the key in it stays where it is
+    match br {
+        Err(e) => (Err(e), Ghost(w)),
+        Ok((t, names)) => (Ok(Loaded { cfg: ServerConfig::new(v, t), listen, names }), Ghost(w)),
+    }
 }
 
 /// `load`'s second part, from the parsed certificate chain on: the key file, the key, the chain's checks, the
-/// configuration. The key file's octets are in `h` and the signing key in `v`, both the caller's: `h` is zeroed however
-/// it ends, and a refusal leaves no key in `v`. `w0` and `w2` are the work of the arguments and the certificate file, already spent.
+/// configuration's tables. The key file's octets are in `h` and the signing key in `v`, both the caller's: `h` is zeroed
+/// however it ends, `v` holds the configuration's one chain on `Ok`, and a refusal leaves no key in it. `w0` and `w2` are the work of the arguments and the certificate file, already spent.
 #[verifier::spinoff_prover]
-fn load_back(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, h: &mut Held, v: &mut Vec<CertChain>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+fn load_back(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, h: &mut Held, v: &mut Vec<CertChain>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<(ConfigTables, Names), LoadErr>, Ghost<nat>))
     requires
         spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
         sf.len() == argv@.len(),
@@ -1998,15 +2013,14 @@ fn load_back(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Arg
         r.0 is Err ==> chains_wiped(final(v)@),
         0 <= old(bu).n() - final(bu).n() && w0 + w2 + (old(bu).n() - final(bu).n()) <= r.1@,
         match r.0 {
-            Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), sf) == Ok::<
+            Ok((t, nm)) => spec_load(argv@.map_values(|v: Vec<u8>| v@), sf) == Ok::<
                 SpecLoad,
                 LoadErr,
-            >(SpecLoad { chains: l.cfg@, listen: l.listen, names: l.names@ }) && l.cfg@ == config_of(
+            >(SpecLoad { chains: final(v).deep_view(), listen, names: nm@ }) && final(v).deep_view() == config_of(
                 argv@.map_values(|v: Vec<u8>| v@),
                 sf,
-            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1 && l.names.wf() && l.names@ == spec_names(
-                l.cfg@[0].der[0],
-            ) && l.names.mem() <= NAMES_MEM && l.cfg.mem_len() <= CFG_MEM,
+            )->Some_0.chains && t.serves(final(v).deep_view()) && final(v)@.len() == 1 && final(v)@[0].small() && nm.wf()
+                && nm@ == spec_names(final(v).deep_view()[0].der[0]) && nm.mem() <= NAMES_MEM,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), sf, e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), sf),
@@ -2112,11 +2126,11 @@ proof fn lemma_first_len(chain: Seq<Seq<u8>>)
     }
 }
 
-/// `load`'s last part, from the checked key on: the chain's checks and the configuration. The
-/// key is in `v`, the caller's, with no chain yet: it is moved into the configuration, or it is still there, zeroed.
+/// `load`'s last part, from the checked key on: the chain's checks and the configuration's tables. The
+/// key is in `v`, the caller's, with no chain yet, and never leaves it: on `Ok` its chain is beside it, else it is zeroed.
 /// `wp` is the work spent.
 #[verifier::spinoff_prover]
-fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, v: &mut Vec<CertChain>, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, v: &mut Vec<CertChain>, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<(ConfigTables, Names), LoadErr>, Ghost<nat>))
     requires
         spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
         sf.len() == argv@.len(),
@@ -2142,15 +2156,14 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
     ensures
         0 <= old(bu).n() - final(bu).n() && wp + (old(bu).n() - final(bu).n()) <= r.1@,
         match r.0 {
-            Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), sf) == Ok::<
+            Ok((t, nm)) => spec_load(argv@.map_values(|v: Vec<u8>| v@), sf) == Ok::<
                 SpecLoad,
                 LoadErr,
-            >(SpecLoad { chains: l.cfg@, listen: l.listen, names: l.names@ }) && l.cfg@ == config_of(
+            >(SpecLoad { chains: final(v).deep_view(), listen, names: nm@ }) && final(v).deep_view() == config_of(
                 argv@.map_values(|v: Vec<u8>| v@),
                 sf,
-            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1 && l.names.wf() && l.names@ == spec_names(
-                l.cfg@[0].der[0],
-            ) && l.names.mem() <= NAMES_MEM && l.cfg.mem_len() <= CFG_MEM,
+            )->Some_0.chains && t.serves(final(v).deep_view()) && final(v)@.len() == 1 && final(v)@[0].small() && nm.wf()
+                && nm@ == spec_names(final(v).deep_view()[0].der[0]) && nm.mem() <= NAMES_MEM,
             Err(e) => final(v)@.len() == 1 && chains_wiped(final(v)@) && allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), sf, e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), sf),
@@ -2199,7 +2212,7 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
                 assert(vd =~= seq![ccv]);
                 assert(v@.len() == 1 && v@[0].small());
             }
-            let (bc, Ghost(w6)) = build_config(v);
+            let (bc, Ghost(w6)) = build_config(&*v);
             proof {
                 work = work + w7 + w6;
                 assert(cfg_cand(sa, sf) == seq![ccv]);
@@ -2207,18 +2220,14 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
             }
             match bc {
                 None => Err(LoadErr::ChainSize),
-                Some(cfg) => match nm {
-                    None => {
-                        // the configuration holds the key: it is given back to be zeroed
-                        *v = cfg.into_chains();
-                        Err(LoadErr::CertName)
-                    },
+                Some(t) => match nm {
+                    None => Err(LoadErr::CertName),
                     Some(names) => {
                         proof {
                             lemma_config_wf(sa, sf);
                             lemma_first_len(ccv.der);
                         }
-                        Ok(Loaded { cfg, listen, names })
+                        Ok((t, names))
                     },
                 },
             }
@@ -2230,10 +2239,7 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
     if r.is_err() {
         // a refused key is not used: its secret parts are zeroed (tr-43)
         let Ghost(wz) = match &mut v[0].key {
-            SigningKey::EcdsaP256(d) => {
-                let _ = wipe_scalar(d);
-                Ghost(0)
-            },
+            SigningKey::EcdsaP256(d) => forget(d),
             SigningKey::Rsa(k) => {
                 let Ghost(z0) = forget(&mut k.0.d);
                 let Ghost(z1) = forget(&mut k.0.p);

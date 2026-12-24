@@ -10,11 +10,15 @@ use crate::ch_machine::*;
 use crypto::p256::*;
 use crypto::rsa::*;
 use vstd::prelude::*;
+use vstd::slice::slice_to_vec;
 
 verus! {
 
+/// Every secret octet is behind a pointer, in a buffer of its own that nothing grows: a key that is moved, or whose chain
+/// is, moves pointers, and leaves no octet behind in the place it came from (docs/rca/2026-12-23-key-file-on-refusal.md).
+/// So the P-256 scalar is a `Vec` too, of 32 octets by `key_wf`.
 pub enum SigningKey {
-    EcdsaP256([u8; 32]),
+    EcdsaP256(Vec<u8>),
     Rsa(RsaKey),
 }
 
@@ -39,10 +43,10 @@ impl View for RsaKey {
 }
 
 impl SigningKey {
-    /// The secret octets held behind a pointer (an RSA key's d, p and q): the work of zeroing them.
+    /// The secret octets held (a P-256 key's d, an RSA key's d, p and q): the work of zeroing them.
     pub open spec fn octets(&self) -> nat {
         match self {
-            SigningKey::EcdsaP256(_) => 0,
+            SigningKey::EcdsaP256(d) => d@.len(),
             SigningKey::Rsa(k) => k.0.d@.len() + k.0.p@.len() + k.0.q@.len(),
         }
     }
@@ -91,7 +95,7 @@ impl DeepView for CertChain {
 }
 
 /// The chains are private to tls (design §5.2 rule 1): code outside the crate gets a `ServerConfig` only from the
-/// verified `build_config`, and the type invariant keeps `wf` on every value, so unverified code can neither build one
+/// verified `build_config` and `ServerConfig::new`, and the type invariant keeps `wf` on every value, so unverified code can neither build one
 /// that skips the checks nor change one after (TRUSTED.md's "the `chains` field is public" row ends here).
 pub struct ServerConfig {
     pub(crate) chains: Vec<CertChain>,
@@ -170,18 +174,21 @@ impl SchemeTable {
     }
 }
 
-impl ServerConfig {
-    /// The chains the configuration holds, keys included.
-    pub closed spec fn held(&self) -> Seq<CertChain> {
-        self.chains@
-    }
+/// What a configuration holds beside its chains: `build_config`'s answer, made from borrowed chains (`serves`).
+pub struct ConfigTables {
+    pub(crate) tab: SchemeTable,
+    pub(crate) cm: Vec<u64>,
+    pub(crate) sm: Vec<u64>,
+    pub(crate) kb: Vec<u64>,
+    pub(crate) cert_msgs: Vec<Vec<u8>>,
+}
 
-    /// The chains back, with their keys: who drops a configuration it has built forgets them.
-    pub fn into_chains(self) -> (r: Vec<CertChain>)
-        ensures
-            r@ == self.held(),
-    {
-        self.chains
+impl ConfigTables {
+    /// These are the tables of the chains `cs`, which every check passed: with them they make a `ServerConfig` (`new`).
+    pub closed spec fn serves(&self, cs: Seq<SpecCertChain>) -> bool {
+        &&& cs.len() >= 1
+        &&& forall|i: int| 0 <= i < cs.len() ==> chain_wf(#[trigger] cs[i])
+        &&& tables_ok(cs, self.tab, self.cm@, self.sm@, self.kb@, self.cert_msgs@)
     }
 }
 
@@ -212,6 +219,20 @@ pub open spec fn chain_wf(c: SpecCertChain) -> bool {
     cert_chain_ok(c.der) && key_wf(c.key)
 }
 
+/// The caps, the scheme table, and each chain's masks and Certificate message, of the chains `cs`.
+spec fn tables_ok(cs: Seq<SpecCertChain>, tab: SchemeTable, cm: Seq<u64>, sm: Seq<u64>, kb: Seq<u64>, msgs: Seq<Vec<u8>>) -> bool {
+    &&& cs.len() <= MAX_CHAINS
+    &&& forall|i: int| 0 <= i < cs.len() ==> chain_capped(#[trigger] cs[i].der)
+    &&& tab.wf()
+    &&& forall|x: u16| #[trigger] tab.d@.contains(x) <==> cfg_uses(cs, x)
+    &&& cm.len() == cs.len()
+    &&& sm.len() == cs.len()
+    &&& kb.len() == cs.len()
+    &&& msgs.len() == cs.len()
+    &&& forall|i: int| 0 <= i < cs.len() ==> chain_masks_ok(tab.d@, #[trigger] cs[i], cm[i], sm[i], kb[i])
+    &&& forall|i: int| 0 <= i < cs.len() ==> #[trigger] msgs[i]@ == spec_certificate_bytes(cs[i].der)
+}
+
 impl ServerConfig {
     pub open spec fn wf(&self) -> bool {
         &&& self@.len() >= 1
@@ -221,19 +242,28 @@ impl ServerConfig {
 
     /// The caps and the scheme table (closed: callers outside config.rs use `lemma_caps`).
     pub closed spec fn caps_ok(&self) -> bool {
-        &&& self@.len() <= MAX_CHAINS
-        &&& forall|i: int| 0 <= i < self@.len() ==> chain_capped(#[trigger] self@[i].der)
-        &&& self.tab.wf()
-        &&& forall|x: u16| #[trigger] self.tab.d@.contains(x) <==> cfg_uses(self@, x)
-        &&& self.cm@.len() == self@.len()
-        &&& self.sm@.len() == self@.len()
-        &&& self.kb@.len() == self@.len()
-        &&& self.cert_msgs@.len() == self@.len()
-        &&& forall|i: int| 0 <= i < self@.len() ==> chain_masks_ok(self.tab.d@, #[trigger] self@[i], self.cm@[i],
-            self.sm@[i], self.kb@[i])
-        &&& forall|i: int| 0 <= i < self@.len() ==> #[trigger] self.cert_msgs@[i]@ == spec_certificate_bytes(
-            self@[i].der,
-        )
+        tables_ok(self@, self.tab, self.cm@, self.sm@, self.kb@, self.cert_msgs@)
+    }
+
+    /// The configuration of the chains and their tables. It cannot fail, and of the chains only the `Vec`'s header
+    /// moves: whoever may still refuse them keeps them, and the keys in them, until nothing can.
+    pub fn new(chains: Vec<CertChain>, t: ConfigTables) -> (r: Self)
+        requires
+            t.serves(chains.deep_view()),
+        ensures
+            r@ == chains.deep_view(),
+            r.wf(),
+            // T7: one chain of the sizes the loader gives.
+            chains@.len() == 1 && chains@[0].small() ==> r.mem_len() <= CFG_MEM,
+    {
+        let ConfigTables { tab, cm, sm, kb, cert_msgs } = t;
+        let c = ServerConfig { chains, tab, cm, sm, kb, cert_msgs };
+        proof {
+            if c.chains@.len() == 1 && c.chains@[0].small() {
+                c.lemma_cfg_mem();
+            }
+        }
+        c
     }
 
     /// Chain `i`'s masks (O(1)).
@@ -332,18 +362,18 @@ pub(crate) fn key_scheme_of(k: &SigningKey) -> (r: u16)
 
 /// The signing key for the P-256 scalar `d` and its public point, or `None` unless
 /// `1 <= d <= n - 1` (the range `ServerConfig::wf` needs; `p256_public_key` checks it).
-/// `d` stays the caller's to wipe: only a key that is returned holds a copy.
+/// `d` stays the caller's to wipe: only a key that is returned holds a copy, in a buffer of exactly its size.
 pub fn p256_signing_key(d: &[u8; 32]) -> (r: (Option<(SigningKey, [u8; 65])>, Ghost<nat>))
     ensures
         r.0 is Some <==> scalar_valid(d@),
         r.0 matches Some((k, q)) ==> k@ == SpecSigningKey::EcdsaP256(d@) && key_wf(k@)
             && spec_p256_public_key(d@) == Some(q@),
-        r.1@ == (if r.0 is Some { c_p256_public_key() } else { 0 }),
+        r.1@ == (if r.0 is Some { c_p256_public_key() + 32 } else { 0 }),
 {
     let (q, w) = p256_public_key(d);
     match q {
         None => (None, w),
-        Some(q) => (Some((SigningKey::EcdsaP256(*d), q)), w),
+        Some(q) => (Some((SigningKey::EcdsaP256(slice_to_vec(d.as_slice())), q)), Ghost(w@ + 32)),
     }
 }
 
@@ -658,23 +688,18 @@ fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
 
 /// Checks every chain's size (`cert_chain_fits`, the `serialize_certificate` precondition, and `MAX_CERT_CHAIN`), the
 /// number of chains and of schemes, and builds the scheme table; the keys arrive well formed from the trusted loader.
-/// The chains hold the signing keys, so they are taken only once nothing can refuse them: a refusal leaves them as they
-/// were, the caller's to forget.
-pub fn build_config(chains: &mut Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<nat>))
+/// The chains hold the signing keys, so they are borrowed: `ServerConfig::new` takes them once nothing can refuse them.
+pub fn build_config(chains: &Vec<CertChain>) -> (r: (Option<ConfigTables>, Ghost<nat>))
     requires
-        forall|i: int| 0 <= i < old(chains)@.len() ==> key_wf(#[trigger] old(chains)@[i].key@),
+        forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i].key@),
     ensures
-        r.0 is None ==> *final(chains) == *old(chains),
-        r.0 matches Some(c) ==> final(chains)@.len() == 0 && c.held() == old(chains)@,
-        r.0 is Some <==> (1 <= old(chains)@.len() <= MAX_CHAINS && (forall|i: int|
-            0 <= i < old(chains)@.len() ==> cert_chain_ok(#[trigger] old(chains)@[i].der.deep_view()) && chain_capped(
-                old(chains)@[i].der.deep_view(),
-            )) && n_schemes(old(chains).deep_view()) <= MAX_SCHEMES),
-        r.0 matches Some(c) ==> c@ == old(chains).deep_view() && c.wf(),
-        // T7: one chain of the sizes the loader gives.
-        r.0 matches Some(c) ==> (old(chains)@.len() == 1 && old(chains)@[0].small() ==> c.mem_len() <= CFG_MEM),
-        r.1@ <= c_build_config(old(chains).deep_view()),
-        r.0 is Some ==> r.1@ == c_build_config(old(chains).deep_view()),
+        r.0 is Some <==> (1 <= chains@.len() <= MAX_CHAINS && (forall|i: int|
+            0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(
+                chains@[i].der.deep_view(),
+            )) && n_schemes(chains.deep_view()) <= MAX_SCHEMES),
+        r.0 matches Some(t) ==> t.serves(chains.deep_view()),
+        r.1@ <= c_build_config(chains.deep_view()),
+        r.0 is Some ==> r.1@ == c_build_config(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
     if chains.len() == 0 || chains.len() > MAX_CHAINS {
@@ -685,7 +710,6 @@ pub fn build_config(chains: &mut Vec<CertChain>) -> (r: (Option<ServerConfig>, G
     while i < chains.len()
         invariant
             i <= chains@.len(),
-            *chains == *old(chains),
             cs == chains.deep_view(),
             forall|j: int| 0 <= j < i ==> cert_chain_ok(#[trigger] chains@[j].der.deep_view()) && chain_capped(
                 chains@[j].der.deep_view(),
@@ -721,23 +745,13 @@ pub fn build_config(chains: &mut Vec<CertChain>) -> (r: (Option<ServerConfig>, G
         Some(t) => t,
         None => return (None, Ghost(work + w3 + w4)),
     };
-    // the invariant is checked at the construction, so `wf` is proved of `chains` first
     assert forall|j: int| 0 <= j < chains.deep_view().len() implies chain_wf(#[trigger] chains.deep_view()[j])
         && chain_capped(chains.deep_view()[j].der) by {
         assert(chains.deep_view()[j] == chains@[j]@);
     }
     let (cm, sm, kb, Ghost(w5)) = build_masks(chains, &tab);
     let (cert_msgs, Ghost(w6)) = build_cert_msgs(chains);
-    let ghost ch = chains@;
-    let held = chains.split_off(0);
-    assert(held@ =~= old(chains)@);
-    let c = ServerConfig { chains: held, tab, cm, sm, kb, cert_msgs };
-    proof {
-        if ch.len() == 1 && ch[0].small() {
-            c.lemma_cfg_mem();
-        }
-    }
-    (Some(c), Ghost(work + w3 + w4 + w5 + w6))
+    (Some(ConfigTables { tab, cm, sm, kb, cert_msgs }), Ghost(work + w3 + w4 + w5 + w6))
 }
 
 proof fn lemma_s_check_mono(cs: Seq<SpecCertChain>, i: int)
@@ -973,7 +987,7 @@ impl SigningKey {
     /// The key's buffers, one term per part (no `..`).
     pub open spec fn heap_bytes(&self) -> nat {
         match self {
-            SigningKey::EcdsaP256(_) => 0,
+            SigningKey::EcdsaP256(d) => grown(d@.len(), 1),
             SigningKey::Rsa(k) => {
                 let RsaPrivateKey { n, e, d, p, q } = k.0;
                 grown(n@.len(), 1) + grown(e@.len(), 1) + grown(d@.len(), 1) + grown(p@.len(), 1) + grown(q@.len(), 1)
@@ -981,14 +995,18 @@ impl SigningKey {
         }
     }
 
-    /// Every part within `RSA_PART` octets, as `rsa_arith` has it of a key the loader takes.
+    /// Every part within `RSA_PART` octets, as `rsa_arith` has it of an RSA key the loader takes, and `scalar_valid` of a
+    /// P-256 key.
     pub open spec fn parts_small(&self) -> bool {
-        self matches SigningKey::Rsa(k) ==> {
-            &&& k.0.n@.len() <= RSA_PART
-            &&& k.0.e@.len() <= RSA_PART
-            &&& k.0.d@.len() <= RSA_PART
-            &&& k.0.p@.len() <= RSA_PART
-            &&& k.0.q@.len() <= RSA_PART
+        match self {
+            SigningKey::EcdsaP256(d) => d@.len() <= RSA_PART,
+            SigningKey::Rsa(k) => {
+                &&& k.0.n@.len() <= RSA_PART
+                &&& k.0.e@.len() <= RSA_PART
+                &&& k.0.d@.len() <= RSA_PART
+                &&& k.0.p@.len() <= RSA_PART
+                &&& k.0.q@.len() <= RSA_PART
+            },
         }
     }
 }

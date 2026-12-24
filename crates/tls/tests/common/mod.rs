@@ -440,7 +440,7 @@ pub fn h3_ch(shares: &[(u16, Vec<u8>)], edit: impl FnOnce(&mut Vec<(u16, Vec<u8>
 }
 
 pub fn ecdsa() -> tls::config::SigningKey {
-    tls::config::SigningKey::EcdsaP256([1; 32])
+    tls::config::SigningKey::EcdsaP256(vec![1; 32])
 }
 
 pub fn rsa() -> tls::config::SigningKey {
@@ -448,14 +448,19 @@ pub fn rsa() -> tls::config::SigningKey {
     tls::config::SigningKey::Rsa(tls::config::RsaKey(crypto::rsa::RsaPrivateKey { n: b(), e: b(), d: b(), p: b(), q: b() }))
 }
 
+/// The configuration of `chains`, `None` where `build_config` refuses them.
+pub fn config_of(chains: Vec<tls::config::CertChain>) -> Option<tls::config::ServerConfig> {
+    let t = tls::config::build_config(&chains).0?;
+    Some(tls::config::ServerConfig::new(chains, t))
+}
+
 /// One chain per `(key, chain_schemes)`, each a placeholder 2-byte DER (not `key_wf`).
 pub fn dummy_cfg(keys: Vec<(tls::config::SigningKey, Vec<u16>)>) -> tls::config::ServerConfig {
-    tls::config::build_config(
-        &mut keys.into_iter()
+    config_of(
+        keys.into_iter()
             .map(|(key, chain_schemes)| tls::config::CertChain { der: vec![vec![0x30, 0x00]], chain_schemes, key })
             .collect(),
     )
-    .0
     .unwrap()
 }
 
@@ -481,12 +486,11 @@ pub fn rsa_key() -> crypto::rsa::RsaPrivateKey {
 
 /// The real fixtures as one-chain configs.
 pub fn rsa_cfg() -> tls::config::ServerConfig {
-    tls::config::build_config(&mut vec![tls::config::CertChain {
+    config_of(vec![tls::config::CertChain {
         der: vec![RSA_CERT.to_vec()],
         chain_schemes: vec![],
         key: tls::config::SigningKey::Rsa(tls::config::RsaKey(rsa_key())),
     }])
-    .0
     .unwrap()
 }
 
@@ -494,14 +498,13 @@ pub fn ecdsa_cfg() -> tls::config::ServerConfig {
     ecdsa_cfg_schemes(vec![])
 }
 
-/// The ECDSA fixture chain with `chain_schemes` (`ServerConfig` is built only by `build_config`).
+/// The ECDSA fixture chain with `chain_schemes` (`ServerConfig` is built only from `build_config`'s tables).
 pub fn ecdsa_cfg_schemes(chain_schemes: Vec<u16>) -> tls::config::ServerConfig {
-    tls::config::build_config(&mut vec![tls::config::CertChain {
+    config_of(vec![tls::config::CertChain {
         der: vec![ECDSA_CERT.to_vec()],
         chain_schemes,
-        key: tls::config::SigningKey::EcdsaP256(ECDSA_D),
+        key: tls::config::SigningKey::EcdsaP256(ECDSA_D.to_vec()),
     }])
-    .0
     .unwrap()
 }
 

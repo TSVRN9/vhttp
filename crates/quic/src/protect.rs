@@ -1583,6 +1583,17 @@ pub(crate) fn parse_opened(Ghost(pkt): Ghost<Seq<u8>>, kind: PacketKind, Ghost(o
     }
 }
 
+/// The keys lent, not copied: whoever opens a datagram holds three pointers, and the octets stay in the one place whose
+/// owner wipes them (docs/rca/2026-12-23-key-file-on-refusal.md).
+pub fn lend_keys(keys: &[Option<KeyPair>; 3]) -> (r: [Option<&KeyPair>; 3])
+    ensures
+        r.deep_view() == keys.deep_view(),
+{
+    let r = [keys[0].as_ref(), keys[1].as_ref(), keys[2].as_ref()];
+    assert(r.deep_view() =~= keys.deep_view());
+    r
+}
+
 /// `rfc_unprotect_at`: the drops before any decryption, then `open_one`.
 #[verifier::spinoff_prover]
 fn unprotect_at(
@@ -1592,7 +1603,7 @@ fn unprotect_at(
     scid: Vec<u8>,
     token: Vec<u8>,
     o: usize,
-    keys: &[Option<KeyPair>; 3],
+    keys: &[Option<&KeyPair>; 3],
     largest: &[Option<u64>; 3],
 ) -> (r: (Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>, Ghost<nat>, Ghost<nat>))
     requires
@@ -1662,7 +1673,7 @@ pub open spec fn c_decode(n: nat) -> nat {
 /// parsed with our connection ID length, and it is dropped, decrypted and parsed as
 /// `rfc_unprotect` says. Packet numbers decode against `largest` in the packet's space.
 #[verifier::spinoff_prover]
-pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (rw: (Result<
+pub fn unprotect(b: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3]) -> (rw: (Result<
     (Option<PlainPacket>, usize),
     (u64, PlainPacket),
 >, Ghost<nat>, Ghost<nat>))
@@ -1769,7 +1780,7 @@ fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
 /// consumes, keeping the packets in order, stopping at the first error.
 // One largest per space for the whole datagram; coalesced same-space packets decode against it.
 #[verifier::spinoff_prover]
-pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (rw: (Rx, Ghost<nat>))
+pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3]) -> (rw: (Rx, Ghost<nat>))
     ensures
         ({
             let r = rw.0;
@@ -1890,7 +1901,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
 }
 
 /// Opens a received datagram (`open_datagram_w` without its work).
-pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (r: Rx)
+pub fn open_datagram(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3]) -> (r: Rx)
     ensures
         r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
@@ -1947,7 +1958,7 @@ proof fn lemma_open_ct_per_byte(n: nat)
 
 /// `open_datagram` on the budget (AEAD-R1): the work its CT roots and decoders return, paid in one tick of `c_open_byte()` per
 /// byte.
-pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3], Tracked(bud): Tracked<
+pub fn open_datagram_b(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3], Tracked(bud): Tracked<
     &mut Budget,
 >) -> (r: Rx)
     requires

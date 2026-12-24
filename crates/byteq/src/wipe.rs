@@ -70,21 +70,6 @@ pub fn wipe32(a: &mut [u8; 32])
     assert(a@ =~= zeroed(32));
 }
 
-/// `wipe32` for a scalar still inside a larger value (a signing key in its chain), under a name of its own: the secret-reach
-/// check keeps one table a fn for all its callers, and would carry the key's enum tag from here to every caller of `wipe32`.
-/// It returns the count of octets it zeroed: with `wipe32`'s very body LLVM merges the two into one symbol.
-#[inline(never)]
-#[ct::secret(a)]
-pub fn wipe_scalar(a: &mut [u8; 32]) -> (n: usize)
-    ensures
-        final(a)@ == zeroed(32),
-        n == 32,
-{
-    *a = [0u8; 32];
-    assert(a@ =~= zeroed(32));
-    32
-}
-
 #[inline(never)]
 #[ct::secret(a)]
 pub fn wipe33(a: &mut [u8; 33])

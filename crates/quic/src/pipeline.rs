@@ -37,8 +37,8 @@ pub open spec fn rx_keys(keys: Seq<Option<SpecKeyPair>>, complete: bool) -> Seq<
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
 //# Endpoints in either role MUST NOT decrypt 1-RTT packets from
 //# their peer prior to completing the handshake.
-/// `keys` with the 1-RTT slot emptied unless `complete`, whatever keys the caller holds.
-pub(crate) fn gate_keys(keys: &[Option<KeyPair>; 3], complete: bool) -> (r: [Option<KeyPair>; 3])
+/// `keys` with the 1-RTT slot emptied unless `complete`, whatever keys the caller holds. Pointers: no key is copied.
+pub(crate) fn gate_keys<'a>(keys: &[Option<&'a KeyPair>; 3], complete: bool) -> (r: [Option<&'a KeyPair>; 3])
     ensures
         r.deep_view() == rx_keys(keys.deep_view(), complete),
 {
@@ -51,9 +51,22 @@ pub(crate) fn gate_keys(keys: &[Option<KeyPair>; 3], complete: bool) -> (r: [Opt
     r
 }
 
+/// The 1-RTT keys alone, lent: what a refeed opens with.
+#[verifier::spinoff_prover]
+pub(crate) fn one_rtt_only(keys: &[Option<KeyPair>; 3]) -> (k1: [Option<&KeyPair>; 3])
+    ensures
+        k1.deep_view() =~= seq![None, None, keys.deep_view()[2]],
+{
+    let k1 = [None, None, keys[2].as_ref()];
+    proof {
+        assert(k1.deep_view() =~= seq![None, None, keys.deep_view()[2]]);
+    }
+    k1
+}
+
 /// `open_for` on the budget: the datagram's opening, `x_open_datagram(d)`, nothing past a UDP payload (AEAD-COST).
 #[verifier::spinoff_prover]
-fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rx: Rx)
+fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rx: Rx)
     requires
         old(bud).n() >= x_open_work(d@.len()),
     ensures
@@ -102,7 +115,7 @@ pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): 
 {
     hide(rfc_open_datagram);
     let none = [None, None, None];
-    let gk = gate_keys(keys, false);
+    let gk = gate_keys(&lend_keys(keys), false);
     let rx = open_datagram_b(d, &gk, &none, Tracked(bud));
     assert(none@ =~= seq![None::<u64>, None, None]);
     rx
@@ -251,7 +264,7 @@ pub fn receive_b(
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
 {
     hide(rfc_open_datagram);
-    let rx = open_for_b(c, d, keys, Tracked(bud));
+    let rx = open_for_b(c, d, &lend_keys(keys), Tracked(bud));
     let ghost g = plains_crypto(plains_view(rx.packets@));
     let ghost ld = plains_load(plains_view(rx.packets@));
     proof {
@@ -363,7 +376,7 @@ pub fn refeed_one_rtt_b(
         Some(Header::UnsupportedVersion { dcid, .. }) => dcid,
         None => return,
     };
-    let k1 = [None, None, keys[2]];
+    let k1 = one_rtt_only(keys);
     let rx = open_for_b(c, d, &k1, Tracked(bud));
     let ghost g = plains_crypto(plains_view(rx.packets@));
     let ghost ld = plains_load(plains_view(rx.packets@));
