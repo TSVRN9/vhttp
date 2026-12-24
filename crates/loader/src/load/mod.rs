@@ -1977,10 +1977,45 @@ pub fn load(argv: &[Vec<u8>], cert: &[u8], key: &[u8], Tracked(bu): Tracked<&mut
         None => return (Err(LoadErr::CertFile), Ghost(work)),
         Some(c) => c,
     };
+    load_own(argv, key, Ghost(sf), a, listen, chain, Ghost(w0), Ghost(w2), Tracked(bu))
+}
+
+/// The owner of the key file's octets and of the chain that holds the signing key: `load_back` leaves both zeroed, or the chain checked,
+/// and then nothing refuses it: the configuration takes it, and the key in it stays where it is.
+fn load_own(argv: &[Vec<u8>], kf: &[u8], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: Addr, chain: Vec<Vec<u8>>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+    requires
+        spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
+        sf.len() == argv@.len(),
+        a.cert < sf.len(),
+        a.key < sf.len(),
+        sf[a.key as int] == kf@,
+        spec_listen(argv@.map_values(|v: Vec<u8>| v@), a@) == Some(listen),
+        spec_certs(sf[a.cert as int]) == Some(chain.deep_view()),
+        chain@.len() >= 1,
+        chain@.len() <= sf[a.cert as int].len(),
+        tot(chain.deep_view()) <= sf[a.cert as int].len(),
+        w0 <= 12 * argv@.len() + 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
+        w2 <= 24 * sf[a.cert as int].len(),
+        old(bu).n() + (w0 + w2) >= c_load(argv@.map_values(|v: Vec<u8>| v@), sf),
+    ensures
+        0 <= old(bu).n() - final(bu).n() && w0 + w2 + (old(bu).n() - final(bu).n()) <= r.1@,
+        match r.0 {
+            Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), sf) == Ok::<
+                SpecLoad,
+                LoadErr,
+            >(SpecLoad { chains: l.cfg@, listen: l.listen, names: l.names@ }) && l.cfg@ == config_of(
+                argv@.map_values(|v: Vec<u8>| v@),
+                sf,
+            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1 && l.names.wf() && l.names@ == spec_names(
+                l.cfg@[0].der[0],
+            ) && l.names.mem() <= NAMES_MEM && l.cfg.mem_len() <= CFG_MEM,
+            Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), sf, e),
+        },
+        r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), sf),
+{
     let mut h = Held { bs: Vec::new(), kd: Vec::new(), kc: Vec::new() };
     let mut v: Vec<CertChain> = Vec::new();
-    let (br, Ghost(w)) = load_back(argv, key, Ghost(sf), a, listen, chain, &mut h, &mut v, Ghost(w0), Ghost(w2), Tracked(bu));
-    // nothing refuses the chain now: the configuration takes it, and the key in it stays where it is
+    let (br, Ghost(w)) = load_back(argv, kf, Ghost(sf), a, listen, chain, &mut h, &mut v, Ghost(w0), Ghost(w2), Tracked(bu));
     match br {
         Err(e) => (Err(e), Ghost(w)),
         Ok((t, names)) => (Ok(Loaded { cfg: ServerConfig::new(v, t), listen, names }), Ghost(w)),

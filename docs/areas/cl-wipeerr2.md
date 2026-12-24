@@ -6,7 +6,7 @@ It finishes docs/areas/cl-wipeerr.md after its review (docs/rca/2026-12-23-key-f
 
 - **A signing key holds no secret octet inline.** `SigningKey::EcdsaP256` is a `Vec<u8>`, as RSA's d, p and q are. A `Vec` rather than a
   `Box<[u8; 32]>`: the constant-time checks model `Vec` and refuse `Box`, and `p256_ecdsa_sign` takes a slice already.
-- **Check by borrow, take once.** `build_config(&chains)` gives `ConfigTables`; `ServerConfig::new(chains, tables)` cannot fail. `load` calls it
+- **Check by borrow, take once.** `build_config(&chains)` gives `ConfigTables`; `ServerConfig::new(chains, tables)` cannot fail. `load_own` calls it
   last, so a refusal finds the key in the caller's `Vec`, where `load_end` zeroes it. Nothing is taken back out of a configuration.
 - **Packet keys are lent.** The opening half of quic takes `&[Option<&KeyPair>; 3]`. Its deep view is that of the owned array, so no
   contract changed but the parameter's type. `gate_keys` and `one_rtt_only` choose pointers.

@@ -30,7 +30,7 @@ read for this change); a destructor covers every path, a call by hand has nothin
 | loader::load::keyfile_x, pem, pem_in, b64 | PEM text, blocks | `held_wiped`, `blocks_wiped`, `wiped(final(text)@)`, `zeroed(b64_held(..))` on a refusal |
 | loader::load::pkcs8::pkcs8 | the parsed key | `fill_or_forget` is the one step that can fail with it |
 | loader::load::key_x, key_rsa, key_rsa_in, rsa_make, rsa_judged, key_p256 | RSA d, p, q, the primality certificate, P-256 d | each part `== zeroed(old length)` in every outcome; `cert_forgotten` |
-| tls::config::build_config | the chains' keys | it borrows them; the caller keeps them (`load_end` zeroes them on a refusal, `load` hands them to `ServerConfig::new`) |
+| tls::config::build_config | the chains' keys | it borrows them; the caller keeps them (`load_end` zeroes them on a refusal, `load_own` hands them to `ServerConfig::new`) |
 | tls::flight_s::build_flight_s_b, flight_z_b, flight_kx_b, kx_b | ECDHE scalar and shared secret | `kx_b`: d zeroed always, z written only on `Ok`; `flight_z_b`: z zeroed always |
 | tls::flight_s::flight_rest_b, flight_signed_b, flight_events_b | handshake and 1-RTT secrets | `flight_signed_b`: the three and z zeroed; `flight_events_b`: both 1-RTT copies |
 | crypto::gcm::aes128_gcm_open, crypto::gcm_sel::aes128_gcm_open_sel | the AES key schedule | `open_in`, `open_sel_in`: `final(rk)@ == zeroed(176)` |
