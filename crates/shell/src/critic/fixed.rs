@@ -103,7 +103,7 @@ pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         tries_gen(h, cfg, l, a, p.kind, g),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
-        !passed_over(h, cfg, l, a, b, at, p),
+        !passed_over(h, cfg, l, a, b, at, off, p),
     ensures
         !errors_seen(h, cfg, l, a, b, at),
 {

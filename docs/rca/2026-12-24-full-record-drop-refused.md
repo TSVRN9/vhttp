@@ -7,5 +7,5 @@
 - **Class**: C6, a state that no statement covers.
 - **Fix**: `full_record` in `passed_over`, by its reason: 32 separate runs opened, and either the number lies below them or the lowest holds the named packet that no ACK frame has. `grew_by` states every verdict of a full
   record, and `lemma_held_why` gives the runs and the packet.
-- **Catch**: `critic/acks.rs`: `lemma_acked_record_drops_rejects` (everything acknowledged, and still dropped) and `lemma_short_record_drops_rejects`.
+- **Catch**: `critic/acks.rs`: `lemma_acked_record_drops_rejects` (everything acknowledged, and still dropped), `lemma_filled_behind_drops_rejects` (the record was filled only by packets behind the dropped one) and `lemma_short_record_drops_rejects`.
 - **Evidence**: those lemmas, and `ack_runs.rs`. Not shown: that the server's own lives meet the clause (row cl-quicens2).

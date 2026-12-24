@@ -78,7 +78,44 @@ pub proof fn lemma_acked_record_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     assert forall|n: int| a.len() <= n <= b.len() implies !#[trigger] full_record(h, b.take(n), p.kind, p.pn) by {
         lemma_none_awaited(h, b.take(n), p.kind);
     }
-    assert(!passed_over(h, cfg, l, a, b, at, p));
+    assert(!passed_over(h, cfg, l, a, b, at, off, p));
+}
+
+/// Nor is a record that only packets behind this one in the datagram filled: before them it was not full, so this one is owed.
+pub proof fn lemma_filled_behind_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain, m: int)
+    requires
+        tries_gen(h, cfg, l, a, p.kind, gen),
+        taken_ok(h, cfg, l, a, at, off, gen, a.len(), p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+        p.kind is OneRtt || ev_peer(h[at]) == current_path(h, cfg, l, a),
+        p.frames.filter(|f: SpecFrame| f is PathChallenge).len() == 0,
+        forall|n: int| a.len() <= n <= b.len() ==> #[trigger] echoes_due(h, b.take(n), ev_peer(h[at])) <= quic::path::MAX_RESPONSES,
+        // act `m` opened a packet behind it, and the record had room until then
+        a.len() <= m < b.len() && (b[m] matches Act::Opened { at: i, off: o, .. } && i == at && off < o),
+        forall|n: int| a.len() <= n <= m ==> !#[trigger] full_record(h, b.take(n), p.kind, p.pn),
+    ensures
+        !all_opened(h, cfg, l, a, b, at),
+{
+    lemma_not_filled(h, cfg, l, a, b, at, off, p, m);
+    crate::critic::drops::lemma_owed_open(h, cfg, l, a, b, at, off, gen, p);
+}
+
+proof fn lemma_not_filled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, m: int)
+    requires
+        p.kind is OneRtt || ev_peer(h[at]) == current_path(h, cfg, l, a),
+        p.frames.filter(|f: SpecFrame| f is PathChallenge).len() == 0,
+        forall|n: int| a.len() <= n <= b.len() ==> #[trigger] echoes_due(h, b.take(n), ev_peer(h[at])) <= quic::path::MAX_RESPONSES,
+        a.len() <= m < b.len() && (b[m] matches Act::Opened { at: i, off: o, .. } && i == at && off < o),
+        forall|n: int| a.len() <= n <= m ==> !#[trigger] full_record(h, b.take(n), p.kind, p.pn),
+    ensures
+        !passed_over(h, cfg, l, a, b, at, off, p),
+{
+    assert forall|n: int| m < n <= b.len() implies !opened_before(#[trigger] b.take(n), at, off) by {
+        assert(b.take(n)[m] == b[m]);
+    }
 }
 
 /// Every ack-eliciting packet of `k` opened is in an ACK frame sent.

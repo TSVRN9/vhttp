@@ -580,7 +580,7 @@ pub open spec fn has_gen(x: Act, g: nat) -> bool {
 /// What a server may pass over like a packet lost on the way, with no acknowledgement: a packet with more PATH_CHALLENGEs than
 /// `MAX_RESPONSES` with those its address waits to have answered already; one of the handshake from elsewhere than its path; and one
 /// whose number the record of its space, full as the packets before it left it, cannot take (`full_record`).
-pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, p: SpecPlain) -> bool {
+pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain) -> bool {
     let x = ev_peer(h[at]);
     ||| exists|n: int| a.len() <= n <= b.len() && #[trigger] echoes_due(h, b.take(n), x) + p.frames.filter(|f: SpecFrame| f is PathChallenge).len()
         > quic::path::MAX_RESPONSES
@@ -588,7 +588,12 @@ pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     //# The design of QUIC relies on endpoints retaining a stable address for
     //# the duration of the handshake.
     ||| !(p.kind is OneRtt) && x != current_path(h, cfg, l, a)
-    ||| exists|n: int| a.len() <= n <= b.len() && #[trigger] full_record(h, b.take(n), p.kind, p.pn)
+    ||| exists|n: int| a.len() <= n <= b.len() && #[trigger] full_record(h, b.take(n), p.kind, p.pn) && opened_before(b.take(n), at, off)
+}
+
+/// Of the datagram `h[at]`, `a` has opened only packets in front of offset `off`.
+pub open spec fn opened_before(a: Seq<Act>, at: int, off: nat) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: m, off: o, .. } ==> m == at ==> o < off)
 }
 
 /// After `a`, the record of the packets opened of `k` is full, and either `pn` lies below what it keeps, or its lowest run waits for an ACK.
@@ -649,6 +654,7 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
             a,
             b,
             at,
+            off,
             p,
         )
 }
@@ -662,7 +668,7 @@ pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         a,
         p.kind,
         g,
-    ) ==> forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, p)
+    ) ==> forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
