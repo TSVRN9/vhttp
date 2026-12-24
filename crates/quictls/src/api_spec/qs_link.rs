@@ -11,6 +11,7 @@ use super::qs_kp::*;
 use super::qs_taken::*;
 use super::qs_tls::*;
 use super::qs_view::*;
+use super::qs_walk::*;
 use crate::glue::*;
 use crate::keys::*;
 use quic::aead::{SpecKeyPair, SpecKeys};
@@ -441,20 +442,26 @@ proof fn lemma_key_at(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
 }
 
 /// A packet the pipeline opened, whose space is live and has not seen its number, may be taken.
-pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, p: SpecPlain)
+pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, p: SpecPlain, kp2: Option<SpecKeyPhase>)
     requires
         rx_ready(v),
         keys_from(v, ks),
-        opened_in(d, ks, v.kp, largest3(v.h3s.conn), p),
+        opened_to(d, ks, v.kp, largest3(v.h3s.conn), kp2, p),
         v.h3s.conn.v_live(p.kind),
         !v.h3s.conn.v_recv(p.kind).received_pns().contains(p.pn),
     ensures
-        takes(v.tls.cfg, v.tls.tp, v.log, d, p),
+        takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, p),
         !was_got(v.log, p.kind, p.pn),
 {
     reveal(takes);
     reveal(got_ok);
-    let off = choose|off: nat| opened_at(d, off, ks, v.kp, largest3(v.h3s.conn), p);
+    let off = choose|off: nat| opened_under(d, off, ks, v.kp, largest3(v.h3s.conn), kp2, p);
+    if p.kind is OneRtt {
+        assert(v.kp is Some) by {
+            reveal(rx_ready);
+            assert(ks[2] == v.keys[2]);
+        }
+    }
     let r = lemma_key_at(v, ks, d, off, p.kind, p.pn);
     assert(may_take(v.tls.cfg, v.tls.tp, v.log, d, off, r.0, v.log.len(), p, r.1));
     assert(got_ok(v.tls.cfg, v.tls.tp, v.log, d, off, r.0, v.log.len(), p));
