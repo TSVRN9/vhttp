@@ -78,6 +78,17 @@ pub open spec fn tx_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, s
     sent && out.len() == packets_len(ps) ==> out == sealed_all(ps, v) && sealed_under(new.log, ps, v) && sealed_in_use(ps, old)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST NOT initiate a key update prior to having confirmed
+//# the handshake (Section 4.1.2).
+/// A transmit that begins our own key update comes after TLS's handshake (which confirms a server's, §4.1.2), and while the connection
+/// stays open its datagram has 1-RTT packets alone.
+#[verifier::opaque]
+pub open spec fn tx_turned(old: SpecQuicServer, now: u64, new: SpecQuicServer, sent: bool) -> bool {
+    sent && qs_updated(old, now, true).kp != old.kp ==> old.tls.hs.phase is Complete && (new.h3s.conn.v_phase_spec() is Open
+        ==> forall|i: int| 0 <= i < new.h3s.conn.v_out_log().last().packets.len() ==> (#[trigger] new.h3s.conn.v_out_log().last().packets[i]).kind is OneRtt)
+}
+
 /// One more packet, sealed or passed over: all the bytes there could be only if it was sealed, and all before it.
 #[verifier::spinoff_prover]
 proof fn lemma_whole_step(p: SpecOutPacket, v: SpecQuicServer, r: (Seq<u8>, SpecKeyPhase), n: nat)

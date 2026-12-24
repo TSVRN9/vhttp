@@ -118,6 +118,28 @@ proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
     lemma_ended_same(m, m0);
 }
 
+/// `transmit_step` from `transmit_run`'s two steps: AEAD_LIMIT_REACHED's close when due (`m0`), then the key update and the poll.
+#[verifier::spinoff_prover]
+proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_inv(v0),
+        quic::api::conn::conn_inv(v0.h3s.conn),
+        crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
+        qs_aead_close(v0, m0, now),
+        qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
+        h3s_held_ok(new.h3s),
+        quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec()),
+    ensures
+        transmit_step(v0, now, new, r, out),
+{
+    let m = with_kp(m0, qs_updated(v0, now, r is Some));
+    crate::qsg::kp::lemma_aead_close_kept(v0, m0, now);
+    lemma_close_then_update(v0, m0, now, r is Some);
+    crate::api_spec::qs_sealed::lemma_tx_sealed_of(v0, now, m, new, r, out);
+    crate::updates::lemma_tx_turned(v0, now, m0, m, new, r, out);
+    lemma_transmit_composes(v0, now, m, new, r, out);
+}
+
 /// `qs_tx_kp` from its parts: the poll of `m` (`v1` after it, its key phase as the protection left it) and the key sync.
 #[verifier::spinoff_prover]
 proof fn lemma_tx_sealed(
@@ -566,9 +588,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             assert(h3s_held_ok(self.view().h3s));
             lemma_inv_pn(self.view().h3s.conn);
-            lemma_close_then_update(v0, m0, now, r is Some);
-            crate::api_spec::qs_sealed::lemma_tx_sealed_of(v0, now, with_kp(m0, qs_updated(v0, now, r is Some)), self.view(), r, out@);
-            lemma_transmit_composes(v0, now, with_kp(m0, qs_updated(v0, now, r is Some)), self.view(), r, out@);
+            lemma_run_composes(v0, m0, now, self.view(), r, out@);
         }
         (r, out)
     }

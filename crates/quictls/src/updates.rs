@@ -17,7 +17,10 @@ use h3::message::SpecResponse;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::conn_step::*;
 use quic::api_spec::p4d::*;
-use quic::datagram::PathId;
+use quic::aead::SpecKeyPair;
+use quic::api_spec::h3s_compose::*;
+use quic::api_spec::p4d_pipe::*;
+use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
@@ -410,6 +413,162 @@ pub proof fn lemma_update_step(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
         send_body_step(old, id, data, fin, new, e, x) implies updates_by(old, new, None) by {
         reveal(send_body_step);
+    }
+}
+
+// ---- transmit ------------------------------------------------------------------------------------------------------------
+
+/// A datagram polled of a connection whose handshake is complete, and which is still open after it, has 1-RTT packets alone.
+#[verifier::spinoff_prover]
+proof fn lemma_polled_1rtt(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_tx_kp(m, now, new, r, out),
+        r is Some,
+        m.h3s.conn.v_live(PacketKind::OneRtt),
+        !m.h3s.conn.v_live(PacketKind::Initial) && !m.h3s.conn.v_live(PacketKind::Handshake),
+    ensures
+        forall|i: int| 0 <= i < new.h3s.conn.v_out_log().last().packets.len() ==> (#[trigger] new.h3s.conn.v_out_log().last().packets[i]).kind is OneRtt,
+{
+    reveal(qs_tx_kp);
+    let l = new.h3s.conn.v_out_log().last();
+    assert(v_transmit_ok(m.h3s.conn, new.h3s.conn, l));
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(m.h3s.conn, new.h3s.conn, l);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_live(m.h3s.conn, PacketKind::Initial);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_live(m.h3s.conn, PacketKind::Handshake);
+    assert forall|i: int| 0 <= i < l.packets.len() implies (#[trigger] l.packets[i]).kind is OneRtt by {
+        assert(m.h3s.conn.v_tx_live(l.packets[i].kind) || l.packets[i].kind is OneRtt);
+    }
+}
+
+/// A poll reopens nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_polled_open(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_tx_kp(m, now, new, r, out),
+        new.h3s.conn.v_phase_spec() is Open,
+    ensures
+        m.h3s.conn.v_phase_spec() is Open,
+{
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some) && (dg matches Some(
+        x,
+    ) ==> r == Some(x.path));
+    reveal(h3s_step_transmit);
+    crate::qsg::recs::lemma_polled_last(m.h3s.conn, new.h3s.conn, now, dg);
+}
+
+/// `tx_turned` of a transmit from `old`: AEAD_LIMIT_REACHED's close when due (`m0`), the key update (`m`), the poll.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tx_turned(old: SpecQuicServer, now: u64, m0: SpecQuicServer, m: SpecQuicServer, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_complete_ok(old),
+        old.h3s.conn.v_live(PacketKind::OneRtt) ==> !old.h3s.conn.v_live(PacketKind::Initial) && !old.h3s.conn.v_live(PacketKind::Handshake),
+        qs_aead_close(old, m0, now),
+        m.h3s == m0.h3s,
+        qs_tx_kp(m, now, new, r, out),
+    ensures
+        crate::api_spec::qs_sealed::tx_turned(old, now, new, r is Some),
+{
+    reveal(crate::api_spec::qs_sealed::tx_turned);
+    if r is Some && qs_updated(old, now, true).kp != old.kp {
+        assert(old.h3s.conn.v_live(PacketKind::OneRtt));
+        if new.h3s.conn.v_phase_spec() is Open {
+            lemma_polled_open(m, now, new, r, out);
+            assert(m0 == old) by {
+                if m0 != old {
+                    lemma_aead_ends(old, m0, now);
+                }
+            }
+            lemma_polled_1rtt(m, now, new, r, out);
+        }
+    }
+}
+
+proof fn lemma_aead_ends(a: SpecQuicServer, b: SpecQuicServer, now: u64)
+    requires
+        qs_aead_close(a, b, now),
+        b != a,
+    ensures
+        !(b.h3s.conn.v_phase_spec() is Open),
+{
+}
+
+/// The key phase after the packets `ps` were sealed: the same generation, and the same altogether if none was a 1-RTT packet.
+#[verifier::spinoff_prover]
+proof fn lemma_sealed_sum(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase)
+    ensures
+        ({
+            let z = protect_keyed_kp(ps, keys, k).1;
+            &&& z.gen == k.gen
+            &&& z.unacked_update is Some ==> k.unacked_update is Some
+            &&& (forall|i: int| 0 <= i < ps.len() ==> !((#[trigger] ps[i]).kind is OneRtt)) ==> z == k
+        }),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let q = ps.drop_last();
+        lemma_sealed_sum(q, keys, k);
+        assert(ps.last() == ps[ps.len() - 1]);
+        if forall|i: int| 0 <= i < ps.len() ==> !((#[trigger] ps[i]).kind is OneRtt) {
+            assert forall|i: int| 0 <= i < q.len() implies !((#[trigger] q[i]).kind is OneRtt) by {
+                assert(q[i] == ps[i]);
+            }
+        }
+    }
+}
+
+/// Some packet of `ps` is a 1-RTT one.
+pub open spec fn has_1rtt(ps: Seq<SpecOutPacket>) -> bool {
+    exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt
+}
+
+/// What `transmit` does to the key phase of a connection it leaves open. `v` is the one its packets are sealed in: the one held, or, once a
+/// packet of that was sent, the next. `ps` are its packets, if it gave any.
+pub open spec fn tx_went(a: Option<SpecKeyPhase>, v: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, ps: Option<Seq<SpecOutPacket>>) -> bool {
+    &&& v == a || a is Some && v is Some && ps is Some && v->Some_0.gen == a->Some_0.gen + 1 && a->Some_0.first_tx is Some
+    &&& b is Some ==> v is Some && top_gen(b) == top_gen(v) && (kp_sum(b).2 ==> kp_sum(v).2) && (ps is None || !has_1rtt(ps->Some_0) ==> kp_sum(b)
+        == kp_sum(v))
+}
+
+/// `transmit`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+        new.h3s.conn.v_phase_spec() is Open,
+    ensures
+        old.h3s.conn.v_phase_spec() is Open,
+        new.log == old.log,
+        tx_went(old.kp, qs_updated(old, now, p is Some).kp, new.kp, match p {
+            Some(_) => Some(new.h3s.conn.v_out_log().last().packets),
+            None => None,
+        }),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    lemma_close_open(i, m, now);
+    lemma_polled_open(m, now, new, p, out);
+    lemma_went_sealed(m, now, new, p, out);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_went_sealed(m: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_tx_kp(m, now, new, p, out),
+    ensures
+        new.log == m.log,
+        new.kp is Some ==> {
+            let ps = new.h3s.conn.v_out_log().last().packets;
+            &&& m.kp is Some && top_gen(new.kp) == top_gen(m.kp)
+            &&& kp_sum(new.kp).2 ==> kp_sum(m.kp).2
+            &&& p is None || !has_1rtt(ps) ==> kp_sum(new.kp) == kp_sum(m.kp)
+        },
+{
+    reveal(qs_tx_kp);
+    if p is Some && m.kp is Some {
+        lemma_sealed_sum(new.h3s.conn.v_out_log().last().packets, m.keys, m.kp->Some_0);
     }
 }
 

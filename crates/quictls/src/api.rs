@@ -740,6 +740,9 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
     crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
+    assert(crate::api_spec::qs_sealed::tx_turned(q, now, q2, false)) by {
+        reveal(crate::api_spec::qs_sealed::tx_turned);
+    }
     reveal(transmit_step);
     (q, q2)
 }

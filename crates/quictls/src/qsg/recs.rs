@@ -442,7 +442,7 @@ pub proof fn lemma_rec_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServ
 }
 
 /// What a poll that gave a datagram logged, and what it is from a connection not open.
-proof fn lemma_polled_last(m: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
+pub proof fn lemma_polled_last(m: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
     requires
         conn_step_poll_transmit(m, c, now, dg),
     ensures
