@@ -775,6 +775,7 @@ debug crates/tls/src/ext.rs struct Ext
 attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/flight.rs enum Level
 attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/tls/src/flight.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/tls/src/flight.rs for TlsEvent
 attr crates/tls/src/hs_exec.rs # [ cfg ( test ) ]

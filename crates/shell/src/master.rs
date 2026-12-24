@@ -40,6 +40,8 @@ pub use recovery::*;
 #[allow(unused_imports)]
 pub use sent::*;
 #[allow(unused_imports)]
+use crate::io::{OPEN_LEN, RAND_POOL};
+#[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
@@ -664,8 +666,8 @@ pub open spec fn params_ok(cfg: SpecConfig) -> bool {
 /// The key of our Retry tokens is 32 bytes and the static key of our reset tokens 16 others that the operating system's random source drew for them, before the first clock read: a draw
 /// `drawn_at` gives no other use.
 pub open spec fn key_drawn(h: Seq<Ev>, cfg: SpecConfig) -> bool {
-    exists|q: int| 0 <= q < h.len() && tick_of(h, q) == 0 && ((#[trigger] h[q]) matches Ev::Rand { bytes } && bytes.len() >= 64 && cfg.retry_key
-        == bytes.subrange(16, 48) && cfg.reset_key == bytes.subrange(48, 64))
+    exists|q: int| 0 <= q < h.len() && tick_of(h, q) == 0 && ((#[trigger] h[q]) matches Ev::Rand { bytes } && bytes.len() >= RAND_POOL && cfg.retry_key
+        == bytes.subrange(OPEN_LEN + 16, OPEN_LEN + 48) && cfg.reset_key == bytes.subrange(OPEN_LEN + 48, OPEN_LEN + 64))
 }
 
 /// What the server guarantees of a history `h` under configuration `cfg`, with its own measurements `r`: the connections

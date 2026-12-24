@@ -6,7 +6,9 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::api_spec::*;
-use crate::codes::{ALERT_ILLEGAL_PARAMETER, ALERT_INTERNAL_ERROR, ALERT_UNEXPECTED_MESSAGE, TLS_RAND_LEN};
+use crate::codes::{ALERT_ILLEGAL_PARAMETER, ALERT_INTERNAL_ERROR, ALERT_UNEXPECTED_MESSAGE, TlsRand};
+#[cfg(verus_keep_ghost)]
+use crate::codes::TLS_RAND_LEN;
 use crate::config::{ServerConfig, SpecCertChain, SpecSigningKey};
 use crate::flight::{Level, SpecTlsEvent, TlsEvent};
 #[allow(unused_imports)] // spec-only under plain cargo
@@ -218,7 +220,7 @@ pub trait TlsApi<'a>: Sized {
         &mut self,
         level: Level,
         data: &[u8],
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (Result<(), u64>, CapVec<TlsEvent>))
         requires

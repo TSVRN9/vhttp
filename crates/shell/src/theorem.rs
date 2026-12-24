@@ -51,7 +51,6 @@ use quic::header::{rfc_long_header, LongType, SpecHeader};
 use quic::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::stateless::{RESET_KEY_LEN, rfc_reset_answer, rfc_reset_dcid};
-use tls::codes::TLS_RAND_LEN;
 use quictls::api_spec::qs_step::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -657,9 +656,26 @@ pub open spec fn unit_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
 //# The remainder of the first byte
 //# and an arbitrary number of bytes following it are set to values that
 //# SHOULD be indistinguishable from random.
-/// The TLS bytes of a pool: a reset takes its unpredictable bits from them (`unmatched_ok`).
+/// The TLS bytes of a pool, its ServerHello random and then its secrets: a reset takes its unpredictable bits from the first,
+/// which are public (`unmatched_ok`, `lemma_reset_open`).
 pub open spec fn tls_part(pool: Seq<u8>) -> Seq<u8> {
-    pool.subrange(3 * RAND_LEN as int, 3 * RAND_LEN as int + TLS_RAND_LEN as int)
+    crate::io::rand_of(pool).tls
+}
+
+/// A reset has no byte of `r` past the first 27: random bytes that begin alike give one answer. So it is made from the
+/// ServerHello random of the pool, 32 bytes, and none of the pool's secrets is in it.
+pub proof fn lemma_reset_open(key: Seq<u8>, d: Seq<u8>, hello: Seq<u8>, rest: Seq<u8>)
+    requires
+        hello.len() >= quic::stateless::RESET_MAX - quic::stateless::RESET_TOKEN,
+    ensures
+        rfc_reset_answer(key, d, hello + rest) == rfc_reset_answer(key, d, hello),
+{
+    if rfc_reset_dcid(d) is Some {
+        let n = quic::stateless::rfc_reset_len(d.len());
+        let r = hello + rest;
+        assert(r[0] == hello[0]);
+        assert(r.subrange(1, n - quic::stateless::RESET_TOKEN) =~= hello.subrange(1, n - quic::stateless::RESET_TOKEN));
+    }
 }
 
 /// The TLS bytes of `rnd` are those of the pool the turn drew for its work (`work_pool`), as `Io::random` gave them: no redraw
@@ -677,7 +693,7 @@ pub proof fn lemma_reset_drawn(h: Seq<Ev>, q: int, rnd: SpecRand)
         bits_drawn(h, rnd),
 {
     let (bytes, p) = choose|bytes: Seq<u8>, p: Seq<u8>| half_at(h, q, false, bytes) && #[trigger] drawn_pool(p, bytes) && rnd == crate::io::rand_of(p);
-    let (a, n) = (3 * RAND_LEN as int, TLS_RAND_LEN as int);
+    let a = 3 * RAND_LEN as int;
     assert forall|j: int| 0 <= j < N_RANGES implies #[trigger] range_off(j) + 8 <= a by {
         assert(j / 4 <= 2 && j % 4 <= 3);
         assert(RAND_LEN as int * (j / 4) <= RAND_LEN as int * 2) by (nonlinear_arith)
@@ -685,10 +701,10 @@ pub proof fn lemma_reset_drawn(h: Seq<Ev>, q: int, rnd: SpecRand)
                 j / 4 <= 2,
         ;
     }
-    assert forall|i: int| a <= i < a + n implies p[i] == bytes[i] by {
+    assert forall|i: int| a <= i < p.len() implies p[i] == bytes[i] by {
         assert(!in_ranges(i));
     }
-    assert(p.subrange(a, a + n) =~= bytes.subrange(a, a + n));
+    assert(tls_part(p) =~= tls_part(bytes));
     assert(work_pool(h, bytes));
 }
 
@@ -2197,8 +2213,8 @@ pub const DRAW_K: usize = 12;
 /// the refeed's and the completion's parts (`rand_of`).
 pub const N_RANGES: usize = 12;
 
-/// Where the spares start: after the parts `rand_of` takes.
-pub const SPARE_OFF: usize = 3 * RAND_LEN + TLS_RAND_LEN;
+/// Where the spares start: after the public parts `rand_of` takes, the last of them the 32-byte ServerHello random.
+pub const SPARE_OFF: usize = 3 * RAND_LEN + 32;
 
 /// Range `j`'s offset in the pool.
 pub open spec fn range_off(j: int) -> int {

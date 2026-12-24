@@ -198,7 +198,7 @@ fn ch(tp: Vec<u8>) -> Vec<u8> {
 /// the rest `receive`. Returns the calls and the server.
 fn bytewise(ch: &[u8]) -> (Vec<Call>, QuicServer) {
     let cfg: &'static _ = Box::leak(Box::new(tc::ecdsa_cfg()));
-    let r = Rand { conn: qc::rnd(1), refeed: qc::rnd(51), complete: qc::rnd(101), tls: [1; 96] };
+    let r = Rand { conn: qc::rnd(1), refeed: qc::rnd(51), complete: qc::rnd(101), tls: tls::codes::TlsRand { hello: [1; 32], scalar: [1; 32], salt: [1; 32] } };
     let mut pad = 1100;
     let mut calls = Vec::new();
     let mut server = None;

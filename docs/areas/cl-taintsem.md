@@ -56,7 +56,9 @@ Measured with a prototype (not a gate) on the static dump, key file and ECDHE se
 
 1. **Done.** The label theorem over `sem`: the rules, and the proof method (one labelling per fn instance, control never on a secret).
 2. A search for the byte labels over the static dump, to settle the rules on the real program; the source changes it asks for.
-3. The rules and the theorem over `sem_eff`, rule by rule.
+3. The rules and the theorem over `sem_eff`, rule by rule. The half on two runs is proved (`leak_ni::theorem_quiet`, on the branch
+   `claude/http3-taint-semantics-kcnua5` until `sem_eff` lands): two runs show the same up to the first release that differs, if one run
+   meets the rules at some byte classes. The half on one run, that a checked certificate gives those classes, is open.
 4. The verified exec check of a certificate, with the entry's labels, the sources and the releases fixed by its statement.
 5. Sources where the bytes enter (`Io::random` split by what is sent in clear, the key file) and releases by proof: the
    released value is the RFC's function of what was opened or sealed (COORD-CT174; bind-retry's token key as a source).

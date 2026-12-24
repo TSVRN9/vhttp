@@ -970,8 +970,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 self.ev_send(*level, data, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b));
                 true
             },
-            TlsEvent::Secrets { level, client, server } => {
-                self.ev_secrets(*level, client, server, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b));
+            TlsEvent::Secrets { level, keys } => {
+                self.ev_secrets(*level, &keys.client, &keys.server, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b));
                 true
             },
             TlsEvent::PeerParams(tp) => self.ev_params(tp, now, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b)),
