@@ -46,6 +46,7 @@ proof fn lemma_settle_frames(v0: SpecQuicServer, v1: SpecQuicServer, ev: Seq<App
         v1.h3s.conn.v_frames_same(v0.h3s.conn),
         v1.h3s.conn.v_pns_same(v0.h3s.conn),
         v1.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
+        v1.h3s.conn.rx_log == v0.h3s.conn.rx_log,
 {
     let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(v0.h3s, m, Seq::empty(), ev) && h3s_start_ok(v0.h3s, m) && (v1.h3s
         == m || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, v1.h3s.conn) && h3s_conn_only(m, v1.h3s));

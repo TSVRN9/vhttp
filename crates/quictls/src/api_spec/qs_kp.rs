@@ -249,6 +249,7 @@ pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& new.h3s.conn.v_pns_same(old.h3s.conn)
     // A connection that ended does not open again.
     &&& new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open
+    &&& new.h3s.conn.rx_log == old.h3s.conn.rx_log
     // The Initial keys are accept's (RFC 9001 §5.2), until they are discarded.
     &&& new.keys[0] == old.keys[0] || new.keys[0] is None
     &&& if old.kp is Some {

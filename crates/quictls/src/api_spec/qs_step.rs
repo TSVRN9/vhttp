@@ -8,6 +8,8 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use super::qs_acts::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_credit::log_credit;
 use super::qs_ensures::*;
 use super::qs_heard::*;
 use super::qs_kp::*;
@@ -146,6 +148,12 @@ pub open spec fn transmit_step(
     &&& super::qs_sealed::tx_sealed(old, now, new, r is Some, out)
     // RFC 9001 §6.1: when our own key update may begin.
     &&& super::qs_sealed::tx_turned(old, now, new, r is Some)
+    // RFC 9000 §4.1, §4.6: all it has sent is within the credit the client gave, by the packets and the ClientHello in its log.
+    &&& log_credit(new.tls.cfg, new.tls.tp, new.log, new.v_conn_spec().v_out_log())
+    // RFC 9000 §5.1.1: the connection IDs it has issued are numbered in order.
+    &&& quic::rfc_conn::ids_logged(new.v_conn_spec())
+    // The packets the connection processed are those of its log.
+    &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
 }
 
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the

@@ -418,6 +418,7 @@ proof fn lemma_kept_frames(c: SpecConn, o: SpecConn)
     ensures
         c.v_frames_same(o),
         c.v_pns_same(o),
+        c.rx_log == o.rx_log,
         !(o.v_phase_spec() is Open) ==> !(c.v_phase_spec() is Open),
 {
 }
