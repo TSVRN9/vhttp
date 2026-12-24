@@ -94,8 +94,9 @@ And lawful histories that are owed nothing, `lemma_*_unowed`: `drops`: `misaddre
 Fixed, each with its critic (docs/rca/2026-12-24-clauses-that-left-room.md): MM-94 `moves`, MM-95 `taken_ok`, MM-96 `resets_apart`, MM-97
 `this_turns`, MM-98 `retry_made`/`retry_first`, MM-99 `frame_ok` for NEW_CONNECTION_ID.
 
-MM-100 to MM-111 (docs/rca/2026-12-24-master-refused-and-let-through.md): `addressed`, `due_at`, `opened_by_one`, `owes_streams`, `NewId`, `addrs`,
+MM-110 and MM-112 to MM-121 (docs/rca/2026-12-24-master-refused-and-let-through.md; `due_at` is cl-owes's MM-100, and its text): `addressed`, `opened_by_one`, `owes_streams`, `NewId`, `addrs`,
 `tokens_ok` (made on phase-cl-quicens2), `id_made_at`, a stopped server, `remembered`, `params_ok`, `retry_once`. O2, O4, O6, O7 and O8 of the first pass are among them.
+`critic/used.rs` has the too strict ones each on one history: what was asked wrongly is not asked there, and the breach is still refused.
 
 Open (carryover `cl-witness-audit`, and `cl-slot-unopened` for the last):
 

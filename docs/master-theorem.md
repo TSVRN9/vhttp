@@ -297,17 +297,16 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-97 the packets of a second datagram before a life's first clock read, when the first was refused | `this_turns` compares with the refused one too, proved |
 | MM-98 a Retry could give an ID of an old draw, or one that names a connection | `retry_made`: of its own turn's draw (`drawn_now`), proved; `retry_apart` in `retry_first`: no connection's there (it follows from RFC 9000 §17.2.5.1 and §5.2; no sentence says it of a server), open with `retry_first` |
 | MM-99 the ID number 0 issued again in the datagram that first carries it | `frame_ok`: nor the ID our transport parameters name (RFC 9000 §5.1) |
-| MM-100 a packet to an ID not its datagram's first, or retired, had to be opened | `addressed` in `received_ok` |
-| MM-101 an ACK the amplification limit holds back kept the server from sleeping | `due_at` |
-| MM-102 a reset token at the end of another connection's datagram ended the connection | `reset_seen`, `opened_by_one` |
-| MM-103 stream credit was owed by a wrong count of streams over | `owes_streams` |
-| MM-104 the same NEW_CONNECTION_ID sent for ever counted as progress on the ID owed | `Duty::NewId` |
-| MM-105 forgotten addresses took a connection's places for ever | `addrs`, `takes_from` |
-| MM-107 a connection ID was tied to its draw but not to its place in it | `id_made_at`, `spare_for`, proved |
-| MM-108 a server asked to stop could begin a connection | `!stopped` in `act_ok`'s first act |
-| MM-109 a late copy of a client's first Initial was owed a second connection | `remembered` |
-| MM-110 a configuration whose parameters let no request in | `params_ok`, proved at `boot` |
-| MM-111 a Retry's ID given twice in a turn, or that of the turn's new connection | `retry_once`, `retry_gives` in `retry_first`; not proved of the server (O3) |
+| MM-110 a packet to an ID not its datagram's first, or retired, had to be opened | `addressed` in `received_ok` |
+| MM-112 a reset token at the end of another connection's datagram ended the connection | `reset_seen`, `opened_by_one` |
+| MM-113 stream credit was owed by a wrong count of streams over | `owes_streams` |
+| MM-114 the same NEW_CONNECTION_ID sent for ever counted as progress on the ID owed | `Duty::NewId` |
+| MM-115 forgotten addresses took a connection's places for ever | `addrs`, `takes_from` |
+| MM-117 a connection ID was tied to its draw but not to its place in it | `id_made_at`, `spare_for`, proved |
+| MM-118 a server asked to stop could begin a connection | `!stopped` in `act_ok`'s first act |
+| MM-119 a late copy of a client's first Initial was owed a second connection | `remembered` |
+| MM-120 a configuration whose parameters let no request in | `params_ok`, proved at `boot` |
+| MM-121 a Retry's ID given twice in a turn, or that of the turn's new connection | `retry_once`, `retry_gives` in `retry_first`; not proved of the server (O3) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
