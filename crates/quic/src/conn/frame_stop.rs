@@ -370,6 +370,31 @@ pub proof fn lemma_frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<Spec
     reveal(frames_end);
 }
 
+/// The frames of an Initial or Handshake packet change no connection ID of ours, end no level and answer no path.
+proof fn lemma_run_long(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
+    requires
+        !(k is OneRtt),
+        crate::payload::frames_received(fs, k),
+        frames_run(q, k, dcid, fs, q2),
+    ensures
+        q2.local_cids == q.local_cids,
+        q2.live_i == q.live_i,
+        q2.live_h == q.live_h,
+        challenges_in(fs).len() == 0,
+    decreases fs.len(),
+{
+    reveal(frames_run);
+    if fs.len() > 0 {
+        let (a, f) = (fs.drop_last(), fs.last());
+        let m = choose|m: RxQ| frames_run(q, k, dcid, a, m) && #[trigger] frame_runs(m, k, dcid, f, q2);
+        assert(f == fs[fs.len() - 1]);
+        assert forall|i: int| 0 <= i < a.len() implies a[i] == fs[i] by {}
+        lemma_run_long(q, k, dcid, a, m);
+        reveal(frame_moves);
+        assert(!(f is RetireConnectionId) && !(f is PathChallenge));
+    }
+}
+
 // ---- A datagram's packets ----
 
 /// What the end of a packet of kind `k` leaves of `q`: migration may change the connection IDs in use, and a client's
@@ -378,7 +403,21 @@ pub open spec fn packet_settles(k: PacketKind, q: RxQ, q2: RxQ) -> bool {
     &&& q2 == (RxQ { local_cids: q2.local_cids, peer_cids: q2.peer_cids, crx_i: q2.crx_i, live_i: q2.live_i, ..q })
     &&& q2.crx_i == q.crx_i && q2.live_i == q.live_i || k is Handshake && !q2.live_i
     &&& local_moves(q.local_cids, q2.local_cids)
+    &&& !(k is OneRtt) ==> q2.local_cids == q.local_cids
     &&& peer_uses(q.peer_cids, q2.peer_cids)
+}
+
+/// What the packet `p`, received on `path` and processed from `v` to `v2`, leaves of what the datagram's next one is taken
+/// by (RFC 9000 §12.2: as if it came in its own datagram). `p`'s number joins its space's. But for a 1-RTT packet, the last
+/// of any datagram (it has no Length), the gate stands: for another space's packets as it was, unless `p` discarded the
+/// Initial level (RFC 9001 §4.9.1), and for its own space's but for what that space's record now counts as a duplicate.
+#[verifier::opaque]
+pub open spec fn gate_follows(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecConn) -> bool {
+    &&& v2.v_recv(p.kind).received_pns() == v.v_recv(p.kind).received_pns().insert(p.pn)
+    &&& !(p.kind is OneRtt) ==> forall|len: usize, h: SpecPlain| {
+        &&& h.kind != p.kind && !(h.kind is Initial && !v2.live.live_i) ==> #[trigger] v2.v_gate_spec(path, len, h) == v.v_gate_spec(path, len, h)
+        &&& h.kind == p.kind && v.v_gate_spec(path, len, h) && !v2.v_recv(p.kind).is_duplicate_spec(h.pn) ==> v2.v_gate_spec(path, len, h)
+    }
 }
 
 /// The connection `v` processes the packet `p` of a datagram of `len` bytes on `path` whose first packet has the
@@ -392,6 +431,7 @@ pub open spec fn packet_taken(v: SpecConn, path: PathId, len: usize, first: Seq<
 pub open spec fn packet_runs(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain, v2: SpecConn) -> bool {
     if packet_taken(v, path, len, first, p) {
         exists|m: RxQ| #[trigger] frames_run(rxq_of(v), p.kind, p.dcid, p.frames, m) && packet_settles(p.kind, m, rxq_of(v2))
+            && gate_follows(v, path, p, v2)
     } else {
         v2 == v
     }
@@ -529,6 +569,7 @@ pub proof fn lemma_judged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         old.v_gate_spec(path, len, p),
         p.frames.len() == 1,
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
+        gate_follows(old, path, p, new),
     ensures
         conn_frames_judged(old, new, path, len, seq![p], None),
         conn_counted(old, path, len, old),
@@ -797,6 +838,64 @@ impl Connection {
         super::bridge::lemma_bridge_phase_spec();
     }
 
+    /// `gate_follows` of a packet that ran, its path added if it was new (`b`).
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_gate_follows(o: Connection, b: Connection, c: Connection, path: PathId, p: SpecPlain, r: Result<(), u64>)
+        requires
+            o.paths.wf(),
+            c.paths.has(path),
+            b.rxq() == o.rxq(),
+            forall|k: PacketKind| #[trigger] b.recv(k) == o.recv(k),
+            Connection::dgram_frame(o, c),
+            Connection::packet_took(o, c, path, p, true),
+            Connection::recv_others(b, c, p.kind),
+            Connection::packet_judged(b, c, p, r),
+            r is Ok,
+            c.phase_spec() is Open,
+            crate::payload::frames_received(p.frames, p.kind),
+        ensures
+            gate_follows(o.view_spec(), path, p, c.view_spec()),
+    {
+        reveal(gate_follows);
+        reveal(Connection::dgram_frame);
+        reveal(Connection::packet_took);
+        reveal(Connection::packet_judged);
+        reveal(paths_took);
+        super::bridge::lemma_bridge_recv();
+        let (v, v2) = (o.view_spec(), c.view_spec());
+        assert(v2.v_recv(p.kind).received_pns() == v.v_recv(p.kind).received_pns().insert(p.pn)) by {
+            assert(v2.v_recv(p.kind) == c.recv(p.kind) && v.v_recv(p.kind) == o.recv(p.kind));
+        }
+        if !(p.kind is OneRtt) {
+            let m = choose|m: RxQ| #[trigger] frames_run(b.rxq(), p.kind, p.dcid, p.frames, m) && packet_settles(p.kind, m, c.rxq());
+            lemma_run_long(b.rxq(), p.kind, p.dcid, p.frames, m);
+            assert(challenges_in(p.frames).len() == 0);
+            let (r0, r1) = (known_path(o.paths, path).responses, c.paths.path(path).responses);
+            assert(path_took(known_path(o.paths, path), c.paths.path(path), challenges_in(p.frames), p.frames, path == o.hs_path));
+            assert(r0.len() <= MAX_RESPONSES) by {
+                o.paths.lemma_wf();
+                if o.paths.has(path) {
+                    assert(crate::path::path_ok(o.paths.path(path)));
+                }
+            }
+            assert(data_views(r1).len() == r1.len() && data_views(r0).len() == r0.len());
+            assert forall|len: usize, h: SpecPlain| {
+                &&& h.kind != p.kind && !(h.kind is Initial && !v2.live.live_i) ==> #[trigger] v2.v_gate_spec(path, len, h) == v.v_gate_spec(path, len, h)
+                &&& h.kind == p.kind && v.v_gate_spec(path, len, h) && !v2.v_recv(p.kind).is_duplicate_spec(h.pn) ==> v2.v_gate_spec(path, len, h)
+            } by {
+                lemma_unfold_v_gate_spec(v, path, len, h);
+                lemma_unfold_v_gate_spec(v2, path, len, h);
+                assert(v2.v_recv(h.kind) == c.recv(h.kind) && v.v_recv(h.kind) == o.recv(h.kind));
+                assert(b.recv(h.kind) == o.recv(h.kind));
+            }
+        }
+    }
+
+    /// The record of every space but `k`'s, and but for a discarded Initial level's, is as in `o`.
+    pub(super) open(super) spec fn recv_others(o: Connection, c: Connection, k: PacketKind) -> bool {
+        forall|j: PacketKind| j != k && !(j is Initial && !c.live_i) ==> #[trigger] c.recv(j) == o.recv(j)
+    }
+
     /// The packet was taken, its path added if it was new (`b`), and processed to `c`, closed if a frame broke a rule.
     pub(super) proof fn lemma_one_taken(o: Connection, b: Connection, m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: PlainPacket, r: Result<(), u64>, res: Option<bool>)
         requires
@@ -807,6 +906,7 @@ impl Connection {
             r matches Err(e) ==> c.phase_spec() is Closing ==> c.close_spec() == Some((false, e, Seq::<u8>::empty())),
             r is Ok ==> c == m,
             res is Some <==> r is Ok && m.phase_spec() is Open,
+            res is Some ==> gate_follows(o.view_spec(), path, p@, c.view_spec()),
         ensures
             Connection::one_judged(o, c, path, len, first, p@, res),
     {

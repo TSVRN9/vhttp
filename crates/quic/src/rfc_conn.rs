@@ -910,6 +910,7 @@ pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         old.v_gate_spec(path, len, p),
         p.frames.len() == 1,
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
+        crate::conn::gate_follows(old, path, p, new),
         new.rx_log == old.rx_log.push(RxPkt { path, now, sent: old.out_log.len(), p }),
     ensures
         conn_frames_judged(old, new, path, len, seq![p], None),

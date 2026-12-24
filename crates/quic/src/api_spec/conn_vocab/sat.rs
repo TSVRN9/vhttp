@@ -2220,6 +2220,10 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
         reveal(crate::conn::frame_stop);
         reveal(crate::conn::frame_moves);
     }
+    assert(crate::conn::gate_follows(z, 0, k, zs)) by {
+        reveal(crate::conn::gate_follows);
+        super::unfold::lemma_unfold_v_recv(zs, k.kind);
+    }
     crate::rfc_conn::lemma_logged_one(z, zs, 0, 1200, 0, k);
     crate::rfc_conn::lemma_ends_last(z, zs, 0, 1200, 0, seq![k], None);
 }

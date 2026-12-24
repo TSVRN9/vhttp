@@ -35,6 +35,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-22-pto-beside-loss-time.md`: a PTO was armed and fired beside another packet number space's loss time; the timer is specified over all spaces from RFC 9002 A.8 and A.9 (C20).
 - `2026-12-22-pto-without-room.md`: a PTO was armed, fired and backed off when the anti-amplification budget had no room for a probe (C20).
 - `2026-12-23-wrong-witness-accounts.md`: four wrong lists of lives met the facts the account stated of them; the lives are now said by equality (C6).
+- `2026-12-23-free-witness-closes.md`: three clauses on closes left a witness free (the keys and states of an accept, the state between two coalesced packets, the call that closes); each is now bound to the step that made it (C6).
 - `2026-12-23-left-path-unasked.md`: the path a client left was challenged only when it was validated already and a challenge was free, and the `ensures` repeated that guard; the duty is now stated without it at `ConnApi` (C6).
 - `2026-12-22-gate-past-persistent.md`: while lost packets waited to be declared, sends went by half the window even when persistent congestion was about to leave the minimum (C1).
 - `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
