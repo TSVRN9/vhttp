@@ -43,9 +43,11 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
    where the step was taken. What an ACK frame decided stands right after the packet that brought it (each ACK frame's steps begin with one `Named`), a datagram sent stands right before the steps that send its packets; `seen`
    counts the acts put in too. It is a fold like `led_of`, so there is one such list. `strip` drops these acts again: `lemma_whole_same` says that the life left is the one there was, and `blind.rs` that every
    conjunct of `accounts_proved` holds of the whole lives if it does of the others; a new conjunct needs a lemma there. `story::accounted_by` states both lists, `goes_on` that both only grow.
-   A unit that ended the connection has no recovery acts: `settled` does not ask for them (`ending`). Not said yet: that each ACK frame has its `Named` (from `log_ran`), so that no frame's acts stand at another's.
+   A unit that ended the connection has no recovery acts: `settled` does not ask for them (`ending`). Each ACK frame has its one `Named` (`acked_by`), so no frame's acts stand at another's.
 4. **shell.** `act_ok`'s arms for them, from `ld_ok`, one at a time.
    - **Done**: `decided_once` (`recovery_proved` in `accounts`): each packet acknowledged or lost was sent, in flight, and neither before; each counted one was one of the two and not counted before. `judged::agrees` is the
      invariant between the acts so far and the recovery's state after a step; quic's `ld_fate.rs` says what a step does to the packets' fates. Put a new fact of the acts into `agrees` or beside it: `lemma_judged_step` is where a
      step is read, and `judged_run.rs` carries it over the weaving and the run without a look at what it says.
-   - **Open**: that an ACK frame opened names each acknowledged packet; `overtaken` of a lost one; `flight_bytes`, `cc`, `rtt`, `pto_at`; that nothing decided is left undone (`settled`).
+     And an ACK frame received before names each packet acknowledged. quic's `ld_named::acked_by` counts the frames a history took (one `Named` each, which `ld_ack` now says) and gives each acknowledgment to the latest;
+     quictls's `acked.rs` keeps it between a connection's history and its log over every call; `acked_run.rs` reads the log's frames off the acts (`told_by`) and carries it over the weaving.
+   - **Open**: that this frame is one of the last packet opened (`fated` asks that; `acked_by` has it of the latest frame, the weaving must keep it); `overtaken` of a lost one; `flight_bytes`, `cc`, `rtt`, `pto_at`; that nothing decided is left undone (`settled`).

@@ -452,7 +452,7 @@ proof fn lemma_rec_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, a
 }
 
 /// The shell's own call.
-proof fn lemma_call_rec(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+pub proof fn lemma_call_rec(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         shell_moved(a, b),
     ensures

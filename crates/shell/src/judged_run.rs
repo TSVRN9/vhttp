@@ -3,6 +3,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::acked_run::{all_named, named};
 use crate::exact::*;
 use crate::judged::*;
 use crate::lives::*;
@@ -53,7 +55,7 @@ proof fn lemma_nth_in(s: Seq<LdStep>, tx: bool, i: int, c: nat)
     }
 }
 
-proof fn lemma_nth_mono(s: Seq<LdStep>, tx: bool, i: int, c: nat, d: nat)
+pub proof fn lemma_nth_mono(s: Seq<LdStep>, tx: bool, i: int, c: nat, d: nat)
     requires
         0 <= i <= s.len(),
         c <= d,
@@ -471,7 +473,7 @@ proof fn lemma_agrees_new(r: LdRun)
 
 /// All that an open connection sent in flight is what its life did, read off the last history.
 #[verifier::spinoff_prover]
-proof fn lemma_told_last(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_told_last(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     requires
         world_ok(s, w),
         recs_told(s, w),
@@ -494,7 +496,7 @@ proof fn lemma_told_last(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     reveal(tied);
 }
 
-proof fn lemma_unit_grew(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+pub proof fn lemma_unit_grew(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         unit_at(h, old, u, new, w, w2),
         0 <= j < w2.ls.len(),
@@ -539,7 +541,7 @@ proof fn lemma_unit_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 
 /// The recovery that an open connection had before the unit, and its life's packets then.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_before(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_unit_before(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         w2.who.contains_key(c),
@@ -620,7 +622,7 @@ proof fn lemma_life_refl(l: Life)
     assert(life_grows(ls[0], ls[0]));
 }
 
-proof fn lemma_whole_flights(h: Seq<Ev>, ls: Seq<Life>, fs: Seq<Seq<Act>>, j: int)
+pub proof fn lemma_whole_flights(h: Seq<Ev>, ls: Seq<Life>, fs: Seq<Seq<Act>>, j: int)
     requires
         wholes(ls, fs),
         0 <= j < ls.len(),
@@ -679,7 +681,7 @@ proof fn lemma_unit_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 }
 
 /// The slot that leads a life is the one.
-proof fn lemma_leads(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, h: Seq<Ev>, c: ConnId)
+pub proof fn lemma_leads(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, h: Seq<Ev>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         w2.who.contains_key(c),
@@ -852,6 +854,7 @@ proof fn lemma_flew_found(h: Seq<Ev>, l: Life, i: int, k: PacketKind, pn: u64)
 proof fn lemma_decided_is(h: Seq<Ev>, l: Life)
     requires
         all_judged(h, l.acts),
+        all_named(h, l.acts),
         numbers_rise(h, l),
     ensures
         decided_once(h, l),
@@ -860,6 +863,9 @@ proof fn lemma_decided_is(h: Seq<Ev>, l: Life)
     assert forall|i: int| 0 <= i < l.acts.len() implies decides_new(h, l.acts.take(i), #[trigger] l.acts[i]) by {
         assert(judged(h, l.acts.take(i), l.acts[i])) by {
             reveal(all_judged);
+        }
+        assert(named(h, l.acts.take(i), l.acts[i])) by {
+            reveal(all_named);
         }
         match l.acts[i] {
             Act::Acked { k, pn } => lemma_flew_found(h, l, i, k, pn),
@@ -882,6 +888,7 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     hide(server_ok_run);
     let n = units.len() as int;
     lemma_judged_upto(h, cfg, run, units, n);
+    crate::acked_run::lemma_named_upto(h, cfg, run, units, n);
     lemma_wholes_upto(h, cfg, run, units, n, n);
     let (ms, fs) = (whole(run, units, ls), whole_of(run, units, n));
     assert(fs.len() == ls.len()) by {
@@ -893,12 +900,15 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         assert(all_judged(h, fs[j])) by {
             reveal(judged_at);
         }
+        assert(all_named(h, fs[j])) by {
+            reveal(crate::acked_run::named_at);
+        }
         lemma_decided_is(h, ms[j]);
     }
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

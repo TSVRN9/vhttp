@@ -240,6 +240,21 @@ pub proof fn lemma_acks_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     }
 }
 
+pub proof fn lemma_acks_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        acks_told(old),
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        acks_told(new),
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    lemma_unfold_v_phase_spec(old.h3s.conn);
+    lemma_unfold_v_phase_spec(m.conn);
+}
+
 /// The poll of a transmit that left the connection open.
 #[verifier::spinoff_prover]
 proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (m: SpecQuicServer)

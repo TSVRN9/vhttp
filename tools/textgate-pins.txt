@@ -728,6 +728,7 @@ mod crates/shell/src/lib.rs pub io ;
 mod crates/shell/src/lib.rs pub lives ;
 mod crates/shell/src/lib.rs pub outs ;
 mod crates/shell/src/lib.rs pub master ;
+mod crates/shell/src/lib.rs pub acked_run ;
 mod crates/shell/src/lib.rs pub judged ;
 mod crates/shell/src/lib.rs pub judged_run ;
 mod crates/shell/src/lib.rs pub lifted ;

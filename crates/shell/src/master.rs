@@ -730,11 +730,11 @@ pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts.take(i), at, ps, gens))
 }
 
-/// Act `x` after `a` decides what became of a packet in flight that was sent and not decided yet, or takes for the congestion
-/// controller a packet decided and not taken yet.
+/// Act `x` after `a` decides what became of a packet in flight that was sent and not decided yet, acknowledged only if an ACK frame that
+/// was received names it; or takes for the congestion controller a packet decided and not taken yet.
 pub open spec fn decides_new(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
     match x {
-        Act::Acked { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
+        Act::Acked { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn) && ack_got(h, a, k, pn),
         Act::Lost { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
         Act::Counted { k, pn, .. } => (is_acked(a, k, pn) || is_lost(a, k, pn)) && !is_counted(a, k, pn),
         _ => true,
@@ -745,7 +745,8 @@ pub open spec fn decides_new(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
 //# *  The packet is unacknowledged, in flight, and was sent prior to an
 //#    acknowledged packet.
 /// B7 and B8, in part: every packet was sent before it was acknowledged or lost, became one of them once, and counted for the window once
-/// at most, after that. `act_ok` asks it of each act (`critic::decided`); why a packet was acknowledged or lost it asks besides.
+/// at most, after that; and no packet is acknowledged that no ACK frame received before names. `act_ok` asks it of each act
+/// (`critic::decided`); which of these frames it was, and why a packet was lost, it asks besides.
 pub open spec fn decided_once(h: Seq<Ev>, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> decides_new(h, l.acts.take(i), #[trigger] l.acts[i])
 }

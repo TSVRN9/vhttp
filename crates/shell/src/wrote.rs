@@ -494,7 +494,7 @@ proof fn lemma_said_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// What a step needs of `lives_at`.
-proof fn lemma_lives_head(s: SpecServer, b: int, r: Led)
+pub proof fn lemma_lives_head(s: SpecServer, b: int, r: Led)
     requires
         lives_at(s, b, r),
     ensures
@@ -690,7 +690,7 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 
 /// Unit `k` of a run, and where it drew.
 #[verifier::spinoff_prover]
-proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
