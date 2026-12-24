@@ -295,7 +295,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-87 a RESET_STREAM or STOP_SENDING that was lost | `owes_reset`, `owes_stop` (RFC 9000 §13.3) |
 | MM-88 the frames of a packet declared lost and acknowledged since were owed again | `missing`: not once it is acknowledged (RFC 9000 §13.3) |
 | MM-90 the path the client left was owed no challenge | `owes_left` in `Duty::Challenge` (RFC 9000 §9.3.3): one since the move, none while an earlier one is out or once the client is back. Our server sends it; the duty over the lives is not proved, see E7 |
-| MM-100 a full record's drop was refused: the lowest run waits for its one ACK, or the packets before it in the datagram filled the record | `passed_over` with `full_record` (RFC 9000 §12.3, §13.2.1) |
+| MM-103 a full record's drop was refused: the lowest run waits for its one ACK, or the packets before it in the datagram filled the record | `passed_over` with `full_record` (RFC 9000 §12.3, §13.2.1) |
 | MM-92 the key of the Retry tokens could be known | `key_drawn` in `master` (RFC 9000 §8.1.4), proved |
 | MM-94 any datagram counted as progress on a debt | `sent_owed` in `moves`: only a byte or end that is owed when it is sent (RFC 9000 §2.2) |
 | MM-95 a packet's datagram could be taken up in a turn that was over, before its keys were discarded | `seen` in `taken_ok`: no `Tick` since (RFC 9001 §4.9.2), proved |
