@@ -124,7 +124,7 @@ pub open spec fn conn_step_accept(
     &&& conn_accept_chals(r)
     &&& conn_accept_tp(r, first.dcid, local_tp)
     &&& conn_accept_ld(r, path, now)
-    &&& conn_accept_rx(r)
+    &&& conn_accept_rx(r, path)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_fresh(r)
 }
@@ -542,6 +542,8 @@ pub open spec fn conn_step_on_datagram(
     &&& exists|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old,
         packets, took, error) && (new.v_phase_spec() is Open ==> new.v_dgram_took(old, path,
         packets, took))
+        // Which they are: each the gate passes, up to the one that ends the connection, and no other (rfc_conn.rs).
+        && crate::rfc_conn::conn_took_logged(old, new, path, datagram_len, now, packets, error, took)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_datagram(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).

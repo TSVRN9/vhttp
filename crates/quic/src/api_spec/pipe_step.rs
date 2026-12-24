@@ -158,6 +158,50 @@ pub open spec fn accept_mid(
     &&& conn_step_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand)
 }
 
+/// The packet a connection was accepted for passes its gate: the connection takes it, or closes for it.
+pub proof fn lemma_first_passes(first: SpecPlain, len: usize, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, c: SpecConn)
+    requires
+        conn_step_accept(first, len, path, now, rand, tp, Some(c)),
+        crate::datagram::plain_wf(first),
+    ensures
+        c.v_phase_spec() is Open,
+        c.v_has_path(path),
+        c.v_gate_spec(path, len, first),
+{
+    unfold::lemma_unfold_v_has_path(c, path);
+    unfold::lemma_unfold_v_gate_spec(c, path, len, first);
+    unfold::lemma_unfold_v_recv(c, PacketKind::Initial);
+    unfold::lemma_unfold_v_client_scid_spec(c);
+    unfold::lemma_unfold_v_odcid_spec(c);
+    lemma_no_challenge(first.frames);
+}
+
+/// RFC 9000 §12.4: an Initial packet has no PATH_CHALLENGE frame.
+proof fn lemma_no_challenge(fs: Seq<crate::frame::SpecFrame>)
+    requires
+        crate::payload::frames_received(fs, PacketKind::Initial),
+    ensures
+        v_count_ch(fs) == 0,
+    decreases fs.len(),
+{
+    unfold::lemma_unfold_v_count_ch(fs);
+    if fs.len() > 0 {
+        let t = fs.drop_last();
+        assert forall|i: int| 0 <= i < t.len() implies t[i] == fs[i] by {}
+        assert(crate::payload::frames_received(t, PacketKind::Initial)) by {
+            assert forall|i: int| 0 <= i < t.len() implies crate::frame::frame_wf(#[trigger] t[i]) && crate::payload::frame_permitted(
+                crate::frame::spec_frame_type(t[i]), PacketKind::Initial) by {
+                assert(t[i] == fs[i]);
+            }
+            assert forall|i: int| 0 <= i < t.len() implies !(#[trigger] t[i] is HandshakeDone) && !(t[i] is Padding) by {
+                assert(t[i] == fs[i]);
+            }
+        }
+        lemma_no_challenge(t);
+        assert(crate::payload::frame_permitted(crate::frame::spec_frame_type(fs[fs.len() - 1]), PacketKind::Initial));
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
 //# A server MUST discard an Initial packet that is carried in a UDP
 //# datagram with a payload that is smaller than the smallest allowed

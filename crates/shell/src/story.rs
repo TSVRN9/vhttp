@@ -136,11 +136,6 @@ proof fn lemma_logged_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, ls: Seq<Li
             assert(logged_since(run[k], run[k + 1], c, m, at, ps));
         }
     }
-    assert forall|j: int| 0 <= j < ls.len() && unheard(#[trigger] ls[j]) implies unheard_in(run, ls[j]) by {
-        assert(unheard_in(run0, ls[j]));
-        let k = choose|k: int| 0 <= k < run0.len() - 1 && #[trigger] unheard_born(run0[k], run0[k + 1], ls[j]);
-        assert(unheard_born(run[k], run[k + 1], ls[j]));
-    }
 }
 
 /// What is told of the connections of the views to `m` is told of them in a longer run.
@@ -166,11 +161,9 @@ proof fn lemma_conns_on(run0: Seq<SpecServer>, run: Seq<SpecServer>, m: int, h: 
     }
     assert forall|c: quic::route::ConnId| #[trigger] w.who.contains_key(c) implies exists|b: int| #[trigger] made_at(run, b, m, c) && begun_as(
         run[b],
-        run[b + 1],
-        c,
         w.ls[w.who[c]],
     ) by {
-        let b = choose|b: int| #[trigger] made_at(run0, b, m, c) && begun_as(run0[b], run0[b + 1], c, w.ls[w.who[c]]);
+        let b = choose|b: int| #[trigger] made_at(run0, b, m, c) && begun_as(run0[b], w.ls[w.who[c]]);
         lemma_made_on(run0, run, b, m, c);
     }
 }

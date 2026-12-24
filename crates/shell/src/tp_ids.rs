@@ -21,11 +21,10 @@ pub open spec fn params_plain(cfg: SpecConfig) -> bool {
     cfg.params@.original_destination_connection_id is None
 }
 
-/// `tp_ok`'s clause on the two IDs that are the client's, for a life of `tp` and `od` that `h[at]` began (no `tp`: an
-/// `unheard` life).
+/// `tp_ok`'s clause on the two IDs that are the client's, for a life of `tp` and `od` that `h[at]` began.
 #[verifier::opaque]
 pub open spec fn ids_told(h: Seq<Ev>, cfg: SpecConfig, tp: Seq<u8>, od: Seq<u8>, at: int) -> bool {
-    params_plain(cfg) && tp.len() > 0 ==> (rfc_transport_params(tp, false) matches Ok(t) && match token_in(h, cfg, at) {
+    params_plain(cfg) ==> (rfc_transport_params(tp, false) matches Ok(t) && match token_in(h, cfg, at) {
         Token::Valid(o) => t.original_destination_connection_id == Some(o) && t.retry_source_connection_id == Some(od),
         _ => t.original_destination_connection_id == Some(od) && t.retry_source_connection_id is None,
     })
@@ -37,13 +36,6 @@ pub proof fn lemma_ids_on(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, tp: Seq<u8>,
         h2[at] == h[at],
     ensures
         ids_told(h2, cfg, tp, od, at),
-{
-    reveal(ids_told);
-}
-
-pub proof fn lemma_ids_unheard(h: Seq<Ev>, cfg: SpecConfig, od: Seq<u8>, at: int)
-    ensures
-        ids_told(h, cfg, Seq::empty(), od, at),
 {
     reveal(ids_told);
 }

@@ -115,6 +115,40 @@ pub open spec fn walk_ok(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<
     &&& e matches Some((c, h)) ==> refused_in(d, keys, kp, largest, c, h)
 }
 
+/// Every packet the walk hands over, and its error's header, is one RFC 9000 §12.4 allows.
+pub proof fn lemma_walk_wf(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+    requires
+        walk_ok(d, keys, kp, largest, ps, e),
+    ensures
+        forall|i: int| 0 <= i < ps.len() ==> plain_wf(#[trigger] ps[i]),
+        e matches Some((c, h)) ==> plain_wf(h) && (kp is None ==> c != KEY_UPDATE_ERROR),
+{
+    hide(rfc_unprotect);
+    reveal(walk_ok);
+    assert forall|i: int| 0 <= i < ps.len() implies plain_wf(#[trigger] ps[i]) by {
+        let off = choose|off: nat| opened_at(d, off, keys, kp, largest, ps[i]);
+        lemma_at_wf(d, off, keys, kp, largest, ps[i].kind);
+    }
+    if let Some((c, h)) = e {
+        let off = choose|off: nat| refused_at(d, off, keys, kp, largest, c, h);
+        lemma_at_wf(d, off, keys, kp, largest, h.kind);
+    }
+}
+
+proof fn lemma_at_wf(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, k: PacketKind)
+    ensures
+        ({
+            let lg = largest[space_idx(k)];
+            let r = unprotected_at(d, off, k, keys_at(keys, kp, d, off, k, lg), lg);
+            &&& r matches Ok((Some(q), _)) ==> plain_wf(q)
+            &&& r matches Err((c, q)) ==> plain_wf(q) && c != KEY_UPDATE_ERROR
+        }),
+{
+    let lg = largest[space_idx(k)];
+    let key = keys_at(keys, kp, d, off, k, lg);
+    lemma_unprotect_wf(d.skip(off as int), Seq::new(3, |i: int| if i == space_idx(k) { Some(key) } else { None }), Seq::new(3, |i: int| lg));
+}
+
 /// One packet's removal, and where the next begins; only a 1-RTT packet, which ends the datagram, moves the key phase.
 #[verifier::spinoff_prover]
 proof fn lemma_unprotect_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,

@@ -23,6 +23,8 @@ use quictls::api_spec::qs_heard::*;
 use quictls::api_spec::qs_late::*;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_held::log_ext;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_taken::first_entry;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quictls::api_spec::qs_step::*;
 use quictls::glue::TlsCall;
@@ -37,7 +39,7 @@ verus! {
 /// What the acts of a life are of: the connection's log, and TLS's configuration.
 pub open spec fn slot_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer) -> bool {
     &&& q.tls.cfg == cfg.chains
-    &&& unheard(l) || (l.tp == q.tls.tp && told_by(h, cfg.chains, l, q.log))
+    &&& l.tp == q.tls.tp && told_by(h, cfg.chains, l, q.log)
 }
 
 /// `h[at]` is the datagram `d`, life `j`'s.
@@ -53,7 +55,7 @@ pub open spec fn stash_told(h: Seq<Ev>, owner: Map<int, int>, j: int, q: SpecQui
 /// Life `l` received what a connection did, each packet when it may.
 pub open spec fn life_told(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& all_came(h, cfg, l)
-    &&& unheard(l) || exists|log: Seq<TlsCall>| #[trigger] told_by(h, cfg.chains, l, log)
+    &&& exists|log: Seq<TlsCall>| #[trigger] told_by(h, cfg.chains, l, log)
 }
 
 /// Every life received what its connection did, while a slot leads it and after.
@@ -426,7 +428,7 @@ proof fn lemma_all_seen(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>)
     }
 }
 
-/// The life of a connection the datagram `h[at]` opened, its log begun with a packet's entry.
+/// The life of a connection the datagram `h[at]` opened, its first act the packet it was accepted for (`first_entry`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_told_first(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, rt: Seq<u8>, at: int, r: int) -> (l: Life)
     requires
@@ -434,8 +436,6 @@ pub proof fn lemma_told_first(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8
         0 <= at < h.len() && h[at] is Recv,
         born_by(log, ev_data(h[at]), rt),
         drew_tls(h, r, rt),
-        begun(log),
-        tp.len() > 0,
         quictls::cids::initial_od(ev_data(h[at])) matches Some(od) && od.len() >= 8,
     ensures
         told_by(h, chains, l, log),
@@ -455,6 +455,9 @@ pub proof fn lemma_told_first(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8
     let d = ev_data(h[at]);
     let od = quictls::cids::initial_od(d)->0;
     let log0 = seq![TlsCall::Born { odcid: od }];
+    assert(begun(log) && !(log[1] is Fed)) by {
+        reveal(first_entry);
+    }
     lemma_all_seen(chains, tp, log);
     assert(log0.len() <= log.len()) by {
         reveal(log_by);
@@ -487,6 +490,9 @@ pub proof fn lemma_told_first(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8
     lemma_first_kept(h, xs, at, log, r);
     lemma_first_kind(chains, tp, log);
     lemma_od_named(d);
+    assert(begins(h, l, l.acts[0])) by {
+        reveal(first_entry);
+    }
     l
 }
 
@@ -647,10 +653,8 @@ proof fn lemma_life_idle(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
 {
     assert(l.acts.len() > 0) by { reveal(all_came) }
     lemma_came_on(h, h2, cfg, l, m);
-    if !unheard(l) {
-        let log = choose|log: Seq<TlsCall>| #[trigger] told_by(h, cfg.chains, l, log);
-        lemma_told_idle(h, h2, cfg.chains, l, m, log);
-    }
+    let log = choose|log: Seq<TlsCall>| #[trigger] told_by(h, cfg.chains, l, log);
+    lemma_told_idle(h, h2, cfg.chains, l, m, log);
 }
 
 pub proof fn lemma_stash_kept(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, a: SpecQuicServer, b: SpecQuicServer)
@@ -710,9 +714,7 @@ pub proof fn lemma_heard_but(old: SpecServer, new: SpecServer, w: World, w2: Wor
             assert(w.who.contains_key(c));
             let (a, b) = (old.slots[c].q, new.slots[c].q);
             let (l, m) = (w.ls[j], w2.ls[j]);
-            if !unheard(l) {
-                lemma_told_idle(old.hist, new.hist, old.cfg.chains, l, m, a.log);
-            }
+            lemma_told_idle(old.hist, new.hist, old.cfg.chains, l, m, a.log);
             lemma_stash_kept(old.hist, new.hist, w.owner, w2.owner, j, a, b);
         }
     }
@@ -743,15 +745,11 @@ pub proof fn lemma_heard_acts(old: SpecServer, new: SpecServer, w: World, c: Con
     reveal(heard_ok);
     let l = w.ls[w.who[c]];
     let (a, b) = (old.slots[c].q, new.slots[c].q);
-    if unheard(l) {
-        Seq::empty()
-    } else {
-        let xs = lemma_told_more(old.hist, new.hist, old.cfg.chains, l, a.log, b.log, d, rt, at, r);
-        if at < old.hist.len() {
-            lemma_late_acts(old.hist, old.cfg, l, a.log, b.log, xs, at, r);
-        }
-        xs
+    let xs = lemma_told_more(old.hist, new.hist, old.cfg.chains, l, a.log, b.log, d, rt, at, r);
+    if at < old.hist.len() {
+        lemma_late_acts(old.hist, old.cfg, l, a.log, b.log, xs, at, r);
     }
+    xs
 }
 
 /// The packets of a pump are held back.
@@ -949,24 +947,22 @@ pub proof fn lemma_drew_tls(h: Seq<Ev>, u: Unit, at: (int, int), rnd: SpecRand)
     assert(crate::io::rand_of(p2).tls =~= crate::io::rand_of(p).tls);
 }
 
-/// Every life is as the RFC allows, or one the account says nothing of.
+/// Every life is as the RFC allows.
 pub proof fn lemma_lives_heard(s: SpecServer, w: World)
     requires
         heard_ok(s, w),
     ensures
         forall|j: int| 0 <= j < w.ls.len() ==> all_came(s.hist, s.cfg, #[trigger] w.ls[j]),
-        forall|j: int| 0 <= j < w.ls.len() ==> unheard(#[trigger] w.ls[j]) || acts_heard(s.hist, s.cfg, w.ls[j]),
+        forall|j: int| 0 <= j < w.ls.len() ==> acts_heard(s.hist, s.cfg, #[trigger] w.ls[j]),
 {
     reveal(heard_ok);
     assert forall|j: int| 0 <= j < w.ls.len() implies all_came(s.hist, s.cfg, #[trigger] w.ls[j]) by {
         assert(life_told(s.hist, s.cfg, w.ls[j]));
     }
-    assert forall|j: int| 0 <= j < w.ls.len() implies unheard(#[trigger] w.ls[j]) || acts_heard(s.hist, s.cfg, w.ls[j]) by {
+    assert forall|j: int| 0 <= j < w.ls.len() implies acts_heard(s.hist, s.cfg, #[trigger] w.ls[j]) by {
         assert(life_told(s.hist, s.cfg, w.ls[j]));
-        if !unheard(w.ls[j]) {
-            let log = choose|log: Seq<TlsCall>| #[trigger] told_by(s.hist, s.cfg.chains, w.ls[j], log);
-            lemma_acts_heard(s.hist, s.cfg, w.ls[j], log);
-        }
+        let log = choose|log: Seq<TlsCall>| #[trigger] told_by(s.hist, s.cfg.chains, w.ls[j], log);
+        lemma_acts_heard(s.hist, s.cfg, w.ls[j], log);
     }
 }
 

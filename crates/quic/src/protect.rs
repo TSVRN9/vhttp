@@ -989,7 +989,7 @@ pub(crate) proof fn lemma_open_wf(pkt: Seq<u8>, kind: PacketKind, o: nat, k: Spe
 
 /// The facts `Connection` relies on (3d's `accept`, `on_datagram` and `close` require them):
 /// a drop or packet consumes 1 to `b.len()` bytes, and a 1-RTT packet all of them; every packet
-/// and error header is `plain_wf`; every error code fits a varint.
+/// and error header is `plain_wf`; every error code fits a varint, and is FRAME_ENCODING_ERROR or PROTOCOL_VIOLATION.
 pub proof fn lemma_unprotect_wf(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
@@ -1002,7 +1002,7 @@ pub proof fn lemma_unprotect_wf(
         rfc_unprotect(b, keys, largest) matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()),
         rfc_unprotect(b, keys, largest) matches Ok((Some(p), n)) ==> plain_wf(p)
             && (p.kind is OneRtt ==> n == b.len()),
-        rfc_unprotect(b, keys, largest) matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h),
+        rfc_unprotect(b, keys, largest) matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h) && (c == FRAME_ENCODING_ERROR || c == PROTOCOL_VIOLATION),
         // A long header within a UDP payload: any packet or drop consumes exactly `packet_end`
         // (RFC 9000 §12.2), and 0-RTT is dropped whatever the keys (RFC 9001 §4.6.2).
         b.len() <= MAX_UDP_PAYLOAD ==> (rfc_header(b, LOCAL_CID_LEN as nat) matches Some(
