@@ -122,7 +122,7 @@ pub open spec fn seen_by(e: TlsCall, n: nat) -> bool {
 
 /// The keys of `k` are in use after `log`. The Initial ones are also when the connection is over (`shut`) and the Handshake packet that
 /// discards them is of the last datagram taken up: it is the packet that ended the connection, and quic keeps them for the close
-/// (docs/areas/cl-tlsens3.md, "Needed of quic").
+/// (row mm-initial-close).
 pub open spec fn in_use(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, k: PacketKind, shut: bool) -> bool {
     !gone(cfg, tp, log, k) || (k is Initial && shut && hs_last(log))
 }
