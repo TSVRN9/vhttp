@@ -303,7 +303,7 @@ proof fn lemma_term_leaf(
     }
 }
 
-proof fn lemma_term_env(
+pub proof fn lemma_term_env(
     w: Side, bd: Body, k: TerminatorKind, f: Operand, ds: Seq<Operand>, d: Place, to: usize, t: Ty, j: usize, l: Leaf, g: Option<GenericArgs>, p: Pt, xs: Seq<EV>, x: Pl, u: LRes, e: EEnv, e1: EEnv,
 )
     requires
@@ -321,7 +321,7 @@ proof fn lemma_term_env(
     if let LRes::Val(m1, io, bs) = u { lemma_set_env(w.m, e, e1, m1, x, bs); }
 }
 
-proof fn lemma_set_env(m: MirCrate, e: EEnv, e1: EEnv, mem: Mem, x: Pl, bs: Seq<AB>)
+pub proof fn lemma_set_env(m: MirCrate, e: EEnv, e1: EEnv, mem: Mem, x: Pl, bs: Seq<AB>)
     requires !e.strict, !e1.strict,
     ensures set(m, e, mem, x, bs) == set(m, e1, mem, x, bs),
 {
@@ -333,7 +333,7 @@ pub open spec fn ended(w: Side, ns: Seq<Node>, y: Mw, b: Bk, p: Pt, ch1: Ch, o: 
     &&& o is Halt ==> (o->Halt_0 matches EOut::Stop(r, io) && io == p.c.io && r is Ub)
 }
 
-proof fn lemma_ended(w: Side, ns: Seq<Node>, y: Mw, b: Bk, p: Pt, ch1: Ch, c1: Cfg, v1: Vw)
+pub proof fn lemma_ended(w: Side, ns: Seq<Node>, y: Mw, b: Bk, p: Pt, ch1: Ch, c1: Cfg, v1: Vw)
     requires took(w, ns, y, b, p, ch1, c1, v1),
     ensures ended(w, ns, y, b, p, ch1, St::Go(c1)),
 {

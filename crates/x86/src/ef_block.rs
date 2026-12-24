@@ -62,7 +62,7 @@ pub trait Reads {
 
     fn copies_x(&self, c: &Dump, t: Ty) -> (r: bool)
         requires self.ok(*c),
-        ensures r ==> crate::ef_take::copies(*c.m, t);
+        ensures r ==> crate::ef_take::copies(*c.m, t) && crate::ef_take::means(*c.m, t);
 
     spec fn sees(&self, c: Dump, w: Side) -> bool;
 
@@ -525,7 +525,12 @@ fn call_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, 
     let (f2, pl) = r?;
     let ghost (gs, gp) = (vs@, pl);
     proof { lemma_svs_ext(a1, a2, gs); lemma_st_in(a1, a2, *st); }
-    let r = end_call(a, c, g, ds, &f2, st, vs, pl, to);
+    // a swap reads and writes values of its type, which `rd` must know to have a meaning
+    let sw = match (to, crate::ef_swap::swaps_at(c, g)) { (Some(k), Some(u)) => if rd.copies_x(c, u) { Some((k, u)) } else { None }, _ => None };
+    let r = match sw {
+        Some((k, u)) => match crate::ef_swap::swap_call(a, c, g, ds, &f2, st, &vs, &pl, k, u) { Some(ws) => Some((ws, false)), None => None },
+        None => end_call(a, c, g, ds, &f2, st, vs, pl, to),
+    };
     proof { lemma_ext_trans(a0, a2, *a); }
     let (ws, die) = r?;
     proof {

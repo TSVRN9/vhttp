@@ -118,6 +118,7 @@ pub mod ef_may;
 pub mod ef_means;
 pub mod ef_path;
 pub mod ef_proj;
+pub mod ef_swap;
 pub mod ef_table;
 pub mod ef_take;
 pub mod ef_put;

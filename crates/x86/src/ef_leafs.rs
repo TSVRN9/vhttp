@@ -67,7 +67,7 @@ verus! {
 
 pub open spec fn scalars(m: MirCrate, vs: Seq<SV>) -> bool { forall|i: int| 0 <= i < vs.len() ==> scalar(m, (#[trigger] vs[i]).ty) }
 
-fn scalars_x(c: &Dump, vs: &Vec<SV>) -> (r: bool)
+pub fn scalars_x(c: &Dump, vs: &Vec<SV>) -> (r: bool)
     requires cx_ok(*c),
     ensures r ==> scalars(*c.m, vs@),
 {
@@ -82,7 +82,7 @@ fn scalars_x(c: &Dump, vs: &Vec<SV>) -> (r: bool)
     true
 }
 
-proof fn lemma_whole_args(m: MirCrate, v: Vw, ns: Seq<Node>, q: Rho, svs: Seq<SV>, xs: Seq<EV>)
+pub proof fn lemma_whole_args(m: MirCrate, v: Vw, ns: Seq<Node>, q: Rho, svs: Seq<SV>, xs: Seq<EV>)
     requires scalars(m, svs), svs_ok(v, ns, q, svs, xs), normals(m, xs),
     ensures whole_args(xs),
 {
