@@ -34,6 +34,8 @@ merge would have given one commit that does not build until the end.)
 | `closes.rs`, `closing*.rs`, `ended.rs` | integration's | older copies of cl-closes; cl-closejoin's landing stands |
 | Token quotes (§8.1.1, §8.1.4) | carried | at `retry_token`, `token_check` (quic p10a.rs) and `initial_ok` (shell theorem.rs), whose definitions integration had |
 | TLS quotes moved to the statement that says them | integration's | every sentence duvetquic quotes in crates/tls is quoted on integration, at its own statements |
+| `dry.rs` (when the server sleeps, every connection was polled dry) | integration's | `flushed` (shell/flushed.rs), at every view between turns and pinned to a step of the run |
+| `master/tie.rs` (25 lemmas from quic's logs to clauses of `packet_allowed`, `frame_ok`) | dropped | nothing called it. What it read off quic is now in `conn_inv` or a step (`credit_ok`, `conn_acks_told`, `pns_ok`, `path_life`); the lift to the shell's lives is cl-live's (docs/master-theorem.md B3, B6, B9, B10), and the file is a start for it: ce9a70c8b:crates/shell/src/master/tie.rs |
 
 ## Bug fixes of duvetquic
 

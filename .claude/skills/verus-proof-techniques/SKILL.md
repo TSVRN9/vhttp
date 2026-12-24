@@ -129,6 +129,13 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 58. **A caller whose lemmas' specs grew pays for relations it only passes on: hide them there.** `quictls::qsg::logrx::lemma_refeed_log` went from 64% of the cap to 149% when a lemma
     beside it gained an ensures; `hide(conn_inv); hide(kp_ok);`, with one `reveal(kp_ok)` inside the `assert .. by` that needs it, gave 66% (dev, seed 0). Hidden without that reveal the
     proof failed at 890%, so look at which precondition fails before undoing a hide.
+59. **A new fact goes into a frame every op already states.** When: a clause must be kept by all of an API's ops (what was received stays as it was; the peer's limits are the
+    fold of its frames). Move: a conjunct of an existing "same" relation (`pns_same`, `judges_kept`, `credits_sent`), not a new `ensures` on forty fns: only the ops that do change it
+    are touched. `quic` cl-duvetjoin: `RecvPns::top` in `pns_same`, `grants` in `judges_kept`.
+60. **A fact per frame in a predicate of its own.** Move: `#[verifier::opaque] frames_timed(fs, ..)`, `frames_retire(fs, ..)` beside the predicate on a packet, never one more conjunct
+    in the one that every sender's proof opens (`ack_ok`). `collect_frames_b` 58%, `add_built_b` 79% in dev (seed 0).
+61. **A clock or a parameter that a builder does not promise to keep shows as an rlimit failure.** `Connection::send_built_b` ran out (106%) and `add_spaces_b` failed until
+    `lemma_tx_levels` ensured `now` and `local_tp` unchanged; then both were back where they were. Before splitting, list the fields the new clause reads and see who keeps them.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
