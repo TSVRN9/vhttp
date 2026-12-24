@@ -1081,7 +1081,8 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
 {
     reveal(life_fine);
     lemma_alone(h, cfg, ls);
-    assert(sent_for(h, cfg, ls, 4)) by {
+    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+    assert(sent_by_life(ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
     }
 }

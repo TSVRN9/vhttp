@@ -55,8 +55,12 @@ pub open spec fn issued_id(h: Seq<Ev>, l: Life, c: Seq<u8>) -> bool {
 /// `c` is an ID of ours the client may still use after `a`: its first choice until the Initial keys go, and the others
 /// until it retires them.
 pub open spec fn in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: Seq<u8>) -> bool {
+    c == l.odcid && !discarded(h, cfg, l, a, PacketKind::Initial) || given_in_use(h, a, c)
+}
+
+/// `c` is an ID we gave the client, in our long headers or a NEW_CONNECTION_ID frame, and it did not retire it.
+pub open spec fn given_in_use(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
     let g = frames_in(h, a);
-    ||| c == l.odcid && !discarded(h, cfg, l, a, PacketKind::Initial)
     ||| times_in(g, SpecFrame::RetireConnectionId(0)) == 0 && exists|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
         0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && !(a[i]->Sent_ps[j].kind is OneRtt)
             && a[i]->Sent_ps[j].scid == c
@@ -68,11 +72,24 @@ pub open spec fn in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: Se
 }
 
 /// `c` names the connection `l` when `h[at]` is received: at the clock read before it, or since if the connection
-/// began after that.
+/// began after that. A connection whose state is gone, though it went in this very turn, has no name.
 pub open spec fn names(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, c: Seq<u8>) -> bool {
-    match until_tick(l, tick_of(h, at)) {
-        Some(a) => in_use(h, cfg, l, a, c),
-        None => tick_of(h, at) < born(l) < at && ours(h, l, l.acts, c),
+    names_first(h, cfg, l, at, c) || names_given(h, l, at, c)
+}
+
+/// `c` is the client's own first choice, which names the connection from its birth until the Initial keys go.
+pub open spec fn names_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, c: Seq<u8>) -> bool {
+    !gone_by(l, at) && c == l.odcid && match until_tick(l, tick_of(h, at)) {
+        Some(a) => !discarded(h, cfg, l, a, PacketKind::Initial),
+        None => tick_of(h, at) < born(l) < at,
+    }
+}
+
+/// `c` is an ID we gave the client before `h[at]`; what the connection gave later named nothing yet.
+pub open spec fn names_given(h: Seq<Ev>, l: Life, at: int, c: Seq<u8>) -> bool {
+    !gone_by(l, at) && match until_tick(l, tick_of(h, at)) {
+        Some(a) => given_in_use(h, a, c),
+        None => tick_of(h, at) < born(l) < at && issued_to(h, acts_before(l, at), c),
     }
 }
 
