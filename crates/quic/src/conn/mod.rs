@@ -54,7 +54,7 @@ use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::conn_view::pns_of;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, told_same};
+use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, retires_other, told_same};
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 use crate::api_spec::evict::*;

@@ -610,6 +610,7 @@ impl Connection {
         assert(self.packet_said(o, p)) by {
             reveal(frames_timed);
             reveal(frames_retire);
+            reveal(retires_other);
         }
         let s = d.packets;
         assert(forall|i: int| 0 <= i < s.len() ==> i == 0 && #[trigger] s[i] == p);

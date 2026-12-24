@@ -2174,6 +2174,7 @@ proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
         super::unfold::lemma_unfold_v_packet_said(n, o, s[0]);
         reveal(crate::api_spec::acks::frames_timed);
         reveal(crate::api_spec::acks::frames_retire);
+        reveal(crate::api_spec::acks::retires_other);
     }
     assert forall|k: PacketKind| crate::conn::pns_built(#[trigger] crate::conn::packets_pns(s, k), o.v_sent(k).next_pn_spec(), n.v_sent(k).next_pn_spec()) by {
         super::unfold::lemma_unfold_v_sent(o, k);

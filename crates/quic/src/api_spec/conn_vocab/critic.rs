@@ -116,6 +116,43 @@ pub proof fn lemma_poll_keeps_cid_frame_rejects(old: SpecConn, new: SpecConn, no
     }
 }
 
+/// A packet retires the connection ID it is sent to, the client's active one of sequence number `s` (RFC 9000 §19.16): refused.
+pub proof fn lemma_poll_retires_own_dcid_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int, j: int, s: u64)
+    requires
+        0 <= i < d.packets.len(),
+        0 <= j < d.packets[i].frames.len(),
+        d.packets[i].frames[j] == SpecFrame::RetireConnectionId(s),
+        crate::cid::peer_has_seq(old.cids.peer_cids.entries(), s),
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        super::unfold::lemma_unfold_v_transmit_ok(old, new, d);
+        super::unfold::lemma_unfold_v_packet_said(new, old, d.packets[i]);
+        assert(new.v_packet_said(old, d.packets[i]));
+        reveal(crate::api_spec::acks::frames_retire);
+    }
+}
+
+/// A 1-RTT packet that retires a connection ID goes to one that is not active (§19.16, §5.1.2): refused.
+pub proof fn lemma_poll_retires_from_retired_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int, j: int)
+    requires
+        0 <= i < d.packets.len(),
+        d.packets[i].kind is OneRtt,
+        0 <= j < d.packets[i].frames.len(),
+        d.packets[i].frames[j] is RetireConnectionId,
+        !crate::cid::peer_has_cid(old.cids.peer_cids.entries(), d.packets[i].dcid),
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        super::unfold::lemma_unfold_v_transmit_ok(old, new, d);
+        super::unfold::lemma_unfold_v_packet_said(new, old, d.packets[i]);
+        assert(new.v_packet_said(old, d.packets[i]));
+        reveal(crate::api_spec::acks::retires_other);
+    }
+}
+
 /// A packet of nothing but an ACK, though no ack-eliciting packet came since the last one (RFC 9000 §13.2.1): refused.
 pub proof fn lemma_poll_lone_ack_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int)
     requires
