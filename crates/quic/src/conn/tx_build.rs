@@ -3012,7 +3012,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
     {
-        broadcast use crate::api_spec::ld_run::group_ld_grew;
 
         let ghost o = *old(self);
         let ghost n0 = now;
