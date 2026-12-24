@@ -23,13 +23,13 @@ use crate::h3_server_api::*;
 use crate::h3s_glue::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_rx::lemma_rx_fits;
-use crate::h3s_rx::{one_rtt_only, refeed_gate};
+use crate::h3s_rx::refeed_gate;
 use crate::header::*;
 use crate::key_phase::KeyPhase;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::*;
-use crate::pipeline::gate_keys;
+use crate::pipeline::{gate_keys, one_rtt_only};
 #[cfg(verus_keep_ghost)]
 use crate::pipeline::rx_keys;
 use crate::protect::*;
@@ -46,7 +46,7 @@ verus! {
 fn open_gen_kp<C: ConnKpApi>(
     conn: &C,
     d: &[u8],
-    keys: &[Option<KeyPair>; 3],
+    keys: &[Option<&KeyPair>; 3],
     kp: &mut Option<KeyPhase>,
     f: &mut u64,
     nn: &KeyPair,
@@ -117,7 +117,7 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
     hide(rfc_open_datagram);
     let z = PacketKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
     let nn = KeyPair { rx: z, tx: z };
-    let gk = gate_keys(keys, false);
+    let gk = gate_keys(&lend_keys(keys), false);
     let largest: [Option<u64>; 3] = [None, None, None];
     let mut kp: Option<KeyPhase> = None;
     let mut f: u64 = 0;
@@ -161,7 +161,7 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
             lemma_h3s_cost_values();
         }
         let ghost c0 = self.conn.view();
-        let rx = open_gen_kp(&self.conn, d, keys, kp, f, nn, now, Tracked(b));
+        let rx = open_gen_kp(&self.conn, d, &lend_keys(keys), kp, f, nn, now, Tracked(b));
         proof {
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }

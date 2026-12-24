@@ -1,0 +1,662 @@
+//! A bad history for each sub-clause of `master.rs` that no other file here refuses (docs/areas/cl-witness.md has the whole map).
+//! Each lemma's premise is the breach alone, so the clause it names is what refuses it.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_refused::rfc_h3_abort;
+#[cfg(verus_keep_ghost)]
+use h3::conn::spec_control::ctrl_preamble;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::conf_limit;
+#[cfg(verus_keep_ghost)]
+use quic::codes::*;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::*;
+#[cfg(verus_keep_ghost)]
+use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use tls::flight::Level;
+
+verus! {
+
+/// What is found by its kind and number has them.
+proof fn lemma_find_names(xs: Seq<Pkt>, k: PacketKind, pn: u64)
+    ensures
+        find_pkt(xs, k, pn) matches Some(y) ==> y.k == k && y.pn == pn,
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        lemma_find_names(xs.drop_last(), k, pn);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// `act_ok`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Something is done for a connection whose state is gone.
+pub proof fn lemma_after_gone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        a.len() > 0 && a.last() is Gone,
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+}
+
+/// The next packet is taken, or one sent, before what the last one acknowledged is counted (RFC 9002 §A.7).
+pub proof fn lemma_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        x is Tick || x is Opened || x is Sent,
+        !settled(h, cfg, l, a) && !ending(h, cfg, l, a),
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+}
+
+/// A turn begins where no clock was read.
+pub proof fn lemma_tick_no_clock_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        !(0 <= at < h.len() && h[at] is Clock),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Tick { at }),
+{
+}
+
+/// TLS is given bytes of a level it has left (RFC 9001 §4.1.3).
+pub proof fn lemma_level_over_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lv: Level, data: Seq<u8>, rand: int)
+    requires
+        level_over(h, cfg, l, a, lv),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Tls { level: lv, data, rand }),
+{
+}
+
+/// TLS takes its secrets from something not drawn, or from the draw that made the server's own keys.
+pub proof fn lemma_tls_undrawn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, level: Level, data: Seq<u8>, rand: int)
+    requires
+        !(0 <= rand < h.len() && h[rand] is Rand) || tick_of(h, rand) == 0,
+    ensures
+        !act_ok(h, cfg, l, a, Act::Tls { level, data, rand }),
+{
+}
+
+/// More of a stream is read than came in order.
+pub proof fn lemma_read_ahead_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, fin: bool)
+    requires
+        n > bytes_in(frames_in(h, a), id).len(),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Read { id, n, fin }),
+{
+}
+
+/// A request is taken for whole that the client did not end (RFC 9114 §4.1).
+pub proof fn lemma_end_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat)
+    requires
+        !ended_at(frames_in(h, a), id, n),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Read { id, n, fin: true }),
+{
+}
+
+/// A stream is read again that was read to its end.
+pub proof fn lemma_read_after_end_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, fin: bool)
+    requires
+        h3_read(a, id).1,
+    ensures
+        !act_ok(h, cfg, l, a, Act::Read { id, n, fin }),
+{
+}
+
+/// One request is answered twice.
+pub proof fn lemma_answered_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        was_replied(a, id),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Reply { id }),
+{
+}
+
+/// A request is answered that is not whole, or is none.
+pub proof fn lemma_reply_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        owed_reply(h, cfg, a, id) is None,
+    ensures
+        !act_ok(h, cfg, l, a, Act::Reply { id }),
+{
+}
+
+/// A packet is counted as acknowledged that the packet last opened does not acknowledge.
+pub proof fn lemma_ack_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        find_pkt(pkts(h, a), k, pn) matches Some(y) ==> fated(h, cfg, l, a, y) != Some(false),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Acked { k, pn }),
+{
+}
+
+/// A packet is declared lost though nothing sent after it was acknowledged, and no probe timeout expired (RFC 9002 §6.1).
+pub proof fn lemma_loss_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        probes(h, a) == 0,
+        find_pkt(pkts(h, a), k, pn) matches Some(x) ==> fated(h, cfg, l, a, x) is None && !overtaken(
+            x,
+            top_named(frames_in(h, a), k),
+            time_of(h, a),
+            loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
+        ),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+{
+}
+
+/// A packet acknowledged already is declared lost.
+pub proof fn lemma_loss_of_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        is_acked(a, k, pn),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+{
+    lemma_find_names(pkts(h, a), k, pn);
+}
+
+/// One acknowledgement opens the window twice (RFC 9002 §7.3).
+pub proof fn lemma_counted_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool)
+    requires
+        is_counted(a, k, pn),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Counted { k, pn, grow }),
+{
+    lemma_find_names(pkts(h, a), k, pn);
+}
+
+/// A loss opens the window.
+pub proof fn lemma_loss_grows_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        !is_acked(a, k, pn),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Counted { k, pn, grow: true }),
+{
+}
+
+/// The server forgets an address that is validated, or the one in use, or one it has room for: what it sent there no longer counts.
+pub proof fn lemma_forgets_address_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        validated(h, a, to) || to == current_path(h, cfg, l, a) || addrs(h, a).len() < quic::path::MAX_PATHS,
+    ensures
+        !act_ok(h, cfg, l, a, Act::Dropped { to }),
+{
+}
+
+/// Persistent congestion is declared with none (RFC 9002 §7.6).
+pub proof fn lemma_persist_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        forall|i: int, j: int| !#[trigger] persistent_loss(h, cfg, l, a, to, i, j),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Persist { to }),
+{
+}
+
+/// A datagram without a reset token the client gave ends the connection (RFC 9000 §10.3.1).
+pub proof fn lemma_reset_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        forall|to: Addr| !#[trigger] is_reset_to(h, a, ev_data(h[at]), to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Reset { at }),
+{
+}
+
+/// The state goes while the connection lives: no end, no idle timeout, a path left, and a handshake that is done.
+pub proof fn lemma_gone_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        end_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        !spent(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Gone { at }),
+{
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// `sent_allowed`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// A datagram of no packet.
+pub proof fn lemma_no_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        ps.len() == 0,
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// A datagram rests on something that comes after it.
+pub proof fn lemma_rests_on_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
+    requires
+        0 <= i < a.len(),
+        !before(a[i], at),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// A datagram is larger than the client takes (RFC 9000 §18.2, max_udp_payload_size).
+pub proof fn lemma_too_large_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        ev_data(h[at]).len() > their_tp(tls(h, cfg, l, a).1).max_udp_payload_size,
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// An Initial packet that elicits an acknowledgement goes out in a small datagram (RFC 9000 §14.1).
+pub proof fn lemma_small_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
+    requires
+        0 <= i < ps.len() && ps[i].kind is Initial && eliciting(ps[i].frames),
+        ev_data(h[at]).len() < MIN_INITIAL_DATAGRAM,
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// A datagram goes to an address that nothing taken up came from.
+pub proof fn lemma_to_a_stranger_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> ev_peer(h[b]) != ev_peer(h[at])) && (a[i] is Refused ==> ev_peer(h[a[i]->Refused_at]) != ev_peer(h[at])),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// More than probes goes to an address that is not the path in use (RFC 9000 §9.3).
+pub proof fn lemma_off_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
+    requires
+        ev_peer(h[at]) != current_path(h, cfg, l, a),
+        0 <= i < ps.len() && !probing(ps[i].frames),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// A datagram goes past the congestion window, with no probe due (RFC 9002 §7).
+pub proof fn lemma_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
+    requires
+        0 <= i < ps.len() && pkt_of(ev_now(h[at]), ev_peer(h[at]), ps[i]).counts,
+        probes(h, a) == 0,
+        flight_bytes(h, cfg, l, a, ev_peer(h[at])) + ps_flight(ps) > cc(h, a, ev_peer(h[at])).cwnd,
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// A lost packet is hidden: more is sent before the window heard of it (RFC 9002 §7.3.2).
+pub proof fn lemma_loss_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
+    requires
+        0 <= i < ps.len() && pkt_of(ev_now(h[at]), ev_peer(h[at]), ps[i]).counts,
+        probes(h, a) == 0,
+        !losses_counted(h, cfg, l, a),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// A client that closed is answered with a second close (RFC 9000 §10.2.2).
+pub proof fn lemma_drains_aloud_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        closed_by_them(h, a) && closed_by_us(h, a) is Some,
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// Anything is sent after a Stateless Reset came (RFC 9000 §10.3.1), or over the limit of the keys.
+pub proof fn lemma_after_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        was_reset(a) || spent(h, cfg, l, a),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
+/// The Source Connection ID of a long header was not drawn.
+pub proof fn lemma_id_undrawn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
+    requires
+        0 <= i < ps.len() && !(ps[i].kind is OneRtt),
+        !was_drawn(h, at, Use::Id, ps[i].scid),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+    assert(!fresh_ok(h, cfg, l, at, ps[i]));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// `packet_allowed`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// A packet is protected with keys that are to be discarded (RFC 9001 §4.9).
+pub proof fn lemma_discarded_keys_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        discarded(h, cfg, l, a, ps[j].kind),
+    ensures
+        !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+{
+}
+
+/// Our key phase runs ahead: two updates with no acknowledgement between (RFC 9001 §6.1), or one before the handshake is complete.
+pub proof fn lemma_keys_ahead_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        ps[j].kind is OneRtt,
+        ps[j].kind is OneRtt ==> gens[j] > (if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) }),
+        !hs_complete(h, cfg, l, a) || !gen_acked(h, a, if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) }),
+        forall|at: int, off: nat, seen: nat| !#[trigger] authentic(h, cfg, l, a, at, off, seen, gens[j]),
+    ensures
+        !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+{
+}
+
+/// Or falls back to old keys.
+pub proof fn lemma_keys_behind_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        ps[j].kind is OneRtt,
+        gens[j] < gen_sent(a),
+    ensures
+        !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+{
+}
+
+/// One key protects more packets than AES-GCM bears (RFC 9001 §6.6).
+pub proof fn lemma_past_confidentiality_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        sealed(a, ps[j].kind, gens[j]) >= conf_limit(),
+    ensures
+        !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+{
+}
+
+/// Two packets of one datagram go to two connection IDs (RFC 9000 §12.2).
+pub proof fn lemma_two_ids_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
+    requires
+        0 <= i < j && ps[i].dcid != ps[j].dcid,
+    ensures
+        !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+{
+}
+
+/// The handshake goes out from an ID that our transport parameters do not name (RFC 9000 §7.3).
+pub proof fn lemma_params_other_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        !(ps[j].kind is OneRtt) && !tp_ok(h, cfg, l, ps[j].scid),
+    ensures
+        !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+{
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// `frame_ok`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The control stream is ended (RFC 9114 §6.2.1).
+pub proof fn lemma_control_ended_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, offset: u64, data: Seq<u8>)
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Stream { stream_id: 3, offset, data, fin: true }),
+{
+}
+
+/// A response is ended before its last byte.
+pub proof fn lemma_ended_short_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, offset: u64, data: Seq<u8>)
+    requires
+        offset + data.len() < l.out[stream_id].len(),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Stream { stream_id, offset, data, fin: true }),
+{
+}
+
+/// The streams together go past what the client allows the connection (RFC 9000 §4.1).
+pub proof fn lemma_past_all_credit_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, offset: u64, data: Seq<u8>, fin: bool)
+    requires
+        high_all(s.push(Fr { k, pn, now: 0, peer: arbitrary(), f: SpecFrame::Stream { stream_id, offset, data, fin } })) > may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Stream { stream_id, offset, data, fin }),
+{
+}
+
+/// A stream of ours is opened past the client's limit (RFC 9000 §4.6).
+pub proof fn lemma_past_streams_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, offset: u64, data: Seq<u8>, fin: bool)
+    requires
+        stream_id % 4 == 3,
+        stream_id / 4 >= max_streams(frames_in(h, a), false, their_tp(tls(h, cfg, l, a).1).initial_max_streams_uni),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Stream { stream_id, offset, data, fin }),
+{
+}
+
+/// The GOAWAY goes out though nobody asked the server to stop.
+pub proof fn lemma_goaway_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, offset: u64, data: Seq<u8>, fin: bool)
+    requires
+        offset + data.len() > ctrl_preamble().len(),
+        last_tick(a) matches Some(t) ==> !stopped(h, t),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Stream { stream_id: 3, offset, data, fin }),
+{
+}
+
+/// A reset lies about the final size (RFC 9000 §4.5).
+pub proof fn lemma_final_size_wrong_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64, final_size: u64)
+    requires
+        final_size != high(s, stream_id),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id, error_code, final_size }),
+{
+}
+
+/// A response is given up with no reason: no error in the request, no stop, and room for it.
+pub proof fn lemma_reset_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64, final_size: u64)
+    requires
+        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code }) == 0,
+        !rfc_h3_abort(h3_seen(h, l, a), stream_id, h3_read(a, stream_id).1, error_code),
+        !reset_by(frames_in(h, a), stream_id),
+        was_replied(a, stream_id) || !over_their_limit(h, cfg, l, a, stream_id),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id, error_code, final_size }),
+{
+}
+
+/// A request is refused before it is answered, with no reason.
+pub proof fn lemma_stop_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64)
+    requires
+        !answered(h, cfg, l, a, stream_id),
+        !rfc_h3_abort(h3_seen(h, l, a), stream_id, h3_read(a, stream_id).1, error_code),
+        was_replied(a, stream_id) || !over_their_limit(h, cfg, l, a, stream_id),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::StopSending { stream_id, error_code }),
+{
+}
+
+/// The control stream of the client, or its QPACK streams, are stopped (RFC 9114 §6.2.1).
+pub proof fn lemma_stop_of_control_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64)
+    requires
+        stream_id % 4 != 0,
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::StopSending { stream_id, error_code }),
+{
+}
+
+/// Credit is taken back: for the connection (RFC 9000 §4.1),
+pub proof fn lemma_credit_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, m: u64)
+    requires
+        m < max_data(s, cfg.params@.initial_max_data),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::MaxData(m)),
+{
+}
+
+/// for a stream,
+pub proof fn lemma_stream_credit_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, max: u64)
+    requires
+        max < max_stream_data(s, stream_id, 0),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::MaxStreamData { stream_id, max }),
+{
+}
+
+/// or for streams (§4.6).
+pub proof fn lemma_streams_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, max: u64)
+    requires
+        max < max_streams(s, true, cfg.params@.initial_max_streams_bidi),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::MaxStreams { bidi: true, max }),
+{
+}
+
+/// The server says it is held back by a limit that is not the client's.
+pub proof fn lemma_blocked_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, m: u64)
+    requires
+        m != may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::DataBlocked(m)),
+{
+}
+
+/// Or that it would open a bidirectional stream, which HTTP/3 has none of (RFC 9114 §6.1).
+pub proof fn lemma_blocked_bidi_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, max: u64)
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::StreamsBlocked { bidi: true, max }),
+{
+}
+
+/// More connection IDs are given than the client keeps (RFC 9000 §5.1.1).
+pub proof fn lemma_too_many_ids_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, seq: u64, retire_prior_to: u64, cid: Seq<u8>, reset_token: Seq<u8>)
+    requires
+        our_seqs(s, frames_in(h, a)).insert(seq).len() > their_tp(tls(h, cfg, l, a).1).active_connection_id_limit,
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token }),
+{
+}
+
+/// An ID is retired that the client never gave (RFC 9000 §19.16).
+pub proof fn lemma_retires_unknown_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, q: u64)
+    requires
+        q != 0 && !told_to_retire(frames_in(h, a), q),
+        forall|i: int| 0 <= i < frames_in(h, a).len() ==> ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId { seq, .. } ==> seq != q),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::RetireConnectionId(q)),
+{
+}
+
+/// A challenge is sent again as it was (RFC 9000 §8.2.1).
+pub proof fn lemma_challenge_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, x: Seq<u8>)
+    requires
+        times_in(s, SpecFrame::PathChallenge(x)) > 0,
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::PathChallenge(x)),
+{
+}
+
+/// A response comes with no challenge left for it (RFC 9000 §8.2.2).
+pub proof fn lemma_response_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, x: Seq<u8>)
+    requires
+        times_at(s, SpecFrame::PathResponse(x), to) >= times_at(frames_in(h, a), SpecFrame::PathChallenge(x), to),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::PathResponse(x)),
+{
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// `close_ok`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// An application's error is told in the clear, before the client has 1-RTT keys (RFC 9000 §10.2.3).
+pub proof fn lemma_app_close_in_clear_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, c: u64)
+    requires
+        !(k is OneRtt),
+    ensures
+        !close_ok(h, cfg, l, a, k, true, c),
+{
+}
+
+/// A second close gives another reason than the first (RFC 9000 §10.2).
+pub proof fn lemma_close_changes_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, c: u64, d: u64)
+    requires
+        closed_by_us(h, a) == Some((false, d)),
+        d != c && d != APPLICATION_ERROR,
+        k is OneRtt,
+    ensures
+        !close_ok(h, cfg, l, a, k, false, c),
+{
+}
+
+/// A violation is closed for with the code of another (RFC 9000 §11).
+pub proof fn lemma_close_misnamed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, c: u64)
+    requires
+        k is OneRtt && must_close(h, cfg, l, a) && !closed_by_them(h, a),
+        !broken(h, cfg, l, a, false, c),
+    ensures
+        !close_ok(h, cfg, l, a, k, false, c),
+{
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// `life_ok`, `accounts` and `received_ok`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The server sleeps while anything is owed, whatever it is.
+pub proof fn lemma_sleeps_on_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        owes(h, cfg, l, a, until, d),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+}
+
+/// Two connections that live have one ID in use: the client of one is heard as the other's.
+pub proof fn lemma_id_shared_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, k: int, c: Seq<u8>)
+    requires
+        0 <= j < k < ls.len(),
+        !(ls[j].acts.last() is Gone) && !(ls[k].acts.last() is Gone),
+        in_use(h, cfg, ls[j], ls[j].acts, c) && in_use(h, cfg, ls[k], ls[k].acts, c),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    assert(!ids_apart(h, cfg, ls[j], ls[k]));
+}
+
+/// One datagram is taken by two connections, or sent by two.
+pub proof fn lemma_owned_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, k: int, i: int, m: int, at: int)
+    requires
+        0 <= j < ls.len() && 0 <= k < ls.len() && j != k,
+        0 <= i < ls[j].acts.len() && 0 <= m < ls[k].acts.len(),
+        takes(ls[j].acts[i], at) && takes(ls[k].acts[m], at),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+}
+
+/// The client's Stateless Reset, in a datagram no packet of which opened, is passed over (RFC 9000 §10.3.1).
+pub proof fn lemma_reset_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) && !ending(h, cfg, l, b),
+        forall|i: int| 0 <= i < b.len() ==> !((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at),
+    ensures
+        !reset_seen(h, cfg, l, a, b, at),
+{
+}
+
+/// The server starts again in the middle of its history.
+pub proof fn lemma_starts_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        0 < at < h.len() && h[at] is Start,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(!clock_ok(h, at));
+}
+
+} // verus!

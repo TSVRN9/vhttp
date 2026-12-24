@@ -30,6 +30,8 @@ use quic::pn::pn_len_ok;
 #[cfg(verus_keep_ghost)]
 use quic::protect::{protect_ok, rfc_protect_g};
 #[cfg(verus_keep_ghost)]
+use quic::tp::rfc_transport_params;
+#[cfg(verus_keep_ghost)]
 use quic::stateless::rfc_reset_token;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
@@ -155,8 +157,8 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
             //# As a trivial example, this means the same connection ID
             //# MUST NOT be issued more than once on the same connection.
-            // nor is it number 0, the one our long headers carry
-            &&& !our_id(h, a, 0, cid)
+            // nor is it number 0, the one our long headers carry (those of this datagram too: our transport parameters name it)
+            &&& !our_id(h, a, 0, cid) && !(rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_source_connection_id == Some(cid))
             &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
         },
         // an ID the client gave, or told us to retire (the frame that gave it may be lost: RFC 9000 §19.15)
@@ -545,6 +547,11 @@ pub open spec fn drawn_at(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>, q: int, o: in
 /// `x` was drawn by the operating system's random source for use `u`, before `h[at]`.
 pub open spec fn was_drawn(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>) -> bool {
     exists|q: int, o: int| #[trigger] drawn_at(h, at, u, x, q, o)
+}
+
+/// The same, by the draw of the turn that `h[at]` is in.
+pub open spec fn drawn_now(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>) -> bool {
+    exists|q: int, o: int| #[trigger] drawn_at(h, at, u, x, q, o) && tick_of(h, q) == tick_of(h, at)
 }
 
 pub open spec fn ev_rand(e: Ev) -> Seq<u8> {
