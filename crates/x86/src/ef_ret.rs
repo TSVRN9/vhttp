@@ -282,8 +282,14 @@ pub open spec fn slot_back(s: Site, u2: Fun, ns: Seq<Node>, q: Rho, k: Slot) -> 
     (s.m.stk@.contains(k) && k.t < s.a.ns@.len()) || exists|i: int| #[trigger] in_area(s, u2, ns, q, i, k.n, k.t, q.vars[V_RSP as int] - k.off)
 }
 
-/// A write of what is there.
-pub open spec fn wr_back(s: Site, u2: Fun, ns: Seq<Node>, q: Rho, w: Wr) -> bool { exists|i: int| #[trigger] in_area(s, u2, ns, q, i, w.n, w.t, val(ns, q, w.at) as int) }
+/// A write of what is there: a part of the result, or what the caller had written.
+pub open spec fn wr_back(s: Site, u2: Fun, ns: Seq<Node>, q: Rho, w: Wr) -> bool {
+    (exists|i: int| #[trigger] in_area(s, u2, ns, q, i, w.n, w.t, val(ns, q, w.at) as int)) || exists|i: int| #[trigger] is_kept(s, ns, q, i, w)
+}
+
+pub open spec fn is_kept(s: Site, ns: Seq<Node>, q: Rho, i: int, w: Wr) -> bool {
+    0 <= i < s.kept@.len() && w.n == s.kept@[i].n && w.t == s.kept@[i].t && w.t < s.a.ns@.len() && val(ns, q, w.at) == wrap(q.vars[V_GPR + 7] + s.kept@[i].off)
+}
 
 /// The site's activation `i` after the return: the last goes on at the site's block.
 pub open spec fn fr_on(s: Site, i: int) -> SFr { if i == s.st.frs@.len() - 1 { SFr { bb: s.next, ..s.st.frs@[i] } } else { s.st.frs@[i] } }
@@ -446,8 +452,13 @@ proof fn lemma_takes(t: Tab, a: Act, y: Rets, ex: Seq<u64>, q: Rho)
     assert forall|j: int| 0 <= j < y.r.m.log@.len() implies wr_back(c, u2, rn, q, #[trigger] y.r.m.log@[j]) by {
         let w = y.r.m.log@[j];
         assert(wr_back(c, u2, rn, q0, w));
-        let i = choose|i: int| #[trigger] in_area(c, u2, rn, q0, i, w.n, w.t, val(rn, q0, w.at) as int);
-        assert(in_area(c, u2, rn, q, i, w.n, w.t, val(rn, q, w.at) as int));
+        if exists|i: int| #[trigger] is_kept(c, rn, q0, i, w) {
+            let i = choose|i: int| #[trigger] is_kept(c, rn, q0, i, w);
+            assert(is_kept(c, rn, q, i, w));
+        } else {
+            let i = choose|i: int| #[trigger] in_area(c, u2, rn, q0, i, w.n, w.t, val(rn, q0, w.at) as int);
+            assert(in_area(c, u2, rn, q, i, w.n, w.t, val(rn, q, w.at) as int));
+        }
     }
 }
 
@@ -472,7 +483,7 @@ proof fn lemma_area_word(t: Tab, a: Act, y: Rets, s: MState, q: Rho, i: int, n: 
 }
 
 /// Bytes written over themselves.
-proof fn lemma_put_self(m: Map<u64, u8>, a: u64, n: nat)
+pub proof fn lemma_put_self(m: Map<u64, u8>, a: u64, n: nat)
     requires forall|k: int| 0 <= k < n ==> m.dom().contains(#[trigger] wrap(a + k)),
     ensures put_bytes(m, a, n, le_bytes(m, a, n)) == m,
     decreases n,
@@ -493,16 +504,32 @@ proof fn lemma_wr_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, w: Wr)
     requires
         takes_t(t, a, y), act_ok(t, a), to_q(t, a, ex_of(t.funs[site(t, a).to as int].res@, s, tv(t, a, site(t, a).area)), q), q.mem == s.mem,
         forall|x: u64| #[trigger] lent(t, a, x) ==> s.mem.dom().contains(x), t.funs[site(t, a).to as int].area matches Some(z) ==> tv(t, a, site(t, a).area) + z <= u64::MAX,
-        wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, w),
+        wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, w), act_mem(t, a, s.mem), given_in(t, a, s),
     ensures put_bytes(s.mem, val(y.r.a.ns@, q, w.at), w.n as nat, val(y.r.a.ns@, q, w.t) as nat) == s.mem,
 {
     let (rn, c, u2) = (y.r.a.ns@, site(t, a), t.funs[site(t, a).to as int]);
     let p = val(rn, q, w.at);
+    if exists|i: int| #[trigger] is_kept(c, rn, q, i, w) {
+        let i = choose|i: int| #[trigger] is_kept(c, rn, q, i, w);
+        let k = c.kept@[i];
+        assert(kept_apart(t, a, k)) by { reveal(act_ok); }
+        assert(kept_held(t, a, s.mem, k)) by { reveal(act_mem); }
+        assert(q.vars[V_GPR + 7] == a.vs[V_GPR + 7]);
+        lemma_terms(t, a, y, ex_of(u2.res@, s, tv(t, a, c.area)), q);
+        assert forall|d: int| 0 <= d < w.n implies s.mem.dom().contains(#[trigger] wrap(p + d)) by { assert(wrap(p + d) == a.vs[V_GPR + 7] + k.off + d); }
+        lemma_put_self(s.mem, p, w.n as nat);
+        return;
+    }
     let i = choose|i: int| #[trigger] in_area(c, u2, rn, q, i, w.n, w.t, p as int);
     lemma_area_word(t, a, y, s, q, i, w.n, w.t, p as int);
     lemma_terms(t, a, y, ex_of(u2.res@, s, tv(t, a, c.area)), q);
     assert forall|k: int| 0 <= k < w.n implies s.mem.dom().contains(#[trigger] wrap(p + k)) by { assert(wrap(p + k) == p + k); assert(lent(t, a, wrap(p + k))); }
     lemma_put_self(s.mem, p, w.n as nat);
+}
+
+/// The area that `a` was given is mapped.
+pub open spec fn given_in(t: Tab, a: Act, s: MState) -> bool {
+    fun(t, a).area matches Some(z) ==> forall|x: u64| a.vs[V_GPR + 7] <= x < a.vs[V_GPR + 7] + z ==> #[trigger] s.mem.dom().contains(x)
 }
 
 /// The writes that the cut begins with change nothing.
@@ -511,7 +538,7 @@ proof fn lemma_log_self(t: Tab, a: Act, y: Rets, s: MState, q: Rho, log: Seq<Wr>
     requires
         takes_t(t, a, y), act_ok(t, a), to_q(t, a, ex_of(t.funs[site(t, a).to as int].res@, s, tv(t, a, site(t, a).area)), q), q.mem == s.mem,
         forall|x: u64| #[trigger] lent(t, a, x) ==> s.mem.dom().contains(x), t.funs[site(t, a).to as int].area matches Some(z) ==> tv(t, a, site(t, a).area) + z <= u64::MAX,
-        forall|j: int| 0 <= j < log.len() ==> wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, #[trigger] log[j]),
+        forall|j: int| 0 <= j < log.len() ==> wr_back(site(t, a), t.funs[site(t, a).to as int], y.r.a.ns@, q, #[trigger] log[j]), act_mem(t, a, s.mem), given_in(t, a, s),
     ensures lmem(y.r.a.ns@, q, log) == s.mem,
     decreases log.len(),
 {
@@ -559,6 +586,7 @@ proof fn lemma_mac_to(t: Tab, we: We, w: Side, f: nat, b: Bk, v1: Vw, acts: Seq<
     crate::ef_cut::lemma_at_hand(t, we, c.f as int, lay, b2.s0);
     assert(lmem(rn, q, y.r.m.log@) == u.mem) by {
         lemma_lent_to(t, we, f, b, v1, acts, stk, u);
+        lemma_given_to(t, we, f, b, v1, acts, stk, u);
         lemma_log_self(t, a, y, u, q, y.r.m.log@);
     }
     assert(mem_now(rn, q, lay, b2.s0, y.r.m.log@, u));
@@ -569,6 +597,21 @@ proof fn lemma_mac_to(t: Tab, we: We, w: Side, f: nat, b: Bk, v1: Vw, acts: Seq<
         }
     }
     assert(mrel(rn, q, lay, b2.s0, y.r.m, u));
+}
+
+/// The caller's own area is of the stack.
+proof fn lemma_given_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
+    requires gone(t, we, f, b, v1, acts, stk, s),
+    ensures given_in(t, acts.last(), s),
+{
+    lemma_last_ok(t, we, f, b, v1, acts, stk, s);
+    let a = acts.last();
+    reveal(stands);
+    assert forall|x: u64| (fun(t, a).area matches Some(z) && a.vs[V_GPR + 7] <= x < a.vs[V_GPR + 7] + z) implies #[trigger] s.mem.dom().contains(x) by {
+        assert(a.given.contains(x));
+        assert(on_stack(we, x));
+        assert(b.s0.wr.contains(x));
+    }
 }
 
 /// The bytes lent are of the stack.
@@ -1106,7 +1149,7 @@ proof fn lemma_ex(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fac
     assert forall|i: int| 0 <= i < cs.len() implies part_is(u2.res@[i], ex[16 + i], #[trigger] cs[i], ns, b.q) by {
         let r = u2.res@[i];
         assert(part_at(r, p.s.gpr, lmem(ns, b.q, m.log@), b.q.vars[V_GPR + 7]) == part_at(r, p.s.gpr, p.s.mem, ar)) by {
-            if let Rl::Area(o) = r.at { lemma_area_bytes(t, we, f, ns, b, m, p.s, o as int, r.n as nat); }
+            if let Rl::Area(o) = r.at { crate::ef_call::lemma_area_bytes(t, we, f, ns, b, m, p.s, o as int, r.n as nat); }
         }
     }
     assert forall|i: int| 0 <= i < u2.res@.len() implies part_held(#[trigger] u2.res@[i], ex[16 + i], ex) by { lemma_part_held(u2.res@, p.s, ar, i); }
@@ -1127,23 +1170,6 @@ proof fn lemma_part_held(res: Seq<Rp>, s: MState, ar: u64, i: int)
             Rl::Area(o) => { crate::xops::lemma_le_bound(s.mem, wrap(ar + o), r.n as nat); },
         }
     }
-}
-
-/// The bytes of the area are where the callee's writes put them.
-proof fn lemma_area_bytes(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, m: MS, s: MState, o: int, n: nat)
-    requires
-        begun(t, we, f, b), mem_now(ns, b.q, b.lay, b.s0, m.log@, s), t.funs[f as int].area matches Some(z) && 0 <= o && o + n <= z,
-    ensures le_bytes(lmem(ns, b.q, m.log@), wrap(b.q.vars[V_GPR + 7] + o), n) == le_bytes(s.mem, wrap(b.q.vars[V_GPR + 7] + o), n),
-{
-    assert(footing(t, we, f, b)) by { reveal(begun); }
-    reveal(stands);
-    let p = wrap(b.q.vars[V_GPR + 7] + o);
-    assert forall|k: int| 0 <= k < n implies lmem(ns, b.q, m.log@)[#[trigger] wrap(p + k)] == s.mem[wrap(p + k)] by {
-        let x = wrap(p + k);
-        assert(x == b.q.vars[V_GPR + 7] + o + k);
-        assert(b.lent.contains(x));
-    }
-    crate::mem_run::lemma_le_same(lmem(ns, b.q, m.log@), s.mem, p, n);
 }
 
 /// The place of the result, over the cut's arena.

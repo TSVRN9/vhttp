@@ -304,6 +304,20 @@ impl Tr<'_> {
 fn pk_terms(p: &PK, v: &mut Vec<usize>) { match p { PK::Word(t) => v.push(*t), PK::Own { off, .. } => v.push(*off) } }
 fn pl_terms(p: &SPl, v: &mut Vec<usize>) { pk_terms(&p.p, v); if let Some(d) = &p.meta { pk_terms(d, v); } }
 
+/// What the machine has written to the function's own area, but to the `k` bytes from `e` on: of each byte the last write.
+fn in_area(a: &Arena, m: &MS, u: &Fun, on: Option<(u64, u64)>) -> Vec<Slot> {
+    let mut kept: Vec<Slot> = vec![];
+    if let (Some(z), false) = (u.area, u.sees) {
+        for w in m.log.iter().rev() {
+            let Some(o) = x86::ef_match::past(a, w.at, V_GPR + 7) else { continue };
+            let n = w.n as u64;
+            let past = |o2: u64, n2: u64| o + n <= o2 || o2 + n2 <= o;
+            if o < z && n <= z - o && on.is_none_or(|(e, k)| past(e, k)) && kept.iter().all(|k| past(k.off, k.n as u64)) { kept.push(Slot { off: o, n: w.n, t: w.t }); }
+        }
+    }
+    kept
+}
+
 /// The site for a call at the node `h`, of a function that is `area` bytes of the caller's memory for its result.
 pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let (st, m) = (&h.st, &h.m);
@@ -336,11 +350,15 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     // the slots of the caller's frame that the callee has nothing to do with
     let lent = u2.area.and_then(|k| x86::ef_match::past(&h.a, m.g[7], V_RSP).map(|o| (0u64.wrapping_sub(o), k)));
     let slots: Vec<&Slot> = m.stk.iter().filter(|s| x86::ef_enter::inside_x(u, d, s.off, s.n as u64) && lent.is_none_or(|(o, k)| s.off - s.n as u64 >= o || s.off <= o - k)).collect();
+    // what it wrote to its own area, but where it lends that on: of each byte the last write
+    let on = u2.area.and_then(|k| x86::ef_match::past(&h.a, m.g[7], V_GPR + 7).map(|e| (e, k)));
+    let kept = in_area(&h.a, m, u, on);
     // all terms, those that others are made of first
     let mut ts: Vec<usize> = vec![];
     for r in [3, 5, 12, 13, 14, 15] { ts.push(m.g[r]); }
     if u2.area.is_some() { ts.push(m.g[7]); }
     for s in &slots { ts.push(s.t); }
+    for s in &kept { ts.push(s.t); }
     for f in &st.frs[..n] { for l in &f.locs { if let LK::Pub(t) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
     for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
     pl_terms(&dest, &mut ts);
@@ -355,6 +373,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let g: Vec<usize> = (0..16).map(|r| match r { 4 => sp, 3 | 5 | 12.. => t.term(m.g[r]), _ => zero }).collect();
     let pk = |t: &mut Tr, p: &PK| match p { PK::Word(x) => PK::Word(t.term(*x)), PK::Own { ob: o, off } => PK::Own { ob: ob(*o), off: t.term(*off) } };
     let pl = |t: &mut Tr, p: &SPl| { let q = pk(t, &p.p); let meta = p.meta.as_ref().map(|d| pk(t, d)); SPl { p: q, meta, ty: p.ty, var: p.var } };
+    let kept = kept.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
     let stk = slots.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
     let frs = st.frs[..n].iter().map(|f| SFr {
         inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
@@ -368,7 +387,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let facts = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
-    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next })
+    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next, kept })
 }
 
 // ---- the runtime ----
@@ -412,6 +431,8 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     let slots: Vec<&Slot> = m.stk.iter().filter(|s| x86::ef_enter::inside_x(u, k, s.off, s.n as u64)).collect();
     let mut ts: Vec<usize> = m.g.clone();
     ts.extend(slots.iter().map(|s| s.t));
+    let kept = in_area(&h.a, m, u, None);
+    ts.extend(kept.iter().map(|s| s.t));
     for f in &st.frs { for l in &f.locs { if let LK::Pub(t) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
     for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
     pl_terms(&c.d, &mut ts);
@@ -437,6 +458,11 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
     } }).collect() }).collect();
     let d1 = pl(&mut t, &c.d);
+    let rdi = var(&mut t.b, V_GPR + 7);
+    let log: Vec<Wr> = kept.iter().map(|s| {
+        let o = konst(&mut t.b, s.off);
+        Wr { at: if s.off == 0 { rdi } else { intern(&mut t.b, Node::Bin(Op::Add, rdi, o)) }, n: s.n, t: t.term(s.t) }
+    }).collect();
     let facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
@@ -444,11 +470,11 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     let copy = |s: &SSt| x86::ef_end::st_copy(s);
     let mut stk0: Vec<Slot> = stk.iter().map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect();
     if !tail { stk0.push(Slot { off: k, n: 8, t: ret }); }
-    let c0 = Stop { f: h.f, a: Arena { ns: t.b.ns.clone() }, facts: facts.clone(), m: MS { g: g.clone(), fl, stk: stk0, pc: m.pc, log: vec![], x: vec![], hs: m.hs.clone() }, st: copy(&s), nv };
+    let c0 = Stop { f: h.f, a: Arena { ns: t.b.ns.clone() }, facts: facts.clone(), m: MS { g: g.clone(), fl, stk: stk0, pc: m.pc, log: log.clone(), x: vec![], hs: m.hs.clone() }, st: copy(&s), nv };
     // after the return: nine registers are new, rax the first
     let mut a = t.b;
     let g1: Vec<usize> = (0..16).map(|r| match r { 0..=2 => var(&mut a, V_CUT + nv + r), 6..=11 => var(&mut a, V_CUT + nv + r - 3), 4 => s1, _ => g[r] }).collect();
-    let m1 = |g: Vec<usize>| MS { g, fl, stk: stk.iter().map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect(), pc, log: vec![], x: vec![], hs: m.hs.clone() };
+    let m1 = |g: Vec<usize>| MS { g, fl, stk: stk.iter().map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect(), pc, log: log.clone(), x: vec![], hs: m.hs.clone() };
     let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let ids: Vec<usize> = (0..nv + 9).map(|k| var(&mut a, V_CUT + k)).collect();
     let mut a2 = Arena { ns: a.ns.clone() };

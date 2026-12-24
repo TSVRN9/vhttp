@@ -1,6 +1,7 @@
 //! **The check of a call** (docs/x86/calls.md §2.4): `ef_call::calls` decided for a node of a piece, which is at the callee's first instruction, with MIR's activation for it on top. It
 //! may refuse a node that is at a call.
 use crate::ef_act::*;
+use crate::ef_area::*;
 use crate::ef_arrive::*;
 use crate::ef_call::*;
 use crate::ef_cut::*;
@@ -117,6 +118,43 @@ fn area_clear_x(s: &Site, o: u64, k: u64) -> (r: bool)
     true
 }
 
+fn kept_sizes_x(u: &Fun, u2: &Fun, s: &Site, x: &Ent) -> (r: bool)
+    ensures r ==> kept_sizes(*u, *u2, *s, *x),
+{
+    let mut j: usize = 0;
+    while j < s.kept.len()
+        invariant j <= s.kept@.len(), forall|i: int| 0 <= i < j ==> kept_size(*u, *u2, *x, #[trigger] s.kept@[i]),
+        decreases s.kept@.len() - j,
+    {
+        let k = &s.kept[j];
+        let n = k.n as u64;
+        let z = match u.area { Some(z) => z, None => return false };
+        if !(k.n == 1 || k.n == 2 || k.n == 4 || k.n == 8) || u.sees || k.off > z || n > z - k.off { return false; }
+        if let (Some(m), Place::Lent(e)) = (u2.area, &x.ar) { if !((*e <= k.off && m <= k.off - *e) || k.off + n <= *e) { return false; } }
+        j += 1;
+    }
+    true
+}
+
+pub open spec fn kepts_is(s: Site, s1: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, m: MS) -> bool { forall|j: int| 0 <= j < s.kept@.len() ==> kept_is(s.a.ns@, #[trigger] s.kept@[j], s1, ns, fs, m) }
+
+fn kepts_x(s: &Site, s1: &Vec<usize>, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: bool)
+    requires jn_ok(s.a, s1@, a0, *old(a), fs@), entry_ids(a0.ns@, bs@), log_in(a0.ns@, m.log@), forall|i: int| 0 <= i < s.kept@.len() ==> n_ok((#[trigger] s.kept@[i]).n),
+    ensures jn_ok(s.a, s1@, a0, *final(a), fs@), r ==> kepts_is(*s, s1@, a0.ns@, fs@, *m),
+{
+    let mut j: usize = 0;
+    while j < s.kept.len()
+        invariant
+            j <= s.kept@.len(), jn_ok(s.a, s1@, a0, *a, fs@), entry_ids(a0.ns@, bs@), log_in(a0.ns@, m.log@), forall|i: int| 0 <= i < s.kept@.len() ==> n_ok((#[trigger] s.kept@[i]).n),
+            forall|i: int| 0 <= i < j ==> kept_is(s.a.ns@, #[trigger] s.kept@[i], s1@, a0.ns@, fs@, *m),
+        decreases s.kept@.len() - j,
+    {
+        if !kept_one(&s.a, &s.kept[j], s1, bs[V_GPR + 7], Ghost(a0), a, fs, m) { return false; }
+        j += 1;
+    }
+    true
+}
+
 fn all_past(ps: &Vec<usize>, z: usize) -> (r: bool)
     ensures r ==> forall|i: int| 0 <= i < ps@.len() ==> #[trigger] ps@[i] >= z,
 {
@@ -156,7 +194,7 @@ pub open spec fn mach_sizes(u: Fun, u2: Fun, s: Site, c: Stop, x: Ent, m: MS) ->
     &&& c.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c.m.x@.len() == 0 && c.m.log@.len() == 0 && c.m.stk@.len() == 0 && c.m.g@.len() == 16
     &&& m.g@.len() == 16 && s.m.g@.len() == 16
     &&& (if s.m.pc == OUT { x.d == 0 } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && has_left(u, u2, s.to == s.f, x.d) && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
-    &&& site_slots(u, s, x) && (u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k) && (x.ar matches Place::Frame(o) ==> area_clear(s, o, k)))
+    &&& kept_sizes(u, u2, s, x) && site_slots(u, s, x) && (u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k) && (x.ar matches Place::Frame(o) ==> area_clear(s, o, k)))
 }
 
 /// `has_left`.
@@ -174,7 +212,7 @@ fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: b
     ensures r ==> mach_sizes(*u, *u2, *s, *c, *x, *m),
 {
     if x.ids.len() != s.nv || x.ids2.len() != c.nv || c.m.pc != m.pc || !holes_same_x(&c.m.hs, &u2.hs) || !holes_same_x(&m.hs, &u.hs) || !is_free(&c.m.fl) || c.m.x.len() != 0 || c.m.log.len() != 0 || c.m.stk.len() != 0 { return false; }
-    if c.m.g.len() != 16 || m.g.len() != 16 || s.m.g.len() != 16 || m.pc == OUT || (if s.m.pc == OUT { x.d != 0 } else { x.d < 8 }) || x.d > u.g.stk || x.d % 16 != 0 || !has_left_x(u, u2, s.to == s.f, x.d) || !under(u, x.d) || !site_slots_x(u, s, x) { return false; }
+    if c.m.g.len() != 16 || m.g.len() != 16 || s.m.g.len() != 16 || m.pc == OUT || (if s.m.pc == OUT { x.d != 0 } else { x.d < 8 }) || x.d > u.g.stk || x.d % 16 != 0 || !has_left_x(u, u2, s.to == s.f, x.d) || !under(u, x.d) || !site_slots_x(u, s, x) || !kept_sizes_x(u, u2, s, x) { return false; }
     match u2.area {
         Some(k) => area_in_x(u, x.d, &x.ar, k) && match x.ar { Place::Frame(o) => area_clear_x(s, o, k), _ => true },
         None => true,
@@ -183,32 +221,6 @@ fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: b
 
 // ---- terms ----
 
-/// The cut's term is the node's plus `d`.
-pub open spec fn term_off(cs: Seq<Node>, i: usize, ids: Seq<usize>, ns: Seq<Node>, x: usize, d: u64) -> bool { forall|q: Rho| #[trigger] val(cs, sq(ns, q, ids), i) == wrap(val(ns, q, x) + d) }
-
-pub fn term_off_x(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, Ghost(fs): Ghost<Seq<Fact>>, x: usize, d: u64) -> (r: bool)
-    requires jn_ok(*cs, ids@, a0, *old(a), fs), a0.has(x),
-    ensures jn_ok(*cs, ids@, a0, *final(a), fs), r ==> term_off(cs.ns@, i, ids@, a0.ns@, x, d),
-{
-    let ghost a1 = *a;
-    proof { lemma_ids_ext(a0, a1, ids@); }
-    let y = match build(cs, i, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
-    proof { lemma_ext_trans(a0, a1, *a); }
-    match x_off(a, y, x) {
-        Some(c) => {
-            if c != d { return false; }
-            proof {
-                assert forall|q: Rho| #[trigger] val(cs.ns@, sq(a0.ns@, q, ids@), i) == wrap(val(a0.ns@, q, x) + d) by {
-                    assert(valn(a1.ns@, q, ids@) == valn(a0.ns@, q, ids@));
-                    assert(val(a.ns@, q, y) == val(cs.ns@, sq(a1.ns@, q, ids@), i));
-                    lemma_ext_val(a0, *a, q, x);
-                }
-            }
-            true
-        },
-        None => false,
-    }
-}
 
 pub open spec fn frs_is(cs: Seq<Node>, c: Seq<SFr>, ids: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, k: Seq<SFr>, lo: int, ps: Seq<usize>) -> bool { forall|i: int| 0 <= i < c.len() ==> fr_is(cs, #[trigger] c[i], ids, ns, fs, k[lo + i], ps) }
 
@@ -447,6 +459,8 @@ pub fn calls_x(Ghost(t): Ghost<Tab>, u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &
     let s1 = both(bs, &x.ids, Ghost(a0.ns@));
     let s2 = both(&es, &x.ids2, Ghost(a0.ns@));
     if !caller_x(s, x, &s1, Ghost(a0), a, fs, Ghost(stk), m, st, lent) { return false; }
+    proof { assert forall|i: int| 0 <= i < s.kept@.len() implies n_ok((#[trigger] s.kept@[i]).n) by { assert(kept_size(*u, *u2, *x, s.kept@[i])); } }
+    if !kepts_x(s, &s1, bs, Ghost(a0), a, fs, m) { return false; }
     if !callee_x(c, s.st.frs.len(), x, &s2, Ghost(a0), a, fs, Ghost(stk), m, st) { return false; }
     let ghost a1 = *a;
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), m.log@); lemma_lmem_ext(a0, a1, rho0(), st.log@); }
@@ -463,7 +477,7 @@ pub open spec fn checked(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<
     let s = t.sites[x.t as int];
     let (u, u2, ns, n) = (t.funs[s.f as int], t.funs[s.to as int], a0.ns@, s.st.frs@.len() as int);
     &&& mach_sizes(u, u2, s, c, x, m) && mir_sizes(u, u2, s, c, x, st) && places(ns, bs, m, x.d, x.ar, u2.area is Some) && ret_slot(ns, bs, m, e, x.d, s.m.pc)
-    &&& caller_is(s, x, bs + x.ids@, ns, fs, m, st, u2.area is Some) && callee_is(c, n, x, entry_of(bs, m, e) + x.ids2@, ns, fs, m, st)
+    &&& kepts_is(s, bs + x.ids@, ns, fs, m) && caller_is(s, x, bs + x.ids@, ns, fs, m, st, u2.area is Some) && callee_is(c, n, x, entry_of(bs, m, e) + x.ids2@, ns, fs, m, st)
     &&& entry_ids(ns, bs) && ext(a0, a1) && facts_in(ns, fs) && log_in(ns, m.log@) && log_in(ns, st.log@)
     &&& forall|q: Rho| lit(q, but(u)) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(u))
 }
@@ -486,6 +500,10 @@ proof fn lemma_calls(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<usiz
             lemma_lmem_ext(a0, a1, q, st.log@);
         }
         lemma_caller(t, c, x, a0.ns@, q, bs, fs, m, st);
+        assert forall|k: int| 0 <= k < s.kept@.len() implies kept_same(s.a.ns@, vars_at(a0.ns@, q, x.ids@), #[trigger] s.kept@[k], a0.ns@, q, m.log@) by {
+            assert(kept_is(s.a.ns@, s.kept@[k], bs + x.ids@, a0.ns@, fs, m));
+            reveal(kept_is);
+        }
         lemma_callee(t, c, x, a0.ns@, q, entry_of(bs, m, e) + x.ids2@, fs, m, st);
         lemma_places(a0.ns@, q, bs, m, x.d, x.ar, u2.area is Some);
     }

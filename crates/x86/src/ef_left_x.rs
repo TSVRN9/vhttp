@@ -131,7 +131,7 @@ pub fn shapes_x(u: &Fun, c0: &Stop, c1: &Stop, k: u64, need: u64) -> (r: bool)
     ensures r ==> shapes(*u, *c0, *c1, k, need) && c0.nv <= 0xffff,
 {
     if c1.f != c0.f || c0.nv > 0xffff || c1.nv != c0.nv + 9 || !plain_x(&c0.a) || !plain_x(&c1.a) || !fun_ok_x(u) || !holes_same_x(&c0.m.hs, &u.hs) || !holes_same_x(&c1.m.hs, &u.hs) { return false; }
-    if c0.m.log.len() != 0 || c0.st.log.len() != 0 || c0.m.g.len() != 16 || c1.m.g.len() != 16 || !is_free(&c1.m.fl) || c1.m.x.len() != 0 || c1.m.log.len() != 0 { return false; }
+    if c0.st.log.len() != 0 || c0.m.g.len() != 16 || c1.m.g.len() != 16 || !is_free(&c1.m.fl) || c1.m.x.len() != 0 { return false; }
     if c0.m.pc == OUT || (if c1.m.pc == OUT { k != 0 } else { k < 8 }) || k > u.g.stk || need > u.need || k > u.need - need { return false; }
     let mut j: usize = 0;
     while j < u.hs.len()
@@ -266,6 +266,8 @@ pub fn comes_back_x(Ghost(t): Ghost<Tab>, u: &Fun, c0: &Stop, c1: &Stop, k: u64,
     if !term_off_x(&c1.a, c1.m.g[4], &ids, Ghost(a0), &mut a, Ghost(c0.facts@), c0.m.g[4], 8) || !regs_back(c0, c1, &ids, Ghost(a0), &mut a) || !slots_back(c0, c1, &ids, Ghost(a0), &mut a) { return false; }
     let ps = count_x(c0.st.obs.len());
     if !mir_same(&c1.a, &c1.st, &ids, Ghost(a0), &mut a, &c0.facts, &c0.st, &ps) || !facts_join(&c1.a, &c1.facts, &ids, Ghost(a0), &mut a, &c0.facts) { return false; }
+    proof { crate::tv_mem::lemma_lmem_ext(c0.a, a0, rho0(), c0.m.log@); }
+    if !crate::ef_area::log_same(u, &c1.a, &c1.m.log, &ids, ids[V_GPR + 7], Ghost(a0), &mut a, &c0.facts, &c0.m) { return false; }
     proof {
         assert(turned_in(*c0, *c1, k, a0, ids@)) by { reveal(turned_in); }
         lemma_comes_back(t, *c0, *c1, k, need, a0, ids@, stk);
@@ -285,10 +287,12 @@ proof fn lemma_in_ext(a: Arena, b: Arena, stk: u64, m: MS, st: SSt)
 proof fn lemma_comes_back(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64, a0: Arena, ids: Seq<usize>, stk: u64)
     requires
         ms_in(c0.a.ns@, stk, c0.m), st_in(c0.a.ns@, c0.st), turned_in(c0, c1, k, a0, ids), c0.f < t.funs.len(), shapes(t.funs[c0.f as int], c0, c1, k, need), below_n(c0.a.ns@, V_CUT + c0.nv), facts_in(c0.a.ns@, c0.facts@),
+        crate::ef_area::log_is(t.funs[c0.f as int], c1.a.ns@, c1.m.log@, ids, a0.ns@, c0.facts@, ids[V_GPR + 7], c0.m),
     ensures comes_back(t, c0, c1, k, need),
 {
     let u = t.funs[c0.f as int];
-    assert forall|q: Rho, ws: Seq<u64>| q.vars.len() == V_CUT + c0.nv && ws.len() == 9 && #[trigger] facts_ok(c0.a.ns@, q, c0.facts@) implies turns(u, c0, c1, k, q, #[trigger] q_after(q, ws)) by {
+    assert forall|q: Rho, ws: Seq<u64>| q.vars.len() == V_CUT + c0.nv && ws.len() == 9 && crate::ef_logs::lit(q, None) && #[trigger] facts_ok(c0.a.ns@, q, c0.facts@) implies turns(u, c0, c1, k, q, #[trigger] q_after(q, ws)) by {
+        lemma_log_at(u, c0, c1, k, a0, ids, q, ws, stk);
         lemma_turned(u, c0, c1, k, need, a0, ids, q, ws, stk);
     }
     reveal(comes_back);
@@ -400,11 +404,50 @@ proof fn lemma_ret_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q:
     assert(slot_in(c0.a.ns@, stk, c0.m.stk@[j]));
 }
 
+/// The first cut's writes, over the larger valuation `q2`, which has `q`'s memory.
+proof fn lemma_log_as(c0: Stop, a0: Arena, q: Rho, q2: Rho, log: Seq<Wr>)
+    requires as_one(c0.a.ns@, q, a0.ns@, q2), log_in(c0.a.ns@, log), q2.mem == q.mem,
+    ensures lmem(c0.a.ns@, q, log) == lmem(a0.ns@, q2, log),
+    decreases log.len(),
+{
+    if log.len() > 0 {
+        assert(crate::tv_mem::wr_in(c0.a.ns@, log[log.len() - 1]));
+        assert forall|i: int| 0 <= i < log.drop_last().len() implies crate::tv_mem::wr_in(c0.a.ns@, #[trigger] log.drop_last()[i]) by { assert(crate::tv_mem::wr_in(c0.a.ns@, log[i])); }
+        lemma_log_as(c0, a0, q, q2, log.drop_last());
+    }
+}
+
+proof fn lemma_log_at(u: Fun, c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q: Rho, ws: Seq<u64>, stk: u64)
+    requires
+        turned_in(c0, c1, k, a0, ids), plain(c0.a.ns@), below_n(c0.a.ns@, V_CUT + c0.nv), facts_in(c0.a.ns@, c0.facts@), ms_in(c0.a.ns@, stk, c0.m),
+        q.vars.len() == V_CUT + c0.nv, ws.len() == 9, facts_ok(c0.a.ns@, q, c0.facts@), crate::ef_logs::lit(q, None),
+        crate::ef_area::log_is(u, c1.a.ns@, c1.m.log@, ids, a0.ns@, c0.facts@, ids[V_GPR + 7], c0.m),
+    ensures crate::ef_area::log_there(u, c1.a.ns@, q_after(q, ws), c1.m.log@, q.vars[V_GPR + 7], lmem(c0.a.ns@, q, c0.m.log@)),
+{
+    let (n0, n1, q1) = (c0.a.ns@, c1.a.ns@, q_after(q, ws));
+    let q2 = Rho { vars: q1.vars, ..q };
+    assert(ext(c0.a, a0) && all_vars(a0.ns@, ids, (V_CUT + c0.nv + 9) as nat)) by { reveal(turned_in); }
+    assert forall|i: usize| i < n0.len() implies #[trigger] val(n0, q, i) == val(a0.ns@, q2, i) by { lemma_more_vars(n0, q, q2, i); lemma_ext_val(c0.a, a0, q2, i); }
+    lemma_log_as(c0, a0, q, q2, c0.m.log@);
+    lemma_all_vars(a0.ns@, ids, q2);
+    assert(crate::ef_logs::lit(q2, None)) by {
+        let (lay, s0) = choose|lay: crate::abi::Layout, s0: crate::state::MState| #[trigger] pin(q, lay, s0);
+        assert forall|i: int| 0 <= i < 16 implies #[trigger] q2.vars[V_GPR + i] == s0.gpr[i] by { assert(q.vars[V_GPR + i] == s0.gpr[i]); }
+        assert(pin(q2, lay, s0));
+    }
+    assert(facts_ok(a0.ns@, q2, c0.facts@));
+    assert(ids[V_GPR + 7] < a0.ns@.len() && a0.ns@[ids[V_GPR + 7] as int] == Node::Var((V_GPR + 7) as usize));
+    crate::ef_area::lemma_log_is(u, n1, c1.m.log@, ids, a0.ns@, c0.facts@, ids[V_GPR + 7], c0.m, q2);
+    assert(sq(a0.ns@, q2, ids) == q1);
+    assert(q2.vars[V_GPR + 7] == q.vars[V_GPR + 7]);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_turned(u: Fun, c0: Stop, c1: Stop, k: u64, need: u64, a0: Arena, ids: Seq<usize>, q: Rho, ws: Seq<u64>, stk: u64)
     requires
         turned_in(c0, c1, k, a0, ids), shapes(u, c0, c1, k, need), below_n(c0.a.ns@, V_CUT + c0.nv), facts_in(c0.a.ns@, c0.facts@), ms_in(c0.a.ns@, stk, c0.m), st_in(c0.a.ns@, c0.st),
         q.vars.len() == V_CUT + c0.nv, ws.len() == 9, facts_ok(c0.a.ns@, q, c0.facts@),
+        crate::ef_area::log_there(u, c1.a.ns@, q_after(q, ws), c1.m.log@, q.vars[V_GPR + 7], lmem(c0.a.ns@, q, c0.m.log@)),
     ensures turns(u, c0, c1, k, q, q_after(q, ws)),
 {
     let q1 = q_after(q, ws);

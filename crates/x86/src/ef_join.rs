@@ -199,11 +199,38 @@ pub fn holes_same_x(a: &Vec<Hole>, b: &Vec<Hole>) -> (r: bool)
     true
 }
 
+/// The cut's term is the node's plus `d`.
+pub open spec fn term_off(cs: Seq<Node>, i: usize, ids: Seq<usize>, ns: Seq<Node>, x: usize, d: u64) -> bool { forall|q: Rho| #[trigger] val(cs, sq(ns, q, ids), i) == crate::state::wrap(val(ns, q, x) + d) }
+
+pub fn term_off_x(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, Ghost(fs): Ghost<Seq<Fact>>, x: usize, d: u64) -> (r: bool)
+    requires jn_ok(*cs, ids@, a0, *old(a), fs), a0.has(x),
+    ensures jn_ok(*cs, ids@, a0, *final(a), fs), r ==> term_off(cs.ns@, i, ids@, a0.ns@, x, d),
+{
+    let ghost a1 = *a;
+    proof { lemma_ids_ext(a0, a1, ids@); }
+    let y = match build(cs, i, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
+    proof { lemma_ext_trans(a0, a1, *a); }
+    match x_off(a, y, x) {
+        Some(c) => {
+            if c != d { return false; }
+            proof {
+                assert forall|q: Rho| #[trigger] val(cs.ns@, sq(a0.ns@, q, ids@), i) == crate::state::wrap(val(a0.ns@, q, x) + d) by {
+                    assert(valn(a1.ns@, q, ids@) == valn(a0.ns@, q, ids@));
+                    assert(val(a.ns@, q, y) == val(cs.ns@, sq(a1.ns@, q, ids@), i));
+                    lemma_ext_val(a0, *a, q, x);
+                }
+            }
+            true
+        },
+        None => false,
+    }
+}
+
 pub fn mach_same(cs: &Arena, c: &MS, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, Ghost(stk): Ghost<u64>, m: &MS) -> (r: bool)
     requires jn_ok(*cs, ids@, a0, *old(a), fs@), ms_in(a0.ns@, stk, *m),
     ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) ==> m_same(cs.ns@, sq(a0.ns@, q, ids@), *c, a0.ns@, q, *m),
 {
-    if c.pc != m.pc || !is_free(&c.fl) || c.x.len() != 0 || c.log.len() != 0 || c.g.len() != 16 || m.g.len() != 16 || !holes_same_x(&c.hs, &m.hs) { return false; }
+    if c.pc != m.pc || !is_free(&c.fl) || c.x.len() != 0 || c.g.len() != 16 || m.g.len() != 16 || !holes_same_x(&c.hs, &m.hs) { return false; }
     let mut k: usize = 0;
     while k < 16
         invariant

@@ -65,6 +65,7 @@ pub open spec fn turns(u: Fun, c0: Stop, c1: Stop, k: u64, q: Rho, q1: Rho) -> b
     &&& forall|i: int| 0 <= i < c1.m.stk@.len() ==> #[trigger] slot_same(n1, q1, c1.m.stk@[i], n0, q, c0.m.stk@)
     &&& k > 0 ==> exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(n0, q, c0.m.stk@[j].t) == wrap(q.vars[V_BASE as int] + c1.m.pc)
     &&& st_same(n1, q1, c1.st, n0, q, c0.st, same_ids(c0.st.obs@.len()))
+    &&& crate::ef_area::log_there(u, n1, q1, c1.m.log@, q.vars[V_GPR + 7], lmem(n0, q, c0.m.log@))
 }
 
 pub open spec fn same_ids(n: nat) -> Seq<usize> { Seq::new(n, |i: int| i as usize) }
@@ -72,8 +73,8 @@ pub open spec fn same_ids(n: nat) -> Seq<usize> { Seq::new(n, |i: int| i as usiz
 /// The part of the check about numbers. `k` is 0 at a tail jump: the routine then returns for the function. `need`: the bytes of stack below its return address that the routine uses.
 pub open spec fn shapes(u: Fun, c0: Stop, c1: Stop, k: u64, need: u64) -> bool {
     &&& c1.f == c0.f && plain(c0.a.ns@) && plain(c1.a.ns@) && c1.nv == c0.nv + 9 && fun_ok(u) && c0.m.hs@ == u.hs@ && c1.m.hs@ == u.hs@
-    &&& c0.m.log@.len() == 0 && c0.st.log@.len() == 0 && c0.m.g@.len() == 16 && c1.m.g@.len() == 16
-    &&& c1.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c1.m.x@.len() == 0 && c1.m.log@.len() == 0
+    &&& c0.st.log@.len() == 0 && c0.m.g@.len() == 16 && c1.m.g@.len() == 16
+    &&& c1.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c1.m.x@.len() == 0
     &&& (if c1.m.pc == OUT { k == 0 } else { 8 <= k }) && k <= u.g.stk && k + need <= u.need && c0.m.pc != OUT && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= k
     &&& forall|i: int| 0 <= i < c1.m.stk@.len() ==> n_ok((#[trigger] c1.m.stk@[i]).n) && inside(u, k, c1.m.stk@[i].off, c1.m.stk@[i].n as u64)
 }
@@ -86,7 +87,7 @@ pub open spec fn q_after(q: Rho, ws: Seq<u64>) -> Rho { q_of(q.vars + ws) }
 pub open spec fn comes_back(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64) -> bool {
     let u = t.funs[c0.f as int];
     &&& c0.f < t.funs.len() && shapes(u, c0, c1, k, need)
-    &&& forall|q: Rho, ws: Seq<u64>| q.vars.len() == V_CUT + c0.nv && ws.len() == 9 && #[trigger] facts_ok(c0.a.ns@, q, c0.facts@) ==> turns(u, c0, c1, k, q, #[trigger] q_after(q, ws))
+    &&& forall|q: Rho, ws: Seq<u64>| q.vars.len() == V_CUT + c0.nv && ws.len() == 9 && crate::ef_logs::lit(q, None) && #[trigger] facts_ok(c0.a.ns@, q, c0.facts@) ==> turns(u, c0, c1, k, q, #[trigger] q_after(q, ws))
 }
 
 // ---- what a leaf leaves ----
@@ -134,13 +135,26 @@ pub open spec fn known(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
 }
 
 pub proof fn lemma_turns(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64, q: Rho, ws: Seq<u64>)
-    requires comes_back(t, c0, c1, k, need), q.vars.len() == V_CUT + c0.nv, ws.len() == 9, facts_ok(c0.a.ns@, q, c0.facts@),
+    requires comes_back(t, c0, c1, k, need), q.vars.len() == V_CUT + c0.nv, ws.len() == 9, facts_ok(c0.a.ns@, q, c0.facts@), crate::ef_logs::lit(q, None),
     ensures shapes(t.funs[c0.f as int], c0, c1, k, need), turns(t.funs[c0.f as int], c0, c1, k, q, q_after(q, ws)),
 {
     hide(turns);
     hide(shapes);
     reveal(comes_back);
     let _ = q_after(q, ws);
+}
+
+/// The valuation at a cut is one of a machine state.
+pub proof fn lemma_lit_at(t: Tab, we: We, w: Side, c: Stop, b: Bk, v: Vw, p: Pt)
+    requires at(t, we, w, c, b, v, p),
+    ensures crate::ef_logs::lit(b.q, None),
+{
+    hide(mir_ok);
+    hide(begun);
+    hide(mac_ok);
+    crate::ef_cut::lemma_sane(t, we, w, c.f as nat, c.a.ns@, c.m, b, p);
+    let (lay, s0) = choose|lay: crate::abi::Layout, s0: MState| #[trigger] pin(b.q, lay, s0);
+    assert(pin(b.q, lay, s0));
 }
 
 /// `rsp` at the routine's entry, and what the pair there gives.
@@ -184,6 +198,7 @@ proof fn lemma_known(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: 
     hide(calm);
     hide(mem_rep);
     lemma_known_mir(t, we, w, c0, b, v, p);
+    lemma_lit_at(t, we, w, c0, b, v, p);
     lemma_turns(t, c0, c1, k, need, b.q, words(p1.s));
     assert(val(c0.a.ns@, b.q, c0.m.g@[4]) == wrap(b.q.vars[V_RSP as int] - k)) by { reveal(turns); }
     lemma_known_at(t, we, w, c0, c1, k, need, b, v, p);
@@ -242,6 +257,47 @@ proof fn lemma_stay(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk
         if p1.s.mem[x] != b.s0.mem[x] { lemma_changed(t, we, c0, c1, k, need, b, v, p, l1, p1, x); }
     }
     lemma_le_same(p1.s.mem, p.s.mem, a, n);
+}
+
+/// So are those of the area lent, where no object is seen.
+proof fn lemma_area_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+    ensures crate::ef_area::area_same(t.funs[c0.f as int], b.q.vars[V_GPR + 7], p.s.mem, p1.s.mem), crate::ef_area::area_there(t.funs[c0.f as int], b.q.vars[V_GPR + 7], p1.s.mem),
+{
+    hide(mem_rep);
+    hide(shapes);
+    hide(turns);
+    reveal(stands);
+    let (u, r) = (t.funs[c0.f as int], b.q.vars[V_GPR + 7]);
+    if !u.sees && u.area is Some {
+        assert forall|x: u64| r <= x < r + u.area->Some_0 implies #[trigger] p1.s.mem.dom().contains(x) && p.s.mem[x] == p1.s.mem[x] by {
+            assert(b.lent.contains(x));
+            assert(on_stack(we, x));
+            assert(b.s0.wr.contains(x) && b.s0.mem.dom().contains(x));
+            reveal(stirs);
+            if p1.s.mem[x] != b.s0.mem[x] && writables(b.mem0, b.l0)(x as int) {
+                let j = choose|j: nat| #[trigger] seen(b.mem0, b.l0, j) && b.mem0.objs[j as int].wr && (b.l0.at)(j)->Some_0 <= x < (b.l0.at)(j)->Some_0 + b.mem0.objs[j as int].size;
+                assert(on_obj(v.mem, v.l, j, x));
+            }
+        }
+        assert forall|x: u64| r <= x < r + u.area->Some_0 implies #[trigger] p.s.mem[x] == p1.s.mem[x] by { assert(p1.s.mem.dom().contains(x)); }
+    }
+}
+
+/// The writes that the cut has are there.
+proof fn lemma_log_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1), known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+    ensures lmem(c1.a.ns@, b_left(t, c0, b, v, l1, p1).q, c1.m.log@) == p1.s.mem,
+{
+    hide(mem_rep);
+    hide(st_same);
+    hide(mir_ok);
+    let (u, r, n0, n1, b1, q3) = (t.funs[c0.f as int], b.q.vars[V_GPR + 7], c0.a.ns@, c1.a.ns@, b_left(t, c0, b, v, l1, p1), q_after(b.q, words(p1.s)));
+    crate::ef_cut::lemma_lent_same(t, we, c0.f as nat, n0, b, c0.m.log@, p.s);
+    lemma_area_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    assert forall|i: usize| #[trigger] val(n1, b1.q, i) == val(n1, q3, i) by { lemma_plain(n1, b1.q, q3, i); }
+    crate::ef_area::lemma_there_too(u, n1, q3, b1.q, c1.m.log@, r, lmem(n0, b.q, c0.m.log@), p1.s.mem);
+    crate::ef_area::lemma_log_there(u, n1, b1.q, c1.m.log@, r);
 }
 
 /// The code is in place.
@@ -487,6 +543,7 @@ proof fn lemma_mac_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
     assert(pinv(b1.q, lay, s1)) by { assert forall|i: int| 0 <= i < 16 implies #[trigger] b1.q.vars[V_GPR + i] == s1.gpr[i] by { assert(b1.q.vars[V_GPR + i] == b.q.vars[V_GPR + i]); } }
     assert(mem_rel(lay, s1, p1.s)) by { reveal(stirs); assert(b.s0.mem.dom().subset_of(s1.mem.dom()) && b.s0.wr.subset_of(s1.wr)); }
     lemma_gprs_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
+    lemma_log_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     assert(mrel(n1, b1.q, lay, s1, c1.m, p1.s));
     assert(p1.s.rip == le_bytes(p.s.mem, (b.lay.rsp - k) as u64, 8));
     if k > 0 {

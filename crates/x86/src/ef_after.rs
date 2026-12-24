@@ -237,8 +237,13 @@ proof fn lemma_area_ext(u: Fun, s: Site, u2: Fun, a: Arena, b: Arena, stk: Seq<S
             assert(wr_in(a.ns@, w));
             lemma_ext_val(a, b, q, w.at);
             assert(wr_back(s, u2, a.ns@, q, w));
-            let i = choose|i: int| #[trigger] in_area(s, u2, a.ns@, q, i, w.n, w.t, val(a.ns@, q, w.at) as int);
-            assert(in_area(s, u2, b.ns@, q, i, w.n, w.t, val(b.ns@, q, w.at) as int));
+            if exists|i: int| #[trigger] is_kept(s, a.ns@, q, i, w) {
+                let i = choose|i: int| #[trigger] is_kept(s, a.ns@, q, i, w);
+                assert(is_kept(s, b.ns@, q, i, w));
+            } else {
+                let i = choose|i: int| #[trigger] in_area(s, u2, a.ns@, q, i, w.n, w.t, val(a.ns@, q, w.at) as int);
+                assert(in_area(s, u2, b.ns@, q, i, w.n, w.t, val(b.ns@, q, w.at) as int));
+            }
         }
     }
 }
@@ -389,6 +394,47 @@ proof fn lemma_area_push(u: Fun, s: Site, u2: Fun, ns: Seq<Node>, k0: Seq<Slot>,
     }
 }
 
+/// What the caller had written to its own area, added to `log`.
+fn kept(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, Ghost(stk): Ghost<Seq<Slot>>, log: &mut Vec<Wr>) -> (r: bool)
+    requires old(a).wf(), ext(s.a, *old(a)), s.area < s.a.ns@.len(), log_in(old(a).ns@, old(log)@), area_ok(*u, *s, *u2, old(a).ns@, stk, old(log)@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> log_in(final(a).ns@, final(log)@) && area_ok(*u, *s, *u2, final(a).ns@, stk, final(log)@),
+{
+    let ghost a0 = *a;
+    let rdi = intern(a, Node::Var(V_GPR + 7));
+    let ghost a1 = *a;
+    proof { lemma_ext_trans(s.a, a0, a1); lemma_area_ext(*u, *s, *u2, a0, a1, stk, log@); }
+    let mut i: usize = 0;
+    while i < s.kept.len()
+        invariant
+            i <= s.kept@.len(), a0 == *old(a), a1.wf(), a.wf(), ext(a0, a1), ext(a1, *a), ext(s.a, a1), s.area < s.a.ns@.len(), a1.has(rdi), a1.ns@[rdi as int] == Node::Var((V_GPR + 7) as usize),
+            log_in(a.ns@, log@), area_ok(*u, *s, *u2, a.ns@, stk, log@),
+        decreases s.kept@.len() - i,
+    {
+        let k = &s.kept[i];
+        if k.t >= s.a.ns.len() || !(k.n == 1 || k.n == 2 || k.n == 4 || k.n == 8) { proof { lemma_ext_trans(a0, a1, *a); } return false; }
+        let ghost a2 = *a;
+        let ghost l0 = log@;
+        let at = offset(a, rdi, k.off);
+        let w = Wr { at, n: k.n, t: k.t };
+        log.push(w);
+        proof {
+            lemma_ext_trans(a1, a2, *a);
+            lemma_ext_trans(s.a, a1, a2);
+            lemma_area_ext(*u, *s, *u2, a2, *a, stk, l0);
+            assert(wr_in(a.ns@, w));
+            assert forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(*u, *s, *u2, vs, ex) implies wr_back(*s, *u2, a.ns@, q_of(vs + ex), log@.last()) by {
+                let q = q_of(vs + ex);
+                assert(val(a2.ns@, q, rdi) == q.vars[V_GPR + 7]);
+                assert(is_kept(*s, a.ns@, q, i as int, w));
+            }
+            lemma_area_push(*u, *s, *u2, a.ns@, stk, l0, stk, log@);
+        }
+        i += 1;
+    }
+    proof { lemma_ext_trans(a0, a1, *a); }
+    true
+}
+
 // ---- the whole ----
 
 /// What a site in the table is, whatever the valuation: the preconditions here.
@@ -416,9 +462,12 @@ pub fn after(u: &Fun, s: &Site, u2: &Fun) -> (r: Option<Aft>)
     let g = regs_of(s, &vs);
     let own = match s.dest.p { PK::Own { .. } => true, _ => false };
     let mut stk = match site_stk(s) { Some(k) => k, None => return None };
-    let log = match areas(u, s, u2, &mut a, &vs, &mut stk, own) { Some(l) => l, None => return None };
+    let mut log = match areas(u, s, u2, &mut a, &vs, &mut stk, own) { Some(l) => l, None => return None };
+    proof { lemma_ext_trans(s.a, a1, a); }
+    let ghost a3 = a;
+    if !kept(u, s, u2, &mut a, Ghost(stk@), &mut log) { return None; }
     let ghost a2 = a;
-    proof { lemma_ext_trans(s.a, a1, a2); lemma_vars_ext(a1, a2, vs@, V_CUT + s.nv); }
+    proof { lemma_ext_trans(a1, a3, a2); lemma_ext_trans(s.a, a1, a2); lemma_vars_ext(a1, a2, vs@, V_CUT + s.nv); }
     let rs = match chunks(u, s, u2, &mut a, &vs) { Some(r) => r, None => return None };
     if !plain_x(&a) { return None; }
     let facts = facts_clone(&s.facts);

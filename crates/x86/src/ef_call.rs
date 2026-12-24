@@ -71,6 +71,7 @@ pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st
     &&& sp == wrap(q.vars[V_RSP as int] - x.d) && val(sa, r1, s.m.g@[4]) == wrap(sp + 8)
     &&& forall|r: int| 0 <= r < 16 && saved(r) ==> val(sa, r1, #[trigger] s.m.g@[r]) == val(ns, q, m.g@[r])
     &&& forall|k: int| 0 <= k < s.m.stk@.len() ==> #[trigger] slot_same(sa, r1, s.m.stk@[k], ns, q, m.stk@)
+    &&& forall|k: int| 0 <= k < s.kept@.len() ==> kept_same(sa, r1, #[trigger] s.kept@[k], ns, q, m.log@)
     &&& s.m.pc != OUT ==> exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.d && m.stk@[j].n == 8 && val(ns, q, m.stk@[j].t) == wrap(q.vars[V_BASE as int] + s.m.pc)
     &&& u2.area is Some ==> val(sa, r1, s.area) == val(ns, q, m.g@[7]) && area_at(x.ar, q, val(ns, q, m.g@[7]))
     // the callee's registers
@@ -88,6 +89,20 @@ pub open spec fn inside(u: Fun, d: u64, off: u64, n: u64) -> bool {
     n <= off && off + 8 <= d && forall|j: int| 0 <= j < u.hs@.len() ==> off - n >= (#[trigger] u.hs@[j]).off || u.hs@[j].off - u.hs@[j].n >= off
 }
 
+/// What the caller wrote to its area is in it, and apart from what it lends on.
+pub open spec fn kept_sizes(u: Fun, u2: Fun, s: Site, x: Ent) -> bool {
+    forall|i: int| 0 <= i < s.kept@.len() ==> kept_size(u, u2, x, #[trigger] s.kept@[i])
+}
+
+pub open spec fn kept_size(u: Fun, u2: Fun, x: Ent, k: Slot) -> bool {
+    n_ok(k.n) && !u.sees && (u.area matches Some(z) && k.off + k.n <= z) && ((u2.area matches Some(n) && x.ar matches Place::Lent(e)) ==> x.ar->Lent_0 + u2.area->Some_0 <= k.off || k.off + k.n <= x.ar->Lent_0)
+}
+
+/// The machine's memory after `log` has there what the site says.
+pub open spec fn kept_same(sa: Seq<Node>, r1: Rho, k: Slot, ns: Seq<Node>, q: Rho, log: Seq<Wr>) -> bool {
+    le_bytes(lmem(ns, q, log), wrap(q.vars[V_GPR + 7] + k.off), k.n as nat) == val(sa, r1, k.t)
+}
+
 /// The part of the check that is about numbers.
 pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
     let s = t.sites[x.t as int];
@@ -99,6 +114,7 @@ pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
     // the stack
     &&& (if s.m.pc == OUT { x.d == 0 } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && has_left(u, u2, s.to == s.f, x.d) && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
     &&& forall|k: int| 0 <= k < s.m.stk@.len() ==> n_ok((#[trigger] s.m.stk@[k]).n) && inside(u, x.d, s.m.stk@[k].off, s.m.stk@[k].n as u64)
+    &&& kept_sizes(u, u2, s, x)
     &&& u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k)
         && (x.ar matches Place::Frame(o) ==> forall|j: int| 0 <= j < s.m.stk@.len() ==> o - k >= (#[trigger] s.m.stk@[j]).off || s.m.stk@[j].off - s.m.stk@[j].n >= o)
     // MIR
@@ -310,6 +326,65 @@ proof fn lemma_act_slots(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
     assert forall|i: int| 0 <= i < site(t, a).m.stk@.len() implies slot_apart(t, a, #[trigger] site(t, a).m.stk@[i]) by {}
 }
 
+/// What it wrote to its area is its own.
+proof fn lemma_act_kept(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures ({ let a = act_of(x, ns, st, b, v); forall|i: int| 0 <= i < site(t, a).kept@.len() ==> kept_apart(t, a, #[trigger] site(t, a).kept@[i]) }),
+{
+    hide(parts);
+    hide(mir_ok);
+    let (a, f) = (act_of(x, ns, st, b, v), t.sites[x.t as int].f as nat);
+    lemma_lent(t, we, c, x, ns, m, st, b, v, p);
+    lemma_area(t, we, c, x, ns, m, st, b, v, p);
+    lemma_area_top(t, we, f, b);
+    assert(a.vs[V_GPR + 7] == b.q.vars[V_GPR + 7]) by { assert(next_vars(ns, b.q, x.ids@)[V_GPR + 7] == b.q.vars[V_GPR + 7]); }
+    assert forall|i: int| 0 <= i < site(t, a).kept@.len() implies kept_apart(t, a, #[trigger] site(t, a).kept@[i]) by {
+        let k = site(t, a).kept@[i];
+        assert(kept_size(t.funs[f as int], t.funs[c.f as int], x, k));
+        assert forall|y: u64| kept_at(a, k) <= y < kept_at(a, k) + k.n implies !#[trigger] lent(t, a, y) by {
+            assert(b.lent.contains(y));
+            if lent(t, a, y) { assert(lent_right(t.funs[f as int], x, b, y)); }
+        }
+    }
+}
+
+/// The bytes of the area are where the machine's writes put them.
+pub proof fn lemma_area_bytes(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, m: MS, s: MState, o: int, n: nat)
+    requires
+        begun(t, we, f, b), mem_now(ns, b.q, b.lay, b.s0, m.log@, s), t.funs[f as int].area matches Some(z) && 0 <= o && o + n <= z,
+    ensures le_bytes(lmem(ns, b.q, m.log@), wrap(b.q.vars[V_GPR + 7] + o), n) == le_bytes(s.mem, wrap(b.q.vars[V_GPR + 7] + o), n),
+{
+    assert(footing(t, we, f, b)) by { reveal(begun); }
+    reveal(stands);
+    let p = wrap(b.q.vars[V_GPR + 7] + o);
+    assert forall|k: int| 0 <= k < n implies lmem(ns, b.q, m.log@)[#[trigger] wrap(p + k)] == s.mem[wrap(p + k)] by {
+        let x = wrap(p + k);
+        assert(x == b.q.vars[V_GPR + 7] + o + k);
+        assert(b.lent.contains(x));
+    }
+    crate::mem_run::lemma_le_same(lmem(ns, b.q, m.log@), s.mem, p, n);
+}
+
+/// The machine's memory has it.
+pub open spec fn kept_now(t: Tab, x: Ent, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, mem: Map<u64, u8>) -> bool {
+    let a = act_of(x, ns, st, b, v);
+    forall|i: int| 0 <= i < site(t, a).kept@.len() ==> kept_held(t, a, mem, #[trigger] site(t, a).kept@[i])
+}
+
+proof fn lemma_kept_now(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), begun(t, we, t.sites[x.t as int].f as nat, b), mem_now(ns, b.q, b.lay, b.s0, m.log@, p.s),
+    ensures kept_now(t, x, ns, st, b, v, p.s.mem),
+{
+    let (a, f) = (act_of(x, ns, st, b, v), t.sites[x.t as int].f as nat);
+    assert(a.vs[V_GPR + 7] == b.q.vars[V_GPR + 7]) by { assert(next_vars(ns, b.q, x.ids@)[V_GPR + 7] == b.q.vars[V_GPR + 7]); }
+    assert forall|i: int| 0 <= i < site(t, a).kept@.len() implies kept_held(t, a, p.s.mem, #[trigger] site(t, a).kept@[i]) by {
+        let k = site(t, a).kept@[i];
+        assert(kept_size(t.funs[f as int], t.funs[c.f as int], x, k));
+        assert(kept_same(site(t, a).a.ns@, vars_at(ns, b.q, x.ids@), k, ns, b.q, m.log@));
+        lemma_area_bytes(t, we, f, ns, b, m, p.s, k.off as int, k.n as nat);
+    }
+}
+
 /// The caller waits as the table says.
 proof fn lemma_act(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
@@ -320,12 +395,13 @@ proof fn lemma_act(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SS
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
     assert(mark_ok(v, st, p.c.stk, b.low.len()));
     lemma_act_slots(t, we, c, x, ns, m, st, b, v, p);
+    lemma_act_kept(t, we, c, x, ns, m, st, b, v, p);
     assert forall|i: int| 0 <= i < a.ob.len() implies a.from <= #[trigger] a.ob[i] < a.len by { assert(x.ps@[i] < st.mark.1); assert(v.ob[x.ps@[i] as int] >= b.since); }
 }
 
 /// Its frame holds what the site says.
 proof fn lemma_act_mem(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret, kept_now(t, x, ns, st, b, v, p.s.mem),
     ensures act_mem(t, act_of(x, ns, st, b, v), p.s.mem),
 {
     reveal(act_mem);
@@ -372,7 +448,7 @@ proof fn lemma_act_clear(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
     assert(x.d <= u.g.stk && we.floor + x.d <= b.lay.rsp) by { reveal(sizes); reveal(stands); }
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
     assert forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) implies
-        (zone(t, a, y) ==> k >= a.from && on_zone(t, a, v.mem, k, y)) && (a.given.contains(y) ==> k >= a.from && (fun(t, a).sees || k >= a.len)) by {
+        (zone(t, a, y) ==> k >= a.from && on_zone(t, a, v.mem, k, y)) && (a.given.contains(y) ==> k >= a.from && (fun(t, a).sees || (k >= a.len && lent(t, a, y)))) by {
         assert(b.q.may.contains((y, false)));
         if v.mem.objs[k as int].wr { assert(b.q.may.contains((y, true))); }
         if zone(t, a, y) && y < b.lay.rsp { assert(own(b.lay, y)); }
@@ -422,6 +498,7 @@ proof fn lemma_rooted_in(t: Tab, acts: Seq<Act>, a: Act, u: Up, u2: Up)
 proof fn lemma_chain_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, acts: Seq<Act>)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p), chain(t, acts, me(t.sites[x.t as int].f as nat, b)), b.lent == lent_of(t, acts), since_ok(acts, b.since),
+        forall|i: int, y: u64| 0 <= i < acts.len() && #[trigger] acts[i].given.contains(y) ==> acts[i].lay.rsp + 8 <= y,
     ensures chain(t, acts.push(act_of(x, ns, st, b, v)), me(c.f as nat, b_in(t, x, ns, m, st, b, v, p))),
 {
     let (a, u, u2) = (act_of(x, ns, st, b, v), me(t.sites[x.t as int].f as nat, b), me(c.f as nat, b_in(t, x, ns, m, st, b, v, p)));
@@ -444,6 +521,15 @@ proof fn lemma_chain_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
         if j == n {
             assert(lent_right(fun(t, a), x, b, y));
             assert(b.lay.rsp + 8 <= sp_of(t, acts[i]));
+            assert(b.lent.contains(y));
+            assert(lent(t, acts[n - 1], y));
+            if i < n - 1 { assert(lent(t, acts[i], y)); }
+        }
+    }
+    assert forall|i: int, j: int, y: u64| 0 <= i < j < all.len() && #[trigger] lent(t, all[j], y) && #[trigger] all[i].given.contains(y) implies lent(t, all[i], y) by {
+        if j == n {
+            assert(lent_right(fun(t, a), x, b, y));
+            assert(b.lay.rsp + 8 <= sp_of(t, acts[i]) && sp_of(t, acts[i]) <= acts[i].lay.rsp + 8) by { lemma_zones(t, acts, u, i); }
             assert(b.lent.contains(y));
             assert(lent(t, acts[n - 1], y));
             if i < n - 1 { assert(lent(t, acts[i], y)); }
@@ -478,6 +564,7 @@ proof fn lemma_below(t: Tab, acts: Seq<Act>, u: Up)
 proof fn lemma_waits_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, acts: Seq<Act>)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p), waits(t, acts, me(t.sites[x.t as int].f as nat, b), b.kn, v.mem, v.l, p.c.stk, p.s.mem), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
+        kept_now(t, x, ns, st, b, v, p.s.mem),
         forall|k: nat, y: u64| #[trigger] on_obj(v.mem, v.l, k, y) && we.floor <= y < b.lay.rsp + 8 ==> k >= b.since && y < b.lay.rsp,
     ensures waits(t, acts.push(act_of(x, ns, st, b, v)), me(c.f as nat, b_in(t, x, ns, m, st, b, v, p)), b.kn, v.mem, v.l, p.c.stk, p.s.mem),
 {
@@ -860,6 +947,7 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     lemma_reach_up(b, v);
     thm_chain(t, acts, me(f, b), hs, b, stk, v, p.c.stk, p.s.mem);
     lemma_deep_next(t, we, f, b, v);
+    lemma_kept_now(t, we, c, x, ns, m, st, b, v, p);
     lemma_waits_in(t, we, c, x, ns, m, st, b, v, p, acts);
     lemma_chain_in(t, we, c, x, ns, m, st, b, v, p, acts);
     lemma_rest_in(acts, a);

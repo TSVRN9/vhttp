@@ -205,7 +205,7 @@ pub proof fn lemma_plain(ns: Seq<Node>, q: Rho, q2: Rho, i: usize)
 
 /// The machine's state `m` under `q` is the cut's under `q2`.
 pub open spec fn m_same(cs: Seq<Node>, q2: Rho, c: MS, ns: Seq<Node>, q: Rho, m: MS) -> bool {
-    &&& c.pc == m.pc && c.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c.x@.len() == 0 && c.log@.len() == 0 && c.hs@ == m.hs@
+    &&& c.pc == m.pc && c.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c.x@.len() == 0 && c.hs@ == m.hs@
     &&& c.g@.len() == 16 && m.g@.len() == 16 && forall|r: int| 0 <= r < 16 ==> val(cs, q2, #[trigger] c.g@[r]) == val(ns, q, m.g@[r])
     &&& forall|k: int| 0 <= k < c.stk@.len() ==> #[trigger] slot_same(cs, q2, c.stk@[k], ns, q, m.stk@)
 }
@@ -299,7 +299,7 @@ pub open spec fn joins(t: Tab, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, 
     &&& forall|q: Rho| sane(u, q) && #[trigger] facts_ok(ns, q, facts) ==> {
         let q2 = vars_at(ns, q, ids);
         &&& m_same(c.a.ns@, q2, c.m, ns, q, m) && st_same(c.a.ns@, q2, c.st, ns, q, st, ps) && facts_ok(c.a.ns@, q2, c.facts@)
-        &&& logs(ns, q, m.log@, st.log@, but(u))
+        &&& logs(ns, q, m.log@, st.log@, but(u)) && crate::ef_area::log_there(u, c.a.ns@, q2, c.m.log@, q.vars[V_GPR + 7], lmem(ns, q, m.log@))
     }
 }
 
@@ -347,6 +347,20 @@ proof fn lemma_may_less(b: Bk, hs: Seq<Hole>, v: Vw)
 {
 }
 
+/// The area that was lent, in the machine's memory.
+pub proof fn lemma_lent_same(t: Tab, we: We, f: nat, ns: Seq<Node>, b: Bk, log: Seq<Wr>, s: MState)
+    requires begun(t, we, f, b), mem_now(ns, b.q, b.lay, b.s0, log, s), s.mem.dom() == b.s0.mem.dom(),
+    ensures crate::ef_area::area_same(t.funs[f as int], b.q.vars[V_GPR + 7], lmem(ns, b.q, log), s.mem), crate::ef_area::area_there(t.funs[f as int], b.q.vars[V_GPR + 7], s.mem),
+{
+    assert(footing(t, we, f, b)) by { reveal(begun); }
+    reveal(stands);
+    let (u, r) = (t.funs[f as int], b.q.vars[V_GPR + 7]);
+    if u.area is Some {
+        assert forall|x: u64| r <= x < r + u.area->Some_0 implies #[trigger] s.mem.dom().contains(x) && lmem(ns, b.q, log)[x] == s.mem[x] by { assert(b.lent.contains(x)); assert(on_stack(we, x)); assert(b.s0.wr.contains(x)); }
+        assert forall|x: u64| r <= x < r + u.area->Some_0 implies #[trigger] lmem(ns, b.q, log)[x] == s.mem[x] by { assert(s.mem.dom().contains(x)); }
+    }
+}
+
 /// The machine's half.
 proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
     requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
@@ -377,7 +391,12 @@ proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     assert(may_ok(b2.q.may, lay, s1));
     assert(pin(b2.q, lay, s1));
     assert(mem_rel(lay, s1, p.s));
-    assert(mem_now(cs, b2.q, lay, s1, c.m.log@, p.s));
+    assert(mem_now(cs, b2.q, lay, s1, c.m.log@, p.s)) by {
+        let (u, r) = (t.funs[c.f as int], b.q.vars[V_GPR + 7]);
+        lemma_lent_same(t, we, c.f as nat, ns, b, m.log@, p.s);
+        crate::ef_area::lemma_there_too(u, cs, q3, b2.q, c.m.log@, r, lmem(ns, b.q, m.log@), p.s.mem);
+        crate::ef_area::lemma_log_there(u, cs, b2.q, c.m.log@, r);
+    }
     assert(holes_ok(c.m.hs@, b2.q.may, lay));
     assert forall|i: int| 0 <= i < 16 implies p.s.gpr[i] == val(cs, b2.q, #[trigger] c.m.g@[i]) by { assert(p.s.gpr[i] == val(ns, b.q, m.g@[i])); }
     assert forall|i: int| 0 <= i < c.m.stk@.len() implies le_bytes(p.s.mem, (lay.rsp - (#[trigger] c.m.stk@[i]).off) as u64, c.m.stk@[i].n as nat) == val(cs, b2.q, c.m.stk@[i].t) by {

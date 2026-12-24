@@ -54,8 +54,9 @@ pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, p
 
 /// A call in the code of `funs[f]`, to `funs[to]`, and what is known of the caller until it returns, over an arena of its own whose variables past the entry's are `nv` in number:
 /// `m` is the machine's state after the return (of the registers only those are known that a callee preserves), `st` MIR's, with the caller at the block of the call. The result
-/// goes to `dest`, and MIR on to block `next`; `area`: the address of the area lent.
-pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: SPl, pub next: usize }
+/// goes to `dest`, and MIR on to block `next`; `area`: the address of the area lent. `kept`: what the caller has written to the area that it was given itself (`Slot::off` from its start),
+/// which the callee leaves alone.
+pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: SPl, pub next: usize, pub kept: Vec<Slot> }
 
 /// A waiting activation: its call, its frame, its variables, the MIR objects of its private ones, its first activation of MIR, how many objects there were at the call, and how many when it
 /// was called itself, with `given`, the bytes of the area that it got for its result; `c`: of its instance, how many activations of MIR are below it.
@@ -146,6 +147,15 @@ pub open spec fn slot_apart(t: Tab, a: Act, k: Slot) -> bool {
         && forall|x: u64| a.lay.rsp - k.off <= x < a.lay.rsp - k.off + k.n ==> !#[trigger] lent(t, a, x)
 }
 
+/// Where the bytes `k` of the area that `a` was given are.
+pub open spec fn kept_at(a: Act, k: Slot) -> u64 { wrap(a.vs[V_GPR + 7] + k.off) }
+
+/// They are in it, no object that others may see is there, and they are not lent on.
+pub open spec fn kept_apart(t: Tab, a: Act, k: Slot) -> bool {
+    n_ok(k.n) && !fun(t, a).sees && (fun(t, a).area matches Some(z) && k.off + k.n <= z && a.vs[V_GPR + 7] + z <= u64::MAX)
+        && forall|x: u64| kept_at(a, k) <= x < kept_at(a, k) + k.n ==> !#[trigger] lent(t, a, x)
+}
+
 /// What the table's checks give, whatever the memory.
 #[verifier::opaque]
 pub open spec fn act_ok(t: Tab, a: Act) -> bool {
@@ -155,13 +165,14 @@ pub open spec fn act_ok(t: Tab, a: Act) -> bool {
     &&& facts_ok(c.a.ns@, q_of(a.vs), c.facts@)
     &&& a.lay.rsp % 16 == 8 && a.lay.rsp + 8 <= u64::MAX && f.g.stk <= a.lay.rsp && a.lay.rsp - f.g.stk <= sp_of(t, a) && if c.m.pc == OUT { sp_of(t, a) == a.lay.rsp + 8 } else { sp_of(t, a) <= a.lay.rsp }
     &&& forall|i: int| 0 <= i < c.m.stk@.len() ==> slot_apart(t, a, #[trigger] c.m.stk@[i])
+    &&& forall|i: int| 0 <= i < c.kept@.len() ==> kept_apart(t, a, #[trigger] c.kept@[i])
     &&& forall|j: int| 0 <= j < f.hs@.len() ==> (#[trigger] f.hs@[j]).n <= f.hs@[j].off
     &&& forall|i: int| 0 <= i < a.ob.len() ==> a.from <= #[trigger] a.ob[i] < a.len
     &&& forall|x: u64| #[trigger] lent(t, a, x) ==> !(a.lay.rsp <= x < a.lay.rsp + 8)
     &&& a.from <= a.len && c.st.frs@.len() > 0 && c.st.frs@[0].inst == f.inst && has_left(f, t.funs[c.to as int], c.to == c.f, 0)
 }
 
-/// Its frame in the machine's memory: the return address and the slots. After a tail jump there is none: the callee's return address is this one's.
+/// Its frame in the machine's memory: the return address and the slots, and what it wrote to its area. After a tail jump there is none: the callee's return address is this one's.
 #[verifier::opaque]
 pub open spec fn act_mem(t: Tab, a: Act, mem: Map<u64, u8>) -> bool {
     &&& site(t, a).m.pc != OUT ==> le_bytes(mem, a.lay.rsp, 8) == a.lay.ret
@@ -169,7 +180,10 @@ pub open spec fn act_mem(t: Tab, a: Act, mem: Map<u64, u8>) -> bool {
         let k = #[trigger] site(t, a).m.stk@[i];
         le_bytes(mem, (a.lay.rsp - k.off) as u64, k.n as nat) == tv(t, a, k.t)
     }
+    &&& forall|i: int| 0 <= i < site(t, a).kept@.len() ==> kept_held(t, a, mem, #[trigger] site(t, a).kept@[i])
 }
+
+pub open spec fn kept_held(t: Tab, a: Act, mem: Map<u64, u8>, k: Slot) -> bool { le_bytes(mem, kept_at(a, k), k.n as nat) == tv(t, a, k.t) }
 
 pub open spec fn vw(kn: Known, mem: Mem, l: Lie, a: Act) -> Vw { Vw { kn, mem, l, ob: a.ob } }
 
@@ -194,10 +208,10 @@ pub open spec fn on_zone(t: Tab, a: Act, mem: Mem, k: nat, x: u64) -> bool {
 }
 
 /// What others may see in its frame is of no activation below, and is in its holes, or was made in the area lent since; it is not at the return address. In the area
-/// that it was given are its own objects, if it has any there, and those made since the call.
+/// that it was given are its own objects, if it has any there, and those made since the call in what it lent on.
 #[verifier::opaque]
 pub open spec fn act_clear(t: Tab, a: Act, mem: Mem, l: Lie) -> bool {
-    forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) ==> (zone(t, a, x) ==> k >= a.from && on_zone(t, a, mem, k, x)) && (a.given.contains(x) ==> k >= a.from && (fun(t, a).sees || k >= a.len))
+    forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) ==> (zone(t, a, x) ==> k >= a.from && on_zone(t, a, mem, k, x)) && (a.given.contains(x) ==> k >= a.from && (fun(t, a).sees || (k >= a.len && lent(t, a, x))))
 }
 
 // ---- the chain ----
@@ -234,6 +248,7 @@ pub open spec fn chain(t: Tab, acts: Seq<Act>, u: Up) -> bool {
     &&& forall|i: int, j: int| 0 <= i < j < acts.len() ==> (#[trigger] acts[i]).len <= (#[trigger] acts[j]).len && acts[j].lay.rsp + 8 <= sp_of(t, acts[i])
     // an area is lent from the lender's frame, or it is the one that was lent to him
     &&& forall|i: int, j: int, x: u64| 0 <= i < j < acts.len() && #[trigger] lent(t, acts[j], x) && #[trigger] zone(t, acts[i], x) ==> lent(t, acts[i], x)
+    &&& forall|i: int, j: int, x: u64| 0 <= i < j < acts.len() && #[trigger] lent(t, acts[j], x) && #[trigger] acts[i].given.contains(x) ==> lent(t, acts[i], x)
 }
 
 /// What holds of it in a pair of memories.
@@ -311,6 +326,56 @@ proof fn lemma_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Se
     }
 }
 
+/// The area that one that waits was given is its caller's to lend.
+proof fn lemma_given(t: Tab, acts: Seq<Act>, u: Up, i: int, x: u64)
+    requires chain(t, acts, u), 0 <= i < acts.len(), fun(t, acts[i]).area matches Some(z) && acts[i].vs[V_GPR + 7] <= x < acts[i].vs[V_GPR + 7] + z,
+    ensures acts[i].given.contains(x),
+{
+    reveal(chain);
+    reveal(rooted);
+    assert(acts[i].given == lent_of(t, acts.take(i)));
+    if i > 0 {
+        assert(act_ok(t, acts[i - 1]) && link(t, acts[i - 1], above(t, acts, u, i - 1)));
+        reveal(link);
+        assert(acts.take(i).last() == acts[i - 1]);
+        assert(lent(t, acts[i - 1], x));
+    }
+}
+
+/// A byte of the area that one that waits was given, which it has not lent on, is as it was.
+proof fn lemma_given_same(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, mm: Map<u64, u8>, i: int, x: u64)
+    requires starts(t, acts, u, hs, b, stk), wrote(b, mm), 0 <= i < acts.len(), acts[i].given.contains(x), !fun(t, acts[i]).sees, !lent(t, acts[i], x),
+    ensures mm[x] == b.s0.mem[x],
+{
+    let a = acts[i];
+    lemma_zones(t, acts, u, i);
+    assert(higher(b, x));
+    if b.q.may.contains((x, true)) {
+        if exists|k: nat| #[trigger] on_obj(b.mem0, b.l0, k, x) && b.mem0.objs[k as int].wr {
+            assert(act_clear(t, a, b.mem0, b.l0)) by { reveal(waits); }
+            reveal(act_clear);
+        } else if b.lent.contains(x) {
+            if i < acts.len() - 1 { reveal(chain); assert(lent(t, acts[acts.len() - 1], x)); }
+        }
+    }
+}
+
+/// What it wrote there is there.
+proof fn lemma_kept_same(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, mm: Map<u64, u8>, i: int, k: Slot)
+    requires starts(t, acts, u, hs, b, stk), wrote(b, mm), 0 <= i < acts.len(), kept_apart(t, acts[i], k),
+    ensures le_bytes(mm, kept_at(acts[i], k), k.n as nat) == le_bytes(b.s0.mem, kept_at(acts[i], k), k.n as nat),
+{
+    let (a, p) = (acts[i], kept_at(acts[i], k));
+    assert forall|d: int| 0 <= d < k.n implies mm[#[trigger] wrap(p + d)] == b.s0.mem[wrap(p + d)] by {
+        let x = wrap(p + d);
+        assert(x == a.vs[V_GPR + 7] + k.off + d);
+        assert(!lent(t, a, x));
+        lemma_given(t, acts, u, i, x);
+        lemma_given_same(t, acts, u, hs, b, stk, mm, i, x);
+    }
+    lemma_le_same(mm, b.s0.mem, p, k.n as nat);
+}
+
 /// The frame of the one that runs is below the frames of those that wait.
 pub proof fn lemma_zones(t: Tab, acts: Seq<Act>, u: Up, i: int)
     requires chain(t, acts, u), 0 <= i < acts.len(),
@@ -365,6 +430,12 @@ proof fn lemma_mem_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
         let k = site(t, a).m.stk@[j];
         assert(slot_apart(t, a, k));
         lemma_bytes_same(t, acts, u, hs, b, stk, mm, i, (a.lay.rsp - k.off) as u64, k.n as nat);
+    }
+    assert forall|j: int| 0 <= j < site(t, a).kept@.len() implies kept_held(t, a, mm, #[trigger] site(t, a).kept@[j]) by {
+        let k = site(t, a).kept@[j];
+        assert(kept_apart(t, a, k));
+        assert(kept_held(t, a, b.s0.mem, k));
+        lemma_kept_same(t, acts, u, hs, b, stk, mm, i, k);
     }
 }
 
@@ -475,7 +546,7 @@ proof fn lemma_clear_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, s
     assert(act_clear(t, a, b.mem0, b.l0)) by { reveal(waits); }
     reveal(act_clear);
     assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) implies
-        (zone(t, a, x) ==> k >= a.from && on_zone(t, a, v.mem, k, x)) && (a.given.contains(x) ==> k >= a.from && (fun(t, a).sees || k >= a.len)) by {
+        (zone(t, a, x) ==> k >= a.from && on_zone(t, a, v.mem, k, x)) && (a.given.contains(x) ==> k >= a.from && (fun(t, a).sees || (k >= a.len && lent(t, a, x)))) by {
         if seen(b.mem0, b.l0, k) {
             assert(same_place(b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k)));
             assert(on_obj(b.mem0, b.l0, k, x));
