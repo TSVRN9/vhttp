@@ -68,6 +68,20 @@ pub open spec fn got_crypto(log: Seq<TlsCall>, k: PacketKind) -> Seq<(nat, Seq<u
     }
 }
 
+/// The packets taken, in order.
+pub open spec fn got_pkts(log: Seq<TlsCall>) -> Seq<SpecPlain>
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        Seq::empty()
+    } else {
+        match log.last() {
+            TlsCall::Got { p, .. } => got_pkts(log.drop_last()).push(p),
+            _ => got_pkts(log.drop_last()),
+        }
+    }
+}
+
 /// The Destination Connection ID the client chose for its first Initial, or a Retry gave it.
 pub open spec fn odcid_of(log: Seq<TlsCall>) -> Seq<u8> {
     log[0]->odcid
@@ -275,6 +289,7 @@ pub proof fn lemma_got_push(a: Seq<TlsCall>, e: TlsCall)
         !(e is Got) ==> forall|k: PacketKind| #[trigger] got_crypto(a.push(e), k) == got_crypto(a, k),
         e matches TlsCall::Got { p, .. } ==> forall|k: PacketKind| #[trigger]
             got_crypto(a.push(e), k) == got_crypto(a, k) + if p.kind == k { crypto_chunks(p.frames) } else { Seq::empty() },
+        got_pkts(a.push(e)) == if e matches TlsCall::Got { p, .. } { got_pkts(a).push(p) } else { got_pkts(a) },
 {
     reveal(was_got);
     let b = a.push(e);

@@ -352,7 +352,7 @@ pub proof fn lemma_unfold_v_crypto_held(this: SpecConn, k: PacketKind)
 pub proof fn lemma_unfold_v_crypto_kept(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept(o) == ({
-            this.v_crypto_kept_g(o, 0) && this.v_pns_same(o)
+            this.v_crypto_kept_g(o, 0) && this.v_pns_same(o) && this.rx_log == o.rx_log
         }),
 {
 }
@@ -385,7 +385,7 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
 pub proof fn lemma_unfold_v_crypto_kept_but(this: SpecConn, o: SpecConn, skip: Option<PacketKind>)
     ensures
         this.v_crypto_kept_but(o, skip) == ({
-            this.v_crypto_kept_bg(o, skip, 0) && this.v_pns_same(o)
+            this.v_crypto_kept_bg(o, skip, 0) && this.v_pns_same(o) && this.rx_log == o.rx_log
         }),
 {
 }
@@ -408,6 +408,7 @@ pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept_sent(o) == ({
             &&& this.v_pns_same(o)
+            &&& this.rx_log == o.rx_log
             &&& this.v_crypto_recv_kept(o, None, 0)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
             &&& this.v_tp_same(o)
@@ -867,6 +868,7 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
             &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.v_timers_later(t) ==> this.v_timers_later(t)
             &&& this.v_crypto_same(o)
             &&& this.v_pns_same(o)
+            &&& this.rx_log == o.rx_log
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
             &&& this.v_rx_measure() <= o.v_rx_measure()
         }),

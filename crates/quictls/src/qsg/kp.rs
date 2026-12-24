@@ -115,6 +115,7 @@ pub open spec fn kp_step(o: SpecQuicServer, n: SpecQuicServer) -> bool {
         &&& no_rx(o.log, n.log)
         &&& n.h3s.conn.v_frames_same(o.h3s.conn)
         &&& n.h3s.conn.v_pns_same(o.h3s.conn)
+        &&& n.h3s.conn.rx_log == o.h3s.conn.rx_log
         &&& n.keys[0] == o.keys[0] || n.keys[0] is None
         &&& o.kp is None ==> n.kp is None || n.kp == Some(kp_at_install(n.keys[2]->Some_0, n.sec->Some_0))
             && !installed(o.log, Level::OneRtt) && one_rtt_from(n.log, n.keys[2]->Some_0, n.sec->Some_0)
@@ -137,6 +138,7 @@ pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
         n.keys[0] == o.keys[0] || n.keys[0] is None,
         n.h3s.conn.v_frames_same(o.h3s.conn),
         n.h3s.conn.v_pns_same(o.h3s.conn),
+        n.h3s.conn.rx_log == o.h3s.conn.rx_log,
         n.h3s.conn.v_out_log() == o.h3s.conn.v_out_log(),
         !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open),
     ensures
