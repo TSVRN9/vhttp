@@ -42,6 +42,7 @@ pub mod runs;
 pub mod silent;
 pub mod stuck;
 pub mod timers;
+pub mod used;
 
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;

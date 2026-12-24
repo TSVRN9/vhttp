@@ -196,7 +196,7 @@ pub proof fn lemma_forgets_address_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
-/// MM-105 (fixed): a server that forgot a path has room for another, so it takes the client's next address, and may forget no second path
+/// MM-115 (fixed): a server that forgot a path has room for another, so it takes the client's next address, and may forget no second path
 /// for want of room. Forgotten addresses counted for ever: past `MAX_PATHS` of them a client that moved was lost.
 pub proof fn lemma_forgotten_makes_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, x: Addr, y: Addr)
     requires
@@ -694,7 +694,7 @@ pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
     lemma_reset_ignored_rejects(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), b, at);
 }
 
-/// MM-102 (fixed), which was too strict: a client ends a datagram for one of its connections, `k`, which opens a packet of it, with the
+/// MM-112 (fixed), which was too strict: a client ends a datagram for one of its connections, `k`, which opens a packet of it, with the
 /// reset token it gave another, `j`. That one had to end; ours looks no further than the connection that opened it.
 pub proof fn lemma_token_beside_a_packet_unowed(ls: Seq<Life>, k: int, i: int, at: int)
     requires
@@ -715,7 +715,7 @@ pub proof fn lemma_starts_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     assert(!clock_ok(h, at));
 }
 
-/// MM-108: a server asked to stop (`Ev::Stop`) takes a new connection, so it may never end. That it takes none was said of the
+/// MM-118: a server asked to stop (`Ev::Stop`) takes a new connection, so it may never end. That it takes none was said of the
 /// statement and in no clause of it.
 pub proof fn lemma_born_after_the_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
@@ -729,7 +729,7 @@ pub proof fn lemma_born_after_the_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     }
 }
 
-/// MM-109: a client's first Initial comes a second time, late, when the handshake is over and the Initial keys are gone. A server that
+/// MM-119: a client's first Initial comes a second time, late, when the handshake is over and the Initial keys are gone. A server that
 /// still knows whose it is drops it, and was held to begin a second connection, or send a Retry, for a client that has one.
 pub proof fn lemma_late_first_initial_unowed(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int)
     requires

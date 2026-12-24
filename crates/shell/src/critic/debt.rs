@@ -343,7 +343,7 @@ pub proof fn lemma_no_spare_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     lemma_debt(h, cfg, l, a, until, d);
 }
 
-/// MM-104 (fixed): in place of the connection ID its client lacks, a server sends one it gave before, again and again. Each such
+/// MM-114 (fixed): in place of the connection ID its client lacks, a server sends one it gave before, again and again. Each such
 /// frame made the duty a new one, so `moves` never counted; now it stays what it was.
 pub proof fn lemma_same_id_again_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act)
     requires
@@ -400,7 +400,7 @@ pub proof fn lemma_uni_credit_never_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_debt(h, cfg, l, a, until, Duty::StreamData(id, n));
 }
 
-/// MM-103 (fixed): the client used up its request streams and waits for more, all over but one, `x`, whose request takes long. A server
+/// MM-113 (fixed): the client used up its request streams and waits for more, all over but one, `x`, whose request takes long. A server
 /// that gives none before that one is over too could sleep.
 #[verifier::spinoff_prover]
 pub proof fn lemma_one_stream_holds_all_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64, x: int)
@@ -422,7 +422,7 @@ pub proof fn lemma_one_stream_holds_all_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
     lemma_debt(h, cfg, l, a, until, Duty::Streams(n));
 }
 
-/// And MM-103's other half, which was too strict: our response is sent and not yet acknowledged, so the stream is not over (RFC 9000 §3.1:
+/// And MM-113's other half, which was too strict: our response is sent and not yet acknowledged, so the stream is not over (RFC 9000 §3.1:
 /// "Data Sent"), and counted as over.
 pub proof fn lemma_unacked_stream_not_over(h: Seq<Ev>, a: Seq<Act>, id: u64)
     requires

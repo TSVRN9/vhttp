@@ -145,7 +145,7 @@ pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
     lemma_packet_missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, p);
 }
 
-/// MM-100 (fixed), which was too strict: a packet that opens had to be opened though its connection ID is not the one its datagram
+/// MM-110 (fixed), which was too strict: a packet that opens had to be opened though its connection ID is not the one its datagram
 /// begins with, or is one the client retired. Nothing is owed for it now, whatever became of it: ours drops both.
 pub proof fn lemma_misaddressed_unowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: SpecPlain)
     requires
@@ -354,7 +354,7 @@ pub proof fn lemma_no_uni_streams_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
 {
 }
 
-/// MM-110: a server whose parameters let a client open no request stream, or send no byte on one, serves nobody, and owed nobody
+/// MM-120: a server whose parameters let a client open no request stream, or send no byte on one, serves nobody, and owed nobody
 /// anything.
 pub proof fn lemma_no_requests_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
     requires

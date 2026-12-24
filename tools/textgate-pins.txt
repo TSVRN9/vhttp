@@ -684,6 +684,7 @@ mod crates/shell/src/critic/mod.rs pub runs ;
 mod crates/shell/src/critic/mod.rs pub silent ;
 mod crates/shell/src/critic/mod.rs pub stuck ;
 mod crates/shell/src/critic/mod.rs pub timers ;
+mod crates/shell/src/critic/mod.rs pub used ;
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub came ;

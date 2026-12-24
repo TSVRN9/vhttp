@@ -121,7 +121,7 @@ pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Se
 {
 }
 
-/// MM-107 (O4): the bytes `h[q]` drew at `o`, no spare ones, are the connection ID of one connection and, once that is gone, of
+/// MM-117 (O4): the bytes `h[q]` drew at `o`, no spare ones, are the connection ID of one connection and, once that is gone, of
 /// another (RFC 9000 §10.3.2). The place each life gives for its ID did not have to be the ID's own, so any two would do.
 pub proof fn lemma_id_reused_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, k: int, m: u64, n: u64, c: Seq<u8>, q: int, o: int)
     requires

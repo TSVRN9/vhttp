@@ -110,7 +110,7 @@ pub proof fn lemma_retry_names_another_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
     assert(!retry_first(h, cfg, ls, at));
 }
 
-/// MM-111 (O8): two clients' Initials come in one turn, and both Retries give one ID. The client that comes back second is taken for the
+/// MM-121 (O8): two clients' Initials come in one turn, and both Retries give one ID. The client that comes back second is taken for the
 /// first.
 pub proof fn lemma_retries_of_one_id_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, b: int, c: Seq<u8>)
     requires

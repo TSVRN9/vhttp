@@ -82,12 +82,3 @@ tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
 tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
-shell::lemma_misaddressed_unowed	MM-100, a finding of the master statement's second audit, fixed: shows that a lawful server owes nothing more (docs/areas/cl-witness.md), so the server's proof has no use of it, no caller
-shell::lemma_retired_unnamed	MM-100, a finding of the master statement's second audit, fixed: shows that a lawful server owes nothing more (docs/areas/cl-witness.md), so the server's proof has no use of it, no caller
-shell::lemma_ack_held_back_unowed	MM-101, a finding of the master statement's second audit, fixed: shows that a lawful server owes nothing more (docs/areas/cl-witness.md), so the server's proof has no use of it, no caller
-shell::lemma_token_beside_a_packet_unowed	MM-102, a finding of the master statement's second audit, fixed: shows that a lawful server owes nothing more (docs/areas/cl-witness.md), so the server's proof has no use of it, no caller
-shell::lemma_unacked_stream_not_over	MM-103, a finding of the master statement's second audit, fixed: shows that a lawful server owes nothing more (docs/areas/cl-witness.md), so the server's proof has no use of it, no caller
-shell::lemma_forgotten_makes_room	MM-105, a finding of the master statement's second audit, fixed: shows that a lawful server owes nothing more (docs/areas/cl-witness.md), so the server's proof has no use of it, no caller
-shell::lemma_late_first_initial_unowed	MM-109, a finding of the master statement's second audit, fixed: shows that a lawful server owes nothing more (docs/areas/cl-witness.md), so the server's proof has no use of it, no caller
-shell::lemma_good_retried	non-vacuity: a history with a connection after a Retry that the master's account accepts (W1), no caller
-shell::lemma_retried_params	non-vacuity: the transport parameters tp_ok accepts after a Retry (W1), no caller
