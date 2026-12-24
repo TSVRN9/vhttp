@@ -22,7 +22,9 @@ proof fn lemma_packet_keyed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     ensures
         keys_of(h, cfg, l, a, ps[j].kind, gens[j]) is Some,
         !discarded(h, cfg, l, a, ps[j].kind),
+        gen_ok(h, cfg, l, a, ps[j], gens[j]),
 {
+    hide(gen_ok);
     assert(packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
 }
 
@@ -35,20 +37,65 @@ proof fn lemma_bytes_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 {
 }
 
+/// What `packet_allowed` asks of a generation has what `gens_led` does: an acknowledged packet was sent.
+#[verifier::spinoff_prover]
+proof fn lemma_acked_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat)
+    requires
+        shaped(a),
+        gen_ok(h, cfg, l, a, p, g),
+    ensures
+        gen_led(h, cfg, l, a, p, g),
+{
+    hide(authentic);
+    hide(hs_complete);
+    let n = gen_used(a);
+    if gen_acked(h, a, n) {
+        let (i, j) = choose|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
+            0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt && a[i]->Sent_gens[j] == n && ack_got(
+                h, a, PacketKind::OneRtt, a[i]->Sent_ps[j].pn);
+        assert(has_gen(a[i], n));
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_all_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+    ensures
+        gens_led(h, cfg, l, a, ps, gens),
+{
+    if shaped(a) {
+        assert forall|j: int| 0 <= j < ps.len() implies gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j]) by {
+            lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
+            lemma_acked_led(h, cfg, l, a, ps[j], gens[j]);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_act_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
     ensures
         sealed_ok(h, cfg, l, a, at, ps, gens),
 {
-    hide(act_ok);
     lemma_bytes_sealed(h, cfg, l, a, at, ps, gens);
+    lemma_all_led(h, cfg, l, a, at, ps, gens);
     assert forall|j: int| 0 <= j < ps.len() implies keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some by {
         lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
     }
     assert forall|j: int| 0 <= j < ps.len() implies keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps) by {
         lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
+        lemma_kept_in_use(h, cfg, l, a, ps[j].kind, ps);
     }
+}
+
+proof fn lemma_kept_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, ps: Seq<SpecOutPacket>)
+    requires
+        !discarded(h, cfg, l, a, k),
+    ensures
+        keys_in_use(h, cfg, l, a, k, ps),
+{
 }
 
 /// A life that is `life_ok` has its datagrams sealed.
@@ -176,6 +223,66 @@ pub proof fn lemma_no_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
         !accounts_proved(h, cfg, ls),
 {
     assert(!dgrams_sealed(h, cfg, ls[j]));
+}
+
+/// Packet `m` of datagram `i` of a life whose datagrams are sealed, one that holds more than a close.
+#[verifier::spinoff_prover]
+proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int, x: int, y: int)
+    requires
+        dgrams_sealed(h, cfg, l),
+        0 <= i < l.acts.len(),
+        shaped(l.acts.take(i)),
+        l.acts[i] matches Act::Sent { at, ps, gens } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && 0 <= x < ps.len() && 0 <= y
+            < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose),
+    ensures
+        gen_led(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m], l.acts[i]->Sent_gens[m]),
+{
+    hide(keys_of);
+    hide(keys_in_use);
+    hide(wire);
+    hide(shaped);
+    hide(gen_led);
+    if let Act::Sent { at, ps, gens } = l.acts[i] {
+        assert(gens_led(h, cfg, l, l.acts.take(i), ps, gens));
+    }
+}
+
+/// A 1-RTT packet under keys older than the last used, or two generations on (RFC 9001 §6.1, §6.4).
+pub proof fn lemma_other_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int, x: int, y: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        shaped(ls[j].acts.take(i)),
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
+            <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose) && (gens[m] < gen_used(ls[j].acts.take(i))
+            || gens[m] > gen_used(ls[j].acts.take(i)) + 1),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if dgrams_sealed(h, cfg, ls[j]) {
+        lemma_sealed_led(h, cfg, ls[j], i, m, x, y);
+    }
+}
+
+/// An update of ours before the handshake is complete, or with nothing sent since the last one, when the client began none (RFC 9001 §6.1).
+pub proof fn lemma_early_update_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int, x: int, y: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        shaped(ls[j].acts.take(i)),
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
+            <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose) && gens[m] == gen_used(ls[j].acts.take(i)) + 1
+            && (forall|b: int, off: nat, seen: nat| !#[trigger] authentic(h, cfg, ls[j], ls[j].acts.take(i), b, off, seen, gens[m])),
+        !hs_complete(h, cfg, ls[j], ls[j].acts.take(i)) || forall|k: int| 0 <= k < i && (#[trigger] ls[j].acts.take(i)[k]) is Sent ==> !has_gen(
+            ls[j].acts.take(i)[k],
+            gen_used(ls[j].acts.take(i)),
+        ),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if dgrams_sealed(h, cfg, ls[j]) {
+        lemma_sealed_led(h, cfg, ls[j], i, m, x, y);
+    }
 }
 
 } // verus!

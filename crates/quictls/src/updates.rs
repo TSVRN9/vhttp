@@ -6,6 +6,7 @@ use vstd::prelude::*;
 use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_ensures::*;
+use crate::api_spec::qs_gen::gen_keys;
 use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
@@ -20,7 +21,7 @@ use quic::api_spec::p4d::*;
 use quic::aead::SpecKeyPair;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::p4d_pipe::*;
-use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
+use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
@@ -81,7 +82,7 @@ pub proof fn lemma_went_trans(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Opti
     }
 }
 
-proof fn lemma_gens_cat(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, t: nat, u: nat)
+pub proof fn lemma_gens_cat(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, t: nat, u: nat)
     requires
         gens_by(a, b, t),
         gens_by(b, c, u),
@@ -537,6 +538,7 @@ pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicSer
     ensures
         old.h3s.conn.v_phase_spec() is Open,
         new.log == old.log && new.stash == old.stash,
+        new.kp is Some ==> old.kp is Some,
         kp_sum(qs_updated(old, now, p is Some).kp) != kp_sum(old.kp) ==> old.tls.hs.phase is Complete,
         tx_went(old.kp, qs_updated(old, now, p is Some).kp, new.kp, match p {
             Some(_) => Some(new.h3s.conn.v_out_log().last().packets),
@@ -573,6 +575,154 @@ proof fn lemma_went_sealed(m: SpecQuicServer, now: u64, new: SpecQuicServer, p: 
     if p is Some && m.kp is Some {
         lemma_sealed_sum(new.h3s.conn.v_out_log().last().packets, m.keys, m.kp->Some_0);
     }
+}
+
+/// A transmit that gave a datagram leaves the connection open, or the datagram is only its close.
+#[verifier::spinoff_prover]
+pub proof fn lemma_transmit_open(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+        p is Some,
+    ensures
+        new.h3s.conn.v_phase_spec() is Open || quic::conn::only_close(new.h3s.conn.v_out_log().last()),
+{
+    hide(conn_step_poll_transmit);
+    let (m, dg) = crate::qsg::recs::lemma_recs_transmit(old, now, new, p, out);
+    let c = new.h3s.conn;
+    crate::qsg::recs::lemma_polled_last(m, c, now, dg);
+    if m.v_phase_spec() is Open {
+        lemma_ends_open(m, c, now, dg);
+    }
+}
+
+proof fn lemma_ends_open(m: quic::api_spec::conn_view::SpecConn, c: quic::api_spec::conn_view::SpecConn, now: u64, dg: Option<SpecOutDatagram>)
+    requires
+        conn_step_poll_transmit(m, c, now, dg),
+        dg is Some,
+        m.v_phase_spec() is Open,
+    ensures
+        c.v_phase_spec() is Open,
+{
+}
+
+// ---- accept --------------------------------------------------------------------------------------------------------------
+
+/// A connection just accepted: nothing taken under a newer generation than the first, which nothing was sent in.
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_gens(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+        new.kp is Some || !installed(new.log, Level::OneRtt),
+    ensures
+        kp_sum(new.kp) == (0nat, None::<u64>, false),
+        gens_by(Seq::empty(), new.log, 0),
+{
+    hide(qs_kp_glue);
+    reveal(accepted_ok);
+    let (s1, s2) = lemma_accept_mid(d, path, now, r, tp, new, ev);
+    lemma_went_glue(s1, s2, None);
+    lemma_went_glue(s2, new, None);
+    lemma_went_trans(s1.kp, s1.log, s2.kp, s2.log, new.kp, new.log, None);
+    reveal(kp_went);
+    lemma_born_gens(s1.log, new, d);
+    lemma_gens_cat(Seq::empty(), s1.log, new.log, 0, 0);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_accept_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>) -> (s: (
+    SpecQuicServer,
+    SpecQuicServer,
+))
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+    ensures
+        s.0.kp is None,
+        exists|e: TlsCall| rx_ext(#[trigger] seq![e], s.0.log, d) && e is Born,
+        qs_kp_glue(s.0, s.1),
+        qs_kp_glue(s.1, new),
+        acts_ok(new.tls.cfg, new.tls.tp, new.log),
+{
+    hide(qs_kp_glue);
+    reveal(accepted_ok);
+    reveal(accept_mid_kp);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: quic::api_spec::conn_view::SpecConn, s1: SpecQuicServer, s2: SpecQuicServer| #[trigger]
+        accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
+    assert(rx_ext(seq![TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }], s1.log, d)) by {
+        reveal(born_logged);
+    }
+    assert(acts_ok(new.tls.cfg, new.tls.tp, new.log)) by {
+        reveal(qs_kp_glue);
+    }
+    (s1, s2)
+}
+
+/// No 1-RTT packet is taken before the keys are installed (RFC 9001 §5.7).
+#[verifier::spinoff_prover]
+proof fn lemma_born_gens(a: Seq<TlsCall>, new: SpecQuicServer, d: Seq<u8>)
+    requires
+        exists|e: TlsCall| rx_ext(#[trigger] seq![e], a, d) && e is Born,
+        log_ext(a, new.log),
+        acts_ok(new.tls.cfg, new.tls.tp, new.log),
+    ensures
+        gens_by(Seq::empty(), a, 0),
+{
+    let b = new.log;
+    let e = choose|e: TlsCall| rx_ext(#[trigger] seq![e], a, d) && e is Born;
+    reveal(log_ext);
+    reveal(gens_by);
+    assert forall|i: int| 0 <= i < a.len() implies !(#[trigger] a[i] is Installed) by {
+        reveal(rx_ext);
+        if i == 0 {
+            assert(a[0] == seq![e][0]);
+        } else {
+            assert(rx_from(a[i], d));
+        }
+    }
+    assert forall|i: int| 0 <= i < a.len() implies gen_by(#[trigger] a[i], 0) by {
+        assert(b[i] == a[i]);
+        if let TlsCall::Got { d: x, off, gen, seen, p } = a[i] {
+            if p.kind is OneRtt {
+                let j = lemma_got_keyed(new.tls.cfg, new.tls.tp, b, i);
+                assert(b[j] == a[j]);
+            }
+        }
+    }
+}
+
+/// A 1-RTT packet taken came after the keys' install.
+#[verifier::spinoff_prover]
+proof fn lemma_got_keyed(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, b: Seq<TlsCall>, i: int) -> (j: int)
+    requires
+        acts_ok(cfg, tp, b),
+        0 <= i < b.len(),
+        b[i] matches TlsCall::Got { p, .. } && p.kind is OneRtt,
+    ensures
+        0 <= j < i && b[j] is Installed,
+{
+    hide(done_at);
+    let y = b.take(i);
+    assert(may_follow(cfg, tp, y, b[i])) by {
+        reveal(acts_ok);
+    }
+    if let TlsCall::Got { d, off, gen, seen, p } = b[i] {
+        lemma_got_key(cfg, tp, y, d, off, gen, seen, p);
+    }
+    let j = choose|j: int| #[trigger] installs(y, j, Level::OneRtt);
+    j
+}
+
+proof fn lemma_got_key(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, y: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        got_ok(cfg, tp, y, d, off, gen, seen, p),
+        p.kind is OneRtt,
+    ensures
+        exists|j: int| #[trigger] installs(y, j, Level::OneRtt),
+{
+    hide(removed);
+    hide(done_at);
+    hide(gen_keys);
+    reveal(got_ok);
+    reveal(may_take);
 }
 
 } // verus!

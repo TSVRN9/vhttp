@@ -379,6 +379,7 @@ proof fn lemma_lift_reset_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 proof fn lemma_lift_sealed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
+        one_clock(h),
         lives_are(run, units, ls),
         0 <= j < ls.len(),
     ensures

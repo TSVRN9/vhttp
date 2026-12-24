@@ -38,6 +38,9 @@ pub mod named;
 pub mod numbers;
 pub mod master_proof;
 pub mod phases;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gens;
 pub mod sealed;
 mod rfc9110;
 pub mod reads;

@@ -129,7 +129,7 @@ pub proof fn lemma_tick_at(h: Seq<Ev>, c: int, at: int)
 }
 
 /// The last tick is an act, and no tick comes after it.
-proof fn lemma_tick_last(a: Seq<Act>)
+pub proof fn lemma_tick_last(a: Seq<Act>)
     ensures
         match last_tick(a) {
             Some(t) => exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Tick { at: t }) && forall|k: int| i < k < a.len() ==> !(
@@ -192,7 +192,7 @@ proof fn lemma_last_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: int)
 }
 
 /// Acts that are no tick leave the last one, and what was before it.
-proof fn lemma_no_ticks(a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_no_ticks(a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         forall|i: int| a.len() <= i < b.len() ==> !(#[trigger] b[i] is Tick),

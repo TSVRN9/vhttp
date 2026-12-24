@@ -56,9 +56,10 @@ pub open spec fn sealed_all(ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> Seq<u8
     }
 }
 
-/// The keys `v` seals the packets `ps` under are the connection's, as the log has them.
+/// The keys `v` seals the packets `ps` under are the connection's, as the log has them; and a 1-RTT packet's are its key phase's.
 pub open spec fn sealed_under(log: Seq<TlsCall>, ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> bool {
-    forall|i: int| 0 <= i < ps.len() ==> key_is(log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind))
+    forall|i: int| 0 <= i < ps.len() ==> key_is(log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind)) && (
+    ps[i].kind is OneRtt ==> v.kp is Some)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9
@@ -285,7 +286,8 @@ proof fn lemma_under(ps: Seq<SpecOutPacket>, v: SpecQuicServer)
     ensures
         sealed_under(v.log, ps, v),
 {
-    assert forall|i: int| 0 <= i < ps.len() implies key_is(v.log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind)) by {
+    assert forall|i: int| 0 <= i < ps.len() implies key_is(v.log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind)) && (
+    ps[i].kind is OneRtt ==> v.kp is Some) by {
         assert(v.keys[space_idx(ps[i].kind)] is Some);
         lemma_pair_held(v, ps[i].kind);
     }

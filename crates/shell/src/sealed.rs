@@ -91,9 +91,11 @@ proof fn lemma_one_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
         q.tls.tp == l.tp,
         q2.log == q.log,
         transmit_step(q, now, q2, Some(path), ev_data(h[at])),
+        ev_data(h[at]).len() == packets_len(last_dgram(q2).packets) ==> gens_led(h, cfg, l, a, last_dgram(q2).packets, gens_from(q, now, last_dgram(q2).packets)),
     ensures
         sealed_ok(h, cfg, l, a, at, last_dgram(q2).packets, gens_from(q, now, last_dgram(q2).packets)),
 {
+    hide(gens_led);
     let (ps, d) = (last_dgram(q2).packets, ev_data(h[at]));
     let gens = gens_from(q, now, ps);
     let v = qs_updated(q, now, true);
@@ -193,7 +195,7 @@ proof fn lemma_chain_kept(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Se
 
 /// Act `m` of a transmit unit names the packets of the unit's datagram `m`.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_dgram(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
+pub proof fn lemma_chain_dgram(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         0 <= m < new.hist.len() - old.hist.len(),
@@ -224,9 +226,12 @@ proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Conn
         sent_ok(old, c, now, new),
         old.hist.is_prefix_of(new.hist),
         new.hist.is_prefix_of(h),
-        told_by(old.hist, cfg.chains, l, old.slots[c].q.log),
-        old.slots[c].q.tls.cfg == cfg.chains,
-        old.slots[c].q.tls.tp == l.tp,
+        one_clock(h),
+        slot_told(old.hist, cfg, l, old.slots[c].q),
+        ticks_ok(old.hist, l),
+        !over(l),
+        crate::came::all_came(old.hist, cfg, l),
+        crate::gens::gens_told(old.hist, l.acts, old.slots[c].q),
         0 <= m < new.hist.len() - old.hist.len(),
     ensures
         ({
@@ -235,6 +240,7 @@ proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Conn
             sealed_ok(h, cfg, l, l.acts + xs.take(m), n + m, xs[m]->Sent_ps, xs[m]->Sent_gens)
         }),
 {
+    hide(gens_led);
     let (n, k) = (old.hist.len() as int, new.hist.len() - old.hist.len());
     let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, k, unit_gens(old, c, now, new));
     let (chain, paths) = chain_of(old, c, now, new);
@@ -258,6 +264,9 @@ proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Conn
     lemma_told_idle(old.hist, h, cfg.chains, l, l2, old.slots[c].q.log);
     assert(sent_at(new.hist, n, old.slots[c], now, paths, chain, m));
     assert(new.hist[n + m] == h.take(new.hist.len() as int)[n + m]);
+    if ev_data(h[n + m]).len() == packets_len(xs[m]->Sent_ps) {
+        crate::gens::lemma_unit_led(h, cfg, old, c, now, new, l, m);
+    }
     lemma_one_sealed(h, cfg, l, a, n + m, chain[m], now, chain[m + 1], paths[m]);
 }
 
@@ -288,6 +297,32 @@ proof fn lemma_sealed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     lemma_keys_life(h, cfg, l, m, a);
     lemma_wire_life(h, cfg, l, m, a, ps, gens);
     lemma_tls_life(h, cfg, l, m, a);
+    if ev_data(h[at]).len() == packets_len(ps) {
+        lemma_led_life(h, cfg, l, m, a, ps, gens);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_led_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        gens_led(h, cfg, l, a, ps, gens),
+        m.tp == l.tp && m.odcid == l.odcid,
+    ensures
+        gens_led(h, cfg, m, a, ps, gens),
+{
+    hide(keys_of);
+    lemma_keys_life(h, cfg, l, m, a);
+    lemma_tls_life(h, cfg, l, m, a);
+    if shaped(a) && !(forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose) {
+        assert forall|j: int| 0 <= j < ps.len() implies gen_led(h, cfg, m, a, #[trigger] ps[j], gens[j]) by {
+            assert(gen_led(h, cfg, l, a, ps[j], gens[j]));
+            let g = gens[j];
+            if exists|at: int, off: nat, seen: nat| #[trigger] authentic(h, cfg, l, a, at, off, seen, g) {
+                let (at, off, seen) = choose|at: int, off: nat, seen: nat| #[trigger] authentic(h, cfg, l, a, at, off, seen, g);
+                assert(authentic(h, cfg, m, a, at, off, seen, g));
+            }
+        }
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -425,6 +460,8 @@ proof fn lemma_transmit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
         old.hist.is_prefix_of(new.hist),
         new.hist.is_prefix_of(h),
         lives_sealed(h, cfg, w.ls),
+        one_clock(h),
+        crate::gens::slots_led(old, w),
     ensures
         lives_sealed(h, cfg, acts_next(old, u, new, w).ls),
 {
@@ -440,8 +477,11 @@ proof fn lemma_transmit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
         assert(w.who.dom().contains(c));
     }
     let l = w.ls[j];
-    assert(slot_told(old.hist, cfg, l, old.slots[c].q)) by {
+    assert(slot_told(old.hist, cfg, l, old.slots[c].q) && life_told(old.hist, cfg, l)) by {
         reveal(heard_ok);
+    }
+    assert(crate::gens::gens_told(old.hist, l.acts, old.slots[c].q)) by {
+        reveal(crate::gens::slots_led);
     }
     assert(dgrams_sealed(h, cfg, l)) by {
         reveal(lives_sealed);
@@ -460,6 +500,7 @@ proof fn lemma_transmit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
 pub proof fn lemma_sealed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
+        one_clock(h),
         0 <= k <= units.len(),
     ensures
         lives_sealed(h, cfg, led_of(run, units, k).0.ls),
@@ -478,6 +519,7 @@ pub proof fn lemma_sealed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 proof fn lemma_sealed_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
+        one_clock(h),
         0 <= i < units.len(),
         lives_sealed(h, cfg, led_of(run, units, i).0.ls),
     ensures
@@ -496,6 +538,7 @@ proof fn lemma_sealed_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 proof fn lemma_unit_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, old: SpecServer, u: Unit, new: SpecServer, w: World)
     requires
         server_ok_run(h, cfg, run, units),
+        one_clock(h),
         0 <= i < units.len(),
         old == run[i] && u == units[i] && new == run[i + 1] && w == led_of(run, units, i).0,
         old.cfg == cfg,
@@ -518,6 +561,7 @@ proof fn lemma_unit_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     if u is Transmit {
         lemma_wrote_upto(h, cfg, run, units, i);
         assert(heard_ok(old, w)) by { reveal(led_at) }
+        crate::gens::lemma_slots_upto(h, cfg, run, units, i);
         lemma_transmit_sealed(h, cfg, old, u, new, w);
         reveal(lives_sealed);
         assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
