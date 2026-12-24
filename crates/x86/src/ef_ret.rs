@@ -303,7 +303,7 @@ pub open spec fn takes_at(u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
     &&& forall|r: int| 0 <= r < 16 ==> (#[trigger] y.r.m.g@[r]) < rn.len() && if saved(r) || r == 4 { y.r.m.g@[r] == s.m.g@[r] && s.m.g@[r] < cs.len() } else if r == 0 && u2.area is Some { y.r.m.g@[r] == s.area } else { rn[y.r.m.g@[r] as int] == Node::Var((z0 + r) as usize) }
     &&& u2.area is Some ==> s.area < cs.len()
     // MIR
-    &&& n > 0 && st_in(cs, s.st) && pl_in(cs, s.dest) && s.st.log@.len() == 0 && s.st.mark.1 == s.st.obs@.len()
+    &&& n > 0 && st_in(cs, s.st) && to_in(cs, s.dest) && s.st.log@.len() == 0 && s.st.mark.1 == s.st.obs@.len()
     &&& y.st0.log@.len() == 0 && y.st0.mark == s.st.mark && y.st0.frs@.len() == n && y.st0.obs@.len() == s.st.obs@.len()
     &&& forall|i: int| 0 <= i < n ==> fr_like(fr_on(s, i), #[trigger] y.st0.frs@[i])
     &&& forall|i: int| 0 <= i < s.st.obs@.len() ==> ob_like(s.st.obs@[i], #[trigger] y.st0.obs@[i])
@@ -1208,7 +1208,7 @@ proof fn lemma_dest_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y:
     requires gone(t, we, f, b, v1, acts, stk, s), takes_t(t, acts.last(), y),
     ensures ({
         let (a, d, k) = (acts.last(), stk.last().dest, stk.last().next);
-        (d matches Some(p) && pl_ok(v_to(v1, a), y.r.a.ns@, b_to(t, b, v1, acts, stk, s).q, site(t, a).dest, p)) && k == Some(site(t, a).next as nat)
+        to_ok(v_to(v1, a), y.r.a.ns@, b_to(t, b, v1, acts, stk, s).q, site(t, a).dest, d) && k == Some(site(t, a).next as nat)
     }),
 {
     let (a, b2) = (acts.last(), b_to(t, b, v1, acts, stk, s));
@@ -1231,7 +1231,7 @@ pub open spec fn back_cfg(c: Cfg) -> Cfg {
     Cfg { mem: left(c.mem, c.stk.last()), stk: low.update(low.len() - 1, EFr { bb: c.stk.last().next->Some_0, ..low.last() }), io: c.io }
 }
 
-pub open spec fn can_back(c: Cfg) -> bool { c.stk.len() > 1 && c.stk.last().dest is Some && c.stk.last().next is Some }
+pub open spec fn can_back(c: Cfg) -> bool { c.stk.len() > 1 && c.stk.last().next is Some }
 
 /// The machine and the cut's check at site `k`.
 #[verifier::opaque]
@@ -1242,10 +1242,10 @@ pub open spec fn back_mach(t: Tab, we: We, w: Side, y: Rets, p: Pt, c: Site, b2:
 
 /// MIR at site `k`, its configuration `c0`, the result `bs` still to be written.
 #[verifier::opaque]
-pub open spec fn back_mir(y: Rets, dest: SPl, bs: Seq<AB>, p: Pt, b2: Bk, v2: Vw, c0: Cfg) -> bool {
+pub open spec fn back_mir(y: Rets, dest: Option<SPl>, bs: Seq<AB>, p: Pt, b2: Bk, v2: Vw, c0: Cfg) -> bool {
     let rn = y.r.a.ns@;
     &&& mir_ok(rn, y.st0, b2, v2, Pt { c: c0, ..p }) && facts_ok(rn, b2.q, y.r.facts@) && cks_ok(v2, rn, b2.q, y.rs@, bs)
-    &&& p.c.stk.last().dest matches Some(d) && pl_ok(v2, rn, b2.q, dest, d)
+    &&& to_ok(v2, rn, b2.q, dest, p.c.stk.last().dest)
 }
 
 /// The pair is in the caller at site `k`, but for MIR's write of the result `bs`.

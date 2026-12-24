@@ -235,6 +235,10 @@ pub open spec fn pl_same(cs: Seq<Node>, q2: Rho, c: SPl, ns: Seq<Node>, q: Rho, 
     &&& match (c.meta, k.meta) { (Some(x), Some(y)) => pk_same(cs, q2, x, ns, q, y, ps), (None, None) => true, _ => false }
 }
 
+pub open spec fn to_same(cs: Seq<Node>, q2: Rho, c: Option<SPl>, ns: Seq<Node>, q: Rho, k: Option<SPl>, ps: Seq<usize>) -> bool {
+    match (c, k) { (Some(x), Some(y)) => pl_same(cs, q2, x, ns, q, y, ps), (None, None) => true, _ => false }
+}
+
 pub open spec fn lk_same(cs: Seq<Node>, q2: Rho, c: LK, ns: Seq<Node>, q: Rho, k: LK, ps: Seq<usize>) -> bool {
     match (c, k) { (LK::Pub(x, n), LK::Pub(y, m)) => n == m && val(cs, q2, x) == val(ns, q, y), (LK::Priv(i), LK::Priv(j)) => ob_to(ps, i, j), _ => false }
 }
@@ -342,11 +346,14 @@ proof fn lemma_may_full(we: We, b: Bk, hs: Seq<Hole>, v: Vw, x: u64)
     }
 }
 
+/// The run's stack is there in `s`, and may be written.
+pub open spec fn stack_there(we: We, s: MState) -> bool { forall|x: u64| we.floor <= x < we.top ==> #[trigger] s.wr.contains(x) && s.mem.dom().contains(x) }
+
 /// What may be read there is free or in a hole.
 pub proof fn lemma_may_free(we: We, b: Bk, hs: Seq<Hole>, v: Vw)
     requires
         we.floor % 8 == 0, we.top % 8 == 0, we.floor <= b.lay.rsp, b.q.may == may_next(b, hs, v), b.floor == we.floor, deep(we, b), b.mem0 == v.mem, b.l0 == v.l, mem_rep(v.kn, v.mem, v.l, b.s0), may_ok(b.q.may, b.lay, b.s0), holes_ok(hs, b.q.may, b.lay),
-        forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x), forall|x: u64| #[trigger] b.lent.contains(x) ==> b.lay.rsp + 8 <= x < we.top, b.lay.rsp <= we.top,
+        stack_there(we, b.s0), forall|x: u64| #[trigger] b.lent.contains(x) ==> b.lay.rsp + 8 <= x < we.top, b.lay.rsp <= we.top,
         forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, true)),
     ensures may_has(b, hs),
 {

@@ -440,7 +440,7 @@ fn kept(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, Ghost(stk): Ghost<Seq<Slot>>
 /// What a site in the table is, whatever the valuation: the preconditions here.
 pub open spec fn site_ok(s: Site) -> bool {
     &&& s.a.wf() && plain(s.a.ns@) && vars_under(s.a.ns@, V_CUT + s.nv) && s.m.g@.len() == 16 && forall|i: int| 0 <= i < 16 ==> #[trigger] s.m.g@[i] < s.a.ns@.len()
-    &&& s.area < s.a.ns@.len() && facts_in(s.a.ns@, s.facts@) && crate::ef_cans::rds_in(s.a.ns@, s.cans@) && s.st.frs@.len() > 0 && st_in(s.a.ns@, s.st) && pl_in(s.a.ns@, s.dest) && s.st.log@.len() == 0 && s.st.mark.1 == s.st.obs@.len()
+    &&& s.area < s.a.ns@.len() && facts_in(s.a.ns@, s.facts@) && crate::ef_cans::rds_in(s.a.ns@, s.cans@) && s.st.frs@.len() > 0 && st_in(s.a.ns@, s.st) && to_in(s.a.ns@, s.dest) && s.st.log@.len() == 0 && s.st.mark.1 == s.st.obs@.len()
 }
 
 /// The state after the return to `s` of `u2`, without that of MIR after the write of the result.
@@ -460,7 +460,7 @@ pub fn after(u: &Fun, s: &Site, u2: &Fun) -> (r: Option<Aft>)
     let vs = more(&mut a, V_CUT + s.nv, 16 + k);
     let ghost a1 = a;
     let g = regs_of(s, u2, &vs);
-    let own = match s.dest.p { PK::Own { .. } => true, _ => false };
+    let own = match &s.dest { Some(SPl { p: PK::Own { .. }, .. }) => true, _ => false };
     let mut stk = match site_stk(s) { Some(k) => k, None => return None };
     let mut log = match areas(u, s, u2, &mut a, &vs, &mut stk, own) { Some(l) => l, None => return None };
     proof { lemma_ext_trans(s.a, a1, a); }

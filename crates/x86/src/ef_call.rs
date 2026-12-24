@@ -85,7 +85,7 @@ pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st
     // MIR
     &&& forall|i: int| 0 <= i < n ==> fr_same(sa, r1, #[trigger] s.st.frs@[i], ns, q, st.frs@[i], x.ps@)
     &&& forall|i: int| 0 <= i < s.st.obs@.len() ==> ob_same(sa, r1, #[trigger] s.st.obs@[i], ns, q, st.obs@[x.ps@[i] as int], x.ps@)
-    &&& st.frs@[n].dest matches Some(d) && pl_same(sa, r1, s.dest, ns, q, d, x.ps@)
+    &&& to_same(sa, r1, s.dest, ns, q, st.frs@[n].dest, x.ps@)
     &&& forall|i: int| 0 <= i < c.st.frs@.len() ==> fr_same(ca, r2, #[trigger] c.st.frs@[i], ns, q, st.frs@[n + i], x.ps2@)
     &&& forall|i: int| 0 <= i < c.st.obs@.len() ==> ob_same(ca, r2, #[trigger] c.st.obs@[i], ns, q, st.obs@[x.ps2@[i] as int], x.ps2@)
 }
@@ -707,7 +707,7 @@ proof fn lemma_there_facts(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS
         &&& b2.s0 == p.s && b2.lay == lay_in(t, x, b) && c.m.hs@ == hs
         &&& b2.q.may == crate::ef_cut::may_next(b2, hs, v) && mem_rep(v.kn, v.mem, v.l, b2.s0)
         &&& forall|y: u64| #[trigger] b2.lent.contains(y) ==> b2.lay.rsp + 8 <= y < we.top
-        &&& forall|y: u64| we.floor <= y < we.top ==> #[trigger] b2.s0.wr.contains(y) && b2.s0.mem.dom().contains(y)
+        &&& crate::ef_cut::stack_there(we, b2.s0)
     }),
 {
     hide(mem_rep);
@@ -731,6 +731,7 @@ proof fn lemma_may_there(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
     hide(mem_rep);
     hide(enters_x);
     hide(b_in);
+    hide(crate::ef_cut::stack_there);
     let (b2, s) = (b_in(t, x, ns, m, st, b, v, p), t.sites[x.t as int]);
     lemma_there_facts(t, we, c, x, ns, m, st, b, v, p);
     let hs = t.funs[s.to as int].hs@;

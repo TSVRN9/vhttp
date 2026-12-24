@@ -174,7 +174,7 @@ pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
     let m = j.ms(&x.m, &y.m)?;
     let st = j.st(&x.st, &y.st)?;
     let area = j.term(x.area, y.area);
-    let dest = j.pl(&x.dest, &y.dest).ok_or("join: a result's place")?;
+    let dest = match (&x.dest, &y.dest) { (None, None) => None, (Some(p), Some(q)) => Some(j.pl(p, q).ok_or("join: a result's place")?), _ => return Err("join: a result's place") };
     let kept = j.stk(&x.kept, &y.kept, true)?;
     let facts = j.facts();
     let cans = j.cans([&x.cans, &y.cans]);
@@ -274,4 +274,24 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
         return format!("the writes: {} | MIR {}", l(&a, &h.m.log), l(&a, &h.st.log));
     }
     "sizes, places or what is kept".into()
+}
+
+/// Which part of `leaf_x` refuses the node `h` at the call `y` of a routine, `c2` the cut after it.
+pub fn missed_leaf(c: &ctmir::sem_eff_xt::Cx, us: &[Fun], y: &Lc, c2: &Stop, h: &x86::ef_walk::Hit) -> String {
+    use vstd::prelude::*;
+    let (u, l) = (&us[h.f], &h.leaf.as_ref().unwrap().1);
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    let (ids, ps) = x86::ef_match::at_cut(&y.c0, &mut a, &h.m, &h.st);
+    let c1 = &y.y.c1;
+    if !x86::ef_routine_x::rou_x(&a, &h.facts, Ghost::assume_new(), &h.m, &l.args, y.k, y.r) { return "the registers are not the arguments".into(); }
+    if !x86::ef_left_x::comes_back_x(Ghost::assume_new(), u, &y.c0, c1, y.k, x86::ef_seg_leaf::need_x(y.r), Ghost::assume_new()) { return "the cut after the return".into(); }
+    if !x86::ef_arrive::joins_x(Ghost::assume_new(), u, &y.c0, &bs, &mut a, &h.facts, Ghost::assume_new(), &h.m, &h.st, &ids, &ps) { return format!("the cut before it: {:?}", missed(&y.c0, &a, &h.facts, &h.m, &h.st, &vec![])); }
+    if !x86::ef_dest_x::dest_x(c1, &bs, &mut a, &h.facts, &ids, &ps, &l.d, &y.y.d1) { return "where the result goes".into(); }
+    let cs = match y.r { Rou::Dealloc | Rou::Free { .. } => vec![], Rou::Sys { .. } => vec![Ck { n: 8, k: CK::Int(c1.m.g[0]) }], _ => vec![Ck { n: 8, k: CK::Word(c1.m.g[0]) }] };
+    let n = if cs.is_empty() { 0 } else { 8 };
+    if !x86::ef_seg_leaf::place_x(c, &l.d, n) { return "the place of the result".into(); }
+    if l.k.is_none() { return "it does not return".into(); }
+    if x86::ef_dest_x::lands_x(Ghost::assume_new(), u, c1, c2, &y.y.d1, &cs, n, l.k.unwrap(), &y.y.bs, &y.y.ids, &y.y.ps).is_none() { return "the cut that follows".into(); }
+    "nothing".into()
 }

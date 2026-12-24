@@ -97,9 +97,18 @@ pub open spec fn mir_sets(w: Side, ns: Seq<Node>, facts: Seq<Fact>, st0: SSt, d:
         ==> sets_at(w, ns, st1, b, p, pl, bs)
 }
 
+/// What the write of a call's result claims: nothing is written if it goes nowhere.
+#[verifier::opaque]
+pub open spec fn mir_puts(w: Side, ns: Seq<Node>, facts: Seq<Fact>, st0: SSt, d: Option<SPl>, cs: Seq<Ck>, st1: SSt) -> bool {
+    match d { Some(d) => mir_sets(w, ns, facts, st0, d, cs, st1), None => forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(ns, st0, b, v, p) ==> mir_ok(ns, st1, b, v, p) }
+}
+
+/// MIR's memory after it.
+pub open spec fn put_at(w: Side, p: Pt, mem: Mem, d: Option<Pl>, bs: Seq<AB>) -> Result<Mem, Er> { match d { Some(d) => set(w.m, spot(w.fx, p.ch, nums_of(p.ch)), mem, d, bs), None => Ok(mem) } }
+
 /// The result of every return of `funs[f]` is written on terms.
 pub open spec fn all_set(t: Tab, w: Side, f: nat, rt: Seq<Rets>) -> bool {
-    forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f ==> { let y = #[trigger] rt[k]; mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, t.sites[k].dest, y.rs@, y.r.st) }
+    forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f ==> { let y = #[trigger] rt[k]; mir_puts(w, y.r.a.ns@, y.r.facts@, y.st0, t.sites[k].dest, y.rs@, y.r.st) }
 }
 
 /// `inv` has every pair at the cuts after them with at most `n.0` activations of MIR, before the exchange number `n.1`.
@@ -111,13 +120,13 @@ pub open spec fn all_in(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, inv: spe
 /// What the write of the result leaves is at the cut after the return.
 proof fn lemma_written(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, inv: spec_fn(Pt) -> bool, bs: Seq<AB>, p: Pt, k: int, b2: Bk, v2: Vw, n: (nat, nat))
     requires back_at(t, we, w, f, rt, bs, p, k, b2, v2), all_set(t, w, f, rt), all_in(t, we, w, f, rt, inv, n), p.c.stk.len() <= n.0 + 1, p.k == n.1,
-    ensures match set(w.m, spot(w.fx, p.ch, nums_of(p.ch)), back_cfg(p.c).mem, p.c.stk.last().dest->Some_0, bs) { Ok(m2) => inv(p_mem(Pt { c: back_cfg(p.c), ..p }, m2)), Err(r) => r is Ub },
+    ensures match put_at(w, p, back_cfg(p.c).mem, p.c.stk.last().dest, bs) { Ok(m2) => inv(p_mem(Pt { c: back_cfg(p.c), ..p }, m2)), Err(r) => r is Ub },
 {
     let z = rt[k];
     reveal(all_in);
-    assert(mir_sets(w, z.r.a.ns@, z.r.facts@, z.st0, t.sites[k].dest, z.rs@, z.r.st));
+    assert(mir_puts(w, z.r.a.ns@, z.r.facts@, z.st0, t.sites[k].dest, z.rs@, z.r.st));
     lemma_set(w, z, t.sites[k].dest, bs, p, b2, v2, back_cfg(p.c));
-    if let Ok(m2) = set(w.m, spot(w.fx, p.ch, nums_of(p.ch)), back_cfg(p.c).mem, p.c.stk.last().dest->Some_0, bs) {
+    if let Ok(m2) = put_at(w, p, back_cfg(p.c).mem, p.c.stk.last().dest, bs) {
         lemma_at_cut(t, we, w, z, p, t.sites[k], b2, back_cfg(p.c), m2);
         let (p1, r) = (p_mem(Pt { c: back_cfg(p.c), ..p }, m2), rt[k].r);
         let v3 = choose|v3: Vw| #[trigger] at(t, we, w, r, b2, v3, p1);
@@ -125,12 +134,19 @@ proof fn lemma_written(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, inv: spec
     }
 }
 
-proof fn lemma_set(w: Side, y: Rets, dest: SPl, bs: Seq<AB>, p: Pt, b2: Bk, v2: Vw, c0: Cfg)
-    requires back_mir(y, dest, bs, p, b2, v2, c0), mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, dest, y.rs@, y.r.st),
-    ensures sets_at(w, y.r.a.ns@, y.r.st, b2, Pt { c: c0, ..p }, p.c.stk.last().dest->Some_0, bs),
+proof fn lemma_set(w: Side, y: Rets, dest: Option<SPl>, bs: Seq<AB>, p: Pt, b2: Bk, v2: Vw, c0: Cfg)
+    requires back_mir(y, dest, bs, p, b2, v2, c0), mir_puts(w, y.r.a.ns@, y.r.facts@, y.st0, dest, y.rs@, y.r.st),
+    ensures match put_at(w, p, c0.mem, p.c.stk.last().dest, bs) { Ok(mem) => exists|v1: Vw| #[trigger] mir_ok(y.r.a.ns@, y.r.st, b2, v1, p_mem(Pt { c: c0, ..p }, mem)), Err(r) => r is Ub },
 {
-    reveal(mir_sets);
+    reveal(mir_puts);
     reveal(back_mir);
+    let p1 = Pt { c: c0, ..p };
+    if let (Some(d), Some(pl)) = (dest, p.c.stk.last().dest) {
+        assert(sets_at(w, y.r.a.ns@, y.r.st, b2, p1, pl, bs)) by { reveal(mir_sets); }
+    } else {
+        assert(p_mem(p1, c0.mem) == p1);
+        assert(mir_ok(y.r.a.ns@, y.r.st, b2, v2, p_mem(p1, c0.mem)));
+    }
 }
 
 proof fn lemma_at_cut(t: Tab, we: We, w: Side, y: Rets, p: Pt, c: Site, b2: Bk, c0: Cfg, m2: Mem)
@@ -146,17 +162,17 @@ proof fn lemma_at_cut(t: Tab, we: We, w: Side, y: Rets, p: Pt, c: Site, b2: Bk, 
 /// MIR's step, once it is known where its write leads.
 proof fn lemma_do(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ty: Ty, bs: Seq<AB>, h: Went)
     requires
-        h.mach, ch_le(p.ch, ch1), p.c.stk.len() > 1, fr.dest is Some, fr.next is Some,
+        h.mach, ch_le(p.ch, ch1), p.c.stk.len() > 1, fr.next is Some,
         ends(w, ch1, p.c, ret_to(w.m, spot(w.fx, ch1, nums_of(ch1)), p.c, mem, fr, ty, bs)),
-        match set(w.m, spot(w.fx, ch1, nums_of(ch1)), mem, fr.dest->Some_0, bs) {
+        match put_at(w, Pt { ch: ch1, ..p }, mem, fr.dest, bs) {
             Ok(m2) => { let low = p.c.stk.drop_last(); inv(Pt { ch: ch1, c: Cfg { mem: m2, stk: low.update(low.len() - 1, EFr { bb: fr.next->Some_0, ..low.last() }), io: p.c.io }, ..p }) },
             Err(r) => r is Ub,
         },
     ensures goal(w, inv, p, h),
 {
     let low = p.c.stk.drop_last();
-    if fr.dest->Some_0.ty != ty { lemma_mir_stop(w, inv, p, ch1, Er::Ub(Uk::Abi), h); } else {
-        match set(w.m, spot(w.fx, ch1, nums_of(ch1)), mem, fr.dest->Some_0, bs) {
+    if fr.dest matches Some(d) && d.ty != ty { lemma_mir_stop(w, inv, p, ch1, Er::Ub(Uk::Abi), h); } else {
+        match put_at(w, Pt { ch: ch1, ..p }, mem, fr.dest, bs) {
             Ok(m2) => { lemma_mir_last(w, inv, p, ch1, Cfg { mem: m2, stk: low.update(low.len() - 1, EFr { bb: fr.next->Some_0, ..low.last() }), io: p.c.io }, h); },
             Err(x) => { lemma_mir_stop(w, inv, p, ch1, x, h); },
         }

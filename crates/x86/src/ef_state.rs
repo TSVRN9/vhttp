@@ -125,6 +125,11 @@ pub open spec fn pl_ok(v: Vw, ns: Seq<Node>, q: Rho, a: SPl, p: Pl) -> bool {
     &&& match (a.meta, p.meta) { (Some(d), Some(e)) => pk_ok(v, ns, q, d, e), (None, None) => true, _ => false }
 }
 
+/// Where the result of a call goes: nowhere, if the call is that of a drop's glue.
+pub open spec fn to_ok(v: Vw, ns: Seq<Node>, q: Rho, a: Option<SPl>, p: Option<Pl>) -> bool { match (a, p) { (Some(d), Some(p)) => pl_ok(v, ns, q, d, p), (None, None) => true, _ => false } }
+
+pub open spec fn to_in(ns: Seq<Node>, a: Option<SPl>) -> bool { a matches Some(d) ==> pl_in(ns, d) }
+
 /// Object `id` is where `k` says. A dead one that was public may be anywhere; its word is still not 0, so that a pointer to it has one (`eff_abi::ptr_rep`).
 pub open spec fn loc_ok(v: Vw, ns: Seq<Node>, q: Rho, k: LK, id: nat) -> bool {
     id < v.mem.objs.len() && match k {

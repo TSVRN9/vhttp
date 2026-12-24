@@ -339,7 +339,7 @@ pub fn at_call(s: &Site, k: usize, c: &Stop, d: u64, lent: bool, a: &mut Arena, 
     let ghost a3 = *a;
     if lent && m.g[7] < a.ns.len() { term(&s.a, s.area, a, m.g[7], &mut t, 16); } else { proof { lemma_ext_refl(*a); } }
     let ghost a4 = *a;
-    if n < st.frs.len() { if let Some(e) = &st.frs[n].dest { place(&s.a, &s.dest, a, e, &mut t); } else { proof { lemma_ext_refl(*a); } } } else { proof { lemma_ext_refl(*a); } }
+    if n < st.frs.len() { if let (Some(d), Some(e)) = (&s.dest, &st.frs[n].dest) { place(&s.a, d, a, e, &mut t); } else { proof { lemma_ext_refl(*a); } } } else { proof { lemma_ext_refl(*a); } }
     let ghost a5 = *a;
     objs(&s.a, &s.st.obs, a, &st.obs, &mut t, 4);
     let ghost a6 = *a;

@@ -164,7 +164,14 @@ fn all_functions() {
                         let r = if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::stops(&y.c0, &l.c0, [&y.y.d1, &l.y.d1]) }
                             .and_then(|(c0, d)| after_leaf(l.r, l.k, l.y.c1.m.pc == x86::ef_seg::OUT, c0, d, Some(t.t.cuts[y.to].st.frs.last().unwrap().bb)));
                         match r {
-                            Ok((n, c)) if [&n.c0, &n.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => { merged.push((k, y, (n, c))); again.push(i); continue }
+                            Ok((n, c)) if [&n.c0, &n.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => {
+                                if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) {
+                                    let ms: Vec<String> = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)).map(|y| join::missed_leaf(&t.c, &t.t.funs, y, &t.t.cuts[y.to], h)).collect();
+                                    eprintln!("MERGE {:x} {ms:?}", l.y.c1.m.pc);
+                                    for (w, c) in [("OLD", &y.c0), ("NEW", &l.c0), ("JOIN", &n.c0)] { eprintln!("{w} {} {:x} -> {:x}, round {round}", s.name, l.c0.m.pc, l.y.c1.m.pc); node(&c.a, &c.facts, &c.st, &c.m); }
+                                }
+                                merged.push((k, y, (n, c))); again.push(i); continue
+                            }
                             Ok(_) => "a leaf's cut that is none",
                             Err(e) => e,
                         }

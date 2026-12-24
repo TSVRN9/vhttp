@@ -146,7 +146,7 @@ pub open spec fn ret_ok(z: Wk, k: int) -> bool {
     z.t.rets@[k] matches Some(y) ==> {
         let s = z.t.sites@[k];
         &&& takes(z.t.funs@[s.f as int], z.t.funs@[s.to as int], s, y)
-        &&& forall|w: Side| w.m == *z.c.m ==> #[trigger] mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, s.dest, y.rs@, y.r.st)
+        &&& forall|w: Side| w.m == *z.c.m ==> #[trigger] mir_puts(w, y.r.a.ns@, y.r.facts@, y.st0, s.dest, y.rs@, y.r.st)
     }
 }
 
@@ -438,7 +438,7 @@ pub proof fn thm_led_ret(z: Wk, f: nat, a0: Arena, a1: Arena, a2: Arena, f0: Seq
     assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m0.pc, n), hy_at(z.t, we, f, m0.pc, n), gl(z, f), a0.ns@, f0, m0, st, h) by {
         let inv = inv_of(z.t, we, w);
         assert(all_set(t, w, f, rt)) by {
-            assert forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f implies ({ let y = #[trigger] rt[k]; mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, t.sites[k].dest, y.rs@, y.r.st) }) by { assert(z.t.sites@[k].to == f); assert(ret_ok(z, k)); }
+            assert forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f implies ({ let y = #[trigger] rt[k]; mir_puts(w, y.r.a.ns@, y.r.facts@, y.st0, t.sites[k].dest, y.rs@, y.r.st) }) by { assert(z.t.sites@[k].to == f); assert(ret_ok(z, k)); }
         }
         assert forall|n: (nat, nat)| #[trigger] all_in(t, we, w, f, rt, inv, n) by {
             reveal(all_in);
@@ -553,7 +553,7 @@ proof fn lemma_all_set(z: Wk, f: nat, w: Side)
 {
     reveal(tb_ok);
     let (t, rt) = (tab(z.t), rt_of(z.t));
-    assert forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f implies ({ let y = #[trigger] rt[k]; mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, t.sites[k].dest, y.rs@, y.r.st) }) by { assert(z.t.sites@[k].to == f); assert(ret_ok(z, k)); }
+    assert forall|k: int| 0 <= k < rt.len() && t.sites[k].to == f implies ({ let y = #[trigger] rt[k]; mir_puts(w, y.r.a.ns@, y.r.facts@, y.st0, t.sites[k].dest, y.rs@, y.r.st) }) by { assert(z.t.sites@[k].to == f); assert(ret_ok(z, k)); }
 }
 
 /// **The walk went from every cut and from every return.** Where the machine has returned already it stands still.

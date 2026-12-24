@@ -54,9 +54,9 @@ pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, p
 
 /// A call in the code of `funs[f]`, to `funs[to]`, and what is known of the caller until it returns, over an arena of its own whose variables past the entry's are `nv` in number:
 /// `m` is the machine's state after the return (of the registers only those are known that a callee preserves), `st` MIR's, with the caller at the block of the call. The result
-/// goes to `dest`, and MIR on to block `next`; `area`: the address of the area lent. `kept`: what the caller has written to the area that it was given itself (`Slot::off` from its start),
+/// goes to `dest`, if there is one (the glue of a drop has none), and MIR on to block `next`; `area`: the address of the area lent. `kept`: what the caller has written to the area that it was given itself (`Slot::off` from its start),
 /// which the callee leaves alone.
-pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: SPl, pub next: usize, pub kept: Vec<Slot>, pub cans: Vec<Rd> }
+pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: Option<SPl>, pub next: usize, pub kept: Vec<Slot>, pub cans: Vec<Rd> }
 
 /// `n` bytes at the term `t`, which may be read (`ef_cans`).
 pub struct Rd { pub t: usize, pub n: u64 }
@@ -206,7 +206,7 @@ pub open spec fn act_mir(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, stk: Seq<E
 
 /// Where the result of the call goes.
 pub open spec fn act_dest(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, back: (Option<Pl>, Option<nat>)) -> bool {
-    back.0 matches Some(p) && pl_ok(vw(kn, mem, l, a), site(t, a).a.ns@, q_of(a.vs), site(t, a).dest, p) && back.1 == Some(site(t, a).next as nat)
+    to_ok(vw(kn, mem, l, a), site(t, a).a.ns@, q_of(a.vs), site(t, a).dest, back.0) && back.1 == Some(site(t, a).next as nat)
 }
 
 /// Why byte `x` of the frame may be one of the seen object `k`.
@@ -518,7 +518,7 @@ proof fn lemma_mir_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     assert(a.lo <= u.lo);
     assert forall|j: int| 0 <= j < u.lo implies #[trigger] stk1[j] == #[trigger] stk[j] by { assert(stk1.take(u.lo as int)[j] == stk.take(u.lo as int)[j]); }
     assert(stk1.take(a.lo as int) =~= stk.take(a.lo as int));
-    lemma_pl_view(v0, v1, ns, q, c.dest, back_of(stk, above(t, acts, u, i).lo).0->Some_0);
+    if let (Some(d), Some(p)) = (c.dest, back_of(stk, above(t, acts, u, i).lo).0) { lemma_pl_view(v0, v1, ns, q, d, p); }
     assert forall|i: int, x: int| 0 <= i < a.lo && 0 <= x < stk1[i].locs.len() implies #[trigger] stk1[i].locs[x] < a.from by { assert(stk1[i] == stk[i]); assert(stk[i].locs[x] < a.from); }
     assert forall|j: int| 0 <= j < c.st.frs@.len() implies a.lo + j < stk1.len() && fr_ok(v1, ns, q, #[trigger] c.st.frs@[j], stk1[a.lo + j]) by {
         let (s, f) = (c.st.frs@[j], stk[a.lo + j]);

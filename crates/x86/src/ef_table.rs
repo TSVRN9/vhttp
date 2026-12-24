@@ -71,6 +71,8 @@ use ctmir::sem_eff_xt::Cx as Dump;
 use crate::tv_rom::all_rom;
 #[cfg(verus_keep_ghost)]
 use crate::ef_led::{led_from, opens};
+#[cfg(verus_keep_ghost)]
+use crate::ef_back::mir_puts;
 use vstd::prelude::*;
 
 verus! {
@@ -169,6 +171,13 @@ fn fr_x(n: usize, f: &SFr, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
     match &f.dest { Some(p) => pl_x(n, p, Ghost(ns)), None => true }
 }
 
+fn to_x(n: usize, d: &Option<SPl>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> to_in(ns, *d),
+{
+    match d { Some(p) => pl_x(n, p, Ghost(ns)), None => true }
+}
+
 fn cks_x(n: usize, cs: &Vec<Ck>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
     requires n == ns.len(),
     ensures r ==> cks_in(ns, cs@),
@@ -264,12 +273,12 @@ pub fn site_x(t: &Vec<Fun>, s: &Site) -> (r: bool)
     let n = s.a.ns.len();
     let ghost ns = s.a.ns@;
     crate::tv_fun::arena_ok(&s.a) && plain_x(&s.a) && under_x(&s.a, V_CUT + s.nv) && ms_x(n, t[s.f].g.stk, &s.m, Ghost(ns)) && s.area < n && crate::tv_fun::facts_ok_x(n, &s.facts, Ghost(ns)) && crate::ef_cans::rds_x(n, &s.cans, Ghost(ns))
-        && s.st.frs.len() > 0 && s.st.log.len() == 0 && st_x(n, &s.st, Ghost(ns)) && pl_x(n, &s.dest, Ghost(ns)) && s.st.mark.1 == s.st.obs.len() && few_x(&s.st.frs)
+        && s.st.frs.len() > 0 && s.st.log.len() == 0 && st_x(n, &s.st, Ghost(ns)) && to_x(n, &s.dest, Ghost(ns)) && s.st.mark.1 == s.st.obs.len() && few_x(&s.st.frs)
 }
 
 /// What `ef_led::ret_ok` says of `y` at the site `s`.
 pub open spec fn back_ok(c: Dump, u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
-    takes(u, u2, s, y) && forall|w: Side| w.m == *c.m ==> #[trigger] mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, s.dest, y.rs@, y.r.st)
+    takes(u, u2, s, y) && forall|w: Side| w.m == *c.m ==> #[trigger] mir_puts(w, y.r.a.ns@, y.r.facts@, y.st0, s.dest, y.rs@, y.r.st)
 }
 
 /// What is said of a write says of a copy of the state before it what it says of the state.
@@ -296,19 +305,24 @@ pub fn back(c: &Dump, u: &Fun, u2: &Fun, s: &Site) -> (r: Option<Rets>)
     let st1 = st_copy(&st0);
     proof {
         lemma_like_in(a0.ns@, st0, st1);
-        lemma_pl_in(s.a, a0, s.dest);
+        if let Some(d) = s.dest { lemma_pl_in(s.a, a0, d); }
     }
     let ghost g1 = st1;
-    let st = set_st(&mut a, c, st1, &s.dest, &rs)?;
+    let st = match &s.dest { Some(d) => set_st(&mut a, c, st1, d, &rs)?, None => { proof { lemma_ext_refl(a); } st1 } };
     if !plain_x(&a) { return None; }
     let y = Rets { r: Stop { f: s.f, a, facts, m, st, nv, cans }, st0, rs };
     proof {
         let y0 = rets(*s, f0, st);
         assert(takes(*u, *u2, *s, y0));
         lemma_takes_ext(*u, *s, *u2, y0, y);
-        assert forall|w: Side| w.m == *c.m implies #[trigger] mir_sets(w, y.r.a.ns@, y.r.facts@, y.st0, s.dest, y.rs@, y.r.st) by {
-            thm_sets(w, a0, a, facts@, g1, s.dest, rs@, st);
-            lemma_sets_like(w, a.ns@, facts@, st0, g1, s.dest, rs@, st);
+        assert forall|w: Side| w.m == *c.m implies #[trigger] mir_puts(w, y.r.a.ns@, y.r.facts@, y.st0, s.dest, y.rs@, y.r.st) by {
+            reveal(crate::ef_back::mir_puts);
+            if let Some(d) = s.dest {
+                thm_sets(w, a0, a, facts@, g1, d, rs@, st);
+                lemma_sets_like(w, a.ns@, facts@, st0, g1, d, rs@, st);
+            } else {
+                assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(a.ns@, st0, b, v, p) implies mir_ok(a.ns@, st, b, v, p) by { lemma_mir_like(a.ns@, st0, g1, b, v, p); }
+            }
         }
     }
     Some(y)

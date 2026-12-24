@@ -410,7 +410,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let (st, m) = (&h.st, &h.m);
     let n = st.frs.len() - 1;
     let (d, pc) = x86::ef_match::called_from(&h.a, m)?;
-    let (dest, next) = (st.frs[n].dest?, st.frs[n].next?);
+    let (dest, next) = (&st.frs[n].dest, st.frs[n].next?);
     // the private objects that the caller's activations and the place of the result reach
     let mut keep: Vec<usize> = vec![];
     let own = |p: &PK, k: &mut Vec<usize>| if let PK::Own { ob, .. } = p { k.push(*ob) };
@@ -418,7 +418,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
         for l in &f.locs { if let LK::Priv(o) = l { keep.push(*o); } }
         if let Some(p) = &f.dest { own(&p.p, &mut keep); if let Some(q) = &p.meta { own(q, &mut keep); } }
     }
-    own(&dest.p, &mut keep);
+    if let Some(d) = dest { own(&d.p, &mut keep); }
     let mut i = 0;
     while i < keep.len() {
         for c in &st.obs[keep[i]].cs { if let CK::Own { ob, .. } = c.k { keep.push(ob); } }
@@ -449,7 +449,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     for s in &kept { ts.push(s.t); }
     for f in &st.frs[..n] { for l in &f.locs { if let LK::Pub(t, _) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
     for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
-    pl_terms(&dest, &mut ts);
+    if let Some(d) = dest { pl_terms(d, &mut ts); }
     ts.sort();
     ts.dedup();
     let mut t = Tr::new(&h.a, &ts);
@@ -470,7 +470,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, pos: st.obs[o].pos, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
         CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Nil(x) => CK::Nil(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
     } }).collect() }).collect();
-    let dest = pl(&mut t, &dest);
+    let dest = dest.as_ref().map(|d| pl(&mut t, d));
     let area = if u2.area.is_some() { t.term(m.g[7]) } else { zero };
     let facts = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };

@@ -406,7 +406,7 @@ pub open spec fn caller_is(s: Site, x: Ent, s1: Seq<usize>, ns: Seq<Node>, fs: S
     let sa = s.a.ns@;
     &&& term_off(sa, s.m.g@[4], s1, ns, m.g@[4], 8) && regs_is(sa, s.m, s1, ns, fs, m, false) && slots_is(sa, s.m, s1, ns, fs, m) && (lent ==> term_is(sa, s.area, s1, ns, fs, m.g@[7]))
     &&& frs_is(sa, s.st.frs@, s1, ns, fs, st.frs@, 0, x.ps@) && obs_is(sa, s.st.obs@, s1, ns, fs, st.obs@, x.ps@)
-    &&& st.frs@[s.st.frs@.len() as int].dest matches Some(d) && pl_is(sa, s.dest, s1, ns, fs, d, x.ps@)
+    &&& match (s.dest, st.frs@[s.st.frs@.len() as int].dest) { (Some(e), Some(d)) => pl_is(sa, e, s1, ns, fs, d, x.ps@), (None, None) => true, _ => false }
     &&& forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> facts_ok(sa, sq(ns, q, s1), s.facts@)
 }
 
@@ -421,7 +421,7 @@ fn caller_x(s: &Site, x: &Ent, s1: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut
     if lent && !term_same(&s.a, s.area, s1, Ghost(a0), a, fs, m.g[7]) { return false; }
     if !frs_join(&s.a, &s.st.frs, s1, Ghost(a0), a, fs, st, 0, &x.ps) || !obs_join(&s.a, &s.st.obs, s1, Ghost(a0), a, fs, st, &x.ps) { return false; }
     proof { assert(fr_in(a0.ns@, st.frs@[n as int])); }
-    match &st.frs[n].dest { Some(d) => if !pl_join(&s.a, &s.dest, s1, Ghost(a0), a, fs, d, &x.ps) { return false; }, None => return false }
+    match (&s.dest, &st.frs[n].dest) { (Some(e), Some(d)) => if !pl_join(&s.a, e, s1, Ghost(a0), a, fs, d, &x.ps) { return false; }, (None, None) => {}, _ => return false }
     facts_join(&s.a, &s.facts, s1, Ghost(a0), a, fs)
 }
 
@@ -542,7 +542,7 @@ proof fn lemma_caller(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, bs: Seq<us
         &&& t.funs[s.to as int].area is Some ==> val(sa, r1, s.area) == val(ns, q, m.g@[7])
         &&& forall|i: int| 0 <= i < n ==> fr_same(sa, r1, #[trigger] s.st.frs@[i], ns, q, st.frs@[i], x.ps@)
         &&& forall|i: int| 0 <= i < s.st.obs@.len() ==> ob_same(sa, r1, #[trigger] s.st.obs@[i], ns, q, st.obs@[x.ps@[i] as int], x.ps@)
-        &&& st.frs@[n].dest matches Some(d) && pl_same(sa, r1, s.dest, ns, q, d, x.ps@)
+        &&& to_same(sa, r1, s.dest, ns, q, st.frs@[n].dest, x.ps@)
     }),
 {
     let s = t.sites[x.t as int];
