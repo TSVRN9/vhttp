@@ -11,7 +11,8 @@ verus! {
 
 /// How a `CapVec` holds a `T`: `get(s)` is the value slot `s` holds, `vacant(s)` says it owns no `T`.
 pub trait Elem: Sized {
-    type S: Clone;
+    /// `new` and `with_slots_b` ask it to be `Clone`, not this trait: Verus takes `(u64, u64): Clone`, not `T::S: Clone` where it is one.
+    type S;
 
     spec fn get(s: Self::S) -> Option<Self>;
 
@@ -25,6 +26,8 @@ pub trait Elem: Sized {
 
     /// A clone of a vacant slot is vacant (what `vec![blank(); c]` makes).
     proof fn lemma_cloned(a: Self::S, b: Self::S)
+        where
+            Self::S: Clone,
         requires
             Self::vacant(a),
             cloned(a, b),
@@ -276,26 +279,6 @@ impl<U> Elem for Option<Box<U>> {
 }
 
 
-/// The slot of a `Copy` tuple: the tuple itself, so it takes no byte more (a `Slot` of a pair of numbers takes 24, not 16).
-/// Its `Clone` is written here because Verus knows none for a
-/// tuple.
-pub struct Flat2<A, B>(pub (A, B));
-
-impl<A: Copy, B: Copy> Clone for Flat2<A, B> {
-    fn clone(&self) -> (r: Self) {
-        Flat2((self.0.0, self.0.1))
-    }
-}
-
-/// `Flat2` for three.
-pub struct Flat3<A, B, C>(pub (A, B, C));
-
-impl<A: Copy, B: Copy, C: Copy> Clone for Flat3<A, B, C> {
-    fn clone(&self) -> (r: Self) {
-        Flat3((self.0.0, self.0.1, self.0.2))
-    }
-}
-
 /// A type that owns nothing: whatever its slot holds, the slot is as good as vacant.
 pub trait FlatType: Elem {
     proof fn lemma_vacant(s: Self::S)
@@ -306,110 +289,110 @@ pub trait FlatType: Elem {
 
 /// quic's ranges: packet numbers received, and an ACK frame's (Gap, ACK Range Length).
 impl Elem for (u64, u64) {
-    type S = Flat2<u64, u64>;
+    type S = (u64, u64);
 
-    open spec fn get(s: Flat2<u64, u64>) -> Option<(u64, u64)> {
-        Some(s.0)
+    open spec fn get(s: (u64, u64)) -> Option<(u64, u64)> {
+        Some(s)
     }
 
-    open spec fn vacant(s: Flat2<u64, u64>) -> bool {
+    open spec fn vacant(s: (u64, u64)) -> bool {
         true
     }
 
-    fn blank() -> (s: Flat2<u64, u64>) {
-        Flat2((0, 0))
+    fn blank() -> (s: (u64, u64)) {
+        (0, 0)
     }
 
-    proof fn lemma_cloned(a: Flat2<u64, u64>, b: Flat2<u64, u64>) {
+    proof fn lemma_cloned(a: (u64, u64), b: (u64, u64)) {
     }
 
-    fn put(x: (u64, u64)) -> (s: Flat2<u64, u64>) {
-        Flat2(x)
+    fn put(x: (u64, u64)) -> (s: (u64, u64)) {
+        x
     }
 
-    fn peek(s: &Flat2<u64, u64>) -> (r: &(u64, u64)) {
-        &s.0
+    fn peek(s: &(u64, u64)) -> (r: &(u64, u64)) {
+        s
     }
 
-    fn take(s: &mut Flat2<u64, u64>) -> (r: (u64, u64)) {
-        s.0
+    fn take(s: &mut (u64, u64)) -> (r: (u64, u64)) {
+        *s
     }
 }
 
 impl FlatType for (u64, u64) {
-    proof fn lemma_vacant(s: Flat2<u64, u64>) {
+    proof fn lemma_vacant(s: (u64, u64)) {
     }
 }
 /// A connection ID we issued, with its sequence number and its reset token.
 impl Elem for (u64, [u8; 8], [u8; 16]) {
-    type S = Flat3<u64, [u8; 8], [u8; 16]>;
+    type S = (u64, [u8; 8], [u8; 16]);
 
-    open spec fn get(s: Flat3<u64, [u8; 8], [u8; 16]>) -> Option<(u64, [u8; 8], [u8; 16])> {
-        Some(s.0)
+    open spec fn get(s: (u64, [u8; 8], [u8; 16])) -> Option<(u64, [u8; 8], [u8; 16])> {
+        Some(s)
     }
 
-    open spec fn vacant(s: Flat3<u64, [u8; 8], [u8; 16]>) -> bool {
+    open spec fn vacant(s: (u64, [u8; 8], [u8; 16])) -> bool {
         true
     }
 
-    fn blank() -> (s: Flat3<u64, [u8; 8], [u8; 16]>) {
-        Flat3((0, [0u8; 8], [0u8; 16]))
+    fn blank() -> (s: (u64, [u8; 8], [u8; 16])) {
+        (0, [0u8; 8], [0u8; 16])
     }
 
-    proof fn lemma_cloned(a: Flat3<u64, [u8; 8], [u8; 16]>, b: Flat3<u64, [u8; 8], [u8; 16]>) {
+    proof fn lemma_cloned(a: (u64, [u8; 8], [u8; 16]), b: (u64, [u8; 8], [u8; 16])) {
     }
 
-    fn put(x: (u64, [u8; 8], [u8; 16])) -> (s: Flat3<u64, [u8; 8], [u8; 16]>) {
-        Flat3(x)
+    fn put(x: (u64, [u8; 8], [u8; 16])) -> (s: (u64, [u8; 8], [u8; 16])) {
+        x
     }
 
-    fn peek(s: &Flat3<u64, [u8; 8], [u8; 16]>) -> (r: &(u64, [u8; 8], [u8; 16])) {
-        &s.0
+    fn peek(s: &(u64, [u8; 8], [u8; 16])) -> (r: &(u64, [u8; 8], [u8; 16])) {
+        s
     }
 
-    fn take(s: &mut Flat3<u64, [u8; 8], [u8; 16]>) -> (r: (u64, [u8; 8], [u8; 16])) {
-        s.0
+    fn take(s: &mut (u64, [u8; 8], [u8; 16])) -> (r: (u64, [u8; 8], [u8; 16])) {
+        *s
     }
 }
 
 impl FlatType for (u64, [u8; 8], [u8; 16]) {
-    proof fn lemma_vacant(s: Flat3<u64, [u8; 8], [u8; 16]>) {
+    proof fn lemma_vacant(s: (u64, [u8; 8], [u8; 16])) {
     }
 }
 /// A connection ID we issued and its reset token.
 impl Elem for ([u8; 8], [u8; 16]) {
-    type S = Flat2<[u8; 8], [u8; 16]>;
+    type S = ([u8; 8], [u8; 16]);
 
-    open spec fn get(s: Flat2<[u8; 8], [u8; 16]>) -> Option<([u8; 8], [u8; 16])> {
-        Some(s.0)
+    open spec fn get(s: ([u8; 8], [u8; 16])) -> Option<([u8; 8], [u8; 16])> {
+        Some(s)
     }
 
-    open spec fn vacant(s: Flat2<[u8; 8], [u8; 16]>) -> bool {
+    open spec fn vacant(s: ([u8; 8], [u8; 16])) -> bool {
         true
     }
 
-    fn blank() -> (s: Flat2<[u8; 8], [u8; 16]>) {
-        Flat2(([0u8; 8], [0u8; 16]))
+    fn blank() -> (s: ([u8; 8], [u8; 16])) {
+        ([0u8; 8], [0u8; 16])
     }
 
-    proof fn lemma_cloned(a: Flat2<[u8; 8], [u8; 16]>, b: Flat2<[u8; 8], [u8; 16]>) {
+    proof fn lemma_cloned(a: ([u8; 8], [u8; 16]), b: ([u8; 8], [u8; 16])) {
     }
 
-    fn put(x: ([u8; 8], [u8; 16])) -> (s: Flat2<[u8; 8], [u8; 16]>) {
-        Flat2(x)
+    fn put(x: ([u8; 8], [u8; 16])) -> (s: ([u8; 8], [u8; 16])) {
+        x
     }
 
-    fn peek(s: &Flat2<[u8; 8], [u8; 16]>) -> (r: &([u8; 8], [u8; 16])) {
-        &s.0
+    fn peek(s: &([u8; 8], [u8; 16])) -> (r: &([u8; 8], [u8; 16])) {
+        s
     }
 
-    fn take(s: &mut Flat2<[u8; 8], [u8; 16]>) -> (r: ([u8; 8], [u8; 16])) {
-        s.0
+    fn take(s: &mut ([u8; 8], [u8; 16])) -> (r: ([u8; 8], [u8; 16])) {
+        *s
     }
 }
 
 impl FlatType for ([u8; 8], [u8; 16]) {
-    proof fn lemma_vacant(s: Flat2<[u8; 8], [u8; 16]>) {
+    proof fn lemma_vacant(s: ([u8; 8], [u8; 16])) {
     }
 }
 /// A reset token.
@@ -492,7 +475,9 @@ impl<T: Elem> CapVec<T> {
     }
 
     /// A buffer of `c` vacant slots: `vec![blank; c]` (one allocation and `c` slot writes: cost `c + 1`, ruling R8).
-    pub fn new(c: usize) -> (r: CapVec<T>)
+    pub fn new<S: Clone>(c: usize) -> (r: CapVec<T>)
+        where
+            T: Elem<S = S>,
         ensures
             r.wf(),
             r@ == Seq::<T>::empty(),
@@ -513,7 +498,9 @@ impl<T: Elem> CapVec<T> {
     /// `new` on the budget: the allocation and its `c` slot writes are ticked where they are done, so ctmir's relative
     /// bound pays them (`cost_rel_mir`: a fill is paid by a tick of its own length in the same fn). A budgeted fn calls this
     /// one: a tick beside a call of `new` leaves the fill unpaid.
-    pub fn with_slots_b(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<T>)
+    pub fn with_slots_b<S: Clone>(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<T>)
+        where
+            T: Elem<S = S>,
         requires
             old(b).n() >= c + 1,
         ensures

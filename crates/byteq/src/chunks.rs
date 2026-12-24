@@ -112,6 +112,8 @@ impl<T: Elem> Chunks<T> {
     /// chunk boundary, the new chunk's allocation and its `CHUNK` slot writes and, at the first push, `outer`'s
     /// allocation and its `MAX_CHUNKS` slot writes).
     pub fn push_w(&mut self, x: T) -> (r: Ghost<nat>)
+        where
+            T::S: Clone,
         requires
             old(self).wf(),
             old(self)@.len() < MAX_LINES,
@@ -182,6 +184,8 @@ impl<T: Elem> Chunks<T> {
     /// Puts `x` at `i` in place and hands back what was there (cost 3: the chunk out of `outer` and back, swapped
     /// with an allocation-free `CapVec::new(0)`, and the swap inside it).
     pub fn replace_w(&mut self, i: usize, x: T) -> (r: (T, Ghost<nat>))
+        where
+            T::S: Clone,
         requires
             old(self).wf(),
             i < old(self)@.len(),
@@ -460,6 +464,8 @@ impl<T: Elem> Chunks<T> {
 
     /// `push_w` on the budget.
     pub fn push_w_b(&mut self, x: T, Tracked(bud): Tracked<&mut Budget>)
+        where
+            T::S: Clone,
         requires
             old(self).wf(),
             old(self)@.len() < MAX_LINES,
@@ -504,6 +510,8 @@ impl<T: Elem> Chunks<T> {
 
     /// `replace_w` on the budget.
     pub fn replace_w_b(&mut self, i: usize, x: T, Tracked(bud): Tracked<&mut Budget>) -> (r: T)
+        where
+            T::S: Clone,
         requires
             old(self).wf(),
             i < old(self)@.len(),

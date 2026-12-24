@@ -22,8 +22,10 @@ apart into slices that each stand alone. Row ids are those of docs/carryovers.ts
 
 ## Choices
 
-- **A tuple of numbers is its own slot** (`byteq::capvec::Flat2`, `Flat3`). phase-cl-membound2 held quic's lists in `Slot`s, an `Option` each: 24 bytes for
-  a range of 16, 1,024 bytes a connection. A tuple owns nothing, so no slot has to be marked empty; the lists take the bytes they took.
+- **A tuple of numbers is its own slot.** phase-cl-membound2 held quic's lists in `Slot`s, an `Option` each: 24 bytes for a range of 16, 1,024 bytes a
+  connection, and `ctmir`, which reads an index into a `Vec<(u64, u64)>` and not into a `Vec` of slots, lost its step bound of `RecvPns::is_duplicate` and
+  `EvictedCids::is_gone`. A tuple owns nothing, so no slot has to be marked empty. Verus knows no `Clone` of a tuple where a trait asks for one, so
+  `Elem::S` no longer asks: the constructors do, with the slot type as a parameter of their own (`CapVec::new`, `with_slots_b`).
 - **The retired ranges are moved up in place** (`EvictedCids::retire`, `prune`). They were rebuilt in a new list each time. No allocation now, and
   `c_retire` stays what it was (that branch had doubled it, for filling the new list).
 - **`exact_copy` for the connection IDs a connection keeps**: `slice_to_vec` may take more than it copies.
