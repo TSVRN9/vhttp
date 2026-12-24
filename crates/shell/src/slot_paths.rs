@@ -257,7 +257,8 @@ pub proof fn lemma_slots_step(old: SpecServer, u: Unit, new: SpecServer)
     }
 }
 
-/// At every view of a run, each connection's addresses are those of its paths (`slot_on_paths`), no two the same.
+/// At every view of a run, each connection's addresses are those of its paths (`slot_on_paths`), no two the same. So a datagram
+/// is dropped for want of a path (`paths_full`) only by a connection that holds all `MAX_PATHS` paths, at as many addresses.
 pub proof fn lemma_slots_on_paths(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
@@ -276,30 +277,8 @@ pub proof fn lemma_slots_on_paths(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     }
 }
 
-/// `lemma_slots_on_paths` of slot `c`. And when the shell drops a datagram for want of a path (`paths_full`), the connection
-/// holds all `MAX_PATHS` of its paths, on each of which a packet opened, at as many addresses, none of them `from`.
-pub proof fn lemma_full_is_paths(s: SpecServer, c: ConnId, from: Addr)
-    requires
-        slots_on_paths(s),
-        s.slots.contains_key(c),
-    ensures
-        slot_on_paths(s.slots[c]),
-        addrs_apart(s.slots[c].addrs),
-        paths_full(s.slots[c], from) ==> forall|p: PathId|
-            #![trigger s.slots[c].addrs[p]]
-            p < MAX_PATHS ==> conn_paths(s.slots[c].q.v_conn_spec()).contains(p) && s.slots[c].addrs[p] != from,
-{
-    reveal(slots_on_paths);
-    if paths_full(s.slots[c], from) {
-        assert forall|p: PathId| #![trigger s.slots[c].addrs[p]] p < MAX_PATHS implies conn_paths(s.slots[c].q.v_conn_spec()).contains(p)
-            && s.slots[c].addrs[p] != from by {
-            assert(s.slots[c].addrs.contains_key(p));
-        }
-    }
-}
-
 /// The defect this file closes is refused: a step that holds an address for a path the connection has not.
-pub proof fn lemma_unopened_slot_refused(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot)
+pub proof fn lemma_unopened_slot_rejects(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot)
     requires
         !conn_paths(new.q.v_conn_spec()).contains(path),
         !old.addrs.contains_key(path),

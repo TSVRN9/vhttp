@@ -81,16 +81,6 @@ pub proof fn lemma_qs_paths_same(o: SpecQuicServer, n: SpecQuicServer)
     assert(conn_paths(n.v_conn_spec()) =~= conn_paths(o.v_conn_spec()));
 }
 
-/// Such a step keeps the stash's path one of the connection's.
-pub proof fn lemma_stash_on_path_same(o: SpecQuicServer, n: SpecQuicServer)
-    requires
-        qs_paths_same(o, n),
-        stash_on_path(o),
-    ensures
-        stash_on_path(n),
-{
-}
-
 /// `qs_paths` of the stash's refeed: at most the stash's path more, and the stash emptied.
 pub proof fn lemma_qs_paths_refeed(o: SpecQuicServer, n: SpecQuicServer, p: PathId)
     requires
