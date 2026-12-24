@@ -630,6 +630,8 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
             &&& this.v_odcid_spec() == o.v_odcid_spec()
             &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
                 || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
+            &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] this.v_recv(k).received_pns().contains(pn)
+            &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> this.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
         }),
 {
     reveal(SpecConn::v_dgram_in);

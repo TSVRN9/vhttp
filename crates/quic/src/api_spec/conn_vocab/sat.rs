@@ -1513,11 +1513,15 @@ proof fn lemma_sat_open_inv_sent(w: SatOpen, p: SatOpenParts)
     ensures
         conn_inv(w.zy),
 {
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
+    assert(crate::conn::conn_ld_ok(w.zy)) by {
+        lemma_sat_open_ld(w, p);
+        crate::api_spec::ld_run::lemma_sat_ld();
+    }
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
+    assert(crate::rfc_conn::conn_tied(w.zy)) by {
+        lemma_sat_open_tied(w, p);
+    }
     lemma_sat_open_inv1(w.zy, w.tp);
 }
 

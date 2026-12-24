@@ -39,14 +39,21 @@ pub open spec fn rx_pkts(c: SpecConn) -> Seq<SpecPlain> {
     c.rx_log.map_values(|x: RxPkt| x.p)
 }
 
+/// No packet of `ps` but the last is a Handshake packet.
+pub open spec fn hs_last(ps: Seq<SpecPlain>) -> bool {
+    forall|i: int| 0 <= i < ps.len() - 1 ==> !((#[trigger] ps[i]).kind is Handshake)
+}
+
 /// The packets the connection processed are those the log took, in order, whatever became of it; and while it is open, so are the
 /// packet numbers it holds and the CRYPTO bytes. An ended connection's record holds no packet number the log has not, and the client's
-/// first connection ID is the one the log begins with.
+/// first connection ID is the one the log begins with. If it holds no Handshake packet, the log took none, but for one whose
+/// processing ended the connection: that is its last.
 #[verifier::opaque]
 pub open spec fn taken_same(c: SpecConn, log: Seq<TlsCall>) -> bool {
     &&& rx_pkts(c) == got_pkts(log)
     &&& c.v_odcid_spec() == odcid_of(log)
     &&& forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) ==> was_got(log, k, pn)
+    &&& c.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() ==> hs_last(got_pkts(log))
     &&& c.v_phase_spec() is Open ==> {
         &&& forall|k: PacketKind, pn: u64| #[trigger] was_got(log, k, pn) <==> c.v_recv(k).received_pns().contains(pn)
         &&& forall|k: PacketKind| rfc_received(#[trigger] c.v_crypto_frames(k)) == rfc_received(got_crypto(log, k))

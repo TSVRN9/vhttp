@@ -272,6 +272,97 @@ proof fn lemma_run_pkts(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Se
     }
 }
 
+/// A log that took no Handshake packet has none among its packets.
+proof fn lemma_no_hs(a: Seq<TlsCall>)
+    requires
+        forall|pn: u64| !#[trigger] was_got(a, PacketKind::Handshake, pn),
+    ensures
+        forall|i: int| 0 <= i < got_pkts(a).len() ==> !((#[trigger] got_pkts(a)[i]).kind is Handshake),
+    decreases a.len(),
+{
+    reveal(was_got);
+    if a.len() > 0 {
+        let t = a.drop_last();
+        assert forall|pn: u64| !#[trigger] was_got(t, PacketKind::Handshake, pn) by {
+            if was_got(t, PacketKind::Handshake, pn) {
+                let i = choose|i: int| 0 <= i < t.len() && got_is(#[trigger] t[i], PacketKind::Handshake, pn);
+                assert(got_is(a[i], PacketKind::Handshake, pn));
+                assert(was_got(a, PacketKind::Handshake, pn));
+            }
+        }
+        lemma_no_hs(t);
+        if let TlsCall::Got { p, .. } = a.last() {
+            if p.kind is Handshake {
+                assert(got_is(a[a.len() - 1], PacketKind::Handshake, p.pn));
+                assert(was_got(a, PacketKind::Handshake, p.pn));
+            }
+        }
+    }
+}
+
+/// Of the packets a run enters after a log with no Handshake packet, only the last may be one, if of those marked only the last is.
+proof fn lemma_run_hs(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        forall|i: int| 0 <= i < got_pkts(a).len() ==> !((#[trigger] got_pkts(a)[i]).kind is Handshake),
+        forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind is Handshake),
+    ensures
+        ({
+            let l = got_pkts(got_run(cfg, tp, a, d, ps, took));
+            &&& hs_last(l)
+            &&& (forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind is Handshake)) ==> forall|i: int|
+                0 <= i < l.len() ==> !((#[trigger] l[i]).kind is Handshake)
+        }),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        let t = took.drop_last();
+        let n = took.len() - 1;
+        assert forall|i: int, j: int| 0 <= i < j < t.len() && #[trigger] t[i] && #[trigger] t[j] implies !(ps[i].kind is Handshake) by {
+            assert(took[i] && took[j]);
+        }
+        lemma_run_hs(cfg, tp, a, d, ps, t);
+        if took[n] {
+            assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies !(ps[i].kind is Handshake) by {
+                assert(took[i]);
+            }
+            lemma_got_push(got_run(cfg, tp, a, d, ps, t), got_entry(cfg, tp, a, d, ps[n]));
+        } else {
+            assert((forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind is Handshake)) ==> (forall|i: int|
+                0 <= i < t.len() && #[trigger] t[i] ==> !(ps[i].kind is Handshake))) by {
+                assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies took[i] by {}
+            }
+        }
+    }
+}
+
+/// A connection that after the datagram holds no Handshake packet processed none, but for the one that ended it.
+#[verifier::spinoff_prover]
+proof fn lemma_step_hs(c0: SpecConn, c1: SpecConn, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>,
+    ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>)
+    requires
+        taken_same(c0, a),
+        c0.v_phase_spec() is Open,
+        c1.v_dgram_in(c0, ps, took, e),
+        c1.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty(),
+    ensures
+        hs_last(got_pkts(got_run(cfg, tp, a, d, ps, took))),
+{
+    reveal(taken_same);
+    lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
+    let h = PacketKind::Handshake;
+    assert forall|pn: u64| !#[trigger] was_got(a, h, pn) by {
+        if was_got(a, h, pn) {
+            assert(c0.v_recv(h).received_pns().contains(pn));
+            assert(c1.v_recv(h).received_pns().contains(pn));
+        }
+    }
+    lemma_no_hs(a);
+    assert forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] implies !(ps[i].kind is Handshake) by {
+        assert(c1.v_recv(ps[i].kind).received_pns().contains(ps[i].pn));
+    }
+    lemma_run_hs(cfg, tp, a, d, ps, took);
+}
+
 /// The connection holds the packets it held and those `took` marks: the log, extended by them, is still the connection's.
 #[verifier::spinoff_prover]
 proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall>, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>,
@@ -283,6 +374,7 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
         c1.v_dgram_in(c0, ps, took, e),
         c1.v_phase_spec() is Open ==> c1.v_dgram_took(c0, path, ps, took),
         rx_pkts(c1) == got_pkts(b),
+        c1.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() ==> hs_last(got_pkts(b)),
         forall|k: PacketKind, pn: u64| #[trigger] was_got(b, k, pn) <==> was_got(a, k, pn) || took_pn(ps, took, k, pn),
         forall|k: PacketKind| #[trigger] got_crypto(b, k) == got_crypto(a, k) + taken_crypto(ps, took, k),
     ensures
@@ -455,6 +547,12 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         reveal(taken_same);
         lemma_run_pkts(cfg, tp, a, d, ps, took, path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), c0.rx_log);
     }
+    assert(link_ok(v)) by {
+        reveal(rx_ready);
+    }
+    if c1.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() {
+        lemma_step_hs(c0, c1, cfg, tp, a, d, ps, took, e);
+    }
     lemma_taken_step(c0, c1, a, g, path, ps, took, e);
     reveal(enters_first);
     if ps.len() > 0 && c0.v_has_path(path) && c0.v_gate_spec(path, len, ps[0]) {
@@ -561,12 +659,19 @@ proof fn lemma_logs_none(v: SpecQuicServer, c: SpecConn, d: Seq<u8>)
         c == v.h3s.conn || !(v.h3s.conn.v_phase_spec() is Open),
         c.rx_log == v.h3s.conn.rx_log,
         c.v_odcid_spec() == v.h3s.conn.v_odcid_spec(),
-        forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) ==> v.h3s.conn.v_recv(k).received_pns().contains(pn),
+        forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) <==> v.h3s.conn.v_recv(k).received_pns().contains(pn),
     ensures
         logs(v, c, v.log, d),
 {
     reveal(logs);
     reveal(taken_same);
+    if c.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() {
+        assert(v.h3s.conn.v_recv(PacketKind::Handshake).received_pns() =~= Set::<u64>::empty()) by {
+            assert forall|pn: u64| !#[trigger] v.h3s.conn.v_recv(PacketKind::Handshake).received_pns().contains(pn) by {
+                assert(!c.v_recv(PacketKind::Handshake).received_pns().contains(pn));
+            }
+        }
+    }
     lemma_gots_refl(v.log, d);
     lemma_gots_rx(v.log, v.log, d);
 }

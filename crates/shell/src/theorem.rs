@@ -287,6 +287,17 @@ pub open spec fn paths_full(s: SpecSlot, from: Addr) -> bool {
     forall|p: PathId| p < MAX_PATHS ==> #[trigger] s.addrs.contains_key(p) && s.addrs[p] != from
 }
 
+/// The Destination Connection ID of datagram `d`, by which the table routed it to connection `q`, is `q`'s own: a draw of its, or the
+/// client's first while the connection keeps that (`quictls::drawn::own_id`).
+#[verifier::opaque]
+pub open spec fn names_own(q: SpecQuicServer, d: Seq<u8>) -> bool {
+    match quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat) {
+        Some(quic::header::SpecHeader::Long { dcid, .. }) => quictls::drawn::own_id(q, dcid),
+        Some(quic::header::SpecHeader::Short { dcid, .. }) => quictls::drawn::own_id(q, dcid),
+        _ => false,
+    }
+}
+
 /// The datagram unit's slot step when the route names existing connection `c` (RFC 9000 §5.2): `receive` on its
 /// path; the slot's timer may move; every other slot is framed.
 pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
@@ -301,6 +312,7 @@ pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, n
             new.slots[c].q,
             ev,
         )
+    &&& names_own(old.slots[c].q, d)
     &&& new.slots[c].started == old.slots[c].started
     &&& units_frame(old, new, Some(c))
 }

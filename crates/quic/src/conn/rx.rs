@@ -2306,6 +2306,7 @@ impl Connection {
         Connection::lemma_quiet_streams(o, o, SpecFrame::Ping);
         Connection::lemma_admitted_took(o, o, path, cx.packets[i]);
         Connection::lemma_got_same(o, o, cx.packets[i].kind, Seq::empty());
+        assert(o.records_only(o, false, cx.packets[i].kind, cx.packets[i].pn)) by { reveal(Connection::records_only); }
         Connection::lemma_in_pre(o, o, o, cx.packets[i], false);
         crate::api_spec::path_by::lemma_by_self(o.paths, o.hs_path, crate::api_spec::path_by::one_if(cx.packets[i], false));
         Connection::lemma_one(o, o, path, len, first, cx.packets[i], false);
@@ -2499,7 +2500,7 @@ impl Connection {
             self.close_internal(c);
             proof {
                 assert forall|j: PacketKind| #[trigger] self.recv(j) == b3.recv(j) by {}
-                assert(self.records_only(*old(self), true, p0.kind, p0.pn));
+                Connection::lemma_records_from(*old(self), b2, b3, *self, true, p0.kind, p0.pn);
                 Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
                 Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
                 Connection::lemma_one_by(*old(self), *self, e_add + e1, cx, i);
@@ -2509,6 +2510,7 @@ impl Connection {
             return None;
         }
         proof {
+            Connection::lemma_records_from(*old(self), b2, *self, *self, true, p0.kind, p0.pn);
             Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
             Connection::lemma_one_by(*old(self), *self, e_add + e1, cx, i);
         }
@@ -2689,6 +2691,7 @@ impl Connection {
             Connection::lemma_dgram_frame_keys(*old(self), s1);
             assert(s1.records_only(*old(self), true, k, pn)) by {
                 reveal(Connection::dgram_frame);
+                reveal(Connection::records_only);
                 assert forall|j: PacketKind| #[trigger] s1.recv(j) == old(self).recv(j) by {}
             }
         }
@@ -2720,6 +2723,7 @@ impl Connection {
             Connection::lemma_quiet_streams(s1, *self, SpecFrame::Ping);
             Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
             Connection::lemma_packet_took(*old(self), s1, *self, path, cx.packets[i]);
+            assert(self.records_only(*old(self), true, k, pn)) by { reveal(Connection::records_only); }
         }
         Ok(())
     }

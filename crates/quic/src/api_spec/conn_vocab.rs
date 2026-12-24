@@ -516,6 +516,9 @@ impl SpecConn {
         &&& self.v_odcid_spec() == o.v_odcid_spec()
         &&& forall|k: PacketKind, pn: u64| #[trigger] self.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
             || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
+        // one recorded stays so, and of the packets processed only the last may be missing: the one that ended the connection
+        &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] self.v_recv(k).received_pns().contains(pn)
+        &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> self.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
     }
 
     /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new

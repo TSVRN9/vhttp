@@ -313,7 +313,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& S::qs_paths(g.q.view()).subset_of(S::qs_paths(s0.q))
         &&& S::cid_routed(g.q.view()) == S::cid_routed(s0.q)
         &&& S::cid_clean(g.q.view()) == S::cid_clean(s0.q)
-        &&& no_adds(qlog(g.q.view()))
+        &&& rested::<S>(g.q.view())
         &&& accept_kept(s0.q, g.q.view())
         &&& 0 <= k <= MAX_POLL_DGRAMS
         &&& now < u64::MAX && ready(s0.q, now) ==> ready(g.q.view(), now)
@@ -462,7 +462,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(g).q.view() == s0.q,
             addrs_ok(old(g).addrs, s0.addrs),
             S::qs_paths(s0.q).subset_of(s0.addrs.dom()),
-            no_adds(qlog(s0.q)),
+            rested::<S>(s0.q),
             old(b).n() >= MAX_POLLS as nat * x_unit(n),
         ensures
             kept(*old(io), *final(io)),
@@ -476,7 +476,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::qs_paths(final(g).q.view()).subset_of(S::qs_paths(s0.q)),
             S::cid_routed(final(g).q.view()) == S::cid_routed(s0.q),
             S::cid_clean(final(g).q.view()) == S::cid_clean(s0.q),
-            no_adds(qlog(final(g).q.view())),
+            rested::<S>(final(g).q.view()),
             accept_kept(s0.q, final(g).q.view()),
             r.0 <= MAX_POLL_DGRAMS,
             r.0 < MAX_POLLS,
@@ -514,7 +514,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 S::qs_paths(s0.q).subset_of(s0.addrs.dom()),
                 S::cid_routed(g.q.view()) == S::cid_routed(s0.q),
                 S::cid_clean(g.q.view()) == S::cid_clean(s0.q),
-                no_adds(qlog(g.q.view())),
+                rested::<S>(g.q.view()),
                 now < u64::MAX && ready(s0.q, now) ==> ready(g.q.view(), now),
                 done ==> g.q.view().v_conn_spec().v_acks_later(now),
                 accept_kept(s0.q, g.q.view()),
@@ -544,6 +544,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     arbitrary(), arbitrary(), arbitrary(), p, out@);
                 S::lemma_issues(a1, g.q.view(), arbitrary(), arbitrary(), now, arbitrary(), arbitrary(), arbitrary(),
                     arbitrary(), arbitrary(), p, out@);
+                assert(transmit_step(a1, now, g.q.view(), p, out@));
+                assert(no_adds(qlog(g.q.view()))) by {
+                    assert forall|i: int| 0 <= i < qlog(g.q.view()).len() implies !((#[trigger] qlog(g.q.view())[i]) is Add) by {
+                        if qlog(g.q.view())[i] is Add {
+                            assert(Seq::<Seq<u8>>::empty().contains(qlog(g.q.view())[i]->Add_0@));
+                        }
+                    }
+                }
+                lemma_rested_kept::<S>(a1, g.q.view());
                 quictls::api::lemma_accept_kept(a1, g.q.view());
                 lemma_tx(a1, now, g.q.view(), p, out@);
                 lemma_transmit_later(a1, now, g.q.view(), p, out@);
@@ -651,7 +660,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             work_due(chain.last()) ==> self.backlog.items().contains(slot as u32),
             S::cid_routed(chain.last()) == S::cid_routed(a.v@.slots[slot].q),
             S::cid_clean(chain.last()) == S::cid_clean(a.v@.slots[slot].q),
-            no_adds(qlog(chain.last())),
+            rested::<S>(chain.last()),
             slot_inv(a.v@.cfg.reset_key, self.v@.slots[slot], slot, self.v@.timers),
             gh0 == handshakes(a.v@).contains(slot),
             self.hs as int == a.hs as int - (if gh0 { 1int } else { 0int }) + (if !chain.last().v_conn_spec().v_live(
