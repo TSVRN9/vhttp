@@ -588,12 +588,17 @@ proof fn lemma_keys_hs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Tls
 {
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_keys_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, c: Seq<u8>, s: Seq<u8>)
     requires
         secrets(tls(h, cfg, l, a).1, Level::OneRtt) == Some((c, s)),
     ensures
         keys_of(h, cfg, l, a, PacketKind::OneRtt, g) == Some(gen_keys(c, s, g)),
 {
+    hide(quictls::keys::rfc_next_keys);
+    hide(quictls::keys::rfc_packet_keys);
+    hide(quictls::api_spec::qs_gen::nth_secret);
+    hide(nth_secret);
     lemma_nth_secret(c, g);
     lemma_nth_secret(s, g);
 }
