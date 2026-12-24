@@ -8,7 +8,9 @@ use super::qs_gen::*;
 use super::qs_held::*;
 use super::qs_tls::*;
 use super::qs_view::*;
+use super::qs_walk::*;
 use quic::api_spec::conn_vocab::*;
+use quic::api_spec::opened::*;
 use quic::api_spec::p4d::SpecKeyPhase;
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
@@ -315,6 +317,47 @@ pub open spec fn gens_by(a: Seq<TlsCall>, b: Seq<TlsCall>, top: nat) -> bool {
     forall|i: int| a.len() <= i < b.len() ==> gen_by(#[trigger] b[i], top)
 }
 
+/// A packet of `d` opened under the keys of generation `g`, taken or not: the client had begun that phase (RFC 9001 §6.2).
+#[verifier::opaque]
+pub open spec fn began(log: Seq<TlsCall>, d: Seq<u8>, g: nat) -> bool {
+    exists|off: nat, seen: nat, key: SpecKeyPair| #[trigger] began_at(log, d, g, off, seen, key)
+}
+
+pub open spec fn began_at(log: Seq<TlsCall>, d: Seq<u8>, g: nat, off: nat, seen: nat, key: SpecKeyPair) -> bool {
+    &&& packet_at(d, off)
+    &&& seen <= log.len()
+    &&& key_is(log, PacketKind::OneRtt, g, key)
+    &&& removed(log, d, off, seen, PacketKind::OneRtt, key) matches Ok((p, _)) ==> p is Some
+}
+
+/// It stays so in a longer log.
+pub proof fn lemma_began_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, g: nat)
+    requires
+        began(a, d, g),
+        log_ext(a, b),
+    ensures
+        began(b, d, g),
+{
+    hide(gen_keys);
+    reveal(began);
+    reveal(log_ext);
+    let (off, seen, key) = choose|off: nat, seen: nat, key: SpecKeyPair| #[trigger] began_at(a, d, g, off, seen, key);
+    let i = choose|i: int| #[trigger] installs(a, i, Level::OneRtt) && key == gen_keys(a[i]->client, a[i]->server, g);
+    assert(b[i] == a[i]);
+    assert(installs(b, i, Level::OneRtt));
+    assert(b.take(seen as int) =~= a.take(seen as int));
+    assert(began_at(b, d, g, off, seen, key));
+}
+
+/// The key phase `n` came from `o` by the datagram `d`: the same, or the next, which the client began in `d`.
+pub open spec fn kp_led(o: Option<SpecKeyPhase>, n: Option<SpecKeyPhase>, log: Seq<TlsCall>, d: Seq<u8>) -> bool {
+    match (o, n) {
+        (None, None) => true,
+        (Some(a), Some(b)) => kp_same(a, b) || kp_turned(a, b) && began(log, d, b.gen),
+        _ => false,
+    }
+}
+
 /// Those of a run.
 pub proof fn lemma_run_gens(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>)
     requires
@@ -370,6 +413,7 @@ pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCa
 pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& rx_ext(o.log, n.log, d)
     &&& gens_by(o.log, n.log, top_gen(n.kp))
+    &&& n.h3s.conn.v_phase_spec() is Open ==> kp_led(o.kp, n.kp, n.log, d)
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c))
 }

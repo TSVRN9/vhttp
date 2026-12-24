@@ -574,6 +574,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         keys_from(v, ks),
         walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
         opened_by(d, ks, v.kp, largest3(v.h3s.conn), kp2, ps),
+        walked(d, ks, v.kp, largest3(v.h3s.conn), kp2),
         conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
     ensures
         logs(v, kp2, c1, b, d),
@@ -585,7 +586,9 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
     if v.h3s.conn.v_phase_spec() is Open {
         lemma_rx_ready(v);
         let b = lemma_rx_log(v, ks, d, ps, e, c1, path, len, now, rand, kp2);
+        lemma_led(v, ks, d, kp2);
         reveal(logs);
+        lemma_led_ext(v, kp2, b, d);
         b
     } else {
         assert(!(c1.v_phase_spec() is Open)) by {
@@ -613,9 +616,26 @@ pub open spec fn logs(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecConn, 
     &&& odcid_of(b) == odcid_of(v.log)
     &&& rx_ext(v.log, b, d)
     &&& gens_by(v.log, b, top_gen(kp))
+    &&& c.v_phase_spec() is Open ==> kp_led(v.kp, kp, b, d)
     &&& taken_same(c, b)
     &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app
         && reason_in(v.h3s.conn.v_out_log(), v.log, b, x))
+}
+
+/// `kp_led` in the log that the datagram's packets left.
+proof fn lemma_led_ext(v: SpecQuicServer, kp: Option<SpecKeyPhase>, b: Seq<TlsCall>, d: Seq<u8>)
+    requires
+        kp_led(v.kp, kp, v.log, d),
+        rx_ext(v.log, b, d),
+    ensures
+        kp_led(v.kp, kp, b, d),
+{
+    reveal(rx_ext);
+    if let (Some(x), Some(y)) = (v.kp, kp) {
+        if !kp_same(x, y) {
+            lemma_began_ext(v.log, b, d, y.gen);
+        }
+    }
 }
 
 /// Nothing processed.
@@ -625,6 +645,7 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
         c == v.h3s.conn || !(c.v_phase_spec() is Open),
         c == v.h3s.conn || !(v.h3s.conn.v_phase_spec() is Open),
         c.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
+        c.v_phase_spec() is Open ==> kp_led(v.kp, kp, v.log, d),
     ensures
         logs(v, kp, c, v.log, d),
 {
@@ -708,6 +729,26 @@ proof fn lemma_refeed_walk(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path:
     (rx.packets, rx.error)
 }
 
+/// What a refeed did to the key phase.
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_walked(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
+    requires
+        v.keys.len() == 3,
+        h3s_step_refeed_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
+    ensures
+        walked(d, refeed_keys(v), v.kp, largest3(v.h3s.conn), m.kp),
+{
+    hide(conn_step_on_datagram);
+    hide(rfc_open_datagram_kp);
+    reveal(h3s_step_refeed_kp);
+    let c0 = v.h3s.conn;
+    if m.kp == v.kp {
+        reveal(walked);
+    } else {
+        lemma_walked(d, refeed_keys(v), v.kp, v.failed_lh, largest3(c0), nn, now, c0.v_pto_spec());
+    }
+}
+
 /// The keys a refeed opens under.
 spec fn refeed_keys(v: SpecQuicServer) -> Seq<Option<SpecKeyPair>> {
     rx_keys(seq![None, None, v.keys[2]], v.h3s.conn.v_live(PacketKind::OneRtt))
@@ -732,7 +773,13 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
     hide(conn_inv);
     hide(kp_ok);
     let (c0, n) = (v.h3s.conn, m.h3s.conn);
+    lemma_refeed_walked(v, nn, d, path, now, rand, m);
+    lemma_keys_from(v);
     if n == c0 {
+        if n.v_phase_spec() is Open {
+            lemma_rx_ready(v);
+            lemma_led(v, refeed_keys(v), d, m.kp);
+        }
         assert(link_ok(v)) by {
             reveal(kp_ok);
         }
@@ -741,7 +788,6 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         v.log
     } else {
         let (ps, e) = lemma_refeed_walk(v, nn, d, path, now, rand, m);
-        lemma_keys_from(v);
         lemma_dgram_log(v, refeed_keys(v), d, ps, e, n, path, 0, now, rand, m.kp)
     }
 }
@@ -971,6 +1017,7 @@ pub proof fn lemma_accept_log(n: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
 pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
         n.log == o.log,
+        n.kp == o.kp,
         !(o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing),
     ensures
         rx_logged(o, n, d),

@@ -441,6 +441,51 @@ proof fn lemma_key_at(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
     r
 }
 
+/// What the walk did to the key phase, against the log.
+#[verifier::spinoff_prover]
+pub proof fn lemma_led(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>)
+    requires
+        rx_ready(v),
+        keys_from(v, ks),
+        walked(d, ks, v.kp, largest3(v.h3s.conn), kp2),
+    ensures
+        kp_led(v.kp, kp2, v.log, d),
+{
+    reveal(walked);
+    if let (Some(a), Some(b)) = (v.kp, kp2) {
+        if !kp_same(a, b) {
+            let off = choose|off: nat| #[trigger] turns(d, off, ks, a, largest3(v.h3s.conn));
+            lemma_turn_began(v, ks, d, off);
+        }
+    }
+}
+
+/// A packet that opens under the next keys.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_began(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, off: nat)
+    requires
+        rx_ready(v),
+        keys_from(v, ks),
+        v.kp is Some,
+        turns(d, off, ks, v.kp->Some_0, largest3(v.h3s.conn)),
+    ensures
+        began(v.log, d, v.kp->Some_0.gen + 1),
+{
+    hide(key_is);
+    hide(kp_bit);
+    hide(sel_at);
+    hide(keys_at);
+    let k = PacketKind::OneRtt;
+    let lg = largest3(v.h3s.conn)[space_idx(k)];
+    lemma_largest(v, k);
+    assert(v.log.take(v.log.len() as int) =~= v.log);
+    let r = lemma_key_short(v, ks, d, off);
+    reveal(key_fits);
+    lemma_unprotected_rx(d, off, k, r.1, keys_at(ks, v.kp, d, off, k, lg), lg);
+    reveal(began);
+    assert(began_at(v.log, d, v.kp->Some_0.gen + 1, off, v.log.len(), r.1));
+}
+
 /// A packet the pipeline opened, whose space is live and has not seen its number, may be taken.
 pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, p: SpecPlain, kp2: Option<SpecKeyPhase>)
     requires
