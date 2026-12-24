@@ -48,7 +48,7 @@ verus! {
 
 /// Why the walk stopped, for whoever writes the table: the machine's place, MIR's, and which rule refused.
 #[derive(Clone, Copy)]
-pub enum Sort { Fuel, Block, Panic, Lost }
+pub enum Sort { Fuel, Block, Panic, Lost, Back, End, Gives }
 
 #[derive(Clone, Copy)]
 pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
@@ -218,27 +218,29 @@ fn all_back_x(t: &Tb, f: usize) -> (r: bool)
 }
 
 /// The machine is at RET, which leads from `m0` in `a0` to `m1`; MIR returns with this block.
-fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, facts: &Vec<Fact>, Ghost(m0): Ghost<MS>, st: &SSt, m1: &MS, Ghost(ls): Ghost<Seq<SL>>, h: Went) -> (r: bool)
+fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, facts: &Vec<Fact>, Ghost(m0): Ghost<MS>, st: &SSt, m1: &MS, Ghost(ls): Ghost<Seq<SL>>, h: Went, lg: &mut Lg) -> (r: bool)
     requires
         z_ok(*z), node(*z, f, bs@, a0, facts@, m0, *st), node(*z, f, bs@, *old(a), facts@, *m1, *st), ext(a0, *old(a)),
         crate::tv_glue::steps(z.t.funs@[f as int].g, facts@, a0.ns@, m0, old(a).ns@, *m1, Go::Ret, ls),
-    ensures r ==> led(*z, f as nat, a0.ns@, facts@, m0, *st, h),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, a0.ns@, facts@, m0, *st, h),
 {
     let ghost a1 = *a;
+    proof { lemma_ext_refl(a1); }
     let st2 = st_copy(st);
     proof { reveal(z_ok); lemma_like_in(a1.ns@, *st, st2); lemma_like_in(a0.ns@, *st, st2); }
-    if !all_back_x(&z.t, f) { return false; }
+    if !all_back_x(&z.t, f) { say(lg, m1, st, Sort::Back); return false; }
     let ghost gs = st2;
-    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => return false };
+    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => { say(lg, m1, st, Sort::End); return false; } };
     let ghost a2 = *a;
     proof { lemma_node_ext(*z, f, bs@, a1, a2, facts@, *m1, *st); }
     let ok = gives_x(Ghost(tab(z.t)), Ghost(f as nat), &z.t.funs[f], bs, a, &y.facts, Ghost(z.t.funs@[f as int].g.stk), m1, &y.st, &cs);
+    proof { lemma_ext_trans(a1, a2, *a); }
     if ok {
         proof {
             thm_led_ret(*z, f as nat, a0, a1, a2, facts@, m0, gs, *m1, ls, y, cs@, ty, h);
             lemma_led_like(*z, f as nat, a0.ns@, facts@, m0, *st, m0, gs, h);
         }
-    }
+    } else { say(lg, m1, st, Sort::Gives); }
     ok
 }
 
@@ -324,6 +326,16 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
             *a = a1;
             let ghost g1 = *a;
             proof { lemma_node_ext(*z, f, bs@, a0, g1, facts@, m, st); }
+            if let Go::Ret = go {
+                // MIR may have blocks to go before the one that returns
+                let r = ret_x(z, f, bs, Ghost(a0), a, &facts, Ghost(mc), &st, &m1, Ghost(ls@), h, lg);
+                let ghost g2 = *a;
+                proof { lemma_ext_trans(a0, g1, g2); lemma_node_ext(*z, f, bs@, a0, g2, facts@, m, st); }
+                if r { proof { lemma_led_like(*z, f as nat, a0.ns@, facts@, m, st, mc, st, h); } return true; }
+                let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg);
+                proof { if ok { lemma_ext_trans(a0, g2, *a); lemma_led_back(*z, f as nat, a0, g2, facts@, m, st, h); } }
+                return ok;
+            }
             let ok = went_x(z, f, bs, Ghost(a0), a, facts, Ghost(mc), st, m1, go, Ghost(ls@), h, fuel, lg);
             proof { if ok { lemma_ext_trans(a0, g1, *a); lemma_led_like(*z, f as nat, a0.ns@, facts@, m, st, mc, st, h); } }
             ok

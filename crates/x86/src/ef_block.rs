@@ -2,7 +2,8 @@
 //! piece takes, `ef_seg::mir_goes`.
 //!
 //! `Reads` is what this file asks of places and operands; it is code with a contract, so an instance proves it.
-use crate::ef_assign::{place_rv, set_st};
+use crate::ef_may::permit;
+use crate::ef_assign::{needs_x, place_rv, set_st};
 #[cfg(verus_keep_ghost)]
 use crate::ef_assign::{of_place, place_of, thm_rval_deref, thm_rval_place, thm_st_assign, writes};
 #[cfg(verus_keep_ghost)]
@@ -50,7 +51,7 @@ use ctmir::sem_eff_idem::fit;
 use ctmir::sem_eff_jump::is_res;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
-use ctmir::sem_eff_xt::Cx as Dump;
+use ctmir::sem_eff_xt::{x_szal, Cx as Dump};
 use vstd::prelude::*;
 
 verus! {
@@ -277,14 +278,23 @@ fn rv_place<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>
     let r = place_rv(a, c, &f1, st, rv, &d, dt);
     proof { lemma_ext_trans(a0, a1, *a); }
     let cs = r?;
+    let ghost (a2, g1) = (*a, f1@);
     proof {
-        crate::tv_cut::lemma_facts_ext(a1, *a, f1@);
-        assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] rval_goes(w, *bd, *rv, dt, a0.ns@, fs@, *st, a.ns@, f1@, cs@) by {
-            assert(place_goes(w, *bd, *p, a0.ns@, fs@, *st, a1.ns@, f1@, d));
-            thm_rval_place(w, *bd, *rv, dt, a0.ns@, fs@, *st, a1, f1@, d, *a, cs@);
+        crate::tv_cut::lemma_facts_ext(a1, a2, f1@);
+        lemma_st_in(a1, a2, *st);
+        crate::ef_assign::lemma_pl_same(a1, a2, arbitrary(), arbitrary(), d, arbitrary());
+        lemma_ext_refl(a2);
+    }
+    let f2 = match needs_x(c, rv, &d) { Some(n) => permit(a, f1, Ghost(*st), &d, n, false), None => f1 };
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        crate::ef_val::lemma_cks_ext(a2, *a, arbitrary(), arbitrary(), cs@, arbitrary());
+        assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] rval_goes(w, *bd, *rv, dt, a0.ns@, fs@, *st, a.ns@, f2@, cs@) by {
+            assert(place_goes(w, *bd, *p, a0.ns@, fs@, *st, a1.ns@, g1, d));
+            thm_rval_place(w, *bd, *rv, dt, a0.ns@, fs@, *st, a1, g1, d, a2, cs@, *a, f2@);
         }
     }
-    Some((f1, cs))
+    Some((f2, cs))
 }
 
 /// **An rvalue**, for a place of type `dt`. `CopyForDeref` is refused for now: it wants the read of a place as a value (`ef_assign::thm_rval_deref`).
@@ -321,15 +331,25 @@ fn assign_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>
     let r = set_st(a, c, st, &d, &cs);
     proof { lemma_ext_trans(a0, a2, *a); }
     let s1 = r?;
+    let ghost a3 = *a;
+    let (n, _) = x_szal(c, d.ty)?;
+    let ghost g2 = f2@;
     proof {
-        crate::tv_cut::lemma_facts_ext(a2, *a, f2@);
-        assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] stmt_goes(w, *bd, StatementKind::Assign(*p, *rv), a0.ns@, fs@, s0, a.ns@, f2@, s1) by {
+        crate::tv_cut::lemma_facts_ext(a2, a3, f2@);
+        lemma_st_in(a2, a3, s0);
+        crate::ef_assign::lemma_pl_same(a2, a3, arbitrary(), arbitrary(), d, arbitrary());
+    }
+    let f3 = permit(a, f2, Ghost(s0), &d, n, true);
+    proof {
+        lemma_ext_trans(a0, a3, *a);
+        lemma_st_in(a3, *a, s1);
+        assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] stmt_goes(w, *bd, StatementKind::Assign(*p, *rv), a0.ns@, fs@, s0, a.ns@, f3@, s1) by {
             assert(place_goes(w, *bd, *p, a0.ns@, fs@, s0, a1.ns@, f1@, d));
-            assert(rval_goes(w, *bd, *rv, d.ty, a1.ns@, f1@, s0, a2.ns@, f2@, cs@));
-            thm_st_assign(w, *bd, *p, *rv, a0.ns@, fs@, s0, a1, f1@, d, a2, f2@, cs@, *a, s1);
+            assert(rval_goes(w, *bd, *rv, d.ty, a1.ns@, f1@, s0, a2.ns@, g2, cs@));
+            thm_st_assign(w, *bd, *p, *rv, a0.ns@, fs@, s0, a1, f1@, d, a2, g2, cs@, a3, s1, *a, f3@);
         }
     }
-    Some((f2, s1))
+    Some((f3, s1))
 }
 
 /// The state is passed on as it is.

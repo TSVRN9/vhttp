@@ -52,7 +52,7 @@ pub open spec fn get_at(w: Side, n1: Seq<Node>, f1: Seq<Fact>, st: SSt, cs: Seq<
     &&& match o { Ok(x) => facts_ok(n1, b.q, f1) && mir_ok(n1, st, b, v, Pt { ch: ch1, ..p }) && x.ty == pl.ty && cks_ok(v, n1, b.q, cs, x.bs), Err(r) => r is Ub }
 }
 
-proof fn lemma_under_env(w: Side, ch: Ch)
+pub proof fn lemma_under_env(w: Side, ch: Ch)
     ensures under(w, spot(w.fx, ch, nums_of(ch)), ch), forall|e: EEnv| #[trigger] under(w, e, ch) ==> !e.strict && e.num is Some,
 {
     lemma_ch_refl(ch);

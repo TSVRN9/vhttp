@@ -16,6 +16,9 @@ use x86::whole::check_start;
 use x86::ef_die::check_dies;
 use x86::rt_sys::check_sys;
 
+mod known;
+use known::constants;
+
 fn image() -> Option<(Image, BTreeMap<String, u64>)> {
     let Some(path) = std::env::var_os("X86_STATIC") else {
         eprintln!("skipped: X86_STATIC is not set");
@@ -64,28 +67,6 @@ fn the_body_of_rt_start_can_begin() {
     }).unwrap().join().unwrap();
 }
 
-/// Where the file has global `k` at `a`, with what it points to: `None` if it has not.
-fn placed(m: &ctmir::mir::MirCrate, img: &Image, k: usize, a: u64, out: &mut Vec<(usize, u64)>, code: &mut Vec<(usize, u64)>) -> bool {
-    use ctmir::mir::GlobalAlloc::*;
-    if out.contains(&(k, a)) { return true; }
-    let Memory(g) = &m.allocs[k].alloc else { return false };
-    let Some(d) = img.segs.iter().find(|s| !s.w && s.vaddr <= a && a - s.vaddr < s.data.len() as u64).and_then(|s| s.data[(a - s.vaddr) as usize..].get(..g.bytes.len())) else { return false };
-    let ptr = |i: usize| g.provenance.ptrs.iter().any(|p| p.0 <= i && i < p.0 + 8);
-    if a % g.align != 0 || !g.bytes.iter().zip(d).enumerate().all(|(i, (b, v))| ptr(i) || b.is_none_or(|b| b == *v)) { return false; }
-    out.push((k, a));
-    g.provenance.ptrs.iter().all(|&(o, id)| {
-        let x = u64::from_le_bytes(d[o..o + 8].try_into().unwrap());
-        let off = (0..8).fold(0, |n, i| n | (g.bytes[o + i].unwrap() as u64) << (8 * i));
-        let t = m.allocs.iter().position(|r| r.id == id).unwrap();
-        match &m.allocs[t].alloc {
-            Memory(_) => placed(m, img, t, x.wrapping_sub(off), out, code),
-            VTable(..) => placed(m, img, t + 1, x.wrapping_sub(off), out, code),
-            Function(j) => { code.push((ctmir::sem_eff_xe::x_fn_alloc(j).unwrap(), x)); true }
-            _ => false,
-        }
-    })
-}
-
 /// An address past the file's segments.
 const FREE: u64 = 0x4000_0000;
 
@@ -125,20 +106,8 @@ fn the_constants_are_in_the_image() {
     std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
         let m = ctmir::schema::decode(ctmir::json::parse(&std::fs::read(format!("{d}/mir/mir-os_static-bin.json")).unwrap()).expect("parse")).expect("decode");
         let sz = |k: usize| match &m.allocs[k].alloc { ctmir::mir::GlobalAlloc::Memory(a) => Some((a.bytes.len(), a.provenance.ptrs.len())), _ => None };
-        let (mut copy, mut code, mut none) = (vec![], vec![], vec![]);
-        // those with pointers first: they say which copy of a string they mean
-        for ptrs in [true, false] {
-            for k in 0..m.allocs.len() {
-                let Some((n, p)) = sz(k) else { continue };
-                if n == 0 || (p > 0) != ptrs || copy.iter().any(|c: &(usize, u64)| c.0 == k) { continue; }
-                let hit = img.segs.iter().filter(|g| !g.w && !g.x).flat_map(|g| g.vaddr..g.vaddr + g.data.len() as u64).find_map(|a| {
-                    let (mut o, mut c) = (copy.clone(), code.clone());
-                    placed(&m, &img, k, a, &mut o, &mut c).then_some((o, c))
-                });
-                match hit { Some((o, c)) => (copy, code) = (o, c), None => none.push((k, n, p)) }
-            }
-        }
-        code.sort(); code.dedup();
+        let KTab { copy, code } = constants(&m, &img);
+        let none: Vec<_> = (0..m.allocs.len()).filter(|&k| sz(k).is_some_and(|x| x.0 > 0) && !copy.iter().any(|c| c.0 == k)).collect();
         let globs = (0..m.allocs.len()).map(|k| 0x200_0000_0000_0000 + ((k as u64) << 20) + copy.iter().find(|c| c.0 == k).map_or(0, |c| c.1 % 4096)).collect();
         eprintln!("{} globals in the image, {} functions; not there: {none:?}", copy.len(), code.len());
         let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, num: true }).expect("tables");

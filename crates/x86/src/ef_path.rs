@@ -44,8 +44,12 @@ use ctmir::sem_eff_ev::*;
 use ctmir::sem_eff_ty::{int_val, pbytes, pointee, prim, szal, wide};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
-use ctmir::sem_eff_xt::{x_pointee, x_prim, x_wide, Cx as Dump};
+use ctmir::sem_eff_xt::{x_pointee, x_prim, x_szal, x_wide, Cx as Dump};
 use vstd::prelude::*;
+
+use crate::ef_may::permit;
+#[cfg(verus_keep_ghost)]
+use crate::ef_may::granted;
 
 verus! {
 
@@ -59,9 +63,9 @@ pub open spec fn step_at(w: Side, bd: Body, pe: ProjectionElem, n1: Seq<Node>, f
 
 /// **The claim of one projection**, from the place `s0` to `s1`.
 #[verifier::opaque]
-pub open spec fn step_goes(w: Side, bd: Body, pe: ProjectionElem, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, s0: SPl, k0: bool, n1: Seq<Node>, s1: SPl, k1: bool) -> bool {
+pub open spec fn step_goes(w: Side, bd: Body, pe: ProjectionElem, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, s0: SPl, k0: bool, n1: Seq<Node>, f1: Seq<Fact>, s1: SPl, k1: bool) -> bool {
     forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && knows(w, b) && #[trigger] here(v, n0, b.q, s0, k0, pl)
-        ==> exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] step_at(w, bd, pe, n1, fs, st, s1, k1, b, v, p, pl, ch1, o)
+        ==> exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] step_at(w, bd, pe, n1, f1, st, s1, k1, b, v, p, pl, ch1, o)
 }
 
 /// What the relation says of the sizes.
@@ -79,7 +83,7 @@ proof fn lemma_whole_sized(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
 
 proof fn lemma_plain_goes(w: Side, bd: Body, pe: ProjectionElem, a0: Arena, fs: Seq<Fact>, st: SSt, s0: SPl, k0: bool, a1: Arena, s1: SPl, k1: bool)
     requires ext(a0, a1), facts_in(a0.ns@, fs), st_in(a0.ns@, st), reads_none(pe), plain(w.m, pe, a0.ns@, s0, k0, a1.ns@, s1, k1),
-    ensures step_goes(w, bd, pe, a0.ns@, fs, st, s0, k0, a1.ns@, s1, k1),
+    ensures step_goes(w, bd, pe, a0.ns@, fs, st, s0, k0, a1.ns@, fs, s1, k1),
 {
     hide(mir_ok);
     hide(here);
@@ -189,11 +193,11 @@ fn ptr_of(a: &mut Arena, cs: &Vec<Ck>, wide: bool) -> (r: Option<(PK, Option<PK>
 }
 
 /// **Through the pointer at `s`.**
-pub fn go_deref(a: &mut Arena, c: &Dump, rd: &Vec<bool>, fs: &Vec<Fact>, st: &SSt, s: SPl, Ghost(k0): Ghost<bool>, Ghost(bd): Ghost<Body>) -> (r: Option<(SPl, bool)>)
+pub fn go_deref(a: &mut Arena, c: &Dump, rd: &Vec<bool>, fs: &Vec<Fact>, st: &SSt, s: SPl, Ghost(k0): Ghost<bool>, Ghost(bd): Ghost<Body>) -> (r: Option<(Vec<Fact>, SPl, bool)>)
     requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, rd@), pl_in(old(a).ns@, s), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some((z, k)) ==> pl_in(final(a).ns@, z) && forall|w: Side| w.m == *c.m ==> #[trigger] step_goes(w, bd, ProjectionElem::Deref, old(a).ns@, fs@, *st, s, k0, final(a).ns@, z, k),
+        r matches Some((f1, z, k)) ==> facts_in(final(a).ns@, f1@) && pl_in(final(a).ns@, z) && forall|w: Side| w.m == *c.m ==> #[trigger] step_goes(w, bd, ProjectionElem::Deref, old(a).ns@, fs@, *st, s, k0, final(a).ns@, f1@, z, k),
 {
     let ghost a0 = *a;
     let t = x_pointee(c, s.ty)?;
@@ -203,15 +207,60 @@ pub fn go_deref(a: &mut Arena, c: &Dump, rd: &Vec<bool>, fs: &Vec<Fact>, st: &SS
     let ghost a1 = *a;
     let (p, meta, k) = ptr_of(a, &cs, big)?;
     let z = SPl { p, meta, ty: t, var: None };
+    let ghost a2 = *a;
+    let (n, _) = x_szal(c, s.ty)?;
     proof {
-        lemma_ext_trans(a0, a1, *a);
+        lemma_ext_trans(a0, a1, a2);
+        lemma_facts_ext(a0, a2, fs@);
+        lemma_pl_in(a0, a2, s);
+        lemma_st_in(a0, a2, *st);
+    }
+    // the pointer itself is read
+    let f1 = permit(a, facts_copy(fs), Ghost(*st), &s, n, false);
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        lemma_pl_in(a2, *a, z);
         assert(means(*c.m, s.ty));
-        assert forall|w: Side| w.m == *c.m implies #[trigger] step_goes(w, bd, ProjectionElem::Deref, a0.ns@, fs@, *st, s, k0, a.ns@, z, k) by {
+        assert forall|w: Side| w.m == *c.m implies #[trigger] step_goes(w, bd, ProjectionElem::Deref, a0.ns@, fs@, *st, s, k0, a.ns@, f1@, z, k) by {
             assert(get_goes(w, a0.ns@, fs@, *st, s, a1.ns@, cs@));
-            thm_deref(w, bd, a0, a1, *a, fs@, *st, s, k0, cs@, big, z, k);
+            thm_deref(w, bd, a0, a1, a2, fs@, *st, s, k0, cs@, big, z, k);
+            lemma_deref_more(w, bd, a0, a2, *a, fs@, f1@, n, *st, s, k0, z, k);
         }
     }
-    Some((z, k))
+    Some((f1, z, k))
+}
+
+/// The pointer is read from living memory, so what `ef_may::permit` says of its place holds afterwards.
+proof fn lemma_deref_more(w: Side, bd: Body, a0: Arena, a2: Arena, a3: Arena, fs: Seq<Fact>, f1: Seq<Fact>, n: usize, st: SSt, s: SPl, k0: bool, z: SPl, k: bool)
+    requires
+        step_goes(w, bd, ProjectionElem::Deref, a0.ns@, fs, st, s, k0, a2.ns@, fs, z, k), ext(a0, a2), ext(a2, a3), pl_in(a0.ns@, s), pl_in(a2.ns@, z), st_in(a2.ns@, st), facts_in(a2.ns@, fs),
+        granted(a3.ns@, st, s, n as nat, false, fs, f1), szal(w.m, s.ty) matches Some((m, _)) && m == n,
+    ensures step_goes(w, bd, ProjectionElem::Deref, a0.ns@, fs, st, s, k0, a3.ns@, f1, z, k),
+{
+    hide(mir_ok);
+    hide(pk_ok);
+    hide(get);
+    hide(under);
+    hide(split_ptr);
+    let (n0, n2, n3, pe) = (a0.ns@, a2.ns@, a3.ns@, ProjectionElem::Deref);
+    reveal(step_goes);
+    lemma_ext_trans(a0, a2, a3);
+    lemma_facts_ext(a2, a3, fs);
+    assert forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && knows(w, b) && #[trigger] here(v, n0, b.q, s, k0, pl)
+        implies exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] step_at(w, bd, pe, n3, f1, st, z, k, b, v, p, pl, ch1, o) by {
+        let (ch1, o) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] step_at(w, bd, pe, n2, fs, st, z, k, b, v, p, pl, ch1, o);
+        if let Ok(x) = o {
+            let (u, p1) = (spot(w.fx, ch1, nums_of(ch1)), Pt { ch: ch1, ..p });
+            crate::ef_take::lemma_under_env(w, ch1);
+            lemma_whole_sized(n2, st, b, v, p1);
+            crate::ef_may::lemma_has_get(w.m, u, v.mem, pl);
+            lemma_mir_ext(a2, a3, st, b, v, p1);
+            lemma_here_ext(a0, a3, v, b.q, s, k0, pl);
+            lemma_here_ext(a2, a3, v, b.q, z, k, x);
+            assert(facts_ok(n3, b.q, f1)) by { reveal(granted); assert(mir_ok(n3, st, b, v, p1) && pl_ok(v, n3, b.q, s, pl)); }
+        }
+        assert(step_at(w, bd, pe, n3, f1, st, z, k, b, v, p, pl, ch1, o));
+    }
 }
 
 /// `ptr_of` in one word.
@@ -225,7 +274,7 @@ proof fn thm_deref(w: Side, bd: Body, a0: Arena, a1: Arena, a2: Arena, fs: Seq<F
     requires
         ext(a0, a1), ext(a1, a2), facts_in(a0.ns@, fs), st_in(a0.ns@, st), get_goes(w, a0.ns@, fs, st, s, a1.ns@, cs), pointee(w.m, s.ty) == Some(z.ty), wide(w.m, s.ty) == Some(big), z.var is None,
         ptr_told(a1.ns@, a2.ns@, cs, big, z, k),
-    ensures step_goes(w, bd, ProjectionElem::Deref, a0.ns@, fs, st, s, k0, a2.ns@, z, k),
+    ensures step_goes(w, bd, ProjectionElem::Deref, a0.ns@, fs, st, s, k0, a2.ns@, fs, z, k),
 {
     hide(mir_ok);
     hide(cks_ok);
@@ -296,7 +345,7 @@ pub fn go_index(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fac
     requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, rd@), pl_in(old(a).ns@, s), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some(z) ==> pl_in(final(a).ns@, z) && forall|w: Side| w.m == *c.m ==> #[trigger] step_goes(w, *bd, ProjectionElem::Index(x), old(a).ns@, fs@, *st, s, k, final(a).ns@, z, true),
+        r matches Some(z) ==> pl_in(final(a).ns@, z) && forall|w: Side| w.m == *c.m ==> #[trigger] step_goes(w, *bd, ProjectionElem::Index(x), old(a).ns@, fs@, *st, s, k, final(a).ns@, fs@, z, true),
 {
     let ghost a0 = *a;
     let l = at_local(a, st, bd, x)?;
@@ -320,7 +369,7 @@ pub fn go_index(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fac
         lemma_ext_trans(a2, a3, *a);
         lemma_ext_trans(a0, a3, *a);
         assert(means(*c.m, l.ty));
-        assert forall|w: Side| w.m == *c.m implies #[trigger] step_goes(w, *bd, ProjectionElem::Index(x), a0.ns@, fs@, *st, s, k, a.ns@, z, true) by {
+        assert forall|w: Side| w.m == *c.m implies #[trigger] step_goes(w, *bd, ProjectionElem::Index(x), a0.ns@, fs@, *st, s, k, a.ns@, fs@, z, true) by {
             assert(get_goes(w, a1.ns@, fs@, *st, l, a2.ns@, cs@));
             reveal(step_goes);
             assert forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && knows(w, b) && #[trigger] here(v, a0.ns@, b.q, s, k, pl)
@@ -429,13 +478,13 @@ pub open spec fn path_at(w: Side, bd: Body, d: Place, n: nat, n1: Seq<Node>, fs:
 }
 
 #[verifier::opaque]
-pub open spec fn path_goes(w: Side, bd: Body, d: Place, n: nat, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, n1: Seq<Node>, s: SPl, k: bool) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && knows(w, b) ==> exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] path_at(w, bd, d, n, n1, fs, st, s, k, b, v, p, ch1, o)
+pub open spec fn path_goes(w: Side, bd: Body, d: Place, n: nat, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, s: SPl, k: bool) -> bool {
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && knows(w, b) ==> exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] path_at(w, bd, d, n, n1, f1, st, s, k, b, v, p, ch1, o)
 }
 
 proof fn lemma_path_none(w: Side, bd: Body, d: Place, a0: Arena, fs: Seq<Fact>, st: SSt, a1: Arena, s: SPl)
     requires ext(a0, a1), facts_in(a0.ns@, fs), st_in(a0.ns@, st), local_goes(bd, d.local, a0.ns@, st, a1.ns@, s),
-    ensures path_goes(w, bd, d, 0, a0.ns@, fs, st, a1.ns@, s, true),
+    ensures path_goes(w, bd, d, 0, a0.ns@, fs, st, a1.ns@, fs, s, true),
 {
     hide(mir_ok);
     hide(loc_pl);
@@ -453,9 +502,9 @@ proof fn lemma_path_none(w: Side, bd: Body, d: Place, a0: Arena, fs: Seq<Fact>, 
 }
 
 /// **One projection more.**
-proof fn lemma_path_more(w: Side, bd: Body, d: Place, n: nat, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, n1: Seq<Node>, s1: SPl, k1: bool, n2: Seq<Node>, s2: SPl, k2: bool)
-    requires n < d.projection@.len(), path_goes(w, bd, d, n, n0, fs, st, n1, s1, k1), step_goes(w, bd, d.projection@[n as int], n1, fs, st, s1, k1, n2, s2, k2),
-    ensures path_goes(w, bd, d, n + 1, n0, fs, st, n2, s2, k2),
+proof fn lemma_path_more(w: Side, bd: Body, d: Place, n: nat, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, s1: SPl, k1: bool, n2: Seq<Node>, f2: Seq<Fact>, s2: SPl, k2: bool)
+    requires n < d.projection@.len(), path_goes(w, bd, d, n, n0, fs, st, n1, f1, s1, k1), step_goes(w, bd, d.projection@[n as int], n1, f1, st, s1, k1, n2, f2, s2, k2),
+    ensures path_goes(w, bd, d, n + 1, n0, fs, st, n2, f2, s2, k2),
 {
     hide(mir_ok);
     hide(loc_pl);
@@ -464,33 +513,33 @@ proof fn lemma_path_more(w: Side, bd: Body, d: Place, n: nat, n0: Seq<Node>, fs:
     hide(under);
     reveal(path_goes);
     let pe = d.projection@[n as int];
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && knows(w, b) implies exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] path_at(w, bd, d, n + 1, n2, fs, st, s2, k2, b, v, p, ch1, o) by {
-        let (ch1, o) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] path_at(w, bd, d, n, n1, fs, st, s1, k1, b, v, p, ch1, o);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && knows(w, b) implies exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] path_at(w, bd, d, n + 1, n2, f2, st, s2, k2, b, v, p, ch1, o) by {
+        let (ch1, o) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] path_at(w, bd, d, n, n1, f1, st, s1, k1, b, v, p, ch1, o);
         match o {
             Ok(pl) => {
                 reveal(step_goes);
                 let p1 = Pt { ch: ch1, ..p };
                 assert(mir_ok(n1, st, b, v, p1) && here(v, n1, b.q, s1, k1, pl));
-                let (ch2, o2) = choose|c: Ch, r: Result<Pl, Er>| #[trigger] step_at(w, bd, pe, n2, fs, st, s2, k2, b, v, p1, pl, c, r);
+                let (ch2, o2) = choose|c: Ch, r: Result<Pl, Er>| #[trigger] step_at(w, bd, pe, n2, f2, st, s2, k2, b, v, p1, pl, c, r);
                 lemma_ch_trans(p.ch, ch1, ch2);
                 assert forall|e: EEnv| #[trigger] under(w, e, ch2) implies path(w.m, e, bd, p, d, n + 1) == o2 by {
                     lemma_under(w, e, ch1, ch2);
                     assert(!e.strict) by { reveal(under); }
                     assert(path(w.m, e, bd, p, d, n) == o);
                 }
-                assert(path_at(w, bd, d, n + 1, n2, fs, st, s2, k2, b, v, p, ch2, o2));
+                assert(path_at(w, bd, d, n + 1, n2, f2, st, s2, k2, b, v, p, ch2, o2));
             },
             Err(r) => {
                 assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies path(w.m, e, bd, p, d, n + 1) == o by { assert(path(w.m, e, bd, p, d, n) == o); }
-                assert(path_at(w, bd, d, n + 1, n2, fs, st, s2, k2, b, v, p, ch1, o));
+                assert(path_at(w, bd, d, n + 1, n2, f2, st, s2, k2, b, v, p, ch1, o));
             },
         }
     }
 }
 
-proof fn lemma_path_all(w: Side, bd: Body, d: Place, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, n1: Seq<Node>, s: SPl, k: bool)
-    requires path_goes(w, bd, d, d.projection@.len(), n0, fs, st, n1, s, k), s.var is None,
-    ensures place_goes(w, bd, d, n0, fs, st, n1, fs, s),
+proof fn lemma_path_all(w: Side, bd: Body, d: Place, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, s: SPl, k: bool)
+    requires path_goes(w, bd, d, d.projection@.len(), n0, fs, st, n1, f1, s, k), s.var is None,
+    ensures place_goes(w, bd, d, n0, fs, st, n1, f1, s),
 {
     hide(mir_ok);
     hide(loc_pl);
@@ -498,19 +547,19 @@ proof fn lemma_path_all(w: Side, bd: Body, d: Place, n0: Seq<Node>, fs: Seq<Fact
     hide(under);
     reveal(path_goes);
     reveal(place_goes);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && knows(w, b) implies exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, d, n1, fs, st, s, b, v, p, ch1, o) by {
-        let (ch1, o) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] path_at(w, bd, d, d.projection@.len(), n1, fs, st, s, k, b, v, p, ch1, o);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && knows(w, b) implies exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, d, n1, f1, st, s, b, v, p, ch1, o) by {
+        let (ch1, o) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] path_at(w, bd, d, d.projection@.len(), n1, f1, st, s, k, b, v, p, ch1, o);
         assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies place(w.m, e, bd, p.c.mem, p.c.stk.last(), d) == o by { assert(path(w.m, e, bd, p, d, d.projection@.len()) == o); }
-        assert(place_at(w, bd, d, n1, fs, st, s, b, v, p, ch1, o));
+        assert(place_at(w, bd, d, n1, f1, st, s, b, v, p, ch1, o));
     }
 }
 
 /// One projection.
-fn go(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact>, st: &SSt, s: SPl, k: bool, pe: &ProjectionElem) -> (r: Option<(SPl, bool)>)
+fn go(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact>, st: &SSt, s: SPl, k: bool, pe: &ProjectionElem) -> (r: Option<(Vec<Fact>, SPl, bool)>)
     requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, rd@), pl_in(old(a).ns@, s), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some((z, k1)) ==> pl_in(final(a).ns@, z) && forall|w: Side| w.m == *c.m ==> #[trigger] step_goes(w, *bd, *pe, old(a).ns@, fs@, *st, s, k, final(a).ns@, z, k1),
+        r matches Some((f1, z, k1)) ==> facts_in(final(a).ns@, f1@) && pl_in(final(a).ns@, z) && forall|w: Side| w.m == *c.m ==> #[trigger] step_goes(w, *bd, *pe, old(a).ns@, fs@, *st, s, k, final(a).ns@, f1@, z, k1),
 {
     let ghost a0 = *a;
     let r = match pe {
@@ -518,10 +567,11 @@ fn go(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact>, st: &S
         ProjectionElem::Index(x) => { 
             let z = go_index(a, c, rd, bd, fs, st, s, k, *x)?;
             proof {
+                lemma_facts_ext(a0, *a, fs@);
                 assert(*pe == ProjectionElem::Index(*x));
-                assert forall|w: Side| w.m == *c.m implies #[trigger] step_goes(w, *bd, *pe, a0.ns@, fs@, *st, s, k, a.ns@, z, true) by { assert(step_goes(w, *bd, ProjectionElem::Index(*x), a0.ns@, fs@, *st, s, k, a.ns@, z, true)); }
+                assert forall|w: Side| w.m == *c.m implies #[trigger] step_goes(w, *bd, *pe, a0.ns@, fs@, *st, s, k, a.ns@, fs@, z, true) by { assert(step_goes(w, *bd, ProjectionElem::Index(*x), a0.ns@, fs@, *st, s, k, a.ns@, fs@, z, true)); }
             }
-            return Some((z, true));
+            return Some((facts_copy(fs), z, true));
         },
         ProjectionElem::Field(i, ft) => (go_field(a, c, s, Ghost(k), *i, *ft)?, true),
         ProjectionElem::ConstantIndex { offset, min_length, from_end } => (go_const(a, c, s, k, *offset, *min_length, *from_end)?, true),
@@ -530,9 +580,10 @@ fn go(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact>, st: &S
         _ => return None,
     };
     proof {
-        assert forall|w: Side| w.m == *c.m implies #[trigger] step_goes(w, *bd, *pe, a0.ns@, fs@, *st, s, k, a.ns@, r.0, r.1) by { lemma_plain_goes(w, *bd, *pe, a0, fs@, *st, s, k, *a, r.0, r.1); }
+        lemma_facts_ext(a0, *a, fs@);
+        assert forall|w: Side| w.m == *c.m implies #[trigger] step_goes(w, *bd, *pe, a0.ns@, fs@, *st, s, k, a.ns@, fs@, r.0, r.1) by { lemma_plain_goes(w, *bd, *pe, a0, fs@, *st, s, k, *a, r.0, r.1); }
     }
-    Some(r)
+    Some((facts_copy(fs), r.0, r.1))
 }
 
 pub fn facts_copy(fs: &Vec<Fact>) -> (r: Vec<Fact>)
@@ -561,39 +612,41 @@ pub fn place_x(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact
     let mut s = at_local(a, st, bd, d.local)?;
     let mut k = true;
     let mut i: usize = 0;
-    proof { assert forall|w: Side| w.m == *c.m implies #[trigger] path_goes(w, *bd, *d, 0, a0.ns@, fs@, *st, a.ns@, s, true) by { lemma_path_none(w, *bd, *d, a0, fs@, *st, *a, s); } }
+    let mut f1 = facts_copy(fs);
+    proof {
+        lemma_facts_ext(a0, *a, fs@); assert forall|w: Side| w.m == *c.m implies #[trigger] path_goes(w, *bd, *d, 0, a0.ns@, fs@, *st, a.ns@, f1@, s, true) by { lemma_path_none(w, *bd, *d, a0, fs@, *st, *a, s); } }
     while i < d.projection.len()
         invariant
-            a0 == *old(a), i <= d.projection@.len(), a.wf(), ext(a0, *a), cx_ok(*c), rd_ok(*c.m, rd@), pl_in(a.ns@, s), facts_in(a0.ns@, fs@), st_in(a0.ns@, *st),
-            forall|w: Side| w.m == *c.m ==> #[trigger] path_goes(w, *bd, *d, i as nat, a0.ns@, fs@, *st, a.ns@, s, k),
+            a0 == *old(a), i <= d.projection@.len(), a.wf(), ext(a0, *a), cx_ok(*c), rd_ok(*c.m, rd@), pl_in(a.ns@, s), facts_in(a.ns@, f1@), facts_in(a0.ns@, fs@), st_in(a0.ns@, *st),
+            forall|w: Side| w.m == *c.m ==> #[trigger] path_goes(w, *bd, *d, i as nat, a0.ns@, fs@, *st, a.ns@, f1@, s, k),
         decreases d.projection@.len() - i,
     {
-        let ghost (a1, s1, k1) = (*a, s, k);
-        proof { lemma_facts_ext(a0, a1, fs@); lemma_st_in(a0, a1, *st); }
-        let r = go(a, c, rd, bd, fs, st, s, k, &d.projection[i]);
+        let ghost (a1, s1, k1, g1) = (*a, s, k, f1@);
+        proof { lemma_st_in(a0, a1, *st); }
+        let r = go(a, c, rd, bd, &f1, st, s, k, &d.projection[i]);
         proof { lemma_ext_trans(a0, a1, *a); }
-        let (z, y) = r?;
+        let (f2, z, y) = r?;
         let ghost j = i as nat;
         s = z;
+        f1 = f2;
         k = y;
         i += 1;
         proof {
-            assert forall|w: Side| w.m == *c.m implies #[trigger] path_goes(w, *bd, *d, i as nat, a0.ns@, fs@, *st, a.ns@, s, k) by {
-                assert(path_goes(w, *bd, *d, j, a0.ns@, fs@, *st, a1.ns@, s1, k1));
-                assert(step_goes(w, *bd, d.projection@[j as int], a1.ns@, fs@, *st, s1, k1, a.ns@, z, y));
-                lemma_path_more(w, *bd, *d, j, a0.ns@, fs@, *st, a1.ns@, s1, k1, a.ns@, z, y);
+            assert forall|w: Side| w.m == *c.m implies #[trigger] path_goes(w, *bd, *d, i as nat, a0.ns@, fs@, *st, a.ns@, f1@, s, k) by {
+                assert(path_goes(w, *bd, *d, j, a0.ns@, fs@, *st, a1.ns@, g1, s1, k1));
+                assert(step_goes(w, *bd, d.projection@[j as int], a1.ns@, g1, *st, s1, k1, a.ns@, f1@, z, y));
+                lemma_path_more(w, *bd, *d, j, a0.ns@, fs@, *st, a1.ns@, g1, s1, k1, a.ns@, f1@, z, y);
             }
         }
     }
     if s.var.is_some() { return None; }
     proof {
-        lemma_facts_ext(a0, *a, fs@);
-        assert forall|w: Side| w.m == *c.m implies #[trigger] place_goes(w, *bd, *d, a0.ns@, fs@, *st, a.ns@, fs@, s) by {
-            assert(path_goes(w, *bd, *d, i as nat, a0.ns@, fs@, *st, a.ns@, s, k));
-            lemma_path_all(w, *bd, *d, a0.ns@, fs@, *st, a.ns@, s, k);
+        assert forall|w: Side| w.m == *c.m implies #[trigger] place_goes(w, *bd, *d, a0.ns@, fs@, *st, a.ns@, f1@, s) by {
+            assert(path_goes(w, *bd, *d, i as nat, a0.ns@, fs@, *st, a.ns@, f1@, s, k));
+            lemma_path_all(w, *bd, *d, a0.ns@, fs@, *st, a.ns@, f1@, s, k);
         }
     }
-    Some((facts_copy(fs), s))
+    Some((f1, s))
 }
 
 } // verus!

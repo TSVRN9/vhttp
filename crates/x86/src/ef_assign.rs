@@ -47,8 +47,11 @@ use ctmir::sem_eff_run::{assign, stmt};
 use ctmir::sem_eff_ty::{pbytes, pointee, prim, szal};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
-use ctmir::sem_eff_xt::{x_prim, x_szal, Cx as Dump};
+use ctmir::sem_eff_xt::{x_prim, x_row, x_szal, Cx as Dump};
 use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::ef_may::granted;
 
 verus! {
 
@@ -300,10 +303,37 @@ pub open spec fn of_place(m: MirCrate, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, rv
         mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && pl_ok(v, n0, b.q, d, pl) && pl_fits(pl) && !e.strict ==> done(rval_pl(m, e, v.mem, rv, pl, dt), v, n2, b.q, z)
 }
 
+/// The rvalue `rv` of the place `d` is defined only if the place's `n` bytes are a living object's: a discriminant is read from the whole value, and a reference is one to
+/// memory that is there.
+pub open spec fn needs(m: MirCrate, rv: Rvalue, d: SPl, n: nat) -> bool {
+    &&& szal(m, d.ty) matches Some((k, _)) && k == n
+    &&& match rv { Rvalue::Discriminant(_) => ctmir::sem::adt_row(m, d.ty) matches Some(row) && row.kind is Enum, Rvalue::Ref(..) | Rvalue::Reborrow(..) => d.meta is None, _ => false }
+}
+
+proof fn lemma_needs(m: MirCrate, e: EEnv, mem: Mem, rv: Rvalue, d: SPl, pl: Pl, dt: Ty, n: nat)
+    requires rval_pl(m, e, mem, rv, pl, dt) is Ok, needs(m, rv, d, n), pl.ty == d.ty, d.meta is None ==> pl.meta is None,
+    ensures crate::ef_may::has(mem, pl.p, n, false),
+{
+}
+
+/// The bytes that `needs` names.
+pub fn needs_x(c: &Dump, rv: &Rvalue, d: &SPl) -> (r: Option<usize>)
+    requires cx_ok(*c),
+    ensures r matches Some(n) ==> needs(*c.m, *rv, *d, n as nat),
+{
+    let (n, _) = x_szal(c, d.ty)?;
+    match rv {
+        Rvalue::Discriminant(_) => if matches!(x_row(c, d.ty)?.kind, ctmir::mir::AdtKind::Enum) { Some(n) } else { None },
+        Rvalue::Ref(..) | Rvalue::Reborrow(..) => if d.meta.is_none() { Some(n) } else { None },
+        _ => None,
+    }
+}
+
 /// **An rvalue of a place, on terms.**
-pub proof fn thm_rval_place(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, d: SPl, a2: Arena, cs: Seq<Ck>)
+pub proof fn thm_rval_place(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, d: SPl, a2: Arena, cs: Seq<Ck>, a3: Arena, f2: Seq<Fact>)
     requires place_of(rv) matches Some(q) && place_goes(w, bd, q, n0, f0, st, a1.ns@, f1, d), ext(a1, a2), st_in(a1.ns@, st), facts_in(a1.ns@, f1), of_place(w.m, a1.ns@, f1, st, rv, d, dt, a2.ns@, cs),
-    ensures rval_goes(w, bd, rv, dt, n0, f0, st, a2.ns@, f1, cs),
+        ext(a2, a3), pl_in(a1.ns@, d), cks_in(a2.ns@, cs), f2 == f1 || exists|n: nat| needs(w.m, rv, d, n) && #[trigger] granted(a3.ns@, st, d, n, false, f1, f2),
+    ensures rval_goes(w, bd, rv, dt, n0, f0, st, a3.ns@, f2, cs),
 {
     hide(mir_ok);
     hide(rval);
@@ -313,9 +343,10 @@ pub proof fn thm_rval_place(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>
     hide(place);
     reveal(place_goes);
     reveal(rval_goes);
-    let (n1, n2, q) = (a1.ns@, a2.ns@, place_of(rv)->Some_0);
-    crate::tv_cut::lemma_facts_ext(a1, a2, f1);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n2, f1, st, cs, b, v, p, ch1, o) by {
+    let (n1, n2, n3, q) = (a1.ns@, a2.ns@, a3.ns@, place_of(rv)->Some_0);
+    lemma_ext_trans(a1, a2, a3);
+    crate::tv_cut::lemma_facts_ext(a1, a3, f1);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n3, f2, st, cs, b, v, p, ch1, o) by {
         let (ch1, u) = choose|ch1: Ch, u: Result<Pl, Er>| #[trigger] place_at(w, bd, q, n1, f1, st, d, b, v, p, ch1, u);
         let (mem, fr, e1) = (p.c.mem, p.c.stk.last(), spot(w.fx, ch1, nums_of(ch1)));
         let o = match u { Ok(pl) => rval_pl(w.m, e1, mem, rv, pl, dt), Err(r) => Err(r) };
@@ -327,9 +358,19 @@ pub proof fn thm_rval_place(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>
             let p1 = Pt { ch: ch1, ..p };
             lemma_amid(n1, st, b, v, p1, mem);
             assert(done(rval_pl(w.m, e1, v.mem, rv, pl, dt), v, n2, b.q, cs)) by { reveal(of_place); }
-            lemma_mir_ext(a1, a2, st, b, v, p1);
+            lemma_mir_ext(a1, a3, st, b, v, p1);
+            if let Ok(bs) = o {
+                lemma_cks_ext(a2, a3, v, b.q, cs, bs);
+                lemma_pl_same(a1, a3, v, b.q, d, pl);
+                if f2 != f1 {
+                    let n = choose|n: nat| needs(w.m, rv, d, n) && #[trigger] granted(a3.ns@, st, d, n, false, f1, f2);
+                    assert(pl.ty == d.ty && (d.meta is None ==> pl.meta is None)) by { reveal(pl_ok); }
+                    lemma_needs(w.m, e1, v.mem, rv, d, pl, dt, n);
+                    assert(facts_ok(n3, b.q, f2)) by { reveal(granted); assert(mir_ok(n3, st, b, v, p1) && pl_ok(v, n3, b.q, d, pl)); }
+                }
+            }
         }
-        assert(rval_at(w, bd, rv, dt, n2, f1, st, cs, b, v, p, ch1, o));
+        assert(rval_at(w, bd, rv, dt, n3, f2, st, cs, b, v, p, ch1, o));
     }
 }
 
@@ -395,29 +436,31 @@ pub proof fn thm_rval_deref(w: Side, bd: Body, q: Place, j: Json, dt: Ty, n0: Se
 // ---- the statement ----
 
 /// **`Assign`**: the place, the rvalue at the place's type, the write.
-pub proof fn thm_st_assign(w: Side, bd: Body, q: Place, rv: Rvalue, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, d: SPl, a2: Arena, f2: Seq<Fact>, cs: Seq<Ck>, a3: Arena, st1: SSt)
+pub proof fn thm_st_assign(w: Side, bd: Body, q: Place, rv: Rvalue, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, d: SPl, a2: Arena, f2: Seq<Fact>, cs: Seq<Ck>, a3: Arena, st1: SSt, a4: Arena, f3: Seq<Fact>)
     requires
         place_goes(w, bd, q, n0, f0, st, a1.ns@, f1, d), rval_goes(w, bd, rv, d.ty, a1.ns@, f1, st, a2.ns@, f2, cs), writes(w.m, a2.ns@, st, d, cs, a3.ns@, st1),
         ext(a1, a2), ext(a2, a3), pl_in(a1.ns@, d), facts_in(a2.ns@, f2),
-    ensures stmt_goes(w, bd, StatementKind::Assign(q, rv), n0, f0, st, a3.ns@, f2, st1),
+        ext(a3, a4), st_in(a2.ns@, st), st_in(a3.ns@, st1), szal(w.m, d.ty) matches Some((n, _)) && granted(a4.ns@, st, d, n as nat, true, f2, f3),
+    ensures stmt_goes(w, bd, StatementKind::Assign(q, rv), n0, f0, st, a4.ns@, f3, st1),
 {
     hide(mir_ok);
     reveal(stmt_goes);
     reveal(place_goes);
     let k = StatementKind::Assign(q, rv);
     assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
-        #[trigger] comes(w, did(w, bd, p, k), a3.ns@, f2, st1, b, p, ch1, v1, o) by {
+        #[trigger] comes(w, did(w, bd, p, k), a4.ns@, f3, st1, b, p, ch1, v1, o) by {
         let (ch1, u) = choose|ch1: Ch, u: Result<Pl, Er>| #[trigger] place_at(w, bd, q, a1.ns@, f1, st, d, b, v, p, ch1, u);
-        lemma_assign_at(w, bd, q, rv, st, a1, f1, d, a2, f2, cs, a3, st1, b, v, p, ch1, u);
+        lemma_assign_at(w, bd, q, rv, st, a1, f1, d, a2, f2, cs, a3, st1, a4, f3, b, v, p, ch1, u);
     }
 }
 
-proof fn lemma_assign_at(w: Side, bd: Body, q: Place, rv: Rvalue, st: SSt, a1: Arena, f1: Seq<Fact>, d: SPl, a2: Arena, f2: Seq<Fact>, cs: Seq<Ck>, a3: Arena, st1: SSt, b: Bk, v: Vw, p: Pt, ch1: Ch, u: Result<Pl, Er>)
+proof fn lemma_assign_at(w: Side, bd: Body, q: Place, rv: Rvalue, st: SSt, a1: Arena, f1: Seq<Fact>, d: SPl, a2: Arena, f2: Seq<Fact>, cs: Seq<Ck>, a3: Arena, st1: SSt, a4: Arena, f3: Seq<Fact>, b: Bk, v: Vw, p: Pt, ch1: Ch, u: Result<Pl, Er>)
     requires
         knows(w, b),
         place_at(w, bd, q, a1.ns@, f1, st, d, b, v, p, ch1, u), rval_goes(w, bd, rv, d.ty, a1.ns@, f1, st, a2.ns@, f2, cs), writes(w.m, a2.ns@, st, d, cs, a3.ns@, st1),
         ext(a1, a2), ext(a2, a3), pl_in(a1.ns@, d), facts_in(a2.ns@, f2),
-    ensures exists|c: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::Assign(q, rv)), a3.ns@, f2, st1, b, p, c, v1, o),
+        ext(a3, a4), st_in(a2.ns@, st), st_in(a3.ns@, st1), szal(w.m, d.ty) matches Some((n, _)) && granted(a4.ns@, st, d, n as nat, true, f2, f3),
+    ensures exists|c: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::Assign(q, rv)), a4.ns@, f3, st1, b, p, c, v1, o),
 {
     hide(mir_ok);
     hide(rval);
@@ -431,7 +474,7 @@ proof fn lemma_assign_at(w: Side, bd: Body, q: Place, rv: Rvalue, st: SSt, a1: A
         Err(x) => {
             let o = Err::<(Mem, EFr), Er>(x);
             assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies r(e) == o by {}
-            assert(comes(w, r, a3.ns@, f2, st1, b, p, ch1, v, o));
+            assert(comes(w, r, a4.ns@, f3, st1, b, p, ch1, v, o));
         },
         Ok(pl) => {
             reveal(rval_goes);
@@ -454,12 +497,20 @@ proof fn lemma_assign_at(w: Side, bd: Body, q: Place, rv: Rvalue, st: SSt, a1: A
                 crate::tv_cut::lemma_facts_ext(a2, a3, f2);
                 if let Ok(m2) = z {
                     lemma_amid(a2.ns@, st, b, v, p2, m2);
-                    assert(comes(w, r, a3.ns@, f2, st1, b, p, ch2, Vw { mem: m2, ..v }, o));
+                    lemma_ext_trans(a2, a3, a4);
+                    lemma_pl_same(a1, a2, v, b.q, d, pl);
+                    lemma_pl_same(a2, a4, v, b.q, d, pl);
+                    crate::ef_seg::lemma_mir_ext(a2, a4, st, b, v, p2);
+                    crate::ef_seg::lemma_mir_ext(a3, a4, st1, b, Vw { mem: m2, ..v }, p_mem(p2, m2));
+                    crate::tv_cut::lemma_facts_ext(a2, a4, f2);
+                    crate::ef_may::lemma_has_set(w.m, e2, mem, pl, bs);
+                    assert(facts_ok(a4.ns@, b.q, f3)) by { reveal(granted); assert(mir_ok(a4.ns@, st, b, v, p2) && pl_ok(v, a4.ns@, b.q, d, pl)); }
+                    assert(comes(w, r, a4.ns@, f3, st1, b, p, ch2, Vw { mem: m2, ..v }, o));
                 } else {
-                    assert(comes(w, r, a3.ns@, f2, st1, b, p, ch2, v, o));
+                    assert(comes(w, r, a4.ns@, f3, st1, b, p, ch2, v, o));
                 }
             } else {
-                assert(comes(w, r, a3.ns@, f2, st1, b, p, ch2, v, o));
+                assert(comes(w, r, a4.ns@, f3, st1, b, p, ch2, v, o));
             }
         },
     }
