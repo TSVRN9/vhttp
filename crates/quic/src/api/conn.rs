@@ -1468,7 +1468,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         crx_1.lemma_wf();
         crate::api::recovery::sat_RecoveryApi();
         assert(local_cids.active_spec()[0].1@ =~= pkt.dcid);
-        rx1.lemma_unblocked();
+        rx1.lemma_wf();
         assert(rx1.noted(recv_1, 0, 0, true)) by {
             reveal(crate::ack_track::RecvPns::noted);
         }
