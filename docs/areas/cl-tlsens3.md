@@ -9,7 +9,7 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
 | **B4** we update our keys only when `gen_ok` allows it | proved over the lives, but for the acknowledgement, closes and ill-shaped datagrams (below) | quictls `updates.rs`; shell `gens.rs`, `gens_led` in `master::sealed_ok` |
 | **D1** a transport close has a code the RFC gives | proved over the lives, but for five kinds named in `close_known` (rows mm-close-app, -aead, -early, -ids, -milder) | quictls `why_known.rs`; shell `judged.rs`, `tls_judged.rs`, `closing_frame.rs`, `why_run.rs`, `grounds.rs`, `reasons.rs`; `closes_known` in `master::accounts_proved` |
 | **D2** after a violation only the close | proved over the lives for everything but HTTP/3's and QPACK's errors (row mm-end-h3) | quictls `clean`, `unbroken` (`unbroken.rs`); shell `open_sent.rs`, `grounds.rs`, `frame_ends.rs`, `ends_on.rs`; `errors_end` in `master::accounts_proved` |
-| **E6** | open | |
+| **E6** `moves` | open, not begun (row moves-lift; below) | |
 
 ## Decisions
 
@@ -34,6 +34,22 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
   changed final size on a stream it has forgotten, and after a STOP_SENDING for stream 3 before its first byte, so `life_ok` refused it.
 - **MM-130 to MM-132** made `may_close` take three lawful closes that it refused: a NEW_CONNECTION_ID against the client's handshake ID, RETIRE_CONNECTION_ID of our number 0, and CRYPTO past the buffer whose
   gap a later frame of the packet fills.
+
+## E6: what `moves` needs
+
+`no_wait_over` bounds how long a connection waits for its turn; `moves` asks that the turn does what was owed. So each duty needs its half of E1 to E3 over the lives first, and those are open:
+
+| `Duty` | Needs |
+|---|---|
+| `Tls`, `Read`, `Fin` | that an open connection off the backlog ring gave TLS and HTTP/3 all that came in order (quictls `v_tls_fed`, `v_has_backlog_spec`), as an ensures of its steps like `unbroken`; and that a pump reads 4096 bytes or all |
+| `Reply` | `owed_reply` of the acts as `none_owed` counts it (docs/areas/cl-fed.md, Left) |
+| `Wake`, `Probe`, `Settle`, `Persist` | the acts of recovery (row owes-lift), `end_at` and `idle_at` (E5) |
+| `Stream`, `Crypto`, `Done`, `Challenge`, `Reset`, `Stop`, `Echo`, `Data`, `StreamData`, `Streams`, `Control` | `owes_none` over the lives (row owes-lift) |
+| `Retire`, `NewId` | row dq-ctrl-out, and that IDs are issued without a datagram (row owes-lift) |
+| `Close` | row dq-close-sent |
+
+For all of them: `live` of the acts as the Open phase, and the price of a bad draw (row moves-lift, 1 and 2). The count itself is no trouble: clock reads are the turns and the asides, at most `2 * 204 + 1` where `stall_turns()` is 1024.
+And `no_wait_over` is ensured by `run_host` alone (`turns_of`), `accounts_proved` by every turn: `moves` goes beside the first.
 
 ## Needed of quic (crates/quic is another session's)
 

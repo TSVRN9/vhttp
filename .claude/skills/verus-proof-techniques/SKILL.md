@@ -244,3 +244,12 @@ above 15% (dev, seed 0).
 **An induction over the run: the step in a lemma over two views, not over the run.** `shell::sourced::lemma_sourced_upto` passed on seeds 0, 1 and 4 (under 20% in dev) and ran out on seed 2 in the whole crate, with the step's two
 `forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
 the long run.
+
+**`hide`: measure, do not guess.** A `hide` of a spec that the body only passes on (a callee's ensures that is a lemma's requires) can halve a fn: `QuicServerG::refeed` 87% to 55% with `hide(qs_ensures_feed)`. Two more beside it
+(`h3s_step_refeed_kp`, `kp_step`) ran it out. So try each alone, then sets, with a script that puts the line in, runs dev.sh and reads the figure. In a critic lemma over `sent_allowed` or `act_ok`, five `hide`s ran out (150%) and none
+at all passed under 5%. What did help there: `hide` of a spec needed only as an atom (`discarded`: 90% to 42%).
+
+**Conclusions in one opaque predicate, and no requires that is not read.** A lemma with ten ensures handed to a body that needs two is dear at the call. Put them under one opaque name (`refed_ends`), reveal it where one is needed. Reveal
+a big step relation in a small spinoff lemma that gives the one fact, not in the induction.
+
+**A second kept fact beside a first: a Boolean parameter.** `why_so(b, ..)` with `b` for "closing" or "any end" let every lemma of `why_known` carry `reasoned` too, for no new proof.
