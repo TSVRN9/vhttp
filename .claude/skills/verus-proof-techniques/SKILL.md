@@ -208,6 +208,11 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 80. **A `broadcast use` left at the top of a fn that no longer needs it.** `quic::Connection::poll_transmit_body_b` 7.20M to 4.53M (seed 2; 4.35M to 4.53M on five) by deleting `broadcast use group_ld_grew`:
     try that before a split. And a step relation that gains clauses (`transmit_step`) is opened in a lemma of its own: `shell::shut::lemma_one_sent` 99% to under 15% of the cap (dev, seed 0).
 
+69. **A lemma that only passes a chain on: one lemma for each fact carried.** `quictls::qs_drops::lemma_after_pass` (the log only grew, and nothing reopened, over five states) ran out (150%) with
+    `log_by` and `conn_rx_run` revealed at its end; one lemma for the log and one for the phase, each reveal in a lemma of its own over two states, 8% and 9% (dev, seed 0).
+70. **Which hide, again (moves 14, 24).** `quictls::receive::lemma_rx_post` 117% with `hide(qsg_core_ok)`, 80% with none, 54% with `hide(qs_ensures_feed)` alone, 149% with `kp_ok`; `quic::lemma_read_done` from
+    7.0M in the whole crate to 72% in dev without its one hide (seed 0). None of them had changed: the specs around them had grown.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

@@ -17,6 +17,7 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
 
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
+  "Each packet in the list opened" (`walk_ok`) is met by an empty list: let the list be a function of the state and the datagram (`qs_drops::opened_by`), not a bound variable.
 - **Free witness.** An `exists` or an unbound variable claims nothing. Name the witness from the views before and after the step
   (docs/rca/2026-12-23-free-witness-closes.md).
 - **Wide excuse.** For each "or it was dropped, gone, full", ask what a server that always takes that way out gets past.
