@@ -187,6 +187,17 @@ pub open spec fn sent_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ||| answered_at(h, cfg, run, units, k, at) && reset_answers(h, cfg, at) && unissued(run[k], rfc_reset_dcid(ev_data(h[at - 1]))->Some_0)
 }
 
+/// A Version Negotiation packet.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_version(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, at: int)
+    requires
+        answered(h, old, d, from, now, at),
+        route_spec(old.route, d) matches SpecRoute::VersionNegotiation(v) && ev_data(h[at]) == v,
+    ensures
+        versions_told(h, at),
+{
+}
+
 /// ... by a datagram unit.
 #[verifier::spinoff_prover]
 proof fn lemma_answer_how(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int)
@@ -206,9 +217,10 @@ proof fn lemma_answer_how(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u
             rfc_reset_dcid(d)->Some_0,
         ),
 {
+    hide(unit_turn);
     assert(new.hist[at] == h[at] && new.hist[at - 1] == h[at - 1]);
     match route_spec(old.route, d) {
-        SpecRoute::VersionNegotiation(v) => assert(versions_told(h, at)),
+        SpecRoute::VersionNegotiation(v) => lemma_lift_version(h, old, d, from, now, at),
         SpecRoute::NewInitial => lemma_lift_retry(h, cfg, old, d, from, now, rnd, new, at),
         _ => lemma_lift_reset(h, cfg, old, d, from, now, rnd, at),
     }
