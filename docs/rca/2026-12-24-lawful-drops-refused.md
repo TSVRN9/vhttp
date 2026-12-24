@@ -18,6 +18,6 @@ Found by asking, of each reason quic drops a packet for (`refusals.rs`, `dropped
 - **Fix**: `below_runs` after any prefix of the acts; `ends_in_token`, bound to a connection that is there and to an ID in use (`is_reset_to`); `issued_id` in
   `opens_conn`, as the reset's clause has it; `misplaced` in `passed_over`, read after the packets that came before.
 - **Catch**: the reasons of quic are now a theorem (`refusals::lemma_dropped_why`), so a reason the statement lacks fails the lift. Critics, each way:
-  `lemma_minimum_kept`, `lemma_kept_number_forgotten_rejects` (acks.rs); `lemma_reset_unanswered`, `lemma_other_tail_rejects`,
-  `lemma_drawn_id_is_taken` (caused.rs); `lemma_misplaced_passed`, `lemma_misplaced_later_rejects` (drops.rs).
+  `lemma_minimum_falls_rejects`, `lemma_kept_number_forgotten_rejects` (acks.rs); `lemma_reset_reply_owed_rejects`, `lemma_other_tail_rejects`,
+  `lemma_drawn_id_free_rejects` (caused.rs); `lemma_misplaced_owed_rejects`, `lemma_misplaced_later_rejects` (drops.rs).
 - **Evidence**: those lemmas. Not shown: that the server's own lives meet the clauses (row cl-quicens2).

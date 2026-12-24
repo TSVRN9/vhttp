@@ -62,7 +62,7 @@ pub proof fn lemma_every_number_kept_rejects(a: Seq<Act>, k: PacketKind, pn: u64
 
 /// MM-130 (fixed), which was too strict: a number once below the least that is kept stays there (§12.3), also when what opens later joins
 /// the runs above it to fewer.
-pub proof fn lemma_minimum_kept(a: Seq<Act>, m: int, k: PacketKind, pn: u64)
+pub proof fn lemma_minimum_falls_rejects(a: Seq<Act>, m: int, k: PacketKind, pn: u64)
     requires
         0 <= m <= a.len(),
         forgotten(a.take(m), k, pn),

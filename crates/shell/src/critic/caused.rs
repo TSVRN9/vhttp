@@ -237,7 +237,7 @@ pub proof fn lemma_version_untold_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
 
 /// MM-131 (fixed), which was too strict: a datagram that names no connection and ends in a token the client of connection `j` gave it for an
 /// ID in use is a Stateless Reset (§10.3), and it is lawful that nothing answers it, whatever its header.
-pub proof fn lemma_reset_unanswered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
+pub proof fn lemma_reset_reply_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
     requires
         alive(h, ls, at).contains(j),
         reset_ok(h, acts_before(ls[j], at), at),
@@ -269,7 +269,7 @@ pub proof fn lemma_other_tail_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
 
 /// MM-132 (fixed), which was too strict: an Initial to an ID that connection `j` drew, which its client was not told of yet, opens no other
 /// connection.
-pub proof fn lemma_drawn_id_is_taken(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>)
+pub proof fn lemma_drawn_id_free_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>)
     requires
         dcid_of(ev_data(h[at])) == Some(c),
         alive(h, ls, at).contains(j),

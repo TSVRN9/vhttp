@@ -25,4 +25,5 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
 ## Change master.rs
 It is what a reader must trust. Show the lawful history it refuses or the bad one it accepts, fix it from the RFC's text, and add a
 lemma in crates/shell/src/critic that refuses the bad history. Check that some history meets the critic's premises. Moving a clause must
-leave `accounts` as strong as it was. Push such a change by itself, with the clause in the subject.
+leave `accounts` as strong as it was. For a clause that was too strict, name the lemma after the old rule it
+refuses (`lemma_every_number_kept_rejects`): tools/proof_callers.py wants a caller for every other name. Push such a change by itself, with the clause in the subject.
