@@ -175,6 +175,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     (dev, seed 0), 17% without the lemma that opens Appendix A.2's Initial.
 63. **A conjunction of negated predicates that two lemmas hand over: one opaque name.** `critic::get::whole::lemma_stray` 150% with `!opens_conn && !names_none && .. is None` passed as three facts, its callees split
     already; under 12% with the opaque `asks_nothing` (dev, seed 0).
+64. **A new condition in a spec that dozens of lemmas unfold: opaque from the start.** When: one conjunct more in a big `match` or disjunction (`master::due_at`, `conn::owed_clear`). With `ack_room` open four lemmas of
+    `shell::critic::debt` that never mention it went over the cap (101% to 150%); opaque, 25%, and one `reveal` in the critic lemma about it. `cids_clear` the same: `add_spaces_b` 150% to 40% (dev, seed 0). Not measured: other seeds.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

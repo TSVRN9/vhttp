@@ -507,7 +507,9 @@ pub open spec fn packet_taken(v: SpecConn, path: PathId, len: usize, first: Seq<
 }
 
 /// What the gate (`v_gate_spec`) reads of `v`, after the packet `p` on `path` was processed: the keys and IDs of the
-/// handshake as they were, `p`'s number recorded, as of the connection's clock, and no other, its PATH_CHALLENGEs owed. (Our own connection IDs and the Initial
+/// handshake as they were, `p`'s number recorded, as of the connection's clock, and no other, its PATH_CHALLENGEs owed; and
+/// the ACK owed for `p` iff it elicits one (`RecvPns::noted`), every other space's left as it was, but that of an Initial
+/// level `p` discarded. (Our own connection IDs and the Initial
 /// keys are in `rxq_of`.) So no later packet of the datagram can be called dropped, or taken, for a reason made up.
 #[verifier::opaque]
 pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecConn) -> bool {
@@ -515,8 +517,10 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
     &&& v2.live.complete == v.live.complete
     &&& v2.v_now_spec() == v.v_now_spec()
     &&& v2.v_recv(p.kind).grew_by(v.v_recv(p.kind), p.pn, v.v_now_spec())
+    &&& v2.v_recv(p.kind).noted(v.v_recv(p.kind), p.pn, v.v_now_spec(), crate::payload::frames_elicit(p.frames))
     &&& forall|j: PacketKind| j != p.kind && !(j is Initial && p.kind is Handshake) ==> #[trigger] v2.v_recv(j) == v.v_recv(j)
     &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial).received_pns() == v.v_recv(PacketKind::Initial).received_pns()
+    &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial) == v.v_recv(PacketKind::Initial) || !v2.v_live(PacketKind::Initial)
     &&& v2.v_has_path(path)
     &&& v2.paths.paths.path(path).responses.len() == (if v.v_has_path(path) {
         v.paths.paths.path(path).responses.len()
@@ -1130,7 +1134,8 @@ impl Connection {
             o.gate_spec(path, len, &p),
             // `b`: the path added first, if it was new.
             forall|j: PacketKind| #[trigger] b.recv(j) == o.recv(j),
-            Connection::recv_moved(b, c, p.kind, p.pn),
+            Connection::recv_moved(b, c, p.kind, p.pn, crate::payload::frames_elicit(p@.frames)),
+            Connection::recv_others(b, c, p.kind),
             b.now == o.now,
             c.now == o.now,
             Connection::dgram_frame(o, c),
@@ -1145,6 +1150,7 @@ impl Connection {
         reveal(Connection::packet_took);
         reveal(paths_took);
         super::bridge::lemma_bridge_recv();
+        super::bridge::lemma_bridge_live();
         super::bridge::lemma_bridge_has_path();
         super::bridge::lemma_bridge_count_ch_at(p.frames@);
         super::bridge::lemma_bridge_now_spec();
@@ -1169,10 +1175,11 @@ impl Connection {
         assert(o.view_spec().v_gate_spec(path, len, p@) == o.gate_spec(path, len, &p));
     }
 
-    /// Packet `pn` of space `k` recorded, and nothing else in any space but, by a Handshake packet, the Initial one's discard.
+    /// Packet `pn` of space `k` recorded, an ACK owed for it iff it `elicits` one, and nothing else in any space but, by a Handshake packet, the Initial one's discard.
     #[verifier::opaque]
-    pub(super) open(super) spec fn recv_moved(o: Connection, c: Connection, k: PacketKind, pn: u64) -> bool {
+    pub(super) open(super) spec fn recv_moved(o: Connection, c: Connection, k: PacketKind, pn: u64, elicits: bool) -> bool {
         &&& c.recv(k).grew_by(o.recv(k), pn, o.now)
+        &&& c.recv(k).noted(o.recv(k), pn, o.now, elicits)
         &&& forall|j: PacketKind| j != k && !(j is Initial && k is Handshake) ==> #[trigger] c.recv(j) == o.recv(j)
         &&& k is Handshake ==> c.recv(PacketKind::Initial).received_pns() == o.recv(PacketKind::Initial).received_pns()
     }

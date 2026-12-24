@@ -1,0 +1,215 @@
+//! Clauses E1 and E3 of the master statement (docs/master-theorem.md) over the server's views: between two turns no
+//! connection holds output it may send, and no wait lasts past a deadline of any connection.
+//! `flushed` gives the transmit poll that found nothing to send; here quic says what such a poll leaves (`owes_none`). `timers_armed`
+//! gives each connection's timer and `fair::sleep_ok` the wait's limit; here they are joined for each deadline by itself (`in_time`).
+//! What holds output back is quic's to say: `v_ack_fits`, `v_probe_fits`, `v_stream_fits`, `v_crypto_fits`, `v_path_fits`.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::fair::{run_fair, sleep_ok, step_fair, view_sound, woven, woven_at, Run};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::flushed::{flushed, spent_at};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::requests::at_rest;
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::units::timer_due;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::wake::{armed, timer_of, timers_armed};
+use crate::wire::Ask;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_vocab::unfold::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::h3s_compose::h3s_step_transmit;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::conn::later;
+use quic::datagram::{PathId, SpecOutDatagram};
+use quic::lifecycle::Phase;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::path::{expiry, timed};
+use quic::payload::PacketKind;
+use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api_spec::qs_kp::{qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api_spec::qs_step::transmit_step;
+use quictls::api_spec::qs_view::SpecQuicServer;
+
+verus! {
+
+/// E1, quic's half: connection `q` holds nothing it may send. No probe that fits is owed (RFC 9002 §6.2.4); where a 1-RTT
+/// packet fits, no HANDSHAKE_DONE, connection ID, retirement, reset, stop, credit, or stream bytes the client's credit lets go; no
+/// CRYPTO byte that fits; no challenge or answer to one that fits. Its acknowledgements go by time: `wakes`.
+#[verifier::opaque]
+pub open spec fn owes_none(q: SpecQuicServer) -> bool {
+    let c = q.v_conn_spec();
+    &&& c.v_probes_out()
+    &&& c.v_streams_out()
+    &&& c.v_crypto_out()
+    &&& c.v_paths_out()
+}
+
+/// The wait `a` ends by the deadline `t`, if there is one.
+pub open spec fn in_time(a: Ask, t: Option<u64>) -> bool {
+    t matches Some(t) ==> a.by_time(t)
+}
+
+/// E3: the wait `a` ends by every deadline of connection `q`: while Open the idle timeout (RFC 9000 §10.1), the handshake's end,
+/// each space's acknowledgement (§13.2.1) and loss detection timer (RFC 9002 §6.2); while closing or draining its end (§10.2);
+/// until it is Closed each path validation's (§8.2.4) and the previous keys' (RFC 9001 §6.5).
+#[verifier::opaque]
+pub open spec fn wakes(q: SpecQuicServer, a: Ask) -> bool {
+    let c = q.v_conn_spec();
+    let ph = c.v_phase_spec();
+    &&& ph is Open ==> {
+        &&& in_time(a, c.v_idle_term())
+        &&& in_time(a, c.v_hs_term())
+        &&& forall|k: PacketKind| in_time(a, #[trigger] c.v_ack_term(k))
+        &&& forall|k: PacketKind| in_time(a, #[trigger] c.v_rs_term(k))
+    }
+    &&& ph is Closing || ph is Draining ==> in_time(a, c.lc.lc.deadline_spec())
+    &&& !(ph is Closed) ==> {
+        &&& in_time(a, qs_kp_deadline(q))
+        &&& forall|p: PathId| #[trigger]
+            c.paths.paths.has(p) && timed(c.paths.paths.path(p)) ==> in_time(a, Some(expiry(c.paths.paths.path(p), c.v_pto_spec())))
+    }
+}
+
+/// E1 and E3 of a schedule: at every view between two turns no connection owes what it may send, and the wait of the turn
+/// that follows, if it made one, ends by every deadline of every connection; one that could block (`Ask::sleeps`) began with no
+/// acknowledgement due at the server's clock.
+#[verifier::opaque]
+pub open spec fn settled(r: Run) -> bool {
+    &&& forall|k: int, c: ConnId|
+        0 <= k < r.views.len() && #[trigger] r.views[k].slots.contains_key(c) ==> owes_none(r.views[k].slots[c].q)
+    &&& forall|k: int, c: ConnId|
+        #![trigger r.ts[k], r.views[k].slots[c]]
+        0 <= k < r.ts.len() && !(r.ts[k].src is Aside) && r.views[k].slots.contains_key(c) && r.ts[k].ask is Some ==> {
+            let (q, a) = (r.views[k].slots[c].q, r.ts[k].ask->0);
+            wakes(q, a) && (a.sleeps() ==> q.v_conn_spec().v_acks_later(r.views[k].last_now))
+        }
+}
+
+/// The transmit poll that found nothing to send leaves nothing that may go.
+proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
+    requires
+        transmit_step(a, now, b, None, Seq::empty()),
+    ensures
+        owes_none(b),
+{
+    reveal(transmit_step);
+    reveal(qs_tx_kp);
+    reveal(h3s_step_transmit);
+    reveal(owes_none);
+}
+
+proof fn lemma_flushed_none(run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
+    requires
+        flushed(run, units, n),
+        run[n].slots.contains_key(c),
+    ensures
+        owes_none(run[n].slots[c].q),
+{
+    reveal(flushed);
+    let k = choose|k: int| 0 <= k < n && #[trigger] spent_at(run, units, k, c) && run[k + 1].slots[c] == run[n].slots[c];
+    lemma_spent_none(run[k].slots[c].q, run[k].last_now, run[k + 1].slots[c].q);
+}
+
+/// A wait that ends by a timer `r` ends by all that `r` covers.
+proof fn lemma_in_time(a: Ask, r: Option<u64>, t: Option<u64>)
+    requires
+        in_time(a, r),
+        t matches Some(d) ==> r matches Some(m) && m <= d,
+    ensures
+        in_time(a, t),
+{
+}
+
+proof fn lemma_wakes(q: SpecQuicServer, r: Option<u64>, a: Ask)
+    requires
+        qs_next_timeout_kp(q, r),
+        in_time(a, r),
+    ensures
+        wakes(q, a),
+{
+    reveal(wakes);
+    let c = q.v_conn_spec();
+    lemma_unfold_v_timers_cover(c, r);
+    lemma_unfold_v_phase_spec(c);
+    if c.v_phase_spec() is Open {
+        lemma_in_time(a, r, c.v_idle_term());
+        lemma_in_time(a, r, c.v_hs_term());
+        assert forall|k: PacketKind| in_time(a, #[trigger] c.v_ack_term(k)) by {
+            lemma_in_time(a, r, c.v_ack_term(k));
+        }
+        assert forall|k: PacketKind| in_time(a, #[trigger] c.v_rs_term(k)) by {
+            lemma_in_time(a, r, c.v_rs_term(k));
+        }
+    }
+}
+
+/// No timer due: no acknowledgement due.
+proof fn lemma_acks_not_due(q: SpecQuicServer, r: Option<u64>, now: u64)
+    requires
+        qs_next_timeout_kp(q, r),
+        later(r, now),
+    ensures
+        q.v_conn_spec().v_acks_later(now),
+{
+    let c = q.v_conn_spec();
+    lemma_unfold_v_timers_cover(c, r);
+    lemma_unfold_v_acks_later(c, now);
+}
+
+proof fn lemma_view_wakes(v: SpecServer, a: Ask, c: ConnId)
+    requires
+        timers_armed(v),
+        sleep_ok(v, Some(a)),
+        v.slots.contains_key(c),
+    ensures
+        wakes(v.slots[c].q, a),
+        a.sleeps() ==> v.slots[c].q.v_conn_spec().v_acks_later(v.last_now),
+{
+    reveal(sleep_ok);
+    assert(armed(v, c));
+    lemma_wakes(v.slots[c].q, timer_of(v, c), a);
+    if a.sleeps() {
+        assert(at_rest(v));
+        lemma_acks_not_due(v.slots[c].q, timer_of(v, c), v.last_now);
+    }
+}
+
+/// E1 and E3 over the run: of every schedule whose views are the server's own.
+pub proof fn theorem_settled(r: Run, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        run_fair(r),
+        woven(r, run, units),
+    ensures
+        settled(r),
+{
+    reveal(settled);
+    reveal(woven);
+    reveal(run_fair);
+    let at = choose|at: Seq<int>| #[trigger] woven_at(r, run, units, at);
+    assert forall|k: int, c: ConnId|
+        0 <= k < r.views.len() && #[trigger] r.views[k].slots.contains_key(c) implies owes_none(r.views[k].slots[c].q) by {
+        assert(run[at[k]] == r.views[k]);
+        lemma_flushed_none(run, units, at[k], c);
+    }
+    assert forall|k: int, c: ConnId|
+        #![trigger r.ts[k], r.views[k].slots[c]]
+        0 <= k < r.ts.len() && !(r.ts[k].src is Aside) && r.views[k].slots.contains_key(c) && r.ts[k].ask is Some implies {
+            let (q, a) = (r.views[k].slots[c].q, r.ts[k].ask->0);
+            wakes(q, a) && (a.sleeps() ==> q.v_conn_spec().v_acks_later(r.views[k].last_now))
+        } by {
+        assert(step_fair(r.views[k], r.nexts[k], r.ts[k], r.views[k + 1], r.nexts[k + 1]));
+        assert(sleep_ok(r.views[k], r.ts[k].ask)) by {
+            reveal(step_fair);
+        }
+        assert(view_sound(r.views[k]));
+        lemma_view_wakes(r.views[k], r.ts[k].ask->0, c);
+    }
+}
+
+} // verus!

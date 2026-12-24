@@ -1039,7 +1039,7 @@ pub proof fn lemma_unfold_v_out_log(this: SpecConn)
 pub proof fn lemma_unfold_v_owed_clear(this: SpecConn)
     ensures
         this.v_owed_clear() == ({
-            &&& this.live.complete ==> !(this.hs.hs_done is Pending)
+            &&& this.live.complete ==> !(this.hs.hs_done is Pending) && crate::cid::cids_clear(this.cids.local_cids, this.cids.peer_cids)
             &&& this.streams.streams matches Some(s) ==> s.tx_clear()
         }),
 {

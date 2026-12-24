@@ -322,6 +322,22 @@ pub open spec fn unacked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: i
             && ack_contains(x, p.pn)))
 }
 
+/// The most bytes of a datagram that is one packet with the longest ACK frame we build: 522 of the frame, and at most 78 of the packet's
+/// header and tag.
+pub const ACK_DATAGRAM: u64 = 600;
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8
+//# Therefore, after receiving packets from an address that is not yet
+//# validated, an endpoint MUST limit the amount of data it sends to the
+//# unvalidated address to three times the amount of data received from
+//# that address.
+/// The amplification limit lets an acknowledgement go to where the client is.
+#[verifier::opaque]
+pub open spec fn ack_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    let to = current_path(h, cfg, l, a);
+    validated(h, a, to) || bytes_to(h, a, to) + ACK_DATAGRAM <= 3 * bytes_from(h, cfg, l, h.len(), to)
+}
+
 /// Everything the connection may be waiting for with the client silent, and when: `t` is a time by which it must act.
 pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     if ending(h, cfg, l, a) {
@@ -332,7 +348,8 @@ pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
             || may_go(h, cfg, l, a))
         ||| lost_at(h, cfg, l, a, t)
         // an acknowledgement goes out within our max_ack_delay, at once before the handshake is confirmed (RFC 9000 §13.2.1)
-        ||| !mute(h, cfg, l, a) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && t == time_of(h, a.take(i)) + if a[i]->Opened_p.kind
+        // unless the amplification limit leaves no room for one
+        ||| ack_room(h, cfg, l, a) && !mute(h, cfg, l, a) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && t == time_of(h, a.take(i)) + if a[i]->Opened_p.kind
             is OneRtt { cfg.params@.max_ack_delay * 1000 } else { 0 }
         // the idle timeout (RFC 9000 §10.1)
         ||| idle_at(h, cfg, l, a, true) == Some(t)
