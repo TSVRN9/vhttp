@@ -1100,6 +1100,24 @@ proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 {
 }
 
+/// The clauses proved of the server's own lives, of this one.
+#[verifier::spinoff_prover]
+proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        life_fine(h, cfg, l),
+        l.acts.len() == 3 && takes(l.acts[2], 4),
+        one_clock(h),
+        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
+    ensures
+        accounts_proved(h, cfg, ls),
+{
+    hide(life_ok);
+    reveal(life_fine);
+    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
@@ -1116,9 +1134,10 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     ensures
         accounts(h, cfg, ls),
 {
+    hide(life_ok);
     reveal(life_fine);
     lemma_alone(h, cfg, ls);
-    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+    lemma_alert_proved(h, cfg, l, ls);
     assert(sent_by_life(ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
     }
