@@ -679,12 +679,27 @@ pub open spec fn retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid) && 0 <= j < ls.len() ==> !names(h, cfg, ls[j], at - 1, c)
 }
 
+/// Nor does it name what the same turn gives elsewhere: the ID of the Retry `h[at]` is not in another Retry of its turn, and no
+/// connection that begins in the turn drew it. `retry_made` has it of the turn's draw, so other turns have it by chance only.
+#[verifier::opaque]
+pub open spec fn retry_once(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    forall|c: Seq<u8>| #[trigger] retry_gives(h, at, c) ==> {
+        &&& forall|b: int| 0 < b < at && tick_of(h, b) == tick_of(h, at) && h[b] is Sent && !sent_by_life(ls, b) ==> !#[trigger] retry_gives(h, b, c)
+        &&& forall|j: int| 0 <= j < ls.len() && tick_of(h, born(#[trigger] ls[j])) == tick_of(h, at) ==> !issued_id(h, ls[j], c)
+    }
+}
+
+/// The datagram `h[at]` is a Retry to the one before it that gives the ID `c`.
+pub open spec fn retry_gives(h: Seq<Ev>, at: int, c: Seq<u8>) -> bool {
+    initial_of(ev_data(h[at - 1])) matches Some((dcid, scid, _)) && exists|t: Seq<u8>| ev_data(h[at]) == #[trigger] rfc_retry_packet(scid, c, t, dcid)
+}
+
 /// And if only a Retry explains it, the Initial's connection ID is no connection's first either: with `sent_for`, that is `retry_ok`; nor
 /// is the one it gives another's.
 pub open spec fn retry_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     ||| sent_by_life(ls, at)
     ||| versions_told(h, at)
-    ||| (forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))) && retry_apart(h, cfg, ls, at)
+    ||| (forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))) && retry_apart(h, cfg, ls, at) && retry_once(h, ls, at)
     ||| stateless_reset(h, cfg, ls, at)
 }
 

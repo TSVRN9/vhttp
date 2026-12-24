@@ -110,6 +110,40 @@ pub proof fn lemma_retry_names_another_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
     assert(!retry_first(h, cfg, ls, at));
 }
 
+/// MM-111 (O8): two clients' Initials come in one turn, and both Retries give one ID. The client that comes back second is taken for the
+/// first.
+pub proof fn lemma_retries_of_one_id_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, b: int, c: Seq<u8>)
+    requires
+        0 < b < at < h.len(),
+        h[at] is Sent && h[b] is Sent,
+        tick_of(h, b) == tick_of(h, at),
+        !sent_by_life(ls, at) && !sent_by_life(ls, b),
+        !versions_told(h, at),
+        !reset_answers(h, cfg, at),
+        retry_gives(h, at, c) && retry_gives(h, b, c),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    reveal(retry_once);
+    assert(!retry_first(h, cfg, ls, at));
+}
+
+/// The same with a connection that begins in the turn of the Retry: its ID is the one the Retry gave another client.
+pub proof fn lemma_retry_to_a_new_ones_id_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        0 <= j < ls.len(),
+        tick_of(h, born(ls[j])) == tick_of(h, at),
+        !sent_by_life(ls, at) && !versions_told(h, at) && !reset_answers(h, cfg, at),
+        retry_gives(h, at, c) && issued_id(h, ls[j], c),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    reveal(retry_once);
+    assert(!retry_first(h, cfg, ls, at));
+}
+
 /// With `retry_first`, `sent_for` says all that `retry_ok` does: a Retry is only for an ID that names no connection.
 proof fn lemma_retry_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires

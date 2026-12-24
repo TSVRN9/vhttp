@@ -196,6 +196,19 @@ proof fn lemma_turn_timed(h: Seq<Ev>, read: u64)
     }
 }
 
+/// It is the one Retry of its turn, and no connection begins there.
+proof fn lemma_only_retry(h: Seq<Ev>)
+    requires
+        one_turn(h),
+    ensures
+        retry_once(h, Seq::empty(), 4),
+{
+    reveal(retry_once);
+    assert forall|b: int| 0 < b < 4 implies !(#[trigger] h[b] is Sent) by {
+        assert(b == 1 || b == 2 || b == 3);
+    }
+}
+
 /// With no connection, the account is the clock, the datagram that came and its answer.
 proof fn lemma_no_life(h: Seq<Ev>, cfg: SpecConfig)
     requires
@@ -208,6 +221,7 @@ proof fn lemma_no_life(h: Seq<Ev>, cfg: SpecConfig)
         accounts(h, cfg, Seq::empty()),
 {
     let ls = Seq::<Life>::empty();
+    lemma_only_retry(h);
     assert(sent_for(h, cfg, ls, 4) && retry_first(h, cfg, ls, 4));
     assert forall|at: int| 0 <= at < h.len() implies (#[trigger] h[at] is Recv ==> at == 3) && (h[at] is Sent ==> at == 4) by {
         assert(at == 0 || at == 1 || at == 2 || at == 3 || at == 4);
