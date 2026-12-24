@@ -127,7 +127,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     x86::tv_rom::roms(img, &code, s.at, &mut gs);
     let ret = travel(c, b.locals[0].ty).ok_or("result")?;
     let z = x_szal(c, b.locals[0].ty).ok_or("result")?.0;
-    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, area: None, sees: false, never: false, res: vec![] };
+    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never: false, res: vec![] };
     let mut r = 0;
     match ret {
         Some(rs) => { let v: Vec<(Bit, Rl)> = rs.iter().enumerate().flat_map(|(k, bs)| bs.iter().map(move |b| (*b, Rl::Reg { d: k == 1, s: if bs.len() > 1 { (b.off % 8) as u8 } else { 0 } }))).collect(); u.res = parts(z, &v); }
@@ -207,17 +207,19 @@ fn word_at(img: &Image, at: u64) -> Option<u64> {
     Some(u64::from_le_bytes(g.data[o..o + 8].try_into().unwrap()))
 }
 
-/// Sets `need` to the stack of the function and that of what it calls, with 16 bytes for each call, which a tail jump asks for, and 48 for a routine of the runtime. A function that comes back to itself keeps its own frame, so its calls are refused.
+/// Sets `need` to the stack of the function and that of what it calls, with 16 bytes for each call, which a tail jump asks for, and 48 for a routine of the runtime. A function that calls itself has `rec` for each of its other activations; one that comes back to itself through another
+/// keeps its own frame, so its calls are refused.
 pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
     fn go(k: usize, us: &[Fun], to: &[Vec<usize>], got: &mut Vec<Option<u64>>, open: &mut Vec<usize>) -> u64 {
         if let Some(n) = got[k] { return n; }
         if open.contains(&k) { return 0; }
         open.push(k);
-        let n = us[k].g.stk + to[k].iter().map(|&j| go(j, us, to, got, open) + 16).max().unwrap_or(0);
+        let n = us[k].g.stk + to[k].iter().filter(|&&j| j != k).map(|&j| go(j, us, to, got, open) + 126 * us[j].rec + 16).max().unwrap_or(0);
         open.pop();
         got[k] = Some(n);
         n
     }
+    for (k, u) in us.iter_mut().enumerate() { if to[k].contains(&k) { u.rec = u.g.stk.max(16); } }
     let mut got = vec![None; us.len()];
     let ns: Vec<u64> = (0..us.len()).map(|k| go(k, us, to, &mut got, &mut vec![])).collect();
     for (u, n) in us.iter_mut().zip(ns) { u.need = n + 48; }

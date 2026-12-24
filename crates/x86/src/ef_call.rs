@@ -97,13 +97,13 @@ pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
     &&& c.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c.m.x@.len() == 0 && c.m.log@.len() == 0 && c.m.stk@.len() == 0 && c.m.g@.len() == 16
     &&& m.g@.len() == 16 && s.m.g@.len() == 16
     // the stack
-    &&& (if s.m.pc == OUT { x.d == 0 && u2.need + 16 <= u.need } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && x.d + u2.need <= u.need && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
+    &&& (if s.m.pc == OUT { x.d == 0 } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && has_left(u, u2, s.to == s.f, x.d) && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
     &&& forall|k: int| 0 <= k < s.m.stk@.len() ==> n_ok((#[trigger] s.m.stk@[k]).n) && inside(u, x.d, s.m.stk@[k].off, s.m.stk@[k].n as u64)
     &&& u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k)
         && (x.ar matches Place::Frame(o) ==> forall|j: int| 0 <= j < s.m.stk@.len() ==> o - k >= (#[trigger] s.m.stk@[j]).off || s.m.stk@[j].off - s.m.stk@[j].n >= o)
     // MIR
     &&& st.mark.0 == n && n < st.frs@.len() && st.frs@.len() == n + c.st.frs@.len() && !st.frs@[n].out && st.frs@[n].next == Some(s.next) && n > 0
-    &&& c.st.log@.len() == 0 && c.st.mark.1 == c.st.obs@.len() && c.st.frs@.len() > 0 && c.st.frs@[0].out
+    &&& c.st.log@.len() == 0 && c.st.mark.1 == c.st.obs@.len() && c.st.frs@.len() > 0 && c.st.frs@[0].out && c.st.frs@[0].inst == u2.inst && s.st.frs@[0].inst == u.inst
     &&& st.mark.1 < st.obs@.len() && x.ps@.len() == s.st.obs@.len() && x.ps2@.len() == c.st.obs@.len() && picks(x.ps@, st.mark.1 as nat) && picks(x.ps2@, st.obs@.len())
     &&& forall|i: int| 0 <= i < x.ps2@.len() ==> #[trigger] x.ps2@[i] >= st.mark.1
 }
@@ -118,7 +118,7 @@ pub open spec fn calls(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>,
 
 /// The caller, from now on waiting.
 pub open spec fn act_of(x: Ent, ns: Seq<Node>, st: SSt, b: Bk, v: Vw) -> Act {
-    Act { t: x.t as nat, lay: b.lay, vs: next_vars(ns, b.q, x.ids@), ob: v_next(v, x.ps@).ob, lo: b.low.len(), len: v.ob[st.mark.1 as int], from: b.since, given: b.lent }
+    Act { t: x.t as nat, lay: b.lay, vs: next_vars(ns, b.q, x.ids@), ob: v_next(v, x.ps@).ob, lo: b.low.len(), len: v.ob[st.mark.1 as int], from: b.since, given: b.lent, c: times(b.low, st.frs@[0].inst as nat) }
 }
 
 /// The callee's frame.
@@ -140,16 +140,44 @@ pub open spec fn b_in(t: Tab, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: V
 /// Everything known at the end of the piece.
 pub open spec fn enters(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
     let f = t.sites[x.t as int].f as nat;
-    ended(t, we, w, f, ns, facts, m, st, b, v, p) && calls(t, c, x, ns, facts, m, st)
+    ended(t, we, w, f, ns, facts, m, st, b, v, p) && calls(t, c, x, ns, facts, m, st) && !sunk(p.c.stk)
 }
 
 /// The same, unfolded.
 pub open spec fn enters_x(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
     let f = t.sites[x.t as int].f as nat;
-    &&& sizes(t, c, x, m, st) && parts(t, c, x, ns, b.q, m, st) && footing(t, we, f, b) && mir_ok(ns, st, b, v, p) && msim(ns, b.q, b.lay, b.s0, m, p.s)
+    &&& sizes(t, c, x, m, st) && parts(t, c, x, ns, b.q, m, st) && footing(t, we, f, b) && mir_ok(ns, st, b, v, p) && !sunk(p.c.stk) && msim(ns, b.q, b.lay, b.s0, m, p.s)
     &&& val(ns, b.q, m.g@[4]) == b.lay.rsp - x.d && b.q.vars[V_RSP as int] == b.lay.rsp && b.q.vars[V_BASE as int] == b.lay.base && b.q.vars[V_FS as int] == b.lay.fs && b.q.vars[V_RET as int] == b.lay.ret
     &&& forall|i: int| 0 <= i < V_CUT ==> #[trigger] next_vars(ns, b.q, x.ids@)[i] == b.q.vars[i]
-    &&& b.lay.stk == t.funs[f as int].g.stk && we.floor + x.d + t.funs[c.f as int].g.stk <= b.lay.rsp && b.lay.rsp + 8 <= we.top
+    &&& b.lay.stk == t.funs[f as int].g.stk && we.floor + x.d + t.funs[c.f as int].g.stk <= b.lay.rsp && b.lay.rsp + 8 <= we.top && deeper(t, we, x, b, p)
+}
+
+/// The callee's activation has the stack that it may take.
+pub open spec fn deeper(t: Tab, we: We, x: Ent, b: Bk, p: Pt) -> bool {
+    let (s, c) = (t.sites[x.t as int], times(b.low, t.funs[t.sites[x.t as int].f as int].inst as nat));
+    let (u2, low) = (t.funs[s.to as int], p.c.stk.take((b.low.len() + s.st.frs@.len()) as int));
+    let c2 = times(low, u2.inst as nat);
+    c < LEVELS && c2 < LEVELS && we.floor + x.d + down(u2, c2) <= b.lay.rsp && we.floor + x.d + u2.need <= b.lay.rsp
+}
+
+proof fn lemma_deeper(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires sizes(t, c, x, m, st), parts(t, c, x, ns, b.q, m, st), footing(t, we, t.sites[x.t as int].f as nat, b), mir_ok(ns, st, b, v, p), !sunk(p.c.stk),
+    ensures deeper(t, we, x, b, p),
+{
+    let s = t.sites[x.t as int];
+    let (u, u2, stk, lo) = (t.funs[s.f as int], t.funs[s.to as int], p.c.stk, b.low.len() as int);
+    let (n, i, i2) = (s.st.frs@.len() as int, u.inst as nat, u2.inst as nat);
+    let (c1, c2) = (times(b.low, i), times(stk.take(lo + n), i2));
+    assert(c1 < LEVELS && we.floor + down(u, c1) <= b.lay.rsp) by { reveal(stands); }
+    assert(stk.take(lo) == b.low && stk.len() == lo + st.frs@.len());
+    assert(fr_ok(v, ns, b.q, st.frs@[0], stk[lo + 0]) && fr_ok(v, ns, b.q, st.frs@[n], stk[lo + n]));
+    assert(st.frs@[0].inst == s.st.frs@[0].inst && st.frs@[n + 0].inst == c.st.frs@[0].inst);
+    assert(times(stk, i2) <= LEVELS);
+    assert(stk.take(stk.len() as int) =~= stk);
+    lemma_times(stk, lo + n, stk.len() as int, i2);
+    lemma_times(stk, lo, lo + n, i);
+    lemma_down(u, u2, s.to == s.f, x.d, c1, c2);
+    lemma_down_need(u2, c2);
 }
 
 proof fn lemma_known(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, q: Rho)
@@ -172,6 +200,8 @@ proof fn lemma_unfold(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, f
     assert(footing(t, we, t.sites[x.t as int].f as nat, b)) by { reveal(begun); }
     lemma_sane(t, we, w, t.sites[x.t as int].f as nat, ns, m, b, p);
     lemma_known(t, c, x, ns, facts, m, st, b.q);
+    assert(mir_ok(ns, st, b, v, p));
+    lemma_deeper(t, we, c, x, ns, m, st, b, v, p);
     assert(b.lay.stk == t.funs[t.sites[x.t as int].f as int].g.stk && we.floor + x.d + t.funs[c.f as int].g.stk <= b.lay.rsp && b.lay.rsp + 8 <= we.top) by { reveal(stands); reveal(sizes); }
     assert(b.q.vars[V_RSP as int] == b.lay.rsp && b.lay.stk <= b.lay.rsp);
     lemma_sp(t, c, x, ns, m, st, b.q);
@@ -509,7 +539,7 @@ proof fn lemma_old_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st:
 /// The callee stands.
 proof fn lemma_stands_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
-    ensures ({ let b2 = b_in(t, x, ns, m, st, b, v, p); stands(t, we, c.f as nat, b2.lay, b2.q.vars, b2.lent, b2.since) }),
+    ensures ({ let b2 = b_in(t, x, ns, m, st, b, v, p); stands(t, we, c.f as nat, b2.lay, b2.q.vars, b2.lent, b2.since, times(b2.low, t.funs[c.f as int].inst as nat)) }),
 {
     reveal(stands);
     let (a, b2, s) = (act_of(x, ns, st, b, v), b_in(t, x, ns, m, st, b, v, p), t.sites[x.t as int]);
@@ -521,7 +551,7 @@ proof fn lemma_stands_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
 
 /// So do all that wait, the caller among them.
 proof fn lemma_stood_in(t: Tab, we: We, acts: Seq<Act>, a: Act)
-    requires all_stood(t, we, acts), stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from),
+    requires all_stood(t, we, acts), stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from, a.c),
     ensures all_stood(t, we, acts.push(a)),
 {
     let all = acts.push(a);
@@ -761,7 +791,7 @@ proof fn lemma_lies(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
     requires enters_x(t, we, c, x, ns, m, st, b, v, p), starts(t, acts, me(t.sites[x.t as int].f as nat, b), t.funs[t.sites[x.t as int].f as int].hs@, b, stk),
     ensures ({
         let (a, b2) = (act_of(x, ns, st, b, v), b_in(t, x, ns, m, st, b, v, p));
-        stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from) && c.f < t.funs.len() && b2.q.vars.len() == V_CUT + c.nv
+        stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from, a.c) && c.f < t.funs.len() && b2.q.vars.len() == V_CUT + c.nv
     }),
 {
     let a = act_of(x, ns, st, b, v);

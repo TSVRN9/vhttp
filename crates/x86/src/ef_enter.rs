@@ -131,21 +131,21 @@ fn all_past(ps: &Vec<usize>, z: usize) -> (r: bool)
     true
 }
 
-pub open spec fn mir_sizes(s: Site, c: Stop, x: Ent, st: SSt) -> bool {
+pub open spec fn mir_sizes(u: Fun, u2: Fun, s: Site, c: Stop, x: Ent, st: SSt) -> bool {
     let n = s.st.frs@.len() as int;
     &&& st.mark.0 == n && n < st.frs@.len() && st.frs@.len() == n + c.st.frs@.len() && !st.frs@[n].out && st.frs@[n].next == Some(s.next) && n > 0
-    &&& c.st.log@.len() == 0 && c.st.mark.1 == c.st.obs@.len() && c.st.frs@.len() > 0 && c.st.frs@[0].out
+    &&& c.st.log@.len() == 0 && c.st.mark.1 == c.st.obs@.len() && c.st.frs@.len() > 0 && c.st.frs@[0].out && c.st.frs@[0].inst == u2.inst && s.st.frs@[0].inst == u.inst
     &&& st.mark.1 < st.obs@.len() && x.ps@.len() == s.st.obs@.len() && x.ps2@.len() == c.st.obs@.len() && picks(x.ps@, st.mark.1 as nat) && picks(x.ps2@, st.obs@.len())
     &&& forall|i: int| 0 <= i < x.ps2@.len() ==> #[trigger] x.ps2@[i] >= st.mark.1
 }
 
-fn mir_sizes_x(s: &Site, c: &Stop, x: &Ent, st: &SSt) -> (r: bool)
-    ensures r ==> mir_sizes(*s, *c, *x, *st),
+fn mir_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, st: &SSt) -> (r: bool)
+    ensures r ==> mir_sizes(*u, *u2, *s, *c, *x, *st),
 {
     let n = s.st.frs.len();
     if st.mark.0 != n || n == 0 || n >= st.frs.len() || st.frs.len() - n != c.st.frs.len() || st.frs[n].out { return false; }
     match st.frs[n].next { Some(b) => if b != s.next { return false; }, None => return false }
-    c.st.log.len() == 0 && c.st.mark.1 == c.st.obs.len() && c.st.frs[0].out && st.mark.1 < st.obs.len() && x.ps.len() == s.st.obs.len() && x.ps2.len() == c.st.obs.len() && picks_x(&x.ps, st.mark.1)
+    c.st.log.len() == 0 && c.st.mark.1 == c.st.obs.len() && c.st.frs[0].out && c.st.frs[0].inst == u2.inst && s.st.frs[0].inst == u.inst && st.mark.1 < st.obs.len() && x.ps.len() == s.st.obs.len() && x.ps2.len() == c.st.obs.len() && picks_x(&x.ps, st.mark.1)
         && picks_x(&x.ps2, st.obs.len()) && all_past(&x.ps2, st.mark.1)
 }
 
@@ -155,8 +155,18 @@ pub open spec fn mach_sizes(u: Fun, u2: Fun, s: Site, c: Stop, x: Ent, m: MS) ->
     &&& fun_ok(u) && fun_ok(u2) && c.m.pc == m.pc && c.m.hs@ == u2.hs@ && m.hs@ == u.hs@
     &&& c.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c.m.x@.len() == 0 && c.m.log@.len() == 0 && c.m.stk@.len() == 0 && c.m.g@.len() == 16
     &&& m.g@.len() == 16 && s.m.g@.len() == 16
-    &&& (if s.m.pc == OUT { x.d == 0 && u2.need + 16 <= u.need } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && x.d + u2.need <= u.need && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
+    &&& (if s.m.pc == OUT { x.d == 0 } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && has_left(u, u2, s.to == s.f, x.d) && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
     &&& site_slots(u, s, x) && (u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k) && (x.ar matches Place::Frame(o) ==> area_clear(s, o, k)))
+}
+
+/// `has_left`.
+pub fn has_left_x(u: &Fun, u2: &Fun, same: bool, d: u64) -> (r: bool)
+    ensures r ==> has_left(*u, *u2, same, d),
+{
+    if same { return d <= u.rec && 16 <= u.rec; }
+    if u2.rec > 0xffff_ffff || u2.need > u.need { return false; }
+    let (n, left) = (u2.rec * 126, u.need - u2.need);
+    n <= left && d <= left - n && 16 <= left - n
 }
 
 fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: bool)
@@ -164,7 +174,7 @@ fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: b
     ensures r ==> mach_sizes(*u, *u2, *s, *c, *x, *m),
 {
     if x.ids.len() != s.nv || x.ids2.len() != c.nv || c.m.pc != m.pc || !holes_same_x(&c.m.hs, &u2.hs) || !holes_same_x(&m.hs, &u.hs) || !is_free(&c.m.fl) || c.m.x.len() != 0 || c.m.log.len() != 0 || c.m.stk.len() != 0 { return false; }
-    if c.m.g.len() != 16 || m.g.len() != 16 || s.m.g.len() != 16 || m.pc == OUT || u2.need > u.need || (if s.m.pc == OUT { x.d != 0 || u.need - u2.need < 16 } else { x.d < 8 }) || x.d > u.g.stk || x.d % 16 != 0 || x.d > u.need - u2.need || !under(u, x.d) || !site_slots_x(u, s, x) { return false; }
+    if c.m.g.len() != 16 || m.g.len() != 16 || s.m.g.len() != 16 || m.pc == OUT || (if s.m.pc == OUT { x.d != 0 } else { x.d < 8 }) || x.d > u.g.stk || x.d % 16 != 0 || !has_left_x(u, u2, s.to == s.f, x.d) || !under(u, x.d) || !site_slots_x(u, s, x) { return false; }
     match u2.area {
         Some(k) => area_in_x(u, x.d, &x.ar, k) && match x.ar { Place::Frame(o) => area_clear_x(s, o, k), _ => true },
         None => true,
@@ -427,7 +437,7 @@ pub fn calls_x(Ghost(t): Ghost<Tab>, u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &
     ensures final(a).wf(), ext(*old(a), *final(a)), r ==> calls(t, *c, *x, old(a).ns@, fs@, *m, *st),
 {
     let ghost a0 = *a;
-    if c.f != s.to || !mach_sizes_x(u, u2, s, c, x, m) || !mir_sizes_x(s, c, x, st) { return false; }
+    if c.f != s.to || !mach_sizes_x(u, u2, s, c, x, m) || !mir_sizes_x(u, u2, s, c, x, st) { return false; }
     let lent = u2.area.is_some();
     if !places_x(a, bs, m, x.d, &x.ar, lent) { return false; }
     let e = match find_ret(a, bs, Ghost(stk), m, x.d, s.m.pc) { Some(e) => e, None => return false };
@@ -452,7 +462,7 @@ pub fn calls_x(Ghost(t): Ghost<Tab>, u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &
 pub open spec fn checked(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<usize>, e: usize, fs: Seq<Fact>, m: MS, st: SSt) -> bool {
     let s = t.sites[x.t as int];
     let (u, u2, ns, n) = (t.funs[s.f as int], t.funs[s.to as int], a0.ns@, s.st.frs@.len() as int);
-    &&& mach_sizes(u, u2, s, c, x, m) && mir_sizes(s, c, x, st) && places(ns, bs, m, x.d, x.ar, u2.area is Some) && ret_slot(ns, bs, m, e, x.d, s.m.pc)
+    &&& mach_sizes(u, u2, s, c, x, m) && mir_sizes(u, u2, s, c, x, st) && places(ns, bs, m, x.d, x.ar, u2.area is Some) && ret_slot(ns, bs, m, e, x.d, s.m.pc)
     &&& caller_is(s, x, bs + x.ids@, ns, fs, m, st, u2.area is Some) && callee_is(c, n, x, entry_of(bs, m, e) + x.ids2@, ns, fs, m, st)
     &&& entry_ids(ns, bs) && ext(a0, a1) && facts_in(ns, fs) && log_in(ns, m.log@) && log_in(ns, st.log@)
     &&& forall|q: Rho| lit(q, but(u)) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(u))

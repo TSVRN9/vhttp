@@ -17,6 +17,9 @@ use crate::ef_piece::is_leaf_of;
 #[cfg(verus_keep_ghost)]
 use crate::ef_put::fits;
 use crate::ef_rv::bytes_of;
+use crate::ef_scal::scalar_x;
+#[cfg(verus_keep_ghost)]
+use crate::ef_scal::{lemma_scalar_normal, scalar};
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::*;
 #[cfg(verus_keep_ghost)]
@@ -62,43 +65,18 @@ verus! {
 
 // ---- the arguments ----
 
-/// A normal value of the type `t`, if it has eight bytes, has one provenance.
-pub open spec fn scalar(m: MirCrate, t: Ty) -> bool { forall|bs: Seq<AB>| #[trigger] normal(m, t, bs) && bs.len() == 8 ==> one_prov(bs) }
-
-proof fn lemma_scalar(m: MirCrate, t: Ty, bs: Seq<AB>)
-    requires normal(m, t, bs), bs.len() == 8, prim(m, t) is Some || (rigid(m, t) matches Some(r) && (r is Ref || r is RawPtr)),
-    ensures one_prov(bs),
-{
-    ctmir::sem_eff_agree_b::lemma_enc(dec(bs)->Some_0, 8, None);
-    if prim(m, t) is None {
-        assert(norm_ptr(m, t, bs) == Ok::<Seq<AB>, Er>(bs));
-        let a = dec_pv(part(bs, 0, 8))->Some_0;
-        ctmir::sem_eff_agree_b::lemma_enc(a.addr, 8, a.prov);
-    }
-}
-
-fn scalar_x(c: &Dump, t: Ty) -> (r: bool)
-    requires cx_ok(*c),
-    ensures r ==> scalar(*c.m, t),
-{
-    let r = x_prim(c, t).is_some() || matches!(x_rigid(c, t), Some(RigidTy::Ref(..)) | Some(RigidTy::RawPtr(..)));
-    proof { if r { assert forall|bs: Seq<AB>| #[trigger] normal(*c.m, t, bs) && bs.len() == 8 implies one_prov(bs) by { lemma_scalar(*c.m, t, bs); } } }
-    r
-}
-
 pub open spec fn scalars(m: MirCrate, vs: Seq<SV>) -> bool { forall|i: int| 0 <= i < vs.len() ==> scalar(m, (#[trigger] vs[i]).ty) }
 
 fn scalars_x(c: &Dump, vs: &Vec<SV>) -> (r: bool)
     requires cx_ok(*c),
     ensures r ==> scalars(*c.m, vs@),
 {
-    hide(scalar);
     let mut i: usize = 0;
     while i < vs.len()
         invariant i <= vs@.len(), cx_ok(*c), forall|k: int| 0 <= k < i ==> scalar(*c.m, (#[trigger] vs@[k]).ty),
         decreases vs@.len() - i,
     {
-        if !scalar_x(c, vs[i].ty) { return false; }
+        if !scalar_x(c, vs[i].ty, 8) { return false; }
         i += 1;
     }
     true
@@ -109,7 +87,7 @@ proof fn lemma_whole_args(m: MirCrate, v: Vw, ns: Seq<Node>, q: Rho, svs: Seq<SV
     ensures whole_args(xs),
 {
     hide(normal);
-    assert forall|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).bs.len() == 8 implies one_prov(xs[i].bs) by { assert(sv_ok(v, ns, q, svs[i], xs[i])); assert(scalar(m, svs[i].ty)); assert(normal(m, xs[i].ty, xs[i].bs)); }
+    assert forall|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).bs.len() == 8 implies one_prov(xs[i].bs) by { assert(sv_ok(v, ns, q, svs[i], xs[i])); assert(scalar(m, svs[i].ty)); lemma_scalar_normal(m, xs[i].ty, xs[i].bs); assert(normal(m, xs[i].ty, xs[i].bs)); }
 }
 
 // ---- the place of the result ----

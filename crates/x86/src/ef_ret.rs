@@ -347,7 +347,7 @@ proof fn lemma_last_ok(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     ensures ({
         let a = acts.last();
         &&& act_ok(t, a) && link(t, a, me(f, b)) && act_mem(t, a, s.mem) && act_mir(t, a, b.kn, v1.mem, v1.l, stk) && act_clear(t, a, v1.mem, v1.l) && act_dest(t, a, b.kn, v1.mem, v1.l, back_of(stk, b.low.len()))
-        &&& stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from) && a.given == lent_of(t, acts.drop_last()) && since_ok(acts.drop_last(), a.from)
+        &&& stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from, a.c) && a.given == lent_of(t, acts.drop_last()) && since_ok(acts.drop_last(), a.from)
     }),
 {
     let n = acts.len() - 1;
@@ -863,10 +863,11 @@ proof fn lemma_chain_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, s
 
 /// The activations of MIR of one that waits depend only on their part of the stack.
 proof fn lemma_mir_low(t: Tab, x: Act, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>, stk2: Seq<EFr>, n: int)
-    requires act_mir(t, x, kn, mem, l, stk), 0 <= n < stk2.len(), x.lo + site(t, x).st.frs@.len() <= n, forall|j: int| 0 <= j < n ==> #[trigger] stk2[j] == stk[j],
+    requires act_mir(t, x, kn, mem, l, stk), 0 <= n < stk2.len(), n <= stk.len(), x.lo + site(t, x).st.frs@.len() <= n, forall|j: int| 0 <= j < n ==> #[trigger] stk2[j] == stk[j],
     ensures act_mir(t, x, kn, mem, l, stk2),
 {
     reveal(act_mir);
+    assert(stk2.take(x.lo as int) =~= stk.take(x.lo as int));
     assert forall|j: int| 0 <= j < site(t, x).st.frs@.len() implies x.lo + j < stk2.len() && fr_ok(vw(kn, mem, l, x), site(t, x).a.ns@, q_of(x.vs), #[trigger] site(t, x).st.frs@[j], stk2[x.lo + j]) by {
         assert(stk2[x.lo + j] == stk[x.lo + j]);
     }
@@ -968,7 +969,7 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     lemma_put_to(t, we, f, b, v1, acts, stk, s, ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)));
     lemma_virt_to(b.kn, v1.mem, v1.l, s, b2.s0);
     assert(b2.q.vars[V_GPR + 7] == a.vs[V_GPR + 7]) by { reveal(act_ok); }
-    assert(stands(t, we, c.f as nat, b2.lay, b2.q.vars, b2.lent, b2.since) && c.f < t.funs.len()) by { reveal(stands); }
+    assert(stands(t, we, c.f as nat, b2.lay, b2.q.vars, b2.lent, b2.since, times(b2.low, fun(t, a).inst as nat)) && c.f < t.funs.len()) by { reveal(stands); reveal(act_mir); }
     assert forall|i: int, x: int| 0 <= i < b2.low.len() && 0 <= x < b2.low[i].locs.len() implies #[trigger] b2.low[i].locs[x] < b2.since by {
         reveal(act_mir);
         assert(b2.low[i] == stk[i]);

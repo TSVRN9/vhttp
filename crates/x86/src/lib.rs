@@ -149,6 +149,7 @@ pub mod ef_dest_x;
 pub mod ef_routine_x;
 pub mod ef_seg_leaf;
 pub mod ef_leafs;
+pub mod ef_scal;
 pub mod ef_prim;
 pub mod ef_left;
 pub mod ef_sys;

@@ -103,8 +103,11 @@ pub open spec fn stop_at(t: Tb, i: int) -> Option<Stop> {
 
 pub open spec fn stands_at(t: Tb, we: We, w: Side, i: int, b: Bk, v: Vw, p: Pt) -> bool { stop_at(t, i) matches Some(c) && at(tab(t), we, w, c, b, v, p) }
 
-/// **The relation of the simulation.**
-pub open spec fn inv_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt| exists|i: int, b: Bk, v: Vw| #[trigger] stands_at(t, we, w, i, b, v, p) }
+/// The pairs that are at a cut.
+pub open spec fn rel_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt| exists|i: int, b: Bk, v: Vw| #[trigger] stands_at(t, we, w, i, b, v, p) }
+
+/// **The relation of the simulation**: a pair at a cut, or one whose MIR side is `ef_act::sunk`, of which nothing is said: that no run of MIR comes to one is a hypothesis of the simulation.
+pub open spec fn inv_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt| rel_of(t, we, w)(p) || sunk(p.c.stk) }
 
 /// How the piece began, with what the machine's state then says of its place.
 pub open spec fn hy_of(t: Tb, we: We, f: nat) -> spec_fn(Bk) -> bool { |b: Bk| begun(tab(t), we, f, b) && b.lay.rsp % 16 == 8 }
@@ -112,7 +115,7 @@ pub open spec fn hy_of(t: Tb, we: We, f: nat) -> spec_fn(Bk) -> bool { |b: Bk| b
 /// Where a piece in the state `pc` may lead. A machine that has returned stands still until MIR has returned too, so the piece has no step of the machine. MIR's stack gets shorter by it, down to
 /// `n.0`, and no exchange is made (`n.1`: how many there were): such pieces cannot follow one another for ever (`theorem_led`).
 pub open spec fn inv_at(t: Tb, we: We, w: Side, pc: u64, n: (nat, nat)) -> spec_fn(Pt) -> bool {
-    if pc == OUT { |p: Pt| inv_of(t, we, w)(p) && p.c.stk.len() <= n.0 && p.k == n.1 } else { inv_of(t, we, w) }
+    if pc == OUT { |p: Pt| rel_of(t, we, w)(p) && p.c.stk.len() <= n.0 && p.k == n.1 } else { inv_of(t, we, w) }
 }
 
 pub open spec fn hy_at(t: Tb, we: We, f: nat, pc: u64, n: (nat, nat)) -> spec_fn(Bk) -> bool {
@@ -382,8 +385,10 @@ pub proof fn thm_led_enter(z: Wk, i: int, x: Ent, ns: Seq<Node>, facts: Seq<Fact
             lemma_sane(t, we, w, f, ns, m, b, p);
             assert(parts(t, c, x, ns, b.q, m, st)) by { reveal(calls); }
             assert(ended(t, we, w, f, ns, facts, m, st, b, v, p));
-            thm_enter(t, we, w, c, x, ns, facts, m, st, b, v, p);
-            assert(stands_at(z.t, we, w, i, b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), p));
+            if !sunk(p.c.stk) {
+                thm_enter(t, we, w, c, x, ns, facts, m, st, b, v, p);
+                assert(stands_at(z.t, we, w, i, b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), p));
+            }
         }
         lemma_seg_arrive(w, inv, hy, g, ns, facts, m, st);
     }
@@ -538,7 +543,7 @@ pub open spec fn first(pc: u64) -> Went { Went { mir: false, mach: pc == OUT } }
 
 /// Then the relation is one of the simulation: from each of its pairs the runs go on to another or end together (`ef_known::taken_up`, its first half).
 pub proof fn theorem_led(z: Wk, w: Side, we: We, p: Pt)
-    requires all_led(z), run_of(z, w, we), inv_of(z.t, we, w)(p),
+    requires all_led(z), run_of(z, w, we), rel_of(z.t, we, w)(p),
     ensures goal(w, inv_of(z.t, we, w), p, Went { mir: false, mach: false }),
     decreases p.c.stk.len(),
 {

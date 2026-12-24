@@ -91,18 +91,19 @@ pub open spec fn fun_ok(u: Fun) -> bool {
     &&& forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).n <= u.hs@[j].off <= u.g.stk
 }
 
-/// An activation of `funs[f]`, whatever the memories are: its stack, and the area that it was given, `lent`; `since`: how many objects there were when it was called.
+/// An activation of `funs[f]`, whatever the memories are: its stack, and the area that it was given, `lent`; `since`: how many objects there were when it was called; `c`: the activations of
+/// its instance below it.
 #[verifier::opaque]
-pub open spec fn stands(t: Tab, we: We, f: nat, lay: Layout, vs: Seq<u64>, lent: ISet<u64>, since: nat) -> bool {
+pub open spec fn stands(t: Tab, we: We, f: nat, lay: Layout, vs: Seq<u64>, lent: ISet<u64>, since: nat, c: nat) -> bool {
     let u = t.funs[f as int];
-    &&& f < t.funs.len() && fun_ok(u) && lay.stk == u.g.stk && we.floor + u.need <= lay.rsp && lay.rsp + 8 <= we.top && since >= we.f
+    &&& f < t.funs.len() && fun_ok(u) && lay.stk == u.g.stk && we.floor + u.need <= lay.rsp && c < LEVELS && we.floor + down(u, c) <= lay.rsp && lay.rsp + 8 <= we.top && since >= we.f
     &&& forall|x: u64| #[trigger] lent.contains(x) ==> lay.rsp + 8 <= x < we.top
     &&& u.area matches Some(n) ==> vs[V_GPR + 7] + n <= u64::MAX
     &&& forall|x: u64| #[trigger] lent.contains(x) <==> (u.area matches Some(n) && vs[V_GPR + 7] <= x < vs[V_GPR + 7] + n)
 }
 
 /// Those that wait stand so.
-pub open spec fn stood(t: Tab, we: We, acts: Seq<Act>, i: int) -> bool { stands(t, we, site(t, acts[i]).f as nat, acts[i].lay, acts[i].vs, acts[i].given, acts[i].from) }
+pub open spec fn stood(t: Tab, we: We, acts: Seq<Act>, i: int) -> bool { stands(t, we, site(t, acts[i]).f as nat, acts[i].lay, acts[i].vs, acts[i].given, acts[i].from, acts[i].c) }
 
 pub open spec fn all_stood(t: Tab, we: We, acts: Seq<Act>) -> bool { forall|i: int| 0 <= i < acts.len() ==> #[trigger] stood(t, we, acts, i) }
 
@@ -131,7 +132,7 @@ pub proof fn lemma_at_hand(t: Tab, we: We, f: int, lay: Layout, s: MState)
 pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
-    &&& b.s0.mem == b.q.mem && stands(t, we, f, b.lay, b.q.vars, b.lent, b.since)
+    &&& b.s0.mem == b.q.mem && stands(t, we, f, b.lay, b.q.vars, b.lent, b.since, times(b.low, u.inst as nat))
     &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.base == we.base && b.l0.heap == we.heap && lone_below(b.mem0, b.f)
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
@@ -574,7 +575,7 @@ proof fn lemma_foot_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     assert(may_has(b2, t.funs[f as int].hs@));
     crate::ef_one::lemma_lone_calm(b, v, b.f);
     lemma_anchored(b, v, we.glob);
-    assert(stands(t, we, f, b2.lay, b2.q.vars, b2.lent, b2.since)) by { reveal(stands); }
+    assert(stands(t, we, f, b2.lay, b2.q.vars, b2.lent, b2.since, times(b2.low, t.funs[f as int].inst as nat))) by { reveal(stands); }
     assert(texts(t, b2)) by {
         assert forall|j: int| 0 <= j < t.funs.len() implies #[trigger] text(t, b2, j) by {
             assert(text(t, b, j));

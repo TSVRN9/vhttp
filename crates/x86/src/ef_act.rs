@@ -47,10 +47,10 @@ pub enum Rk { Un, Int, Word }
 pub struct Rp { pub n: usize, pub k: Rk, pub at: Rl }
 
 /// A function: an instance of MIR and its machine code. `hs`: where its frame has objects that others may see, the same at all its cuts. A call takes at most `need` bytes of
-/// stack below its return address, those of the calls it makes counted. `area`: it writes its result to that many bytes at the address in `rdi`, and if `sees`, it has objects
+/// stack below its return address, those of the calls it makes counted; those that it makes of itself take `rec` bytes each instead, and there are never more than `LEVELS` activations of it. `area`: it writes its result to that many bytes at the address in `rdi`, and if `sees`, it has objects
 /// there that others may see before it returns. `never`: it does not return. `res`: the bytes of
 /// its result from the first on.
-pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, pub area: Option<u64>, pub sees: bool, pub never: bool, pub res: Vec<Rp> }
+pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, pub rec: u64, pub area: Option<u64>, pub sees: bool, pub never: bool, pub res: Vec<Rp> }
 
 /// A call in the code of `funs[f]`, to `funs[to]`, and what is known of the caller until it returns, over an arena of its own whose variables past the entry's are `nv` in number:
 /// `m` is the machine's state after the return (of the registers only those are known that a callee preserves), `st` MIR's, with the caller at the block of the call. The result
@@ -58,8 +58,8 @@ pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, p
 pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: SPl, pub next: usize }
 
 /// A waiting activation: its call, its frame, its variables, the MIR objects of its private ones, its first activation of MIR, how many objects there were at the call, and how many when it
-/// was called itself, with `given`, the bytes of the area that it got for its result.
-pub struct Act { pub t: nat, pub lay: Layout, pub vs: Seq<u64>, pub ob: Seq<nat>, pub lo: nat, pub len: nat, pub from: nat, pub given: ISet<u64> }
+/// was called itself, with `given`, the bytes of the area that it got for its result; `c`: of its instance, how many activations of MIR are below it.
+pub struct Act { pub t: nat, pub lay: Layout, pub vs: Seq<u64>, pub ob: Seq<nat>, pub lo: nat, pub len: nat, pub from: nat, pub given: ISet<u64>, pub c: nat }
 
 /// The activation that another waits for: `funs[f]`.
 pub struct Up { pub f: nat, pub lay: Layout, pub vs: Seq<u64>, pub lo: nat }
@@ -69,6 +69,57 @@ pub struct Tab { pub funs: Seq<Fun>, pub sites: Seq<Site> }
 pub open spec fn site(t: Tab, a: Act) -> Site { t.sites[a.t as int] }
 
 pub open spec fn fun(t: Tab, a: Act) -> Fun { t.funs[site(t, a).f as int] }
+
+// ---- functions that call themselves ----
+
+/// How many activations of one instance MIR may have at once: a tree that the shipped functions descend is at most 126 high (`byteq::avl::wf`), as for the bound of the stack (runtime.md §7).
+pub spec const LEVELS: nat = 127;
+
+/// The activations of instance `i` in `stk`.
+pub open spec fn times(stk: Seq<EFr>, i: nat) -> nat
+    decreases stk.len(),
+{
+    if stk.len() == 0 { 0 } else { times(stk.drop_last(), i) + if stk.last().inst == i { 1nat } else { 0 } }
+}
+
+/// MIR has gone deeper than the stack is measured for.
+pub open spec fn sunk(stk: Seq<EFr>) -> bool { exists|i: nat| #[trigger] times(stk, i) > LEVELS }
+
+/// The stack that an activation of `u` needs, where `c` others of its instance are below it.
+pub open spec fn down(u: Fun, c: nat) -> int { u.need + u.rec * (LEVELS - 1 - c) }
+
+/// A call of `u2` by `u`, `d` bytes below its return address, fits in what the caller has left; `same`: it calls itself. A tail jump makes room for MIR's locals too (`ef_few`).
+pub open spec fn has_left(u: Fun, u2: Fun, same: bool, d: u64) -> bool { if same { d <= u.rec && 16 <= u.rec } else { d + down(u2, 0) <= u.need && 16 + down(u2, 0) <= u.need } }
+
+pub proof fn lemma_down(u: Fun, u2: Fun, same: bool, d: u64, c: nat, c2: nat)
+    requires has_left(u, u2, same, d), c < LEVELS, c2 < LEVELS, same ==> u2 == u && c2 >= c + 1,
+    ensures d + down(u2, c2) <= down(u, c), 16 + down(u2, c2) <= down(u, c),
+{
+    let (r, r2, n) = (u.rec as int, u2.rec as int, LEVELS - 1);
+    assert(r * (n - c) >= 0) by (nonlinear_arith) requires r >= 0, n - c >= 0;
+    if same { assert(r * (n - c) >= r * (n - c2) + r) by (nonlinear_arith) requires r >= 0, n - c >= n - c2 + 1; } else { assert(r2 * (n - c2) <= r2 * (n - 0)) by (nonlinear_arith) requires r2 >= 0, c2 >= 0; }
+}
+
+pub proof fn lemma_down_need(u: Fun, c: nat)
+    requires c < LEVELS,
+    ensures down(u, c) >= u.need,
+{
+    let (r, n) = (u.rec as int, LEVELS - 1 - c);
+    assert(r * n >= 0) by (nonlinear_arith) requires r >= 0, n >= 0;
+}
+
+/// More of the stack has no fewer of them.
+pub proof fn lemma_times(stk: Seq<EFr>, lo: int, hi: int, i: nat)
+    requires 0 <= lo <= hi <= stk.len(),
+    ensures times(stk.take(lo), i) <= times(stk.take(hi), i), forall|j: int| lo <= j < hi && (#[trigger] stk[j]).inst == i ==> times(stk.take(lo), i) + 1 <= times(stk.take(hi), i),
+    decreases hi - lo,
+{
+    if lo < hi {
+        lemma_times(stk, lo, hi - 1, i);
+        assert(stk.take(hi).drop_last() =~= stk.take(hi - 1));
+        assert(stk.take(hi).last() == stk[hi - 1]);
+    }
+}
 
 /// A valuation for terms without memory.
 pub open spec fn q_of(vs: Seq<u64>) -> Rho { Rho { vars: vs, ..rho0() } }
@@ -107,7 +158,7 @@ pub open spec fn act_ok(t: Tab, a: Act) -> bool {
     &&& forall|j: int| 0 <= j < f.hs@.len() ==> (#[trigger] f.hs@[j]).n <= f.hs@[j].off
     &&& forall|i: int| 0 <= i < a.ob.len() ==> a.from <= #[trigger] a.ob[i] < a.len
     &&& forall|x: u64| #[trigger] lent(t, a, x) ==> !(a.lay.rsp <= x < a.lay.rsp + 8)
-    &&& a.from <= a.len && c.st.frs@.len() > 0 && t.funs[c.to as int].need + 16 <= f.need
+    &&& a.from <= a.len && c.st.frs@.len() > 0 && c.st.frs@[0].inst == f.inst && has_left(f, t.funs[c.to as int], c.to == c.f, 0)
 }
 
 /// Its frame in the machine's memory: the return address and the slots. After a tail jump there is none: the callee's return address is this one's.
@@ -127,7 +178,7 @@ pub open spec fn vw(kn: Known, mem: Mem, l: Lie, a: Act) -> Vw { Vw { kn, mem, l
 pub open spec fn act_mir(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>) -> bool {
     let (c, v, q) = (site(t, a), vw(kn, mem, l, a), q_of(a.vs));
     &&& forall|i: int| 0 <= i < c.st.frs@.len() ==> a.lo + i < stk.len() && fr_ok(v, c.a.ns@, q, #[trigger] c.st.frs@[i], stk[a.lo + i])
-    &&& obs_ok(v, c.a.ns@, q, c.st.obs@) && owned(v)
+    &&& obs_ok(v, c.a.ns@, q, c.st.obs@) && owned(v) && a.c == times(stk.take(a.lo as int), fun(t, a).inst as nat)
     &&& a.lo + c.st.frs@.len() < stk.len()
     &&& forall|i: int, x: int| 0 <= i < a.lo && 0 <= x < stk[i].locs.len() ==> #[trigger] stk[i].locs[x] < a.from
 }
@@ -380,6 +431,7 @@ proof fn lemma_mir_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     reveal(act_mir);
     assert(a.lo <= u.lo);
     assert forall|j: int| 0 <= j < u.lo implies #[trigger] stk1[j] == #[trigger] stk[j] by { assert(stk1.take(u.lo as int)[j] == stk.take(u.lo as int)[j]); }
+    assert(stk1.take(a.lo as int) =~= stk.take(a.lo as int));
     lemma_pl_view(v0, v1, ns, q, c.dest, back_of(stk, above(t, acts, u, i).lo).0->Some_0);
     assert forall|i: int, x: int| 0 <= i < a.lo && 0 <= x < stk1[i].locs.len() implies #[trigger] stk1[i].locs[x] < a.from by { assert(stk1[i] == stk[i]); assert(stk[i].locs[x] < a.from); }
     assert forall|j: int| 0 <= j < c.st.frs@.len() implies a.lo + j < stk1.len() && fr_ok(v1, ns, q, #[trigger] c.st.frs@[j], stk1[a.lo + j]) by {

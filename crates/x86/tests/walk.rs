@@ -156,7 +156,7 @@ fn all_functions() {
                     None => "no site",
                     Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc)).count() >= 6 => { let _ = x; "too many sites" }
                     Some(x) if t.t.sites.iter().chain(&new).any(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && new.iter().any(|z| std::ptr::eq(z, y))) => { let _ = x; again.push(i); continue }
-                    Some(x) if t.t.funs[f].need < t.t.funs[h.to].need + 8 => { let _ = x; "recursion" }
+                    Some(x) if !x86::ef_enter::has_left_x(&t.t.funs[f], &t.t.funs[h.to], f == h.to, 8) => { let _ = x; "recursion" }
                     Some(x) if !x86::ef_table::site_x(&t.t.funs, &x) => "a site that is none",
                     Some(x) if !t.t.funs[h.to].never && x86::ef_table::back(&t.c, &t.t.funs[f], &t.t.funs[h.to], &x).is_none() => "the state after a call",
                     Some(x) => { new.push(x); again.push(i); continue }
@@ -290,6 +290,7 @@ fn bodies() {
         let (i, k): (usize, usize) = (i.parse().unwrap(), k.parse().unwrap());
         eprintln!("---- {b} of {}", String::from_utf8_lossy(&m.insts[i].name));
         let Some(bd) = &m.insts[i].body else { eprintln!("no body: {:?}", m.insts[i].kind); continue };
+        for (j, l) in bd.locals.iter().enumerate() { eprintln!("  _{j}: {}", tidy(&m.tys.iter().find(|t| t.id == l.ty).map(|t| format!("{} {:?}", l.ty, t.kind)).unwrap_or_default())); }
         for s in &bd.blocks[k].statements { eprintln!("  {}", tidy(&format!("{:?}", s.kind))); }
         let t = &bd.blocks[k].terminator.kind;
         eprintln!("  {}", tidy(&format!("{t:?}")));

@@ -1,4 +1,4 @@
-//! **Room for MIR's locals** (docs/x86/calls.md §2.4): a callee needs at least 16 bytes less of the stack than the one that waits for it, also after a tail jump, and a site has
+//! **Room for MIR's locals** (docs/x86/calls.md §2.4): a callee may take at least 16 bytes less of the stack than the one that waits for it, also after a tail jump, and a site has
 //! `PER` of MIR's locals at most, so on a stack that is no larger than `DEEP` all of them, with those of the piece that runs, find a place (`ef_seg::roomy`).
 use crate::ef_act::*;
 use crate::ef_cut::*;
@@ -41,16 +41,36 @@ proof fn lemma_count(stk: Seq<EFr>, lo: nat, fs: Seq<SFr>)
     } else { assert(stk.take((lo + fs.len()) as int) =~= stk.take(lo as int)); }
 }
 
+/// What the function of `z` may still take of the stack.
+pub open spec fn needs(t: Tab, z: Up, stk: Seq<EFr>) -> int { down(t.funs[z.f as int], times(stk.take(z.lo as int), t.funs[z.f as int].inst as nat)) }
+
+/// Fewer than `LEVELS` activations of its instance are below it.
+pub open spec fn afloat(t: Tab, z: Up, stk: Seq<EFr>) -> bool { times(stk.take(z.lo as int), t.funs[z.f as int].inst as nat) < LEVELS }
+
 /// From an activation that waits to the one above it.
 proof fn lemma_level(t: Tab, b: Bk, a: Act, z: Up, stk: Seq<EFr>)
-    requires act_ok(t, a), link(t, a, z), act_mir(t, a, b.kn, b.mem0, b.l0, stk),
-    ensures t.funs[z.f as int].need + 16 <= fun(t, a).need, locs_of(stk.take(z.lo as int)).len() == locs_of(stk.take(a.lo as int)).len() + count(site(t, a).st.frs@),
+    requires act_ok(t, a), link(t, a, z), act_mir(t, a, b.kn, b.mem0, b.l0, stk), afloat(t, up_of(t, a), stk), afloat(t, z, stk),
+    ensures needs(t, z, stk) + 16 <= needs(t, up_of(t, a), stk), locs_of(stk.take(z.lo as int)).len() == locs_of(stk.take(a.lo as int)).len() + count(site(t, a).st.frs@),
 {
-    assert(t.funs[z.f as int].need + 16 <= fun(t, a).need && z.lo == a.lo + site(t, a).st.frs@.len()) by { reveal(act_ok); reveal(link); }
-    let fs = site(t, a).st.frs@;
+    let (fs, u) = (site(t, a).st.frs@, fun(t, a));
+    assert(has_left(u, t.funs[z.f as int], z.f == site(t, a).f, 0) && z.lo == a.lo + fs.len() && fs.len() > 0 && fs[0].inst == u.inst) by { reveal(act_ok); reveal(link); }
     assert(a.lo + fs.len() < stk.len()) by { reveal(act_mir); }
     assert forall|j: int| 0 <= j < fs.len() implies (#[trigger] fs[j]).locs@.len() == stk[a.lo + j].locs.len() by { reveal(act_mir); }
+    assert(stk[a.lo as int].inst == u.inst) by { reveal(act_mir); assert(fr_ok(vw(b.kn, b.mem0, b.l0, a), site(t, a).a.ns@, q_of(a.vs), site(t, a).st.frs@[0], stk[(a.lo + 0) as int])); }
+    lemma_times(stk, a.lo as int, z.lo as int, u.inst as nat);
+    lemma_down(u, t.funs[z.f as int], z.f == site(t, a).f, 0, times(stk.take(a.lo as int), u.inst as nat), times(stk.take(z.lo as int), t.funs[z.f as int].inst as nat));
     lemma_count(stk, a.lo, fs);
+}
+
+/// None of them is `LEVELS` deep in activations of its own instance.
+proof fn lemma_afloat(t: Tab, we: We, b: Bk, acts: Seq<Act>, u: Up, stk: Seq<EFr>, i: int)
+    requires waits(t, acts, u, b.kn, b.mem0, b.l0, stk, b.s0.mem), all_stood(t, we, acts), 0 <= i < acts.len(),
+    ensures afloat(t, up_of(t, acts[i]), stk), needs(t, up_of(t, acts[i]), stk) <= we.top - we.floor,
+{
+    assert(act_mir(t, acts[i], b.kn, b.mem0, b.l0, stk)) by { reveal(waits); }
+    assert(stood(t, we, acts, i));
+    reveal(act_mir);
+    reveal(stands);
 }
 
 proof fn lemma_link_of(t: Tab, acts: Seq<Act>, u: Up, i: int)
@@ -69,45 +89,34 @@ proof fn lemma_sum(n: nat, c: nat, d: int, e: int)
     assert(PER * (d + 16) == PER * d + PER * 16) by (nonlinear_arith);
 }
 
-/// What the function of `z` needs of the stack.
-pub open spec fn needs(t: Tab, z: Up) -> int { t.funs[z.f as int].need as int }
-
-/// The first of them needs no more than there is.
-proof fn lemma_first(t: Tab, we: We, acts: Seq<Act>, u: Up)
-    requires chain(t, acts, u), all_stood(t, we, acts), acts.len() == 0 ==> needs(t, u) <= we.top - we.floor,
-    ensures above(t, acts, u, -1).lo == 0, needs(t, above(t, acts, u, -1)) <= we.top - we.floor,
-{
-    assert(rooted(t, acts, u)) by { reveal(chain); }
-    reveal(rooted);
-    if acts.len() > 0 { assert(stood(t, we, acts, 0)); reveal(stands); }
-}
-
 /// The activation above `acts[i]`: the locals below it are few for the stack that its callers do without.
 proof fn lemma_above(t: Tab, we: We, b: Bk, acts: Seq<Act>, u: Up, stk: Seq<EFr>, i: int)
     requires
-        chain(t, acts, u), waits(t, acts, u, b.kn, b.mem0, b.l0, stk, b.s0.mem), sites_few(t), all_stood(t, we, acts), -1 <= i < acts.len(), acts.len() == 0 ==> needs(t, u) <= we.top - we.floor,
+        chain(t, acts, u), waits(t, acts, u, b.kn, b.mem0, b.l0, stk, b.s0.mem), sites_few(t), all_stood(t, we, acts), -1 <= i < acts.len(), afloat(t, u, stk), needs(t, u, stk) <= we.top - we.floor,
     ensures ({
         let z = above(t, acts, u, i);
-        needs(t, z) <= we.top - we.floor && 16 * locs_of(stk.take(z.lo as int)).len() <= PER * (we.top - we.floor - needs(t, z))
+        needs(t, z, stk) <= we.top - we.floor && 16 * locs_of(stk.take(z.lo as int)).len() <= PER * (we.top - we.floor - needs(t, z, stk))
     }),
     decreases i + 1,
 {
-    let z = above(t, acts, u, i);
+    let (z, all) = (above(t, acts, u, i), we.top - we.floor);
+    if i + 1 < acts.len() { lemma_afloat(t, we, b, acts, u, stk, i + 1); }
     if i < 0 {
-        lemma_first(t, we, acts, u);
+        assert(rooted(t, acts, u)) by { reveal(chain); }
+        reveal(rooted);
         assert(stk.take(0) =~= Seq::<EFr>::empty());
-        assert(0 <= PER * (we.top - we.floor - needs(t, z))) by (nonlinear_arith) requires we.top - we.floor - needs(t, z) >= 0;
+        assert(0 <= PER * (all - needs(t, z, stk))) by (nonlinear_arith) requires all - needs(t, z, stk) >= 0;
     } else {
         lemma_above(t, we, b, acts, u, stk, i - 1);
         let a = acts[i];
-        let y = above(t, acts, u, i - 1);
-        assert(y.lo == a.lo && y.f == site(t, a).f);
+        assert(above(t, acts, u, i - 1) == up_of(t, a));
+        lemma_afloat(t, we, b, acts, u, stk, i);
         lemma_link_of(t, acts, u, i);
         assert(a.t < t.sites.len()) by { reveal(act_ok); }
         assert(act_mir(t, a, b.kn, b.mem0, b.l0, stk)) by { reveal(waits); }
         lemma_level(t, b, a, z, stk);
         assert(count(site(t, a).st.frs@) <= PER);
-        lemma_sum(locs_of(stk.take(a.lo as int)).len(), count(site(t, a).st.frs@), we.top - we.floor - needs(t, y), we.top - we.floor - needs(t, z));
+        lemma_sum(locs_of(stk.take(a.lo as int)).len(), count(site(t, a).st.frs@), all - needs(t, up_of(t, a), stk), all - needs(t, z, stk));
     }
 }
 
@@ -118,10 +127,13 @@ pub proof fn thm_roomy(t: Tab, we: We, f: nat, b: Bk)
 {
     reveal(begun);
     let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), t.funs[f as int].hs@, b, stk) && all_stood(t, we, acts);
-    assert(needs(t, me(f, b)) <= we.top - we.floor) by { reveal(stands); }
-    lemma_above(t, we, b, acts, me(f, b), stk, acts.len() - 1);
+    let (z, all) = (me(f, b), we.top - we.floor);
+    assert(b.low == stk.take(z.lo as int));
+    assert(afloat(t, z, stk) && needs(t, z, stk) <= all) by { reveal(stands); }
+    lemma_above(t, we, b, acts, z, stk, acts.len() - 1);
+    lemma_down_need(t.funs[f as int], times(b.low, t.funs[f as int].inst as nat));
     let n = locs_of(b.low).len();
-    assert(16 * n <= PER * DEEP) by (nonlinear_arith) requires 16 * n <= PER * (we.top - we.floor - needs(t, me(f, b))), we.top - we.floor <= DEEP, needs(t, me(f, b)) >= 0, PER >= 0;
+    assert(16 * n <= PER * DEEP) by (nonlinear_arith) requires 16 * n <= PER * (all - needs(t, z, stk)), all <= DEEP, needs(t, z, stk) >= 0, PER >= 0;
 }
 
 } // verus!
