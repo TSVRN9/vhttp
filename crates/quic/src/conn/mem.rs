@@ -144,11 +144,15 @@ impl Connection {
             self.recv_i.range_slots() == RANGE_SLOTS,
             self.recv_h.range_slots() == RANGE_SLOTS,
             self.recv_1.range_slots() == RANGE_SLOTS,
+            self.recv_i.range_count() <= MAX_ACK_RANGES,
+            self.recv_h.range_count() <= MAX_ACK_RANGES,
+            self.recv_1.range_count() <= MAX_ACK_RANGES,
             self.local_cids.heap_bytes() <= local_cids_mem(),
             self.peer_cids.heap_bytes() <= peer_cids_mem(),
             sum_of(self.cid_updates@, |u: CidUpdate| cid_upd_heap(u)) <= (CID_UPDATES_CAP as nat) * (
             MAX_CID_LEN as nat),
             self.tokens_registered.cap() == PEER_CID_CAP,
+            self.tokens_registered@.len() <= PEER_CID_CAP,
     {
         reveal(parts::wf_parts);
         reveal(parts::wf_cidq);
