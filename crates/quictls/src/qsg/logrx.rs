@@ -830,6 +830,8 @@ pub proof fn lemma_accept_log(n: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         link_ok(SpecQuicServer { log: b, ..n }),
         born_logged(SpecQuicServer { log: b, ..n }, d),
 {
+    hide(crate::keys::rfc_initial_keys);
+    hide(link_ok);
     let c = n.h3s.conn;
     let r = lemma_accept_walk(n.keys, c, d, path, now, rand, tp);
     let od = crate::cids::initial_od(d)->Some_0;
