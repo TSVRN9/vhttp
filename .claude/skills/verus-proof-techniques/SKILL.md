@@ -163,12 +163,18 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     lemma each side, the module's dearest is what it was before (dev, seed 0). `(x - 1) as u64` at `x == 0` is no known value: write `x == 0 || ..`.
 66. **Cut where the run ends and one step begins.** When: a lemma over `run[k]`, `run[k + 1]` calls a step theorem and then indexes into the result. Move: the indexing in a lemma of the two states and the step fn
     alone, `lemma_led_step` with one call to it in the parent. `shell::lifted::lemma_lift_life` 7.21M (seed 1); cutting off only its last three lines made it 143% in dev, this cut leaves 9% (seed 0).
+67. **An exec fn of several like steps: the first ones in a fn, what they leave between them opaque.** `quic::Connection::add_spaces_b` 8.29M on seed 4 (4.0M to 4.1M on the others); bundling its transitivity
+    lemmas alone left 7.6M; with the Initial and Handshake steps in `add_long_spaces_b`, and what only `lemma_nothing_added` reads of them in the opaque `long_none`, 0.8M and 2.2M (seeds 0, 1, 4). It ran out first
+    for one missing fact (the instances of a `forall` in its requires): cut with `assume(false)` before every exit, and the error names it.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
 - The first fn of a module's shared process pays for its context (4M to 5M in quic); `spinoff_prover` often drops that, not always.
 - `rlimit-seeds: near:` lines name what a merge may push over: split those before offering.
+- One fn under seed N, in a minute and with the count of the seed gate: quick.sh's own command line with `--smt-option smt.random_seed=N --verify-only-module M --verify-function F` (a glob: `'*spaces_b'`).
+- What `dev.sh` lists as NOT RECHECKED it means: a witness built on `RecvPns::new` (`api::conn::sat_ConnApi_open`) failed on every seed, an hour into the seed gate. Run those users before it. A failed seed 0
+  also makes every other seed a whole Verus run.
 - Always measure the parent and every new helper. A split that moves cost into a helper only relocates it.
 - Check the exit code, never the output tail.
 - `scripts/dev.sh` says which users of a changed contract it did not recheck; read that line. An `ensures` threaded through a crate also needs the trait impl's `lemma_wf` (`quictls/qsg`), and a lemma another module calls. A fn whose contract did not change can still cross the cap when its module's specs grow (`ping_start`: 131% to 76% with `spinoff_prover`).

@@ -569,6 +569,7 @@ impl RecvPns {
             r.ack_only_sent() == 0,
             r.unreported() == Set::<u64>::empty(),
             r.range_count() == 0,
+            r.min_kept() == 0,
             // CACK-R1's witness (conn/rx_rec.rs `sat_cack_r1`): a fresh space takes any packet number.
             forall|pn: u64| !#[trigger] r.is_duplicate_spec(pn),
     {
