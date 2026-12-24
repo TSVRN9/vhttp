@@ -46,7 +46,7 @@ use crate::recovery::*;
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, told_same};
+use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, retires_other, told_same};
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 #[allow(unused_imports)]
@@ -798,10 +798,16 @@ impl SpecConn {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
     //# The server MUST send a HANDSHAKE_DONE
     //# frame as soon as the handshake is complete.
-    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
-    /// leaves when a 1-RTT packet fits (`streams_out`).
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+    //# An endpoint that receives a NEW_CONNECTION_ID frame with a sequence
+    //# number smaller than the Retire Prior To field of a previously
+    //# received NEW_CONNECTION_ID frame MUST send a corresponding
+    //# RETIRE_CONNECTION_ID frame that retires the newly received connection
+    //# ID, unless it has already done so for that sequence number.
+    /// No owed HANDSHAKE_DONE, no NEW_CONNECTION_ID or RETIRE_CONNECTION_ID in its queue, and no owed stream frame
+    /// (`Streams::tx_clear`): what a `poll_transmit` that sends nothing leaves when a 1-RTT packet fits (`streams_out`).
     pub closed spec fn v_owed_clear(&self) -> bool {
-        &&& self.live.complete ==> !(self.hs.hs_done is Pending)
+        &&& self.live.complete ==> !(self.hs.hs_done is Pending) && crate::cid::cids_clear(self.cids.local_cids, self.cids.peer_cids)
         &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 
@@ -1193,7 +1199,8 @@ impl SpecConn {
     /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
-    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed HANDSHAKE_DONE (`owed_clear`).
+    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed
+    /// HANDSHAKE_DONE, NEW_CONNECTION_ID or RETIRE_CONNECTION_ID (`owed_clear`).
     pub closed spec fn v_streams_out(&self) -> bool {
         self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> self.v_owed_clear()
     }

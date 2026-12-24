@@ -174,8 +174,7 @@ proof fn lemma_slot_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
 
 /// The acts a life gained by a transmit.
 #[verifier::spinoff_prover]
-proof fn lemma_more_caused(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, q0: SpecQuicServer, q: SpecQuicServer, n0: int, k: int,
-    gs: Seq<Seq<nat>>)
+proof fn lemma_more_caused(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, q0: SpecQuicServer, q: SpecQuicServer, n0: int, k: int, gs: Seq<Seq<nat>>)
     requires
         causes_kept(h, l),
         0 <= k,

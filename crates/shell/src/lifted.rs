@@ -317,6 +317,27 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     crate::numbers::lemma_numbers_rise(h, ls[j]);
 }
 
+/// `credit_kept`, `causes_kept` and `ids_numbered`.
+proof fn lemma_lift_credit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        credit_kept(h, cfg, ls[j]),
+        causes_kept(h, ls[j]),
+        ids_numbered(h, ls[j]),
+{
+    hide(server_ok_run);
+    crate::credit::lemma_within_upto(h, cfg, run, units, units.len() as int);
+    crate::causes::lemma_caused_upto(h, cfg, run, units, units.len() as int);
+    crate::id_nums::lemma_issued_upto(h, cfg, run, units, units.len() as int);
+    reveal(lives_are);
+    assert(crate::id_nums::in_step(crate::outs::sents(ls[j].acts)));
+    crate::id_nums::lemma_life_numbered(h, ls[j]);
+}
+
 /// `h[at]` is no connection's: the unit that sent it, `k`, answered a datagram, in the turn that drew `h[q]`.
 #[verifier::spinoff_prover]
 proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, q: int) -> (k: int)
@@ -372,27 +393,6 @@ proof fn lemma_lift_reset_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     }
     crate::fed_once::lemma_unfed_upto(h, cfg, run, units, q, k, units.len() as int);
     reveal(lives_are);
-}
-
-/// `credit_kept`, `causes_kept` and `ids_numbered`.
-proof fn lemma_lift_credit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        lives_are(run, units, ls),
-        0 <= j < ls.len(),
-    ensures
-        credit_kept(h, cfg, ls[j]),
-        causes_kept(h, ls[j]),
-        ids_numbered(h, ls[j]),
-{
-    hide(server_ok_run);
-    crate::credit::lemma_within_upto(h, cfg, run, units, units.len() as int);
-    crate::causes::lemma_caused_upto(h, cfg, run, units, units.len() as int);
-    crate::id_nums::lemma_issued_upto(h, cfg, run, units, units.len() as int);
-    reveal(lives_are);
-    assert(crate::id_nums::in_step(crate::outs::sents(ls[j].acts)));
-    crate::id_nums::lemma_life_numbered(h, ls[j]);
 }
 
 /// `dgrams_sealed`.

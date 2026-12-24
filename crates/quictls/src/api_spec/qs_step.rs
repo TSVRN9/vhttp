@@ -146,6 +146,8 @@ pub open spec fn transmit_step(
     &&& h3s_held_ok(new.h3s)
     // RFC 9000 §12.3, RFC 9001 §6.6: every packet logged so far has a number of its own, in order, under its level's cap.
     &&& quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec())
+    // RFC 9001 §5.3, §6.1: the bytes are the packets logged, under the keys the log gives their level and generation.
+    &&& super::qs_sealed::tx_sealed(old, now, new, r is Some, out)
     // RFC 9000 §4.1, §4.6: all it has sent is within the credit the client gave, by the packets and the ClientHello in its log.
     &&& log_credit(new.tls.cfg, new.tls.tp, new.log, new.v_conn_spec().v_out_log())
     // RFC 9000 §5.1.1: the connection IDs it has issued are numbered in order.
@@ -154,8 +156,6 @@ pub open spec fn transmit_step(
     &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
-    // RFC 9001 §5.3, §6.1: the bytes are the packets logged, under the keys the log gives their level and generation.
-    &&& super::qs_sealed::tx_sealed(old, now, new, r is Some, out)
 }
 
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the
