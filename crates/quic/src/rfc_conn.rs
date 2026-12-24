@@ -982,6 +982,12 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
     assert forall|l: Seq<RxPkt>| new.v_pns_same(old) && new.v_phase_spec() is Open implies #[trigger] (SpecConn { rx_log: l, ..new }).v_pns_same(old) by {
         unfold::lemma_unfold_v_pns_same(new, old);
         unfold::lemma_unfold_v_pns_same(SpecConn { rx_log: l, ..new }, old);
+        unfold::lemma_unfold_v_keyed_same(new, old);
+        unfold::lemma_unfold_v_keyed_same(SpecConn { rx_log: l, ..new }, old);
+        unfold::lemma_unfold_v_closes(new);
+        unfold::lemma_unfold_v_closes(SpecConn { rx_log: l, ..new });
+        unfold::lemma_unfold_v_phase_spec(SpecConn { rx_log: l, ..new });
+        unfold::lemma_unfold_v_phase_spec(new);
     }
     if old.v_phase_spec() is Open && ps.len() > 0 {
         let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
@@ -1005,6 +1011,8 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
         assert(packets_from(v0, path, len, ps, n, v, new2, err)) by {
             crate::conn::lemma_pns_chain(new2, new, v);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(new2, new);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_keyed_same(new2, new);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(new);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(new2);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(new);
             reveal(packet_stops);

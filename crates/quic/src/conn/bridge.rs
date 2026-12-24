@@ -844,12 +844,25 @@ pub(super) proof fn lemma_bridge_crypto_kept_g()
     }
 }
 
+/// `v_keyed_same` is `keyed_same` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_keyed_same()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_keyed_same(o.view_spec())] #![trigger cn.keyed_same(o)] cn.view_spec().v_keyed_same(o.view_spec()) == cn.keyed_same(o),
+{
+    lemma_bridge_closes();
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_keyed_same(o.view_spec())] #![trigger cn.keyed_same(o)] cn.view_spec().v_keyed_same(o.view_spec()) == cn.keyed_same(o) by {
+        lemma_unfold_v_keyed_same(cn.view_spec(), o.view_spec());
+    }
+}
+
 /// `v_pns_same` is `pns_same` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_pns_same()
     ensures
         forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_pns_same(o.view_spec())] #![trigger cn.pns_same(o)] cn.view_spec().v_pns_same(o.view_spec()) == cn.pns_same(o),
 {
+    lemma_bridge_keyed_same();
     assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_pns_same(o.view_spec())] #![trigger cn.pns_same(o)] cn.view_spec().v_pns_same(o.view_spec()) == cn.pns_same(o) by {
         lemma_unfold_v_pns_same(cn.view_spec(), o.view_spec());
     }
@@ -1811,6 +1824,7 @@ pub(super) proof fn lemma_bridge_timed_out()
 {
     lemma_bridge_pto_spec();
     lemma_bridge_idle_term();
+    lemma_bridge_closes();
     lemma_bridge_deadline_passed();
     assert forall|cn: Connection, o: Connection, now: u64| #![trigger cn.view_spec().v_timed_out(o.view_spec(), now)] #![trigger cn.timed_out(o, now)] cn.view_spec().v_timed_out(o.view_spec(), now) == cn.timed_out(o, now) by {
         lemma_unfold_v_timed_out(cn.view_spec(), o.view_spec(), now);

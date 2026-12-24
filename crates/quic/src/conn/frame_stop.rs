@@ -749,6 +749,10 @@ pub proof fn lemma_pns_chain(a: SpecConn, b: SpecConn, c: SpecConn)
     lemma_unfold_v_pns_same(a, b);
     lemma_unfold_v_pns_same(b, c);
     lemma_unfold_v_pns_same(a, c);
+    lemma_unfold_v_keyed_same(a, a);
+    lemma_unfold_v_keyed_same(a, b);
+    lemma_unfold_v_keyed_same(b, c);
+    lemma_unfold_v_keyed_same(a, c);
     lemma_unfold_v_phase_spec(b);
 }
 

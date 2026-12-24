@@ -926,7 +926,7 @@ impl Connection {
             && crate::api_spec::p10a::fallback_target(self.paths.hist_spec(), self.paths) == Some(self.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
-        &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Closing
+        &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Closing && self.closes() == o.closes()
         &&& self.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> o.deadline_passed(self.now) || (
             expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids.entries()))
@@ -2440,9 +2440,11 @@ impl Connection {
 
     /// `burst_timed` of a timeout with a timer due: the allowance is new wherever the connection stays open.
     /// A timeout processes no packet.
-    proof fn lemma_timeout_pns(o: Connection, c: Connection)
+    proof fn lemma_timeout_pns(o: Connection, c: Connection, now: u64)
         requires
             Connection::moved_timeout(o, c),
+            c.timed_out(o, now),
+            c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open,
         ensures
             c.pns_same(o),
     {
@@ -2603,7 +2605,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_fired_burst(o, *self, now);
-            Connection::lemma_timeout_pns(o, *self);
+            Connection::lemma_timeout_pns(o, *self, now);
             if self.rs == o.rs {
                 lemma_by_refl(o.rs.ld(), LdCause::Timer { e: self.ld_env(), t: self.now });
             }

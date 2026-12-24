@@ -741,10 +741,20 @@ impl Connection {
         self.crypto_kept_g(o, 0) && self.pns_same(o)
     }
 
+    /// Nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
+    /// processed, a closing connection did not complete the handshake, and the closes sent were counted on (RFC 9001 §4.9, §6.6).
+    pub closed spec fn keyed_same(&self, o: Connection) -> bool {
+        &&& o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing && self.lc.phase_spec() is Closing
+        &&& self.recv_h.received_pns() == o.recv_h.received_pns()
+        &&& self.live_i ==> o.live_i
+        &&& self.live_h ==> o.live_h
+        &&& self.lc.phase_spec() is Closing && o.lc.phase_spec() is Closing ==> (self.complete ==> o.complete) && o.closes() <= self.closes()
+    }
+
     /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
-    /// largest 1-RTT one was. A connection closing processed no Handshake packet either.
+    /// largest 1-RTT one was. What keys a connection open or closing needs did not grow either (`keyed_same`).
     pub closed spec fn pns_same(&self, o: Connection) -> bool {
-        &&& self.lc.phase_spec() is Closing ==> self.recv_h.received_pns() == o.recv_h.received_pns()
+        &&& self.lc.phase_spec() is Open || self.lc.phase_spec() is Closing ==> self.keyed_same(o)
         &&& self.lc.phase_spec() is Open ==> {
             &&& self.recv_i.received_pns() == o.recv_i.received_pns()
             &&& self.recv_h.received_pns() == o.recv_h.received_pns()

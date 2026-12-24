@@ -1752,8 +1752,9 @@ impl Connection {
             !eliciting ==> self.acks_due() < c.acks_due(),
             forall|j: PacketKind| j != k ==> #[trigger] self.sent(j).next_pn_spec() == c.sent(j).next_pn_spec(),
     {
-        reveal(Connection::space_done);
-        reveal(Connection::none_left);
+        assert(self.none_left(c, d, k, budget, can_pad, now)) by {
+            reveal(Connection::none_left);
+        }
         reveal(Connection::packet_added);
         let s = d0.packets;
         assert(eliciting == elic(v));
@@ -1769,6 +1770,7 @@ impl Connection {
         lemma_init_first_push(s, v, k, eliciting);
         lemma_n_elic_push(s, v);
         self.lemma_built_unrec_push(c, s, v, k);
+        reveal(Connection::space_done);
     }
 
     /// `add_built_b` built no packet of space `k` (split from it for the rlimit): `d` stands, and a fresh datagram at the

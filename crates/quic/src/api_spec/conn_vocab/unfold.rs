@@ -909,6 +909,20 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
 {
 }
 
+/// `v_keyed_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_keyed_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_keyed_same(o) == ({
+            &&& o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing && this.lc.lc.phase_spec() is Closing
+            &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+            &&& this.live.live_i ==> o.live.live_i
+            &&& this.live.live_h ==> o.live.live_h
+            &&& this.lc.lc.phase_spec() is Closing && o.lc.lc.phase_spec() is Closing ==> (this.live.complete ==> o.live.complete) && o.v_closes() <= this.v_closes()
+        }),
+{
+}
+
 /// `v_ld_alone`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_ld_alone(this: SpecConn, r: Option<u64>)
@@ -1213,7 +1227,7 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
 pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_pns_same(o) == ({
-            &&& this.lc.lc.phase_spec() is Closing ==> this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+            &&& this.lc.lc.phase_spec() is Open || this.lc.lc.phase_spec() is Closing ==> this.v_keyed_same(o)
             &&& this.lc.lc.phase_spec() is Open ==> {
                 &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
                 &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
@@ -1668,7 +1682,7 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
                 && now >= o.lc.lc.deadline_spec()->0 ==> this.lc.lc.phase_spec() is Closed
             &&& this.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
                 && crate::api_spec::p10a::fallback_target(this.paths.paths.hist_spec(), this.paths.paths) == Some(this.paths.paths.active_spec())
-            &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing
+            &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && this.v_closes() == o.v_closes()
             &&& this.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(this.now) || (
                 expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
                 && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids.entries()))
