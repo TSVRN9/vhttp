@@ -742,19 +742,39 @@ pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 //# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
 //# a Stateless Reset (Section 10.3) in response to further packets that
 //# it receives.
-/// D4, in part: when the datagram of `ps` goes out, an Initial or Handshake key it uses, which has no update, may seal one packet more, and a
-/// 1-RTT packet in it has a packet number left. Packets are counted, not numbers. `sent_allowed` asks it of every datagram
-/// (`critic::room`).
-pub open spec fn room_for(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+/// D4, in part: when datagram `at`, of the packets `ps`, goes out, an Initial or Handshake key it uses, which has no update, may seal one
+/// packet more, and a 1-RTT packet in it has a packet number left; and so may the 1-RTT key, by the datagrams that are as long as their
+/// packets (`wired`; docs/areas/cl-tlsens2.md: the log may name a packet that was never sent). Packets are counted, not numbers.
+/// `sent_allowed` asks it of every datagram (`critic::room`).
+pub open spec fn room_for(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     forall|j: int| 0 <= j < ps.len() ==> if (#[trigger] ps[j]).kind is OneRtt {
-        count_of(pkts(h, a), PacketKind::OneRtt) < PN_MAX
+        &&& count_of(pkts(h, a), PacketKind::OneRtt) < PN_MAX
+        &&& ev_data(h[at]).len() == packets_len(ps) ==> wired(h, a, gens[j]) < conf_limit()
     } else {
         sealed(a, ps[j].kind, gens[j]) < conf_limit()
     }
 }
 
+/// The datagrams sent, as long as their packets, that hold a 1-RTT packet under the key of generation `g`.
+pub open spec fn wired(h: Seq<Ev>, a: Seq<Act>, g: nat) -> nat
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        0
+    } else {
+        wired(h, a.drop_last(), g) + match a.last() {
+            Act::Sent { at, ps, gens } if wires(h, at, ps, gens, g) => 1nat,
+            _ => 0,
+        }
+    }
+}
+
+pub open spec fn wires(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, g: nat) -> bool {
+    ev_data(h[at]).len() == packets_len(ps) && exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt && gens[j] == g
+}
+
 pub open spec fn room_kept(h: Seq<Ev>, l: Life) -> bool {
-    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { ps, gens, .. } ==> room_for(h, l.acts.take(i), ps, gens))
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, l.acts.take(i), at, ps, gens))
 }
 
 /// Act `x` after `a` decides what became of a packet in flight that was sent and not decided yet, acknowledged only if an ACK frame that

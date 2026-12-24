@@ -76,6 +76,7 @@ pub mod recovered;
 pub mod ran;
 pub mod recs;
 pub mod woven;
+pub mod worn;
 pub mod wrote;
 
 use quic::route::MAX_CONNS;

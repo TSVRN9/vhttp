@@ -133,6 +133,71 @@ pub open spec fn picks(act: LdAct) -> Option<(PacketKind, int, int)> {
     }
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_picks_lost(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        act is Lost,
+    ensures
+        match picks(act) {
+            Some((k, x, y)) => cut(a.fl[sp(k)], b.fl[sp(k)], x, y) && exists|lost: bool| detects(a, act) == #[trigger] fates(
+                lost,
+                sp(k) as nat,
+                a.v.space_gen[sp(k)],
+                a.fl[sp(k)].subrange(x, y),
+            ),
+            None => detects(a, act).len() == 0,
+        },
+{
+    let (k, n) = (act->Lost_k, act->Lost_n);
+    assert(a.fl[sp(k)].subrange(0, n) =~= a.fl[sp(k)].take(n));
+    assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, n)));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_picks_evicted(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        act is Evicted,
+    ensures
+        match picks(act) {
+            Some((k, x, y)) => cut(a.fl[sp(k)], b.fl[sp(k)], x, y) && exists|lost: bool| detects(a, act) == #[trigger] fates(
+                lost,
+                sp(k) as nat,
+                a.v.space_gen[sp(k)],
+                a.fl[sp(k)].subrange(x, y),
+            ),
+            None => detects(a, act).len() == 0,
+        },
+{
+    let k = act->Evicted_k;
+    assert(a.fl[sp(k)].subrange(0, 1) =~= a.fl[sp(k)].take(1));
+    assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, 1)));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_picks_acked(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        act is Acked,
+    ensures
+        match picks(act) {
+            Some((k, x, y)) => cut(a.fl[sp(k)], b.fl[sp(k)], x, y) && exists|lost: bool| detects(a, act) == #[trigger] fates(
+                lost,
+                sp(k) as nat,
+                a.v.space_gen[sp(k)],
+                a.fl[sp(k)].subrange(x, y),
+            ),
+            None => detects(a, act).len() == 0,
+        },
+{
+    let (k, i, j) = (act->Acked_k, act->Acked_i, act->Acked_j);
+    assert(detects(a, act) == fates(false, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(i, j)));
+}
+
 pub proof fn lemma_picks(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -148,18 +213,11 @@ pub proof fn lemma_picks(a: LdState, act: LdAct, b: LdState)
             None => detects(a, act).len() == 0,
         },
 {
+    hide(ld_step);
     match act {
-        LdAct::Lost { k, n, .. } => {
-            assert(a.fl[sp(k)].subrange(0, n) =~= a.fl[sp(k)].take(n));
-            assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, n)));
-        },
-        LdAct::Evicted { k } => {
-            assert(a.fl[sp(k)].subrange(0, 1) =~= a.fl[sp(k)].take(1));
-            assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, 1)));
-        },
-        LdAct::Acked { k, i, j, .. } => {
-            assert(detects(a, act) == fates(false, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(i, j)));
-        },
+        LdAct::Lost { .. } => lemma_picks_lost(a, act, b),
+        LdAct::Evicted { .. } => lemma_picks_evicted(a, act, b),
+        LdAct::Acked { .. } => lemma_picks_acked(a, act, b),
         _ => {},
     }
 }

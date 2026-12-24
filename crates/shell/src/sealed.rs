@@ -157,7 +157,7 @@ proof fn lemma_chain_kept(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Se
 
 /// Act `m` of a transmit unit names the packets of the unit's datagram `m`.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_dgram(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
+pub proof fn lemma_chain_dgram(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         0 <= m < new.hist.len() - old.hist.len(),

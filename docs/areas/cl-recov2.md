@@ -7,7 +7,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 | B6 the address a Handshake packet validates | settled by reading, below; not proved yet |
 | B6 over the lives | pieces 1 to 4 done here; 5, the statement and its proof, is done on a tree with phase-cl-quicens2 merged and lands after it |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
-| D4 | `room_kept`: no Initial or Handshake key seals past its limit, no 1-RTT packet goes when no number is left. Open: the same of each 1-RTT key, and that nothing at all goes once a key or the numbers are `spent` |
+| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), as `dgrams_sealed` does: quictls passes over a 1-RTT packet at the limit, and the log still names it (mm-logged-unsent). Open: that nothing at all goes once a key or the numbers are `spent` |
 | D5 | open |
 
 ## B6: the address question

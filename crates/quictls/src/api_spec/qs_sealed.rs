@@ -60,13 +60,27 @@ pub open spec fn sealed_under(log: Seq<TlsCall>, ps: Seq<SpecOutPacket>, v: Spec
     forall|i: int| 0 <= i < ps.len() ==> key_is(log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind))
 }
 
+/// A 1-RTT packet is among `ps`.
+pub open spec fn has_one_rtt(ps: Seq<SpecOutPacket>) -> bool {
+    exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# Endpoints MUST count the number of encrypted packets for each set of
+//# keys.
+/// A datagram `out` that has all its packets, a 1-RTT one among them, is counted under its key (that of `v`), which could seal one more.
+pub open spec fn tx_counted(v: SpecQuicServer, new: SpecQuicServer, ps: Seq<SpecOutPacket>, out: Seq<u8>) -> bool {
+    out.len() == packets_len(ps) && has_one_rtt(ps) ==> (v.kp matches Some(x) && x.sent + 1 < conf_limit() && (new.kp matches Some(y) ==> x.sent < y.sent))
+}
+
 /// The datagram `out` that `transmit` gave, if any, is the packets logged, sealed under the connection's keys: of the generation held, or
 /// the next if this datagram begins one (`qs_updated`).
 #[verifier::opaque]
 pub open spec fn tx_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, sent: bool, out: Seq<u8>) -> bool {
     let ps = new.h3s.conn.v_out_log().last().packets;
     let v = qs_updated(old, now, true);
-    sent && out.len() == packets_len(ps) ==> out == sealed_all(ps, v) && sealed_under(new.log, ps, v)
+    &&& sent && out.len() == packets_len(ps) ==> out == sealed_all(ps, v) && sealed_under(new.log, ps, v)
+    &&& sent ==> tx_counted(v, new, ps, out)
 }
 
 /// One more packet, sealed or passed over: all the bytes there could be only if it was sealed, and all before it.
@@ -242,6 +256,7 @@ proof fn lemma_tx_parts(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Opt
         ({
             let l = new.h3s.conn.v_out_log().last();
             &&& out == rfc_protect_datagram_kp(l, m.keys, m.kp).0
+            &&& new.kp == kp_synced(new.keys, rfc_protect_datagram_kp(l, m.keys, m.kp).1)
             &&& forall|i: int| 0 <= i < l.packets.len() ==> protect_ok(#[trigger] l.packets[i])
         }),
         new.log == m.log,
@@ -288,8 +303,74 @@ pub proof fn lemma_tx_sealed_of(old: SpecQuicServer, now: u64, m: SpecQuicServer
         lemma_updated_held(old, now, true);
         let (l, v) = (new.h3s.conn.v_out_log().last(), qs_updated(old, now, true));
         lemma_seal_whole(l, v, out);
+        lemma_seal_counts(l, v, new, out);
     }
     reveal(tx_sealed);
+}
+
+/// `protect_keyed_kp` counts a 1-RTT packet when it leaves none out.
+#[verifier::spinoff_prover]
+proof fn lemma_counts(ps: Seq<SpecOutPacket>, v: SpecQuicServer)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> protect_ok(#[trigger] ps[i]),
+        v.kp matches Some(k) && k.phase == (k.gen % 2 == 1),
+    ensures
+        ({
+            let (k, r) = (v.kp->Some_0, protect_keyed_kp(ps, v.keys, v.kp->Some_0));
+            &&& r.1.gen == k.gen && k.sent <= r.1.sent
+            &&& r.0.len() == packets_len(ps) && has_one_rtt(ps) ==> k.sent + 1 < conf_limit() && k.sent < r.1.sent
+        }),
+    decreases ps.len(),
+{
+    hide(protect_ok);
+    hide(rfc_protect);
+    hide(rfc_protect_g);
+    hide(rfc_protect_kp);
+    hide(out_packet_len);
+    if ps.len() > 0 {
+        let (q, p, k) = (ps.drop_last(), ps.last(), v.kp->Some_0);
+        assert forall|i: int| 0 <= i < q.len() implies protect_ok(#[trigger] q[i]) by {
+            assert(q[i] == ps[i]);
+        }
+        lemma_counts(q, v);
+        lemma_whole_kp(q, v);
+        crate::qsg::kp::lemma_protect_keyed_keeps(q, v.keys, k);
+        let r = protect_keyed_kp(q, v.keys, k);
+        assert(protect_ok(ps[ps.len() - 1]));
+        lemma_whole_step(p, v, r, packets_len(q));
+        assert(out_packet_len(p) > 0) by {
+            reveal(out_packet_len);
+        }
+        if protect_keyed_kp(ps, v.keys, k).0.len() == packets_len(ps) && has_one_rtt(ps) && !(p.kind is OneRtt) {
+            let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt;
+            assert(q[i] == ps[i]);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_seal_counts(l: SpecOutDatagram, v: SpecQuicServer, new: SpecQuicServer, out: Seq<u8>)
+    requires
+        out == rfc_protect_datagram_kp(l, v.keys, v.kp).0,
+        new.kp == kp_synced(new.keys, rfc_protect_datagram_kp(l, v.keys, v.kp).1),
+        forall|i: int| 0 <= i < l.packets.len() ==> protect_ok(#[trigger] l.packets[i]),
+        gen_ok(v.log, v.kp, v.sec),
+        v.kp is Some <==> v.keys[2] is Some,
+    ensures
+        tx_counted(v, new, l.packets, out),
+{
+    hide(protect_ok);
+    if v.kp is Some {
+        assert(v.kp->Some_0.phase == (v.kp->Some_0.gen % 2 == 1)) by {
+            reveal(gen_at);
+        }
+        lemma_counts(l.packets, v);
+        crate::qsg::kp::lemma_packets_count(l.packets);
+    } else if out.len() == packets_len(l.packets) && has_one_rtt(l.packets) {
+        lemma_whole(l, v);
+        let i = choose|i: int| 0 <= i < l.packets.len() && (#[trigger] l.packets[i]).kind is OneRtt;
+        assert(v.keys[space_idx(l.packets[i].kind)] is Some);
+    }
 }
 
 /// The two of the bytes `out`.

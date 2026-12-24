@@ -11,7 +11,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `life_timed` of each life: every clock read of its life, once, in order (was inside `life_ok`) | B1, E1 | proved | `lifted::lemma_lift_timed` |
 | `numbers_rise` of each life: no packet number twice (was only inside `packet_allowed`) | B3 | proved | `numbers.rs` |
 | `dgrams_sealed` of each life: a datagram as long as its packets is those, under the keys and generations its act names (was only inside `sent_allowed`) | B2 | proved | `sealed.rs` |
-| `room_kept` of each life: an Initial or Handshake key seals at most its limit, and no more 1-RTT packets go than there are packet numbers (was only inside `sent_allowed`) | D4, in part | proved | `numbers.rs` |
+| `room_kept` of each life: no key seals more than its limit (a 1-RTT key: by the datagrams as long as their packets), and no more 1-RTT packets go than there are packet numbers (was only inside `sent_allowed`) | D4, in part | proved | `numbers.rs`, `worn.rs` |
 | `credit_kept` of each life: no STREAM frame past the client's limits (named out of `frame_ok`) | B9 | proved | `credit.rs` |
 | `causes_kept` of each life: what an ACK or RETIRE_CONNECTION_ID names came (named out of `frame_ok`) | B10, in part | proved | `causes.rs` |
 | `ids_numbered` of each life: the IDs it issued are numbered in order (named out of `frame_ok`) | B10, in part | proved | `id_nums.rs` |
