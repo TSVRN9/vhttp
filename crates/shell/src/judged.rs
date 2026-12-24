@@ -19,6 +19,7 @@ use quic::payload::PacketKind;
 use quic::reassembly::{lemma_contiguous_exists, lemma_received_push, rfc_contiguous, rfc_received};
 use quic::rfc_cids::*;
 use quic::rfc_close::*;
+use quic::rfc_conn::frames_of as rx_specs;
 use quic::rfc_conn::*;
 use quic::rfc_crypto::*;
 use quic::streams::*;
@@ -357,6 +358,77 @@ proof fn lemma_crypto_judged(g: Seq<RxFr>, f: Seq<Fr>, k: PacketKind) -> (i: int
         }
         vstd::set_lib::lemma_len_subset(s, r);
         arbitrary()
+    }
+}
+
+// ---- one frame ----
+
+/// The frame `x`, received after `g`, ends the connection with `c`, and the master theorem counts otherwise (`ids_counted`).
+pub open spec fn frame_excepted(cfg: SpecConfig, g: Seq<Fr>, x: Fr, c: u64) -> bool {
+    x.f is NewConnectionId && ids_counted(cfg.params@.active_connection_id_limit, g, x, c)
+}
+
+/// Frame `x` of a packet to `dcid`, received after `g` when `s` had been sent, is a violation or a permission with code `c`, or excepted;
+/// `cs`: the client's first connection ID.
+#[verifier::opaque]
+pub open spec fn frame_so(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<u8>, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64) -> bool {
+    ||| frame_broken(cfg, cs.len() == 0, g, s, x, c)
+    ||| c == PROTOCOL_VIOLATION && x.f is RetireConnectionId && retires_own(tp, s, dcid, x.f->RetireConnectionId_0)
+    ||| c == PROTOCOL_VIOLATION && ids_contradict(cs, g.push(x))
+    ||| c == CRYPTO_BUFFER_EXCEEDED && exists|k: PacketKind, i: int| #[trigger] past_buffer(g.push(x), k, i)
+    ||| frame_excepted(cfg, g, x, c)
+}
+
+/// What quic lets the frame `y` end the connection with is, of the same frames as the master theorem has them (`g`, `s`, `x`), one of these.
+#[verifier::spinoff_prover]
+pub proof fn lemma_frame_judged(cfg: SpecConfig, tp: Seq<u8>, p: Ends, l: Seq<RxFr>, log: Seq<SpecOutDatagram>, y: RxFr, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64)
+    requires
+        frame_may(p, l, log, y, c),
+        quic::tp::rfc_transport_params(tp, false) == Ok::<SpecTp, u64>(p.us),
+        tp_rest(p.us, cfg.params@),
+        alike(l, g),
+        y.k == x.k && y.f == x.f,
+        bare(s) == log_frames(log),
+        pns_logged(s, log),
+        opened_none(s),
+    ensures
+        frame_so(cfg, tp, p.cs, y.dcid, g, s, x, c),
+{
+    hide(frame_broken);
+    hide(new_cid_may);
+    hide(retire_may);
+    hide(stream_may);
+    reveal(frame_so);
+    assert(rx_specs(l) =~= bare(g)) by {
+        assert forall|i: int| 0 <= i < l.len() implies rx_specs(l)[i] == bare(g)[i] by {
+            assert(l[i].f == g[i].f);
+        }
+    }
+    let no_id = p.cs.len() == 0;
+    match x.f {
+        SpecFrame::Ack(_) => {
+            lemma_ack_judged(cfg, no_id, g, s, log, x, c);
+        },
+        SpecFrame::NewConnectionId { .. } => {
+            lemma_new_judged(cfg, p.cs, p.us.active_connection_id_limit, g, s, x, c);
+        },
+        SpecFrame::RetireConnectionId(_) => {
+            lemma_retire_judged(cfg, no_id, tp, p.us, g, s, x, y.dcid, c);
+        },
+        SpecFrame::Crypto { .. } => {
+            assert(alike(l.push(y), g.push(x))) by {
+                assert forall|i: int| 0 <= i < l.push(y).len() implies (#[trigger] l.push(y)[i]).k == g.push(x)[i].k && l.push(y)[i].f == g.push(x)[i].f by {
+                    if i < l.len() {
+                        assert(l[i].k == g[i].k);
+                    }
+                }
+            }
+            let i = lemma_crypto_judged(l.push(y), g.push(x), y.k);
+            assert(past_buffer(g.push(x), y.k, i));
+        },
+        _ => {
+            lemma_stream_judged(cfg, p.us, g, s, x, no_id, c);
+        },
     }
 }
 
