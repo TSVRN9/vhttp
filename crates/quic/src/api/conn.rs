@@ -221,6 +221,7 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_phase_spec() == old.v_phase_spec()
     &&& new.v_close_spec() == old.v_close_spec()
+    &&& new.v_closes() == old.v_closes()
     &&& forall|k: PacketKind| #[trigger] new.v_live(k) == old.v_live(k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_end_spec(k) == old.v_crypto_end_spec(k)
     &&& forall|k: PacketKind, p: nat| #[trigger] new.v_crypto_received(k, p) == old.v_crypto_received(k, p)

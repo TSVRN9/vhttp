@@ -706,6 +706,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             go ==> level_rank(l) >= level_rank(old(self).view().level),
             go ==> on_level(old(self).view(), l),
             !(l is OneRtt),
+            // TLS is at Initial only before the handshake completes.
+            go && l is Initial ==> !old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             max <= MAX_FEED,
             old(b).n() >= x_feed(l, max as nat),
         ensures

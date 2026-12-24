@@ -217,6 +217,8 @@ pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
     )
     // the packets protected are the log's
     &&& kp_logged(v.h3s.conn.v_out_log(), v.kp)
+    // each level a packet may be built at has its keys, below their limits
+    &&& super::qs_keyed::keyed(v)
     // once complete, only the 1-RTT keys are held (Initial and Handshake discarded, RFC 9001 §4.9), so a datagram's
     // KEY_UPDATE_ERROR packet is its only opened packet (9c's `error_closes` premise `n_packets == 0`)
     &&& v.h3s.conn.v_live(PacketKind::OneRtt) ==> v.keys[0] is None && v.keys[1] is None

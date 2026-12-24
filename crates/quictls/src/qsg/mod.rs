@@ -57,6 +57,7 @@ pub mod pump;
 pub mod receive;
 #[cfg(verus_keep_ghost)]
 pub mod rx;
+pub mod seal_all;
 pub mod settle;
 pub mod steps;
 pub mod tls_step;
