@@ -708,6 +708,13 @@ pub fn x_prim_ok(r: &RigidTy, v: u128) -> (b: bool)
     match r { RigidTy::Bool => v <= 1, RigidTy::Char => v < 0xd800 || (0xe000 <= v && v < 0x11_0000), _ => true }
 }
 
+pub fn x_counts(c: &Cx, p: Ty) -> (r: bool)
+    requires cx_ok(*c),
+    ensures r == counts(*c.m, p),
+{
+    matches!(x_rigid(c, p), Some(RigidTy::Slice(_) | RigidTy::Str))
+}
+
 /// `norm_ptr` on a window.
 fn x_norm_ptr(c: &Cx, t: Ty, bs: &Vec<XB>, off: usize, n: usize, out: &mut Vec<XB>, at: usize) -> (r: X<()>)
     requires cx_ok(*c), off + n <= bs@.len(), at + n <= old(out)@.len(), szal(*c.m, t) matches Some((k, _)) && k == n,
@@ -740,6 +747,7 @@ fn x_norm_ptr(c: &Cx, t: Ty, bs: &Vec<XB>, off: usize, n: usize, out: &mut Vec<X
     let ea = x_enc_pv(&a);
     x_over(out, at, &ea);
     if w {
+        let md = if x_counts(c, p) { x_word(md.addr) } else { md };
         let ed = x_enc_pv(&md);
         x_over(out, at + 8, &ed);
         proof { assert(over(over(o0, at as nat, vbs(ea@)), (at + 8) as nat, vbs(ed@)) =~= over(o0, at as nat, vbs(ea@) + vbs(ed@))); }

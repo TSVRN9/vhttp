@@ -77,7 +77,10 @@ proof fn lemma_ptr_again(m: MirCrate, t: Ty, bs: Seq<AB>)
         let x = enc_pv(dec_pv(a)->Some_0);
         if wide(m, t) == Some(true) {
             lemma_pv_again(b);
-            let z = enc_pv(dec_pv(b)->Some_0);
+            let d = md_of(m, pointee(m, t)->Some_0, dec_pv(b)->Some_0);
+            lemma_dec(b);
+            lemma_enc_again(d.addr, 8, d.prov);
+            let z = enc_pv(d);
             assert(part(y, 0, 8) =~= x && part(y, 8, 8) =~= z);
         } else { assert(part(y, 0, 8) =~= x); }
     }

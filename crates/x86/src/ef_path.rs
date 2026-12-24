@@ -44,7 +44,7 @@ use ctmir::sem_eff_ev::*;
 use ctmir::sem_eff_ty::{int_val, pbytes, pointee, prim, szal, wide};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
-use ctmir::sem_eff_xt::{x_pointee, x_prim, x_szal, x_wide, Cx as Dump};
+use ctmir::sem_eff_xt::{x_counts, x_pointee, x_prim, x_szal, x_wide, Cx as Dump};
 use vstd::prelude::*;
 
 use crate::ef_may::permit;
@@ -137,7 +137,7 @@ pub proof fn lemma_ptr_norm(m: MirCrate, t: ctmir::mir::Ty, bs: Seq<AB>)
         lemma_dec(part(bs, 0, 8));
         lemma_dec(part(bs, 8, 8));
         let p = dec_pv(part(bs, 0, 8))->Some_0;
-        let d = if wide(m, t) == Some(true) { dec_pv(part(bs, 8, 8)) } else { None };
+        let d = if wide(m, t) == Some(true) { Some(ctmir::sem_eff_ty::md_of(m, pointee(m, t)->Some_0, dec_pv(part(bs, 8, 8))->Some_0)) } else { None };
         lemma_split(p, d);
     }
 }
@@ -538,7 +538,7 @@ proof fn lemma_path_more(w: Side, bd: Body, d: Place, n: nat, n0: Seq<Node>, fs:
 }
 
 proof fn lemma_path_all(w: Side, bd: Body, d: Place, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, s: SPl, k: bool)
-    requires path_goes(w, bd, d, d.projection@.len(), n0, fs, st, n1, f1, s, k), s.var is None,
+    requires path_goes(w, bd, d, d.projection@.len(), n0, fs, st, n1, f1, s, k), s.var is None, k || s.meta is None || !ctmir::sem_eff_ty::counts(w.m, s.ty),
     ensures place_goes(w, bd, d, n0, fs, st, n1, f1, s),
 {
     hide(mir_ok);
@@ -550,6 +550,7 @@ proof fn lemma_path_all(w: Side, bd: Body, d: Place, n0: Seq<Node>, fs: Seq<Fact
     assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && knows(w, b) implies exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, d, n1, f1, st, s, b, v, p, ch1, o) by {
         let (ch1, o) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] path_at(w, bd, d, d.projection@.len(), n1, f1, st, s, k, b, v, p, ch1, o);
         assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies place(w.m, e, bd, p.c.mem, p.c.stk.last(), d) == o by { assert(path(w.m, e, bd, p, d, d.projection@.len()) == o); }
+        if let Ok(x) = o { assert(crate::ef_rvp::counted(w.m, x)); }
         assert(place_at(w, bd, d, n1, f1, st, s, b, v, p, ch1, o));
     }
 }
@@ -639,7 +640,7 @@ pub fn place_x(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact
             }
         }
     }
-    if s.var.is_some() { return None; }
+    if s.var.is_some() || s.meta.is_some() && !k && x_counts(c, s.ty) { return None; }
     proof {
         assert forall|w: Side| w.m == *c.m implies #[trigger] place_goes(w, *bd, *d, a0.ns@, fs@, *st, a.ns@, f1@, s) by {
             assert(path_goes(w, *bd, *d, i as nat, a0.ns@, fs@, *st, a.ns@, f1@, s, k));

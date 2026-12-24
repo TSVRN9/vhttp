@@ -18,7 +18,7 @@ use crate::sem_eff_kept::{kept, lemma_norm_kept};
 use crate::sem_eff_ty::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_xt::cx_ok;
-use crate::sem_eff_xt::{x_elem, x_fld_tys, x_layout, x_off_at, x_offs_of, x_prim, x_rigid, x_row, x_szal, x_tag_at, x_var_offs, Cx};
+use crate::sem_eff_xt::{x_counts, x_elem, x_fld_tys, x_layout, x_off_at, x_offs_of, x_prim, x_rigid, x_row, x_szal, x_tag_at, x_var_offs, Cx};
 use vstd::prelude::*;
 
 verus! {
@@ -42,7 +42,7 @@ pub open spec fn keeps(m: MirCrate, t: Ty, off: nat, un: bool, fuel: nat) -> boo
     if fuel == 0 { false } else {
         let f = (fuel - 1) as nat;
         prim(m, t) is None && match rigid(m, t) {
-            Some(RigidTy::Ref(_, _, _)) | Some(RigidTy::RawPtr(_, _)) => off == 0 || off == 8,
+            Some(RigidTy::Ref(_, p, _)) | Some(RigidTy::RawPtr(p, _)) => off == 0 || off == 8 && !counts(m, p),
             Some(RigidTy::FnPtr(_)) => off == 0,
             Some(RigidTy::Pat(b, _)) => keeps(m, b, off, un, f),
             Some(RigidTy::Array(_, _)) => elem(m, t) matches Some((e, z)) && z > 0 && off % z + 8 <= z && keeps(m, e, off % z, un, f),
@@ -144,7 +144,7 @@ pub proof fn lemma_keeps(m: MirCrate, t: Ty, bs: Seq<AB>, off: nat, fuel: nat, u
 }
 
 proof fn lemma_keeps_ptr(m: MirCrate, t: Ty, bs: Seq<AB>, off: nat)
-    requires off == 0 || off == 8, ptr8(bs, off),
+    requires off == 0 || off == 8 && !(pointee(m, t) matches Some(p) && counts(m, p)), ptr8(bs, off),
     ensures norm_ptr(m, t, bs) matches Ok(y) ==> same8(bs, y, off),
 {
     if let Ok(y) = norm_ptr(m, t, bs) {
@@ -153,8 +153,12 @@ proof fn lemma_keeps_ptr(m: MirCrate, t: Ty, bs: Seq<AB>, off: nat)
         lemma_enc(p.addr, 8, p.prov);
         lemma_enc(d.addr, 8, d.prov);
         let w = wide(m, t) == Some(true);
-        if off == 0 { lemma_pv_same(a); assert forall|i: int| 0 <= i < 8 implies #[trigger] y[i] == bs[i] by { assert(y[i] == enc_pv(p)[i]); assert(a[i] == bs[i]); } }
-        else { assert(w); lemma_pv_same(b); assert forall|i: int| 8 <= i < 16 implies #[trigger] y[i] == bs[i] by { assert(y[i] == enc_pv(d)[i - 8]); assert(b[i - 8] == bs[i]); } }
+        lemma_enc(d.addr, 8, None);
+        assert(y.len() == bs.len());
+        if off == 0 { lemma_pv_same(a); } else { assert(w); assert(y == enc_pv(p) + enc_pv(d)); lemma_pv_same(b); }
+        assert forall|i: int| off <= i < off + 8 implies #[trigger] y[i] is Un || y[i] == bs[i] by {
+            if off == 0 { assert(y[i] == enc_pv(p)[i]); assert(a[i] == bs[i]); } else { assert(y[i] == enc_pv(d)[i - 8]); assert(b[i - 8] == bs[i]); }
+        }
     }
 }
 
@@ -240,7 +244,7 @@ pub proof fn lemma_lone(m: MirCrate, t: Ty, bs: Seq<AB>, off: nat, fuel: nat, g:
                 lemma_enc(d.addr, 8, d.prov);
                 let y = norm_ptr(m, t, bs)->Ok_0;
                 assert(forall|i: int| 0 <= i < 8 ==> y[i] == enc_pv(p)[i]);
-                assert(wide(m, t) == Some(true) ==> forall|i: int| 8 <= i < 16 ==> y[i] == enc_pv(d)[i - 8]);
+                assert(off == 8 && wide(m, t) == Some(true) ==> forall|i: int| 8 <= i < 16 ==> y[i] == enc_pv(d)[i - 8]);
             },
             RigidTy::FnPtr(_) => { let p = dec_pv(bs)->Some_0; lemma_enc(p.addr, 8, p.prov); },
             RigidTy::Pat(b, _) => { lemma_lone(m, b, bs, off, f, h); },
@@ -398,7 +402,7 @@ pub fn x_keeps(c: &Cx, t: Ty, off: usize, un: bool, fuel: usize) -> (r: bool)
 {
     if fuel == 0 || x_prim(c, t).is_some() { return false; }
     match x_rigid(c, t) {
-        Some(RigidTy::Ref(_, _, _)) | Some(RigidTy::RawPtr(_, _)) => off == 0 || off == 8,
+        Some(RigidTy::Ref(_, p, _)) | Some(RigidTy::RawPtr(p, _)) => off == 0 || off == 8 && !x_counts(c, *p),
         Some(RigidTy::FnPtr(_)) => off == 0,
         Some(RigidTy::Pat(b, _)) => x_keeps(c, *b, off, un, fuel - 1),
         Some(RigidTy::Array(_, _)) => match x_elem(c, t) { Some((e, z)) => z >= 8 && off % z <= z - 8 && x_keeps(c, e, off % z, un, fuel - 1), None => false },

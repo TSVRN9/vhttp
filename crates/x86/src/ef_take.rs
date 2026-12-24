@@ -195,13 +195,15 @@ pub fn take(a: &mut Arena, c: &ctmir::sem_eff_xt::Cx, fs: &Vec<Fact>, st: &SSt, 
 {
     let (n, _) = x_szal(c, d.ty)?;
     let ghost a0 = *a;
-    let cs = if n == 0 { Vec::new() } else {
+    let c0 = if n == 0 { Vec::new() } else {
         match d.p {
             PK::Word(x) => read_seen(a, c, fs, &st.log, x, d.ty, fuel)?,
             PK::Own { ob, off } => read_own(a, c, &st.obs, ob, off, d.ty)?,
         }
     };
+    let cs = crate::ef_nums::nums(c, d.ty, &c0);
     proof {
+        assert(cks_in(a.ns@, c0@));
         assert forall|w: Side| w.m == *c.m && means(*c.m, d.ty) implies #[trigger] get_goes(w, a0.ns@, fs@, *st, *d, a.ns@, cs@) by {
             assert forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && knows(w, b) && #[trigger] pl_ok(v, a0.ns@, b.q, *d, pl)
                 implies exists|ch1: Ch, o: Result<EV, Er>| #[trigger] get_at(w, a.ns@, fs@, *st, cs@, b, v, p, pl, ch1, o) by {
@@ -212,6 +214,8 @@ pub fn take(a: &mut Arena, c: &ctmir::sem_eff_xt::Cx, fs: &Vec<Fact>, st: &SSt, 
                 assert forall|e: EEnv| #[trigger] reads(w.m, a0.ns@, a.ns@, *st, *d, cs@, b, v, pl, e) by {
                     if n == 0 && get(w.m, e, v.mem, pl) is Ok { lemma_nothing(w.m, e, v.mem, pl); }
                     assert(pin(b.q, b.lay, b.s0) && mem_rep(v.kn, v.mem, v.l, s));
+                    assert(reads(w.m, a0.ns@, a.ns@, *st, *d, c0@, b, v, pl, e));
+                    ctmir::sem_eff_whole8::thm_came(w.m, e, v.mem, pl);
                 }
                 thm_take_at(w, a0.ns@, *a, a0, fs@, *st, *d, cs@, b, v, p, pl);
             }

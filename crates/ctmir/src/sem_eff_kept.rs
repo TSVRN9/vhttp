@@ -25,6 +25,11 @@ pub open spec fn kept1(b: AB, y: AB) -> bool { y matches AB::By(v, p) ==> (b mat
 
 pub open spec fn kept(bs: Seq<AB>, y: Seq<AB>) -> bool { y.len() == bs.len() && forall|i: int| 0 <= i < bs.len() ==> kept1(bs[i], #[trigger] y[i]) }
 
+proof fn lemma_low(x: u8, r: nat)
+    ensures (x as nat + 256 * r) % 256 == x as nat, (x as nat + 256 * r) / 256 == r,
+{
+}
+
 /// The bytes of the number that `bs` holds are `bs`.
 proof fn lemma_enc_dec(bs: Seq<AB>, p: Option<Prov>)
     requires dec(bs) is Some, p is None || forall|i: int| 0 <= i < bs.len() ==> (#[trigger] bs[i])->By_1 == p,
@@ -38,10 +43,13 @@ proof fn lemma_enc_dec(bs: Seq<AB>, p: Option<Prov>)
         assert forall|i: int| 0 <= i < d.len() && p is Some implies (#[trigger] d[i])->By_1 == p by { assert(bs[i + 1]->By_1 == p); }
         lemma_enc_dec(d, p);
         let x = bs[0]->By_0;
-        assert(v == x as nat + 256 * r && v % 256 == x as nat && v / 256 == r);
+        assert(v == x as nat + 256 * r);
+        lemma_low(x, r);
         let y = enc(v, bs.len(), p);
         assert(y =~= seq![AB::By(x, p)] + enc(r, d.len(), p));
-        assert forall|i: int| 0 <= i < bs.len() implies kept1(bs[i], #[trigger] y[i]) by { if i > 0 { assert(y[i] == enc(r, d.len(), p)[i - 1]); assert(d[i - 1] == bs[i]); } }
+        let z = enc(r, d.len(), p);
+        assert(kept(d, z));
+        assert forall|i: int| 0 <= i < bs.len() implies kept1(bs[i], #[trigger] y[i]) by { if i > 0 { assert(y[i] == z[i - 1]); assert(d[i - 1] == bs[i]); assert(kept1(d[i - 1], z[i - 1])); } }
     }
 }
 
@@ -152,7 +160,10 @@ proof fn lemma_kept_ptr(m: MirCrate, t: Ty, bs: Seq<AB>)
         lemma_kept_pv(a);
         if wide(m, t) == Some(true) {
             lemma_kept_pv(b);
-            let (x, z) = (enc_pv(dec_pv(a)->Some_0), enc_pv(dec_pv(b)->Some_0));
+            let d = dec_pv(b)->Some_0;
+            lemma_enc_dec(b, None);
+            let (x, z) = (enc_pv(dec_pv(a)->Some_0), enc_pv(crate::sem_eff_ty::md_of(m, crate::sem_eff_ty::pointee(m, t)->Some_0, d)));
+            assert(kept(b, z));
             assert forall|i: int| 0 <= i < 16 implies kept1(bs[i], #[trigger] y[i]) by { if i < 8 { assert(kept1(a[i], x[i])); } else { assert(kept1(b[i - 8], z[i - 8])); } }
         } else { assert(a =~= bs); }
     }

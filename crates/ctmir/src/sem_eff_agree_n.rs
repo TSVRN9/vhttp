@@ -35,7 +35,7 @@ pub proof fn lemma_norm_len(m: MirCrate, t: Ty, bs: Seq<AB>, fuel: nat)
             match rigid(m, t)->Some_0 {
                 RigidTy::Ref(_, _, _) | RigidTy::RawPtr(_, _) => {
                     if let Some(a) = dec_pv(part(bs, 0, 8)) { lemma_enc(a.addr, 8, a.prov); }
-                    if let Some(a) = dec_pv(part(bs, 8, 8)) { lemma_enc(a.addr, 8, a.prov); }
+                    if let Some(a) = dec_pv(part(bs, 8, 8)) { lemma_enc(a.addr, 8, a.prov); lemma_enc(a.addr, 8, None); }
                     lemma_part_all(bs);
                 },
                 RigidTy::FnPtr(_) => { if let Some(a) = dec_pv(bs) { lemma_enc(a.addr, 8, a.prov); } },
@@ -156,17 +156,19 @@ pub proof fn lemma_tag_in(m: MirCrate, t: Ty, k: nat, x: Seq<AB>)
     }
 }
 
-/// A pointer keeps its words.
+/// A pointer keeps its words, a length only its number.
 pub proof fn lemma_norm_ref(m: MirCrate, t: Ty, bs: Seq<AB>, fuel: nat)
     requires norm(m, t, bs, fuel) is Ok, rigid(m, t) is Some, rigid(m, t)->Some_0 is Ref,
-    ensures split_ptr(norm(m, t, bs, fuel)->Ok_0) == split_ptr(bs), split_ptr(bs) is Ok,
+    ensures
+        split_ptr(bs) is Ok, pointee(m, t) is Some,
+        split_ptr(norm(m, t, bs, fuel)->Ok_0) == Ok::<(PV, Option<PV>), Er>((split_ptr(bs)->Ok_0.0, match split_ptr(bs)->Ok_0.1 { Some(d) => Some(md_of(m, pointee(m, t)->Some_0, d)), None => None })),
 {
     assert(prim(m, t) is None);
     let a = dec_pv(part(bs, 0, 8))->Some_0;
     lemma_dec(part(bs, 0, 8));
     if wide(m, t) == Some(true) {
         lemma_dec(part(bs, 8, 8));
-        lemma_split(a, dec_pv(part(bs, 8, 8)));
+        lemma_split(a, Some(md_of(m, pointee(m, t)->Some_0, dec_pv(part(bs, 8, 8))->Some_0)));
     } else {
         lemma_part_all(bs);
         lemma_split(a, None);

@@ -10,7 +10,7 @@ use crate::ef_end_call::*;
 use crate::ef_frame::{call_bytes, locals_fit};
 use crate::ef_inline::*;
 #[cfg(verus_keep_ghost)]
-use crate::ef_rvp::{addr_bs, pl_fits};
+use crate::ef_rvp::{addr_bs, counted, pl_fits};
 use crate::ef_seg::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_sim::*;
@@ -74,7 +74,7 @@ fn x_takes(c: &Dump, j: usize, b: &Body, t: Ty, big: bool) -> (r: bool)
 
 /// The address of a place is a value of the reference's type, or none.
 proof fn lemma_addr_norm(m: MirCrate, j: usize, b: Body, x: Pl)
-    requires takes(m, j, b, x.ty, x.meta is Some), pl_fits(x),
+    requires takes(m, j, b, x.ty, x.meta is Some), pl_fits(x), counted(m, x),
     ensures ({ let (r, bs) = (b.locals@[1].ty, addr_bs(x)); normal(m, r, bs) || (tnorm(m, r, bs) matches Err(e) && e is Ub) && ctmir::sem_eff_ty::szal(m, r)->Some_0.0 == bs.len() }),
 {
     hide(rigid);
@@ -246,7 +246,7 @@ proof fn lemma_glue_go(
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), takes(w.m, j, gb, pl.ty, pl.meta is Some), holds_glue(pl, sv), arg_of(gb, sv, zv), roomy(b),
         steps_in(w.m, j, gb, a1.ns@, f1, st, seq![zv], None, Some(to), a2.ns@, cs, zs, z, y), ch_le(p.ch, ch1),
-        facts_ok(a1.ns@, b.q, f1), mir_ok(a1.ns@, st, b, v, Pt { ch: ch1, ..p }), pl_ok(v, a1.ns@, b.q, pl, x), pl_fits(x),
+        facts_ok(a1.ns@, b.q, f1), mir_ok(a1.ns@, st, b, v, Pt { ch: ch1, ..p }), pl_ok(v, a1.ns@, b.q, pl, x), pl_fits(x), counted(w.m, x),
         forall|e: EEnv| #[trigger] under(w, e, ch1) ==> term(w.m, e, p.c, bd, p.c.mem, p.c.stk.last(), k) == call(w.m, e, p.c, p.c.mem, p.c.stk.last(), glue_tgt(j as nat, x), None, Some(to as nat)),
     ensures exists|c: Ch, r: St| #[trigger] leaves(w, bd, k, a2.ns@, seq![y], false, b, p, c, r),
 {

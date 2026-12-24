@@ -133,6 +133,7 @@ pub mod ef_ret;
 pub mod ef_run;
 pub mod ef_led;
 pub mod ef_noop;
+pub mod ef_nums;
 pub mod ef_off;
 pub mod ef_match;
 pub mod ef_reads;

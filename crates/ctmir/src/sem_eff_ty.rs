@@ -276,6 +276,13 @@ pub open spec fn guard(mem: Mem, p: PV, t: Ty, k: nat) -> PV {
 
 // ------------------------------------------------------------------ values
 
+/// The metadata of a pointer to `p` is a length, a `usize`, and no pointer (Reference, "Behavior considered undefined": slice and `str` metadata "must be a valid `usize`", and slice
+/// metadata is among the "pure integer data"; that of `dyn Trait` is a pointer to a vtable).
+pub open spec fn counts(m: MirCrate, p: Ty) -> bool { rigid(m, p) matches Some(r) && (r is Slice || r is Str) }
+
+/// The metadata as a typed copy leaves it: a length has no provenance.
+pub open spec fn md_of(m: MirCrate, p: Ty, d: PV) -> PV { if counts(m, p) { word(d.addr) } else { d } }
+
 /// A pointer's bytes, one or two words: each initialised, with one provenance or none. A reference is non-null, aligned
 /// for its pointee, and a slice's is no longer than `isize::MAX` bytes (Reference, "Behavior considered undefined").
 pub open spec fn norm_ptr(m: MirCrate, t: Ty, bs: Seq<AB>) -> Result<Seq<AB>, Er> {
@@ -283,7 +290,7 @@ pub open spec fn norm_ptr(m: MirCrate, t: Ty, bs: Seq<AB>) -> Result<Seq<AB>, Er
         (Some(w), Some(p), Some(r)) => if bs.len() != (if w { 16nat } else { 8 }) { Err(Er::Unsup) } else {
             match (dec_pv(part(bs, 0, 8)), if w { dec_pv(part(bs, 8, 8)) } else { Some(word(0)) }) {
                 (Some(a), Some(md)) => {
-                    let out = if w { enc_pv(a) + enc_pv(md) } else { enc_pv(a) };
+                    let out = if w { enc_pv(a) + enc_pv(md_of(m, p, md)) } else { enc_pv(a) };
                     if r is RawPtr { Ok(out) } else if a.addr == 0 { Err(Er::Ub(Uk::Invalid)) } else {
                         match (al_of(m, p), rigid(m, p)) {
                             (Some(al), _) => if a.addr % al != 0 { Err(Er::Ub(Uk::Invalid)) } else {

@@ -172,7 +172,9 @@ fn all_functions() {
             use x86::isa::Instr;
             let is = dis(&bytes(&img, s.at, s.size), s.at);
             let mach = match is.iter().find(|x| x.0 == l.pc).map(|x| x.1) { Some(Instr::Call { .. }) => "call", Some(Instr::Jmp { .. }) => "jump", Some(Instr::Jcc { .. }) => "branch", Some(Instr::Ret) => "ret", Some(_) => "step", None => "outside" };
-            let w = match (l.sort, lg.at.take()) { (Sort::Block, Some((mut a, f, st, m1))) => { if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { node(&a, &f, &st, &m1); } deep(|| refused(&t.rd, &mut a, &t.c, f, st)) } _ => sort(l.sort).into() };
+            let at = lg.at.take();
+            if let Some((a, fs, st, m1)) = at.as_ref().filter(|_| std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d))) { node(a, fs, st, m1); if matches!(l.sort, Sort::Gives) { gives(&t.rd, &x86::tv_term::Arena { ns: a.ns.clone() }, &t.c, fs, st, &t.t.funs[f].res); } eprintln!("  why {mach} / {:?} in {}", sort(l.sort), s.name); }
+            let w = match (l.sort, at) { (Sort::Block, Some((mut a, f, st, m1))) => { let _ = m1; deep(|| refused(&t.rd, &mut a, &t.c, f, st)) } _ => sort(l.sort).into() };
             why.entry(format!("{mach} / {w}")).or_default().push(format!("{:x} {} {} {}{}", l.pc, l.inst, l.bb, if let At::Cut(..) = i { "" } else { "(after a call) " }, s.name));
         }
         eprintln!("round {round}: {:?}, {} looked at, {} sites, {} leaf calls, {} new, {} functions lost", t0.elapsed(), todo.len(), t.t.sites.len(), t.t.leafs.len(), new.len() + calls.len(), lost.iter().filter(|x| **x).count());
@@ -213,7 +215,21 @@ fn node(a: &x86::tv_term::Arena, fs: &[x86::tv_term::Fact], st: &x86::ef_state::
     for f in fs { eprintln!("  fact {} = {:#x}", term(a, f.t), f.v); }
     for (k, r) in m.g.iter().enumerate() { eprintln!("  r{k} {}", term(a, *r)); }
     for w in &m.log { eprintln!("  wrote {} [{}] {}", w.n, term(a, w.at), term(a, w.t)); }
-    eprintln!("  {} frames, block {}", st.frs.len(), st.frs.last().unwrap().bb);
+    eprintln!("  frames {:?}", st.frs.iter().map(|x| (x.inst, x.bb)).collect::<Vec<_>>());
+}
+
+fn chunks(a: &x86::tv_term::Arena, cs: &[x86::ef_val::Ck]) -> String {
+    cs.iter().map(|c| match c.k { x86::ef_val::CK::Un => format!("{}:un ", c.n), x86::ef_val::CK::Any => format!("{}:any ", c.n), x86::ef_val::CK::Int(t) => format!("{}:{} ", c.n, term(a, t)), x86::ef_val::CK::Word(t) => format!("{}:word {} ", c.n, term(a, t)), x86::ef_val::CK::Own { ob, off } => format!("{}:own {ob}+{} ", c.n, term(a, off)) }).collect()
+}
+
+/// What MIR returns, and what the function is to give.
+fn gives(r: &Tables, a: &x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, f: &Vec<x86::tv_term::Fact>, st: &x86::ef_state::SSt, res: &[x86::ef_act::Rp]) {
+    let mut a = x86::tv_term::Arena { ns: a.ns.clone() };
+    let Some((_, cs, ty)) = x86::ef_block::ret_block_x(r, &mut a, c, f, x86::ef_end::st_copy(st)) else { return };
+    eprintln!("  returns {:?}: {}", c.m.tys.iter().find(|t| t.id == ty).map(|t| format!("{:?}", t.kind).chars().take(60).collect::<String>()), chunks(&a, &cs));
+    let cut = x86::ef_recut::recut(&mut a, &cs, &res.to_vec());
+    eprintln!("  recut {}", cut.map_or("none".into(), |d| chunks(&a, &d)));
+    eprintln!("  to give {}", res.iter().map(|p| format!("{}:{}@{}", p.n, match p.k { x86::ef_act::Rk::Un => "un", x86::ef_act::Rk::Int => "int", x86::ef_act::Rk::Word => "word" }, match p.at { x86::ef_act::Rl::Reg { d, s } => format!("{}+{s}", if d { "rdx" } else { "rax" }), x86::ef_act::Rl::Area(o) => format!("area+{o}") })).collect::<Vec<_>>().join(" "));
 }
 
 /// The statement of the block that is refused, in short.
@@ -260,7 +276,7 @@ fn steps() {
             eprintln!("-- block {b} of {i}\n    {:?}\n    {:?}", k.statements.iter().map(|x| &x.kind).collect::<Vec<_>>(), k.terminator.kind);
             let n = f.len();
             for f in &f { eprintln!("  fact {} = {}", term(&a, f.t), f.v); }
-            for (k, o) in st.obs.iter().enumerate() { eprintln!("  ob {k} {}", o.cs.iter().map(|c| match c.k { x86::ef_val::CK::Un => format!("{}:un ", c.n), x86::ef_val::CK::Any => format!("{}:any ", c.n), x86::ef_val::CK::Int(t) => format!("{}:{} ", c.n, term(&a, t)), x86::ef_val::CK::Word(t) => format!("{}:word {} ", c.n, term(&a, t)), x86::ef_val::CK::Own { ob, off } => format!("{}:own {ob}+{} ", c.n, term(&a, off)) }).collect::<String>()); }
+            for (k, o) in st.obs.iter().enumerate() { eprintln!("  ob {k} {}", chunks(&a, &o.cs)); }
             let _ = n;
             let mut m1 = x86::tv_mx::ms_clone(&m, m.pc);
             loop {

@@ -96,6 +96,11 @@ fn called(z: &Wk, m: &MS, st: &SSt) -> (r: Option<usize>) {
     None
 }
 
+/// Where the walk is, for the one who looks at a refusal.
+fn keep_node(lg: &mut Lg, a: &Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) {
+    if lg.keep { lg.at = Some((Arena { ns: a.ns.clone() }, facts.clone(), st_copy(st), ms_clone(m, m.pc))); }
+}
+
 fn say(lg: &mut Lg, m: &MS, st: &SSt, sort: Sort) {
     let n = st.frs.len();
     let (inst, bb) = if n > 0 { (st.frs[n - 1].inst, st.frs[n - 1].bb) } else { (0, 0) };
@@ -333,9 +338,9 @@ fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Are
     proof { reveal(z_ok); lemma_like_in(a1.ns@, *st, st2); lemma_like_in(a0.ns@, *st, st2); }
     if !all_back_x(&z.t, f) { say(lg, m1, st, Sort::Back); return false; }
     let ghost gs = st2;
-    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => { say(lg, m1, st, Sort::End); return false; } };
+    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => { say(lg, m1, st, Sort::End); keep_node(lg, a, facts, m1, st); return false; } };
     let ghost (ac, gc) = (*a, cs@);
-    let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m1, st, Sort::Gives); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
+    let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m1, st, Sort::Gives); keep_node(lg, a, facts, m1, st); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
     let ghost a2 = *a;
     proof {
         lemma_ext_trans(a1, ac, a2);
@@ -351,7 +356,7 @@ fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Are
             thm_led_ret(*z, f as nat, a0, a1, a2, facts@, m0, gs, *m1, ls, y, cs@, ty, h);
             lemma_led_like(*z, f as nat, a0.ns@, facts@, m0, *st, m0, gs, h);
         }
-    } else { say(lg, m1, st, Sort::Gives); }
+    } else { say(lg, m1, st, Sort::Gives); keep_node(lg, a, facts, m1, st); }
     ok
 }
 
@@ -374,7 +379,7 @@ fn out_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m:
     let ghost gs = st2;
     let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => return false };
     let ghost (ac, gc) = (*a, cs@);
-    let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m, st, Sort::Gives); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
+    let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m, st, Sort::Gives); keep_node(lg, a, facts, m, st); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
     let ghost a2 = *a;
     proof {
         lemma_ext_trans(a1, ac, a2);
@@ -390,7 +395,7 @@ fn out_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m:
             thm_led_out(*z, f as nat, a1, a2, facts@, *m, gs, y, cs@, ty, h);
             lemma_led_like(*z, f as nat, a1.ns@, facts@, *m, *st, *m, gs, h);
         }
-    } else { say(lg, m, st, Sort::Gives); }
+    } else { say(lg, m, st, Sort::Gives); keep_node(lg, a, facts, m, st); }
     ok
 }
 
@@ -420,6 +425,18 @@ fn none_x(a: &mut Arena, facts: &Vec<Fact>, k: usize) -> (r: bool)
                     }
                     return true;
                 }
+            }
+            // or the new fact decides an older one
+            if crate::tv_case::never(a, &pre, x.t, x.v) {
+                proof {
+                    assert forall|q: Rho| !#[trigger] facts_ok(old(a).ns@, q, facts@) by {
+                        if facts_ok(old(a).ns@, q, facts@) {
+                            assert(facts_ok(a.ns@, q, pre@)) by { assert forall|j: int| 0 <= j < pre@.len() implies val(a.ns@, q, (#[trigger] pre@[j]).t) == pre@[j].v by { assert(pre@[j] == facts@[j]); } }
+                            assert(val(a.ns@, q, facts@[i as int].t) == facts@[i as int].v);
+                        }
+                    }
+                }
+                return true;
             }
         }
         pre.push(x);
@@ -799,11 +816,11 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     proof { reveal(z_ok); lemma_like_in(a0.ns@, st, st2); }
     let (ws, die) = match block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => {
         say(lg, m, &st, Sort::Block);
-        if lg.keep { lg.at = Some((Arena { ns: a.ns.clone() }, facts.clone(), st, ms_clone(m, m.pc))); }
+        keep_node(lg, a, facts, m, &st);
         return false;
     } };
     let ghost a1 = *a;
-    if die && (m.pc == OUT || !at_stop(&z.t.dies, m.pc)) { say(lg, m, &st, Sort::Panic); return false; }
+    if die && (m.pc == OUT || !at_stop(&z.t.dies, m.pc)) { say(lg, m, &st, Sort::Panic); keep_node(lg, a, facts, m, &st); return false; }
     proof { if die { assert(crate::ef_die::panics(*z.img, m.pc)) by { reveal(tb_ok); } } }
     let h1 = Went { mir: true, mach: h.mach };
     let ghost gw = ws@;

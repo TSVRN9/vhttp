@@ -1,6 +1,6 @@
 //! **What a call reads, on terms** (docs/x86/calls.md §2.3): its operands one by one (`opers_goes`), its destination (`place_goes`), and both together (`site_goes`).
 #[cfg(verus_keep_ghost)]
-use crate::ef_rvp::pl_fits;
+use crate::ef_rvp::{counted, pl_fits};
 #[cfg(verus_keep_ghost)]
 use crate::ef_begin::MOST;
 use crate::ef_callee::*;
@@ -133,7 +133,7 @@ proof fn lemma_oper_after(w: Side, bd: Body, ds: Seq<Operand>, n: nat, st: SSt, 
 /// What the place `d` comes to from `p`.
 pub open spec fn place_at(w: Side, bd: Body, d: Place, n1: Seq<Node>, f1: Seq<Fact>, st: SSt, pl: SPl, b: Bk, v: Vw, p: Pt, ch1: Ch, o: Result<Pl, Er>) -> bool {
     &&& ch_le(p.ch, ch1) && forall|e: EEnv| #[trigger] under(w, e, ch1) ==> place(w.m, e, bd, p.c.mem, p.c.stk.last(), d) == o
-    &&& match o { Ok(x) => facts_ok(n1, b.q, f1) && mir_ok(n1, st, b, v, Pt { ch: ch1, ..p }) && pl_ok(v, n1, b.q, pl, x) && pl_fits(x), Err(r) => r is Ub }
+    &&& match o { Ok(x) => facts_ok(n1, b.q, f1) && mir_ok(n1, st, b, v, Pt { ch: ch1, ..p }) && pl_ok(v, n1, b.q, pl, x) && pl_fits(x) && counted(w.m, x), Err(r) => r is Ub }
 }
 
 /// **A place on terms** (E3 is to give it).

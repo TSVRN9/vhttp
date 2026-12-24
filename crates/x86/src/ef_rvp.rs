@@ -40,6 +40,9 @@ verus! {
 /// The address and the metadata are numbers of 64 bits.
 pub open spec fn pl_fits(p: Pl) -> bool { p.p.addr <= u64::MAX && (p.meta matches Some(d) ==> d.addr <= u64::MAX) }
 
+/// A length in the metadata is a number, as a typed copy left it.
+pub open spec fn counted(m: MirCrate, p: Pl) -> bool { ctmir::sem_eff_ty::counts(m, p.ty) ==> (p.meta matches Some(d) ==> d.prov is None) }
+
 /// The bytes of a pointer to `p`.
 pub open spec fn addr_bs(p: Pl) -> Seq<AB> { match p.meta { Some(d) => enc_pv(p.p) + enc_pv(d), None => enc_pv(p.p) } }
 

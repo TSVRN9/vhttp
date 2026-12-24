@@ -148,7 +148,7 @@ pub proof fn lemma_norm_ptr(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>)
     lemma_dec_pv(m, w, part(bs, 8, 8));
     if let Some(a) = dec_pv(part(bs, 0, 8)) {
         lemma_cl_ptr(m, w, a, None);
-        if let Some(d) = dec_pv(part(bs, 8, 8)) { lemma_cl_ptr(m, w, a, Some(d)); }
+        if let Some(d) = dec_pv(part(bs, 8, 8)) { lemma_cl_ptr(m, w, a, Some(md_of(m, pointee(m, t)->Some_0, d))); }
     }
 }
 
