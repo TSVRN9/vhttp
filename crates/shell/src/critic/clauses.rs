@@ -729,4 +729,17 @@ pub proof fn lemma_born_after_the_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     }
 }
 
+/// MM-109: a client's first Initial comes a second time, late, when the handshake is over and the Initial keys are gone. A server that
+/// still knows whose it is drops it, and was held to begin a second connection, or send a Retry, for a client that has one.
+pub proof fn lemma_late_first_initial_unowed(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int)
+    requires
+        0 <= j < ls.len(),
+        born(ls[j]) < at && !gone_by(ls[j], at),
+        dcid_of(ev_data(h[at])) == Some(ls[j].odcid),
+    ensures
+        remembered(h, ls, at),
+{
+    assert(alive(h, ls, at).contains(j));
+}
+
 } // verus!

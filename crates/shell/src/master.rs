@@ -351,6 +351,18 @@ pub open spec fn opens_conn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.2
+//# When an Initial packet is sent by a client that has not previously
+//# received an Initial or Retry packet from the server, the client
+//# populates the Destination Connection ID field with an unpredictable
+//# value.
+/// The datagram `h[at]` goes to the ID that the client of a connection still there chose first. An Initial to it is most likely that
+/// client's own, sent again and late: a server that remembers the ID after the Initial keys are gone (`names_first`) begins no second
+/// connection for it, and one that forgot it may.
+pub open spec fn remembered(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    exists|j: int| #[trigger] alive(h, ls, at).contains(j) && dcid_of(ev_data(h[at])) == Some(ls[j].odcid)
+}
+
 /// Some connection, not only the one a reset would end, opened a packet of the datagram `h[at]`.
 pub open spec fn opened_by_one(ls: Seq<Life>, at: int) -> bool {
     exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && (ls[j].acts[i] matches Act::Opened { at: n, .. }
@@ -576,7 +588,8 @@ pub open spec fn retry_made(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
 
 /// Every datagram received was taken up: by the connection it names, by a new one if it opens one and the server has
 /// room (`MAX_CONNS`, `RETRY_THRESHOLD`; RFC 9000 §5.2.2 lets a server refuse) and it does not carry a token of ours that
-/// expired or was another address's (§8.1.2), or by a Retry. A server asked to stop takes no new one.
+/// expired or was another address's (§8.1.2) and is no late one to a connection there (`remembered`), or by a Retry. A server asked
+/// to stop takes no new one.
 pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let from = ev_peer(h[at]);
     ||| exists|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r)
@@ -617,7 +630,7 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
             alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len() && h[at + 1] is Sent
             && stateless_reset(h, cfg, ls, at + 1))
         &&& opens_conn(h, cfg, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
-            && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || stopped(h, at) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
+            && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || stopped(h, at) || remembered(h, ls, at) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
             >= quic::route::MAX_CONNS || alive(h, ls, at).filter(
             |j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a)),
         ).len() >= RETRY_THRESHOLD
