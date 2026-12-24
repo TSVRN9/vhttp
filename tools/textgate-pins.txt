@@ -541,8 +541,12 @@ debug crates/quic/src/send_stream.rs struct Chunk
 attr crates/quic/src/send_stream.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/sent.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/sent.rs struct SentPacket
-attr crates/quic/src/smallq.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq , Clone ) ) ]
-debug crates/quic/src/smallq.rs struct SmallQ
+attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/smallq.rs for SmallQ
+debug crates/quic/src/smallq.rs for SmallQ
 attr crates/quic/src/stream_id.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/stream_id.rs enum StreamKind
 attr crates/quic/src/stream_id.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
