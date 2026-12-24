@@ -47,17 +47,15 @@ pub closed spec fn out_of(q: SpecQuicServer) -> Map<u64, Seq<u8>> {
 }
 
 /// STREAM frame `f` is a piece of `out`, on a request stream or our control stream; only a request stream ends, where what
-/// was written on it does. (What no clause excludes yet is a FIN at offset 0.)
+/// was written on it does.
 pub open spec fn frame_from(out: Map<u64, Seq<u8>>, f: SpecFrame) -> bool {
     f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> {
         &&& stream_id % 4 == 0 || stream_id == 3
         &&& data.len() > 0 || fin
         &&& fin ==> stream_id % 4 == 0
-        &&& offset + data.len() > 0 ==> {
-            &&& out.contains_key(stream_id)
-            &&& is_piece(data, out[stream_id], offset)
-            &&& fin ==> offset + data.len() == out[stream_id].len()
-        }
+        &&& out.contains_key(stream_id)
+        &&& is_piece(data, out[stream_id], offset)
+        &&& fin ==> offset + data.len() == out[stream_id].len()
     }
 }
 
@@ -132,11 +130,9 @@ proof fn lemma_from_grows(a: Map<u64, Seq<u8>>, b: Map<u64, Seq<u8>>, ps: Seq<Sp
         let f = ps[i].frames[j];
         assert(frame_from(a, f));
         if let SpecFrame::Stream { stream_id, offset, data, fin } = f {
-            if offset + data.len() > 0 {
-                let (x, y) = (a[stream_id], b[stream_id]);
-                assert(x =~= y.take(x.len() as int));
-                assert(y.subrange(offset as int, offset + data.len()) =~= x.subrange(offset as int, offset + data.len()));
-            }
+            let (x, y) = (a[stream_id], b[stream_id]);
+            assert(x =~= y.take(x.len() as int));
+            assert(y.subrange(offset as int, offset + data.len()) =~= x.subrange(offset as int, offset + data.len()));
         }
     }
 }

@@ -149,7 +149,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
             && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
-        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && l.out.contains_key(id),
+        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
         Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
             == Some(false),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
@@ -670,6 +670,21 @@ pub open spec fn reads_heard(h: Seq<Ev>, l: Life) -> bool {
         h, l.acts.take(i), id, n, fin))
 }
 
+/// A3: each response written is the one owed to the bytes read before, once, and every STREAM frame sent is a piece of what its stream
+/// holds (`stream_said`), its FIN at the end of that. `act_ok` asks it of each, so a life that is `life_ok` has it (`critic::owed`).
+pub open spec fn replies_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> says_owed(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+pub open spec fn says_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    match x {
+        Act::Reply { id } => id % 4 == 0 && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
+        Act::Sent { ps, .. } => forall|i: int, j: int|
+            0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> stream_said(h, cfg, l, a, #[trigger] ps[i].frames[j]),
+        _ => true,
+    }
+}
+
 /// Every datagram sent has its cause.
 pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
@@ -680,6 +695,7 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && reads_heard(h, ls[j])
+        && replies_owed(h, cfg, ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)

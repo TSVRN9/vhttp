@@ -53,7 +53,7 @@ pub open spec fn bare(g: Seq<Fr>) -> Seq<SpecFrame> {
     g.map_values(|x: Fr| x.f)
 }
 
-proof fn lemma_bare_frames(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_bare_frames(h: Seq<Ev>, a: Seq<Act>)
     ensures
         bare(frames_in(h, a)) == got_frames(raw(h, a), 0),
     decreases a.len(),
@@ -69,7 +69,7 @@ proof fn lemma_bare_frames(h: Seq<Ev>, a: Seq<Act>)
 }
 
 /// The acts name their packets' frames whatever the history is.
-proof fn lemma_raw_frames(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_raw_frames(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>)
     ensures
         got_frames(raw(h, a), 0) == got_frames(raw(h2, a), 0),
     decreases a.len(),
@@ -115,7 +115,7 @@ pub proof fn lemma_told_frames(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, 
     lemma_norm_frames(log);
 }
 
-proof fn lemma_bare_chunks(g: Seq<Fr>, id: u64)
+pub proof fn lemma_bare_chunks(g: Seq<Fr>, id: u64)
     ensures
         stream_chunks(g, id) == chunks_in(bare(g), id),
     decreases g.len(),
@@ -167,7 +167,7 @@ pub open spec fn unsaid(a: Seq<Act>, b: Seq<Act>) -> bool {
     &&& forall|i: int| a.len() <= i < b.len() ==> !is_said(#[trigger] b[i])
 }
 
-proof fn lemma_unsaid_read(a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_unsaid_read(a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         unsaid(a, b),
     ensures
@@ -224,7 +224,7 @@ proof fn lemma_read_push(a: Seq<Act>, x: Act, id: u64)
 
 /// After the reads of the streams below `x`, those are read as HTTP/3 has them.
 #[verifier::spinoff_prover]
-proof fn lemma_reads_to(q: SpecQuicServer, a: Seq<Act>, x: int, id: u64)
+pub proof fn lemma_reads_to(q: SpecQuicServer, a: Seq<Act>, x: int, id: u64)
     requires
         0 <= x <= all_ids(),
     ensures
@@ -774,7 +774,7 @@ pub open spec fn conns_on(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] new.slots.contains_key(c) ==> held(new.slots[c].q) && conn_on(old, u, new, c)
 }
 
-proof fn lemma_conns_at(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_conns_at(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         conns_on(old, u, new),
         new.slots.contains_key(c),
@@ -808,7 +808,7 @@ pub open spec fn acts_before(w: World, j: int) -> Seq<Act> {
 
 /// Life `j`'s acts after a unit: the unit's, then what HTTP/3 of its connection did.
 #[verifier::spinoff_prover]
-proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+pub proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         w2 == acts_next(old, u, new, w),
         world_ok(new, w2),
@@ -843,7 +843,7 @@ proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
 
 /// Life `j` over a unit: `b`, that read and answered nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_life_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int) -> (b: Seq<Act>)
+pub proof fn lemma_life_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int) -> (b: Seq<Act>)
     requires
         stepped(old, u, new),
         worlds_on(old, u, new, w, w2),
@@ -996,7 +996,7 @@ proof fn lemma_slot_after(old: SpecServer, u: Unit, new: SpecServer, w: World, w
 }
 
 /// The streams of slot `c` in a server whose connections' all took their logs.
-proof fn lemma_logged_at(s: SpecServer, c: ConnId)
+pub proof fn lemma_logged_at(s: SpecServer, c: ConnId)
     requires
         slots_logged(s),
         s.slots.contains_key(c),
@@ -1055,7 +1055,7 @@ proof fn lemma_h3_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
 }
 
 /// The slots that lead lives are the connections there are.
-proof fn lemma_who_in(s: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_who_in(s: SpecServer, w: World, c: ConnId)
     requires
         world_ok(s, w),
     ensures
@@ -1065,7 +1065,7 @@ proof fn lemma_who_in(s: SpecServer, w: World, c: ConnId)
     assert(w.who.dom().contains(c) == s.slots.dom().contains(c));
 }
 
-proof fn lemma_who_on(w: World, w2: World, c: ConnId)
+pub proof fn lemma_who_on(w: World, w2: World, c: ConnId)
     requires
         carried(w, w2),
         w2.who.contains_key(c),
@@ -1074,7 +1074,7 @@ proof fn lemma_who_on(w: World, w2: World, c: ConnId)
 {
 }
 
-proof fn lemma_before_well(old: SpecServer, w: World, j: int)
+pub proof fn lemma_before_well(old: SpecServer, w: World, j: int)
     requires
         h3_told(old, w),
         0 <= j,
@@ -1234,7 +1234,7 @@ proof fn lemma_conn_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// What `lemma_h3_unit` takes of a run's step.
 #[verifier::spinoff_prover]
-proof fn lemma_step_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_step_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
