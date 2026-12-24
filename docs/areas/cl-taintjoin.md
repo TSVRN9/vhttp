@@ -5,7 +5,7 @@ structure. Integration's side stands everywhere but in where a secret is kept an
 
 | Secret | Object | Wiped by |
 |---|---|---|
-| key file | its own `Vec`, read by `host::read_key` | `load::pem::forget`, in `host::program` |
+| key file | its own `Vec`, read by `host::read_key` | `load::pem::forget`, in `host::program`; in `host::start` and `host::read_file` when they refuse |
 | ECDHE scalar, PSS salt; at boot the route, Retry and reset keys | `Pool::sec`, filled by `host::draw_secret` | `Pool::wipe`; `Rand`'s `Drop`; `Server::boot` |
 | traffic secrets of a `TlsEvent` | `Traffic`, behind a pointer | `Traffic`'s `Drop` |
 

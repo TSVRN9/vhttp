@@ -27,6 +27,7 @@ use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::mint;
 use loader::load::args::args;
+use loader::load::pem::forget;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::args::{files_of, lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -552,6 +553,9 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
                 assert(h.log().take(l0.len() as int) =~= l0);
                 assert(h.log().skip(l0.len() as int) =~= w);
             }
+            wipe4096(&mut buf);
+            let _ = forget(&mut out);
+            assert(buf@ == zeroed(4096) && out@ == zeroed(joined(c).len()));
             return (Err(Some(n)), Ghost((fd, c)));
         }
         let n = n as usize;
@@ -563,7 +567,7 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
             }
             assert(out@ == joined(c));
             assert(h.log() == l0 + file_calls(path@, fd, c));
-            // the key's octets are in `out` alone (tr-43); every other way out of here ends the process
+            // the key's octets are in `out` alone (tr-43); a refused file leaves none
             wipe4096(&mut buf);
             assert(buf@ == zeroed(4096));
             return (Ok(out), Ghost((fd, c)));
@@ -577,6 +581,9 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
                 assert(h.log().take(l0.len() as int) =~= l0);
                 assert(h.log().skip(l0.len() as int) =~= w);
             }
+            wipe4096(&mut buf);
+            let _ = forget(&mut out);
+            assert(buf@ == zeroed(4096) && out@ == zeroed(joined(c).len()));
             return (Err(None), Ghost((fd, c)));
         }
         let ghost o0 = out@;
@@ -833,7 +840,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
     };
     let ghost l1 = h.log();
     let (key, Ghost(kg)) = read_key(h, &argv[a.key]);
-    let key = match key {
+    let mut key = match key {
         Ok(b) => b,
         Err(r) => {
             proof {
@@ -854,6 +861,8 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
                 lemma_prefix(l0, f, h.log());
                 assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, fd, (0, 0)));
             }
+            let _ = forget(&mut key);
+            assert(key@ == zeroed(joined(kg.1).len()));
             return Err(e);
         },
     };
@@ -868,6 +877,8 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
                 lemma_prefix(l0, f + socket_calls(sock, at), h.log());
                 assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, sock, acts));
             }
+            let _ = forget(&mut key);
+            assert(key@ == zeroed(joined(kg.1).len()));
             return Err(e);
         },
     };
@@ -1526,7 +1537,9 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     let mut cfg: Option<ServerConfig> = None;
     let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), cert.as_slice(), key.as_slice(), true, &mut io, &mut cfg);
     // the key file's octets are done with (tr-43): the configuration has its own key
-    let _ = loader::load::pem::forget(&mut key);
+    let ghost n = key@.len();
+    let _ = forget(&mut key);
+    assert(key@ == zeroed(n));
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());
     let _ = io.t.history();
     match booted {
