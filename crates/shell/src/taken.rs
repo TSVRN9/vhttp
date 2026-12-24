@@ -391,7 +391,8 @@ proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 
 /// The server's history has a run (`server_ok`) in which every datagram received was taken up, or has a stated reason that it was
 /// not (`taken`), every one sent has its cause (`sent_in`), and every connection that ended in silence its ground (`ends_ok`). At
-/// every view a connection's addresses are those of its paths (`slots_on_paths`), so none is held for a datagram that opened nothing.
+/// every view a connection's addresses are those of its paths (`slots_on_paths`), and an open one takes no path for a datagram that opened
+/// nothing (`conn_frames_judged`; quic's `critic::lemma_unopened_path_rejects`).
 pub open spec fn datagrams_ok(h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] server_ok_run(h, cfg, run, units) && {
         &&& forall|i: int| 0 <= i < h.len() ==> #[trigger] taken(h, run, units, i)
