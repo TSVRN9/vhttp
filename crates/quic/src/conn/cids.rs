@@ -1592,7 +1592,10 @@ impl Connection {
             final(self).close_spec() == old(self).close_spec(),
             // RFC 9000 §10: it closes only with no path left to send on.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
-            Connection::n9_kept(*old(self), *final(self)),
+            // §17.4: a new active CID draws the spin bit afresh; the rest is kept.
+            final(self).spin == old(self).spin || final(self).spin == rand_spin(rand@),
+            Connection::n9_kept(Connection { spin: final(self).spin, ..*old(self) }, *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),

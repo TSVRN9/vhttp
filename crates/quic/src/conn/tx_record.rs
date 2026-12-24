@@ -487,7 +487,7 @@ impl Connection {
         ensures
             self.built_ok(o, s),
     {
-        assert(self.tx_open() == c.tx_open()) by {
+        assert(self.tx_open() == c.tx_open() && self.spin == c.spin) by {
             reveal(Connection::tx_frame);
         }
         Connection::lemma_tx_levels(c, *self);

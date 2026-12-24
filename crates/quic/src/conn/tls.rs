@@ -750,6 +750,8 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
+            // §17.4: the spin bit is kept or drawn.
+            conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;

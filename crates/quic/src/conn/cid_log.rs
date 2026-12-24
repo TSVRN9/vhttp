@@ -50,6 +50,21 @@ pub open spec fn packet_drawn(g: Seq<Seq<u8>>, p: SpecOutPacket) -> bool {
     &&& frames_drawn(g, p.frames)
 }
 
+/// The spin bit `rand` draws.
+pub open spec fn rand_spin(rand: Seq<u8>) -> bool {
+    rand[128] & 1 == 1
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# An
+//# endpoint that does not support this feature MUST disable it, as
+//# defined below.
+/// The spin bit a step leaves is the one before it or the op's own draw `b`, never the peer's: what §17.4 lets an
+/// endpoint that disables the feature send. A 1-RTT packet carries it (`dcid_unshared`).
+pub open spec fn conn_spin_by(o: SpecConn, n: SpecConn, b: bool) -> bool {
+    n.paths.spin == o.paths.spin || n.paths.spin == b
+}
+
 /// `i1` extends `i0` by CIDs of `ks` only.
 pub open spec fn issued_from(i0: Seq<Seq<u8>>, i1: Seq<Seq<u8>>, ks: Seq<Seq<u8>>) -> bool {
     &&& i0.len() <= i1.len()
@@ -664,13 +679,15 @@ impl Connection {
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
+        &&& c.spin == o.spin
         &&& chals_same(o.paths, c.paths)
         &&& c.chal_used == o.chal_used
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
     }
 
-    /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled.
+    /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled; the spin bit is
+    /// kept or drawn.
     pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
         &&& issued_from(o.issued_g@, c.issued_g@, rand_cids(rand))
         &&& chals_same(o.paths, c.paths) && c.chal_used == o.chal_used || chals_from(o.paths, c.paths, rand, o.chal_used as int, c.chal_used as int)
@@ -679,6 +696,7 @@ impl Connection {
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
+        &&& c.spin == o.spin || c.spin == rand_spin(rand)
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
     }
@@ -766,6 +784,7 @@ impl Connection {
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
             conn_chals_drawn(c0.view_spec(), c1.view_spec(), rand),
+            conn_spin_by(c0.view_spec(), c1.view_spec(), rand_spin(rand)),
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();

@@ -1104,6 +1104,8 @@ impl Connection {
             // N7 (COORD-R3): at most the datagram's path added.
             conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
             conn_chals_drawn(old(self).view_spec(), final(self).view_spec(), rand@),
+            // §17.4: the spin bit is kept or drawn.
+            conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
             // RFC 9000 §9.3, §9.3.3: a move leaves both paths asked.
             crate::api_spec::conn_paths::conn_moved_asked(old(self).view_spec(), final(self).view_spec()),
             // RFC 9001 §4.9: a Handshake packet is processed only if the datagram has one.
@@ -1160,6 +1162,7 @@ impl Connection {
             conn_rec_kept(o.view_spec(), c.view_spec()),
             conn_issued_by(o.view_spec(), c.view_spec(), rand_cids(rand)),
             conn_chals_drawn(o.view_spec(), c.view_spec(), rand),
+            conn_spin_by(o.view_spec(), c.view_spec(), rand_spin(rand)),
     {
         Connection::lemma_conn_rx(o, c, src);
         Connection::lemma_conn_rx_ended(o, c);

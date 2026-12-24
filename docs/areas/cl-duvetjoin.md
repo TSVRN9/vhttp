@@ -17,14 +17,15 @@ merge would have given one commit that does not build until the end.)
 | - the client's CONNECTION_CLOSE leaves the connection Draining (§10.2.2) | carry | `conn_ends_last` **(to do)** |
 | - challenge echoed, path validated by its response only (§8.2.2, §8.2.3) | integration's | `paths_heard`, `validated_by` (`path_heard.rs`, `path_run.rs`) |
 | `conn_chals_by`, `Paths::drawn_spec` (challenge data drawn, §8.2.1) | integration's | `conn_chals_drawn`, `n9_from`: also which slice of the draw |
-| `conn_spin_by` (spin bit, §17.4) | carry | a conjunct of `n9_from` and of the steps **(to do)** |
+| `conn_spin_by` (spin bit, §17.4) | carried | a conjunct of `n9_from` (kept by `n9_marks`), of `conn_step_on_datagram` and `conn_step_on_handshake_complete`; the timer and the poll keep the bit (their frames); each 1-RTT packet carries it (`v_dcid_unshared`) |
 | `sends_bounded` (§8.1 over the log) | integration's | the paths' histories: `path_ran`, `paths_sent` |
 | `pns_once` (§12.3 over the log) | integration's | `pns_ok` in `conn_inv` |
 | `grants.rs`, `wf_grants`, `conn_credit_kept` (limits are the folds of the credit frames) | carry | new **(to do)** |
 | `sent_within`, `credit_ok` (§4.1, §4.6 over the run, when each datagram was sent) | carry | new **(to do)** |
 | `resets_exact`, `unblocked` (§3.3, §4.5, §13.3, §19.4) | carry | new **(to do)** |
 | `acks_known`, `acks_after`, `conn_got_in` (§13.1, §13.2.5, §5.1.2) | carry | new. `conn_got_in` follows from `packet_runs` (`grew_by`), so `rx.rs` needs no clause of its own **(to do)** |
-| `acks_told` (§13.2.1), `within_limits` (§4.1), first DCID in `v_transmit_ok` (§7.2) | carry | new **(to do)** |
+| `acks_told` (§13.2.1), `within_limits` (§4.1) | carry | new **(to do)** |
+| first DCID (§7.2) | carried | `v_dcid_unshared`: an Initial or Handshake packet goes to the client's first Source Connection ID. Its own source ID is integration's `packet_drawn` |
 | `solicited` (RFC 8446 §4.2) | integration's | `theorem_run_rfc8446` |
 | TLS's transport parameters at accept | integration's | `lemma_out_wf`, `QuicServerApi::lemma_wf` |
 | the wildcard address refused at boot | integration's | the source address is the path's (`route::Addr::local`) |

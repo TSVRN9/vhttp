@@ -71,6 +71,7 @@ impl Connection {
         &&& p.kind == k
         &&& p.pn == self.sent(k).next_pn_spec()
         &&& p.dcid == self.space_dcid(k)
+        &&& k is OneRtt ==> p.spin == self.spin
         &&& packet_drawn(self.issued_g@, p)
         &&& k is OneRtt || p.scid == self.issued_g@[0]
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())

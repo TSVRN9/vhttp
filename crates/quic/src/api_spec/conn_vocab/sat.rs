@@ -1866,6 +1866,7 @@ proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
     assert(conn_tx_ended(o, n)) by {
         super::unfold::lemma_unfold_v_phase_spec(n);
     }
+    assert(n.hs.ids@.client_scid =~= Seq::<u8>::empty());
     lemma_sat_send_step(o, n);
 }
 
@@ -1874,6 +1875,7 @@ proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
 proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
     requires
         n.v_done_state() == o.v_done_state(),
+        n.hs.ids@.client_scid == Seq::<u8>::empty(),
         o.paths.paths.has(0),
         !o.paths.paths.path(0).mtu_failed,
         o.lc.lc.phase_spec() is Open,
@@ -1930,6 +1932,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         conn_paths_sent(o, n, Some(sat_ping())),
         conn_paths_kept(o, n),
         conn_tx_ended(o, n),
+        n.hs.ids@.client_scid == Seq::<u8>::empty(),
         o.paths.paths.has(0),
         !o.paths.paths.path(0).mtu_failed,
         o.lc.lc.phase_spec() is Open,

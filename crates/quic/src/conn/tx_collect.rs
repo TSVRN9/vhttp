@@ -108,6 +108,7 @@ impl Connection {
         &&& self.tls_left == o.tls_left
         &&& self.hs_path == o.hs_path
         &&& self.ids == o.ids
+        &&& self.spin == o.spin
         &&& self.local_tp == o.local_tp
         &&& self.peer_tp == o.peer_tp
         &&& self.paths == o.paths
@@ -141,6 +142,7 @@ impl Connection {
         &&& p.kind == k
         &&& p.pn == self.sent(k).next_pn_spec()
         &&& p.dcid == self.space_dcid(k)
+        &&& k is OneRtt ==> p.spin == self.spin
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
         &&& ack_ok(p.frames, self.recv(k))
@@ -828,6 +830,7 @@ impl Connection {
             p@.dcid == self.space_dcid(k),
             p@.frames == frames_view(fs@),
             p@.kind is OneRtt || p@.scid == self.issued_g@[0],
+            k is OneRtt ==> p@.spin == self.spin,
             out_packet_wf(p@, self.sent(k).largest_acked_spec()),
             out_packet_len(p@) <= room + self.header_bytes_spec(k) + p@.pn_len + AEAD_TAG_LEN + 3,
             // An ACK alone spans the sample (RFC 9001 §5.4.2) unpadded, so it stays out of flight (RFC 9002 §2).

@@ -561,11 +561,13 @@ pub proof fn lemma_unfold_v_dcid_held(this: SpecConn, q: PathId, c: Seq<u8>)
 pub proof fn lemma_unfold_v_dcid_unshared(this: SpecConn, d: SpecOutDatagram)
     ensures
         this.v_dcid_unshared(d) == ({
-            forall|i: int|
+            &&& forall|i: int|
                 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> this.v_dcid_held(
                     d.path,
                     d.packets[i].dcid,
-                )
+                ) && d.packets[i].spin == this.paths.spin
+            &&& forall|i: int|
+                0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid == this.hs.ids@.client_scid
         }),
 {
 }

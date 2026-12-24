@@ -2062,6 +2062,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_rx_ended(old.view_spec(), new.view_spec()),
         conn_paths_within(old.view_spec(), new.view_spec(), path),
         conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
+        conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
         conn_moved_asked(old.view_spec(), new.view_spec()),
         crate::api_spec::crypto_log::hs_moved_by(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@)),
         crate::conn::conn_close_refused(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@), crate::conn::error_code_v(crate::protect::error_view(error))),
@@ -2102,6 +2103,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_ld_completed(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),

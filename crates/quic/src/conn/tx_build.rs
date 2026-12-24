@@ -514,6 +514,7 @@ impl Connection {
             p@.kind is OneRtt,
             p@.pn == self.sent(PacketKind::OneRtt).next_pn_spec(),
             Some(p@.dcid) == self.paths.path(q).dcid,
+            p@.spin == self.spin,
             p@.frames == frames_view(fs@),
             p@.pn_len == pn_len,
             p@.padding == 0,
@@ -633,6 +634,7 @@ impl Connection {
             self.paths.path(q).responses.len() == 0,
             self.paths.path(q).responses_taken == o.paths.path(q).responses_taken + o.paths.path(q).responses,
             self.dcid_held(q, w.dcid),
+            w.spin == self.spin,
         ensures
             only_path_frames(d),
             o.challenges_recorded(d),
@@ -664,7 +666,7 @@ impl Connection {
             assert forall|i: int| 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt implies self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) by {
+            ) && d.packets[i].spin == self.spin by {
                 assert(d.packets[i] == w);
             }
         }
@@ -736,6 +738,7 @@ impl Connection {
             s1.paths.path(d.path).responses_taken == s0.paths.path(d.path).responses_taken + s0.paths.path(d.path).responses,
             self.paths_charged(s1, d.path, out_datagram_len(d)),
             Some(w.dcid) == s1.paths.path(d.path).dcid,
+            w.spin == self.spin,
             d.packets == seq![w],
             w.kind is OneRtt,
             w.pn == s0.sent(PacketKind::OneRtt).next_pn_spec(),
@@ -1014,6 +1017,9 @@ impl Connection {
         }
         self.send_path_packet(&d, now, Tracked(bud));
         proof {
+            assert(self.spin == s0.spin) by {
+                reveal(Connection::tx_frame);
+            }
             Connection::lemma_tx_frame_trans(s0, s1, *self);
             assert(s1.poll_left() == s0.poll_left());
             self.lemma_tx_trans(s1, s0, now);
@@ -2285,6 +2291,9 @@ impl Connection {
             self.lemma_only_logged(c);
             Connection::lemma_tx_levels(c, *self);
             Connection::lemma_tx_levels(s00, *self);
+            assert(self.ids == c.ids && self.spin == c.spin) by {
+                reveal(Connection::tx_frame);
+            }
             self.lemma_built_sent(c, o, d@);
             c.lemma_built_plain(o, d@.packets);
             crate::api_spec::path_heard::lemma_sent_plain(c.paths, self.paths, d@, now);
