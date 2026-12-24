@@ -303,11 +303,37 @@ pub proof fn lemma_rx_run_dgram(
         c.v_phase_spec() is Open ==> c.v_dgram_took(o, path, ps, took),
         conn_rx_run(o, c, taken_frames(ps, took)),
 {
+    let took = if c.v_phase_spec() is Open {
+        choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c.v_dgram_took(o, path, ps, took)
+    } else {
+        Seq::new(ps.len(), |i: int| false)
+    };
+    lemma_rx_run_took(o, c, path, len, ps, error, now, rand, took);
+    took
+}
+
+/// The same of the packets processed as a caller names them.
+pub proof fn lemma_rx_run_took(
+    o: SpecConn,
+    c: SpecConn,
+    path: PathId,
+    len: usize,
+    ps: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+    took: Seq<bool>,
+)
+    requires
+        conn_step_on_datagram(o, c, path, len, ps, error, now, rand),
+        c.v_phase_spec() is Open ==> c.v_dgram_took(o, path, ps, took),
+    ensures
+        conn_rx_run(o, c, taken_frames(ps, took)),
+{
     reveal(conn_rx_run);
     reveal(peer_step);
     reveal(rx_took);
     if c.v_phase_spec() is Open {
-        let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c.v_dgram_took(o, path, ps, took);
         lemma_unfold_v_dgram_took(c, o, path, ps, took);
         let fs = taken_frames(ps, took);
         let n = ev_pushed(o.streams.events, c.streams.events);
@@ -329,9 +355,6 @@ pub proof fn lemma_rx_run_dgram(
             }
             lemma_read_pushed(o, c, n, x);
         }
-        took
-    } else {
-        Seq::new(ps.len(), |i: int| false)
     }
 }
 

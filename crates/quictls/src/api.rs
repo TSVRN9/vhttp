@@ -936,6 +936,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
+        // nor a frame for a stream
+        quic::api_spec::conn_rx::conn_rx_run(c0, c1, Seq::empty()),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
         // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
         !h3s_can_start(c1),
@@ -1205,6 +1207,9 @@ pub proof fn sat_QuicServerApi(
     sat_qs_accept(d, path, now, rnd, tp);
     assert(!(cr.v_phase_spec() is Open)) by {
         reveal(pipe_receive_step);
+    }
+    assert(quic::api_spec::conn_rx::conn_rx_run(c, cr, Seq::empty())) by {
+        reveal(quic::api_spec::conn_rx::conn_rx_run);
     }
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);

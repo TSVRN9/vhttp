@@ -114,7 +114,7 @@ pub proof fn lemma_reads_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<Ap
 }
 
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
-proof fn lemma_reads_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+pub proof fn lemma_reads_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
     ensures
@@ -197,7 +197,7 @@ proof fn lemma_reads_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// A feed of TLS takes no frame (`v_fed_kept`).
-proof fn lemma_reads_feed(o: SpecConn, n: SpecConn)
+pub proof fn lemma_reads_feed(o: SpecConn, n: SpecConn)
     requires
         v_fed_kept(n, o),
     ensures
