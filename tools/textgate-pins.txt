@@ -655,6 +655,7 @@ mod crates/shell/src/critic/mod.rs pub account ;
 mod crates/shell/src/critic/mod.rs pub acks ;
 mod crates/shell/src/critic/mod.rs pub acts ;
 mod crates/shell/src/critic/mod.rs pub alert ;
+mod crates/shell/src/critic/mod.rs pub amp ;
 mod crates/shell/src/critic/mod.rs pub busy ;
 mod crates/shell/src/critic/mod.rs pub caused ;
 mod crates/shell/src/critic/mod.rs pub clauses ;
@@ -694,6 +695,8 @@ mod crates/shell/src/critic/mod.rs pub silent ;
 mod crates/shell/src/critic/mod.rs pub stuck ;
 mod crates/shell/src/critic/mod.rs pub timers ;
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+mod crates/shell/src/lib.rs pub amps ;
+mod crates/shell/src/lib.rs pub attributed ;
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub came ;
 mod crates/shell/src/lib.rs pub challenged ;
