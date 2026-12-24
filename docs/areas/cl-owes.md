@@ -15,9 +15,10 @@
 | STREAM bytes, lost ranges, a lone FIN | `v_streams_out`: `Streams::tx_clear` | `v_stream_fits`: as above, the window, the burst limit, a record slot; and for new bytes the client's credit and row `mm-stream-held` |
 | RESET_STREAM, STOP_SENDING, MAX_DATA, MAX_STREAM_DATA, MAX_STREAMS | the same | `v_stream_fits` |
 | HANDSHAKE_DONE | `v_streams_out`: `v_owed_clear` | the same |
-| NEW_CONNECTION_ID, RETIRE_CONNECTION_ID | `v_owed_clear`: `cids_clear` (new here) | the same |
+| NEW_CONNECTION_ID, RETIRE_CONNECTION_ID | `v_owed_clear`: `cids_clear` (new here): none left in the queue. That what left the queue was sent is not said (row `dq-ctrl-out`) | the same, and the handshake not complete |
 | CRYPTO | `v_crypto_out` | `v_crypto_fits` |
 | PATH_CHALLENGE, PATH_RESPONSE | `v_paths_out` | `v_path_fits` |
+| CONNECTION_CLOSE | none: `owes_none` is of Open connections alone | nothing says that a Closing connection's close goes out (row `dq-close-sent`) |
 | ACK | by time: `v_acks_later`, `v_ack_term` | `v_ack_fits`: §8.1's budget, a failed path |
 
 What a retirement names: a RETIRE_CONNECTION_ID is for no ID that is active, and its packet goes to one that is (RFC 9000 §19.16; `may_retire`, `retires_other`). It rests on a new fact of `PeerCids::wf` (`ev_past`): an ID
@@ -37,9 +38,9 @@ wait that could block began with no acknowledgement due at the server's clock (`
 
 ## Found in `master.rs`
 
-- **MM-94, fixed**: `due_at` asked for an acknowledgement though §8.1's limit leaves no room for it. `ack_room`; docs/rca/2026-12-24-ack-past-amplification.md.
-- **MM-95, open** (row `mm-stream-held`): `Duty::Stream` wants every byte the credit lets go at once; ours holds new bytes back while four short pieces are unacknowledged.
-- **MM-96, open** (row `mm-held-records`): `may_go` does not know a full record table or a path that failed its 1200 bytes.
+- **MM-100, fixed**: `due_at` asked for an acknowledgement though §8.1's limit leaves no room for it. `ack_room`: an ACK of the runs of numbers opened does not fit; docs/rca/2026-12-24-ack-past-amplification.md.
+- **MM-101, open** (row `mm-stream-held`): `Duty::Stream` wants every byte the credit lets go at once; ours holds new bytes back while four short pieces are unacknowledged.
+- **MM-102, open** (row `mm-held-records`): `may_go` does not know a full record table or a path that failed its 1200 bytes.
 
 ## Found in quic's spec
 

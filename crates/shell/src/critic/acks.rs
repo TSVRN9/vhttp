@@ -117,13 +117,13 @@ pub proof fn lemma_acks_without_end_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     }
 }
 
-/// MM-94 (fixed), which was too strict: the client came from an address not validated yet and sent little, and the server spent three
+/// MM-100 (fixed), which was too strict: the client came from an address not validated yet and sent little, and the server spent three
 /// times that on its challenge. The acknowledgement of what came may not go (RFC 9000 §8), so no wait is too long for its sake.
 pub proof fn lemma_ack_no_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
     requires
         !ending(h, cfg, l, a),
         !validated(h, a, current_path(h, cfg, l, a)),
-        3 * bytes_from(h, cfg, l, h.len(), current_path(h, cfg, l, a)) < bytes_to(h, a, current_path(h, cfg, l, a)) + ACK_DATAGRAM,
+        3 * bytes_from(h, cfg, l, h.len(), current_path(h, cfg, l, a)) < bytes_to(h, a, current_path(h, cfg, l, a)) + ack_datagram(1),
         due_at(h, cfg, l, a, t),
     ensures
         lost_at(h, cfg, l, a, t) || idle_at(h, cfg, l, a, true) == Some(t) || exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && may_go(
@@ -134,13 +134,28 @@ pub proof fn lemma_ack_no_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         ),
 {
     reveal(ack_room);
+    assert forall|k: PacketKind| !#[trigger] ack_room(h, cfg, l, a, k) by {
+        assert(run_starts(a, k, Seq::<u64>::empty()));
+    }
+}
+
+/// And no wider than that: the client's packets came with no gap, so an ACK of them has one range and 87 bytes carry it. With so many left
+/// by the limit there is room, though a longer ACK would not go.
+pub proof fn lemma_ack_short_has_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        bytes_to(h, a, current_path(h, cfg, l, a)) + 87 <= 3 * bytes_from(h, cfg, l, h.len(), current_path(h, cfg, l, a)),
+        forall|s: Seq<u64>| #[trigger] run_starts(a, k, s) ==> s.len() <= 1,
+    ensures
+        ack_room(h, cfg, l, a, k),
+{
+    reveal(ack_room);
 }
 
 /// With room for it, a server that sleeps past our max_ack_delay after an ack-eliciting packet, not yet acknowledged, is refused (§13.2.1).
 pub proof fn lemma_ack_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
         !ending(h, cfg, l, a) && !mute(h, cfg, l, a),
-        ack_room(h, cfg, l, a),
+        ack_room(h, cfg, l, a, PacketKind::OneRtt),
         0 <= i < a.len(),
         unacked(h, cfg, l, a, i),
         a[i]->Opened_p.kind is OneRtt,
