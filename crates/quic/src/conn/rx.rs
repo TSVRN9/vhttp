@@ -2722,8 +2722,8 @@ impl Connection {
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, *self, g, 0);
             Connection::lemma_dgram_frame_trans(*old(self), s1, *self);
             assert forall|j: PacketKind| #[trigger] s1.recv(j) == old(self).recv(j) by {}
-            assert(Connection::recv_moved(*old(self), *self, k, pn, eliciting)) by { reveal(Connection::recv_moved); }
             assert(self.odcid_spec() == s1.odcid_spec()) by { reveal(Connection::dgram_frame); }
+            assert(Connection::recv_moved(*old(self), *self, k, pn, eliciting)) by { reveal(Connection::recv_moved); }
             assert(!old(self).recv(k).received_pns().contains(pn)) by {
                 old(self).recv(k).lemma_wf();
                 reveal(parts::wf_parts);

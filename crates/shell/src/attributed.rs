@@ -1,7 +1,7 @@
 //! Every datagram the server took for a connection is attributed to its life by the ID it names (`master::came_for`): the table leads to
 //! a connection by its own IDs only (`theorem::names_own`), and those are the ones drawn for the life, `l.ids`, and the client's first.
 //! So the anti-amplification limit, which quic keeps by what each path received and `amps.rs` lifts to the datagrams of a life, holds
-//! by what the history says came for it (`master::amp_kept`). docs/areas/cl-recov2.md.
+//! by what the history says came for it (`master::amp_kept`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

@@ -29,7 +29,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md) |
 | `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
 
-Thirteen are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4, B5, B7 to B10, C, D and E5.
+Eighteen are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 

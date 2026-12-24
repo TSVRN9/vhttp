@@ -8,6 +8,8 @@ use crate::strip::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::{initial_of, rfc_retry_packet};
 use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -614,6 +616,31 @@ proof fn lemma_blind_names(h: Seq<Ev>, l: Life, m: Life, at: int, c: Seq<u8>)
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_blind_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        same_lives(ls, ms),
+        forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
+        stateless_reset(h, cfg, ls, at),
+    ensures
+        stateless_reset(h, cfg, ms, at),
+{
+    reveal(same_lives);
+    assert forall|j: int| #![trigger ms[j]] alive(h, ms, at - 1).contains(j) implies !issued_to(
+        h,
+        acts_before(ms[j], at - 1),
+        quic::stateless::rfc_reset_dcid(ev_data(h[at - 1]))->Some_0,
+    ) by {
+        assert(same_life(ls[j], ms[j]));
+        lemma_blind_ends(h, ls[j], ms[j]);
+        assert(ls[j].acts.len() > 0) by {
+            assert(life_timed(h, ls[j]));
+        }
+        assert(alive(h, ls, at - 1).contains(j));
+        lemma_blind_acts_before(h, ls[j], ms[j], at - 1, quic::stateless::rfc_reset_dcid(ev_data(h[at - 1]))->Some_0);
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_blind_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         same_lives(ls, ms),
@@ -633,18 +660,365 @@ proof fn lemma_blind_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Li
             }
         }
     } else if stateless_reset(h, cfg, ls, at) {
-        assert forall|j: int| #![trigger ms[j]] alive(h, ms, at - 1).contains(j) implies !issued_to(
-            h,
-            acts_before(ms[j], at - 1),
-            quic::stateless::rfc_reset_dcid(ev_data(h[at - 1]))->Some_0,
-        ) by {
-            assert(same_life(ls[j], ms[j]));
-            lemma_blind_ends(h, ls[j], ms[j]);
-            assert(ls[j].acts.len() > 0) by {
-                assert(life_timed(h, ls[j]));
+        lemma_blind_reset(h, cfg, ls, ms, at);
+    }
+}
+
+/// Whether a Handshake packet was opened.
+proof fn lemma_blind_discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        strip(a) == strip(b),
+        discarded(h, cfg, l, a, PacketKind::Initial),
+    ensures
+        discarded(h, cfg, m, b, PacketKind::Initial),
+{
+    let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
+    let n = lemma_place(b, a, i);
+    assert(b[n] is Opened);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_close(l: Life, m: Life)
+    requires
+        same_life(l, m),
+        close_last(l),
+    ensures
+        close_last(m),
+{
+    reveal(same_life);
+    assert forall|i: int, j: int| #![trigger m.acts[i], m.acts[j]]
+        0 <= i < j < m.acts.len() && m.acts[i] is Sent && m.acts[j] is Sent && has_close(m.acts[i]->Sent_ps) implies close_again(
+        m.acts[i]->Sent_ps,
+        m.acts[j]->Sent_ps,
+    ) by {
+        let n = lemma_place(l.acts, m.acts, i);
+        let k = lemma_place(l.acts, m.acts, j);
+        lemma_place_order(l.acts, m.acts, i, j, n, k);
+        assert(l.acts[n] == m.acts[i] && l.acts[k] == m.acts[j]);
+    }
+}
+
+/// An ID in use of `m` is one of `l`.
+proof fn lemma_blind_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, c: Seq<u8>)
+    requires
+        same_life(l, m),
+        in_use(h, cfg, m, m.acts, c),
+    ensures
+        in_use(h, cfg, l, l.acts, c),
+{
+    reveal(same_life);
+    if given_in_use(h, m.acts, c) {
+        lemma_blind_given_use(h, m.acts, l.acts, c);
+    } else if discarded(h, cfg, l, l.acts, PacketKind::Initial) {
+        lemma_blind_discarded(h, cfg, l, m, l.acts, m.acts);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_apart(h: Seq<Ev>, cfg: SpecConfig, l: Life, l2: Life, m: Life, m2: Life)
+    requires
+        same_life(l, m),
+        same_life(l2, m2),
+        l.acts.len() > 0 && l2.acts.len() > 0 && m.acts.len() > 0 && m2.acts.len() > 0,
+        ids_apart(h, cfg, l, l2),
+    ensures
+        ids_apart(h, cfg, m, m2),
+{
+    if !(m.acts.last() is Gone) && !(m2.acts.last() is Gone) {
+        assert(!(l.acts.last() is Gone) && !(l2.acts.last() is Gone)) by {
+            reveal(same_life);
+        }
+        assert forall|c: Seq<u8>| #[trigger] in_use(h, cfg, m, m.acts, c) implies !in_use(h, cfg, m2, m2.acts, c) by {
+            lemma_blind_in_use(h, cfg, l, m, c);
+            if in_use(h, cfg, m2, m2.acts, c) {
+                lemma_blind_in_use(h, cfg, l2, m2, c);
             }
-            assert(alive(h, ls, at - 1).contains(j));
-            lemma_blind_acts_before(h, ls[j], ms[j], at - 1, quic::stateless::rfc_reset_dcid(ev_data(h[at - 1]))->Some_0);
+        }
+    }
+}
+
+proof fn lemma_blind_names_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, c: Seq<u8>)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        names_first(h, cfg, m, at, c),
+    ensures
+        names_first(h, cfg, l, at, c),
+{
+    lemma_blind_ends(h, l, m);
+    assert(l.odcid == m.odcid) by {
+        reveal(same_life);
+    }
+    let t = tick_of(h, at);
+    lemma_blind_until(l, m, t);
+    if until_tick(m, t) is Some {
+        lemma_until_value(h, l, m, t);
+        let (a, b) = (until_tick(l, t)->0, until_tick(m, t)->0);
+        if discarded(h, cfg, l, a, PacketKind::Initial) {
+            lemma_blind_discarded(h, cfg, l, m, a, b);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        same_lives(ls, ms),
+        forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]),
+        retry_first(h, cfg, ls, at),
+    ensures
+        retry_first(h, cfg, ms, at),
+{
+    hide(life_timed);
+    lemma_blind_by_life(ls, ms, at);
+    reveal(same_lives);
+    if sent_by_life(ls, at) || versions_told(h, at) {
+    } else if stateless_reset(h, cfg, ls, at) {
+        lemma_blind_reset(h, cfg, ls, ms, at);
+    } else {
+        assert forall|j: int| 0 <= j < ms.len() implies !names_first(h, cfg, #[trigger] ms[j], at - 1, dcid_retried(h, at)) by {
+            assert(same_life(ls[j], ms[j]) && life_timed(h, ls[j]));
+            if names_first(h, cfg, ms[j], at - 1, dcid_retried(h, at)) {
+                lemma_blind_names_first(h, cfg, ls[j], ms[j], at - 1, dcid_retried(h, at));
+            }
+        }
+        lemma_blind_retry_apart(h, cfg, ls, ms, at);
+    }
+}
+
+proof fn lemma_blind_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, c: Seq<u8>)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        names(h, cfg, m, at, c),
+    ensures
+        names(h, cfg, l, at, c),
+{
+    if names_first(h, cfg, m, at, c) {
+        lemma_blind_names_first(h, cfg, l, m, at, c);
+    } else {
+        lemma_blind_names(h, l, m, at, c);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        same_lives(ls, ms),
+        forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]),
+        retry_apart(h, cfg, ls, at),
+    ensures
+        retry_apart(h, cfg, ms, at),
+{
+    hide(names);
+    reveal(same_lives);
+    let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
+    assert forall|c: Seq<u8>, t: Seq<u8>, j: int| #![trigger rfc_retry_packet(scid, c, t, dcid), ms[j]]
+        c.len() <= 20 && ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid) && 0 <= j < ms.len() implies !names(h, cfg, ms[j], at - 1, c) by {
+        assert(same_life(ls[j], ms[j]) && life_timed(h, ls[j]));
+        assert(!names(h, cfg, ls[j], at - 1, c));
+        if names(h, cfg, ms[j], at - 1, c) {
+            lemma_blind_named(h, cfg, ls[j], ms[j], at - 1, c);
+        }
+    }
+}
+
+// B6.
+
+proof fn lemma_blind_to(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    ensures
+        bytes_to(h, strip(a), to) == bytes_to(h, a, to),
+        since_drop(strip(a), to) == strip(since_drop(a, to)),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = strip(a.drop_last());
+        lemma_blind_to(h, a.drop_last(), to);
+        assert(b.push(blank(a.last())).drop_last() =~= b);
+        let s = since_drop(a.drop_last(), to);
+        assert(s.push(a.last()).drop_last() =~= s);
+    }
+}
+
+/// The frames received, whenever they came.
+spec fn came_in(a: Seq<Act>) -> Seq<SpecFrame>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        Seq::empty()
+    } else {
+        came_in(a.drop_last()) + match a.last() {
+            Act::Opened { p, .. } => p.frames,
+            _ => Seq::empty(),
+        }
+    }
+}
+
+proof fn lemma_came_in(h: Seq<Ev>, a: Seq<Act>)
+    ensures
+        came_in(a).len() == frames_in(h, a).len(),
+        forall|i: int| 0 <= i < came_in(a).len() ==> (#[trigger] frames_in(h, a)[i]).f == came_in(a)[i],
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_came_in(h, a.drop_last());
+    }
+}
+
+proof fn lemma_came_strip(a: Seq<Act>)
+    ensures
+        came_in(strip(a)) == came_in(a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = strip(a.drop_last());
+        lemma_came_strip(a.drop_last());
+        assert(b.push(blank(a.last())).drop_last() =~= b);
+        assert(came_in(a.drop_last()) + Seq::<SpecFrame>::empty() =~= came_in(a.drop_last()));
+    }
+}
+
+/// An address validated by `a` is by `b`.
+#[verifier::spinoff_prover]
+proof fn lemma_blind_valid(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
+    requires
+        strip(a) == strip(b),
+        validated(h, a, to),
+    ensures
+        validated(h, b, to),
+{
+    if exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to) {
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
+        let n = lemma_place(b, a, i);
+        assert(b[n] is Opened);
+    } else {
+        let (s, t) = (since_drop(a, to), since_drop(b, to));
+        lemma_blind_to(h, a, to);
+        lemma_blind_to(h, b, to);
+        lemma_blind_out(h, s);
+        lemma_blind_out(h, t);
+        lemma_came_strip(s);
+        lemma_came_strip(t);
+        lemma_came_in(h, s);
+        lemma_came_in(h, t);
+        let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, s)[i], frames_in(h, s)[j]]
+            0 <= i < frames_out(h, s).len() && 0 <= j < frames_in(h, s).len() && frames_out(h, s)[i].peer == to && (frames_out(h, s)[i].f matches
+                SpecFrame::PathChallenge(x) && frames_in(h, s)[j].f == SpecFrame::PathResponse(x));
+        assert(frames_out(h, t)[i] == frames_out(h, s)[i]);
+        assert(frames_in(h, t)[j].f == frames_in(h, s)[j].f);
+    }
+}
+
+/// No packet opened after a Handshake packet.
+proof fn lemma_blind_hs_ends(a: Seq<Act>, b: Seq<Act>)
+    requires
+        strip(a) == strip(b),
+        hs_ends(a),
+    ensures
+        hs_ends(b),
+{
+    assert forall|i: int, j: int| 0 <= i < j < b.len() && ((#[trigger] b[i]) matches Act::Opened { p, .. } && p.kind is Handshake) implies !((
+    #[trigger] b[j]) is Opened) by {
+        if b[j] is Opened {
+            let n = lemma_place(a, b, i);
+            let k = lemma_place(a, b, j);
+            lemma_place_order(a, b, i, j, n, k);
+            assert(a[n] is Opened && a[k] is Opened);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_came(h: Seq<Ev>, l: Life, m: Life, at: int)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        came_for(h, l, at),
+    ensures
+        came_for(h, m, at),
+{
+    lemma_blind_ends(h, l, m);
+    assert(l.odcid == m.odcid && l.ids == m.ids) by {
+        reveal(same_life);
+    }
+    if at != born(l) {
+        let c = dcid_of(ev_data(h[at]))->0;
+        if id_drawn_by(h, l, at, c) {
+            assert(id_drawn_by(h, m, at, c));
+        } else {
+            let t = tick_of(h, at);
+            lemma_blind_until(l, m, t);
+            if until_tick(l, t) is Some {
+                lemma_until_value(h, l, m, t);
+                lemma_blind_hs_ends(until_tick(l, t)->0, until_tick(m, t)->0);
+            }
+        }
+    }
+}
+
+proof fn lemma_blind_came_same(h: Seq<Ev>, l: Life, m: Life, at: int)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+    ensures
+        came_for(h, l, at) == came_for(h, m, at),
+{
+    lemma_flip(l, m);
+    if came_for(h, l, at) {
+        lemma_blind_came(h, l, m, at);
+    }
+    if came_for(h, m, at) {
+        lemma_blind_came(h, m, l, at);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_for(h: Seq<Ev>, l: Life, m: Life, n: nat, from: Addr)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+    ensures
+        bytes_for(h, m, n, from) == bytes_for(h, l, n, from),
+    decreases n,
+{
+    hide(came_for);
+    if 0 < n <= h.len() {
+        lemma_blind_for(h, l, m, (n - 1) as nat, from);
+        lemma_blind_came_same(h, l, m, n - 1);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_amp(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        amp_kept(h, l),
+    ensures
+        amp_kept(h, m),
+{
+    hide(life_timed);
+    hide(validated);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, m, m.acts.take(i), at)) by {
+        if let Act::Sent { at, .. } = m.acts[i] {
+            let n = lemma_same_at(h, cfg, l, m, i);
+            let (a, b, to) = (l.acts.take(n), m.acts.take(i), ev_peer(h[at]));
+            assert(l.acts[n] == m.acts[i]);
+            assert(amp_ok(h, l, a, at));
+            lemma_blind_to(h, a, to);
+            lemma_blind_to(h, b, to);
+            lemma_blind_for(h, l, m, at as nat, to);
+            if validated(h, a, to) {
+                lemma_blind_valid(h, a, b, to);
+            }
         }
     }
 }
@@ -662,13 +1036,14 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         reveal(same_lives);
     }
     assert forall|j: int| 0 <= j < ms.len() implies life_timed(h, #[trigger] ms[j]) && numbers_rise(h, ms[j]) && credit_kept(h, cfg, ms[j])
-        && causes_kept(h, ms[j]) && ids_numbered(h, ms[j]) by {
+        && causes_kept(h, ms[j]) && ids_numbered(h, ms[j]) && close_last(ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
         lemma_blind_timed(h, l, m);
         lemma_blind_rise(h, l, m);
         lemma_blind_credit(h, cfg, l, m);
         lemma_blind_caused(h, cfg, l, m);
         lemma_blind_numbered(h, cfg, l, m);
+        lemma_blind_close(l, m);
     }
     assert forall|j: int| 0 <= j < ms.len() implies dgrams_sealed(h, cfg, #[trigger] ms[j]) by {
         assert(dgrams_sealed(h, cfg, ls[j]));
@@ -678,11 +1053,25 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         assert(room_kept(h, ls[j]));
         lemma_blind_room(h, cfg, ls[j], ms[j]);
     }
+    assert forall|j: int| 0 <= j < ms.len() implies amp_kept(h, #[trigger] ms[j]) by {
+        assert(amp_kept(h, ls[j]));
+        assert(life_timed(h, ls[j]) && life_timed(h, ms[j]));
+        lemma_blind_amp(h, cfg, ls[j], ms[j]);
+    }
+    assert forall|j: int, k: int| 0 <= j < k < ms.len() implies ids_apart(h, cfg, #[trigger] ms[j], #[trigger] ms[k]) by {
+        assert(ids_apart(h, cfg, ls[j], ls[k]));
+        assert(life_timed(h, ls[j]) && life_timed(h, ls[k]) && life_timed(h, ms[j]) && life_timed(h, ms[k]));
+        lemma_blind_apart(h, cfg, ls[j], ls[k], ms[j], ms[k]);
+    }
     lemma_blind_owned(ls, ms);
     lemma_blind_draws(ls, ms);
     lemma_blind_resets(h, cfg, ls, ms);
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ms, at) by {
         lemma_blind_sent(h, cfg, ls, ms, at);
+    }
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies retry_first(h, cfg, ms, at) by {
+        assert(retry_first(h, cfg, ls, at));
+        lemma_blind_first(h, cfg, ls, ms, at);
     }
 }
 

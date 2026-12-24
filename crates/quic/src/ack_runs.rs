@@ -35,27 +35,27 @@ pub open spec fn runs_above(s: Set<u64>, m: u64) -> bool {
 }
 
 /// Where the run of numbers of `s` that `v` ends begins.
-pub open spec fn run_start(s: Set<u64>, v: u64) -> u64
+pub open spec fn low_of_run(s: Set<u64>, v: u64) -> u64
     decreases v,
 {
     if v == 0 || !s.contains((v - 1) as u64) {
         v
     } else {
-        run_start(s, (v - 1) as u64)
+        low_of_run(s, (v - 1) as u64)
     }
 }
 
-pub proof fn lemma_run_start(s: Set<u64>, v: u64)
+pub proof fn lemma_low_of_run(s: Set<u64>, v: u64)
     requires
         s.contains(v),
     ensures
-        run_start(s, v) <= v,
-        run_start(s, v) == 0 || !s.contains((run_start(s, v) - 1) as u64),
-        forall|q: u64| run_start(s, v) <= q <= v ==> #[trigger] s.contains(q),
+        low_of_run(s, v) <= v,
+        low_of_run(s, v) == 0 || !s.contains((low_of_run(s, v) - 1) as u64),
+        forall|q: u64| low_of_run(s, v) <= q <= v ==> #[trigger] s.contains(q),
     decreases v,
 {
     if v > 0 && s.contains((v - 1) as u64) {
-        lemma_run_start(s, (v - 1) as u64);
+        lemma_low_of_run(s, (v - 1) as u64);
     }
 }
 
@@ -88,7 +88,7 @@ pub proof fn lemma_low_new(r: Seq<(u64, u64)>, floor: u64, seen: Set<u64>, i: in
 
 /// Where the runs of a full record begin.
 pub open spec fn lows_of(r: Seq<(u64, u64)>, seen: Set<u64>) -> Seq<u64> {
-    Seq::new(r.len(), |i: int| if i == 0 { run_start(seen, r.last().0) } else { r[r.len() - 1 - i].0 })
+    Seq::new(r.len(), |i: int| if i == 0 { low_of_run(seen, r.last().0) } else { r[r.len() - 1 - i].0 })
 }
 
 pub proof fn lemma_low_in(r: Seq<(u64, u64)>, floor: u64, seen: Set<u64>, i: int)
@@ -134,9 +134,9 @@ pub proof fn lemma_lows(r: Seq<(u64, u64)>, floor: u64, seen: Set<u64>)
         forall|p: u64| #[trigger] seen.contains(p) ==> p <= PN_MAX,
     ensures
         runs_of(seen, lows_of(r, seen)),
-        lows_of(r, seen)[0] == run_start(seen, r.last().0),
-        run_start(seen, r.last().0) <= r.last().0,
-        r.last().0 > floor ==> run_start(seen, r.last().0) == r.last().0,
+        lows_of(r, seen)[0] == low_of_run(seen, r.last().0),
+        low_of_run(seen, r.last().0) <= r.last().0,
+        r.last().0 > floor ==> low_of_run(seen, r.last().0) == r.last().0,
 {
     hide(ranges_wf);
     let n = r.len() as int;
@@ -144,13 +144,13 @@ pub proof fn lemma_lows(r: Seq<(u64, u64)>, floor: u64, seen: Set<u64>)
     let a = r.last().0;
     assert(a == r[n - 1].0);
     lemma_low_in(r, floor, seen, n - 1);
-    lemma_run_start(seen, a);
+    lemma_low_of_run(seen, a);
     if a > floor {
         lemma_low_new(r, floor, seen, n - 1);
     }
     assert forall|i: int| 0 <= i < lows.len() implies seen.contains(#[trigger] lows[i]) && (lows[i] == 0 || !seen.contains((lows[i] - 1) as u64)) by {
         if i == 0 {
-            assert(seen.contains(run_start(seen, a)));
+            assert(seen.contains(low_of_run(seen, a)));
         } else {
             lemma_low_in(r, floor, seen, n - 1 - i);
             lemma_low_new(r, floor, seen, n - 1 - i);
@@ -185,15 +185,15 @@ pub proof fn lemma_low_run(r: Seq<(u64, u64)>, floor: u64, seen: Set<u64>, u: u6
         in_ranges(r, u),
         u <= r.last().1,
     ensures
-        run_start(seen, r.last().0) <= u,
-        forall|q: u64| run_start(seen, r.last().0) <= q <= u ==> #[trigger] seen.contains(q),
+        low_of_run(seen, r.last().0) <= u,
+        forall|q: u64| low_of_run(seen, r.last().0) <= q <= u ==> #[trigger] seen.contains(q),
 {
     let n = r.len() - 1;
     assert(r[n] == r.last());
     lemma_low_least(r, u);
     lemma_low_in(r, floor, seen, n);
-    lemma_run_start(seen, r.last().0);
-    assert forall|q: u64| run_start(seen, r.last().0) <= q <= u implies #[trigger] seen.contains(q) by {
+    lemma_low_of_run(seen, r.last().0);
+    assert forall|q: u64| low_of_run(seen, r.last().0) <= q <= u implies #[trigger] seen.contains(q) by {
         if q > r.last().0 {
             lemma_range_in(r, floor, seen, n, q);
         }

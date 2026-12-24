@@ -457,8 +457,8 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn tx_timers(&self, o: Connection, t: u64) -> bool {
         &&& self.crypto_same(o)
-        &&& self.rx_log == o.rx_log
         &&& self.pns_same(o)
+        &&& self.rx_log == o.rx_log
         &&& self.lc.phase_spec() is Closed || {
             &&& self.lc.phase_spec() == o.lc.phase_spec()
             &&& self.paths.ids() == o.paths.ids()
@@ -505,9 +505,9 @@ impl Connection {
         requires
             self.lc.phase_spec() is Closed,
             self.crypto_same(o),
-            self.rx_log == o.rx_log,
             // `pns_same`, of a connection that is not open.
             Connection::tx_frame(o, *self),
+            self.rx_log == o.rx_log,
         ensures
             self.tx_timers(o, t),
     {

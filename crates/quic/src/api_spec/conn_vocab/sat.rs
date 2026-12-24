@@ -1555,6 +1555,7 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
         sat_open_base(w, p),
     ensures
         conn_inv(w.zy),
+        conn_inv(w.zo),
 {
     hide(sat_open_base);
     lemma_sat_open_inv_sent(w, p);

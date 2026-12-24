@@ -1,9 +1,9 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 1a13f8199..998a7551c 100644
+index 1cda84c49..dceea1f08 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2671,6 +2671,7 @@ impl Connection {
-             Connection::lemma_dgram_frame_keys(*old(self), s1);
+@@ -2704,6 +2704,7 @@ impl Connection {
+             }
          }
          if f.is_err() {
 +            self.burst_reset_b(Tracked(bud));
