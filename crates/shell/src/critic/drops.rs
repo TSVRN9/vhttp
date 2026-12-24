@@ -354,6 +354,16 @@ pub proof fn lemma_no_uni_streams_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
 {
 }
 
+/// MM-110: a server whose parameters let a client open no request stream, or send no byte on one, serves nobody, and owed nobody
+/// anything.
+pub proof fn lemma_no_requests_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res)
+    requires
+        cfg.params@.initial_max_streams_bidi < 100 || cfg.params@.initial_max_stream_data_bidi_remote == 0 || cfg.params@.initial_max_data == 0,
+    ensures
+        !master(h, cfg, ls, r),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
 //# An implementation that
 //# has received this parameter SHOULD NOT send an HTTP message header

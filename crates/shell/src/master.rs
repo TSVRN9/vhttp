@@ -831,9 +831,18 @@ pub open spec fn cost_ok(h: Seq<Ev>, r: Res) -> bool {
 //# unidirectional streams.  These transport parameters SHOULD also
 //# provide at least 1,024 bytes of flow-control credit to each
 //# unidirectional stream.
-/// The configuration lets a client speak HTTP/3.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.1
+//# In order to
+//# permit these streams to open, an HTTP/3 server SHOULD configure non-
+//# zero minimum values for the number of permitted streams and the
+//# initial stream flow-control window.  So as to not unnecessarily limit
+//# parallelism, at least 100 request streams SHOULD be permitted at a
+//# time.
+/// The configuration lets a client speak HTTP/3, and send requests: a server that permits none is owed none and answers none.
 pub open spec fn params_ok(cfg: SpecConfig) -> bool {
-    cfg.params@.initial_max_streams_uni >= 3 && cfg.params@.initial_max_stream_data_uni >= 1024
+    &&& cfg.params@.initial_max_streams_uni >= 3 && cfg.params@.initial_max_stream_data_uni >= 1024
+    &&& cfg.params@.initial_max_streams_bidi >= 100 && cfg.params@.initial_max_stream_data_bidi_remote > 0
+    &&& cfg.params@.initial_max_data > 0
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
