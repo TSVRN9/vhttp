@@ -1065,6 +1065,22 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     reveal(tokens_fine);
 }
 
+/// The conjuncts of `accounts` make it.
+#[verifier::spinoff_prover]
+proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        accounts_proved(h, cfg, ls),
+        forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
+        ls.len() == 1,
+        forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
+    ensures
+        accounts(h, cfg, ls),
+{
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -1081,9 +1097,11 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
 {
     reveal(life_fine);
     lemma_alone(h, cfg, ls);
-    assert(sent_for(h, cfg, ls, 4)) by {
+    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+    assert(sent_by_life(ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
     }
+    lemma_accounts_made(h, cfg, ls);
 }
 
 proof fn lemma_alert_drawn(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,

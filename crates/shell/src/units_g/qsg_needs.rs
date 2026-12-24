@@ -243,6 +243,16 @@ impl<'a> QsNeeds<'a> for Shipped<'a> {
     }
 
     proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>) {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(v.h3s.conn);
+        let c = v.v_conn_spec().cids;
+        assert forall|j: int| 0 <= j < c.cid_updates.len() && (#[trigger] c.cid_updates[j]) is Add implies !quic::conn::route_fold(
+            c.routed_g,
+            c.cid_updates.take(j),
+        ).contains(c.cid_updates[j]->Add_0@) by {
+            assert(qlog(v)[j] is Add);
+        }
+        quic::conn::lemma_fresh_intro(c.routed_g, c.cid_updates);
+        assert(c.issued_g == c.local_cids.issued());
         quictls::api::lemma_issued_routed(v, key, x);
     }
 }

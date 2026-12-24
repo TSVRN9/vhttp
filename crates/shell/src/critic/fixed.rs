@@ -189,7 +189,7 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 }
 
 /// MM-11, which was too strict: the server may drop a handshake not complete by its deadline.
-pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         a.len() > 0,
         !(a.last() is Gone),
@@ -197,8 +197,9 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
         end_at(h, cfg, l, a, false) is None,
         !spent(h, cfg, l, a),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        gone_in(h, a, at),
     ensures
-        act_ok(h, cfg, l, a, Act::Gone) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
+        act_ok(h, cfg, l, a, Act::Gone { at }) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {
 }
 

@@ -28,10 +28,11 @@ pub struct Story {
     pub ls: Seq<Life>,
 }
 
-/// `y` explains `h` and accounts for it: `server_ok` and `accounted`, of this run and its lives.
+/// `y` explains `h` and accounts for it: `server_ok` and `accounted`, of this run and its lives; and the lives keep the conjuncts of the
+/// master theorem that are proved, by the names they have there (`master::accounts_proved`, lifted.rs).
 #[verifier::opaque]
 pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
-    server_ok_run(h, cfg, y.run, y.units) && lives_told(h, cfg, y.ls) && lives_are(y.run, y.units, y.ls) && recovered(y.run, y.units, h, y.ls) && acts_logged(y.run, y.ls) && conns_told(
+    server_ok_run(h, cfg, y.run, y.units) && accounts_proved(h, cfg, y.ls) && lives_told(h, cfg, y.ls) && lives_are(y.run, y.units, y.ls) && recovered(y.run, y.units, h, y.ls) && acts_logged(y.run, y.ls) && conns_told(
         y.run,
         y.run.len() - 1,
         h,
@@ -273,6 +274,8 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     lemma_shape(v.hist, v.cfg, run, units);
     lemma_lives_late(v, drawn_to(run, units, units.len() as int), r);
     lemma_accounted(v, run, units, r);
+    crate::master_proof::lemma_one_clock(v, run, units);
+    crate::lifted::lemma_accounts_proved(v.hist, v.cfg, run, units, r.0.ls);
 }
 
 } // verus!

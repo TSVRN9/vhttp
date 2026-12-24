@@ -268,6 +268,26 @@ pub proof fn lemma_window(r: Run, n: nat)
 // Not ending
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// None of the datagrams it sends holds a close.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_no_close(r: Run, n: nat)
+    requires
+        0 < n <= 16,
+        within(r, n),
+        upto(r, n).last() is Sent,
+    ensures
+        last_close(frames_of(0, arbitrary(), upto(r, n).last()->Sent_ps)) is None,
+{
+    let m = (n - 1) as nat;
+    lemma_upto(r, m);
+    lemma_each(m as int);
+    lemma_of_two(0, arbitrary(), o_hello(r), o_flight(r));
+    lemma_of_one(0, arbitrary(), o_done(r));
+    lemma_of_one(0, arbitrary(), o_resp(r));
+    lemma_no_close(frames_of(0, arbitrary(), upto(r, n).last()->Sent_ps));
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_still_open(r: Run, n: nat)
     requires
         n <= 16,
@@ -289,11 +309,8 @@ pub proof fn lemma_still_open(r: Run, n: nat)
         lemma_upto(r, m);
         lemma_still_open(r, m);
         lemma_each(m as int);
-        lemma_of_two(0, arbitrary(), o_hello(r), o_flight(r));
-        lemma_of_one(0, arbitrary(), o_done(r));
-        lemma_of_one(0, arbitrary(), o_resp(r));
         if upto(r, n).last() is Sent {
-            lemma_no_close(frames_of(0, arbitrary(), upto(r, n).last()->Sent_ps));
+            lemma_sent_no_close(r, n);
         }
     }
 }
