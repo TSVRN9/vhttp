@@ -575,6 +575,7 @@ impl Connection {
             q == old(self).paths.active_spec(),
             d@.path == q,
             d@.packets.len() == spaces@.len(),
+            spaces@.len() > 0,
             forall|i: int| 0 <= i < d@.packets.len() ==> old(self).close_built(#[trigger] d@.packets[i], spaces@[i]),
             forall|i: int| 0 <= i < d@.packets.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
             out_datagram_sized(d@),

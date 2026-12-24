@@ -868,7 +868,7 @@ impl Connection {
         requires
             c.built_ok(o, d.packets),
             out_datagram_len(d) <= MAX_DATAGRAM,
-            d.packets.len() <= 3,
+            1 <= d.packets.len() <= 3,
             forall|j: PacketKind| #[trigger] self.sent(j) == c.sent(j),
             forall|j: PacketKind| #[trigger] self.recv(j) == c.recv(j),
             self.complete == c.complete,

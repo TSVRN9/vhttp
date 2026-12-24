@@ -17,8 +17,8 @@ broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_cl
 pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -> bool {
     // P16.
     &&& out_datagram_len(d) <= MAX_DATAGRAM
-    // One packet a level at most.
-    &&& d.packets.len() <= 3
+    // One packet a level at most, and one at least: an empty datagram says nothing to anyone.
+    &&& 1 <= d.packets.len() <= 3
     // P7.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> out_packet_wf(
