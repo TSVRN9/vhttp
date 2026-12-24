@@ -598,9 +598,128 @@ proof fn lemma_keys_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: na
     lemma_nth_secret(s, g);
 }
 
+/// Two logs that keep the same have their Handshake packets at one place: `x`'s are of its last datagram if `y`'s are.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_same(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int, j: int)
+    requires
+        norm(x) == norm(y),
+        quictls::api_spec::qs_acts::hs_last(y),
+        0 <= i < j < x.len(),
+        is_hs(x[i]),
+        seen_by(x[j], j as nat),
+        x[j] is Got || x[j] is Bad,
+        kept(x[j]),
+        forall|t: int| 0 <= t < y.len() ==> seen_by(#[trigger] y[t], t as nat),
+    ensures
+        seen_by(x[j], i as nat),
+{
+    let (m, n) = (lemma_twin(x, y, i), lemma_twin(x, y, j));
+    lemma_count_kept(x, i, j);
+    lemma_count_less(y, m, n);
+    assert(is_hs(y[m]));
+    assert(seen_by(y[n], m as nat)) by {
+        reveal(quictls::api_spec::qs_acts::hs_last);
+    }
+    assert(seen_by(y[n], n as nat));
+    let s = seen_of(x[j]);
+    let t = seen_of(y[n]);
+    assert(x.take(j).take(s as int) =~= x.take(s as int));
+    assert(y.take(n).take(t as int) =~= y.take(t as int));
+    lemma_count_mono(y, t as int, m);
+    if s > i {
+        lemma_count_kept(x, i, s as int);
+    }
+}
+
+spec fn seen_of(e: TlsCall) -> nat {
+    match e {
+        TlsCall::Got { seen, .. } | TlsCall::Bad { seen, .. } => seen,
+        _ => 0,
+    }
+}
+
+proof fn lemma_count_mono(x: Seq<TlsCall>, i: int, j: int)
+    requires
+        0 <= i <= j <= x.len(),
+    ensures
+        count(x.take(i)) <= count(x.take(j)),
+{
+    assert(x.take(i) =~= x.take(j).take(i));
+    lemma_norm_take(x.take(j), i);
+}
+
+/// A kept entry counts.
+proof fn lemma_count_kept(x: Seq<TlsCall>, i: int, j: int)
+    requires
+        0 <= i < j <= x.len(),
+        kept(x[i]),
+    ensures
+        count(x.take(i)) < count(x.take(j)),
+{
+    assert(x.take(i + 1) =~= x.take(i).push(x[i]));
+    lemma_norm_push(x.take(i), x[i]);
+    lemma_count_mono(x, i + 1, j);
+}
+
+proof fn lemma_count_less(y: Seq<TlsCall>, m: int, n: int)
+    requires
+        0 <= m < y.len(),
+        0 <= n < y.len(),
+        count(y.take(m)) < count(y.take(n)),
+    ensures
+        m < n,
+{
+    if n <= m {
+        lemma_count_mono(y, n, m);
+    }
+}
+
+/// `hs_last` of the acts, from that of the log.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hs_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, y),
+        quictls::api_spec::qs_acts::hs_last(y),
+    ensures
+        crate::master::handshake::hs_last(a),
+{
+    reveal(told_by);
+    let x = raw(h, a);
+    assert forall|t: int| 0 <= t < y.len() implies seen_by(#[trigger] y[t], t as nat) by {
+        lemma_entry_seen(cfg.chains, l.tp, y, t);
+    }
+    assert forall|i: int, j: int| #![trigger a[i], a[j]] 0 <= i < j < a.len() && (a[i] matches Act::Opened { p, .. } && p.kind is Handshake) implies {
+        &&& a[j] matches Act::Opened { seen, .. } ==> seen <= i
+        &&& a[j] matches Act::Refused { seen, .. } ==> seen <= i
+    } by {
+        if a[j] is Opened || a[j] is Refused {
+            assert(x[i] == raw1(h, a[i]) && x[j] == raw1(h, a[j]));
+            assert(seen_by(x[j], j as nat) && kept(x[j])) by {
+                reveal(acts_in);
+            }
+            lemma_hs_same(x, y, i, j);
+        }
+    }
+}
+
+proof fn lemma_entry_seen(cfg: Seq<SpecCertChain>, tp: Seq<u8>, y: Seq<TlsCall>, t: int)
+    requires
+        acts_ok(cfg, tp, y),
+        0 <= t < y.len(),
+    ensures
+        seen_by(y[t], t as nat),
+{
+    assert(may_follow(cfg, tp, y.take(t), y[t])) by {
+        reveal(acts_ok);
+    }
+    reveal(got_ok);
+    reveal(bad_ok);
+    reveal(may_take);
+}
+
 /// Keys the log says are in use are.
 #[verifier::spinoff_prover]
-proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
+pub proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(raw(h, a)) == norm(y),
         !gone(cfg.chains, l.tp, y, k),

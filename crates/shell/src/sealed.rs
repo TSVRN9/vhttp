@@ -24,7 +24,7 @@ use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::protect::rfc_protect_g;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_acts::key_is;
+use quictls::api_spec::qs_acts::{gone, in_use, key_is};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::qs_updated;
 #[cfg(verus_keep_ghost)]
@@ -87,6 +87,8 @@ proof fn lemma_wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<S
 proof fn lemma_one_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer, path: PathId)
     requires
         told_by(h, cfg.chains, Life { acts: a, ..l }, q.log),
+        q.tls.cfg == cfg.chains,
+        q.tls.tp == l.tp,
         q2.log == q.log,
         transmit_step(q, now, q2, Some(path), ev_data(h[at])),
     ensures
@@ -96,12 +98,46 @@ proof fn lemma_one_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     let gens = gens_from(q, now, ps);
     let v = qs_updated(q, now, true);
     if d.len() == packets_len(ps) {
-        assert(d == sealed_all(ps, v) && sealed_under(q.log, ps, v)) by {
+        assert(d == sealed_all(ps, v) && sealed_under(q.log, ps, v) && sealed_in_use(ps, q)) by {
             reveal(transmit_step);
             reveal(tx_sealed);
         }
         lemma_keys_all(h, cfg, l, a, q.log, ps, v, gens);
         lemma_wire(h, cfg, l, a, ps, gens, v);
+        if !(q.h3s.conn.v_phase_spec() is Open) {
+            quictls::qsg::recs::lemma_rec_transmit(q, now, q2, Some(path), d);
+        }
+        lemma_used_all(h, cfg, l, a, q, ps);
+    }
+}
+
+/// Its keys in use are the acts'.
+#[verifier::spinoff_prover]
+proof fn lemma_used_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer, ps: Seq<SpecOutPacket>)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, q.log),
+        q.tls.cfg == cfg.chains,
+        q.tls.tp == l.tp,
+        sealed_in_use(ps, q),
+        !(q.h3s.conn.v_phase_spec() is Open) ==> forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger]
+            ps[i].frames[j] is ConnectionClose,
+    ensures
+        forall|j: int| 0 <= j < ps.len() ==> keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps),
+{
+    hide(quictls::api_spec::qs_acts::gone);
+    hide(discarded);
+    hide(crate::master::handshake::hs_last);
+    assert forall|j: int| 0 <= j < ps.len() implies keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps) by {
+        let k = ps[j].kind;
+        assert(in_use(q.tls.cfg, q.tls.tp, q.log, k, !(q.h3s.conn.v_phase_spec() is Open)));
+        if !gone(cfg.chains, l.tp, q.log, k) {
+            assert(norm(raw(h, a)) == norm(q.log)) by {
+                reveal(told_by);
+            }
+            crate::heard_fold::lemma_in_use(h, cfg, l, a, q.log, k);
+        } else {
+            crate::heard_fold::lemma_hs_last(h, cfg, l, a, q.log);
+        }
     }
 }
 
@@ -165,7 +201,7 @@ proof fn lemma_chain_dgram(old: SpecServer, c: ConnId, now: u64, new: SpecServer
         ({
             let (n, k) = (old.hist.len() as int, new.hist.len() - old.hist.len());
             &&& sent_acts(n, old.slots[c].q, new.slots[c].q, k, unit_gens(old, c, now, new))[m]->Sent_ps == last_dgram(chain[m + 1]).packets
-            &&& chain[m].log == old.slots[c].q.log && chain[m + 1].log == old.slots[c].q.log
+            &&& chain[m].log == old.slots[c].q.log && chain[m + 1].log == old.slots[c].q.log && chain[m].tls == old.slots[c].q.tls
         }),
 {
     let (h, n, k) = (new.hist, old.hist.len() as int, new.hist.len() - old.hist.len());
@@ -189,6 +225,8 @@ proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Conn
         old.hist.is_prefix_of(new.hist),
         new.hist.is_prefix_of(h),
         told_by(old.hist, cfg.chains, l, old.slots[c].q.log),
+        old.slots[c].q.tls.cfg == cfg.chains,
+        old.slots[c].q.tls.tp == l.tp,
         0 <= m < new.hist.len() - old.hist.len(),
     ensures
         ({
@@ -249,6 +287,7 @@ proof fn lemma_sealed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     hide(keys_of);
     lemma_keys_life(h, cfg, l, m, a);
     lemma_wire_life(h, cfg, l, m, a, ps, gens);
+    lemma_tls_life(h, cfg, l, m, a);
 }
 
 #[verifier::spinoff_prover]
@@ -401,7 +440,7 @@ proof fn lemma_transmit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
         assert(w.who.dom().contains(c));
     }
     let l = w.ls[j];
-    assert(told_by(old.hist, cfg.chains, l, old.slots[c].q.log)) by {
+    assert(slot_told(old.hist, cfg, l, old.slots[c].q)) by {
         reveal(heard_ok);
     }
     assert(dgrams_sealed(h, cfg, l)) by {
