@@ -367,6 +367,7 @@ proof fn lemma_foot_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
     }
     assert(may_has(b1, t.funs[c0.f as int].hs@));
     crate::ef_one::lemma_lone_older(b.mem0, p1.c.mem, b.f);
+    crate::ef_cut::lemma_anchored_older(b.kn, b.mem0, p1.c.mem, we.glob);
 }
 
 // ---- the machine ----

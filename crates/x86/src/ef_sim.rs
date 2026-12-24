@@ -17,6 +17,7 @@ use crate::state::{Leak, MState};
 #[cfg(verus_keep_ghost)]
 use crate::rt_boot::boot_ret;
 use crate::rt_boot::Boot;
+use crate::eff_abi::Known;
 use crate::step::Ctx;
 #[cfg(verus_keep_ghost)]
 use crate::elf::code_of;
@@ -65,8 +66,8 @@ pub type EIo = ctmir::sem_eff::Io;
 /// Both sides at once: the next system call of the machine is its `k`-th.
 pub struct Pt { pub ch: Ch, pub c: Cfg, pub s: MState, pub k: nat }
 
-/// The two runs.
-pub struct Side { pub m: MirCrate, pub fx: Fx, pub z: Fix }
+/// The two runs. `kn`: where the image has the constants, which no run looks at, but what a step of MIR says of the machine's words does (`ef_seg::knows`).
+pub struct Side { pub m: MirCrate, pub fx: Fx, pub z: Fix, pub kn: Known }
 
 /// `e` answers the exchanges `io` as they were answered, and places the objects and mappings of `ch` as it does.
 pub open spec fn follows(fx: Fx, e: EEnv, ch: Ch, io: EIo) -> bool {

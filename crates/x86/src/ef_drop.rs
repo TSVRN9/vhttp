@@ -200,7 +200,7 @@ proof fn thm_drop_skip(w: Side, bd: Body, k: TerminatorKind, d: Place, to: usize
     hide(place_at);
     hide(ways_are);
     hide(roomy);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n, ws, false, b, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n, ws, false, b, p, ch1, o) by {
         reveal(place_goes);
         let (ch1, o) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, d, n, fs, st, pl, b, v, p, ch1, o);
         assert(open_to(n, b.q, rs, to as nat));
@@ -340,7 +340,7 @@ proof fn thm_drop_glue(
     hide(holds_glue);
     hide(roomy);
     hide(leaves);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, seq![y], false, b, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, seq![y], false, b, p, ch1, o) by {
         reveal(place_goes);
         let (ch1, o) = choose|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, d, a1.ns@, f1, st, pl, b, v, p, ch1, o);
         lemma_glue_at(w, bd, k, d, to, j, gb, st, a1, f1, pl, sv, zv, a2, cs, zs, z, y, b, v, p, ch1, o);

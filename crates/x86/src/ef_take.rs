@@ -176,7 +176,7 @@ proof fn lemma_no_other(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, r: Er)
 /// **The claim of a read from the place `d`.**
 #[verifier::opaque]
 pub open spec fn get_goes(w: Side, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, d: SPl, n1: Seq<Node>, cs: Seq<Ck>) -> bool {
-    forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && #[trigger] pl_ok(v, n0, b.q, d, pl)
+    forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) && #[trigger] pl_ok(v, n0, b.q, d, pl)
         ==> exists|ch1: Ch, o: Result<EV, Er>| #[trigger] get_at(w, n1, f0, st, cs, b, v, p, pl, ch1, o)
 }
 
@@ -198,7 +198,7 @@ pub fn take(a: &mut Arena, c: &ctmir::sem_eff_xt::Cx, fs: &Vec<Fact>, st: &SSt, 
     };
     proof {
         assert forall|w: Side| w.m == *c.m && means(*c.m, d.ty) implies #[trigger] get_goes(w, a0.ns@, fs@, *st, *d, a.ns@, cs@) by {
-            assert forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && #[trigger] pl_ok(v, a0.ns@, b.q, *d, pl)
+            assert forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && knows(w, b) && #[trigger] pl_ok(v, a0.ns@, b.q, *d, pl)
                 implies exists|ch1: Ch, o: Result<EV, Er>| #[trigger] get_at(w, a.ns@, fs@, *st, cs@, b, v, p, pl, ch1, o) by {
                 let s = virt(cx_of(b, v), a0.ns@, b.q, st.log@);
                 assert(st_ok(cx_of(b, v), a0.ns@, b.q, *st, p.c));

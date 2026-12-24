@@ -16,7 +16,7 @@ use crate::tv_cut::ids_in;
 use crate::tv_mem::log_in;
 use crate::tv_seg::arena_clone;
 #[cfg(verus_keep_ghost)]
-use crate::ef_cut::{begun, ends, joins, We};
+use crate::ef_cut::{begun, ends, joins, lemma_knows, one_run, We};
 use crate::ef_cut::Stop;
 #[cfg(verus_keep_ghost)]
 use crate::ef_ending::thm_end_block;
@@ -140,11 +140,12 @@ pub proof fn thm_seg_leaf(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: 
     f2: Seq<Fact>, st2: SSt, m: MS, c: LCall, x: Way)
     requires
         ext(a0, a2), ms_in(a0.ns@, t.funs[x.c0.f as int].g.stk, m), at_block(w, st, bd, k), stmts_go(w, bd, k.statements@, k.statements@.len(), a0.ns@, f0, st, n1, f1, st1),
-        leaf_goes(w, bd, k.terminator.kind, leaf_is(r), c, n1, f1, st1, a2.ns@, f2, st2), served_by(w, t, we, inv, tab, r, a2.ns@, f2, m, st2, c, x),
+        leaf_goes(w, bd, k.terminator.kind, leaf_is(r), c, n1, f1, st1, a2.ns@, f2, st2), served_by(w, t, we, inv, tab, r, a2.ns@, f2, m, st2, c, x), one_run(we, w),
     ensures seg(w, inv, |b: Bk| begun(t, we, x.c0.f as nat, b), t.funs[x.c0.f as int].g, a0.ns@, f0, m, st, g),
 {
     let gl = t.funs[x.c0.f as int].g;
     assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, gl, a0.ns@, m, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && begun(t, we, x.c0.f as nat, b) implies goal(w, inv, p, g) by {
+        lemma_knows(t, we, w, x.c0.f as nat, b);
         let (ch1, v1, o) = thm_to_leaf(w, bd, k, leaf_is(r), c, a0.ns@, f0, st, n1, f1, st1, a2.ns@, f2, st2, b, v, p);
         lemma_mac_ext(w, gl, a0, a2, m, b, p);
         lemma_from(w, t, we, inv, g, tab, r, a2.ns@, f2, m, st2, c, x, b, p, ch1, v1, o);

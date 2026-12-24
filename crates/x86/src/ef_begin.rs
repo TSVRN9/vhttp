@@ -8,7 +8,7 @@ use crate::ef_frame::{firm, hale, in_slot, is_local, laid, lemma_slot_end, locs_
 use crate::ef_sim::*;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::is_block;
-use crate::eff_abi::Lie;
+use crate::eff_abi::{Known, Lie};
 #[cfg(verus_keep_ghost)]
 use crate::whole::*;
 #[cfg(verus_keep_ghost)]
@@ -144,19 +144,19 @@ pub open spec fn first_pt(m: MirCrate, fx: Fx, t: Boot, i: nat, x: Start, at: sp
 }
 
 /// The two runs from `x.s`.
-pub open spec fn side(m: MirCrate, fx: Fx, img: Image, t: Boot, x: Start) -> Side {
-    Side { m, fx, z: Fix { ctx: Ctx { fs: x.fs, code: code_of(img, x.base) }, e: x.e, ret: boot_ret(t, x.base), rsp0: x.s.gpr[4], sp: 0, at: 0, bs: seq![] } }
+pub open spec fn side(m: MirCrate, fx: Fx, kn: Known, img: Image, t: Boot, x: Start) -> Side {
+    Side { m, fx, kn, z: Fix { ctx: Ctx { fs: x.fs, code: code_of(img, x.base) }, e: x.e, ret: boot_ret(t, x.base), rsp0: x.s.gpr[4], sp: 0, at: 0, bs: seq![] } }
 }
 
 /// `inv` goes on for ever or to an end both sides agree on, and holds at the start with the objects at `at`.
-pub open spec fn steps(m: MirCrate, img: Image, t: Boot, i: nat, x: Start, fx: Fx, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat) -> bool {
+pub open spec fn steps(m: MirCrate, img: Image, t: Boot, i: nat, x: Start, fx: Fx, kn: Known, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat) -> bool {
     &&& seats(m, m.insts@[i as int].body->Some_0, at) && fx_at(m, fx, at) && honest_fx(fx)
-    &&& closed(side(m, fx, img, t, x), inv) && inv(first_pt(m, fx, t, i, x, at))
+    &&& closed(side(m, fx, kn, img, t, x), inv) && inv(first_pt(m, fx, t, i, x, at))
 }
 
 /// **What the check of the pieces is to give**: from every entry of `rt_start` the pieces go on or end.
 pub open spec fn stepped(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat) -> bool {
-    forall|x: Start| #[trigger] at_main(img, t, stk, x) ==> exists|fx: Fx, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat| #[trigger] steps(m, img, t, i, x, fx, inv, at)
+    forall|x: Start| #[trigger] at_main(img, t, stk, x) ==> exists|fx: Fx, kn: Known, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat| #[trigger] steps(m, img, t, i, x, fx, kn, inv, at)
 }
 
 // ---- the proof ----
@@ -395,15 +395,15 @@ pub proof fn lemma_seats(m: MirCrate, t: Boot, i: nat, at: spec_fn(nat) -> nat)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_starts_at(m: MirCrate, img: Image, t: Boot, i: nat, stk: nat, x: Start, fx: Fx, at: spec_fn(nat) -> nat)
+proof fn lemma_starts_at(m: MirCrate, img: Image, t: Boot, i: nat, stk: nat, x: Start, fx: Fx, kn: Known, at: spec_fn(nat) -> nat)
     requires
         begin_ok(m, t, i), at_main(img, t, stk, x), seats(m, m.insts@[i as int].body->Some_0, at), fx_at(m, fx, at), honest_fx(fx),
-    ensures starts_at(side(m, fx, img, t, x), img, t, i, x, first_pt(m, fx, t, i, x, at)),
+    ensures starts_at(side(m, fx, kn, img, t, x), img, t, i, x, first_pt(m, fx, t, i, x, at)),
 {
     hide(loaded);
     hide(cfg0);
     hide(main_out);
-    let (w, p0) = (side(m, fx, img, t, x), first_pt(m, fx, t, i, x, at));
+    let (w, p0) = (side(m, fx, kn, img, t, x), first_pt(m, fx, t, i, x, at));
     let (b, recs) = (m.insts@[i as int].body->Some_0, (x.base + t.recs) as nat);
     lemma_seats(m, t, i, at);
     assert(p0.c.io.len() == 0) by { reveal(cfg0); }
@@ -426,9 +426,9 @@ pub proof fn theorem_begin(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat)
     hide(begin_ok);
     assert forall|x: Start| #[trigger] at_main(img, t, stk, x) implies
         exists|w: Side, inv: spec_fn(Pt) -> bool, p0: Pt| #[trigger] simulates(w, inv, p0, img, t, i, x) && w.m == m by {
-        let (fx, inv, at) = choose|fx: Fx, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat| #[trigger] steps(m, img, t, i, x, fx, inv, at);
-        lemma_starts_at(m, img, t, i, stk, x, fx, at);
-        assert(simulates(side(m, fx, img, t, x), inv, first_pt(m, fx, t, i, x, at), img, t, i, x));
+        let (fx, kn, inv, at) = choose|fx: Fx, kn: Known, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat| #[trigger] steps(m, img, t, i, x, fx, kn, inv, at);
+        lemma_starts_at(m, img, t, i, stk, x, fx, kn, at);
+        assert(simulates(side(m, fx, kn, img, t, x), inv, first_pt(m, fx, t, i, x, at), img, t, i, x));
     }
 }
 

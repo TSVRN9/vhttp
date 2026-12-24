@@ -218,7 +218,7 @@ pub open spec fn rval_at(w: Side, bd: Body, rv: Rvalue, dt: Ty, n1: Seq<Node>, f
 /// **An rvalue on terms**, for a place of type `dt`.
 #[verifier::opaque]
 pub open spec fn rval_goes(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, cs: Seq<Ck>) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n1, f1, st, cs, b, v, p, ch1, o)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n1, f1, st, cs, b, v, p, ch1, o)
 }
 
 /// **An rvalue of operands**: what `vals_rv` gives for the values that they have.
@@ -238,7 +238,7 @@ pub proof fn thm_rval_vals(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>,
     reveal(rval_goes);
     let (n1, n2, ds) = (a1.ns@, a2.ns@, args(rv)->Some_0);
     crate::tv_cut::lemma_facts_ext(a1, a2, f1);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n2, f1, st, cs, b, v, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n2, f1, st, cs, b, v, p, ch1, o) by {
         let (ch1, u) = choose|ch1: Ch, u: Result<Seq<EV>, Er>| #[trigger] opers_at(w, bd, ds, ds.len(), n1, f1, st, svs, b, v, p, ch1, u);
         let (mem, fr, e1) = (p.c.mem, p.c.stk.last(), spot(w.fx, ch1, nums_of(ch1)));
         let o = match u { Ok(xs) => rval_of(w.m, e1, mem, rv, xs, dt), Err(r) => Err(r) };

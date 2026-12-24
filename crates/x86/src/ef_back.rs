@@ -79,7 +79,7 @@ pub open spec fn ret_end(w: Side, n1: Seq<Node>, y: Mw, cs: Seq<Ck>, rt: Ty, b: 
 /// **What a block that ends in `Return` claims on terms** (`ef_seg::mir_goes` for the other blocks). `y`: the state after its statements, with the activation still there.
 #[verifier::opaque]
 pub open spec fn mir_rets(w: Side, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, y: Mw, cs: Seq<Ck>, rt: Ty) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] ret_end(w, n1, y, cs, rt, b, p, ch1)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] ret_end(w, n1, y, cs, rt, b, p, ch1)
 }
 
 /// The pair `p` with MIR's memory `mem`.
@@ -206,7 +206,7 @@ proof fn lemma_ret_pair(
     t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, inv: spec_fn(Pt) -> bool, a1: Arena, a2: Arena, m1: MS, f0: Seq<Fact>, st: SSt, y: Mw, cs: Seq<Ck>, ty: Ty, b: Bk, v: Vw, p: Pt, h: Went,
 )
     requires
-        h.mach, ext(a1, a2), ms_in(a1.ns@, t.funs[f as int].g.stk, m1), begun(t, we, f, b), rets_ok(t, f, rt), all_set(t, w, f, rt), all_in(t, we, w, f, rt, inv),
+        h.mach, knows(w, b), ext(a1, a2), ms_in(a1.ns@, t.funs[f as int].g.stk, m1), begun(t, we, f, b), rets_ok(t, f, rt), all_set(t, w, f, rt), all_in(t, we, w, f, rt, inv),
         mac_ok(w, t.funs[f as int].g, a1.ns@, to_pc(m1, wrap(b.lay.ret - b.lay.base)), b, p), mir_ok(a1.ns@, st, b, v, p), facts_ok(a1.ns@, b.q, f0),
         mir_rets(w, a1.ns@, f0, st, a2.ns@, y, cs, ty), gives(t, f, a2.ns@, y.facts@, m1, y.st, cs), p.s.rip == b.lay.ret, p.s.gpr[4] == wrap(b.lay.rsp + 8),
     ensures goal(w, inv, p, h),
@@ -249,12 +249,13 @@ pub proof fn thm_seg_ret(
 )
     requires
         ext(a0, a1), ext(a1, a2), facts_in(a0.ns@, f0), st_in(a0.ns@, st), ms_in(a1.ns@, t.funs[f as int].g.stk, m1), steps(t.funs[f as int].g, f0, a0.ns@, m0, a1.ns@, m1, Go::Ret, ls),
-        mir_rets(w, a1.ns@, f0, st, a2.ns@, y, cs, ty), gives(t, f, a2.ns@, y.facts@, m1, y.st, cs), rets_ok(t, f, rt), all_set(t, w, f, rt), all_in(t, we, w, f, rt, inv),
+        mir_rets(w, a1.ns@, f0, st, a2.ns@, y, cs, ty), gives(t, f, a2.ns@, y.facts@, m1, y.st, cs), rets_ok(t, f, rt), all_set(t, w, f, rt), all_in(t, we, w, f, rt, inv), one_run(we, w),
     ensures seg(w, inv, |b: Bk| begun(t, we, f, b), t.funs[f as int].g, a0.ns@, f0, m0, st, h),
 {
     let g = t.funs[f as int].g;
     lemma_facts_ext(a0, a1, f0);
     assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m0, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && begun(t, we, f, b) implies goal(w, inv, p, h) by {
+        lemma_knows(t, we, w, f, b);
         let s2 = lemma_ret_mach(w, g, a0.ns@, f0, m0, a1, m1, ls, b, p);
         let (p2, m2) = (Pt { s: s2, ..p }, to_pc(m1, wrap(b.lay.ret - b.lay.base)));
         lemma_mir_ext(a0, a1, st, b, v, p);

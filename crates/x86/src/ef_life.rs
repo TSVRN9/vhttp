@@ -17,7 +17,7 @@ use crate::ef_older::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_past::*;
 #[cfg(verus_keep_ghost)]
-use crate::ef_seg::{calm, cx_of, mir_ok, on_copy, on_obj, reach, settled, told, Bk};
+use crate::ef_seg::{calm, cx_of, knows, mir_ok, on_copy, on_obj, reach, settled, told, Bk};
 #[cfg(verus_keep_ghost)]
 use crate::ef_sim::*;
 use crate::ef_state::*;
@@ -261,7 +261,7 @@ pub proof fn thm_st_dead(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SS
     ensures stmt_goes(w, bd, StatementKind::StorageDead(n), ns, f0, st, ns, f0, r),
 {
     hide(mir_ok);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
         #[trigger] comes(w, did(w, bd, p, StatementKind::StorageDead(n)), ns, f0, r, b, p, ch1, v1, o) by { lemma_dead_at(w, bd, ns, f0, st, r, n, b, v, p); }
     reveal(stmt_goes);
 }
@@ -347,7 +347,7 @@ pub proof fn thm_st_live(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SS
 {
     hide(mir_ok);
     hide(made);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
         #[trigger] comes(w, did(w, bd, p, StatementKind::StorageLive(n)), ns, f0, r, b, p, ch1, v1, o) by { lemma_live_at(w, bd, ns, f0, st, r, n, z, al, b, v, p); }
     reveal(stmt_goes);
 }

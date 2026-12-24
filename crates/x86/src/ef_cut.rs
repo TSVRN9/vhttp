@@ -50,8 +50,8 @@ use vstd::prelude::*;
 verus! {
 
 /// What is the same for the whole run: the addresses fixed before it, the number of objects MIR begins with, the stack, from `floor` up to `top`, which is past the return address
-/// of the first function of the run; the image, where it is loaded (`base`), and whether the allocator is set up (`heap`).
-pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub top: u64, pub img: Image, pub base: u64, pub heap: bool }
+/// of the first function of the run; the image, where it is loaded (`base`), whether the allocator is set up (`heap`), and where MIR has the globals (`glob`).
+pub struct We { pub kn: Known, pub glob: spec_fn(nat) -> nat, pub f: nat, pub floor: u64, pub top: u64, pub img: Image, pub base: u64, pub heap: bool }
 
 /// A place in the code of `funs[f]` where a piece begins, over an arena of its own whose variables past the entry's are `nv` in number. No term of it reads memory.
 pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize }
@@ -119,7 +119,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0
-    &&& mem_rep(b.kn, b.mem0, b.l0, b.s0)
+    &&& mem_rep(b.kn, b.mem0, b.l0, b.s0) && anchored(we.kn, b.mem0, we.glob)
     &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b.s0, b.kn.recs, x as int) && !areas(b.s0, b.kn.recs, x as int)
 }
 
@@ -129,6 +129,33 @@ pub open spec fn me(f: nat, b: Bk) -> Up { Up { f, lay: b.lay, vs: b.q.vars, lo:
 #[verifier::opaque]
 pub open spec fn begun(t: Tab, we: We, f: nat, b: Bk) -> bool {
     footing(t, we, f, b) && exists|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), t.funs[f as int].hs@, b, stk) && all_stood(t, we, acts)
+}
+
+/// Both speak of the same run.
+pub open spec fn one_run(we: We, w: Side) -> bool { we.kn == w.kn && we.glob == w.fx.glob }
+
+pub proof fn lemma_knows(t: Tab, we: We, w: Side, f: nat, b: Bk)
+    requires begun(t, we, f, b), one_run(we, w),
+    ensures knows(w, b),
+{
+    reveal(begun);
+}
+
+/// What MIR had where `at` says stays there.
+pub proof fn lemma_anchored(b: Bk, v: Vw, at: spec_fn(nat) -> nat)
+    requires anchored(b.kn, b.mem0, at), calm(b, v),
+    ensures anchored(b.kn, v.mem, at),
+{
+    assert forall|k: nat, a: nat| #[trigger] b.kn.copy.contains((k, a)) implies k < v.mem.objs.len() && v.mem.objs[k as int].addr == at(k) by { let _ = b.mem0.objs[k as int]; }
+}
+
+pub proof fn lemma_anchored_older(kn: Known, m1: Mem, m2: Mem, at: spec_fn(nat) -> nat)
+    requires anchored(kn, m1, at), crate::ef_older::older(m1, m2),
+    ensures anchored(kn, m2, at),
+{
+    reveal(crate::ef_older::older);
+    reveal(crate::ef_older::aged);
+    assert forall|k: nat, a: nat| #[trigger] kn.copy.contains((k, a)) implies k < m2.objs.len() && m2.objs[k as int].addr == at(k) by { assert(k < m1.objs.len()); let _ = m1.objs[k as int]; }
 }
 
 /// **The pair `p` is at the cut `c`.** After a return MIR may already have made the write of the result that the machine has yet to make (`ef_ret`).
@@ -523,6 +550,7 @@ proof fn lemma_foot_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     assert(b2.q.vars[V_GPR + 7] == b.q.vars[V_GPR + 7]);
     assert(may_has(b2, t.funs[f as int].hs@));
     crate::ef_one::lemma_lone_calm(b, v, b.f);
+    lemma_anchored(b, v, we.glob);
     assert(stands(t, we, f, b2.lay, b2.q.vars, b2.lent, b2.since)) by { reveal(stands); }
     assert(texts(t, b2)) by {
         assert forall|j: int| 0 <= j < t.funs.len() implies #[trigger] text(t, b2, j) by {

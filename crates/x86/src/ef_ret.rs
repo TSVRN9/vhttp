@@ -964,6 +964,7 @@ proof fn lemma_foot_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     lemma_gone_foot(t, we, f, b, v1, acts, stk, s);
     lemma_deep_to(t, we, f, b, v1, acts, stk, s);
     crate::ef_one::lemma_lone_calm(b, v1, b.f);
+    crate::ef_cut::lemma_anchored(b, v1, we.glob);
     lemma_put_to(t, we, f, b, v1, acts, stk, s, ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)));
     lemma_virt_to(b.kn, v1.mem, v1.l, s, b2.s0);
     assert(b2.q.vars[V_GPR + 7] == a.vs[V_GPR + 7]) by { reveal(act_ok); }

@@ -158,7 +158,7 @@ pub proof fn thm_rets(w: Side, bd: Body, k: BasicBlock, d: Operand, n0: Seq<Node
     hide(mir_ok);
     hide(rets_as);
     hide(is_res);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] ret_end(w, n2, y, cs, rt, b, p, ch1) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] ret_end(w, n2, y, cs, rt, b, p, ch1) by {
         reveal(stmts_go);
         let (ch1, v1, o) = choose|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, ran(w, bd, p, k.statements@, k.statements@.len()), n1, f1, st1, b, p, ch1, v1, o);
         lemma_in_block(w, bd, k, n0, st, b, v, p);
@@ -184,6 +184,7 @@ proof fn lemma_in_block(w: Side, bd: Body, k: BasicBlock, ns: Seq<Node>, st: SSt
 /// From the end of the statements.
 proof fn lemma_rets_at(w: Side, bd: Body, k: BasicBlock, d: Operand, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt, n2: Seq<Node>, f2: Seq<Fact>, sv: SV, y: Mw, cs: Seq<Ck>, rt: Ty, b: Bk, p: Pt, ch1: Ch, v1: Vw, mem: Mem, fr: EFr)
     requires
+        knows(w, b),
         p.c.stk.len() > 0, in_block(w, p, bd, k), k.terminator.kind is Return, is_res(d), oper_goes(w, bd, d, n1, f1, st1, n2, f2, sv), rets_as(st1, f2, sv, y, cs, rt),
         comes(w, ran(w, bd, p, k.statements@, k.statements@.len()), n1, f1, st1, b, p, ch1, v1, Ok((mem, fr))),
     ensures exists|c: Ch| ch_le(p.ch, c) && #[trigger] ret_end(w, n2, y, cs, rt, b, p, c),

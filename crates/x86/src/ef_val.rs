@@ -135,7 +135,7 @@ proof fn lemma_byte_down(w: u64, k: int, i: int)
 /// The low `k` bytes of `x`, then the bytes of `y`.
 pub open spec fn glued(x: u64, y: u64, k: int) -> u64 { op_val(Op::Or, op_val(Op::And, x, op_val(Op::Shr, u64::MAX, (64 - 8 * k) as u64)), op_val(Op::Shl, y, (8 * k) as u64)) }
 
-proof fn lemma_glued(x: u64, y: u64, k: int, i: int)
+pub proof fn lemma_glued(x: u64, y: u64, k: int, i: int)
     requires 0 < k < 8, 0 <= i < 8,
     ensures byte_of(glued(x, y, k), i) == if i < k { byte_of(x, i) } else { byte_of(y, i - k) },
 {
@@ -379,7 +379,7 @@ pub proof fn lemma_ck_ext(a: Arena, b: Arena, c: Ck)
     lemma_ext(a, b);
 }
 
-proof fn lemma_all_ext(a: Arena, b: Arena, cs: Seq<Ck>)
+pub proof fn lemma_all_ext(a: Arena, b: Arena, cs: Seq<Ck>)
     requires ext(a, b), cks_in(a.ns@, cs),
     ensures cks_in(b.ns@, cs), forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a.ns@, q, cs, bs) ==> cks_ok(v, b.ns@, q, cs, bs),
 {

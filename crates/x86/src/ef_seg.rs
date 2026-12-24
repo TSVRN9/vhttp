@@ -301,17 +301,23 @@ pub spec const PER: nat = 0x1_0000;
 /// The activations below leave MIR's locals of one piece room. (Each activation of the machine takes 16 bytes of its stack, so `MOST` has room for `PER` of each.)
 pub open spec fn roomy(b: Bk) -> bool { b.f + locs_of(b.low).len() + PER <= MOST }
 
+/// The image has each constant that it has at all, and MIR has it where `at` says. A pointer in the code is a copy's address there and `at`'s here.
+pub open spec fn anchored(kn: Known, mem: Mem, at: spec_fn(nat) -> nat) -> bool { forall|k: nat, a: nat| #[trigger] kn.copy.contains((k, a)) ==> k < mem.objs.len() && mem.objs[k as int].addr == at(k) }
+
+/// The piece goes on among the constants that `w` has.
+pub open spec fn knows(w: Side, b: Bk) -> bool { b.kn == w.kn && anchored(w.kn, b.mem0, w.fx.glob) }
+
 /// **What a step of MIR on terms claims** (the files of stages E3 and E4 are to give it): from every configuration that `st` describes where the facts `f0` hold, one step, with
 /// its new objects at places of its choice and the numbers of its choice for the pointers' bytes that it reads as such, is undefined, or leads to one of the ways `ws`, or, if `die`, panics.
 #[verifier::opaque]
 pub open spec fn mir_goes(w: Side, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, ws: Seq<Mw>, die: bool) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) ==> exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, n1, ws, die, b, p, ch1)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) && roomy(b) ==> exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, n1, ws, die, b, p, ch1)
 }
 
-/// The machine at `m` can only report a panic.
+/// The machine at `m`, in a piece that began as `hy` says, can only report a panic.
 #[verifier::opaque]
-pub open spec fn dead_end(w: Side, g: Gl, ns: Seq<Node>, facts: Seq<Fact>, m: MS) -> bool {
-    forall|b: Bk, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && facts_ok(ns, b.q, facts) ==> dies(w, p.s, p.k)
+pub open spec fn dead_end(w: Side, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, facts: Seq<Fact>, m: MS) -> bool {
+    forall|b: Bk, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && facts_ok(ns, b.q, facts) && hy(b) ==> dies(w, p.s, p.k)
 }
 
 /// Every way of MIR leads on.
@@ -362,8 +368,8 @@ proof fn lemma_mir_at(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool
 #[verifier::spinoff_prover]
 pub proof fn thm_seg_mir(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m: MS, st: SSt, ws: Seq<Mw>, die: bool, h: Went)
     requires
-        ext(a0, a1), ms_in(a0.ns@, g.stk, m), mir_goes(w, a0.ns@, f0, st, a1.ns@, ws, die), die ==> dead_end(w, g, a0.ns@, f0, m),
-        segs(w, inv, hy, g, a1.ns@, ws, m, h), forall|b: Bk| #[trigger] hy(b) ==> roomy(b),
+        ext(a0, a1), ms_in(a0.ns@, g.stk, m), mir_goes(w, a0.ns@, f0, st, a1.ns@, ws, die), die ==> dead_end(w, hy, g, a0.ns@, f0, m),
+        segs(w, inv, hy, g, a1.ns@, ws, m, h), forall|b: Bk| #[trigger] hy(b) ==> roomy(b) && knows(w, b),
     ensures seg(w, inv, hy, g, a0.ns@, f0, m, st, h),
 {
     assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {

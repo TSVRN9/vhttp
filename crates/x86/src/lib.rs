@@ -124,6 +124,7 @@ pub mod ef_realloc;
 pub mod ef_room;
 pub mod ef_ret;
 pub mod ef_run;
+pub mod ef_reads;
 pub mod ef_rv;
 pub mod ef_rval;
 pub mod ef_rvp;

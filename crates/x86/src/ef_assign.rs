@@ -315,7 +315,7 @@ pub proof fn thm_rval_place(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>
     reveal(rval_goes);
     let (n1, n2, q) = (a1.ns@, a2.ns@, place_of(rv)->Some_0);
     crate::tv_cut::lemma_facts_ext(a1, a2, f1);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n2, f1, st, cs, b, v, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n2, f1, st, cs, b, v, p, ch1, o) by {
         let (ch1, u) = choose|ch1: Ch, u: Result<Pl, Er>| #[trigger] place_at(w, bd, q, n1, f1, st, d, b, v, p, ch1, u);
         let (mem, fr, e1) = (p.c.mem, p.c.stk.last(), spot(w.fx, ch1, nums_of(ch1)));
         let o = match u { Ok(pl) => rval_pl(w.m, e1, mem, rv, pl, dt), Err(r) => Err(r) };
@@ -379,7 +379,7 @@ pub proof fn thm_rval_deref(w: Side, bd: Body, q: Place, j: Json, dt: Ty, n0: Se
     hide(rval);
     hide(cks_ok);
     reveal(rval_goes);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>|
         #[trigger] rval_at(w, bd, Rvalue::CopyForDeref(q), dt, n1, f1, st, cs, b, v, p, ch1, o) by {
         let (ch1, o) = choose|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, Rvalue::Use(Operand::Copy(q), j), dt, n1, f1, st, cs, b, v, p, ch1, o);
         assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies rval(w.m, e, bd, p.c.mem, p.c.stk.last(), Rvalue::CopyForDeref(q), dt) == o by {
@@ -405,7 +405,7 @@ pub proof fn thm_st_assign(w: Side, bd: Body, q: Place, rv: Rvalue, n0: Seq<Node
     reveal(stmt_goes);
     reveal(place_goes);
     let k = StatementKind::Assign(q, rv);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
         #[trigger] comes(w, did(w, bd, p, k), a3.ns@, f2, st1, b, p, ch1, v1, o) by {
         let (ch1, u) = choose|ch1: Ch, u: Result<Pl, Er>| #[trigger] place_at(w, bd, q, a1.ns@, f1, st, d, b, v, p, ch1, u);
         lemma_assign_at(w, bd, q, rv, st, a1, f1, d, a2, f2, cs, a3, st1, b, v, p, ch1, u);
@@ -414,6 +414,7 @@ pub proof fn thm_st_assign(w: Side, bd: Body, q: Place, rv: Rvalue, n0: Seq<Node
 
 proof fn lemma_assign_at(w: Side, bd: Body, q: Place, rv: Rvalue, st: SSt, a1: Arena, f1: Seq<Fact>, d: SPl, a2: Arena, f2: Seq<Fact>, cs: Seq<Ck>, a3: Arena, st1: SSt, b: Bk, v: Vw, p: Pt, ch1: Ch, u: Result<Pl, Er>)
     requires
+        knows(w, b),
         place_at(w, bd, q, a1.ns@, f1, st, d, b, v, p, ch1, u), rval_goes(w, bd, rv, d.ty, a1.ns@, f1, st, a2.ns@, f2, cs), writes(w.m, a2.ns@, st, d, cs, a3.ns@, st1),
         ext(a1, a2), ext(a2, a3), pl_in(a1.ns@, d), facts_in(a2.ns@, f2),
     ensures exists|c: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::Assign(q, rv)), a3.ns@, f2, st1, b, p, c, v1, o),

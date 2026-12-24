@@ -201,7 +201,7 @@ pub proof fn thm_first_rel(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i
 /// its pairs the runs go on to another, or end.
 pub open spec fn taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, inv: spec_fn(Side, Pt) -> bool) -> bool {
     forall|x: Start| #[trigger] at_main(img, t, stk, x) ==> {
-        let (w, p) = (side(m, fx0(c), img, t, x), first_pt(m, fx0(c), t, i, x, seat0(m, c)));
+        let (w, p) = (side(m, fx0(c), known_of(k, t.recs), img, t, x), first_pt(m, fx0(c), t, i, x, seat0(m, c)));
         &&& forall|q: Pt| #[trigger] inv(w, q) ==> goal(w, |q: Pt| inv(w, q), q, Went { mir: false, mach: false })
         &&& rel(known_of(k, t.recs), p.c.mem, lie0(m, t.recs as nat), x.s, first(m), locs_of(p.c.stk)) ==> inv(w, p)
     }
@@ -221,12 +221,12 @@ proof fn lemma_taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: n
     hide(fx_at);
     hide(honest_fx);
     assert forall|x: Start| #[trigger] at_main(img, t, stk, x) implies
-        exists|fx: Fx, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat| #[trigger] steps(m, img, t, i, x, fx, inv, at) by {
+        exists|fx: Fx, kn: Known, inv: spec_fn(Pt) -> bool, at: spec_fn(nat) -> nat| #[trigger] steps(m, img, t, i, x, fx, kn, inv, at) by {
         thm_first_rel(img, m, c, k, t, i, stk, x);
         lemma_seat0(m, t, i, c);
-        let w = side(m, fx0(c), img, t, x);
+        let w = side(m, fx0(c), known_of(k, t.recs), img, t, x);
         lemma_closed(w, |q: Pt| inv(w, q));
-        assert(steps(m, img, t, i, x, fx0(c), |q: Pt| inv(w, q), seat0(m, c)));
+        assert(steps(m, img, t, i, x, fx0(c), known_of(k, t.recs), |q: Pt| inv(w, q), seat0(m, c)));
     }
 }
 

@@ -202,7 +202,7 @@ pub proof fn thm_end_ret(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<F
     hide(mir_ok);
     hide(ret_ways);
     let k = TerminatorKind::Return;
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, ws, false, b, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, ws, false, b, p, ch1, o) by {
         reveal(oper_goes);
         let (ch1, o) = choose|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, o);
         assert(p.c.stk.len() == b.low.len() + st.frs@.len()) by { reveal(ret_ways); lemma_last_frame(n0, st, b, v, p); }

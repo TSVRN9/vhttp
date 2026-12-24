@@ -55,14 +55,14 @@ pub open spec fn did(w: Side, bd: Body, p: Pt, s: StatementKind) -> spec_fn(EEnv
 /// The first `n` statements `ss`, from every pair that `st` describes where `f0` holds.
 #[verifier::opaque]
 pub open spec fn stmts_go(w: Side, bd: Body, ss: Seq<Statement>, n: nat, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
         #[trigger] comes(w, ran(w, bd, p, ss, n), n1, f1, st1, b, p, ch1, v1, o)
 }
 
 /// **One statement on terms.**
 #[verifier::opaque]
 pub open spec fn stmt_goes(w: Side, bd: Body, s: StatementKind, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
         #[trigger] comes(w, did(w, bd, p, s), n1, f1, st1, b, p, ch1, v1, o)
 }
 
@@ -79,7 +79,7 @@ pub open spec fn leaves(w: Side, bd: Body, t: TerminatorKind, n1: Seq<Node>, ws:
 /// **The terminator on terms**: undefined, one of the ways `ws`, or, if `die`, a panic.
 #[verifier::opaque]
 pub open spec fn term_goes(w: Side, bd: Body, t: TerminatorKind, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, ws: Seq<Mw>, die: bool) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) ==> exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, t, n1, ws, die, b, p, ch1, o)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) && roomy(b) ==> exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, t, n1, ws, die, b, p, ch1, o)
 }
 
 // ---- the statements ----
@@ -104,7 +104,7 @@ pub proof fn lemma_none(w: Side, bd: Body, ss: Seq<Statement>, n0: Seq<Node>, f0
     ensures stmts_go(w, bd, ss, 0, n0, f0, st, n0, f0, st),
 {
     reveal(stmts_go);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
         #[trigger] comes(w, ran(w, bd, p, ss, 0), n0, f0, st, b, p, ch1, v1, o) by {
         lemma_ch_refl(p.ch);
         lemma_amid_id(p);
@@ -115,6 +115,7 @@ pub proof fn lemma_none(w: Side, bd: Body, ss: Seq<Statement>, n0: Seq<Node>, f0
 /// One statement more, from one pair.
 proof fn lemma_more_at(w: Side, bd: Body, ss: Seq<Statement>, n: nat, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt, n2: Seq<Node>, f2: Seq<Fact>, st2: SSt, b: Bk, p: Pt, ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>)
     requires
+        knows(w, b),
         p.c.stk.len() > 0, n < ss.len(), stmt_goes(w, bd, ss[n as int].kind, n1, f1, st1, n2, f2, st2),
         comes(w, ran(w, bd, p, ss, n), n1, f1, st1, b, p, ch1, v1, o),
     ensures exists|ch2: Ch, v2: Vw, o2: Result<(Mem, EFr), Er>| #[trigger] comes(w, ran(w, bd, p, ss, n + 1), n2, f2, st2, b, p, ch2, v2, o2),
@@ -150,7 +151,7 @@ pub proof fn lemma_more(w: Side, bd: Body, ss: Seq<Statement>, n: nat, n0: Seq<N
     ensures stmts_go(w, bd, ss, n + 1, n0, f0, st, n2, f2, st2),
 {
     reveal(stmts_go);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
         #[trigger] comes(w, ran(w, bd, p, ss, n + 1), n2, f2, st2, b, p, ch1, v1, o) by {
         let (ch1, v1, o) = choose|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, ran(w, bd, p, ss, n), n1, f1, st1, b, p, ch1, v1, o);
         lemma_more_at(w, bd, ss, n, n1, f1, st1, n2, f2, st2, b, p, ch1, v1, o);
@@ -176,6 +177,7 @@ pub open spec fn at_block(w: Side, st: SSt, bd: Body, k: BasicBlock) -> bool {
 
 proof fn lemma_block_at(w: Side, bd: Body, k: BasicBlock, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt, n2: Seq<Node>, ws: Seq<Mw>, die: bool, b: Bk, p: Pt, ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>)
     requires
+        knows(w, b),
         p.c.stk.len() > 0, ({ let f = p.c.stk.last(); f.inst < w.m.insts@.len() && w.m.insts@[f.inst as int].body == Some(bd) && f.bb < bd.blocks@.len() && bd.blocks@[f.bb as int] == k }),
         comes(w, ran(w, bd, p, k.statements@, k.statements@.len()), n1, f1, st1, b, p, ch1, v1, o),
         term_goes(w, bd, k.terminator.kind, n1, f1, st1, n2, ws, die), roomy(b),
@@ -227,7 +229,7 @@ pub proof fn thm_block(w: Side, bd: Body, k: BasicBlock, n0: Seq<Node>, f0: Seq<
 {
     reveal(mir_goes);
     reveal(stmts_go);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) implies exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, n2, ws, die, b, p, ch1) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) && roomy(b) implies exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, n2, ws, die, b, p, ch1) by {
         let (ch1, v1, o) = choose|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
             #[trigger] comes(w, ran(w, bd, p, k.statements@, k.statements@.len()), n1, f1, st1, b, p, ch1, v1, o);
         assert(fr_ok(v, n0, b.q, st.frs@[st.frs@.len() - 1], p.c.stk[b.low.len() + (st.frs@.len() - 1)]));

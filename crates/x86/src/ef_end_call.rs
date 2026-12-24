@@ -73,7 +73,7 @@ pub proof fn thm_end_call(
     hide(goes_to);
     hide(names);
     hide(roomy);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, seq![y], false, b, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, seq![y], false, b, p, ch1, o) by {
         reveal(site_goes);
         let (ch1, o) = choose|ch1: Ch, o: Result<(Seq<EV>, Pl), Er>| #[trigger] site_at(w, bd, ds, d, a1.ns@, f1, st, svs, pl, b, v, p, ch1, o);
         lemma_call_from(w, bd, k, f, ds, d, to, t, j, g, cb, st, a1, f1, svs, pl, a2, cs, zs, z, y, b, v, p, ch1, o);
@@ -299,7 +299,7 @@ pub proof fn thm_end_panic(
     hide(under);
     hide(is_call);
     hide(given);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n2, seq![], true, b, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) && roomy(b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n2, seq![], true, b, p, ch1, o) by {
         reveal(site_goes);
         let (ch1, o) = choose|ch1: Ch, o: Result<(Seq<EV>, Pl), Er>| #[trigger] site_at(w, bd, ds, d, n1, f1, st, svs, pl, b, v, p, ch1, o);
         let r = match o { Ok(_) => Er::Panic, Err(r) => r };

@@ -59,7 +59,7 @@ pub open spec fn leafs(w: Side, bd: Body, t: TerminatorKind, l: Leaf, c: LCall, 
 /// **The call of a leaf on terms**, from every pair that `st` describes where `f0` holds.
 #[verifier::opaque]
 pub open spec fn leaf_goes(w: Side, bd: Body, t: TerminatorKind, l: Leaf, c: LCall, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt) -> bool {
-    t is Call && forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch, v1: Vw, o: Result<(Tgt, Pl, Option<nat>), Er>|
+    t is Call && forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch, v1: Vw, o: Result<(Tgt, Pl, Option<nat>), Er>|
         #[trigger] leafs(w, bd, t, l, c, n1, f1, st1, b, p, ch1, v1, o)
 }
 
@@ -154,7 +154,7 @@ proof fn lemma_to_leaf(w: Side, bd: Body, k: BasicBlock, l: Leaf, c: LCall, n1: 
     -> (r: (Ch, Vw, Result<(Mem, EFr, Tgt, Pl), Er>))
     requires
         at_code(w.m, p.c, bd, k), comes(w, ran(w, bd, p, k.statements@, k.statements@.len()), n1, f1, st1, b, p, ch1, v1, o),
-        leaf_goes(w, bd, k.terminator.kind, l, c, n1, f1, st1, n2, f2, st2),
+        leaf_goes(w, bd, k.terminator.kind, l, c, n1, f1, st1, n2, f2, st2), knows(w, b),
     ensures to_leaf(w, l, c, n2, f2, st2, b, p, r.0, r.1, r.2),
 {
     hide(mir_ok);
@@ -192,7 +192,7 @@ pub proof fn thm_to_leaf(w: Side, bd: Body, k: BasicBlock, l: Leaf, c: LCall, n0
     -> (r: (Ch, Vw, Result<(Mem, EFr, Tgt, Pl), Er>))
     requires
         at_block(w, st, bd, k), stmts_go(w, bd, k.statements@, k.statements@.len(), n0, f0, st, n1, f1, st1), leaf_goes(w, bd, k.terminator.kind, l, c, n1, f1, st1, n2, f2, st2),
-        mir_ok(n0, st, b, v, p), facts_ok(n0, b.q, f0),
+        mir_ok(n0, st, b, v, p), facts_ok(n0, b.q, f0), knows(w, b),
     ensures to_leaf(w, l, c, n2, f2, st2, b, p, r.0, r.1, r.2),
 {
     hide(to_leaf);

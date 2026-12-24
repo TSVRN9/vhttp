@@ -45,7 +45,7 @@ pub open spec fn oper_at(w: Side, bd: Body, d: Operand, n1: Seq<Node>, f1: Seq<F
 /// **An operand on terms.** It changes no memory; a valid value may give new facts.
 #[verifier::opaque]
 pub open spec fn oper_goes(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, sv: SV) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, n1, f1, st, sv, b, v, p, ch1, o)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, n1, f1, st, sv, b, v, p, ch1, o)
 }
 
 // ---- a copy of a state ----
@@ -254,7 +254,7 @@ pub proof fn thm_end_switch(w: Side, bd: Body, d: Operand, tg: SwitchTargets, n0
     hide(mir_ok);
     hide(term);
     let k = TerminatorKind::SwitchInt { discr: d, targets: tg };
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, ws, false, b, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, ws, false, b, p, ch1, o) by {
         reveal(oper_goes);
         let (ch1, o) = choose|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, o);
         lemma_switch_at(w, bd, d, tg, st, a1, f1, sv, a2, t, rs, ws, b, v, p, ch1, o);
@@ -370,7 +370,7 @@ pub proof fn thm_end_assert(w: Side, bd: Body, k: TerminatorKind, d: Operand, ex
 {
     hide(mir_ok);
     hide(term);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, ws, die, b, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, ws, die, b, p, ch1, o) by {
         reveal(oper_goes);
         let (ch1, o) = choose|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, o);
         lemma_assert_at(w, bd, k, d, expected, to, st, a1, f1, sv, a2, t, rs, ws, die, b, v, p, ch1, o);
@@ -431,7 +431,7 @@ pub proof fn thm_end_goto(w: Side, bd: Body, to: usize, n: Seq<Node>, fs: Seq<Fa
     ensures term_goes(w, bd, TerminatorKind::Goto { target: to }, n, fs, st, n, ws, false),
 {
     let k = TerminatorKind::Goto { target: to };
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n, st, b, v, p) && facts_ok(n, b.q, fs) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n, ws, false, b, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n, st, b, v, p) && facts_ok(n, b.q, fs) && knows(w, b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n, ws, false, b, p, ch1, o) by {
         lemma_ch_refl(p.ch);
         assert(open_to(n, b.q, rs, to as nat));
         lemma_way(w, n, fs, st, rs, ws, b, v, p, p.ch, to as nat);
@@ -448,7 +448,7 @@ pub proof fn thm_end_none(w: Side, bd: Body, k: TerminatorKind, n: Seq<Node>, fs
     hide(mir_ok);
     hide(term);
     let r = if k is Abort { Er::Panic } else { Er::Ub(Uk::Unreachable) };
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n, st, b, v, p) && facts_ok(n, b.q, fs) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n, seq![], k is Abort, b, p, ch1, o) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n, st, b, v, p) && facts_ok(n, b.q, fs) && knows(w, b) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n, seq![], k is Abort, b, p, ch1, o) by {
         lemma_ch_refl(p.ch);
         assert forall|e: EEnv| #[trigger] under(w, e, p.ch) implies term(w.m, e, p.c, bd, p.c.mem, p.c.stk.last(), k) == ctmir::sem_eff_run::stop(p.c, r) by { ctmir::sem_eff_jump::lemma_none(w.m, e, p.c, bd, p.c.mem, p.c.stk.last(), k); }
         assert(leaves(w, bd, k, n, seq![], k is Abort, b, p, p.ch, ctmir::sem_eff_run::stop(p.c, r)));
@@ -465,7 +465,7 @@ pub proof fn thm_st_idle(w: Side, bd: Body, k: StatementKind, n: Seq<Node>, fs: 
 {
     hide(mir_ok);
     hide(stmt);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n, st, b, v, p) && facts_ok(n, b.q, fs) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n, st, b, v, p) && facts_ok(n, b.q, fs) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
         #[trigger] comes(w, did(w, bd, p, k), n, fs, st, b, p, ch1, v1, o) by {
         lemma_ch_refl(p.ch);
         lemma_same_at(n, st, b, v, p);
@@ -518,7 +518,7 @@ pub proof fn thm_st_hint(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<F
     hide(stmt);
     hide(cks_ok);
     let (k, f2) = (StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), f1.push(Fact { t, v: 1 }));
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
         #[trigger] comes(w, did(w, bd, p, k), a2.ns@, f2, st, b, p, ch1, v1, o) by {
         reveal(oper_goes);
         let (ch1, r) = choose|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, o);

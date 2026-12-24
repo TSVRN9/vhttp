@@ -60,7 +60,7 @@ pub open spec fn opers_at(w: Side, bd: Body, ds: Seq<Operand>, n: nat, n1: Seq<N
 /// **The first operands on terms.**
 #[verifier::opaque]
 pub open spec fn opers_goes(w: Side, bd: Body, ds: Seq<Operand>, n: nat, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, svs: Seq<SV>) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch, o: Result<Seq<EV>, Er>| #[trigger] opers_at(w, bd, ds, n, n1, f1, st, svs, b, v, p, ch1, o)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch, o: Result<Seq<EV>, Er>| #[trigger] opers_at(w, bd, ds, n, n1, f1, st, svs, b, v, p, ch1, o)
 }
 
 pub proof fn lemma_opers_none(w: Side, bd: Body, ds: Seq<Operand>, n0: Seq<Node>, f0: Seq<Fact>, st: SSt)
@@ -68,7 +68,7 @@ pub proof fn lemma_opers_none(w: Side, bd: Body, ds: Seq<Operand>, n0: Seq<Node>
 {
     hide(mir_ok);
     reveal(opers_goes);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, o: Result<Seq<EV>, Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<Seq<EV>, Er>|
         #[trigger] opers_at(w, bd, ds, 0, n0, f0, st, seq![], b, v, p, ch1, o) by {
         lemma_ch_refl(p.ch);
         assert(opers_at(w, bd, ds, 0, n0, f0, st, seq![], b, v, p, p.ch, Ok(seq![])));
@@ -90,7 +90,7 @@ pub proof fn lemma_opers_more(w: Side, bd: Body, ds: Seq<Operand>, n: nat, n0: S
 {
     hide(mir_ok);
     reveal(opers_goes);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, o: Result<Seq<EV>, Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<Seq<EV>, Er>|
         #[trigger] opers_at(w, bd, ds, n + 1, a2.ns@, f2, st, svs.push(sv), b, v, p, ch1, o) by {
         let (ch1, o) = choose|ch1: Ch, o: Result<Seq<EV>, Er>| #[trigger] opers_at(w, bd, ds, n, a1.ns@, f1, st, svs, b, v, p, ch1, o);
         lemma_oper_after(w, bd, ds, n, st, a1, f1, svs, a2, f2, sv, b, v, p, ch1, o);
@@ -99,6 +99,7 @@ pub proof fn lemma_opers_more(w: Side, bd: Body, ds: Seq<Operand>, n: nat, n0: S
 
 proof fn lemma_oper_after(w: Side, bd: Body, ds: Seq<Operand>, n: nat, st: SSt, a1: Arena, f1: Seq<Fact>, svs: Seq<SV>, a2: Arena, f2: Seq<Fact>, sv: SV, b: Bk, v: Vw, p: Pt, ch1: Ch, o: Result<Seq<EV>, Er>)
     requires
+        knows(w, b),
         n < ds.len(), ext(a1, a2), svs_in(a1.ns@, svs), opers_at(w, bd, ds, n, a1.ns@, f1, st, svs, b, v, p, ch1, o), oper_goes(w, bd, ds[n as int], a1.ns@, f1, st, a2.ns@, f2, sv),
     ensures exists|c: Ch, r: Result<Seq<EV>, Er>| #[trigger] opers_at(w, bd, ds, n + 1, a2.ns@, f2, st, svs.push(sv), b, v, p, c, r),
 {
@@ -138,7 +139,7 @@ pub open spec fn place_at(w: Side, bd: Body, d: Place, n1: Seq<Node>, f1: Seq<Fa
 /// **A place on terms** (E3 is to give it).
 #[verifier::opaque]
 pub open spec fn place_goes(w: Side, bd: Body, d: Place, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, pl: SPl) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, d, n1, f1, st, pl, b, v, p, ch1, o)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch, o: Result<Pl, Er>| #[trigger] place_at(w, bd, d, n1, f1, st, pl, b, v, p, ch1, o)
 }
 
 /// What a call reads: its arguments and its destination.
@@ -154,7 +155,7 @@ pub open spec fn site_at(w: Side, bd: Body, ds: Seq<Operand>, d: Place, n1: Seq<
 /// **All that a call reads, on terms.**
 #[verifier::opaque]
 pub open spec fn site_goes(w: Side, bd: Body, ds: Seq<Operand>, d: Place, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, f1: Seq<Fact>, svs: Seq<SV>, pl: SPl) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch, o: Result<(Seq<EV>, Pl), Er>| #[trigger] site_at(w, bd, ds, d, n1, f1, st, svs, pl, b, v, p, ch1, o)
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch, o: Result<(Seq<EV>, Pl), Er>| #[trigger] site_at(w, bd, ds, d, n1, f1, st, svs, pl, b, v, p, ch1, o)
 }
 
 pub proof fn lemma_site(w: Side, bd: Body, ds: Seq<Operand>, d: Place, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, svs: Seq<SV>, a2: Arena, f2: Seq<Fact>, pl: SPl)
@@ -163,7 +164,7 @@ pub proof fn lemma_site(w: Side, bd: Body, ds: Seq<Operand>, d: Place, n0: Seq<N
 {
     hide(mir_ok);
     reveal(site_goes);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, o: Result<(Seq<EV>, Pl), Er>|
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<(Seq<EV>, Pl), Er>|
         #[trigger] site_at(w, bd, ds, d, a2.ns@, f2, st, svs, pl, b, v, p, ch1, o) by {
         reveal(opers_goes);
         let (ch1, o) = choose|ch1: Ch, o: Result<Seq<EV>, Er>| #[trigger] opers_at(w, bd, ds, ds.len(), a1.ns@, f1, st, svs, b, v, p, ch1, o);
@@ -172,7 +173,7 @@ pub proof fn lemma_site(w: Side, bd: Body, ds: Seq<Operand>, d: Place, n0: Seq<N
 }
 
 proof fn lemma_place_after(w: Side, bd: Body, ds: Seq<Operand>, d: Place, st: SSt, a1: Arena, f1: Seq<Fact>, svs: Seq<SV>, a2: Arena, f2: Seq<Fact>, pl: SPl, b: Bk, v: Vw, p: Pt, ch1: Ch, o: Result<Seq<EV>, Er>)
-    requires ext(a1, a2), svs_in(a1.ns@, svs), opers_at(w, bd, ds, ds.len(), a1.ns@, f1, st, svs, b, v, p, ch1, o), place_goes(w, bd, d, a1.ns@, f1, st, a2.ns@, f2, pl),
+    requires knows(w, b), ext(a1, a2), svs_in(a1.ns@, svs), opers_at(w, bd, ds, ds.len(), a1.ns@, f1, st, svs, b, v, p, ch1, o), place_goes(w, bd, d, a1.ns@, f1, st, a2.ns@, f2, pl),
     ensures exists|c: Ch, r: Result<(Seq<EV>, Pl), Er>| #[trigger] site_at(w, bd, ds, d, a2.ns@, f2, st, svs, pl, b, v, p, c, r),
 {
     hide(mir_ok);
