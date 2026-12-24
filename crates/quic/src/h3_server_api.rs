@@ -999,6 +999,16 @@ pub trait H3ServerApi: Sized {
             r == self.view().conn.v_phase_spec(),
     ;
 
+    /// Path `q` is one of the connection's (RFC 9000 §9): a packet that opened came on it.
+    fn has_path(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_has_path(q),
+    ;
+
     fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
