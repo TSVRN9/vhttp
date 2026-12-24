@@ -191,6 +191,16 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 68. **After specs grow, run the whole crate: a lemma you never touched can run out.** `shell::heard_fold::lemma_keys_app` (two calls, one unfolding of `keys_of`) went over 12M once `master.rs` gained three
     clauses; `dev.sh` of the changed modules had not shown it. `spinoff_prover` alone did not help. Hiding the key derivations did (dev, seed 0): `rfc_next_keys` 97%, `rfc_packet_keys` 40%, both 50%, both and the two
     `nth_secret`s 18%.
+69. **Every fact cheap alone, dear together: name both contracts and prove the implication outside.** When: trial copies show 1% for each conclusion and over 100% for all, and more `hide`s make it worse. Move: the
+    callee's whole ensures as one open spec (`close_step`), the fn's own as another (`closing_polled`), a proof lemma from the one to the other, and `hide` of the fn's own in the exec body.
+    `quic::conn::tx_build::poll_closing_b` 95% to 126% before, under 1% after; the lemma 60% to 69% (dev, seed 0).
+70. **A branch in a long exec fn is a case split over its whole context.** `if now > self.now { .. }` went to a fn of its own (`closing_clock`).
+71. **To find the dear call, cut trial copies after each call**: `assert(goal); assume(false);` in dev only, the tree restored after.
+72. **A witness that needs a derived key costs a budget once `rfc_initial_keys` unfolds**: choose one that needs none.
+73. **A new opaque conjunct of an invariant reaches the witnesses through one lemma**: a `forall|v| .. ==> #[trigger] pred(v)` ensures on the base witness lemma serves every caller that builds by record update.
+74. **An exec fn that ends in a long proof block: the block in a lemma over `v0`, `v1`.** `quictls::qsg::QuicServerG::ev_send` 92% in quick.sh, 87% in dev, 52% after, the lemma (`lemma_ev_sent`) under 25% (dev,
+    seed 0). Its `requires` are the called fn's ensures, copied; say also what the first half used and dropped (there `v_live`).
+75. **`hide` of a spec that the body never reaches crashes Verus** ("use of undeclared variable fuel%"), in quick.sh alone: dev.sh passes. After you move a proof out, look at the `hide`s left behind in every fn of the file.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
