@@ -547,6 +547,11 @@ pub open spec fn was_drawn(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>) -> bool {
     exists|q: int, o: int| #[trigger] drawn_at(h, at, u, x, q, o)
 }
 
+/// The same, by the draw of the turn that `h[at]` is in.
+pub open spec fn drawn_now(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>) -> bool {
+    exists|q: int, o: int| #[trigger] drawn_at(h, at, u, x, q, o) && tick_of(h, q) == tick_of(h, at)
+}
+
 pub open spec fn ev_rand(e: Ev) -> Seq<u8> {
     match e {
         Ev::Rand { bytes } => bytes,

@@ -12,6 +12,8 @@ bug of the server: each is a history that a wrong server could have and that the
      ServerHello could be sent in a reset on another path. `resets_apart` says it, proved of the server (`fed_once::lemma_unfed_upto`).
   4. `this_turns` (MM-97): before a life's first clock read a packet's datagram was compared with those of packets that opened, not with
      one that was refused, so a life born of a refused packet could take any other datagram's.
+  5. `retry_made` and `retry_first` (MM-98): the connection ID a Retry gives could be of any earlier draw, or name a living connection;
+     the client's next Initial then goes to that one and is lost (RFC 9000 §17.2.5.1).
 
 - **Escape**: the critic lemmas were written beside each clause, from the breach its author had in mind; no one listed the clauses against
   the critics, and a history that is *accepted* leaves no trace in any gate.

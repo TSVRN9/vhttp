@@ -114,7 +114,7 @@ proof fn lemma_tick_same(h: Seq<Ev>, h2: Seq<Ev>, at: int)
 }
 
 /// The last clock read at or before `at` is `c`.
-proof fn lemma_tick_at(h: Seq<Ev>, c: int, at: int)
+pub proof fn lemma_tick_at(h: Seq<Ev>, c: int, at: int)
     requires
         0 < c <= at,
         h[c] is Clock,

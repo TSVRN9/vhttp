@@ -18,8 +18,10 @@ use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p10a::{initial_of, token_check};
+use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet, token_check};
 use quic::api_spec::p10a::Token;
+#[cfg(verus_keep_ghost)]
+use quic::codes::MIN_INITIAL_DATAGRAM;
 use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quic::stateless::{rfc_reset_answer, rfc_reset_dcid};
@@ -87,28 +89,43 @@ proof fn lemma_lift_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(takes(ls[j].acts[m + (at - n)], at));
 }
 
-/// The new connection ID of a Retry was drawn before it.
+/// The new connection ID of a Retry is of its turn's draw.
 #[verifier::spinoff_prover]
 proof fn lemma_retry_drew(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, h: Seq<Ev>, at: int)
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
         unit_turn(old, Unit::Datagram { d, from, now, rnd }),
         old.hist.is_prefix_of(h),
-        old.hist.len() <= at,
+        old.hist.len() <= at < h.len(),
+        forall|i: int| old.hist.len() <= i <= at ==> !(#[trigger] h[i] is Clock),
     ensures
-        was_drawn(h, at, Use::Id, retry_scid(rnd)),
+        drawn_now(h, at, Use::Id, retry_scid(rnd)),
 {
     let u = Unit::Datagram { d, from, now, rnd };
-    let p = choose|p: (int, int)| #[trigger] drew_at(old.hist, u, p);
-    lemma_rnd_ids(old.hist, rnd, p);
-    let (p1, p2) = choose|p1: Seq<u8>, p2: Seq<u8>| half_at(old.hist, p.0, false, p1) && #[trigger] drawn_pool(p2, p1) && rnd == crate::io::rand_of(p2);
-    crate::drawn::lemma_half(old.hist, p.0, false, p1);
+    let (x, c) = (old.hist, retry_scid(rnd));
+    let p = choose|p: (int, int)| #[trigger] drew_at(x, u, p);
+    let q = p.0;
+    let (p1, p2) = choose|p1: Seq<u8>, p2: Seq<u8>| half_at(x, q, false, p1) && #[trigger] drawn_pool(p2, p1) && rnd == crate::io::rand_of(p2);
+    crate::drawn::lemma_half(x, q, false, p1);
     crate::drawn::lemma_work_cid(p2, 0);
-    let ks = qs_rand_cids(rnd);
-    assert(ks[0] =~= retry_scid(rnd));
-    assert(ks.contains(retry_scid(rnd)));
-    reveal(id_drawn);
-    lemma_drawn_later(old.hist, old.hist.len() as int, h, at, Use::Id, retry_scid(rnd));
+    crate::drawn::lemma_range_drawn(x, q, false, p1, p2, 0);
+    assert(qs_rand_cids(rnd)[0] =~= c);
+    assert(exists|o: int| #[trigger] drawn_at(x, x.len() as int, Use::Id, c, q, o));
+    let o = choose|o: int| #[trigger] drawn_at(x, x.len() as int, Use::Id, c, q, o);
+    assert(half_at(x, q, false, p1));
+    assert(q > 0 && x[q - 1] is Clock);
+    if q == 1 {
+        assert(false);
+    }
+    assert forall|i: int| q - 1 < i <= at implies !(#[trigger] h[i] is Clock) by {
+        if i < x.len() {
+            assert(h[i] == x[i]);
+        }
+    }
+    assert(h[q - 1] == x[q - 1] && h[q] == x[q]);
+    crate::came::lemma_tick_at(h, q - 1, q);
+    crate::came::lemma_tick_at(h, q - 1, at);
+    assert(drawn_at(h, at, Use::Id, c, q, o));
 }
 
 /// What the two events of a datagram unit that answered with no connection are in the whole history.
@@ -117,6 +134,24 @@ pub open spec fn answered(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, n
     &&& old.hist.is_prefix_of(h)
     &&& h[at - 1] == (Ev::Recv { now, from, bytes: d })
     &&& h[at] is Sent && ev_peer(h[at]) == from
+}
+
+proof fn lemma_retry_is(h: Seq<Ev>, cfg: SpecConfig, at: int, c: Seq<u8>, scid: Seq<u8>)
+    requires
+        at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == ev_peer(h[at - 1]) && ev_data(h[at]).len() <= ev_data(h[at - 1]).len(),
+        ev_data(h[at - 1]).len() >= MIN_INITIAL_DATAGRAM && token_in(h, cfg, at - 1) is NotOurs,
+        initial_of(ev_data(h[at - 1])) is Some && initial_of(ev_data(h[at - 1]))->Some_0.1 == scid,
+        drawn_now(h, at, Use::Id, c),
+        c != dcid_retried(h, at),
+        ev_data(h[at]) == rfc_retry_packet(
+            scid,
+            c,
+            retry_token(cfg.retry_key, (retry_stamp(ev_now(h[at])) + retry_ttl_us()) as u64, ev_peer(h[at - 1]).b@, dcid_retried(h, at)),
+            dcid_retried(h, at),
+        ),
+    ensures
+        retry_made(h, cfg, at),
+{
 }
 
 /// A Retry.
@@ -137,13 +172,18 @@ proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u
         dcid_retried(h, at) == initial_of(d)->Some_0.0,
         unissued(old, dcid_retried(h, at)),
 {
-    lemma_retry_drew(old, d, from, now, rnd, h, at);
+    assert(drawn_now(h, at, Use::Id, retry_scid(rnd))) by {
+        assert forall|i: int| old.hist.len() <= i <= at implies !(#[trigger] h[i] is Clock) by {
+            assert(i == at - 1 || i == at);
+        }
+        lemma_retry_drew(old, d, from, now, rnd, h, at);
+    }
     assert(new.hist.last() == h[at]);
     assert(quic::route::opens_connection(d, quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat), old.route));
     assert(initial_of(d) is Some);
     assert(token_in(h, cfg, at - 1) is NotOurs);
     let c = retry_scid(rnd);
-    assert(was_drawn(h, at, Use::Id, c) && c != dcid_retried(h, at));
+    lemma_retry_is(h, cfg, at, c, initial_of(d)->Some_0.1);
 }
 
 /// A Stateless Reset.

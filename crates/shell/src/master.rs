@@ -547,15 +547,15 @@ pub open spec fn dcid_retried(h: Seq<Ev>, at: int) -> Seq<u8> {
     initial_of(ev_data(h[at - 1]))->Some_0.0
 }
 
-/// The datagram `h[at]` is a Retry to the client Initial `h[at - 1]`: back to the address it came from, a new random connection
-/// ID, a token only that address can use, and no more bytes than came (RFC 9000 §8.1).
+/// The datagram `h[at]` is a Retry to the client Initial `h[at - 1]`: back to the address it came from, a connection ID drawn for it, so
+/// that no other Retry and no connection has it but by chance, a token only that address can use, and no more bytes than came (RFC 9000 §8.1).
 pub open spec fn retry_made(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
     let d = ev_data(h[at - 1]);
     let from = ev_peer(h[at - 1]);
     let e = (retry_stamp(ev_now(h[at])) + retry_ttl_us()) as u64;
     &&& at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == from && ev_data(h[at]).len() <= d.len()
     &&& d.len() >= MIN_INITIAL_DATAGRAM && token_in(h, cfg, at - 1) is NotOurs
-    &&& initial_of(d) matches Some((dcid, scid, _)) && exists|c: Seq<u8>| #[trigger] was_drawn(h, at, Use::Id, c) && c != dcid && ev_data(h[at])
+    &&& initial_of(d) matches Some((dcid, scid, _)) && exists|c: Seq<u8>| #[trigger] drawn_now(h, at, Use::Id, c) && c != dcid && ev_data(h[at])
         == rfc_retry_packet(scid, c, retry_token(cfg.retry_key, e, from.b@, dcid), dcid)
 }
 
@@ -639,11 +639,24 @@ pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -
     ||| stateless_reset(h, cfg, ls, at)
 }
 
-/// And if only a Retry explains it, the Initial's connection ID is no connection's first either: with `sent_for`, that is `retry_ok`.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.1
+//# The client MUST use the value from the Source
+//# Connection ID field of the Retry packet in the Destination Connection
+//# ID field of subsequent packets that it sends.
+/// The connection ID that the Retry `h[at]` gives the client names no connection there: the client's next Initial goes to it, and would
+/// be that one's.
+pub open spec fn retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
+    forall|c: Seq<u8>, t: Seq<u8>, j: int| #![trigger rfc_retry_packet(scid, c, t, dcid), ls[j]]
+        ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid) && 0 <= j < ls.len() ==> !names(h, cfg, ls[j], at - 1, c)
+}
+
+/// And if only a Retry explains it, the Initial's connection ID is no connection's first either: with `sent_for`, that is `retry_ok`; nor
+/// is the one it gives another's.
 pub open spec fn retry_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     ||| sent_by_life(ls, at)
     ||| versions_told(h, at)
-    ||| forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))
+    ||| (forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))) && retry_apart(h, cfg, ls, at)
     ||| stateless_reset(h, cfg, ls, at)
 }
 
