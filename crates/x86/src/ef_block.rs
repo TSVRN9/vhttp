@@ -66,6 +66,8 @@ pub trait Reads {
 
     spec fn sees(&self, c: Dump, w: Side) -> bool;
 
+    fn spots(&self) -> &Vec<Spot>;
+
     fn place_x(&self, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, p: &Place) -> (r: Option<(Vec<Fact>, SPl)>)
         requires old(a).wf(), cx_ok(*c), self.ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
         ensures
@@ -398,7 +400,7 @@ fn storage_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact
     let f1 = facts_copy(fs);
     match k {
         StatementKind::StorageLive(n) => {
-            let s1 = st_live(c, bd, st, *n)?;
+            let s1 = { let pos = spot_of(rd.spots(), &st, *n); st_live(c, bd, st, *n, pos)? };
             proof { assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] stmt_goes(w, *bd, *k, a.ns@, fs@, s0, a.ns@, f1@, s1) by { assert(stmt_goes(w, *bd, StatementKind::StorageLive(*n), a.ns@, fs@, s0, a.ns@, fs@, s1)); } }
             Some((f1, s1))
         },
@@ -529,7 +531,7 @@ fn call_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, 
     let sw = match (to, crate::ef_swap::swaps_at(c, g)) { (Some(k), Some(u)) => if rd.copies_x(c, u) { Some((k, u)) } else { None }, _ => None };
     let r = match sw {
         Some((k, u)) => match crate::ef_swap::swap_call(a, c, g, ds, &f2, st, &vs, &pl, k, u) { Some(ws) => Some((ws, false)), None => None },
-        None => end_call(a, c, g, ds, &f2, st, vs, pl, to),
+        None => end_call(a, c, rd.spots(), g, ds, &f2, st, vs, pl, to),
     };
     proof { lemma_ext_trans(a0, a2, *a); }
     let (ws, die) = r?;
@@ -582,7 +584,7 @@ fn drop_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, 
     let (f1, pl) = rd.place_x(a, c, bd, fs, st, d)?;
     let ghost a1 = *a;
     proof { lemma_st_in(a0, a1, *st); }
-    let r = end_drop(a, c, &f1, st, &pl, to);
+    let r = end_drop(a, c, rd.spots(), &f1, st, &pl, to);
     proof { lemma_ext_trans(a0, a1, *a); }
     let ws = r?;
     proof {

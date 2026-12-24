@@ -24,7 +24,7 @@ fn var(a: &mut Arena, k: usize) -> usize { intern(a, Node::Var(k)) }
 fn add(a: &mut Arena, x: usize, c: u64) -> usize { let c = konst(a, c); intern(a, Node::Bin(Op::Add, x, c)) }
 fn fun() -> Fun { Fun { inst: 0, g: Gl { code: vec![], sym: 0x2000, stk: 64, up: 0, gs: vec![], stops: vec![] }, hs: vec![], need: 128, rec: 0, area: None, sees: false, never: false, res: vec![] } }
 fn mir(bb: usize, cs: Vec<Ck>) -> SSt {
-    SSt { frs: vec![SFr { inst: 0, bb, locs: vec![LK::Priv(0)], out: true, dest: None, next: None }], obs: vec![Ob { cs, live: true, al: 8 }], log: vec![], mark: (1, 1) }
+    SSt { frs: vec![SFr { inst: 0, bb, locs: vec![LK::Priv(0)], out: true, dest: None, next: None }], obs: vec![Ob { cs, live: true, al: 8, pos: 0 }], log: vec![], mark: (1, 1) }
 }
 fn mac(g: Vec<usize>, stk: Vec<Slot>, pc: u64) -> MS { MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: vec![] } }
 

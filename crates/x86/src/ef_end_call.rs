@@ -377,7 +377,7 @@ pub open spec fn call_ways(m: MirCrate, f: Operand, ds: Seq<Operand>, to: Option
 
 /// **The ways of a call** whose arguments are `svs` and whose result goes to `pl`: the callee begins, or, if it panics, none. A call of a function that is not named by a
 /// constant, or that has no body to run, is refused.
-pub fn end_call(a: &mut Arena, c: &Dump, f: &Operand, ds: &Vec<Operand>, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, pl: SPl, to: Option<usize>) -> (o: Option<(Vec<Mw>, bool)>)
+pub fn end_call(a: &mut Arena, c: &Dump, ts: &Vec<Spot>, f: &Operand, ds: &Vec<Operand>, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, pl: SPl, to: Option<usize>) -> (o: Option<(Vec<Mw>, bool)>)
     requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), svs_in(old(a).ns@, svs@), pl_in(old(a).ns@, pl),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -404,7 +404,7 @@ pub fn end_call(a: &mut Arena, c: &Dump, f: &Operand, ds: &Vec<Operand>, fs: &Ve
         proof { if let Some(ws) = r { lemma_prim_ways(*c.m, *f, ds@, k, t, j, g, *old(a), fs@, *st, svs@, pl, *a, ws@); } }
         return match r { Some(ws) => Some((ws, false)), None => None };
     }
-    match enters(a, c, fs, st, svs, Some(pl), to, j) {
+    match enters(a, c, ts, fs, st, svs, Some(pl), to, j) {
         Some(ws) => {
             if !x_tidies(c, ds) { return None; }
             proof { lemma_call_ways(*c.m, *f, ds@, to, t, j, g, *old(a), fs@, *st, svs@, pl, *a, ws@); }
@@ -420,7 +420,7 @@ pub open spec fn one_step(m: MirCrate, j: usize, n1: Seq<Node>, fs: Seq<Fact>, s
 }
 
 /// The callee begins.
-pub fn enters(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, pl: Option<SPl>, to: Option<usize>, j: usize) -> (o: Option<Vec<Mw>>)
+pub fn enters(a: &mut Arena, c: &Dump, ts: &Vec<Spot>, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, pl: Option<SPl>, to: Option<usize>, j: usize) -> (o: Option<Vec<Mw>>)
     requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), svs_in(old(a).ns@, svs@), (pl matches Some(x) ==> pl_in(old(a).ns@, x)), j < c.m.insts@.len(),
     ensures final(a).wf(), ext(*old(a), *final(a)), o matches Some(ws) ==> mws_in(final(a).ns@, ws@) && one_step(*c.m, j, old(a).ns@, fs@, *st, svs@, pl, to, final(a).ns@, ws@),
 {
@@ -440,7 +440,8 @@ pub fn enters(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, p
     let ghost cs0 = cs@;
     let z = st_copy(st);
     let ghost z0 = z;
-    let r = match push_call(z, j, cs, &zs, pl, to) { Some(r) => r, None => return None };
+    let ps = spots_in(ts, st, j, zs.len());
+    let r = match push_call(z, j, cs, &zs, &ps, pl, to) { Some(r) => r, None => return None };
     if !few(&r) { return None; }
     let y = Mw { facts: crate::tv_seg::facts_clone(fs), st: r };
     let ghost y0 = y;

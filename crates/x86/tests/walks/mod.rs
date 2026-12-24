@@ -213,7 +213,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
             cs = v;
         }
         locs.push(LK::Priv(k));
-        obs.push(Ob { cs, live: true, al });
+        obs.push(Ob { cs, live: true, al, pos: 0 });
     }
     let n = obs.len();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.at, log: vec![], x: vec![], hs: vec![] };
@@ -404,7 +404,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
         inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
         locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x) => LK::Pub(t.term(*x)) }).collect(),
     }).collect();
-    let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
+    let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, pos: st.obs[o].pos, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
         CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Nil(x) => CK::Nil(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
     } }).collect() }).collect();
     let dest = pl(&mut t, &dest);
@@ -480,7 +480,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
         locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x) => LK::Pub(t.term(*x)) }).collect(),
     }).collect();
-    let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
+    let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, pos: st.obs[o].pos, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
         CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Nil(x) => CK::Nil(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
     } }).collect() }).collect();
     let d1 = pl(&mut t, &c.d);

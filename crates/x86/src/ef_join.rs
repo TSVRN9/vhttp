@@ -13,6 +13,8 @@ use crate::tv_leak::valn;
 use crate::tv_ret::x_off;
 use crate::tv_sym::*;
 use crate::tv_term::*;
+#[cfg(verus_keep_ghost)]
+use crate::state::wrap;
 use vstd::prelude::*;
 
 verus! {
@@ -383,6 +385,67 @@ fn ck_join(cs: &Arena, c: Ck, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut
     }
 }
 
+/// How far the cut's `rsp`, the term `t`, lies below the node's.
+fn drop_of(a: &Arena, t: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(t),
+    ensures r matches Some(d) ==> forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(sp0(q) - d),
+{
+    match a.ns[t] {
+        Node::Var(k) => if k == V_RSP { proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(sp0(q) - 0) by { crate::ef_place::lemma_wrap_id(sp0(q)); } } Some(0) } else { None },
+        Node::Bin(Op::Add, x, y) => {
+            proof { assert(node_ok(a.ns@[t as int], t as int)); }
+            match (a.ns[x], a.ns[y]) {
+                (Node::Var(k), Node::Const(c)) => if k == V_RSP {
+                    let d = 0u64.wrapping_sub(c);
+                    proof {
+                        assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(sp0(q) - d) by {
+                            reveal_with_fuel(val, 2);
+                            lemma_less_is(sp0(q), c, d);
+                        }
+                    }
+                    Some(d)
+                } else { None },
+                _ => None,
+            }
+        },
+        _ => None,
+    }
+}
+
+proof fn lemma_less_is(r: u64, c: u64, d: u64)
+    requires d == wrap(0 - c),
+    ensures wrap(r + c) == wrap(r - d),
+{
+}
+
+/// Whether the place `c` of the cut is the place `k` of the node.
+fn pos_join(a: &Arena, ids: &Vec<usize>, c: u64, k: u64) -> (r: bool)
+    requires a.wf(), forall|i: int| 0 <= i < ids@.len() ==> a.has(#[trigger] ids@[i]),
+    ensures r ==> forall|q: Rho| ids@.len() > V_RSP ==> pos_same(#[trigger] val(a.ns@, q, ids@[V_RSP as int]), c, sp0(q), k), r ==> c == 0 || ids@.len() > V_RSP,
+{
+    if c == 0 { return true; }
+    if k == 0 || ids.len() <= V_RSP { return false; }
+    match drop_of(a, ids[V_RSP]) {
+        Some(d) => {
+            let s = c.wrapping_add(d);
+            if s == k {
+                proof { assert forall|q: Rho| pos_same(#[trigger] val(a.ns@, q, ids@[V_RSP as int]), c, sp0(q), k) by { lemma_two_down(sp0(q), c, d, k); } }
+                true
+            } else { false }
+        },
+        None => false,
+    }
+}
+
+/// The two places are one, whatever the variables are.
+pub open spec fn pos_is(ns: Seq<Node>, ids: Seq<usize>, c: u64, k: u64) -> bool { forall|q: Rho| pos_same(sp0(#[trigger] sq(ns, q, ids)), c, sp0(q), k) }
+
+proof fn lemma_two_down(r: u64, c: u64, d: u64, k: u64)
+    requires k == wrap(c + d),
+    ensures down_by(wrap(r - d), c) == down_by(r, k),
+{
+}
+
 /// `ef_cut::ob_same` where the facts hold.
 #[verifier::opaque]
 pub open spec fn ob_is_at(cs: Seq<Node>, c: Ob, ids: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, k: Ob, ps: Seq<usize>) -> bool {
@@ -393,13 +456,24 @@ pub fn ob_join(cs: &Arena, c: &Ob, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a:
     requires jn_ok(*cs, ids@, a0, *old(a), fs@), cks_in(a0.ns@, k.cs@),
     ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> ob_is_at(cs.ns@, *c, ids@, a0.ns@, fs@, *k, ps@),
 {
-    if c.live != k.live || c.al != k.al { return false; }
+    if c.live != k.live || c.al != k.al || !pos_join(a, ids, c.pos, k.pos) { return false; }
+    let ghost a1 = *a;
+    proof {
+        assert forall|q: Rho| pos_same(sp0(#[trigger] sq(a0.ns@, q, ids@)), c.pos, sp0(q), k.pos) by {
+            if c.pos != 0 {
+                crate::tv_term::lemma_ext_val(a0, a1, q, ids@[V_RSP as int]);
+                assert(pos_same(val(a1.ns@, q, ids@[V_RSP as int]), c.pos, sp0(q), k.pos));
+                assert(sp0(sq(a0.ns@, q, ids@)) == val(a0.ns@, q, ids@[V_RSP as int]));
+            }
+        }
+    }
     if !c.live { proof { reveal(ob_is_at); } return true; }
     if c.cs.len() != k.cs.len() { return false; }
     let mut j: usize = 0;
     while j < c.cs.len()
         invariant
             j <= c.cs@.len(), c.cs@.len() == k.cs@.len(), jn_ok(*cs, ids@, a0, *a, fs@), cks_in(a0.ns@, k.cs@),
+            pos_is(a0.ns@, ids@, c.pos, k.pos),
             forall|i: int| 0 <= i < j ==> ck_is(cs.ns@, #[trigger] c.cs@[i], ids@, a0.ns@, fs@, k.cs@[i], ps@),
         decreases c.cs@.len() - j,
     {

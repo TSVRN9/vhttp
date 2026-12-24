@@ -48,6 +48,8 @@ use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::Cx as Dump;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_heap::BShape;
+#[cfg(verus_keep_ghost)]
+use crate::tv_sym::V_RSP;
 use vstd::prelude::*;
 
 verus! {
@@ -99,7 +101,7 @@ pub fn few(st: &SSt) -> (r: bool)
 // ---- the call ----
 
 /// The next `n` objects lie in the first stretches past the locals that there are.
-pub open spec fn put_many(b: Bk, p: Pt, n: nat) -> Ch { Ch { ob: p.ch.ob + Seq::new(n, |i: int| Some(addr_in((b.f + locs_of(p.c.stk).len() + i) as nat, 0))), ..p.ch } }
+pub open spec fn put_many(b: Bk, p: Pt, n: nat, rr: spec_fn(nat) -> nat) -> Ch { Ch { ob: p.ch.ob + Seq::new(n, |i: int| Some(addr_in((b.f + locs_of(p.c.stk).len() + i) as nat, rr(i as nat)))), ..p.ch } }
 
 /// `insts[j]` has the body `bd`, which a call runs.
 pub open spec fn plain(m: MirCrate, j: nat, bd: Body) -> bool { j < m.insts@.len() && ({ let i = m.insts@[j as int]; (i.kind is Item || i.kind is Shim) && i.body == Some(bd) && leaf_of(i) is None && !panics(i) }) }
@@ -119,27 +121,26 @@ pub open spec fn call_at(w: Side, t: Tgt, dest: Option<Pl>, next: Option<nat>, n
 
 pub open spec fn at_v(p: Pt, ch1: Ch, c1: Cfg, v1: Vw) -> Pt { Pt { ch: ch1, c: c1, ..p } }
 
-/// Each at the start of a page.
-pub open spec fn at0() -> spec_fn(nat) -> nat { |x: nat| 0nat }
+/// Each at the place in a page that `r` has for it.
+pub open spec fn put_as(b: Bk, st: SSt, r: SSt) -> spec_fn(nat) -> nat { |y: nat| page_at(sp0(b.q), r.obs@[(st.obs@.len() + y) as int].al as nat, r.obs@[(st.obs@.len() + y) as int].pos) }
 
 /// Every environment to come places the new locals alike.
-pub proof fn lemma_puts(w: Side, b: Bk, p: Pt, n: nat, e: EEnv)
-    requires under(w, e, put_many(b, p, n)), p.ch.ob.len() == p.c.mem.objs.len(),
+pub proof fn lemma_puts(w: Side, b: Bk, p: Pt, n: nat, e: EEnv, rr: spec_fn(nat) -> nat)
+    requires under(w, e, put_many(b, p, n, rr)), p.ch.ob.len() == p.c.mem.objs.len(),
     ensures
-        puts(e, p.c.mem.objs.len(), b.f + locs_of(p.c.stk).len(), at0(), n), !e.strict,
-        forall|sh: Seq<BShape>, z: nat, al: nat| p.c.mem.objs.len() <= sh.len() < p.c.mem.objs.len() + n ==> #[trigger] (e.stack)(sh, z, al) == put_many(b, p, n).ob[sh.len() as int],
+        puts(e, p.c.mem.objs.len(), b.f + locs_of(p.c.stk).len(), rr, n), !e.strict,
+        forall|sh: Seq<BShape>, z: nat, al: nat| p.c.mem.objs.len() <= sh.len() < p.c.mem.objs.len() + n ==> #[trigger] (e.stack)(sh, z, al) == put_many(b, p, n, rr).ob[sh.len() as int],
 {
-    let (ch, len, q) = (put_many(b, p, n), p.c.mem.objs.len(), b.f + locs_of(p.c.stk).len());
-    let rr = at0();
+    let (ch, len, q) = (put_many(b, p, n, rr), p.c.mem.objs.len(), b.f + locs_of(p.c.stk).len());
     assert forall|sh: Seq<BShape>, z: nat, al: nat| len <= sh.len() < len + n implies #[trigger] (e.stack)(sh, z, al) == Some(addr_in((q + (sh.len() - len)) as nat, rr((sh.len() - len) as nat))) by {
         lemma_put_at(w, e, ch, sh.len() as int);
     }
 }
 
 /// So the call ends alike.
-pub proof fn lemma_one_end(w: Side, b: Bk, p: Pt, bd: Body, t: Tgt, dest: Option<Pl>, next: Option<nat>, e: EEnv, e0: EEnv)
+pub proof fn lemma_one_end(w: Side, b: Bk, p: Pt, bd: Body, t: Tgt, dest: Option<Pl>, next: Option<nat>, e: EEnv, e0: EEnv, rr: spec_fn(nat) -> nat)
     requires
-        ({ let ch = put_many(b, p, bd.locals@.len()); under(w, e, ch) && under(w, e0, ch) }), p.ch.ob.len() == p.c.mem.objs.len(), plain(w.m, t.j, bd), call_bytes(w.m, bd, t.vs) is Some,
+        ({ let ch = put_many(b, p, bd.locals@.len(), rr); under(w, e, ch) && under(w, e0, ch) }), p.ch.ob.len() == p.c.mem.objs.len(), plain(w.m, t.j, bd), call_bytes(w.m, bd, t.vs) is Some,
     ensures ({
         let (c, args) = (p.c, call_bytes(w.m, bd, t.vs)->Some_0);
         &&& call(w.m, e, c, c.mem, c.stk.last(), t, dest, next) == call(w.m, e0, c, c.mem, c.stk.last(), t, dest, next)
@@ -156,8 +157,8 @@ pub proof fn lemma_one_end(w: Side, b: Bk, p: Pt, bd: Body, t: Tgt, dest: Option
     hide(ctmir::sem_eff_run::params);
     hide(ctmir::sem_eff_run::param_bytes);
     let n = bd.locals@.len();
-    lemma_puts(w, b, p, n, e);
-    lemma_puts(w, b, p, n, e0);
+    lemma_puts(w, b, p, n, e, rr);
+    lemma_puts(w, b, p, n, e0, rr);
     lemma_call_same(w.m, e0, e, p.c, p.c.stk.last(), t, dest, next, bd, call_bytes(w.m, bd, t.vs)->Some_0);
 }
 
@@ -193,7 +194,7 @@ pub proof fn lemma_room_for(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt,
 
 /// `ef_term::thm_called` in the environment that has the choices `put_many` alone.
 pub proof fn lemma_called_there(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, next: Option<nat>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, sd: Option<SPl>, nx: Option<usize>, e: EEnv)
-    requires mir_ok(ns, st, b, v, p), roomy(b), runs_body(w.m, bd, t, dest, next, ns, st, r, b.q, v, j, cs, zs, sd, nx), under(w, e, put_many(b, p, bd.locals@.len())),
+    requires mir_ok(ns, st, b, v, p), roomy(b), runs_body(w.m, bd, t, dest, next, ns, st, r, b.q, v, j, cs, zs, sd, nx), under(w, e, put_many(b, p, bd.locals@.len(), put_as(b, st, r))),
     ensures
         match call(w.m, e, p.c, p.c.mem, p.c.stk.last(), t, dest, next) {
             St::Go(c2) => ({ let x2 = more(cx_of(b, v), c2.mem, bd.locals@.len()); st_ok(x2, ns, b.q, r, c2) && laid(c2.mem, v.l, b.f, locs_of(c2.stk)) && crate::ef_term::kept(v, x2.v) }),
@@ -216,13 +217,14 @@ pub proof fn lemma_called_there(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, nex
     hide(dest_ok);
     let (n, fr, x) = (bd.locals@.len(), p.c.stk.last(), cx_of(b, v));
     lemma_have(ns, st, b, v, p);
-    lemma_puts(w, b, p, n, e);
+    let rr = put_as(b, st, r);
+    lemma_puts(w, b, p, n, e, rr);
     lemma_room_for(ns, st, r, b, v, p, n);
     assert(p.c.stk.update(p.c.stk.len() - 1, fr) =~= p.c.stk);
     assert(mid(p.c, p.c.mem, fr) == p.c);
     assert(locs_at(p.c.stk, fr) == locs_of(p.c.stk));
-    lemma_at0(w.m, bd);
-    thm_called(x, ns, b.q, st, r, b.f, w.m, e, p.c, fr, t, dest, next, bd, at0(), j, cs, zs, sd, nx);
+    lemma_put_as(w.m, bd, b, st, r, j, cs, zs, sd, nx);
+    thm_called(x, ns, b.q, st, r, b.f, w.m, e, p.c, fr, t, dest, next, bd, rr, j, cs, zs, sd, nx);
 }
 
 /// **A call of a function with a body, from one pair.**
@@ -247,15 +249,16 @@ pub proof fn thm_call_at(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, next: Opti
     hide(put_many);
     hide(under);
     let (n, fr) = (bd.locals@.len(), p.c.stk.last());
-    let ch1 = put_many(b, p, n);
+    let rr = put_as(b, st, r);
+    let ch1 = put_many(b, p, n, rr);
     let e0 = spot(w.fx, ch1, nums_of(ch1));
     lemma_have(ns, st, b, v, p);
     assert(under(w, e0, ch1)) by { reveal(under); lemma_ch_refl(ch1); assert(agrees(nums_of(ch1), ch1)); }
     assert(ch_le(p.ch, ch1)) by { reveal(put_many); assert(p.ch.ob =~= ch1.ob.take(p.ch.ob.len() as int)); lemma_ch_refl(p.ch); }
     lemma_called_there(w, bd, t, dest, next, ns, st, r, b, v, p, j, cs, zs, sd, nx, e0);
-    lemma_one_end(w, b, p, bd, t, dest, next, e0, e0);
+    lemma_one_end(w, b, p, bd, t, dest, next, e0, e0, rr);
     let o = call(w.m, e0, p.c, p.c.mem, fr, t, dest, next);
-    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies call(w.m, e, p.c, p.c.mem, fr, t, dest, next) == o by { lemma_one_end(w, b, p, bd, t, dest, next, e, e0); }
+    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies call(w.m, e, p.c, p.c.mem, fr, t, dest, next) == o by { lemma_one_end(w, b, p, bd, t, dest, next, e, e0, rr); }
     assert(r.log@ == st.log@) by { reveal(called); }
     if let St::Go(c2) = o { lemma_go_on(w.m, bd, t, ns, st, r, b, v, p, ch1, e0, c2); }
     assert(call_at(w, t, dest, next, ns, r, b, p, ch1, o));
@@ -264,7 +267,7 @@ pub proof fn thm_call_at(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, next: Opti
 /// The configuration after the call is again the piece's.
 pub proof fn lemma_go_on(m: MirCrate, bd: Body, t: Tgt, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, ch1: Ch, e0: EEnv, c2: Cfg)
     requires
-        mir_ok(ns, st, b, v, p), r.log@ == st.log@, ch1 == put_many(b, p, bd.locals@.len()), call_bytes(m, bd, t.vs) is Some,
+        mir_ok(ns, st, b, v, p), r.log@ == st.log@, ch1 == put_many(b, p, bd.locals@.len(), put_as(b, st, r)), call_bytes(m, bd, t.vs) is Some,
         new_locals(m, e0, p.c.mem, bd, call_bytes(m, bd, t.vs)->Some_0, bd.locals@.len()) matches Ok((m1, _)) && c2.mem == m1, c2.stk.len() == p.c.stk.len() + 1, c2.stk.drop_last() == p.c.stk.update(p.c.stk.len() - 1, p.c.stk.last()),
         ({ let x2 = more(cx_of(b, v), c2.mem, bd.locals@.len()); st_ok(x2, ns, b.q, r, c2) && laid(c2.mem, v.l, b.f, locs_of(c2.stk)) && crate::ef_term::kept(v, x2.v) }),
     ensures exists|v1: Vw| mir_ok(ns, r, b, v1, #[trigger] at_v(p, ch1, c2, v1)),
@@ -299,19 +302,17 @@ pub proof fn lemma_end_stays(b: Bk, c: Cfg, c2: Cfg)
     assert(c2.stk.drop_last()[b.low.len() as int] == c2.stk[b.low.len() as int]);
 }
 
-pub proof fn lemma_at0(m: MirCrate, bd: Body)
-    requires locals_fit(m, bd),
-    ensures places_fit(m, bd, at0()),
+/// These places are aligned.
+pub proof fn lemma_put_as(m: MirCrate, bd: Body, b: Bk, st: SSt, r: SSt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, sd: Option<SPl>, nx: Option<usize>)
+    requires locals_fit(m, bd), sizes_of(m, bd, zs), called(st, j, cs, zs, sd, nx, r),
+    ensures places_fit(m, bd, put_as(b, st, r)), crate::ef_term::pages(sp0(b.q), st, r, bd.locals@.len(), put_as(b, st, r)),
 {
-    assert forall|y: nat| y < bd.locals@.len() implies #[trigger] at0()(y) < 4096 && at0()(y) % ctmir::sem_eff_ty::szal(m, bd.locals@[y as int].ty)->Some_0.1 == 0 by { lemma_zero_mod(m, bd, y); }
-}
-
-pub proof fn lemma_zero_mod(m: MirCrate, bd: Body, y: nat)
-    requires locals_fit(m, bd), y < bd.locals@.len(),
-    ensures 0nat % ctmir::sem_eff_ty::szal(m, bd.locals@[y as int].ty)->Some_0.1 == 0,
-{
-    let al = ctmir::sem_eff_ty::szal(m, bd.locals@[y as int].ty)->Some_0.1;
-    vstd::arithmetic::div_mod::lemma_small_mod(0, al);
+    let rr = put_as(b, st, r);
+    assert forall|y: nat| y < bd.locals@.len() implies #[trigger] rr(y) < 4096 && rr(y) % ctmir::sem_eff_ty::szal(m, bd.locals@[y as int].ty)->Some_0.1 == 0 by {
+        assert(ctmir::sem_eff_ty::szal(m, bd.locals@[y as int].ty) == Some((zs[y as int].0 as nat, zs[y as int].1 as nat)));
+        assert(r.obs@[(st.obs@.len() + y) as int].al == zs[y as int].1);
+        crate::ef_term::lemma_page(sp0(b.q), zs[y as int].1 as nat, r.obs@[(st.obs@.len() + y) as int].pos);
+    }
 }
 
 } // verus!

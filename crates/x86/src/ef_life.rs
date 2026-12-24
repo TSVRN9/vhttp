@@ -44,6 +44,8 @@ use ctmir::sem_eff_ty::szal;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::{x_szal, Cx as Dump};
+#[cfg(verus_keep_ghost)]
+use crate::tv_sym::V_RSP;
 use vstd::prelude::*;
 
 verus! {
@@ -317,7 +319,7 @@ proof fn lemma_dead_did(w: Side, bd: Body, p: Pt, n: usize)
 // ---- StorageLive ----
 
 /// `StorageLive`.
-pub fn st_live(c: &Dump, bd: &Body, st: SSt, n: usize) -> (o: Option<SSt>)
+pub fn st_live(c: &Dump, bd: &Body, st: SSt, n: usize, pos: u64) -> (o: Option<SSt>)
     requires cx_ok(*c),
     ensures o matches Some(r) ==> forall|w: Side, ns: Seq<Node>, f0: Seq<Fact>| w.m == *c.m ==> #[trigger] stmt_goes(w, *bd, StatementKind::StorageLive(n), ns, f0, st, ns, f0, r),
         o matches Some(r) ==> forall|ns: Seq<Node>| #[trigger] st_in(ns, st) ==> st_in(ns, r),
@@ -327,7 +329,7 @@ pub fn st_live(c: &Dump, bd: &Body, st: SSt, n: usize) -> (o: Option<SSt>)
     if n >= bd.locals.len() { return None; }
     let (z, al) = match x_szal(c, bd.locals[n].ty) { Some(p) => p, None => return None };
     if z > 0x8_0000 || al == 0 || 4096 % al != 0 { return None; }
-    let r = match alive(st, n, z, al) { Some(r) => r, None => return None };
+    let r = match alive(st, n, z, al, pos) { Some(r) => r, None => return None };
     proof {
         assert forall|w: Side, ns: Seq<Node>, f0: Seq<Fact>| w.m == *c.m implies #[trigger] stmt_goes(w, *bd, StatementKind::StorageLive(n), ns, f0, s0, ns, f0, r) by {
             thm_st_live(w, *bd, ns, f0, s0, r, n, z, al);
@@ -353,7 +355,7 @@ pub proof fn thm_st_live(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SS
 }
 
 /// The next object lies in the stretch of local `n`.
-pub open spec fn put_one(b: Bk, p: Pt, n: usize) -> Ch { Ch { ob: p.ch.ob.push(Some(addr_in((b.f + locs_of(p.c.stk.drop_last()).len() + n) as nat, 0))), ..p.ch } }
+pub open spec fn put_one(b: Bk, p: Pt, n: usize, rr: nat) -> Ch { Ch { ob: p.ch.ob.push(Some(addr_in((b.f + locs_of(p.c.stk.drop_last()).len() + n) as nat, rr))), ..p.ch } }
 
 /// `StorageLive` in MIR with the new object at `a`.
 pub open spec fn lives(mem: Mem, fr: EFr, n: usize, a: nat, z: usize, al: nat) -> Result<(Mem, EFr), Er> {
@@ -373,17 +375,17 @@ pub proof fn lemma_put_at(w: Side, e: EEnv, ch: Ch, i: int)
 }
 
 /// Every environment to come runs the statement alike.
-proof fn lemma_live_runs(w: Side, bd: Body, b: Bk, p: Pt, n: usize, z: usize, al: u64)
+proof fn lemma_live_runs(w: Side, bd: Body, b: Bk, p: Pt, n: usize, z: usize, al: u64, rr: nat)
     requires p.ch.ob.len() == p.c.mem.objs.len(), n < p.c.stk.last().locs.len(), n < bd.locals@.len(), szal(w.m, bd.locals@[n as int].ty) == Some((z as nat, al as nat)),
     ensures ({
-        let ch1 = put_one(b, p, n);
+        let ch1 = put_one(b, p, n, rr);
         &&& ch_le(p.ch, ch1) && under(w, spot(w.fx, ch1, nums_of(ch1)), ch1)
         &&& forall|e: EEnv| #[trigger] under(w, e, ch1) ==> live(w.m, e, bd, p.c.mem, p.c.stk.last(), n as nat) == lives(p.c.mem, p.c.stk.last(), n, ch1.ob.last()->Some_0, z, al as nat)
         &&& forall|e: EEnv, sh: Seq<BShape>, y: nat, x: nat| under(w, e, ch1) && sh.len() == p.c.mem.objs.len() ==> #[trigger] (e.stack)(sh, y, x) == ch1.ob.last()
     }),
 {
     hide(live);
-    let (fr, ch1) = (p.c.stk.last(), put_one(b, p, n));
+    let (fr, ch1) = (p.c.stk.last(), put_one(b, p, n, rr));
     let a = ch1.ob.last()->Some_0;
     lemma_ch_refl(p.ch);
     crate::ef_run::lemma_prefix_push(p.ch.ob, Some(a));
@@ -402,14 +404,14 @@ proof fn lemma_live_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt,
 {
     lemma_not_rest(ns, st, b, v, p, n as int);
     lemma_have(ns, st, b, v, p);
-    lemma_live_runs(w, bd, b, p, n, z, al);
-    let (x, fr, ch1) = (cx_of(b, v), p.c.stk.last(), put_one(b, p, n));
+    let rr = page_at(sp0(b.q), al as nat, r.obs@.last().pos);
+    lemma_live_runs(w, bd, b, p, n, z, al, rr);
+    let (x, fr, ch1) = (cx_of(b, v), p.c.stk.last(), put_one(b, p, n, rr));
     let (id, a) = (fr.locs[n as int], ch1.ob.last()->Some_0);
     let o = lives(p.c.mem, fr, n, a, z, al as nat);
     let run = did(w, bd, p, StatementKind::StorageLive(n));
     let e0 = spot(w.fx, ch1, nums_of(ch1));
-    assert(0nat % (al as nat) == 0) by { vstd::arithmetic::div_mod::lemma_small_mod(0, al as nat); }
-    thm_alive(x, ns, b.q, st, r, b.f, w.m, e0, bd, p.c, n, 0, z, al);
+    thm_alive(x, ns, b.q, st, r, b.f, w.m, e0, bd, p.c, n, rr, z, al);
     let (mem2, f2) = o->Ok_0;
     let v2 = Vw { mem: mem2, ob: v.ob.push(p.c.mem.objs.len()), ..v };
     let c2 = mid(p.c, mem2, f2);

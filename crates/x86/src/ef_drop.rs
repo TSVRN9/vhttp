@@ -381,7 +381,7 @@ proof fn lemma_glue_at(
 }
 
 /// **The ways of a drop** of the place `pl`.
-pub fn end_drop(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, pl: &SPl, to: usize) -> (o: Option<Vec<Mw>>)
+pub fn end_drop(a: &mut Arena, c: &Dump, ts: &Vec<Spot>, fs: &Vec<Fact>, st: &SSt, pl: &SPl, to: usize) -> (o: Option<Vec<Mw>>)
     requires old(a).wf(), cx_ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), pl_in(old(a).ns@, *pl),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -418,7 +418,7 @@ pub fn end_drop(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, pl: &SPl, to:
             let mut vs: Vec<SV> = Vec::new();
             vs.push(zv);
             assert(vs@ =~= seq![zv0]);
-            let ws = enters(a, c, fs, st, vs, None, Some(to), j)?;
+            let ws = enters(a, c, ts, fs, st, vs, None, Some(to), j)?;
             proof {
                 let (b2, cs, zs, z) = choose|b2: Body, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt| #[trigger] steps_in(*c.m, j, b2, a1.ns@, fs@, *st, seq![zv0], None, Some(to), a.ns@, cs, zs, z, ws@[0]);
                 assert(b2 == *gb) by { reveal(steps_in); }

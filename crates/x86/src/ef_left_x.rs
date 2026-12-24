@@ -25,6 +25,8 @@ use crate::tv_term::*;
 use crate::ef_state::{SFr, SSt};
 #[cfg(verus_keep_ghost)]
 use crate::ef_val::Ck;
+#[cfg(verus_keep_ghost)]
+use crate::ef_state::sp0;
 use vstd::prelude::*;
 
 verus! {
@@ -312,7 +314,7 @@ proof fn lemma_over(c0: Stop, a0: Arena, q: Rho, ws: Seq<u64>)
 }
 
 /// Every term of the first cut has one value in both.
-pub open spec fn as_one(n: Seq<Node>, q: Rho, m: Seq<Node>, q2: Rho) -> bool { forall|i: usize| i < n.len() ==> #[trigger] val(n, q, i) == val(m, q2, i) }
+pub open spec fn as_one(n: Seq<Node>, q: Rho, m: Seq<Node>, q2: Rho) -> bool { sp0(q) == sp0(q2) && forall|i: usize| i < n.len() ==> #[trigger] val(n, q, i) == val(m, q2, i) }
 
 proof fn lemma_cks_as(cs: Seq<Node>, q1: Rho, c: Seq<Ck>, n: Seq<Node>, q: Rho, m: Seq<Node>, k: Seq<Ck>, ps: Seq<usize>)
     requires as_one(n, q, m, q1), crate::ef_val::cks_in(n, k), cks_same(cs, q1, c, m, q1, k, ps),
@@ -384,7 +386,17 @@ proof fn lemma_sp_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q: 
 {
     lemma_var_val(a0.ns@, ids, q1, V_RSP as int);
     let (x, y) = (val(a0.ns@, q1, c0.m.g@[4]), val(c1.a.ns@, sq(a0.ns@, q1, ids), c1.m.g@[4]));
-    assert(x == wrap(val(a0.ns@, q1, ids[V_RSP as int]) + (0x1_0000_0000_0000_0000 - k)) && y == wrap(x + 8)) by { reveal(turned_in); }
+    lemma_turned_sp(c0, c1, k, a0, ids, q1);
+}
+
+proof fn lemma_turned_sp(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q1: Rho)
+    requires turned_in(c0, c1, k, a0, ids), facts_ok(a0.ns@, q1, c0.facts@),
+    ensures ({
+        let (x, y) = (val(a0.ns@, q1, c0.m.g@[4]), val(c1.a.ns@, sq(a0.ns@, q1, ids), c1.m.g@[4]));
+        x == wrap(val(a0.ns@, q1, ids[V_RSP as int]) + (0x1_0000_0000_0000_0000 - k)) && y == wrap(x + 8)
+    }),
+{
+    reveal(turned_in);
 }
 
 proof fn lemma_slots_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q: Rho, q1: Rho, i: int, stk: u64)

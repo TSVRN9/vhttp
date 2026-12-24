@@ -20,6 +20,12 @@ use ctmir::sem_eff::{Cfg, EFr, Io, Pl, PV};
 use ctmir::sem_eff::{EV, Er};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ev::loc_pl;
+#[cfg(verus_keep_ghost)]
+use crate::state::wrap;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff::Obj;
+#[cfg(verus_keep_ghost)]
+use crate::tv_sym::V_RSP;
 use vstd::prelude::*;
 
 verus! {
@@ -28,8 +34,57 @@ verus! {
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum LK { Priv(usize), Pub(usize) }
 
-/// A private object: its bytes, and whether it lives.
-pub struct Ob { pub cs: Vec<Ck>, pub live: bool, pub al: u64 }
+/// A private object: its bytes, and whether it lives. `pos`: it may get a place in the machine that many bytes below the return address (`ef_see`), 0: it gets none; MIR's address
+/// is chosen for that when it is made (`lies`).
+pub struct Ob { pub cs: Vec<Ck>, pub live: bool, pub al: u64, pub pos: u64 }
+
+/// A hint for the walk, which nothing trusts: in the code of the function of instance `root`, local `loc` of an activation of `inst` that was entered from block `up` of its caller (0 for the
+/// first) may get a place `pos` bytes below the return address.
+#[derive(Clone, Copy)]
+pub struct Spot { pub root: usize, pub up: usize, pub inst: usize, pub loc: usize, pub pos: u64 }
+
+/// The place of a local, 0 if there is no hint: of the last activation.
+pub fn spot_of(ts: &Vec<Spot>, st: &SSt, loc: usize) -> (r: u64) {
+    let n = st.frs.len();
+    if n == 0 { return 0; }
+    let up = if n > 1 { st.frs[n - 2].bb } else { 0 };
+    let (root, inst) = (st.frs[0].inst, st.frs[n - 1].inst);
+    let mut i: usize = 0;
+    while i < ts.len()
+        decreases ts.len() - i,
+    {
+        let t = ts[i];
+        if t.root == root && t.up == up && t.inst == inst && t.loc == loc { return t.pos; }
+        i += 1;
+    }
+    0
+}
+
+/// Those of the `n` locals of an activation of `inst` that the last one of `st` calls.
+pub fn spots_in(ts: &Vec<Spot>, st: &SSt, inst: usize, n: usize) -> (r: Vec<u64>) {
+    let mut v: Vec<u64> = Vec::new();
+    let mut j: usize = 0;
+    while j < n
+        invariant v@.len() == j, j <= n,
+        decreases n - j,
+    {
+        v.push(0);
+        j += 1;
+    }
+    let d = st.frs.len();
+    if d == 0 { return v; }
+    let (root, up) = (st.frs[0].inst, st.frs[d - 1].bb);
+    let mut i: usize = 0;
+    while i < ts.len()
+        invariant v@.len() == n,
+        decreases ts.len() - i,
+    {
+        let t = ts[i];
+        if t.root == root && t.up == up && t.inst == inst && t.loc < n { v.set(t.loc, t.pos); }
+        i += 1;
+    }
+    v
+}
 
 /// A place: `sem_eff::Pl`.
 #[derive(Clone, Copy)]
@@ -89,12 +144,28 @@ pub open spec fn fr_ok(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr) -> bool {
     &&& a.out || back_ok(v, ns, q, a, f)
 }
 
+/// `rsp` at the entry of the function.
+pub open spec fn sp0(q: Rho) -> u64 { if V_RSP < q.vars.len() { q.vars[V_RSP as int] } else { 0 } }
+
+/// The address `pos` bytes below `rsp`.
+pub open spec fn down_by(rsp: u64, pos: u64) -> u64 { wrap(rsp - pos) }
+
+/// The place in a page for an object aligned to `al` that may get the machine's place `pos`.
+pub open spec fn page_at(rsp: u64, al: nat, pos: u64) -> nat { if pos > 0 && al > 0 && down_by(rsp, pos) as nat % al == 0 { down_by(rsp, pos) as nat % 4096 } else { 0 } }
+
+/// MIR's address of `o` is, modulo a page, that of the machine's place `pos`, if this is aligned as `o` is.
+pub open spec fn lies(rsp: u64, o: Obj, pos: u64) -> bool { pos > 0 && o.align > 0 && down_by(rsp, pos) as nat % o.align == 0 ==> o.addr % 4096 == down_by(rsp, pos) as nat % 4096 }
+
+/// Both name one place.
+pub open spec fn pos_same(r2: u64, c: u64, r: u64, k: u64) -> bool { c == 0 || (k > 0 && down_by(r2, c) == down_by(r, k)) }
+
 /// The private objects are different objects that the machine does not have, with these bytes.
 pub open spec fn obs_ok(v: Vw, ns: Seq<Node>, q: Rho, obs: Seq<Ob>) -> bool {
     &&& v.ob.len() == obs.len()
     &&& forall|i: int, j: int| 0 <= i < j < v.ob.len() ==> #[trigger] v.ob[i] != #[trigger] v.ob[j]
     &&& forall|i: int| 0 <= i < obs.len() ==> private(v.mem, v.l, #[trigger] v.ob[i]) && obs[i].live == v.mem.objs[v.ob[i] as int].live && v.mem.objs[v.ob[i] as int].align == obs[i].al
         && (obs[i].live ==> cks_ok(v, ns, q, obs[i].cs@, v.mem.objs[v.ob[i] as int].bytes))
+    &&& forall|i: int| 0 <= i < obs.len() ==> lies(sp0(q), v.mem.objs[#[trigger] v.ob[i] as int], obs[i].pos)
 }
 
 /// The private objects from the mark on were made after those before it, and after the locals of the activations before it. Says nothing if there are none from the mark on.

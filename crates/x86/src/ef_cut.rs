@@ -261,7 +261,7 @@ pub open spec fn cks_same(cs: Seq<Node>, q2: Rho, c: Seq<Ck>, ns: Seq<Node>, q: 
     c.len() == k.len() && forall|i: int| 0 <= i < c.len() ==> ck_same(cs, q2, #[trigger] c[i], ns, q, k[i], ps)
 }
 
-pub open spec fn ob_same(cs: Seq<Node>, q2: Rho, c: Ob, ns: Seq<Node>, q: Rho, k: Ob, ps: Seq<usize>) -> bool { c.live == k.live && c.al == k.al && (c.live ==> cks_same(cs, q2, c.cs@, ns, q, k.cs@, ps)) }
+pub open spec fn ob_same(cs: Seq<Node>, q2: Rho, c: Ob, ns: Seq<Node>, q: Rho, k: Ob, ps: Seq<usize>) -> bool { c.live == k.live && c.al == k.al && pos_same(sp0(q2), c.pos, sp0(q), k.pos) && (c.live ==> cks_same(cs, q2, c.cs@, ns, q, k.cs@, ps)) }
 
 /// The private objects `ps` are different ones, of `n`.
 pub open spec fn picks(ps: Seq<usize>, n: nat) -> bool { (forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < n) && forall|i: int, j: int| 0 <= i < j < ps.len() ==> #[trigger] ps[i] != #[trigger] ps[j] }
@@ -547,7 +547,7 @@ pub proof fn lemma_fr_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rh
 /// The private objects.
 pub proof fn lemma_obs_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: SSt, ns: Seq<Node>, q: Rho, st: SSt)
     requires
-        obs_ok(v, ns, q, st.obs@), vals_same(cs, q2, q3), ps.len() == c.obs@.len(), picks(ps, st.obs@.len()),
+        obs_ok(v, ns, q, st.obs@), vals_same(cs, q2, q3), sp0(q2) == sp0(q3), ps.len() == c.obs@.len(), picks(ps, st.obs@.len()),
         forall|i: int| 0 <= i < c.obs@.len() ==> ob_same(cs, q3, #[trigger] c.obs@[i], ns, q, st.obs@[ps[i] as int], ps),
     ensures obs_ok(v_next(v, ps), cs, q2, c.obs@),
 {
@@ -558,6 +558,10 @@ pub proof fn lemma_obs_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: R
         let j = ps[i] as int;
         assert(ob_same(cs, q3, c.obs@[i], ns, q, st.obs@[j], ps) && private(v.mem, v.l, v.ob[j]));
         if c.obs@[i].live { lemma_cks_next(v, ps, cs, q2, q3, c.obs@[i].cs@, ns, q, st.obs@[j].cs@, v.mem.objs[v.ob[j] as int].bytes); }
+    }
+    assert forall|i: int| 0 <= i < c.obs@.len() implies lies(sp0(q2), v2.mem.objs[#[trigger] v2.ob[i] as int], c.obs@[i].pos) by {
+        let j = ps[i] as int;
+        assert(ob_same(cs, q3, c.obs@[i], ns, q, st.obs@[j], ps) && v2.ob[i] == v.ob[j]);
     }
 }
 

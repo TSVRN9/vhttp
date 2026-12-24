@@ -64,7 +64,7 @@ use vstd::prelude::*;
 verus! {
 
 /// `rd` marks the types whose reads have a meaning; `k` says where the image has the constants and the functions.
-pub struct Tables { pub rd: Vec<bool>, pub k: KTab }
+pub struct Tables { pub rd: Vec<bool>, pub k: KTab, pub spots: Vec<Spot> }
 
 // ---- the environment ----
 
@@ -517,6 +517,8 @@ impl Reads for Tables {
     open spec fn ok(&self, c: Dump) -> bool { self.sound(c) }
 
     open spec fn sees(&self, c: Dump, w: Side) -> bool { self.about(c, w) }
+
+    fn spots(&self) -> &Vec<Spot> { &self.spots }
 
     fn copies_x(&self, c: &Dump, t: ctmir::mir::Ty) -> (r: bool) { crate::ef_means::reads_at(&self.rd, t) }
 

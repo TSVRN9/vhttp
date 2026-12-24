@@ -526,6 +526,20 @@ proof fn lemma_chain_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
     assert forall|i: int, j: int| 0 <= i < j < all.len() implies (#[trigger] all[i]).len <= (#[trigger] all[j]).len && all[j].lay.rsp + 8 <= sp_of(t, all[i]) by {
         if j == n { assert(i == n - 1 || (acts[i].len <= acts[n - 1].len && acts[n - 1].lay.rsp + 8 <= sp_of(t, acts[i]))); }
     }
+    lemma_lent_on(t, x, b, acts, a, u);
+}
+
+/// What the caller lends lies in its own frame, or was lent to it.
+proof fn lemma_lent_on(t: Tab, x: Ent, b: Bk, acts: Seq<Act>, a: Act, u: Up)
+    requires
+        chain(t, acts, u), u.lay == b.lay, b.lent == lent_of(t, acts), a.lay == b.lay, a.given == b.lent, forall|y: u64| #[trigger] lent(t, a, y) ==> lent_right(fun(t, a), x, b, y),
+        forall|i: int| 0 <= i < acts.len() ==> b.lay.rsp + 8 <= sp_of(t, #[trigger] acts[i]), forall|i: int, y: u64| 0 <= i < acts.len() && #[trigger] acts[i].given.contains(y) ==> acts[i].lay.rsp + 8 <= y,
+    ensures
+        forall|i: int, j: int, y: u64| 0 <= i < j < acts.len() + 1 && #[trigger] lent(t, acts.push(a)[j], y) && #[trigger] zone(t, acts.push(a)[i], y) ==> lent(t, acts.push(a)[i], y),
+        forall|i: int, j: int, y: u64| 0 <= i < j < acts.len() + 1 && #[trigger] lent(t, acts.push(a)[j], y) && #[trigger] acts.push(a)[i].given.contains(y) ==> lent(t, acts.push(a)[i], y),
+{
+    let (n, all) = (acts.len() as int, acts.push(a));
+    reveal(chain);
     assert forall|i: int, j: int, y: u64| 0 <= i < j < all.len() && #[trigger] lent(t, all[j], y) && #[trigger] zone(t, all[i], y) implies lent(t, all[i], y) by {
         if j == n {
             assert(lent_right(fun(t, a), x, b, y));

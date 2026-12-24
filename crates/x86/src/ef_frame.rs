@@ -86,7 +86,7 @@ pub proof fn lemma_slots_apart(o: Obj, q: nat, u: Obj, p: nat)
 }
 
 /// The address is aligned, and modulo a page it is the one asked for.
-proof fn lemma_addr(q: nat, r: nat, n: nat, al: nat)
+pub proof fn lemma_addr(q: nat, r: nat, n: nat, al: nat)
     requires small(n, al), r < 4096, r % al == 0,
     ensures addr_in(q, r) % al == 0, addr_in(q, r) % 4096 == r, addr_in(q, r) > 0, r + n <= SLOT,
 {

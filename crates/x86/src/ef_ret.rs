@@ -736,7 +736,7 @@ proof fn lemma_fr_vals(v: Vw, ns: Seq<Node>, q: Rho, q2: Rho, a: SFr, f: EFr)
 }
 
 proof fn lemma_obs_vals(v: Vw, ns: Seq<Node>, q: Rho, q2: Rho, obs: Seq<Ob>)
-    requires obs_ok(v, ns, q, obs), vals_same(ns, q2, q),
+    requires obs_ok(v, ns, q, obs), vals_same(ns, q2, q), sp0(q2) == sp0(q),
     ensures obs_ok(v, ns, q2, obs),
 {
     assert forall|i: int| 0 <= i < obs.len() implies private(v.mem, v.l, #[trigger] v.ob[i]) && obs[i].live == v.mem.objs[v.ob[i] as int].live && v.mem.objs[v.ob[i] as int].align == obs[i].al

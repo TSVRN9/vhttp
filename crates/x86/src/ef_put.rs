@@ -61,7 +61,7 @@ pub proof fn lemma_set(m: MirCrate, e: EEnv, mem: Mem, d: Pl, bs: Seq<AB>)
 /// The state with the chunks `cs` in private object `ob`.
 pub open spec fn with_cs(st: SSt, ob: usize, cs: Seq<Ck>, r: SSt) -> bool {
     &&& ob < st.obs@.len() && st.obs@[ob as int].live && r.frs == st.frs && r.log == st.log && r.mark == st.mark && r.obs@.len() == st.obs@.len()
-    &&& r.obs@[ob as int].live && r.obs@[ob as int].al == st.obs@[ob as int].al && r.obs@[ob as int].cs@ == cs && forall|i: int| 0 <= i < st.obs@.len() && i != ob ==> #[trigger] r.obs@[i] == st.obs@[i]
+    &&& r.obs@[ob as int].live && r.obs@[ob as int].al == st.obs@[ob as int].al && r.obs@[ob as int].pos == st.obs@[ob as int].pos && r.obs@[ob as int].cs@ == cs && forall|i: int| 0 <= i < st.obs@.len() && i != ob ==> #[trigger] r.obs@[i] == st.obs@[i]
 }
 
 /// `new` is `old`, of `z` bytes, with the `n` bytes `cs` from `o`, which the term `off` is.
@@ -105,8 +105,8 @@ pub fn put(a: &mut Arena, st: SSt, d: &SPl, cs: &Vec<Ck>, n: usize) -> (r: Optio
     assert(cks_in(a.ns@, st.obs@[ob as int].cs@));
     let x = overlay(a, &st.obs[ob].cs, o, cs, n)?;
     let ghost y = x@;
-    let al = st.obs[ob].al;
-    st.obs.set(ob, Ob { cs: x, live: true, al });
+    let (al, pos) = (st.obs[ob].al, st.obs[ob].pos);
+    st.obs.set(ob, Ob { cs: x, live: true, al, pos });
     proof {
         crate::ef_seg::lemma_st_ext(a0, *a, arbitrary(), arbitrary(), s0, arbitrary());
         assert(st_in(a.ns@, st)) by {

@@ -32,7 +32,7 @@ fn ready<'a>(m: &'a ctmir::mir::MirCrate, img: &Image, ss: &[Sym]) -> Ready<'a> 
     let globs = (0..m.allocs.len()).map(|j| 0x200_0000_0000_0000 + ((j as u64) << 20) + k.copy.iter().find(|c| c.0 == j).map_or(0, |c| c.1 % 4096)).collect();
     let z = ctmir::sem_eff_xt::x_cx(m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, num: true }).expect("tables");
     assert!(ctmir::sem_eff_idem::x_fit(&z));
-    Ready { z, r: Tables { rd, k }, ds: dies(img, ss) }
+    Ready { z, r: Tables { rd, k, spots: vec![] }, ds: dies(img, ss) }
 }
 
 fn log() -> Lg { Lg { left: 0, why: vec![], keep: true, at: None, ask: false, hit: None } }
@@ -68,7 +68,7 @@ fn functions_without_calls() {
             n += 1;
             let (mut u, cut) = match row(&z, &img, s, 0) { Ok(x) => x, Err(e) => { why.entry(e.into()).or_default().push(s.name.clone()); continue } };
             u.g.stops = ds.clone();
-            let t = match table(z, Tables { rd: r.rd.clone(), k: known::again(&r.k) }, &img, vec![u], vec![], vec![cut], vec![], re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
+            let t = match table(z, Tables { rd: r.rd.clone(), k: known::again(&r.k), spots: r.spots.clone() }, &img, vec![u], vec![], vec![cut], vec![], re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
             let mut lg = log();
             if walk_all(&t, 5_000, 20_000, &mut lg) { ok += 1; } else {
                 let w = last(&lg).map_or("no reason".into(), |w| format!("{} at block {} of {}", sort(w.sort), w.bb, w.inst));
@@ -276,7 +276,7 @@ fn steps() {
         let k = known::constants(&m, &img);
         let globs = (0..m.allocs.len()).map(|j| 0x200_0000_0000_0000 + ((j as u64) << 20) + k.copy.iter().find(|c| c.0 == j).map_or(0, |c| c.1 % 4096)).collect();
         let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, num: true }).expect("tables");
-        let r = Tables { rd, k };
+        let r = Tables { rd, k, spots: vec![] };
         let s = ss.iter().find(|s| s.name.contains(&name)).unwrap();
         let (u, cut) = row(&c, &img, s, 0).unwrap();
         let x86::ef_cut::Stop { mut a, facts, mut m, st, .. } = cut;
