@@ -512,6 +512,58 @@ fn entry(a: &mut Arena) -> (r: Vec<usize>)
     bs
 }
 
+/// The facts of a cut, with what every piece in the code of the function may do from its beginning: read and write the area lent to it for its result.
+fn opening(z: &Wk, f: usize, a: &mut Arena, bs: &Vec<usize>, facts: &Vec<Fact>) -> (r: Vec<Fact>)
+    requires old(a).wf(), f < z.t.funs@.len(), facts_in(old(a).ns@, facts@), entry_ids(old(a).ns@, bs@),
+    ensures
+        grown(*old(a), *final(a)), facts_in(final(a).ns@, r@), entry_ids(final(a).ns@, bs@),
+        forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f as nat, b) && b.q.vars.len() >= V_CUT && facts_ok(final(a).ns@, b.q, facts@) ==> facts_ok(final(a).ns@, b.q, r@),
+{
+    let ghost a0 = *a;
+    let mut r = facts_clone(facts);
+    proof { lemma_ext_refl(*a); }
+    let n = match z.t.funs[f].area { Some(n) => n, None => return r };
+    let x = bs[V_GPR + 7];
+    let k = konst(a, n);
+    let ghost a1 = *a;
+    let t = intern(a, Node::Can(false, x, k));
+    let ghost a2 = *a;
+    let u = intern(a, Node::Can(true, x, k));
+    proof {
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, *a);
+        lemma_ext_trans(a1, a2, *a);
+        crate::tv_cut::lemma_facts_ext(a0, *a, facts@);
+    }
+    r.push(Fact { t, v: 1 });
+    r.push(Fact { t: u, v: 1 });
+    proof {
+        let ns = a.ns@;
+        assert forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f as nat, b) && b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, facts@) implies facts_ok(ns, b.q, r@) by {
+            lemma_area_can(tab(z.t), we, f as nat, b, n);
+            lemma_ext_val(a1, *a, b.q, k);
+            lemma_ext_val(a2, *a, b.q, t);
+            assert(ns[x as int] == Node::Var((V_GPR + 7) as usize));
+            assert(val(ns, b.q, x) == b.q.vars[V_GPR + 7]);
+            assert(val(ns, b.q, t) == 1 && val(ns, b.q, u) == 1);
+            assert forall|j: int| 0 <= j < r@.len() implies val(ns, b.q, (#[trigger] r@[j]).t) == r@[j].v by { if j < facts@.len() { assert(r@[j] == facts@[j]); } }
+        }
+    }
+    r
+}
+
+/// The area lent may be read and written.
+proof fn lemma_area_can(t: Tab, we: We, f: nat, b: Bk, n: u64)
+    requires begun(t, we, f, b), t.funs[f as int].area == Some(n),
+    ensures may_at(b.q.may, b.q.vars[V_GPR + 7], n, false), may_at(b.q.may, b.q.vars[V_GPR + 7], n, true),
+{
+    reveal(begun);
+    reveal(crate::ef_cut::stands);
+    let x = b.q.vars[V_GPR + 7];
+    assert forall|y: u64| x <= y < x + n implies #[trigger] b.q.may.contains((y, false)) by { assert(b.lent.contains(y)); }
+    assert forall|y: u64| x <= y < x + n implies #[trigger] b.q.may.contains((y, true)) by { assert(b.lent.contains(y)); }
+}
+
 /// The walk from one place of the relation.
 pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z),
@@ -523,21 +575,25 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     let ghost a0 = a;
     let bs = entry(&mut a);
     let ghost a1 = a;
-    let (facts, m, st) = (facts_clone(&c.facts), ms_clone(&c.m, c.m.pc), st_copy(&c.st));
+    proof { crate::tv_cut::lemma_facts_ext(a0, a1, c.facts@); }
+    let facts = opening(z, c.f, &mut a, &bs, &c.facts);
+    let ghost (a2, gf) = (a, facts@);
+    proof { lemma_ext_trans(a0, a1, a2); }
+    let (m, st) = (ms_clone(&c.m, c.m.pc), st_copy(&c.st));
     let ghost (gm, gs) = (m, st);
     let h = Went { mir: false, mach: false };
     proof {
-        crate::tv_cut::lemma_facts_ext(a0, a1, c.facts@);
-        crate::tv_cut::lemma_ms_ext(a0, a1, z.t.funs@[c.f as int].g.stk, c.m);
-        lemma_st_ext(a0, a1, arbitrary(), arbitrary(), c.st, arbitrary());
-        lemma_view(a1.ns@, z.t.funs@[c.f as int].g.stk, c.m, m);
-        lemma_like_in(a1.ns@, c.st, st);
+        crate::tv_cut::lemma_ms_ext(a0, a2, z.t.funs@[c.f as int].g.stk, c.m);
+        lemma_st_ext(a0, a2, arbitrary(), arbitrary(), c.st, arbitrary());
+        lemma_view(a2.ns@, z.t.funs@[c.f as int].g.stk, c.m, m);
+        lemma_like_in(a2.ns@, c.st, st);
     }
     let ok = walk(z, c.f, &bs, &mut a, facts, m, st, h, fuel, lg);
     proof {
         if ok {
-            lemma_led_like(*z, c.f as nat, a1.ns@, c.facts@, c.m, c.st, gm, gs, h);
-            lemma_led_back(*z, c.f as nat, a0, a1, c.facts@, c.m, c.st, h);
+            lemma_led_like(*z, c.f as nat, a2.ns@, gf, c.m, c.st, gm, gs, h);
+            lemma_led_begun(*z, c.f as nat, a2.ns@, c.facts@, gf, c.m, c.st, h);
+            lemma_led_back(*z, c.f as nat, a0, a2, c.facts@, c.m, c.st, h);
         }
     }
     ok

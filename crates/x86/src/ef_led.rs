@@ -250,6 +250,23 @@ pub proof fn lemma_led_weaker(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: S
     }
 }
 
+/// Facts that hold because of where the piece began.
+pub proof fn lemma_led_begun(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: Seq<Fact>, m: MS, st: SSt, h: Went)
+    requires led(z, f, ns, f1, m, st, h), forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f, b) && b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, f0) ==> facts_ok(ns, b.q, f1),
+    ensures led(z, f, ns, f0, m, st, h),
+{
+    reveal(led);
+    assert forall|w: Side, we: We| #[trigger] run_of(z, w, we) implies seg(w, inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f), ns, f0, m, st, h) by {
+        let (inv, hy, g) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f));
+        assert(seg(w, inv, hy, g, ns, f1, m, st, h));
+        reveal(seg);
+        assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
+            assert(begun(tab(z.t), we, f, b));
+            lemma_sane(tab(z.t), we, w, f, ns, m, b, p);
+        }
+    }
+}
+
 /// **A step of the machine.**
 pub proof fn thm_led_mach(z: Wk, f: nat, a0: Arena, a1: Arena, f0: Seq<Fact>, m0: MS, st: SSt, m1: MS, go: Go, ls: Seq<SL>, m2: MS, f2: Seq<Fact>, m3: MS, f3: Seq<Fact>, h: Went)
     requires
