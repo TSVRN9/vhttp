@@ -6,7 +6,7 @@ apart into slices that each stand alone. Row ids are those of docs/carryovers.ts
 | Slice | What | Rows | State |
 |---|---|---|---|
 | 1a | quic's lists and rings are made once, at the size that is charged | mem-pushed-len, mem-with-cap | done; what is left of mem-with-cap is below |
-| 1b | What clients that have proved nothing can hold, at every view of the run (`share_ok`) | mem-unproven-share | to do |
+| 1b | What clients that have proved nothing can hold, at every view of the run (`share_ok`) | mem-unproven-share | done |
 | 1c | The certificate names' trie and the TLS configuration at their proved size | mem-exact-flag | waits for phase-cl-wipeerr2, which rewrites the same fns |
 | 2 | The peak of a turn and of start-up, ensured by `Server::turn` and `Server::boot` | mem-turn-peak | to do |
 | 3 | Bounds for the per-call costs that have none, and constants that say something, leaf crates first | MC-7 | to do |
@@ -17,6 +17,8 @@ apart into slices that each stand alone. Row ids are those of docs/carryovers.ts
 |---|---|---|---|
 | `conn_mem_sum`, a QUIC connection's bytes as summed | 4,299,209 | 4,299,257 | one more range in each of three packet number spaces (3 x 16): the list has room for the range that is put in before the lowest is dropped |
 | `conn_mem_cap`, its published cap | 4,325,376 | the same | the sum, rounded up |
+| Slots of clients still in their handshake (`share_at`) | not stated of a view | 881,590,272 | 64 of the 102 slots (`RETRY_THRESHOLD`) x 13,774,848, a connection's cap |
+| Slots of clients that have shown no address (`unproven`) | not stated of a view | 110,198,784 | 8 (`retry_hs_at`) x 13,774,848 |
 
 ## Choices
 
@@ -27,3 +29,17 @@ apart into slices that each stand alone. Row ids are those of docs/carryovers.ts
 - **`exact_copy` for the connection IDs a connection keeps**: `slice_to_vec` may take more than it copies.
 - **Left in mem-with-cap**: `Connection.events`, `Connection.cid_updates` and the shell's slots. They are made by `with_capacity` at the size charged. A
   `CapVec` there changes the signature of about 25 fns of quic's streams and of the shell's units, which sessions quicens2, owes and recov are editing.
+
+## What a client that has proved nothing holds
+
+`shell::share::share_ok`, a conjunct of `server_ok_run`, holds at every view of the run, whatever the network sent. At most 64 slots are in their handshake,
+so 38 are out of reach of a client that finishes none. At most 8 of those were created without a valid Retry token: a sender of forged addresses never sees
+a token, so 110,198,784 bytes is all it can hold, each slot until the handshake's deadline. `unproven` is a fold over the run and its units, not a set some
+history explains, so nothing in it can be chosen.
+
+It adds no code. Each step was limited already (`admitted_ok`, `initial_adm`); what was missing is that a complete handshake stays complete, which
+`accept_kept` now says of every call of a connection (`quictls::latch`). Two relations gained that clause: `qs_ensures_pump_backlog` and
+`qs_ensures_retire_closed`.
+
+**Not limited: one validated address** (row mem-per-address, which needs a ruling). quinn-proto 0.11.19 limits what waits in total and tells the application
+whether the address is validated; quiche 0.30.2 leaves accepting to the application; ngtcp2 1.26.0 has no endpoint. None has a limit per address.

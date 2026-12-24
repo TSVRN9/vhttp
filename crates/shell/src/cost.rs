@@ -15,7 +15,8 @@ verus! {
 // T7: the memory sum (`lemma_mem_sum`)
 // =====================================================================================================================
 
-proof fn lemma_slots_mem_bound(m: Map<ConnId, SpecSlot>, k: nat, cap: nat)
+/// At most `k` slots, each at most `cap`.
+pub proof fn lemma_slots_mem_bound(m: Map<ConnId, SpecSlot>, k: nat, cap: nat)
     requires
         m.dom().finite(),
         m.dom().len() <= k,

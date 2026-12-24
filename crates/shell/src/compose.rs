@@ -582,7 +582,7 @@ proof fn lemma_run_push_ans(run: Seq<SpecServer>, u: Unit, new: SpecServer)
 }
 
 /// The handshake deadline of a connection moved by one of its relations is kept.
-proof fn lemma_moved_at(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_moved_at(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
     ensures
@@ -692,6 +692,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     crate::phases::lemma_run_push_keys(run, u, new);
     lemma_resets_known(new.hist, cfg, run.push(new), units.push(u));
     crate::closes::lemma_closes(new.hist, cfg, run.push(new), units.push(u));
+    crate::share::lemma_share(new.hist, cfg, run.push(new), units.push(u));
 }
 
 /// No unit moves the configuration.
