@@ -25,6 +25,8 @@ use quictls::api_spec::qs_late::*;
 use quictls::api_spec::qs_held::log_ext;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_taken::first_entry;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_tls::ran_ok;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quictls::api_spec::qs_step::*;
 use quictls::glue::TlsCall;
@@ -40,6 +42,8 @@ verus! {
 pub open spec fn slot_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer) -> bool {
     &&& q.tls.cfg == cfg.chains
     &&& l.tp == q.tls.tp && told_by(h, cfg.chains, l, q.log)
+    // and TLS is where its calls bring it (`ran.rs`)
+    &&& ran_ok(q.log, q.tls)
 }
 
 /// `h[at]` is the datagram `d`, life `j`'s.
@@ -72,7 +76,7 @@ pub open spec fn heard_ok(s: SpecServer, w: World) -> bool {
 
 /// What `heard_ok` reads of a connection did not move.
 pub open spec fn rx_same(a: SpecQuicServer, b: SpecQuicServer) -> bool {
-    b.log == a.log && b.tls.cfg == a.tls.cfg && b.tls.tp == a.tls.tp && b.stash == a.stash
+    b.log == a.log && b.tls == a.tls && b.stash == a.stash
 }
 
 /// `b` is `a` with acts that received nothing.
@@ -777,6 +781,7 @@ proof fn lemma_late_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<TlsCall>, 
 pub open spec fn rx_stepped(a: SpecQuicServer, b: SpecQuicServer, d: Option<Seq<u8>>, rt: Seq<u8>) -> bool {
     &&& b.tls.cfg == a.tls.cfg && b.tls.tp == a.tls.tp
     &&& acts_ok(b.tls.cfg, b.tls.tp, b.log)
+    &&& ran_ok(b.log, b.tls)
     &&& log_by(a.log, b.log, d, rt)
 }
 
@@ -854,6 +859,7 @@ pub proof fn lemma_accept_rx(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
         acts_ok(q.tls.cfg, q.tls.tp, q.log),
+        ran_ok(q.log, q.tls),
         born_by(q.log, d, r.tls),
         q.stash is None,
         q.tls.tp.len() > 0,

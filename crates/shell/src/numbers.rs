@@ -232,7 +232,7 @@ proof fn lemma_heard_silent(old: SpecServer, new: SpecServer, w: World, c: ConnI
 
 /// Only a transmit adds to what a life sent.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
+pub proof fn lemma_unit_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
