@@ -1703,6 +1703,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             self.slots@[c as int]->Some_0.q.lemma_wf();
             reveal(slot_sound);
         }
+        self.lemma_slots_inv();
+        super::tail_view::lemma_slots_at(self.v@);
+        super::routes::lemma_ids_own::<S>(self.v@);
     }
 
     fn boot(
