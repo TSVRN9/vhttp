@@ -105,7 +105,7 @@ pub proof fn lemma_data_after_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq
     }
 }
 
-/// And one whose second close, in a packet of the same kind, has another code.
+/// And one whose second close is another, in a packet of whatever kind.
 pub proof fn lemma_other_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: int, m: int, x: int, n: int, y: int)
     requires
         0 <= j < ls.len(),
@@ -114,8 +114,7 @@ pub proof fn lemma_other_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         0 <= m < ls[j].acts[i]->Sent_ps.len() && 0 <= x < ls[j].acts[i]->Sent_ps[m].frames.len(),
         ls[j].acts[i]->Sent_ps[m].frames[x] is ConnectionClose,
         0 <= n < ls[j].acts[k]->Sent_ps.len() && 0 <= y < ls[j].acts[k]->Sent_ps[n].frames.len(),
-        ls[j].acts[k]->Sent_ps[n].kind == ls[j].acts[i]->Sent_ps[m].kind,
-        !same_close(ls[j].acts[i]->Sent_ps[m].frames[x], ls[j].acts[k]->Sent_ps[n].frames[y]),
+        !same_close(ls[j].acts[i]->Sent_ps[m].kind, ls[j].acts[i]->Sent_ps[m].frames[x], ls[j].acts[k]->Sent_ps[n].kind, ls[j].acts[k]->Sent_ps[n].frames[y]),
     ensures
         !accounts_proved(h, cfg, ls),
 {
