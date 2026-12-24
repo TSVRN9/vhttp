@@ -61,6 +61,7 @@ pub mod drawn;
 pub mod exact;
 pub mod draws;
 pub mod recovered;
+pub mod ran;
 pub mod recs;
 pub mod wrote;
 

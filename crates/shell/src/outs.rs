@@ -1447,13 +1447,15 @@ pub open spec fn upto(l: Life, n: int) -> Life {
 }
 
 /// Life `l` is that of the connection in slot `c` at view `k`, made by the step from view `b`: it began with that step's datagram, and its
-/// first acts have received, act for entry, all that the connection's log has at view `k`. While the connection is open, its own recovery history is one RFC 9002 allows, of the
+/// first acts have received, act for entry, all that the connection's log has at view `k`; and RFC 8446's server on them is the
+/// connection's TLS (`ran::tls_at`). While the connection is open, its own recovery history is one RFC 9002 allows, of the
 /// packets in flight that the life's first acts sent.
 pub open spec fn conn_told(run: Seq<SpecServer>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: int, k: int, c: ConnId) -> bool {
     let q = run[k].slots[c].q;
     &&& made_at(run, b, k, c)
     &&& l.acts.len() > 0 && born(l) == run[b].hist.len()
     &&& l.tp == q.tls.tp && exists|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), q.log)
+        && crate::ran::tls_at(h, cfg, upto(l, n), q)
     &&& q.h3s.conn.v_phase_spec() is Open ==> exists|n: int| #[trigger] rec_upto(h, l.acts, q.h3s.conn.ld, run[k].slots[c].addrs, n)
 }
 
@@ -1531,9 +1533,11 @@ proof fn lemma_conn_grows(run: Seq<SpecServer>, s: SpecServer, w: World, j: int,
     }
     assert(l.acts[0] == l2.acts[0]);
     let log = run[k].slots[c].q.log;
-    let n = choose|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), log);
+    let q = run[k].slots[c].q;
+    let n = choose|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), log) && crate::ran::tls_at(h, cfg, upto(l, n), q);
     assert(upto(l, n).acts =~= upto(l2, n).acts.take(n));
     lemma_told_idle(h, h2, cfg.chains, upto(l, n), upto(l2, n), log);
+    crate::ran::lemma_tls_at_on(h, h2, cfg, upto(l, n), upto(l2, n), q);
     assert(told_by(h2, cfg.chains, upto(l2, n), log));
 }
 
@@ -1573,6 +1577,7 @@ pub proof fn lemma_conns_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
             let b = choose|b: int| #[trigger] made_at(run, b, k, c) && begun_as(run[b], l);
             assert(upto(l, l.acts.len() as int).acts =~= l.acts);
             assert(upto(l, l.acts.len() as int) == l);
+            crate::ran::lemma_tls_at(h2, cfg, l, run[k].slots[c].q);
             if run[k].slots[c].q.h3s.conn.v_phase_spec() is Open {
                 lemma_upto_now(run[k], w2, c);
             }

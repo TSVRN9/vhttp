@@ -32,9 +32,9 @@ Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`,
 - **D3** (`sent_allowed`, after a close only the close): the run says it from the view on that the connection had ended (`sends_close`); the acts know of a close by its frame. Needs of quic, in
   `conn_step_poll_transmit`: a datagram polled from an Open connection has no CONNECTION_CLOSE frame. P3 (`only_close`) speaks of Closing alone. With it, `closed_by_us(acts) is Some` gives a connection that ended.
 - **D1, D2** (`close_ok`, `ending`): `closes_said` and `frame_must` are over the connection's log. Needs that log's packets as the acts' (`acts_heard` has it), and
-  for the reasons that are not frames (HTTP/3, TLS) the folds `h3_seen` and `tls` of the acts as the connection's state: quictls proves `ran_ok` and does not ensure it (row C2).
+  for the reasons that are not frames (HTTP/3, TLS) the folds `h3_seen` and `tls` of the acts as the connection's state: `tls` is (`ran::tls_at`, cl-tlsens), `h3_seen` not yet.
 - **B2** (`wire`): a `Sent` act has no generations yet (`gens` is empty, `cl-exact`), and `wire` of it is false until it has. Needs of quictls: `transmit_step` to name the generation each packet was
-  sealed under, and `ran_ok`, so that the keys held are `keys_of` the acts. The history's bytes are the logged packets' (`acts_logged`).
+  sealed under. `ran_ok` it has (cl-tlsens). The history's bytes are the logged packets' (`acts_logged`).
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`), **E6** (`moves`): need `h3_seen` of the acts as HTTP/3's state, as D2 does; `moves` counts turns by the acts' ticks (`life_timed`), and `no_wait_over` by the units.
 - **E4** (`received_ok`): `all_came` gives that each act was in time. Needs of quic: a packet dropped as a duplicate is one that its space's record holds.
