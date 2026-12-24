@@ -934,11 +934,53 @@ pub proof fn lemma_routes_q<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, w: Spe
     }
 }
 
-/// A datagram the table drops, or one that opens a connection, names no connection ID a slot has issued (`lemma_unrouted`).
+/// Every slot's connection keeps its invariant.
+pub open spec fn slots_inv_held(v: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] v.slots.contains_key(c) ==> quictls::api::qs_inv(v.slots[c].q)
+}
+
+/// An ID a slot has is routed to it.
+proof fn lemma_held_routed<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, x: Seq<u8>)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        slots_at(v),
+        slots_inv_held(v),
+        v.slots.contains_key(c),
+        holds_id(v.slots[c].q, x),
+    ensures
+        find_key(v.route.cids, x) == Some(c),
+{
+    reveal(routes_ok);
+    assert(no_adds(qlog(v.slots[c].q)) && S::cid_clean(v.slots[c].q));
+    S::lemma_issued_routed(v.slots[c].q, v.cfg.reset_key, x);
+    assert(S::cid_routed(v.slots[c].q).contains(x));
+}
+
+/// So no two slots have one ID.
+pub proof fn lemma_ids_own<'a, S: QsNeeds<'a>>(v: SpecServer)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        slots_at(v),
+        slots_inv_held(v),
+    ensures
+        ids_own(v),
+{
+    reveal(ids_own);
+    assert forall|c: ConnId, d: ConnId, x: Seq<u8>| #![trigger holds_id(v.slots[c].q, x), holds_id(v.slots[d].q, x)]
+        v.slots.contains_key(c) && v.slots.contains_key(d) && c != d && holds_id(v.slots[c].q, x) implies !holds_id(v.slots[d].q, x) by {
+        lemma_held_routed::<S>(v, c, x);
+        if holds_id(v.slots[d].q, x) {
+            lemma_held_routed::<S>(v, d, x);
+        }
+    }
+}
+
+/// A datagram the table drops, or one that opens a connection, names no connection ID a slot has (`lemma_unrouted`).
 pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
     requires
         routes_ok::<S>(v.slots, v.route),
         slots_at(v),
+        slots_inv_held(v),
     ensures
         route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
         route_spec(v.route, d) is NewInitial ==> (quic::api_spec::p10a::initial_of(d) matches Some(i) ==> unissued(v, i.0)),
@@ -953,22 +995,19 @@ pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
     }
 }
 
-/// A connection ID the table does not hold is none a slot has issued: each one is routed (N12), so the table would have found it.
+/// A connection ID the table does not hold is none a slot has: each one is routed (N12), so the table would have found it.
 proof fn lemma_unrouted<'a, S: QsNeeds<'a>>(v: SpecServer, x: Seq<u8>)
     requires
         routes_ok::<S>(v.slots, v.route),
         slots_at(v),
+        slots_inv_held(v),
         find_key(v.route.cids, x) is None,
     ensures
         unissued(v, x),
 {
-    reveal(routes_ok);
-    assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies !quictls::api::qs_issued(v.slots[c].q).contains(x)
-        && !quictls::drawn::draws_of(v.slots[c].q).contains(x) by {
-        if quictls::api::qs_issued(v.slots[c].q).contains(x) || quictls::drawn::draws_of(v.slots[c].q).contains(x) {
-            assert(no_adds(qlog(v.slots[c].q)) && S::cid_clean(v.slots[c].q));
-            S::lemma_issued_routed(v.slots[c].q, v.cfg.reset_key, x);
-            assert(S::cid_routed(v.slots[c].q).contains(x));
+    assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies !holds_id(v.slots[c].q, x) by {
+        if holds_id(v.slots[c].q, x) {
+            lemma_held_routed::<S>(v, c, x);
         }
     }
 }

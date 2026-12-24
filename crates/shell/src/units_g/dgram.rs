@@ -391,6 +391,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(rand_of(rnd@).tls == bits@ + rest);
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             lemma_slots_at(v0);
+            self.lemma_slots_inv();
             lemma_unissued::<S>(v0, d@);
         }
         match a {
@@ -914,6 +915,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
             self.route.lemma_wf();
             lemma_slots_at(v0);
+            self.lemma_slots_inv();
             lemma_unissued::<S>(v0, d);
         }
         let scid = slice_subrange(array_as_slice(&rnd.open), 0, 8);

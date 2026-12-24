@@ -15,6 +15,8 @@ use crate::outs::*;
 use crate::recovered::*;
 use crate::recs::*;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::heard_step::heard_ok;
 use crate::issued::*;
 use h3::message::SpecResponse;
 use quic::datagram::{PathId, SpecOutPacket};
@@ -575,6 +577,22 @@ pub proof fn lemma_led_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_lives_head(run[k], drawn_to(run, units, k), r);
     lemma_run_unit(h, cfg, run, units, k);
     let w2 = lemma_told_unit(run[k], units[k], run[k + 1], r.0);
+}
+
+/// The lives of view `k`, and what each connection there took.
+pub proof fn lemma_led_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        run[k].hist.len() > 0 && run[k].hist[0] is Start,
+        world_ok(run[k], led_of(run, units, k).0),
+        heard_ok(run[k], led_of(run, units, k).0),
+{
+    hide(server_ok_run);
+    lemma_wrote_upto(h, cfg, run, units, k);
+    reveal(led_at);
+    lemma_lives_head(run[k], drawn_to(run, units, k), led_of(run, units, k));
 }
 
 /// What the lives say of the run's connections, one unit on (split from `lemma_wrote_from` for the rlimit).

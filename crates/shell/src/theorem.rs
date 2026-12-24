@@ -451,12 +451,24 @@ pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     }
 }
 
-/// No connection of the server's has issued the connection ID `x`: `x` is none of those it keeps, nor of its draws, which are what the
-/// datagrams it sent give the client (`quic::conn::packet_drawn`).
+/// Connection `q` answers to the ID `x`: `x` is one of those it keeps, or of its draws, which are what the datagrams it sent give the client
+/// (`quic::conn::packet_drawn`), or the client's own first choice while that names it.
+pub open spec fn holds_id(q: SpecQuicServer, x: Seq<u8>) -> bool {
+    ||| quictls::api::qs_issued(q).contains(x)
+    ||| quictls::drawn::draws_of(q).contains(x)
+    ||| quictls::drawn::first_held(q, x)
+}
+
+/// No connection of the server's has the connection ID `x`.
 pub open spec fn unissued(s: SpecServer, x: Seq<u8>) -> bool {
-    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !quictls::api::qs_issued(s.slots[c].q).contains(x) && !quictls::drawn::draws_of(
-        s.slots[c].q,
-    ).contains(x)
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !holds_id(s.slots[c].q, x)
+}
+
+/// No two connections have one ID.
+#[verifier::opaque]
+pub open spec fn ids_own(s: SpecServer) -> bool {
+    forall|c: ConnId, d: ConnId, x: Seq<u8>| #![trigger holds_id(s.slots[c].q, x), holds_id(s.slots[d].q, x)]
+        s.slots.contains_key(c) && s.slots.contains_key(d) && c != d && holds_id(s.slots[c].q, x) ==> !holds_id(s.slots[d].q, x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3

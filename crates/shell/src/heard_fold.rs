@@ -245,7 +245,7 @@ proof fn lemma_got_norm(x: Seq<TlsCall>, k: PacketKind)
     }
 }
 
-proof fn lemma_got_same(x: Seq<TlsCall>, y: Seq<TlsCall>, k: PacketKind)
+pub proof fn lemma_got_same(x: Seq<TlsCall>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(x) == norm(y),
     ensures
@@ -444,7 +444,7 @@ proof fn lemma_largest_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
     }
 }
 
-proof fn lemma_opened_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64)
+pub proof fn lemma_opened_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64)
     ensures
         was_opened(a, k, pn) == was_got(raw(h, a), k, pn),
 {

@@ -212,6 +212,44 @@ proof fn lemma_lift_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
+/// `retry_first`, of every datagram sent.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        1 <= at < h.len(),
+        h[at] is Sent,
+        sent_for(h, cfg, ls, at),
+    ensures
+        retry_first(h, cfg, ls, at),
+{
+    hide(server_ok_run);
+    let k = lemma_added(h, cfg, run, units, at);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    lemma_led_step(h, cfg, run, units, k);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+    assert(unit_turn(old, u));
+    if !sent_by_life(ls, at) && !versions_told(h, at) && !stateless_reset(h, cfg, ls, at) {
+        if u is Transmit {
+            lemma_lift_life(h, cfg, run, units, ls, k, at);
+        }
+        let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+        assert(new.hist[at - 1] == h[at - 1]);
+        assert(old.hist =~= h.take(old.hist.len() as int));
+        assert(answered(h, old, d, from, now, at));
+        if route_spec(old.route, d) is NewInitial {
+            lemma_lift_retry(h, cfg, old, d, from, now, rnd, new, at);
+            crate::firsts::lemma_first_unnamed(h, cfg, run, units, k, ls, dcid_retried(h, at));
+        } else if !(route_spec(old.route, d) is VersionNegotiation) {
+            lemma_lift_reset(h, cfg, old, d, from, now, rnd, at);
+            lemma_unnamed(h, cfg, run, units, k, ls, rfc_reset_dcid(d)->Some_0);
+        }
+    }
+}
+
 // =====================================================================================================================
 // The conjuncts proved
 // =====================================================================================================================
@@ -251,6 +289,7 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         one_clock(h),
+        ids_own(run.last()),
     ensures
         accounts_proved(h, cfg, ls),
 {
@@ -260,8 +299,12 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         lemma_lift_timed(h, ls, j);
         lemma_lift_numbers(h, cfg, run, units, ls, j);
     }
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) && retry_first(h, cfg, ls, at) by {
         lemma_lift_sent(h, cfg, run, units, ls, at);
+        lemma_lift_first(h, cfg, run, units, ls, at);
+    }
+    assert forall|j: int, k: int| 0 <= j < k < ls.len() implies ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]) by {
+        crate::firsts::lemma_lift_apart(h, cfg, run, units, ls, j, k);
     }
     assert(draws_apart(ls)) by {
         crate::fed_once::lemma_fed_upto(h, cfg, run, units, units.len() as int);

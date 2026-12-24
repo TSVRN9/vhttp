@@ -33,6 +33,7 @@ pub mod io;
 pub mod lives;
 pub mod outs;
 pub mod master;
+pub mod firsts;
 pub mod lifted;
 pub mod named;
 pub mod numbers;
