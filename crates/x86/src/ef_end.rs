@@ -52,7 +52,7 @@ pub open spec fn oper_goes(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq
 
 pub open spec fn fr_like(a: SFr, b: SFr) -> bool { b.inst == a.inst && b.bb == a.bb && b.locs@ == a.locs@ && b.out == a.out && b.dest == a.dest && b.next == a.next }
 
-pub open spec fn ob_like(a: Ob, b: Ob) -> bool { b.cs@ == a.cs@ && b.live == a.live }
+pub open spec fn ob_like(a: Ob, b: Ob) -> bool { b.cs@ == a.cs@ && b.live == a.live && b.al == a.al }
 
 /// `b` says what `a` says.
 pub open spec fn st_like(a: SSt, b: SSt) -> bool {
@@ -89,7 +89,7 @@ pub fn st_copy(st: &SSt) -> (r: SSt)
     {
         let cs = st.obs[i].cs.clone();
         assert(cs@ =~= st.obs@[i as int].cs@);
-        obs.push(Ob { cs, live: st.obs[i].live });
+        obs.push(Ob { cs, live: st.obs[i].live, al: st.obs[i].al });
         i += 1;
     }
     let log = st.log.clone();

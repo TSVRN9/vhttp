@@ -105,7 +105,7 @@ pub open spec fn put_many(b: Bk, p: Pt, n: nat) -> Ch { Ch { ob: p.ch.ob + Seq::
 pub open spec fn plain(m: MirCrate, j: nat, bd: Body) -> bool { j < m.insts@.len() && ({ let i = m.insts@[j as int]; (i.kind is Item || i.kind is Shim) && i.body == Some(bd) && leaf_of(i) is None && !panics(i) }) }
 
 /// The body `bd` of `insts[t.j]`, which a call runs on the arguments that `cs` describes, and the state `r` after.
-pub open spec fn runs_body(m: MirCrate, bd: Body, t: Tgt, dest: Option<Pl>, next: Option<nat>, ns: Seq<Node>, st: SSt, r: SSt, q: Rho, v: Vw, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, sd: Option<SPl>, nx: Option<usize>) -> bool {
+pub open spec fn runs_body(m: MirCrate, bd: Body, t: Tgt, dest: Option<Pl>, next: Option<nat>, ns: Seq<Node>, st: SSt, r: SSt, q: Rho, v: Vw, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, sd: Option<SPl>, nx: Option<usize>) -> bool {
     &&& plain(m, t.j, bd)
     &&& locals_fit(m, bd) && sizes_of(m, bd, zs) && call_bytes(m, bd, t.vs) is Some && args_ok(v, ns, q, cs, call_bytes(m, bd, t.vs)->Some_0)
     &&& j == t.j && opt_nat(nx, next) && dest_ok(v, ns, q, sd, dest) && called(st, j, cs, zs, sd, nx, r) && count(r.frs@) <= PER
@@ -192,7 +192,7 @@ pub proof fn lemma_room_for(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt,
 }
 
 /// `ef_term::thm_called` in the environment that has the choices `put_many` alone.
-pub proof fn lemma_called_there(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, next: Option<nat>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, sd: Option<SPl>, nx: Option<usize>, e: EEnv)
+pub proof fn lemma_called_there(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, next: Option<nat>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, sd: Option<SPl>, nx: Option<usize>, e: EEnv)
     requires mir_ok(ns, st, b, v, p), roomy(b), runs_body(w.m, bd, t, dest, next, ns, st, r, b.q, v, j, cs, zs, sd, nx), under(w, e, put_many(b, p, bd.locals@.len())),
     ensures
         match call(w.m, e, p.c, p.c.mem, p.c.stk.last(), t, dest, next) {
@@ -226,7 +226,7 @@ pub proof fn lemma_called_there(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, nex
 }
 
 /// **A call of a function with a body, from one pair.**
-pub proof fn thm_call_at(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, next: Option<nat>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, sd: Option<SPl>, nx: Option<usize>)
+pub proof fn thm_call_at(w: Side, bd: Body, t: Tgt, dest: Option<Pl>, next: Option<nat>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, p: Pt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, sd: Option<SPl>, nx: Option<usize>)
     requires mir_ok(ns, st, b, v, p), roomy(b), runs_body(w.m, bd, t, dest, next, ns, st, r, b.q, v, j, cs, zs, sd, nx),
     ensures exists|ch1: Ch, o: St| #[trigger] call_at(w, t, dest, next, ns, r, b, p, ch1, o),
 {

@@ -222,8 +222,8 @@ proof fn lemma_died_in(ns: Seq<Node>, st: SSt, r: SSt, n: usize)
     assert forall|i: int| 0 <= i < r.obs@.len() implies cks_in(ns, (#[trigger] r.obs@[i]).cs@) by { assert(cks_in(ns, st.obs@[i].cs@)); }
 }
 
-proof fn lemma_anew_in(ns: Seq<Node>, st: SSt, r: SSt, n: usize, z: usize)
-    requires anew(st, n, z, r), st_in(ns, st),
+proof fn lemma_anew_in(ns: Seq<Node>, st: SSt, r: SSt, n: usize, z: usize, al: u64)
+    requires anew(st, n, z, al, r), st_in(ns, st),
     ensures st_in(ns, r),
 {
     let (w, h) = (st.frs@.len() - 1, st.obs@.len() as int);
@@ -327,21 +327,21 @@ pub fn st_live(c: &Dump, bd: &Body, st: SSt, n: usize) -> (o: Option<SSt>)
     if n >= bd.locals.len() { return None; }
     let (z, al) = match x_szal(c, bd.locals[n].ty) { Some(p) => p, None => return None };
     if z > 0x8_0000 || al == 0 || 4096 % al != 0 { return None; }
-    let r = match alive(st, n, z) { Some(r) => r, None => return None };
+    let r = match alive(st, n, z, al) { Some(r) => r, None => return None };
     proof {
         assert forall|w: Side, ns: Seq<Node>, f0: Seq<Fact>| w.m == *c.m implies #[trigger] stmt_goes(w, *bd, StatementKind::StorageLive(n), ns, f0, s0, ns, f0, r) by {
-            thm_st_live(w, *bd, ns, f0, s0, r, n, z, al as nat);
+            thm_st_live(w, *bd, ns, f0, s0, r, n, z, al);
         }
-        assert forall|ns: Seq<Node>| #[trigger] st_in(ns, s0) implies st_in(ns, r) by { lemma_anew_in(ns, s0, r, n, z); }
+        assert forall|ns: Seq<Node>| #[trigger] st_in(ns, s0) implies st_in(ns, r) by { lemma_anew_in(ns, s0, r, n, z, al); }
     }
     Some(r)
 }
 
-pub open spec fn made(w: Side, bd: Body, st: SSt, r: SSt, n: usize, z: usize, al: nat) -> bool {
-    st.obs@.len() <= usize::MAX && anew(st, n, z, r) && n < bd.locals@.len() && szal(w.m, bd.locals@[n as int].ty) == Some((z as nat, al)) && small(z as nat, al)
+pub open spec fn made(w: Side, bd: Body, st: SSt, r: SSt, n: usize, z: usize, al: u64) -> bool {
+    st.obs@.len() <= usize::MAX && anew(st, n, z, al, r) && n < bd.locals@.len() && szal(w.m, bd.locals@[n as int].ty) == Some((z as nat, al as nat)) && small(z as nat, al as nat)
 }
 
-pub proof fn thm_st_live(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, z: usize, al: nat)
+pub proof fn thm_st_live(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, z: usize, al: u64)
     requires made(w, bd, st, r, n, z, al),
     ensures stmt_goes(w, bd, StatementKind::StorageLive(n), ns, f0, st, ns, f0, r),
 {
@@ -373,12 +373,12 @@ pub proof fn lemma_put_at(w: Side, e: EEnv, ch: Ch, i: int)
 }
 
 /// Every environment to come runs the statement alike.
-proof fn lemma_live_runs(w: Side, bd: Body, b: Bk, p: Pt, n: usize, z: usize, al: nat)
-    requires p.ch.ob.len() == p.c.mem.objs.len(), n < p.c.stk.last().locs.len(), n < bd.locals@.len(), szal(w.m, bd.locals@[n as int].ty) == Some((z as nat, al)),
+proof fn lemma_live_runs(w: Side, bd: Body, b: Bk, p: Pt, n: usize, z: usize, al: u64)
+    requires p.ch.ob.len() == p.c.mem.objs.len(), n < p.c.stk.last().locs.len(), n < bd.locals@.len(), szal(w.m, bd.locals@[n as int].ty) == Some((z as nat, al as nat)),
     ensures ({
         let ch1 = put_one(b, p, n);
         &&& ch_le(p.ch, ch1) && under(w, spot(w.fx, ch1, nums_of(ch1)), ch1)
-        &&& forall|e: EEnv| #[trigger] under(w, e, ch1) ==> live(w.m, e, bd, p.c.mem, p.c.stk.last(), n as nat) == lives(p.c.mem, p.c.stk.last(), n, ch1.ob.last()->Some_0, z, al)
+        &&& forall|e: EEnv| #[trigger] under(w, e, ch1) ==> live(w.m, e, bd, p.c.mem, p.c.stk.last(), n as nat) == lives(p.c.mem, p.c.stk.last(), n, ch1.ob.last()->Some_0, z, al as nat)
         &&& forall|e: EEnv, sh: Seq<BShape>, y: nat, x: nat| under(w, e, ch1) && sh.len() == p.c.mem.objs.len() ==> #[trigger] (e.stack)(sh, y, x) == ch1.ob.last()
     }),
 {
@@ -390,13 +390,13 @@ proof fn lemma_live_runs(w: Side, bd: Body, b: Bk, p: Pt, n: usize, z: usize, al
     lemma_ch_refl(ch1);
     assert(agrees(nums_of(ch1), ch1));
     assert forall|e: EEnv, sh: Seq<BShape>, y: nat, x: nat| under(w, e, ch1) && sh.len() == p.c.mem.objs.len() implies #[trigger] (e.stack)(sh, y, x) == ch1.ob.last() by { lemma_put_at(w, e, ch1, p.ch.ob.len() as int); }
-    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies live(w.m, e, bd, p.c.mem, fr, n as nat) == lives(p.c.mem, fr, n, a, z, al) by {
-        lemma_live(w.m, e, bd, p.c.mem, fr, n as nat, a, z as nat, al);
+    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies live(w.m, e, bd, p.c.mem, fr, n as nat) == lives(p.c.mem, fr, n, a, z, al as nat) by {
+        lemma_live(w.m, e, bd, p.c.mem, fr, n as nat, a, z as nat, al as nat);
     }
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_live_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, z: usize, al: nat, b: Bk, v: Vw, p: Pt)
+proof fn lemma_live_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt, r: SSt, n: usize, z: usize, al: u64, b: Bk, v: Vw, p: Pt)
     requires made(w, bd, st, r, n, z, al), mir_ok(ns, st, b, v, p), facts_ok(ns, b.q, f0),
     ensures exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>| #[trigger] comes(w, did(w, bd, p, StatementKind::StorageLive(n)), ns, f0, r, b, p, ch1, v1, o),
 {
@@ -405,15 +405,15 @@ proof fn lemma_live_at(w: Side, bd: Body, ns: Seq<Node>, f0: Seq<Fact>, st: SSt,
     lemma_live_runs(w, bd, b, p, n, z, al);
     let (x, fr, ch1) = (cx_of(b, v), p.c.stk.last(), put_one(b, p, n));
     let (id, a) = (fr.locs[n as int], ch1.ob.last()->Some_0);
-    let o = lives(p.c.mem, fr, n, a, z, al);
+    let o = lives(p.c.mem, fr, n, a, z, al as nat);
     let run = did(w, bd, p, StatementKind::StorageLive(n));
     let e0 = spot(w.fx, ch1, nums_of(ch1));
-    assert(0nat % al == 0) by { vstd::arithmetic::div_mod::lemma_small_mod(0, al); }
+    assert(0nat % (al as nat) == 0) by { vstd::arithmetic::div_mod::lemma_small_mod(0, al as nat); }
     thm_alive(x, ns, b.q, st, r, b.f, w.m, e0, bd, p.c, n, 0, z, al);
     let (mem2, f2) = o->Ok_0;
     let v2 = Vw { mem: mem2, ob: v.ob.push(p.c.mem.objs.len()), ..v };
     let c2 = mid(p.c, mem2, f2);
-    let u = Obj { addr: a, size: z as nat, align: al, live: true, kind: OKind::Stack, wr: true, bytes: blank(z as nat) };
+    let u = Obj { addr: a, size: z as nat, align: al as nat, live: true, kind: OKind::Stack, wr: true, bytes: blank(z as nat) };
     lemma_grown_live(b, v, id, u);
     assert(mem2.objs =~= kill(p.c.mem, id).objs.push(u));
     assert(ends_so(b, c2));

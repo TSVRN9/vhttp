@@ -29,7 +29,7 @@ verus! {
 pub enum LK { Priv(usize), Pub(usize) }
 
 /// A private object: its bytes, and whether it lives.
-pub struct Ob { pub cs: Vec<Ck>, pub live: bool }
+pub struct Ob { pub cs: Vec<Ck>, pub live: bool, pub al: u64 }
 
 /// A place: `sem_eff::Pl`.
 #[derive(Clone, Copy)]
@@ -93,7 +93,7 @@ pub open spec fn fr_ok(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr) -> bool {
 pub open spec fn obs_ok(v: Vw, ns: Seq<Node>, q: Rho, obs: Seq<Ob>) -> bool {
     &&& v.ob.len() == obs.len()
     &&& forall|i: int, j: int| 0 <= i < j < v.ob.len() ==> #[trigger] v.ob[i] != #[trigger] v.ob[j]
-    &&& forall|i: int| 0 <= i < obs.len() ==> private(v.mem, v.l, #[trigger] v.ob[i]) && obs[i].live == v.mem.objs[v.ob[i] as int].live
+    &&& forall|i: int| 0 <= i < obs.len() ==> private(v.mem, v.l, #[trigger] v.ob[i]) && obs[i].live == v.mem.objs[v.ob[i] as int].live && v.mem.objs[v.ob[i] as int].align == obs[i].al
         && (obs[i].live ==> cks_ok(v, ns, q, obs[i].cs@, v.mem.objs[v.ob[i] as int].bytes))
 }
 

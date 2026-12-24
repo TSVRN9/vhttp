@@ -543,7 +543,7 @@ proof fn lemma_obs_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, obs: Seq<Ob>)
         assert(private(v.mem, v.l, v.ob[i]));
         assert((v1.l.at)(v.ob[i]) == (v.l.at)(v.ob[i]));
     }
-    assert forall|i: int| 0 <= i < obs.len() implies private(v1.mem, v1.l, #[trigger] v1.ob[i]) && obs[i].live == v1.mem.objs[v1.ob[i] as int].live
+    assert forall|i: int| 0 <= i < obs.len() implies private(v1.mem, v1.l, #[trigger] v1.ob[i]) && obs[i].live == v1.mem.objs[v1.ob[i] as int].live && v1.mem.objs[v1.ob[i] as int].align == obs[i].al
         && (obs[i].live ==> cks_ok(v1, ns, q, obs[i].cs@, v1.mem.objs[v1.ob[i] as int].bytes)) by {
         assert(private(v.mem, v.l, v.ob[i]));
         if obs[i].live { lemma_cks_view(v, v1, ns, q, obs[i].cs@, v.mem.objs[v.ob[i] as int].bytes); }

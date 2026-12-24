@@ -364,7 +364,7 @@ pub fn ob_join(cs: &Arena, c: &Ob, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a:
     requires jn_ok(*cs, ids@, a0, *old(a), fs@), cks_in(a0.ns@, k.cs@),
     ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> ob_is_at(cs.ns@, *c, ids@, a0.ns@, fs@, *k, ps@),
 {
-    if c.live != k.live { return false; }
+    if c.live != k.live || c.al != k.al { return false; }
     if !c.live { proof { reveal(ob_is_at); } return true; }
     if c.cs.len() != k.cs.len() { return false; }
     let mut j: usize = 0;

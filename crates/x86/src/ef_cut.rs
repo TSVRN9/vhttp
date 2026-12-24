@@ -256,7 +256,7 @@ pub open spec fn cks_same(cs: Seq<Node>, q2: Rho, c: Seq<Ck>, ns: Seq<Node>, q: 
     c.len() == k.len() && forall|i: int| 0 <= i < c.len() ==> ck_same(cs, q2, #[trigger] c[i], ns, q, k[i], ps)
 }
 
-pub open spec fn ob_same(cs: Seq<Node>, q2: Rho, c: Ob, ns: Seq<Node>, q: Rho, k: Ob, ps: Seq<usize>) -> bool { c.live == k.live && (c.live ==> cks_same(cs, q2, c.cs@, ns, q, k.cs@, ps)) }
+pub open spec fn ob_same(cs: Seq<Node>, q2: Rho, c: Ob, ns: Seq<Node>, q: Rho, k: Ob, ps: Seq<usize>) -> bool { c.live == k.live && c.al == k.al && (c.live ==> cks_same(cs, q2, c.cs@, ns, q, k.cs@, ps)) }
 
 /// The private objects `ps` are different ones, of `n`.
 pub open spec fn picks(ps: Seq<usize>, n: nat) -> bool { (forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < n) && forall|i: int, j: int| 0 <= i < j < ps.len() ==> #[trigger] ps[i] != #[trigger] ps[j] }
@@ -505,7 +505,7 @@ pub proof fn lemma_obs_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: R
 {
     let v2 = v_next(v, ps);
     assert forall|i: int, j: int| 0 <= i < j < v2.ob.len() implies #[trigger] v2.ob[i] != #[trigger] v2.ob[j] by { assert(ps[i] != ps[j]); assert(v.ob[ps[i] as int] != v.ob[ps[j] as int]); }
-    assert forall|i: int| 0 <= i < c.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && c.obs@[i].live == v2.mem.objs[v2.ob[i] as int].live
+    assert forall|i: int| 0 <= i < c.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && c.obs@[i].live == v2.mem.objs[v2.ob[i] as int].live && v2.mem.objs[v2.ob[i] as int].align == c.obs@[i].al
         && (c.obs@[i].live ==> cks_ok(v2, cs, q2, c.obs@[i].cs@, v2.mem.objs[v2.ob[i] as int].bytes)) by {
         let j = ps[i] as int;
         assert(ob_same(cs, q3, c.obs@[i], ns, q, st.obs@[j], ps) && private(v.mem, v.l, v.ob[j]));

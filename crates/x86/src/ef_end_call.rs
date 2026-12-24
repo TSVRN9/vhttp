@@ -52,7 +52,7 @@ use vstd::prelude::*;
 verus! {
 
 /// `y` is the one way of a call of `insts[j]`: `st` with the callee's activation.
-pub open spec fn steps_in(m: MirCrate, j: usize, bd: Body, n1: Seq<Node>, fs: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: Option<SPl>, to: Option<usize>, n2: Seq<Node>, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw) -> bool {
+pub open spec fn steps_in(m: MirCrate, j: usize, bd: Body, n1: Seq<Node>, fs: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: Option<SPl>, to: Option<usize>, n2: Seq<Node>, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt, y: Mw) -> bool {
     &&& plain(m, j as nat, bd) && locals_fit(m, bd) && sizes_of(m, bd, zs) && passes(m, j as nat, bd, n1, svs, n2, cs)
     &&& st_like(st, z) && called(z, j, cs, zs, pl, to, y.st) && count(y.st.frs@) <= PER && y.facts@ == fs
 }
@@ -60,7 +60,7 @@ pub open spec fn steps_in(m: MirCrate, j: usize, bd: Body, n1: Seq<Node>, fs: Se
 /// **`Call`** of a function with a body.
 pub proof fn thm_end_call(
     w: Side, bd: Body, k: TerminatorKind, f: Operand, ds: Seq<Operand>, d: Place, to: Option<usize>, t: Ty, j: usize, g: Option<GenericArgs>, cb: Body, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, svs: Seq<SV>, pl: SPl, a2: Arena,
-    cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw,
+    cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt, y: Mw,
 )
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), is_call(k, f, ds, d, to), names(w.m, f, t), goes_to(w.m, t, j as nat, g),
@@ -83,7 +83,7 @@ pub proof fn thm_end_call(
 
 proof fn lemma_call_from(
     w: Side, bd: Body, k: TerminatorKind, f: Operand, ds: Seq<Operand>, d: Place, to: Option<usize>, t: Ty, j: usize, g: Option<GenericArgs>, cb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, svs: Seq<SV>, pl: SPl, a2: Arena,
-    cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, ch1: Ch, o: Result<(Seq<EV>, Pl), Er>,
+    cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, ch1: Ch, o: Result<(Seq<EV>, Pl), Er>,
 )
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), is_call(k, f, ds, d, to), names(w.m, f, t), goes_to(w.m, t, j as nat, g),
@@ -125,7 +125,7 @@ proof fn lemma_call_ub(
     lemma_undef(w, bd, k, a2.ns@, y, b, p, ch1, r);
 }
 
-proof fn lemma_read_normal(w: Side, bd: Body, ds: Seq<Operand>, d: Place, p: Pt, ch1: Ch, xs: Seq<EV>, x: Pl)
+pub proof fn lemma_read_normal(w: Side, bd: Body, ds: Seq<Operand>, d: Place, p: Pt, ch1: Ch, xs: Seq<EV>, x: Pl)
     requires forall|i: int| 0 <= i < ds.len() ==> tidy(w.m, #[trigger] ds[i]), forall|e: EEnv| #[trigger] under(w, e, ch1) ==> site(w, bd, ds, d, p, e) == Ok::<(Seq<EV>, Pl), Er>((xs, x)),
     ensures normals(w.m, xs),
 {
@@ -147,7 +147,7 @@ pub proof fn lemma_undef(w: Side, bd: Body, k: TerminatorKind, ns: Seq<Node>, y:
 
 proof fn lemma_call_ok(
     w: Side, bd: Body, k: TerminatorKind, f: Operand, ds: Seq<Operand>, d: Place, to: Option<usize>, t: Ty, j: usize, g: Option<GenericArgs>, cb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, svs: Seq<SV>, pl: SPl, a2: Arena,
-    cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, ch1: Ch, xs: Seq<EV>, x: Pl,
+    cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, ch1: Ch, xs: Seq<EV>, x: Pl,
 )
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), is_call(k, f, ds, d, to), names(w.m, f, t), goes_to(w.m, t, j as nat, g),
@@ -229,7 +229,7 @@ pub proof fn lemma_came(w: Side, bd: Body, k: TerminatorKind, tg: Tgt, x: Option
 
 /// What `thm_call_at` asks for.
 proof fn lemma_lands(
-    w: Side, j: usize, cb: Body, a1: Arena, f1: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: SPl, to: Option<usize>, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, xs: Seq<EV>, x: Pl, tg: Tgt,
+    w: Side, j: usize, cb: Body, a1: Arena, f1: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: SPl, to: Option<usize>, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, xs: Seq<EV>, x: Pl, tg: Tgt,
 )
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), pl_in(a1.ns@, pl), steps_in(w.m, j, cb, a1.ns@, f1, st, svs, Some(pl), to, a2.ns@, cs, zs, z, y),
@@ -333,7 +333,7 @@ fn x_gives_up(c: &Dump, j: usize, svs: &Vec<SV>) -> (r: bool)
 }
 
 /// Every operand of a call gives values that are normal.
-fn x_tidies(c: &Dump, ds: &Vec<Operand>) -> (r: bool)
+pub fn x_tidies(c: &Dump, ds: &Vec<Operand>) -> (r: bool)
     requires cx_ok(*c), fit(*c.m),
     ensures r ==> forall|i: int| 0 <= i < ds@.len() ==> tidy(*c.m, #[trigger] ds@[i]),
 {
@@ -350,7 +350,7 @@ fn x_tidies(c: &Dump, ds: &Vec<Operand>) -> (r: bool)
 }
 
 /// The new state has its terms in the arena.
-pub proof fn lemma_called_in(ns: Seq<Node>, st: SSt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, pl: Option<SPl>, to: Option<usize>, r: SSt)
+pub proof fn lemma_called_in(ns: Seq<Node>, st: SSt, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, pl: Option<SPl>, to: Option<usize>, r: SSt)
     requires st_in(ns, st), pl matches Some(d) ==> pl_in(ns, d), forall|i: int| 0 <= i < cs.len() ==> cks_in(ns, (#[trigger] cs[i])@), called(st, j, cs, zs, pl, to, r),
     ensures st_in(ns, r),
 {
@@ -406,7 +406,7 @@ pub fn end_call(a: &mut Arena, c: &Dump, f: &Operand, ds: &Vec<Operand>, fs: &Ve
 
 /// The one way in `ws` is a call of `insts[j]`.
 pub open spec fn one_step(m: MirCrate, j: usize, n1: Seq<Node>, fs: Seq<Fact>, st: SSt, svs: Seq<SV>, pl: Option<SPl>, to: Option<usize>, n2: Seq<Node>, ws: Seq<Mw>) -> bool {
-    ws.len() == 1 && exists|bd: Body, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt| #[trigger] steps_in(m, j, bd, n1, fs, st, svs, pl, to, n2, cs, zs, z, ws[0])
+    ws.len() == 1 && exists|bd: Body, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt| #[trigger] steps_in(m, j, bd, n1, fs, st, svs, pl, to, n2, cs, zs, z, ws[0])
 }
 
 /// The callee begins.
@@ -444,7 +444,7 @@ pub fn enters(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, svs: Vec<SV>, p
     Some(ws)
 }
 
-proof fn lemma_step_in(a0: Arena, a: Arena, st: SSt, z: SSt, fs: Seq<Fact>, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, pl: Option<SPl>, to: Option<usize>, r: SSt)
+proof fn lemma_step_in(a0: Arena, a: Arena, st: SSt, z: SSt, fs: Seq<Fact>, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, pl: Option<SPl>, to: Option<usize>, r: SSt)
     requires ext(a0, a), facts_in(a0.ns@, fs), st_in(a0.ns@, st), (pl matches Some(x) ==> pl_in(a0.ns@, x)), st_like(st, z), forall|i: int| 0 <= i < cs.len() ==> cks_in(a.ns@, (#[trigger] cs[i])@), called(z, j, cs, zs, pl, to, r),
     ensures st_in(a.ns@, r), facts_in(a.ns@, fs),
 {
@@ -482,7 +482,7 @@ proof fn lemma_call_ways(m: MirCrate, f: Operand, ds: Seq<Operand>, to: Option<u
     hide(goes_to);
     hide(tidy);
     hide(steps_in);
-    let (cb, cs, zs, z) = choose|bd: Body, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt| #[trigger] steps_in(m, j, bd, a1.ns@, f1, st, svs, Some(pl), to, a2.ns@, cs, zs, z, ws[0]);
+    let (cb, cs, zs, z) = choose|bd: Body, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt| #[trigger] steps_in(m, j, bd, a1.ns@, f1, st, svs, Some(pl), to, a2.ns@, cs, zs, z, ws[0]);
     assert(ws =~= seq![ws[0]]);
     assert forall|w: Side, bd: Body, k: TerminatorKind, d: Place, n0: Seq<Node>, f0: Seq<Fact>|
         w.m == m && #[trigger] is_call(k, f, ds, d, to) && #[trigger] site_goes(w, bd, ds, d, n0, f0, st, a1.ns@, f1, svs, pl) implies term_goes(w, bd, k, n0, f0, st, a2.ns@, ws, false) by {

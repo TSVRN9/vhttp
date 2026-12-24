@@ -392,7 +392,7 @@ proof fn lemma_mir_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     }
     lemma_owned(v0, v1);
     assert(obs_ok(v1, ns, q, c.st.obs@)) by {
-        assert forall|j: int| 0 <= j < c.st.obs@.len() implies private(v1.mem, v1.l, #[trigger] v1.ob[j]) && c.st.obs@[j].live == v1.mem.objs[v1.ob[j] as int].live
+        assert forall|j: int| 0 <= j < c.st.obs@.len() implies private(v1.mem, v1.l, #[trigger] v1.ob[j]) && c.st.obs@[j].live == v1.mem.objs[v1.ob[j] as int].live && v1.mem.objs[v1.ob[j] as int].align == c.st.obs@[j].al
             && (c.st.obs@[j].live ==> cks_ok(v1, ns, q, c.st.obs@[j].cs@, v1.mem.objs[v1.ob[j] as int].bytes)) by {
             assert(private(v0.mem, v0.l, v0.ob[j]));
             if c.st.obs@[j].live { lemma_cks_view(v0, v1, ns, q, c.st.obs@[j].cs@, v0.mem.objs[v0.ob[j] as int].bytes); }

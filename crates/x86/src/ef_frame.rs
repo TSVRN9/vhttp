@@ -51,8 +51,11 @@ pub open spec fn laid(mem: Mem, l: Lie, f: nat, all: Seq<nat>) -> bool {
 #[verifier::opaque]
 pub open spec fn firm(mem: Mem) -> bool { forall|k: int| 0 <= k < mem.objs.len() ==> hale(#[trigger] mem.objs[k]) }
 
-/// A live object, and a local dead or not, has an address, and ends where addresses do at the latest.
-pub open spec fn hale(o: Obj) -> bool { o.live || o.kind is Stack ==> 0 < o.addr && o.addr + o.size <= u64::MAX }
+/// A live object, and a local dead or not, has an address, and ends where addresses do at the latest. A local is aligned and may be written.
+pub open spec fn hale(o: Obj) -> bool {
+    &&& o.live || o.kind is Stack ==> 0 < o.addr && o.addr + o.size <= u64::MAX
+    &&& o.kind is Stack ==> o.align > 0 && o.addr % o.align == 0 && o.wr
+}
 
 /// The memories are related, and MIR's is laid out so.
 pub open spec fn rel(kn: Known, mem: Mem, l: Lie, s: MState, f: nat, all: Seq<nat>) -> bool { mem_rep(kn, mem, l, s) && whole_objs(mem) && laid(mem, l, f, all) }
@@ -155,7 +158,7 @@ pub open spec fn next(len: nat, n: nat) -> Seq<nat> { Seq::new(n, |x: int| len +
 
 /// One more object, in the first free stretch.
 proof fn lemma_laid_push(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem, o: Obj)
-    requires laid(mem, l, f, all), mem2.objs == mem.objs.push(o), f + all.len() < MOST, o.kind is Stack, in_slot(o, f + all.len()),
+    requires laid(mem, l, f, all), mem2.objs == mem.objs.push(o), f + all.len() < MOST, o.kind is Stack, hale(o), in_slot(o, f + all.len()),
     ensures laid(mem2, l, f, all.push(mem.objs.len())),
 {
     lemma_slot_end(f + all.len());
@@ -265,7 +268,7 @@ proof fn lemma_one_local(kn: Known, m1: Mem, l: Lie, s: MState, f: nat, all: Seq
 proof fn lemma_laid_less(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem)
     requires
         laid(mem, l, f, all), mem2.objs.len() == mem.objs.len(),
-        forall|k: int| 0 <= k < mem.objs.len() ==> { let (o, u) = (mem.objs[k], #[trigger] mem2.objs[k]); u.addr == o.addr && u.size == o.size && u.kind == o.kind && u.align == o.align && (u.live ==> o.live) },
+        forall|k: int| 0 <= k < mem.objs.len() ==> { let (o, u) = (mem.objs[k], #[trigger] mem2.objs[k]); u.addr == o.addr && u.size == o.size && u.kind == o.kind && u.align == o.align && u.wr == o.wr && (u.live ==> o.live) },
     ensures laid(mem2, l, f, all),
 {
     assert(firm(mem2)) by { reveal(firm); assert forall|k: int| 0 <= k < mem2.objs.len() implies hale(#[trigger] mem2.objs[k]) by { if k < mem.objs.len() { assert(hale(mem.objs[k])); } } }
@@ -346,7 +349,7 @@ pub proof fn thm_dead(kn: Known, mem: Mem, l: Lie, s: MState, f: nat, all: Seq<n
 
 /// Local `i` is another object now, in the same stretch.
 proof fn lemma_laid_again(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem, o: Obj, i: int)
-    requires laid(mem, l, f, all), 0 <= i < all.len(), !mem.objs[all[i] as int].live, mem2.objs == mem.objs.push(o), o.kind is Stack, in_slot(o, (f + i) as nat),
+    requires laid(mem, l, f, all), 0 <= i < all.len(), !mem.objs[all[i] as int].live, mem2.objs == mem.objs.push(o), o.kind is Stack, hale(o), in_slot(o, (f + i) as nat),
     ensures laid(mem2, l, f, all.update(i, mem.objs.len())),
 {
     lemma_slot_end((f + i) as nat);
@@ -395,7 +398,7 @@ pub proof fn thm_live(kn: Known, mem: Mem, l: Lie, s: MState, f: nat, all: Seq<n
 pub proof fn thm_laid(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem, l2: Lie)
     requires
         laid(mem, l, f, all), mem2.objs.len() >= mem.objs.len(),
-        forall|k: int| 0 <= k < mem.objs.len() ==> { let (o, u) = (mem.objs[k], #[trigger] mem2.objs[k]); u.addr == o.addr && u.size == o.size && u.kind == o.kind && (u.live ==> o.live) },
+        forall|k: int| 0 <= k < mem.objs.len() ==> { let (o, u) = (mem.objs[k], #[trigger] mem2.objs[k]); u.addr == o.addr && u.size == o.size && u.kind == o.kind && u.align == o.align && u.wr == o.wr && (u.live ==> o.live) },
         forall|k: nat| k < mem.objs.len() && #[trigger] is_block(mem, l, k) && mem2.objs[k as int].live ==> is_block(mem2, l2, k),
         forall|k: nat| mem.objs.len() <= k < mem2.objs.len() && (#[trigger] mem2.objs[k as int]).live ==> is_block(mem2, l2, k), forall|k: nat| #[trigger] is_block(mem2, l2, k) ==> l2.heap,
         forall|k: int| mem.objs.len() <= k < mem2.objs.len() ==> hale(#[trigger] mem2.objs[k]),

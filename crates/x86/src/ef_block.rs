@@ -80,7 +80,7 @@ pub trait Reads {
 }
 
 /// A step's state in the larger arena.
-proof fn lemma_st_in(a: Arena, b: Arena, st: SSt)
+pub proof fn lemma_st_in(a: Arena, b: Arena, st: SSt)
     requires ext(a, b), st_in(a.ns@, st),
     ensures st_in(b.ns@, st),
 {
@@ -105,7 +105,7 @@ fn facts_copy(fs: &Vec<Fact>) -> (r: Vec<Fact>)
 }
 
 /// Operands, left to right.
-fn opers_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, ds: &Vec<Operand>) -> (r: Option<(Vec<Fact>, Vec<SV>)>)
+pub fn opers_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, ds: &Vec<Operand>) -> (r: Option<(Vec<Fact>, Vec<SV>)>)
     requires old(a).wf(), cx_ok(*c), rd.ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -427,7 +427,7 @@ pub fn stmt_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fac
 }
 
 /// The statements of a block, in turn.
-fn stmts_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt, ss: &Vec<Statement>) -> (r: Option<(Vec<Fact>, SSt)>)
+pub fn stmts_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: SSt, ss: &Vec<Statement>) -> (r: Option<(Vec<Fact>, SSt)>)
     requires old(a).wf(), cx_ok(*c), rd.ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, st),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -616,7 +616,7 @@ pub fn term_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fac
 }
 
 /// The body and the block that `st` is at.
-fn here_x<'a>(c: &Dump<'a>, st: &SSt) -> (r: Option<(&'a Body, &'a BasicBlock)>)
+pub fn here_x<'a>(c: &Dump<'a>, st: &SSt) -> (r: Option<(&'a Body, &'a BasicBlock)>)
     ensures r matches Some((bd, k)) ==> forall|w: Side| w.m == *c.m ==> #[trigger] at_block(w, *st, *bd, *k),
 {
     if st.frs.len() == 0 { return None; }

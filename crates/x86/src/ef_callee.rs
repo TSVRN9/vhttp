@@ -467,21 +467,21 @@ pub fn body_of<'a>(c: &Dump<'a>, j: usize) -> (r: Option<&'a Body>)
 }
 
 /// The sizes of the locals, if each fits its stretch of addresses.
-pub fn sizes(c: &Dump, b: &Body) -> (r: Option<Vec<usize>>)
+pub fn sizes(c: &Dump, b: &Body) -> (r: Option<Vec<(usize, u64)>>)
     requires cx_ok(*c),
     ensures r matches Some(zs) ==> sizes_of(*c.m, *b, zs@) && locals_fit(*c.m, *b),
 {
-    let mut zs: Vec<usize> = Vec::new();
+    let mut zs: Vec<(usize, u64)> = Vec::new();
     let mut x: usize = 0;
     while x < b.locals.len()
         invariant
             cx_ok(*c), x <= b.locals@.len(), zs@.len() == x,
-            forall|y: int| 0 <= y < x ==> (szal(*c.m, (#[trigger] b.locals@[y]).ty) matches Some((n, al)) && n == zs@[y] && small(n, al)),
+            forall|y: int| 0 <= y < x ==> (szal(*c.m, (#[trigger] b.locals@[y]).ty) matches Some((n, al)) && n == zs@[y].0 && al == zs@[y].1 && small(n, al)),
         decreases b.locals@.len() - x,
     {
         let (z, al) = match x_szal(c, b.locals[x].ty) { Some(p) => p, None => return None };
         if z > 0x8_0000 || al == 0 || 4096 % al != 0 { return None; }
-        zs.push(z);
+        zs.push((z, al));
         x += 1;
     }
     Some(zs)

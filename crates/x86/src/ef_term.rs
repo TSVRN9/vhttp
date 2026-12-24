@@ -106,7 +106,7 @@ pub open spec fn less(mem: Mem, mem2: Mem, gone: spec_fn(nat) -> bool) -> bool {
 
 /// The private objects with those of `gone` dead.
 pub open spec fn less_obs(v: Vw, obs: Seq<Ob>, obs2: Seq<Ob>, gone: spec_fn(nat) -> bool) -> bool {
-    obs2.len() == obs.len() && forall|i: int| 0 <= i < obs.len() ==> ((#[trigger] obs2[i]).live ==> obs2[i].cs@ == obs[i].cs@) && obs2[i].live == (obs[i].live && !gone(v.ob[i]))
+    obs2.len() == obs.len() && forall|i: int| 0 <= i < obs.len() ==> ((#[trigger] obs2[i]).live ==> obs2[i].cs@ == obs[i].cs@) && obs2[i].al == obs[i].al && obs2[i].live == (obs[i].live && !gone(v.ob[i]))
 }
 
 proof fn lemma_obs_less(v: Vw, mem2: Mem, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, obs2: Seq<Ob>, gone: spec_fn(nat) -> bool)
@@ -115,7 +115,7 @@ proof fn lemma_obs_less(v: Vw, mem2: Mem, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, o
 {
     hide(cks_ok);
     let v2 = Vw { mem: mem2, ..v };
-    assert forall|i: int| 0 <= i < obs2.len() implies private(mem2, v.l, #[trigger] v2.ob[i]) && obs2[i].live == mem2.objs[v2.ob[i] as int].live
+    assert forall|i: int| 0 <= i < obs2.len() implies private(mem2, v.l, #[trigger] v2.ob[i]) && obs2[i].live == mem2.objs[v2.ob[i] as int].live && mem2.objs[v2.ob[i] as int].align == obs2[i].al
         && (obs2[i].live ==> cks_ok(v2, ns, q, obs2[i].cs@, mem2.objs[v2.ob[i] as int].bytes)) by {
         assert(private(v.mem, v.l, v.ob[i]));
         assert(mem2.objs[v.ob[i] as int].kind == v.mem.objs[v.ob[i] as int].kind);
@@ -201,19 +201,19 @@ pub open spec fn mid(c: Cfg, mem: Mem, fr: EFr) -> Cfg { Cfg { mem, stk: c.stk.u
 pub open spec fn more(x: Cx, mem2: Mem, n: nat) -> Cx { Cx { v: Vw { mem: mem2, ob: x.v.ob + next(x.v.mem.objs.len(), n), ..x.v }, ..x } }
 
 /// What local `x` of the callee begins with.
-pub open spec fn first_cs(args: Seq<Vec<Ck>>, zs: Seq<usize>, x: int) -> Seq<Ck> { if 1 <= x <= args.len() { args[x - 1]@ } else { seq![Ck { n: zs[x], k: CK::Un }] } }
+pub open spec fn first_cs(args: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, x: int) -> Seq<Ck> { if 1 <= x <= args.len() { args[x - 1]@ } else { seq![Ck { n: zs[x].0, k: CK::Un }] } }
 
 /// `r` is `st` after a call of `insts[j]`, whose locals have the sizes `zs`.
-pub open spec fn called(st: SSt, j: usize, args: Seq<Vec<Ck>>, zs: Seq<usize>, dest: Option<SPl>, nx: Option<usize>, r: SSt) -> bool {
+pub open spec fn called(st: SSt, j: usize, args: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, dest: Option<SPl>, nx: Option<usize>, r: SSt) -> bool {
     let (h, n) = (st.obs@.len(), zs.len());
     &&& r.log == st.log && r.mark == (st.frs.len(), st.obs.len()) && r.frs@.len() == st.frs@.len() + 1 && r.frs@.drop_last() == st.frs@
     &&& ({ let f = r.frs@.last(); f.inst == j && f.bb == 0 && !f.out && f.dest == dest && f.next == nx && f.locs@.len() == n && forall|x: int| 0 <= x < n ==> #[trigger] f.locs@[x] == LK::Priv((h + x) as usize) })
     &&& r.obs@.len() == h + n && h + n <= usize::MAX && r.obs@.take(h as int) == st.obs@
-    &&& forall|x: int| 0 <= x < n ==> (#[trigger] r.obs@[h + x]).live && r.obs@[h + x].cs@ == first_cs(args, zs, x)
+    &&& forall|x: int| 0 <= x < n ==> (#[trigger] r.obs@[h + x]).live && r.obs@[h + x].al == zs[x].1 && r.obs@[h + x].cs@ == first_cs(args, zs, x)
 }
 
 /// The symbolic state after a call.
-pub fn push_call(st: SSt, j: usize, args: Vec<Vec<Ck>>, zs: &Vec<usize>, dest: Option<SPl>, nx: Option<usize>) -> (r: Option<SSt>)
+pub fn push_call(st: SSt, j: usize, args: Vec<Vec<Ck>>, zs: &Vec<(usize, u64)>, dest: Option<SPl>, nx: Option<usize>) -> (r: Option<SSt>)
     ensures r matches Some(r) ==> called(st, j, args@, zs@, dest, nx, r),
 {
     let SSt { mut frs, mut obs, log, .. } = st;
@@ -226,17 +226,17 @@ pub fn push_call(st: SSt, j: usize, args: Vec<Vec<Ck>>, zs: &Vec<usize>, dest: O
         invariant
             0 <= x <= n, n == zs@.len(), h + n <= usize::MAX, h == st.obs@.len(), obs@.len() == h + x, locs@.len() == x, obs@.take(h as int) == st.obs@,
             forall|y: int| 0 <= y < x ==> #[trigger] locs@[y] == LK::Priv((h + y) as usize),
-            forall|y: int| 0 <= y < x ==> (#[trigger] obs@[h + y]).live && obs@[h + y].cs@ == first_cs(args@, zs@, y),
+            forall|y: int| 0 <= y < x ==> (#[trigger] obs@[h + y]).live && obs@[h + y].al == zs@[y].1 && obs@[h + y].cs@ == first_cs(args@, zs@, y),
         decreases n - x,
     {
-        let cs = if 1 <= x && x <= args.len() { args[x - 1].clone() } else { let mut u: Vec<Ck> = Vec::new(); u.push(Ck { n: zs[x], k: CK::Un }); u };
+        let cs = if 1 <= x && x <= args.len() { args[x - 1].clone() } else { let mut u: Vec<Ck> = Vec::new(); u.push(Ck { n: zs[x].0, k: CK::Un }); u };
         assert(cs@ =~= first_cs(args@, zs@, x as int));
         let ghost o0 = obs@;
-        obs.push(Ob { cs, live: true });
+        obs.push(Ob { cs, live: true, al: zs[x].1 });
         locs.push(LK::Priv(h + x));
         proof {
             assert(obs@.take(h as int) =~= o0.take(h as int));
-            assert forall|y: int| 0 <= y < x + 1 implies (#[trigger] obs@[h + y]).live && obs@[h + y].cs@ == first_cs(args@, zs@, y) by { if y < x { assert(obs@[h + y] == o0[h + y]); } }
+            assert forall|y: int| 0 <= y < x + 1 implies (#[trigger] obs@[h + y]).live && obs@[h + y].al == zs@[y].1 && obs@[h + y].cs@ == first_cs(args@, zs@, y) by { if y < x { assert(obs@[h + y] == o0[h + y]); } }
         }
         x += 1;
     }
@@ -250,8 +250,8 @@ pub open spec fn args_ok(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Vec<Ck>>, args: S
     cs.len() == args.len() && forall|i: int| 0 <= i < cs.len() ==> cks_ok(v, ns, q, (#[trigger] cs[i])@, args[i])
 }
 
-pub open spec fn sizes_of(m: MirCrate, b: Body, zs: Seq<usize>) -> bool {
-    zs.len() == b.locals@.len() && forall|x: int| 0 <= x < zs.len() ==> szal(m, b.locals@[x].ty) is Some && szal(m, (#[trigger] b.locals@[x]).ty)->Some_0.0 == zs[x]
+pub open spec fn sizes_of(m: MirCrate, b: Body, zs: Seq<(usize, u64)>) -> bool {
+    zs.len() == b.locals@.len() && forall|x: int| 0 <= x < zs.len() ==> szal(m, (#[trigger] b.locals@[x]).ty) == Some((zs[x].0 as nat, zs[x].1 as nat))
 }
 
 pub open spec fn dest_ok(v: Vw, ns: Seq<Node>, q: Rho, a: Option<SPl>, p: Option<Pl>) -> bool {
@@ -266,7 +266,7 @@ proof fn lemma_entered_kept(x: Cx, m: MirCrate, b: Body, args: Seq<Seq<AB>>, p: 
 }
 
 /// The private objects after a call.
-proof fn lemma_obs_called(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, m: MirCrate, b: Body, args: Seq<Seq<AB>>, p: nat, rr: spec_fn(nat) -> nat, mem2: Mem, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<usize>, dest: Option<SPl>, nx: Option<usize>)
+proof fn lemma_obs_called(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, m: MirCrate, b: Body, args: Seq<Seq<AB>>, p: nat, rr: spec_fn(nat) -> nat, mem2: Mem, j: usize, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, dest: Option<SPl>, nx: Option<usize>)
     requires
         obs_ok(x.v, ns, q, st.obs@), entered(m, b, x.v.mem, x.v.l, args, p, rr, mem2), kept(x.v, more(x, mem2, b.locals@.len()).v),
         called(st, j, cs, zs, dest, nx, r), sizes_of(m, b, zs), args_ok(x.v, ns, q, cs, args),
@@ -277,7 +277,7 @@ proof fn lemma_obs_called(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, m: MirC
     let (v, v2, h, n, len) = (x.v, more(x, mem2, b.locals@.len()).v, st.obs@.len() as int, b.locals@.len() as int, x.v.mem.objs.len());
     assert forall|i: int| 0 <= i < h implies #[trigger] v2.ob[i] == v.ob[i] && v.ob[i] < len by { assert(private(v.mem, v.l, v.ob[i])); }
     assert forall|i: int| h <= i < h + n implies #[trigger] v2.ob[i] == len + (i - h) by {}
-    assert forall|i: int| 0 <= i < h + n implies private(mem2, v.l, #[trigger] v2.ob[i]) && r.obs@[i].live == mem2.objs[v2.ob[i] as int].live
+    assert forall|i: int| 0 <= i < h + n implies private(mem2, v.l, #[trigger] v2.ob[i]) && r.obs@[i].live == mem2.objs[v2.ob[i] as int].live && mem2.objs[v2.ob[i] as int].align == r.obs@[i].al
         && (r.obs@[i].live ==> cks_ok(v2, ns, q, r.obs@[i].cs@, mem2.objs[v2.ob[i] as int].bytes)) by {
         if i < h {
             assert(private(v.mem, v.l, v.ob[i]));
@@ -289,8 +289,8 @@ proof fn lemma_obs_called(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, m: MirC
             assert(private(mem2, v.l, len + y));
             assert(mem2.objs[(len + y) as int] == local_at(m, b, args, p, rr, y));
             assert(r.obs@[h + y].live);
-            assert(szal(m, b.locals@[y as int].ty)->Some_0.0 == zs[y as int]);
-            if 1 <= y <= args.len() { assert(cks_ok(v, ns, q, cs[y - 1]@, args[y - 1])); lemma_cks_kept(v, v2, ns, q, cs[y - 1]@, args[y - 1]); } else { lemma_un(v2, ns, q, zs[y as int]); }
+            assert(szal(m, b.locals@[y as int].ty) == Some((zs[y as int].0 as nat, zs[y as int].1 as nat)));
+            if 1 <= y <= args.len() { assert(cks_ok(v, ns, q, cs[y - 1]@, args[y - 1])); lemma_cks_kept(v, v2, ns, q, cs[y - 1]@, args[y - 1]); } else { lemma_un(v2, ns, q, zs[y as int].0); }
         }
     }
 }
@@ -332,7 +332,7 @@ proof fn lemma_called_st(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, c1: Cfg,
 /// **A call on terms**: where `ef_frame::thm_call` applies, the state with the callee's activation is that of the configuration after, and the layout stays.
 pub proof fn thm_called(
     x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, m: MirCrate, e: EEnv, c: Cfg, fr: EFr, t: Tgt, dest: Option<Pl>, next_bb: Option<nat>, b: Body, rr: spec_fn(nat) -> nat, j: usize,
-    cs: Seq<Vec<Ck>>, zs: Seq<usize>, sd: Option<SPl>, nx: Option<usize>,
+    cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, sd: Option<SPl>, nx: Option<usize>,
 )
     requires
         c.stk.len() > 0, st_ok(x, ns, q, st, mid(c, x.v.mem, fr)), laid(x.v.mem, x.v.l, f, locs_at(c.stk, fr)), !e.strict,
@@ -464,7 +464,7 @@ proof fn lemma_local_size(m: MirCrate, b: Body, args: Seq<Seq<AB>>, p: nat, r: s
 
 /// The locals of `f` that are private are dead.
 pub open spec fn without(f: SFr, obs: Seq<Ob>, obs2: Seq<Ob>) -> bool {
-    obs2.len() == obs.len() && forall|i: int| 0 <= i < obs.len() ==> ((#[trigger] obs2[i]).live ==> obs2[i].cs@ == obs[i].cs@) && obs2[i].live == (obs[i].live && !f.locs@.contains(LK::Priv(i as usize)))
+    obs2.len() == obs.len() && forall|i: int| 0 <= i < obs.len() ==> ((#[trigger] obs2[i]).live ==> obs2[i].cs@ == obs[i].cs@) && obs2[i].al == obs[i].al && obs2[i].live == (obs[i].live && !f.locs@.contains(LK::Priv(i as usize)))
         && (obs2[i].cs@ == obs[i].cs@ || obs2[i].cs@.len() == 0)
 }
 
@@ -472,10 +472,11 @@ pub open spec fn without(f: SFr, obs: Seq<Ob>, obs2: Seq<Ob>) -> bool {
 fn bury(obs: &mut Vec<Ob>, i: usize)
     requires i < old(obs)@.len(),
     ensures
-        final(obs)@.len() == old(obs)@.len(), !final(obs)@[i as int].live, final(obs)@[i as int].cs@.len() == 0,
+        final(obs)@.len() == old(obs)@.len(), !final(obs)@[i as int].live, final(obs)@[i as int].al == old(obs)@[i as int].al, final(obs)@[i as int].cs@.len() == 0,
         forall|k: int| 0 <= k < old(obs)@.len() && k != i ==> #[trigger] final(obs)@[k] == old(obs)@[k],
 {
-    obs.set(i, Ob { cs: Vec::new(), live: false });
+    let al = obs[i].al;
+    obs.set(i, Ob { cs: Vec::new(), live: false, al });
 }
 
 /// The state after the last activation's locals are dead and it is gone; and that activation.
@@ -491,7 +492,7 @@ pub fn pop_fr(st: SSt) -> (r: Option<(SSt, SFr)>)
     while k < n
         invariant
             0 <= k <= n, n == f.locs@.len(), obs@.len() == st.obs@.len(),
-            forall|i: int| 0 <= i < obs@.len() ==> ((#[trigger] obs@[i]).live ==> obs@[i].cs@ == st.obs@[i].cs@) && obs@[i].live == (st.obs@[i].live && !f.locs@.take(k as int).contains(LK::Priv(i as usize)))
+            forall|i: int| 0 <= i < obs@.len() ==> ((#[trigger] obs@[i]).live ==> obs@[i].cs@ == st.obs@[i].cs@) && obs@[i].al == st.obs@[i].al && obs@[i].live == (st.obs@[i].live && !f.locs@.take(k as int).contains(LK::Priv(i as usize)))
                 && (obs@[i].cs@ == st.obs@[i].cs@ || obs@[i].cs@.len() == 0),
         decreases n - k,
     {
@@ -502,7 +503,7 @@ pub fn pop_fr(st: SSt) -> (r: Option<(SSt, SFr)>)
         proof {
             let t = f.locs@.take(k as int);
             assert(t =~= t0.push(l));
-            assert forall|i: int| 0 <= i < obs@.len() implies ((#[trigger] obs@[i]).live ==> obs@[i].cs@ == st.obs@[i].cs@) && obs@[i].live == (st.obs@[i].live && !t.contains(LK::Priv(i as usize)))
+            assert forall|i: int| 0 <= i < obs@.len() implies ((#[trigger] obs@[i]).live ==> obs@[i].cs@ == st.obs@[i].cs@) && obs@[i].al == st.obs@[i].al && obs@[i].live == (st.obs@[i].live && !t.contains(LK::Priv(i as usize)))
                 && (obs@[i].cs@ == st.obs@[i].cs@ || obs@[i].cs@.len() == 0) by {
                 lemma_push_has(t0, l, LK::Priv(i as usize));
                 assert(o0[i].live ==> o0[i].cs@ == st.obs@[i].cs@);
@@ -577,7 +578,7 @@ pub proof fn thm_popped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c
     if sized(v) { lemma_sized_less(v, mem2); }
     assert(less_obs(v, st.obs@, r.obs@, g)) by {
         assert(v.ob.len() == st.obs@.len()) by { reveal(obs_ok); }
-        assert forall|i: int| 0 <= i < st.obs@.len() implies ((#[trigger] r.obs@[i]).live ==> r.obs@[i].cs@ == st.obs@[i].cs@) && r.obs@[i].live == (st.obs@[i].live && !g(v.ob[i])) by {
+        assert forall|i: int| 0 <= i < st.obs@.len() implies ((#[trigger] r.obs@[i]).live ==> r.obs@[i].cs@ == st.obs@[i].cs@) && r.obs@[i].al == st.obs@[i].al && r.obs@[i].live == (st.obs@[i].live && !g(v.ob[i])) by {
             if st.obs@[i].live { lemma_which(v, ns, q, st.obs@, st.frs@.last(), fr, i); }
         }
     }
@@ -624,7 +625,7 @@ pub proof fn thm_jumped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, k: usize,
 
 /// The private object `i`, if the local is one, is dead.
 pub open spec fn unloc(l: LK, obs: Seq<Ob>, obs2: Seq<Ob>) -> bool {
-    obs2.len() == obs.len() && forall|i: int| 0 <= i < obs.len() ==> ((#[trigger] obs2[i]).live ==> obs2[i].cs@ == obs[i].cs@) && obs2[i].live == (obs[i].live && l != LK::Priv(i as usize))
+    obs2.len() == obs.len() && forall|i: int| 0 <= i < obs.len() ==> ((#[trigger] obs2[i]).live ==> obs2[i].cs@ == obs[i].cs@) && obs2[i].al == obs[i].al && obs2[i].live == (obs[i].live && l != LK::Priv(i as usize))
         && (obs2[i].cs@ == obs[i].cs@ || obs2[i].cs@.len() == 0)
 }
 
@@ -653,7 +654,7 @@ proof fn lemma_unloc_less(v: Vw, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, obs2: Seq<
 {
     hide(cks_ok);
     let g = |k: nat| k == id;
-    assert forall|i: int| 0 <= i < obs.len() implies ((#[trigger] obs2[i]).live ==> obs2[i].cs@ == obs[i].cs@) && obs2[i].live == (obs[i].live && !g(v.ob[i])) by {
+    assert forall|i: int| 0 <= i < obs.len() implies ((#[trigger] obs2[i]).live ==> obs2[i].cs@ == obs[i].cs@) && obs2[i].al == obs[i].al && obs2[i].live == (obs[i].live && !g(v.ob[i])) by {
         assert(private(v.mem, v.l, v.ob[i]));
         if obs[i].live { match l { LK::Priv(o) => { if o < i { assert(v.ob[o as int] != v.ob[i]); } if i < o { assert(v.ob[i] != v.ob[o as int]); } }, LK::Pub(_) => {} } }
     }
@@ -700,18 +701,18 @@ pub proof fn thm_dead_st(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, 
 }
 
 /// `r` is `st` after `StorageLive` of local `n`, of `z` bytes: the old object is dead, and a new private one is there.
-pub open spec fn anew(st: SSt, n: usize, z: usize, r: SSt) -> bool {
+pub open spec fn anew(st: SSt, n: usize, z: usize, al: u64, r: SSt) -> bool {
     let (w, h) = (st.frs@.len() - 1, st.obs@.len());
     &&& w >= 0 && n < st.frs@.last().locs@.len() && r.log == st.log && r.mark.1 == r.obs@.len() && r.frs@.len() == w + 1 && r.frs@.drop_last() == st.frs@.drop_last()
     &&& ({ let (a, f) = (st.frs@.last(), r.frs@.last()); f.inst == a.inst && f.bb == a.bb && f.out == a.out && f.dest == a.dest && f.next == a.next && f.locs@ == a.locs@.update(n as int, LK::Priv(h as usize)) })
     &&& r.obs@.len() == h + 1 && h < usize::MAX && unloc(st.frs@.last().locs@[n as int], st.obs@, r.obs@.take(h as int))
-    &&& r.obs@[h as int].live && r.obs@[h as int].cs@ == seq![Ck { n: z, k: CK::Un }]
+    &&& r.obs@[h as int].live && r.obs@[h as int].al == al && r.obs@[h as int].cs@ == seq![Ck { n: z, k: CK::Un }]
 }
 
 /// `StorageLive`.
-pub fn alive(st: SSt, n: usize, z: usize) -> (r: Option<SSt>)
+pub fn alive(st: SSt, n: usize, z: usize, al: u64) -> (r: Option<SSt>)
     requires st.obs@.len() <= usize::MAX,
-    ensures r matches Some(r) ==> anew(st, n, z, r),
+    ensures r matches Some(r) ==> anew(st, n, z, al, r),
 {
     let SSt { mut frs, mut obs, log, .. } = st;
     let h = obs.len();
@@ -722,7 +723,7 @@ pub fn alive(st: SSt, n: usize, z: usize) -> (r: Option<SSt>)
     let ghost o1 = obs@;
     let mut u: Vec<Ck> = Vec::new();
     u.push(Ck { n: z, k: CK::Un });
-    obs.push(Ob { cs: u, live: true });
+    obs.push(Ob { cs: u, live: true, al });
     locs.set(n, LK::Priv(h));
     frs.push(SFr { inst, bb, locs, out, dest, next });
     proof { assert(frs@.drop_last() =~= st.frs@.drop_last()); assert(obs@.take(h as int) =~= o1); assert(u@ =~= seq![Ck { n: z, k: CK::Un }]); }
@@ -736,7 +737,7 @@ pub open spec fn born(mem: Mem, mem2: Mem, o: Obj) -> bool { mem2.objs == mem.ob
 /// The private objects with one more, uninitialised.
 proof fn lemma_obs_born(v: Vw, mem2: Mem, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, obs2: Seq<Ob>, o: Obj, z: usize)
     requires
-        obs_ok(v, ns, q, obs), born(v.mem, mem2, o), o.live, o.bytes == blank(z as nat), private(mem2, v.l, v.mem.objs.len()), obs2.len() == obs.len() + 1, obs2.take(obs.len() as int) == obs,
+        obs_ok(v, ns, q, obs), born(v.mem, mem2, o), o.live, o.align == obs2.last().al, o.bytes == blank(z as nat), private(mem2, v.l, v.mem.objs.len()), obs2.len() == obs.len() + 1, obs2.take(obs.len() as int) == obs,
         obs2.last().live, obs2.last().cs@ == seq![Ck { n: z, k: CK::Un }], kept(v, Vw { mem: mem2, ob: v.ob.push(v.mem.objs.len()), ..v }),
     ensures obs_ok(Vw { mem: mem2, ob: v.ob.push(v.mem.objs.len()), ..v }, ns, q, obs2),
 {
@@ -744,7 +745,7 @@ proof fn lemma_obs_born(v: Vw, mem2: Mem, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, o
     hide(kept);
     let (h, v2) = (obs.len() as int, Vw { mem: mem2, ob: v.ob.push(v.mem.objs.len()), ..v });
     assert forall|i: int| 0 <= i < h implies #[trigger] v2.ob[i] == v.ob[i] && v.ob[i] < v.mem.objs.len() by { assert(private(v.mem, v.l, v.ob[i])); }
-    assert forall|i: int| 0 <= i < h + 1 implies private(mem2, v.l, #[trigger] v2.ob[i]) && obs2[i].live == mem2.objs[v2.ob[i] as int].live
+    assert forall|i: int| 0 <= i < h + 1 implies private(mem2, v.l, #[trigger] v2.ob[i]) && obs2[i].live == mem2.objs[v2.ob[i] as int].live && mem2.objs[v2.ob[i] as int].align == obs2[i].al
         && (obs2[i].live ==> cks_ok(v2, ns, q, obs2[i].cs@, mem2.objs[v2.ob[i] as int].bytes)) by {
         if i < h {
             assert(private(v.mem, v.l, v.ob[i]));
@@ -779,11 +780,11 @@ pub proof fn lemma_live(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, n: nat
 }
 
 /// **`StorageLive` on terms**, at `rr` modulo a page.
-pub proof fn thm_alive(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, m: MirCrate, e: EEnv, b: Body, c: Cfg, n: usize, rr: nat, z: usize, al: nat)
+pub proof fn thm_alive(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, m: MirCrate, e: EEnv, b: Body, c: Cfg, n: usize, rr: nat, z: usize, al: u64)
     requires
-        c.stk.len() > 0, st_ok(x, ns, q, st, c), laid(c.mem, x.v.l, f, locs_of(c.stk)), st.frs@.len() > 0, st.obs@.len() <= usize::MAX, anew(st, n, z, r), n < b.locals@.len(),
-        szal(m, b.locals@[n as int].ty) == Some((z as nat, al)), small(z as nat, al), rr < 4096, rr % al == 0,
-        forall|sh: Seq<BShape>| sh.len() == c.mem.objs.len() ==> #[trigger] (e.stack)(sh, z as nat, al) == Some(addr_in((f + locs_of(c.stk.drop_last()).len() + n) as nat, rr)),
+        c.stk.len() > 0, st_ok(x, ns, q, st, c), laid(c.mem, x.v.l, f, locs_of(c.stk)), st.frs@.len() > 0, st.obs@.len() <= usize::MAX, anew(st, n, z, al, r), n < b.locals@.len(),
+        szal(m, b.locals@[n as int].ty) == Some((z as nat, al as nat)), small(z as nat, al as nat), rr < 4096, rr % (al as nat) == 0,
+        forall|sh: Seq<BShape>| sh.len() == c.mem.objs.len() ==> #[trigger] (e.stack)(sh, z as nat, al as nat) == Some(addr_in((f + locs_of(c.stk.drop_last()).len() + n) as nat, rr)),
     ensures
         live(m, e, b, c.mem, c.stk.last(), n as nat) matches Ok((mem2, f2)) && ({
             let x2 = Cx { v: Vw { mem: mem2, ob: x.v.ob.push(c.mem.objs.len()), ..x.v }, ..x };
@@ -814,16 +815,16 @@ pub proof fn thm_alive(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, m:
     lemma_unloc_less(v, ns, q, st.obs@, ob1, st.frs@.last().locs@[n as int], id);
     lemma_obs_less(v, m0, ns, q, st.obs@, ob1, g);
     // the new one
-    thm_live(v.kn, v.mem, v.l, s, f, locs_of(c.stk), h + n, rr, z as nat, al);
-    lemma_live(m, e, b, c.mem, fr, n as nat, a, z as nat, al);
+    thm_live(v.kn, v.mem, v.l, s, f, locs_of(c.stk), h + n, rr, z as nat, al as nat);
+    lemma_live(m, e, b, c.mem, fr, n as nat, a, z as nat, al as nat);
     let (mem2, f2) = live(m, e, b, c.mem, fr, n as nat)->Ok_0;
-    let o = Obj { addr: a, size: z as nat, align: al, live: true, kind: OKind::Stack, wr: true, bytes: blank(z as nat) };
+    let o = Obj { addr: a, size: z as nat, align: al as nat, live: true, kind: OKind::Stack, wr: true, bytes: blank(z as nat) };
     let x2 = Cx { v: Vw { mem: mem2, ob: v.ob.push(c.mem.objs.len()), ..v }, ..x };
     let c2 = mid(c, mem2, f2);
     assert(born(m0, mem2, o));
     if sized(v) { lemma_sized_born(v, m0, mem2, id, o); }
     assert(kept(v, x2.v));
-    lemma_born_kept(v0, x2.v, s, a, al, o);
+    lemma_born_kept(v0, x2.v, s, a, al as nat, o);
     lemma_obs_born(v0, mem2, ns, q, ob1, r.obs@, o, z);
     assert(c2.stk.drop_last() =~= c.stk.drop_last());
     assert(locs_of(c2.stk) =~= locs_of(c.stk).update(h + n, c.mem.objs.len()));
@@ -844,7 +845,7 @@ pub proof fn thm_alive(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, m:
 // ---- the terms stay in the arena ----
 
 /// After a call.
-pub proof fn lemma_in_called(ns: Seq<Node>, st: SSt, r: SSt, j: usize, args: Seq<Vec<Ck>>, zs: Seq<usize>, dest: Option<SPl>, nx: Option<usize>)
+pub proof fn lemma_in_called(ns: Seq<Node>, st: SSt, r: SSt, j: usize, args: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, dest: Option<SPl>, nx: Option<usize>)
     requires
         st_in(ns, st), called(st, j, args, zs, dest, nx, r), forall|i: int| 0 <= i < args.len() ==> cks_in(ns, (#[trigger] args[i])@), dest matches Some(d) ==> pl_in(ns, d),
     ensures st_in(ns, r),
@@ -891,8 +892,8 @@ pub proof fn lemma_in_dead(ns: Seq<Node>, st: SSt, l: LK, r: SSt)
 }
 
 /// After `StorageLive`.
-pub proof fn lemma_in_anew(ns: Seq<Node>, st: SSt, n: usize, z: usize, r: SSt)
-    requires st_in(ns, st), anew(st, n, z, r),
+pub proof fn lemma_in_anew(ns: Seq<Node>, st: SSt, n: usize, z: usize, al: u64, r: SSt)
+    requires st_in(ns, st), anew(st, n, z, al, r),
     ensures st_in(ns, r),
 {
     let h = st.obs@.len() as int;

@@ -61,7 +61,7 @@ pub proof fn lemma_set(m: MirCrate, e: EEnv, mem: Mem, d: Pl, bs: Seq<AB>)
 /// The state with the chunks `cs` in private object `ob`.
 pub open spec fn with_cs(st: SSt, ob: usize, cs: Seq<Ck>, r: SSt) -> bool {
     &&& ob < st.obs@.len() && st.obs@[ob as int].live && r.frs == st.frs && r.log == st.log && r.mark == st.mark && r.obs@.len() == st.obs@.len()
-    &&& r.obs@[ob as int].live && r.obs@[ob as int].cs@ == cs && forall|i: int| 0 <= i < st.obs@.len() && i != ob ==> #[trigger] r.obs@[i] == st.obs@[i]
+    &&& r.obs@[ob as int].live && r.obs@[ob as int].al == st.obs@[ob as int].al && r.obs@[ob as int].cs@ == cs && forall|i: int| 0 <= i < st.obs@.len() && i != ob ==> #[trigger] r.obs@[i] == st.obs@[i]
 }
 
 /// `new` is `old`, of `z` bytes, with the `n` bytes `cs` from `o`, which the term `off` is.
@@ -105,7 +105,8 @@ pub fn put(a: &mut Arena, st: SSt, d: &SPl, cs: &Vec<Ck>, n: usize) -> (r: Optio
     assert(cks_in(a.ns@, st.obs@[ob as int].cs@));
     let x = overlay(a, &st.obs[ob].cs, o, cs, n)?;
     let ghost y = x@;
-    st.obs.set(ob, Ob { cs: x, live: true });
+    let al = st.obs[ob].al;
+    st.obs.set(ob, Ob { cs: x, live: true, al });
     proof {
         crate::ef_seg::lemma_st_ext(a0, *a, arbitrary(), arbitrary(), s0, arbitrary());
         assert(st_in(a.ns@, st)) by {
@@ -160,7 +161,7 @@ proof fn lemma_obs_put(v: Vw, a: Arena, a2: Arena, q: Rho, st: SSt, r: SSt, ob: 
     hide(kept);
     let id = v.ob[ob as int];
     let v2 = Vw { mem: put_bytes(v.mem, id, off, bs), ..v };
-    assert forall|i: int| 0 <= i < r.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && r.obs@[i].live == v2.mem.objs[v2.ob[i] as int].live
+    assert forall|i: int| 0 <= i < r.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && r.obs@[i].live == v2.mem.objs[v2.ob[i] as int].live && v2.mem.objs[v2.ob[i] as int].align == r.obs@[i].al
         && (r.obs@[i].live ==> cks_ok(v2, a2.ns@, q, r.obs@[i].cs@, v2.mem.objs[v2.ob[i] as int].bytes)) by {
         assert(private(v.mem, v.l, v.ob[i]));
         if i == ob {

@@ -241,7 +241,7 @@ pub open spec fn holds_glue(pl: SPl, sv: SV) -> bool {
 }
 
 proof fn lemma_glue_go(
-    w: Side, bd: Body, k: TerminatorKind, to: usize, j: usize, gb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, pl: SPl, sv: SV, zv: SV, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, ch1: Ch, x: Pl,
+    w: Side, bd: Body, k: TerminatorKind, to: usize, j: usize, gb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, pl: SPl, sv: SV, zv: SV, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, ch1: Ch, x: Pl,
 )
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), takes(w.m, j, gb, pl.ty, pl.meta is Some), holds_glue(pl, sv), arg_of(gb, sv, zv), roomy(b),
@@ -286,7 +286,7 @@ proof fn lemma_glue_go(
 
 /// The glue's body runs on the address.
 proof fn lemma_glue_runs(
-    w: Side, to: usize, j: usize, gb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, pl: SPl, sv: SV, zv: SV, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, x: Pl,
+    w: Side, to: usize, j: usize, gb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, pl: SPl, sv: SV, zv: SV, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, x: Pl,
 )
     requires
         ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), takes(w.m, j, gb, pl.ty, pl.meta is Some), holds_glue(pl, sv), arg_of(gb, sv, zv),
@@ -322,7 +322,7 @@ proof fn lemma_glue_runs(
 
 /// **A drop that calls the glue.**
 proof fn thm_drop_glue(
-    w: Side, bd: Body, k: TerminatorKind, d: Place, to: usize, n0: Seq<Node>, f0: Seq<Fact>, j: usize, gb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, pl: SPl, sv: SV, zv: SV, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw,
+    w: Side, bd: Body, k: TerminatorKind, d: Place, to: usize, n0: Seq<Node>, f0: Seq<Fact>, j: usize, gb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, pl: SPl, sv: SV, zv: SV, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt, y: Mw,
 )
     requires
         is_drop(k, d, to), place_goes(w, bd, d, n0, f0, st, a1.ns@, f1, pl),
@@ -349,7 +349,7 @@ proof fn thm_drop_glue(
 }
 
 proof fn lemma_glue_at(
-    w: Side, bd: Body, k: TerminatorKind, d: Place, to: usize, j: usize, gb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, pl: SPl, sv: SV, zv: SV, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, ch1: Ch, o: Result<Pl, Er>,
+    w: Side, bd: Body, k: TerminatorKind, d: Place, to: usize, j: usize, gb: Body, st: SSt, a1: Arena, f1: Seq<Fact>, pl: SPl, sv: SV, zv: SV, a2: Arena, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt, y: Mw, b: Bk, v: Vw, p: Pt, ch1: Ch, o: Result<Pl, Er>,
 )
     requires
         is_drop(k, d, to), place_at(w, bd, d, a1.ns@, f1, st, pl, b, v, p, ch1, o), roomy(b),
@@ -420,7 +420,7 @@ pub fn end_drop(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, pl: &SPl, to:
             assert(vs@ =~= seq![zv0]);
             let ws = enters(a, c, fs, st, vs, None, Some(to), j)?;
             proof {
-                let (b2, cs, zs, z) = choose|b2: Body, cs: Seq<Vec<Ck>>, zs: Seq<usize>, z: SSt| #[trigger] steps_in(*c.m, j, b2, a1.ns@, fs@, *st, seq![zv0], None, Some(to), a.ns@, cs, zs, z, ws@[0]);
+                let (b2, cs, zs, z) = choose|b2: Body, cs: Seq<Vec<Ck>>, zs: Seq<(usize, u64)>, z: SSt| #[trigger] steps_in(*c.m, j, b2, a1.ns@, fs@, *st, seq![zv0], None, Some(to), a.ns@, cs, zs, z, ws@[0]);
                 assert(b2 == *gb) by { reveal(steps_in); }
                 assert(ws@ =~= seq![ws@[0]]);
                 assert forall|w: Side, bd: Body, k: TerminatorKind, d: Place, n0: Seq<Node>, f0: Seq<Fact>|
