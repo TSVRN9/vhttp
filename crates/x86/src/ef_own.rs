@@ -42,14 +42,14 @@ verus! {
 pub open spec fn reads(m: MirCrate, t: Ty, g: nat, np: bool, bs: Seq<AB>, h: Seq<u8>, y: Seq<AB>) -> bool {
     &&& y.len() == bs.len() && forall|i: int| 0 <= i < bs.len() ==> read1(bs[i], h[i], #[trigger] y[i])
     &&& np ==> no_prov(y)
-    &&& forall|off: nat| #[trigger] keeps(m, t, off, g) && ptr8(bs, off) ==> same8(bs, y, off)
+    &&& forall|off: nat| #[trigger] keeps(m, t, off, true, g) && ptr8(bs, off) ==> same8(bs, y, off)
 }
 
 /// One chunk after the read, from byte `o` on.
 proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np: bool, bs: Seq<AB>, h: Seq<u8>, y: Seq<AB>, o: nat, c: Ck, d: Ck)
     requires
         reads(m, t, g, np, bs, h, y), o + c.n <= bs.len(), ck_ok(v, ns, q, c, bs.subrange(o as int, (o + c.n) as int)), word_told(ns, q, c, mask(bs, h, 0), o as int), d.n == c.n,
-        match c.k { CK::Un => d.k is Un, CK::Int(_) => d.k == c.k, CK::Word(w) => d.k == if np { CK::Int(w) } else { c.k }, CK::Own { .. } => d.k == c.k && keeps(m, t, o, g) },
+        match c.k { CK::Un => d.k is Un, CK::Int(_) => d.k == c.k, CK::Word(w) => d.k == if np { CK::Int(w) } else { c.k }, CK::Own { .. } => d.k == c.k && keeps(m, t, o, true, g), CK::Any => d.k is Any },
     ensures ck_ok(v, ns, q, d, y.subrange(o as int, (o + c.n) as int)),
 {
     hide(ptr_rep);
@@ -76,6 +76,7 @@ proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np:
                 }
             }
         },
+        CK::Any => {},
         CK::Own { ob, off } => {
             lemma_dec(z);
             if dec_pv(z) is Some {
@@ -97,7 +98,7 @@ pub open spec fn retyped(m: MirCrate, t: Ty, g: nat, np: bool, cs: Seq<Ck>, ds: 
 proof fn lemma_retyped(m: MirCrate, t: Ty, g: nat, np: bool, cs: Seq<Ck>, d: Ck, ds: Seq<Ck>, o: nat)
     requires
         cs.len() > 0, d.n == cs[0].n, retyped(m, t, g, np, cs.drop_first(), ds, (o + cs[0].n) as nat),
-        match cs[0].k { CK::Un => d.k is Un, CK::Int(_) => d.k == cs[0].k, CK::Word(w) => d.k == if np { CK::Int(w) } else { cs[0].k }, CK::Own { .. } => d.k == cs[0].k && keeps(m, t, o, g) },
+        match cs[0].k { CK::Un => d.k is Un, CK::Int(_) => d.k == cs[0].k, CK::Word(w) => d.k == if np { CK::Int(w) } else { cs[0].k }, CK::Own { .. } => d.k == cs[0].k && keeps(m, t, o, true, g), CK::Any => d.k is Any },
     ensures retyped(m, t, g, np, cs, seq![d] + ds, o),
 {
     hide(reads);
@@ -134,7 +135,7 @@ fn retype(c: &Cx, t: Ty, np: bool, cs: &Vec<Ck>, from: usize, o: usize) -> (r: O
         return Some(r);
     }
     let x = cs[from];
-    let k = match x.k { CK::Word(w) => if np { CK::Int(w) } else { x.k }, CK::Own { .. } => if x_keeps(c, t, o, c.fuel) { x.k } else { return None }, _ => x.k };
+    let k = match x.k { CK::Word(w) => if np { CK::Int(w) } else { x.k }, CK::Own { .. } => if x_keeps(c, t, o, true, c.fuel) { x.k } else { return None }, _ => x.k };
     if x.n > usize::MAX - o { return None; }
     let mut ds = retype(c, t, np, cs, from + 1, o + x.n)?;
     let d = Ck { n: x.n, k };
@@ -224,7 +225,7 @@ proof fn lemma_read_own(v: Vw, q: Rho, m: MirCrate, e: EEnv, p: Pl, n0: Seq<Node
     thm_get(m, e, v.mem, p);
     assert(load(false, v.mem, p.p, n as nat, al) == Ok::<Seq<AB>, ctmir::sem_eff::Er>(bs));
     if np { thm_noptr(m, e, v.mem, p, g); }
-    assert forall|i: nat| #[trigger] keeps(m, p.ty, i, g) && ptr8(bs, i) implies same8(bs, y, i) by { thm_keeps(m, e, v.mem, p, i, g); }
+    assert forall|i: nat| #[trigger] keeps(m, p.ty, i, true, g) && ptr8(bs, i) implies same8(bs, y, i) by { thm_keeps(m, e, v.mem, p, i, true, g); }
     assert(reads(m, p.ty, g, np, bs, h, y));
     let b = v.mem.objs[v.ob[ob as int] as int].bytes;
     let (g0, g1) = (mask(b, h, d as nat), mask(bs, h, 0));

@@ -24,7 +24,10 @@ fn load() -> Option<In> {
 #[test]
 fn functions_without_calls() {
     let Some(In { m, img, ss }) = load() else { return };
-    std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+    const N: usize = 4;
+    let (all, slow) = (std::env::var("ALL").is_ok(), std::env::var("SLOW").is_ok());
+    let start = std::time::Instant::now();
+    let one = |t: usize| {
         let tb = ctmir::eval_tab::tabs(&m).expect("tabs");
         let rd = x86::ef_means::readable(&m, &tb, &ctmir::sem_eff_search::largest(&m, &tb).unwrap()).expect("readable");
         let k = known::constants(&m, &img);
@@ -34,11 +37,12 @@ fn functions_without_calls() {
         assert!(ctmir::sem_eff_idem::x_fit(&cx));
         let mut z = cx;
         let ds = dies(&img, &ss);
-        eprintln!("{} entries of the panic code", ds.len());
         let (mut ok, mut why, mut n) = (0, BTreeMap::<String, Vec<String>>::new(), 0);
-        let (only, all) = (std::env::var("ONLY").ok(), std::env::var("ALL").is_ok());
+        let (only, all) = (std::env::var("ONLY").ok(), all);
         let r = Tables { rd: rd.clone(), k: known::again(&k) };
-        for s in &ss {
+        if slow { eprintln!("ready after {:?}", start.elapsed()); }
+        for (nth, s) in ss.iter().enumerate() {
+            if nth % N != t { continue; }
             if only.as_ref().is_some_and(|o| !s.name.contains(o.as_str())) { continue; }
             let is = dis(&bytes(&img, s.at, s.size), s.at);
             use x86::isa::{Instr, Target};
@@ -54,7 +58,9 @@ fn functions_without_calls() {
             u.g.stops = ds.clone();
             let t = match table(z, Tables { rd: rd.clone(), k: known::again(&k) }, &img, vec![u], vec![], vec![cut], ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}: {}", s.name, bad(e)) };
             let mut lg = Lg { left: 0, why: vec![], keep: true, at: None };
-            if walk_all(&t, 5_000, 20_000, &mut lg) { ok += 1; } else {
+            let t0 = std::time::Instant::now();
+            if walk_all(&t, 5_000, if all { 400 } else { 20_000 }, &mut lg) { ok += 1; if slow { eprintln!("{:?} {}", t0.elapsed(), s.name); } } else {
+                if slow && t0.elapsed().as_millis() > 500 { eprintln!("{:?} {} size {}", t0.elapsed(), s.name, s.size); }
                 let w = last(&lg).map_or("no reason".into(), |w| format!("{} at block {} of {}", sort(w.sort), w.bb, w.inst));
                 if let (true, Some(w)) = (std::env::var("SHOW").is_ok(), last(&lg)) {
                     let b = z_body(&m, w.inst);
@@ -73,11 +79,17 @@ fn functions_without_calls() {
             }
             z = t.c;
         }
+        (ok, n, why)
+    };
+    let (mut ok, mut n, mut why) = (0, 0, BTreeMap::<String, Vec<String>>::new());
+    std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..N).map(|t| { let one = &one; std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(sc, move || one(t)).unwrap() }).collect();
+        for h in hs { let (a, b, w) = h.join().unwrap(); ok += a; n += b; for (k, v) in w { why.entry(k).or_default().extend(v); } }
+    });
         eprintln!("{ok} of {n}");
         let mut why: Vec<_> = why.into_iter().collect();
         why.sort_by_key(|x| std::cmp::Reverse(x.1.len()));
         for (w, v) in &why { eprintln!("  {} {w}: {:#?}", v.len(), &v[..v.len().min(if all { 3 } else { 40 })]); }
-    }).unwrap().join().unwrap();
 }
 
 /// The statement of the block that is refused, in short.
@@ -124,7 +136,7 @@ fn steps() {
             eprintln!("-- block {b} of {i}\n    {:?}\n    {:?}", k.statements.iter().map(|x| &x.kind).collect::<Vec<_>>(), k.terminator.kind);
             let n = f.len();
             for f in &f { eprintln!("  fact {} = {}", term(&a, f.t), f.v); }
-            for (k, o) in st.obs.iter().enumerate() { eprintln!("  ob {k} {}", o.cs.iter().map(|c| match c.k { x86::ef_val::CK::Un => format!("{}:un ", c.n), x86::ef_val::CK::Int(t) => format!("{}:{} ", c.n, term(&a, t)), x86::ef_val::CK::Word(t) => format!("{}:word {} ", c.n, term(&a, t)), x86::ef_val::CK::Own { ob, off } => format!("{}:own {ob}+{} ", c.n, term(&a, off)) }).collect::<String>()); }
+            for (k, o) in st.obs.iter().enumerate() { eprintln!("  ob {k} {}", o.cs.iter().map(|c| match c.k { x86::ef_val::CK::Un => format!("{}:un ", c.n), x86::ef_val::CK::Any => format!("{}:any ", c.n), x86::ef_val::CK::Int(t) => format!("{}:{} ", c.n, term(&a, t)), x86::ef_val::CK::Word(t) => format!("{}:word {} ", c.n, term(&a, t)), x86::ef_val::CK::Own { ob, off } => format!("{}:own {ob}+{} ", c.n, term(&a, off)) }).collect::<String>()); }
             let _ = n;
             let mut m1 = x86::tv_mx::ms_clone(&m, m.pc);
             loop {

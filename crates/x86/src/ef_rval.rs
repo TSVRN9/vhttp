@@ -166,13 +166,18 @@ proof fn lemma_rval_env(m: MirCrate, e: EEnv, e2: EEnv, mem: Mem, rv: Rvalue, xs
     hide(repeat_of);
 }
 
+/// The operand of a `Transmute` that was read from a place is what a typed copy makes.
+pub open spec fn read_ok(m: MirCrate, rv: Rvalue, xs: Seq<EV>) -> bool {
+    rv matches Rvalue::Cast(CastKind::Transmute, d, _) ==> (d is Copy || d is Move) ==> xs.len() == 1 && ctmir::sem_eff_whole8::came(m, xs[0])
+}
+
 /// The arm of `rval` for the values `vs` of the operands.
-pub fn vals_rv(a: &mut Arena, c: &Dump, rv: &Rvalue, vs: &Vec<SV>, dt: Ty) -> (r: Option<Vec<Ck>>)
-    requires old(a).wf(), cx_ok(*c), svs_in(old(a).ns@, vs@), args(*rv) matches Some(ds) && ds.len() == vs@.len(),
+pub fn vals_rv(a: &mut Arena, c: &Dump, copies: bool, rv: &Rvalue, vs: &Vec<SV>, dt: Ty) -> (r: Option<Vec<Ck>>)
+    requires old(a).wf(), cx_ok(*c), copies ==> crate::ef_take::copies(*c.m, dt), svs_in(old(a).ns@, vs@), args(*rv) matches Some(ds) && ds.len() == vs@.len(),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some(z) ==> (rv matches Rvalue::Cast(_, _, to) ==> to == dt) && cks_in(final(a).ns@, z@)
-            && forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, old(a).ns@, q, vs@, xs) ==> done(#[trigger] rval_of(*c.m, e, mem, *rv, xs, dt), v, final(a).ns@, q, z@),
+            && forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, old(a).ns@, q, vs@, xs) && read_ok(*c.m, *rv, xs) ==> done(#[trigger] rval_of(*c.m, e, mem, *rv, xs, dt), v, final(a).ns@, q, z@),
 {
     hide(cks_ok);
     hide(cks_in);
@@ -200,7 +205,7 @@ pub fn vals_rv(a: &mut Arena, c: &Dump, rv: &Rvalue, vs: &Vec<SV>, dt: Ty) -> (r
         Rvalue::BinaryOp(op, _, _) => match op { BinOp::Cmp => cmp_rv(a, c, &vs[0], &vs[1]), _ => bin_rv(a, c, op, &vs[0], &vs[1], dt) },
         Rvalue::CheckedBinaryOp(op, _, _) => checked_rv(a, c, op, &vs[0], &vs[1], dt),
         Rvalue::UnaryOp(op, _) => un_rv(a, c, op, &vs[0], dt),
-        Rvalue::Cast(ck, _, to) => if *to == dt { cast_rv(a, c, ck, &vs[0], dt) } else { None },
+        Rvalue::Cast(ck, d, to) => if *to == dt { cast_rv(a, c, copies && matches!(ck, CastKind::Transmute) && matches!(d, Operand::Copy(_) | Operand::Move(_)), ck, &vs[0], dt) } else { None },
         Rvalue::Aggregate(ak, _) => agg_rv(a, c, ak, vs, dt),
         Rvalue::Repeat(_, k) => repeat_rv(a, c, &vs[0], k, dt),
         _ => None,
@@ -221,12 +226,27 @@ pub open spec fn rval_goes(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>,
     forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n1, f1, st, cs, b, v, p, ch1, o)
 }
 
+proof fn lemma_was_read(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rvalue, xs: Seq<EV>)
+    requires args(rv) matches Some(ds) && opers(m, e, bd, mem, fr, ds, ds.len()) == Ok::<Seq<EV>, Er>(xs),
+    ensures read_ok(m, rv, xs),
+{
+    if let Rvalue::Cast(CastKind::Transmute, d, _) = rv {
+        let ds = args(rv)->Some_0;
+        reveal_with_fuel(opers, 2);
+        assert(ds.len() == 1 && ds[0] == d);
+        if d is Copy || d is Move {
+            let pl = place(m, e, bd, mem, fr, match d { Operand::Copy(p) => p, Operand::Move(p) => p, _ => arbitrary() })->Ok_0;
+            ctmir::sem_eff_whole8::thm_came(m, e, mem, pl);
+        }
+    }
+}
+
 /// **An rvalue of operands**: what `vals_rv` gives for the values that they have.
 pub proof fn thm_rval_vals(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, svs: Seq<SV>, a2: Arena, cs: Seq<Ck>)
     requires
         args(rv) matches Some(ds) && opers_goes(w, bd, ds, ds.len(), n0, f0, st, a1.ns@, f1, svs), ext(a1, a2), st_in(a1.ns@, st), facts_in(a1.ns@, f1),
         rv matches Rvalue::Cast(_, _, to) ==> to == dt,
-        forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, a1.ns@, q, svs, xs) ==> done(#[trigger] rval_of(w.m, e, mem, rv, xs, dt), v, a2.ns@, q, cs),
+        forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, a1.ns@, q, svs, xs) && read_ok(w.m, rv, xs) ==> done(#[trigger] rval_of(w.m, e, mem, rv, xs, dt), v, a2.ns@, q, cs),
     ensures rval_goes(w, bd, rv, dt, n0, f0, st, a2.ns@, f1, cs),
 {
     hide(mir_ok);
@@ -247,6 +267,9 @@ pub proof fn thm_rval_vals(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>,
             if let Ok(xs) = u { lemma_rval_env(w.m, e, e1, mem, rv, xs, dt); }
         }
         if let Ok(xs) = u {
+            crate::ef_take::lemma_under_env(w, ch1);
+            assert(opers(w.m, e1, bd, mem, fr, ds, ds.len()) == u);
+            lemma_was_read(w.m, e1, bd, mem, fr, rv, xs);
             assert(done(rval_of(w.m, e1, mem, rv, xs, dt), v, n2, b.q, cs));
             lemma_mir_ext(a1, a2, st, b, v, Pt { ch: ch1, ..p });
         }

@@ -225,6 +225,7 @@ pub open spec fn fr_same(cs: Seq<Node>, q2: Rho, c: SFr, ns: Seq<Node>, q: Rho, 
 /// What the chunk `k` says implies what `c` says. A word that is no pointer is a word.
 pub open spec fn ck_same(cs: Seq<Node>, q2: Rho, c: Ck, ns: Seq<Node>, q: Rho, k: Ck, ps: Seq<usize>) -> bool {
     c.n == k.n && match (c.k, k.k) {
+        (CK::Any, _) => true,
         (_, CK::Un) => c.k is Un || (c.k is Int && c.n <= 8) || (c.k is Word && c.n == 8),
         (CK::Int(x), CK::Int(y)) => val(cs, q2, x) == val(ns, q, y),
         (CK::Word(x), CK::Word(y)) => val(cs, q2, x) == val(ns, q, y),

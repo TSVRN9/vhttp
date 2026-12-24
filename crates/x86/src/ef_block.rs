@@ -60,6 +60,10 @@ verus! {
 pub trait Reads {
     spec fn ok(&self, c: Dump) -> bool;
 
+    fn copies_x(&self, c: &Dump, t: Ty) -> (r: bool)
+        requires self.ok(*c),
+        ensures r ==> crate::ef_take::copies(*c.m, t);
+
     spec fn sees(&self, c: Dump, w: Side) -> bool;
 
     fn place_x(&self, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, p: &Place) -> (r: Option<(Vec<Fact>, SPl)>)
@@ -252,7 +256,7 @@ fn rv_vals<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>,
     let ghost a0 = *a;
     let (f1, vs) = args_x(rd, a, c, bd, fs, st, rv)?;
     let ghost a1 = *a;
-    let r = vals_rv(a, c, rv, &vs, dt);
+    let r = vals_rv(a, c, rd.copies_x(c, dt), rv, &vs, dt);
     proof { lemma_ext_trans(a0, a1, *a); }
     let cs = r?;
     proof {

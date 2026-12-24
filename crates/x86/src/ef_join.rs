@@ -326,6 +326,7 @@ pub fn fr_join(cs: &Arena, c: &SFr, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a
 
 pub open spec fn ck_is(cs: Seq<Node>, c: Ck, ids: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, k: Ck, ps: Seq<usize>) -> bool {
     c.n == k.n && match (c.k, k.k) {
+        (CK::Any, _) => true,
         (_, CK::Un) => c.k is Un || (c.k is Int && c.n <= 8) || (c.k is Word && c.n == 8),
         (CK::Int(x), CK::Int(y)) => term_is(cs, x, ids, ns, fs, y),
         (CK::Word(x), CK::Word(y)) => term_is(cs, x, ids, ns, fs, y),
@@ -341,6 +342,7 @@ fn ck_join(cs: &Arena, c: Ck, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut
 {
     if c.n != k.n { return false; }
     match (c.k, k.k) {
+        (CK::Any, _) => true,
         (CK::Un, CK::Un) => true,
         (CK::Int(_), CK::Un) => c.n <= 8,
         (CK::Word(_), CK::Un) => c.n == 8,

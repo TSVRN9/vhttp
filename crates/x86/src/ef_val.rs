@@ -27,9 +27,9 @@ verus! {
 pub struct Vw { pub kn: Known, pub mem: Mem, pub l: Lie, pub ob: Seq<nat> }
 
 /// `Un`: uninitialised. `Int(t)`: the low bytes of `t`. `Word(t)`: eight bytes, an integer or a pointer that the machine has as `t`. `Own`: a pointer
-/// to private object `ob`, `off` (a term) bytes in.
+/// to private object `ob`, `off` (a term) bytes in. `Any`: nothing is claimed, for a pointer that the machine does not have.
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum CK { Un, Int(usize), Word(usize), Own { ob: usize, off: usize } }
+pub enum CK { Un, Int(usize), Word(usize), Own { ob: usize, off: usize }, Any }
 
 /// `n` bytes.
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -47,6 +47,7 @@ pub open spec fn owns(v: Vw, ob: usize, off: u64, bs: Seq<AB>) -> bool {
 pub open spec fn ck_ok(v: Vw, ns: Seq<Node>, q: Rho, c: Ck, bs: Seq<AB>) -> bool {
     bs.len() == c.n && match c.k {
         CK::Un => forall|i: int| 0 <= i < bs.len() ==> #[trigger] bs[i] is Un,
+        CK::Any => true,
         CK::Int(t) => c.n <= 8 && ints(bs, val(ns, q, t)),
         CK::Word(t) => c.n == 8 && bytes_rep(v.kn, v.mem, v.l, bs, 0, |i: int| byte_of(val(ns, q, t), i)),
         CK::Own { ob, off } => c.n == 8 && owns(v, ob, val(ns, q, off), bs),
@@ -62,7 +63,7 @@ pub open spec fn cks_ok(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>) 
     }
 }
 
-pub open spec fn ck_in(ns: Seq<Node>, c: Ck) -> bool { match c.k { CK::Un => true, CK::Int(t) | CK::Word(t) => t < ns.len(), CK::Own { off, .. } => off < ns.len() } }
+pub open spec fn ck_in(ns: Seq<Node>, c: Ck) -> bool { match c.k { CK::Un | CK::Any => true, CK::Int(t) | CK::Word(t) => t < ns.len(), CK::Own { off, .. } => off < ns.len() } }
 
 pub open spec fn cks_in(ns: Seq<Node>, cs: Seq<Ck>) -> bool { forall|i: int| 0 <= i < cs.len() ==> ck_in(ns, #[trigger] cs[i]) }
 
@@ -160,7 +161,7 @@ pub proof fn lemma_glued(x: u64, y: u64, k: int, i: int)
 proof fn lemma_cut(v: Vw, ns0: Seq<Node>, ns: Seq<Node>, q: Rho, c: Ck, d: Ck, k: int, bs: Seq<AB>)
     requires
         ck_ok(v, ns0, q, c, bs), 0 < k < c.n, d.n == c.n - k,
-        match c.k { CK::Un => d.k is Un, CK::Int(t) => d.k matches CK::Int(u) && val(ns, q, u) == op_val(Op::Shr, val(ns0, q, t), (8 * k) as u64) && val(ns, q, t) == val(ns0, q, t), _ => false },
+        match c.k { CK::Un => d.k is Un, CK::Any => d.k is Any, CK::Int(t) => d.k matches CK::Int(u) && val(ns, q, u) == op_val(Op::Shr, val(ns0, q, t), (8 * k) as u64) && val(ns, q, t) == val(ns0, q, t), _ => false },
     ensures ck_ok(v, ns, q, Ck { n: k as usize, k: c.k }, bs.take(k)), ck_ok(v, ns, q, d, bs.skip(k)),
 {
     hide(op_val);
@@ -324,7 +325,7 @@ proof fn lemma_split_in(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, x: Ck, y: Ck
     requires
         cs.len() > 0, 0 < k < cs[0].n, x == (Ck { n: k as usize, k: cs[0].k }), y.n == cs[0].n - k,
         forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, ns0, q, cs.drop_first(), bs) ==> cks_ok(v, ns, q, cs.drop_first(), bs),
-        match cs[0].k { CK::Un => y.k is Un, CK::Int(t) => y.k matches CK::Int(u) && forall|q: Rho| #[trigger] val(ns, q, u) == op_val(Op::Shr, val(ns0, q, t), (8 * k) as u64), _ => false },
+        match cs[0].k { CK::Un => y.k is Un, CK::Any => y.k is Any, CK::Int(t) => y.k matches CK::Int(u) && forall|q: Rho| #[trigger] val(ns, q, u) == op_val(Op::Shr, val(ns0, q, t), (8 * k) as u64), _ => false },
         cs[0].k matches CK::Int(t) ==> forall|q: Rho| #[trigger] val(ns, q, t) == val(ns0, q, t),
     ensures split_at(ns0, ns, cs, seq![x], seq![y] + cs.drop_first(), k),
 {
@@ -433,7 +434,7 @@ pub fn split(a: &mut Arena, cs: &Vec<Ck>, from: usize, k: usize) -> (r: Option<(
         return Some((x, y));
     }
     let d = match c.k {
-        CK::Un => Ck { n: c.n - k, k: CK::Un },
+        CK::Un | CK::Any => Ck { n: c.n - k, k: c.k },
         CK::Int(t) => if k >= 8 { return None } else { Ck { n: c.n - k, k: CK::Int(bin_c(a, Op::Shr, t, 8 * k as u64, 8)) } },
         _ => return None,
     };
@@ -680,7 +681,7 @@ pub fn pointer(a: &Arena, cs: &Vec<Ck>) -> (r: Option<PK>)
 {
     if cs.len() != 1 || cs[0].n != 8 { return None; }
     let c = cs[0];
-    let k = match c.k { CK::Un => return None, CK::Int(t) | CK::Word(t) => PK::Word(t), CK::Own { ob, off } => PK::Own { ob, off } };
+    let k = match c.k { CK::Un | CK::Any => return None, CK::Int(t) | CK::Word(t) => PK::Word(t), CK::Own { ob, off } => PK::Own { ob, off } };
     proof {
         assert(ck_in(a.ns@, cs@[0]));
         assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a.ns@, q, cs@, bs) && one_prov(bs) implies (dec_pv(bs) matches Some(p) ==> pk_ok(v, a.ns@, q, k, p)) by {

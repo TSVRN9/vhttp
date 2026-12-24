@@ -114,4 +114,14 @@ pub proof fn thm_get(m: MirCrate, w: Wit, e: EEnv, mem: Mem, pl: Pl)
     }
 }
 
+/// **Nor does a typed copy** of as many bytes as the type has.
+pub proof fn thm_copy(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>)
+    requires nd_ok(m, w), rank(w, t) > 0, szal(m, t) matches Some((n, _)) && n == bs.len(),
+    ensures nu(tnorm(m, t, bs)),
+{
+    hide(norm);
+    assert(norm_st(m, w, t));
+    lemma_norm(m, w, t, bs, tfuel(m));
+}
+
 } // verus!

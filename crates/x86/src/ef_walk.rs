@@ -50,6 +50,9 @@ verus! {
 #[derive(Clone, Copy)]
 pub enum Sort { Fuel, Block, Panic, Lost, Back, End, Gives }
 
+/// More frames of MIR than LLVM inlines into one function: MIR goes round where the machine calls.
+pub const DEEP: usize = 24;
+
 #[derive(Clone, Copy)]
 pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
 
@@ -299,7 +302,7 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
 {
     let ghost a0 = *a;
     proof { lemma_ext_refl(*a); }
-    if fuel == 0 || lg.left == 0 { say(lg, &m, &st, Sort::Fuel); return false; }
+    if fuel == 0 || lg.left == 0 || st.frs.len() > DEEP { say(lg, &m, &st, Sort::Fuel); return false; }
     lg.left = lg.left - 1;
     let g = &z.t.funs[f].g;
     if h.mach && at_stop(&g.stops, m.pc) {

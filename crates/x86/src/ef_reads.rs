@@ -484,6 +484,8 @@ impl Reads for Tables {
 
     open spec fn sees(&self, c: Dump, w: Side) -> bool { self.about(c, w) }
 
+    fn copies_x(&self, c: &Dump, t: ctmir::mir::Ty) -> (r: bool) { crate::ef_means::reads_at(&self.rd, t) }
+
     fn place_x(&self, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, p: &Place) -> (r: Option<(Vec<Fact>, SPl)>) { place_x(a, c, &self.rd, bd, fs, st, p) }
 
     fn oper_x(&self, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, x: &Operand) -> (r: Option<(Vec<Fact>, SV)>) {

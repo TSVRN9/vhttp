@@ -46,6 +46,12 @@ verus! {
 #[verifier::opaque]
 pub open spec fn means(m: MirCrate, t: Ty) -> bool { forall|e: EEnv, mem: Mem, pl: Pl| pl.ty == t ==> !(#[trigger] get(m, e, mem, pl) matches Err(r) && r is Unsup) }
 
+/// So has a typed copy.
+#[verifier::opaque]
+pub open spec fn copies(m: MirCrate, t: Ty) -> bool {
+    forall|bs: Seq<ctmir::sem_eff::AB>| ctmir::sem_eff_ty::szal(m, t) matches Some((n, _)) && n == bs.len() ==> !(#[trigger] ctmir::sem_eff_ty::tnorm(m, t, bs) matches Err(r) && r is Unsup)
+}
+
 /// What the read at `pl` comes to from `p` under the choices `ch1`.
 pub open spec fn get_at(w: Side, n1: Seq<Node>, f1: Seq<Fact>, st: SSt, cs: Seq<Ck>, b: Bk, v: Vw, p: Pt, pl: Pl, ch1: Ch, o: Result<EV, Er>) -> bool {
     &&& ch_le(p.ch, ch1) && forall|e: EEnv| #[trigger] under(w, e, ch1) ==> get(w.m, e, p.c.mem, pl) == o

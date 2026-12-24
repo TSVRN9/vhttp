@@ -73,7 +73,7 @@ proof fn lemma_norm_at(m: MirCrate, t: Ty, bs: Seq<AB>, fuel: nat)
     }
 }
 
-proof fn lemma_norm(m: MirCrate, t: Ty, bs: Seq<AB>)
+pub proof fn lemma_norm(m: MirCrate, t: Ty, bs: Seq<AB>)
     ensures ne(tnorm(m, t, bs)),
 {
     lemma_norm_at(m, t, bs, crate::sem::tfuel(m));

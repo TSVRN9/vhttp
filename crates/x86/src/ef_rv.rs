@@ -571,12 +571,12 @@ pub fn copied(cs: &Vec<Ck>) -> (r: Vec<Ck>)
     r
 }
 
-/// **A cast** that computes on no address. `Transmute` is a typed copy (`sem_eff_ty::tnorm`) and not here.
-pub fn cast_rv(a: &mut Arena, c: &Dump, ck: &CastKind, x: &SV, to: Ty) -> (r: Option<Vec<Ck>>)
-    requires old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, x.cs@),
+/// **A cast.** `copies`: a typed copy at the new type has a meaning, and the operand was read.
+pub fn cast_rv(a: &mut Arena, c: &Dump, copies: bool, ck: &CastKind, x: &SV, to: Ty) -> (r: Option<Vec<Ck>>)
+    requires old(a).wf(), cx_ok(*c), copies ==> crate::ef_take::copies(*c.m, to), cks_in(old(a).ns@, x.cs@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some(z) ==> cks_in(final(a).ns@, z@) && forall|v: Vw, q: Rho, e: EEnv, u: EV| #[trigger] sv_ok(v, old(a).ns@, q, *x, u) ==> done(#[trigger] rcast(*c.m, e, *ck, u, to), v, final(a).ns@, q, z@),
+        r matches Some(z) ==> cks_in(final(a).ns@, z@) && forall|v: Vw, q: Rho, e: EEnv, u: EV| #[trigger] sv_ok(v, old(a).ns@, q, *x, u) && (copies ==> ctmir::sem_eff_whole8::came(*c.m, u)) ==> done(#[trigger] rcast(*c.m, e, *ck, u, to), v, final(a).ns@, q, z@),
 {
     hide(cks_ok);
     hide(cks_in);
@@ -588,9 +588,11 @@ pub fn cast_rv(a: &mut Arena, c: &Dump, ck: &CastKind, x: &SV, to: Ty) -> (r: Op
         },
         CastKind::FnPtrToPtr => match bytes_of(&x.cs) { Some(8) => Some(copied(&x.cs)), _ => None },
         CastKind::Subtype => Some(copied(&x.cs)),
+        CastKind::Transmute => if copies { crate::ef_trans::trans(c, x.ty, to, &x.cs) } else { None },
         CastKind::PointerCoercion(pc) => match pc {
             PointerCoercion::MutToConstPointer | PointerCoercion::ArrayToPointer | PointerCoercion::UnsafeFnPointer => Some(copied(&x.cs)),
             PointerCoercion::Unsize => to_slice(a, c, x, to),
+            PointerCoercion::ReifyFnPointer(_) | PointerCoercion::ClosureFnPointer(_) => crate::ef_trans::fn_ptr(c, x.ty),
             _ => None,
         },
         _ => None,
