@@ -284,7 +284,21 @@ proof fn lemma_one_datagram(r: Run, d: Seq<u8>, q: SpecOutPacket, key: quic::aea
     ensures
         holds(d, key, plain(q)),
 {
+    lemma_client_small(r, q);
     lemma_holds_as(d, q, key);
+}
+
+/// The frames of the client's packets: few, and none that `lemma_holds_as` leaves out.
+proof fn lemma_client_small(r: Run, q: SpecOutPacket)
+    requires
+        q == c_fin(r) || q == c_get(r) || q == c_close(r),
+        r.pool1.len() == crate::io::RAND_POOL,
+    ensures
+        q.pn < 10 && q.pn_len == 4,
+        2 <= q.frames.len() <= 3,
+        forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is Padding) && !(q.frames[i] is HandshakeDone),
+        q.dcid.len() == quic::cid::LOCAL_CID_LEN,
+{
 }
 
 /// The client's datagrams open to its packets.
