@@ -181,6 +181,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 67. **An exec fn of several like steps: the first ones in a fn, what they leave between them opaque.** `quic::Connection::add_spaces_b` 8.29M on seed 4 (4.0M to 4.1M on the others); bundling its transitivity
     lemmas alone left 7.6M; with the Initial and Handshake steps in `add_long_spaces_b`, and what only `lemma_nothing_added` reads of them in the opaque `long_none`, 0.8M and 2.2M (seeds 0, 1, 4). It ran out first
     for one missing fact (the instances of a `forall` in its requires): cut with `assume(false)` before every exit, and the error names it.
+68. **Forward the run's statement closed.** `shell::lifted::lemma_lift_now`, two lemma calls with `server_ok_run` open in its requires: cheap on seeds 0 to 3, over 12M on seed 4. One lemma that hands over the two
+    facts needed (`lemma_lives_at`) and one `hide(server_ok_run)` in each: under 0.8M on five seeds.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

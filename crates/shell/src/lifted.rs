@@ -76,6 +76,20 @@ proof fn lemma_lift_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_sent_kept(run[k + 1].hist.len() as int, r2.0.ls, ls, at);
 }
 
+/// The lives before unit `k` fit the server then, and the unit's step makes the next ones.
+#[verifier::spinoff_prover]
+proof fn lemma_lives_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        world_ok(run[k], led_of(run, units, k).0),
+        led_of(run, units, k + 1) == led_next(run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k)),
+{
+    hide(server_ok_run);
+    lemma_led_step(h, cfg, run, units, k);
+}
+
 /// It is one as soon as its unit is over.
 #[verifier::spinoff_prover]
 proof fn lemma_lift_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int)
@@ -88,7 +102,8 @@ proof fn lemma_lift_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         sent_by_life(led_of(run, units, k + 1).0.ls, at),
 {
-    lemma_led_step(h, cfg, run, units, k);
+    hide(server_ok_run);
+    lemma_lives_at(h, cfg, run, units, k);
     lemma_sent_in(run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k), at);
 }
 
