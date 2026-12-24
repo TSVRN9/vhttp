@@ -581,6 +581,42 @@ pub proof fn lemma_ranges_apart(s: SpecServer, w: World, tk: IdPlaces, b: int)
     }
 }
 
+/// Packet `k` of act `i` of life `j` after one unit: the unit sent it, or an earlier one did.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_id_place(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, f: World, tk: IdPlaces, b: int, j: int, i: int, k: int)
+    requires
+        slots_drawn(old),
+        unit_ok(old, u, new),
+        old.hist.is_prefix_of(new.hist),
+        j < w.ls.len() ==> ids_placed(old.hist, w.ls[j]),
+        world_ok(new, f),
+        grows(w.ls, f.ls),
+        f.who == w2.who,
+        f.ls.len() == w2.ls.len(),
+        0 <= j < f.ls.len(),
+        f.ls[j].acts == w2.ls[j].acts,
+        sends_new(old, new, w, w2),
+        u is Transmit || logs_same(old, new),
+        id_places_told(new, f, tk, b),
+        0 <= i < f.ls[j].acts.len(),
+        f.ls[j].acts[i] matches Act::Sent { ps, .. } && 0 <= k < ps.len(),
+    ensures
+        ids_placed_in(new.hist, f.ls[j], f.ls[j].acts[i]->Sent_ps[k]),
+{
+    let at = f.ls[j].acts[i]->Sent_at;
+    let ps = f.ls[j].acts[i]->Sent_ps;
+    assert(w2.ls[j].acts[i] == f.ls[j].acts[i]);
+    if j < w.ls.len() && i < w.ls[j].acts.len() {
+        assert(life_grows(w.ls[j], f.ls[j]));
+        assert(w.ls[j].acts[i] == f.ls[j].acts.take(w.ls[j].acts.len() as int)[i]);
+        lemma_id_places_later(old.hist, new.hist, w.ls[j], f.ls[j], ps[k]);
+    } else {
+        let (c, m) = choose|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c] == j;
+        assert(logged_since(old, new, c, m, at, ps));
+        lemma_transmit_ids(old, u, new, f, tk, b, c, m, k);
+    }
+}
+
 /// The lives after one unit: every connection ID they sent has its place in `l.ids`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_id_places(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, f: World, tk: IdPlaces, b: int)
@@ -605,19 +641,8 @@ pub proof fn lemma_unit_id_places(old: SpecServer, u: Unit, new: SpecServer, w: 
         assert forall|i: int| 0 <= i < f.ls[j].acts.len() implies (#[trigger] f.ls[j].acts[i] matches Act::Sent { ps, .. } ==> forall|k: int|
             0 <= k < ps.len() ==> ids_placed_in(new.hist, f.ls[j], #[trigger] ps[k])) by {
             if let Act::Sent { at, ps, .. } = f.ls[j].acts[i] {
-                assert(w2.ls[j].acts[i] == f.ls[j].acts[i]);
                 assert forall|k: int| 0 <= k < ps.len() implies ids_placed_in(new.hist, f.ls[j], #[trigger] ps[k]) by {
-                    if j < w.ls.len() && i < w.ls[j].acts.len() {
-                        assert(life_grows(w.ls[j], f.ls[j]));
-                        assert(w.ls[j].acts[i] == f.ls[j].acts.take(w.ls[j].acts.len() as int)[i]);
-                        assert(ids_placed(old.hist, w.ls[j]));
-                        lemma_id_places_later(old.hist, new.hist, w.ls[j], f.ls[j], ps[k]);
-                    } else {
-                        let (c, m) = choose|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c]
-                            == j;
-                        assert(logged_since(old, new, c, m, at, ps));
-                        lemma_transmit_ids(old, u, new, f, tk, b, c, m, k);
-                    }
+                    lemma_unit_id_place(old, u, new, w, w2, f, tk, b, j, i, k);
                 }
             }
         }

@@ -390,10 +390,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_reset_open(self.rst.key(), d@, bits@, rest);
             assert(rand_of(rnd@).tls == bits@ + rest);
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
-            if quic::stateless::rfc_reset_dcid(d@) is Some {
-                lemma_slots_at(v0);
-                lemma_unissued::<S>(v0, d@);
-            }
+            lemma_slots_at(v0);
+            lemma_unissued::<S>(v0, d@);
         }
         match a {
             None => self.no_slot(Ghost(recv)),
@@ -915,6 +913,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
             self.route.lemma_wf();
+            lemma_slots_at(v0);
+            lemma_unissued::<S>(v0, d);
         }
         let scid = slice_subrange(array_as_slice(&rnd.open), 0, 8);
         let ghost rs = rand_of(rnd@);

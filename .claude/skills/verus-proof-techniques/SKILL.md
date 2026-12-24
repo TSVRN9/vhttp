@@ -130,6 +130,16 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     beside it gained an ensures; `hide(conn_inv); hide(kp_ok);`, with one `reveal(kp_ok)` inside the `assert .. by` that needs it, gave 66% (dev, seed 0). Hidden without that reveal the
     proof failed at 890%, so look at which precondition fails before undoing a hide.
 
+59. **A new fact about a witness said by equality (move 51): its own induction over the step fn.** When: the witness is a fold (`shell::exact::led_of`) and one more property of it is wanted. Move: a new
+    module with "what one unit adds" read off the step fn (`lemma_unit_fed`, one arm per unit), a step lemma over plain sequences, and the induction; the old induction and its lemmas stay as they
+    are. `shell::fed_once` (no TLS draw in two lives) and `shell::numbers` (no packet number twice) took one try each: most dear fn 49% and 44% of the cap (dev, seed 0).
+60. **Do not reveal the step fn and the relation it must meet in one body.** `shell::lifted::lemma_lift_life` 150% with `led_next`, `acts_next`, `later` and `lives_are` revealed together; 49% with
+    the step fn's two in a lemma of their own (`lemma_sent_step`), which gives the acts by `+` (dev, seed 0).
+61. **A lemma over any `d: Duty` unfolds every arm: one lemma per constructor, the parent with the one spec hidden.** `shell::critic::debt::lemma_free_debt` ran out when an unrelated spec grew; split in three
+    by groups of constructors it still took 122% to 150%, with 1, 5 or 13 `hide`s 115% to 150%; six lemmas with the constructor written out (`Duty::Reset(id)`) and a parent with `hide(debt)` 14 s
+    for the module, each under 25% (dev, seed 0).
+    A lemma that only joins a predicate's conjuncts wants no `hide` (move 14 again): `critic::alert::lemma_accounts_made` ran out with six, under 20% with none.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

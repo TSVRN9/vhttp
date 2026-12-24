@@ -302,7 +302,7 @@ proof fn lemma_unit_adds(old: SpecServer, u: Unit, new: SpecServer)
 // =====================================================================================================================
 
 /// Every view's history is a prefix of the last one's.
-proof fn lemma_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= k < run.len(),
@@ -341,7 +341,7 @@ proof fn lemma_adder(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 }
 
 /// The unit that added event `i` (`lemma_adder`), and what it did.
-proof fn lemma_added(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (k: int)
+pub proof fn lemma_added(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (k: int)
     requires
         run_ok(h, cfg, run, units),
         1 <= i < h.len(),

@@ -149,7 +149,7 @@ pub open spec fn logs_same(old: SpecServer, new: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c) ==> sent_log(new.slots[c].q) == sent_log(old.slots[c].q)
 }
 
-proof fn lemma_sents_more(a: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_sents_more(a: Seq<Act>, xs: Seq<Act>)
     ensures
         sents(a + xs) == sents(a) + sents(xs),
     decreases xs.len(),
@@ -168,7 +168,7 @@ proof fn lemma_sents_more(a: Seq<Act>, xs: Seq<Act>)
     }
 }
 
-proof fn lemma_sents_none(xs: Seq<Act>)
+pub proof fn lemma_sents_none(xs: Seq<Act>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> !(#[trigger] xs[i] is Sent),
     ensures
@@ -375,7 +375,7 @@ proof fn lemma_told_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
         carried(w, w2),
         sends_new(old, new, w, w2),
         logs_same(old, new),
-        w2 == gone_next(w, c),
+        w2 == gone_next(old, w, c),
 {
     assert(new.slots.dom() =~= old.slots.dom().remove(c));
     let w2 = lemma_gone(old, new, w, c);
@@ -386,13 +386,13 @@ proof fn lemma_told_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
         assert(old.slots.contains_key(d));
     }
     assert(sents(w2.ls[w.who[c]].acts) == sents(w.ls[w.who[c]].acts)) by {
-        let (l, xs) = (w.ls[w.who[c]], seq![Act::Gone]);
+        let (l, xs) = (w.ls[w.who[c]], seq![Act::Gone { at: old.hist.len() as int }]);
         assert(w.who.dom().contains(c));
         lemma_sents_more(l.acts, xs);
         lemma_sents_none(xs);
         assert(sents(l.acts) + Seq::<Seq<SpecOutPacket>>::empty() =~= sents(l.acts));
     }
-    let xs = seq![Act::Gone];
+    let xs = seq![Act::Gone { at: old.hist.len() as int }];
     assert forall|j: int| 0 <= j < w2.ls.len() implies acts_idle(w.ls[j].acts, (#[trigger] w2.ls[j]).acts) by {
         lemma_idle_more(w.ls[j].acts, xs);
         lemma_idle_more(w.ls[j].acts, Seq::empty());
@@ -1306,15 +1306,6 @@ pub proof fn lemma_told_boot(s: SpecServer)
 pub open spec fn ticks_told(h: Seq<Ev>, ls: Seq<Life>) -> bool {
     forall|j: int, at: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) < at < h.len() && #[trigger] h[at] is Clock ==> until_tick(ls[j], at)
         is Some || (before_gone(ls[j]) matches Some(b) && b < at)
-}
-
-/// No datagram is an act of two lives (`accounts`).
-pub open spec fn owned_once(ls: Seq<Life>) -> bool {
-    forall|j: int, k: int, i: int, m: int, at: int| #![trigger takes(ls[j].acts[i], at), takes(ls[k].acts[m], at)]
-        0 <= j < ls.len() && 0 <= k < ls.len() && 0 <= i < ls[j].acts.len() && 0 <= m < ls[k].acts.len() && takes(ls[j].acts[i], at) && takes(
-            ls[k].acts[m],
-            at,
-        ) ==> j == k
 }
 
 /// What life `l` sent of its random draws, and the reset tokens with them, is as `fresh_ok` has it.

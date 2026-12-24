@@ -108,8 +108,8 @@ pub enum Act {
     Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
     /// The datagram `h[at]` is the client's stateless reset (RFC 9000 §10.3.1).
     Reset { at: int },
-    /// The connection's state is discarded (RFC 9000 §10).
-    Gone,
+    /// The connection's state is discarded (RFC 9000 §10), after the event before `h[at]`: a datagram `h[at]` finds it gone.
+    Gone { at: int },
 }
 
 /// A connection: the Destination Connection ID of the client's first Initial, our transport parameters as TLS sends
@@ -160,7 +160,26 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
         Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
-        Act::Gone => gone_ok(h, cfg, l, a),
+        Act::Gone { at } => gone_in(h, a, at) && gone_ok(h, cfg, l, a),
+    }
+}
+
+/// The state goes before `h[at]`: after every datagram that `a` took, and in the turn the connection is in.
+pub open spec fn gone_in(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    &&& 0 <= last_read(a) < at <= h.len()
+    &&& forall|i: int, b: int| 0 <= i < a.len() && #[trigger] takes(a[i], b) ==> b < at
+    &&& forall|b: int| last_read(a) < b < at ==> !(#[trigger] h[b] is Clock)
+}
+
+/// The last clock read of `a`, or the first datagram if there is none.
+pub open spec fn last_read(a: Seq<Act>) -> int {
+    match last_tick(a) {
+        Some(t) => t,
+        None => match a[0] {
+            Act::Opened { at, .. } => at,
+            Act::Refused { at, .. } => at,
+            _ => 0,
+        },
     }
 }
 
@@ -228,18 +247,23 @@ pub open spec fn tick_of(h: Seq<Ev>, at: int) -> int
     }
 }
 
-/// One connection's account: every act is right after those before it, every clock read of its life is there, and at
-/// each of them the wait it ended was allowed.
-pub open spec fn life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+/// Every clock read of a connection's life is there, once and in order.
+pub open spec fn life_timed(h: Seq<Ev>, l: Life) -> bool {
     &&& l.acts.len() > 0
-    &&& tokens_ok(h, cfg, l)
-    &&& ids_drawn_for(h, l)
-    &&& goaways_ok(h, l)
-    &&& forall|i: int| 0 <= i < l.acts.len() ==> act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
     &&& forall|i: int, j: int| 0 <= i < j < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> ((
     #[trigger] l.acts[j]) matches Act::Tick { at: b } ==> at < b))
     &&& forall|at: int| born(l) < at < h.len() && #[trigger] h[at] is Clock ==> until_tick(l, at) is Some || (before_gone(l) matches Some(b)
         && b < at)
+}
+
+/// One connection's account: every act is right after those before it, every clock read of its life is there (`life_timed`), and at
+/// each of them the wait it ended was allowed.
+pub open spec fn life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    &&& life_timed(h, l)
+    &&& tokens_ok(h, cfg, l)
+    &&& ids_drawn_for(h, l)
+    &&& goaways_ok(h, l)
+    &&& forall|i: int| 0 <= i < l.acts.len() ==> act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
     &&& forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
         matches Some(a) ==> asleep_ok(h.take(at), cfg, l, a, until)))
 }
@@ -256,8 +280,13 @@ pub open spec fn born(l: Life) -> int {
 /// The lives not over when `h[at]` is received; of those, the ones whose handshake is not complete.
 pub open spec fn alive(h: Seq<Ev>, ls: Seq<Life>, at: int) -> Set<int> {
     vstd::set_lib::set_int_range(0, ls.len() as int).filter(
-        |j: int| born(ls[j]) < at && !(before_gone(ls[j]) matches Some(a) && a < tick_of(h, at)),
+        |j: int| born(ls[j]) < at && !gone_by(ls[j], at),
     )
+}
+
+/// The connection's state was gone when `h[at]` came: earlier in the same turn counts too.
+pub open spec fn gone_by(l: Life, at: int) -> bool {
+    l.acts.len() > 0 && (l.acts.last() matches Act::Gone { at: g } && g <= at)
 }
 
 /// The last clock read of a life that is over, or its first datagram if it saw none.
@@ -319,7 +348,8 @@ pub open spec fn opens_conn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 /// The unsupported-version datagram `h[at]` names no connection of ours.
 pub open spec fn names_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid, .. })
-        && forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid)
+        && forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid) && !(alive(h, ls, at).contains(j)
+            && issued_id(h, ls[j], dcid))
 }
 
 /// The turns in which a connection that has something to do may be passed over for others.
@@ -467,7 +497,11 @@ pub open spec fn ids_apart(h: Seq<Ev>, cfg: SpecConfig, x: Life, y: Life) -> boo
 pub open spec fn rand_apart(x: Life, y: Life) -> bool {
     &&& x.chals.dom().disjoint(y.chals.dom())
     &&& forall|m: u64, n: u64| #[trigger] x.ids.contains_key(m) && #[trigger] y.ids.contains_key(n) ==> x.ids[m] != y.ids[n]
-    &&& forall|i: int, j: int| #![trigger x.acts[i], y.acts[j]]
+    &&& tls_apart(x, y)
+}
+
+pub open spec fn tls_apart(x: Life, y: Life) -> bool {
+    forall|i: int, j: int| #![trigger x.acts[i], y.acts[j]]
         0 <= i < x.acts.len() && 0 <= j < y.acts.len() ==> (x.acts[i] matches Act::Tls { rand: p, .. } ==> (y.acts[j] matches Act::Tls {
             rand: q,
             ..
@@ -478,19 +512,26 @@ pub open spec fn rand_apart(x: Life, y: Life) -> bool {
 //# This value MUST NOT be equal to the Destination
 //# Connection ID field of the packet sent by the client.
 /// The datagram `h[at]` is the Retry (RFC 9000 §8.1.2, §17.2.5) to the client Initial `h[at - 1]`, which names no
-/// connection of ours and carries no token of ours: back to the address it came from, a new random connection ID, a
-/// token only that address can use, and no more bytes than came (§8.1).
+/// connection of ours and carries no token of ours (`retry_made`).
 pub open spec fn retry_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    retry_made(h, cfg, at) && forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))
+}
+
+/// The connection ID that the client Initial answered by the Retry `h[at]` went to.
+pub open spec fn dcid_retried(h: Seq<Ev>, at: int) -> Seq<u8> {
+    initial_of(ev_data(h[at - 1]))->Some_0.0
+}
+
+/// The datagram `h[at]` is a Retry to the client Initial `h[at - 1]`: back to the address it came from, a new random connection
+/// ID, a token only that address can use, and no more bytes than came (RFC 9000 §8.1).
+pub open spec fn retry_made(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
     let d = ev_data(h[at - 1]);
     let from = ev_peer(h[at - 1]);
     let e = (retry_stamp(ev_now(h[at])) + retry_ttl_us()) as u64;
     &&& at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == from && ev_data(h[at]).len() <= d.len()
     &&& d.len() >= MIN_INITIAL_DATAGRAM && token_in(h, cfg, at - 1) is NotOurs
-    &&& initial_of(d) matches Some((dcid, scid, _)) && {
-        &&& forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at - 1, dcid)
-        &&& exists|c: Seq<u8>| #[trigger] was_drawn(h, at, Use::Id, c) && c != dcid && ev_data(h[at])
-            == rfc_retry_packet(scid, c, retry_token(cfg.retry_key, e, from.b@, dcid), dcid)
-    }
+    &&& initial_of(d) matches Some((dcid, scid, _)) && exists|c: Seq<u8>| #[trigger] was_drawn(h, at, Use::Id, c) && c != dcid && ev_data(h[at])
+        == rfc_retry_packet(scid, c, retry_token(cfg.retry_key, e, from.b@, dcid), dcid)
 }
 
 /// Every datagram received was taken up: by the connection it names, by a new one if it opens one and the server has
@@ -500,7 +541,7 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
     let from = ev_peer(h[at]);
     ||| exists|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r)
     ||| {
-        &&& forall|j: int| 0 <= j < ls.len() ==> (until_tick(#[trigger] ls[j], tick_of(h, at)) matches Some(a) ==> !takes_from(
+        &&& forall|j: int| 0 <= j < ls.len() ==> (until_tick(#[trigger] ls[j], tick_of(h, at)) matches Some(a) ==> gone_by(ls[j], at) || !takes_from(
             h,
             a,
             from,
@@ -564,31 +605,86 @@ pub open spec fn reset_answers(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
         == Some(ev_data(h[at]))
 }
 
-/// Every datagram sent is some connection's, or answers a datagram of an unknown version (RFC 9000 §6.1), or is a Retry, or a
-/// Stateless Reset.
+/// Every datagram sent is some connection's, or answers a datagram of an unknown version (RFC 9000 §6.1), or is a Retry to an
+/// Initial for no ID that a connection there gave its client, or a Stateless Reset.
 pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    ||| exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && takes(ls[j].acts[i], at)
-    ||| at > 0 && h[at - 1] is Recv && ev_peer(h[at - 1]) == ev_peer(h[at]) && rfc_version_negotiation(ev_data(h[at - 1])) == Some(
-        ev_data(h[at]),
-    )
-    ||| retry_ok(h, cfg, ls, at)
+    ||| sent_by_life(ls, at)
+    ||| versions_told(h, at)
+    ||| retry_made(h, cfg, at) && forall|j: int| 0 <= j < ls.len() ==> !names_given(h, #[trigger] ls[j], at - 1, dcid_retried(h, at))
     ||| stateless_reset(h, cfg, ls, at)
+}
+
+/// And if only a Retry explains it, the Initial's connection ID is no connection's first either: with `sent_for`, that is `retry_ok`.
+pub open spec fn retry_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    ||| sent_by_life(ls, at)
+    ||| versions_told(h, at)
+    ||| forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))
+    ||| stateless_reset(h, cfg, ls, at)
+}
+
+/// The datagram `h[at]` is one a connection sent.
+pub open spec fn sent_by_life(ls: Seq<Life>, at: int) -> bool {
+    exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && takes(ls[j].acts[i], at)
+}
+
+/// The datagram `h[at]` is the Version Negotiation packet that the one before it asks for (RFC 9000 §6.1).
+pub open spec fn versions_told(h: Seq<Ev>, at: int) -> bool {
+    at > 0 && h[at - 1] is Recv && ev_peer(h[at - 1]) == ev_peer(h[at]) && rfc_version_negotiation(ev_data(h[at - 1])) == Some(ev_data(h[at]))
+}
+
+/// The history begins with the server's start.
+pub open spec fn begins_with(h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    h.len() > 0 && h[0] == (Ev::Start { cfg })
+}
+
+/// Each datagram is one connection's.
+pub open spec fn owned_once(ls: Seq<Life>) -> bool {
+    forall|j: int, k: int, i: int, m: int, at: int| #![trigger takes(ls[j].acts[i], at), takes(ls[k].acts[m], at)]
+        0 <= j < ls.len() && 0 <= k < ls.len() && 0 <= i < ls[j].acts.len() && 0 <= m < ls[k].acts.len() && takes(ls[j].acts[i], at) && takes(
+            ls[k].acts[m],
+            at,
+        ) ==> j == k
+}
+
+/// No draw is two connections'.
+pub open spec fn draws_apart(ls: Seq<Life>) -> bool {
+    forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# A QUIC endpoint MUST NOT reuse a packet number within the same packet
+//# number space in one connection.
+/// B3: the packets of each kind that the connection sent have rising numbers. `packet_allowed` asks it of each packet, so a life that is
+/// `life_ok` has it (`critic::numbers`).
+pub open spec fn numbers_rise(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int, j: int| 0 <= i < j < pkts(h, l.acts).len() && (#[trigger] pkts(h, l.acts)[i]).k == (#[trigger] pkts(h, l.acts)[j]).k ==> pkts(
+        h, l.acts)[i].pn < pkts(h, l.acts)[j].pn
+}
+
+/// Every datagram sent has its cause.
+pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
+}
+
+/// The conjuncts of `accounts` that are proved: the server ensures them of its own lives after every turn (`story::accounted_by`,
+/// docs/areas/cl-lift.md).
+pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    &&& begins_with(h, cfg)
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j])
+    &&& owned_once(ls)
+    &&& one_clock(h)
+    &&& draws_apart(ls)
+    &&& sents_for(h, cfg, ls)
 }
 
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.
 pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    &&& h.len() > 0 && h[0] == (Ev::Start { cfg })
+    &&& accounts_proved(h, cfg, ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
-    &&& forall|j: int, k: int, i: int, m: int, at: int| #![trigger takes(ls[j].acts[i], at), takes(ls[k].acts[m], at)]
-        0 <= j < ls.len() && 0 <= k < ls.len() && 0 <= i < ls[j].acts.len() && 0 <= m < ls[k].acts.len() && takes(
-            ls[j].acts[i],
-            at,
-        ) && takes(ls[k].acts[m], at) ==> j == k
-    &&& one_clock(h)
-    &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k]) && ids_apart(h, cfg, ls[j], ls[k])
+    &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
-    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at)
 }
 
 // =====================================================================================================================

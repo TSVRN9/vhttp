@@ -1,0 +1,148 @@
+//! What `master::sent_for` refuses (docs/areas/cl-lift.md): a datagram sent without a cause, and a Retry or a Stateless Reset for a
+//! connection ID that a connection there gave its client. And what it must not refuse: once the state of a connection is gone, in the
+//! same turn too, its IDs name nothing (docs/rca/2026-12-24-state-gone-in-turn.md).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::master::*;
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::stateless::rfc_reset_dcid;
+
+verus! {
+
+/// A datagram that no connection sent, and that answers nothing, is refused: so is an account that leaves one out.
+pub proof fn lemma_uncaused_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        !versions_told(h, at),
+        !retry_made(h, cfg, at),
+        !reset_answers(h, cfg, at),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(!sent_for(h, cfg, ls, at));
+}
+
+/// So is a Retry to an ID that a connection had given its client, and that is still in use.
+pub proof fn lemma_retry_to_given_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        !versions_told(h, at),
+        !reset_answers(h, cfg, at),
+        0 <= j < ls.len(),
+        names_given(h, ls[j], at - 1, dcid_retried(h, at)),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(!sent_for(h, cfg, ls, at));
+}
+
+/// With `retry_first`, `sent_for` says all that `retry_ok` does: a Retry is only for an ID that names no connection.
+proof fn lemma_retry_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        sent_for(h, cfg, ls, at),
+        retry_first(h, cfg, ls, at),
+    ensures
+        sent_by_life(ls, at) || versions_told(h, at) || retry_ok(h, cfg, ls, at) || stateless_reset(h, cfg, ls, at),
+{
+}
+
+/// A connection whose state is gone has no name and is not alive, though it went in this very turn.
+proof fn lemma_gone_names_nothing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>)
+    requires
+        0 <= j < ls.len(),
+        gone_by(ls[j], at),
+    ensures
+        !names(h, cfg, ls[j], at, c),
+        !alive(h, ls, at).contains(j),
+{
+}
+
+/// One whose state goes only after the datagram came is alive when it comes.
+proof fn lemma_gone_later_is_alive(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int, g: int)
+    requires
+        0 <= j < ls.len(),
+        born(ls[j]) < at < g,
+        ls[j].acts.last() == (Act::Gone { at: g }),
+    ensures
+        alive(h, ls, at).contains(j),
+{
+}
+
+/// The end is not to be put before a datagram that the connection took: that would excuse the answer to it.
+pub proof fn lemma_gone_too_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, b: int, g: int)
+    requires
+        0 <= i < a.len(),
+        takes(a[i], b),
+        g <= b,
+    ensures
+        !act_ok(h, cfg, l, a, Act::Gone { at: g }),
+{
+    assert(!gone_in(h, a, g));
+}
+
+/// Nor in a turn that the connection did not see begin.
+pub proof fn lemma_gone_turns_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: int, g: int)
+    requires
+        last_read(a) < b < g,
+        0 <= b < h.len(),
+        h[b] is Clock,
+    ensures
+        !act_ok(h, cfg, l, a, Act::Gone { at: g }),
+{
+    assert(!gone_in(h, a, g));
+}
+
+/// The clause owes a Stateless Reset for a connection that ended in this very turn: a server that says nothing is refused.
+pub proof fn lemma_dead_unreset_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        0 <= at < h.len() && h[at] is Recv,
+        rfc_reset_dcid(ev_data(h[at])) is Some,
+        forall|j: int| 0 <= j < ls.len() ==> gone_by(#[trigger] ls[j], at),
+        at + 1 < h.len() ==> !(h[at + 1] is Sent),
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
+    ensures
+        !received_ok(h, cfg, ls, at),
+{
+    let c = rfc_reset_dcid(ev_data(h[at]))->Some_0;
+    assert forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) implies !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c) by {
+        lemma_gone_names_nothing(h, cfg, ls, at, j, c);
+    }
+}
+
+/// A Stateless Reset for an ID given by a connection whose state goes only after the datagram is refused.
+pub proof fn lemma_reset_to_living_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, g: int)
+    requires
+        0 <= j < ls.len(),
+        born(ls[j]) < at - 1 < g,
+        ls[j].acts.last() == (Act::Gone { at: g }),
+        issued_to(h, acts_before(ls[j], at - 1), rfc_reset_dcid(ev_data(h[at - 1]))->Some_0),
+    ensures
+        !stateless_reset(h, cfg, ls, at),
+{
+    lemma_gone_later_is_alive(h, ls, at - 1, j, g);
+}
+
+/// So a datagram that only a Retry can explain, and that is no lawful one, is refused by the whole theorem.
+pub proof fn lemma_retry_unlawful_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        !versions_told(h, at),
+        !retry_ok(h, cfg, ls, at),
+        !stateless_reset(h, cfg, ls, at),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    if accounts(h, cfg, ls) {
+        lemma_retry_whole(h, cfg, ls, at);
+    }
+}
+
+} // verus!
