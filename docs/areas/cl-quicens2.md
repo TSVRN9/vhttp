@@ -40,3 +40,8 @@ Each clause of `master::accounts` that waited for an ensures of quic: proved the
   `received_pns` alone, `v_pns_same`), and `all_heard` that `unreported` is what no ACK frame sent holds; then a log entry, or a clause beside `conn_took_logged`, for a packet that opened and was dropped, with the
   conjunct of `v_gate_spec` it failed. The other clauses of `received_ok` (a reset answered, a new connection, Version Negotiation) are proved over the run (taken.rs) and not lifted.
 - **4.** `v_idle_term` and the closing deadline are closed specs of the connection. They must be folds of the two logs (`idle_at`, `end_at`) before `ends_ok`'s passed deadline is the acts'.
+
+## Where it stopped (2026-12-24)
+
+`scripts/prepush.sh -k quic quictls shell` on 7b0a7a728 is green but for the two digests of `scripts/rfc-quantity.sh`, which the merge updates; five seeds of each crate, highest 6,909,351 (`quictls` `tls_step`).
+`scripts/verify.sh` and mutants were not run. Next: 3b.
