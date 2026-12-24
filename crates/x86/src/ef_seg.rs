@@ -45,6 +45,8 @@ use ctmir::sem_eff::{Cfg, EFr, EOut, Er, Io, Mem, Obj, Pl, St, PV};
 use ctmir::sem_eff::target;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_run::step;
+#[cfg(verus_keep_ghost)]
+use crate::ef_bare::*;
 use vstd::prelude::*;
 
 verus! {
@@ -97,7 +99,7 @@ pub open spec fn mac_ok(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt) -> b
 
 /// Where the machine is at a cut, `pinned` holds.
 pub proof fn lemma_pinned(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
-    requires mac_ok(w, g, ns, m, b, p), b.q.gs.len() == 0,
+    requires mac_ok(w, g, ns, m, b, p), no_x(b.q.gs),
     ensures pinned(b),
 {
     reveal(pinned);
@@ -140,7 +142,7 @@ pub open spec fn bytes_at(mm: Map<u64, u8>, a: nat, n: nat) -> Seq<u8> { Seq::ne
 
 /// The bytes that the machine's code may read and write are those that its caller lets it: `tv_sym::pin`, which a term for a load asks for.
 #[verifier::opaque]
-pub open spec fn pinned(b: Bk) -> bool { pin(b.q, b.lay, b.s0) && b.q.gs.len() == 0 }
+pub open spec fn pinned(b: Bk) -> bool { pin(b.q, b.lay, b.s0) && no_x(b.q.gs) }
 
 /// MIR is in the state `st`.
 pub open spec fn mir_ok(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {

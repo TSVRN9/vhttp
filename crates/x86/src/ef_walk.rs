@@ -42,6 +42,8 @@ use crate::tv_term::*;
 use ctmir::sem_eff_idem::fit;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
+#[cfg(verus_keep_ghost)]
+use crate::tv_rom::all_rom;
 use vstd::prelude::*;
 
 verus! {
@@ -92,6 +94,7 @@ pub open spec fn z_ok(z: Wk) -> bool {
     &&& forall|i: int| 0 <= i < z.t.cuts@.len() ==> stop_ok(z.t, #[trigger] z.t.cuts@[i])
     &&& forall|k: int| 0 <= k < z.t.sites@.len() ==> site_in(z.t, #[trigger] z.t.sites@[k])
     &&& forall|k: int| 0 <= k < z.t.funs@.len() ==> fun_ok(#[trigger] z.t.funs@[k])
+    &&& forall|k: int| 0 <= k < z.t.funs@.len() ==> all_rom(*z.img, (#[trigger] z.t.funs@[k]).g.gs@, 0)
 }
 
 pub open spec fn site_in(t: Tb, s: Site) -> bool { s.f < t.funs@.len() && s.to < t.funs@.len() && plain(s.a.ns@) }

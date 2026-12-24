@@ -46,7 +46,8 @@ pub fn inside_x(u: &Fun, d: u64, off: u64, n: u64) -> (r: bool)
 pub fn fun_ok_x(u: &Fun) -> (r: bool)
     ensures r ==> fun_ok(*u),
 {
-    if u.g.gs.len() != 0 || u.g.up != 0 || u.g.stk > u.need || (u.area.is_none() && u.sees) { return false; }
+    if !crate::ef_bare::no_x_x(&u.g.gs) { return false; }
+    if u.g.up != 0 || u.g.stk > u.need || (u.area.is_none() && u.sees) { return false; }
     let mut j: usize = 0;
     while j < u.hs.len()
         invariant j <= u.hs@.len(), forall|i: int| 0 <= i < j ==> (#[trigger] u.hs@[i]).n <= u.hs@[i].off <= u.g.stk,
@@ -449,7 +450,7 @@ pub open spec fn checked(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<
     &&& mach_sizes(u, u2, s, c, x, m) && mir_sizes(s, c, x, st) && places(ns, bs, m, x.d, x.ar, u2.area is Some) && ret_slot(ns, bs, m, j, x.d, s.m.pc)
     &&& caller_is(s, x, bs + x.ids@, ns, fs, m, st, u2.area is Some) && callee_is(c, n, x, entry_of(bs, m, m.stk@[j].t) + x.ids2@, ns, fs, m, st)
     &&& entry_ids(ns, bs) && ext(a0, a1) && facts_in(ns, fs) && log_in(ns, m.log@) && log_in(ns, st.log@)
-    &&& forall|q: Rho| lit(q, seq![], but(u)) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(u))
+    &&& forall|q: Rho| lit(q, but(u)) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(u))
 }
 
 proof fn lemma_calls(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<usize>, j: int, fs: Seq<Fact>, m: MS, st: SSt)

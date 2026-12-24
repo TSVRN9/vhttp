@@ -56,7 +56,7 @@ pub proof fn lemma_bmod(n: u8)
 
 /// The part's value as a term `x`.
 pub open spec fn part_x(r: Rp, n0: Seq<Node>, fs: Seq<Fact>, m: MS, n1: Seq<Node>, x: usize) -> bool {
-    forall|q: Rho| lit(q, seq![], None) && #[trigger] facts_ok(n0, q, fs) ==> val(n1, q, x) == part_at(r, regs(n0, q, m), lmem(n0, q, m.log@), q.vars[V_GPR + 7])
+    forall|q: Rho| lit(q, None) && #[trigger] facts_ok(n0, q, fs) ==> val(n1, q, x) == part_at(r, regs(n0, q, m), lmem(n0, q, m.log@), q.vars[V_GPR + 7])
 }
 
 /// The bytes `s ..` of a register.
@@ -97,9 +97,8 @@ fn area_part(a: &mut Arena, bs: &Vec<usize>, r: &Rp, o: u64, fs: &Vec<Fact>, m: 
     proof { assert(bs@[V_GPR + 7] < a0.ns@.len()); }
     let p = offset(a, bs[V_GPR + 7], o);
     let ghost a1 = *a;
-    let gs: Vec<Rg> = Vec::new();
-    proof { assert(gs@ =~= seq![]); crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), m.log@); }
-    let x = crate::ef_logs::read(a, &gs, fs, &m.log, p, n);
+    proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), m.log@); }
+    let x = crate::ef_logs::read(a, fs, &m.log, p, n);
     proof {
         lemma_ext_trans(a0, a1, *a);
         if x is Some { lemma_area_part(a0, a1, *a, bs@, *r, o, fs@, *m, n, p, x->Some_0); }
@@ -110,11 +109,11 @@ fn area_part(a: &mut Arena, bs: &Vec<usize>, r: &Rp, o: u64, fs: &Vec<Fact>, m: 
 proof fn lemma_area_part(a0: Arena, a1: Arena, a2: Arena, bs: Seq<usize>, r: Rp, o: u64, fs: Seq<Fact>, m: MS, n: u8, p: usize, x: usize)
     requires
         ext(a0, a1), entry_ids(a0.ns@, bs), r.at == Rl::Area(o), n == r.n, facts_in(a0.ns@, fs), log_in(a0.ns@, m.log@), forall|q: Rho| #[trigger] val(a1.ns@, q, p) == wrap(val(a0.ns@, q, bs[V_GPR + 7]) + o),
-        reads(a1.ns@, seq![], fs, m.log@, p, n, a2.ns@, x),
+        reads(a1.ns@, fs, m.log@, p, n, a2.ns@, x),
     ensures part_x(r, a0.ns@, fs, m, a2.ns@, x),
 {
     crate::tv_cut::lemma_facts_ext(a0, a1, fs);
-    assert forall|q: Rho| lit(q, seq![], None) && #[trigger] facts_ok(a0.ns@, q, fs) implies val(a2.ns@, q, x) == part_at(r, regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]) by {
+    assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a0.ns@, q, fs) implies val(a2.ns@, q, x) == part_at(r, regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]) by {
         let (lay, s0) = choose|lay: Layout, s0: MState| #[trigger] pin(q, lay, s0);
         lemma_lmem_ext(a0, a1, q, m.log@);
         assert(facts_ok(a1.ns@, q, fs));
@@ -128,7 +127,7 @@ proof fn lemma_area_part(a0: Arena, a1: Arena, a2: Arena, bs: Seq<usize>, r: Rp,
 /// `part_is` where the facts hold.
 #[verifier::opaque]
 pub open spec fn part_ok(r: Rp, ns: Seq<Node>, fs: Seq<Fact>, m: MS, c: Ck) -> bool {
-    forall|q: Rho| lit(q, seq![], None) && #[trigger] facts_ok(ns, q, fs) ==> part_is(r, part_at(r, regs(ns, q, m), lmem(ns, q, m.log@), q.vars[V_GPR + 7]), c, ns, q)
+    forall|q: Rho| lit(q, None) && #[trigger] facts_ok(ns, q, fs) ==> part_is(r, part_at(r, regs(ns, q, m), lmem(ns, q, m.log@), q.vars[V_GPR + 7]), c, ns, q)
 }
 
 proof fn lemma_part_same(a0: Arena, a1: Arena, a2: Arena, r: Rp, fs: Seq<Fact>, m: MS, t: usize, x: usize, y: usize)
@@ -136,12 +135,12 @@ proof fn lemma_part_same(a0: Arena, a1: Arena, a2: Arena, r: Rp, fs: Seq<Fact>, 
         ext(a0, a1), ext(a1, a2), a0.has(t), a1.has(x), facts_in(a0.ns@, fs), part_x(r, a0.ns@, fs, m, a1.ns@, x), n_ok(r.n as u8), r.n <= 8,
         forall|q: Rho| #[trigger] val(a2.ns@, q, y) == val(a1.ns@, q, t) as nat % bmod(r.n as u8), forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, fs) ==> val(a2.ns@, q, x) == val(a2.ns@, q, y),
     ensures
-        forall|q: Rho| lit(q, seq![], None) && #[trigger] facts_ok(a0.ns@, q, fs) ==> low_same(part_at(r, regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]), val(a0.ns@, q, t), r.n as nat),
+        forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a0.ns@, q, fs) ==> low_same(part_at(r, regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]), val(a0.ns@, q, t), r.n as nat),
 {
     lemma_ext_trans(a0, a1, a2);
     crate::tv_cut::lemma_facts_ext(a0, a2, fs);
     lemma_bmod(r.n as u8);
-    assert forall|q: Rho| lit(q, seq![], None) && #[trigger] facts_ok(a0.ns@, q, fs) implies low_same(part_at(r, regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]), val(a0.ns@, q, t), r.n as nat) by {
+    assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a0.ns@, q, fs) implies low_same(part_at(r, regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]), val(a0.ns@, q, t), r.n as nat) by {
         let w = val(a0.ns@, q, t);
         lemma_ext_val(a1, a2, q, x);
         lemma_ext_val(a0, a1, q, t);
@@ -165,7 +164,7 @@ fn part_same(a: &mut Arena, bs: &Vec<usize>, r: &Rp, fs: &Vec<Fact>, m: &MS, t: 
         old(a).wf(), old(a).has(t), entry_ids(old(a).ns@, bs@), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, m.log@), m.g@.len() == 16, forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < old(a).ns@.len(),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        b ==> n_ok(r.n as u8) && r.n <= 8 && forall|q: Rho| lit(q, seq![], None) && #[trigger] facts_ok(old(a).ns@, q, fs@)
+        b ==> n_ok(r.n as u8) && r.n <= 8 && forall|q: Rho| lit(q, None) && #[trigger] facts_ok(old(a).ns@, q, fs@)
             ==> low_same(part_at(*r, regs(old(a).ns@, q, *m), lmem(old(a).ns@, q, m.log@), q.vars[V_GPR + 7]), val(old(a).ns@, q, t), r.n as nat),
 {
     let ghost a0 = *a;
@@ -226,7 +225,7 @@ proof fn lemma_part_back(a: Arena, b: Arena, r: Rp, fs: Seq<Fact>, m: MS, c: Ck)
 {
     reveal(part_ok);
     crate::tv_cut::lemma_facts_ext(a, b, fs);
-    assert forall|q: Rho| lit(q, seq![], None) && #[trigger] facts_ok(a.ns@, q, fs) implies part_is(r, part_at(r, regs(a.ns@, q, m), lmem(a.ns@, q, m.log@), q.vars[V_GPR + 7]), c, a.ns@, q) by {
+    assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a.ns@, q, fs) implies part_is(r, part_at(r, regs(a.ns@, q, m), lmem(a.ns@, q, m.log@), q.vars[V_GPR + 7]), c, a.ns@, q) by {
         assert(facts_ok(b.ns@, q, fs));
         lemma_lmem_ext(a, b, q, m.log@);
         assert(regs(a.ns@, q, m) =~= regs(b.ns@, q, m)) by { assert forall|i: int| 0 <= i < 16 implies val(a.ns@, q, #[trigger] m.g@[i]) == val(b.ns@, q, m.g@[i]) by { lemma_ext_val(a, b, q, m.g@[i]); } }
@@ -326,7 +325,7 @@ proof fn lemma_gives(t: Tab, f: nat, bs: Seq<usize>, a0: Arena, a1: Arena, fs: S
         t.funs[f as int].area is Some ==> forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs) ==> val(a0.ns@, q, m.g@[0]) == val(a0.ns@, q, bs[V_GPR + 7]),
         forall|i: int| 0 <= i < cs.len() ==> part_ok(t.funs[f as int].res@[i], a0.ns@, fs, m, #[trigger] cs[i]),
         ext(a0, a1), facts_in(a0.ns@, fs), log_in(a0.ns@, m.log@), log_in(a0.ns@, st.log@),
-        forall|q: Rho| lit(q, seq![], but(t.funs[f as int])) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(t.funs[f as int])),
+        forall|q: Rho| lit(q, but(t.funs[f as int])) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(t.funs[f as int])),
     ensures gives(t, f, a0.ns@, fs, m, st, cs),
 {
     let u = t.funs[f as int];
@@ -337,7 +336,7 @@ proof fn lemma_gives(t: Tab, f: nat, bs: Seq<usize>, a0: Arena, a1: Arena, fs: S
         &&& forall|i: int| 0 <= i < cs.len() ==> part_is(u.res@[i], part_at(u.res@[i], regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]), #[trigger] cs[i], a0.ns@, q)
     }) by {
         lemma_lit(u, q);
-        assert(lit(q, seq![], None));
+        assert(lit(q, None));
         assert(facts_ok(a1.ns@, q, fs));
         lemma_lmem_ext(a0, a1, q, m.log@);
         lemma_lmem_ext(a0, a1, q, st.log@);

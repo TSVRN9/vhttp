@@ -43,6 +43,8 @@ use ctmir::sem_eff_noptr::x_noptr;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::{x_szal, Cx};
+#[cfg(verus_keep_ghost)]
+use crate::ef_bare::*;
 use vstd::prelude::*;
 
 verus! {
@@ -149,13 +151,13 @@ fn width(left: usize) -> (r: u8)
 
 /// **The bytes `off .. n` of what is at `x`** as chunks, if a permission of the path or a region covers them. Refused: more than `fuel` chunks; and, not `plain`, what is no
 /// whole word.
-pub fn loaded(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, x: usize, off: usize, n: usize, plain: bool, fuel: usize) -> (r: Option<Vec<Ck>>)
+pub fn loaded(a: &mut Arena, fs: &Vec<Fact>, log: &Vec<Wr>, x: usize, off: usize, n: usize, plain: bool, fuel: usize) -> (r: Option<Vec<Ck>>)
     requires old(a).wf(), old(a).has(x), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, log@), off <= n,
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some(cs) ==> cks_in(final(a).ns@, cs@) && forall|v: Vw, q: Rho, lay: Layout, s0: MState, bs: Seq<AB>, ph: nat|
             #![trigger pin(q, lay, s0), src(v, old(a).ns@, q, log@, x, bs, ph, plain)]
-            pin(q, lay, s0) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) && src(v, old(a).ns@, q, log@, x, bs, ph, plain) && bs.len() == n
+            pin(q, lay, s0) && no_x(q.gs) && facts_ok(old(a).ns@, q, fs@) && src(v, old(a).ns@, q, log@, x, bs, ph, plain) && bs.len() == n
                 ==> cks_ok(v, final(a).ns@, q, cs@, bs.skip(off as int)),
     decreases fuel,
 {
@@ -173,10 +175,10 @@ pub fn loaded(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, x: usi
     let at = bin_c(a, Op::Add, x, off as u64, 8);
     let ghost a1 = *a;
     proof { lemma_ext(a0, a1); lemma_facts(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), log@); }
-    let t = log_read(a, gs, fs, log, at, k)?;
+    let t = crate::ef_bare::log_bare(a, fs, log, at, k)?;
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_ext(a1, a2); lemma_ext(a0, a2); lemma_facts(a0, a2, fs@); lemma_lmem_ext(a0, a2, rho0(), log@); }
-    let mut cs = loaded(a, gs, fs, log, x, off + k as usize, n, plain, fuel - 1)?;
+    let mut cs = loaded(a, fs, log, x, off + k as usize, n, plain, fuel - 1)?;
     let ghost l = cs@;
     let c = Ck { n: k as usize, k: if plain { CK::Int(t) } else { CK::Word(t) } };
     cs.insert(0, c);
@@ -186,7 +188,7 @@ pub fn loaded(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, x: usi
         assert(cs@ =~= seq![c] + l && cs@.drop_first() =~= l);
         assert forall|i: int| 0 <= i < cs@.len() implies ck_in(a.ns@, #[trigger] cs@[i]) by { if i > 0 { assert(cs@[i] == l[i - 1]); } }
         assert forall|v: Vw, q: Rho, lay: Layout, s0: MState, bs: Seq<AB>, ph: nat| #![trigger pin(q, lay, s0), src(v, a0.ns@, q, log@, x, bs, ph, plain)]
-            pin(q, lay, s0) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) && src(v, a0.ns@, q, log@, x, bs, ph, plain) && bs.len() == n
+            pin(q, lay, s0) && no_x(q.gs) && facts_ok(a0.ns@, q, fs@) && src(v, a0.ns@, q, log@, x, bs, ph, plain) && bs.len() == n
                 implies cks_ok(v, a.ns@, q, cs@, bs.skip(off as int)) by {
             lemma_lmem_ext(a0, a1, q, log@);
             lemma_lmem_ext(a0, a2, q, log@);
@@ -236,13 +238,13 @@ proof fn lemma_read_src(m: MirCrate, e: EEnv, v: Vw, ns: Seq<Node>, q: Rho, log:
 
 /// **`sem_eff_ev::get` at the machine's word `x`**, of type `ty`: the chunks of the value. Refused: a type of size 0; one that may hold a pointer and is not aligned to 8 bytes;
 /// more than `fuel` chunks; bytes that no permission of the path covers.
-pub fn read_seen(a: &mut Arena, c: &Cx, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, x: usize, ty: Ty, fuel: usize) -> (r: Option<Vec<Ck>>)
+pub fn read_seen(a: &mut Arena, c: &Cx, fs: &Vec<Fact>, log: &Vec<Wr>, x: usize, ty: Ty, fuel: usize) -> (r: Option<Vec<Ck>>)
     requires old(a).wf(), old(a).has(x), cx_ok(*c), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, log@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some(cs) ==> cks_in(final(a).ns@, cs@) && forall|v: Vw, q: Rho, lay: Layout, s0: MState, s: MState, e: EEnv, p: Pl|
             #![trigger pin(q, lay, s0), mem_rep(v.kn, v.mem, v.l, s), get(*c.m, e, v.mem, p)]
-            pin(q, lay, s0) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) && mem_rep(v.kn, v.mem, v.l, s) && s.mem == lmem(old(a).ns@, q, log@)
+            pin(q, lay, s0) && no_x(q.gs) && facts_ok(old(a).ns@, q, fs@) && mem_rep(v.kn, v.mem, v.l, s) && s.mem == lmem(old(a).ns@, q, log@)
                 && p.ty == ty && ptr_rep(v.kn, v.mem, v.l, p.p, val(old(a).ns@, q, x) as nat) && get(*c.m, e, v.mem, p) is Ok
                 && (e.num matches Some(f) && shows(f, v.mem, p.p, s, val(old(a).ns@, q, x), szal(*c.m, ty)->Some_0.0))
                 ==> cks_ok(v, final(a).ns@, q, cs@, get(*c.m, e, v.mem, p)->Ok_0.bs),
@@ -251,11 +253,11 @@ pub fn read_seen(a: &mut Arena, c: &Cx, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<
     let np = x_noptr(c, ty, c.fuel);
     if n == 0 || !np && al % 8 != 0 { return None; }
     let ghost a0 = *a;
-    let cs = loaded(a, gs, fs, log, x, 0, n, np, fuel)?;
+    let cs = loaded(a, fs, log, x, 0, n, np, fuel)?;
     proof {
         assert forall|v: Vw, q: Rho, lay: Layout, s0: MState, s: MState, e: EEnv, p: Pl|
             #![trigger pin(q, lay, s0), mem_rep(v.kn, v.mem, v.l, s), get(*c.m, e, v.mem, p)]
-            pin(q, lay, s0) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) && mem_rep(v.kn, v.mem, v.l, s) && s.mem == lmem(a0.ns@, q, log@)
+            pin(q, lay, s0) && no_x(q.gs) && facts_ok(a0.ns@, q, fs@) && mem_rep(v.kn, v.mem, v.l, s) && s.mem == lmem(a0.ns@, q, log@)
                 && p.ty == ty && ptr_rep(v.kn, v.mem, v.l, p.p, val(a0.ns@, q, x) as nat) && get(*c.m, e, v.mem, p) is Ok
                 && (e.num matches Some(f) && shows(f, v.mem, p.p, s, val(a0.ns@, q, x), szal(*c.m, ty)->Some_0.0))
                 implies cks_ok(v, a.ns@, q, cs@, get(*c.m, e, v.mem, p)->Ok_0.bs) by {

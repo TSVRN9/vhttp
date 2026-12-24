@@ -44,6 +44,8 @@ use crate::tv_mem::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use ctmir::sem_eff::{Cfg, EFr, Mem, AB};
+#[cfg(verus_keep_ghost)]
+use crate::ef_bare::*;
 use vstd::prelude::*;
 
 verus! {
@@ -480,6 +482,7 @@ proof fn lemma_mac_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
     lemma_may_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
     lemma_foot_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
     assert forall|i: usize| #[trigger] val(n1, b1.q, i) == val(n1, q3, i) by { lemma_plain(n1, b1.q, q3, i); }
+    crate::ef_cut::lemma_at_hand(t, we, c0.f as int, lay, s1);
     assert(put(g, b1.q, b1.z, lay, s1));
     assert(pinv(b1.q, lay, s1)) by { assert forall|i: int| 0 <= i < 16 implies #[trigger] b1.q.vars[V_GPR + i] == s1.gpr[i] by { assert(b1.q.vars[V_GPR + i] == b.q.vars[V_GPR + i]); } }
     assert(mem_rel(lay, s1, p1.s)) by { reveal(stirs); assert(b.s0.mem.dom().subset_of(s1.mem.dom()) && b.s0.wr.subset_of(s1.wr)); }
@@ -645,7 +648,7 @@ pub proof fn thm_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need:
     assert(mem_rep(b.kn, p1.c.mem, l1, p1.s) && whole_objs(p1.c.mem) && p1.c.stk == p.c.stk) by { reveal(left); reveal(footing); }
     lemma_mac_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     lemma_foot_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
-    assert(b1.q.gs.len() == 0) by { reveal(footing); }
+    assert(no_x(b1.q.gs)) by { reveal(footing); crate::ef_cut::lemma_at_hand(t, we, f as int, b1.lay, b1.s0); }
     lemma_pinned(w, t.funs[c0.f as int].g, c1.a.ns@, c1.m, b1, p1);
     lemma_mir_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
     lemma_quiet(t, we, c0, c1, k, need, b, v, p, l1, p1);

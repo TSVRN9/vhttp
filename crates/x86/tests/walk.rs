@@ -191,7 +191,7 @@ fn z_body(m: &ctmir::mir::MirCrate, i: usize) -> &ctmir::mir::Body { m.insts[i].
 /// Where the walk gave up: a refused return comes before the block that shows it was none.
 fn last(lg: &Lg) -> Option<&x86::ef_walk::Why> { let w = lg.why.last()?; if lg.why.len() > 1 { let v = &lg.why[lg.why.len() - 2]; if matches!(v.sort, Sort::Gives | Sort::End) && (v.inst, v.bb) == (w.inst, w.bb) { return Some(v); } } Some(w) }
 fn sort(s: Sort) -> &'static str { match s { Sort::Call => "a call", Sort::Fuel => "fuel", Sort::Block => "a block", Sort::Panic => "a panic", Sort::Lost => "lost", Sort::Back => "returns to a site", Sort::End => "the last block", Sort::Gives => "the result" } }
-fn bad(b: x86::ef_table::Bad) -> String { use x86::ef_table::Bad::*; match b { Fun(k) => format!("function {k}"), Site(k) => format!("site {k}"), Back(k) => format!("back {k}"), Cut(k) => format!("cut {k}"), Die => "dies".into() } }
+fn bad(b: x86::ef_table::Bad) -> String { use x86::ef_table::Bad::*; match b { Fun(k) => format!("function {k}"), Rom(k) => format!("words of function {k}"), Site(k) => format!("site {k}"), Back(k) => format!("back {k}"), Cut(k) => format!("cut {k}"), Die => "dies".into() } }
 
 /// The first steps of the function `STEPS`, side by side, to see why a walk stops.
 #[test]

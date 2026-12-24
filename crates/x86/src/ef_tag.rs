@@ -50,6 +50,8 @@ use ctmir::sem_eff_ty::{active, szal, tag_at};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::{x_layout, x_szal, Cx as Dump};
+#[cfg(verus_keep_ghost)]
+use crate::ef_bare::*;
 use vstd::prelude::*;
 
 verus! {
@@ -58,7 +60,7 @@ verus! {
 pub proof fn lemma_whole(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
     requires mir_ok(ns, st, b, v, p),
     ensures
-        p.c.mem == v.mem, seats(v.kn, v.mem, v.l), owned(v), pin(b.q, b.lay, b.s0), b.q.gs.len() == 0, obs_ok(v, ns, b.q, st.obs@),
+        p.c.mem == v.mem, seats(v.kn, v.mem, v.l), owned(v), pin(b.q, b.lay, b.s0), no_x(b.q.gs), obs_ok(v, ns, b.q, st.obs@),
         ({ let s = virt(cx_of(b, v), ns, b.q, st.log@); mem_rep(v.kn, v.mem, v.l, s) && s.mem == lmem(ns, b.q, st.log@) }),
 {
     hide(mem_rep);
@@ -176,9 +178,9 @@ proof fn lemma_at_word(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, pl: Pl, x: u
 }
 
 /// The tag of the value at the word `x`. Refused: a pointer as a tag that is not in a word of its own.
-fn tag_seen(a: &mut Arena, c: &Dump, gs: &Vec<Rg>, fs: &Vec<Fact>, st: &SSt, d: &SPl, x: usize, off: usize, k: usize) -> (r: Option<Vec<Ck>>)
+fn tag_seen(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, d: &SPl, x: usize, off: usize, k: usize) -> (r: Option<Vec<Ck>>)
     requires
-        old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), pl_in(old(a).ns@, *d), d.p == PK::Word(x), gs@.len() == 0,
+        old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), pl_in(old(a).ns@, *d), d.p == PK::Word(x),
         layout(*c.m, d.ty) matches Some(l) && (tag_at(l) matches Some(y) && y.0 == off && y.1 == k),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -201,7 +203,7 @@ fn tag_seen(a: &mut Arena, c: &Dump, gs: &Vec<Rg>, fs: &Vec<Fact>, st: &SSt, d: 
         crate::tv_cut::lemma_facts_ext(a0, a1, fs@);
         lemma_lmem_ext(a0, a1, rho0(), st.log@);
     }
-    let r = loaded(a, gs, fs, &st.log, t, 0, k, np, 16);
+    let r = loaded(a, fs, &st.log, t, 0, k, np, 16);
     proof {
         lemma_ext_trans(a0, a1, *a);
         if r is Some {
@@ -211,7 +213,6 @@ fn tag_seen(a: &mut Arena, c: &Dump, gs: &Vec<Rg>, fs: &Vec<Fact>, st: &SSt, d: 
                     implies cks_ok(v, a.ns@, b.q, cs@, tag_bs(Dw::Tag { off, n: k }, bs)) by {
                 lemma_whole(a0.ns@, *st, b, v, p);
                 lemma_lmem_ext(a0, a1, b.q, st.log@);
-                assert(b.q.gs =~= gs@);
                 assert(facts_ok(a1.ns@, b.q, fs@));
                 assert forall|u: Seq<AB>, ph: nat| #[trigger] src(v, a1.ns@, b.q, st.log@, t, u, ph, np) && u.len() == k implies cks_ok(v, a.ns@, b.q, cs@, u.skip(0)) by { assert(pin(b.q, b.lay, b.s0)); }
                 lemma_seen_at(*c.m, a0.ns@, a1, *a, fs@, *st, *d, x, t, off, k, cs@, np, b, v, p, pl, bs);
@@ -269,9 +270,8 @@ pub fn rdiscr_rv(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, d: &SPl, dt:
     let ghost a0 = *a;
     let w = discr_at(c, d.ty)?;
     let (_, _) = x_szal(c, d.ty)?;
-    let gs: Vec<Rg> = Vec::new();
     let cs: Vec<Ck> = match (&w, d.p) {
-        (Dw::Tag { off, n }, PK::Word(x)) => tag_seen(a, c, &gs, fs, st, d, x, *off, *n)?,
+        (Dw::Tag { off, n }, PK::Word(x)) => tag_seen(a, c, fs, st, d, x, *off, *n)?,
         (Dw::Tag { off, n }, PK::Own { ob, off: at }) => tag_own(a, c, Ghost(fs@), st, d, ob, at, *off, *n)?,
         _ => Vec::new(),
     };

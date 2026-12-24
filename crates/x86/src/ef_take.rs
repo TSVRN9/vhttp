@@ -195,10 +195,9 @@ pub fn take(a: &mut Arena, c: &ctmir::sem_eff_xt::Cx, fs: &Vec<Fact>, st: &SSt, 
 {
     let (n, _) = x_szal(c, d.ty)?;
     let ghost a0 = *a;
-    let gs: Vec<Rg> = Vec::new();
     let cs = if n == 0 { Vec::new() } else {
         match d.p {
-            PK::Word(x) => read_seen(a, c, &gs, fs, &st.log, x, d.ty, fuel)?,
+            PK::Word(x) => read_seen(a, c, fs, &st.log, x, d.ty, fuel)?,
             PK::Own { ob, off } => read_own(a, c, &st.obs, ob, off, d.ty)?,
         }
     };
@@ -210,7 +209,6 @@ pub fn take(a: &mut Arena, c: &ctmir::sem_eff_xt::Cx, fs: &Vec<Fact>, st: &SSt, 
                 assert(st_ok(cx_of(b, v), a0.ns@, b.q, *st, p.c));
                 lemma_st_facts(cx_of(b, v), a0.ns@, b.q, *st, p.c);
                 reveal(pinned);
-                assert(b.q.gs =~= gs@);
                 assert forall|e: EEnv| #[trigger] reads(w.m, a0.ns@, a.ns@, *st, *d, cs@, b, v, pl, e) by {
                     if n == 0 && get(w.m, e, v.mem, pl) is Ok { lemma_nothing(w.m, e, v.mem, pl); }
                     assert(pin(b.q, b.lay, b.s0) && mem_rep(v.kn, v.mem, v.l, s));

@@ -48,6 +48,8 @@ use ctmir::sem_eff::{kill, kill_all};
 use ctmir::sem_eff::{Cfg, EFr, Mem, AB, PV};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
+#[cfg(verus_keep_ghost)]
+use crate::ef_bare::no_x;
 use vstd::prelude::*;
 
 verus! {
@@ -337,7 +339,7 @@ pub open spec fn b_to(t: Tab, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: M
         z: fix_of(t, b, c.f as int), lay: a.lay, s0: MState { gpr: a.vs.subrange(V_GPR as int, V_GPR + 16), ..s }, low: stk.take(a.lo as int), mem0: v1.mem, l0: v1.l, rest: rest_of(dl),
         since: a.from, lent: a.given, sees: fun(t, a).sees, back: back_of(stk, a.lo), ..b
     };
-    Bk { q: Rho { vars: a.vs + ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)), mem: s.mem, may: may_next(b1, fun(t, a).hs@, v1), ..b.q }, ..b1 }
+    Bk { q: Rho { vars: a.vs + ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)), mem: s.mem, may: may_next(b1, fun(t, a).hs@, v1), gs: fun(t, a).g.gs@, ..b.q }, ..b1 }
 }
 
 proof fn lemma_last_ok(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
@@ -553,6 +555,8 @@ proof fn lemma_mac_to(t: Tab, we: We, w: Side, f: nat, b: Bk, v1: Vw, acts: Seq<
     lemma_put_to(t, we, f, b, v1, acts, stk, p.s, ex);
     lemma_stk_to(t, we, f, b, v1, acts, y, stk, p.s);
     let u = p.s;
+    assert(c.f < t.funs.len()) by { reveal(act_ok); }
+    crate::ef_cut::lemma_at_hand(t, we, c.f as int, lay, b2.s0);
     assert(lmem(rn, q, y.r.m.log@) == u.mem) by {
         lemma_lent_to(t, we, f, b, v1, acts, stk, u);
         lemma_log_self(t, a, y, u, q, y.r.m.log@);
@@ -588,7 +592,7 @@ proof fn lemma_put_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk
     requires gone(t, we, f, b, v1, acts, stk, s), b.z.rsp0 + 8 <= u64::MAX, b.z.ctx.fs == b.lay.fs, ex == ex_of(t.funs[site(t, acts.last()).to as int].res@, s, tv(t, acts.last(), site(t, acts.last()).area)),
     ensures ({
         let (a, b2) = (acts.last(), b_to(t, b, v1, acts, stk, s));
-        crate::tv_glue::put(fun(t, a).g, b2.q, b2.z, b2.lay, b2.s0) && pinv(b2.q, b2.lay, b2.s0) && mem_rel(b2.lay, b2.s0, s) && b2.q.gs.len() == 0 && texts(t, b2)
+        crate::tv_glue::put(fun(t, a).g, b2.q, b2.z, b2.lay, b2.s0) && pinv(b2.q, b2.lay, b2.s0) && mem_rel(b2.lay, b2.s0, s) && b2.q.gs == fun(t, a).g.gs@ && texts(t, b2)
     }),
 {
     lemma_last_ok(t, we, f, b, v1, acts, stk, s);
@@ -903,12 +907,6 @@ proof fn lemma_wait_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
         act_mem(t, x, s.mem) && act_mir(t, x, b.kn, v1.mem, v1.l, c0.stk) && act_clear(t, x, v1.mem, v1.l) && act_dest(t, x, b.kn, v1.mem, v1.l, back_of(c0.stk, above(t, acts.drop_last(), u, i).lo))
     }),
 {
-    hide(footing);
-    hide(loaded);
-    hide(rel);
-    hide(calm);
-    hide(reach);
-    hide(crate::eff_abi::mem_rep);
     let (x, a, c0, dl) = (acts[i], acts.last(), c_to(t, acts, b, v1.mem), acts.drop_last());
     lemma_wait_one(t, acts, me(f, b), b.kn, v1.mem, v1.l, stk, s.mem, i);
     lemma_last_ok(t, we, f, b, v1, acts, stk, s);
@@ -1044,6 +1042,8 @@ proof fn lemma_unwritten(t: Tab, we: We, f: nat, b: Bk, mm: Map<u64, u8>)
     ensures forall|x: u64| !b.s0.wr.contains(x) ==> #[trigger] mm[x] == b.s0.mem[x],
 {
     reveal(stands);
+    crate::ef_cut::lemma_at_hand(t, we, f as int, b.lay, b.s0);
+    crate::ef_bare::lemma_no_x(b.q.gs, b.s0);
     assert forall|x: u64| !b.s0.wr.contains(x) implies #[trigger] mm[x] == b.s0.mem[x] by { if own(b.lay, x) { assert(we.floor <= x < we.top); } }
 }
 
@@ -1211,6 +1211,7 @@ pub proof fn thm_back(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, ns: Seq<No
     lemma_takes(t, a, y, ex, b2.q);
     lemma_mac_to(t, we, w, f, b, v1, acts, y, p, stk);
     lemma_begun_to(t, we, f, b, v1, acts, stk, p.s);
+    assert(no_x(b2.q.gs)) by { reveal(begun); crate::ef_cut::lemma_at_hand(t, we, c.f as int, b2.lay, b2.s0); }
     lemma_pinned(w, fun(t, a).g, y.r.a.ns@, y.r.m, b2, p);
     lemma_mir_to(t, we, f, b, v1, acts, y, stk, p);
     lemma_dest_to(t, we, f, b, v1, acts, y, stk, p.s);

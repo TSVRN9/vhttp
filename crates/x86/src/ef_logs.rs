@@ -16,6 +16,8 @@ use crate::tv_ret::x_off;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use crate::tv_words::offset;
+#[cfg(verus_keep_ghost)]
+use crate::ef_bare::*;
 use vstd::prelude::*;
 
 verus! {
@@ -70,16 +72,22 @@ proof fn lemma_put_like(m: Map<u64, u8>, m2: Map<u64, u8>, a: u64, n: nat, v: na
 pub open spec fn in_but(q: Rho, but: Option<u64>, x: u64) -> bool { but matches Some(n) && q.vars[V_GPR + 7] <= x < q.vars[V_GPR + 7] + n }
 
 /// What the checks here range over.
-pub open spec fn lit(q: Rho, gs: Seq<Rg>, but: Option<u64>) -> bool {
-    q.vars.len() >= V_CUT && q.gs == gs && (exists|lay: Layout, s0: MState| #[trigger] pin(q, lay, s0)) && (but matches Some(n) ==> q.vars[V_GPR + 7] + n <= u64::MAX)
+pub open spec fn lit(q: Rho, but: Option<u64>) -> bool {
+    q.vars.len() >= V_CUT && no_x(q.gs) && (exists|lay: Layout, s0: MState| #[trigger] pin(q, lay, s0)) && (but matches Some(n) ==> q.vars[V_GPR + 7] + n <= u64::MAX)
 }
 
 pub open spec fn like_at(m1: Map<u64, u8>, m2: Map<u64, u8>, x: u64) -> bool { m1[x] == m2[x] && m1.dom().contains(x) == m2.dom().contains(x) }
 
 /// `l2` leaves the memory that `l1` leaves but in the area.
 #[verifier::opaque]
-pub open spec fn off_area(ns: Seq<Node>, gs: Seq<Rg>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>) -> bool {
-    forall|q: Rho, x: u64| lit(q, gs, but) && #[trigger] facts_ok(ns, q, fs) && !in_but(q, but, x) ==> #[trigger] like_at(lmem(ns, q, l1), lmem(ns, q, l2), x)
+pub open spec fn off_area(ns: Seq<Node>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>) -> bool {
+    forall|q: Rho, x: u64| lit(q, but) && #[trigger] facts_ok(ns, q, fs) && !in_but(q, but, x) ==> #[trigger] like_at(lmem(ns, q, l1), lmem(ns, q, l2), x)
+}
+
+proof fn lemma_wrap_on(a: u64, j: int)
+    requires 0 <= j,
+    ensures wrap(wrap(a + 1) + j) == wrap(a + (j + 1)), wrap(a + 0) == a,
+{
 }
 
 proof fn lemma_dom_off(m: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
@@ -87,9 +95,10 @@ proof fn lemma_dom_off(m: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
     ensures put_bytes(m, a, n, v).dom().contains(x) == m.dom().contains(x),
     decreases n,
 {
+    hide(wrap);
     if n > 0 {
-        assert(wrap(a + 0) == a);
-        assert forall|j: int| 0 <= j < n - 1 implies x != #[trigger] wrap(wrap(a + 1) + j) by { assert(wrap(wrap(a + 1) + j) == wrap(a + (j + 1))); }
+        lemma_wrap_on(a, 0);
+        assert forall|j: int| 0 <= j < n - 1 implies x != #[trigger] wrap(wrap(a + 1) + j) by { lemma_wrap_on(a, j); }
         lemma_dom_off(m.insert(a, (v % 0x100) as u8), wrap(a + 1), (n - 1) as nat, v / 0x100, x);
     }
 }
@@ -132,12 +141,12 @@ proof fn lemma_area_keep(ns: Seq<Node>, q: Rho, l: Seq<Wr>, r: Seq<Wr>, w: Wr, x
 }
 
 /// One more write, dropped or not.
-proof fn lemma_area_step(ns: Seq<Node>, gs: Seq<Rg>, fs: Seq<Fact>, l: Seq<Wr>, r: Seq<Wr>, but: Option<u64>, w: Wr, drop: bool, c: u64)
-    requires off_area(ns, gs, fs, l, r, but), drop ==> in_area(ns, but, w, c),
-    ensures off_area(ns, gs, fs, l.push(w), if drop { r } else { r.push(w) }, but),
+proof fn lemma_area_step(ns: Seq<Node>, fs: Seq<Fact>, l: Seq<Wr>, r: Seq<Wr>, but: Option<u64>, w: Wr, drop: bool, c: u64)
+    requires off_area(ns, fs, l, r, but), drop ==> in_area(ns, but, w, c),
+    ensures off_area(ns, fs, l.push(w), if drop { r } else { r.push(w) }, but),
 {
     let r2 = if drop { r } else { r.push(w) };
-    assert forall|q: Rho, x: u64| lit(q, gs, but) && #[trigger] facts_ok(ns, q, fs) && !in_but(q, but, x) implies #[trigger] like_at(lmem(ns, q, l.push(w)), lmem(ns, q, r2), x) by {
+    assert forall|q: Rho, x: u64| lit(q, but) && #[trigger] facts_ok(ns, q, fs) && !in_but(q, but, x) implies #[trigger] like_at(lmem(ns, q, l.push(w)), lmem(ns, q, r2), x) by {
         assert(like_at(lmem(ns, q, l), lmem(ns, q, r), x)) by { reveal(off_area); }
         if drop { lemma_area_drop(ns, q, l, lmem(ns, q, r), but->Some_0, w, c, x); } else { lemma_area_keep(ns, q, l, r, w, x); }
     }
@@ -145,9 +154,9 @@ proof fn lemma_area_step(ns: Seq<Node>, gs: Seq<Rg>, fs: Seq<Fact>, l: Seq<Wr>, 
 }
 
 /// The machine's writes but those to the area.
-pub fn no_area(a: &mut Arena, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<Seq<Fact>>, log: &Vec<Wr>, but: Option<u64>) -> (r: Vec<Wr>)
+pub fn no_area(a: &mut Arena, Ghost(fs): Ghost<Seq<Fact>>, log: &Vec<Wr>, but: Option<u64>) -> (r: Vec<Wr>)
     requires old(a).wf(), log_in(old(a).ns@, log@),
-    ensures final(a).wf(), ext(*old(a), *final(a)), log_in(old(a).ns@, r@), off_area(old(a).ns@, gs, fs, log@, r@, but),
+    ensures final(a).wf(), ext(*old(a), *final(a)), log_in(old(a).ns@, r@), off_area(old(a).ns@, fs, log@, r@, but),
 {
     let ghost a0 = *a;
     let d = intern(a, Node::Var(V_GPR + 7));
@@ -156,7 +165,7 @@ pub fn no_area(a: &mut Arena, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<Seq<Fa
     proof { reveal(off_area); assert(log@.take(0) =~= r@); }
     while k < log.len()
         invariant
-            k <= log@.len(), a0 == *old(a), a.wf(), ext(a0, *a), a0.wf(), a.has(d), a.ns@[d as int] == Node::Var((V_GPR + 7) as usize), log_in(a0.ns@, log@), log_in(a0.ns@, r@), off_area(a0.ns@, gs, fs, log@.take(k as int), r@, but),
+            k <= log@.len(), a0 == *old(a), a.wf(), ext(a0, *a), a0.wf(), a.has(d), a.ns@[d as int] == Node::Var((V_GPR + 7) as usize), log_in(a0.ns@, log@), log_in(a0.ns@, r@), off_area(a0.ns@, fs, log@.take(k as int), r@, but),
         decreases log@.len() - k,
     {
         let w = log[k];
@@ -170,7 +179,7 @@ pub fn no_area(a: &mut Arena, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<Seq<Fa
                 assert forall|q: Rho| #[trigger] at_rdi(a0.ns@, q, w.at, cc) by { lemma_ext_val(a0, *a, q, w.at); assert(val(a.ns@, q, w.at) == wrap(val(a.ns@, q, d) + cc)); }
                 assert(in_area(a0.ns@, but, w, cc));
             }
-            lemma_area_step(a0.ns@, gs, fs, log@.take(k as int), r0, but, w, drop, cc);
+            lemma_area_step(a0.ns@, fs, log@.take(k as int), r0, but, w, drop, cc);
         }
         k += 1;
     }
@@ -219,13 +228,13 @@ fn same_list(a: &Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>) -> (r: bool)
 
 /// The `n` bytes at `at` are the same after both.
 #[verifier::opaque]
-pub open spec fn agree(ns: Seq<Node>, gs: Seq<Rg>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, at: usize, o: int, n: int) -> bool {
-    forall|q: Rho, j: int| lit(q, gs, but) && #[trigger] facts_ok(ns, q, fs) && o <= j < o + n ==> lmem(ns, q, l1)[#[trigger] wrap(val(ns, q, at) + j)] == lmem(ns, q, l2)[wrap(val(ns, q, at) + j)]
+pub open spec fn agree(ns: Seq<Node>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, at: usize, o: int, n: int) -> bool {
+    forall|q: Rho, j: int| lit(q, but) && #[trigger] facts_ok(ns, q, fs) && o <= j < o + n ==> lmem(ns, q, l1)[#[trigger] wrap(val(ns, q, at) + j)] == lmem(ns, q, l2)[wrap(val(ns, q, at) + j)]
 }
 
-proof fn lemma_split(ns: Seq<Node>, gs: Seq<Rg>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, at: usize, o: int, n: int, k: int)
-    requires agree(ns, gs, fs, l1, l2, but, at, o, k), agree(ns, gs, fs, l1, l2, but, at, o + k, n - k),
-    ensures agree(ns, gs, fs, l1, l2, but, at, o, n),
+proof fn lemma_split(ns: Seq<Node>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, at: usize, o: int, n: int, k: int)
+    requires agree(ns, fs, l1, l2, but, at, o, k), agree(ns, fs, l1, l2, but, at, o + k, n - k),
+    ensures agree(ns, fs, l1, l2, but, at, o, n),
 {
     reveal(agree);
 }
@@ -256,32 +265,32 @@ proof fn lemma_wrap_off(at: u64, o: u64, k: int)
 
 /// `x` is what the `n` bytes at `p` are after `log`.
 #[verifier::opaque]
-pub open spec fn reads(n0: Seq<Node>, gs: Seq<Rg>, fs: Seq<Fact>, log: Seq<Wr>, p: usize, n: u8, n1: Seq<Node>, x: usize) -> bool {
-    forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(n0, q, p)] pin(q, lay, s0) && q.gs == gs && facts_ok(n0, q, fs) ==> le_bytes(lmem(n0, q, log), val(n0, q, p), n as nat) == val(n1, q, x)
+pub open spec fn reads(n0: Seq<Node>, fs: Seq<Fact>, log: Seq<Wr>, p: usize, n: u8, n1: Seq<Node>, x: usize) -> bool {
+    forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(n0, q, p)] pin(q, lay, s0) && no_x(q.gs) && facts_ok(n0, q, fs) ==> le_bytes(lmem(n0, q, log), val(n0, q, p), n as nat) == val(n1, q, x)
 }
 
-pub fn read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
+pub fn read(a: &mut Arena, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(at), facts_in(old(a).ns@, fs@), n_ok(n), log_in(old(a).ns@, log@),
-    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(t) ==> final(a).has(t) && reads(old(a).ns@, gs@, fs@, log@, at, n, final(a).ns@, t),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(t) ==> final(a).has(t) && reads(old(a).ns@, fs@, log@, at, n, final(a).ns@, t),
 {
-    let r = log_read(a, gs, fs, log, at, n);
+    let r = crate::ef_bare::log_bare(a, fs, log, at, n);
     proof { reveal(reads); }
     r
 }
 
-proof fn lemma_read(a0: Arena, a1: Arena, a2: Arena, a3: Arena, gs: Seq<Rg>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, at: usize, o: u64, n: u8, p: usize, x: usize, y: usize)
+proof fn lemma_read(a0: Arena, a1: Arena, a2: Arena, a3: Arena, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, at: usize, o: u64, n: u8, p: usize, x: usize, y: usize)
     requires
         ext(a0, a1), ext(a1, a2), ext(a2, a3), n_ok(n), at < a0.ns@.len(), p < a1.ns@.len(), x < a2.ns@.len(), facts_in(a0.ns@, fs), log_in(a0.ns@, l1), log_in(a0.ns@, l2),
-        forall|q: Rho| #[trigger] val(a1.ns@, q, p) == wrap(val(a0.ns@, q, at) + o), reads(a1.ns@, gs, fs, l1, p, n, a2.ns@, x), reads(a2.ns@, gs, fs, l2, p, n, a3.ns@, y),
+        forall|q: Rho| #[trigger] val(a1.ns@, q, p) == wrap(val(a0.ns@, q, at) + o), reads(a1.ns@, fs, l1, p, n, a2.ns@, x), reads(a2.ns@, fs, l2, p, n, a3.ns@, y),
         forall|q: Rho| #[trigger] facts_ok(a3.ns@, q, fs) ==> val(a3.ns@, q, x) == val(a3.ns@, q, y),
-    ensures agree(a0.ns@, gs, fs, l1, l2, but, at, o as int, n as int),
+    ensures agree(a0.ns@, fs, l1, l2, but, at, o as int, n as int),
 {
     lemma_ext_trans(a0, a1, a2);
     lemma_ext_trans(a0, a2, a3);
     crate::tv_cut::lemma_facts_ext(a0, a1, fs);
     crate::tv_cut::lemma_facts_ext(a0, a2, fs);
     crate::tv_cut::lemma_facts_ext(a0, a3, fs);
-    assert forall|q: Rho, j: int| lit(q, gs, but) && #[trigger] facts_ok(a0.ns@, q, fs) && o <= j < o + n implies lmem(a0.ns@, q, l1)[#[trigger] wrap(val(a0.ns@, q, at) + j)] == lmem(a0.ns@, q, l2)[wrap(val(a0.ns@, q, at) + j)] by {
+    assert forall|q: Rho, j: int| lit(q, but) && #[trigger] facts_ok(a0.ns@, q, fs) && o <= j < o + n implies lmem(a0.ns@, q, l1)[#[trigger] wrap(val(a0.ns@, q, at) + j)] == lmem(a0.ns@, q, l2)[wrap(val(a0.ns@, q, at) + j)] by {
         let (lay, s0) = choose|lay: Layout, s0: MState| #[trigger] pin(q, lay, s0);
         lemma_lmem_ext(a0, a1, q, l1);
         lemma_lmem_ext(a0, a2, q, l2);
@@ -297,53 +306,53 @@ proof fn lemma_read(a0: Arena, a1: Arena, a2: Arena, a3: Arena, gs: Seq<Rg>, fs:
 }
 
 /// Reads the `n` bytes at `o` from `at` from both, and where that says nothing each half.
-fn agree_x(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>, Ghost(but): Ghost<Option<u64>>, at: usize, o: u64, n: u8) -> (r: bool)
+fn agree_x(a: &mut Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>, Ghost(but): Ghost<Option<u64>>, at: usize, o: u64, n: u8) -> (r: bool)
     requires old(a).wf(), old(a).has(at), facts_in(old(a).ns@, fs@), n_ok(n), o + n <= 8, log_in(old(a).ns@, l1@), log_in(old(a).ns@, l2@),
-    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> agree(old(a).ns@, gs@, fs@, l1@, l2@, but, at, o as int, n as int),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> agree(old(a).ns@, fs@, l1@, l2@, but, at, o as int, n as int),
     decreases n,
 {
     let ghost a0 = *a;
     let p = offset(a, at, o);
     let ghost a1 = *a;
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), l1@); lemma_lmem_ext(a0, a1, rho0(), l2@); }
-    let x = read(a, gs, fs, l1, p, n);
+    let x = read(a, fs, l1, p, n);
     let ghost a2 = *a;
     proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); crate::tv_cut::lemma_facts_ext(a0, a2, fs@); lemma_lmem_ext(a0, a2, rho0(), l2@); }
-    let y = read(a, gs, fs, l2, p, n);
+    let y = read(a, fs, l2, p, n);
     let ghost a3 = *a;
     proof { lemma_ext_trans(a0, a2, a3); crate::tv_cut::lemma_facts_ext(a0, a3, fs@); }
     if let (Some(x), Some(y)) = (x, y) {
         proof { lemma_ext(a2, a3); }
         if one_val(a, fs, x, y) {
-            proof { lemma_read(a0, a1, a2, a3, gs@, fs@, l1@, l2@, but, at, o, n, p, x, y); }
+            proof { lemma_read(a0, a1, a2, a3, fs@, l1@, l2@, but, at, o, n, p, x, y); }
             return true;
         }
     }
     if n == 1 { return false; }
     let h = n / 2;
     proof { lemma_ext(a0, a3); lemma_lmem_ext(a0, a3, rho0(), l1@); lemma_lmem_ext(a0, a3, rho0(), l2@); }
-    if !agree_x(a, gs, fs, l1, l2, Ghost(but), at, o, h) { proof { lemma_ext_trans(a0, a3, *a); } return false; }
+    if !agree_x(a, fs, l1, l2, Ghost(but), at, o, h) { proof { lemma_ext_trans(a0, a3, *a); } return false; }
     let ghost a4 = *a;
     proof { lemma_ext_trans(a0, a3, a4); lemma_ext(a0, a4); crate::tv_cut::lemma_facts_ext(a0, a4, fs@); lemma_lmem_ext(a0, a4, rho0(), l1@); lemma_lmem_ext(a0, a4, rho0(), l2@); }
-    let r = agree_x(a, gs, fs, l1, l2, Ghost(but), at, o + h as u64, h);
+    let r = agree_x(a, fs, l1, l2, Ghost(but), at, o + h as u64, h);
     proof {
         lemma_ext_trans(a0, a4, *a);
         if r {
-            lemma_agree_back(a0, a3, gs@, fs@, l1@, l2@, but, at, o as int, h as int);
-            lemma_agree_back(a0, a4, gs@, fs@, l1@, l2@, but, at, o + h, h as int);
-            lemma_split(a0.ns@, gs@, fs@, l1@, l2@, but, at, o as int, n as int, h as int);
+            lemma_agree_back(a0, a3, fs@, l1@, l2@, but, at, o as int, h as int);
+            lemma_agree_back(a0, a4, fs@, l1@, l2@, but, at, o + h, h as int);
+            lemma_split(a0.ns@, fs@, l1@, l2@, but, at, o as int, n as int, h as int);
         }
     }
     r
 }
 
-proof fn lemma_agree_back(a: Arena, b: Arena, gs: Seq<Rg>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, at: usize, o: int, n: int)
-    requires ext(a, b), a.has(at), facts_in(a.ns@, fs), log_in(a.ns@, l1), log_in(a.ns@, l2), agree(b.ns@, gs, fs, l1, l2, but, at, o, n),
-    ensures agree(a.ns@, gs, fs, l1, l2, but, at, o, n),
+proof fn lemma_agree_back(a: Arena, b: Arena, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, at: usize, o: int, n: int)
+    requires ext(a, b), a.has(at), facts_in(a.ns@, fs), log_in(a.ns@, l1), log_in(a.ns@, l2), agree(b.ns@, fs, l1, l2, but, at, o, n),
+    ensures agree(a.ns@, fs, l1, l2, but, at, o, n),
 {
     reveal(agree);
     crate::tv_cut::lemma_facts_ext(a, b, fs);
-    assert forall|q: Rho, j: int| lit(q, gs, but) && #[trigger] facts_ok(a.ns@, q, fs) && o <= j < o + n implies lmem(a.ns@, q, l1)[#[trigger] wrap(val(a.ns@, q, at) + j)] == lmem(a.ns@, q, l2)[wrap(val(a.ns@, q, at) + j)] by {
+    assert forall|q: Rho, j: int| lit(q, but) && #[trigger] facts_ok(a.ns@, q, fs) && o <= j < o + n implies lmem(a.ns@, q, l1)[#[trigger] wrap(val(a.ns@, q, at) + j)] == lmem(a.ns@, q, l2)[wrap(val(a.ns@, q, at) + j)] by {
         lemma_lmem_ext(a, b, q, l1);
         lemma_lmem_ext(a, b, q, l2);
         lemma_ext_val(a, b, q, at);
@@ -352,71 +361,71 @@ proof fn lemma_agree_back(a: Arena, b: Arena, gs: Seq<Rg>, fs: Seq<Fact>, l1: Se
     }
 }
 
-pub open spec fn all_agree(ns: Seq<Node>, gs: Seq<Rg>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, ws: Seq<Wr>, k: int) -> bool {
-    forall|i: int| 0 <= i < k ==> agree(ns, gs, fs, l1, l2, but, (#[trigger] ws[i]).at, 0, ws[i].n as int)
+pub open spec fn all_agree(ns: Seq<Node>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, ws: Seq<Wr>, k: int) -> bool {
+    forall|i: int| 0 <= i < k ==> agree(ns, fs, l1, l2, but, (#[trigger] ws[i]).at, 0, ws[i].n as int)
 }
 
 /// Every place that a write of `ws` meets.
-fn each(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>, Ghost(but): Ghost<Option<u64>>, ws: &Vec<Wr>) -> (r: bool)
+fn each(a: &mut Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>, Ghost(but): Ghost<Option<u64>>, ws: &Vec<Wr>) -> (r: bool)
     requires old(a).wf(), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, l1@), log_in(old(a).ns@, l2@), log_in(old(a).ns@, ws@),
-    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> all_agree(old(a).ns@, gs@, fs@, l1@, l2@, but, ws@, ws@.len() as int),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> all_agree(old(a).ns@, fs@, l1@, l2@, but, ws@, ws@.len() as int),
 {
     let ghost a0 = *a;
     let mut k: usize = 0;
     while k < ws.len()
         invariant
             k <= ws@.len(), a0 == *old(a), a.wf(), a0.wf(), ext(a0, *a), facts_in(a0.ns@, fs@), log_in(a0.ns@, l1@), log_in(a0.ns@, l2@), log_in(a0.ns@, ws@),
-            all_agree(a0.ns@, gs@, fs@, l1@, l2@, but, ws@, k as int),
+            all_agree(a0.ns@, fs@, l1@, l2@, but, ws@, k as int),
         decreases ws@.len() - k,
     {
         let ghost a1 = *a;
         proof { assert(wr_in(a0.ns@, ws@[k as int])); crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), l1@); lemma_lmem_ext(a0, a1, rho0(), l2@); }
-        let ok = agree_x(a, gs, fs, l1, l2, Ghost(but), ws[k].at, 0, ws[k].n);
+        let ok = agree_x(a, fs, l1, l2, Ghost(but), ws[k].at, 0, ws[k].n);
         proof { lemma_ext_trans(a0, a1, *a); }
         if !ok { return false; }
-        proof { lemma_agree_back(a0, a1, gs@, fs@, l1@, l2@, but, ws@[k as int].at, 0, ws@[k as int].n as int); }
+        proof { lemma_agree_back(a0, a1, fs@, l1@, l2@, but, ws@[k as int].at, 0, ws@[k as int].n as int); }
         k += 1;
     }
     true
 }
 
-proof fn lemma_all(ns: Seq<Node>, gs: Seq<Rg>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, q: Rho, x: u64)
-    requires all_agree(ns, gs, fs, l1, l2, but, l1, l1.len() as int), all_agree(ns, gs, fs, l1, l2, but, l2, l2.len() as int), lit(q, gs, but), facts_ok(ns, q, fs),
+proof fn lemma_all(ns: Seq<Node>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, q: Rho, x: u64)
+    requires all_agree(ns, fs, l1, l2, but, l1, l1.len() as int), all_agree(ns, fs, l1, l2, but, l2, l2.len() as int), lit(q, but), facts_ok(ns, q, fs),
     ensures lmem(ns, q, l1)[x] == lmem(ns, q, l2)[x],
 {
     reveal(agree);
     if exists|k: int| 0 <= k < l1.len() && hits(ns, q, #[trigger] l1[k], x) {
         let k = choose|k: int| 0 <= k < l1.len() && hits(ns, q, #[trigger] l1[k], x);
-        assert(agree(ns, gs, fs, l1, l2, but, l1[k].at, 0, l1[k].n as int));
+        assert(agree(ns, fs, l1, l2, but, l1[k].at, 0, l1[k].n as int));
     } else if exists|k: int| 0 <= k < l2.len() && hits(ns, q, #[trigger] l2[k], x) {
         let k = choose|k: int| 0 <= k < l2.len() && hits(ns, q, #[trigger] l2[k], x);
-        assert(agree(ns, gs, fs, l1, l2, but, l2[k].at, 0, l2[k].n as int));
+        assert(agree(ns, fs, l1, l2, but, l2[k].at, 0, l2[k].n as int));
     } else { lemma_unhit(ns, q, l1, x); lemma_unhit(ns, q, l2, x); }
 }
 
 /// The comparison of the rest gives that of the logs.
 proof fn lemma_logs(a0: Arena, a1: Arena, a2: Arena, fs: Seq<Fact>, m: Seq<Wr>, l1: Seq<Wr>, st: Seq<Wr>, but: Option<u64>)
     requires
-        ext(a0, a1), ext(a1, a2), log_in(a0.ns@, l1), log_in(a0.ns@, st), facts_in(a0.ns@, fs), off_area(a0.ns@, seq![], fs, m, l1, but),
-        all_agree(a1.ns@, seq![], fs, l1, st, but, l1, l1.len() as int), all_agree(a2.ns@, seq![], fs, l1, st, but, st, st.len() as int),
-    ensures forall|q: Rho| lit(q, seq![], but) && #[trigger] facts_ok(a0.ns@, q, fs) ==> logs(a0.ns@, q, m, st, but),
+        ext(a0, a1), ext(a1, a2), log_in(a0.ns@, l1), log_in(a0.ns@, st), facts_in(a0.ns@, fs), off_area(a0.ns@, fs, m, l1, but),
+        all_agree(a1.ns@, fs, l1, st, but, l1, l1.len() as int), all_agree(a2.ns@, fs, l1, st, but, st, st.len() as int),
+    ensures forall|q: Rho| lit(q, but) && #[trigger] facts_ok(a0.ns@, q, fs) ==> logs(a0.ns@, q, m, st, but),
 {
-    assert forall|q: Rho| lit(q, seq![], but) && #[trigger] facts_ok(a0.ns@, q, fs) implies logs(a0.ns@, q, m, st, but) by {
+    assert forall|q: Rho| lit(q, but) && #[trigger] facts_ok(a0.ns@, q, fs) implies logs(a0.ns@, q, m, st, but) by {
         assert forall|x: u64| !in_but(q, but, x) implies #[trigger] lmem(a0.ns@, q, m)[x] == lmem(a0.ns@, q, st)[x] by {
             assert(like_at(lmem(a0.ns@, q, m), lmem(a0.ns@, q, l1), x)) by { reveal(off_area); }
-            lemma_all_at(a0, a1, a2, seq![], fs, l1, st, but, q, x);
+            lemma_all_at(a0, a1, a2, fs, l1, st, but, q, x);
         }
     }
 }
 
 proof fn lemma_logs_list(a0: Arena, a1: Arena, fs: Seq<Fact>, m: Seq<Wr>, l1: Seq<Wr>, st: Seq<Wr>, but: Option<u64>)
     requires
-        ext(a0, a1), log_in(a0.ns@, l1), log_in(a0.ns@, st), facts_in(a0.ns@, fs), off_area(a0.ns@, seq![], fs, m, l1, but),
+        ext(a0, a1), log_in(a0.ns@, l1), log_in(a0.ns@, st), facts_in(a0.ns@, fs), off_area(a0.ns@, fs, m, l1, but),
         forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, fs) ==> lmem(a1.ns@, q, l1) == lmem(a1.ns@, q, st),
-    ensures forall|q: Rho| lit(q, seq![], but) && #[trigger] facts_ok(a0.ns@, q, fs) ==> logs(a0.ns@, q, m, st, but),
+    ensures forall|q: Rho| lit(q, but) && #[trigger] facts_ok(a0.ns@, q, fs) ==> logs(a0.ns@, q, m, st, but),
 {
     crate::tv_cut::lemma_facts_ext(a0, a1, fs);
-    assert forall|q: Rho| lit(q, seq![], but) && #[trigger] facts_ok(a0.ns@, q, fs) implies logs(a0.ns@, q, m, st, but) by {
+    assert forall|q: Rho| lit(q, but) && #[trigger] facts_ok(a0.ns@, q, fs) implies logs(a0.ns@, q, m, st, but) by {
         assert(facts_ok(a1.ns@, q, fs));
         lemma_lmem_ext(a0, a1, q, l1);
         lemma_lmem_ext(a0, a1, q, st);
@@ -429,22 +438,21 @@ proof fn lemma_logs_list(a0: Arena, a1: Arena, fs: Seq<Fact>, m: Seq<Wr>, l1: Se
 /// **The machine's writes leave what MIR's leave**, but in the area.
 pub fn logs_same(a: &mut Arena, fs: &Vec<Fact>, m: &Vec<Wr>, st: &Vec<Wr>, but: Option<u64>) -> (r: bool)
     requires old(a).wf(), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, m@), log_in(old(a).ns@, st@),
-    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> forall|q: Rho| lit(q, seq![], but) && #[trigger] facts_ok(old(a).ns@, q, fs@) ==> logs(old(a).ns@, q, m@, st@, but),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> forall|q: Rho| lit(q, but) && #[trigger] facts_ok(old(a).ns@, q, fs@) ==> logs(old(a).ns@, q, m@, st@, but),
 {
     let ghost a0 = *a;
-    let gs: Vec<Rg> = Vec::new();
-    proof { assert(gs@ =~= seq![]); }
-    let l1 = no_area(a, Ghost(gs@), Ghost(fs@), m, but);
+    proof { }
+    let l1 = no_area(a, Ghost(fs@), m, but);
     let ghost a1 = *a;
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), l1@); lemma_lmem_ext(a0, a1, rho0(), st@); }
     if same_list(a, fs, &l1, st) {
         proof { lemma_logs_list(a0, a1, fs@, m@, l1@, st@, but); }
         return true;
     }
-    if !each(a, &gs, fs, &l1, st, Ghost(but), &l1) { proof { lemma_ext_trans(a0, a1, *a); } return false; }
+    if !each(a, fs, &l1, st, Ghost(but), &l1) { proof { lemma_ext_trans(a0, a1, *a); } return false; }
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); crate::tv_cut::lemma_facts_ext(a0, a2, fs@); lemma_lmem_ext(a0, a2, rho0(), l1@); lemma_lmem_ext(a0, a2, rho0(), st@); }
-    let r = each(a, &gs, fs, &l1, st, Ghost(but), st);
+    let r = each(a, fs, &l1, st, Ghost(but), st);
     proof {
         lemma_ext_trans(a0, a2, *a);
         if r { lemma_logs(a0, a1, a2, fs@, m@, l1@, st@, but); }
@@ -452,16 +460,16 @@ pub fn logs_same(a: &mut Arena, fs: &Vec<Fact>, m: &Vec<Wr>, st: &Vec<Wr>, but: 
     r
 }
 
-proof fn lemma_all_at(a0: Arena, a1: Arena, a2: Arena, gs: Seq<Rg>, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, q: Rho, x: u64)
+proof fn lemma_all_at(a0: Arena, a1: Arena, a2: Arena, fs: Seq<Fact>, l1: Seq<Wr>, l2: Seq<Wr>, but: Option<u64>, q: Rho, x: u64)
     requires
-        ext(a0, a1), ext(a1, a2), log_in(a0.ns@, l1), log_in(a0.ns@, l2), facts_in(a0.ns@, fs), all_agree(a1.ns@, gs, fs, l1, l2, but, l1, l1.len() as int), all_agree(a2.ns@, gs, fs, l1, l2, but, l2, l2.len() as int),
-        lit(q, gs, but), facts_ok(a0.ns@, q, fs),
+        ext(a0, a1), ext(a1, a2), log_in(a0.ns@, l1), log_in(a0.ns@, l2), facts_in(a0.ns@, fs), all_agree(a1.ns@, fs, l1, l2, but, l1, l1.len() as int), all_agree(a2.ns@, fs, l1, l2, but, l2, l2.len() as int),
+        lit(q, but), facts_ok(a0.ns@, q, fs),
     ensures lmem(a0.ns@, q, l1)[x] == lmem(a0.ns@, q, l2)[x],
 {
     lemma_ext_trans(a0, a1, a2);
-    assert forall|i: int| 0 <= i < l1.len() implies agree(a0.ns@, gs, fs, l1, l2, but, (#[trigger] l1[i]).at, 0, l1[i].n as int) by { assert(wr_in(a0.ns@, l1[i])); lemma_agree_back(a0, a1, gs, fs, l1, l2, but, l1[i].at, 0, l1[i].n as int); }
-    assert forall|i: int| 0 <= i < l2.len() implies agree(a0.ns@, gs, fs, l1, l2, but, (#[trigger] l2[i]).at, 0, l2[i].n as int) by { assert(wr_in(a0.ns@, l2[i])); lemma_agree_back(a0, a2, gs, fs, l1, l2, but, l2[i].at, 0, l2[i].n as int); }
-    lemma_all(a0.ns@, gs, fs, l1, l2, but, q, x);
+    assert forall|i: int| 0 <= i < l1.len() implies agree(a0.ns@, fs, l1, l2, but, (#[trigger] l1[i]).at, 0, l1[i].n as int) by { assert(wr_in(a0.ns@, l1[i])); lemma_agree_back(a0, a1, fs, l1, l2, but, l1[i].at, 0, l1[i].n as int); }
+    assert forall|i: int| 0 <= i < l2.len() implies agree(a0.ns@, fs, l1, l2, but, (#[trigger] l2[i]).at, 0, l2[i].n as int) by { assert(wr_in(a0.ns@, l2[i])); lemma_agree_back(a0, a2, fs, l1, l2, but, l2[i].at, 0, l2[i].n as int); }
+    lemma_all(a0.ns@, fs, l1, l2, but, q, x);
 }
 
 } // verus!

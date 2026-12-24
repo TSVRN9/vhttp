@@ -75,9 +75,8 @@ pub proof fn lemma_vars_at(ns: Seq<Node>, q: Rho, bs: Seq<usize>, ids: Seq<usize
 
 pub proof fn lemma_lit(u: Fun, q: Rho)
     requires sane(u, q),
-    ensures lit(q, seq![], but(u)),
+    ensures lit(q, but(u)),
 {
-    assert(q.gs =~= seq![]);
     let (lay, s0) = choose|lay: Layout, s0: MState| #[trigger] pin(q, lay, s0);
     assert(pin(q, lay, s0));
 }
@@ -117,7 +116,7 @@ proof fn lemma_joins(t: Tab, c: Stop, a0: Arena, a1: Arena, bs: Seq<usize>, fs: 
         forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs) ==> m_same(c.a.ns@, sq(a0.ns@, q, bs + ids), c.m, a0.ns@, q, m),
         forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs) ==> st_same(c.a.ns@, sq(a0.ns@, q, bs + ids), c.st, a0.ns@, q, st, ps),
         forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs) ==> facts_ok(c.a.ns@, sq(a0.ns@, q, bs + ids), c.facts@),
-        forall|q: Rho| lit(q, seq![], but(t.funs[c.f as int])) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(t.funs[c.f as int])),
+        forall|q: Rho| lit(q, but(t.funs[c.f as int])) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(t.funs[c.f as int])),
     ensures joins(t, c, a0.ns@, fs, m, st, ids, ps),
 {
     let u = t.funs[c.f as int];

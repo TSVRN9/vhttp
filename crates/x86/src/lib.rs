@@ -74,6 +74,7 @@ pub mod ef_assign;
 pub mod ef_after;
 pub mod ef_arrive;
 pub mod ef_back;
+pub mod ef_bare;
 pub mod ef_begin;
 pub mod ef_block;
 pub mod ef_branch;

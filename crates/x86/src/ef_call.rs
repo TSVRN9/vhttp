@@ -131,7 +131,7 @@ pub open spec fn b_in(t: Tab, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: V
         z: fix_of(t, b, s.to as int), lay, s0: p.s, low: p.c.stk.take(lo as int), mem0: v.mem, l0: v.l, rest: ISet::new(|k: nat| b.rest.contains(k) || a.ob.contains(k)),
         since: a.len, lent: ISet::new(|x: u64| lent(t, a, x)), sees: u2.sees, back: back_of(p.c.stk, lo), ..b
     };
-    Bk { q: Rho { vars: entry_vars(ns, b.q, m, lay.ret, x.ids2@), mem: p.s.mem, may: may_next(b1, u2.hs@, v), ..b.q }, ..b1 }
+    Bk { q: Rho { vars: entry_vars(ns, b.q, m, lay.ret, x.ids2@), mem: p.s.mem, may: may_next(b1, u2.hs@, v), gs: u2.g.gs@, ..b.q }, ..b1 }
 }
 
 /// Everything known at the end of the piece.
@@ -657,7 +657,7 @@ proof fn lemma_put_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, m
     requires enters_x(t, we, c, x, ns, m, st, b, v, p), mac_ok(w, t.funs[t.sites[x.t as int].f as int].g, ns, m, b, p),
     ensures ({
         let b2 = b_in(t, x, ns, m, st, b, v, p);
-        put(t.funs[c.f as int].g, b2.q, b2.z, b2.lay, p.s) && pinv(b2.q, b2.lay, p.s) && b2.q.gs.len() == 0
+        put(t.funs[c.f as int].g, b2.q, b2.z, b2.lay, p.s) && pinv(b2.q, b2.lay, p.s) && b2.q.gs == t.funs[c.f as int].g.gs@
     }),
 {
     let b2 = b_in(t, x, ns, m, st, b, v, p);
@@ -680,6 +680,8 @@ proof fn lemma_mac_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, m
     let b2 = b_in(t, x, ns, m, st, b, v, p);
     let (lay, ca, r2) = (b2.lay, c.a.ns@, q_of(b2.q.vars));
     lemma_put_in(t, we, w, c, x, ns, m, st, b, v, p);
+    crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
+    crate::ef_cut::lemma_at_hand(t, we, c.f as int, lay, p.s);
     lemma_stack_in(t, we, c, x, ns, m, st, b, v, p);
     assert forall|i: usize| #[trigger] val(ca, b2.q, i) == val(ca, r2, i) by { lemma_plain(ca, b2.q, r2, i); }
     assert forall|i: int| 0 <= i < 16 implies p.s.gpr[i] == val(ca, b2.q, #[trigger] c.m.g@[i]) by { assert(p.s.gpr[i] == val(ns, b.q, m.g@[i])); }

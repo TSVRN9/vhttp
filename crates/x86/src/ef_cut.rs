@@ -45,6 +45,10 @@ use ctmir::sem_eff::target;
 use ctmir::sem_eff::{EFr, Mem, Pl, AB, PV};
 #[cfg(verus_keep_ghost)]
 use heap::model::theorem_disjoint;
+#[cfg(verus_keep_ghost)]
+use crate::ef_bare::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_rom::all_rom;
 use vstd::prelude::*;
 
 verus! {
@@ -83,7 +87,7 @@ pub open spec fn deep(we: We, b: Bk) -> bool {
 
 /// The function's entry in the table is right in itself.
 pub open spec fn fun_ok(u: Fun) -> bool {
-    &&& u.g.gs@.len() == 0 && u.g.up == 0 && u.g.stk <= u.need && (u.area is None ==> !u.sees)
+    &&& no_x(u.g.gs@) && u.g.up == 0 && u.g.stk <= u.need && (u.area is None ==> !u.sees)
     &&& forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).n <= u.hs@[j].off <= u.g.stk
 }
 
@@ -110,6 +114,19 @@ pub proof fn lemma_below(t: Tab, we: We, acts: Seq<Act>)
     assert forall|i: int| 0 <= i < acts.len() implies (#[trigger] acts[i]).lay.rsp + 8 <= we.top && forall|x: u64| #[trigger] acts[i].given.contains(x) ==> acts[i].lay.rsp + 8 <= x < we.top by { assert(stood(t, we, acts, i)); }
 }
 
+/// The regions of each function are words of the image.
+#[verifier::opaque]
+pub open spec fn all_words(t: Tab, we: We) -> bool { forall|f: int| 0 <= f < t.funs.len() ==> all_rom(we.img, (#[trigger] t.funs[f]).g.gs@, 0) }
+
+/// So they are in place wherever the image is.
+pub proof fn lemma_at_hand(t: Tab, we: We, f: int, lay: Layout, s: MState)
+    requires all_words(t, we), 0 <= f < t.funs.len(), loaded(we.img, lay.base, s),
+    ensures rgs_ok(t.funs[f].g.gs@, lay, s), no_x(t.funs[f].g.gs@),
+{
+    reveal(all_words);
+    lemma_words(we.img, t.funs[f].g.gs@, lay, s);
+}
+
 /// What of the beginning concerns no activation below.
 pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
@@ -118,7 +135,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.base == we.base && b.l0.heap == we.heap && lone_below(b.mem0, b.f)
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
-    &&& may_has(b, u.hs@) && b.q.gs.len() == 0
+    &&& may_has(b, u.hs@) && b.q.gs == u.g.gs@ && all_words(t, we)
     &&& mem_rep(b.kn, b.mem0, b.l0, b.s0) && anchored(we.kn, b.mem0, we.glob)
     &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b.s0, b.kn.recs, x as int) && !areas(b.s0, b.kn.recs, x as int)
 }
@@ -259,9 +276,9 @@ pub open spec fn logs(ns: Seq<Node>, q: Rho, m: Seq<Wr>, st: Seq<Wr>, but: Optio
 /// The valuation of the variables at the cut.
 pub open spec fn vars_at(ns: Seq<Node>, q: Rho, ids: Seq<usize>) -> Rho { q_of(next_vars(ns, q, ids)) }
 
-/// A valuation that a piece in the code of `u` may have: that of a machine state (`pin`), without regions, and an area lent that does not wrap.
+/// A valuation that a piece in the code of `u` may have: that of a machine state (`pin`), whose regions are those of the function, and an area lent that does not wrap.
 pub open spec fn sane(u: Fun, q: Rho) -> bool {
-    q.vars.len() >= V_CUT && q.gs.len() == 0 && (exists|lay: Layout, s0: MState| #[trigger] pin(q, lay, s0)) && (u.area matches Some(n) ==> q.vars[V_GPR + 7] + n <= u64::MAX)
+    q.vars.len() >= V_CUT && q.gs == u.g.gs@ && no_x(q.gs) && (exists|lay: Layout, s0: MState| #[trigger] pin(q, lay, s0)) && (u.area matches Some(n) ==> q.vars[V_GPR + 7] + n <= u64::MAX)
 }
 
 pub proof fn lemma_sane(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
@@ -341,6 +358,9 @@ proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     let q3 = vars_at(ns, b.q, ids);
     lemma_may_less(b, hs, v);
     lemma_code(b.q.gs, b.q.may, b.z, b.lay, b.s0, p.s);
+    crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
+    lemma_at_hand(t, we, c.f as int, b.lay, b2.s0);
+    lemma_no_x(b.q.gs, b.s0);
     assert forall|i: usize| #[trigger] val(cs, b2.q, i) == val(cs, q3, i) by { lemma_plain(cs, b2.q, q3, i); }
     assert(le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret) by {
         assert forall|k: int| 0 <= k < 8 implies p.s.mem[#[trigger] wrap(b.lay.rsp + k)] == b.s0.mem[wrap(b.lay.rsp + k)] by { let x = wrap(b.lay.rsp + k); assert(x == b.lay.rsp + k); }
@@ -444,6 +464,8 @@ pub proof fn lemma_wrote(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: 
     ensures wrote(b, p.s.mem), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
 {
     reveal(begun);
+    lemma_at_hand(t, we, f as int, b.lay, b.s0);
+    lemma_no_x(b.q.gs, b.s0);
     assert forall|k: int| 0 <= k < 8 implies p.s.mem[#[trigger] wrap(b.lay.rsp + k)] == b.s0.mem[wrap(b.lay.rsp + k)] by { let x = wrap(b.lay.rsp + k); assert(x == b.lay.rsp + k); }
     lemma_le_same(p.s.mem, b.s0.mem, b.lay.rsp, 8);
 }
@@ -592,6 +614,7 @@ pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     let hs = t.funs[f as int].hs@;
     lemma_mac_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     lemma_foot_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    lemma_at_hand(t, we, f as int, b2.lay, b2.s0);
     lemma_pinned(w, t.funs[c.f as int].g, c.a.ns@, c.m, b2, p);
     lemma_mir_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     assert(c.f < t.funs.len() && ids.len() == c.nv) by { reveal(joins); }

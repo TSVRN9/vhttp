@@ -117,9 +117,11 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     let stk = frame(&dis(&bytes(img, s.at, s.size), s.at));
     // an instruction is decoded from the fifteen bytes at it
     let code = bytes(img, s.at, s.size + 15);
+    let mut gs = vec![];
+    x86::tv_rom::roms(img, &code, s.at, &mut gs);
     let ret = travel(c, b.locals[0].ty).ok_or("result")?;
     let z = x_szal(c, b.locals[0].ty).ok_or("result")?.0;
-    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs: vec![], stops: vec![] }, hs: vec![], need: stk, area: None, sees: false, never: false, res: vec![] };
+    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, area: None, sees: false, never: false, res: vec![] };
     let mut r = 0;
     match ret {
         Some(rs) => { let v: Vec<(Bit, Rl)> = rs.iter().enumerate().flat_map(|(k, bs)| bs.iter().map(move |b| (*b, Rl::Reg { d: k == 1, s: if bs.len() > 1 { (b.off % 8) as u8 } else { 0 } }))).collect(); u.res = parts(z, &v); }
