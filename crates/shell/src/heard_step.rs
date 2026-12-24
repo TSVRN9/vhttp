@@ -348,7 +348,7 @@ proof fn lemma_in_push(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, x: Act, at: int)
 {
     reveal(acts_in);
     let (b, c) = (a0 + ys, (a0 + ys).push(x));
-    assert forall|k: int| a0.len() <= k < b.len() implies ((#[trigger] c[k]) matches Act::Opened { at: z, .. } ==> z == at) by {
+    assert forall|k: int| a0.len() <= k < b.len() implies !((#[trigger] c[k]) is Tick) && (c[k] matches Act::Opened { at: z, .. } ==> z == at) by {
         assert(c[k] == ys[k - a0.len()]);
     }
     assert forall|i: int| 0 <= i < c.len() implies match #[trigger] c[i] {
@@ -362,13 +362,13 @@ proof fn lemma_in_push(h: Seq<Ev>, a0: Seq<Act>, ys: Seq<Act>, x: Act, at: int)
             match b[i] {
                 Act::Opened { at, seen, .. } => {
                     assert(since_ok(h, b, i, at, seen));
-                    assert forall|k: int| seen <= k < i implies ((#[trigger] c[k]) matches Act::Opened { at: z, .. } ==> z == at) by {
+                    assert forall|k: int| seen <= k < i implies !((#[trigger] c[k]) is Tick) && (c[k] matches Act::Opened { at: z, .. } ==> z == at) by {
                         assert(c[k] == b[k]);
                     }
                 },
                 Act::Refused { at, seen, .. } => {
                     assert(since_ok(h, b, i, at, seen));
-                    assert forall|k: int| seen <= k < i implies ((#[trigger] c[k]) matches Act::Opened { at: z, .. } ==> z == at) by {
+                    assert forall|k: int| seen <= k < i implies !((#[trigger] c[k]) is Tick) && (c[k] matches Act::Opened { at: z, .. } ==> z == at) by {
                         assert(c[k] == b[k]);
                     }
                 },
