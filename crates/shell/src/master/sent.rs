@@ -154,7 +154,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# As a trivial example, this means the same connection ID
             //# MUST NOT be issued more than once on the same connection.
             // nor is it number 0, the one our long headers carry (those of this datagram too: our transport parameters name it)
-            &&& !our_id(h, a, 0, cid) && !(rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_source_connection_id == Some(cid))
+            &&& !our_id(h, a, 0, cid) && !names_id(l.tp, cid)
             &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
         },
         SpecFrame::RetireConnectionId(_) => frame_caused(a, g, k, f),

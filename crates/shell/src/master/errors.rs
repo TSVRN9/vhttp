@@ -250,6 +250,9 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# PROTOCOL_VIOLATION.
     ||| !app && c == PROTOCOL_VIOLATION && exists|i: int, j: int| #![trigger frames_in(h, a)[i], frames_in(h, a)[j]]
         0 <= i < j < frames_in(h, a).len() && ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f)
+    // the ID the client's first packet carried is its number 0, and had no token (RFC 9000 §5.1.1)
+    ||| !app && c == PROTOCOL_VIOLATION && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
+        SpecFrame::NewConnectionId { seq, cid, .. } && (seq == 0 || cid == first_scid(a)))
     //= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
     //# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
     //# NOT refer to the Destination Connection ID field of the packet in
@@ -257,13 +260,13 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# connection error of type PROTOCOL_VIOLATION.
     ||| !app && c == PROTOCOL_VIOLATION && exists|i: int, j: int| #![trigger a[i]->Opened_p.frames[j]]
         0 <= i < a.len() && a[i] is Opened && 0 <= j < a[i]->Opened_p.frames.len() && (a[i]->Opened_p.frames[j] matches
-            SpecFrame::RetireConnectionId(q) && our_id(h, a, q, a[i]->Opened_p.dcid))
+            SpecFrame::RetireConnectionId(q) && (our_id(h, a, q, a[i]->Opened_p.dcid) || q == 0 && names_id(l.tp, a[i]->Opened_p.dcid)))
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
     //# If an endpoint does not expand its buffer, it MUST close
     //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
-    ||| !app && c == CRYPTO_BUFFER_EXCEEDED && exists|k: PacketKind, i: int| #![trigger crypto_chunks(frames_in(h, a), k)[i]]
-        0 <= i < crypto_chunks(frames_in(h, a), k).len() && crypto_chunks(frames_in(h, a), k)[i].0 + crypto_chunks(frames_in(h, a), k)[i].1.len()
-            > in_order_of(crypto_chunks(frames_in(h, a), k)).len() + 4096
+    // when frame `n` came: later ones may fill the gap
+    ||| !app && c == CRYPTO_BUFFER_EXCEEDED && exists|n: int, k: PacketKind, i: int|
+        0 <= n <= frames_in(h, a).len() && #[trigger] past_buffer(frames_in(h, a).take(n), k, i)
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
     //# If the total number of received packets that fail
     //# authentication within the connection, across all keys, exceeds the
@@ -386,6 +389,21 @@ pub open spec fn retire_acked(h: Seq<Ev>, a: Seq<Act>, q: u64) -> bool {
         frames_out(h, a)[i].k,
         frames_out(h, a)[i].pn,
     )
+}
+
+/// CRYPTO chunk `i` of `g` in packets of kind `k` ends more than 4096 bytes past what came in order.
+pub open spec fn past_buffer(g: Seq<Fr>, k: PacketKind, i: int) -> bool {
+    let x = crypto_chunks(g, k);
+    0 <= i < x.len() && x[i].0 + x[i].1.len() > in_order_of(x).len() + 4096
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# Each endpoint includes the value of the Source Connection ID field
+//# from the first Initial packet it sent in the
+//# initial_source_connection_id transport parameter; see Section 18.2.
+/// Our transport parameters `tp` name `c` as the ID of our long headers, number 0.
+pub open spec fn names_id(tp: Seq<u8>, c: Seq<u8>) -> bool {
+    rfc_transport_params(tp, false) matches Ok(t) && t.initial_source_connection_id == Some(c)
 }
 
 /// `c` is our connection ID number `q`: 0 is the one in our long headers.

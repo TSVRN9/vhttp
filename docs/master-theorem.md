@@ -304,6 +304,9 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-98 a Retry could give an ID of an old draw, or one that names a connection | `retry_made`: of its own turn's draw (`drawn_now`), proved; `retry_apart` in `retry_first`: no connection's there (it follows from RFC 9000 §17.2.5.1 and §5.2; no sentence says it of a server), proved |
 | MM-99 the ID number 0 issued again in the datagram that first carries it | `frame_ok`: nor the ID our transport parameters name (RFC 9000 §5.1) |
 | MM-100 an acknowledgement was due though the amplification limit leaves no room for it | `due_at`: `ack_room` (RFC 9000 §8) |
+| MM-130 a close for a NEW_CONNECTION_ID that contradicts the client's handshake ID was refused | `may_close`: number 0, which had no token, or that ID under another number (RFC 9000 §19.15) |
+| MM-131 a close for retiring our ID number 0 in a packet to it was refused before our first long header | `may_close`: `names_id`, the ID our transport parameters name (RFC 9000 §7.3, §19.16) |
+| MM-132 a close for CRYPTO data past the buffer was refused when a later frame of the packet fills the gap | `may_close`: judged as each frame came (`past_buffer`, RFC 9000 §7.5) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
