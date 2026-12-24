@@ -496,7 +496,7 @@ proof fn lemma_nth_secret(s: Seq<u8>, g: nat)
 
 /// The key the log says is the life's.
 #[verifier::spinoff_prover]
-proof fn lemma_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, k: PacketKind, g: nat, key: SpecKeyPair)
+pub proof fn lemma_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, k: PacketKind, g: nat, key: SpecKeyPair)
     requires
         acts_ok(cfg.chains, l.tp, log),
         l.odcid == odcid_of(log),

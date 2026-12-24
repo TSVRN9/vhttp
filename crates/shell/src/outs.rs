@@ -7,6 +7,7 @@ use vstd::prelude::*;
 
 use crate::came::*;
 use crate::exact::*;
+use crate::sealed::*;
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::lives::*;
@@ -402,22 +403,23 @@ proof fn lemma_told_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
     w2
 }
 
-/// The acts of a transmit unit: its datagrams `h[n]..`, each with the packets that the connection's log gained.
-pub open spec fn sent_acts(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int) -> Seq<Act> {
+/// The acts of a transmit unit: its datagrams `h[n]..`, each with the packets that the connection's log gained, and the generations
+/// `gs` of their keys (`sealed::unit_gens`).
+pub open spec fn sent_acts(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int, gs: Seq<Seq<nat>>) -> Seq<Act> {
     let m = q0.h3s.conn.v_out_log().len() as int;
-    Seq::new(k as nat, |i: int| Act::Sent { at: n + i, ps: q1.h3s.conn.v_out_log()[m + i].packets, gens: Seq::empty() })
+    Seq::new(k as nat, |i: int| Act::Sent { at: n + i, ps: q1.h3s.conn.v_out_log()[m + i].packets, gens: gs[i] })
 }
 
 /// From `w` to `w2` by a transmit unit on slot `c`: its life did `sent_acts`, and nothing else moved.
 #[verifier::opaque]
-pub open spec fn acts_sent(old: SpecServer, c: ConnId, new: SpecServer, w: World, w2: World) -> bool {
+pub open spec fn acts_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, w2: World) -> bool {
     let n = old.hist.len() as int;
     &&& w2.who == w.who && w.who.contains_key(c)
-    &&& w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n)))
+    &&& w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n, unit_gens(old, c, now, new))))
 }
 
 /// A chain of `k` transmits adds `k` datagrams to the log.
-proof fn lemma_chain_log(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, i: int)
+pub proof fn lemma_chain_log(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, i: int)
     requires
         0 <= i <= k,
         forall|j: int| 0 <= j < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, j),
@@ -441,19 +443,19 @@ proof fn lemma_chain_log(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq
     }
 }
 
-proof fn lemma_sents_sent(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int, i: int)
+proof fn lemma_sents_sent(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int, gs: Seq<Seq<nat>>, i: int)
     requires
         0 <= i <= k,
     ensures
-        sents(sent_acts(n, q0, q1, k).take(i)) == Seq::new(i as nat, |j: int| q1.h3s.conn.v_out_log()[q0.h3s.conn.v_out_log().len() + j].packets),
+        sents(sent_acts(n, q0, q1, k, gs).take(i)) == Seq::new(i as nat, |j: int| q1.h3s.conn.v_out_log()[q0.h3s.conn.v_out_log().len() + j].packets),
     decreases i,
 {
-    let xs = sent_acts(n, q0, q1, k);
+    let xs = sent_acts(n, q0, q1, k, gs);
     let f = |j: int| q1.h3s.conn.v_out_log()[q0.h3s.conn.v_out_log().len() + j].packets;
     if i == 0 {
         assert(Seq::new(0nat, f) =~= Seq::<Seq<SpecOutPacket>>::empty());
     } else {
-        lemma_sents_sent(n, q0, q1, k, i - 1);
+        lemma_sents_sent(n, q0, q1, k, gs, i - 1);
         assert(xs.take(i).drop_last() =~= xs.take(i - 1));
         assert(xs.take(i).last() == xs[i - 1]);
         assert(Seq::new((i - 1) as nat, f).push(f(i - 1)) =~= Seq::new(i as nat, f));
@@ -462,18 +464,18 @@ proof fn lemma_sents_sent(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int
 
 /// A life that sent what `q0` had logged has, with the acts of a transmit unit, sent what `q1` has.
 #[verifier::spinoff_prover]
-proof fn lemma_sents_on(acts: Seq<Act>, n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int)
+proof fn lemma_sents_on(acts: Seq<Act>, n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int, gs: Seq<Seq<nat>>)
     requires
         0 <= k,
         sents(acts) == sent_log(q0),
         q0.h3s.conn.v_out_log().is_prefix_of(q1.h3s.conn.v_out_log()),
         q1.h3s.conn.v_out_log().len() == q0.h3s.conn.v_out_log().len() + k,
     ensures
-        sents(acts + sent_acts(n, q0, q1, k)) == sent_log(q1),
+        sents(acts + sent_acts(n, q0, q1, k, gs)) == sent_log(q1),
 {
-    let xs = sent_acts(n, q0, q1, k);
+    let xs = sent_acts(n, q0, q1, k, gs);
     lemma_sents_more(acts, xs);
-    lemma_sents_sent(n, q0, q1, k, k);
+    lemma_sents_sent(n, q0, q1, k, gs, k);
     assert(xs.take(k) =~= xs);
     let (a, b) = (q0.h3s.conn.v_out_log(), q1.h3s.conn.v_out_log());
     assert(sents(acts) + sents(xs) =~= sent_log(q1)) by {
@@ -485,9 +487,9 @@ proof fn lemma_sents_on(acts: Seq<Act>, n: int, q0: SpecQuicServer, q1: SpecQuic
 
 /// Each act of a transmit unit is a datagram that the connection logged in it.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_new(old: SpecServer, c: ConnId, new: SpecServer, w: World, w2: World)
+proof fn lemma_sent_new(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, w2: World)
     requires
-        acts_sent(old, c, new, w, w2),
+        acts_sent(old, c, now, new, w, w2),
         0 <= w.who[c] < w.ls.len(),
         old.slots.contains_key(c) && new.slots.contains_key(c),
         old.hist.len() <= new.hist.len(),
@@ -497,7 +499,7 @@ proof fn lemma_sent_new(old: SpecServer, c: ConnId, new: SpecServer, w: World, w
 {
     reveal(acts_sent);
     let (n, q0, q1, j) = (old.hist.len() as int, old.slots[c].q, new.slots[c].q, w.who[c]);
-    let xs = sent_acts(n, q0, q1, new.hist.len() - n);
+    let xs = sent_acts(n, q0, q1, new.hist.len() - n, unit_gens(old, c, now, new));
     let l = w.ls[j];
     assert(w2.ls[j] == more(l, xs));
     assert forall|e: int, i: int| #![trigger w2.ls[e].acts[i]] 0 <= e < w2.ls.len() && (if e < w.ls.len() { w.ls[e].acts.len() } else { 0 })
@@ -548,15 +550,16 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
         grows(w.ls, w2.ls),
         carried(w, w2),
         sends_new(old, new, w, w2),
-        acts_sent(old, c, new, w, w2),
-        w2 == sent_next(old, new, w, c),
+        acts_sent(old, c, now, new, w, w2),
+        w2 == sent_next(old, new, w, c, now),
 {
     reveal(acts_sent);
     lemma_chain_ends(old, c, now, new);
     let (n, m) = (old.hist.len() as int, new.hist.len() as int);
     let k = m - n;
     let (q0, q1) = (old.slots[c].q, new.slots[c].q);
-    let xs = sent_acts(n, q0, q1, k);
+    let gs = unit_gens(old, c, now, new);
+    let xs = sent_acts(n, q0, q1, k, gs);
     let j = w.who[c];
     assert(w.who.dom().contains(c));
     assert(w.who.contains_key(c));
@@ -577,7 +580,7 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
         assert(takes(w2.ls[j].acts[i], at));
     }
     lemma_all_sent_more(old.hist, new.hist, old.cfg, w.ls, w2.ls);
-    lemma_sents_on(l.acts, n, q0, q1, k);
+    lemma_sents_on(l.acts, n, q0, q1, k, gs);
     assert forall|d: ConnId| #[trigger] w2.who.contains_key(d) implies sents(w2.ls[w2.who[d]].acts) == sent_log(new.slots[d].q) by {
         if d != c {
             assert(w.who.contains_key(d) && w.who.contains_key(c));
@@ -588,7 +591,7 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
     assert(led(w2, j)) by {
         assert(w2.who.contains_key(c) && w2.who[c] == j);
     }
-    lemma_sent_new(old, c, new, w, w2);
+    lemma_sent_new(old, c, now, new, w, w2);
     lemma_heard_sent(old, new, w, w2, c, xs);
     w2
 }
@@ -1251,7 +1254,7 @@ pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
         carried(w, w2),
         sends_new(old, new, w, w2),
         u is Transmit || logs_same(old, new),
-        u matches Unit::Transmit { slot, .. } ==> acts_sent(old, slot, new, w, w2),
+        u matches Unit::Transmit { slot, now } ==> acts_sent(old, slot, now, new, w, w2),
         w2 == acts_next(old, u, new, w),
 {
     reveal(acts_next);
@@ -1447,13 +1450,15 @@ pub open spec fn upto(l: Life, n: int) -> Life {
 }
 
 /// Life `l` is that of the connection in slot `c` at view `k`, made by the step from view `b`: it began with that step's datagram, and its
-/// first acts have received, act for entry, all that the connection's log has at view `k`. While the connection is open, its own recovery history is one RFC 9002 allows, of the
+/// first acts have received, act for entry, all that the connection's log has at view `k`; and RFC 8446's server on them is the
+/// connection's TLS (`ran::tls_at`). While the connection is open, its own recovery history is one RFC 9002 allows, of the
 /// packets in flight that the life's first acts sent.
 pub open spec fn conn_told(run: Seq<SpecServer>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: int, k: int, c: ConnId) -> bool {
     let q = run[k].slots[c].q;
     &&& made_at(run, b, k, c)
     &&& l.acts.len() > 0 && born(l) == run[b].hist.len()
     &&& l.tp == q.tls.tp && exists|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), q.log)
+        && crate::ran::tls_at(h, cfg, upto(l, n), q)
     &&& q.h3s.conn.v_phase_spec() is Open ==> exists|n: int| #[trigger] rec_upto(h, l.acts, q.h3s.conn.ld, run[k].slots[c].addrs, n)
 }
 
@@ -1531,9 +1536,11 @@ proof fn lemma_conn_grows(run: Seq<SpecServer>, s: SpecServer, w: World, j: int,
     }
     assert(l.acts[0] == l2.acts[0]);
     let log = run[k].slots[c].q.log;
-    let n = choose|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), log);
+    let q = run[k].slots[c].q;
+    let n = choose|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), log) && crate::ran::tls_at(h, cfg, upto(l, n), q);
     assert(upto(l, n).acts =~= upto(l2, n).acts.take(n));
     lemma_told_idle(h, h2, cfg.chains, upto(l, n), upto(l2, n), log);
+    crate::ran::lemma_tls_at_on(h, h2, cfg, upto(l, n), upto(l2, n), q);
     assert(told_by(h2, cfg.chains, upto(l2, n), log));
 }
 
@@ -1573,6 +1580,7 @@ pub proof fn lemma_conns_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
             let b = choose|b: int| #[trigger] made_at(run, b, k, c) && begun_as(run[b], l);
             assert(upto(l, l.acts.len() as int).acts =~= l.acts);
             assert(upto(l, l.acts.len() as int) == l);
+            crate::ran::lemma_tls_at(h2, cfg, l, run[k].slots[c].q);
             if run[k].slots[c].q.h3s.conn.v_phase_spec() is Open {
                 lemma_upto_now(run[k], w2, c);
             }

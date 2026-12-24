@@ -583,6 +583,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_inv_pn(self.view().h3s.conn);
             self.lemma_credit();
             lemma_close_then_update(v0, m0, now, r is Some);
+            crate::api_spec::qs_sealed::lemma_tx_sealed_of(v0, now, with_kp(m0, qs_updated(v0, now, r is Some)), self.view(), r, out@);
             lemma_transmit_composes(v0, now, with_kp(m0, qs_updated(v0, now, r is Some)), self.view(), r, out@);
         }
         (r, out)

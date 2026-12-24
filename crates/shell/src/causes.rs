@@ -174,17 +174,18 @@ proof fn lemma_slot_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
 
 /// The acts a life gained by a transmit.
 #[verifier::spinoff_prover]
-proof fn lemma_more_caused(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, q0: SpecQuicServer, q: SpecQuicServer, n0: int, k: int)
+proof fn lemma_more_caused(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, q0: SpecQuicServer, q: SpecQuicServer, n0: int, k: int,
+    gs: Seq<Seq<nat>>)
     requires
         causes_kept(h, l),
         0 <= k,
-        m.acts == l.acts + sent_acts(n0, q0, q, k),
+        m.acts == l.acts + sent_acts(n0, q0, q, k, gs),
         told_by(h, cfg.chains, m, q.log),
         forall|x: int| q0.h3s.conn.v_out_log().len() <= x < q0.h3s.conn.v_out_log().len() + k ==> dgram_told(q.log, #[trigger] q.h3s.conn.v_out_log()[x]),
     ensures
         causes_kept(h, m),
 {
-    let xs = sent_acts(n0, q0, q, k);
+    let xs = sent_acts(n0, q0, q, k, gs);
     let c = l.acts.len() as int;
     assert(sends_from(m.acts, c)) by {
         assert forall|i: int| c <= i < m.acts.len() implies (#[trigger] m.acts[i]) is Sent by {
@@ -254,7 +255,7 @@ pub proof fn lemma_transmit_acts(old: SpecServer, u: Unit, new: SpecServer, p: (
             &&& 0 <= i < w2.ls.len() && w2.ls.len() == r.0.ls.len()
             &&& slot_told(new.hist, new.cfg, w2.ls[i], new.slots[c].q)
             &&& forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).acts == if j == i {
-                r.0.ls[j].acts + sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n)
+                r.0.ls[j].acts + sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n, crate::sealed::unit_gens(old, c, u->Transmit_now, new))
             } else {
                 r.0.ls[j].acts
             }
@@ -298,7 +299,7 @@ proof fn lemma_transmit_caused(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
     let k = new.hist.len() - n;
     lemma_transmit_acts(old, u, new, p, r);
     lemma_told_idle(new.hist, h, cfg.chains, w2.ls[i], w2.ls[i], q.log);
-    lemma_more_caused(h, cfg, r.0.ls[i], w2.ls[i], q0, q, n, k);
+    lemma_more_caused(h, cfg, r.0.ls[i], w2.ls[i], q0, q, n, k, crate::sealed::unit_gens(old, c, u->Transmit_now, new));
     assert forall|j: int| 0 <= j < w2.ls.len() implies causes_kept(h, #[trigger] w2.ls[j]) by {
         if j != i {
             lemma_same_acts(h, r.0.ls[j], w2.ls[j]);

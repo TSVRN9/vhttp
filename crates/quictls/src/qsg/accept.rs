@@ -371,6 +371,7 @@ pub proof fn lemma_accepted_ok(
         accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
         quic::h3_server_api::h3s_held_ok(q.h3s),
+        crate::api_spec::qs_tls::ran_ok(q.log, q.tls),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
@@ -670,6 +671,7 @@ proof fn lemma_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tran
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
         quic::h3_server_api::h3s_held_ok(q.h3s),
         qs_ensures_accept(d, path, now, r, tp, Seq::empty(), ev, Some(q)),
+        crate::api_spec::qs_tls::ran_ok(q.log, q.tls),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {

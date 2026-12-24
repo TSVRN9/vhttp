@@ -16,6 +16,8 @@ use super::qs_kp::*;
 use super::qs_late::*;
 #[allow(unused_imports)]
 use super::qs_taken::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_tls::ran_ok;
 use super::qs_view::*;
 use h3::message::SpecResponse;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
@@ -121,6 +123,8 @@ pub open spec fn receive_step(
     &&& tls_fed_by(old.tls, new.tls, r.tls)
     // The log stays one the RFC allows: its new packets are `d`'s, its new calls of TLS drew `r.tls`.
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
+    // TLS is where the calls logged bring it, RFC 8446's server run, and answered what they give.
+    &&& ran_ok(new.log, new.tls)
     &&& log_by(old.log, new.log, Some(d), r.tls)
     &&& h3s_held_ok(new.h3s)
 }
@@ -146,6 +150,8 @@ pub open spec fn transmit_step(
     &&& quic::rfc_conn::ids_logged(new.v_conn_spec())
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
+    // RFC 9001 §5.3, §6.1: the bytes are the packets logged, under the keys the log gives their level and generation.
+    &&& super::qs_sealed::tx_sealed(old, now, new, r is Some, out)
 }
 
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the
@@ -296,6 +302,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)
     &&& res matches Some(q) ==> tls_accepted(q.tls, r.tls)
+    // TLS is where the calls logged bring it (RFC 8446's server run).
+    &&& res matches Some(q) ==> ran_ok(q.log, q.tls)
     // The log is one the RFC allows, from the client's first Initial on (`born_by`).
     &&& res matches Some(q) ==> acts_ok(q.tls.cfg, q.tls.tp, q.log) && born_by(q.log, d, r.tls)
     // Refused only for a reason of `allowed_accept_err`.
@@ -445,6 +453,8 @@ pub open spec fn pump_step(
     &&& tls_fed_by(old.tls, new.tls, r.tls)
     // The log stays one the RFC allows: its new packets are the stash's, its new calls of TLS drew `r.tls`.
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
+    // TLS is where the calls logged bring it, RFC 8446's server run, and answered what they give.
+    &&& ran_ok(new.log, new.tls)
     &&& log_by(old.log, new.log, stashed(old), r.tls)
     // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).
     &&& late(old.tls.cfg, old.tls.tp, old.log, new.log)
