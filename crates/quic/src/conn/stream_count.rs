@@ -188,12 +188,23 @@ pub open spec fn conn_close_kept(old: SpecConn, new: SpecConn) -> bool {
     new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing)
 }
 
+/// The packets processed from `old` to `new` came after the datagrams `old` had sent, and before those that `new` has not.
+pub open spec fn rx_between(old: SpecConn, new: SpecConn) -> bool {
+    &&& old.rx_log.len() <= new.rx_log.len() && old.out_log.len() <= new.out_log.len()
+    &&& forall|j: int| 0 <= j < new.rx_log.len() ==> if j < old.rx_log.len() {
+        #[trigger] new.rx_log[j] == old.rx_log[j]
+    } else {
+        old.out_log.len() <= new.rx_log[j].sent <= new.out_log.len()
+    }
+}
+
 /// `conn_close_kept`, and what the connection closed for stands (`rfc_conn::frame_ended`): it processes no packet more, and is judged by
 /// the same transport parameters of ours and connection ID of the client's.
 pub open spec fn conn_why_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_close_kept(old, new)
-    &&& !(old.v_phase_spec() is Open) ==> new.rx_log == old.rx_log && new.hs.local_tp == old.hs.local_tp && new.hs.ids@.client_scid
-        == old.hs.ids@.client_scid
+    &&& rx_between(old, new)
+    &&& new.hs.local_tp == old.hs.local_tp && new.hs.ids@.client_scid == old.hs.ids@.client_scid
+    &&& !(old.v_phase_spec() is Open) ==> new.rx_log == old.rx_log
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10

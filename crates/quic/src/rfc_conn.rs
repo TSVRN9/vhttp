@@ -516,6 +516,39 @@ proof fn lemma_taken_opens(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
     unfold::lemma_unfold_v_gate_spec(v, path, len, p);
 }
 
+/// Every packet taken is logged with the count of the datagrams sent before.
+proof fn lemma_got_sent(v: SpecConn, path: PathId, len: usize, now: u64, sent: nat, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxPkt>)
+    requires
+        packets_got(v, path, len, now, sent, first, ps, v2, add),
+    ensures
+        forall|i: int| 0 <= i < add.len() ==> (#[trigger] add[i]).sent == sent,
+    decreases ps.len(),
+{
+    reveal(packets_got);
+    if ps.len() > 0 {
+        let (m, a) = choose|m: SpecConn, a: Seq<RxPkt>|
+            packets_got(v, path, len, now, sent, first, ps.drop_last(), m, a) && #[trigger] packet_got(m, path, len, now, sent, first, ps.last(), v2, a, add);
+        lemma_got_sent(v, path, len, now, sent, first, ps.drop_last(), m, a);
+    }
+}
+
+/// What a datagram brought was received when all that `old` had sent was sent.
+pub proof fn lemma_logged_between(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+    requires
+        conn_rx_logged(old, new, path, len, now, ps, err),
+        new.out_log == old.out_log,
+    ensures
+        crate::conn::rx_between(old, new),
+{
+    reveal(conn_rx_logged);
+    if old.v_phase_spec() is Open && ps.len() > 0 {
+        let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a);
+        lemma_got_sent(v0, path, len, rx_time(old, now), old.out_log.len(), ps[0].dcid, ps.take(n), v, a);
+        let x = a.push(RxPkt { path, now: rx_time(old, now), sent: old.out_log.len(), p: ps[n] });
+        assert(forall|i: int| 0 <= i < x.len() ==> (#[trigger] x[i]).sent == old.out_log.len());
+    }
+}
+
 /// None of the packets' frames broke a MUST, and the state after them is tied.
 proof fn lemma_packets_ran(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v: SpecConn, path: PathId, len: usize, now: u64, sent: nat, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxPkt>)
     requires

@@ -8,16 +8,19 @@ use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, 
 use crate::api_spec::qs_ensures::qs_ensures_settle;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
-use crate::api_spec::qs_taken::{born_logged, closed_told, rx_logged};
+use crate::api_spec::qs_held::log_ext;
+use crate::api_spec::qs_link::{ends_told, lemma_ends_kept};
+use crate::api_spec::qs_taken::{born_logged, closed_told, rx_ext, rx_logged};
 use crate::api_spec::qs_view::*;
 use crate::api_spec::tls_broke::*;
 use crate::cids::*;
+use crate::closing::lemma_close_kept;
 use crate::closing_why::*;
 use crate::glue::TlsCall;
 use h3::message::SpecResponse;
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_client_scid_spec, lemma_unfold_v_close_spec, lemma_unfold_v_out_log, lemma_unfold_v_phase_spec};
 use quic::codes::AEAD_LIMIT_REACHED;
-use quic::conn::{conn_cids_by, conn_why_kept, log_grown};
+use quic::conn::{conn_cids_by, conn_why_kept, lemma_cids_by_trans, log_grown};
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
@@ -235,13 +238,45 @@ proof fn lemma_pump_known(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     lemma_aside_known(s3c, new);
 }
 
+/// The connection just accepted.
+#[verifier::spinoff_prover]
+proof fn lemma_born_ends(s1: SpecQuicServer, d: Seq<u8>)
+    requires
+        born_logged(s1, d),
+    ensures
+        s1.log.len() > 1,
+        quic::rfc_conn::ends_of(s1.h3s.conn).cs == crate::api_spec::qs_acts::scid_of(s1.log),
+{
+    reveal(born_logged);
+    reveal(crate::api_spec::qs_taken::first_entry);
+    lemma_unfold_v_client_scid_spec(s1.h3s.conn);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_accept_ends(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+    k: Seq<Option<quic::aead::SpecKeyPair>>, c: quic::api_spec::conn_view::SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
+    ensures
+        ends_told(q),
+{
+    reveal(accept_mid_kp);
+    assert(ends_told(s1)) by {
+        lemma_born_ends(s1, d);
+        reveal(ends_told);
+    }
+    lemma_settle_cids(s2, q, Seq::empty(), ev);
+    lemma_cids_by_trans(c, s2.h3s.conn, q.h3s.conn, qs_rand_cids(r));
+    lemma_ends_kept(s1, q);
+}
+
 /// `accept`: the connection's record starts with the packet it was made for.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accept_known(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
-        why_known(q),
+        why_told(q),
 {
     reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<quic::aead::SpecKeyPair>>, c: quic::api_spec::conn_view::SpecConn, s1: SpecQuicServer,
@@ -255,6 +290,7 @@ pub proof fn lemma_accept_known(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     lemma_tls_known(s1, s2);
     lemma_settle_aside(s2, q, ev);
     lemma_aside_known(s2, q);
+    lemma_accept_ends(d, path, now, r, tp, q, ev, k, c, s1, s2);
 }
 
 /// Every other call, once it is known to close for no transport error but the AEAD's.
@@ -269,6 +305,8 @@ proof fn lemma_call_known(old: SpecQuicServer, new: SpecQuicServer)
             || exists|c: u64| #[trigger] closing_with(new.h3s.conn, true, c),
     ensures
         why_known(new),
+        new.log == old.log,
+        new.tls == old.tls,
 {
     assert(aside_told(old, new)) by {
         reveal(aside_told);
@@ -283,6 +321,8 @@ proof fn lemma_timeout_known(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: 
         timeout_step(old, now, rand, new, ev),
     ensures
         why_known(new),
+        new.log == old.log,
+        new.tls == old.tls,
 {
     lemma_issues_timeout(old, now, rand, new, ev);
     lemma_timeout_why(old, now, rand, new, ev);
@@ -297,6 +337,8 @@ proof fn lemma_reset_known(old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQ
         qs_reset_step(old, d, now, new, ev),
     ensures
         why_known(new),
+        new.log == old.log,
+        new.tls == old.tls,
 {
     lemma_issues_reset(old, d, now, new, ev);
     lemma_reset_why(old, d, now, new, ev);
@@ -311,6 +353,8 @@ proof fn lemma_transmit_known(old: SpecQuicServer, now: u64, new: SpecQuicServer
         transmit_step(old, now, new, p, o),
     ensures
         why_known(new),
+        new.log == old.log,
+        new.tls == old.tls,
 {
     lemma_issues_transmit(old, now, new, p, o);
     lemma_transmit_why(old, now, new, p, o);
@@ -318,22 +362,27 @@ proof fn lemma_transmit_known(old: SpecQuicServer, now: u64, new: SpecQuicServer
     lemma_call_known(old, new);
 }
 
+/// The calls that receive nothing and wait for nothing.
+pub open spec fn app_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out)
+    ||| qs_retire_step(old, new)
+    ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev)
+    ||| exists|now: u64| #[trigger] qs_end_step(old, new, now)
+    ||| exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x)
+    ||| exists|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+        send_body_step(old, id, data, fin, new, e, x)
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_app_known(old: SpecQuicServer, new: SpecQuicServer)
     requires
         why_known(old),
-        ({
-            ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out)
-            ||| qs_retire_step(old, new)
-            ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev)
-            ||| exists|now: u64| #[trigger] qs_end_step(old, new, now)
-            ||| exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
-                respond_step(old, id, resp, fin, new, e, x)
-            ||| exists|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
-                send_body_step(old, id, data, fin, new, e, x)
-        }),
+        app_call(old, new),
     ensures
         why_known(new),
+        new.log == old.log,
+        new.tls == old.tls,
 {
     lemma_no_close(old, new);
     if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
@@ -367,64 +416,82 @@ proof fn lemma_app_known(old: SpecQuicServer, new: SpecQuicServer)
     lemma_call_known(old, new);
 }
 
-/// Every `QuicServerApi` step keeps the reason.
+/// `new` is `old` after one call.
+pub open spec fn one_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    ||| exists|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, now, r, new, ev)
+    ||| exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev)
+    ||| exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, now, r, new, ev, p)
+    ||| exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev)
+    ||| exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o)
+    ||| app_call(old, new)
+}
+
+/// What every connection's record says at every moment: why it closed, and what the client's close is judged by.
+pub open spec fn why_told(v: SpecQuicServer) -> bool {
+    why_known(v) && ends_told(v)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_receive_ext(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        log_ext(old.log, new.log),
+{
+    reveal(receive_step);
+    reveal(crate::api_spec::qs_heard::log_by);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_pump_ext(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, p),
+    ensures
+        log_ext(old.log, new.log),
+        new.tls.tp == old.tls.tp,
+{
+    reveal(pump_step);
+    reveal(crate::api_spec::qs_heard::log_by);
+}
+
+/// Every `QuicServerApi` step keeps it, and says when the packets it took came (`conn_why_kept`).
+#[verifier::spinoff_prover]
 pub proof fn lemma_known_step(old: SpecQuicServer, new: SpecQuicServer)
     requires
-        why_known(old),
+        why_told(old),
+        one_call(old, new),
     ensures
-        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
-            receive_step(old, d, path, now, r, new, ev) ==> why_known(new),
-        forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) ==> why_known(new),
-        forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
-            pump_step(old, now, r, new, ev, p) ==> why_known(new),
-        forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) ==> why_known(new),
-        forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) ==> why_known(new),
-        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> why_known(new),
-        qs_retire_step(old, new) ==> why_known(new),
-        forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) ==> why_known(new),
-        forall|now: u64| #[trigger] qs_end_step(old, new, now) ==> why_known(new),
-        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
-            respond_step(old, id, resp, fin, new, e, x) ==> why_known(new),
-        forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
-            send_body_step(old, id, data, fin, new, e, x) ==> why_known(new),
+        why_told(new),
+        conn_why_kept(old.h3s.conn, new.h3s.conn),
 {
-    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
-        receive_step(old, d, path, now, r, new, ev) implies why_known(new) by {
+    lemma_close_kept(old, new);
+    assert(old.log == new.log ==> log_ext(old.log, new.log)) by {
+        reveal(log_ext);
+    }
+    if exists|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, now, r, new, ev) {
+        let (d, path, now, r, ev) = choose|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, now, r, new, ev);
         lemma_receive_known(old, d, path, now, r, new, ev);
-    }
-    assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) implies why_known(new) by {
+        lemma_issues_receive(old, d, path, now, r, new, ev);
+        lemma_receive_ext(old, d, path, now, r, new, ev);
+    } else if exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) {
+        let (now, rand, ev) = choose|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev);
         lemma_timeout_known(old, now, rand, new, ev);
-    }
-    assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
-        pump_step(old, now, r, new, ev, p) implies why_known(new) by {
+    } else if exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, now, r, new, ev, p) {
+        let (now, r, ev, p) = choose|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+            pump_step(old, now, r, new, ev, p);
         lemma_pump_known(old, now, r, new, ev, p);
-    }
-    assert forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) implies why_known(new) by {
+        lemma_pump_ext(old, now, r, new, ev, p);
+    } else if exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) {
+        let (d, now, ev) = choose|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev);
         lemma_reset_known(old, d, now, new, ev);
-    }
-    assert forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) implies why_known(new) by {
+    } else if exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) {
+        let (now, p, o) = choose|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o);
         lemma_transmit_known(old, now, new, p, o);
-    }
-    assert forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) implies why_known(new) by {
+    } else {
         lemma_app_known(old, new);
     }
-    if qs_retire_step(old, new) {
-        lemma_app_known(old, new);
-    }
-    assert forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) implies why_known(new) by {
-        lemma_app_known(old, new);
-    }
-    assert forall|now: u64| #[trigger] qs_end_step(old, new, now) implies why_known(new) by {
-        lemma_app_known(old, new);
-    }
-    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
-        respond_step(old, id, resp, fin, new, e, x) implies why_known(new) by {
-        lemma_app_known(old, new);
-    }
-    assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
-        send_body_step(old, id, data, fin, new, e, x) implies why_known(new) by {
-        lemma_app_known(old, new);
-    }
+    lemma_ends_kept(old, new);
 }
 
 } // verus!

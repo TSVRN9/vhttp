@@ -133,7 +133,7 @@ pub open spec fn stream_may(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, f: 
     frame_stream_id(f) matches Some(id) && {
         ||| c == STREAM_STATE_ERROR && (wrong_way(f, id) || id % 4 == 3 && unseen(s, id))
         ||| c == STREAM_LIMIT_ERROR && past_limit(p, s, id)
-        ||| c == FLOW_CONTROL_ERROR && (f is Stream || f is ResetStream) && past_credit(p, g, s, id, f)
+        ||| c == FLOW_CONTROL_ERROR && id % 2 == 0 && (f is Stream || f is ResetStream) && past_credit(p, g, s, id, f)
         //= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
         //# If a
         //# RESET_STREAM or STREAM frame is received indicating a change in the

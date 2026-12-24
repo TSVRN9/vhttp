@@ -56,6 +56,10 @@ use quic::route::CidUpdate;
 use quic::tp::{rfc_transport_params, SpecTp};
 use quic::tp::TransportParams;
 #[cfg(verus_keep_ghost)]
+use quic::rfc_conn::lemma_logged_between;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_on_datagram;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::crypto_log::{dgram_crypto, lemma_log_push, log_crypto};
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
@@ -225,6 +229,10 @@ pub proof fn lemma_refeed_cids(
         conn_cids_by(o.conn, n.conn, rand_cids(rand)),
 {
     reveal(h3s_step_refeed_kp);
+    let r = rx_of_kp(o.conn, seq![None, None, keys[2]], kp, f, nn, d, now).0;
+    if conn_step_on_datagram(o.conn, n.conn, path, 0, r.packets, r.error, now, rand) {
+        lemma_logged_between(o.conn, n.conn, path, 0, now, r.packets, r.error);
+    }
 }
 
 /// The pipeline's two steps issue from its draw only.
@@ -237,6 +245,7 @@ proof fn lemma_mid_cids(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, pat
         conn_cids_by(c1, c2, rand_cids(rand)),
 {
     reveal(quic::rfc_conn::conn_ends_last);
+    lemma_logged_between(c0, c1, path, d.len() as usize, now, rx.packets, rx.error);
 }
 
 /// The pipeline's receive issues from its draw only.
@@ -578,6 +587,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
         c0.out_log.len() == 0,
         quic::conn::conn_why_kept(c0, c),
+        c0.rx_log.len() == 0,
         quic::conn::conn_rx_ended(c0, c),
         c0.v_phase_spec() is Open,
         log_crypto(c0.out_log, c0.tls_out),
@@ -588,6 +598,8 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
     lemma_unfold_v_hs_dl_spec(c0);
     lemma_unfold_v_out_log(c0);
+    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]);
+    lemma_logged_between(c0, c, path, d.len() as usize, now, rx.packets, rx.error);
     c0
 }
 
@@ -636,6 +648,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_reset_key(new) == r.conn.subrange(8, 24),
         qs_resets_with(new, r.conn.subrange(8, 24)),
         new.h3s.conn.v_phase_spec() is Closed ==> quic::conn::conn_stranded(new.h3s.conn),
+        forall|j: int| 0 <= j < new.h3s.conn.rx_log.len() ==> (#[trigger] new.h3s.conn.rx_log[j]).sent <= new.h3s.conn.out_log.len(),
 {
     let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
     let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
