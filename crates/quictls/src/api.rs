@@ -1030,6 +1030,20 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
     (q, q1)
 }
 
+/// `qs_inv` reads of h3's glue only what is named here, and not `init_rx` (split from `sat_qs_forward` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_inv_by_conn(v: SpecQuicServer, w: SpecQuicServer)
+    requires
+        qs_inv(v),
+        w == (SpecQuicServer { h3s: w.h3s, init_rx: w.init_rx, ..v }),
+        w.h3s.conn == v.h3s.conn,
+        w.h3s.h3 == v.h3s.h3,
+        h3s_inv(w.h3s),
+    ensures
+        qs_inv(w),
+{
+}
+
 /// The view around `c` with only its connection moved, to `c2`: `lemma_wf`'s invariant holds of it too.
 proof fn sat_qs_forward(c: SpecConn, c2: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     requires
@@ -1046,8 +1060,10 @@ proof fn sat_qs_forward(c: SpecConn, c2: SpecConn, t: SpecTls) -> (r: SpecQuicSe
         qs_inv(r),
 {
     let q = sat_qs_inv(c, t);
-    sat_qs_inv(c2, t);
-    SpecQuicServer { h3s: sat_h3s_forward(c, c2), ..q }
+    let q2 = sat_qs_inv(c2, t);
+    let r = SpecQuicServer { h3s: sat_h3s_forward(c, c2), ..q };
+    lemma_inv_by_conn(q2, r);
+    r
 }
 
 /// `retire` on a connection that is not Closed, or already retired: nothing moves.
