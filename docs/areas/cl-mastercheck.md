@@ -156,6 +156,8 @@ Against `master::accounts` (`critic/master_runs.rs`), whatever account is offere
 | That run with CRYPTO data that begins no ClientHello, and the server's answer: one Initial with the alert 0x10a in a CONNECTION_CLOSE, its IDs and reset token drawn from the pool | accepted | `alert::lemma_good_alert` |
 | That run, then the closing period of 3,072,000 µs (three probe timeouts, no round trip measured yet) slept through and the state dropped: a connection from birth to end | accepted | `goodbye::lemma_good_end` |
 | A whole connection (`critic/get/`): Appendix A.2's Initial, the server's flight in 1200 bytes, the client's Finished, HANDSHAKE_DONE with the SETTINGS, the client's control stream, one GET and its ACK of HANDSHAKE_DONE, which is counted (`Acked`), its response, a sleep of up to 1 ms, the client's close with H3_NO_ERROR; 16 events, 16 acts, every datagram the protection of its packets | accepted | `get::built::lemma_good_get_wire`, `get::built::lemma_good_get_page` |
+| That connection with a client that falls silent after its page: the state goes by the idle timeout, and a later stray byte is owed nothing (`Run::idle`) | accepted | `get::built::lemma_good_get_page` |
+| Boot, clock, pool, a client Initial without a token, its Retry | accepted, with no connection | `retry_run::lemma_master_good_retry` |
 | A datagram sent before any of 1200 bytes came, and no Version Negotiation answer | rejected | `lemma_master_unprompted_send_rejects` |
 | A clock that runs back | rejected | `lemma_master_clock_back_rejects` |
 | A datagram whose time is not its turn's | rejected | `lemma_master_free_time_rejects` |
