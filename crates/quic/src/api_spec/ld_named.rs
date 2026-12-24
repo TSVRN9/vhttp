@@ -61,22 +61,6 @@ pub open spec fn acked_by(r: LdRun, ks: Seq<(PacketKind, SpecAck)>) -> bool {
     }
 }
 
-pub proof fn lemma_acks_cat(xs: Seq<(PacketKind, SpecFrame)>, ys: Seq<(PacketKind, SpecFrame)>)
-    ensures
-        acks(xs + ys) == acks(xs) + acks(ys),
-    decreases ys.len(),
-{
-    if ys.len() == 0 {
-        assert(xs + ys =~= xs);
-        assert(acks(xs) + acks(ys) =~= acks(xs));
-    } else {
-        lemma_acks_cat(xs, ys.drop_last());
-        assert((xs + ys).drop_last() =~= xs + ys.drop_last());
-        assert((xs + ys).last() == ys.last());
-        assert(acks(xs + ys) =~= acks(xs) + acks(ys));
-    }
-}
-
 /// No fewer later; as many where no frame began between.
 pub proof fn lemma_nameds_on(s: Seq<LdStep>, i: int, j: int)
     requires

@@ -90,18 +90,6 @@ proof fn lemma_nth_sents(s: Seq<LdStep>, i: int, c: nat)
     }
 }
 
-proof fn lemma_marks_mono(xs: Seq<Act>, tx: bool, i: int, j: int)
-    requires
-        i <= j,
-    ensures
-        marks_in(xs, tx, i) <= marks_in(xs, tx, j),
-    decreases j - i,
-{
-    if i < j {
-        lemma_marks_mono(xs, tx, i, j - 1);
-    }
-}
-
 // =====================================================================================================================
 // What left in the acts
 // =====================================================================================================================

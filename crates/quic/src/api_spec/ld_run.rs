@@ -551,15 +551,6 @@ pub broadcast proof fn lemma_grew_refl(a: LdRun)
     assert(a.steps.subrange(0, a.steps.len() as int) =~= a.steps);
 }
 
-pub broadcast proof fn lemma_by_grew(o: LdRun, n: LdRun, c: LdCause)
-    requires
-        #[trigger] ld_by(o, n, c),
-    ensures
-        n.grew(o),
-{
-    reveal(ld_by);
-}
-
 /// The steps of a poll for a datagram to send: numbers, packets sent, the window's use known, and room made for a probe
 /// (a packet given up, and the pump's step, by the peer's `mad`, that frees its record).
 pub open spec fn send_act(act: LdAct, mad: u64) -> bool {

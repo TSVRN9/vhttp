@@ -203,14 +203,4 @@ pub proof fn lemma_place_order(a: Seq<Act>, b: Seq<Act>, i: int, j: int, n: int,
     }
 }
 
-/// The beginnings of a life that `starts` do too.
-pub proof fn lemma_starts_take(a: Seq<Act>, n: int)
-    requires
-        starts(a),
-        0 <= n <= a.len(),
-    ensures
-        starts(a.take(n)),
-{
-}
-
 } // verus!

@@ -744,7 +744,7 @@ pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 //# it receives.
 /// D4, in part: when datagram `at`, of the packets `ps`, goes out, an Initial or Handshake key it uses, which has no update, may seal one
 /// packet more, and a 1-RTT packet in it has a packet number left; and so may the 1-RTT key, by the datagrams that are as long as their
-/// packets (`wired`; docs/areas/cl-tlsens2.md: the log may name a packet that was never sent). Packets are counted, not numbers.
+/// packets (`wired`; carryover mm-logged-unsent: the log may name a packet that was never sent). Packets are counted, not numbers.
 /// `sent_allowed` asks it of every datagram (`critic::room`).
 pub open spec fn room_for(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     forall|j: int| 0 <= j < ps.len() ==> if (#[trigger] ps[j]).kind is OneRtt {

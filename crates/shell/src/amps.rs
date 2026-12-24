@@ -2,7 +2,7 @@
 //! bytes that came from there. quic says it of each path's own history (`trs_lawful`), quictls what each call adds to that history and
 //! why (`conn_fed`, `conn_polled`). Here a slot's paths are its addresses: what a path counts as received is at most what the
 //! history gave the slot's life from the path's address, what it counts as sent at least what the life sent there, and what validated
-//! it are acts of the life. By induction over the run it is so of every life. docs/areas/cl-recov2.md.
+//! it are acts of the life. By induction over the run it is so of every life.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

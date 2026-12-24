@@ -527,7 +527,7 @@ impl SpecConn {
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
             && ps[i].pn == ps[j].pn)
         // RFC 9002 A.7: loss recovery took their ACK frames, and no other, in order (ld_frames.rs).
-        &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.v_now_spec(), self.v_peer_ack_tp_spec())
+        &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.v_peer_ack_tp_spec())
     }
 
     /// HANDSHAKE_DONE's state.

@@ -1465,22 +1465,24 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
 {
     reveal(conn_sat_open_inv);
     lemma_sat_open_inv_a(w, p);
-    lemma_sat_open_inv_b(w, p);
-    lemma_sat_open_inv_e(w, p);
+    lemma_sat_open_inv_zy(w, p);
+    lemma_sat_open_inv_zo(w, p);
+    lemma_sat_open_inv_zs(w, p);
+    lemma_sat_open_inv_zr(w, p);
     lemma_sat_open_inv_c(w, p);
     lemma_sat_open_inv_d(w, p);
-    lemma_sat_open_inv_f(w, p);
+    lemma_sat_open_inv_zu(w, p);
+    lemma_sat_open_inv_zc(w, p);
+    lemma_sat_open_inv_za(w, p);
 }
 
 /// From the stop to the closes.
 #[verifier::spinoff_prover]
-proof fn lemma_sat_open_inv_f(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_open_inv_zu(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zu),
-        conn_inv(w.zc),
-        conn_inv(w.za),
 {
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
@@ -1488,7 +1490,35 @@ proof fn lemma_sat_open_inv_f(w: SatOpen, p: SatOpenParts)
     lemma_sat_ev_data(w.tp, p);
     lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zu, w.tp);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_zc(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zc),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zc, w.tp);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_za(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.za),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.za, w.tp);
 }
 
@@ -1516,12 +1546,11 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
 
 /// From the send to the release.
 #[verifier::spinoff_prover]
-proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_open_inv_zy(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zy),
-        conn_inv(w.zo),
 {
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
@@ -1529,17 +1558,30 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_ev_data(w.tp, p);
     lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zy, w.tp);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_zo(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zo),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zo, w.tp);
 }
 
 /// The datagram and the release.
 #[verifier::spinoff_prover]
-proof fn lemma_sat_open_inv_e(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_open_inv_zs(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zs),
-        conn_inv(w.zr),
 {
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
@@ -1547,6 +1589,20 @@ proof fn lemma_sat_open_inv_e(w: SatOpen, p: SatOpenParts)
     lemma_sat_ev_data(w.tp, p);
     lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zs, w.tp);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_zr(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zr),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zr, w.tp);
 }
 

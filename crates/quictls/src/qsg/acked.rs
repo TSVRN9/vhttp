@@ -132,29 +132,6 @@ proof fn lemma_acks_ran(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     }
 }
 
-/// Entries of TLS's alone bring no ACK frame.
-pub proof fn lemma_acks_no_rx(a: Seq<TlsCall>, b: Seq<TlsCall>)
-    requires
-        no_rx(a, b),
-    ensures
-        acks_got(b) == acks_got(a),
-    decreases b.len(),
-{
-    reveal(no_rx);
-    reveal(log_ext);
-    if b.len() == a.len() {
-        assert(a =~= b);
-    } else {
-        let c = b.drop_last();
-        assert(is_tls(b[b.len() - 1]));
-        assert forall|i: int| a.len() <= i < c.len() implies is_tls(#[trigger] c[i]) by {
-            assert(c[i] == b[i]);
-        }
-        lemma_acks_no_rx(a, c);
-        assert(acks_got(c) + acks_at(b.last()) =~= acks_got(c));
-    }
-}
-
 pub proof fn lemma_acks_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         acks_told(old),
@@ -313,20 +290,6 @@ pub proof fn lemma_acks_respond(old: SpecQuicServer, id: u64, resp: SpecResponse
 {
     reveal(respond_step);
     reveal(h3s_step_send_response);
-}
-
-pub proof fn lemma_acks_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin: bool, new: SpecQuicServer, ev: Seq<AppEvent>, r: Result<
-    usize,
-    SendError,
->)
-    requires
-        acks_told(old),
-        send_body_step(old, id, data, fin, new, ev, r),
-    ensures
-        acks_told(new),
-{
-    reveal(send_body_step);
-    reveal(h3s_step_send_body);
 }
 
 pub proof fn lemma_acks_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<AppEvent>)

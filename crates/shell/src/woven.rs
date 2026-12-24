@@ -1,4 +1,4 @@
-//! The lives of a run with loss recovery's acts (master clauses B7 and B8; docs/areas/cl-recov2.md): `whole` puts into each life of
+//! The lives of a run with loss recovery's acts (master clauses B7 and B8; carryover mm-rec-acts): `whole` puts into each life of
 //! `exact::led_of` the acts of the steps that its connection's recovery took (`LdRun`), each where it was taken. What an ACK frame
 //! decided stands right after the packet that brought it: each ACK frame's steps begin with one `Named` step, so the steps from the
 //! n-th to the next are the n-th frame's. A datagram sent stands before the steps that send its packets, and after those before them,

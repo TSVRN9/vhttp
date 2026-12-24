@@ -161,20 +161,6 @@ proof fn lemma_idle_drop(o: LdRun, n: LdRun, k: PacketKind, live: bool)
     }
 }
 
-/// Such steps before the first frame.
-pub proof fn lemma_idle_frames(a: LdRun, b: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
-    requires
-        ld_idle(a, b),
-        ld_frames(b, c, xs, now, tp),
-    ensures
-        ld_frames(a, c, xs, now, tp),
-{
-    let e = Seq::<(PacketKind, SpecFrame)>::empty();
-    lemma_frames_nil(a, b, e, now, tp);
-    lemma_frames_cat(a, b, c, e, xs, now, tp);
-    assert(e + xs =~= xs);
-}
-
 /// The frames `xs` and `ys`: the history between them.
 pub proof fn lemma_frames_split(a: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, ys: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp) -> (b: LdRun)
     requires
