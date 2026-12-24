@@ -741,15 +741,14 @@ impl Connection {
         self.crypto_kept_g(o, 0) && self.pns_same(o)
     }
 
-    /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
-    /// largest 1-RTT one was.
+    /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
+    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
     pub closed spec fn pns_same(&self, o: Connection) -> bool {
-        self.lc.phase_spec() is Open ==> {
-            &&& self.recv_i.received_pns() == o.recv_i.received_pns()
-            &&& self.recv_h.received_pns() == o.recv_h.received_pns()
-            &&& self.recv_1.received_pns() == o.recv_1.received_pns()
-            &&& self.recv_1.top() == o.recv_1.top()
-        }
+        &&& self.ids@.odcid == o.ids@.odcid
+        &&& self.recv_i.received_pns() == o.recv_i.received_pns()
+        &&& self.recv_h.received_pns() == o.recv_h.received_pns()
+        &&& self.recv_1.received_pns() == o.recv_1.received_pns()
+        &&& self.lc.phase_spec() is Open ==> self.recv_1.top() == o.recv_1.top()
     }
 
     /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).

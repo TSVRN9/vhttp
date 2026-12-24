@@ -2463,7 +2463,11 @@ impl Connection {
         //# endpoint MUST generate a connection error if processing the contents
         //# of these packets prior to discovering an error, or fully revert any
         //# changes made during that processing.
-        proof { Connection::lemma_dgram_frame_keys(*old(self), b2); }
+        proof {
+            Connection::lemma_dgram_frame_keys(*old(self), b2);
+            assert(b2.odcid_spec() == old(self).odcid_spec()) by { reveal(Connection::dgram_frame); }
+            assert forall|j: PacketKind| #[trigger] b2.recv(j).received_pns() == old(self).recv(j).received_pns() by {}
+        }
         proof {
             Connection::lemma_crypto_kept_g_refl(*old(self), 0);
             Connection::lemma_room_kept(*old(self), b2, 0, g, g);
@@ -2484,6 +2488,8 @@ impl Connection {
             let ghost b3 = *self;
             self.close_internal(c);
             proof {
+                assert forall|j: PacketKind| #[trigger] self.recv(j) == b3.recv(j) by {}
+                assert(self.records_only(*old(self), true, p0.kind, p0.pn));
                 Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
                 Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
                 Connection::lemma_one(*old(self), *self, path, datagram_len, first, cx.packets[i], true);
@@ -2628,6 +2634,7 @@ impl Connection {
             final(self).paths.has(path),
             r matches Err(c) ==> c <= VARINT_MAX,
             r is Err ==> final(self).recv(p.kind).seen() == old(self).recv(p.kind).seen(),
+            final(self).records_only(*old(self), true, p.kind, p.pn),
             r is Ok && final(self).phase_spec() is Open ==> final(self).paths.path(path).peer_used
                 == Some(p.dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
@@ -2666,6 +2673,10 @@ impl Connection {
         proof {
             Connection::lemma_packet_frames(*old(self), s1, e1, cx, i, f is Ok);
             Connection::lemma_dgram_frame_keys(*old(self), s1);
+            assert(s1.records_only(*old(self), true, k, pn)) by {
+                reveal(Connection::dgram_frame);
+                assert forall|j: PacketKind| #[trigger] s1.recv(j) == old(self).recv(j) by {}
+            }
         }
         if f.is_err() {
             proof { Connection::lemma_packet_judged(*old(self), s1, s1, p@, f, f); }
@@ -2686,6 +2697,7 @@ impl Connection {
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, *self, g, 0);
             Connection::lemma_dgram_frame_trans(*old(self), s1, *self);
             assert forall|j: PacketKind| #[trigger] s1.recv(j) == old(self).recv(j) by {}
+            assert(self.odcid_spec() == s1.odcid_spec()) by { reveal(Connection::dgram_frame); }
             assert(Connection::recv_moved(*old(self), *self, k, pn)) by { reveal(Connection::recv_moved); }
             assert(!old(self).recv(k).received_pns().contains(pn)) by {
                 old(self).recv(k).lemma_wf();

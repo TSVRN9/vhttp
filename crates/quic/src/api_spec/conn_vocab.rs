@@ -511,6 +511,9 @@ impl SpecConn {
             #[trigger] self.v_crypto_frames(k),
             taken_crypto(ps, took, k),
         )
+        &&& self.v_odcid_spec() == o.v_odcid_spec()
+        &&& forall|k: PacketKind, pn: u64| #[trigger] self.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
+            || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
     }
 
     /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new
@@ -886,12 +889,11 @@ impl SpecConn {
     /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
     /// largest 1-RTT one was.
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
-        self.lc.lc.phase_spec() is Open ==> {
-            &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
-            &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
-            &&& self.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
-            &&& self.spaces.recv_1.top() == o.spaces.recv_1.top()
-        }
+        &&& self.hs.ids@.odcid == o.hs.ids@.odcid
+        &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
+        &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+        &&& self.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
+        &&& self.lc.lc.phase_spec() is Open ==> self.spaces.recv_1.top() == o.spaces.recv_1.top()
     }
 
     /// The datagrams `poll_transmit` may still return before anything else happens to the connection.

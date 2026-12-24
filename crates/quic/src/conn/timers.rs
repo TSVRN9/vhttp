@@ -456,8 +456,8 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn tx_timers(&self, o: Connection, t: u64) -> bool {
         &&& self.crypto_same(o)
+        &&& self.pns_same(o)
         &&& self.lc.phase_spec() is Closed || {
-            &&& self.pns_same(o)
             &&& self.lc.phase_spec() == o.lc.phase_spec()
             &&& self.paths.ids() == o.paths.ids()
             &&& self.local_tp == o.local_tp
