@@ -189,6 +189,7 @@ proof fn lemma_inv_pn(c: quic::api_spec::conn_view::SpecConn)
         quic::api::conn::conn_inv(c),
     ensures
         quic::api_spec::p4d_pipe::pn_inv(c),
+        quic::rfc_conn::ids_logged(c),
 {
 }
 

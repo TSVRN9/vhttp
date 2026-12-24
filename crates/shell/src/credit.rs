@@ -256,7 +256,7 @@ pub proof fn lemma_tls_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCal
     lemma_fold_same(cfg.chains, l.tp, raw(h, l.acts), log);
 }
 
-proof fn lemma_bare_of(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
+pub proof fn lemma_bare_of(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
     ensures
         bare(frames_of(now, to, ps)) == sent_frames(ps),
     decreases ps.len(),
@@ -339,7 +339,7 @@ pub proof fn lemma_sends_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// Frame `i` of packet `j` of `ps` comes right after those before it.
-proof fn lemma_place(now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int, i: int)
+pub proof fn lemma_place(now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int, i: int)
     requires
         0 <= j < ps.len(),
         0 <= i < ps[j].frames.len(),
@@ -368,7 +368,7 @@ proof fn lemma_place(now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int, i: int)
 }
 
 /// `e` and `f` begin `d`, which follows `o` in `all`.
-proof fn lemma_after(o: Seq<Fr>, d: Seq<Fr>, all: Seq<Fr>, e: Seq<Fr>, f: SpecFrame)
+pub proof fn lemma_after(o: Seq<Fr>, d: Seq<Fr>, all: Seq<Fr>, e: Seq<Fr>, f: SpecFrame)
     requires
         (o + d).is_prefix_of(all),
         bare(e).push(f).is_prefix_of(bare(d)),

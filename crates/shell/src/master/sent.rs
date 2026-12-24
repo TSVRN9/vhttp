@@ -145,7 +145,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         //# each newly issued connection ID MUST increase by 1.
         // it names one ID, and the client holds no more than it allows
         SpecFrame::NewConnectionId { seq, cid, .. } => {
-            &&& seq > 0 && (seqs_issued(s).contains(seq) || seq == seqs_issued(s).len())
+            &&& id_numbered(s, seq, cid)
             &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq: q, cid: d, .. }
                 ==> (q == seq) == (d == cid))
             //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
@@ -173,6 +173,30 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             && frame_type == 0 && reason.len() == 0,
         SpecFrame::HandshakeDone => k is OneRtt && hs_complete(h, cfg, l, a),
     }
+}
+
+/// ID `cid` may go out as number `seq` after the frames `s`: a number sent before, for the same ID, or the next.
+pub open spec fn id_numbered(s: Seq<Fr>, seq: u64, cid: Seq<u8>) -> bool {
+    &&& seq > 0 && (seqs_issued(s).contains(seq) || seq == seqs_issued(s).len())
+    &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq: q, cid: d, .. } ==> q == seq
+        ==> d == cid)
+}
+
+/// Every NEW_CONNECTION_ID frame of the packets `ps`, sent at `now` to `to` after the acts `a`, is `id_numbered`.
+pub open spec fn dgram_numbered(h: Seq<Ev>, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>) -> bool {
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> ((#[trigger] fr_at(ps, j, i)).f matches
+        SpecFrame::NewConnectionId { seq, cid, .. } ==> id_numbered(sent_before(h, a, now, to, ps, j, i), seq, cid))
+}
+
+/// B10 of the numbers of the connection IDs a life issued.
+pub open spec fn ids_numbered(h: Seq<Ev>, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { at, ps, .. } ==> dgram_numbered(
+        h,
+        l.acts.take(n),
+        ev_now(h[at]),
+        ev_peer(h[at]),
+        ps,
+    ))
 }
 
 /// What frame `f` of a packet of space `k` tells the client of its own packets, they said: `a` holds the acts before, `g` their frames.

@@ -721,6 +721,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         // `conn_inv(c2)`'s conjuncts.
         quic::api_spec::p4d_pipe::pn_inv(c2),
         quic::api_spec::credit::credit_ok(c2),
+        quic::rfc_conn::ids_logged(c2),
         // TLS at its start, which gave no parameters yet.
         t.hs == tls::whole::hs_start(),
         t.wire.peer_tp is None,
@@ -1165,6 +1166,7 @@ pub proof fn sat_QuicServerApi(
         v_crypto_held_ok(cp),
         quic::api_spec::p4d_pipe::pn_inv(cp),
         quic::api_spec::credit::credit_ok(cp),
+        quic::rfc_conn::ids_logged(cp),
         t.hs == tls::whole::hs_start(),
         t.wire.peer_tp is None,
         crate::api_spec::qs_view::tp_told(cp, t),
