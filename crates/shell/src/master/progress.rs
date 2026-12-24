@@ -596,12 +596,23 @@ pub open spec fn echoes_due(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> int {
     ).len()
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# Receivers
+//# SHOULD ignore any subsequent packets with a different Destination
+//# Connection ID than the first packet in the datagram.
+/// The packet `p` of the datagram `h[at]` is one the connection has to look at: it has the connection ID the datagram begins with, and
+/// that one names the connection when the datagram comes (`names`): an ID the client retired, or its own first choice once the
+/// Initial keys are gone, may have been forgotten. The datagram a connection begins with has no name to go by yet.
+pub open spec fn addressed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: SpecPlain) -> bool {
+    dcid_of(ev_data(h[at])) == Some(p.dcid) && (at == born(l) || names(h, cfg, l, at, p.dcid))
+}
+
 /// The packets of the datagram `h[at]` that open were opened. The acts done before it was taken up are `a`, those by the end
 /// of its turn `b`.
 pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
     forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
         #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
-        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && p.kind == k && tries_gen(h, cfg, l, a, k, g) && (unprotected(
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g) && (unprotected(
             h,
             cfg,
             l,
@@ -624,7 +635,7 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
 
 /// A packet of the datagram `h[at]` that opens to a connection error ends the connection.
 pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && tries_gen(
+    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
         h,
         cfg,
         l,
