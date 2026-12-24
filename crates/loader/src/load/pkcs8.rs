@@ -1299,26 +1299,24 @@ pub proof fn lemma_pkcs8_size(b: Seq<u8>)
     }
 }
 
-/// `pkcs8_fill` into `k`, the caller's. A refused fill leaves the scalar it copied zeroed (tr-43): only an
-/// ECPrivateKey's version can be refused there.
-fn fill_in(l: &Lay8, b: &[u8], k: &mut KeyDer) -> (r: (bool, Ghost<nat>))
+/// `pkcs8_fill`, whose refusal hands the scalar it copied back zeroed (tr-43): only an ECPrivateKey's version can be
+/// refused there.
+fn fill_or_forget(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
     requires
         lay8_in(*l, b@.len()),
     ensures
         r.0 == (lay8_key(*l, b@) is Some),
-        r.0 ==> lay8_key(*l, b@) == Some(final(k)@),
-        !r.0 ==> (*final(k) matches KeyDer::P256 { d } && d@ == byteq::wipe::zeroed(32)),
-        r.1@ == c_pkcs8_fill(*l),
+        r.0 ==> lay8_key(*l, b@) == Some(r.1@),
+        !r.0 ==> (r.1 matches KeyDer::P256 { d } && d@ == byteq::wipe::zeroed(32)),
+        r.2@ == c_pkcs8_fill(*l),
 {
-    let (ok, v, Ghost(w)) = pkcs8_fill(l, b);
-    *k = v;
+    let (ok, mut k, w) = pkcs8_fill(l, b);
     if !ok {
-        if let KeyDer::P256 { d } = k {
+        if let KeyDer::P256 { d } = &mut k {
             byteq::wipe::wipe32(d);
         }
-        return (false, Ghost(w));
     }
-    (true, Ghost(w))
+    (ok, k, w)
 }
 
 /// `spec_pkcs8`: the shape pass (`der_shape`, a CT root), the parse on the shape (`pkcs8_lay`, public), the copies
@@ -1347,8 +1345,7 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
     let Some(l) = lay else {
         return (None, Ghost(w0 + w1));
     };
-    let mut k = KeyDer::Other;
-    let (ok, Ghost(w2)) = fill_in(&l, b, &mut k);
+    let (ok, k, Ghost(w2)) = fill_or_forget(&l, b);
     proof {
         lemma_pkcs8_size(b@);
         assert(w2 <= b@.len()) by {

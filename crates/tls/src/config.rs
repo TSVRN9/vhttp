@@ -729,8 +729,8 @@ pub fn build_config(chains: &mut Vec<CertChain>) -> (r: (Option<ServerConfig>, G
     let (cm, sm, kb, Ghost(w5)) = build_masks(chains, &tab);
     let (cert_msgs, Ghost(w6)) = build_cert_msgs(chains);
     let ghost ch = chains@;
-    let mut held: Vec<CertChain> = Vec::new();
-    core::mem::swap(chains, &mut held);
+    let held = chains.split_off(0);
+    assert(held@ =~= old(chains)@);
     let c = ServerConfig { chains: held, tab, cm, sm, kb, cert_msgs };
     proof {
         if ch.len() == 1 && ch[0].small() {
