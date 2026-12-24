@@ -8,11 +8,12 @@ What quictls ensures at each step, carried to the lives (`story::accounted_by`).
 | **B2** each act names the key generation of each packet | proved | quictls `tx_sealed` in `transmit_step`; shell `sealed::unit_gens`, in `exact::sent_next` |
 | **B2** a datagram as long as its packets is `wire` of its act, under keys the acts gave | proved | `master::dgrams_sealed`, in `accounts_proved`; `sealed.rs` |
 | **B2** every datagram is as long as its packets | open | needs quic, below |
-| **B2** no packet under discarded keys (`!discarded`) | open | needs quictls, below |
+| **B5** no packet under discarded keys (`!discarded`) | open | needs quictls, below |
 | **B4** we update our keys only when `gen_ok` allows it | open | below |
-| **D1, D2** a close has its reason, a violation closes | open | needs `h3_seen` of the acts |
-| **E2** a request that is here is answered | open | the same |
+| **D1, D2** a close has its reason, a violation closes | open | needs `h3_seen` of the acts, which session fed proves (phase-cl-fed) |
 | **E6** `moves` | open | the same |
+
+E2 and the fold `h3_seen` are session fed's now. Order here: B5, B4, then D1, D2 and E6 on fed's `h3_seen`.
 
 ## Decisions
 
@@ -33,7 +34,7 @@ With both, quictls ensures `out.len() == packets_len(..)` in `transmit_step`, an
 
 ## Left in quictls and the shell
 
-- **`!discarded`**: two facts at every view, whatever the phase (`taken_same` has them while Open only): Initial keys held means no Handshake packet in the log; Handshake keys held means TLS is not done.
+- **B5, `!discarded`**: two facts at every view, whatever the phase (`taken_same` has them while Open only): Initial keys held means no Handshake packet in the log; Handshake keys held means TLS is not done.
   Then `all_keyed` (in `qs_sealed::lemma_whole`) and `heard_fold::lemma_in_use` give the clause.
 - **B4**: `may_initiate` (`qs_kp.rs`) in terms of the acts: a packet of the current generation acknowledged (`gen_acked`), and `gen_got` for the client's. The acts have the generations now.
-- **`h3_seen`** of the acts as HTTP/3's state: an induction over the log like `heard_fold.rs`; D1, D2, E2 and E6 read it. D1 needs D3 too.
+- **D1, D2, E6** read `h3_seen` of the acts as HTTP/3's state: merge phase-cl-fed for it. D1 needs D3 too (quicens2).
