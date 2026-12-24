@@ -289,7 +289,7 @@ pub proof fn lemma_covers_len(names: Seq<Seq<u8>>, a: Seq<u8>)
 }
 
 /// The octets the names of a chain within `tls::config::MAX_CERT_CHAIN` take, at most: 96 for each of the certificate's (a
-/// node of 12 a bit), in a buffer made at the nodes' number (`Trie::fit`).
+/// node of 12 a bit), in a buffer made once for them (`Trie::new`).
 pub const NAMES_MEM: usize = 12 + 96 * 0x1_0000;
 
 /// The names of the server's certificate, as `covers` reads them.
@@ -498,24 +498,26 @@ fn key_of(b: &[u8], t: u8, s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>
 fn gnames(b: &[u8], g0: usize, g1: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
     requires
         g0 <= g1 <= b@.len() <= 0x100_0000,
-        old(bu).n() >= 10 * (g1 - g0),
+        old(bu).n() >= 18 * (g1 - g0) + 2,
     ensures
         match r {
             None => spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) is None,
-            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.t.size() <= 1 + 8 * (
-            g1 - g0),
+            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.t.room() == 1 + 8 * (g1
+                - g0),
         },
-        0 <= old(bu).n() - final(bu).n() <= 10 * (g1 - g0),
+        0 <= old(bu).n() - final(bu).n() <= 18 * (g1 - g0) + 2,
 {
-    let mut t = Trie::new();
+    let room = 1 + 8 * (g1 - g0);
+    let mut t = Trie::new(room, Tracked(bu));
     let mut i = g0;
     while i < g1
         invariant
             g0 <= i <= g1 <= b@.len() <= 0x100_0000,
             t.wf(),
+            t.room() == room == 1 + 8 * (g1 - g0),
             t.size() <= 1 + 8 * (i - g0),
-            old(bu).n() >= 10 * (g1 - g0),
-            0 <= old(bu).n() - bu.n() <= 10 * (i - g0),
+            old(bu).n() >= 18 * (g1 - g0) + 2,
+            0 <= old(bu).n() - bu.n() <= room + 1 + 10 * (i - g0),
             spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == spec_gnames(b@, i as int, g1 as int, t@),
         decreases g1 - i,
     {
@@ -628,7 +630,7 @@ fn san_range(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(usize, 
     ensures
         match r {
             None => spec_san_range(b@) is None,
-            Some((g0, g1)) => spec_san_range(b@) == Some((g0 as int, g1 as int)) && g0 <= g1 <= b@.len(),
+            Some((g0, g1)) => spec_san_range(b@) == Some((g0 as int, g1 as int)) && 1 <= g0 <= g1 <= b@.len(),
         },
         0 <= old(bu).n() - final(bu).n() <= b@.len(),
 {
@@ -664,7 +666,7 @@ pub fn names(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
     if n.t.is_empty() {
         None
     } else {
-        Some(Names { t: n.t.fit(Tracked(bu)) })
+        Some(n)
     }
 }
 
