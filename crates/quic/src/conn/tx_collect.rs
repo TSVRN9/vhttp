@@ -227,6 +227,37 @@ impl Connection {
         &&& frames_timed(p.frames, self.recv(k).heard(), self.now, self.local_tp@.ack_delay_exponent)
     }
 
+    /// The packet `make_packet` made of `frames_b`'s frames, over the connection before both (split from `collect_frames_b` for the
+    /// rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_packed(s: Connection, c: Connection, p: SpecOutPacket, k: PacketKind, base: int, room: nat)
+        requires
+            Connection::tx_frame(s, c),
+            c.tx_kept(s),
+            0 <= base,
+            p.kind == k,
+            p.pn == c.sent(k).next_pn_spec(),
+            p.dcid == c.space_dcid(k),
+            p.kind is OneRtt || p.scid == c.issued_g@[0],
+            k is OneRtt ==> p.spin == c.spin,
+            out_packet_wf(p, c.sent(k).largest_acked_spec()),
+            out_packet_len(p) <= room + c.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3,
+            tx_frames(p.frames, k, base, 0, room),
+            hd_ok(p.frames, s.complete),
+            ack_ok(p.frames, s.recv(k)),
+            frames_timed(p.frames, s.recv(k).heard(), s.now, s.local_tp@.ack_delay_exponent),
+            frames_written(s.streams, p.frames),
+            frames_drawn(s.issued_g@, p.frames),
+            in_tail(c.polled@, p.frames, base),
+            crypto_of(p.frames, k, s.tls_out@),
+            frames_retire(p.frames, s.peer_cids),
+        ensures
+            s.packet_ok(p, k, room),
+            polled_in_packet(c.polled@, p),
+    {
+        reveal(Connection::tx_frame);
+    }
+
     /// Space `k`'s next packet number (RFC 9000 §12.3), `rs`'s store's.
     pub(super) fn sent_next_pn(&self, k: PacketKind) -> (r: u64)
         requires
@@ -1702,6 +1733,9 @@ impl Connection {
             return None;
         }
         let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat));
+        proof {
+            Connection::lemma_packed(*old(self), *self, p@, k, head as int, room as nat);
+        }
         Some((p, eliciting, !eliciting))
     }
 }
