@@ -23,3 +23,8 @@ What it does not say, and `takes_from` needs: that each of these addresses is on
 - the first path is the first Initial's, whose act is `Opened` with the address of its datagram;
 - so by induction over the run each held address is the peer of some `Opened` act's datagram. `path_of` gives the step: the only address a unit adds is `from`, and only if the path is new.
 The missing piece is one ensures of quic's `on_datagram`: a path that is new after it means a packet of this datagram was logged. It is not stated anywhere yet, and this branch does not state it.
+
+## For the merge
+
+`quic::H3ServerG::around` ran out on seed 4 once a method was added to its file, so its proof is two lemmas now (`lemma_around_conn`, `lemma_around_tied`). tools/exec-uncalled.txt lost the line of
+`ConnApi::path_state`, which `has_path` calls; the MAX_UNCALLED of tools/exec_callers.py can go from 15 to 14.
