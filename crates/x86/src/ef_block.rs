@@ -281,21 +281,21 @@ fn rv_place<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>
     proof { lemma_st_in(a0, a1, *st); }
     let r = place_rv(a, c, &f1, st, rv, &d, dt);
     proof { lemma_ext_trans(a0, a1, *a); }
-    let cs = r?;
-    let ghost (a2, g1) = (*a, f1@);
+    let (cs, fm) = r?;
+    let ghost (a2, g1, gm) = (*a, f1@, fm@);
     proof {
         crate::tv_cut::lemma_facts_ext(a1, a2, f1@);
         lemma_st_in(a1, a2, *st);
         crate::ef_assign::lemma_pl_same(a1, a2, arbitrary(), arbitrary(), d, arbitrary());
         lemma_ext_refl(a2);
     }
-    let f2 = match needs_x(c, rv, &d) { Some(n) => permit(a, f1, Ghost(*st), &d, n, false), None => f1 };
+    let f2 = match needs_x(c, rv, &d) { Some(n) => permit(a, fm, Ghost(*st), &d, n, false), None => fm };
     proof {
         lemma_ext_trans(a0, a2, *a);
         crate::ef_val::lemma_cks_ext(a2, *a, arbitrary(), arbitrary(), cs@, arbitrary());
         assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] rval_goes(w, *bd, *rv, dt, a0.ns@, fs@, *st, a.ns@, f2@, cs@) by {
             assert(place_goes(w, *bd, *p, a0.ns@, fs@, *st, a1.ns@, g1, d));
-            thm_rval_place(w, *bd, *rv, dt, a0.ns@, fs@, *st, a1, g1, d, a2, cs@, *a, f2@);
+            thm_rval_place(w, *bd, *rv, dt, a0.ns@, fs@, *st, a1, g1, d, a2, cs@, gm, *a, f2@);
         }
     }
     Some((f2, cs))

@@ -468,6 +468,18 @@ fn x_tag_variant(row: &Adt, enc: &TagEncoding, t: u128, n: usize) -> (r: X<Optio
     }
 }
 
+pub fn x_tag_range(l: &LayoutShape) -> (r: (u128, u128))
+    ensures r == tag_range(*l),
+{
+    match &l.variants { VariantsShape::Multiple { tag: Scalar::Initialized { value: _, valid_range }, .. } => (valid_range.start, valid_range.end), _ => (0, u128::MAX) }
+}
+
+pub fn x_in_wrap(r: (u128, u128), v: u128) -> (b: bool)
+    ensures b == in_wrap(r, v as nat),
+{
+    if r.0 <= r.1 { r.0 <= v && v <= r.1 } else { r.0 <= v || v <= r.1 }
+}
+
 /// `active`, of the `n` bytes at `off`.
 pub fn x_active(c: &Cx, t: Ty, bs: &Vec<XB>, off: usize, n: usize) -> (r: X<usize>)
     requires cx_ok(*c), off + n <= bs@.len(),
@@ -491,7 +503,7 @@ pub fn x_active(c: &Cx, t: Ty, bs: &Vec<XB>, off: usize, n: usize) -> (r: X<usiz
                     proof { assert(part(w, o as nat, z as nat) =~= vbs(bs@).subrange(off + o, off + o + z)); lemma_dec_bound(part(w, o as nat, z as nat)); }
                     match x_dec(bs, off + o, z) {
                         Some(v) => match x_tag_variant(row, enc, v, z)? {
-                            Some(k) => if k < row.variants.len() { Ok(k) } else { ub(Uk::Invalid) },
+                            Some(k) => if k < row.variants.len() && x_in_wrap(x_tag_range(l), v) { Ok(k) } else { ub(Uk::Invalid) },
                             None => ub(Uk::Invalid),
                         },
                         None => ub(Uk::Invalid),

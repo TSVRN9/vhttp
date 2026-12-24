@@ -141,10 +141,6 @@ fn size_x(a: &mut Arena, c: &Dump, l: &Leaf, t: Ty, x: &SV) -> (r: Option<Vec<Ck
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some(z) ==> cks_in(final(a).ns@, z@) && forall|v: Vw, q: Rho, bs: Seq<AB>, mem: Mem| cks_ok(v, old(a).ns@, q, x.cs@, bs) ==> #[trigger] size_is(*c.m, *l, t, final(a).ns@, z@, v, q, bs, mem),
 {
-    hide(cks_ok);
-    hide(szal);
-    hide(stride);
-    hide(cks_in);
     if let Some(8) = bytes_of(&x.cs) {
         let (n, al) = x_szal(c, t)?;
         return Some(number(a, if matches!(l, Leaf::SizeOf) { n as u64 } else { al }, 8));
@@ -178,8 +174,6 @@ pub fn prim_x(a: &mut Arena, c: &Dump, l: &Leaf, t: Option<Ty>, Ghost(g): Ghost<
     requires old(a).wf(), cx_ok(*c), svs_in(old(a).ns@, svs@), t == ty_arg(g),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(z) ==> cks_in(final(a).ns@, z@) && gives(*c.m, *l, g, svs@, old(a).ns@, final(a).ns@, z@),
 {
-    hide(cks_ok);
-    hide(cks_in);
     let ghost n0 = a.ns@;
     match l {
         Leaf::Nop => {
@@ -450,9 +444,6 @@ pub fn prim_call(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, svs: &Vec<SV
     requires old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), svs_in(old(a).ns@, svs@), pl_in(old(a).ns@, *pl), j < c.m.insts@.len(),
     ensures final(a).wf(), ext(*old(a), *final(a)), o matches Some(ws) ==> mws_in(final(a).ns@, ws@) && one_on(*c.m, j, call_args(*c.m, func), *old(a), fs@, *st, svs@, *pl, to, *final(a), ws@),
 {
-    hide(leaf_of);
-    hide(st_like);
-    hide(cks_in);
     let ghost a1 = *a;
     let l = x_leaf_of(&c.m.insts[j])?;
     if x_rust_call(&c.m.insts[j]) { return None; }

@@ -196,7 +196,13 @@ pub open spec fn tag_at(l: LayoutShape) -> Option<(nat, nat, TagEncoding)> {
     }
 }
 
-/// The variant the bytes of an enum hold (`Single`: its only inhabited one). A tag naming no variant is invalid.
+/// The values the tag may have: `LayoutShape::variants`' own `valid_range`, which rustc gives LLVM as `!range` with every load of the tag. The bytes of an enum with another tag
+/// are no value of it: the tag of a niche is one of the values that the field in the niche may have, or one that stands for another variant.
+pub open spec fn tag_range(l: LayoutShape) -> (u128, u128) {
+    match l.variants { VariantsShape::Multiple { tag: Scalar::Initialized { value: _, valid_range }, .. } => (valid_range.start, valid_range.end), _ => (0, u128::MAX) }
+}
+
+/// The variant the bytes of an enum hold (`Single`: its only inhabited one). A tag naming no variant, or outside its range, is invalid.
 pub open spec fn active(m: MirCrate, t: Ty, bs: Seq<AB>) -> Result<nat, Er> {
     match (adt_row(m, t), layout(m, t)) {
         (Some(row), Some(l)) => match l.variants {
@@ -204,7 +210,7 @@ pub open spec fn active(m: MirCrate, t: Ty, bs: Seq<AB>) -> Result<nat, Er> {
             VariantsShape::Multiple { .. } => match tag_at(l) {
                 Some((off, n, enc)) => match dec(part(bs, off, n)) {
                     Some(v) => match tag_variant(row, enc, v, 8 * n) {
-                        Some(k) => if k < row.variants@.len() { Ok(k) } else { Err(Er::Ub(Uk::Invalid)) },
+                        Some(k) => if k < row.variants@.len() && in_wrap(tag_range(l), v) { Ok(k) } else { Err(Er::Ub(Uk::Invalid)) },
                         None => Err(Er::Ub(Uk::Invalid)),
                     },
                     None => Err(Er::Ub(Uk::Invalid)),

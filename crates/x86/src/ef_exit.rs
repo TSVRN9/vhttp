@@ -177,7 +177,7 @@ fn part_same(a: &mut Arena, bs: &Vec<usize>, r: &Rp, fs: &Vec<Fact>, m: &MS, t: 
     let y = low(a, n, t);
     proof { lemma_ext_trans(a0, a1, *a); lemma_ext_val(a1, *a, rho0(), x); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
     let ghost a2 = *a;
-    let b = eq_under(a, fs, x, y);
+    let b = crate::ef_same::same_val(a, fs, x, y, crate::ef_same::NEST);
     proof {
         lemma_ext_trans(a0, a2, *a);
         if b { lemma_part_same(a0, a1, a2, *r, fs@, *m, t, x, y); }

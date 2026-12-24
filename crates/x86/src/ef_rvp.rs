@@ -25,8 +25,8 @@ use ctmir::sem_eff::{AB, EV};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ev::{clean, clean_at, dsz, ptr_tag, enc_int, pl_active, pl_len, rdiscr, rref};
 #[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_ty::{active, frozen, int_val, pbytes, pointee, prim, szal, tag_at};
-use ctmir::sem_eff_xt::{x_arr_len, x_elem, x_layout, x_pbytes, x_pointee, x_prim, x_rigid, x_row, x_stride, x_szal, x_tag_at, Cx as Dump};
+use ctmir::sem_eff_ty::{active, frozen, int_val, pbytes, pointee, prim, szal, tag_at, tag_range};
+use ctmir::sem_eff_xt::{x_arr_len, x_elem, x_layout, x_pbytes, x_pointee, x_prim, x_rigid, x_row, x_stride, x_szal, x_tag_at, x_tag_range, Cx as Dump};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
 #[cfg(verus_keep_ghost)]
@@ -645,6 +645,57 @@ fn enum_num(a: &mut Arena, c: &Dump, t: Ty, row: &Adt, lim: u128, w: &Dw, tag: &
         },
         _ => None,
     }
+}
+
+/// The tag of `k` bytes that is `v` is one that the layout allows.
+proof fn lemma_tag_low(m: MirCrate, t: Ty, l: ctmir::mir::LayoutShape, off: nat, k: nat, hi: u64, bs: Seq<AB>, w: u64)
+    requires layout(m, t) == Some(l), l.variants is Multiple, tag_at(l) matches Some(x) && x.0 == off && x.1 == k, tag_range(l) == (0u128, hi as u128), num_ok(int_val(part(bs, off, k)), w), k <= 8, active(m, t, bs) is Ok,
+    ensures w <= hi,
+{
+    let y = part(bs, off, k);
+    lemma2_to64();
+    lemma2_to64_rest();
+    ctmir::sem_eff_xb::lemma_dec_bound(y);
+}
+
+/// **What a tag that is read says of itself**: a term and its value, if the bytes `bs` are a value of type `t`. Nothing for a tag that is a pointer, may be any number, or whose
+/// range does not begin at 0.
+pub fn tag_fact(a: &mut Arena, c: &Dump, t: Ty, w: &Dw, tag: &Vec<Ck>) -> (r: Option<(usize, u64)>)
+    requires old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, tag@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((x, u)) ==> w is Tag && final(a).has(x) && forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, old(a).ns@, q, tag@, tag_bs(*w, bs)) && active(*c.m, t, bs) is Ok ==> val(final(a).ns@, q, x) == u,
+{
+    hide(cks_ok);
+    hide(cks_in);
+    hide(active);
+    hide(tag_range);
+    let ghost a0 = *a;
+    proof { crate::tv_mt::lemma_ext_refl(a0); }
+    let (off, k) = match w { Dw::Tag { off, n } => (*off, *n), _ => return None };
+    let l = x_layout(c, t)?;
+    if !matches!(l.variants, VariantsShape::Multiple { .. }) || !(k == 1 || k == 2 || k == 4 || k == 8) { return None; }
+    match x_tag_at(l) { Some((o1, n1, _)) => if o1 != off || n1 != k { return None; }, None => return None }
+    let (lo, hi) = x_tag_range(l);
+    if lo != 0 || hi >= u64::MAX as u128 { return None; }
+    let hi = hi as u64;
+    let s = int_of(a, tag);
+    let ghost a1 = *a;
+    let s = s?;
+    let z = konst(a, hi + 1);
+    let ghost a2 = *a;
+    let x = bin(a, Op::Lt, s, z, crate::tv_step_opnd::FUEL);
+    proof {
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, *a);
+        lemma_ext_trans(a1, a2, *a);
+        assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a0.ns@, q, tag@, tag_bs(*w, bs)) && active(*c.m, t, bs) is Ok implies val(a.ns@, q, x) == 1 by {
+            lemma_tag_low(*c.m, t, *l, off as nat, k as nat, hi, bs, val(a1.ns@, q, s));
+            crate::tv_term::lemma_ext_val(a1, a2, q, s);
+        }
+    }
+    if matches!(a.ns[x], Node::Const(_)) { return None; }
+    Some((x, 1))
 }
 
 /// **The discriminant** of a value of type `t` whose tag is the chunks `tag`.

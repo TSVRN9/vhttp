@@ -139,8 +139,6 @@ proof fn lemma_room(m: MirCrate, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, d:
     requires mir_ok(ns, st, b, v, p), pl_ok(v, ns, b.q, d, x), szal(m, d.ty) == Some((n, al)), has_room(ns, st, d, n, al),
     ensures fits(m, p.c.mem, x),
 {
-    hide(szal);
-    hide(cks_ok);
     assert(p.c.mem == v.mem);
     if n == 0 { assert(x.p.addr % 1 == 0); } else {
         let (ob, off) = (d.p->ob, d.p->Own_off);
@@ -175,10 +173,6 @@ proof fn lemma_calls_to(w: Side, bd: Body, k: TerminatorKind, f: Operand, ds: Se
             Ok((xs, x)) => Ok((Tgt { j: g.j as nat, vs: xs, g: g.g }, x, block_of(to))),
         },
 {
-    hide(oper);
-    hide(opers);
-    hide(place);
-    hide(target_of);
     assert(oper(w.m, e, bd, p.c.mem, p.c.stk.last(), f) == Ok::<EV, Er>(EV { ty: g.t, bs: seq![] }));
 }
 
@@ -189,14 +183,6 @@ proof fn lemma_leafs(w: Side, bd: Body, k: TerminatorKind, f: Operand, ds: Seq<O
         szal(w.m, c.d.ty) matches Some((n, al)) && has_room(n1, st, c.d, n, al),
     ensures leafs(w, bd, k, l, c, n1, f1, st, b, p, ch1, v, r),
 {
-    hide(mir_ok);
-    hide(site);
-    hide(under);
-    hide(tidy);
-    hide(calls_to);
-    hide(normal);
-    hide(has_room);
-    hide(fits);
     let r = match o { Err(x) => Err(x), Ok((xs, x)) => Ok((Tgt { j: g.j as nat, vs: xs, g: g.g }, x, block_of(c.k))) };
     assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies calls_to(w.m, e, bd, p.c.mem, p.c.stk.last(), k) == r by { lemma_calls_to(w, bd, k, f, ds, d, c.k, l, g, c.args@, p, e); }
     if let Ok((xs, x)) = o {
@@ -217,10 +203,6 @@ pub proof fn thm_leaf_goes(w: Side, bd: Body, k: TerminatorKind, f: Operand, ds:
         szal(w.m, c.d.ty) matches Some((n, al)) && has_room(n1, st, c.d, n, al),
     ensures leaf_goes(w, bd, k, l, c, n0, f0, st, n1, f1, st),
 {
-    hide(mir_ok);
-    hide(callee_ok);
-    hide(site_at);
-    hide(leafs);
     reveal(leaf_goes);
     assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, v1: Vw, o: Result<(Tgt, Pl, Option<nat>), Er>|
         #[trigger] leafs(w, bd, k, l, c, n1, f1, st, b, p, ch1, v1, o) by {
@@ -285,10 +267,6 @@ fn which_x(c: &Dump, f: &Operand, ds: &Vec<Operand>, svs: &Vec<SV>) -> (r: Optio
     requires cx_ok(*c), fit(*c.m),
     ensures r matches Some((l, g)) ==> callee_ok(*c.m, *f, ds@, l, g@, svs@),
 {
-    hide(oper);
-    hide(target_of);
-    hide(tidy);
-    hide(scalars);
     let t = named(c, f)?;
     let j = callee(c, t)?;
     let l = x_leaf_of(&c.m.insts[j])?;

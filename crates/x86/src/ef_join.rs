@@ -110,7 +110,7 @@ pub fn term_same(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>
     proof { lemma_ids_ext(a0, a1, ids@); }
     let y = match build(cs, i, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
     proof { lemma_ext_trans(a0, a1, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
-    let r = one_val(a, fs, x, y);
+    let r = crate::ef_same::same_val(a, fs, x, y, crate::ef_same::NEST);
     proof {
         if r {
             assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(cs.ns@, sq(a0.ns@, q, ids@), i) == val(a0.ns@, q, x) by {

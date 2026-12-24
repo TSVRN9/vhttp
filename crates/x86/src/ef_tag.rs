@@ -252,13 +252,14 @@ fn tag_own(a: &mut Arena, c: &Dump, Ghost(fs): Ghost<Seq<Fact>>, st: &SSt, d: &S
     r
 }
 
-/// **`Discriminant(d)`** at the type `dt`: chunks of the value.
-pub fn rdiscr_rv(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, d: &SPl, dt: Ty) -> (r: Option<Vec<Ck>>)
+/// **`Discriminant(d)`** at the type `dt`: chunks of the value, and the facts `fs` with what the tag says if the discriminant is defined.
+pub fn rdiscr_rv(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, d: &SPl, dt: Ty) -> (r: Option<(Vec<Ck>, Vec<Fact>)>)
     requires old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), pl_in(old(a).ns@, *d),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some(z) ==> cks_in(final(a).ns@, z@) && forall|b: Bk, v: Vw, p: Pt, pl: Pl, e: EEnv| #![trigger mir_ok(old(a).ns@, *st, b, v, p), pl_ok(v, old(a).ns@, b.q, *d, pl), rdiscr(*c.m, e, v.mem, pl, dt)]
-            mir_ok(old(a).ns@, *st, b, v, p) && facts_ok(old(a).ns@, b.q, fs@) && pl_ok(v, old(a).ns@, b.q, *d, pl) && !e.strict ==> done(rdiscr(*c.m, e, v.mem, pl, dt), v, final(a).ns@, b.q, z@),
+        r matches Some((z, g)) ==> cks_in(final(a).ns@, z@) && facts_in(final(a).ns@, g@) && forall|b: Bk, v: Vw, p: Pt, pl: Pl, e: EEnv| #![trigger mir_ok(old(a).ns@, *st, b, v, p), pl_ok(v, old(a).ns@, b.q, *d, pl), rdiscr(*c.m, e, v.mem, pl, dt)]
+            mir_ok(old(a).ns@, *st, b, v, p) && facts_ok(old(a).ns@, b.q, fs@) && pl_ok(v, old(a).ns@, b.q, *d, pl) && !e.strict ==> done(rdiscr(*c.m, e, v.mem, pl, dt), v, final(a).ns@, b.q, z@)
+                && (rdiscr(*c.m, e, v.mem, pl, dt) is Ok ==> facts_ok(final(a).ns@, b.q, g@)),
 {
     hide(mir_ok);
     hide(cks_ok);
@@ -277,32 +278,44 @@ pub fn rdiscr_rv(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, d: &SPl, dt:
     };
     let ghost a1 = *a;
     let r = discr_rv(a, c, d.ty, dt, &w, &cs);
+    let ghost a2 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); }
+    let z = r?;
+    proof { lemma_all_ext(a0, a2, seq![]); crate::ef_val::lemma_cks_ext(a1, a2, arbitrary(), arbitrary(), cs@, arbitrary()); }
+    let x = tag_fact(a, c, d.ty, &w, &cs);
+    let ghost a3 = *a;
+    let mut g = crate::tv_seg::facts_clone(fs);
+    proof { lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a1, a2, a3); crate::tv_cut::lemma_facts_ext(a0, a3, fs@); crate::ef_val::lemma_cks_ext(a2, a3, arbitrary(), arbitrary(), z@, arbitrary()); }
+    if let Some((x, u)) = x { crate::tv_mx::add_fact(a, &mut g, x, u); }
     proof {
-        lemma_ext_trans(a0, a1, *a);
-        if r is Some {
-            let z = r->Some_0;
+        {
             assert forall|b: Bk, v: Vw, p: Pt, pl: Pl, e: EEnv| #![trigger mir_ok(a0.ns@, *st, b, v, p), pl_ok(v, a0.ns@, b.q, *d, pl), rdiscr(*c.m, e, v.mem, pl, dt)]
-                mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && pl_ok(v, a0.ns@, b.q, *d, pl) && !e.strict implies done(rdiscr(*c.m, e, v.mem, pl, dt), v, a.ns@, b.q, z@) by {
-                lemma_discr_at(*c.m, a0.ns@, a1.ns@, a.ns@, fs@, *st, *d, dt, w, cs@, z@, b, v, p, pl, e);
+                mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && pl_ok(v, a0.ns@, b.q, *d, pl) && !e.strict implies done(rdiscr(*c.m, e, v.mem, pl, dt), v, a.ns@, b.q, z@)
+                    && (rdiscr(*c.m, e, v.mem, pl, dt) is Ok ==> facts_ok(a.ns@, b.q, g@)) by {
+                lemma_discr_at(*c.m, a0, a1, a2, *a, fs@, *st, *d, dt, w, cs@, z@, x, g@, b, v, p, pl, e);
             }
         }
     }
-    r
+    Some((z, g))
 }
 
-proof fn lemma_discr_at(m: MirCrate, n0: Seq<Node>, n1: Seq<Node>, n2: Seq<Node>, fs: Seq<Fact>, st: SSt, d: SPl, dt: Ty, w: Dw, cs: Seq<Ck>, z: Seq<Ck>, b: Bk, v: Vw, p: Pt, pl: Pl, e: EEnv)
+proof fn lemma_discr_at(m: MirCrate, a0: Arena, a1: Arena, a2: Arena, a3: Arena, fs: Seq<Fact>, st: SSt, d: SPl, dt: Ty, w: Dw, cs: Seq<Ck>, z: Seq<Ck>, x: Option<(usize, u64)>, g: Seq<Fact>, b: Bk, v: Vw, p: Pt, pl: Pl, e: EEnv)
     requires
-        mir_ok(n0, st, b, v, p), facts_ok(n0, b.q, fs), pl_ok(v, n0, b.q, d, pl), !e.strict, discr_ty(m, d.ty, dt), szal(m, d.ty) is Some,
-        if w is Tag { tag_told(m, n0, n1, fs, st, d, w, cs) && adt_row(m, d.ty)->Some_0.kind is Enum && (layout(m, d.ty) matches Some(l) && l.variants is Multiple && tag_at(l) is Some) } else { cs.len() == 0 },
-        forall|bs: Seq<AB>| #[trigger] cks_ok(v, n1, b.q, cs, tag_bs(w, bs)) && seats(v.kn, v.mem, v.l) && owned(v) ==> done(discr_bs(m, d.ty, bs, dt), v, n2, b.q, z),
-    ensures done(rdiscr(m, e, v.mem, pl, dt), v, n2, b.q, z),
+        ext(a0, a1), ext(a1, a2), ext(a2, a3), facts_in(a0.ns@, fs), cks_in(a2.ns@, z), cks_in(a1.ns@, cs),
+        x matches Some((t, u)) ==> w is Tag && forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a2.ns@, q, cs, tag_bs(w, bs)) && active(m, d.ty, bs) is Ok ==> val(a3.ns@, q, t) == u,
+        forall|q: Rho| #[trigger] facts_ok(a3.ns@, q, g) <== facts_ok(a3.ns@, q, fs) && (x matches Some((t, u)) ==> val(a3.ns@, q, t) == u),
+        mir_ok(a0.ns@, st, b, v, p), facts_ok(a0.ns@, b.q, fs), pl_ok(v, a0.ns@, b.q, d, pl), !e.strict, discr_ty(m, d.ty, dt), szal(m, d.ty) is Some,
+        if w is Tag { tag_told(m, a0.ns@, a1.ns@, fs, st, d, w, cs) && adt_row(m, d.ty)->Some_0.kind is Enum && (layout(m, d.ty) matches Some(l) && l.variants is Multiple && tag_at(l) is Some) } else { cs.len() == 0 },
+        forall|bs: Seq<AB>| #[trigger] cks_ok(v, a1.ns@, b.q, cs, tag_bs(w, bs)) && seats(v.kn, v.mem, v.l) && owned(v) ==> done(discr_bs(m, d.ty, bs, dt), v, a2.ns@, b.q, z),
+    ensures done(rdiscr(m, e, v.mem, pl, dt), v, a3.ns@, b.q, z), rdiscr(m, e, v.mem, pl, dt) is Ok ==> facts_ok(a3.ns@, b.q, g),
 {
     hide(mir_ok);
     hide(rdiscr);
     hide(discr_bs);
     hide(discr_ty);
     hide(tag_good);
-    lemma_whole(n0, st, b, v, p);
+    hide(active);
+    lemma_whole(a0.ns@, st, b, v, p);
     lemma_rdiscr(m, e, v.mem, pl, dt);
     let (n, al) = szal(m, pl.ty)->Some_0;
     let r = rdiscr(m, e, v.mem, pl, dt);
@@ -310,13 +323,26 @@ proof fn lemma_discr_at(m: MirCrate, n0: Seq<Node>, n1: Seq<Node>, n2: Seq<Node>
         let bs = match load(false, v.mem, pl.p, n, al) { Ok(y) => y, Err(_) => seq![] };
         if w is Tag {
             assert(load(false, v.mem, pl.p, n, al) is Ok && r == discr_bs(m, pl.ty, bs, dt)) by { reveal(discr_ty); }
-            if tag_good(m, d.ty, bs) { assert(cks_ok(v, n1, b.q, cs, tag_bs(w, bs))); } else { lemma_dirty(m, d.ty, bs, dt); }
+            if tag_good(m, d.ty, bs) { assert(cks_ok(v, a1.ns@, b.q, cs, tag_bs(w, bs))); } else { lemma_dirty(m, d.ty, bs, dt); }
+            if r is Ok { assert(adt_row(m, d.ty) is Some) by { reveal(discr_ty); } lemma_ok_tag(m, d.ty, bs, dt); lemma_cks_ext(a1, a2, v, b.q, cs, tag_bs(w, bs)); }
         } else {
             assert(tag_bs(w, bs) =~= seq![]);
-            assert(cks_ok(v, n1, b.q, cs, tag_bs(w, bs)));
+            assert(cks_ok(v, a1.ns@, b.q, cs, tag_bs(w, bs)));
             assert(r == discr_bs(m, pl.ty, bs, dt));
         }
+        if r is Ok { lemma_cks_ext(a2, a3, v, b.q, z, r->Ok_0); }
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, a3);
+        crate::tv_cut::lemma_facts_ext(a0, a3, fs);
     }
+}
+
+/// A discriminant that is defined is that of a value.
+proof fn lemma_ok_tag(m: MirCrate, t: Ty, bs: Seq<AB>, dt: Ty)
+    requires discr_bs(m, t, bs, dt) is Ok, adt_row(m, t) matches Some(row) && row.kind is Enum,
+    ensures active(m, t, bs) is Ok,
+{
+    hide(active);
 }
 
 } // verus!

@@ -262,9 +262,10 @@ proof fn lemma_rval_pl_env(m: MirCrate, e: EEnv, e2: EEnv, mem: Mem, rv: Rvalue,
 }
 
 /// **An rvalue of the place `d`**: what `rval_pl` gives, for a place of type `dt`.
-pub fn place_rv(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, rv: &Rvalue, d: &SPl, dt: Ty) -> (r: Option<Vec<Ck>>)
+pub fn place_rv(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, rv: &Rvalue, d: &SPl, dt: Ty) -> (r: Option<(Vec<Ck>, Vec<Fact>)>)
     requires old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), pl_in(old(a).ns@, *d),
-    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(z) ==> place_of(*rv) is Some && cks_in(final(a).ns@, z@) && of_place(*c.m, old(a).ns@, fs@, *st, *rv, *d, dt, final(a).ns@, z@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some((z, g)) ==> place_of(*rv) is Some && cks_in(final(a).ns@, z@) && facts_in(final(a).ns@, g@)
+        && of_place(*c.m, old(a).ns@, fs@, *st, *rv, *d, dt, final(a).ns@, z@, g@),
 {
     hide(mir_ok);
     hide(cks_ok);
@@ -274,12 +275,21 @@ pub fn place_rv(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, rv: &Rvalue, 
     hide(rref);
     hide(rdiscr);
     let ghost a0 = *a;
+    if let Rvalue::Discriminant(_) = rv {
+        let r = rdiscr_rv(a, c, fs, st, d, dt);
+        proof {
+            if r is Some {
+                let (z, g) = r->Some_0;
+                lemma_place_discr(*c.m, a0.ns@, a.ns@, fs@, *st, *rv, *d, dt, z@, g@);
+            }
+        }
+        return r;
+    }
     let r = match rv {
         Rvalue::Ref(_, bk, _) => match bk { BorrowKind::Shared => ref_rv(c, d, true, dt), BorrowKind::Mut { .. } => ref_rv(c, d, false, dt), _ => None },
         Rvalue::Reborrow(_, _, _) => ref_rv(c, d, false, dt),
         Rvalue::AddressOf(_, _) => addr_rv(c, d, dt),
         Rvalue::Len(_) => if matches!(x_prim(c, dt), Some(CTy::Usize)) { len_rv(a, c, d) } else { None },
-        Rvalue::Discriminant(_) => rdiscr_rv(a, c, fs, st, d, dt),
         _ => None,
     };
     proof {
@@ -287,20 +297,43 @@ pub fn place_rv(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, rv: &Rvalue, 
         if r is Some {
             let z = r->Some_0;
             assert forall|b: Bk, v: Vw, p: Pt, pl: Pl, e: EEnv| #![trigger mir_ok(a0.ns@, *st, b, v, p), pl_ok(v, a0.ns@, b.q, *d, pl), rval_pl(*c.m, e, v.mem, *rv, pl, dt)]
-                mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && pl_ok(v, a0.ns@, b.q, *d, pl) && pl_fits(pl) && !e.strict implies done(rval_pl(*c.m, e, v.mem, *rv, pl, dt), v, a.ns@, b.q, z@) by {
+                mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, fs@) && pl_ok(v, a0.ns@, b.q, *d, pl) && pl_fits(pl) && !e.strict implies done(rval_pl(*c.m, e, v.mem, *rv, pl, dt), v, a.ns@, b.q, z@)
+                    && (rval_pl(*c.m, e, v.mem, *rv, pl, dt) is Ok ==> facts_ok(a.ns@, b.q, fs@)) by {
+                crate::tv_cut::lemma_facts_ext(a0, *a, fs@);
                 assert(pl.ty == d.ty) by { reveal(pl_ok); }
-                if rv is Discriminant { assert(done(rdiscr(*c.m, e, v.mem, pl, dt), v, a.ns@, b.q, z@)); }
             }
+            crate::tv_cut::lemma_facts_ext(a0, *a, fs@);
         }
     }
-    r
+    let z = r?;
+    Some((z, crate::tv_seg::facts_clone(fs)))
 }
 
-/// The chunks `z` are the rvalue of every place that `d` is.
+proof fn lemma_place_discr(m: MirCrate, n0: Seq<Node>, n2: Seq<Node>, fs: Seq<Fact>, st: SSt, rv: Rvalue, d: SPl, dt: Ty, z: Seq<Ck>, g: Seq<Fact>)
+    requires
+        rv is Discriminant,
+        forall|b: Bk, v: Vw, p: Pt, pl: Pl, e: EEnv| #![trigger mir_ok(n0, st, b, v, p), pl_ok(v, n0, b.q, d, pl), rdiscr(m, e, v.mem, pl, dt)]
+            mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && pl_ok(v, n0, b.q, d, pl) && !e.strict ==> done(rdiscr(m, e, v.mem, pl, dt), v, n2, b.q, z) && (rdiscr(m, e, v.mem, pl, dt) is Ok ==> facts_ok(n2, b.q, g)),
+    ensures of_place(m, n0, fs, st, rv, d, dt, n2, z, g),
+{
+    hide(mir_ok);
+    hide(pl_ok);
+    hide(rdiscr);
+    hide(cks_ok);
+    reveal(of_place);
+    assert forall|b: Bk, v: Vw, p: Pt, pl: Pl, e: EEnv| #![trigger mir_ok(n0, st, b, v, p), pl_ok(v, n0, b.q, d, pl), rval_pl(m, e, v.mem, rv, pl, dt)]
+        mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && pl_ok(v, n0, b.q, d, pl) && pl_fits(pl) && !e.strict implies done(rval_pl(m, e, v.mem, rv, pl, dt), v, n2, b.q, z)
+            && (rval_pl(m, e, v.mem, rv, pl, dt) is Ok ==> facts_ok(n2, b.q, g)) by {
+        assert(rval_pl(m, e, v.mem, rv, pl, dt) == rdiscr(m, e, v.mem, pl, dt));
+    }
+}
+
+/// The chunks `z` are the rvalue of every place that `d` is, and the facts `g` hold if it is defined.
 #[verifier::opaque]
-pub open spec fn of_place(m: MirCrate, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, rv: Rvalue, d: SPl, dt: Ty, n2: Seq<Node>, z: Seq<Ck>) -> bool {
+pub open spec fn of_place(m: MirCrate, n0: Seq<Node>, fs: Seq<Fact>, st: SSt, rv: Rvalue, d: SPl, dt: Ty, n2: Seq<Node>, z: Seq<Ck>, g: Seq<Fact>) -> bool {
     forall|b: Bk, v: Vw, p: Pt, pl: Pl, e: EEnv| #![trigger mir_ok(n0, st, b, v, p), pl_ok(v, n0, b.q, d, pl), rval_pl(m, e, v.mem, rv, pl, dt)]
-        mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && pl_ok(v, n0, b.q, d, pl) && pl_fits(pl) && !e.strict ==> done(rval_pl(m, e, v.mem, rv, pl, dt), v, n2, b.q, z)
+        mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, fs) && pl_ok(v, n0, b.q, d, pl) && pl_fits(pl) && !e.strict
+            ==> done(rval_pl(m, e, v.mem, rv, pl, dt), v, n2, b.q, z) && (rval_pl(m, e, v.mem, rv, pl, dt) is Ok ==> facts_ok(n2, b.q, g))
 }
 
 /// The rvalue `rv` of the place `d` is defined only if the place's `n` bytes are a living object's: a discriminant is read from the whole value, and a reference is one to
@@ -330,9 +363,9 @@ pub fn needs_x(c: &Dump, rv: &Rvalue, d: &SPl) -> (r: Option<usize>)
 }
 
 /// **An rvalue of a place, on terms.**
-pub proof fn thm_rval_place(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, d: SPl, a2: Arena, cs: Seq<Ck>, a3: Arena, f2: Seq<Fact>)
-    requires place_of(rv) matches Some(q) && place_goes(w, bd, q, n0, f0, st, a1.ns@, f1, d), ext(a1, a2), st_in(a1.ns@, st), facts_in(a1.ns@, f1), of_place(w.m, a1.ns@, f1, st, rv, d, dt, a2.ns@, cs),
-        ext(a2, a3), pl_in(a1.ns@, d), cks_in(a2.ns@, cs), f2 == f1 || exists|n: nat| needs(w.m, rv, d, n) && #[trigger] granted(a3.ns@, st, d, n, false, f1, f2),
+pub proof fn thm_rval_place(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, d: SPl, a2: Arena, cs: Seq<Ck>, fm: Seq<Fact>, a3: Arena, f2: Seq<Fact>)
+    requires place_of(rv) matches Some(q) && place_goes(w, bd, q, n0, f0, st, a1.ns@, f1, d), ext(a1, a2), st_in(a1.ns@, st), facts_in(a1.ns@, f1), of_place(w.m, a1.ns@, f1, st, rv, d, dt, a2.ns@, cs, fm), facts_in(a2.ns@, fm),
+        ext(a2, a3), pl_in(a1.ns@, d), cks_in(a2.ns@, cs), f2 == fm || exists|n: nat| needs(w.m, rv, d, n) && #[trigger] granted(a3.ns@, st, d, n, false, fm, f2),
     ensures rval_goes(w, bd, rv, dt, n0, f0, st, a3.ns@, f2, cs),
 {
     hide(mir_ok);
@@ -357,13 +390,14 @@ pub proof fn thm_rval_place(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>
         if let Ok(pl) = u {
             let p1 = Pt { ch: ch1, ..p };
             lemma_amid(n1, st, b, v, p1, mem);
-            assert(done(rval_pl(w.m, e1, v.mem, rv, pl, dt), v, n2, b.q, cs)) by { reveal(of_place); }
+            assert(done(rval_pl(w.m, e1, v.mem, rv, pl, dt), v, n2, b.q, cs) && (rval_pl(w.m, e1, v.mem, rv, pl, dt) is Ok ==> facts_ok(n2, b.q, fm))) by { reveal(of_place); }
             lemma_mir_ext(a1, a3, st, b, v, p1);
             if let Ok(bs) = o {
                 lemma_cks_ext(a2, a3, v, b.q, cs, bs);
                 lemma_pl_same(a1, a3, v, b.q, d, pl);
-                if f2 != f1 {
-                    let n = choose|n: nat| needs(w.m, rv, d, n) && #[trigger] granted(a3.ns@, st, d, n, false, f1, f2);
+                crate::tv_cut::lemma_facts_ext(a2, a3, fm);
+                if f2 != fm {
+                    let n = choose|n: nat| needs(w.m, rv, d, n) && #[trigger] granted(a3.ns@, st, d, n, false, fm, f2);
                     assert(pl.ty == d.ty && (d.meta is None ==> pl.meta is None)) by { reveal(pl_ok); }
                     lemma_needs(w.m, e1, v.mem, rv, d, pl, dt, n);
                     assert(facts_ok(n3, b.q, f2)) by { reveal(granted); assert(mir_ok(n3, st, b, v, p1) && pl_ok(v, n3, b.q, d, pl)); }

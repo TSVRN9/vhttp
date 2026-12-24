@@ -174,7 +174,10 @@ fn all_functions() {
             let mach = match is.iter().find(|x| x.0 == l.pc).map(|x| x.1) { Some(Instr::Call { .. }) => "call", Some(Instr::Jmp { .. }) => "jump", Some(Instr::Jcc { .. }) => "branch", Some(Instr::Ret) => "ret", Some(_) => "step", None => "outside" };
             let at = lg.at.take();
             if let Some((a, fs, st, m1)) = at.as_ref().filter(|_| std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d))) { node(a, fs, st, m1); if matches!(l.sort, Sort::Gives) { gives(&t.rd, &x86::tv_term::Arena { ns: a.ns.clone() }, &t.c, fs, st, &t.t.funs[f].res); } eprintln!("  why {mach} / {:?} in {}", sort(l.sort), s.name); }
-            let w = match (l.sort, at) { (Sort::Block, Some((mut a, f, st, m1))) => { let _ = m1; deep(|| refused(&t.rd, &mut a, &t.c, f, st)) } _ => sort(l.sort).into() };
+            let w = match (l.sort, at) { (Sort::Block, Some((mut a, f, st, m1))) => { let _ = m1; deep(|| refused(&t.rd, &mut a, &t.c, f, st)) }
+                (Sort::End, Some((mut a, f, st, _))) => deep(|| format!("{}{}", if st.frs.len() != 1 { "" } else { "last: " }, refused(&t.rd, &mut a, &t.c, f, st))),
+                (Sort::Gives, Some((a, fs, st, m1))) => format!("result: {}", deep(|| ungiven(&t.rd, a, &t.c, &fs, &st, &m1, &t.t.funs[f]))),
+                _ => sort(l.sort).into() };
             why.entry(format!("{mach} / {w}")).or_default().push(format!("{:x} {} {} {}{}", l.pc, l.inst, l.bb, if let At::Cut(..) = i { "" } else { "(after a call) " }, s.name));
         }
         eprintln!("round {round}: {:?}, {} looked at, {} sites, {} leaf calls, {} new, {} functions lost", t0.elapsed(), todo.len(), t.t.sites.len(), t.t.leafs.len(), new.len() + calls.len(), lost.iter().filter(|x| **x).count());
@@ -233,6 +236,13 @@ fn gives(r: &Tables, a: &x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, f: &Vec
     eprintln!("  to give {}", res.iter().map(|p| format!("{}:{}@{}", p.n, match p.k { x86::ef_act::Rk::Un => "un", x86::ef_act::Rk::Int => "int", x86::ef_act::Rk::Word => "word" }, match p.at { x86::ef_act::Rl::Reg { d, s } => format!("{}+{s}", if d { "rdx" } else { "rax" }), x86::ef_act::Rl::Area(o) => format!("area+{o}") })).collect::<Vec<_>>().join(" "));
 }
 
+/// What of a return is not as the function is to give it.
+fn ungiven(r: &Tables, mut a: x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, f: &Vec<x86::tv_term::Fact>, st: &x86::ef_state::SSt, m: &x86::tv_sym::MS, u: &x86::ef_act::Fun) -> &'static str {
+    let Some((y, cs, _)) = x86::ef_block::ret_block_x(r, &mut a, c, f, x86::ef_end::st_copy(st)) else { return "none" };
+    if x86::ef_recut::recut(&mut a, &cs, &u.res).is_none() { return "shape"; }
+    if x86::ef_logs::logs_same(&mut a, &y.facts, &m.log, &y.st.log, x86::ef_arrive::but_x(u)) { "value" } else { "memory" }
+}
+
 /// The statement of the block that is refused, in short.
 fn refused(r: &Tables, a: &mut x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, mut f: Vec<x86::tv_term::Fact>, mut st: x86::ef_state::SSt) -> String {
     let (i, b) = st.frs.last().map(|x| (x.inst, x.bb)).unwrap();
@@ -251,7 +261,7 @@ fn refused(r: &Tables, a: &mut x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, m
 
 fn z_body(m: &ctmir::mir::MirCrate, i: usize) -> &ctmir::mir::Body { m.insts[i].body.as_ref().unwrap() }
 /// Where the walk gave up: a refused return comes before the block that shows it was none.
-fn last(lg: &Lg) -> Option<&x86::ef_walk::Why> { let w = lg.why.last()?; if lg.why.len() > 1 { let v = &lg.why[lg.why.len() - 2]; if matches!(v.sort, Sort::Gives | Sort::End) && (v.inst, v.bb) == (w.inst, w.bb) { return Some(v); } } Some(w) }
+fn last(lg: &Lg) -> Option<&x86::ef_walk::Why> { let w = lg.why.last()?; if lg.why.len() > 1 { let v = &lg.why[lg.why.len() - 2]; if matches!(w.sort, Sort::Block) && matches!(v.sort, Sort::Gives | Sort::End) && (v.inst, v.bb) == (w.inst, w.bb) { return Some(v); } } Some(w) }
 fn sort(s: Sort) -> &'static str { match s { Sort::Call => "a call", Sort::Fuel => "fuel", Sort::Block => "a block", Sort::Panic => "a panic", Sort::Lost => "lost", Sort::Back => "returns to a site", Sort::End => "the last block", Sort::Gives => "the result" } }
 fn bad(b: x86::ef_table::Bad) -> String { use x86::ef_table::Bad::*; match b { Fun(k) => format!("function {k}"), Rom(k) => format!("words of function {k}"), Site(k) => format!("site {k}"), Back(k) => format!("back {k}"), Routine(k) => format!("routine {k}"), Leaf(k) => format!("leaf call {k}"), Cut(k) => format!("cut {k}"), Die => "dies".into() } }
 

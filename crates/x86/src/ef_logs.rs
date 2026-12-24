@@ -6,6 +6,7 @@ use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::ef_cut::*;
 use crate::ef_join::*;
+use crate::ef_same::{same_val, NEST};
 #[cfg(verus_keep_ghost)]
 use crate::state::{le_bytes, put_bytes, wrap, MState};
 use crate::tv_log::log_read;
@@ -204,20 +205,20 @@ proof fn lemma_same_list(ns: Seq<Node>, q: Rho, l1: Seq<Wr>, l2: Seq<Wr>)
 }
 
 /// The lists are the same, write by write.
-fn same_list(a: &Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>) -> (r: bool)
-    requires a.wf(), facts_in(a.ns@, fs@), log_in(a.ns@, l1@), log_in(a.ns@, l2@),
-    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> lmem(a.ns@, q, l1@) == lmem(a.ns@, q, l2@),
+fn same_list(a: &mut Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>) -> (r: bool)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, l1@), log_in(old(a).ns@, l2@),
+    ensures final(a).wf(), final(a).ns@ == old(a).ns@, r ==> forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> lmem(old(a).ns@, q, l1@) == lmem(old(a).ns@, q, l2@),
 {
     if l1.len() != l2.len() { return false; }
     let mut k: usize = 0;
     while k < l1.len()
         invariant
-            k <= l1@.len(), l1@.len() == l2@.len(), a.wf(), facts_in(a.ns@, fs@), log_in(a.ns@, l1@), log_in(a.ns@, l2@),
+            k <= l1@.len(), l1@.len() == l2@.len(), a.wf(), a.ns@ == old(a).ns@, facts_in(a.ns@, fs@), log_in(a.ns@, l1@), log_in(a.ns@, l2@),
             forall|q: Rho, i: int| #[trigger] facts_ok(a.ns@, q, fs@) && 0 <= i < k ==> same_wr(a.ns@, q, #[trigger] l1@[i], l2@[i]),
         decreases l1@.len() - k,
     {
         proof { assert(wr_in(a.ns@, l1@[k as int]) && wr_in(a.ns@, l2@[k as int])); }
-        if l1[k].n != l2[k].n || !one_val(a, fs, l1[k].at, l2[k].at) || !one_val(a, fs, l1[k].t, l2[k].t) { return false; }
+        if l1[k].n != l2[k].n || !one_val(a, fs, l1[k].at, l2[k].at) || !same_val(a, fs, l1[k].t, l2[k].t, NEST) { return false; }
         k += 1;
     }
     proof { assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies lmem(a.ns@, q, l1@) == lmem(a.ns@, q, l2@) by { lemma_same_list(a.ns@, q, l1@, l2@); } }
@@ -336,7 +337,7 @@ fn agree_x(a: &mut Arena, fs: &Vec<Fact>, l1: &Vec<Wr>, l2: &Vec<Wr>, Ghost(but)
     proof { lemma_ext_trans(a0, a2, a3); crate::tv_cut::lemma_facts_ext(a0, a3, fs@); }
     if let (Some(x), Some(y)) = (x, y) {
         proof { lemma_ext(a2, a3); }
-        if one_val(a, fs, x, y) {
+        if same_val(a, fs, x, y, NEST) {
             proof { lemma_read(a0, a1, a2, a3, fs@, l1@, l2@, but, at, o, n, p, x, y); }
             return true;
         }
