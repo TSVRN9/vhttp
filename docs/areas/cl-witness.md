@@ -125,5 +125,6 @@ quic: the round trip of `rfc_protect_g` with `kp` true (W2).
 
 ## Where it stopped (2026-12-24)
 
-`scripts/prepush.sh -k shell` exits 0 on 4f027352e: the gates, the tests of os and shell, ct-check, five seeds of shell (highest 6,834,078,
-`UnitsG::pump_unit`, as before this area). `scripts/verify.sh`, mutants and `quick.sh` of other crates were not run. Next: W2, once quic has the round trip.
+`scripts/prepush.sh -k shell` exits 0 on 3d085baab: the gates, the tests of os and shell, ct-check, five seeds of shell (highest 6,568,822,
+`critic::used::lemma_token_going`). `scripts/verify.sh`, mutants and `quick.sh` of other crates were not run. Next: W2, once quic has the round
+trip. Who adds a conjunct to `accounts_proved` also adds it to `retried::lemma_proved` and `get::whole::lemma_proved_is`.
