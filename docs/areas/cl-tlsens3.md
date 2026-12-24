@@ -7,7 +7,8 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
 | **H2** no Handshake keys once TLS is complete, whatever the phase | fixed, proved | quictls `qsg_done_ok`; docs/rca/2026-12-24-complete-but-not-told.md |
 | **B5** no packet under discarded keys | proved over the lives, but for one kind of close (below) | quictls `in_use`, `sealed_in_use` in `tx_sealed`; shell `keys_in_use` in `master::dgrams_sealed` |
 | **B4** we update our keys only when `gen_ok` allows it | proved over the lives, but for the acknowledgement, closes and ill-shaped datagrams (below) | quictls `updates.rs`; shell `gens.rs`, `gens_led` in `master::sealed_ok` |
-| **D1, D2, E6** | open | needs phase-cl-fed's `h3_seen` |
+| **D1** a transport close has a code the RFC gives | proved over the lives, but for five kinds named in `close_known` (rows mm-close-app, -aead, -early, -ids, -milder) | quictls `why_known.rs`; shell `judged.rs`, `tls_judged.rs`, `closing_frame.rs`, `why_run.rs`, `grounds.rs`, `reasons.rs`; `closes_known` in `master::accounts_proved` |
+| **D2, E6** | open | |
 
 ## Decisions
 
@@ -21,6 +22,13 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
   is the last one the acts used, or the next: the next only between the client's update and our first packet in it, since a datagram that turns our own keys has a 1-RTT packet (`tx_turned`).
 - **An update is read off the key phase's sum** (`kp_sum`: generation, whether a packet went out in it, whether the client's update is unanswered), not off its keys: three fields carry the induction.
 - **The time bound of `authentic`** comes from the clock alone (`gens::lemma_came_by`): a life not over has ticked at every clock read since it began, so no invariant carries it.
+
+- **D1 goes through the connection's record, not the step that closed.** A connection keeps its reason in what it logged (`why_known`), so the clause needs no history of steps: at each close sent there is a
+  connection (`grounds::ground`) whose log is the acts' so far and whose record gives the reason; only then is it translated to the acts.
+- **`why_known` speaks of Closing; `reasoned` of every ended phase.** A connection can be over (no packet number left, or the client's own close) by the view after its close went out. `reasoned` begins with the
+  datagram that carries the close (`lemma_close_reasoned`) and every call keeps it.
+- **MM-130 to MM-132** made `may_close` take three lawful closes that it refused: a NEW_CONNECTION_ID against the client's handshake ID, RETIRE_CONNECTION_ID of our number 0, and CRYPTO past the buffer whose
+  gap a later frame of the packet fills.
 
 ## Needed of quic (crates/quic is another session's)
 

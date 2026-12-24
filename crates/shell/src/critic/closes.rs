@@ -1,0 +1,148 @@
+//! `master::closes_known` is what `frame_ok` asks of a CONNECTION_CLOSE's code but for the kinds it names as open, read over the whole life:
+//! a life that is `life_ok` has it. It refuses a transport close for no reason, one for a reason that came later, and HTTP/3's own close
+//! before 1-RTT.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::master::*;
+use crate::theorem::*;
+use quic::codes::*;
+use quic::datagram::SpecOutPacket;
+use quic::frame::SpecFrame;
+use quic::payload::PacketKind;
+
+verus! {
+
+/// `close_ok` gives it.
+#[verifier::spinoff_prover]
+proof fn lemma_ok_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64)
+    requires
+        close_ok(h, cfg, l, a, k, app, c),
+    ensures
+        close_known(h, cfg, l, a, k, app, c),
+{
+}
+
+/// What `frame_ok` asks of a CONNECTION_CLOSE.
+#[verifier::spinoff_prover]
+proof fn lemma_frame_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
+    requires
+        f is ConnectionClose,
+        frame_ok(h, cfg, l, a, s, k, pn, to, f),
+    ensures
+        f matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } && frame_type == 0 && close_ok(h, cfg, l, a, k, app, error_code),
+{
+    hide(close_ok);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        0 <= j < ps.len(),
+        0 <= i < ps[j].frames.len(),
+    ensures
+        ps[j].frames[i] matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(
+            h, cfg, l, a, ps[j].kind, app, error_code),
+{
+    hide(close_known);
+    let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+    assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
+    let f = ps[j].frames[i];
+    assert(frame_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, f));
+    if f is ConnectionClose {
+        lemma_frame_known(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, f);
+        lemma_ok_known(h, cfg, l, a, ps[j].kind, f->app, f->ConnectionClose_error_code);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+    ensures
+        dgram_closes(h, cfg, l, a, ps),
+{
+    hide(act_ok);
+    assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() implies (#[trigger] ps[j].frames[i]
+        matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(
+        h, cfg, l, a, ps[j].kind, app, error_code)) by {
+        lemma_one_known(h, cfg, l, a, at, ps, gens, j, i);
+    }
+}
+
+/// A life that is `life_ok` closes only for reasons that are known.
+pub proof fn lemma_life_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        closes_known(h, cfg, l),
+{
+    hide(act_ok);
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(
+        h, cfg, l, l.acts.take(n), ps)) by {
+        if let Act::Sent { at, ps, gens } = l.acts[n] {
+            let a = l.acts.take(n);
+            assert(act_ok(h, cfg, l, a, l.acts[n]));
+            lemma_dgram_closes(h, cfg, l, a, at, ps, gens);
+        }
+    }
+}
+
+/// A transport close whose code nothing that the client sent before it gives, nor its own close, is refused.
+pub proof fn lemma_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int, c: u64)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (ps[j].frames[i]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == c) && (ps[j].kind is OneRtt || c != APPLICATION_ERROR),
+        !broken(h, cfg, ls[k], ls[k].acts.take(n), false, c),
+        !may_close(h, cfg, ls[k], ls[k].acts.take(n), false, c),
+        !closed_by_them(h, ls[k].acts.take(n)),
+        c != AEAD_LIMIT_REACHED && c != KEY_UPDATE_ERROR && c != CONNECTION_ID_LIMIT_ERROR,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if closes_known(h, cfg, ls[k]) {
+        let ps = ls[k].acts[n]->Sent_ps;
+        assert(dgram_closes(h, cfg, ls[k], ls[k].acts.take(n), ps));
+        let f = ps[j].frames[i];
+        assert(f is ConnectionClose);
+    }
+}
+
+/// HTTP/3's close in the clear is refused (RFC 9000 §10.2.3).
+pub proof fn lemma_clear_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (ps[j].frames[i]
+            matches SpecFrame::ConnectionClose { app, .. } && app) && !(ps[j].kind is OneRtt),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if closes_known(h, cfg, ls[k]) {
+        let ps = ls[k].acts[n]->Sent_ps;
+        assert(dgram_closes(h, cfg, ls[k], ls[k].acts.take(n), ps));
+        let f = ps[j].frames[i];
+        assert(f is ConnectionClose);
+    }
+}
+
+/// An INTERNAL_ERROR in 1-RTT, whatever the client did, is refused if the client gave no reason to end the connection.
+pub proof fn lemma_quiet_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (ps[j].frames[i]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == INTERNAL_ERROR),
+        !must_close(h, cfg, ls[k], ls[k].acts.take(n)),
+        !may_close(h, cfg, ls[k], ls[k].acts.take(n), false, INTERNAL_ERROR),
+        !closed_by_them(h, ls[k].acts.take(n)),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    lemma_groundless_rejects(h, cfg, ls, k, n, j, i, INTERNAL_ERROR);
+}
+
+} // verus!

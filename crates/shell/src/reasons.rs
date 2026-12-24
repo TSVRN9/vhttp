@@ -167,6 +167,15 @@ proof fn lemma_known_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         closes_known(h, cfg, l),
 {
     reveal(known_so);
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(
+        h, cfg, l, l.acts.take(n), ps)) by {
+        if let Act::Sent { ps, .. } = l.acts[n] {
+            assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() implies known_so(
+                h, cfg, l, l.acts.take(n), ps[j].kind, #[trigger] ps[j].frames[i]) by {
+                assert(l.acts[n]->Sent_ps[j].frames[i] == ps[j].frames[i]);
+            }
+        }
+    }
 }
 
 /// `closes_known` of every life of a run.

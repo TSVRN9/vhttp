@@ -11,6 +11,7 @@ pub mod busy;
 pub mod caused;
 pub mod clauses;
 pub mod closed;
+pub mod closes;
 pub mod conns;
 pub mod cost;
 pub mod debt;

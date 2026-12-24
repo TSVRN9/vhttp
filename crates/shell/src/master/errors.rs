@@ -594,23 +594,39 @@ pub open spec fn close_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 }
 
 /// D1, as far as the server's lives are proved to keep it: code `c` of a CONNECTION_CLOSE sent after the acts `a` in a packet of kind `k`
-/// is one an RFC gives. What it leaves open is named here, and has its row in docs/master-theorem.md.
+/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-app, mm-close-aead, mm-close-early and mm-close-ids).
 pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
-    ||| broken(h, cfg, l, a, false, c) && !app
-    ||| may_close(h, cfg, l, a, false, c) && !app
-    // open: an error of HTTP/3's, or what §10.2.3 has us send in its place before 1-RTT
-    ||| app
-    ||| !(k is OneRtt) && c == APPLICATION_ERROR
-    // open: how many packets a key sealed or failed to open, a key update that came too early, and how many IDs the client issued
-    ||| c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR || c == CONNECTION_ID_LIMIT_ERROR
+    if app {
+        // open: which error of HTTP/3's
+        k is OneRtt
+    } else {
+        ||| broken(h, cfg, l, a, false, c)
+        ||| may_close(h, cfg, l, a, false, c)
+        ||| closed_by_them(h, a) && c == NO_ERROR
+        // open: which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
+        ||| !(k is OneRtt) && c == APPLICATION_ERROR
+        // open: how many packets a key sealed or failed to open
+        ||| c == AEAD_LIMIT_REACHED
+        // open: that a key update came too early
+        ||| c == KEY_UPDATE_ERROR
+        // open: that the client's IDs are more than we take, or told us to retire more
+        ||| c == CONNECTION_ID_LIMIT_ERROR
+    }
 }
 
-/// Every CONNECTION_CLOSE of the life is `close_known`, and says nothing of the frame that caused it.
+/// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `close_known`, and names no frame type.
+pub open spec fn dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> (#[trigger] ps[j].frames[i] matches SpecFrame::ConnectionClose {
+        app,
+        error_code,
+        frame_type,
+        ..
+    } ==> frame_type == 0 && close_known(h, cfg, l, a, ps[j].kind, app, error_code))
+}
+
+/// Of every datagram of the life.
 pub open spec fn closes_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
-        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() ==> (
-        l.acts[i]->Sent_ps[m].frames[x] matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(
-            h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, app, error_code))
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(h, cfg, l, l.acts.take(n), ps))
 }
 
 } // verus!
