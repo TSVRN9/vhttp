@@ -2,7 +2,7 @@
 //! and `walk_all` check what it proposes, and a wrong row is refused.
 use ctmir::json::Json;
 use ctmir::mir::*;
-use ctmir::sem_eff_xt::{x_layout, x_prim, x_szal, Cx};
+use ctmir::sem_eff_xt::{x_arr_len, x_elem, x_fld_tys, x_layout, x_prim, x_rigid, x_row, x_szal, x_tag_at, x_var_offs, Cx};
 use std::collections::BTreeMap;
 use x86::ef_act::*;
 use x86::ef_cut::Stop;
@@ -53,9 +53,9 @@ pub fn dis(code: &[u8], at: u64) -> Vec<(u64, Instr)> {
 
 // ---- how a value travels ----
 
-/// `n` bytes at `off` of a value, an integer's, a pointer's or neither.
+/// `n` bytes at `off` of a value, an integer's, a pointer's or neither; `s`: where in its register they are.
 #[derive(Clone, Copy)]
-pub struct Bit { pub off: usize, pub n: usize, pub k: Rk }
+pub struct Bit { pub off: usize, pub n: usize, pub k: Rk, pub s: u8 }
 
 fn get<'a>(j: &'a Json, k: &str) -> Option<&'a Json> { if let Json::Obj(v) = j { v.iter().find(|x| x.0 == k.as_bytes()).map(|x| &x.1) } else { None } }
 
@@ -71,20 +71,62 @@ pub fn travel(c: &Cx, t: Ty) -> Option<Option<Vec<Vec<Bit>>>> {
     let (z, _) = x_szal(c, t)?;
     if z == 0 { return Some(Some(vec![])); }
     let l = x_layout(c, t)?;
-    if let Some(s) = get(&l.abi, "Scalar") { let (n, k) = prim(s)?; return Some(Some(vec![vec![Bit { off: 0, n, k }]])); }
+    if let Some(s) = get(&l.abi, "Scalar") { let (n, k) = prim(s)?; return Some(Some(vec![vec![Bit { off: 0, n, k, s: 0 }]])); }
     if let Some(Json::Arr(p)) = get(&l.abi, "ScalarPair") {
         let ((n, k), (n2, k2)) = (prim(&p[0])?, prim(&p[1])?);
-        return Some(Some(vec![vec![Bit { off: 0, n, k }], vec![Bit { off: n.next_multiple_of(n2), n: n2, k: k2 }]]));
+        return Some(Some(vec![vec![Bit { off: 0, n, k, s: 0 }], vec![Bit { off: n.next_multiple_of(n2), n: n2, k: k2, s: 0 }]]));
     }
     if z > 16 { return Some(None); }
     // an aggregate in one or two registers
-    let mut r = vec![];
-    for o in (0..z).step_by(8) {
-        let (mut p, e, mut v) = (o, z.min(o + 8), vec![]);
-        while p < e { let mut n = 8; while p + n > e { n /= 2; } v.push(Bit { off: p, n, k: Rk::Int }); p += n; }
-        r.push(v);
+    let mut v = vec![];
+    leaves(c, t, 0, 32, &mut v)?;
+    let ps = pieces(z, &v);
+    Some(Some((0..z).step_by(8).map(|o| ps.iter().filter(|b| b.off / 8 == o / 8).map(|b| Bit { s: (b.off % 8) as u8, ..*b }).collect()).collect()))
+}
+
+/// The scalars in a value of type `t` that lies `at` bytes in, those of every variant of an enum and of every field of a union.
+fn leaves(c: &Cx, t: Ty, at: usize, fuel: usize, v: &mut Vec<Bit>) -> Option<()> {
+    let (z, _) = x_szal(c, t)?;
+    if z == 0 { return Some(()); }
+    if fuel == 0 || v.len() > 1 << 14 { return None; }
+    match x_rigid(c, t)? {
+        RigidTy::Ref(..) | RigidTy::RawPtr(..) | RigidTy::FnPtr(_) => { v.push(Bit { off: at, n: 8, k: Rk::Word, s: 0 }); if z == 16 { v.push(Bit { off: at + 8, n: 8, k: Rk::Word, s: 0 }); } }
+        RigidTy::Pat(b, _) => leaves(c, *b, at, fuel - 1, v)?,
+        RigidTy::Array(..) => { let ((e, s), n) = (x_elem(c, t)?, x_arr_len(c, t)?); for i in 0..n as usize { leaves(c, e, at + i * s, fuel - 1, v)?; } }
+        r if x_prim(c, t).is_some() || matches!(r, RigidTy::Bool | RigidTy::Char) => for o in (0..z).step_by(8) { v.push(Bit { off: at + o, n: z.min(8), k: Rk::Int, s: 0 }); },
+        _ => {
+            let l = x_layout(c, t)?;
+            if let Some((o, n, _)) = x_tag_at(l) { v.push(Bit { off: at + o, n, k: Rk::Int, s: 0 }); }
+            let k = x_row(c, t).map_or(1, |a| a.variants.len());
+            for i in 0..k {
+                let Some(ts) = x_fld_tys(c, t, i) else { continue };
+                let os = if let FieldsShape::Union(_) = l.fields { None } else { let Some(os) = x_var_offs(l, i) else { continue }; Some(os) };
+                for (j, f) in ts.iter().enumerate() { leaves(c, *f, at + os.map_or(0, |o| o[j].num_bits / 8), fuel - 1, v)?; }
+            }
+        }
     }
-    Some(Some(r))
+    Some(())
+}
+
+/// One partition of `z` bytes for all that a value of the type can hold there: a word where some variant has a pointer, else what the scalars leave between their ends.
+fn pieces(z: usize, v: &[Bit]) -> Vec<Bit> {
+    let (mut cut, mut on, mut word) = (vec![false; z + 1], vec![false; z], vec![false; z]);
+    for b in v {
+        let w = matches!(b.k, Rk::Word);
+        cut[b.off] = true;
+        cut[b.off + b.n] = true;
+        for i in b.off..b.off + b.n { on[i] = true; word[i] |= w; }
+    }
+    let (mut i, mut r) = (0, vec![]);
+    while i < z {
+        if !on[i] { i += 1; continue; }
+        if word[i] && i % 8 == 0 { r.push(Bit { off: i, n: 8, k: Rk::Word, s: 0 }); i += 8; continue; }
+        let mut n = 1;
+        while n < 8 && i % (2 * n) == 0 && i + 2 * n <= z && (i..i + 2 * n).all(|j| on[j] && !word[j]) && (i + 1..i + 2 * n).all(|j| !cut[j]) { n *= 2; }
+        r.push(Bit { off: i, n, k: Rk::Int, s: 0 });
+        i += n;
+    }
+    r
 }
 
 /// The parts of `z` bytes, with the holes.
@@ -130,8 +172,12 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never: false, res: vec![] };
     let mut r = 0;
     match ret {
-        Some(rs) => { let v: Vec<(Bit, Rl)> = rs.iter().enumerate().flat_map(|(k, bs)| bs.iter().map(move |b| (*b, Rl::Reg { d: k == 1, s: if bs.len() > 1 { (b.off % 8) as u8 } else { 0 } }))).collect(); u.res = parts(z, &v); }
-        None => { u.area = Some(z as u64); r = 1; u.res = vec![Rp { n: z, k: Rk::Int, at: Rl::Area(0) }]; }
+        Some(rs) => { let v: Vec<(Bit, Rl)> = rs.iter().enumerate().flat_map(|(k, bs)| bs.iter().map(move |b| (*b, Rl::Reg { d: k == 1, s: b.s }))).collect(); u.res = parts(z, &v); }
+        None => { u.area = Some(z as u64); r = 1; 
+            let mut v = vec![];
+            leaves(c, b.locals[0].ty, 0, 32, &mut v).ok_or("result")?;
+            u.res = parts(z, &pieces(z, &v).iter().map(|b| (*b, Rl::Area(b.off as u64))).collect::<Vec<_>>());
+        }
     }
     let mut a = Arena { ns: vec![] };
     let mut g: Vec<usize> = (0..16).map(|r| var(&mut a, V_GPR + r)).collect();
@@ -155,13 +201,14 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 }
                 for b in &bs {
                     if b.off > o { v.push(Ck { n: b.off - o, k: CK::Un }); }
-                    let s = if bs.len() > 1 && b.off % 8 > 0 { let k = konst(&mut a, 8 * (b.off % 8) as u64); intern(&mut a, Node::Bin(Op::Shr, t, k)) } else { t };
+                    let s = if b.s > 0 { let k = konst(&mut a, 8 * b.s as u64); intern(&mut a, Node::Bin(Op::Shr, t, k)) } else { t };
                     v.push(Ck { n: b.n, k: if let Rk::Word = b.k { CK::Word(s) } else { CK::Int(s) } });
                     o = b.off + b.n;
                 }
             }
             if o < z { v.push(Ck { n: z - o, k: CK::Un }); }
-            if z > 0 { cs = v; }
+            // an argument without bytes is written as no chunks
+            cs = v;
         }
         locs.push(LK::Priv(k));
         obs.push(Ob { cs, live: true, al });

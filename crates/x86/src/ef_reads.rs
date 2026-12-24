@@ -194,6 +194,25 @@ proof fn lemma_ptr_word(v: Vw, bs: Seq<AB>, w: u64)
     }
 }
 
+/// How many bytes from `i` on, to the end of the word, have a value if byte `i` has, or have none if it has none.
+fn stretch(bs: &Vec<XB>, i: usize) -> (r: usize)
+    requires i < bs@.len(),
+    ensures 1 <= r <= 8, i + r <= bs@.len(), bs@[i as int] is Un ==> forall|j: int| i <= j < i + r ==> #[trigger] bs@[j] is Un,
+{
+    let un = match bs[i] { XB::Un => true, _ => false };
+    let e = if bs.len() - i < 8 - i % 8 { bs.len() - i } else { 8 - i % 8 };
+    let mut n: usize = 1;
+    while n < e
+        invariant 1 <= n <= 8, e <= 8, i + n <= bs@.len(), i + e <= bs@.len(), i + e <= usize::MAX, un == (bs@[i as int] is Un), un ==> forall|j: int| i <= j < i + n ==> #[trigger] bs@[j] is Un,
+        decreases e - n,
+    {
+        let u = match bs[i + n] { XB::Un => true, _ => false };
+        if u != un { return n; }
+        n += 1;
+    }
+    n
+}
+
 /// The chunks of the bytes from `i` on.
 fn chunks(a: &mut Arena, t: &KTab, globs: &Vec<u64>, bs: &Vec<XB>, Ghost(at): Ghost<spec_fn(nat) -> nat>) -> (r: Option<Vec<Ck>>)
     requires old(a).wf(), forall|k: nat| k < globs@.len() ==> #[trigger] at(k) == globs@[k as int],
@@ -211,9 +230,16 @@ fn chunks(a: &mut Arena, t: &KTab, globs: &Vec<u64>, bs: &Vec<XB>, Ghost(at): Gh
             forall|v: Vw, q: Rho| #[trigger] placed(*t, at, v) ==> #[trigger] cks_ok(v, a.ns@, q, cs@, vbs(bs@).take(i as int)),
         decreases bs@.len() - i,
     {
-        let n = if bs.len() - i < 8 { bs.len() - i } else { 8 };
+        let n = stretch(bs, i);
         let ghost (a1, z, cs0) = (*a, vbs(bs@).subrange(i as int, i + n), cs@);
-        let k = match num_at(bs, i, n) {
+        let k = if let XB::Un = bs[i] {
+            proof {
+                assert forall|v: Vw, q: Rho| #[trigger] placed(*t, at, v) implies ck_ok(v, a.ns@, #[trigger] nop(q), Ck { n, k: CK::Un }, z) by {
+                    assert forall|j: int| 0 <= j < z.len() implies #[trigger] z[j] is Un by { assert(bs@[i + j] is Un); }
+                }
+            }
+            CK::Un
+        } else { match num_at(bs, i, n) {
             Some(w) => {
                 let k = konst(a, w);
                 proof { assert forall|v: Vw, q: Rho| #[trigger] placed(*t, at, v) implies ck_ok(v, a.ns@, #[trigger] nop(q), Ck { n, k: CK::Int(k) }, z) by { assert(val(a.ns@, q, k) == w); } }
@@ -241,7 +267,7 @@ fn chunks(a: &mut Arena, t: &KTab, globs: &Vec<u64>, bs: &Vec<XB>, Ghost(at): Gh
                     },
                 }
             },
-        };
+        } };
         let c = Ck { n, k };
         proof { lemma_ext_trans(a0, a1, *a); }
         cs.push(c);

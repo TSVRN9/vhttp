@@ -132,6 +132,7 @@ pub mod ef_led;
 pub mod ef_noop;
 pub mod ef_match;
 pub mod ef_reads;
+pub mod ef_recut;
 pub mod ef_rv;
 pub mod ef_rval;
 pub mod ef_rvp;

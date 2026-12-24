@@ -334,7 +334,15 @@ fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Are
     if !all_back_x(&z.t, f) { say(lg, m1, st, Sort::Back); return false; }
     let ghost gs = st2;
     let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => { say(lg, m1, st, Sort::End); return false; } };
+    let ghost (ac, gc) = (*a, cs@);
+    let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m1, st, Sort::Gives); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
     let ghost a2 = *a;
+    proof {
+        lemma_ext_trans(a1, ac, a2);
+        crate::ef_seg::lemma_st_ext(ac, a2, arbitrary(), arbitrary(), y.st, arbitrary());
+        crate::tv_cut::lemma_facts_ext(ac, a2, y.facts@);
+        assert forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) implies #[trigger] crate::ef_back::mir_rets(w, a1.ns@, facts@, gs, a2.ns@, y, cs@, ty) by { crate::ef_recut::lemma_rets_cut(w, a1.ns@, facts@, gs, ac, a2, y, gc, cs@, ty); }
+    }
     proof { lemma_node_ext(*z, f, bs@, a1, a2, facts@, *m1, *st); }
     let ok = gives_x(Ghost(tab(z.t)), Ghost(f as nat), &z.t.funs[f], bs, a, &y.facts, Ghost(z.t.funs@[f as int].g.stk), m1, &y.st, &cs);
     proof { lemma_ext_trans(a1, a2, *a); }
@@ -365,7 +373,15 @@ fn out_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m:
     if !all_back_x(&z.t, f) { say(lg, m, st, Sort::Back); return false; }
     let ghost gs = st2;
     let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => return false };
+    let ghost (ac, gc) = (*a, cs@);
+    let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m, st, Sort::Gives); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
     let ghost a2 = *a;
+    proof {
+        lemma_ext_trans(a1, ac, a2);
+        crate::ef_seg::lemma_st_ext(ac, a2, arbitrary(), arbitrary(), y.st, arbitrary());
+        crate::tv_cut::lemma_facts_ext(ac, a2, y.facts@);
+        assert forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) implies #[trigger] crate::ef_back::mir_rets(w, a1.ns@, facts@, gs, a2.ns@, y, cs@, ty) by { crate::ef_recut::lemma_rets_cut(w, a1.ns@, facts@, gs, ac, a2, y, gc, cs@, ty); }
+    }
     proof { lemma_node_ext(*z, f, bs@, a1, a2, facts@, *m, *st); }
     let ok = gives_x(Ghost(tab(z.t)), Ghost(f as nat), &z.t.funs[f], bs, a, &y.facts, Ghost(z.t.funs@[f as int].g.stk), m, &y.st, &cs);
     proof { lemma_ext_trans(a1, a2, *a); }
@@ -473,6 +489,63 @@ fn slim(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
     r
 }
 
+/// What a fact about a comparison with a constant says of the term compared: its value, or of a comparison that is not 0 that it is 1.
+fn within_x(a: &Arena, x: &Fact) -> (r: Option<Fact>)
+    requires a.wf(), a.has(x.t),
+    ensures r matches Some(y) ==> a.has(y.t) && forall|q: Rho| #[trigger] val(a.ns@, q, x.t) == x.v ==> val(a.ns@, q, y.t) == y.v,
+{
+    let (y, k) = match a.ns[x.t] { Node::Bin(Op::Eq, y, k) => (y, k), _ => return None };
+    proof { crate::tv_term::lemma_node_bin(*a, x.t, Op::Eq, y, k); assert(node_ok(a.ns@[x.t as int], x.t as int)); }
+    let c = match crate::tv_simp::cst(a, k) { Some(c) => c, None => return None };
+    if crate::tv_simp::cst(a, y).is_some() { return None; }
+    if x.v == 1 { return Some(Fact { t: y, v: c }); }
+    if x.v == 0 && c == 0 && cmp_node(a, y) { return Some(Fact { t: y, v: 1 }); }
+    None
+}
+
+/// `facts` with what they say of the terms within them.
+fn deeper(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
+    requires a.wf(), facts_in(a.ns@, facts@),
+    ensures facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) ==> facts_ok(a.ns@, q, r@),
+{
+    let ghost f0 = facts@;
+    let mut r = facts;
+    let mut i: usize = 0;
+    let mut room: usize = 256;
+    while i < r.len() && room > 0
+        invariant a.wf(), facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) ==> facts_ok(a.ns@, q, r@),
+        decreases room, r@.len() - i,
+    {
+        let x = r[i];
+        proof { assert(a.has(r@[i as int].t)); }
+        i += 1;
+        if let Some(y) = within_x(a, &x) {
+            let mut dup = false;
+            let mut k: usize = 0;
+            while !dup && k < r.len()
+                invariant k <= r@.len(),
+                decreases r.len() - k + if dup { 0int } else { 1int },
+            {
+                dup = r[k].t == y.t && r[k].v == y.v;
+                k += 1;
+            }
+            if !dup {
+                let ghost r0 = r@;
+                r.push(y);
+                room -= 1;
+                proof {
+                    assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r@) by {
+                        assert(facts_ok(a.ns@, q, r0));
+                        assert(val(a.ns@, q, r0[i - 1].t) == r0[i - 1].v);
+                        assert forall|j: int| 0 <= j < r@.len() implies val(a.ns@, q, (#[trigger] r@[j]).t) == r@[j].v by { if j < r0.len() { assert(r@[j] == r0[j]); } }
+                    }
+                }
+            }
+        }
+    }
+    r
+}
+
 /// **The walk** from a node.
 pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
@@ -481,6 +554,7 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
 {
     let ghost (a0, f0) = (*a, facts@);
     let f1 = slim(a, facts);
+    let f1 = deeper(a, f1);
     let ghost g1 = f1@;
     if m.pc != OUT && fuel > 0 && lg.left > 0 && (m.pc < z.t.funs[f].g.sym || m.pc - z.t.funs[f].g.sym >= z.t.funs[f].g.code.len() as u64) {
         let mut b = arena_clone(a);
