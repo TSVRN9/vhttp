@@ -348,6 +348,12 @@ pub open spec fn opens_conn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     }
 }
 
+/// Some connection, not only the one a reset would end, opened a packet of the datagram `h[at]`.
+pub open spec fn opened_by_one(ls: Seq<Life>, at: int) -> bool {
+    exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && (ls[j].acts[i] matches Act::Opened { at: n, .. }
+        && n == at)
+}
+
 /// The unsupported-version datagram `h[at]` names no connection of ours.
 pub open spec fn names_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid, .. })
@@ -574,7 +580,10 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
             let a1 = a.push(Act::Tick { at: tick_of(h, at) });
             &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
             &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
-            &&& reset_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+            //# Endpoints MAY skip this check if any packet from a datagram is
+            //# successfully processed.
+            &&& reset_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
         })
         //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
         //# The receiver of coalesced QUIC packets MUST

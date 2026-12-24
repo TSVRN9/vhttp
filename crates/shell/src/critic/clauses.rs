@@ -649,6 +649,37 @@ pub proof fn lemma_reset_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
+/// So the statement refuses the whole account: no connection opened a packet of that datagram.
+pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, a: Seq<Act>, at: int)
+    requires
+        0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
+        !gone_by(ls[j], at) && takes_from(h, a, ev_peer(h[at])),
+        is_reset_to(h, a.push(Act::Tick { at: tick_of(h, at) }), ev_data(h[at]), ev_peer(h[at])),
+        !ending(h, cfg, ls[j], in_turn(h, ls[j], at)),
+        in_turn(h, ls[j], at).is_prefix_of(ls[j].acts),
+        !opened_by_one(ls, at),
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
+    ensures
+        !received_ok(h, cfg, ls, at),
+{
+    let b = in_turn(h, ls[j], at);
+    assert forall|i: int| 0 <= i < b.len() implies !((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at) by {
+        assert(b[i] == ls[j].acts[i]);
+    }
+    lemma_reset_ignored_rejects(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), b, at);
+}
+
+/// MM-102 (fixed), which was too strict: a client ends a datagram for one of its connections, `k`, which opens a packet of it, with the
+/// reset token it gave another, `j`. That one had to end; ours looks no further than the connection that opened it.
+pub proof fn lemma_token_beside_a_packet_unowed(ls: Seq<Life>, k: int, i: int, at: int)
+    requires
+        0 <= k < ls.len() && 0 <= i < ls[k].acts.len(),
+        ls[k].acts[i] is Opened && ls[k].acts[i]->Opened_at == at,
+    ensures
+        opened_by_one(ls, at),
+{
+}
+
 /// The server starts again in the middle of its history.
 pub proof fn lemma_starts_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
