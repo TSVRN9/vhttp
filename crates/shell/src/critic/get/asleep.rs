@@ -699,8 +699,15 @@ proof fn lemma_no_streams_owed(r: Run, n: u64)
 {
     lemma_got(r, 15);
     lemma_limits(kept_out(hist(r), upto(r, 15)), 0, r.cfg.params@.initial_max_streams_bidi);
-    lemma_other_streams(r, 4);
-    assert(!stream_over(hist(r), upto(r, 15), (4 * 1u64) as u64));
+    let g = got(r, 15);
+    assert(g.len() == 6);
+    assert forall|i: int| 0 <= i < g.len() implies !(stream_of((#[trigger] g[i]).f) matches Some(x) && x % 4 == 0 && x >= 4) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
+    }
+    if n == max_streams(kept_out(hist(r), upto(r, 15)), true, r.cfg.params@.initial_max_streams_bidi) && n < vstd::arithmetic::power2::pow2(60) {
+        vstd::arithmetic::power2::lemma2_to64_rest();
+        assert(n >= 2 && (4 * (n - 1)) as u64 >= 4);
+    }
 }
 
 /// We stopped no stream.

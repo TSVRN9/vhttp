@@ -299,20 +299,37 @@ pub open spec fn owes_stream_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: 
     &&& !(exists|m: nat| #[trigger] final_size(g, id, m)) && !stopped_by(s, id)
 }
 
-/// or request streams, and every one it opened is over.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
+//# An endpoint MUST NOT wait
+//# to receive this signal before advertising additional credit, since
+//# doing so will mean that the peer will be blocked for at least an
+//# entire round trip, and potentially indefinitely if the peer chooses
+//# not to send STREAMS_BLOCKED frames.
+/// or request streams: it opened all it may, and fewer than half as many as it might at first, or none, are not over yet. One request
+/// that takes long keeps no other from being made.
 pub open spec fn owes_streams(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: u64) -> bool {
-    n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && n < pow2(60) && forall|k: u64|
-        k < n ==> #[trigger] stream_over(h, a, (4 * k) as u64)
+    let c = streams_open(h, a, n);
+    &&& n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && n < pow2(60)
+    &&& n > 0 ==> opened_up_to(frames_in(h, a), (4 * (n - 1)) as u64)
+    &&& c == 0 || 2 * c < cfg.params@.initial_max_streams_bidi
 }
 
-/// Request stream `id` is over: its end came, and ours went.
+/// The client opened request stream `id`, by a frame of it or of a later one (RFC 9000 §3.2).
+pub open spec fn opened_up_to(g: Seq<Fr>, id: u64) -> bool {
+    exists|i: int| 0 <= i < g.len() && (stream_of((#[trigger] g[i]).f) matches Some(x) && x % 4 == 0 && x >= id)
+}
+
+/// How many of the first `n` request streams are not over.
+pub open spec fn streams_open(h: Seq<Ev>, a: Seq<Act>, n: u64) -> nat {
+    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, a, (4 * k) as u64)).len()
+}
+
+/// Request stream `id` is over, in both directions (RFC 9000 §3.1, §3.2): the client reset it or all it sent there is here, and it
+/// acknowledged our end or our reset.
 pub open spec fn stream_over(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    &&& exists|n: nat| #[trigger] final_size(frames_in(h, a), id, n)
-    &&& exists|i: int| 0 <= i < frames_out(h, a).len() && match (#[trigger] frames_out(h, a)[i]).f {
-        SpecFrame::Stream { stream_id, fin, .. } => stream_id == id && fin,
-        SpecFrame::ResetStream { stream_id, .. } => stream_id == id,
-        _ => false,
-    }
+    let g = frames_in(h, a);
+    &&& reset_by(g, id) || exists|n: nat| #[trigger] ended_at(g, id, n) && bytes_in(g, id).len() == n
+    &&& all_through(h, a, id)
 }
 
 /// The ack-eliciting packet opened by act `i` is in no ACK frame sent, though the server must remember it.
