@@ -34,6 +34,8 @@ use crate::tv_term::*;
 use ctmir::sem_eff::{EFr, Mem, Pl};
 #[cfg(verus_keep_ghost)]
 use crate::ef_cans::{now, rds_off, rds_ok};
+#[cfg(verus_keep_ghost)]
+use crate::eff_abi::is_block;
 use vstd::prelude::*;
 
 verus! {
@@ -58,10 +60,18 @@ pub open spec fn area_at(ar: Place, q: Rho, y: u64) -> bool {
     match ar { Place::Frame(o) => y == wrap(q.vars[V_RSP as int] - o), Place::Lent(e) => y == wrap(q.vars[V_GPR + 7] + e) }
 }
 
-/// It is in the caller's frame off its holes, or in the area that the caller was given.
+/// It is in the caller's frame above the callee's, or in the area that the caller was given.
 pub open spec fn area_in(u: Fun, d: u64, ar: Place, k: u64) -> bool {
-    match ar { Place::Frame(o) => inside(u, d, o, k), Place::Lent(e) => !u.sees && (u.area matches Some(k0) && e + k <= k0) }
+    match ar { Place::Frame(o) => k <= o && o + 8 <= d, Place::Lent(e) => !u.sees && (u.area matches Some(k0) && e + k <= k0) }
 }
+
+/// No object that others may see has a byte in the area lent from the frame: it is in no hole, or beside all locals that have a place there (LLVM gives locals that never live at once the
+/// same bytes, so a result may be made where a borrowed local is to be).
+pub open spec fn lends(ns: Seq<Node>, u: Fun, u2: Fun, x: Ent, st: SSt) -> bool {
+    u2.area matches Some(k) ==> (x.ar matches Place::Frame(o) ==> inside(u, x.d, o, k) || (k as usize as u64 == k && crate::ef_sight::pubs_off(ns, spot(o, k), u.g.stk, st)))
+}
+
+pub open spec fn spot(o: u64, k: u64) -> crate::ef_sight::Sp { crate::ef_sight::Sp { o: 0, n: k as usize, pos: o, x: 0 } }
 
 /// The two states are those of the node, the caller's over `r1`, the callee's over `r2`.
 pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st: SSt) -> bool {
@@ -78,6 +88,7 @@ pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st
     &&& forall|k: int| 0 <= k < s.kept@.len() ==> kept_same(sa, r1, #[trigger] s.kept@[k], ns, q, m.log@)
     &&& s.m.pc != OUT ==> exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.d && m.stk@[j].n == 8 && val(ns, q, m.stk@[j].t) == wrap(q.vars[V_BASE as int] + s.m.pc)
     &&& u2.area is Some ==> val(sa, r1, s.area) == val(ns, q, m.g@[7]) && area_at(x.ar, q, val(ns, q, m.g@[7]))
+    &&& lends(ns, u, u2, x, st)
     // what may be read
     &&& rds_ok(sa, r1, s.cans@, now(ns, q, m.log@)) && rds_ok(ca, r2, c.cans@, now(ns, q, m.log@))
     // the callee's registers
@@ -241,7 +252,7 @@ pub open spec fn area_right(u: Fun, x: Ent, b: Bk, ar: u64, k: u64) -> bool {
 }
 
 pub open spec fn lent_right(u: Fun, x: Ent, b: Bk, y: u64) -> bool {
-    (x.ar is Frame && b.lay.rsp - x.d + 8 <= y < b.lay.rsp && !in_hole(u.hs@, b.lay, y)) || (x.ar is Lent && b.lent.contains(y) && !b.sees && y >= b.lay.rsp + 8)
+    (x.ar is Frame && b.lay.rsp - x.d + 8 <= y < b.lay.rsp) || (x.ar is Lent && b.lent.contains(y) && !b.sees && y >= b.lay.rsp + 8)
 }
 
 proof fn lemma_area_in(u: Fun, x: Ent, b: Bk, ar: u64, k: u64)
@@ -914,6 +925,7 @@ proof fn lemma_mac_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, m
 /// MIR is at the callee's first block.
 proof fn lemma_mir_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), told(v, p.ch.nu, p.s.mem), pinned(b_in(t, x, ns, m, st, b, v, p)),
+        b.l0.heap ==> forall|y: u64| #[trigger] on_stack(we, y) ==> !areas(p.s, b.kn.recs, y as int),
     ensures mir_ok(c.a.ns@, c.st, b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), p), facts_ok(c.a.ns@, b_in(t, x, ns, m, st, b, v, p).q, c.facts@),
 {
     let (b2, v2, ca) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), c.a.ns@);
@@ -951,9 +963,77 @@ proof fn lemma_calm_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     }
 }
 
+/// Where a byte lent from the frame is.
+proof fn lemma_lent_spot(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, y: u64)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), x.ar is Frame, lent(t, act_of(x, ns, st, b, v), y),
+    ensures ({
+        let (u, z, o) = (t.funs[t.sites[x.t as int].f as int], t.funs[c.f as int].area, x.ar->Frame_0);
+        &&& z is Some && z->Some_0 <= o <= u.g.stk && b.lay.rsp - o <= y < b.lay.rsp - o + z->Some_0 && we.floor <= y < b.lay.rsp && lends(ns, u, t.funs[c.f as int], x, st) && own(b.lay, y)
+        &&& holes_ok(u.hs@, b.q.may, b.lay) && u.g.stk <= b.lay.rsp && we.top >= b.lay.rsp + 8 && b.q.vars.len() > V_RSP
+    }),
+{
+    hide(mir_ok);
+    lemma_area(t, we, c, x, ns, m, st, b, v, p);
+}
+
+/// A seen object has no byte in the area lent from the frame.
+proof fn lemma_lends(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, k: nat, y: u64)
+    requires
+        enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), b.l0.heap ==> forall|y: u64| #[trigger] on_stack(we, y) ==> !areas(p.s, b.kn.recs, y as int),
+        x.ar is Frame, on_obj(v.mem, v.l, k, y), lent(t, act_of(x, ns, st, b, v), y),
+    ensures false,
+{
+    lemma_lent_spot(t, we, c, x, ns, m, st, b, v, p, y);
+    lemma_lends_at(t, we, t.sites[x.t as int].f as nat, c.f as int, x, ns, st, b, v, p, k, y);
+}
+
+/// The same, of the numbers alone.
+proof fn lemma_lends_at(t: Tab, we: We, f: nat, g: int, x: Ent, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, k: nat, y: u64)
+    requires
+        mir_ok(ns, st, b, v, p), footing(t, we, f, b), b.q.vars[V_RSP as int] == b.lay.rsp, b.q.vars.len() > V_RSP, holes_ok(t.funs[f as int].hs@, b.q.may, b.lay),
+        mem_rep(b.kn, v.mem, v.l, p.s), b.l0.heap ==> forall|y: u64| #[trigger] on_stack(we, y) ==> !areas(p.s, b.kn.recs, y as int),
+        x.ar is Frame, on_obj(v.mem, v.l, k, y), lends(ns, t.funs[f as int], t.funs[g], x, st), own(b.lay, y), t.funs[f as int].g.stk <= b.lay.rsp, we.floor <= y < b.lay.rsp, we.top >= b.lay.rsp + 8,
+        t.funs[g].area matches Some(z) && z <= x.ar->Frame_0 && x.ar->Frame_0 <= t.funs[f as int].g.stk && b.lay.rsp - x.ar->Frame_0 <= y < b.lay.rsp - x.ar->Frame_0 + z,
+    ensures false,
+{
+    hide(mem_rep);
+    hide(mir_ok);
+    hide(footing);
+    let (u, o, z) = (t.funs[f as int], x.ar->Frame_0, t.funs[g].area->Some_0);
+    if inside(u, x.d, o, z) { lemma_lends_off(ns, st, b, v, p, u.hs@, o, z, k, y); } else if is_block(v.mem, v.l, k) {
+        lemma_lends_block(we, ns, st, b, v, p, k, y);
+    } else {
+        crate::ef_sight::lemma_local_off(t, we, f, ns, spot(o, z), st, b, v, p, k, y);
+    }
+}
+
+proof fn lemma_lends_off(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, hs: Seq<Hole>, o: u64, z: u64, k: nat, y: u64)
+    requires
+        mir_ok(ns, st, b, v, p), on_obj(v.mem, v.l, k, y), own(b.lay, y), holes_ok(hs, b.q.may, b.lay), b.lay.rsp - o <= y < b.lay.rsp - o + z, z <= o <= b.lay.rsp,
+        forall|j: int| 0 <= j < hs.len() ==> o - z >= (#[trigger] hs[j]).off || hs[j].off - hs[j].n >= o,
+    ensures false,
+{
+    assert(reach(b, v)) by { reveal(mir_ok); }
+    assert(b.q.may.contains((y, false)));
+    assert(in_hole(hs, b.lay, y));
+}
+
+proof fn lemma_lends_block(we: We, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, k: nat, y: u64)
+    requires
+        mir_ok(ns, st, b, v, p), on_obj(v.mem, v.l, k, y), is_block(v.mem, v.l, k), mem_rep(b.kn, v.mem, v.l, p.s), on_stack(we, y),
+        b.l0.heap ==> forall|y: u64| #[trigger] on_stack(we, y) ==> !areas(p.s, b.kn.recs, y as int),
+    ensures false,
+{
+    hide(mem_rep);
+    assert(calm(b, v) && b.kn == v.kn) by { reveal(mir_ok); }
+    crate::ef_leaf::lemma_extent(v.kn, v.mem, v.l, p.s, k);
+    crate::ef_cut::lemma_in_area(v.kn, v.mem, v.l, p.s, k, y as int);
+}
+
 /// No seen object is in the area lent.
 proof fn lemma_reach_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
-    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    requires
+        enters_x(t, we, c, x, ns, m, st, b, v, p), mem_rep(b.kn, v.mem, v.l, p.s), b.l0.heap ==> forall|y: u64| #[trigger] on_stack(we, y) ==> !areas(p.s, b.kn.recs, y as int),
     ensures reach(b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@)),
 {
     let (b2, v2, s) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), t.sites[x.t as int]);
@@ -962,7 +1042,7 @@ proof fn lemma_reach_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
         if b2.lent.contains(y) {
             assert(on_obj(v.mem, v.l, k, y) && b.q.may.contains((y, false)));
             assert(lent_right(t.funs[s.f as int], x, b, y));
-            if x.ar is Frame { assert(own(b.lay, y)); assert(in_hole(m.hs@, b.lay, y)); }
+            if x.ar is Frame { lemma_lends(t, we, c, x, ns, m, st, b, v, p, k, y); }
         }
     }
 }

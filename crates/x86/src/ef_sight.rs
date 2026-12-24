@@ -118,13 +118,18 @@ pub open spec fn down_of(ns: Seq<Node>, t: usize) -> Option<u64> {
 /// The `m` bytes at `t` are bytes of the frame, and none of the object's.
 pub open spec fn beside(ns: Seq<Node>, y: Sp, stk: u64, t: usize, m: usize) -> bool { down_of(ns, t) matches Some(c) && m <= c <= stk && (c - m >= y.pos || c <= y.pos - y.n) }
 
+/// Every local that others may reach lies beside the object's place.
+pub open spec fn pubs_off(ns: Seq<Node>, y: Sp, stk: u64, st: SSt) -> bool {
+    forall|i: int, k: int| 0 <= i < st.frs@.len() && 0 <= k < st.frs@[i].locs@.len() ==> ((#[trigger] st.frs@[i].locs@[k]) matches LK::Pub(t, m) ==> beside(ns, y, stk, t, m))
+}
+
 /// The place is in a hole of the frame, right for the object's alignment, and no other local has a byte there.
 #[verifier::opaque]
 pub open spec fn place_ok(ns: Seq<Node>, u: Fun, y: Sp, st: SSt) -> bool {
     let o = st.obs@[y.o as int];
     &&& y.o < st.obs@.len() && o.live && o.pos == y.pos && 0 < y.n <= y.pos <= u.g.stk && (o.al == 1 || o.al == 2 || o.al == 4 || o.al == 8 || o.al == 16) && (y.pos + 8) % o.al as int == 0
     &&& exists|j: int| 0 <= j < u.hs@.len() && y.pos <= (#[trigger] u.hs@[j]).off && u.hs@[j].off - u.hs@[j].n <= y.pos - y.n
-    &&& forall|i: int, k: int| 0 <= i < st.frs@.len() && 0 <= k < st.frs@[i].locs@.len() ==> ((#[trigger] st.frs@[i].locs@[k]) matches LK::Pub(t, m) ==> beside(ns, y, u.g.stk, t, m))
+    &&& pubs_off(ns, y, u.g.stk, st)
     &&& y.x < ns.len() && forall|q: Rho| q.vars.len() > V_RSP ==> #[trigger] val(ns, q, y.x) == wrap(q.vars[V_RSP as int] - y.pos)
 }
 
@@ -180,18 +185,17 @@ proof fn lemma_site(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b: Bk
 }
 
 /// A seen object of the frame is one of its locals, and lies elsewhere.
-proof fn lemma_local_off(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b: Bk, v: Vw, p: Pt, j: nat, z: u64)
+pub proof fn lemma_local_off(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b: Bk, v: Vw, p: Pt, j: nat, z: u64)
     requires
-        mir_ok(ns, st, b, v, p), begun(t, we, f, b), place_ok(ns, t.funs[f as int], y, st), on_obj(v.mem, v.l, j, z), !is_block(v.mem, v.l, j), sp0(b.q) == b.lay.rsp, b.q.vars.len() > V_RSP,
+        mir_ok(ns, st, b, v, p), footing(t, we, f, b), pubs_off(ns, y, t.funs[f as int].g.stk, st), y.n <= y.pos, on_obj(v.mem, v.l, j, z), !is_block(v.mem, v.l, j), sp0(b.q) == b.lay.rsp, b.q.vars.len() > V_RSP,
         b.lay.rsp - y.pos <= z < b.lay.rsp - y.pos + y.n, y.pos <= b.lay.rsp, we.floor <= z, t.funs[f as int].g.stk <= b.lay.rsp,
     ensures false,
 {
     hide(fr_ok);
     hide(obs_ok);
     hide(mem_rep);
-    assert(footing(t, we, f, b)) by { reveal(begun); }
     assert(b.since >= we.f) by { reveal(stands); }
-    assert(z < b.lay.rsp) by { reveal(place_ok); }
+    assert(z < b.lay.rsp);
     if j < b.since {
         assert(seen(b.mem0, b.l0, j));
         assert(same_place(b.mem0.objs[j as int], (b.l0.at)(j), v.mem.objs[j as int], (v.l.at)(j)));
@@ -211,7 +215,7 @@ proof fn lemma_local_off(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, 
     match sf.locs@[k] {
         LK::Priv(o) => { assert(private(v.mem, v.l, v.ob[o as int])) by { reveal(obs_ok); } },
         LK::Pub(u, m) => {
-            assert(beside(ns, y, t.funs[f as int].g.stk, u, m)) by { reveal(place_ok); }
+            assert(beside(ns, y, t.funs[f as int].g.stk, u, m));
             lemma_down(ns, b.q, u);
             let c = down_of(ns, u)->Some_0;
             crate::ef_place::lemma_wrap_id((b.lay.rsp - c) as u64);
@@ -259,6 +263,8 @@ proof fn lemma_off_all(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b:
                 assert(b.q.vars.len() > V_RSP) by { reveal(pinned); }
                 assert(t.funs[f as int].g.stk <= b.lay.rsp && y.pos <= b.lay.rsp) by { reveal(begun); reveal(stands); reveal(place_ok); }
                 assert(on_obj(v.mem, v.l, j, z));
+                assert(footing(t, we, f, b)) by { reveal(begun); }
+                assert(pubs_off(ns, y, t.funs[f as int].g.stk, st) && y.n <= y.pos) by { reveal(place_ok); }
                 lemma_local_off(t, we, f, ns, y, st, b, v, p, j, z);
             }
         }

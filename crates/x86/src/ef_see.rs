@@ -276,9 +276,9 @@ fn holed(u: &Fun, y: &Sp) -> (r: bool)
 }
 
 /// Whether every other seen local of the state lies beside it.
-fn alone(a: &Arena, y: &Sp, stk: u64, st: &SSt) -> (r: bool)
+pub fn alone(a: &Arena, y: &Sp, stk: u64, st: &SSt) -> (r: bool)
     requires y.n <= y.pos,
-    ensures r ==> forall|i: int, k: int| 0 <= i < st.frs@.len() && 0 <= k < st.frs@[i].locs@.len() ==> ((#[trigger] st.frs@[i].locs@[k]) matches LK::Pub(t, m) ==> beside(a.ns@, *y, stk, t, m)),
+    ensures r ==> pubs_off(a.ns@, *y, stk, *st),
 {
     let mut i: usize = 0;
     while i < st.frs.len()

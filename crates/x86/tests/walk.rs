@@ -119,6 +119,7 @@ fn all_functions() {
     let calls_of = calls;
     let (n, mut sites, mut todo, mut lost) = (us.len(), vec![], (0..us.len()).map(At::Cut).collect::<Vec<At>>(), vec![false; us.len()]);
     let mut leafs: Vec<x86::ef_led::Lc> = vec![];
+    let mut missed = BTreeMap::<usize, String>::new();
     let mut round = 0;
     let mut tries = vec![0; us.len()];
     // the entries by rustc's convention, and what of the arguments fits all calls seen
@@ -219,7 +220,8 @@ fn all_functions() {
                             Ok((_, y)) if !x86::ef_table::site_x(&t.t.funs, &y) => "a joined site that is none",
                             Ok((_, y)) if !t.t.funs[h.to].never && x86::ef_table::back(&t.c, &t.t.funs[f], &t.t.funs[h.to], &y).is_none() => "the state after a joined call",
                             Ok(y) => {
-                                if std::env::var("SHOW").is_ok() { eprintln!("  ENTERS {f} {:x} {} {}", y.1.m.pc, join::enters(&t.t.funs, &x, &t.t.cuts[h.to], &h), join::enters(&t.t.funs, &y.1, &t.t.cuts[h.to], &h)); if let Some(e) = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), &h) { eprintln!("  REFUSED {f} {:x} {e}", y.1.m.pc); } else if !join::enters(&t.t.funs, &x, &t.t.cuts[h.to], &h) { eprintln!("  REFUSED {f} {:x} {}", y.1.m.pc, join::missed_enter(&t.t.funs, &x, &t.t.cuts[h.to], &h)); } }
+                                let e = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), &h).or_else(|| (!join::enters(&t.t.funs, &x, &t.t.cuts[h.to], &h)).then(|| join::missed_enter(&t.t.funs, &x, &t.t.cuts[h.to], &h)));
+                                if let Some(e) = e { let e = format!("call at {:x}: {e}", y.1.m.pc); if std::env::var("SHOW").is_ok() { eprintln!("  REFUSED {f} {e}"); } missed.insert(f, e); }
                                 joined.push(y); again.push(i); continue
                             }
                             Err(e) => e,
@@ -285,7 +287,7 @@ fn all_functions() {
         let mut anew = std::collections::BTreeSet::new();
         for (k, y) in joined { if lost[y.f] { continue; } anew.insert(y.f); sites[k] = y; }
         for (k, (mut l, c)) in merged { if lost[c.f] { continue; } anew.insert(c.f); l.to = leafs[k].to; cuts[l.to] = c; leafs[k] = l; }
-        for &f in &anew { tries[f] += 1; if tries[f] > 40 && !lost[f] { lost[f] = true; why.entry("joins without end".into()).or_default().push(ss[at[f]].name.clone()); } }
+        for &f in &anew { tries[f] += 1; if tries[f] > 40 && !lost[f] { lost[f] = true; why.entry("joins without end".into()).or_default().push(format!("{} {}", ss[at[f]].name, missed.get(&f).map_or("", |e| e))); } }
         for &f in anew.iter().filter(|f| !lost[**f]) { again.extend((0..cuts.len()).filter(|&i| cuts[i].f == f).map(At::Cut)); again.extend((0..old).filter(|&i| sites[i].f == f && !us[sites[i].to].never).map(At::Ret)); }
         drops.retain(|d| !refit.contains(&d.0));
         for (k, gone) in &drops { if std::env::var("SHOW").is_ok() { eprintln!("drop {} {gone:?} of {:?}", ss[at[*k]].name, cuts[*k].cans.len()); } }

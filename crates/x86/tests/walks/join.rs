@@ -278,7 +278,8 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
         let l = |a: &Arena, l: &[Wr]| l.iter().map(|w| format!("{}@{} = {}", w.n, show(a, w.at, 5), show(a, w.t, 5))).collect::<Vec<_>>().join(", ");
         return format!("the writes: {} | MIR {}", l(&a, &h.m.log), l(&a, &h.st.log));
     }
-    "sizes, places or what is kept".into()
+    let ar = match &e.ar { x86::ef_call::Place::Frame(o) => format!("frame {o:x}"), x86::ef_call::Place::Lent(o) => format!("lent {o:x}") };
+    format!("sizes, places or what is kept: at {:x}, stk {:x}, pc {:x}, area {:x?} at {ar}, own {:x?} sees {}, slots {:x?}, kept {:x?}, still {} {}, vars {} {}, {} {}, holes {:x?}", e.d, u.g.stk, s.m.pc, u2.area, u.area, u.sees, s.m.stk.iter().map(|k| (k.off, k.n)).collect::<Vec<_>>(), s.kept.iter().map(|k| (k.off, k.n)).collect::<Vec<_>>(), u.still, u2.still, e.ids.len(), s.nv, e.ids2.len(), c.nv, u.hs.iter().map(|h| (h.off, h.n)).collect::<Vec<_>>())
 }
 
 /// Which part of `leaf_x` refuses the node `h` at the call `y` of a routine, `c2` the cut after it.
