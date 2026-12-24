@@ -122,8 +122,8 @@ fn curl_ch() {
 #[test]
 fn build_config_checks() {
     let chain = |der: Vec<Vec<u8>>| CertChain { der, chain_schemes: vec![], key: ecdsa() };
-    assert!(build_config(vec![]).0.is_none());
-    assert!(build_config(vec![chain(vec![])]).0.is_none());
-    assert!(build_config(vec![chain(vec![vec![]])]).0.is_none());
-    assert!(build_config(vec![chain(vec![vec![0x30; 10]])]).0.is_some());
+    assert!(config_of(vec![]).is_none());
+    assert!(config_of(vec![chain(vec![])]).is_none());
+    assert!(config_of(vec![chain(vec![vec![]])]).is_none());
+    assert!(config_of(vec![chain(vec![vec![0x30; 10]])]).is_some());
 }

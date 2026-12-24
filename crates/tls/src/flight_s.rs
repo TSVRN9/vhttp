@@ -805,9 +805,10 @@ pub fn ser_36_b(ty: u8, v: &[u8; 32], Tracked(b): Tracked<&mut Budget>) -> (r: C
     out
 }
 
-/// `flight_kx_b` past its check of the ServerHello random, `d` the scalar.
-fn kx_b(random: &[u8; 32], d: &[u8; 32], peer: &[u8], Ghost(rpeer): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: Result<
-    (CapVec<u8>, [u8; 32], Ghost<Seq<u8>>),
+/// `flight_kx_b` past its check of the ServerHello random, `d` the scalar. The shared secret goes into the caller's `z`;
+/// a refusal leaves `z` as it was. `d` is zeroed in every outcome (tr-43).
+fn kx_b(random: &[u8; 32], d: &mut [u8; 32], z: &mut [u8; 32], peer: &[u8], Ghost(rpeer): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: Result<
+    (CapVec<u8>, Ghost<Seq<u8>>),
     u64,
 >)
     requires
@@ -815,11 +816,12 @@ fn kx_b(random: &[u8; 32], d: &[u8; 32], peer: &[u8], Ghost(rpeer): Ghost<Seq<u8
         peer_ok(rpeer, peer@),
         old(b).n() + 32 >= x_kx(),
     ensures
+        final(d)@ == zeroed(32),
         match r {
-            Err(e) => flight_kx_allowed_err(SECP256R1, random@, d@, rpeer, e),
-            Ok((sh, z, pk)) => {
-                &&& spec_p256_public_key(d@) == Some(pk@)
-                &&& spec_p256_ecdh(d@, rpeer) == Some(z@)
+            Err(e) => flight_kx_allowed_err(SECP256R1, random@, old(d)@, rpeer, e) && final(z)@ == old(z)@,
+            Ok((sh, pk)) => {
+                &&& spec_p256_public_key(old(d)@) == Some(pk@)
+                &&& spec_p256_ecdh(old(d)@, rpeer) == Some(final(z)@)
                 &&& sh.wf()
                 &&& sh@ == spec_server_hello_bytes(random@, seq![], SECP256R1, pk@)
                 &&& sh@.len() == SH_LEN
@@ -835,7 +837,10 @@ fn kx_b(random: &[u8; 32], d: &[u8; 32], peer: &[u8], Ghost(rpeer): Ghost<Seq<u8
     }
     let pk = match pk {
         Some(pk) => pk,
-        None => return Err(ALERT_INTERNAL_ERROR),
+        None => {
+            wipe32(d);
+            return Err(ALERT_INTERNAL_ERROR);
+        },
     };
     assert(pk.deep_view() =~= pk@);
     proof {
@@ -849,16 +854,19 @@ fn kx_b(random: &[u8; 32], d: &[u8; 32], peer: &[u8], Ghost(rpeer): Ghost<Seq<u8
     //# string MUST NOT be truncated.
     // scope: For secp256r1: the exchange here is the P-256 one.
     // The shared secret is the full 32-octet x-coordinate, a [u8; 32].
-    let (z, Ghost(w2)) = p256_ecdh(d.as_slice(), peer);
+    let (zz, Ghost(w2)) = p256_ecdh(d.as_slice(), peer);
+    wipe32(d);
     proof {
         assert(c_p256_ecdh() <= K_P256) by (compute);
         assert(w2 <= K_P256);
     }
-    let z = match z {
-        Some(z) => z,
+    match zz {
+        Some(zz) => {
+            assert(zz.deep_view() =~= zz@);
+            *z = zz;
+        },
         None => return Err(ALERT_ILLEGAL_PARAMETER),
-    };
-    assert(z.deep_view() =~= z@);
+    }
     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
     //# If (EC)DHE key establishment is in use, then the ServerHello contains
     //# a "key_share" extension with the server's ephemeral Diffie-Hellman
@@ -866,7 +874,7 @@ fn kx_b(random: &[u8; 32], d: &[u8; 32], peer: &[u8], Ghost(rpeer): Ghost<Seq<u8
     //# client's shares.
     // `peer` is the client's secp256r1 share (`ch_peer`, `flight_ch_ok`), and ours is secp256r1.
     let sh = ser_server_hello_b(random.as_slice(), pk.as_slice(), Tracked(b));
-    Ok((sh, z, Ghost(pk@)))
+    Ok((sh, Ghost(pk@)))
 }
 
 /// The key exchange and the ServerHello (none depends on a transcript hash).
@@ -874,8 +882,9 @@ fn flight_kx_b(
     rand: &TlsRand,
     peer: &[u8],
     Ghost(rpeer): Ghost<Seq<u8>>,
+    z: &mut [u8; 32],
     Tracked(b): Tracked<&mut Budget>,
-) -> (r: Result<(CapVec<u8>, [u8; 32], Ghost<Seq<u8>>), u64>)
+) -> (r: Result<(CapVec<u8>, Ghost<Seq<u8>>), u64>)
     requires
         peer_ok(rpeer, peer@),
         old(b).n() >= x_kx(),
@@ -883,11 +892,11 @@ fn flight_kx_b(
         ({
             let d = rand@.subrange(32, 64);
             match r {
-                Err(e) => flight_kx_allowed_err(SECP256R1, rand@.subrange(0, 32), d, rpeer, e),
-                Ok((sh, z, pk)) => {
+                Err(e) => flight_kx_allowed_err(SECP256R1, rand@.subrange(0, 32), d, rpeer, e) && final(z)@ == old(z)@,
+                Ok((sh, pk)) => {
                     &&& rand@.subrange(0, 32) != HRR_RANDOM@
                     &&& spec_p256_public_key(d) == Some(pk@)
-                    &&& spec_p256_ecdh(d, rpeer) == Some(z@)
+                    &&& spec_p256_ecdh(d, rpeer) == Some(final(z)@)
                     &&& sh.wf()
                     &&& sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), seq![], SECP256R1, pk@)
                     &&& sh@.len() == SH_LEN
@@ -942,10 +951,7 @@ fn flight_kx_b(
     }
     // on its own: what is sliced holds secrets only
     let mut d = rand.scalar;
-    let r = kx_b(&rand.hello, &d, peer, Ghost(rpeer), Tracked(b));
-    wipe32(&mut d);
-    assert(d@ == zeroed(32));
-    r
+    kx_b(&rand.hello, &mut d, z, peer, Ghost(rpeer), Tracked(b))
 }
 
 /// From the ServerHello to the transcript hash the signature covers: ServerHello absorbed, the handshake secrets,
@@ -1164,13 +1170,14 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &TlsRand
 }
 
 /// The flight's five events, in `spec_flight`'s order (9b4 T8: into the caller's exact event buffer).
+/// The events own copies of the secrets they carry; the caller's 1-RTT secrets are zeroed here (tr-43).
 fn flight_events_b(
     peer_tp: &[u8],
     sh: CapVec<u8>,
     hs: &HsSecrets,
     data: CapVec<u8>,
-    c_ap: &[u8; 32],
-    s_ap: &[u8; 32],
+    c_ap: &mut [u8; 32],
+    s_ap: &mut [u8; 32],
     evs: &mut CapVec<TlsEvent>,
     Tracked(b): Tracked<&mut Budget>,
 )
@@ -1182,6 +1189,8 @@ fn flight_events_b(
         old(evs)@.len() + 5 <= old(evs).cap(),
         old(b).n() >= x_ev(),
     ensures
+        final(c_ap)@ == zeroed(32),
+        final(s_ap)@ == zeroed(32),
         final(evs).wf(),
         final(evs).cap() == old(evs).cap(),
         evs_view(final(evs)@) == evs_view(old(evs)@) + seq![
@@ -1189,7 +1198,7 @@ fn flight_events_b(
             SpecTlsEvent::Send { level: Level::Initial, data: sh@ },
             SpecTlsEvent::Secrets { level: Level::Handshake, client: hs.client@, server: hs.server@ },
             SpecTlsEvent::Send { level: Level::Handshake, data: data@ },
-            SpecTlsEvent::Secrets { level: Level::OneRtt, client: c_ap@, server: s_ap@ },
+            SpecTlsEvent::Secrets { level: Level::OneRtt, client: old(c_ap)@, server: old(s_ap)@ },
         ],
         old(b).n() - final(b).n() <= x_ev(),
 {
@@ -1212,6 +1221,8 @@ fn flight_events_b(
     // The 1-RTT secrets are the last event, after the Finished; QUIC sends no 1-RTT packet before the
     // whole flight went out (quic conn/half_rtt.rs).
     let e4 = TlsEvent::Secrets { level: Level::OneRtt, keys: Box::new(Traffic { client: *c_ap, server: *s_ap }) };
+    wipe32(c_ap);
+    wipe32(s_ap);
     let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());
     evs.push(e0);
     evs.push(e1);
@@ -1292,7 +1303,7 @@ fn flight_rest_b(
     rand: &TlsRand,
     evs: &mut CapVec<TlsEvent>,
     sh: CapVec<u8>,
-    mut z: [u8; 32],
+    z: &mut [u8; 32],
     Ghost(pk): Ghost<Seq<u8>>,
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: Result<[u8; 32], u64>)
@@ -1302,7 +1313,7 @@ fn flight_rest_b(
         local_tp@.len() <= 1024,
         old(hash).wf(),
         old(hash)@.len() <= 0x2_0000,
-        rest_ready(cfg@, ch, chain as nat, scheme, share as nat, rand@, pk, z@, sh@),
+        rest_ready(cfg@, ch, chain as nat, scheme, share as nat, rand@, pk, old(z)@, sh@),
         peer_tp@ == ch.transport_params,
         peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
@@ -1311,6 +1322,7 @@ fn flight_rest_b(
         sh@.len() == SH_LEN,
         old(b).n() >= x_flight() - x_kx(),
     ensures
+        final(z)@ == zeroed(32),
         final(hash).wf(),
         final(evs).wf(),
         final(evs).cap() == old(evs).cap(),
@@ -1326,9 +1338,81 @@ fn flight_rest_b(
     hide(spec_hkdf_expand_label);
     hide(spec_encrypted_extensions_bytes);
     hide(spec_certificate_bytes);
-    hide(spec_cv_signature);
     let ghost t0 = hash@;
-    let (mut hs, ee, th2) = flight_mid_b(cfg, local_tp, hash, &sh, &z, chain, Tracked(b));
+    let (mut hs, ee, th2) = flight_mid_b(cfg, local_tp, hash, &sh, z, chain, Tracked(b));
+    flight_signed_b(cfg, local_tp, hash, Ghost(ch), peer_tp, chain, scheme, share, rand, evs, sh, &mut hs, ee, th2, Ghost(t0), z,
+        Ghost(pk), Tracked(b))
+}
+
+/// `flight_rest_b` once the handshake secrets are made: signed or not, they and `z` are zeroed (tr-43).
+#[verifier::spinoff_prover]
+fn flight_signed_b(
+    cfg: &ServerConfig,
+    local_tp: &[u8],
+    hash: &mut Sha256Stream,
+    Ghost(ch): Ghost<SpecClientHello>,
+    peer_tp: &[u8],
+    chain: usize,
+    scheme: u16,
+    share: usize,
+    rand: &TlsRand,
+    evs: &mut CapVec<TlsEvent>,
+    sh: CapVec<u8>,
+    hs: &mut HsSecrets,
+    ee: CapVec<u8>,
+    th2: [u8; 32],
+    Ghost(t0): Ghost<Seq<u8>>,
+    z: &mut [u8; 32],
+    Ghost(pk): Ghost<Seq<u8>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: Result<[u8; 32], u64>)
+    requires
+        cfg.wf(),
+        chain < cfg@.len(),
+        local_tp@.len() <= 1024,
+        old(hash).wf(),
+        t0.len() <= 0x2_0000,
+        ({
+            let t1 = t0 + sh@;
+            let t2 = t1 + spec_encrypted_extensions_bytes(local_tp@) + spec_certificate_bytes(cfg@[chain as int].der);
+            &&& old(hash)@ == t2
+            &&& old(hs).hs@ == spec_handshake_secret(old(z)@)
+            &&& old(hs).client@ == spec_hkdf_expand_label(old(hs).hs@, LABEL_C_HS@, spec_sha256(t1), 32)
+            &&& old(hs).server@ == spec_hkdf_expand_label(old(hs).hs@, LABEL_S_HS@, spec_sha256(t1), 32)
+            &&& th2@ == spec_sha256(t2)
+            &&& t2.len() <= 0x2_0000 + SH_LEN + 1043 + MAX_CERT_CHAIN + 8
+        }),
+        ee.wf(),
+        ee@ == spec_encrypted_extensions_bytes(local_tp@),
+        rest_ready(cfg@, ch, chain as nat, scheme, share as nat, rand@, pk, old(z)@, sh@),
+        peer_tp@ == ch.transport_params,
+        peer_tp@.len() <= 0x1_0000,
+        old(evs).wf(),
+        old(evs)@.len() + 5 <= old(evs).cap(),
+        sh.wf(),
+        sh@.len() == SH_LEN,
+        old(b).n() >= x_flight() - x_kx() - x_mid(),
+    ensures
+        final(z)@ == zeroed(32),
+        final(hs).hs@ == zeroed(32),
+        final(hs).client@ == zeroed(32),
+        final(hs).server@ == zeroed(32),
+        final(hash).wf(),
+        final(evs).wf(),
+        final(evs).cap() == old(evs).cap(),
+        r matches Err(e) ==> allowed_flight_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, e),
+        match spec_flight(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@) {
+            Err(e) => r == Err::<[u8; 32], u64>(e) && final(evs)@ == old(evs)@,
+            Ok(f) => r matches Ok(vd) && vd@ == f.client_vd && evs_view(final(evs)@) == evs_view(old(evs)@)
+                + f.events,
+        },
+        old(b).n() - final(b).n() <= x_flight() - x_kx() - x_mid(),
+{
+    hide(spec_sha256);
+    hide(spec_hkdf_expand_label);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_cv_signature);
     let ghost t2 = hash@;
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# Servers MUST send this message when authenticating
@@ -1339,18 +1423,15 @@ fn flight_rest_b(
             proof {
                 lemma_rest_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, sh@, t2);
             }
-            wipe_kx_b(&mut hs, &mut z);
+            wipe_kx_b(hs, z);
             return Err(ALERT_INTERNAL_ERROR);
         },
     };
     let (data, cfin, mut c_ap, mut s_ap) = flight_end_b(cfg, local_tp, hash, Ghost(ch), chain, scheme, share, rand, &sh, Ghost(z@),
-        Ghost(pk), &hs, ee, sig, Ghost(t0), Tracked(b));
-    flight_events_b(peer_tp, sh, &hs, data, &c_ap, &s_ap, evs, Tracked(b));
+        Ghost(pk), hs, ee, sig, Ghost(t0), Tracked(b));
+    flight_events_b(peer_tp, sh, hs, data, &mut c_ap, &mut s_ap, evs, Tracked(b));
     // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
-    wipe32(&mut c_ap);
-    wipe32(&mut s_ap);
-    wipe_kx_b(&mut hs, &mut z);
-    assert(c_ap@ == zeroed(32) && s_ap@ == zeroed(32) && z@ == zeroed(32) && hs.hs@ == zeroed(32));
+    wipe_kx_b(hs, z);
     Ok(cfin)
 }
 
@@ -1394,10 +1475,57 @@ pub fn build_flight_s_b(
         },
         old(b).n() - final(b).n() <= x_flight(),
 {
+    let mut z = [0u8; 32];
+    assert(z@ =~= zeroed(32));
+    flight_z_b(cfg, local_tp, hash, Ghost(ch), peer, peer_tp, chain, scheme, share, rand, evs, &mut z, Tracked(b))
+}
+
+/// `build_flight_s_b` over its slot for the ECDHE shared secret, which is zeroed in every outcome (tr-43).
+fn flight_z_b(
+    cfg: &ServerConfig,
+    local_tp: &[u8],
+    hash: &mut Sha256Stream,
+    Ghost(ch): Ghost<SpecClientHello>,
+    peer: &[u8],
+    peer_tp: &[u8],
+    chain: usize,
+    scheme: u16,
+    share: usize,
+    rand: &TlsRand,
+    evs: &mut CapVec<TlsEvent>,
+    z: &mut [u8; 32],
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: Result<[u8; 32], u64>)
+    requires
+        old(z)@ == zeroed(32),
+        cfg.wf(),
+        local_tp@.len() <= 1024,
+        old(hash).wf(),
+        old(hash)@.len() <= 0x2_0000,
+        flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
+        peer_ok(ch_peer(ch, share as nat), peer@),
+        peer_tp@ == ch.transport_params,
+        peer_tp@.len() <= 0x1_0000,
+        old(evs).wf(),
+        old(evs)@.len() + 5 <= old(evs).cap(),
+        old(b).n() >= x_flight(),
+    ensures
+        final(z)@ == zeroed(32),
+        final(hash).wf(),
+        final(evs).wf(),
+        final(evs).cap() == old(evs).cap(),
+        r matches Err(e) ==> allowed_flight_err(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@, e),
+        match spec_flight(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@) {
+            Err(e) => r == Err::<[u8; 32], u64>(e) && final(evs)@ == old(evs)@,
+            Ok(f) => r matches Ok(vd) && vd@ == f.client_vd && evs_view(final(evs)@) == evs_view(old(evs)@)
+                + f.events,
+        },
+        old(b).n() - final(b).n() <= x_flight(),
+{
     proof {
         lemma_flight_kx_err(cfg@, local_tp@, hash@, ch, chain as nat, scheme, share as nat, rand@);
     }
-    let (sh, z, pk) = match flight_kx_b(rand, peer, Ghost(ch_peer(ch, share as nat)), Tracked(b)) {
+    let (sh, pk) = match flight_kx_b(rand, peer, Ghost(ch_peer(ch, share as nat)), z, Tracked(b)) {
         Ok(k) => k,
         Err(e) => return Err(e),
     };

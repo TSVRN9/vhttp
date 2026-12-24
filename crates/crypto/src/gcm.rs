@@ -1056,10 +1056,27 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
         return None;
     }
     let (mut rk, _) = expand_key(key);
+    open_in(&mut rk, Ghost(key), nonce, aad, ct)
+}
+
+// `aes128_gcm_open` once the key schedule is made: whatever the tag says, the schedule is zeroed (tr-43).
+#[ct::secret(rk)] #[ct::public(nonce, aad, ct)]
+fn open_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: Option<Vec<u8>>)
+    requires
+        key@.len() == 16,
+        rk_ok(old(rk)@, key@),
+        nonce@.len() == 12,
+        aad@.len() <= MAX_INPUT_LEN,
+        16 <= ct@.len() <= GCM_MAX_PT_LEN + 16,
+    ensures
+        final(rk)@ == zeroed(176),
+        r.deep_view() == spec_gcm_open(key@, nonce@, aad@, ct@),
+{
+    hide(spec_aes128_encrypt);
     let n = ct.len() - 16;
     let c = vstd::slice::slice_subrange(ct, 0, n);
     // SP 800-38D §7.2 steps 2, 3, 5-7: T' over A and C.
-    let (t, _) = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, c);
+    let (t, _) = gcm_tag_exec(rk, Ghost(key@), nonce, aad, c);
     assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
     // SP 800-38D §7.2 step 8: compare T with T'.
     proof {
@@ -1067,8 +1084,7 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     }
     let (ne, _) = tag_ne(&t, ct, n);
     if ne {
-        wipe176(&mut rk);
-        assert(rk@ == zeroed(176));
+        wipe176(rk);
         return None;
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched.
@@ -1076,9 +1092,8 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     proof {
         lemma_j0(nonce@);
     }
-    gctr_write(&rk, Ghost(key@), nonce, 2, c, &mut out);
-    wipe176(&mut rk);
-    assert(rk@ == zeroed(176));
+    gctr_write(rk, Ghost(key@), nonce, 2, c, &mut out);
+    wipe176(rk);
     assert(out@ =~= gctr(key@, inc32(gcm_j0(nonce@)), c@));
     Some(out)
 }

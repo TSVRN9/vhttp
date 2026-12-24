@@ -165,94 +165,155 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
     let mut x = scalar_or_one(ok, d);
     let (h1, Ghost(wh)) = sha256_work(msg);
     let ((mut kk, mut vv), Ghost(w0)) = rfc6979_init_exec(&x, &h1);
+    sign_in(ok, &mut x, &mut kk, &mut vv, &h1, Ghost(d), Ghost(msg), Ghost(wh + w0))
+}
+
+// `p256_ecdsa_sign`'s attempts, over the scalar x and the DRBG state (K, V) that the signer owns: a signature found or not,
+// valid key or not, all three are zeroed (tr-43).
+#[verifier::spinoff_prover]
+#[ct::secret(ok, x, kk, vv, h1)]
+fn sign_in(ok: bool, x: &mut [u8; 32], kk: &mut [u8; 32], vv: &mut [u8; 32], h1: &[u8; 32], Ghost(d): Ghost<&[u8]>, Ghost(msg): Ghost<&[u8]>, Ghost(w0): Ghost<nat>) -> (r: (Option<[u8; 64]>, Ghost<nat>))
+    requires
+        d@.len() == 32,
+        ok == scalar_valid(d@),
+        ok ==> old(x)@ == d@,
+        scalar_valid(old(x)@),
+        h1@ == spec_sha256(msg@),
+        (old(kk)@, old(vv)@) == rfc6979_state(old(x)@, h1@, 0),
+        w0 <= c_sha256(msg@.len()) + c_ecdsa_init(),
+    ensures
+        final(x)@ == zeroed(32),
+        final(kk)@ == zeroed(32),
+        final(vv)@ == zeroed(32),
+        r.0.deep_view() == spec_ecdsa_p256_sha256_sign(d@, msg@),
+        r.1@ <= c_p256_ecdsa_sign(msg@.len()),
+{
+    hide(spec_hmac_sha256);
+    hide(spec_sha256);
+    hide(rfc6979_init);
+    hide(rfc6979_k);
+    hide(suitable);
+    let ghost x0 = x@;
+    let mut sig = [0u8; 64];
+    let mut found = false;
     let mut i: u32 = 0;
-    let ghost mut work: nat = wh + w0;
+    let ghost mut work: nat = w0;
+    while i < ECDSA_SIGN_MAX_ATTEMPTS && !found
+        invariant
+            i <= ECDSA_SIGN_MAX_ATTEMPTS,
+            x@ == x0,
+            scalar_valid(x0),
+            h1@ == spec_sha256(msg@),
+            (kk@, vv@) == rfc6979_state(x0, h1@, i as nat),
+            forall|j: nat| j < i && !(found && j == i - 1) ==> !#[trigger] suitable(x0, h1@, j),
+            found ==> i >= 1 && suitable(x0, h1@, (i - 1) as nat) && sig@ == sig_of(x0, h1@, (i - 1) as nat),
+            work <= c_sha256(msg@.len()) + c_ecdsa_init() + i as nat * c_ecdsa_attempt() + (if found { 32nat } else { 0 }),
+        decreases ECDSA_SIGN_MAX_ATTEMPTS - i,
+    {
+        let ((mut t, mut k2, mut v2), Ghost(w1)) = rfc6979_next(kk, vv);
+        proof {
+            lemma_cost_step(i as nat, c_ecdsa_attempt());
+            lemma_rfc6979_step(x0, h1@, i as nat);
+        }
+        let (good, Ghost(w2)) = attempt(&mut t, x, h1, &mut sig, Ghost(i as nat));
+        *kk = k2;
+        *vv = v2;
+        wipe32(&mut k2);
+        wipe32(&mut v2);
+        assert(k2@ == zeroed(32) && v2@ == zeroed(32));
+        found = good;
+        i = i + 1;
+        proof {
+            work = work + 1 + w1 + w2;
+        }
+    }
+    wipe32(x);
+    wipe32(kk);
+    wipe32(vv);
+    proof {
+        assert(i as nat * c_ecdsa_attempt() <= ECDSA_SIGN_MAX_ATTEMPTS as nat * c_ecdsa_attempt()) by (nonlinear_arith)
+            requires
+                i <= ECDSA_SIGN_MAX_ATTEMPTS,
+        ;
+    }
+    if found {
+        proof {
+            lemma_least_suitable_choose(x0, h1@, (i - 1) as nat);
+            crate::ct::outcome(crate::ct::Site::EcdsaSign { d, msg });
+        }
+        // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
+        if crate::ct::declassify(ok) {
+            assert(sig.deep_view() =~= sig@);
+            return (Some(sig), Ghost(work));
+        }
+    }
+    (None, Ghost(work))
+}
+
+/// The signature of attempt i: r || s for the nonce rfc6979_k(x, h1, i).
+spec fn sig_of(x: Seq<u8>, h1: Seq<u8>, i: nat) -> Seq<u8> {
+    let k = rfc6979_k(x, h1, i);
+    i2osp(ecdsa_r(k), 32) + i2osp(ecdsa_s(os2ip(x), ecdsa_h(h1), k), 32)
+}
+
+// One attempt with the candidate nonce t: whether it is suitable and, if so, its signature in `sig`. The nonce is zeroed
+// in every outcome (tr-43).
+#[verifier::spinoff_prover]
+#[inline(never)]
+#[ct::secret(t, x, h1, sig)]
+fn attempt(t: &mut [u8; 32], x: &[u8; 32], h1: &[u8; 32], sig: &mut [u8; 64], Ghost(i): Ghost<nat>) -> (res: (bool, Ghost<nat>))
+    requires
+        scalar_valid(x@),
+        os2ip(old(t)@) == rfc6979_k(x@, h1@, i),
+    ensures
+        final(t)@ == zeroed(32),
+        res.0 == suitable(x@, h1@, i),
+        res.0 ==> final(sig)@ == sig_of(x@, h1@, i),
+        res.1@ <= c_scalar_mult() + 288 + (if res.0 { 32nat } else { 0 }),
+{
+    hide(point_add);
+    hide(scalar_mult);
+    hide(finv);
+    hide(rfc6979_k);
+    hide(ecdsa_r);
+    hide(ecdsa_s);
+    let ghost mut work: nat = 0;
+    let mut good = false;
     proof {
         assert(x@.subrange(0, 32) =~= x@);
         assert(h1@.subrange(0, 32) =~= h1@);
+        assert(t@.subrange(0, 32) =~= t@);
+        // no return shows this retry: the TRUSTED.md row's probability bound is the reason
+        crate::ct::row_only(scalar_valid(t@));
     }
-    while i < ECDSA_SIGN_MAX_ATTEMPTS
-        invariant
-            i <= ECDSA_SIGN_MAX_ATTEMPTS,
-            scalar_valid(x@),
-            ok == scalar_valid(d@),
-            ok ==> x@ == d@,
-            x@.subrange(0, 32) == x@,
-            h1@.subrange(0, 32) == h1@,
-            h1@ == spec_sha256(msg@),
-            (kk@, vv@) == rfc6979_state(x@, h1@, i as nat),
-            forall|j: nat| j < i ==> !#[trigger] suitable(x@, h1@, j),
-            work <= c_sha256(msg@.len()) + c_ecdsa_init() + i as nat * c_ecdsa_attempt(),
-        decreases ECDSA_SIGN_MAX_ATTEMPTS - i,
-    {
-        let ((mut t, mut k2, mut v2), Ghost(w1)) = rfc6979_next(&kk, &vv);
+    // ct: declassify k in [1, n - 1] (the RFC 6979 §3.2 step h.3 retry, probability ~2^-32)
+    if crate::ct::declassify(scalar_in_range(t)) {
+        let (r, Ghost(w2)) = ecdsa_r_exec(t);
+        let mut dl = limbs_from_be(x, 0);
+        let mut tl = limbs_from_be(t, 0);
+        let (s, Ghost(w3)) = ecdsa_s_exec(&dl, &reduce_n(h1, 0), &tl, &r);
+        wipe_u64x4(&mut dl);
+        wipe_u64x4(&mut tl);
+        assert(forall|j: int| 0 <= j < 4 ==> dl@[j] == 0 && tl@[j] == 0);
         proof {
-            lemma_cost_step(i as nat, c_ecdsa_attempt());
-            work = work + 1 + w1;
-            lemma_rfc6979_step(x@, h1@, i as nat);
-            assert(t@.subrange(0, 32) =~= t@);
-            // no return shows this retry: the TRUSTED.md row's probability bound is the reason
-            crate::ct::row_only(scalar_valid(t@));
+            work = w2 + w3;
+            crate::ct::row_only(if v4(r) == 0 { 1u64 } else { 0u64 });
+            crate::ct::row_only(if v4(s) == 0 { 1u64 } else { 0u64 });
         }
-        // ct: declassify k in [1, n - 1] (the RFC 6979 §3.2 step h.3 retry, probability ~2^-32)
-        if crate::ct::declassify(scalar_in_range(&t)) {
-            let (r, Ghost(w2)) = ecdsa_r_exec(&t);
-            let mut dl = limbs_from_be(&x, 0);
-            let mut tl = limbs_from_be(&t, 0);
-            let (s, Ghost(w3)) = ecdsa_s_exec(&dl, &reduce_n(&h1, 0), &tl, &r);
-            wipe_u64x4(&mut dl);
-            wipe_u64x4(&mut tl);
-            assert(forall|j: int| 0 <= j < 4 ==> dl@[j] == 0 && tl@[j] == 0);
+        // ct: declassify the r = 0 / s = 0 outcomes (the RFC 6979 retry is visible through the loop count; r = 0 or s = 0 has negligible probability)
+        if crate::ct::declassify(is_zero4(&r)) == 0
+            && crate::ct::declassify(is_zero4(&s)) == 0
+        {
+            let (g, Ghost(w4)) = cat64(&limbs_to_be(&r), &limbs_to_be(&s));
+            *sig = g;
+            good = true;
             proof {
-                work = work + w2 + w3;
-                crate::ct::row_only(if v4(r) == 0 { 1u64 } else { 0u64 });
-                crate::ct::row_only(if v4(s) == 0 { 1u64 } else { 0u64 });
-            }
-            // ct: declassify the r = 0 / s = 0 outcomes (the RFC 6979 retry is visible through the loop count; r = 0 or s = 0 has negligible probability)
-            if crate::ct::declassify(is_zero4(&r)) == 0
-                && crate::ct::declassify(is_zero4(&s)) == 0
-            {
-                proof {
-                    lemma_least_suitable_choose(x@, h1@, i as nat);
-                    crate::ct::outcome(crate::ct::Site::EcdsaSign { d, msg });
-                }
-                // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
-                let valid = crate::ct::declassify(ok);
-                let (sig, Ghost(w4)) = cat64(&limbs_to_be(&r), &limbs_to_be(&s));
-                assert(sig.deep_view() =~= sig@);
-                proof {
-                    assert((i as nat + 1) * c_ecdsa_attempt() <= ECDSA_SIGN_MAX_ATTEMPTS as nat * c_ecdsa_attempt()) by (nonlinear_arith)
-                        requires
-                            i < ECDSA_SIGN_MAX_ATTEMPTS,
-                    ;
-                }
-                // the key's copy, the nonce and the DRBG states around it are forgotten (tr-43)
-                wipe32(&mut x);
-                wipe32(&mut t);
-                wipe32(&mut k2);
-                wipe32(&mut v2);
-                wipe32(&mut kk);
-                wipe32(&mut vv);
-                assert(x@ == zeroed(32) && t@ == zeroed(32) && k2@ == zeroed(32) && v2@ == zeroed(32) && kk@ == zeroed(32) && vv@ == zeroed(32));
-                if !valid {
-                    return (None, Ghost(work + w4));
-                }
-                return (Some(sig), Ghost(work + w4));
+                work = work + w4;
             }
         }
-        i = i + 1;
-        kk = k2;
-        vv = v2;
-        wipe32(&mut t);
-        wipe32(&mut k2);
-        wipe32(&mut v2);
-        assert(t@ == zeroed(32) && k2@ == zeroed(32) && v2@ == zeroed(32));
     }
-    wipe32(&mut x);
-    wipe32(&mut kk);
-    wipe32(&mut vv);
-    assert(x@ == zeroed(32) && kk@ == zeroed(32) && vv@ == zeroed(32));
-    (None, Ghost(work))
+    wipe32(t);
+    (good, Ghost(work))
 }
 
 /// `p256_ecdsa_sign`'s work on a message of `ml` octets (SH-COST; one unit per loop iteration): `sha256` of the message,
