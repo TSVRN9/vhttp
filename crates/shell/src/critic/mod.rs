@@ -7,6 +7,7 @@ pub mod account;
 pub mod acks;
 pub mod acts;
 pub mod alert;
+pub mod amp;
 pub mod busy;
 pub mod caused;
 pub mod clauses;

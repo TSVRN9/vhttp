@@ -95,7 +95,7 @@ pub open spec fn pathless(ps: Seq<SpecOutPacket>) -> bool {
 pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, to: Addr) -> bool {
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to)
     &&& current_path(h, cfg, l, a) == to
-    &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200
+    &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200 && bytes_for(h, l, at as nat, to) >= 1200
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
     &&& burst(h, a, false) + 1200 <= BURST
     &&& losses_counted(h, cfg, l, a)
@@ -241,6 +241,7 @@ proof fn lemma_first_room(r: Run)
     ensures
         bytes_to(hist(r), upto(r, 2), r.from) == 0,
         bytes_from(hist(r), r.cfg, life(r), 4, r.from) >= 1200,
+        bytes_for(hist(r), life(r), 4, r.from) >= 1200,
 {
     reveal(bytes_good);
     lemma_event(r);

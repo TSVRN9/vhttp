@@ -227,8 +227,12 @@ pub proof fn lemma_routed_ours(v: SpecConn, x: Seq<u8>)
         v.cids.routed_g.contains(x),
     ensures
         v.cids.issued_g.contains(x) || first_used(v) && x == v.hs.ids@.odcid,
+        v.cids.local_cids.wf() ==> v.cids.issued_g.len() <= u64::MAX,
 {
     let l = v.cids.cid_updates;
+    if v.cids.local_cids.wf() {
+        v.cids.local_cids.lemma_wf();
+    }
     super::cid_route::lemma_fresh_intro(v.cids.routed_g, l);
     super::cid_route::lemma_fold_still(v.cids.routed_g, l);
     reveal(super::cid_route::routed_ours);

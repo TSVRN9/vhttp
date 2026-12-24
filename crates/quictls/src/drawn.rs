@@ -49,9 +49,9 @@ pub open spec fn first_kept(q: SpecQuicServer, x: Seq<u8>) -> bool {
     x == odcid_of(q.log) && crate::api_spec::qs_link::hs_last(got_pkts(q.log))
 }
 
-/// `x` is an ID of the connection's: a draw of its, or the client's first while that is kept.
+/// `x` is an ID of the connection's: a draw of its, whose sequence number fits its field, or the client's first while that is kept.
 pub open spec fn own_id(q: SpecQuicServer, x: Seq<u8>) -> bool {
-    draws_of(q).contains(x) || first_kept(q, x)
+    draws_of(q).contains(x) && draws_of(q).len() <= u64::MAX || first_kept(q, x)
 }
 
 /// A call that takes no datagram and no random input keeps them.
