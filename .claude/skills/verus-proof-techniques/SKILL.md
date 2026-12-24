@@ -138,6 +138,12 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     caller of the wipe: move the part into an owner fn, or wipe it by a fn of its own, `byteq::wipe::wipe_scalar`), an `Option` beside secrets (branch on a length instead). Two
     byteq fns with one body are merged by LLVM into one symbol, and ct-binary.sh then finds neither.
 
+58. **Lend by `Option<&K>`, and no contract moves.** When: a fn copies a value (a key) only to pass on a part of it. `&A`'s deep view is `A`'s, so `[Option<&K>; 3]`
+    and `[Option<K>; 3]` have one: change the parameter's type, and every `ensures` over `keys.deep_view()` and its proof stand as they were (`quic::protect::lend_keys`;
+    `open_datagram_kp_b`, `unprotect_at_kp` with no proof line changed). To find the copies first, take the `Copy` derive off in a throwaway tree and read the compiler's errors.
+59. **A `Vec`'s view says nothing of the block it left.** `split_off`, `append`, `remove` and a push that grows leave the elements' octets in memory no view names, so a
+    `wiped(v@)` proved after one is true and useless. Keep secrets behind a pointer of their own (`tls::config::SigningKey`).
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
