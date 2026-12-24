@@ -455,7 +455,7 @@ impl Connection {
         &&& p.dcid == self.space_dcid(p.kind)
         &&& p.kind is OneRtt ==> p.spin == self.spin
         &&& self.complete ==> p.kind is OneRtt
-        &&& no_path_frames(p.frames)
+        &&& phase_frames(self.phase_spec() is Open, p.frames)
         &&& forall|j: int|
             0 <= j < p.frames.len() ==> (#[trigger] p.frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
                 #[trigger] ack_contains(a, pn) ==> self.recv(p.kind).seen().contains(pn))
@@ -632,7 +632,7 @@ impl Connection {
             p.kind is OneRtt ==> p.spin == c.spin,
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
             ack_ok(p.frames, c.recv(p.kind)),
-            no_path_frames(p.frames),
+            phase_frames(c.phase_spec() is Open, p.frames),
             crypto_of(p.frames, p.kind, c.tls_out@),
             frames_retire(p.frames, c.peer_cids),
             told_same(self.peer_cids, c.peer_cids),
@@ -840,6 +840,20 @@ impl Connection {
         }
     }
 
+    /// Nor does a datagram built by an open connection carry a CONNECTION_CLOSE.
+    pub(super) proof fn lemma_built_no_close(&self, o: Connection, d: SpecOutDatagram)
+        requires
+            self.built_ok(o, d.packets),
+            o.phase_spec() is Open,
+        ensures
+            no_close(d),
+    {
+        assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies !(#[trigger] d.packets[i].frames[j]
+            is ConnectionClose) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+    }
+
     pub(super) proof fn lemma_built_sent(&self, c: Connection, o: Connection, d: SpecOutDatagram)
         requires
             c.built_ok(o, d.packets),
@@ -863,6 +877,9 @@ impl Connection {
     {
         self.lemma_built_rules(c, o, d);
         c.lemma_built_crypto(o, d);
+        if o.phase_spec() is Open {
+            c.lemma_built_no_close(o, d);
+        }
         assert forall|i: int| 0 <= i < d.packets.len() implies out_packet_wf(
             #[trigger] d.packets[i],
             self.sent(d.packets[i].kind).largest_acked_spec(),

@@ -278,6 +278,7 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
     e: Option<(u64, SpecPlain)>)
     requires
         taken_same(c0, a),
+        odcid_of(b) == odcid_of(a),
         c0.v_phase_spec() is Open,
         c1.v_dgram_in(c0, ps, took, e),
         c1.v_phase_spec() is Open ==> c1.v_dgram_took(c0, path, ps, took),
@@ -289,8 +290,13 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
 {
     hide(took_pn);
     reveal(taken_same);
+    lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
+    assert forall|k: PacketKind, pn: u64| #[trigger] c1.v_recv(k).received_pns().contains(pn) implies was_got(b, k, pn) by {
+        if c0.v_recv(k).received_pns().contains(pn) {
+            assert(was_got(a, k, pn));
+        }
+    }
     if c1.v_phase_spec() is Open {
-        lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
         lemma_unfold_v_dgram_took(c1, c0, path, ps, took);
         assert forall|k: PacketKind, pn: u64| #[trigger] was_got(b, k, pn) <==> c1.v_recv(k).received_pns().contains(pn) by {
             assert(was_got(a, k, pn) <==> c0.v_recv(k).received_pns().contains(pn));
@@ -352,6 +358,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         gots_of(v.log, g, d),
         rx_ext(v.log, g, d),
         odcid_of(g) == odcid_of(v.log),
+        taken_same(c1, g),
         forall|k: PacketKind, pn: u64| #[trigger] was_got(g, k, pn) <==> was_got(v.log, k, pn) || took_pn(ps, took, k, pn),
         c1.v_phase_spec() is Closing,
         rx_pkts(c1) == got_pkts(g),
@@ -392,6 +399,9 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     let b = g.push(x);
     assert(taken_same(c1, b)) by {
         reveal(taken_same);
+        reveal(rx_ext);
+        reveal(log_ext);
+        lemma_got_push(g, x);
     }
     assert(a.len() <= g.len()) by {
         reveal(rx_ext);
@@ -524,6 +534,8 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
             lemma_unfold_v_crypto_kept_g(c1, v.h3s.conn, g);
             lemma_kept_told(c1, v.h3s.conn, None, g);
         }
+        let took = lemma_rx_took(v.h3s.conn, c1, path, len, ps, e, now, rand);
+        lemma_unfold_v_dgram_in(c1, v.h3s.conn, ps, took, e);
         lemma_logs_none(v, c1, d);
         lemma_app_refl(v.log);
         v.log
@@ -548,6 +560,8 @@ proof fn lemma_logs_none(v: SpecQuicServer, c: SpecConn, d: Seq<u8>)
         c == v.h3s.conn || !(c.v_phase_spec() is Open),
         c == v.h3s.conn || !(v.h3s.conn.v_phase_spec() is Open),
         c.rx_log == v.h3s.conn.rx_log,
+        c.v_odcid_spec() == v.h3s.conn.v_odcid_spec(),
+        forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) ==> v.h3s.conn.v_recv(k).received_pns().contains(pn),
     ensures
         logs(v, c, v.log, d),
 {
@@ -701,6 +715,7 @@ proof fn lemma_born_ready(v: SpecQuicServer, n: SpecQuicServer, c0: SpecConn, od
     now: u64, rand: Seq<u8>, tp: TransportParams)
     requires
         v == born(n, c0, od),
+        first.dcid == od,
         conn_step_accept(first, len, path, now, rand, tp, Some(c0)),
         n.keys.len() == 3 && n.keys[1] is None && n.keys[2] is None,
         n.keys[0] == Some(crate::keys::rfc_initial_keys(od)),
@@ -810,6 +825,7 @@ proof fn lemma_run_ready(n: SpecQuicServer, od: Seq<u8>, d: Seq<u8>, path: PathI
     r: (SpecConn, SpecPlain, Seq<SpecPlain>, Option<(u64, SpecPlain)>))
     requires
         accept_run(n.keys, n.h3s.conn, d, path, now, rand, tp, r),
+        crate::cids::initial_od(d) == Some(od),
         n.keys.len() == 3 && n.keys[1] is None && n.keys[2] is None,
         n.keys[0] == Some(crate::keys::rfc_initial_keys(od)),
         n.kp is None && n.sec is None,

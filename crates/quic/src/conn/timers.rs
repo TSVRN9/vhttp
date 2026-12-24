@@ -458,8 +458,8 @@ impl Connection {
     pub(super) open(super) spec fn tx_timers(&self, o: Connection, t: u64) -> bool {
         &&& self.crypto_same(o)
         &&& self.rx_log == o.rx_log
+        &&& self.pns_same(o)
         &&& self.lc.phase_spec() is Closed || {
-            &&& self.pns_same(o)
             &&& self.lc.phase_spec() == o.lc.phase_spec()
             &&& self.paths.ids() == o.paths.ids()
             &&& self.local_tp == o.local_tp
@@ -506,9 +506,12 @@ impl Connection {
             self.lc.phase_spec() is Closed,
             self.crypto_same(o),
             self.rx_log == o.rx_log,
+            // `pns_same`, of a connection that is not open.
+            Connection::tx_frame(o, *self),
         ensures
             self.tx_timers(o, t),
     {
+        reveal(Connection::tx_frame);
         reveal(Connection::tx_timers);
     }
 
@@ -609,6 +612,16 @@ impl Connection {
             assert(self.header_bytes_spec(k) == o.header_bytes_spec(k));
             assert(self.left_for_ack() <= o.left_for_ack());
         }
+    }
+
+    /// Nothing sent.
+    pub(super) proof fn lemma_tx_refl(&self, t: u64)
+        requires
+            self.wf(),
+        ensures
+            self.tx_timers(*self, t),
+    {
+        self.lemma_tx_same(*self, t);
     }
 
     /// Nothing that a timer reads moved.

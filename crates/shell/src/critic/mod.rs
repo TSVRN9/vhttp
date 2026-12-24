@@ -34,6 +34,7 @@ pub mod credit;
 pub mod id_nums;
 pub mod numbers;
 pub mod sealed;
+pub mod shut;
 pub mod outgoing;
 pub mod paths;
 pub mod random;

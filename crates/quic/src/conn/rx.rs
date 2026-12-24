@@ -1031,6 +1031,7 @@ impl Connection {
             // RFC 9001 §4.9.1: a Handshake packet is recorded once the Initial space is discarded.
             k is Handshake ==> !old(self).live(PacketKind::Initial),
             old(self).initial_done() || k is Handshake && old(self).live(k),
+            old(self).live(k),
         ensures
             old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
@@ -1042,8 +1043,9 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK): only the space's receive state and the idle timer move; `pn` joins the space's
-            // received history (CACK-R1).
-            *final(self) == (Connection { recv_i: final(self).recv_i, recv_h: final(self).recv_h, recv_1: final(self).recv_1, idle: final(self).idle, ..*old(self) }),
+            // received history (CACK-R1). And with the first Handshake packet the client's first connection ID goes out of use.
+            *final(self) == (Connection { recv_i: final(self).recv_i, recv_h: final(self).recv_h, recv_1: final(self).recv_1, idle: final(self).idle,
+                cid_updates: final(self).cid_updates, ..*old(self) }),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
                 old(self).recv(k).received_pns().insert(pn)
             } else {
@@ -1055,10 +1057,27 @@ impl Connection {
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); reveal(Connection::recv_moved); }
+        proof { reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::dgram_frame); reveal(Connection::recv_moved); }
         match k {
             PacketKind::Initial => self.recv_i.on_packet_b(pn, eliciting, now, Tracked(bud)),
-            PacketKind::Handshake => self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud)),
+            PacketKind::Handshake => {
+                // The Initial keys went with this packet (RFC 9001 §4.9.1), and the ID the client chose for them goes too. Not before: a
+                // connection that ends with no Handshake packet processed keeps the ID until its state is dropped.
+                let first = self.recv_h.largest().is_none();
+                proof { self.recv_h.lemma_wf(); }
+                self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud));
+                if first {
+                    let ghost l0 = self.cid_updates@;
+                    self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+                    proof {
+                        lemma_adds_push(l0, self.cid_updates@.last());
+                        assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                        super::cid_route::lemma_route_drop_od(self.routed_g@, self.dirty_g@ == 0, l0, self.ids@.odcid,
+                            self.issued_g@, self.cid_updates@.last());
+                        assert(cids_only(self.cid_updates@));
+                    }
+                }
+            },
             PacketKind::OneRtt => self.recv_1.on_packet_b(pn, eliciting, now, Tracked(bud)),
         }
         self.idle.on_packet_processed(now);
@@ -2454,7 +2473,11 @@ impl Connection {
         //# endpoint MUST generate a connection error if processing the contents
         //# of these packets prior to discovering an error, or fully revert any
         //# changes made during that processing.
-        proof { Connection::lemma_dgram_frame_keys(*old(self), b2); }
+        proof {
+            Connection::lemma_dgram_frame_keys(*old(self), b2);
+            assert(b2.odcid_spec() == old(self).odcid_spec()) by { reveal(Connection::dgram_frame); }
+            assert forall|j: PacketKind| #[trigger] b2.recv(j).received_pns() == old(self).recv(j).received_pns() by {}
+        }
         proof {
             Connection::lemma_crypto_kept_g_refl(*old(self), 0);
             Connection::lemma_room_kept(*old(self), b2, 0, g, g);
@@ -2475,6 +2498,8 @@ impl Connection {
             let ghost b3 = *self;
             self.close_internal(c);
             proof {
+                assert forall|j: PacketKind| #[trigger] self.recv(j) == b3.recv(j) by {}
+                assert(self.records_only(*old(self), true, p0.kind, p0.pn));
                 Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
                 Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
                 Connection::lemma_one_by(*old(self), *self, e_add + e1, cx, i);
@@ -2623,6 +2648,7 @@ impl Connection {
             final(self).paths.has(path),
             r matches Err(c) ==> c <= VARINT_MAX,
             r is Err ==> final(self).recv(p.kind).seen() == old(self).recv(p.kind).seen(),
+            final(self).records_only(*old(self), true, p.kind, p.pn),
             r is Ok && final(self).phase_spec() is Open ==> final(self).paths.path(path).peer_used
                 == Some(p.dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
@@ -2661,6 +2687,10 @@ impl Connection {
         proof {
             Connection::lemma_packet_frames(*old(self), s1, e1, cx, i, f is Ok);
             Connection::lemma_dgram_frame_keys(*old(self), s1);
+            assert(s1.records_only(*old(self), true, k, pn)) by {
+                reveal(Connection::dgram_frame);
+                assert forall|j: PacketKind| #[trigger] s1.recv(j) == old(self).recv(j) by {}
+            }
         }
         if f.is_err() {
             proof { Connection::lemma_packet_judged(*old(self), s1, s1, p@, f, f); }
@@ -2681,6 +2711,7 @@ impl Connection {
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, *self, g, 0);
             Connection::lemma_dgram_frame_trans(*old(self), s1, *self);
             assert forall|j: PacketKind| #[trigger] s1.recv(j) == old(self).recv(j) by {}
+            assert(self.odcid_spec() == s1.odcid_spec()) by { reveal(Connection::dgram_frame); }
             assert(Connection::recv_moved(*old(self), *self, k, pn)) by { reveal(Connection::recv_moved); }
             assert(!old(self).recv(k).received_pns().contains(pn)) by {
                 old(self).recv(k).lemma_wf();
