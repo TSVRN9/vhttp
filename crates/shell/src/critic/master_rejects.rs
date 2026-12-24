@@ -84,6 +84,7 @@ pub proof fn lemma_replay_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 /// MM-95 (fixed): the datagram of an entry was "taken up" before the last clock read, in a turn that was over: `seen` was free, so a
 /// packet could be opened with keys that an act of an earlier turn made the server discard (RFC 9001 §4.9.2). What was discarded when
 /// the turn began opens nothing.
+#[verifier::spinoff_prover]
 pub proof fn lemma_keys_of_an_earlier_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat,
     p: SpecPlain)
     requires
@@ -93,6 +94,7 @@ pub proof fn lemma_keys_of_an_earlier_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, 
     ensures
         !taken_ok(h, cfg, l, a, at, off, gen, seen, p),
 {
+    hide(discarded);
     if seen < a.len() {
         assert(a[a.len() - 1] is Tick);
     } else {

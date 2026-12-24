@@ -175,12 +175,22 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     (dev, seed 0), 17% without the lemma that opens Appendix A.2's Initial.
 63. **A conjunction of negated predicates that two lemmas hand over: one opaque name.** `critic::get::whole::lemma_stray` 150% with `!opens_conn && !names_none && .. is None` passed as three facts, its callees split
     already; under 12% with the opaque `asks_nothing` (dev, seed 0).
-
 62. **A lemma that carries a predicate from one record to another with the same fields: the fold's equality in a query of its own.** `shell::sealed::lemma_sealed_life` 150% while it proved
     `forall|k, g| keys_of(.., m, ..) == keys_of(.., l, ..)` inline, under 19% with that `forall` in `lemma_keys_life` and `hide(keys_of)` in the parent (dev, seed 0). And a lemma that opened a
     step's `choose` and used what it gave (`quictls::qs_sealed::lemma_tx_sealed_of`) ran out at 262%, under 28% with the opening in `lemma_tx_parts`; part of that was a missing fact (move 39).
 63. **A statement over a run that reads a history: induct at the last history, not at each view's.** The relation at view `k` is then said of the final `h`, and nothing has to be carried from one
     history to a longer one; what is known of the view's own history is moved once, where a unit uses it (`shell::sealed::lemma_unit_sealed`, `lemma_told_idle`). One try, most dear lemma 19% (dev, seed 0).
+65. **A new condition in a spec that dozens of lemmas unfold: opaque from the start.** When: one conjunct more in a big `match` or disjunction (`master::due_at`, `conn::owed_clear`). With `ack_room` open four lemmas of
+    `shell::critic::debt` that never mention it went over the cap (101% to 150%); opaque, 25%, and one `reveal` in the critic lemma about it. `cids_clear` the same: `add_spaces_b` 150% to 40% (dev, seed 0). Not measured: other seeds.
+
+66. **An induction over the run that must not see the run.** When: the step of an induction calls four lemmas over `server_ok_run` and then a step lemma with a long `requires`. Move: one
+    `#[verifier::opaque]` spec of what the run says of one unit (`shell::credit::step_of`), one lemma that proves it, one that uses it: `lemma_within_upto` 115% of the cap to under 17% (dev, seed 0).
+    `hide(run_ok)` there had not been enough. `step_of` serves every such induction (`causes`, `id_nums`).
+67. **A critic lemma from `act_ok` to one arm of `frame_ok`: two lemmas.** `packet_allowed` and the arm unfolded in one body ran out (150%) in `critic::causes` and `critic::id_nums`;
+    with "`frame_ok` and the frame's kind give the named clause" in a lemma of its own, 5% (dev, seed 0).
+68. **After specs grow, run the whole crate: a lemma you never touched can run out.** `shell::heard_fold::lemma_keys_app` (two calls, one unfolding of `keys_of`) went over 12M once `master.rs` gained three
+    clauses; `dev.sh` of the changed modules had not shown it. `spinoff_prover` alone did not help. Hiding the key derivations did (dev, seed 0): `rfc_next_keys` 97%, `rfc_packet_keys` 40%, both 50%, both and the two
+    `nth_secret`s 18%.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
@@ -196,6 +206,10 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 - One quick.sh at a time in a tree: a second one overwrites the first's result file, and both then read as failed. And no edit while it runs: it reads the sources again for its later builds.
 
 - A seed run can fail with no Verus error: a fn between 8M and the hard limit verifies and is still over the cap. The gate's tail may cut the names off; `python3 -I tools/rlseeds.py <crate> --pin tools/verus-pin.txt --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/<crate>/seed-{0,1,2,3,4}.json` prints them, and the first seeds' files can be read while the rest still run.
+
+- A lemma for one arm of a big `match` spec (`master::frame_ok`, STREAM): one lemma opens the spec and takes each conjunct of the arm as a
+  `requires`, with no `hide` (25 hides: over 12M; none: under 0.4M), another proves the hard conjunct over plain variables, and the caller
+  keeps the spec folded with one `hide`. `critic::get::sends::lemma_stream_arm`; `lemma_control_frame` over 12M on four seeds, 3.4M after.
 
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and

@@ -88,6 +88,11 @@ pub open spec fn ack_eliciting(ty: u64) -> bool {
         == FRAME_CONNECTION_CLOSE || ty == FRAME_CONNECTION_CLOSE_APP)
 }
 
+/// Some frame of `fs` makes its packet ack-eliciting (RFC 9000 §13.2).
+pub open spec fn frames_elicit(fs: Seq<SpecFrame>) -> bool {
+    exists|i: int| 0 <= i < fs.len() && ack_eliciting(spec_frame_type(#[trigger] fs[i]))
+}
+
 /// The frames from offset `p` to the end of `b`, PADDING dropped, as a server receives them
 /// in a packet of kind `k`. Each frame's type is judged (unknown, then not permitted) before
 /// its body is read, and the first error wins.

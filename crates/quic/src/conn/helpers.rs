@@ -321,6 +321,22 @@ pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>
     (eliciting, non_probing, n)
 }
 
+/// `scan_frames_b`'s first answer, over the frames' views.
+pub(super) proof fn lemma_elicit_view(fs: Seq<Frame>)
+    ensures
+        crate::payload::frames_elicit(frames_view(fs)) == exists|i: int| 0 <= i < fs.len() && ack_eliciting(spec_frame_type(#[trigger] fs[i]@)),
+{
+    let v = frames_view(fs);
+    if crate::payload::frames_elicit(v) {
+        let i = choose|i: int| 0 <= i < v.len() && ack_eliciting(spec_frame_type(#[trigger] v[i]));
+        assert(v[i] == fs[i]@);
+    }
+    if exists|i: int| 0 <= i < fs.len() && ack_eliciting(spec_frame_type(#[trigger] fs[i]@)) {
+        let i = choose|i: int| 0 <= i < fs.len() && ack_eliciting(spec_frame_type(#[trigger] fs[i]@));
+        assert(v[i] == fs[i]@);
+    }
+}
+
 /// `TransportParams` derives no `Clone`.
 pub(crate) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
     ensures

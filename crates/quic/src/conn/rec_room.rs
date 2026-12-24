@@ -175,6 +175,7 @@ impl Connection {
         &&& o.tx_open() ==> c.tx_open()
         &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
         &&& Connection::ids_kept(o, c)
+        &&& c.peer_cids.entries() == o.peer_cids.entries()
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
         &&& c.written_same(o)
@@ -490,6 +491,9 @@ impl Connection {
         assert forall|i: int| 0 <= i < d.packets.len() implies n.packet_said(o, #[trigger] d.packets[i]) by {
             assert(n.packet_said(m, d.packets[i]));
             super::tx_spec::lemma_retire_same(d.packets[i].frames, m.peer_cids, o.peer_cids);
+            assert(retires_other(d.packets[i], o.peer_cids)) by {
+                reveal(retires_other);
+            }
         }
     }
 

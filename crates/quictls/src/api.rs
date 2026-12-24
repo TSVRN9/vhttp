@@ -667,8 +667,8 @@ pub open spec fn sat_log() -> Seq<TlsCall> {
 /// TLS, the log and the connection agree on completion (`qs_complete_ok`) and on the packets taken (none): what every
 /// reachable state has.
 pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
-    &&& c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete) && crate::api_spec::qs_link::taken_same(c,
-        sat_log())
+    &&& c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete)
+    &&& crate::api_spec::qs_link::taken_same(c, sat_log())
     // No call of TLS is in the log, so it is at its start.
     &&& crate::api_spec::qs_tls::ran_ok(sat_log(), t)
 }
@@ -720,8 +720,11 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         v_crypto_held_ok(c2),
         sat_tls_ok(c2, t),
         h3s_silent(c2),
-        // `conn_inv(c2)`'s conjunct.
+        // `conn_inv(c2)`'s conjuncts.
         quic::api_spec::p4d_pipe::pn_inv(c2),
+        quic::api_spec::credit::credit_ok(c2),
+        quic::rfc_conn::ids_logged(c2),
+        crate::api_spec::qs_view::tp_told(c2, t),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         transmit_step(r.0, now, r.1, None, Seq::empty()),
@@ -735,6 +738,8 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
     crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
+    crate::api_spec::qs_credit::lemma_log_credit(q2);
+    reveal(crate::api_spec::qs_link::taken_same);
     reveal(transmit_step);
     (q, q2)
 }
@@ -1154,6 +1159,9 @@ pub proof fn sat_QuicServerApi(
         conn_step_poll_transmit(c, cp, now, None),
         v_crypto_held_ok(cp),
         quic::api_spec::p4d_pipe::pn_inv(cp),
+        quic::api_spec::credit::credit_ok(cp),
+        quic::rfc_conn::ids_logged(cp),
+        crate::api_spec::qs_view::tp_told(cp, t),
         sat_tls_ok(cp, t),
         h3s_silent(cp),
         conn_step_on_timeout(c, ct, now, rnd.conn),
