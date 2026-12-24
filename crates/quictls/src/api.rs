@@ -940,6 +940,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         h3s_silent(c1),
         v_loads_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
+        // `ConnApi::lemma_wf`'s of an open connection: its records of packet numbers are its logs'
+        c0.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(c0) && quic::api_spec::refusals::recs_plain(c0),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
@@ -967,6 +969,10 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     quic::api_spec::conn_rx::lemma_rx_run_refl(c1);
     lemma_ext_refl(old.log);
     crate::api_spec::qs_acts::lemma_no_rx_refl(old.log);
+    assert(crate::api_spec::qs_link::rx_pkts(c0) == crate::api_spec::qs_acts::got_pkts(old.log) && crate::api_spec::qs_link::rx_pkts(c1)
+        == crate::api_spec::qs_acts::got_pkts(s1.log)) by {
+        reveal(crate::api_spec::qs_link::taken_same);
+    }
     crate::qsg::logrx::lemma_logged_refl(old, s1, d);
     crate::qsg::kp::lemma_frames_refl(c1);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);

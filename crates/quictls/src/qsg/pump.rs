@@ -826,6 +826,7 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
     reveal(conn_rec_kept);
     assert(crate::api_spec::qs_taken::rx_logged(v0, s2b, d)) by {
         reveal(crate::api_spec::qs_taken::rx_logged);
+        reveal(crate::api_spec::qs_taken::recs_told);
     }
     assert(pump_refeed_post(was, v0, now, r, s2b, vf, va));
     assert(qs_nn(v1) == qs_nn(v0));

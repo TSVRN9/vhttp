@@ -235,7 +235,7 @@ pub proof fn lemma_version_untold_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     assert(names_none(h, cfg, ls, at));
 }
 
-/// MM-121 (fixed), which was too strict: a datagram that names no connection and ends in a token the client of connection `j` gave it for an
+/// MM-131 (fixed), which was too strict: a datagram that names no connection and ends in a token the client of connection `j` gave it for an
 /// ID in use is a Stateless Reset (§10.3), and it is lawful that nothing answers it, whatever its header.
 pub proof fn lemma_reset_unanswered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
     requires
@@ -267,7 +267,7 @@ pub proof fn lemma_other_tail_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
     assert(!ends_in_token(h, ls, at));
 }
 
-/// MM-122 (fixed), which was too strict: an Initial to an ID that connection `j` drew, which its client was not told of yet, opens no other
+/// MM-132 (fixed), which was too strict: an Initial to an ID that connection `j` drew, which its client was not told of yet, opens no other
 /// connection.
 pub proof fn lemma_drawn_id_is_taken(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>)
     requires

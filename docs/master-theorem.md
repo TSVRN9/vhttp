@@ -305,10 +305,10 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-98 a Retry could give an ID of an old draw, or one that names a connection | `retry_made`: of its own turn's draw (`drawn_now`), proved; `retry_apart` in `retry_first`: no connection's there (it follows from RFC 9000 §17.2.5.1 and §5.2; no sentence says it of a server), proved |
 | MM-99 the ID number 0 issued again in the datagram that first carries it | `frame_ok`: nor the ID our transport parameters name (RFC 9000 §5.1) |
 | MM-100 an acknowledgement was due though the amplification limit leaves no room for it | `due_at`: `ack_room` (RFC 9000 §8) |
-| MM-120 a replay below the least packet number kept was owed an opening once two runs above it had joined | `forgotten`: after any prefix of the acts (RFC 9000 §12.3) |
-| MM-121 a datagram that is a Stateless Reset of a connection there was owed an answer | `ends_in_token` in `received_ok` (RFC 9000 §10.3) |
-| MM-122 an Initial to an ID drawn and not told yet was owed a connection | `opens_conn`: `issued_id` |
-| MM-123 a packet that no client sends so was owed an opening, and what a later datagram did excused a drop | `misplaced` in `passed_over`; `opened_before` (RFC 9000 §5.1.2, §7.2, §12.2, RFC 9001 §4.9) |
+| MM-130 a replay below the least packet number kept was owed an opening once two runs above it had joined | `forgotten`: after any prefix of the acts (RFC 9000 §12.3) |
+| MM-131 a datagram that is a Stateless Reset of a connection there was owed an answer | `ends_in_token` in `received_ok` (RFC 9000 §10.3) |
+| MM-132 an Initial to an ID drawn and not told yet was owed a connection | `opens_conn`: `issued_id` |
+| MM-133 a packet that no client sends so was owed an opening, and what a later datagram did excused a drop | `misplaced` in `passed_over`; `opened_before` (RFC 9000 §5.1.2, §7.2, §12.2, RFC 9001 §4.9) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |

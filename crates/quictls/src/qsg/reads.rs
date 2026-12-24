@@ -114,7 +114,7 @@ pub proof fn lemma_reads_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<Ap
 }
 
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
-proof fn lemma_reads_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+pub(crate) proof fn lemma_reads_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
     ensures
@@ -145,7 +145,7 @@ proof fn lemma_reads_tail(o: SpecConn, n: SpecConn, tail: Option<Seq<u8>>, now: 
 }
 
 /// `fs`, then nothing more.
-proof fn lemma_then_quiet(a: SpecConn, b: SpecConn, c: SpecConn, fs: Seq<SpecFrame>)
+pub(crate) proof fn lemma_then_quiet(a: SpecConn, b: SpecConn, c: SpecConn, fs: Seq<SpecFrame>)
     requires
         conn_rx_run(a, b, fs),
         conn_rx_run(b, c, Seq::empty()),
@@ -175,7 +175,7 @@ proof fn lemma_reads_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// The refeed's pass, under the 1-RTT keys: the packets it processed, or none.
-proof fn lemma_reads_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer) -> (t: Took)
+pub(crate) proof fn lemma_reads_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer) -> (t: Took)
     requires
         h3s_step_refeed_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, n.h3s, n.kp, n.failed_lh),
     ensures
@@ -197,7 +197,7 @@ proof fn lemma_reads_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// A feed of TLS takes no frame (`v_fed_kept`).
-proof fn lemma_reads_feed(o: SpecConn, n: SpecConn)
+pub(crate) proof fn lemma_reads_feed(o: SpecConn, n: SpecConn)
     requires
         v_fed_kept(n, o),
     ensures
