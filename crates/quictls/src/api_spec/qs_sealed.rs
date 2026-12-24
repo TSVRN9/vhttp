@@ -3,7 +3,7 @@
 //! (`key_is`), which is what a run's history names keys by.
 //!
 //! It is said of a datagram that is as long as its packets. The connection may log a packet for which there are no keys, and that
-//! packet is then not in the bytes (`protect_keyed_kp`): docs/areas/cl-tlsens2.md.
+//! packet is then not in the bytes (`protect_keyed_kp`): docs/rca/2026-12-24-logged-not-sent.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

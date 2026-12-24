@@ -1,5 +1,5 @@
 //! `master::dgrams_sealed` is what `sent_allowed` asks of a datagram's bytes, read over the whole life, of a datagram that is as long as its
-//! packets: a life that is `life_ok` has it, so it adds nothing to the master theorem (docs/areas/cl-tlsens2.md). A datagram with another
+//! packets: a life that is `life_ok` has it, so it adds nothing to the master theorem (docs/rca/2026-12-24-logged-not-sent.md). A datagram with another
 //! byte is refused, and so is one sealed under keys the client cannot have.
 #![allow(unused_imports)]
 use vstd::prelude::*;
