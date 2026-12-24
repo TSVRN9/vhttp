@@ -438,7 +438,7 @@ proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         ls.len() == 1 && ls[0] == l,
-        life_timed(h, l) && numbers_rise(h, l),
+        life_timed(h, l) && numbers_rise(h, l) && dgrams_sealed(h, cfg, l),
         one_clock(h),
         resets_apart(h, cfg, ls),
         owned_once(ls),
@@ -479,6 +479,7 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     lemma_apart(h, cfg, ls, p);
     lemma_datagrams(h, cfg, ls);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
+    crate::critic::sealed::lemma_life_sealed(h, cfg, l);
     lemma_life_is_timed(h, cfg, l);
     lemma_proved(h, cfg, l, ls);
     lemma_together(h, cfg, l, ls);
