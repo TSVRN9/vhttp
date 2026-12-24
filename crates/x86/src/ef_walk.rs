@@ -295,7 +295,9 @@ fn leaf_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
         }
         i += 1;
     }
-    if lg.ask && lg.hit.is_none() { lg.hit = Some(Hit { f, to: 0, leaf: Some((l, c)), a: Arena { ns: a.ns.clone() }, facts: f2, m: ms_clone(m, m.pc), st: s2 }); }
+    // of another leaf (`ef_prim`), MIR has steps to go before it is at the call
+    let known = matches!(l, Leaf::Alloc | Leaf::AllocZ | Leaf::Realloc | Leaf::Dealloc | Leaf::Exit | Leaf::Syscall);
+    if lg.ask && known && lg.hit.is_none() { lg.hit = Some(Hit { f, to: 0, leaf: Some((l, c)), a: Arena { ns: a.ns.clone() }, facts: f2, m: ms_clone(m, m.pc), st: s2 }); }
     false
 }
 
@@ -446,6 +448,24 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     let ghost (a0, f0) = (*a, facts@);
     let f1 = slim(a, facts);
     let ghost g1 = f1@;
+    if fuel > 0 && lg.left > 0 && (m.pc < z.t.funs[f].g.sym || m.pc - z.t.funs[f].g.sym >= z.t.funs[f].g.code.len() as u64) {
+        let mut b = arena_clone(a);
+        proof { assert(b.ns@ == a0.ns@); }
+        if let Some((m1, j)) = crate::ef_noop::noop(z.img, &z.t.funs[f].g, &mut b, &m) {
+            let ghost (a1, gm) = (b, m1);
+            *a = b;
+            proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); reveal(z_ok); assert(fun_ok(z.t.funs@[f as int])); }
+            let ok = walk(z, f, bs, a, f1, m1, st, Went { mir: h.mir, mach: true }, fuel - 1, lg);
+            proof {
+                if ok {
+                    lemma_ext_trans(a0, a1, *a);
+                    crate::ef_noop::thm_led_noop(*z, f as nat, a0, a1, g1, m, gm, j@, st, h);
+                    crate::ef_led::lemma_led_weaker(*z, f as nat, a0.ns@, f0, g1, m, st, h);
+                }
+            }
+            return ok;
+        }
+    }
     let ok = walk_on(z, f, bs, a, f1, m, st, h, fuel, lg);
     proof { if ok { crate::ef_led::lemma_led_weaker(*z, f as nat, a0.ns@, f0, g1, m, st, h); } }
     ok

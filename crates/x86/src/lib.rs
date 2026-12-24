@@ -129,6 +129,7 @@ pub mod ef_room;
 pub mod ef_ret;
 pub mod ef_run;
 pub mod ef_led;
+pub mod ef_noop;
 pub mod ef_match;
 pub mod ef_reads;
 pub mod ef_rv;

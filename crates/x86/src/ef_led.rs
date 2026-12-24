@@ -285,7 +285,7 @@ pub proof fn thm_led_mach(z: Wk, f: nat, a0: Arena, a1: Arena, f0: Seq<Fact>, m0
 }
 
 /// What `panics` asks of the machine's state.
-proof fn lemma_at_dead(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
+pub proof fn lemma_at_dead(z: Wk, f: nat, w: Side, we: We, ns: Seq<Node>, m: MS, b: Bk, p: Pt)
     requires run_of(z, w, we), begun(tab(z.t), we, f, b), mac_ok(w, gl(z, f), ns, m, b, p),
     ensures state_ok(p.s), loaded(*z.img, 0, p.s), p.s.rip == m.pc, w.z.ctx.code == code_of(*z.img, 0),
 {

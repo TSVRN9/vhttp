@@ -120,7 +120,7 @@ proof fn lemma_wrap_small(a: u64)
 {
 }
 
-fn add64(a: u64, b: u64) -> (r: u64)
+pub fn add64(a: u64, b: u64) -> (r: u64)
     ensures r == wrap(a + b),
 {
     proof { vstd::arithmetic::div_mod::lemma_small_mod((a + b) as nat % 0x1_0000_0000_0000_0000, 0x1_0000_0000_0000_0000); }
@@ -1144,20 +1144,21 @@ pub open spec fn code_is(img: Image, at: u64, i: Instr, l: nat) -> bool {
     exists|bs: Seq<u8>| bs.len() == 15 && #[trigger] holds(img, at, bs) && dec(bs, at) == Some((i, l))
 }
 
-fn fetch(img: &Image, at: u64) -> (r: Option<(Instr, u64)>)
-    ensures r matches Some((i, next)) ==> exists|l: nat| #[trigger] code_is(*img, at, i, l) && next == wrap(at + l),
+pub fn fetch(img: &Image, at: u64) -> (r: Option<(Instr, u64)>)
+    ensures r matches Some((i, next)) ==> exists|l: nat| #[trigger] code_is(*img, at, i, l) && l <= 15 && next == wrap(at + l),
 {
     hide(holds);
     hide(dec);
     let bs = match code_at(img, at, 15) { Some(v) => v, None => return None };
     if bs.len() != 15 || !holds_x(img, at, bs.as_slice()) { return None; }
     let (i, l) = match decode(bs.as_slice(), at) { Some(x) => x, None => return None };
+    if l > 15 { return None; }
     proof { reveal(code_is); assert(code_is(*img, at, i, l as nat)); }
     Some((i, add64(at, l as u64)))
 }
 
 /// It is what a run decodes there.
-proof fn lemma_code_is(img: Image, c: Ctx, s: MState, i: Instr, l: nat)
+pub proof fn lemma_code_is(img: Image, c: Ctx, s: MState, i: Instr, l: nat)
     requires code_is(img, s.rip, i, l), loaded(img, 0, s), c.code == code_of(img, 0),
     ensures dec(window(c, s), s.rip) == Some((i, l)),
 {

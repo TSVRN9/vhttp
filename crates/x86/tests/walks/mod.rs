@@ -173,7 +173,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
 
 /// The entries of the panic code, each after those that its runs end in.
 pub fn dies(img: &Image, ss: &[Sym]) -> Vec<u64> {
-    let (mut v, mut left) = (vec![], ss.iter().filter(|s| s.name.contains("panic") || s.name.contains("_fail") || s.name.contains("alloc_error")).map(|s| s.at).collect::<Vec<_>>());
+    let (mut v, mut left) = (vec![], ss.iter().filter(|s| s.name.contains("panic") || s.name.contains("_fail") || s.name.contains("alloc_error") || s.name.contains("handle_error") || s.name.contains("overflow") || s.name.contains("not_match")).map(|s| s.at).collect::<Vec<_>>());
     loop {
         let n = v.len();
         left.retain(|&x| { v.push(x); let ok = check_dies(img, &v, 10_000); if !ok { v.pop(); } !ok });

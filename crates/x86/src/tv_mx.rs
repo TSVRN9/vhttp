@@ -176,7 +176,7 @@ pub proof fn lemma_step1_goes(z: Fix, lay: Layout, s: MState, p: u64, o: int, i:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_step2(z: Fix, s: MState, j: Instr, l: nat, s2: MState, ev: Seq<Leak>)
+pub proof fn lemma_step2(z: Fix, s: MState, j: Instr, l: nat, s2: MState, ev: Seq<Leak>)
     requires dec(window(z.ctx, s), s.rip) == Some((j, l)), !(j is Syscall), step(z.ctx, s) == Some((s2, ev)), s.gpr[4] != wrap(z.rsp0 + 8),
     ensures goes(z, s, s2, ev, 1),
 {
