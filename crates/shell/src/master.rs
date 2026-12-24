@@ -473,14 +473,19 @@ pub open spec fn token_given(h: Seq<Ev>, l: Life, cid: Seq<u8>, x: Seq<u8>) -> b
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
-//# The
-//# same stateless reset token MUST NOT be used for multiple connection
-//# IDs.
-/// Every reset token given is the one our static key gives its connection ID (RFC 9000 §10.3.2), so a server that kept nothing
-/// of the connection can still reset it; and no two IDs of the connection have the same.
+//# A single static key can be used across all connections to the same
+//# endpoint by generating the proof using a pseudorandom function that
+//# takes a static key and the connection ID chosen by the endpoint (see
+//# Section 5.1) as input.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
+/// Every reset token given is the one our static key gives its connection ID, so a server that kept nothing of the connection can still
+/// reset it; and no ID is given twice, under two numbers. That two IDs' tokens differ is not said: they are 16 bytes of a pseudorandom
+/// function, the scheme the RFC itself gives, and nothing proves of one that it never meets itself (docs/master-theorem.md).
 pub open spec fn tokens_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& forall|cid: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, cid, x) ==> x == rfc_reset_token(cfg.reset_key, cid)
-    &&& forall|c: Seq<u8>, d: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, c, x) && #[trigger] token_given(h, l, d, x) ==> c == d
+    &&& forall|m: u64, n: u64, c: Seq<u8>| #[trigger] id_given(h, l, m, c) && #[trigger] id_given(h, l, n, c) ==> m == n
 }
 
 /// The connection gives its client the connection ID `c` as its `seq`th: the one of its transport parameters (0), or in a
@@ -639,13 +644,16 @@ pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -
     ||| stateless_reset(h, cfg, ls, at)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2
+//# In QUIC version 1, this value MUST NOT exceed 20 bytes.
 /// The connection ID that the Retry `h[at]` gives the client names no connection there. No sentence of an RFC asks this of a server by
 /// itself; it follows from two: the client has to send its next Initial to that ID (RFC 9000 §17.2.5.1), and a packet to an ID of an
 /// existing connection is that one's (§5.2), so the client could not connect. A server meets it by looking the ID up (`retry_sent`).
+/// An ID has at most 20 bytes; the length byte of a longer `c` would be another ID's.
 pub open spec fn retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
     forall|c: Seq<u8>, t: Seq<u8>, j: int| #![trigger rfc_retry_packet(scid, c, t, dcid), ls[j]]
-        ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid) && 0 <= j < ls.len() ==> !names(h, cfg, ls[j], at - 1, c)
+        c.len() <= 20 && ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid) && 0 <= j < ls.len() ==> !names(h, cfg, ls[j], at - 1, c)
 }
 
 /// And if only a Retry explains it, the Initial's connection ID is no connection's first either: with `sent_for`, that is `retry_ok`; nor
@@ -711,6 +719,49 @@ pub open spec fn numbers_rise(h: Seq<Ev>, l: Life) -> bool {
         h, l.acts)[i].pn < pkts(h, l.acts)[j].pn
 }
 
+/// One of `ps` has a CONNECTION_CLOSE.
+pub open spec fn has_close(ps: Seq<SpecOutPacket>) -> bool {
+    exists|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# A CONNECTION_CLOSE of type 0x1d MUST be replaced by a CONNECTION_CLOSE
+//# of type 0x1c when sending the frame in Initial or Handshake packets.
+/// Two CONNECTION_CLOSE frames, in packets of kinds `j` and `k`, with one code; or one is an application's in a 1-RTT packet, and the
+/// other stands for it below 1-RTT.
+pub open spec fn same_close(j: PacketKind, f: SpecFrame, k: PacketKind, g: SpecFrame) -> bool {
+    f matches SpecFrame::ConnectionClose { app: a, error_code: x, .. } && g matches SpecFrame::ConnectionClose { app: b, error_code: y, .. } && {
+        ||| a == b && x == y
+        ||| a && !b && j is OneRtt && !(k is OneRtt) && y == APPLICATION_ERROR
+        ||| b && !a && k is OneRtt && !(j is OneRtt) && x == APPLICATION_ERROR
+    }
+}
+
+/// `qs` has nothing but the close of `ps`.
+pub open spec fn close_again(ps: Seq<SpecOutPacket>, qs: Seq<SpecOutPacket>) -> bool {
+    &&& forall|n: int, y: int| 0 <= n < qs.len() && 0 <= y < qs[n].frames.len() ==> #[trigger] qs[n].frames[y] is ConnectionClose
+    &&& forall|m: int, x: int, n: int, y: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && 0 <= n < qs.len() && 0 <= y < qs[n].frames.len()
+        && #[trigger] ps[m].frames[x] is ConnectionClose ==> same_close(ps[m].kind, ps[m].frames[x], qs[n].kind, #[trigger] qs[n].frames[y])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# After sending a
+//# CONNECTION_CLOSE frame, an endpoint immediately enters the closing
+//# state; see Section 10.2.1.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# In the closing state, an endpoint retains only enough information to
+//# generate a packet containing a CONNECTION_CLOSE frame and to identify
+//# packets as belonging to the connection.
+/// D3: once a datagram with a CONNECTION_CLOSE went out, every later one of the connection is that close again. `sent_allowed` asks it
+/// of each datagram (`ending`).
+pub open spec fn close_last(l: Life) -> bool {
+    forall|i: int, j: int| #![trigger l.acts[i], l.acts[j]]
+        0 <= i < j < l.acts.len() && l.acts[i] is Sent && l.acts[j] is Sent && has_close(l.acts[i]->Sent_ps) ==> close_again(
+            l.acts[i]->Sent_ps,
+            l.acts[j]->Sent_ps,
+        )
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
 //# The key and IV for the packet are computed as described in
 //# Section 5.1.
@@ -735,23 +786,23 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 /// docs/areas/cl-lift.md).
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
-    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]) && close_last(ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)
     &&& resets_apart(h, cfg, ls)
     &&& sents_for(h, cfg, ls)
+    &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k])
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at)
 }
 
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.
 pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& accounts_proved(h, cfg, ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
-    &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
-    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at)
 }
 
 // =====================================================================================================================

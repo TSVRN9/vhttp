@@ -240,7 +240,7 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
         &&& ack_ok(p.frames, self.recv(k))
-        &&& no_path_frames(p.frames)
+        &&& data_frames(p.frames)
         // P9.
         &&& hd_ok(p.frames, self.complete)
         &&& crypto_of(p.frames, k, self.tls_out@)
@@ -942,7 +942,7 @@ impl Connection {
             self.wf(),
             fs@.len() >= 1,
             room <= MAX_DATAGRAM,
-            tx_frames(frames_view(fs@), k, base, 0, room),
+            tx_sized(frames_view(fs@), k, base, 0, room),
             min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
         ensures
             p@.kind == k,
@@ -1663,38 +1663,38 @@ impl Connection {
         }
     }
 
-    /// `make_packet` of the frames `frames_b` took from `o` (split from `collect_frames_b` for the rlimit).
+    /// The packet `p` that `c`, `self` with the frames of `p` collected, made of them (split from `collect_frames_b` for the rlimit).
     #[verifier::spinoff_prover]
-    fn pack(&self, k: PacketKind, fs: Vec<Frame>, pn_len: u8, Ghost(head): Ghost<int>, Ghost(room): Ghost<nat>, Ghost(o): Ghost<Connection>)
-        -> (p: OutPacket)
+    proof fn lemma_packet_made(&self, c: Connection, p: SpecOutPacket, k: PacketKind, base: int, room: nat, eliciting: bool)
         requires
-            self.wf(),
-            o.wf(),
-            Connection::tx_frame(o, *self),
-            self.tx_kept(o),
-            fs@.len() >= 1,
-            head <= 1,
-            head == 1 ==> frames_view(fs@)[0] is Ack,
-            room <= MAX_DATAGRAM,
-            tx_frames(frames_view(fs@), k, head, 0, room),
-            min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
-            hd_ok(frames_view(fs@), o.complete),
-            ack_ok(frames_view(fs@), o.recv(k)),
-            frames_timed(frames_view(fs@), o.recv(k).heard(), o.now, o.local_tp@.ack_delay_exponent),
-            frames_written(o.streams, frames_view(fs@)),
-            frames_drawn(o.issued_g@, frames_view(fs@)),
-            crypto_of(frames_view(fs@), k, o.tls_out@),
-            frames_retire(frames_view(fs@), o.peer_cids),
+            self.now == c.now,
+            c.tx_kept(*self),
+            p.kind == k,
+            p.pn == c.sent(k).next_pn_spec(),
+            p.dcid == c.space_dcid(k),
+            p.kind is OneRtt || p.scid == c.issued_g@[0],
+            k is OneRtt ==> p.spin == c.spin,
+            out_packet_wf(p, c.sent(k).largest_acked_spec()),
+            out_packet_len(p) <= room + c.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3,
+            tx_frames(p.frames, k, base, 0, room),
+            hd_ok(p.frames, self.complete),
+            ack_ok(p.frames, self.recv(k)),
+            frames_timed(p.frames, self.recv(k).heard(), self.now, self.local_tp@.ack_delay_exponent),
+            frames_written(self.streams, p.frames),
+            frames_drawn(self.issued_g@, p.frames),
+            crypto_of(p.frames, k, self.tls_out@),
+            frames_retire(p.frames, self.peer_cids),
+            base == 1 ==> p.frames.len() > 0 && p.frames[0] is Ack,
+            p.frames.len() == 1 && p.frames[0] is Ack ==> p.padding == 0,
+            eliciting || base == 1 && p.frames.len() == base,
+            eliciting == exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i])),
         ensures
-            o.packet_ok(p@, k, room),
-            p@.frames == frames_view(fs@),
-            fs@.len() == 1 && head == 1 ==> lone_ack(p@),
+            self.packet_ok(p, k, room),
+            eliciting == exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i])),
+            !eliciting ==> lone_ack(p) && p.frames[0] is Ack,
+            p.frames.len() <= crate::sent::MAX_REC_FRAMES,
     {
-        proof {
-            Connection::lemma_parts_facts(o);
-            reveal(Connection::tx_frame);
-        }
-        self.make_packet(k, fs, pn_len, Ghost(head), Ghost(room))
+        c.lemma_tx_kept(*self);
     }
 
     #[verifier::spinoff_prover]
@@ -1807,7 +1807,10 @@ impl Connection {
             }
             return None;
         }
-        let p = self.pack(k, fs, pn_len, Ghost(head as int), Ghost(room as nat), Ghost(*old(self)));
+        let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat));
+        proof {
+            old(self).lemma_packet_made(*self, p@, k, head as int, room as nat, eliciting);
+        }
         Some((p, eliciting, !eliciting))
     }
 }

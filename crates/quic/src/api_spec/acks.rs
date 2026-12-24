@@ -217,7 +217,7 @@ pub proof fn lemma_kept_pns(o: SpecConn, n: SpecConn)
         n.v_crypto_kept_base(o) ==> n.v_pns_same(o),
         n.v_crypto_kept_sent(o) ==> n.v_pns_same(o),
         forall|k: Option<PacketKind>| #[trigger] n.v_crypto_kept_but(o, k) ==> n.v_pns_same(o),
-        n.spaces == o.spaces && n.live == o.live && o.v_phase_spec() is Open && !(n.v_phase_spec() is Closing) ==> n.v_pns_same(o),
+        n.spaces == o.spaces && n.hs.ids == o.hs.ids && n.live == o.live && o.v_phase_spec() is Open && !(n.v_phase_spec() is Closing) ==> n.v_pns_same(o),
 {
     use crate::api_spec::conn_vocab::unfold;
     unfold::lemma_unfold_v_crypto_kept(n, o);

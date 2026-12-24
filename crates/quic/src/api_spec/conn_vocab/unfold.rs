@@ -652,6 +652,9 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
                 #[trigger] this.v_crypto_frames(k),
                 taken_crypto(ps, took, k),
             )
+            &&& this.v_odcid_spec() == o.v_odcid_spec()
+            &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
+                || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
         }),
 {
     reveal(SpecConn::v_dgram_in);
@@ -1250,12 +1253,11 @@ pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_pns_same(o) == ({
             &&& this.lc.lc.phase_spec() is Open || this.lc.lc.phase_spec() is Closing ==> this.v_keyed_same(o)
-            &&& this.lc.lc.phase_spec() is Open ==> {
-                &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
-                &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
-                &&& this.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
-                &&& this.spaces.recv_1.top() == o.spaces.recv_1.top()
-            }
+            &&& this.hs.ids@.odcid == o.hs.ids@.odcid
+            &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
+            &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+            &&& this.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
+            &&& this.lc.lc.phase_spec() is Open ==> this.spaces.recv_1.top() == o.spaces.recv_1.top()
         }),
 {
 }
@@ -2045,6 +2047,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
                 0 <= i < d.packets.len() ==> o.v_tx_keyed((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
             &&& dgram_crypto(d, c.v_tls_out())
             &&& forall|k: PacketKind| #[trigger] acks_told(o.v_recv(k), c.v_recv(k), k, d.packets)
+            &&& o.v_phase_spec() is Open ==> no_close(d)
         }),
 {
 }

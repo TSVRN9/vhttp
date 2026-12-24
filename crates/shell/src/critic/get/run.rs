@@ -399,8 +399,6 @@ pub open spec fn roomy_run(r: Run) -> bool {
     &&& r.t1 <= r.t2 <= r.t3 <= r.t4 && r.t3 + 1000 <= u64::MAX
     // two draws are not the same
     &&& r.pool1.len() == crate::io::RAND_POOL && r.pool2.len() == crate::io::RAND_POOL && spare_cid(r) != our_cid(r)
-    // nor are the MACs of two (HMAC-SHA256 has no collision here)
-    &&& rfc_reset_token(r.cfg.reset_key, spare_cid(r)) != rfc_reset_token(r.cfg.reset_key, our_cid(r))
     &&& r.p.kind is Initial && r.p.pn < 10 && r.p.dcid.len() == 8 && r.p.scid.len() == 0
     &&& r.p.frames == seq![SpecFrame::Crypto { offset: 0, data: r.ch }]
     &&& r.ch.len() > 0 && r.fin.len() > 0 && r.req.len() > 0

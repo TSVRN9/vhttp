@@ -8,7 +8,7 @@ verus! {
 broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 impl Connection {
-    /// `discard_b`: a non-1-RTT space's own state, the CID update queue and the recoveries.
+    /// `discard_b`: a non-1-RTT space's own state and the recoveries.
     #[verifier::opaque]
     pub(super) open(super) spec fn moved_discard(o: Connection, c: Connection) -> bool {
         c == (Connection {
@@ -20,7 +20,6 @@ impl Connection {
             ctx_h: c.ctx_h,
             recv_i: c.recv_i,
             recv_h: c.recv_h,
-            cid_updates: c.cid_updates,
             rs: c.rs,
             ..o
         })
@@ -118,8 +117,10 @@ impl Connection {
         &&& c.tls_out == o.tls_out
         // RFC 9002: loss recovery's history only goes on.
         &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
-        // RFC 9001 §4.9.1: a send processes no Handshake packet (`initial_done`).
+        // A send processes no packet; of the Handshake space, `initial_done` reads it (RFC 9001 §4.9.1).
+        &&& c.recv_i.received_pns() == o.recv_i.received_pns()
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
+        &&& c.recv_1.received_pns() == o.recv_1.received_pns()
     }
 
     /// What `tx_frame` keeps of the levels: TLS's bytes, the CIDs issued, and what `live` and `tx_live` read.

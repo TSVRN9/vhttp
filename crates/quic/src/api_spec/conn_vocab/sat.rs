@@ -315,6 +315,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
         n.crypto == o.crypto,
         n.rx_log == o.rx_log,
+        n.hs.ids == o.hs.ids,
         packets.len() == 0,
     ensures
         crate::conn::rx_rec_steps(o.rs, n.rs, o.ld, n.ld, path, packets, now, tp, n.v_rx_rec_req(o, path), n.v_rx_paths(o, len, rand)),
@@ -363,6 +364,8 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
     }
     assert(n.v_dgram_took(o, path, packets, took));
     super::unfold::lemma_unfold_v_dgram_in(n, o, packets, took, None);
+    super::unfold::lemma_unfold_v_odcid_spec(n);
+    super::unfold::lemma_unfold_v_odcid_spec(o);
     assert forall|k: PacketKind| crate::conn::carries_also(
         o.v_crypto_frames(k),
         #[trigger] n.v_crypto_frames(k),
@@ -430,7 +433,9 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
         n.live == o.live,
         o.live.complete,
         p.dcid == o.hs.ids@.odcid,
+        n.hs.ids == o.hs.ids,
         n.crypto == o.crypto,
+        o.v_phase_spec() is Open,
         !(o.v_phase_spec() is Open && n.v_phase_spec() is Closing),
         o.rs == Some(sat_d2()),
         n.rs == Some(sat_d2()),
@@ -496,6 +501,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
     super::unfold::lemma_unfold_v_live(o, PacketKind::OneRtt);
     super::unfold::lemma_unfold_v_recv(o, PacketKind::OneRtt);
     super::unfold::lemma_unfold_v_odcid_spec(o);
+    super::unfold::lemma_unfold_v_odcid_spec(n);
     assert forall|k: PacketKind| #[trigger] n.v_crypto_frames(k) == o.v_crypto_frames(k) by {
         super::unfold::lemma_unfold_v_crypto_frames(n, k);
         super::unfold::lemma_unfold_v_crypto_frames(o, k);
@@ -1415,7 +1421,6 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     reveal(conn_sat_open_inv);
     lemma_sat_open_inv_a(w, p);
     lemma_sat_open_inv_b(w, p);
-    lemma_sat_open_inv_g(w, p);
     lemma_sat_open_inv_e(w, p);
     lemma_sat_open_inv_c(w, p);
     lemma_sat_open_inv_d(w, p);
@@ -1464,9 +1469,22 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zx, w.tp);
 }
 
-/// The send's first view.
-#[verifier::spinoff_prover]
+/// From the send to the release.
 proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zy),
+        conn_inv(w.zo),
+{
+    hide(sat_open_base);
+    lemma_sat_open_inv_sent(w, p);
+    lemma_sat_open_inv_done(w, p);
+}
+
+/// After the send.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_sent(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
@@ -1480,9 +1498,9 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zy, w.tp);
 }
 
-/// And its second (apart from the first for the rlimit).
+/// After the handshake.
 #[verifier::spinoff_prover]
-proof fn lemma_sat_open_inv_g(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_open_inv_done(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
@@ -2372,7 +2390,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     lemma_sat_dgram_streams(w, p);
     lemma_sat_open_load(w, p);
     assert(crate::conn::conn_rec_kept(zo, zs));
-    assert(crate::rfc_conn::conn_frames_lawful(zo, zs, None)) by { lemma_sat_open_tied(w, p); }
+    lemma_sat_open_tied(w, p);
 }
 
 /// Its bytes are counted on path 0.
@@ -2509,17 +2527,6 @@ proof fn lemma_sat_open_released(w: SatOpen, p: SatOpenParts)
     crate::api_spec::ld_run::lemma_sat_ld();
 }
 
-/// The streams' half of `lemma_sat_open_events`.
-#[verifier::spinoff_prover]
-proof fn lemma_sat_open_events_s(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        conn_poll_step(w.zr, w.ze),
-{
-    lemma_sat_open_limits(w, p);
-}
-
 /// And its second.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_events(w: SatOpen, p: SatOpenParts)
@@ -2528,13 +2535,21 @@ proof fn lemma_sat_open_events(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec()),
 {
-    hide(conn_poll_step);
-    reveal(crate::api::recovery::burst_ok);
-    lemma_sat_open_events_s(w, p);
-    lemma_sat_crypto(w.zs);
+    lemma_sat_events_streams(w, p);
     crate::conn::lemma_rec_kept_same(w.zr, w.ze);
     assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
     crate::api_spec::ld_run::lemma_sat_ld();
+}
+
+/// What the streams did in it.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_events_streams(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::conn_poll_step(w.zr, w.ze),
+{
+    lemma_sat_open_limits(w, p);
 }
 
 /// The stream ops after the datagram: the release, the events polled, one backlog step (each its own lemma, for the rlimit).

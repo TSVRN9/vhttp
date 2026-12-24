@@ -129,3 +129,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-state-gone-in-turn.md`: the master theorem refused a lawful Stateless Reset for a connection that ended earlier in the turn, and a lawful Retry by IDs given later; its clause is now ensured of the server's own lives (C12).
 - `2026-12-24-clauses-that-left-room.md`: clauses of the master statement that a bad server could meet, found by the audit of cl-witness; each has a critic lemma (C6).
 - `2026-12-24-logged-not-sent.md`: quic logged a Handshake close for which there were no keys yet, and quictls sent the datagram without it: the log had a packet that was never sent; and closes without bound became empty datagrams.
+- `2026-12-24-first-id-given-up-early.md`: a connection that closed during the handshake gave up the client's first ID with its Initial keys, so a second connection could begin under it; the ID now goes at the first Handshake packet (C6).
+- `2026-12-24-full-record-drop-refused.md`: the master theorem refused a lawful drop while a full record waits for its lowest run's ACK; `passed_over` now names it by its reason (C6).
