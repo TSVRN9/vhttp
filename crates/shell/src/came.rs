@@ -27,13 +27,12 @@ use tls::server::spec_on_crypto;
 
 verus! {
 
-/// What `act_ok` asks of a life's first act, but that the packet itself names `l.odcid`, which for a life with a log needs an
-/// ensures of quic's (docs/areas/cl-received.md).
+/// What `act_ok` asks of a life's first act: a client's Initial, which names the ID that the life goes by (RFC 9000 §7.2).
 pub open spec fn begins(h: Seq<Ev>, l: Life, x: Act) -> bool {
     match x {
         Act::Opened { at, p, .. } | Act::Refused { at, p, .. } => p.kind is Initial && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(
             l.odcid,
-        ) && (unheard(l) ==> p.dcid == l.odcid),
+        ) && p.dcid == l.odcid,
         _ => false,
     }
 }

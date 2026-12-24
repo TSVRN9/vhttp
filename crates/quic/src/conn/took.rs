@@ -8,6 +8,8 @@ use super::*;
 use crate::datagram::SpecPlain;
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
 use crate::reassembly::rfc_received;
 #[cfg(verus_keep_ghost)]
 use super::rfcq::packet_refused;
@@ -269,45 +271,58 @@ impl Connection {
         }
     }
 
-    /// `dgram_in` and, while open, `dgram_took`, for the first `n` packets of the datagram.
+    /// What the first `n` packets of the datagram did, `self` still going: `took` marks those processed, exactly those the gate
+    /// passed (`marks_run`).
     #[verifier::opaque]
-    pub(super) open(super) spec fn took_n(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, n: nat) -> bool {
-        exists|took: Seq<bool>| took.len() == n && #[trigger] self.dgram_in(o, ps, took, e) && (self.phase_spec() is Open ==> self.dgram_took(
-            o,
-            path,
-            ps,
-            took,
-        ))
+    pub(super) open(super) spec fn took_n(&self, o: Connection, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, n: nat) -> bool {
+        exists|took: Seq<bool>| #[trigger] self.took_by(o, path, ps, e, took) && took.len() == n
+            && marks_run(o.view_spec(), path, len, first, ps.take(n as int), took, self.view_spec())
     }
 
-    /// The same for one packet.
+    /// The same for the whole datagram, up to the packet that stopped it (`conn_marked`).
     #[verifier::opaque]
-    pub(super) open(super) spec fn took_one(&self, o: Connection, path: PathId, p: SpecPlain) -> bool {
+    pub(super) open(super) spec fn took_all(&self, o: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>) -> bool {
+        exists|took: Seq<bool>| #[trigger] self.took_by(o, path, ps, e, took) && conn_marked(o.view_spec(), self.view_spec(), path, len, ps, e, took)
+    }
+
+    /// `dgram_in` and, while open, `dgram_took`.
+    pub(super) open(super) spec fn took_by(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
+        self.dgram_in(o, ps, took, e) && (self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took))
+    }
+
+    /// One packet: processed exactly if the gate passed it and its path is held or was added.
+    #[verifier::opaque]
+    pub(super) open(super) spec fn took_one(&self, o: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
         exists|t: bool| #[trigger] Connection::packet_in(o, *self, p, t) && (self.phase_spec() is Open ==> Connection::packet_took(
             o,
             *self,
             path,
             p,
             t,
-        ))
+        )) && t == Connection::marks_one(o, *self, path, len, first, p)
     }
 
-    pub(super) proof fn lemma_one(o: Connection, c: Connection, path: PathId, p: SpecPlain, t: bool)
+    pub(super) open(super) spec fn marks_one(o: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
+        packet_taken(o.view_spec(), path, len, first, p) && (c.phase_spec() is Open ==> c.paths.has(path))
+    }
+
+    pub(super) proof fn lemma_one(o: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain, t: bool)
         requires
             Connection::packet_in(o, c, p, t),
             c.phase_spec() is Open ==> Connection::packet_took(o, c, path, p, t),
+            t == Connection::marks_one(o, c, path, len, first, p),
         ensures
-            c.took_one(o, path, p),
+            c.took_one(o, path, len, first, p),
     {
         reveal(Connection::took_one);
     }
 
-    pub(super) proof fn lemma_one_nil(o: Connection, path: PathId, p: SpecPlain)
+    pub(super) proof fn lemma_one_nil(o: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain)
         requires
             o.wf(),
             o.phase_spec() is Open,
         ensures
-            o.took_one(o, path, p),
+            !Connection::marks_one(o, o, path, len, first, p) ==> o.took_one(o, path, len, first, p),
             o.paths.wf(),
             Connection::packet_took(o, o, path, p, false),
     {
@@ -316,22 +331,28 @@ impl Connection {
         assert(Connection::packet_took(o, o, path, p, false));
         Connection::lemma_got_same(o, o, p.kind, Seq::empty());
         Connection::lemma_in_pre(o, o, o, p, false);
-        Connection::lemma_one(o, o, path, p, false);
+        if !Connection::marks_one(o, o, path, len, first, p) {
+            Connection::lemma_one(o, o, path, len, first, p, false);
+        }
     }
 
-    pub(super) proof fn lemma_n_open(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+    pub(super) proof fn lemma_n_open(&self, o: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>) -> (took: Seq<bool>)
         requires
-            self.took_n(o, path, ps, e, ps.len()),
+            self.took_all(o, path, len, ps, e),
         ensures
-            exists|took: Seq<bool>| took.len() == ps.len() && #[trigger] self.dgram_in(o, ps, took, e) && (self.phase_spec() is Open
-                ==> self.dgram_took(o, path, ps, took)),
+            took.len() == ps.len(),
+            self.dgram_in(o, ps, took, e),
+            self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took),
+            conn_marked(o.view_spec(), self.view_spec(), path, len, ps, e, took),
     {
-        reveal(Connection::took_n);
+        reveal(Connection::took_all);
+        reveal(conn_marked);
+        choose|took: Seq<bool>| #[trigger] self.took_by(o, path, ps, e, took) && conn_marked(o.view_spec(), self.view_spec(), path, len, ps, e, took)
     }
 
-    pub(super) proof fn lemma_n_arrive(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+    pub(super) proof fn lemma_n_arrive(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
         requires
-            c.took_n(b, path, ps, e, ps.len()),
+            c.took_all(b, path, len, ps, e),
             b.phase_spec() == o.phase_spec(),
             b.out_log() == o.out_log(),
             o.wf(),
@@ -347,23 +368,28 @@ impl Connection {
             b.live_h == o.live_h,
             b.complete == o.complete,
             b.odcid_spec() == o.odcid_spec(),
+            b.rxq() == o.rxq(),
+            b.paths.has(path) == o.paths.has(path),
+            gate_kept(o.view_spec(), b.view_spec(), path, len),
+            no_room(b.view_spec(), path) == no_room(o.view_spec(), path),
         ensures
-            c.took_n(o, path, ps, e, ps.len()),
+            c.took_all(o, path, len, ps, e),
     {
-        reveal(Connection::took_n);
-        let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c.dgram_in(b, ps, took, e) && (c.phase_spec() is Open
-            ==> c.dgram_took(b, path, ps, took));
+        let took = c.lemma_n_open(b, path, len, ps, e);
         Connection::lemma_in_arrive(o, b, c, ps, took, e);
         if c.phase_spec() is Open {
             assert(o.paths.wf()) by { reveal(parts::wf_parts); }
             Connection::lemma_took_arrive(o, b, c, path, ps, took);
         }
+        Connection::lemma_marked_counted(o, b, c, path, len, ps, e, took);
+        reveal(Connection::took_all);
+        assert(c.took_by(o, path, ps, e, took));
     }
 
     /// The validations a datagram starts, after its packets (`ask_moved`): none of the frames'.
-    pub(super) proof fn lemma_n_calm(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+    pub(super) proof fn lemma_n_calm(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
         requires
-            b.took_n(o, path, ps, e, ps.len()),
+            b.took_all(o, path, len, ps, e),
             b.wf(),
             b.phase_spec() is Open,
             c.lc == b.lc,
@@ -374,11 +400,12 @@ impl Connection {
             b.hs_path == o.hs_path,
             b.amp_grew(o),
             c.amp_grew(b),
+            c.rxq() == b.rxq(),
+            gate_kept(b.view_spec(), c.view_spec(), path, len),
         ensures
-            c.took_n(o, path, ps, e, ps.len()),
+            c.took_all(o, path, len, ps, e),
     {
-        reveal(Connection::took_n);
-        let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] b.dgram_in(o, ps, took, e) && b.dgram_took(o, path, ps, took);
+        let took = b.lemma_n_open(o, path, len, ps, e);
         assert(c.dgram_in(o, ps, took, e)) by {
             reveal(Connection::dgram_in);
             assert forall|k: PacketKind| carries_also(o.crypto_frames(k), #[trigger] c.crypto_frames(k), taken_crypto(ps, took, k)) by {
@@ -394,28 +421,48 @@ impl Connection {
             assert(fs + Seq::<SpecFrame>::empty() =~= fs);
             assert forall|k: PacketKind| #[trigger] c.recv(k) == b.recv(k) by {}
         }
+        Connection::lemma_marked_asked(o, b, c, path, len, ps, e, took);
+        reveal(Connection::took_all);
+        assert(c.took_by(o, path, ps, e, took));
     }
 
-    pub(super) proof fn lemma_n_nil(o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+    pub(super) proof fn lemma_n_nil(o: Connection, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
         requires
             o.wf(),
         ensures
-            o.took_n(o, path, ps, e, 0),
+            o.took_n(o, path, len, first, ps, e, 0),
+            ps.len() == 0 ==> o.took_all(o, path, len, ps, e),
     {
         reveal(Connection::took_n);
         assert(o.paths.wf()) by { reveal(parts::wf_parts); }
         Connection::lemma_took_nil(o, path, ps);
         Connection::lemma_in_nil(o, ps, e);
-        assert(Seq::<bool>::empty().len() == 0);
+        let took = Seq::<bool>::empty();
+        assert(took.len() == 0);
+        assert(o.took_by(o, path, ps, e, took));
+        assert(marks_run(o.view_spec(), path, len, first, ps.take(0), took, o.view_spec())) by { reveal(marks_run); }
+        if ps.len() == 0 {
+            reveal(Connection::took_all);
+            reveal(conn_marked);
+            assert(conn_marked(o.view_spec(), o.view_spec(), path, len, ps, e, took));
+        }
     }
 
-    pub(super) proof fn lemma_n_step(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, n: nat, g: nat,
-        rand: Seq<u8>)
+    /// Packet `n`, after which the datagram goes on.
+    pub(super) proof fn lemma_n_step(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, n: nat, g: nat,
+        rand: Seq<u8>, r: Option<bool>)
         requires
             n < ps.len(),
-            b.took_n(o, path, ps, e, n),
+            b.took_n(o, path, len, first, ps, None, n),
+            o.phase_spec() is Open,
             b.out_log() == o.out_log(),
-            c.took_one(b, path, ps[n as int]),
+            c.took_one(b, path, len, first, ps[n as int]),
+            Connection::one_judged(b, c, path, len, first, ps[n as int], r),
+            r matches Some(kn) ==> c.phase_spec() is Open && c.paths.has(path) == kn,
+            first == ps[0].dcid,
+            c.wf(),
+            c.hs_path == b.hs_path,
+            c.out_log() == b.out_log(),
             b.phase_spec() is Open,
             b.crypto_kept_g(o, g),
             Connection::dgram_frame(o, b),
@@ -424,86 +471,177 @@ impl Connection {
             c.amp_grew(b),
             Connection::n9_from(b, c, rand),
         ensures
-            c.took_n(o, path, ps, e, n + 1),
+            r is Some ==> c.took_n(o, path, len, first, ps, None, n + 1),
+            r is None ==> c.took_all(o, path, len, ps, None),
     {
         reveal(Connection::took_n);
         reveal(Connection::took_one);
-        let took = choose|took: Seq<bool>| took.len() == n && #[trigger] b.dgram_in(o, ps, took, e) && b.dgram_took(o, path, ps, took);
-        let t = choose|t: bool| #[trigger] Connection::packet_in(b, c, ps[n as int], t) && (c.phase_spec() is Open
-            ==> Connection::packet_took(b, c, path, ps[n as int], t));
+        let took = choose|took: Seq<bool>| #[trigger] b.took_by(o, path, ps, None, took) && took.len() == n
+            && marks_run(o.view_spec(), path, len, first, ps.take(n as int), took, b.view_spec());
+        let p = ps[n as int];
+        let t = choose|t: bool| #[trigger] Connection::packet_in(b, c, p, t) && (c.phase_spec() is Open
+            ==> Connection::packet_took(b, c, path, p, t)) && t == Connection::marks_one(b, c, path, len, first, p);
         Connection::lemma_live_back(o, b, g);
-        Connection::lemma_in_step(o, b, c, path, ps, took, e, t, rand_cids(rand));
+        Connection::lemma_in_step(o, b, c, path, ps, took, None, t, rand_cids(rand));
         if c.phase_spec() is Open {
             Connection::lemma_took_step(o, b, c, path, ps, took, t);
         }
         assert(took.push(t).len() == n + 1);
-    }
-
-    pub(super) proof fn lemma_n_pad(o: Connection, b: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, n: nat)
-        requires
-            n <= ps.len(),
-            b.took_n(o, path, ps, e, n),
-            b.wf(),
-            b.hs_path == o.hs_path,
-            b.amp_grew(o),
-        ensures
-            b.took_n(o, path, ps, e, ps.len()),
-    {
-        reveal(Connection::took_n);
-        let took = choose|took: Seq<bool>| took.len() == n && #[trigger] b.dgram_in(o, ps, took, e) && (b.phase_spec() is Open
-            ==> b.dgram_took(o, path, ps, took));
-        let more = Seq::new((ps.len() - n) as nat, |i: int| false);
-        Connection::lemma_in_pad(o, b, ps, took, e, more);
-        if b.phase_spec() is Open {
-            assert(b.paths.wf()) by { reveal(parts::wf_parts); }
-            Connection::lemma_took_pad(o, b, path, ps, took, more);
+        assert(c.took_by(o, path, ps, None, took.push(t)));
+        if r is Some {
+            Connection::lemma_mark_went(b, c, path, len, first, p, r->0);
+            lemma_marks_next(o.view_spec(), path, len, first, ps, n as int, took, b.view_spec(), c.view_spec());
+        } else {
+            Connection::lemma_n_stopped(o, b, c, path, len, ps, took, t);
         }
-        assert((took + more).len() == ps.len());
     }
 
-    pub(super) proof fn lemma_n_none(o: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+    /// A packet that ran is marked as the gate says: a path the table has no room for stops the datagram.
+    proof fn lemma_mark_went(b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain, kn: bool)
         requires
-            !(o.phase_spec() is Open && c.phase_spec() is Closing),
+            Connection::one_judged(b, c, path, len, first, p, Some(kn)),
+        ensures
+            packet_runs(b.view_spec(), path, len, first, p, c.view_spec()),
+            Connection::marks_one(b, c, path, len, first, p) == packet_taken(b.view_spec(), path, len, first, p),
+    {
+        reveal(Connection::one_judged);
+        reveal(packet_runs);
+        reveal(gate_moves);
+        super::bridge::lemma_bridge_has_path();
+    }
+
+    /// Packet `took.len()` stopped the datagram: the packets after it are not taken.
+    #[verifier::spinoff_prover]
+    proof fn lemma_n_stopped(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, took: Seq<bool>, t: bool)
+        requires
+            took.len() < ps.len(),
+            marks_run(o.view_spec(), path, len, ps[0].dcid, ps.take(took.len() as int), took, b.view_spec()),
+            o.phase_spec() is Open,
+            b.phase_spec() is Open,
+            c.took_by(o, path, ps, None, took.push(t)),
+            t == Connection::marks_one(b, c, path, len, ps[0].dcid, ps[took.len() as int]),
+            Connection::one_judged(b, c, path, len, ps[0].dcid, ps[took.len() as int], None),
+            c.wf(),
+            c.hs_path == o.hs_path,
+            c.amp_grew(o),
+        ensures
+            c.took_all(o, path, len, ps, None),
+    {
+        let n = took.len() as int;
+        let tk = took.push(t);
+        let more = Seq::new((ps.len() - n - 1) as nat, |i: int| false);
+        Connection::lemma_in_pad(o, c, ps, tk, None, more);
+        if c.phase_spec() is Open {
+            assert(c.paths.wf()) by { reveal(parts::wf_parts); }
+            Connection::lemma_took_pad(o, c, path, ps, tk, more);
+        }
+        let w = tk + more;
+        assert(w.take(n) =~= took);
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_has_path();
+        reveal(Connection::one_judged);
+        let (v0, v, z, f) = (o.view_spec(), b.view_spec(), c.view_spec(), ps[0].dcid);
+        assert(t == !(z.v_phase_spec() is Open)) by { reveal(packet_stops); }
+        assert(packets_from(v0, path, len, ps, n, v, z, None)) by {
+            lemma_marks_run(v0, path, len, f, ps.take(n), took, v);
+        }
+        assert forall|i: int| n <= i < w.len() implies #[trigger] w[i] == (i == n && !(z.v_phase_spec() is Open)) by {
+            if i > n {
+                assert(!more[i - n - 1]);
+            }
+        }
+        assert(marks_from(v0, path, len, ps, n, v, z, None, w));
+        assert(conn_counted(v0, path, len, v0));
+        assert(conn_marked(v0, z, path, len, ps, None, w)) by { reveal(conn_marked); }
+        assert(c.took_by(o, path, ps, None, w));
+        reveal(Connection::took_all);
+    }
+
+    /// A connection that is not open processes no packet.
+    pub(super) proof fn lemma_n_none(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+        requires
+            !(o.phase_spec() is Open),
             !(c.phase_spec() is Open),
         ensures
-            c.took_n(o, path, ps, e, ps.len()),
+            c.took_all(o, path, len, ps, e),
     {
-        reveal(Connection::took_n);
         Connection::lemma_in_none(o, c, ps, e);
-        assert(Seq::new(ps.len(), |i: int| false).len() == ps.len());
+        let took = Seq::new(ps.len(), |i: int| false);
+        super::bridge::lemma_bridge_phase_spec();
+        assert(conn_marked(o.view_spec(), c.view_spec(), path, len, ps, e, took)) by { reveal(conn_marked); }
+        assert(c.took_by(o, path, ps, e, took));
+        reveal(Connection::took_all);
     }
 
-    /// The error handed over with the datagram, after its packets: nothing, or the connection closed for it.
-    pub(super) proof fn lemma_n_after(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, x: u64, h: SpecPlain,
-        g: nat)
+    /// The error handed over with the datagram, after its packets: nothing, or the connection closed for it. With none, `c`
+    /// is `b`.
+    pub(super) proof fn lemma_n_after(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>,
+        e: Option<(u64, SpecPlain)>, g: nat)
         requires
-            b.took_n(o, path, ps, None, ps.len()),
+            b.took_n(o, path, len, first, ps, None, ps.len()),
+            ps.len() > 0 ==> first == ps[0].dcid,
+            o.phase_spec() is Open,
             b.phase_spec() is Open,
             b.crypto_kept_g(o, g),
             Connection::dgram_frame(o, b),
             Connection::n9_kept(b, c),
             c.phase_spec() is Open ==> c == b,
-            c.phase_spec() is Closing ==> Connection::admits(b, h) && (c.close_spec() matches Some((app, y, _)) && !app && y == x),
+            !(c.phase_spec() is Open) ==> Connection::err_ended(b, c, path, len, first, e),
+            c.phase_spec() is Closing ==> (e matches Some((_, h)) && Connection::admits(b, h)),
         ensures
-            c.took_n(o, path, ps, Some((x, h)), ps.len()),
+            c.took_all(o, path, len, ps, e),
     {
         reveal(Connection::took_n);
-        let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] b.dgram_in(o, ps, took, None) && b.dgram_took(o, path, ps, took);
+        let took = choose|took: Seq<bool>| #[trigger] b.took_by(o, path, ps, None, took) && took.len() == ps.len()
+            && marks_run(o.view_spec(), path, len, first, ps.take(ps.len() as int), took, b.view_spec());
         Connection::lemma_live_back(o, b, g);
-        Connection::lemma_in_after(o, b, c, path, ps, took, x, h);
+        match e {
+            Some((x, h)) => {
+                if c.phase_spec() is Open {
+                    assert(c.dgram_in(o, ps, took, e)) by { reveal(Connection::dgram_in); }
+                } else {
+                    Connection::lemma_in_after(o, b, c, path, ps, took, x, h);
+                }
+            },
+            None => {},
+        }
+        assert(c.took_by(o, path, ps, e, took));
+        assert(took.take(ps.len() as int) =~= took);
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_close_spec();
+        let (v0, v, z) = (o.view_spec(), b.view_spec(), c.view_spec());
+        lemma_marks_run(v0, path, len, first, ps.take(ps.len() as int), took, v);
+        assert(conn_marked(v0, z, path, len, ps, e, took)) by {
+            reveal(conn_marked);
+            if ps.len() > 0 {
+                assert(packets_from(v0, path, len, ps, ps.len() as int, v, z, e));
+                assert(marks_from(v0, path, len, ps, ps.len() as int, v, z, e, took));
+                assert(conn_counted(v0, path, len, v0));
+            }
+        }
+        reveal(Connection::took_all);
     }
 
-    /// With no error handed over, or one that was not looked at.
-    pub(super) proof fn lemma_n_err(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, n: nat)
+    /// A datagram a packet stopped: the error handed over with it was not looked at.
+    pub(super) proof fn lemma_n_err(&self, o: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
         requires
-            self.took_n(o, path, ps, None, n),
+            self.took_all(o, path, len, ps, None),
         ensures
-            self.took_n(o, path, ps, e, n),
+            self.took_all(o, path, len, ps, e),
     {
-        reveal(Connection::took_n);
-        let took = choose|took: Seq<bool>| took.len() == n && #[trigger] self.dgram_in(o, ps, took, None) && (self.phase_spec() is Open
-            ==> self.dgram_took(o, path, ps, took));
+        let took = self.lemma_n_open(o, path, len, ps, None);
         assert(self.dgram_in(o, ps, took, e)) by { reveal(Connection::dgram_in); }
+        assert(self.took_by(o, path, ps, e, took));
+        let (v, z) = (o.view_spec(), self.view_spec());
+        assert(conn_marked(v, z, path, len, ps, e, took)) by {
+            reveal(conn_marked);
+            if v.v_phase_spec() is Open && ps.len() > 0 {
+                let (v0, n, m) = choose|v0: SpecConn, n: int, m: SpecConn| conn_counted(v, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, m, z, None, took);
+                assert(packets_from(v0, path, len, ps, n, m, z, e));
+                assert(marks_from(v0, path, len, ps, n, m, z, e, took));
+            }
+        }
+        reveal(Connection::took_all);
     }
 
     /// The CRYPTO frame (`offset`, `data`) at level `k`, taken: recorded, unless all its bytes were read before.

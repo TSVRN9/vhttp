@@ -343,7 +343,17 @@ impl Connection {
         proof { reveal(parts::wf_parts); reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); reveal(Connection::moved_cids); }
         match self.local_cids.on_retire(s, dcid, Tracked(bud)) {
         Err(c) => Err(c),
-        Ok(None) => Ok(()),
+        Ok(None) => {
+            proof {
+                let l = old(self).local_cids;
+                assert forall|e: LocalEntry| #[trigger] l.active_spec().contains(e) implies e.0 != s by {
+                    let i = choose|i: int| 0 <= i < l.active_spec().len() && l.active_spec()[i] == e;
+                    assert(l.active_spec()[i].0 == e.0);
+                }
+                assert(local_retires(l, s, l));
+            }
+            Ok(())
+        },
         Ok(Some(_)) => {
             // The CID stays routed: while the connection lives, a packet to it comes here and is dropped (`is_active`),
             // never answered with a Stateless Reset (RFC 9000 §11, §21.11).
@@ -356,6 +366,9 @@ impl Connection {
                 assert(self.issued_g@[0] == s1.issued_g@[0]);
                 assert(s1.local_cids.issued() == old(self).local_cids.issued());
                 assert(local_moves(old(self).local_cids, self.local_cids));
+                let a = old(self).local_cids.active_spec();
+                let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == s && s1.local_cids.active_spec() == a.remove(i);
+                super::frame_stop::lemma_local_retires(old(self).local_cids, s, i, s1.local_cids, self.local_cids);
             }
             Ok(())
         },

@@ -203,21 +203,9 @@ pub open spec fn acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     }
 }
 
-/// A life the account says nothing more of than its first packet, and gives no transport parameters: `unheard_in` says which.
-pub open spec fn unheard(l: Life) -> bool {
-    l.tp.len() == 0
-}
-
 /// The log begins with a packet's entry.
 pub open spec fn begun(log: Seq<TlsCall>) -> bool {
     log.len() > 1 && kept(log[1]) && !(log[1] is Fed)
-}
-
-/// Life `l` began in the step from `old` to `new`, whose new connection logged no packet of the datagram that opened it. That
-/// `accept` never does so needs an ensures of quic's (docs/areas/cl-received.md).
-pub open spec fn unheard_born(old: SpecServer, new: SpecServer, l: Life) -> bool {
-    &&& born(l) == old.hist.len()
-    &&& exists|c: quic::route::ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c) && !begun(new.slots[c].q.log)
 }
 
 } // verus!

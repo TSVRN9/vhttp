@@ -38,6 +38,7 @@ pub open spec fn ticks_ok(h: Seq<Ev>, l: Life) -> bool {
             at: b,
         } ==> at < b))
     &&& forall|at: int| born(l) < at < h.len() && #[trigger] h[at] is Clock ==> ticked(l, at) || (before_gone(l) matches Some(b) && b < at)
+    &&& l.acts.last() matches Act::Gone { at } ==> gone_in(h, l.acts.drop_last(), at)
 }
 
 pub open spec fn ticked(l: Life, at: int) -> bool {
@@ -203,7 +204,95 @@ proof fn lemma_last_tick_more(a: Seq<Act>, xs: Seq<Act>)
     }
 }
 
+/// Where the state went stands in a longer history.
+proof fn lemma_gone_in_more(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, at: int)
+    requires
+        gone_in(h, a, at),
+        h.is_prefix_of(h2),
+    ensures
+        gone_in(h2, a, at),
+{
+    assert forall|b: int| last_read(a) < b < at implies !(#[trigger] h2[b] is Clock) by {
+        assert(h[b] == h2[b]);
+    }
+}
+
+/// Clock read `i` of `a` is no later than the last one.
+proof fn lemma_tick_last(a: Seq<Act>, i: int)
+    requires
+        0 <= i < a.len(),
+        a[i] is Tick,
+        forall|i: int, j: int| 0 <= i < j < a.len() ==> ((#[trigger] a[i]) matches Act::Tick { at } ==> ((#[trigger] a[j]) matches Act::Tick {
+            at: b,
+        } ==> at < b)),
+    ensures
+        last_tick(a) matches Some(t) && a[i]->Tick_at <= t,
+{
+    lemma_last_tick(a);
+    let t = last_tick(a)->0;
+    let k = choose|k: int| 0 <= k < a.len() && #[trigger] a[k] == (Act::Tick { at: t }) && forall|m: int| k < m < a.len() ==> !(#[trigger] a[m] is Tick);
+    assert(i <= k);
+}
+
+/// The last clock read of a life is no earlier than any it took, and is in the history.
+#[verifier::spinoff_prover]
+proof fn lemma_last_read(h: Seq<Ev>, l: Life)
+    requires
+        ticks_ok(h, l),
+    ensures
+        born(l) <= last_read(l.acts) < h.len(),
+        forall|b: int| #[trigger] ticked(l, b) ==> b <= last_read(l.acts),
+{
+    lemma_last_tick(l.acts);
+    assert forall|b: int| #[trigger] ticked(l, b) implies b <= last_read(l.acts) by {
+        let i = choose|i: int| 0 <= i < l.acts.len() && #[trigger] l.acts[i] == (Act::Tick { at: b });
+        lemma_tick_last(l.acts, i);
+    }
+}
+
+/// A life that ends now has its state gone where the history ends.
+proof fn lemma_gone_here(h: Seq<Ev>, owner: Map<int, int>, l: Life, j: int)
+    requires
+        ticks_ok(h, l),
+        owns(h, owner, l, j),
+        !over(l),
+    ensures
+        gone_in(h, l.acts, h.len() as int),
+{
+    let a = l.acts;
+    lemma_last_read(h, l);
+    assert forall|b: int| last_read(a) < b < h.len() implies !(#[trigger] h[b] is Clock) by {
+        if h[b] is Clock {
+            assert(born(l) < b);
+            assert(ticked(l, b) || (before_gone(l) matches Some(x) && x < b));
+        }
+    }
+}
+
+/// Where the state of a life with more acts goes.
+proof fn lemma_gone_more(h: Seq<Ev>, h2: Seq<Ev>, l: Life, xs: Seq<Act>)
+    requires
+        l.acts.len() > 0,
+        h.is_prefix_of(h2),
+        l.acts.last() matches Act::Gone { at } ==> gone_in(h, l.acts.drop_last(), at),
+        xs.len() > 0 ==> (xs.last() matches Act::Gone { at } ==> gone_in(h2, l.acts + xs.drop_last(), at)),
+    ensures
+        more(l, xs).acts.last() matches Act::Gone { at } ==> gone_in(h2, more(l, xs).acts.drop_last(), at),
+{
+    let m = more(l, xs);
+    if xs.len() > 0 {
+        assert(m.acts.drop_last() =~= l.acts + xs.drop_last());
+        assert(m.acts.last() == xs.last());
+    } else {
+        assert(m.acts =~= l.acts);
+        if l.acts.last() is Gone {
+            lemma_gone_in_more(h, h2, l.acts.drop_last(), l.acts.last()->Gone_at);
+        }
+    }
+}
+
 /// `ticks_ok` over a longer history that read no clock, for a life with more acts that are none.
+#[verifier::spinoff_prover]
 proof fn lemma_ticks_more(h: Seq<Ev>, h2: Seq<Ev>, l: Life, xs: Seq<Act>)
     requires
         ticks_ok(h, l),
@@ -213,6 +302,7 @@ proof fn lemma_ticks_more(h: Seq<Ev>, h2: Seq<Ev>, l: Life, xs: Seq<Act>)
         forall|i: int| 0 <= i < xs.len() ==> !(#[trigger] xs[i] is Tick),
         forall|i: int| 0 <= i < xs.len() - 1 ==> !(#[trigger] xs[i] is Gone),
         xs.len() > 0 && xs.last() is Gone ==> forall|at: int| born(l) < at < h.len() && #[trigger] h[at] is Clock ==> ticked(l, at),
+        xs.len() > 0 ==> (xs.last() matches Act::Gone { at } ==> gone_in(h2, l.acts + xs.drop_last(), at)),
     ensures
         ticks_ok(h2, more(l, xs)),
         life_grows(l, more(l, xs)),
@@ -226,6 +316,7 @@ proof fn lemma_ticks_more(h: Seq<Ev>, h2: Seq<Ev>, l: Life, xs: Seq<Act>)
     if xs.len() == 0 {
         assert(m.acts =~= l.acts);
     }
+    lemma_gone_more(h, h2, l, xs);
     assert forall|at: int| born(m) < at < h2.len() && #[trigger] h2[at] is Clock implies ticked(m, at) || (before_gone(m) matches Some(b) && b < at) by {
         assert(at < h.len());
         assert(h[at] is Clock);
@@ -283,6 +374,7 @@ proof fn lemma_ticks_over(h: Seq<Ev>, e: Ev, l: Life)
 {
     let h2 = h.push(e);
     lemma_last_tick(l.acts);
+    lemma_gone_in_more(h, h2, l.acts.drop_last(), l.acts.last()->Gone_at);
     assert(before_gone(l) matches Some(b) && b < h.len());
     assert forall|at: int| born(l) < at < h2.len() && #[trigger] h2[at] is Clock implies ticked(l, at) || (before_gone(l) matches Some(b)
         && b < at) by {
@@ -470,11 +562,13 @@ pub proof fn lemma_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) -
         grows(w.ls, w2.ls),
         w2.who == w.who.remove(c),
         w2.owner == w.owner,
-        w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Gone])),
+        w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Gone { at: old.hist.len() as int }])),
 {
     let k = w.who[c];
     assert(w.who.dom().contains(c));
-    let xs = seq![Act::Gone];
+    let xs = seq![Act::Gone { at: old.hist.len() as int }];
+    lemma_gone_here(old.hist, w.owner, w.ls[k], k);
+    assert(w.ls[k].acts + xs.drop_last() =~= w.ls[k].acts);
     lemma_ticks_more(old.hist, new.hist, w.ls[k], xs);
     let ls = lemma_all_more(old, new, w, Some(k), xs, w.owner);
     let w2 = World { ls, who: w.who.remove(c), owner: w.owner };

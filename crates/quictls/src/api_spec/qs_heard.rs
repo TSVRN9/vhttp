@@ -30,10 +30,10 @@ pub open spec fn log_by(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>>, rt
 }
 
 /// `log` is that of a connection the client's datagram `d` opened, in a step that drew `rt` for TLS: it is born with the
-/// Destination Connection ID of `d`'s first Initial (RFC 9001 §5.2).
+/// Destination Connection ID of `d`'s first Initial (RFC 9001 §5.2), and its first packet is one for that ID (`first_entry`).
 #[verifier::opaque]
 pub open spec fn born_by(log: Seq<TlsCall>, d: Seq<u8>, rt: Seq<u8>) -> bool {
-    crate::cids::initial_od(d) matches Some(od) && log_by(seq![TlsCall::Born { odcid: od }], log, Some(d), rt)
+    crate::cids::initial_od(d) matches Some(od) && log_by(seq![TlsCall::Born { odcid: od }], log, Some(d), rt) && first_entry(log, od)
 }
 
 /// The datagram kept for a refeed (D13).
@@ -78,6 +78,20 @@ pub proof fn lemma_by_trans(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, d
             assert(c[i] == b[i]);
         }
     }
+}
+
+/// A longer log begins with the same packet.
+pub proof fn lemma_first_by(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>>, rt: Seq<u8>, od: Seq<u8>)
+    requires
+        first_entry(a, od),
+        log_by(a, b, d, rt) || log_by(a, b, None, rt),
+    ensures
+        first_entry(b, od),
+{
+    reveal(first_entry);
+    reveal(log_by);
+    reveal(log_ext);
+    assert(b[1] == a[1]);
 }
 
 /// The entries of a datagram.

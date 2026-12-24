@@ -132,9 +132,16 @@ pub open spec fn conn_accept_tp(r: Option<SpecConn>, dcid: Seq<u8>, tp: Transpor
     }
 }
 
-/// An accepted connection has processed no packet yet: its first datagram's come next.
-pub open spec fn conn_accept_rx(r: Option<SpecConn>) -> bool {
-    r matches Some(c) ==> c.rx_log.len() == 0
+/// An accepted connection, on path `p`, has processed no packet yet: its first datagram's come next. Nothing the gate
+/// (`v_gate_spec`) reads stands against the client's first Initial: its keys are held, on this path, no number is refused, no response owed.
+pub open spec fn conn_accept_rx(r: Option<SpecConn>, p: PathId) -> bool {
+    r matches Some(c) ==> {
+        &&& c.rx_log.len() == 0
+        &&& c.live.live_i
+        &&& c.hs.hs_path == p
+        &&& forall|pn: u64| !#[trigger] c.spaces.recv_i.is_duplicate_spec(pn)
+        &&& c.paths.paths.path(p).responses.len() == 0
+    }
 }
 
 /// An accepted connection holds its first path only, to which nothing has happened yet: its first datagram is

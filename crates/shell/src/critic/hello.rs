@@ -291,7 +291,20 @@ proof fn lemma_first_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p:
 {
 }
 
+/// Nothing came before it.
+#[verifier::spinoff_prover]
+proof fn lemma_first_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() == 0,
+        h.len() >= 4 && h[3] is Recv,
+    ensures
+        settled(h, cfg, l, a),
+        this_turns(h, a, 3),
+{
+}
+
 /// The act is allowed.
+#[verifier::spinoff_prover]
 proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
     requires
         hello(h, cfg, read, from, d),
@@ -308,6 +321,7 @@ proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
     ensures
         crate::critic::alert::act_fine(h, cfg, l, a, Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
 {
+    lemma_first_settled(h, cfg, l, a);
     crate::critic::alert::lemma_opened_fine(h, cfg, l, a, 3, 0, 0, 0, p, n);
     crate::critic::alert::lemma_opened_act(h, cfg, l, a, 3, 0, 0, 0, p);
 }
@@ -460,6 +474,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         accounts(h, cfg, ls),
 {
     lemma_alone(h, cfg, ls);
+    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
 }
 
 pub proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)

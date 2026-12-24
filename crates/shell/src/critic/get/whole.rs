@@ -469,6 +469,13 @@ proof fn lemma_run_takes(r: Run, i: nat, b: nat)
     lemma_takes_it(h, r.cfg, life(r), place(i), upto(r, n));
 }
 
+proof fn lemma_not_gone(r: Run)
+    ensures
+        !(life(r).acts.last() is Gone),
+{
+    assert(life(r).acts.last() == act(r, 16));
+}
+
 /// It names the connection, so it opens no other.
 proof fn lemma_run_names(r: Run, ls: Seq<Life>, i: nat)
     requires
@@ -485,6 +492,7 @@ proof fn lemma_run_names(r: Run, ls: Seq<Life>, i: nat)
     lemma_named(r, n);
     lemma_heading(r, i);
     lemma_no_name(hist(r), r.cfg, ls, place(i));
+    lemma_not_gone(r);
     lemma_names_is(hist(r), r.cfg, life(r), place(i), upto(r, n), our_cid(r));
     lemma_opens_none(hist(r), r.cfg, ls, place(i), our_cid(r));
     crate::critic::get::opens::lemma_issued_first(r);
@@ -500,6 +508,7 @@ proof fn lemma_names_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Ac
     requires
         until_tick(l, tick_of(h, at)) == Some(a),
         in_use(h, cfg, l, a, c),
+        !(l.acts.last() is Gone),
     ensures
         names(h, cfg, l, at, c),
 {
@@ -568,10 +577,41 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     reveal(received_fine);
     lemma_alone(h, cfg, ls);
     lemma_moves(h, cfg, ls);
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
-        let i = choose|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at);
-        assert(takes(ls[0].acts[i], at));
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies retry_first(h, cfg, ls, at) by {
+        lemma_sent_alone(h, cfg, l, ls, at);
     }
+    lemma_proved_is(h, cfg, l, ls);
+}
+
+/// The proved clauses.
+#[verifier::spinoff_prover]
+pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        life_ok(h, cfg, l),
+        one_clock(h),
+        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
+    ensures
+        accounts_proved(h, cfg, ls),
+{
+    lemma_alone(h, cfg, ls);
+    crate::critic::numbers::lemma_life_numbers(h, cfg, l);
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
+        lemma_sent_alone(h, cfg, l, ls, at);
+    }
+}
+
+proof fn lemma_sent_alone(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, at: int)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
+    ensures
+        sent_by_life(ls, at),
+        sent_for(h, cfg, ls, at) && retry_first(h, cfg, ls, at),
+{
+    let i = choose|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at);
+    assert(takes(ls[0].acts[i], at));
 }
 
 /// The whole run, on the wire and in between.

@@ -232,6 +232,7 @@ pub proof fn lemma_accept_heard(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     let a = seq![crate::glue::TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }];
     lemma_rx_by(a, s1.log, d, r.tls);
     lemma_by_trans(a, s1.log, s2.log, Some(d), r.tls);
+    lemma_first_by(s1.log, s2.log, Some(d), r.tls, crate::cids::initial_od(d)->Some_0);
 }
 
 /// `t` is where the datagram that opens a connection leaves TLS: from its start, with the transport parameters `t.tp`

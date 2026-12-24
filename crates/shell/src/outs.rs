@@ -124,17 +124,16 @@ pub open spec fn sends_new(old: SpecServer, new: SpecServer, w: World, w2: World
         0 <= j < w2.ls.len() && (if j < w.ls.len() { w.ls[j].acts.len() } else { 0 }) <= i < w2.ls[j].acts.len() ==> (w2.ls[j].acts[i] matches
             Act::Sent { at, ps, .. } ==> old.hist.len() <= at && exists|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c)
             && w2.who[c] == j)
-    &&& forall|j: int| w.ls.len() <= j < w2.ls.len() && unheard(#[trigger] w2.ls[j]) ==> w2.ls[j].acts.len() > 0 && unheard_born(old, new, w2.ls[j])
     &&& forall|c: ConnId| #[trigger] w2.who.contains_key(c) ==> if w.who.contains_key(c) {
         w2.who[c] == w.who[c]
     } else {
-        begun_as(old, new, c, w2.ls[w2.who[c]])
+        begun_as(old, w2.ls[w2.who[c]])
     }
 }
 
-/// Life `l` began in the step from `old` to `new`, which made the connection of slot `c`; it is `unheard` only if that logged no packet.
-pub open spec fn begun_as(old: SpecServer, new: SpecServer, c: ConnId, l: Life) -> bool {
-    l.acts.len() > 0 && born(l) == old.hist.len() && (unheard(l) ==> !begun(new.slots[c].q.log))
+/// Life `l` began in the step from `old`.
+pub open spec fn begun_as(old: SpecServer, l: Life) -> bool {
+    l.acts.len() > 0 && born(l) == old.hist.len()
 }
 
 /// `ps` are the packets of the `m`th datagram connection `c` sent, none of `old`'s, and `at` is where in the history.
@@ -150,7 +149,7 @@ pub open spec fn logs_same(old: SpecServer, new: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c) ==> sent_log(new.slots[c].q) == sent_log(old.slots[c].q)
 }
 
-proof fn lemma_sents_more(a: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_sents_more(a: Seq<Act>, xs: Seq<Act>)
     ensures
         sents(a + xs) == sents(a) + sents(xs),
     decreases xs.len(),
@@ -169,7 +168,7 @@ proof fn lemma_sents_more(a: Seq<Act>, xs: Seq<Act>)
     }
 }
 
-proof fn lemma_sents_none(xs: Seq<Act>)
+pub proof fn lemma_sents_none(xs: Seq<Act>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> !(#[trigger] xs[i] is Sent),
     ensures
@@ -376,7 +375,7 @@ proof fn lemma_told_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
         carried(w, w2),
         sends_new(old, new, w, w2),
         logs_same(old, new),
-        w2 == gone_next(w, c),
+        w2 == gone_next(old, w, c),
 {
     assert(new.slots.dom() =~= old.slots.dom().remove(c));
     let w2 = lemma_gone(old, new, w, c);
@@ -387,13 +386,13 @@ proof fn lemma_told_gone(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
         assert(old.slots.contains_key(d));
     }
     assert(sents(w2.ls[w.who[c]].acts) == sents(w.ls[w.who[c]].acts)) by {
-        let (l, xs) = (w.ls[w.who[c]], seq![Act::Gone]);
+        let (l, xs) = (w.ls[w.who[c]], seq![Act::Gone { at: old.hist.len() as int }]);
         assert(w.who.dom().contains(c));
         lemma_sents_more(l.acts, xs);
         lemma_sents_none(xs);
         assert(sents(l.acts) + Seq::<Seq<SpecOutPacket>>::empty() =~= sents(l.acts));
     }
-    let xs = seq![Act::Gone];
+    let xs = seq![Act::Gone { at: old.hist.len() as int }];
     assert forall|j: int| 0 <= j < w2.ls.len() implies acts_idle(w.ls[j].acts, (#[trigger] w2.ls[j]).acts) by {
         lemma_idle_more(w.ls[j].acts, xs);
         lemma_idle_more(w.ls[j].acts, Seq::empty());
@@ -623,55 +622,19 @@ proof fn lemma_heard_sent(old: SpecServer, new: SpecServer, w: World, w2: World,
     lemma_heard_but(old, new, w, w2, -1);
 }
 
-/// The life a datagram `h[n]` begins, with its first packet `p` opened, or refused with `code`.
-pub open spec fn first_life(n: int, off: nat, p: SpecPlain, code: Option<u64>) -> Life {
-    Life {
-        odcid: p.dcid,
-        tp: Seq::empty(),
-        out: Map::empty(),
-        ids: IMap::empty(),
-        chals: IMap::empty(),
-        acts: seq![match code {
-            None => Act::Opened { at: n, off, gen: 0, seen: 0, p },
-            Some(code) => Act::Refused { at: n, off, gen: 0, seen: 0, p, code },
-        }],
-    }
-}
-
-/// The first packet names the ID its datagram does.
+/// The datagram a connection is accepted for goes to an ID of 8 bytes or more (RFC 9000 §7.2).
 #[verifier::spinoff_prover]
-proof fn lemma_first_named(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
-    -> (x: (SpecPlain, nat, Option<u64>))
+proof fn lemma_od_long(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
-        x.0.kind is Initial,
-        x.0.dcid.len() >= 8,
-        dcid_of(d) == Some(x.0.dcid),
-        quictls::cids::initial_od(d) == Some(x.0.dcid),
-        x == first_of(d),
+        quictls::cids::initial_od(d) matches Some(od) && od.len() >= 8,
 {
-    let y = lemma_first_packet(d, path, now, r, tp, q, ev);
-    assert(first_packet(d, y.0, y.1, y.2));
-    let x = first_of(d);
-    lemma_names(d, x.0, x.1, x.2);
-    x
-}
-
-proof fn lemma_names(d: Seq<u8>, p: SpecPlain, off: nat, code: Option<u64>)
-    requires
-        first_packet(d, p, off, code),
-    ensures
-        p.kind is Initial,
-        p.dcid.len() >= 8,
-        dcid_of(d) == Some(p.dcid),
-        quictls::cids::initial_od(d) == Some(p.dcid),
-{
+    let x = lemma_first_packet(d, path, now, r, tp, q, ev);
     reveal(first_packet);
 }
 
-/// The life of the connection `accept` made, and that it received what the connection did: from its log, or, where that names no
-/// packet of the datagram, the first packet that opens (`unheard`).
+/// The life of the connection `accept` made, and that it received what the connection did, from its log.
 #[verifier::spinoff_prover]
 proof fn lemma_accepted_life(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, r: int) -> (x: (ConnId, Life))
     requires
@@ -701,17 +664,11 @@ proof fn lemma_accepted_life(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     let n = old.hist.len() as int;
     assert(new.hist[n] == (Ev::Recv { now, from, bytes: d }));
     assert(new.hist[r] == old.hist[r]);
-    let (p, off, code) = lemma_first_named(d, 0, now, kr, tp, q, ev);
-    crate::tp_ids::lemma_ids_born(old, new.hist, d, from, now, kr, tp, q, ev, n, p.dcid);
-    if begun(q.log) {
-        let l = lemma_told_first(new.hist, new.cfg.chains, q.tls.tp, q.log, rnd.tls, n, r);
-        assert(l.odcid == p.dcid);
-        assert(is_rx(l.acts[0]));
-        (c, l)
-    } else {
-        crate::tp_ids::lemma_ids_unheard(new.hist, new.cfg, p.dcid, n);
-        (c, first_life(n, off, p, code))
-    }
+    lemma_od_long(d, 0, now, kr, tp, q, ev);
+    let l = lemma_told_first(new.hist, new.cfg.chains, q.tls.tp, q.log, rnd.tls, n, r);
+    crate::tp_ids::lemma_ids_born(old, new.hist, d, from, now, kr, tp, q, ev, n, l.odcid);
+    assert(is_rx(l.acts[0]));
+    (c, l)
 }
 
 /// `l` is a life that the datagram `h[n]` began, of the connection `q`.
@@ -725,7 +682,6 @@ spec fn life_begun(h: Seq<Ev>, cfg: SpecConfig, n: int, l: Life, q: SpecQuicServ
     &&& slot_told(h, cfg, l, q)
     &&& begins(h, l, l.acts[0])
     &&& first_ids(h, cfg, l, l.acts[0])
-    &&& unheard(l) ==> !begun(q.log)
     &&& q.stash is None
 }
 
@@ -785,7 +741,6 @@ proof fn lemma_told_made(old: SpecServer, new: SpecServer, w: World, c: ConnId, 
             lemma_sents_none(l.acts);
         }
     }
-    assert(unheard(l) ==> unheard_born(old, new, l));
     lemma_heard_made(old, new, w, w2, c, l);
     w2
 }
@@ -1353,15 +1308,6 @@ pub open spec fn ticks_told(h: Seq<Ev>, ls: Seq<Life>) -> bool {
         is Some || (before_gone(ls[j]) matches Some(b) && b < at)
 }
 
-/// No datagram is an act of two lives (`accounts`).
-pub open spec fn owned_once(ls: Seq<Life>) -> bool {
-    forall|j: int, k: int, i: int, m: int, at: int| #![trigger takes(ls[j].acts[i], at), takes(ls[k].acts[m], at)]
-        0 <= j < ls.len() && 0 <= k < ls.len() && 0 <= i < ls[j].acts.len() && 0 <= m < ls[k].acts.len() && takes(ls[j].acts[i], at) && takes(
-            ls[k].acts[m],
-            at,
-        ) ==> j == k
-}
-
 /// What life `l` sent of its random draws, and the reset tokens with them, is as `fresh_ok` has it.
 pub open spec fn all_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int|
@@ -1450,7 +1396,7 @@ pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::wrote::said_all(#[trigger] ls[j]) && crate::wrote::out_formed(ls[j])
         && all_fresh(h, cfg, ls[j]) && crate::issued::ids_placed(h, ls[j])
         && crate::recs::acts_rec(h, ls[j].acts) && all_came(h, cfg, ls[j])
-    &&& forall|j: int| 0 <= j < ls.len() ==> unheard(#[trigger] ls[j]) || acts_heard(h, cfg, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> acts_heard(h, cfg, #[trigger] ls[j])
     &&& crate::challenged::chals_apart(ls)
     &&& crate::issued::ranges_apart(ls)
 }
@@ -1459,14 +1405,8 @@ pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
 /// ones `transmit_step` sealed into the bytes of that event (`sent_at`), not an account made up beside them.
 #[verifier::opaque]
 pub open spec fn acts_logged(run: Seq<SpecServer>, ls: Seq<Life>) -> bool {
-    &&& forall|j: int, i: int| #![trigger ls[j].acts[i]]
+    forall|j: int, i: int| #![trigger ls[j].acts[i]]
         0 <= j < ls.len() && 0 <= i < ls[j].acts.len() ==> (ls[j].acts[i] matches Act::Sent { at, ps, .. } ==> logged_in(run, at, ps))
-    &&& forall|j: int| 0 <= j < ls.len() && unheard(#[trigger] ls[j]) ==> unheard_in(run, ls[j])
-}
-
-/// Life `l` is one of which the account says only its first packet: some step of the run made its connection, whose log names no packet.
-pub open spec fn unheard_in(run: Seq<SpecServer>, l: Life) -> bool {
-    l.acts.len() > 0 && exists|k: int| 0 <= k < run.len() - 1 && #[trigger] unheard_born(run[k], run[k + 1], l)
 }
 
 pub open spec fn logged_in(run: Seq<SpecServer>, at: int, ps: Seq<SpecOutPacket>) -> bool {
@@ -1492,18 +1432,6 @@ pub proof fn lemma_acts_logged(run: Seq<SpecServer>, k: int, w: World, w2: World
             assert(w2.ls[j].acts[i] == w.ls[j].acts[i]);
         }
     }
-    assert forall|j: int| 0 <= j < w2.ls.len() && unheard(#[trigger] w2.ls[j]) implies unheard_in(run, w2.ls[j]) by {
-        if j < w.ls.len() {
-            let (l, m) = (w.ls[j], w2.ls[j]);
-            assert(life_grows(l, m));
-            assert(unheard_in(run, l));
-            assert(l.acts[0] == m.acts[0]);
-            let q = choose|q: int| 0 <= q < run.len() - 1 && #[trigger] unheard_born(run[q], run[q + 1], l);
-            assert(unheard_born(run[q], run[q + 1], m));
-        } else {
-            assert(unheard_born(run[k], run[k + 1], w2.ls[j]));
-        }
-    }
 }
 
 /// The connection in slot `c` at view `k` is the one that the step from view `b` made.
@@ -1519,14 +1447,13 @@ pub open spec fn upto(l: Life, n: int) -> Life {
 }
 
 /// Life `l` is that of the connection in slot `c` at view `k`, made by the step from view `b`: it began with that step's datagram, and its
-/// first acts have received, act for entry, all that the connection's log has at view `k`. Of a connection whose `accept` logged no
-/// packet that is not said, then or later. While the connection is open, its own recovery history is one RFC 9002 allows, of the
+/// first acts have received, act for entry, all that the connection's log has at view `k`. While the connection is open, its own recovery history is one RFC 9002 allows, of the
 /// packets in flight that the life's first acts sent.
 pub open spec fn conn_told(run: Seq<SpecServer>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: int, k: int, c: ConnId) -> bool {
     let q = run[k].slots[c].q;
     &&& made_at(run, b, k, c)
     &&& l.acts.len() > 0 && born(l) == run[b].hist.len()
-    &&& begun(run[b + 1].slots[c].q.log) ==> l.tp == q.tls.tp && exists|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), q.log)
+    &&& l.tp == q.tls.tp && exists|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), q.log)
     &&& q.h3s.conn.v_phase_spec() is Open ==> exists|n: int| #[trigger] rec_upto(h, l.acts, q.h3s.conn.ld, run[k].slots[c].addrs, n)
 }
 
@@ -1540,7 +1467,7 @@ pub open spec fn conns_told(run: Seq<SpecServer>, m: int, h: Seq<Ev>, cfg: SpecC
 /// The step that made each connection there is at view `m` began the life it leads.
 #[verifier::opaque]
 pub open spec fn leads_told(run: Seq<SpecServer>, m: int, w: World) -> bool {
-    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> exists|b: int| #[trigger] made_at(run, b, m, c) && begun_as(run[b], run[b + 1], c, w.ls[w.who[c]])
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> exists|b: int| #[trigger] made_at(run, b, m, c) && begun_as(run[b], w.ls[w.who[c]])
 }
 
 pub proof fn lemma_conns_boot(run: Seq<SpecServer>, w: World)
@@ -1570,10 +1497,10 @@ proof fn lemma_leads_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
 {
     reveal(leads_told);
     assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies exists|b: int| #[trigger]
-        made_at(run, b, m + 1, c) && begun_as(run[b], run[b + 1], c, w2.ls[w2.who[c]]) by {
+        made_at(run, b, m + 1, c) && begun_as(run[b], w2.ls[w2.who[c]]) by {
         assert(run[m + 1].slots.dom().contains(c));
         if w.who.contains_key(c) {
-            let b = choose|b: int| #[trigger] made_at(run, b, m, c) && begun_as(run[b], run[b + 1], c, w.ls[w.who[c]]);
+            let b = choose|b: int| #[trigger] made_at(run, b, m, c) && begun_as(run[b], w.ls[w.who[c]]);
             let (l, l2) = (w.ls[w.who[c]], w2.ls[w2.who[c]]);
             assert(life_grows(l, l2));
             assert(l.acts[0] == l2.acts[0]);
@@ -1604,12 +1531,10 @@ proof fn lemma_conn_grows(run: Seq<SpecServer>, s: SpecServer, w: World, j: int,
     }
     assert(l.acts[0] == l2.acts[0]);
     let log = run[k].slots[c].q.log;
-    if begun(run[b + 1].slots[c].q.log) {
-        let n = choose|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), log);
-        assert(upto(l, n).acts =~= upto(l2, n).acts.take(n));
-        lemma_told_idle(h, h2, cfg.chains, upto(l, n), upto(l2, n), log);
-        assert(told_by(h2, cfg.chains, upto(l2, n), log));
-    }
+    let n = choose|n: int| 0 <= n <= l.acts.len() && #[trigger] told_by(h, cfg.chains, upto(l, n), log);
+    assert(upto(l, n).acts =~= upto(l2, n).acts.take(n));
+    lemma_told_idle(h, h2, cfg.chains, upto(l, n), upto(l2, n), log);
+    assert(told_by(h2, cfg.chains, upto(l2, n), log));
 }
 
 /// One step of the run keeps `conns_told`.
@@ -1645,7 +1570,7 @@ pub proof fn lemma_conns_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
             assert(w2.who.dom().contains(c));
             assert(w2.who.contains_key(c));
             let l = w2.ls[w2.who[c]];
-            let b = choose|b: int| #[trigger] made_at(run, b, k, c) && begun_as(run[b], run[b + 1], c, l);
+            let b = choose|b: int| #[trigger] made_at(run, b, k, c) && begun_as(run[b], l);
             assert(upto(l, l.acts.len() as int).acts =~= l.acts);
             assert(upto(l, l.acts.len() as int) == l);
             if run[k].slots[c].q.h3s.conn.v_phase_spec() is Open {

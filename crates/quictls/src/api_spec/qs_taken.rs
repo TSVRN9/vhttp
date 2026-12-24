@@ -327,6 +327,17 @@ pub open spec fn reason_in(sent: Seq<quic::datagram::SpecOutDatagram>, a: Seq<Tl
     exists|i: int| a.len() <= i < b.len() && closes_for(sent, #[trigger] b[i], code)
 }
 
+/// The first entry after the birth is the packet the connection was accepted for, an Initial for the ID `od`: taken, or the
+/// connection closed for it (RFC 9000 §12.4). A connection is made for no packet that it then drops.
+#[verifier::opaque]
+pub open spec fn first_entry(log: Seq<TlsCall>, od: Seq<u8>) -> bool {
+    log.len() > 1 && match log[1] {
+        TlsCall::Got { p, .. } => p.kind is Initial && p.dcid == od,
+        TlsCall::Bad { p, code, .. } => p.kind is Initial && p.dcid == od && code != quic::codes::KEY_UPDATE_ERROR,
+        _ => false,
+    }
+}
+
 /// The log of the connection the client's datagram `d` opened, before TLS's first step: its first Destination Connection
 /// ID, then `d`'s packets; and why it closed, if it did.
 #[verifier::opaque]
@@ -334,6 +345,7 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     let a = seq![TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }];
     let c = n.h3s.conn;
     &&& rx_ext(a, n.log, d)
+    &&& first_entry(n.log, crate::cids::initial_od(d)->Some_0)
     &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x))
 }
 

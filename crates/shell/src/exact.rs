@@ -6,7 +6,7 @@
 //! A step reads the two views and the unit between them, never the rest of the run, so the lives of a longer run go on with those
 //! of a shorter (`lemma_led_prefix`). What a unit does not name is named here by a `choose` over those alone. Most have one value
 //! (`draw_ix`, `new_slot`, `stash_ix`, and the slot `pumped` has if its connection logged anything); the others choose among equal
-//! bytes of one draw (`id_offs`, `chal_mid`) and, for an `unheard` life, among the packets of its first datagram (`first_of`).
+//! bytes of one draw (`id_offs`, `chal_mid`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -32,8 +32,6 @@ use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_heard::stashed;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::glue::TlsCall;
-#[cfg(verus_keep_ghost)]
-use quictls::qsg::sends::first_packet;
 
 verus! {
 
@@ -166,31 +164,18 @@ pub open spec fn seen_acts(log: Seq<TlsCall>, n: int, e: TlsCall, m: nat) -> nat
 
 /// What life `l` does in a step that took its connection's log from `a` to `b`.
 pub open spec fn heard_more(l: Life, a: Seq<TlsCall>, b: Seq<TlsCall>, at: int, r: int) -> Seq<Act> {
-    if unheard(l) {
-        Seq::empty()
-    } else {
-        log_acts(b, a.len() as int, b.len() as int, at, r, l.acts.len())
-    }
-}
-
-/// The first packet of a datagram that opens, with its offset, and its error if it is one.
-pub open spec fn first_of(d: Seq<u8>) -> (SpecPlain, nat, Option<u64>) {
-    choose|x: (SpecPlain, nat, Option<u64>)| #[trigger] first_packet(d, x.0, x.1, x.2)
+    log_acts(b, a.len() as int, b.len() as int, at, r, l.acts.len())
 }
 
 /// The life of the connection `q` that the datagram `d`, `h[n]`, made.
 pub open spec fn life_of(q: SpecQuicServer, d: Seq<u8>, n: int, r: int) -> Life {
-    if begun(q.log) {
-        Life {
-            odcid: quictls::cids::initial_od(d)->0,
-            tp: q.tls.tp,
-            out: Map::empty(),
-            ids: vstd::imap::IMap::empty(),
-            chals: vstd::imap::IMap::empty(),
-            acts: log_acts(q.log, 1, q.log.len() as int, n, r, 0),
-        }
-    } else {
-        first_life(n, first_of(d).1, first_of(d).0, first_of(d).2)
+    Life {
+        odcid: quictls::cids::initial_od(d)->0,
+        tp: q.tls.tp,
+        out: Map::empty(),
+        ids: vstd::imap::IMap::empty(),
+        chals: vstd::imap::IMap::empty(),
+        acts: log_acts(q.log, 1, q.log.len() as int, n, r, 0),
     }
 }
 
@@ -282,8 +267,8 @@ pub open spec fn tick_next(old: SpecServer, w: World) -> World {
 }
 
 /// Slot `c` was dropped.
-pub open spec fn gone_next(w: World, c: ConnId) -> World {
-    World { ls: w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Gone])), who: w.who.remove(c), owner: w.owner }
+pub open spec fn gone_next(old: SpecServer, w: World, c: ConnId) -> World {
+    World { ls: w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Gone { at: old.hist.len() as int }])), who: w.who.remove(c), owner: w.owner }
 }
 
 /// Slot `c` sent the datagrams the history gained.
@@ -316,7 +301,7 @@ pub open spec fn acts_next(old: SpecServer, u: Unit, new: SpecServer, w: World) 
             heard_next(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), draw_ix(old.hist))
         },
         Unit::Transmit { slot, .. } => sent_next(old, new, w, slot),
-        Unit::Slot { c } if !new.slots.contains_key(c) => gone_next(w, c),
+        Unit::Slot { c } if !new.slots.contains_key(c) => gone_next(old, w, c),
         _ => w,
     }
 }
