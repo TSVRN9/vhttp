@@ -2506,6 +2506,7 @@ impl Connection {
             n0 < u64::MAX && o.timers_later(n0) ==> final(self).timers_later(n0),
             final(self).phase_spec() is Open ==> n0 <= final(self).now_spec(),
             r is None ==> final(self).acks_later(n0),
+            r is None && final(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] final(self).recv(k) == o.recv(k),
             // QC6CUT5-R1.
             Connection::burst_kept(o, *final(self)),
             r is None && !o.room_short() ==> final(self).probes_out(),
@@ -2887,6 +2888,7 @@ impl Connection {
             final(self).phase_spec() is Open ==> now <= final(self).now_spec(),
             // §13.2.1: nothing more to send, so no ACK that could go is due.
             r is None ==> final(self).acks_later(now),
+            r is None && final(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] final(self).recv(k) == old(self).recv(k),
             // QC6CUT5-R1: every owed probe that fits went out (`free_room_b` kept a record slot).
             Connection::burst_kept(*old(self), *final(self)),
             r is None && !old(self).room_short() ==> final(self).probes_out(),

@@ -2308,6 +2308,8 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // §13.2.1: nothing more to send, so no ACK that could go is due.
         &&& r is None ==> new.acks_later(now)
+        // §13.2.1: a call that sends nothing forgets no ACK owed, and owes none anew.
+        &&& r is None && new.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] new.recv(k) == old.recv(k)
         // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
         &&& r is None ==> new.probes_out()
         // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.

@@ -98,6 +98,31 @@ pub proof fn lemma_poll_forgets_ack_rejects(old: SpecConn, new: SpecConn, now: u
     }
 }
 
+/// A poll that sends nothing forgets what space `k` owes an ACK for (RFC 9000 §13.2.1): refused.
+pub proof fn lemma_poll_drops_ack_silent_rejects(old: SpecConn, new: SpecConn, now: u64, k: PacketKind)
+    requires
+        new.v_phase_spec() is Open,
+        old.v_recv(k).eliciting_since_ack() > 0,
+        new.v_recv(k).eliciting_since_ack() == 0,
+    ensures
+        !conn_step_poll_transmit(old, new, now, None),
+{
+}
+
+/// The call that completes the handshake, or a later one, moves what a space still in use owes an ACK for: refused.
+pub proof fn lemma_complete_moves_ack_rejects(old: SpecConn, new: SpecConn, alpn: Seq<u8>, now: u64, rand: Seq<u8>, k: PacketKind)
+    requires
+        crate::api::conn::conn_inv(new),
+        new.v_phase_spec() is Open,
+        new.v_live(k),
+        new.v_recv(k) != old.v_recv(k),
+    ensures
+        !conn_step_on_handshake_complete(old, new, alpn, now, rand),
+{
+    super::unfold::lemma_unfold_v_recv(old, k);
+    super::unfold::lemma_unfold_v_recv(new, k);
+}
+
 /// A poll that sends nothing leaves a NEW_CONNECTION_ID or a RETIRE_CONNECTION_ID waiting though a 1-RTT packet fits
 /// (RFC 9000 §19.15: a retirement asked for MUST be sent): refused.
 pub proof fn lemma_poll_keeps_cid_frame_rejects(old: SpecConn, new: SpecConn, now: u64)

@@ -1021,6 +1021,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     // §13.2.1: nothing more to send, so no ACK that could go is due.
     &&& r is None ==> new.v_acks_later(now)
+    // §13.2.1: a call that sends nothing forgets no ACK owed, and owes none anew.
+    &&& r is None && new.v_phase_spec() is Open ==> forall|k: PacketKind| #[trigger] new.v_recv(k) == old.v_recv(k)
     // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
     &&& r is None ==> new.v_probes_out()
     // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.

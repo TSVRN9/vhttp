@@ -41,6 +41,14 @@ wait that could block began with no acknowledgement due at the server's clock (`
 - **MM-95, open** (row `mm-stream-held`): `Duty::Stream` wants every byte the credit lets go at once; ours holds new bytes back while four short pieces are unacknowledged.
 - **MM-96, open** (row `mm-held-records`): `may_go` does not know a full record table or a path that failed its 1200 bytes.
 
+## Found in quic's spec
+
+- Nothing said that a packet received makes the ACK debt (dq-ack-due, found by the review of cl-duvetjoin). The spec's own
+  satisfiability witness, `sat_ConnApi_open`, took a STREAM frame as eliciting no ACK, and met every relation. Now
+  `gate_moves` says it (`RecvPns::noted`), the witness owes its ACK, and its timer is that ACK's.
+- `conn_step_poll_transmit` let a call that sends nothing forget the debt. It keeps the receive state now.
+- The code did both right already: no `ensures` had to change below `on_datagram` and `poll_transmit` but to say it.
+
 ## Decisions
 
 - **The statement goes into `turns_of`**, not beside it: `run_host`'s ensures then has it, with no `requires` anywhere and no exec code changed.
