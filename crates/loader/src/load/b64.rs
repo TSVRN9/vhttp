@@ -476,40 +476,47 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
     (ok, out, Ghost(work))
 }
 
-/// `spec_b64` (RFC 4648 §4), of cost at most one unit per input octet. Its two CT roots read the characters, which may
-/// be secret: `b64_pads` (the pad count, declared public) and `b64_dec`; the branch on `b64_dec`'s bit is the accept bit.
-pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+/// The octets `b64` decodes before it judges them: none when `s` is no whole number of groups.
+pub open spec fn b64_held(s: Seq<u8>) -> nat {
+    if s.len() % 4 != 0 {
+        0
+    } else {
+        spec_dec(s, (s.len() / 4) as int).take(s.len() / 4 * 3 - spec_np(s)).len()
+    }
+}
+
+/// `spec_b64` (RFC 4648 §4) into `out`, the caller's, of cost at most one unit per input octet. Its two CT roots read
+/// the characters, which may be secret: `b64_pads` (the pad count, declared public) and `b64_dec`; the branch on
+/// `b64_dec`'s bit is the accept bit. A refused text leaves the octets decoded before the refusal zeroed in `out`.
+pub fn b64(s: &[u8], out: &mut Vec<u8>) -> (r: (bool, Ghost<nat>))
+    requires
+        old(out)@.len() == 0,
     ensures
-        match r.0 {
-            None => spec_b64(s@) is None,
-            Some(v) => spec_b64(s@) == Some(v@),
-        },
-        match r.0 {
-            None => true,
-            Some(v) => v@.len() <= s@.len(),
-        },
+        r.0 ==> spec_b64(s@) == Some(final(out)@),
+        !r.0 ==> spec_b64(s@) is None && final(out)@ == byteq::wipe::zeroed(b64_held(s@)),
+        final(out)@.len() <= s@.len(),
         r.1@ <= s@.len(),
 {
     let ghost mut work: nat = 0;
     if s.len() % 4 != 0 {
-        return (None, Ghost(work));
+        assert(out@ =~= byteq::wipe::zeroed(0));
+        return (false, Ghost(work));
     }
     let np = b64_pads(s);
-    let (ok, mut out, Ghost(c)) = b64_dec(s, np);
+    let (ok, v, Ghost(c)) = b64_dec(s, np);
+    *out = v;
     proof {
         lemma_b64_ok(s@);
         lemma_dec_len(s@, (s@.len() / 4) as int);
         work = work + c;
     }
-    if ok {
-        (Some(out), Ghost(work))
-    } else {
+    if !ok {
         // what was decoded before the refusal may be a key's (tr-43)
         let n = out.len();
-        let Ghost(wz) = byteq::wipe::wipe_prefix(&mut out, n);
-        assert(out@ == byteq::wipe::zeroed(n as nat));
-        (None, Ghost(work + wz))
+        let Ghost(wz) = byteq::wipe::wipe_prefix(out, n);
+        return (false, Ghost(work + wz));
     }
+    (true, Ghost(work))
 }
 
 } // verus!

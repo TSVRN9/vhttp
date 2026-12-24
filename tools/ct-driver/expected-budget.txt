@@ -844,7 +844,9 @@ none tls::flight_s::flight_kx_b Unresolved
 none tls::flight_s::flight_mid_b Unresolved
 none tls::flight_s::flight_rest_b Unsupported
 none tls::flight_s::flight_sig_b Unresolved
+none tls::flight_s::flight_signed_b Unsupported
 none tls::flight_s::flight_tail_b UnpaidCycle
+none tls::flight_s::flight_z_b Unsupported
 none tls::flight_s::kx_b Unresolved
 none tls::hs_exec::ServerHandshake::ch1_done_b Unsupported
 none tls::hs_exec::ServerHandshake::ch1_nego_b Unsupported
