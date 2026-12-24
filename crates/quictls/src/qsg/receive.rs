@@ -968,6 +968,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_ok(final(self).view()),
             old(b).n() - final(b).n() <= x_refeed(d@.len() as nat, max as nat),
     {
+        hide(qs_ensures_feed);
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
