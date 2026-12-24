@@ -238,7 +238,7 @@ proof fn lemma_before_prefix(a: Seq<Act>) -> (n: int)
 // ---- the handshake -------------------------------------------------------------------------------------------------------
 
 /// TLS's run over acts whose draws `h` has is the same in a longer history.
-proof fn lemma_tls_same(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+pub proof fn lemma_tls_same(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         h.is_prefix_of(h2),
         m.tp == l.tp,

@@ -411,6 +411,13 @@ pub proof fn lemma_read_told(v0: SpecQuicServer, w: SpecQuicServer, l: Level, ma
             assert(v_crypto_drained(o, k));
         }
     }
+    if out.len() > 0 && l is OneRtt {
+        assert(o.v_crypto_base_spec(k) == read_of(v0.log, l).len()) by {
+            reveal(super::rx::qsg_rx_ok);
+            reveal(qsg_known_ok);
+            reveal(ran_ok);
+        }
+    }
     lemma_told_read(v0, w, l, out);
 }
 
@@ -858,9 +865,7 @@ proof fn lemma_called_kp(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data:
 {
     hide(spec_on_crypto);
     if kp_ok(v0) {
-        if !(l is OneRtt) {
-            lemma_fed_next(v0, l, data, answers(v0.log).len() as int);
-        }
+        lemma_fed_next(v0, l, data, answers(v0.log).len() as int);
     }
     lemma_kp_logged(v0, v1, called_entry(v0, l, data, rand));
 }

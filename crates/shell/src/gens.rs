@@ -972,7 +972,8 @@ proof fn lemma_slots_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             assert(w.who.dom().contains(slot));
         }
         reveal(led_next);
-        reveal(acts_next);
+        crate::h3_told::lemma_moved(old, u, new, w);
+        reveal(moved_next);
         lemma_sent_slots(old, slot, now, new, w, w2);
     } else {
         reveal(slots_led);

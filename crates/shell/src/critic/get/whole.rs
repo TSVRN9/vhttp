@@ -685,6 +685,11 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
 {
     lemma_alone(h, cfg, ls);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
+    crate::critic::reads::lemma_life_reads(h, cfg, l);
+    crate::critic::owed::lemma_life_owed(h, cfg, l);
+    crate::critic::spoken::lemma_life_spoken(h, cfg, l);
+    crate::critic::spoken::lemma_life_given(h, cfg, l);
+    crate::critic::sourced::lemma_life_params(h, cfg, l);
     crate::critic::sealed::lemma_life_sealed(h, cfg, l);
     crate::critic::credit::lemma_life_credit(h, cfg, l);
     crate::critic::causes::lemma_life_causes(h, cfg, l);

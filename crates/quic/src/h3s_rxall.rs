@@ -710,6 +710,7 @@ pub proof fn lemma_read_prefix(v: SpecH3Server, x: u64)
             &&& x % 4 == 0 && v.h3.v_req_receiving(x) ==> v.h3.v_req_hist(x).0 == b
             &&& x % 4 == 0 && v.h3.v_req_known(x) && v.h3.v_req_state(x)->0.head ==> v.h3.v_req_hist(x).0.is_prefix_of(b)
             &&& x % 4 == 2 && v.h3.v_uni_known(x) ==> v.h3.v_uni_hist(x).0 == b
+            &&& data_of(rx_fed(v.conn, v.conn.streams.streams->0, Seq::empty(), x)) == b
         }),
 {
     reveal(h3s_rx_ok);

@@ -144,6 +144,8 @@ pub open spec fn transmit_step(
     &&& h3s_held_ok(new.h3s)
     // RFC 9000 §12.3, RFC 9001 §6.6: every packet logged so far has a number of its own, in order, under its level's cap.
     &&& quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec())
+    // RFC 9001 §4: every CRYPTO frame logged so far carries what TLS's record has sent at its level, at its offset.
+    &&& v_tls_sent(new)
     // RFC 9001 §5.3, §6.1: the bytes are the packets logged, under the keys the log gives their level and generation.
     &&& super::qs_sealed::tx_sealed(old, now, new, r is Some, out)
     // RFC 9001 §6.1: when our own key update may begin.

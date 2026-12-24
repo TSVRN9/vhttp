@@ -47,6 +47,7 @@ pub mod h3s_glue;
 pub mod h3s_kp;
 pub mod h3s_held;
 pub mod h3s_ans;
+pub mod h3s_heard;
 pub mod h3s_own;
 pub mod h3s_said;
 pub mod h3s_resets;

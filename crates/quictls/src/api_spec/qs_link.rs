@@ -119,7 +119,6 @@ pub proof fn lemma_fed_next(v: SpecQuicServer, l: Level, data: Seq<u8>, m: int)
         link_ok(v),
         v.h3s.conn.v_phase_spec() is Open,
         told_upto(v, l, data, m),
-        !(l is OneRtt),
     ensures
         next_ok(v.log, l, data),
 {

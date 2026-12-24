@@ -466,7 +466,8 @@ proof fn lemma_transmit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
         lives_sealed(h, cfg, acts_next(old, u, new, w).ls),
 {
     hide(sealed_ok);
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    reveal(moved_next);
     let (c, now) = (u->Transmit_slot, u->Transmit_now);
     let (n, k) = (old.hist.len() as int, new.hist.len() - old.hist.len());
     let gs = unit_gens(old, c, now, new);
@@ -570,6 +571,8 @@ proof fn lemma_unit_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }
     } else {
         lemma_unit_silent(old, u, new, w);
+        crate::h3_told::lemma_moved(old, u, new, w);
+        let m = moved_next(old, u, new, w);
         assert(none_sent(w.ls, ls)) by {
             assert forall|j: int| 0 <= j < ls.len() implies sents((#[trigger] ls[j]).acts) == if j < w.ls.len() {
                 sents(w.ls[j].acts)
@@ -577,6 +580,7 @@ proof fn lemma_unit_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
                 Seq::<Seq<SpecOutPacket>>::empty()
             } by {
                 assert(ls[j].acts == w2.ls[j].acts);
+                crate::h3_told::lemma_said_sents(m.ls[j], w2.ls[j]);
             }
         }
         lemma_quiet_sealed(h, cfg, w.ls, ls);

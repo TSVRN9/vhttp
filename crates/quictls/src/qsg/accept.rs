@@ -512,6 +512,7 @@ proof fn lemma_fresh_log(s0: SpecQuicServer, c: SpecConn, failed: nat, x: Accept
         s0.kp is None && s0.sec is None,
         s0.tls.hs == tls::whole::hs_start(),
         s0.tls.wire.peer_tp is None,
+        s0.tls.wire == tls::rfc8446::wire_start(),
         conn_from(x.d, x.path, x.now, x.rand, x.tp, s0.keys, c, failed),
         x.d.len() <= MAX_UDP_PAYLOAD,
     ensures

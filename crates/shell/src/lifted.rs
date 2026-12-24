@@ -57,7 +57,8 @@ pub proof fn lemma_sent_step(old: SpecServer, u: Unit, new: SpecServer, p: (int,
         }),
 {
     reveal(led_next);
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
     let c = u->Transmit_slot;
     assert(old.slots.dom().contains(c));
     assert(r.0.who.dom().contains(c));
@@ -413,6 +414,34 @@ proof fn lemma_lift_sealed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     crate::sealed::lemma_sealed_as(h, cfg, led_of(run, units, units.len() as int).0.ls[j], ls[j]);
 }
 
+/// What `accounts_proved` says of each life, but for its datagrams.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+        0 <= j < ls.len(),
+    ensures
+        life_timed(h, ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]),
+        reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
+        crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]),
+{
+    hide(server_ok_run);
+    lemma_lift_timed(h, ls, j);
+    lemma_lift_numbers(h, cfg, run, units, ls, j);
+    lemma_lift_credit(h, cfg, run, units, ls, j);
+    crate::h3_run::lemma_lift_reads(h, cfg, run, units, ls, j);
+    crate::owed::lemma_lift_replies(h, cfg, run, units, ls, j);
+    crate::spoken::lemma_lift_crypto(h, cfg, run, units, ls, j);
+    crate::spoken::lemma_lift_given(h, cfg, ls[j]);
+    if crate::tp_ids::params_plain(cfg) {
+        crate::sourced::lemma_lift_params(h, cfg, run, units, ls, j);
+    }
+}
+
 /// The conjuncts of `accounts` that the lives of a run keep.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
@@ -427,10 +456,10 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
 {
     hide(server_ok_run);
     lemma_begins(h, cfg, run, units);
-    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]) by {
-        lemma_lift_timed(h, ls, j);
-        lemma_lift_numbers(h, cfg, run, units, ls, j);
-        lemma_lift_credit(h, cfg, run, units, ls, j);
+    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
+        && reads_heard(h, ls[j])
+        && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]) && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j])) by {
+        lemma_lift_each(h, cfg, run, units, ls, j);
     }
     assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
         lemma_lift_sealed(h, cfg, run, units, ls, j);

@@ -130,6 +130,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         h3s_held_ok(new.h3s),
         quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec()),
         crate::api_spec::qs_credit::log_credit(new.tls.cfg, new.tls.tp, new.log, new.v_conn_spec().v_out_log()),
+        v_tls_sent(new),
         quic::rfc_conn::ids_logged(new.v_conn_spec()),
         crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(new.log),
     ensures
@@ -610,6 +611,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             assert(h3s_held_ok(self.view().h3s));
             lemma_inv_pn(self.view().h3s.conn);
+            assert(v_tls_sent(self.view())) by { self.lemma_wf(); }
             self.lemma_credit();
             lemma_run_composes(v0, m0, now, self.view(), r, out@);
         }
