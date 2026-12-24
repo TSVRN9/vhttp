@@ -122,7 +122,7 @@ pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Se
 }
 
 /// MM-7b: two connections were given connection IDs made at one place of a draw. (A reset token is the MAC of its ID, so two that
-/// are equal come from equal IDs, or a collision of the MAC.)
+/// are equal come from equal IDs, or the MAC gave two one value.)
 pub proof fn lemma_id_twice_rejects(x: Life, y: Life, m: u64, n: u64)
     requires
         x.ids.contains_key(m),

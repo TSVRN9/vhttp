@@ -447,14 +447,19 @@ pub open spec fn token_given(h: Seq<Ev>, l: Life, cid: Seq<u8>, x: Seq<u8>) -> b
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
-//# The
-//# same stateless reset token MUST NOT be used for multiple connection
-//# IDs.
-/// Every reset token given is the one our static key gives its connection ID (RFC 9000 §10.3.2), so a server that kept nothing
-/// of the connection can still reset it; and no two IDs of the connection have the same.
+//# A single static key can be used across all connections to the same
+//# endpoint by generating the proof using a pseudorandom function that
+//# takes a static key and the connection ID chosen by the endpoint (see
+//# Section 5.1) as input.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
+/// Every reset token given is the one our static key gives its connection ID, so a server that kept nothing of the connection can still
+/// reset it; and no ID is given twice, under two numbers. That two IDs' tokens differ is not said: they are 16 bytes of a pseudorandom
+/// function, the scheme the RFC itself gives, and nothing proves of one that it never meets itself (docs/master-theorem.md).
 pub open spec fn tokens_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& forall|cid: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, cid, x) ==> x == rfc_reset_token(cfg.reset_key, cid)
-    &&& forall|c: Seq<u8>, d: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, c, x) && #[trigger] token_given(h, l, d, x) ==> c == d
+    &&& forall|m: u64, n: u64, c: Seq<u8>| #[trigger] id_given(h, l, m, c) && #[trigger] id_given(h, l, n, c) ==> m == n
 }
 
 /// The connection gives its client the connection ID `c` as its `seq`th: the one of its transport parameters (0), or in a

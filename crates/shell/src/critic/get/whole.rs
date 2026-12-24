@@ -640,7 +640,7 @@ pub proof fn lemma_good_get(r: Run)
     lemma_received(r, ls, 16, 17);
     assert(takes(l.acts[2], 4) && takes(l.acts[6], 8) && takes(l.acts[13], 12));
     assert(close_last(l)) by {
-        lemma_still_open(r, 16);
+        crate::critic::get::state::lemma_still_open(r, 16);
         assert(l.acts.take(16) =~= upto(r, 16));
         crate::critic::shut::lemma_open_last(h, l, 16);
     }

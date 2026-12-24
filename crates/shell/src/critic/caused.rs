@@ -198,4 +198,30 @@ pub proof fn lemma_retry_unlawful_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     }
 }
 
+/// A life that gave one connection ID under two numbers is refused (`tokens_ok`).
+pub proof fn lemma_id_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: u64, n: u64, c: Seq<u8>)
+    requires
+        0 <= j < ls.len(),
+        id_given(h, ls[j], m, c) && id_given(h, ls[j], n, c),
+        m != n,
+    ensures
+        !accounts(h, cfg, ls),
+{
+    assert(!tokens_ok(h, cfg, ls[j]));
+    assert(!life_ok(h, cfg, ls[j]));
+}
+
+/// And one whose token for an ID is not the static key's.
+pub proof fn lemma_other_token_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, c: Seq<u8>, x: Seq<u8>)
+    requires
+        0 <= j < ls.len(),
+        token_given(h, ls[j], c, x),
+        x != quic::stateless::rfc_reset_token(cfg.reset_key, c),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    assert(!tokens_ok(h, cfg, ls[j]));
+    assert(!life_ok(h, cfg, ls[j]));
+}
+
 } // verus!

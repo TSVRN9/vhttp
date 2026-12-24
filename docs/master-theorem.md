@@ -34,6 +34,9 @@ What this does not say:
 
 - A packet that opens and that the connection dropped, so did not log, is in no act, and the account does not say that it was dropped, or why (`received_ok`, E4). quic does say
   which are taken: those its gate passes, up to one that ends the connection (`conn_took_logged`, docs/areas/cl-processed.md).
+- That the reset tokens of two connection IDs differ (RFC 9000 §10.3.2, "The same stateless reset token MUST NOT be used for multiple connection IDs"). Each is the token
+  the static key gives its ID, and no connection gives an ID twice (`tokens_ok`). The section's own scheme is a pseudorandom function truncated to 16 bytes: that it gives no
+  two IDs one token is no fact of the function, and to assume it of HMAC would add a premise to the theorem.
 - A key update that came too early closes the connection and has no act.
 - The acknowledgments and losses in a life's recovery history are not matched with the packets the life received. The history is the connection's
   own as of its last open state, or its last datagram that was no close (`recovered`, shell/recovered.rs), so none is made up beside the run; but that each acknowledgment in it is of a packet with an `Opened` act needs
@@ -185,7 +188,7 @@ Against the statement itself (the same file, MM rows):
 | MM-9 frames never owed | `owes_reset`, `owes_retire`, `owes_challenge`, `owes_data`, `owes_stream_data`, `owes_streams` |
 | MM-10 anyone's measurements | `Server::turn` ensures F and G of its own `mem_len` and `last_used`, so `r` is not free there |
 | MM-11 the handshake deadline | `gone_ok` allows it (RFC 9000 §21.6), at `hs_deadline` and not before |
-| MM-12 our reset token | `tokens_ok`: the one the static key gives its connection ID (RFC 9000 §10.3.2), no two IDs of a connection the same |
+| MM-12 our reset token | `tokens_ok`: the one the static key gives its connection ID (RFC 9000 §10.3.2), and no ID given twice |
 
 Found while taking these in: a server that ran out of packet numbers or AEAD budget had no lawful end (`spent`); neither had
 one with no path left (`no_path`), nor one the client reset (`Act::Reset`); a server that reverted to the last validated

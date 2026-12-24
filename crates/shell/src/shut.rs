@@ -14,7 +14,9 @@ use crate::theorem::*;
 use crate::wrote::*;
 use quic::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_vocab::{unfold::lemma_unfold_v_transmit_ok, SpecConn};
+use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_compose::h3s_step_transmit;
 #[cfg(verus_keep_ghost)]
@@ -25,9 +27,9 @@ use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::qs_tx_kp;
+use quictls::api_spec::qs_kp::{qs_aead_close, qs_tx_kp, qs_updated};
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_step::{qs_aead_close, qs_updated, transmit_step};
+use quictls::api_spec::qs_step::transmit_step;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
@@ -326,6 +328,18 @@ proof fn lemma_run_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(closes_ok);
 }
 
+/// What a life is given beside its acts is no matter here.
+proof fn lemma_shut_filled(s: SpecServer, w2: World, w3: World)
+    requires
+        lives_shut(s, w2),
+        w3.who == w2.who && w3.ls.len() == w2.ls.len(),
+        forall|j: int| 0 <= j < w3.ls.len() ==> (#[trigger] w3.ls[j]).acts == w2.ls[j].acts,
+    ensures
+        lives_shut(s, w3),
+{
+    reveal(lives_shut);
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_shut_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -346,15 +360,15 @@ pub proof fn lemma_shut_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lemma_run_closes(h, cfg, run, units, i);
         let w2 = acts_next(old, u, new, w);
         let w3 = led_of(run, units, k).0;
-        reveal(led_next);
-        assert(w3.who == w2.who);
+        assert(w3.who == w2.who && w3.ls.len() == w2.ls.len() && forall|j: int| 0 <= j < w3.ls.len() ==> (#[trigger] w3.ls[j]).acts == w2.ls[j].acts) by {
+            reveal(led_next);
+        }
         if u is Transmit {
             lemma_sent_shut(old, u, new, w);
         } else {
             lemma_silent_shut(old, u, new, w);
         }
-        reveal(lives_shut);
-        assert forall|j: int| 0 <= j < w3.ls.len() implies (#[trigger] w3.ls[j]).acts == w2.ls[j].acts by {}
+        lemma_shut_filled(new, w2, w3);
     } else {
         reveal(lives_shut);
     }

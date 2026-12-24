@@ -5,10 +5,10 @@ Each clause of `master::accounts` that waited for an ensures of quic: proved the
 | Piece | State |
 |---|---|
 | 1. `retry_first`, `ids_apart`: the client's first ID is routed to its connection until a Handshake packet is processed | proved |
-| 2. D3: nothing polled from an Open connection has a CONNECTION_CLOSE | open |
+| 2. D3: nothing polled from an Open connection has a CONNECTION_CLOSE; over the lives, after a close only that close (`close_last`, in `accounts_proved`) | proved |
 | 3. `received_ok` (E4), rows `mm-rec-acts`, `gate-acks-full`, `gate-walk-ends` | open, below |
 | 4. E5 (`gone_ok`): the idle and the closing deadline as functions of the logs | open |
-| `tokens_ok`'s second half goes (ruling) | open |
+| `tokens_ok`'s second half (two IDs, two tokens) goes (ruling); "no ID is given twice" (RFC 9000 §5.1) stands in its place | done |
 
 ## Piece 1
 
