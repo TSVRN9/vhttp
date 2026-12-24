@@ -265,6 +265,7 @@ pub open spec fn stream_read_of(q: SpecQuicServer, fs: Seq<SpecFrame>, x: u64) -
     let b = rfc_prefix(m, n);
     &&& n <= rfc_contiguous(m)
     &&& fin ==> fin_in(fs, x, n)
+    &&& v.v_heard(x) == b
     &&& v.conn.streams.streams is Some ==> {
         &&& x % 4 == 0 && v.h3.v_req_receiving(x) ==> v.h3.v_req_hist(x).0 == b
         &&& x % 4 == 0 && v.h3.v_req_known(x) && v.h3.v_req_state(x)->0.head ==> v.h3.v_req_hist(x).0.is_prefix_of(b)

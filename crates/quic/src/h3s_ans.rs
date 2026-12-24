@@ -15,6 +15,8 @@ use crate::conn::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::h3_server_api::{h3s_asked, h3s_held_at, h3s_held_ok};
 use crate::h3s_g1::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::h3s_heard::*;
 use crate::h3s_pend::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::h3s_tops::*;
@@ -67,7 +69,8 @@ pub open spec fn ans_one(c: SpecConn, h: SpecH3, es: Option<Streams>, bt: Seq<Sp
     &&& !h.v_closed() && !h.v_req_known(x) && fed ==> ans_done(c, es, x) && rx_of(bt, x).len() == 0
 }
 
-/// `ans_one` of every request stream, and what a GOAWAY promises of them (`tops_ok`).
+/// `ans_one` of every request stream, what a GOAWAY promises of them (`tops_ok`), and that every peer stream's `hd` is the bytes it was
+/// fed (`heard_all`).
 #[verifier::opaque]
 pub open spec fn ans_ok(
     c: SpecConn,
@@ -79,13 +82,15 @@ pub open spec fn ans_ok(
 ) -> bool {
     &&& forall|x: u64| x % 4 == 0 ==> #[trigger] ans_one(c, h, es, bt, em(x), hd(x), x)
     &&& tops_ok(h, em, hd)
+    &&& heard_all(c, es, bt, hd)
 }
 
 /// A connection step that hands over no event: every stream's count and end stay.
 #[verifier::opaque]
 pub open spec fn ans_kept(c0: SpecConn, es0: Option<Streams>, c1: SpecConn, es1: Option<Streams>) -> bool {
-    forall|x: u64| #![trigger ans_cnt(c1, es1, x)] #![trigger ans_done(c1, es1, x)]
+    &&& forall|x: u64| #![trigger ans_cnt(c1, es1, x)] #![trigger ans_done(c1, es1, x)]
         ans_cnt(c1, es1, x) == ans_cnt(c0, es0, x) && (ans_done(c0, es0, x) ==> ans_done(c1, es1, x))
+    &&& handed_kept(c0, es0, c1, es1)
 }
 
 pub proof fn lemma_ans_refl(c: SpecConn, es: Option<Streams>)
@@ -93,6 +98,7 @@ pub proof fn lemma_ans_refl(c: SpecConn, es: Option<Streams>)
         ans_kept(c, es, c, es),
 {
     reveal(ans_kept);
+    lemma_handed_same(c, es, c, es);
 }
 
 pub proof fn lemma_ans_trans(
@@ -110,6 +116,7 @@ pub proof fn lemma_ans_trans(
         ans_kept(c0, es0, c2, es2),
 {
     reveal(ans_kept);
+    lemma_handed_trans(c0, es0, c1, es1, c2, es2);
     assert forall|x: u64| #![trigger ans_cnt(c2, es2, x)] #![trigger ans_done(c2, es2, x)]
         ans_cnt(c2, es2, x) == ans_cnt(c0, es0, x) && (ans_done(c0, es0, x) ==> ans_done(c2, es2, x)) by {
         assert(ans_cnt(c1, es1, x) == ans_cnt(c0, es0, x));
@@ -135,6 +142,7 @@ pub proof fn lemma_ans_keep(
 {
     reveal(ans_kept);
     reveal(ans_ok);
+    lemma_heard_keep(c0, es0, c1, es1, bt, hd);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c1, h, es1, bt, em(x), hd(x), x) by {
         assert(ans_one(c0, h, es0, bt, em(x), hd(x), x));
         assert(ans_cnt(c1, es1, x) == ans_cnt(c0, es0, x));
@@ -152,6 +160,7 @@ pub proof fn lemma_ans_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<St
 {
     reveal(ans_kept);
     let es1 = h3s_es_next(c0, c1, es);
+    lemma_handed_step(c0, c1, h, es);
     lemma_es_step(c0, c1, h, es);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     let v0 = event_views(c0.streams.events);
@@ -195,6 +204,7 @@ pub proof fn lemma_ans_same(c0: SpecConn, c1: SpecConn, es: Option<Streams>)
         ans_kept(c0, es, c1, es),
 {
     reveal(ans_kept);
+    lemma_handed_same(c0, es, c1, es);
 }
 
 /// A stream's release.
@@ -217,6 +227,13 @@ pub proof fn lemma_ans_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option
             lemma_ended_same(s0, s1, x);
         }
     }
+    assert forall|x: u64| #[trigger] evs_of(es1, x) == evs_of(es, x) by {
+        if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
+            assert(release_step(s0, s1, id));
+            assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
+        }
+    }
+    lemma_handed_same(c0, es, c1, es1);
 }
 
 /// The poll hands the held events over: they are the batch to feed.
@@ -240,6 +257,7 @@ pub proof fn lemma_ans_poll(
     reveal(ans_ok);
     let es1 = h3s_es_next(c0, c1, es);
     let bt = event_views(c0.streams.events);
+    lemma_heard_poll(c0, c1, h, es, hd);
     assert(event_views(c1.streams.events) =~= Seq::<SpecStreamEvent>::empty());
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c1, h, es1, bt, em(x), hd(x), x) by {
         assert(ans_one(c0, h, es, Seq::empty(), em(x), hd(x), x));
@@ -267,6 +285,7 @@ pub proof fn lemma_ans_clear(
         ans_ok(c1, h, es, Seq::empty(), em, hd),
 {
     reveal(ans_ok);
+    lemma_heard_clear(c0, c1, es, hd);
     assert(event_views(c1.streams.events) =~= Seq::<SpecStreamEvent>::empty());
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c1, h, es, Seq::empty(), em(x), hd(x), x) by {
         assert(ans_one(c0, h, es, Seq::empty(), em(x), hd(x), x));
@@ -276,6 +295,7 @@ pub proof fn lemma_ans_clear(
 /// Before any stream: nothing fed, nothing written.
 pub proof fn lemma_ans_init(c: SpecConn, h: SpecH3, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>)
     requires
+        c.streams.events.len() == 0,
         h3s_tracks_none(h),
         forall|x: u64| #[trigger] em(x) == Seq::<u8>::empty(),
         forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),
@@ -287,6 +307,7 @@ pub proof fn lemma_ans_init(c: SpecConn, h: SpecH3, em: spec_fn(u64) -> Seq<u8>,
         assert(!h3s_tracks(h, x));
     }
     lemma_tops_init(h, em, hd);
+    lemma_heard_none(c, hd);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c, h, None, Seq::empty(), em(x), hd(x), x) by {
         assert(!h3s_tracks(h, x));
         assert(em(x).len() == 0 && hd(x).len() == 0);
@@ -327,6 +348,18 @@ pub proof fn lemma_ans_asked(v: SpecH3Server, es: Option<Streams>)
         assert(v.h3.v_req_known(id));
         lemma_ans_fed(v.conn, v.h3, es, v.emitted, v.heard, v.held, id);
     }
+}
+
+/// `h3s_heard_ok`, from the streams' invariant.
+pub proof fn lemma_ans_heard(v: SpecH3Server, es: Option<Streams>)
+    requires
+        h3s_link(v.conn, es),
+        ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
+    ensures
+        h3s_heard_ok(v),
+{
+    reveal(ans_ok);
+    lemma_heard_view(v, es);
 }
 
 /// What a GOAWAY promises, from the streams' invariant.
@@ -406,6 +439,23 @@ proof fn lemma_emit_grows(em: spec_fn(u64) -> Seq<u8>, o: Seq<SpecOutput>)
     }
 }
 
+/// `lemma_heard_next` for a batch.
+proof fn lemma_heard_batch(c: SpecConn, es: Option<Streams>, rest: Seq<SpecStreamEvent>, hd: spec_fn(u64) -> Seq<u8>)
+    requires
+        rest.len() > 0,
+        es is Some,
+        h3s_batch_ok(es, rest),
+        c.streams.events.len() == 0,
+        heard_all(c, es, rest, hd),
+    ensures
+        heard_all(c, es, rest.skip(1), heard_after(hd, rest[0])),
+{
+    if let Some(id) = rx_event_id(rest[0]) {
+        assert(h3s_suf_one(es->0, rest, id));
+    }
+    lemma_heard_next(c, es, rest, hd);
+}
+
 /// An event a closed h3 (or one with no state for the stream) is not given: the batch loses it, `heard` gains it.
 pub proof fn lemma_ans_skip(
     c: SpecConn,
@@ -428,6 +478,7 @@ pub proof fn lemma_ans_skip(
 {
     reveal(ans_ok);
     lemma_tops_skip(h, em, hd, rest[0]);
+    lemma_heard_batch(c, es, rest, hd);
     reveal(h3s_talked);
     let hd1 = heard_after(hd, rest[0]);
     assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
@@ -557,6 +608,7 @@ pub proof fn lemma_ans_data(
     }
     lemma_tops_data(h0, h1, em, hd, id, data, fin, o1);
     reveal(ans_ok);
+    lemma_heard_batch(c, es, rest, hd);
     reveal(h3s_talked);
     lemma_emit_grows(em, o);
 }
@@ -730,6 +782,7 @@ pub proof fn lemma_ans_reset(
     h3::api_spec::h3_codes::lemma_added_empty(o1);
     reveal(ans_ok);
     lemma_tops_reset(h0, h1, em, hd, id, code, o1);
+    lemma_heard_batch(c, es, rest, hd);
     reveal(h3s_talked);
     lemma_emit_grows(em, o);
     lemma_batch_terminal(es, rest, id);
@@ -792,6 +845,7 @@ pub proof fn lemma_ans_stop(
     h3::api_spec::h3_codes::lemma_added_empty(o1);
     reveal(ans_ok);
     lemma_tops_stop(h0, h1, em, hd, id, code, o1);
+    lemma_heard_next(c, es, rest, hd);
     reveal(h3s_talked);
     lemma_emit_grows(em, o);
     assert forall|x: u64| #![trigger ans_one(c, h1, es, rest.skip(1), em1(x), hd1(x), x)]

@@ -558,6 +558,7 @@ pub proof fn lemma_took_read(q: SpecQuicServer, fs: Seq<SpecFrame>, x: u64)
             let b = rfc_prefix(m, n);
             &&& n <= rfc_contiguous(m)
             &&& fin ==> fin_in(fs, x, n)
+            &&& v.v_heard(x) == b
             &&& v.conn.streams.streams is Some ==> {
                 &&& x % 4 == 0 && v.h3.v_req_receiving(x) ==> v.h3.v_req_hist(x).0 == b
                 &&& x % 4 == 0 && v.h3.v_req_known(x) && v.h3.v_req_state(x)->0.head ==> v.h3.v_req_hist(x).0.is_prefix_of(b)
@@ -568,6 +569,7 @@ pub proof fn lemma_took_read(q: SpecQuicServer, fs: Seq<SpecFrame>, x: u64)
     reveal(took_all);
     let c0 = choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, q.h3s.conn, fs);
     lemma_run_read(c0, q.h3s, fs, x);
+    quic::h3s_heard::lemma_run_heard(c0, q.h3s, fs, x);
 }
 
 } // verus!
