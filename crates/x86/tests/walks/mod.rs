@@ -137,6 +137,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     g[4] = var(&mut a, V_RSP);
     // a caller extends a `bool` to 32 bits (rustc's `arg_attrs_for_rust_scalar`: no other type)
     let (mut locs, mut obs, mut facts) = (vec![], vec![], vec![]);
+    let mut used = vec![];
     for (k, l) in b.locals.iter().enumerate() {
         let (z, al) = x_szal(c, l.ty).ok_or("a local's size")?;
         let mut cs = vec![Ck { n: z, k: CK::Un }];
@@ -144,6 +145,9 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
             let (mut v, mut o) = (vec![], 0);
             for bs in travel(c, l.ty).ok_or("an argument")?.ok_or("an argument in memory")? {
                 let t = var(&mut a, V_GPR + *ARGS.get(r).ok_or("an argument on the stack")?);
+                r += 1;
+                assert!(!used.contains(&t), "two arguments in one register");
+                used.push(t);
                 if matches!(x_prim(c, l.ty), Some(ctcore::syntax::IntTy::Bool)) {
                     let (l, z) = (intern(&mut a, Node::Low(4, t)), konst(&mut a, 2));
                     facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, l, z)), v: 1 });

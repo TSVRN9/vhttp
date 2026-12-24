@@ -400,8 +400,58 @@ fn at_routine(z: &Wk, p: u64) -> (r: bool) {
     false
 }
 
+/// `facts` without those that are there twice or speak of a constant: every search goes through them all.
+fn slim(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
+    requires a.wf(), facts_in(a.ns@, facts@),
+    ensures facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) ==> facts_ok(a.ns@, q, r@),
+{
+    let mut r: Vec<Fact> = Vec::new();
+    let mut i: usize = 0;
+    while i < facts.len()
+        invariant i <= facts@.len(), facts_in(a.ns@, facts@), facts_in(a.ns@, r@), forall|j: int| 0 <= j < r@.len() ==> facts@.contains(#[trigger] r@[j]),
+        decreases facts.len() - i,
+    {
+        let x = facts[i];
+        proof { assert(facts_in(a.ns@, facts@)); assert(a.has(facts@[i as int].t)); }
+        // a constant that is not what the fact says shows that no run is here
+        let mut dup = match a.ns[x.t] { Node::Const(c) => c == x.v, _ => false };
+        let mut k: usize = 0;
+        while !dup && k < r.len()
+            invariant k <= r@.len(),
+            decreases r.len() - k + if dup { 0int } else { 1int },
+        {
+            dup = r[k].t == x.t && r[k].v == x.v;
+            k += 1;
+        }
+        if !dup { r.push(x); proof { assert(facts@.contains(x)); } }
+        i += 1;
+    }
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) implies facts_ok(a.ns@, q, r@) by {
+            assert forall|j: int| 0 <= j < r@.len() implies val(a.ns@, q, (#[trigger] r@[j]).t) == r@[j].v by {
+                let n = choose|n: int| 0 <= n < facts@.len() && facts@[n] == r@[j];
+                assert(val(a.ns@, q, facts@[n].t) == facts@[n].v);
+            }
+        }
+    }
+    r
+}
+
 /// **The walk** from a node.
 pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
+    ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, m, st, h),
+    decreases fuel, 2nat,
+{
+    let ghost (a0, f0) = (*a, facts@);
+    let f1 = slim(a, facts);
+    let ghost g1 = f1@;
+    let ok = walk_on(z, f, bs, a, f1, m, st, h, fuel, lg);
+    proof { if ok { crate::ef_led::lemma_led_weaker(*z, f as nat, a0.ns@, f0, g1, m, st, h); } }
+    ok
+}
+
+fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
     ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, m, st, h),
     decreases fuel, 1nat,

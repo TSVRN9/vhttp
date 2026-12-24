@@ -124,7 +124,9 @@ fn all_functions() {
                 let Some(&i) = todo.get(k) else { return out };
                 let c = match i { At::Cut(i) => &t.t.cuts[i], At::Ret(k) => &t.t.rets[k].as_ref().unwrap().r };
                 let mut lg = Lg { left: 400, ask: true, ..log() };
+                let t1 = std::time::Instant::now();
                 let ok = x86::ef_table::walk_one(&t, c, 5_000, &mut lg);
+                if t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), 400 - lg.left, ss[at[c.f]].name); }
                 if !ok { out.push((i, lg)); }
             }
         });

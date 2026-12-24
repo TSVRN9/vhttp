@@ -20,6 +20,18 @@ const FAR: i128 = 0x8_0000_0000_0000_0000;
 
 pub const ODEPTH: u8 = 7;
 
+/// How many steps one question may take: the depth alone lets a path with many facts ask for ever.
+const WORK: u32 = 3000;
+
+/// `u <= v + k`, with a budget of its own.
+pub fn le(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (r: bool)
+    requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@),
+    ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
+{
+    let mut w: u32 = WORK;
+    le_in(a, fs, u, v, k, fuel, &mut w)
+}
+
 /// `x` and `c` for the term `x + c`; `c` is negative if its word is.
 fn plus(a: &Arena, t: usize) -> (r: Option<(usize, i128)>)
     requires a.wf(), a.has(t),
@@ -207,7 +219,7 @@ fn at_least(a: &Arena, fs: &Vec<Fact>, t: usize, d: u64) -> (r: bool)
 
 /// `u <= v + k`.
 #[verifier::spinoff_prover]
-pub fn le(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (r: bool)
+fn le_in(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, w: &mut u32) -> (r: bool)
     requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@),
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
     decreases fuel, 2nat,
@@ -219,16 +231,17 @@ pub fn le(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (
     let (lo, _) = range(a, fs, v);
     let (_, hi) = range(a, fs, u);
     if hi as i128 <= lo as i128 + k { return true; }
-    if fuel == 0 { return false; }
+    if fuel == 0 || *w == 0 { return false; }
+    *w = *w - 1;
     // what `u` is no more than
     if let Some(x) = above(a, u) {
-        if le(a, fs, x, v, k, fuel - 1) {
+        if le_in(a, fs, x, v, k, fuel - 1, w) {
             proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by { assert(le_at(a.ns@, q, x, v, k as int)); assert(val(a.ns@, q, u) <= val(a.ns@, q, x)); } }
             return true;
         }
     }
     if let Some((x, c)) = plus(a, u) {
-        if (c >= 0 || at_least(a, fs, x, (-c) as u64)) && le(a, fs, x, v, k - c, fuel - 1) {
+        if (c >= 0 || at_least(a, fs, x, (-c) as u64)) && le_in(a, fs, x, v, k - c, fuel - 1, w) {
             proof {
                 assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
                     assert(le_at(a.ns@, q, x, v, k - c));
@@ -242,7 +255,7 @@ pub fn le(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (
     }
     // what `v` is no less than
     if let Some((x, c)) = plus(a, v) {
-        if (c <= 0 || at_most(a, fs, x, u64::MAX - c as u64, 3)) && le(a, fs, u, x, k + c, fuel - 1) {
+        if (c <= 0 || at_most(a, fs, x, u64::MAX - c as u64, 3)) && le_in(a, fs, u, x, k + c, fuel - 1, w) {
             proof {
                 assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
                     assert(le_at(a.ns@, q, u, x, k + c));
@@ -254,7 +267,7 @@ pub fn le(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (
             return true;
         }
     }
-    le_sub(a, fs, u, v, k, fuel) || le_facts(a, fs, u, v, k, fuel)
+    le_sub(a, fs, u, v, k, fuel, w) || le_facts(a, fs, u, v, k, fuel, w)
 }
 
 /// `wrap(x - y)` against `x - y`.
@@ -277,7 +290,7 @@ fn is_sub(a: &Arena, t: usize, x: usize, y: usize) -> (r: bool)
 
 /// `u <= v + k` from what is known of `u - v`, or of `v - u` if `u <= v`.
 #[verifier::spinoff_prover]
-fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (r: bool)
+fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut u32) -> (r: bool)
     requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, fuel > 0,
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
     decreases fuel, 0nat,
@@ -297,7 +310,7 @@ fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (
             }
             return true;
         }
-        if k < 0 && is_sub(a, t, v, u) && -k <= u64::MAX as i128 && at_least(a, fs, t, (-k) as u64) && le(a, fs, u, v, 0, fuel - 1) {
+        if k < 0 && is_sub(a, t, v, u) && -k <= u64::MAX as i128 && at_least(a, fs, t, (-k) as u64) && le_in(a, fs, u, v, 0, fuel - 1, z) {
             proof {
                 assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
                     lemma_minus(val(a.ns@, q, v), val(a.ns@, q, u));
@@ -314,7 +327,7 @@ fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (
 
 /// `u <= v + k` through a fact `p <= w + j` where `w` is `v` or `v + c`.
 #[verifier::spinoff_prover]
-fn le_facts(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (r: bool)
+fn le_facts(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut u32) -> (r: bool)
     requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, fuel > 0,
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
     decreases fuel, 0nat,
@@ -337,7 +350,7 @@ fn le_facts(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) ->
                     match plus(a, w) { Some((x, c)) => if x == v && (c >= 0 || at_least(a, fs, x, (-c) as u64)) { Some(c) } else { None }, None => None }
                 };
                 if let Some(c) = c {
-                    if p != v && le(a, fs, u, p, k - c - j, fuel - 1) {
+                    if p != v && le_in(a, fs, u, p, k - c - j, fuel - 1, z) {
                         proof {
                             assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
                                 assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v);
