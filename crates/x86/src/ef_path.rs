@@ -69,7 +69,7 @@ pub open spec fn step_goes(w: Side, bd: Body, pe: ProjectionElem, n0: Seq<Node>,
 }
 
 /// What the relation says of the sizes.
-proof fn lemma_whole_sized(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
+pub proof fn lemma_whole_sized(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
     requires mir_ok(ns, st, b, v, p),
     ensures p.c.mem == v.mem, sized(v), firm(v.mem), seats(v.kn, v.mem, v.l),
 {
@@ -127,7 +127,7 @@ proof fn lemma_ptr_read(m: MirCrate, e: EEnv, mem: Mem, pl: Pl)
     }
 }
 
-proof fn lemma_ptr_norm(m: MirCrate, t: ctmir::mir::Ty, bs: Seq<AB>)
+pub proof fn lemma_ptr_norm(m: MirCrate, t: ctmir::mir::Ty, bs: Seq<AB>)
     requires pointee(m, t) is Some,
     ensures ctmir::sem_eff_ty::tnorm(m, t, bs) matches Ok(y) ==> (split_ptr(y) matches Ok((p, d)) && y == ptr_bs(p, d) && (d is Some <==> wide(m, t) == Some(true)) && p.addr <= u64::MAX && (d matches Some(x) ==> x.addr <= u64::MAX)),
 {
@@ -142,7 +142,7 @@ proof fn lemma_ptr_norm(m: MirCrate, t: ctmir::mir::Ty, bs: Seq<AB>)
     }
 }
 
-proof fn lemma_enc_one(p: PV)
+pub proof fn lemma_enc_one(p: PV)
     requires p.addr <= u64::MAX,
     ensures one_prov(enc_pv(p)), dec_pv(enc_pv(p)) == Some(p), enc_pv(p).len() == 8, enc_pv(p)[0] matches AB::By(_, x) && x == p.prov,
 {

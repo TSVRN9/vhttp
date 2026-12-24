@@ -95,19 +95,19 @@ pub proof fn lemma_seats_grown(kn: Known, mem: Mem, mem2: Mem, l: Lie)
 }
 
 /// `shift` of a pointer that the machine has as a word.
-proof fn lemma_shift_word(v: Vw, p: PV, d: nat, x: u64, y: u64)
-    requires seats(v.kn, v.mem, v.l), ptr_rep(v.kn, v.mem, v.l, p, x as nat), shift(v.mem, p, d as int) is Ok, y == wrap(x + wrap(d as int)),
-    ensures ptr_rep(v.kn, v.mem, v.l, shift(v.mem, p, d as int)->Ok_0, y as nat),
+proof fn lemma_shift_word(v: Vw, p: PV, d: int, x: u64, y: u64)
+    requires seats(v.kn, v.mem, v.l), ptr_rep(v.kn, v.mem, v.l, p, x as nat), shift(v.mem, p, d) is Ok, y == wrap(x + wrap(d)),
+    ensures ptr_rep(v.kn, v.mem, v.l, shift(v.mem, p, d)->Ok_0, y as nat),
 {
     hide(wrap);
     reveal(seats);
-    assert(y == wrap(x + d)) by { lemma_wrap_id(x); lemma_wraps(x as int, d as int); }
+    assert(y == wrap(x + d)) by { lemma_wrap_id(x); lemma_wraps(x as int, d); }
     if d == 0 { lemma_wrap_id(x); } else {
         let id = p.prov->Some_0->id;
         let o = v.mem.objs[id as int];
         let to = |a: nat| a + p.addr - o.addr;
-        assert forall|a: nat| x == wrap(#[trigger] to(a)) implies y == wrap(to(a) + d) by { lemma_wraps(to(a), d as int); }
-        let p2 = shift(v.mem, p, d as int)->Ok_0;
+        assert forall|a: nat| x == wrap(#[trigger] to(a)) implies y == wrap(to(a) + d) by { lemma_wraps(to(a), d); }
+        let p2 = shift(v.mem, p, d)->Ok_0;
         assert(target(v.mem, p, 0) is Some && p2.addr == p.addr + d && p2.prov == p.prov);
         if frozen(v.mem, id) {
             let a = choose|a: nat| #[trigger] v.kn.copy.contains((id, a)) && x == wrap(a + p.addr - o.addr);
@@ -126,22 +126,22 @@ proof fn lemma_shift_word(v: Vw, p: PV, d: nat, x: u64, y: u64)
 }
 
 /// `shift` on both kinds of pointer, `w` being the displacement as a machine word.
-proof fn lemma_shift(v: Vw, ns0: Seq<Node>, ns: Seq<Node>, q: Rho, k: PK, r: PK, p: PV, d: nat, w: u64)
+proof fn lemma_shift(v: Vw, ns0: Seq<Node>, ns: Seq<Node>, q: Rho, k: PK, r: PK, p: PV, d: int, w: u64)
     requires
-        pk_ok(v, ns0, q, k, p), sized(v), shift(v.mem, p, d as int) is Ok, w == wrap(d as int),
+        pk_ok(v, ns0, q, k, p), sized(v), shift(v.mem, p, d) is Ok, w == wrap(d),
         match (k, r) {
             (PK::Word(t), PK::Word(u)) => val(ns, q, u) == wrap(val(ns0, q, t) + w),
             (PK::Own { ob, off }, PK::Own { ob: o2, off: u }) => o2 == ob && val(ns, q, u) == wrap(val(ns0, q, off) + w),
             _ => false,
         },
-    ensures pk_ok(v, ns, q, r, shift(v.mem, p, d as int)->Ok_0),
+    ensures pk_ok(v, ns, q, r, shift(v.mem, p, d)->Ok_0),
 {
     hide(val);
     match k {
         PK::Word(t) => { lemma_shift_word(v, p, d, val(ns0, q, t), val(ns, q, r->Word_0)); },
         PK::Own { ob, off } => {
-            if d > 0 { assert(val(ns0, q, off) + d <= v.mem.objs[v.ob[ob as int] as int].size); }
-            assert(val(ns0, q, off) + d <= u64::MAX);
+            if d != 0 { assert(val(ns0, q, off) + d <= v.mem.objs[v.ob[ob as int] as int].size); }
+            assert(0 <= val(ns0, q, off) + d <= u64::MAX);
         },
     }
 }
@@ -162,8 +162,8 @@ pub fn moved(a: &mut Arena, k: PK, w: usize) -> (r: PK)
     requires old(a).wf(), pk_in(old(a).ns@, k), old(a).has(w),
     ensures
         final(a).wf(), ext(*old(a), *final(a)), pk_in(final(a).ns@, r),
-        forall|v: Vw, q: Rho, p: PV, d: nat| #[trigger] pk_ok(v, old(a).ns@, q, k, p) && sized(v) && (#[trigger] shift(v.mem, p, d as int)) is Ok && val(old(a).ns@, q, w) == wrap(d as int)
-            ==> pk_ok(v, final(a).ns@, q, r, shift(v.mem, p, d as int)->Ok_0),
+        forall|v: Vw, q: Rho, p: PV, d: int| #[trigger] pk_ok(v, old(a).ns@, q, k, p) && sized(v) && (#[trigger] shift(v.mem, p, d)) is Ok && val(old(a).ns@, q, w) == wrap(d)
+            ==> pk_ok(v, final(a).ns@, q, r, shift(v.mem, p, d)->Ok_0),
 {
     let ghost a0 = *a;
     let r = match k {
@@ -172,8 +172,8 @@ pub fn moved(a: &mut Arena, k: PK, w: usize) -> (r: PK)
     };
     proof {
         lemma_ext(a0, *a);
-        assert forall|v: Vw, q: Rho, p: PV, d: nat| #[trigger] pk_ok(v, a0.ns@, q, k, p) && sized(v) && (#[trigger] shift(v.mem, p, d as int)) is Ok && val(a0.ns@, q, w) == wrap(d as int)
-            implies pk_ok(v, a.ns@, q, r, shift(v.mem, p, d as int)->Ok_0) by { lemma_shift(v, a0.ns@, a.ns@, q, k, r, p, d, val(a0.ns@, q, w)); }
+        assert forall|v: Vw, q: Rho, p: PV, d: int| #[trigger] pk_ok(v, a0.ns@, q, k, p) && sized(v) && (#[trigger] shift(v.mem, p, d)) is Ok && val(a0.ns@, q, w) == wrap(d)
+            implies pk_ok(v, a.ns@, q, r, shift(v.mem, p, d)->Ok_0) by { lemma_shift(v, a0.ns@, a.ns@, q, k, r, p, d, val(a0.ns@, q, w)); }
     }
     r
 }

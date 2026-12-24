@@ -168,7 +168,20 @@ proof fn lemma_rval_env(m: MirCrate, e: EEnv, e2: EEnv, mem: Mem, rv: Rvalue, xs
 
 /// The operand of a `Transmute` that was read from a place is what a typed copy makes.
 pub open spec fn read_ok(m: MirCrate, rv: Rvalue, xs: Seq<EV>) -> bool {
-    rv matches Rvalue::Cast(CastKind::Transmute, d, _) ==> (d is Copy || d is Move) ==> xs.len() == 1 && ctmir::sem_eff_whole8::came(m, xs[0])
+    &&& rv matches Rvalue::Cast(CastKind::Transmute, d, _) ==> (d is Copy || d is Move) ==> xs.len() == 1 && ctmir::sem_eff_whole8::came(m, xs[0])
+    &&& rv matches Rvalue::BinaryOp(BinOp::Offset, d, e) ==> xs.len() == 2 && (reads(d) ==> crate::ef_off::was(m, xs[0])) && (reads(e) ==> crate::ef_off::was(m, xs[1]))
+}
+
+/// The operand's value is that of a typed copy or a constant.
+pub open spec fn reads(d: Operand) -> bool { d is Copy || d is Move || d is Constant }
+
+/// The memory that an `Offset` looks at is the one that the view is of.
+pub open spec fn looks(v: Vw, mem: Mem, rv: Rvalue) -> bool { rv matches Rvalue::BinaryOp(BinOp::Offset, _, _) ==> mem == v.mem && crate::ef_place::sized(v) && crate::ef_frame::firm(mem) }
+
+fn is_read(d: &Operand) -> (r: bool)
+    ensures r == reads(*d),
+{
+    matches!(d, Operand::Copy(_) | Operand::Move(_) | Operand::Constant(_))
 }
 
 /// The arm of `rval` for the values `vs` of the operands.
@@ -177,7 +190,7 @@ pub fn vals_rv(a: &mut Arena, c: &Dump, copies: bool, rv: &Rvalue, vs: &Vec<SV>,
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some(z) ==> (rv matches Rvalue::Cast(_, _, to) ==> to == dt) && cks_in(final(a).ns@, z@)
-            && forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, old(a).ns@, q, vs@, xs) && read_ok(*c.m, *rv, xs) ==> done(#[trigger] rval_of(*c.m, e, mem, *rv, xs, dt), v, final(a).ns@, q, z@),
+            && forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, old(a).ns@, q, vs@, xs) && read_ok(*c.m, *rv, xs) && looks(v, mem, *rv) ==> done(#[trigger] rval_of(*c.m, e, mem, *rv, xs, dt), v, final(a).ns@, q, z@),
 {
     hide(cks_ok);
     hide(cks_in);
@@ -202,7 +215,10 @@ pub fn vals_rv(a: &mut Arena, c: &Dump, copies: bool, rv: &Rvalue, vs: &Vec<SV>,
             Some(z)
         },
         Rvalue::Use(_, _) => if vs[0].ty == dt { Some(copied(&vs[0].cs)) } else { None },
-        Rvalue::BinaryOp(op, _, _) => match op { BinOp::Cmp => cmp_rv(a, c, &vs[0], &vs[1]), _ => bin_rv(a, c, op, &vs[0], &vs[1], dt) },
+        Rvalue::BinaryOp(op, d, e) => match op {
+            BinOp::Offset => if is_read(d) && is_read(e) { crate::ef_off::offset_rv(a, c, &vs[0], &vs[1], dt) } else { None },
+            BinOp::Cmp => cmp_rv(a, c, &vs[0], &vs[1]), _ => bin_rv(a, c, op, &vs[0], &vs[1], dt),
+        },
         Rvalue::CheckedBinaryOp(op, _, _) => checked_rv(a, c, op, &vs[0], &vs[1], dt),
         Rvalue::UnaryOp(op, _) => un_rv(a, c, op, &vs[0], dt),
         Rvalue::Cast(ck, d, to) => if *to == dt { cast_rv(a, c, copies && matches!(ck, CastKind::Transmute) && matches!(d, Operand::Copy(_) | Operand::Move(_)), ck, &vs[0], dt) } else { None },
@@ -230,13 +246,47 @@ proof fn lemma_was_read(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: R
     requires args(rv) matches Some(ds) && opers(m, e, bd, mem, fr, ds, ds.len()) == Ok::<Seq<EV>, Er>(xs),
     ensures read_ok(m, rv, xs),
 {
-    if let Rvalue::Cast(CastKind::Transmute, d, _) = rv {
-        let ds = args(rv)->Some_0;
-        reveal_with_fuel(opers, 2);
-        assert(ds.len() == 1 && ds[0] == d);
-        if d is Copy || d is Move {
-            let pl = place(m, e, bd, mem, fr, match d { Operand::Copy(p) => p, Operand::Move(p) => p, _ => arbitrary() })->Ok_0;
-            ctmir::sem_eff_whole8::thm_came(m, e, mem, pl);
+    hide(oper);
+    hide(opers);
+    hide(crate::ef_off::was);
+    hide(ctmir::sem_eff_whole8::came);
+    match rv {
+        Rvalue::BinaryOp(BinOp::Offset, d, o) => { lemma_was_two(m, e, bd, mem, fr, d, o); },
+        Rvalue::Cast(CastKind::Transmute, d, _) => { lemma_was_one(m, e, bd, mem, fr, d); },
+        _ => {},
+    }
+}
+
+proof fn lemma_was_one(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, d: Operand)
+    ensures opers(m, e, bd, mem, fr, seq![d], 1) matches Ok(xs) ==> (d is Copy || d is Move) ==> xs.len() == 1 && ctmir::sem_eff_whole8::came(m, xs[0]),
+{
+    hide(place);
+    lemma_opers_two(m, e, bd, mem, fr, d, d);
+    match d {
+        Operand::Copy(p) | Operand::Move(p) => { if let Ok(pl) = place(m, e, bd, mem, fr, p) { ctmir::sem_eff_whole8::thm_came(m, e, mem, pl); } },
+        _ => {},
+    }
+}
+
+proof fn lemma_was_two(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, d: Operand, o: Operand)
+    ensures opers(m, e, bd, mem, fr, seq![d, o], 2) matches Ok(xs) ==> xs.len() == 2 && (reads(d) ==> crate::ef_off::was(m, xs[0])) && (reads(o) ==> crate::ef_off::was(m, xs[1])),
+{
+    hide(oper);
+    hide(opers);
+    hide(crate::ef_off::was);
+    lemma_opers_two(m, e, bd, mem, fr, d, o);
+    lemma_oper_was(m, e, bd, mem, fr, d);
+    lemma_oper_was(m, e, bd, mem, fr, o);
+}
+
+proof fn lemma_oper_was(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, d: Operand)
+    ensures oper(m, e, bd, mem, fr, d) matches Ok(x) ==> reads(d) ==> crate::ef_off::was(m, x),
+{
+    hide(place);
+    if oper(m, e, bd, mem, fr, d) is Ok {
+        match d {
+            Operand::Copy(p) | Operand::Move(p) => { ctmir::sem_eff_whole8::thm_came(m, e, mem, place(m, e, bd, mem, fr, p)->Ok_0); },
+            _ => {},
         }
     }
 }
@@ -246,7 +296,7 @@ pub proof fn thm_rval_vals(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>,
     requires
         args(rv) matches Some(ds) && opers_goes(w, bd, ds, ds.len(), n0, f0, st, a1.ns@, f1, svs), ext(a1, a2), st_in(a1.ns@, st), facts_in(a1.ns@, f1),
         rv matches Rvalue::Cast(_, _, to) ==> to == dt,
-        forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, a1.ns@, q, svs, xs) && read_ok(w.m, rv, xs) ==> done(#[trigger] rval_of(w.m, e, mem, rv, xs, dt), v, a2.ns@, q, cs),
+        forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, a1.ns@, q, svs, xs) && read_ok(w.m, rv, xs) && looks(v, mem, rv) ==> done(#[trigger] rval_of(w.m, e, mem, rv, xs, dt), v, a2.ns@, q, cs),
     ensures rval_goes(w, bd, rv, dt, n0, f0, st, a2.ns@, f1, cs),
 {
     hide(mir_ok);
@@ -270,6 +320,7 @@ pub proof fn thm_rval_vals(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>,
             crate::ef_take::lemma_under_env(w, ch1);
             assert(opers(w.m, e1, bd, mem, fr, ds, ds.len()) == u);
             lemma_was_read(w.m, e1, bd, mem, fr, rv, xs);
+            crate::ef_path::lemma_whole_sized(n1, st, b, v, Pt { ch: ch1, ..p });
             assert(done(rval_of(w.m, e1, mem, rv, xs, dt), v, n2, b.q, cs));
             lemma_mir_ext(a1, a2, st, b, v, Pt { ch: ch1, ..p });
         }

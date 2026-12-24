@@ -195,7 +195,7 @@ pub proof fn lemma_st_ext(a: Arena, b: Arena, x: crate::ef_state::Cx, q: Rho, st
     }
 }
 
-proof fn lemma_pk_ext(a: Arena, b: Arena, v: Vw, q: Rho, k: PK, p: ctmir::sem_eff::PV)
+pub proof fn lemma_pk_ext(a: Arena, b: Arena, v: Vw, q: Rho, k: PK, p: ctmir::sem_eff::PV)
     requires ext(a, b), pk_in(a.ns@, k),
     ensures pk_in(b.ns@, k), pk_ok(v, b.ns@, q, k, p) == pk_ok(v, a.ns@, q, k, p),
 {

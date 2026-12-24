@@ -55,7 +55,7 @@ pub proof fn lemma_any_env(m: MirCrate, e: EEnv, u: EEnv, b: Body, mem: Mem, fr:
 }
 
 /// A shifted address is still one of 64 bits.
-proof fn lemma_shift_fits(mem: Mem, p: PV, d: int)
+pub proof fn lemma_shift_fits(mem: Mem, p: PV, d: int)
     requires firm(mem), p.addr <= u64::MAX,
     ensures match shift(mem, p, d) { Ok(r) => r.addr <= u64::MAX, Err(r) => r is Ub },
 {
