@@ -71,7 +71,9 @@ pub open spec fn ack_tells(p: SpecOutPacket, k: PacketKind, r: RecvPns) -> bool 
 
 /// What sending the packets `s` does to space `k`'s receive state, `r0` before and `r1` after: nothing, or they carry
 /// an ACK of all it had not reported. So no owed ACK is forgotten without being sent (then `acks_later` bounds its
-/// delay). A packet of nothing but an ACK needs an ack-eliciting packet received since the last ACK, and leaves none.
+/// delay). A packet of nothing but an ACK needs an ack-eliciting packet received since the last ACK, and leaves none, so
+/// `s` has one at most, and the next needs another such packet. That receiving one is what owes the ACK is not said here
+/// (dq-ack-due).
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
 //# Since packets containing only ACK frames are not congestion
 //# controlled, an endpoint MUST NOT send more than one such packet in
@@ -89,6 +91,9 @@ pub open spec fn acks_told(r0: RecvPns, r1: RecvPns, k: PacketKind, s: Seq<SpecO
         &&& exists|i: int| 0 <= i < s.len() && ack_tells(#[trigger] s[i], k, r0)
     }
     &&& forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == k && only_acks(s[i]) ==> r0.ack_only_allowed_spec()
+        && !r1.ack_only_allowed_spec()
+    &&& forall|i: int, j: int| 0 <= i < j < s.len() && (#[trigger] s[i]).kind == k && (#[trigger] s[j]).kind == k && only_acks(s[i])
+        ==> !only_acks(s[j])
 }
 
 /// Packets none of which is a lone ACK of `k`, and a receive state left alone.
@@ -120,11 +125,21 @@ pub proof fn lemma_told_push(r0: RecvPns, rc: RecvPns, r1: RecvPns, k: PacketKin
     } else if r1 != r0 {
         assert(ack_tells(t[s.len() as int], k, r0));
     }
-    assert forall|i: int| 0 <= i < t.len() && (#[trigger] t[i]).kind == k && only_acks(t[i]) implies r0.ack_only_allowed_spec() by {
+    assert forall|i: int| 0 <= i < t.len() && (#[trigger] t[i]).kind == k && only_acks(t[i]) implies r0.ack_only_allowed_spec()
+        && !r1.ack_only_allowed_spec() by {
         if i < s.len() {
             assert(t[i] == s[i]);
         } else {
             assert(one[0].kind == k && only_acks(one[0]));
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < t.len() && (#[trigger] t[i]).kind == k && (#[trigger] t[j]).kind == k && only_acks(t[i])
+        implies !only_acks(t[j]) by {
+        assert(t[i] == s[i]);
+        if j < s.len() {
+            assert(t[j] == s[j]);
+        } else {
+            assert(one[0].kind == k && !rc.ack_only_allowed_spec());
         }
     }
 }
@@ -133,7 +148,7 @@ pub proof fn lemma_told_push(r0: RecvPns, rc: RecvPns, r1: RecvPns, k: PacketKin
 pub proof fn lemma_told_one(r0: RecvPns, r1: RecvPns, k: PacketKind, p: SpecOutPacket)
     requires
         r1 == r0 || (!r1.ack_only_allowed_spec() && r1.unreported() == Set::<u64>::empty() && ack_tells(p, k, r0)),
-        p.kind == k && only_acks(p) ==> r0.ack_only_allowed_spec(),
+        p.kind == k && only_acks(p) ==> r0.ack_only_allowed_spec() && !r1.ack_only_allowed_spec(),
     ensures
         acks_told(r0, r1, k, seq![p]),
 {
@@ -155,8 +170,13 @@ pub proof fn lemma_told_padded(r0: RecvPns, r1: RecvPns, k: PacketKind, s: Seq<S
         let i = choose|i: int| 0 <= i < s.len() && ack_tells(#[trigger] s[i], k, r0);
         assert(ack_tells(t[i], k, r0));
     }
-    assert forall|i: int| 0 <= i < t.len() && (#[trigger] t[i]).kind == k && only_acks(t[i]) implies r0.ack_only_allowed_spec() by {
+    assert forall|i: int| 0 <= i < t.len() && (#[trigger] t[i]).kind == k && only_acks(t[i]) implies r0.ack_only_allowed_spec()
+        && !r1.ack_only_allowed_spec() by {
         assert(s[i].kind == k && only_acks(s[i]));
+    }
+    assert forall|i: int, j: int| 0 <= i < j < t.len() && (#[trigger] t[i]).kind == k && (#[trigger] t[j]).kind == k && only_acks(t[i])
+        implies !only_acks(t[j]) by {
+        assert(s[i].kind == k && only_acks(s[i]) && s[j].kind == k);
     }
 }
 
