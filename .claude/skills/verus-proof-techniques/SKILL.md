@@ -183,6 +183,17 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     for one missing fact (the instances of a `forall` in its requires): cut with `assume(false)` before every exit, and the error names it.
 68. **Forward the run's statement closed.** `shell::lifted::lemma_lift_now`, two lemma calls with `server_ok_run` open in its requires: cheap on seeds 0 to 3, over 12M on seed 4. One lemma that hands over the two
     facts needed (`lemma_lives_at`) and one `hide(server_ok_run)` in each: under 0.8M on five seeds.
+69. **A history written out as `seq![..]` costs again in every lemma that says it.** When: a witness lemma takes the history's parameters and calls it `h`. Move: make the history opaque, one lemma that
+    says each event (`critic::retry_run::lemma_retry_events`), and let every other lemma take any `h` with the events it needs. `lemma_master_good_retry` and `lemma_id_now` ran out (150%); the module is under 50%
+    (dev, seed 0), 17% without the lemma that opens Appendix A.2's Initial.
+70. **A conjunction of negated predicates that two lemmas hand over: one opaque name.** `critic::get::whole::lemma_stray` 150% with `!opens_conn && !names_none && .. is None` passed as three facts, its callees split
+    already; under 12% with the opaque `asks_nothing` (dev, seed 0).
+
+71. **A lemma that carries a predicate from one record to another with the same fields: the fold's equality in a query of its own.** `shell::sealed::lemma_sealed_life` 150% while it proved
+    `forall|k, g| keys_of(.., m, ..) == keys_of(.., l, ..)` inline, under 19% with that `forall` in `lemma_keys_life` and `hide(keys_of)` in the parent (dev, seed 0). And a lemma that opened a
+    step's `choose` and used what it gave (`quictls::qs_sealed::lemma_tx_sealed_of`) ran out at 262%, under 28% with the opening in `lemma_tx_parts`; part of that was a missing fact (move 39).
+72. **A statement over a run that reads a history: induct at the last history, not at each view's.** The relation at view `k` is then said of the final `h`, and nothing has to be carried from one
+    history to a longer one; what is known of the view's own history is moved once, where a unit uses it (`shell::sealed::lemma_unit_sealed`, `lemma_told_idle`). One try, most dear lemma 19% (dev, seed 0).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
@@ -193,11 +204,12 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 - What `dev.sh` lists as NOT RECHECKED it means: a witness built on `RecvPns::new` (`api::conn::sat_ConnApi_open`) failed on every seed, an hour into the seed gate. Run those users before it. A failed seed 0
   also makes every other seed a whole Verus run.
 - Always measure the parent and every new helper. A split that moves cost into a helper only relocates it.
+- `dev.sh`'s share of the limit is too low for a fn whose crate has many fuel ids: `critic::busy::lemma_pings_are_no_progress_rejects` was 55% there and 118% in quick.sh. Many modules in one dev run err the other way.
 - Check the exit code, never the output tail.
 - `scripts/dev.sh` says which users of a changed contract it did not recheck; read that line. An `ensures` threaded through a crate also needs the trait impl's `lemma_wf` (`quictls/qsg`), and a lemma another module calls. A fn whose contract did not change can still cross the cap when its module's specs grow (`ping_start`: 131% to 76% with `spinoff_prover`).
 - A module run alone takes 3 to 4.4 GB (quic, quictls, shell): three at once on 16 GB, no more.
 - A Verus run sees `#[cfg(verus_keep_ghost)]` items always: an import that lacks it fails in the plain build only. Run `cargo build` too.
-- One quick.sh at a time in a tree: a second one overwrites the first's result file, and both then read as failed.
+- One quick.sh at a time in a tree: a second one overwrites the first's result file, and both then read as failed. And no edit while it runs: it reads the sources again for its later builds.
 
 - A seed run can fail with no Verus error: a fn between 8M and the hard limit verifies and is still over the cap. The gate's tail may cut the names off; `python3 -I tools/rlseeds.py <crate> --pin tools/verus-pin.txt --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/<crate>/seed-{0,1,2,3,4}.json` prints them, and the first seeds' files can be read while the rest still run.
 

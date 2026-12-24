@@ -17,6 +17,8 @@ Each clause of `master::accounts` that waited for an ensures of quic: proved the
 - quictls: `taken_same` ties the record of an ended connection to its log one way: a number recorded is in the log. So `drawn::first_held`, read from the log alone, gives `first_used`.
 - shell: `theorem::holds_id` is every ID a connection has, the first included, and `unissued` says that no connection has it. `ids_own` (no two have one) comes of the route table
   (`units_g::routes::lemma_ids_own`), and `firsts.rs` puts every ID that `in_use` or `names_first` counts among them.
+- cl-witness gave `retry_first` a second half, `retry_apart`: the ID a Retry gives names no connection. `retry_sent` says now that no connection has it (it is looked up in the table, `lemma_unrouted`), and
+  `lifted::lemma_lift_apart_id` carries that to the lives. The packet's bytes give one ID (`lemma_retry_one`), given that an ID has at most 20 bytes (RFC 9000 §17.2), which `retry_apart` says now.
 
 ## Decisions
 
@@ -28,7 +30,8 @@ Each clause of `master::accounts` that waited for an ensures of quic: proved the
   leaves, which is due at once (`ack_deadline`): each is as if lost on the way, and the client sends its content again. Either way the client retransmits; ours breaks no MUST. Once the ACK is out, the lowest
   range goes and the minimum rises, as §12.3 and §13.2.3 have it. An earlier note here had it that ours was to change; the MUST decided it.
 - **The drop is said by its reason, not as a loss**: `full_record` names 32 runs opened, and the ack-eliciting packet of the lowest that no ACK frame sent has. It is read after the packets that came before in the
-  same datagram too, as they can fill the record. `critic/acks.rs::lemma_acked_record_drops_rejects` refuses the drop once everything is acknowledged.
+  same datagram too, as they can fill the record; one behind it in the datagram excuses nothing (`opened_before`, `lemma_filled_behind_drops_rejects`). `critic/acks.rs::lemma_acked_record_drops_rejects`
+  refuses the drop once everything is acknowledged.
 - ngtcp2's source was not at hand.
 
 ## Left

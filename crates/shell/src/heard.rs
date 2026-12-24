@@ -111,7 +111,7 @@ pub open spec fn rx_acts(xs: Seq<Act>, at: int) -> bool {
 pub open spec fn since_ok(h: Seq<Ev>, a: Seq<Act>, i: int, at: int, seen: nat) -> bool {
     &&& 0 <= at < h.len() && h[at] is Recv
     &&& seen <= i
-    &&& forall|k: int| seen <= k < i ==> ((#[trigger] a[k]) matches Act::Opened { at: b, .. } ==> b == at)
+    &&& forall|k: int| seen <= k < i ==> !((#[trigger] a[k]) is Tick) && (a[k] matches Act::Opened { at: b, .. } ==> b == at)
 }
 
 /// The datagrams and draws the acts name are in the history.
@@ -139,7 +139,7 @@ pub open spec fn taken_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     &&& 0 <= at < h.len() && h[at] is Recv
     &&& packet_at(ev_data(h[at]), off)
     &&& seen <= a.len()
-    &&& forall|i: int| seen <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at)
+    &&& forall|i: int| seen <= i < a.len() ==> !((#[trigger] a[i]) is Tick) && (a[i] matches Act::Opened { at: b, .. } ==> b == at)
     &&& !discarded(h, cfg, l, a.take(seen as int), p.kind)
     &&& !was_opened(a, p.kind, p.pn)
     &&& p.kind is OneRtt ==> hs_complete(h, cfg, l, a) && {
@@ -176,6 +176,12 @@ pub open spec fn refused_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     >((code, p))
 }
 
+proof fn lemma_taken_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    ensures
+        taken_ok(h, cfg, l, a, at, off, gen, seen, p) == (taken_heard(h, cfg, l, a, at, off, gen, seen, p) && taken_rest(h, l, a, at, gen, p)),
+{
+}
+
 /// With what is left, that is the master theorem's clause, and nothing else is missing from it.
 pub proof fn lemma_heard_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain, code: u64)
     ensures
@@ -189,6 +195,7 @@ pub proof fn lemma_heard_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
             p,
         )),
 {
+    lemma_taken_rest(h, cfg, l, a, at, off, gen, seen, p);
 }
 
 /// Every packet and every call of TLS of life `l` is as the RFC allows after the acts before it, but for `taken_rest` and 1-RTT's

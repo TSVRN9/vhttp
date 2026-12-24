@@ -257,6 +257,17 @@ pub proof fn lemma_id_issued_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     assert(our_id(h, a, 0, a[i]->Sent_ps[j].scid));
 }
 
+/// MM-99 (fixed): number 0 is issued again in the very datagram whose Handshake packet carries it first (0.5-RTT data): `our_id` looks at
+/// the datagrams before. Our transport parameters name it too.
+pub proof fn lemma_id_zero_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, seq: u64,
+    retire_prior_to: u64, cid: Seq<u8>, reset_token: Seq<u8>)
+    requires
+        quic::tp::rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_source_connection_id == Some(cid),
+    ensures
+        !frame_ok(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token }),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
 //# An endpoint SHOULD limit the rate at which it generates packets in
 //# the closing state.

@@ -40,6 +40,7 @@ pub mod numbers;
 pub mod shut;
 pub mod master_proof;
 pub mod phases;
+pub mod sealed;
 mod rfc9110;
 pub mod reads;
 pub mod requests;
@@ -63,6 +64,7 @@ pub mod drawn;
 pub mod exact;
 pub mod draws;
 pub mod recovered;
+pub mod ran;
 pub mod recs;
 pub mod wrote;
 

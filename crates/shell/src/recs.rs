@@ -306,14 +306,15 @@ proof fn lemma_tied_more(xs: Seq<(PacketKind, SpecRecord)>, ys: Seq<(PacketKind,
 }
 
 /// `rec_told` with a close more, which is in no history.
-pub proof fn lemma_told_close(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, n: int, at: int, ps: Seq<SpecOutPacket>)
+pub proof fn lemma_told_close(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, n: int, at: int, ps: Seq<SpecOutPacket>,
+    gens: Seq<nat>)
     requires
         rec_told(h, a, r, m, n),
         all_close(ps),
     ensures
-        rec_told(h, a.push(Act::Sent { at, ps, gens: Seq::empty() }), r, m, n),
+        rec_told(h, a.push(Act::Sent { at, ps, gens }), r, m, n),
 {
-    let b = a.push(Act::Sent { at, ps, gens: Seq::empty() });
+    let b = a.push(Act::Sent { at, ps, gens });
     assert(b.take(n) =~= a.take(n));
     reveal(closes_from);
     assert forall|i: int| n <= i < b.len() implies (#[trigger] b[i] matches Act::Sent { ps, .. } ==> all_close(ps)) by {
@@ -324,7 +325,8 @@ pub proof fn lemma_told_close(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, 
 }
 
 /// `rec_told` with a datagram more, sent on `path`, whose packets in flight the history went on by.
-pub proof fn lemma_told_sent_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, r2: LdRun, addrs: Map<PathId, Addr>, t: u64, at: int, path: PathId, ps: Seq<SpecOutPacket>)
+pub proof fn lemma_told_sent_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, r2: LdRun, addrs: Map<PathId, Addr>, t: u64, at: int, path: PathId, ps: Seq<SpecOutPacket>,
+    gens: Seq<nat>)
     requires
         rec_told(h, a, r, addrs, a.len() as int),
         ld_ok(r2),
@@ -334,11 +336,11 @@ pub proof fn lemma_told_sent_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, r2: LdRun, a
         ev_now(h[at]) == t,
     ensures
         ({
-            let b = a.push(Act::Sent { at, ps, gens: Seq::empty() });
+            let b = a.push(Act::Sent { at, ps, gens });
             rec_told(h, b, r2, addrs, b.len() as int)
         }),
 {
-    let b = a.push(Act::Sent { at, ps, gens: Seq::empty() });
+    let b = a.push(Act::Sent { at, ps, gens });
     assert(b.drop_last() =~= a);
     assert(a.take(a.len() as int) =~= a);
     assert(b.take(b.len() as int) =~= b);
@@ -350,7 +352,8 @@ pub proof fn lemma_told_sent_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, r2: LdRun, a
 
 /// One `transmit` that gave the datagram `h[at]`.
 #[verifier::spinoff_prover]
-proof fn lemma_rec_one(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, addrs: Map<PathId, Addr>, t: u64, at: int, path: PathId, out: Seq<u8>)
+proof fn lemma_rec_one(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, addrs: Map<PathId, Addr>, t: u64, at: int, path: PathId, out: Seq<u8>,
+    gens: Seq<nat>)
     requires
         conn_rec(h, a, p.h3s.conn, addrs, t),
         acts_rec(h, a),
@@ -359,8 +362,8 @@ proof fn lemma_rec_one(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicSe
         ev_peer(h[at]) == addrs[path],
         ev_now(h[at]) == t,
     ensures
-        conn_rec(h, a.push(Act::Sent { at, ps: last_dgram(q).packets, gens: Seq::empty() }), q.h3s.conn, addrs, t),
-        acts_rec(h, a.push(Act::Sent { at, ps: last_dgram(q).packets, gens: Seq::empty() })),
+        conn_rec(h, a.push(Act::Sent { at, ps: last_dgram(q).packets, gens }), q.h3s.conn, addrs, t),
+        acts_rec(h, a.push(Act::Sent { at, ps: last_dgram(q).packets, gens })),
 {
     reveal(conn_rec);
     reveal(acts_rec);
@@ -368,9 +371,9 @@ proof fn lemma_rec_one(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicSe
     lemma_rec_transmit(p, t, q, Some(path), out);
     if quic::conn::only_close(last_dgram(q)) && !(q.h3s.conn.v_phase_spec() is Open) {
         let (r, m, n) = choose|r: LdRun, m: Map<PathId, Addr>, n: int| #[trigger] rec_told(h, a, r, m, n);
-        lemma_told_close(h, a, r, m, n, at, ps);
+        lemma_told_close(h, a, r, m, n, at, ps, gens);
     } else {
-        lemma_told_sent_one(h, a, p.h3s.conn.ld, q.h3s.conn.ld, addrs, t, at, path, ps);
+        lemma_told_sent_one(h, a, p.h3s.conn.ld, q.h3s.conn.ld, addrs, t, at, path, ps, gens);
     }
 }
 
@@ -388,7 +391,8 @@ proof fn lemma_rec_none(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicS
 
 /// The transmits of a unit, `n` of them done.
 #[verifier::spinoff_prover]
-pub proof fn lemma_rec_chain(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, i: int)
+pub proof fn lemma_rec_chain(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>,
+    gs: Seq<Seq<nat>>, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         old.hist.is_prefix_of(new.hist),
@@ -397,7 +401,7 @@ pub proof fn lemma_rec_chain(old: SpecServer, c: ConnId, now: u64, new: SpecServ
         0 <= i <= new.hist.len() - old.hist.len(),
     ensures
         ({
-            let b = a + sent_acts(old.hist.len() as int, old.slots[c].q, chain[i], i);
+            let b = a + sent_acts(old.hist.len() as int, old.slots[c].q, chain[i], i, gs);
             conn_rec(new.hist, b, chain[i].h3s.conn, old.slots[c].addrs, now) && acts_rec(new.hist, b)
         }),
         chain[i].h3s.conn.v_out_log().len() == old.slots[c].q.h3s.conn.v_out_log().len() + i,
@@ -405,23 +409,23 @@ pub proof fn lemma_rec_chain(old: SpecServer, c: ConnId, now: u64, new: SpecServ
 {
     let (n, q0) = (old.hist.len() as int, old.slots[c].q);
     if i == 0 {
-        assert(a + sent_acts(n, q0, chain[0], 0) =~= a);
+        assert(a + sent_acts(n, q0, chain[0], 0, gs) =~= a);
     } else {
         let k = i - 1;
-        lemma_rec_chain(old, c, now, new, chain, paths, a, k);
+        lemma_rec_chain(old, c, now, new, chain, paths, a, gs, k);
         assert(sent_at(new.hist, n, old.slots[c], now, paths, chain, k));
         let e = new.hist[n + k];
         let (p, q) = (chain[k], chain[i]);
         lemma_sent_transmit(p, now, q, Some(paths[k]), ev_data(e));
-        let b = a + sent_acts(n, q0, p, k);
-        lemma_rec_one(new.hist, b, p, q, old.slots[c].addrs, now, n + k, paths[k], ev_data(e));
-        assert(b.push(Act::Sent { at: n + k, ps: last_dgram(q).packets, gens: Seq::empty() }) =~= a + sent_acts(n, q0, q, i));
+        let b = a + sent_acts(n, q0, p, k, gs);
+        lemma_rec_one(new.hist, b, p, q, old.slots[c].addrs, now, n + k, paths[k], ev_data(e), gs[k]);
+        assert(b.push(Act::Sent { at: n + k, ps: last_dgram(q).packets, gens: gs[k] }) =~= a + sent_acts(n, q0, q, i, gs));
     }
 }
 
 /// A transmit unit, on the life it sends for.
 #[verifier::spinoff_prover]
-proof fn lemma_rec_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, a: Seq<Act>)
+proof fn lemma_rec_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, a: Seq<Act>, gs: Seq<Seq<nat>>)
     requires
         sent_ok(old, c, now, new),
         old.hist.is_prefix_of(new.hist),
@@ -429,19 +433,19 @@ proof fn lemma_rec_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, a
         acts_rec(new.hist, a),
     ensures
         ({
-            let b = a + sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len());
+            let b = a + sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), gs);
             conn_rec(new.hist, b, new.slots[c].q.h3s.conn, new.slots[c].addrs, now) && acts_rec(new.hist, b)
         }),
 {
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
     let k = new.hist.len() - old.hist.len();
-    lemma_rec_chain(old, c, now, new, chain, paths, a, k);
+    lemma_rec_chain(old, c, now, new, chain, paths, a, gs, k);
     let (q0, p, q) = (old.slots[c].q, chain[k], chain[k + 1]);
     assert(q == new.slots[c].q);
     if q != p {
         lemma_sent_transmit(p, now, q, None, Seq::empty());
-        lemma_rec_none(new.hist, a + sent_acts(old.hist.len() as int, q0, p, k), p, q, old.slots[c].addrs, now, Seq::empty());
-        assert(sent_acts(old.hist.len() as int, q0, p, k) =~= sent_acts(old.hist.len() as int, q0, q, k)) by {
+        lemma_rec_none(new.hist, a + sent_acts(old.hist.len() as int, q0, p, k, gs), p, q, old.slots[c].addrs, now, Seq::empty());
+        assert(sent_acts(old.hist.len() as int, q0, p, k, gs) =~= sent_acts(old.hist.len() as int, q0, q, k, gs)) by {
             assert(p.h3s.conn.v_out_log() == q.h3s.conn.v_out_log());
         }
     }
@@ -718,7 +722,7 @@ proof fn lemma_sent_recs(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
         old.hist.is_prefix_of(new.hist),
         sends_told(old, w),
         recs_told(old, w),
-        acts_sent(old, slot, new, w, w2),
+        acts_sent(old, slot, now, new, w, w2),
     ensures
         recs_told(new, w2),
 {
@@ -741,7 +745,7 @@ proof fn lemma_sent_recs(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
         lemma_conn_rec_on(old.hist, new.hist, a, a, old.slots[c].q, old.slots[c].q, old.slots[c].addrs, old.slots[c].addrs, now, now);
     }
     assert(w.who.contains_key(slot));
-    lemma_rec_sent(old, slot, now, new, w.ls[k].acts);
+    lemma_rec_sent(old, slot, now, new, w.ls[k].acts, crate::sealed::unit_gens(old, slot, now, new));
     assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies conn_rec(
         new.hist,
         w2.ls[w2.who[c]].acts,
@@ -774,7 +778,7 @@ pub proof fn lemma_unit_recs(old: SpecServer, u: Unit, new: SpecServer, w: World
         carried(w, w2),
         sends_new(old, new, w, w2),
         u is Transmit || logs_same(old, new),
-        u matches Unit::Transmit { slot, .. } ==> acts_sent(old, slot, new, w, w2),
+        u matches Unit::Transmit { slot, now } ==> acts_sent(old, slot, now, new, w, w2),
     ensures
         recs_told(new, w2),
 {

@@ -75,6 +75,8 @@ pub struct Run {
     pub d4: Seq<u8>,
     /// The history only up to the last clock read, before which the server sleeps.
     pub short: bool,
+    /// The client falls silent once it has its page: the state goes by the idle timeout, before a stray byte comes.
+    pub idle: bool,
 }
 
 /// The acknowledgment of packet `n` alone, at once.
@@ -182,6 +184,11 @@ pub open spec fn plain(q: SpecOutPacket) -> SpecPlain {
     SpecPlain { kind: q.kind, dcid: q.dcid, scid: q.scid, token: Seq::empty(), pn: q.pn, frames: q.frames }
 }
 
+/// One byte: no packet, and too short to owe a Stateless Reset (RFC 9000 §10.3).
+pub open spec fn stray() -> Seq<u8> {
+    seq![0x40u8]
+}
+
 /// Event `i` of the history.
 pub open spec fn event(r: Run, i: int) -> Ev {
     if i == 0 {
@@ -215,7 +222,7 @@ pub open spec fn event(r: Run, i: int) -> Ev {
     } else if i == 14 {
         Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool4) }
     } else {
-        Ev::Recv { now: r.t4, from: r.from, bytes: r.d4 }
+        Ev::Recv { now: r.t4, from: r.from, bytes: if r.idle { stray() } else { r.d4 } }
     }
 }
 
@@ -230,6 +237,11 @@ pub open spec fn cut(r: Run) -> Run {
 
 /// The history has what the first `n` acts are about.
 pub open spec fn within(r: Run, n: nat) -> bool {
+    inside(r, n) && (r.idle ==> n <= 16)
+}
+
+/// The same, the end by the idle timeout included.
+pub open spec fn inside(r: Run, n: nat) -> bool {
     n <= 17 && (r.short ==> n <= 15)
 }
 
@@ -280,6 +292,8 @@ pub open spec fn act(r: Run, i: int) -> Act {
         Act::Counted { k: PacketKind::OneRtt, pn: 0, grow: false }
     } else if i == 15 {
         Act::Tick { at: 13 }
+    } else if r.idle {
+        Act::Gone { at: 15 }
     } else {
         Act::Opened { at: 15, off: 0, gen: 0, seen: 16, p: plain(c_close(r)) }
     }

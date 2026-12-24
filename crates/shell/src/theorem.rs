@@ -353,7 +353,7 @@ pub open spec fn retry_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     let e = (retry_stamp(now) + retry_ttl_us()) as u64;
     &&& units_frame(old, new, None) && new.slots == old.slots
     &&& unissued(old, dcid)
-    &&& retry_scid(rnd) != dcid && find_key(old.route.cids, retry_scid(rnd)) is None
+    &&& retry_scid(rnd) != dcid && find_key(old.route.cids, retry_scid(rnd)) is None && unissued(old, retry_scid(rnd))
     &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
     &&& new.hist.last() matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == rfc_retry_packet(
         scid,

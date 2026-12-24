@@ -7,6 +7,8 @@ use vstd::prelude::*;
 use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::{initial_of, rfc_retry_packet};
+#[cfg(verus_keep_ghost)]
 use quic::header::rfc_header;
 use quic::header::SpecHeader;
 #[cfg(verus_keep_ghost)]
@@ -77,6 +79,70 @@ pub proof fn lemma_first_shared_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     assert(in_use(h, cfg, ls[j], ls[j].acts, c));
     assert(in_use(h, cfg, ls[k], ls[k].acts, c));
     assert(!ids_apart(h, cfg, ls[j], ls[k]));
+}
+
+/// MM-96 (fixed): a server answers one datagram with a Stateless Reset, and gives the draw it took the bits from to TLS as well: the
+/// ServerHello's random is then in the reset, on another path, for anyone who watches both.
+pub proof fn lemma_reset_shows_a_tls_draw_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, q: int, j: int, i: int)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        reset_drew(h, cfg, at, q),
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Tls { rand, .. } && rand == q,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(ls[j].acts[i] is Tls);
+}
+
+/// MM-98 (fixed): a Retry gives its client an ID of an earlier draw: one that another Retry gave, or a connection. Two clients then come
+/// back to one ID, and the second is taken for the first.
+pub proof fn lemma_retry_of_an_old_draw_rejects(h: Seq<Ev>, cfg: SpecConfig, at: int, c: Seq<u8>, t: Seq<u8>)
+    requires
+        ev_data(h[at]) == rfc_retry_packet(initial_of(ev_data(h[at - 1]))->Some_0.1, c, t, dcid_retried(h, at)),
+        c.len() == 8,
+        !drawn_now(h, at, Use::Id, c),
+    ensures
+        !retry_made(h, cfg, at),
+{
+    let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
+    assert forall|d: Seq<u8>, u: Seq<u8>| d.len() == 8 && ev_data(h[at]) == #[trigger] rfc_retry_packet(scid, d, u, dcid) implies d == c by {
+        lemma_retry_gives(scid, c, t, d, u, dcid);
+    }
+}
+
+/// A Retry packet gives one connection ID.
+proof fn lemma_retry_gives(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: Seq<u8>, od: Seq<u8>)
+    requires
+        c.len() == d.len(),
+        rfc_retry_packet(scid, c, t, od) == rfc_retry_packet(scid, d, u, od),
+    ensures
+        c == d,
+{
+    let n = 7 + scid.len() as int;
+    assert(rfc_retry_packet(scid, c, t, od).subrange(n, n + c.len()) =~= c);
+    assert(rfc_retry_packet(scid, d, u, od).subrange(n, n + d.len()) =~= d);
+}
+
+/// Or one that names a connection there: the client's next Initial would be that one's, which drops it.
+pub proof fn lemma_retry_names_another_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, c: Seq<u8>, t: Seq<u8>)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        !versions_told(h, at),
+        !reset_answers(h, cfg, at),
+        ev_data(h[at]) == rfc_retry_packet(initial_of(ev_data(h[at - 1]))->Some_0.1, c, t, dcid_retried(h, at)),
+        0 <= j < ls.len(),
+        c.len() <= 20,
+        names(h, cfg, ls[j], at - 1, c),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(!retry_first(h, cfg, ls, at));
 }
 
 /// With `retry_first`, `sent_for` says all that `retry_ok` does: a Retry is only for an ID that names no connection.

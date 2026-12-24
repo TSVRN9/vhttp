@@ -49,6 +49,8 @@ use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, r
 use quic::api_spec::p10a::Token;
 #[allow(unused_imports)]
 use quic::codes::*;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::packets_len;
 #[allow(unused_imports)]
 use quic::datagram::{SpecOutPacket, SpecPlain};
 #[allow(unused_imports)]
@@ -188,7 +190,10 @@ pub open spec fn last_read(a: Seq<Act>) -> int {
 pub open spec fn this_turns(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     match last_tick(a) {
         Some(t) => tick_of(h, at) == t,
-        None => forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at),
+        None => forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at) && (a[i] matches Act::Refused {
+            at: b,
+            ..
+        } ==> b == at),
     }
 }
 
@@ -374,11 +379,11 @@ pub open spec fn rounds(cfg: SpecConfig, d: Duty) -> nat {
 /// E: from its `m`-th clock read to its `n`-th the connection has `d` to do. Then the turns in between in which it could have done it
 /// (`owes`: it could not have slept) are at most `stall_turns() * rounds(cfg, d)`, whatever the other connections do; turns
 /// whose random pool was no use do not count. Which of the bytes owed goes first is the server's to choose, so for those what
-/// is bounded is how long it sends nothing.
+/// is bounded is how long it sends none of them.
 pub open spec fn moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty) -> bool {
     let c = clocks(h);
     0 <= m <= n < c.len() && (forall|k: int| m <= k <= n ==> #[trigger] in_debt(h, cfg, ls[j], c[k], d)) && ((d is Stream || d is Crypto)
-        ==> !sent_between(ls[j], c[m], c[n])) ==> chances(h, cfg, ls, j, m, n, d) <= stall_turns() * rounds(cfg, d)
+        ==> !sent_between(h, cfg, ls[j], c[m], c[n])) ==> chances(h, cfg, ls, j, m, n, d) <= stall_turns() * rounds(cfg, d)
 }
 
 /// The turns `m` to `n - 1` in which the connection owes `d`, with a random pool of use.
@@ -401,9 +406,32 @@ pub open spec fn chances(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: 
     }
 }
 
-/// The connection sent a datagram between `h[x]` and `h[y]`.
-pub open spec fn sent_between(l: Life, x: int, y: int) -> bool {
-    exists|i: int| 0 <= i < l.acts.len() && ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } && x < at < y)
+/// The connection sent some of the STREAM or CRYPTO bytes it owed between `h[x]` and `h[y]`.
+pub open spec fn sent_between(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: int, y: int) -> bool {
+    exists|i: int| 0 <= i < l.acts.len() && #[trigger] sent_owed(h, cfg, l, i) && x < l.acts[i]->Sent_at < y
+}
+
+/// Act `i` sent a byte of a stream or of a level's CRYPTO data, or a stream's end, that the connection still owed. Any other datagram
+/// (a PING, an ACK, bytes the client has) brings what is owed no nearer.
+pub open spec fn sent_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int) -> bool {
+    l.acts[i] matches Act::Sent { at, ps, .. } && exists|n: int, d: Duty|
+        0 <= n < frames_of(0, ev_peer(h[at]), ps).len() && #[trigger] pays(frames_of(0, ev_peer(h[at]), ps)[n], d) && debt(
+            h,
+            cfg,
+            l,
+            l.acts.take(i),
+            None,
+            d,
+        )
+}
+
+/// The frame `x` carries the byte, or the end, that `d` is to send.
+pub open spec fn pays(x: Fr, d: Duty) -> bool {
+    match d {
+        Duty::Stream(id, o) => covers(x, id, o),
+        Duty::Crypto(k, o) => x.k == k && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len()),
+        _ => false,
+    }
 }
 
 /// The connection is there at the clock read `h[at]`, and has `d` to do.
@@ -526,15 +554,15 @@ pub open spec fn dcid_retried(h: Seq<Ev>, at: int) -> Seq<u8> {
     initial_of(ev_data(h[at - 1]))->Some_0.0
 }
 
-/// The datagram `h[at]` is a Retry to the client Initial `h[at - 1]`: back to the address it came from, a new random connection
-/// ID, a token only that address can use, and no more bytes than came (RFC 9000 §8.1).
+/// The datagram `h[at]` is a Retry to the client Initial `h[at - 1]`: back to the address it came from, a connection ID of its
+/// turn's draw, so that no Retry and no connection of another turn has it but by chance, a token only that address can use, and no more bytes than came (RFC 9000 §8.1).
 pub open spec fn retry_made(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
     let d = ev_data(h[at - 1]);
     let from = ev_peer(h[at - 1]);
     let e = (retry_stamp(ev_now(h[at])) + retry_ttl_us()) as u64;
     &&& at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == from && ev_data(h[at]).len() <= d.len()
     &&& d.len() >= MIN_INITIAL_DATAGRAM && token_in(h, cfg, at - 1) is NotOurs
-    &&& initial_of(d) matches Some((dcid, scid, _)) && exists|c: Seq<u8>| #[trigger] was_drawn(h, at, Use::Id, c) && c != dcid && ev_data(h[at])
+    &&& initial_of(d) matches Some((dcid, scid, _)) && exists|c: Seq<u8>| #[trigger] drawn_now(h, at, Use::Id, c) && c != dcid && ev_data(h[at])
         == rfc_retry_packet(scid, c, retry_token(cfg.retry_key, e, from.b@, dcid), dcid)
 }
 
@@ -587,7 +615,7 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
 
 /// The datagram `h[at]` is the Stateless Reset (RFC 9000 §10.3) to `h[at - 1]`, whose connection ID no connection there has
 /// issued, retired ones included: back to the address it came from, for that ID, shorter than what came, and its
-/// unpredictable bits are the TLS bytes its turn drew for its work (`work_pool`), which nothing else takes.
+/// unpredictable bits are the TLS bytes its turn drew for its work (`work_pool`), which nothing else takes (`resets_apart`).
 pub open spec fn stateless_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let d = ev_data(h[at - 1]);
     &&& reset_answers(h, cfg, at)
@@ -618,11 +646,24 @@ pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -
     ||| stateless_reset(h, cfg, ls, at)
 }
 
-/// And if only a Retry explains it, the Initial's connection ID is no connection's first either: with `sent_for`, that is `retry_ok`.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2
+//# In QUIC version 1, this value MUST NOT exceed 20 bytes.
+/// The connection ID that the Retry `h[at]` gives the client names no connection there. No sentence of an RFC asks this of a server by
+/// itself; it follows from two: the client has to send its next Initial to that ID (RFC 9000 §17.2.5.1), and a packet to an ID of an
+/// existing connection is that one's (§5.2), so the client could not connect. A server meets it by looking the ID up (`retry_sent`).
+/// An ID has at most 20 bytes; the length byte of a longer `c` would be another ID's.
+pub open spec fn retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
+    forall|c: Seq<u8>, t: Seq<u8>, j: int| #![trigger rfc_retry_packet(scid, c, t, dcid), ls[j]]
+        c.len() <= 20 && ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid) && 0 <= j < ls.len() ==> !names(h, cfg, ls[j], at - 1, c)
+}
+
+/// And if only a Retry explains it, the Initial's connection ID is no connection's first either: with `sent_for`, that is `retry_ok`; nor
+/// is the one it gives another's.
 pub open spec fn retry_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     ||| sent_by_life(ls, at)
     ||| versions_told(h, at)
-    ||| forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))
+    ||| (forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))) && retry_apart(h, cfg, ls, at)
     ||| stateless_reset(h, cfg, ls, at)
 }
 
@@ -653,6 +694,21 @@ pub open spec fn owned_once(ls: Seq<Life>) -> bool {
 /// No draw is two connections'.
 pub open spec fn draws_apart(ls: Seq<Life>) -> bool {
     forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k])
+}
+
+/// The Stateless Reset `h[at]` has its unpredictable bits from the draw `h[q]`.
+pub open spec fn reset_drew(h: Seq<Ev>, cfg: SpecConfig, at: int, q: int) -> bool {
+    exists|pool: Seq<u8>| at > 1 && #[trigger] half_at(h.take(at - 1), q, false, pool) && rfc_reset_answer(cfg.reset_key, ev_data(h[at - 1]), tls_part(
+        pool,
+    )) == Some(ev_data(h[at]))
+}
+
+/// A draw that a Stateless Reset shows bytes of was given to no call of TLS: neither the bits of the reset nor the ServerHello's random
+/// tell anything of the other (RFC 9000 §10.3, RFC 8446 §4.1.3).
+pub open spec fn resets_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|at: int, q: int, j: int, i: int| #![trigger reset_drew(h, cfg, at, q), ls[j].acts[i]]
+        0 <= at < h.len() && h[at] is Sent && !sent_by_life(ls, at) && reset_drew(h, cfg, at, q) && 0 <= j < ls.len() && 0 <= i
+            < ls[j].acts.len() ==> (ls[j].acts[i] matches Act::Tls { rand, .. } ==> rand != q)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -702,6 +758,23 @@ pub open spec fn close_last(l: Life) -> bool {
         )
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
+//# The key and IV for the packet are computed as described in
+//# Section 5.1.
+/// B2, of a datagram as long as its packets: its bytes are `ps`, each protected under the keys that the acts before it, `a`, give for its
+/// level and generation, and they give them all. `sent_allowed` asks it of every datagram (`critic::sealed`).
+pub open spec fn sealed_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    &&& gens.len() == ps.len()
+    &&& ev_data(h[at]).len() == packets_len(ps) ==> {
+        &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
+        &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
+    }
+}
+
+pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts.take(i), at, ps, gens))
+}
+
 /// Every datagram sent has its cause.
 pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
@@ -712,9 +785,11 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && close_last(ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)
+    &&& resets_apart(h, cfg, ls)
     &&& sents_for(h, cfg, ls)
     &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k])
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at)

@@ -12,6 +12,7 @@ use crate::master::handshake::*;
 use crate::master::opened::*;
 use crate::master::*;
 use crate::outs::*;
+use crate::ran::*;
 use crate::story::*;
 use crate::theorem::*;
 use crate::tp_ids::*;
@@ -45,6 +46,35 @@ pub proof fn lemma_story_hides_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k:
     }
 }
 
+/// The TLS of the connection in slot `c` at view `k` is not where RFC 8446's server is after the calls of any life's first acts: it
+/// skipped a call, made one up, or answered otherwise.
+pub proof fn lemma_other_tls_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int, c: ConnId)
+    requires
+        0 <= k < y.run.len(),
+        y.run[k].slots.contains_key(c),
+        forall|j: int, n: int| 0 <= j < y.ls.len() && 0 <= n <= y.ls[j].acts.len() ==> !#[trigger] tls_at(h, cfg, upto(y.ls[j], n), y.run[k].slots[c].q),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    hide(server_ok_run);
+    if accounted_by(h, cfg, y) {
+        reveal(accounted_by);
+        reveal(conns_told);
+        let (j, b) = choose|j: int, b: int| 0 <= j < y.ls.len() && #[trigger] conn_told(y.run, h, cfg, y.ls[j], b, k, c);
+        assert(made_at(y.run, b, k, c));
+    }
+}
+
+/// `tls_at` itself: a state of TLS, or answers, that the acts do not give.
+pub proof fn lemma_tls_moved_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: quictls::api_spec::qs_view::SpecQuicServer)
+    requires
+        tls(h, cfg, l, l.acts).0 != q.tls.hs || tls(h, cfg, l, l.acts).1 != quictls::api_spec::qs_tls::answers(q.log),
+    ensures
+        !tls_at(h, cfg, l, q),
+{
+    reveal(tls_at);
+}
+
 /// A later turn's account that lost a life, an act or a step of the last one's.
 pub proof fn lemma_forgets_rejects(y: Story, z: Story, j: int)
     requires
@@ -74,6 +104,18 @@ pub proof fn lemma_other_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: i
     if all_came(h, cfg, l) {
         assert(came(h, cfg, l, l.acts.take(i), l.acts[i]));
     }
+}
+
+/// MM-97 (fixed): the datagram that began the connection was refused, and it then takes a packet of another one before its first clock
+/// read: `this_turns` compared a datagram with those of packets that opened alone.
+pub proof fn lemma_other_than_the_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, at: int)
+    requires
+        last_tick(a) is None,
+        0 <= i < a.len(),
+        a[i] matches Act::Refused { at: b, .. } && b != at,
+    ensures
+        !this_turns(h, a, at),
+{
 }
 
 /// A packet taken after the life's clock went back: a late one passed off as of an earlier turn.

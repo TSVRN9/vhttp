@@ -923,6 +923,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(scid@ =~= retry_scid(rs));
             assert(scid@ =~= cand(rnd@, 0));
+            lemma_unrouted::<S>(v0, retry_scid(rs));
         }
         let n = 65 + p.scid.len() + 8 + p.dcid.len() + 19;
         tick(Tracked(b), (n + 1) as u64);

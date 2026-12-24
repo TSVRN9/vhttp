@@ -996,7 +996,7 @@ pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
 }
 
 /// A connection ID the table does not hold is none a slot has: each one is routed (N12), so the table would have found it.
-proof fn lemma_unrouted<'a, S: QsNeeds<'a>>(v: SpecServer, x: Seq<u8>)
+pub proof fn lemma_unrouted<'a, S: QsNeeds<'a>>(v: SpecServer, x: Seq<u8>)
     requires
         routes_ok::<S>(v.slots, v.route),
         slots_at(v),
