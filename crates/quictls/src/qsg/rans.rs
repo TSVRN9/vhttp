@@ -1,0 +1,469 @@
+//! What the packets of one call made loss recovery do (master clauses B7 and B8): `receive` and the stash's refeed in a pump
+//! take the ACK frames of exactly the packets they enter in the log, in order, at the call's time (`log_ran`); `accept` does
+//! from a fresh history. TLS's steps and h3's take none.
+use vstd::prelude::*;
+
+#[allow(unused_imports)]
+use crate::api_spec::qs_ensures::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_step::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+#[cfg(verus_keep_ghost)]
+use h3::message::SpecResponse;
+#[allow(unused_imports)]
+use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_on::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_now_spec, lemma_unfold_v_phase_spec};
+#[allow(unused_imports)]
+use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::*;
+#[allow(unused_imports)]
+use quic::api_spec::h3s_view::SpecH3Server;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::sents;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_sent::sent_more;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::rec_at::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_datagram_step;
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_accept_ld;
+#[allow(unused_imports)]
+use quic::datagram::{PathId, SpecOutDatagram};
+#[allow(unused_imports)]
+use quic::h3_server_api::SendError;
+#[allow(unused_imports)]
+use quic::h3s_event::AppEvent;
+#[allow(unused_imports)]
+use quic::payload::PacketKind;
+#[allow(unused_imports)]
+use quic::route::CidUpdate;
+#[allow(unused_imports)]
+use quic::tp::TransportParams;
+#[allow(unused_imports)]
+use tls::flight::Level;
+
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_acts::{is_tls, no_rx};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::{lemma_ext_trans, log_ext};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_ran::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_taken::{born_logged, rx_logged};
+#[allow(unused_imports)]
+use crate::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_frames::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{clamped, LdRun};
+
+verus! {
+
+/// From `a` to `b`, still open, by one call at `t`: loss recovery took the ACK frames of the packets entered in the log
+/// between, and no other.
+pub open spec fn ran(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
+    b.h3s.conn.v_phase_spec() is Open ==> {
+        &&& a.h3s.conn.v_phase_spec() is Open
+        &&& log_ext(a.log, b.log)
+        &&& log_ran(a.h3s.conn.ld, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
+    }
+}
+
+/// The clock went on from `a`'s, to the call's time `t` at the latest.
+pub open spec fn within(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
+    b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.now <= b.h3s.conn.now <= clamped(t, a.h3s.conn.now)
+}
+
+pub proof fn lemma_ran_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer, t: u64)
+    requires
+        ran(a, b, t),
+        within(a, b, t),
+        ran(b, c, t),
+    ensures
+        ran(a, c, t),
+        within(b, c, t) ==> within(a, c, t),
+{
+    if c.h3s.conn.v_phase_spec() is Open {
+        lemma_ext_trans(a.log, b.log, c.log);
+        assert(a.log.len() <= b.log.len() <= c.log.len() && c.log.take(b.log.len() as int) =~= b.log) by {
+            reveal(log_ext);
+        }
+        lemma_ran_cat(a.h3s.conn.ld, b.h3s.conn.ld, c.h3s.conn.ld, b.log, c.log, a.log.len(), clamped(t, a.h3s.conn.now));
+    }
+}
+
+/// Entries of TLS's alone, and steps no frame decides.
+proof fn lemma_ran_tls(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+    requires
+        ld_idle(o, n),
+        forall|j: int| i <= j < b.len() ==> is_tls(#[trigger] b[j]),
+    ensures
+        log_ran(o, n, b, i, now),
+    decreases b.len(),
+{
+    if b.len() > i {
+        let c = b.drop_last();
+        assert forall|j: int| i <= j < c.len() implies is_tls(#[trigger] c[j]) by {
+            assert(c[j] == b[j]);
+        }
+        lemma_ran_tls(o, n, c, i, now);
+        lemma_idle_refl(n);
+        assert(is_tls(b[b.len() - 1]));
+        assert(entry_ran(n, n, c, b.last(), now));
+    }
+    reveal_with_fuel(log_ran, 1);
+}
+
+/// A step that enters no packet and in which nothing is acknowledged or lost.
+proof fn lemma_ran_quiet(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+    requires
+        no_rx(a.log, b.log),
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && ld_idle(a.h3s.conn.ld, b.h3s.conn.ld),
+    ensures
+        ran(a, b, t),
+{
+    if b.h3s.conn.v_phase_spec() is Open {
+        reveal(no_rx);
+        lemma_ran_tls(a.h3s.conn.ld, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now));
+    }
+}
+
+/// `v_fed_kept`'s steps: TLS's and the glue's.
+proof fn lemma_ran_fed(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+    requires
+        no_rx(a.log, b.log),
+        v_fed_kept(b.h3s.conn, a.h3s.conn),
+    ensures
+        ran(a, b, t),
+        within(a, b, t),
+{
+    lemma_ran_quiet(a, b, t);
+}
+
+/// The pipeline's pass of a datagram.
+proof fn lemma_ran_pass(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, t: u64)
+    requires
+        rx_logged(a, b, d),
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && (b.h3s.conn.now == clamped(t, a.h3s.conn.now)
+            || b.h3s.conn == a.h3s.conn && b.log == a.log),
+    ensures
+        ran(a, b, t),
+        within(a, b, t),
+{
+    super::logrx::lemma_rx_ext(a, b, d);
+    if b.h3s.conn.v_phase_spec() is Open {
+        if b.h3s.conn.now == clamped(t, a.h3s.conn.now) {
+            lemma_unfold_v_now_spec(b.h3s.conn);
+            reveal(rx_logged);
+        } else {
+            lemma_idle_refl(a.h3s.conn.ld);
+            crate::api_spec::qs_acts::lemma_no_rx_refl(a.log);
+            lemma_ran_quiet(a, b, t);
+        }
+    }
+}
+
+/// `settle`, after AEAD_LIMIT_REACHED's check: no step at all on a connection still open.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, t: u64, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+    requires
+        qs_aead_close(s, c, now),
+        m == (SpecQuicServer { stash: m.stash, ..c }),
+        qs_ensures_settle(m, n, a0, a1),
+    ensures
+        ran(s, n, t),
+{
+    reveal(h3s_step_pump);
+    crate::api_spec::qs_acts::lemma_no_rx_refl(s.log);
+    lemma_idle_refl(s.h3s.conn.ld);
+    lemma_ran_quiet(s, n, t);
+}
+
+/// A refeed.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        rx_logged(a, b, d),
+        // a refeed that did nothing, or one in a call that has moved the clock already
+        b.h3s.conn == a.h3s.conn ==> b.log == a.log || a.h3s.conn.now >= now,
+    ensures
+        ran(a, b, now),
+        within(a, b, now),
+{
+    let (c0, c1) = (a.h3s.conn, b.h3s.conn);
+    assert(c1.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && (c1.now == clamped(now, c0.now) || c1 == c0)) by {
+        reveal(h3s_step_refeed_kp);
+        let rx = rx_of_kp(c0, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
+        if c1 != c0 {
+            lemma_timed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+            lemma_unfold_v_now_spec(c0);
+            lemma_unfold_v_now_spec(c1);
+        }
+    }
+    lemma_ran_pass(a, b, d, now);
+}
+
+/// `receive`'s refeed and the feed after it.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_again(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
+    requires
+        h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
+        rx_logged(s2, s2b, d),
+        s2b.h3s.conn == s2.h3s.conn ==> s2b.log == s2.log || s2.h3s.conn.now >= now,
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, max, ok, w, wb),
+        qs_kp_glue(s2b, s3),
+    ensures
+        ran(s2, s3, now),
+        within(s2, s3, now),
+{
+    lemma_ran_refeed(s2, s2b, d, path, now, r.refeed);
+    lemma_ran_fed(s2b, s3, now);
+    lemma_ran_trans(s2, s2b, s3, now);
+}
+
+/// `receive`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ran_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        ran(old, new, now),
+{
+    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+        reveal(receive_step);
+    }
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_ran_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_ran_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        ran(old, new, now),
+{
+    lemma_ran_first(old, s1, d, path, now, r.conn);
+    lemma_ran_fed(s1, s2, now);
+    lemma_ran_trans(old, s1, s2, now);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        if s2.h3s.conn.v_phase_spec() is Open {
+            lemma_ran_again(s2, s2b, s3, d, path, now, r, feed_max(d));
+        } else {
+            lemma_ran_ended(s2, s2b, s3, d, path, now, r, feed_max(d));
+        }
+        lemma_ran_trans(old, s2, s3, now);
+    }
+    lemma_ran_settle(s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, now, Seq::empty(), ev);
+    lemma_ran_trans(old, s3, new, now);
+}
+
+/// The datagram's first pass.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        rx_logged(a, b, d),
+    ensures
+        ran(a, b, now),
+        within(a, b, now),
+        b.h3s.conn.v_phase_spec() is Open ==> b.h3s.conn.now >= now,
+{
+    let (c0, c2) = (a.h3s.conn, b.h3s.conn);
+    assert(c2.v_phase_spec() is Open ==> c0.v_phase_spec() is Open && c2.now == clamped(now, c0.now)) by {
+        reveal(h3s_step_receive_kp);
+        let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
+        let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+        lemma_timed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+        lemma_unfold_v_now_spec(c0);
+        lemma_unfold_v_now_spec(c1);
+        lemma_unfold_v_now_spec(c2);
+    }
+    lemma_ran_pass(a, b, d, now);
+}
+
+/// A call that finds the connection no longer open leaves it so.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_ended(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
+    requires
+        !(s2.h3s.conn.v_phase_spec() is Open),
+        h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, max, ok, w, wb),
+    ensures
+        ran(s2, s3, now),
+        within(s2, s3, now),
+{
+    reveal(h3s_step_refeed_kp);
+}
+
+/// The stash's refeed in a pump.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_stash(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        ran(v2, v4, now),
+{
+    reveal(pump_refeed);
+    if v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) {
+        lemma_ran_none_settle(v2, v3, v4, now, ev);
+    } else {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        lemma_ran_again(v2, s2b, s3, d, p, now, r, d.len());
+        lemma_ran_settle(s3, v3, v3, v4, now, now, Seq::empty(), ev);
+        lemma_ran_trans(v2, s3, v4, now);
+    }
+}
+
+proof fn lemma_ran_none_settle(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
+    requires
+        v3 == (SpecQuicServer { stash: v3.stash, ..v2 }),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        ran(v2, v4, now),
+{
+    reveal(h3s_step_pump);
+    crate::api_spec::qs_acts::lemma_no_rx_refl(v2.log);
+    lemma_idle_refl(v2.h3s.conn.ld);
+    lemma_ran_quiet(v2, v4, now);
+}
+
+/// `pump_backlog` on an open connection: one packet found lost is counted, if one waits, or no step taken (`conn_ld_pumped`),
+/// to `v1`; then the stash's packets, if it is refed.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ran_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat)) -> (v1: SpecQuicServer)
+    requires
+        pump_step(old, now, r, new, ev, prog),
+        old.h3s.conn.v_phase_spec() is Open,
+    ensures
+        v1.log == old.log,
+        quic::conn::conn_ld_pumped(old.h3s.conn, v1.h3s.conn),
+        new.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.now == old.h3s.conn.now,
+        ran(v1, new, now),
+{
+    reveal(pump_step);
+    let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
+        pump_mid(old, now, r, new, ev, v1, v2, v3);
+    assert(v_fed_kept(v2.h3s.conn, v1.h3s.conn)) by {
+        reveal(pump_feed);
+        super::inv::lemma_kept_refl(v1.h3s.conn);
+    }
+    lemma_ran_fed(v1, v2, now);
+    lemma_ran_stash(v2, v3, new, now, r, ev);
+    lemma_ran_trans(v1, v2, new, now);
+    lemma_unfold_v_now_spec(old.h3s.conn);
+    lemma_unfold_v_now_spec(v1.h3s.conn);
+    v1
+}
+
+/// `accept`: from no step, on some path, at the datagram's time.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ran_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
+    -> (o: LdRun)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        o.steps.len() == 0,
+        q.h3s.conn.v_phase_spec() is Open ==> log_ran(o, q.h3s.conn.ld, q.log, 1, now),
+{
+    assert(exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)) by {
+        reveal(accepted_ok);
+    }
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    lemma_accept_parts(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    lemma_ran_trans(s1, s2, q, now);
+    lemma_ran_born(s1, q, d, now)
+}
+
+/// What `accept`'s steps give, each alone.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+    k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
+    ensures
+        born_logged(s1, d),
+        s1.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.now == now,
+        ran(s1, s2, now),
+        within(s1, s2, now),
+        ran(s2, q, now),
+{
+    reveal(accept_mid_kp);
+    lemma_accept_clock(d, path, now, r.conn, tp, k, c);
+    lemma_ran_fed(s1, s2, now);
+    lemma_ran_none_settle(s2, s2, q, now, ev);
+}
+
+/// The clock starts at the datagram's time.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
+    requires
+        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
+    ensures
+        c.now == now,
+{
+    reveal(accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    lemma_unfold_v_now_spec(c0);
+    lemma_unfold_v_now_spec(c);
+}
+
+/// From the first datagram's packets on.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_born(s: SpecQuicServer, q: SpecQuicServer, d: Seq<u8>, now: u64) -> (o: LdRun)
+    requires
+        born_logged(s, d),
+        s.h3s.conn.v_phase_spec() is Open ==> s.h3s.conn.now == now,
+        ran(s, q, now),
+    ensures
+        o.steps.len() == 0,
+        q.h3s.conn.v_phase_spec() is Open ==> log_ran(o, q.h3s.conn.ld, q.log, 1, now),
+{
+    let a = seq![TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }];
+    let c = s.h3s.conn;
+    let none = Seq::<quic::api_spec::ld_run::LdStep>::empty();
+    if q.h3s.conn.v_phase_spec() is Open {
+        reveal(born_logged);
+        let f = choose|f: u64| #[trigger] conn_ran(LdRun { first: f, steps: Seq::empty() }, c, a, s.log);
+        let o = LdRun { first: f, steps: Seq::empty() };
+        lemma_unfold_v_now_spec(c);
+        assert(q.log.take(s.log.len() as int) =~= s.log && 1 <= s.log.len() <= q.log.len()) by {
+            reveal(log_ext);
+            reveal(crate::api_spec::qs_taken::rx_ext);
+        }
+        lemma_ran_cat(o, c.ld, q.h3s.conn.ld, s.log, q.log, 1, now);
+        o
+    } else {
+        LdRun { first: 0, steps: none }
+    }
+}
+
+} // verus!

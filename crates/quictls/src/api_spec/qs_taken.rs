@@ -6,7 +6,9 @@ use vstd::prelude::*;
 use super::qs_acts::*;
 use super::qs_gen::*;
 use super::qs_held::*;
+use super::qs_ran::*;
 use super::qs_tls::*;
+use quic::api_spec::ld_run::LdRun;
 use super::qs_view::*;
 use quic::api_spec::conn_vocab::*;
 use crate::glue::*;
@@ -318,6 +320,8 @@ pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCa
 #[verifier::opaque]
 pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& rx_ext(o.log, n.log, d)
+    // RFC 9002 A.7: loss recovery took the ACK frames of the packets entered, and no other.
+    &&& conn_ran(o.h3s.conn.ld, n.h3s.conn, o.log, n.log)
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c))
 }
@@ -345,6 +349,8 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     let a = seq![TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }];
     let c = n.h3s.conn;
     &&& rx_ext(a, n.log, d)
+    // Loss recovery took the ACK frames of those packets, from its start on some path.
+    &&& c.v_phase_spec() is Open ==> exists|q: u64| #[trigger] conn_ran(LdRun { first: q, steps: Seq::empty() }, c, a, n.log)
     &&& first_entry(n.log, crate::cids::initial_od(d)->Some_0)
     &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x))
 }

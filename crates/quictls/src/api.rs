@@ -954,6 +954,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         h3s_silent(c1),
         v_loads_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
+        // it holds no ACK frame, so loss recovery took no step
+        c1.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, c1.ld),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
@@ -985,6 +987,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     crate::qsg::kp::lemma_frames_refl(c1);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
     quic::api_spec::conn_on::lemma_on_refl(c1);
+    quic::api_spec::ld_frames::lemma_idle_refl(c1.ld);
     quic::api_spec::conn_fed::lemma_fed_kept(c1, c1, None, 0);
     crate::api_spec::qs_heard::lemma_by_refl(old.log, Some(d), r.tls);
     crate::api_spec::qs_heard::lemma_by_refl(old.log, None, r.tls);

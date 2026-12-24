@@ -398,6 +398,8 @@ pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r:
     &&& crate::api_spec::qs_taken::rx_logged(v2, s2b, d)
     // under the 1-RTT keys alone
     &&& only_app(v2.log, s2b.log)
+    // A refeed that leaves the connection alone took no packet.
+    &&& s2b.h3s.conn == v2.h3s.conn ==> s2b.log == v2.log
     &&& qs_kp_glue(s2b, s3)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb)

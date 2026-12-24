@@ -13,6 +13,7 @@ use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_late::*;
 use crate::api_spec::qs_link::*;
+use crate::api_spec::qs_ran::*;
 use crate::api_spec::qs_taken::*;
 use crate::api_spec::qs_tls::*;
 use crate::api_spec::qs_view::*;
@@ -23,6 +24,7 @@ use quic::api::conn::conn_inv;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::*;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
+use quic::api_spec::ld_run::LdRun;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::*;
 use quic::api_spec::conn_vocab::*;
@@ -406,6 +408,90 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     b
 }
 
+/// Loss recovery took the ACK frames of the packets entered.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_ran(v: SpecQuicServer, c1: SpecConn, d: Seq<u8>, path: PathId, len: usize, ps: Seq<SpecPlain>, took: Seq<bool>,
+    e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        tp_logged(v.h3s.conn, v.log),
+        v.h3s.conn.v_phase_spec() is Open,
+        conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
+        c1.v_phase_spec() is Open ==> c1.v_dgram_took(v.h3s.conn, path, ps, took),
+    ensures
+        conn_ran(v.h3s.conn.ld, c1, v.log, got_run(v.tls.cfg, v.tls.tp, v.log, d, ps, took)),
+{
+    let c0 = v.h3s.conn;
+    if c1.v_phase_spec() is Open {
+        assert(c1.v_peer_ack_tp_spec() == c0.v_peer_ack_tp_spec()) by {
+            lemma_unfold_v_peer_ack_tp_spec(c0);
+            lemma_unfold_v_peer_ack_tp_spec(c1);
+            lemma_unfold_v_peer_mad_spec(c0);
+            lemma_unfold_v_peer_mad_spec(c1);
+        }
+        lemma_unfold_v_dgram_took(c1, c0, path, ps, took);
+        lemma_ran_gots(v.tls.cfg, v.tls.tp, v.log, d, ps, took, c0.ld, c1.ld, c1.v_now_spec());
+    }
+}
+
+/// An open connection reads ACK Delays by what TLS answered: it was given the client's transport parameters with the
+/// secrets of its flight (RFC 9001 §8.2).
+#[verifier::spinoff_prover]
+pub proof fn lemma_tp_logged(v: SpecQuicServer)
+    requires
+        qsg_core_ok(v),
+        ran_ok(v.log, v.tls),
+        tls::rfc8446::rfc8446_server(v.tls.cfg, v.tls.tp, v.tls.wire),
+        tls::api_spec::tls_left_ok(v.tls),
+    ensures
+        tp_logged(v.h3s.conn, v.log),
+{
+    let c = v.h3s.conn;
+    if c.v_phase_spec() is Open {
+        lemma_params_given(v);
+        lemma_unfold_v_peer_ack_tp_spec(c);
+        lemma_unfold_v_peer_mad_spec(c);
+        assert(v.tls.wire.peer_tp == tls::rfc8446_run::params_in(answers(v.log))) by {
+            reveal(ran_ok);
+        }
+        reveal(ack_tp_in);
+    }
+}
+
+/// The client's parameters go on TLS's record with the handshake secrets.
+#[verifier::spinoff_prover]
+proof fn lemma_params_secrets(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, w: tls::rfc8446::SpecHsWire)
+    requires
+        tls::rfc8446::rfc8446_server(cfg, tp, w),
+        w.peer_tp is Some,
+    ensures
+        w.hs is Some,
+{
+    reveal(tls::rfc8446::rfc8446_server);
+    reveal(tls::rfc8446::rfc_flight_sent);
+}
+
+proof fn lemma_params_given(v: SpecQuicServer)
+    requires
+        qsg_core_ok(v),
+        v.h3s.conn.v_phase_spec() is Open,
+        tls::rfc8446::rfc8446_server(v.tls.cfg, v.tls.tp, v.tls.wire),
+        tls::api_spec::tls_left_ok(v.tls),
+    ensures
+        v.tls.wire.peer_tp is Some <==> v.h3s.conn.hs.peer_tp is Some,
+        tp_told(v.h3s.conn, v.tls),
+{
+    reveal(super::out::qsg_tp_ok);
+    if v.tls.wire.peer_tp is Some {
+        assert(!(v.tls.wire.out is Alert)) by {
+            reveal(qsg_known_ok);
+        }
+        lemma_params_secrets(v.tls.cfg, v.tls.tp, v.tls.wire);
+        reveal(qsg_known_ok);
+        reveal(super::out::qsg_out_open);
+        lemma_unfold_v_peer_tp_known_spec(v.h3s.conn);
+    }
+}
+
 /// The log over one datagram given to `on_datagram`: the packets it processed, then, if that is why it closed, the one refused.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
@@ -417,7 +503,9 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         keys_from(v, ks),
         walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
         conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
+        tp_logged(v.h3s.conn, v.log),
     ensures
+        conn_ran(v.h3s.conn.ld, c1, v.log, b),
         acts_ok(v.tls.cfg, v.tls.tp, b),
         odcid_of(b) == odcid_of(v.log),
         rx_ext(v.log, b, d),
@@ -446,6 +534,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         lemma_run_pkts(cfg, tp, a, d, ps, took, path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), c0.rx_log);
     }
     lemma_taken_step(c0, c1, a, g, path, ps, took, e);
+    lemma_dgram_ran(v, c1, d, path, len, ps, took, e, now, rand);
     reveal(enters_first);
     if ps.len() > 0 && c0.v_has_path(path) && c0.v_gate_spec(path, len, ps[0]) {
         quic::conn::lemma_first_marked(c0, c1, path, len, ps, e, took);
@@ -504,6 +593,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         keys_from(v, ks),
         walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
         conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
+        tp_logged(v.h3s.conn, v.log),
     ensures
         logs(v, c1, b, d),
         app_alone(ks) ==> only_app(v.log, b),
@@ -537,6 +627,7 @@ pub open spec fn logs(v: SpecQuicServer, c: SpecConn, b: Seq<TlsCall>, d: Seq<u8
     &&& odcid_of(b) == odcid_of(v.log)
     &&& rx_ext(v.log, b, d)
     &&& taken_same(c, b)
+    &&& conn_ran(v.h3s.conn.ld, c, v.log, b)
     &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app
         && reason_in(v.h3s.conn.v_out_log(), v.log, b, x))
 }
@@ -555,6 +646,8 @@ proof fn lemma_logs_none(v: SpecQuicServer, c: SpecConn, d: Seq<u8>)
     reveal(taken_same);
     lemma_gots_refl(v.log, d);
     lemma_gots_rx(v.log, v.log, d);
+    quic::api_spec::ld_frames::lemma_idle_refl(c.ld);
+    lemma_ran_none(c.ld, c.ld, v.log, c.v_now_spec());
 }
 
 /// The reset tail processes nothing.
@@ -568,6 +661,7 @@ proof fn lemma_logs_reset(v: SpecQuicServer, c1: SpecConn, c2: SpecConn, b: Seq<
     reveal(logs);
     lemma_kept_elim(c2, c1);
     lemma_taken_kept(c2, c1, b);
+    assert(conn_ran(v.h3s.conn.ld, c2, v.log, b));
 }
 
 /// `keys_from` of what `receive` opens with, and `refeed`.
@@ -590,6 +684,7 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
         conn_inv(v.h3s.conn),
         v.keys.len() == 3,
         h3s_step_receive_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
+        tp_logged(v.h3s.conn, v.log),
     ensures
         logs(v, m.h3s.conn, b, d),
 {
@@ -642,9 +737,11 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         conn_inv(v.h3s.conn),
         v.keys.len() == 3,
         h3s_step_refeed_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
+        tp_logged(v.h3s.conn, v.log),
     ensures
         logs(v, m.h3s.conn, b, d),
         only_app(v.log, b),
+        m.h3s.conn == v.h3s.conn ==> b == v.log,
 {
     hide(conn_step_on_datagram);
     hide(qsg_core_ok);
@@ -795,6 +892,8 @@ proof fn lemma_born_logged(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, d: Seq<
         rx_ext(seq![TlsCall::Born { odcid: od }], b, d),
         first_entry(b, od),
         taken_same(n.h3s.conn, b),
+        c0.ld.steps.len() == 0,
+        conn_ran(c0.ld, n.h3s.conn, seq![TlsCall::Born { odcid: od }], b),
         n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && reason_in(Seq::empty(),
             seq![TlsCall::Born { odcid: od }], b, c)),
     ensures
@@ -802,6 +901,25 @@ proof fn lemma_born_logged(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, d: Seq<
         born_logged(SpecQuicServer { log: b, ..n }, d),
 {
     reveal(born_logged);
+    assert(c0.ld == LdRun { first: c0.ld.first, steps: Seq::empty() }) by {
+        assert(c0.ld.steps =~= Seq::empty());
+    }
+}
+
+/// No parameters of the client's yet.
+proof fn lemma_born_tp(c: SpecConn, od: Seq<u8>)
+    requires
+        c.hs.peer_tp is None,
+    ensures
+        tp_logged(c, seq![TlsCall::Born { odcid: od }]),
+{
+    let l = seq![TlsCall::Born { odcid: od }];
+    lemma_unfold_v_peer_ack_tp_spec(c);
+    lemma_unfold_v_peer_mad_spec(c);
+    reveal(ack_tp_in);
+    reveal_with_fuel(answers, 2);
+    assert(l.drop_last().len() == 0);
+    assert(answers(l) =~= Seq::empty());
 }
 
 /// `lemma_born_ready` of `accept_run`.
@@ -817,6 +935,8 @@ proof fn lemma_run_ready(n: SpecQuicServer, od: Seq<u8>, d: Seq<u8>, path: PathI
         n.tls.wire.peer_tp is None,
     ensures
         rx_ready(born(n, r.0, od)),
+        tp_logged(r.0, born(n, r.0, od).log),
+        r.0.ld.steps.len() == 0,
         largest3(r.0) == seq![None::<u64>, None, None],
         crate::cids::initial_od(d) == Some(r.1.dcid),
         r.0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
@@ -824,6 +944,8 @@ proof fn lemma_run_ready(n: SpecQuicServer, od: Seq<u8>, d: Seq<u8>, path: PathI
     hide(crate::keys::rfc_initial_keys);
     reveal(accept_run);
     lemma_born_ready(born(n, r.0, od), n, r.0, od, r.1, d.len() as usize, path, now, rand, tp);
+    lemma_unfold_v_peer_tp_known_spec(r.0);
+    lemma_born_tp(r.0, od);
 }
 
 /// `lemma_rx_log` of `accept_run`, from the glue `v` around the connection just accepted.
@@ -838,7 +960,9 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
         rx_ready(v),
         largest3(r.0) == seq![None::<u64>, None, None],
         v.log.len() == 1,
+        tp_logged(r.0, v.log),
     ensures
+        conn_ran(r.0.ld, c, v.log, b),
         acts_ok(v.tls.cfg, v.tls.tp, b),
         odcid_of(b) == odcid_of(v.log),
         rx_ext(v.log, b, d),
@@ -892,10 +1016,14 @@ pub proof fn lemma_accept_log(n: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
 pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
         n.log == o.log,
+        n.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(o.h3s.conn.ld, n.h3s.conn.ld),
         !(o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing),
     ensures
         rx_logged(o, n, d),
 {
+    if n.h3s.conn.v_phase_spec() is Open {
+        lemma_ran_none(o.h3s.conn.ld, n.h3s.conn.ld, o.log, n.h3s.conn.v_now_spec());
+    }
     lemma_ext_refl(o.log);
     reveal(rx_ext);
     reveal(rx_logged);

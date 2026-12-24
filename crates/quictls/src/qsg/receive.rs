@@ -117,6 +117,7 @@ pub open spec fn refeed_post(
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..v0 })
     &&& rx_logged(v0, s2b, d)
     &&& only_app(v0.log, s2b.log)
+    &&& s2b.h3s.conn == v0.h3s.conn ==> s2b.log == v0.log
     &&& kp_ok(v)
     &&& qs_kp_glue(s2b, v)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
@@ -559,6 +560,7 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
         s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..v0 }),
         rx_logged(v0, s2b, d),
         only_app(v0.log, s2b.log),
+        s2b.h3s.conn == v0.h3s.conn ==> s2b.log == v0.log,
         kp_ok(s2b),
         kp_step(s2b, v),
         ended_ok(v0) ==> ended_ok(v),
@@ -598,6 +600,7 @@ pub open spec fn refed(v0: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>, path: 
     &&& kp_ok(s)
     &&& rx_logged(v0, s, d)
     &&& only_app(v0.log, s.log)
+    &&& s.h3s.conn == v0.h3s.conn ==> s.log == v0.log
 }
 
 /// The refeed's pipeline step from `v0` to `m`, taken with the next pair `nv`: the glue's state with the log it leaves.
@@ -614,6 +617,7 @@ proof fn lemma_refeed_logged(v0: SpecQuicServer, m: SpecQuicServer, nv: quic::ae
         m.sec == sec_after(v0.kp, m.kp, v0.sec),
         v0.kp is Some ==> nv == qs_nn(v0),
         h3s_step_refeed_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, nv, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
+        crate::api_spec::qs_ran::tp_logged(v0.h3s.conn, v0.log),
     ensures
         h3s_step_refeed_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, m.h3s, m.kp, m.failed_lh),
         m.h3s.conn.v_crypto_kept_g(v0.h3s.conn, dgram_g(d)),
@@ -624,6 +628,7 @@ proof fn lemma_refeed_logged(v0: SpecQuicServer, m: SpecQuicServer, nv: quic::ae
             qsg_core_ok(s) && kp_ok(s) && rx_logged(v0, s, d)
         }),
         only_app(v0.log, l),
+        m.h3s.conn == v0.h3s.conn ==> l == v0.log,
 {
     let (c0, cb) = (v0.h3s.conn, m.h3s.conn);
     if v0.kp is None {
@@ -647,6 +652,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn refeed_rx(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
+            old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
             kp_ok(old(self).view()),
             opt_kp_wf(old(self).kp),
@@ -683,6 +689,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 k.lemma_wf();
             }
         }
+        proof {
+            self.tls.lemma_wf();
+            super::logrx::lemma_tp_logged(v0);
+        }
         let ghost l = lemma_refeed_logged(v0, m, nv, d@, path, now, r.refeed@);
         self.log = Ghost(l);
         proof {
@@ -696,6 +706,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn refeed_pipe(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
+            old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
             kp_ok(old(self).view()),
             opt_kp_wf(old(self).kp),
@@ -718,6 +729,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             rx_logged(old(self).view(), final(self).view(), d@),
             only_app(old(self).view().log, final(self).view().log),
+            final(self).view().h3s.conn == old(self).view().h3s.conn ==> final(self).view().log == old(self).view().log,
             h3s_step_refeed_kp(old(self).view().h3s, old(self).view().keys, old(self).view().kp, old(self).view().failed_lh,
                 qs_nn(old(self).view()), d@, path, now, r.refeed@, final(self).view().h3s, final(self).view().kp,
                 final(self).view().failed_lh),
@@ -845,6 +857,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_receive_ok(v0, v, qs_nn(v0), d@, path, now, r.conn@);
         }
         let ghost m = self.view();
+        proof {
+            self.tls.lemma_wf();
+            super::logrx::lemma_tp_logged(v0);
+        }
         let ghost l = lemma_receive_log(v0, qs_nn(v0), d@, path, now, r.conn@, m);
         self.log = Ghost(l);
         proof {

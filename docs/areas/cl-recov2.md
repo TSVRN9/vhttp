@@ -6,7 +6,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 |---|---|
 | B6 the address a Handshake packet validates | settled by reading, below; not proved yet |
 | B6 over the lives | pieces 1 to 4 done here; 5, the statement and its proof, is done on a tree with phase-cl-quicens2 merged and lands after it |
-| B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: piece 1 of 4 done, below |
+| B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 and 2 of 4 done, below |
 | D4 | open: needs `gens` of a `Sent` act (phase-cl-tlsens2) |
 | D5 | open |
 
@@ -36,6 +36,8 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
 
 1. **quic. Done** (`ld_frames`, api_spec/ld_frames.rs, in `dgram_took`). The ACK frames of the packets `took` marks, in order, are what the history's steps between two sends are by: a relation of two histories and a list of frames, threaded where
    `dgram_took` threads the CRYPTO bytes.
-2. **quictls.** The same over the log's `Got` entries.
+2. **quictls. Done** (`log_ran`, api_spec/qs_ran.rs; the calls in qsg/rans.rs). The same over the log's `Got` entries: over `receive` (its refeed too), a pump's refeed and `accept`, a connection still open took the
+   ACK frames of exactly the packets entered, in order, at the datagram's time, each under the client's transport parameters as TLS had answered with them when the datagram was taken up (`ack_tp_in`). A pump
+   first counts at most one packet found lost (`conn_ld_pumped`); TLS's steps and h3's pump find none (`ld_idle` in `v_fed_kept`). Not said: what a datagram that closes the connection did before it did.
 3. **shell.** The acts themselves: `exact::heard_more` puts them after the `Opened` act that caused them, so `seen`, which counts acts, moves with them, and `heard::raw` drops them.
 4. **shell.** `act_ok`'s arms for them, from `ld_ok`.

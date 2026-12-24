@@ -4,6 +4,8 @@ use super::ld_heard::{did_one, ld_ack, ld_acked};
 use super::ld_run::*;
 use crate::ack::SpecAck;
 use crate::api::recovery::AckTp;
+use super::conn_view::SpecConn;
+use crate::conn::{conn_ld_closed, conn_ld_completed, conn_rec_same, ld_drops, ld_emptied};
 use crate::conn::{rx_ev_pos, rx_frame, rx_frame_has, rx_rec_ev_ok, rx_sound, rx_sound_t, RecSt, RxCx, RxRecEv};
 use crate::datagram::SpecPlain;
 use crate::frame::SpecFrame;
@@ -30,9 +32,9 @@ pub open spec fn taken_kinds(ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<(Packet
     }
 }
 
-/// What a datagram does that no frame decides: a new path's start, the Initial keys' discard, a new burst allowance.
+/// What no frame decides: a new path's start, a space given up with its keys, a new burst allowance.
 pub open spec fn no_frames(act: LdAct) -> bool {
-    act is Path || act is Burst || act == LdAct::Discard { k: PacketKind::Initial }
+    act is Path || act is Burst || act is Discard
 }
 
 /// The history went on from `o` to `n` by such steps alone, if by any.
@@ -127,8 +129,78 @@ pub proof fn lemma_frames_one(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), no
     reveal_with_fuel(ld_frames, 1);
 }
 
+/// The calls that leave loss recovery alone, or give up spaces, take no other steps.
+pub proof fn lemma_idle_op(o: SpecConn, n: SpecConn)
+    requires
+        conn_rec_same(o, n) || conn_ld_completed(o, n) || conn_ld_closed(o, n),
+    ensures
+        ld_idle(o.ld, n.ld),
+{
+    if n.ld == o.ld {
+        lemma_idle_refl(o.ld);
+    } else {
+        let (a, b, li, lh) = (o.ld, n.ld, o.live.live_i, o.live.live_h);
+        assert(ld_emptied(a, b, li, lh));
+        let m = choose|m: LdRun| #[trigger] ld_drops(a, m, PacketKind::Initial, li) && ld_drops(m, b, PacketKind::Handshake, lh);
+        lemma_idle_drop(a, m, PacketKind::Initial, li);
+        lemma_idle_drop(m, b, PacketKind::Handshake, lh);
+        lemma_idle_cat(a, m, b);
+    }
+}
+
+proof fn lemma_idle_drop(o: LdRun, n: LdRun, k: PacketKind, live: bool)
+    requires
+        ld_drops(o, n, k, live),
+    ensures
+        ld_idle(o, n),
+{
+    if live {
+        lemma_idle_one(o, n, LdAct::Discard { k });
+    } else {
+        lemma_idle_refl(o);
+    }
+}
+
+/// Such steps before the first frame.
+pub proof fn lemma_idle_frames(a: LdRun, b: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_idle(a, b),
+        ld_frames(b, c, xs, now, tp),
+    ensures
+        ld_frames(a, c, xs, now, tp),
+{
+    let e = Seq::<(PacketKind, SpecFrame)>::empty();
+    lemma_frames_nil(a, b, e, now, tp);
+    lemma_frames_cat(a, b, c, e, xs, now, tp);
+    assert(e + xs =~= xs);
+}
+
+/// The frames `xs` and `ys`: the history between them.
+pub proof fn lemma_frames_split(a: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, ys: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp) -> (b: LdRun)
+    requires
+        ld_frames(a, c, xs + ys, now, tp),
+    ensures
+        ld_frames(a, b, xs, now, tp),
+        ld_frames(b, c, ys, now, tp),
+    decreases ys.len(),
+{
+    let zs = xs + ys;
+    if ys.len() == 0 {
+        assert(zs =~= xs);
+        lemma_idle_refl(c);
+        lemma_frames_nil(c, c, ys, now, tp);
+        c
+    } else {
+        reveal_with_fuel(ld_frames, 1);
+        let (m, r) = choose|m: LdRun, r: LdRun| ld_frames(a, m, zs.drop_last(), now, tp) && #[trigger] ld_frame(m, r, zs.last(), now, tp) && ld_idle(r, c);
+        assert(zs.drop_last() =~= xs + ys.drop_last());
+        assert(zs.last() == ys.last());
+        lemma_frames_split(a, m, xs, ys.drop_last(), now, tp)
+    }
+}
+
 /// Steps of no frame after the last.
-proof fn lemma_frames_idle(a: LdRun, b: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+pub proof fn lemma_frames_idle(a: LdRun, b: LdRun, c: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_frames(a, b, xs, now, tp),
         ld_idle(b, c),

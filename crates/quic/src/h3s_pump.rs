@@ -125,6 +125,8 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& conn_rx_ended(c0, c1)
     &&& c1.paths == c0.paths
     &&& c1.now == c0.now
+    // RFC 9002: loss recovery takes no step.
+    &&& crate::conn::conn_rec_same(c0, c1)
     // Master clause A1: no frame received, and what was read of each stream is still read.
     &&& conn_rx_run(c0, c1, Seq::empty())
     &&& crate::conn::sent_same(c0, c1)
@@ -180,6 +182,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         conn_no_revival(c0, c1),
         conn_rx_ended(c0, c1),
         c1.paths == c0.paths,
+        crate::conn::conn_rec_same(c0, c1),
         conn_rx_run(c0, c1, Seq::empty()),
         crate::conn::sent_same(c0, c1),
 {

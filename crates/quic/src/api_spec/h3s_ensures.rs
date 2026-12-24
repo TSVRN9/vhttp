@@ -312,6 +312,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& new.v_conn_spec().v_live(PacketKind::OneRtt) == old.v_conn_spec().v_live(PacketKind::OneRtt)
     // The recovery's weight does not rise (every connection call `pump` makes keeps it).
     &&& conn_rec_kept(old.v_conn_spec(), new.v_conn_spec())
+    // RFC 9002: loss recovery takes no step.
+    &&& crate::conn::conn_rec_same(old.v_conn_spec(), new.v_conn_spec())
     &&& new.v_conn_spec().now == old.v_conn_spec().now
     // N9 (SCT-R10): no connection call it makes touches the CIDs.
     &&& new.v_conn_spec().cids == old.v_conn_spec().cids

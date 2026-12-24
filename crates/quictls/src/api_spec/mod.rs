@@ -7,6 +7,7 @@ pub mod qs_link;
 pub mod qs_credit;
 pub mod qs_told;
 pub mod qs_taken;
+pub mod qs_ran;
 pub mod qs_heard;
 pub mod qs_fed;
 pub mod qs_late;

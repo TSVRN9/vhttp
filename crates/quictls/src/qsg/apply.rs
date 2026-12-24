@@ -88,6 +88,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
         conn_rec_kept(o, c),
+        quic::conn::conn_rec_same(o, c) || quic::conn::conn_ld_completed(o, c),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
@@ -100,6 +101,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
 {
     lemma_kept_elim(c, o);
     lemma_on_kept(o, c);
+    quic::api_spec::ld_frames::lemma_idle_op(o, c);
     reveal(quic::conn::conn_rec_kept);
     quic::api_spec::conn_fed::lemma_fed_kept(o, c, None, 0);
     reveal(conn_rec_kept);
@@ -112,6 +114,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
         conn_rec_kept(o, c),
+        quic::conn::conn_rec_same(o, c) || quic::conn::conn_ld_completed(o, c),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
@@ -124,6 +127,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
 {
     lemma_sent_elim(c, o);
     lemma_on_kept(o, c);
+    quic::api_spec::ld_frames::lemma_idle_op(o, c);
     reveal(quic::conn::conn_rec_kept);
     quic::api_spec::conn_fed::lemma_fed_kept(o, c, None, 0);
     reveal(conn_rec_kept);
@@ -136,6 +140,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
         conn_rec_kept(o, c),
+        quic::conn::conn_rec_same(o, c) || quic::conn::conn_ld_completed(o, c),
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
@@ -147,6 +152,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
 {
     lemma_base_elim(c, o);
     lemma_on_kept(o, c);
+    quic::api_spec::ld_frames::lemma_idle_op(o, c);
     reveal(quic::conn::conn_rec_kept);
     quic::api_spec::conn_fed::lemma_fed_kept(o, c, None, 0);
     reveal(conn_rec_kept);

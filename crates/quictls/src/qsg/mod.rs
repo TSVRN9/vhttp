@@ -54,6 +54,7 @@ pub mod sends;
 pub mod feds;
 #[cfg(verus_keep_ghost)]
 pub mod recs;
+pub mod rans;
 pub mod pipe;
 pub mod pump;
 pub mod receive;
