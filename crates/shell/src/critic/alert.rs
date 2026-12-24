@@ -1085,19 +1085,44 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     reveal(tokens_fine);
 }
 
+#[verifier::opaque]
+spec fn proved_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    accounts_proved(h, cfg, ls)
+}
+
 /// The conjuncts of `accounts` make it.
 #[verifier::spinoff_prover]
-proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
-        accounts_proved(h, cfg, ls),
-        forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
-        ls.len() == 1,
+        proved_fine(h, cfg, ls),
+        life_fine(h, cfg, l),
+        ls.len() == 1 && ls[0] == l,
         forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
     ensures
         accounts(h, cfg, ls),
 {
+    reveal(proved_fine);
+    reveal(life_fine);
+}
+
+/// The one datagram sent is of act 2.
+#[verifier::spinoff_prover]
+proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        life_fine(h, cfg, l),
+        l.acts.len() == 3 && takes(l.acts[2], 4),
+        one_clock(h),
+        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
+    ensures
+        proved_fine(h, cfg, ls),
+{
+    reveal(life_fine);
+    reveal(proved_fine);
+    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
 }
 
 #[verifier::spinoff_prover]
@@ -1115,13 +1140,12 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     ensures
         accounts(h, cfg, ls),
 {
-    reveal(life_fine);
     lemma_alone(h, cfg, ls);
-    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+    lemma_alert_proved(h, cfg, l, ls);
     assert(sent_by_life(ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
     }
-    lemma_accounts_made(h, cfg, ls);
+    lemma_accounts_made(h, cfg, l, ls);
 }
 
 proof fn lemma_alert_drawn(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
