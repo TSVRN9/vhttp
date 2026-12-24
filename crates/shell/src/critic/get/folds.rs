@@ -206,7 +206,7 @@ pub proof fn lemma_of_two(now: u64, to: Addr, p: SpecOutPacket, q: SpecOutPacket
 
 pub proof fn lemma_sent(r: Run, n: nat)
     requires
-        within(r, n),
+        inside(r, n),
     ensures
         frames_out(hist(r), upto(r, n)) == sent(r, n),
     decreases n,
@@ -232,7 +232,7 @@ pub proof fn lemma_sent(r: Run, n: nat)
 
 pub proof fn lemma_packets(r: Run, n: nat)
     requires
-        within(r, n),
+        inside(r, n),
     ensures
         pkts(hist(r), upto(r, n)) == packets(r, n),
     decreases n,

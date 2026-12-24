@@ -281,7 +281,7 @@ pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
         carried(w, w2),
         sends_new(old, new, w, w2),
         u is Transmit || logs_same(old, new),
-        u matches Unit::Transmit { slot, .. } ==> acts_sent(old, slot, new, w, w2),
+        u matches Unit::Transmit { slot, now } ==> acts_sent(old, slot, now, new, w, w2),
         w2 == acts_next(old, u, new, w),
 {
     let m = lemma_told_moved(old, u, new, w);

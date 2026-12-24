@@ -205,8 +205,9 @@ proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, w: World)
             lemma_pumped(old, u, new);
             lemma_heard_fed(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), r);
         },
-        Unit::Transmit { slot, .. } => {
-            lemma_quiet_fed(w.ls, w.who[slot], sent_acts(old.hist.len() as int, old.slots[slot].q, new.slots[slot].q, new.hist.len() - old.hist.len()));
+        Unit::Transmit { slot, now } => {
+            let gs = crate::sealed::unit_gens(old, slot, now, new);
+            lemma_quiet_fed(w.ls, w.who[slot], sent_acts(old.hist.len() as int, old.slots[slot].q, new.slots[slot].q, new.hist.len() - old.hist.len(), gs));
         },
         Unit::Slot { c } => if !new.slots.contains_key(c) {
             lemma_quiet_fed(w.ls, w.who[c], seq![Act::Gone { at: old.hist.len() as int }]);
@@ -357,6 +358,186 @@ pub proof fn lemma_fed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         lemma_unfed_on(m.ls, w2.ls, top, top);
         reveal(led_next);
         lemma_same_acts(w2.ls, led_of(run, units, k).0.ls, top);
+    }
+}
+
+// ---- a draw that a Stateless Reset took (`master::resets_apart`) ---------------------------------------------------------
+
+/// No call of TLS was given the draw `q`.
+pub open spec fn unfed(ls: Seq<Life>, q: int) -> bool {
+    forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() ==> (ls[j].acts[i] matches Act::Tls { rand, .. }
+        ==> rand != q)
+}
+
+proof fn lemma_unfed_step(a: Seq<Life>, b: Seq<Life>, r: int, q: int)
+    requires
+        unfed(a, q),
+        one_fed(a, b, r) && r != q || none_fed(a, b),
+    ensures
+        unfed(b, q),
+{
+    assert forall|j: int, i: int| #![trigger b[j].acts[i]] 0 <= j < b.len() && 0 <= i < b[j].acts.len() && b[j].acts[i] is Tls implies b[j].acts[i]->Tls_rand
+        != q by {
+        let x = b[j].acts[i];
+        if j < a.len() && a[j].acts.contains(x) {
+            let m = choose|m: int| 0 <= m < a[j].acts.len() && a[j].acts[m] == x;
+            assert(a[j].acts[m] is Tls);
+        } else if one_fed(a, b, r) && r != q {
+            let c = choose|c: int| #![trigger b[c]] a.len() <= b.len() <= a.len() + 1 && 0 <= c && (a.len() < b.len() ==> c == a.len()) && fed_more(
+                a, b, c, r);
+            if j != c {
+                assert(b[j].acts == a[j].acts);
+                assert(a[j].acts[i] == x);
+            }
+        }
+    }
+}
+
+/// A datagram answered without a connection is no life's.
+#[verifier::spinoff_prover]
+proof fn lemma_answer_unfed(old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        u is Datagram,
+        unit_ok(old, u, new),
+        new.hist.len() == old.hist.len() + 2,
+    ensures
+        moved_next(old, u, new, w).ls == w.ls,
+{
+    reveal(moved_next);
+}
+
+/// The calls of TLS before a unit had draws of a lower rank.
+proof fn lemma_unfed_below(ls: Seq<Life>, hi: int, q: int)
+    requires
+        fed_apart(ls, hi),
+        hi <= rank((q, 1)),
+    ensures
+        unfed(ls, q),
+{
+    reveal(fed_apart);
+    assert forall|j: int, m: int| #![trigger ls[j].acts[m]] 0 <= j < ls.len() && 0 <= m < ls[j].acts.len() && ls[j].acts[m] is Tls implies ls[j].acts[m]->Tls_rand
+        != q by {
+        assert(fed_within(ls[j].acts, 0, hi));
+    }
+}
+
+proof fn lemma_unfed_same(a: Seq<Life>, b: Seq<Life>, q: int)
+    requires
+        unfed(a, q),
+        a.len() == b.len(),
+        forall|j: int| 0 <= j < b.len() ==> (#[trigger] b[j]).acts == a[j].acts,
+    ensures
+        unfed(b, q),
+{
+    assert forall|j: int, m: int| #![trigger b[j].acts[m]] 0 <= j < b.len() && 0 <= m < b[j].acts.len() && b[j].acts[m] is Tls implies b[j].acts[m]->Tls_rand
+        != q by {
+        assert(a[j].acts[m] is Tls);
+    }
+}
+
+/// Where unit `i` of the run drew, and what it leaves the lives.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        world_ok(run[i], led_of(run, units, i).0),
+        unit_ok(run[i], units[i], run[i + 1]),
+        units[i] is Datagram || units[i] is Pump ==> turn_at(run[i].hist, draw_ix(run[i].hist)) && drawn_to(run, units, i) <= rank(
+            (draw_ix(run[i].hist), 1),
+        ) < drawn_to(run, units, i + 1),
+        drawn_to(run, units, i) <= drawn_to(run, units, i + 1),
+        ({
+            let (a, b) = (acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0).ls, led_of(run, units, i + 1).0.ls);
+            a.len() == b.len() && forall|j: int| 0 <= j < b.len() ==> (#[trigger] b[j]).acts == a[j].acts
+        }),
+{
+    hide(server_ok_run);
+    lemma_led_step(h, cfg, run, units, i);
+    lemma_place_of(run, units, i);
+    crate::taken::lemma_prefix(h, cfg, run, units, i);
+    let (old, u) = (run[i], units[i]);
+    if u is Datagram || u is Pump {
+        let p = place_of(run, units, i);
+        lemma_turn_at(old.hist, u, p);
+        lemma_draw_ix(old.hist, p.0);
+    }
+    reveal(led_next);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_unfed_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, q: int, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        run[k + 1].hist.len() == run[k].hist.len() + 2,
+        turn_at(run[k].hist, q),
+    ensures
+        unfed(led_of(run, units, k + 1).0.ls, q),
+        drawn_to(run, units, k + 1) > rank((q, 1)),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    lemma_unit_at(h, cfg, run, units, k);
+    lemma_draw_ix(run[k].hist, q);
+    lemma_fed_upto(h, cfg, run, units, k);
+    lemma_unfed_below(w.ls, drawn_to(run, units, k), q);
+    lemma_answer_unfed(run[k], units[k], run[k + 1], w);
+    let b = acts_next(run[k], units[k], run[k + 1], w).ls;
+    lemma_said_fed(run[k], units[k], run[k + 1], w);
+    lemma_unfed_step(w.ls, b, draw_ix(run[k].hist), q);
+    lemma_unfed_same(b, led_of(run, units, k + 1).0.ls, q);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_unfed_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, q: int, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        unfed(led_of(run, units, i).0.ls, q),
+        drawn_to(run, units, i) > rank((q, 1)),
+    ensures
+        unfed(led_of(run, units, i + 1).0.ls, q),
+        drawn_to(run, units, i + 1) > rank((q, 1)),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, i).0;
+    let b = acts_next(run[i], units[i], run[i + 1], w).ls;
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_unit_fed(run[i], units[i], run[i + 1], w);
+    let m = moved_next(run[i], units[i], run[i + 1], w).ls;
+    lemma_unfed_step(w.ls, m, draw_ix(run[i].hist), q);
+    lemma_said_fed(run[i], units[i], run[i + 1], w);
+    lemma_unfed_step(m, b, draw_ix(run[i].hist), q);
+    lemma_unfed_same(b, led_of(run, units, i + 1).0.ls, q);
+}
+
+/// Unit `k` answered a datagram without a connection, in the turn that drew `q`: no call of TLS had the draw before, nor has it after.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, q: int, k: int, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < n <= units.len(),
+        units[k] is Datagram,
+        run[k + 1].hist.len() == run[k].hist.len() + 2,
+        turn_at(run[k].hist, q),
+    ensures
+        unfed(led_of(run, units, n).0.ls, q),
+        drawn_to(run, units, n) > rank((q, 1)),
+    decreases n,
+{
+    hide(server_ok_run);
+    if n == k + 1 {
+        lemma_unfed_first(h, cfg, run, units, q, k);
+    } else {
+        lemma_unfed_upto(h, cfg, run, units, q, k, n - 1);
+        lemma_unfed_next(h, cfg, run, units, q, n - 1);
     }
 }
 

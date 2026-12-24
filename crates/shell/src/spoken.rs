@@ -126,7 +126,7 @@ proof fn lemma_only_sends(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
     reveal(acts_next);
     reveal(moved_next);
     let l = w.ls[w.who[c]];
-    let xs = sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len());
+    let xs = sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), crate::sealed::unit_gens(old, c, now, new));
     let b = more(l, xs).acts;
     assert(b == l.acts + xs);
     assert forall|i: int| l.acts.len() <= i < b.len() implies #[trigger] b[i] is Sent by {

@@ -729,6 +729,7 @@ proof fn lemma_not_closed(h: Seq<Ev>, a: Seq<Act>)
     assert(closed_by_us(h, b) is None);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_alert_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
@@ -755,10 +756,29 @@ proof fn lemma_alert_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
     lemma_alert_path(h, cfg, l, a, p, ch, read, from, d);
     lemma_nothing_out(h, a);
     lemma_close_shape(pool, p.scid);
+    lemma_alert_bytes(h, cfg, l, a, p, pool, w, ps, gens);
+    lemma_alert_sizes(h, cfg, l, a, ps, gens, from, read, w);
+}
+
+/// The bytes of the close, and how many.
+#[verifier::spinoff_prover]
+proof fn lemma_alert_bytes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, pool: Seq<u8>, w: Seq<u8>, ps: Seq<SpecOutPacket>,
+    gens: Seq<nat>)
+    requires
+        sealed_as(w, pool, p),
+        pool.len() == crate::io::RAND_POOL,
+        p.scid.len() == 0,
+        l.odcid == p.dcid,
+        ps == Seq::empty().push(b_close(pool, p.scid)),
+        gens == Seq::empty().push(0nat),
+    ensures
+        w == wire(h, cfg, l, a, ps, gens),
+        w.len() <= 100,
+{
+    lemma_close_shape(pool, p.scid);
     quic::protect::lemma_rfc_protect_g_len(ps[0], rfc_initial_keys(p.dcid).tx, false);
     lemma_alert_wire(h, cfg, l, a, ps, gens, p.dcid);
     reveal(sealed_as);
-    lemma_alert_sizes(h, cfg, l, a, ps, gens, from, read, w);
 }
 
 proof fn lemma_alert_wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, odcid: Seq<u8>)

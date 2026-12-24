@@ -38,6 +38,7 @@ pub mod named;
 pub mod numbers;
 pub mod master_proof;
 pub mod phases;
+pub mod sealed;
 mod rfc9110;
 pub mod reads;
 pub mod requests;

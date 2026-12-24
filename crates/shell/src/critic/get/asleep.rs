@@ -202,9 +202,7 @@ proof fn lemma_sent_active(h: Seq<Ev>, a: Seq<Act>)
     assert(!eliciting_since(q));
 }
 
-proof fn lemma_active(r: Run)
-    requires
-        r.short,
+pub proof fn lemma_active(r: Run)
     ensures
         last_active(hist(r), upto(r, 15)) == r.t3,
 {

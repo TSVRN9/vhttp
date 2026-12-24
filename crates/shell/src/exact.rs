@@ -276,8 +276,9 @@ pub open spec fn gone_next(old: SpecServer, w: World, c: ConnId) -> World {
 }
 
 /// Slot `c` sent the datagrams the history gained.
-pub open spec fn sent_next(old: SpecServer, new: SpecServer, w: World, c: ConnId) -> World {
-    touched(old, new, w, c, sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len()))
+pub open spec fn sent_next(old: SpecServer, new: SpecServer, w: World, c: ConnId, now: u64) -> World {
+    let k = new.hist.len() - old.hist.len();
+    touched(old, new, w, c, sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, k, crate::sealed::unit_gens(old, c, now, new)))
 }
 
 /// The acts of a datagram unit: of the connection it reached, or of the one it made; no other outcome is an act of any life.
@@ -369,7 +370,7 @@ pub open spec fn moved_next(old: SpecServer, u: Unit, new: SpecServer, w: World)
             let c = pumped(old, u, new).0;
             heard_next(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), draw_ix(old.hist))
         },
-        Unit::Transmit { slot, .. } => sent_next(old, new, w, slot),
+        Unit::Transmit { slot, now } => sent_next(old, new, w, slot, now),
         Unit::Slot { c } if !new.slots.contains_key(c) => gone_next(old, w, c),
         _ => w,
     }

@@ -691,7 +691,7 @@ proof fn lemma_moved_unsaid(old: SpecServer, u: Unit, new: SpecServer, w: World)
             lemma_unsaid_one(w.ls, j, heard_more(w.ls[j], x, y, at, r));
         },
         Unit::Transmit { slot, .. } => {
-            lemma_unsaid_one(w.ls, w.who[slot], sent_acts(n, old.slots[slot].q, new.slots[slot].q, new.hist.len() - n));
+            lemma_unsaid_one(w.ls, w.who[slot], sent_acts(n, old.slots[slot].q, new.slots[slot].q, new.hist.len() - n, crate::sealed::unit_gens(old, slot, u->Transmit_now, new)));
         },
         Unit::Slot { c } => if !new.slots.contains_key(c) {
             lemma_unsaid_one(w.ls, w.who[c], seq![Act::Gone { at: n }]);

@@ -144,6 +144,8 @@ pub open spec fn transmit_step(
     &&& quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec())
     // RFC 9001 §4: every CRYPTO frame logged so far carries what TLS's record has sent at its level, at its offset.
     &&& v_tls_sent(new)
+    // RFC 9001 §5.3, §6.1: the bytes are the packets logged, under the keys the log gives their level and generation.
+    &&& super::qs_sealed::tx_sealed(old, now, new, r is Some, out)
 }
 
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the

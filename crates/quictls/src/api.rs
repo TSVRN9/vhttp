@@ -735,6 +735,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     assert(qs_aead_close(qs_updated(q, now, false), q, now));
     reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
+    crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
     reveal(transmit_step);
     (q, q2)
 }

@@ -255,6 +255,7 @@ pub proof fn lemma_gens(r: Run, n: nat)
 pub proof fn lemma_largest(r: Run, n: nat)
     requires
         n <= 17,
+        r.idle ==> n <= 16,
         r.p.kind is Initial,
     ensures
         largest_opened(upto(r, n), PacketKind::Initial) == if n == 0 { None } else { Some(r.p.pn) },
@@ -316,6 +317,7 @@ pub open spec fn place(i: nat) -> int {
 proof fn lemma_opening(r: Run, i: nat)
     requires
         opening(i),
+        i == 16 ==> !r.idle,
         good_run(r),
         bytes_good(r),
     ensures
@@ -337,6 +339,7 @@ proof fn lemma_opening(r: Run, i: nat)
 proof fn lemma_take_new(r: Run, i: nat)
     requires
         opening(i),
+        i == 16 ==> !r.idle,
         good_run(r),
         bytes_good(r),
     ensures
@@ -372,6 +375,7 @@ pub proof fn lemma_issued_first(r: Run)
 proof fn lemma_may_take(r: Run, i: nat)
     requires
         opening(i),
+        i == 16 ==> !r.idle,
         good_run(r),
         bytes_good(r),
     ensures
@@ -399,6 +403,7 @@ proof fn lemma_may_take(r: Run, i: nat)
 pub proof fn lemma_open_act(r: Run, i: nat)
     requires
         opening(i),
+        i == 16 ==> !r.idle,
         good_run(r),
         bytes_good(r),
     ensures
@@ -438,6 +443,7 @@ pub proof fn lemma_first_open(r: Run)
 pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
     requires
         opening(i),
+        i == 16 ==> !r.idle,
         i < b <= 17,
         good_run(r),
         bytes_good(r),
@@ -466,6 +472,7 @@ pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
 proof fn lemma_first_small(r: Run, n: nat)
     requires
         n <= 17,
+        r.idle ==> n <= 16,
         r.p.kind is Initial,
         r.p.pn < 10,
     ensures

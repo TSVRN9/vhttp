@@ -12,6 +12,8 @@ use crate::critic::get::calm::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::folds::*;
 #[cfg(verus_keep_ghost)]
+use crate::critic::get::idle::{late, lemma_gone_act};
+#[cfg(verus_keep_ghost)]
 use crate::critic::get::opens::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::run::*;
@@ -71,7 +73,7 @@ proof fn lemma_until_none(r: Run, at: int)
 /// The acts done by the end of each turn.
 proof fn lemma_in_turn(r: Run, i: nat, b: nat)
     requires
-        i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17,
+        i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17 && !r.idle,
     ensures
         in_turn(hist(r), life(r), place(i)) == upto(r, b),
 {
@@ -189,6 +191,7 @@ proof fn lemma_acts(r: Run)
         bytes_good(r),
         shapes_good(r),
         sends_good(r),
+        r.idle ==> late(r),
     ensures
         acts_fine(hist(r), r.cfg, life(r)),
 {
@@ -207,11 +210,14 @@ proof fn lemma_one_act(r: Run, i: nat)
         bytes_good(r),
         shapes_good(r),
         sends_good(r),
+        r.idle ==> late(r),
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, i), act(r, i as int)),
 {
     if i == 0 {
         lemma_first_open(r);
+    } else if i == 16 && r.idle {
+        lemma_gone_act(r);
     } else if opening(i) {
         lemma_open_act(r, i);
     } else if sending(i) {
@@ -281,6 +287,7 @@ proof fn lemma_life(r: Run)
         bytes_good(r),
         shapes_good(r),
         sends_good(r),
+        r.idle ==> late(r),
     ensures
         life_fine(hist(r), r.cfg, life(r)),
 {
@@ -439,6 +446,7 @@ proof fn lemma_heading(r: Run, i: nat)
     requires
         !r.short,
         opening(i),
+        i == 16 ==> !r.idle,
         bytes_good(r),
     ensures
         headed(ev_data(hist(r)[place(i)]), from_client(r, i)),
@@ -451,7 +459,7 @@ proof fn lemma_heading(r: Run, i: nat)
 /// The connection takes up datagram `i`.
 proof fn lemma_run_takes(r: Run, i: nat, b: nat)
     requires
-        i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17,
+        i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17 && !r.idle,
         good_run(r),
         bytes_good(r),
     ensures
@@ -469,9 +477,11 @@ proof fn lemma_run_takes(r: Run, i: nat, b: nat)
     lemma_takes_it(h, r.cfg, life(r), place(i), upto(r, n));
 }
 
-proof fn lemma_not_gone(r: Run)
+proof fn lemma_not_gone(r: Run, at: int)
+    requires
+        r.idle ==> at < 15,
     ensures
-        !(life(r).acts.last() is Gone),
+        !gone_by(life(r), at),
 {
     assert(life(r).acts.last() == act(r, 16));
 }
@@ -480,6 +490,7 @@ proof fn lemma_not_gone(r: Run)
 proof fn lemma_run_names(r: Run, ls: Seq<Life>, i: nat)
     requires
         opening(i),
+        i == 16 ==> !r.idle,
         good_run(r),
         bytes_good(r),
         ls.len() == 1 && ls[0] == life(r),
@@ -492,7 +503,7 @@ proof fn lemma_run_names(r: Run, ls: Seq<Life>, i: nat)
     lemma_named(r, n);
     lemma_heading(r, i);
     lemma_no_name(hist(r), r.cfg, ls, place(i));
-    lemma_not_gone(r);
+    lemma_not_gone(r, place(i));
     lemma_names_is(hist(r), r.cfg, life(r), place(i), upto(r, n), our_cid(r));
     lemma_opens_none(hist(r), r.cfg, ls, place(i), our_cid(r));
     crate::critic::get::opens::lemma_issued_first(r);
@@ -508,7 +519,7 @@ proof fn lemma_names_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Ac
     requires
         until_tick(l, tick_of(h, at)) == Some(a),
         in_use(h, cfg, l, a, c),
-        !(l.acts.last() is Gone),
+        !gone_by(l, at),
     ensures
         names(h, cfg, l, at, c),
 {
@@ -516,7 +527,7 @@ proof fn lemma_names_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Ac
 
 proof fn lemma_received(r: Run, ls: Seq<Life>, i: nat, b: nat)
     requires
-        i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17,
+        i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17 && !r.idle,
         good_run(r),
         bytes_good(r),
         ls.len() == 1 && ls[0] == life(r),
@@ -527,6 +538,83 @@ proof fn lemma_received(r: Run, ls: Seq<Life>, i: nat, b: nat)
     lemma_run_names(r, ls, i);
     assert(life(r).acts[0] == act(r, 0));
     lemma_received_is(hist(r), r.cfg, ls, place(i));
+}
+
+proof fn lemma_stray_is()
+    ensures
+        quic::header::rfc_header(stray(), quic::cid::LOCAL_CID_LEN as nat) is None,
+        stray().len() == 1,
+{
+    let b = stray()[0];
+    assert(b == 0x40u8);
+    assert(b & 0x80 == 0) by (bit_vector)
+        requires
+            b == 0x40u8,
+    ;
+}
+
+/// The datagram opens no connection, has a version we know or none, and is owed no Stateless Reset.
+#[verifier::opaque]
+pub open spec fn asks_nothing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    !opens_conn(h, cfg, ls, at) && !names_none(h, cfg, ls, at) && rfc_reset_dcid(ev_data(h[at])) is None
+}
+
+proof fn lemma_no_packet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        ev_data(h[at]) == stray(),
+    ensures
+        asks_nothing(h, cfg, ls, at),
+{
+    lemma_stray_is();
+    reveal(asks_nothing);
+}
+
+/// A datagram that opens, names and resets nothing is owed nothing by a connection that is gone.
+proof fn lemma_nothing_owed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        forall|j: int| 0 <= j < ls.len() ==> gone_by(#[trigger] ls[j], at) && born(ls[j]) != at,
+        asks_nothing(h, cfg, ls, at),
+    ensures
+        received_fine(h, cfg, ls, at),
+{
+    reveal(received_fine);
+    reveal(asks_nothing);
+}
+
+proof fn lemma_idle_life(r: Run)
+    requires
+        r.idle,
+    ensures
+        gone_by(life(r), 15),
+        born(life(r)) == 3,
+{
+    assert(life(r).acts[0] == act(r, 0));
+    assert(life(r).acts.last() == act(r, 16));
+}
+
+proof fn lemma_stray_came(r: Run)
+    requires
+        !r.short,
+        r.idle,
+    ensures
+        ev_data(hist(r)[15]) == stray(),
+{
+    assert(hist(r)[15] == event(r, 15));
+}
+
+/// The byte that comes once the state is gone.
+proof fn lemma_stray(r: Run, ls: Seq<Life>)
+    requires
+        !r.short,
+        r.idle,
+        ls.len() == 1 && ls[0] == life(r),
+    ensures
+        received_fine(hist(r), r.cfg, ls, 15),
+{
+    lemma_stray_came(r);
+    lemma_idle_life(r);
+    lemma_no_packet(hist(r), r.cfg, ls, 15);
+    lemma_nothing_owed(hist(r), r.cfg, ls, 15);
 }
 
 /// No duty waits longer than the history has clock reads.
@@ -602,6 +690,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
     crate::critic::spoken::lemma_life_spoken(h, cfg, l);
     crate::critic::spoken::lemma_life_given(h, cfg, l);
     crate::critic::sourced::lemma_life_params(h, cfg, l);
+    crate::critic::sealed::lemma_life_sealed(h, cfg, l);
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         lemma_sent_alone(h, cfg, l, ls, at);
     }
@@ -626,6 +715,7 @@ pub proof fn lemma_good_get(r: Run)
         bytes_good(r),
         shapes_good(r),
         sends_good(r),
+        r.idle ==> late(r),
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
 {
@@ -640,7 +730,11 @@ pub proof fn lemma_good_get(r: Run)
     lemma_birth(r, ls);
     lemma_received(r, ls, 4, 7);
     lemma_received(r, ls, 8, 15);
-    lemma_received(r, ls, 16, 17);
+    if r.idle {
+        lemma_stray(r, ls);
+    } else {
+        lemma_received(r, ls, 16, 17);
+    }
     assert(takes(l.acts[2], 4) && takes(l.acts[6], 8) && takes(l.acts[13], 12));
     lemma_accounts_is(h, r.cfg, l, ls);
 }

@@ -575,7 +575,7 @@ pub proof fn lemma_sends_calm(old: SpecServer, c: ConnId, now: u64, new: SpecSer
     reveal(acts_next);
     reveal(moved_next);
     let l = w.ls[w.who[c]];
-    let xs = sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len());
+    let xs = sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), crate::sealed::unit_gens(old, c, now, new));
     let m = more(l, xs).acts;
     assert(m == l.acts + xs);
     assert(m.take(l.acts.len() as int) =~= l.acts);
