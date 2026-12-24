@@ -15,7 +15,7 @@
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
 root	quic::crypto_allowed_err	383916213e57d5dcc3ae92c259aa7548e193d3289aee3565a2c7e476a06641c0
-root	quic::recv_allowed_err	81cb19f000550432bd8373b4c5f9b1267a92a87ed2d20dea4fd07988e633e6d6
+root	quic::recv_allowed_err	d4c3d9d24f4d5331d3e84ba839ef42209749edbc78647398c6ea376594524954
 root	quic::allowed_tp_err	c0f201f42bd311415a9c7da3c66a4158a4e4f17e6db522125ad2dca56c115068
 root	quic::allowed_tp_err_from	6722730745e2930de107605b7703ebc0d2681b527400d294f2f02ddef9bb1317
 root	h3::line_allowed_err	b93b19503cc654cdce8b7abd5fa3840403cce5777f7e57d917a40b3806a0ecd6

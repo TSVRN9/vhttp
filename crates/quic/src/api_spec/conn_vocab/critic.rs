@@ -98,12 +98,13 @@ pub proof fn lemma_poll_forgets_ack_rejects(old: SpecConn, new: SpecConn, now: u
     }
 }
 
-/// A packet of nothing but an ACK, though no ack-eliciting packet came since the last one (RFC 9000 §13.2.1): refused.
+/// A packet of nothing but an ACK, though no ack-eliciting packet came since the last one, or that leaves another allowed
+/// for the same one (RFC 9000 §13.2.1): refused.
 pub proof fn lemma_poll_lone_ack_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int)
     requires
         0 <= i < d.packets.len(),
         crate::conn::only_acks(d.packets[i]),
-        !old.v_recv(d.packets[i].kind).ack_only_allowed_spec(),
+        !old.v_recv(d.packets[i].kind).ack_only_allowed_spec() || new.v_recv(d.packets[i].kind).ack_only_allowed_spec(),
     ensures
         !conn_step_poll_transmit(old, new, now, Some(d)),
 {
