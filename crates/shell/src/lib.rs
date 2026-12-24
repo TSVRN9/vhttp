@@ -58,6 +58,9 @@ pub mod tls_judged;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod closing_frame;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod grounds;
 pub mod sealed;
 mod rfc9110;
 pub mod reads;

@@ -463,6 +463,7 @@ pub proof fn lemma_known_step(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         why_told(new),
         conn_why_kept(old.h3s.conn, new.h3s.conn),
+        log_ext(old.log, new.log),
 {
     lemma_close_kept(old, new);
     assert(old.log == new.log ==> log_ext(old.log, new.log)) by {

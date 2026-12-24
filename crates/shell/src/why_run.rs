@@ -21,7 +21,9 @@ use quic::datagram::SpecOutDatagram;
 use quic::route::ConnId;
 use quictls::api_spec::qs_acts::{got_pkts, lemma_got_push};
 use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
+use quictls::api_spec::qs_held::log_ext;
 use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::glue::TlsCall;
 use quictls::pkts_run::{lemma_accept_pkts, lemma_pkts_step};
 use quictls::qsg::sends::lemma_sent_accept;
 use quictls::why_known::{lemma_accept_known, lemma_known_step, one_call, why_told};
@@ -114,8 +116,15 @@ pub proof fn lemma_opened_count(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
+/// The log's first entry after the birth is a packet that the life has an act for.
+#[verifier::opaque]
+pub open spec fn first_rx(log: Seq<TlsCall>) -> bool {
+    log.len() > 1 && (log[1] is Got || log[1] is Bad) && kept(log[1])
+}
+
 /// A connection and the life that its slot leads.
 pub open spec fn led_ok(l: Life, q: SpecQuicServer) -> bool {
+    &&& first_rx(q.log)
     &&& why_told(q)
     &&& pkts_told(q)
     &&& placed(l.acts, q.h3s.conn.rx_log)
@@ -150,12 +159,15 @@ proof fn lemma_moved_known(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSe
     ensures
         why_told(b),
         pkts_told(b),
+        first_rx(a.log) ==> first_rx(b.log),
         rx_between(a.h3s.conn, b.h3s.conn),
 {
     if a != b {
         assert(one_call(a, b));
         lemma_known_step(a, b);
         lemma_pkts_step(a, b);
+        reveal(log_ext);
+        reveal(first_rx);
     }
 }
 
@@ -188,6 +200,19 @@ proof fn lemma_slot_on(names: Seq<Seq<u8>>, h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_placed_on(l.acts, x, m.acts, y);
 }
 
+proof fn lemma_first_born(d: Seq<u8>, now: u64, r: quictls::api_spec::qs_view::SpecRand, tp: quic::tp::TransportParams, q: SpecQuicServer,
+    ev: Seq<quic::h3s_event::AppEvent>)
+    requires
+        quictls::api_spec::qs_step::accepted_ok(d, 0, now, r, tp, Some(q), ev),
+    ensures
+        first_rx(q.log),
+{
+    reveal(quictls::api_spec::qs_step::accepted_ok);
+    reveal(quictls::api_spec::qs_heard::born_by);
+    reveal(quictls::api_spec::qs_taken::first_entry);
+    reveal(first_rx);
+}
+
 /// A connection the unit made.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_born(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, m: Life)
@@ -203,6 +228,7 @@ proof fn lemma_slot_born(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, m
     let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
     let q = new.slots[c].q;
     lemma_accept_known(d, 0, now, r, tp, q, ev);
+    lemma_first_born(d, now, r, tp, q, ev);
     lemma_accept_pkts(d, 0, now, r, tp, q, ev);
     quictls::cids::lemma_accept_state(d, 0, now, r, tp, q, ev);
     lemma_sent_accept(d, 0, now, r, tp, q, ev);

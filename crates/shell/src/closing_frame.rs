@@ -181,7 +181,7 @@ proof fn lemma_pns_out(h: Seq<Ev>, a: Seq<Act>, out: Seq<SpecOutDatagram>)
 }
 
 /// What the life had sent by act `n` is a start of what it sent, and of its frames.
-proof fn lemma_sent_start(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub proof fn lemma_sent_start(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 <= n <= a.len(),
     ensures
@@ -203,7 +203,7 @@ proof fn lemma_sent_start(h: Seq<Ev>, a: Seq<Act>, n: int)
     }
 }
 
-proof fn lemma_none_start(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub proof fn lemma_none_start(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 <= n <= a.len(),
         opened_none(frames_out(h, a)),

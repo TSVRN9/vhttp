@@ -404,7 +404,7 @@ pub proof fn lemma_shut_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// Where the datagram of act `i` is among those sent.
-proof fn lemma_sent_place(a: Seq<Act>, i: int)
+pub proof fn lemma_sent_place(a: Seq<Act>, i: int)
     requires
         0 <= i < a.len(),
         a[i] is Sent,
