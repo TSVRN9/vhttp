@@ -131,6 +131,25 @@ proof fn lemma_shut_push(s: Seq<Seq<SpecOutPacket>>, a: SpecConn, b: SpecConn, d
     }
 }
 
+/// The datagram `d` that h3's step from `m` to `new` made.
+#[verifier::spinoff_prover]
+proof fn lemma_one_dgram(m: SpecQuicServer, new: SpecQuicServer, now: u64, d: SpecOutDatagram)
+    requires
+        h3s_step_transmit(m.h3s, new.h3s, now, Some(d)),
+    ensures
+        new.h3s.conn.v_out_log() == m.h3s.conn.v_out_log().push(d),
+        one_sent(m.h3s.conn, new.h3s.conn, d),
+{
+    reveal(h3s_step_transmit);
+    let (c, n) = (m.h3s.conn, new.h3s.conn);
+    lemma_unfold_v_transmit_ok(c, n, d);
+    if !(c.v_phase_spec() is Open) {
+        assert(c.v_phase_spec() is Closing);
+        assert(close_carries(c, d));
+        assert(conn_close_kept(c, n));
+    }
+}
+
 /// One `transmit`.
 #[verifier::spinoff_prover]
 proof fn lemma_one_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (d: SpecOutDatagram)
@@ -148,20 +167,17 @@ proof fn lemma_one_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: O
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some) && (
     dg matches Some(x) ==> r == Some(x.path));
-    reveal(h3s_step_transmit);
-    let (c, n) = (m.h3s.conn, new.h3s.conn);
+    let c = m.h3s.conn;
     assert(c.v_out_log() == old.h3s.conn.v_out_log());
     if dg is Some {
         let d = dg->0;
-        lemma_unfold_v_transmit_ok(c, n, d);
+        lemma_one_dgram(m, new, now, d);
         assert(sent_log(new) =~= sent_log(old).push(d.packets));
-        if !(c.v_phase_spec() is Open) {
-            assert(c.v_phase_spec() is Closing);
-            assert(close_carries(c, d));
-            assert(conn_close_kept(c, n));
-        }
         d
     } else {
+        assert(sent_log(new) =~= sent_log(old)) by {
+            reveal(h3s_step_transmit);
+        }
         arbitrary()
     }
 }
