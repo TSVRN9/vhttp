@@ -1952,11 +1952,8 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        // The streams' relation passes through unopened (rlimit).
         // Passed to `lemma_added` and `lemma_none_added`, which open them (rlimit).
         hide(Connection::built_ok);
-        hide(Connection::room_after);
-        hide(n_elic);
         hide(out_packet_sized);
         hide(packets_len);
         proof { Connection::lemma_tx_frame_refl(*old(self)); }

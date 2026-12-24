@@ -1068,6 +1068,41 @@ impl Connection {
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
+    /// `on_datagram_ensures_b` from `m`, before the packets are logged, to `n` (split from `on_datagram_b` for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_dgram_relogged(o: Connection, m: Connection, n: Connection, path: PathId, datagram_len: usize, packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>, now: u64, rand: &[u8; RAND_LEN])
+        requires
+            n == (Connection { rx_log: n.rx_log, ..m }),
+            m.wf(),
+            m.settled(),
+            m.out_log() == o.out_log(),
+            m.crypto_kept_g(o, plains_crypto(crate::protect::plains_view(packets@))),
+            !(o.phase_spec() is Open) ==> m.crypto_kept(o),
+            o.has_path(path) && !(o.phase_spec() is Draining) && !(o.phase_spec() is Closed) ==> recv_counted(o.amp_trace(path), m.amp_trace(path),
+                datagram_len as nat),
+            packets@.len() == 0 && o.phase_spec() is Open ==> (error matches Some((_, h)) && o.gate_spec(path, datagram_len, &h) && o.has_path(path)
+                ==> m.phase_spec() is Closing),
+            packets@.len() == 0 && o.phase_spec() is Open ==> (!(error matches Some((_, h)) && o.gate_spec(path, datagram_len, &h))
+                ==> m.phase_spec() is Open),
+            m.now_spec() == crate::api_spec::ld_run::clamped(now, o.now_spec()),
+            m.crypto_came(o, crate::protect::plains_view(packets@)),
+            // Of the logged state: `lemma_dgram_recs`, `lemma_dgram_logged`.
+            rx_rec_steps(o.rs_view(), n.rs_view(), o.ld_run(), n.ld_run(), path, crate::protect::plains_view(packets@), n.now_spec(),
+                o.peer_ack_tp_spec(), n.rx_rec_req(o, path), n.rx_paths(o, datagram_len as nat, rand@)),
+            rx_burst_step(o.rs_view(), n.rs_view(), n.rx_rec_req(o, path)),
+            exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] n.dgram_in(o, crate::protect::plains_view(packets@), took,
+                crate::protect::error_view(error)) && (n.phase_spec() is Open ==> n.dgram_took(o, path, crate::protect::plains_view(packets@), took))
+                && crate::rfc_conn::conn_took_logged(o.view_spec(), n.view_spec(), path, datagram_len, now,
+                crate::protect::plains_view(packets@), crate::protect::error_view(error), took),
+        ensures
+            Self::on_datagram_ensures_b(o, n, path, datagram_len, packets, error, now, rand),
+    {
+        assert forall|k: PacketKind| super::came::came(o.crypto_frames(k), #[trigger] n.crypto_frames(k), k, crate::protect::plains_view(packets@)) by {
+            assert(n.crypto_frames(k) == m.crypto_frames(k));
+        }
+    }
+
     pub fn on_datagram_b(
         &mut self,
         path: PathId,
@@ -1125,10 +1160,12 @@ impl Connection {
             crate::rfc_conn::conn_rx_logged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
     {
         let ghost o_rk = *self;
+        let ghost mut mm = *self;
         let r_rk = {
             let ghost pv = crate::protect::plains_view(packets@);
             self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
             let ghost m = *self;
+            proof { mm = m; }
             let ghost l = Connection::lemma_dgram_logged(o_rk, m, path, datagram_len, now, pv, crate::protect::error_view(error));
             self.rx_log = Ghost(l);
             proof {
@@ -1138,6 +1175,7 @@ impl Connection {
         };
         proof {
             Connection::lemma_dgram_recs(o_rk, *self, path, crate::protect::plains_view(packets@), datagram_len as nat, rand@);
+            Connection::lemma_dgram_relogged(o_rk, mm, *self, path, datagram_len, packets, error, now, rand);
         }
         r_rk
     }

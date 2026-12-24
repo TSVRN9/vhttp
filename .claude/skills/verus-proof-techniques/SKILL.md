@@ -136,6 +136,15 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     in the one that every sender's proof opens (`ack_ok`). `collect_frames_b` 58%, `add_built_b` 79% in dev (seed 0).
 61. **A clock or a parameter that a builder does not promise to keep shows as an rlimit failure.** `Connection::send_built_b` ran out (106%) and `add_spaces_b` failed until
     `lemma_tx_levels` ensured `now` and `local_tp` unchanged; then both were back where they were. Before splitting, list the fields the new clause reads and see who keeps them.
+62. **An exec fn whose closing `ensures` is what costs: a lemma from the old state to the new, that takes the callee's contract as its `requires`.** When: `assume(false)` before
+    the last `}` shows a third of the cost and the rest is the return. A split of the exec fn that kept half the clauses gained nothing (72% to 73%). Move: the lemma's `requires` are the last
+    callee's ensures written over the entry before and after (`Streams::stop_sending_at`, `lemma_stopped_at`): 72% to under 24%. `Connection::on_datagram_b` with `lemma_dgram_relogged` 75%
+    to 63%. An early return for the arm that changes nothing gained nothing by itself (72% to 78%). dev, seed 0.
+63. **What a loop's list keeps, as one opaque fact.** When: the invariant holds eight `P(f0) ==> P(f1)` over a list that grows by one frame a turn. Move: an opaque relation of the two lists and
+    a push lemma (`cid_frames_on`, `lemma_cid_frame_on`): `new_cid_frames` 78% to under 38%, `retire_cid_frames` 74% to 55% (dev, seed 0; 8.4M in the whole crate before).
+64. **A `reveal` that no assert needs is paid by all.** `collect_frames_b` 89% to 39% without `reveal(Connection::tx_frame)`: the callee ensured the closed relation itself. Try each reveal out.
+65. **Try the other seeds in dev.** `dev.sh` runs seed 0. A copy of tools/dev.py with `--smt-option smt.random_seed=N` in its argument list shows in 10 s what a five-seed run shows in half an hour:
+    `RecvPns::build_ack` 17% on seed 0 and 73% on seed 1 after a first cut (8.5M on seed 3 in the whole crate); its loop's step in one lemma (`lemma_ack_step`) left 16% to 48% over five.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
