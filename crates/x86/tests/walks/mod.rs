@@ -1,5 +1,7 @@
 //! The producer of the walk's table (docs/x86/calls.md §2.4a): what each function takes and gives, by its signature, and the cut at its entry. Nothing here is trusted: `ef_table::table`
 //! and `walk_all` check what it proposes, and a wrong row is refused.
+pub mod args;
+pub mod join;
 use ctmir::json::Json;
 use ctmir::mir::*;
 use ctmir::sem_eff_xt::{x_arr_len, x_elem, x_fld_tys, x_layout, x_prim, x_rigid, x_row, x_szal, x_tag_at, x_var_offs, Cx};
@@ -213,6 +215,8 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 for b in &bs {
                     if b.off > o { v.push(Ck { n: b.off - o, k: CK::Un }); }
                     let s = if b.s > 0 { let k = konst(&mut a, 8 * b.s as u64); intern(&mut a, Node::Bin(Op::Shr, t, k)) } else { t };
+                    // of a narrow one the callee knows its own bytes only
+                    let s = if b.n < 8 { x86::tv_term::low(&mut a, b.n as u8, s) } else { s };
                     v.push(Ck { n: b.n, k: if let Rk::Word = b.k { CK::Word(s) } else { CK::Int(s) } });
                     o = b.off + b.n;
                 }
@@ -348,9 +352,15 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 }
 
 /// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable.
-struct Tr<'a> { a: &'a Arena, b: Arena, to: BTreeMap<usize, usize>, nv: usize }
+struct Tr<'a> { a: &'a Arena, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
 
 impl Tr<'_> {
+    /// `ts` are to be named. Of several loads at one address the widest gets a variable.
+    fn new<'a>(a: &'a Arena, ts: &[usize]) -> Tr<'a> {
+        let mut wide = BTreeMap::new();
+        for &t in ts { if let Node::Load(n, x) = a.ns[t] { let e = wide.entry(x).or_insert((n, t)); if e.0 < n { *e = (n, t); } } }
+        Tr { a, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
+    }
     /// From the terms that are there already.
     fn old(&mut self, t: usize) -> Option<usize> {
         if let Some(x) = self.to.get(&t) { return Some(*x); }
@@ -359,6 +369,7 @@ impl Tr<'_> {
             Node::Const(c) => Node::Const(c),
             Node::Bin(o, x, y) => { let x = self.old(x)?; Node::Bin(o, x, self.old(y)?) }
             Node::Low(n, x) => Node::Low(n, self.old(x)?),
+            Node::Load(n, x) => { let &(k, w) = self.wide.get(&x)?; if n >= k { return None; } Node::Low(n, self.old(w)?) }
             _ => return None,
         };
         let r = intern(&mut self.b, n);
@@ -366,6 +377,7 @@ impl Tr<'_> {
         Some(r)
     }
     fn term(&mut self, t: usize) -> usize {
+        if let Node::Load(n, x) = self.a.ns[t] { if let Some(&(k, w)) = self.wide.get(&x) { if n < k { self.term(w); } } }
         if let Some(r) = self.old(t) { return r; }
         // `p + k` stays one, for what else is known of `p`
         if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y); return intern(&mut self.b, Node::Bin(Op::Add, x, y)); } }
@@ -418,10 +430,11 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
         keep = done;
         keep.extend(rest);
     }
-    keep.sort();
-    keep.dedup();
+    // in the order of the locals, so that two ways to one call number them alike
+    let mut seen = std::collections::BTreeSet::new();
+    keep.retain(|o| seen.insert(*o));
     if keep.iter().any(|&o| o >= st.mark.1) { return None; }
-    let ob = |o: usize| keep.binary_search(&o).unwrap();
+    let ob = |o: usize| keep.iter().position(|x| *x == o).unwrap();
     // the slots of the caller's frame that the callee has nothing to do with
     let lent = u2.area.and_then(|k| x86::ef_match::past(&h.a, m.g[7], V_RSP).map(|o| (0u64.wrapping_sub(o), k)));
     let slots: Vec<&Slot> = m.stk.iter().filter(|s| x86::ef_enter::inside_x(u, d, s.off, s.n as u64) && lent.is_none_or(|(o, k)| s.off - s.n as u64 >= o || s.off <= o - k)).collect();
@@ -439,7 +452,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     pl_terms(&dest, &mut ts);
     ts.sort();
     ts.dedup();
-    let mut t = Tr { a: &h.a, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0 };
+    let mut t = Tr::new(&h.a, &ts);
     let rsp = var(&mut t.b, V_RSP);
     let off = konst(&mut t.b, 8u64.wrapping_sub(d));
     let sp = intern(&mut t.b, Node::Bin(Op::Add, rsp, off));
@@ -502,8 +515,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     own(&c.d.p, &mut keep);
     let mut i = 0;
     while i < keep.len() { for c in &st.obs[keep[i]].cs { if let CK::Own { ob, .. } = c.k { if !keep.contains(&ob) { keep.push(ob); } } } i += 1; }
-    keep.sort();
-    let ob = |o: usize| keep.binary_search(&o).unwrap();
+    let ob = |o: usize| keep.iter().position(|x| *x == o).unwrap();
     let slots: Vec<&Slot> = m.stk.iter().filter(|s| x86::ef_enter::inside_x(u, k, s.off, s.n as u64)).collect();
     let mut ts: Vec<usize> = m.g.clone();
     ts.extend(slots.iter().map(|s| s.t));
@@ -514,7 +526,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     pl_terms(&c.d, &mut ts);
     ts.sort();
     ts.dedup();
-    let mut t = Tr { a: &h.a, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0 };
+    let mut t = Tr::new(&h.a, &ts);
     let rsp = var(&mut t.b, V_RSP);
     let (o0, o1) = (konst(&mut t.b, 0u64.wrapping_sub(k)), konst(&mut t.b, 8u64.wrapping_sub(k)));
     let (s0, s1) = (intern(&mut t.b, Node::Bin(Op::Add, rsp, o0)), intern(&mut t.b, Node::Bin(Op::Add, rsp, o1)));
@@ -542,17 +554,28 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     let facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
     let cans = cans(h, &mut t);
-    let again = || x86::ef_cans::rds_clone(&cans);
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
     let s = SSt { frs, obs, log: vec![], mark };
-    let copy = |s: &SSt| x86::ef_end::st_copy(s);
-    let mut stk0: Vec<Slot> = stk.iter().map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect();
+    let mut stk0 = stk;
     if !tail { stk0.push(Slot { off: k, n: 8, t: ret }); }
-    let c0 = Stop { f: h.f, a: Arena { ns: t.b.ns.clone() }, facts: facts.clone(), m: MS { g: g.clone(), fl, stk: stk0, pc: m.pc, log: log.clone(), x: vec![], hs: m.hs.clone() }, st: copy(&s), nv, cans: again() };
+    let c0 = Stop { f: h.f, a: std::mem::replace(&mut t.b, Arena { ns: vec![] }), facts, m: MS { g, fl, stk: stk0, pc: m.pc, log, x: vec![], hs: m.hs.clone() }, st: s, nv, cans };
+    if std::env::var("VARS").is_ok_and(|d| d == "all") || std::env::var("VARS").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == pc)) { for (x, y) in &t.to { if let Node::Var(k) = t.b.ns[*y] { eprintln!("  VAR {pc:x} v{k} = {}", show(&h.a, *x, 12)); } } }
+    after_leaf(r, k, tail, c0, d1, c.k)
+}
+
+/// The call of the routine `r` at the cut `c0`, whose result goes to `d1`, before MIR goes on at `block`: the return address is `k` below the entry's.
+pub fn after_leaf(r: Rou, k: u64, tail: bool, c0: Stop, d1: SPl, block: Option<usize>) -> Result<(Lc, Stop), &'static str> {
+    let (nv, fl) = (c0.nv, SFl { cf: None, zf: None, sf: None, of: None, lt: None });
+    let slots = |s: &[Slot]| -> Vec<Slot> { s.iter().filter(|s| tail || (s.off, s.n) != (k, 8)).map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect() };
+    let copy = |s: &SSt| x86::ef_end::st_copy(s);
+    let mut a = Arena { ns: c0.a.ns.clone() };
+    let pc = if tail { OUT } else { let t = c0.m.stk.iter().find(|s| (s.off, s.n) == (k, 8)).ok_or("no return address")?.t; let Node::Bin(Op::Add, _, c) = a.ns[t] else { return Err("no return address") }; let Node::Const(c) = a.ns[c] else { return Err("no return address") }; c };
+    let (rsp, o1) = (var(&mut a, V_RSP), konst(&mut a, 8u64.wrapping_sub(k)));
+    let s1 = intern(&mut a, Node::Bin(Op::Add, rsp, o1));
     // after the return: nine registers are new, rax the first
-    let mut a = t.b;
-    let g1: Vec<usize> = (0..16).map(|r| match r { 0..=2 => var(&mut a, V_CUT + nv + r), 6..=11 => var(&mut a, V_CUT + nv + r - 3), 4 => s1, _ => g[r] }).collect();
-    let m1 = |g: Vec<usize>| MS { g, fl, stk: stk.iter().map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect(), pc, log: log.clone(), x: vec![], hs: m.hs.clone() };
+    let g1: Vec<usize> = (0..16).map(|r| match r { 0..=2 => var(&mut a, V_CUT + nv + r), 6..=11 => var(&mut a, V_CUT + nv + r - 3), 4 => s1, _ => c0.m.g[r] }).collect();
+    let wrs = || -> Vec<Wr> { c0.m.log.iter().map(|w| Wr { at: w.at, n: w.n, t: w.t }).collect() };
+    let m1 = |g: Vec<usize>| MS { g, fl, stk: slots(&c0.m.stk), pc, log: wrs(), x: vec![], hs: c0.m.hs.clone() };
     let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let ids: Vec<usize> = (0..nv + 9).map(|k| var(&mut a, V_CUT + k)).collect();
     let mut a2 = Arena { ns: a.ns.clone() };
@@ -560,12 +583,19 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         Rou::Exit => None,
         _ => {
             let cs = match r { Rou::Dealloc | Rou::Free { .. } => vec![], Rou::Sys { .. } => vec![Ck { n: 8, k: CK::Int(g1[0]) }], _ => vec![Ck { n: 8, k: CK::Word(g1[0]) }] };
-            let s2 = x86::ef_put::put(&mut a2, copy(&s), &d1, &cs, 8 * cs.len()).ok_or("where a leaf's result goes")?;
-            Some(x86::ef_term::jump(s2, c.k.ok_or("a leaf that does not return")?).unwrap())
+            let s2 = x86::ef_put::put(&mut a2, copy(&c0.st), &d1, &cs, 8 * cs.len()).ok_or("where a leaf's result goes")?;
+            Some(x86::ef_term::jump(s2, block.ok_or("a leaf that does not return")?).unwrap())
         }
     };
-    let ps = (0..s.obs.len()).collect();
-    let next = Stop { f: h.f, a: a2, facts: facts.clone(), m: m1(g1.clone()), st: c2.unwrap_or_else(|| copy(&s)), nv: nv + 9, cans: again() };
-    let c1 = Stop { f: h.f, a, facts, m: m1(g1), st: s, nv: nv + 9, cans: again() };
+    let ps = (0..c0.st.obs.len()).collect();
+    let again = || x86::ef_cans::rds_clone(&c0.cans);
+    let next = Stop { f: c0.f, a: a2, facts: c0.facts.clone(), m: m1(g1.clone()), st: c2.unwrap_or_else(|| copy(&c0.st)), nv: nv + 9, cans: again() };
+    let c1 = Stop { f: c0.f, a, facts: c0.facts.clone(), m: m1(g1), st: copy(&c0.st), nv: nv + 9, cans: again() };
     Ok((Lc { r, k, c0, y: Back { c1, d1, bs, ids, ps }, to: 0 }, next))
+}
+
+/// A term, for a look.
+pub fn show(a: &Arena, t: usize, d: usize) -> String {
+    if d == 0 { return "..".into(); }
+    match a.ns[t] { Node::Bin(o, x, y) => format!("({} {} {})", show(a, x, d - 1), match o { Op::Add => "+", Op::Sub => "-", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Lt => "<", Op::Eq => "==", Op::Shr => ">>", Op::Shl => "<<", _ => "?" }, show(a, y, d - 1)), Node::Low(n, x) => format!("low{n}({})", show(a, x, d - 1)), Node::Load(n, x) => format!("[{}]{n}", show(a, x, d - 1)), Node::Var(k) => format!("v{k}"), Node::Const(c) => format!("{c:#x}"), Node::Can(..) => "can".into() }
 }

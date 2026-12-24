@@ -291,7 +291,7 @@ proof fn thm_deref(w: Side, bd: Body, a0: Arena, a1: Arena, a2: Arena, fs: Seq<F
         reveal(get_goes);
         assert(pl_ok(v, a0.ns@, b.q, s, pl));
         let (ch1, o) = choose|ch1: Ch, o: Result<EV, Er>| #[trigger] get_at(w, a1.ns@, fs, st, cs, b, v, p, pl, ch1, o);
-        let o2 = match o { Ok(x) => match split_ptr(x.bs) { Ok((p, meta)) => Ok(Pl { p, meta, ty: z.ty, var: None }), Err(r) => Err(r) }, Err(r) => Err(r) };
+        let o2 = match o { Ok(x) => match split_ptr(x.bs) { Ok((p, meta)) => Ok(Pl { p, meta, ty: z.ty, var: None, bad: !ty_level(w.m, z.ty, p) }), Err(r) => Err(r) }, Err(r) => Err(r) };
         assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies proj(w.m, e, bd, p.c.mem, p.c.stk.last(), pl, ProjectionElem::Deref) == o2 by { assert(!e.strict) by { reveal(under); } }
         if let Ok(x) = o {
             let u = spot(w.fx, ch1, nums_of(ch1));
@@ -602,12 +602,12 @@ pub fn facts_copy(fs: &Vec<Fact>) -> (r: Vec<Fact>)
     r
 }
 
-/// **The place that `d` names, on terms.** Refused: what `ef_proj` and `ef_take` refuse, and an opaque cast.
-pub fn place_x(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact>, st: &SSt, d: &Place) -> (r: Option<(Vec<Fact>, SPl)>)
-    requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, rd@), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
+/// **The place after the first `n` projections of `d`, on terms.**
+pub fn path_x(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact>, st: &SSt, d: &Place, n: usize) -> (r: Option<(Vec<Fact>, SPl, bool)>)
+    requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, rd@), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), n <= d.projection@.len(),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some((f1, s)) ==> facts_in(final(a).ns@, f1@) && pl_in(final(a).ns@, s) && forall|w: Side| w.m == *c.m ==> #[trigger] place_goes(w, *bd, *d, old(a).ns@, fs@, *st, final(a).ns@, f1@, s),
+        r matches Some((f1, s, k)) ==> facts_in(final(a).ns@, f1@) && pl_in(final(a).ns@, s) && forall|w: Side| w.m == *c.m ==> #[trigger] path_goes(w, *bd, *d, n as nat, old(a).ns@, fs@, *st, final(a).ns@, f1@, s, k),
 {
     let ghost a0 = *a;
     let mut s = at_local(a, st, bd, d.local)?;
@@ -616,11 +616,11 @@ pub fn place_x(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact
     let mut f1 = facts_copy(fs);
     proof {
         lemma_facts_ext(a0, *a, fs@); assert forall|w: Side| w.m == *c.m implies #[trigger] path_goes(w, *bd, *d, 0, a0.ns@, fs@, *st, a.ns@, f1@, s, true) by { lemma_path_none(w, *bd, *d, a0, fs@, *st, *a, s); } }
-    while i < d.projection.len()
+    while i < n
         invariant
-            a0 == *old(a), i <= d.projection@.len(), a.wf(), ext(a0, *a), cx_ok(*c), rd_ok(*c.m, rd@), pl_in(a.ns@, s), facts_in(a.ns@, f1@), facts_in(a0.ns@, fs@), st_in(a0.ns@, *st),
+            a0 == *old(a), i <= n <= d.projection@.len(), a.wf(), ext(a0, *a), cx_ok(*c), rd_ok(*c.m, rd@), pl_in(a.ns@, s), facts_in(a.ns@, f1@), facts_in(a0.ns@, fs@), st_in(a0.ns@, *st),
             forall|w: Side| w.m == *c.m ==> #[trigger] path_goes(w, *bd, *d, i as nat, a0.ns@, fs@, *st, a.ns@, f1@, s, k),
-        decreases d.projection@.len() - i,
+        decreases n - i,
     {
         let ghost (a1, s1, k1, g1) = (*a, s, k, f1@);
         proof { lemma_st_in(a0, a1, *st); }
@@ -640,10 +640,23 @@ pub fn place_x(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact
             }
         }
     }
+    Some((f1, s, k))
+}
+
+/// **The place that `d` names, on terms.** Refused: what `ef_proj` and `ef_take` refuse, and an opaque cast.
+pub fn place_x(a: &mut Arena, c: &Dump, rd: &Vec<bool>, bd: &Body, fs: &Vec<Fact>, st: &SSt, d: &Place) -> (r: Option<(Vec<Fact>, SPl)>)
+    requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, rd@), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((f1, s)) ==> facts_in(final(a).ns@, f1@) && pl_in(final(a).ns@, s) && forall|w: Side| w.m == *c.m ==> #[trigger] place_goes(w, *bd, *d, old(a).ns@, fs@, *st, final(a).ns@, f1@, s),
+{
+    let ghost a0 = *a;
+    let n = d.projection.len();
+    let (f1, s, k) = path_x(a, c, rd, bd, fs, st, d, n)?;
     if s.var.is_some() || s.meta.is_some() && !k && x_counts(c, s.ty) { return None; }
     proof {
         assert forall|w: Side| w.m == *c.m implies #[trigger] place_goes(w, *bd, *d, a0.ns@, fs@, *st, a.ns@, f1@, s) by {
-            assert(path_goes(w, *bd, *d, i as nat, a0.ns@, fs@, *st, a.ns@, f1@, s, k));
+            assert(path_goes(w, *bd, *d, n as nat, a0.ns@, fs@, *st, a.ns@, f1@, s, k));
             lemma_path_all(w, *bd, *d, a0.ns@, fs@, *st, a.ns@, f1@, s, k);
         }
     }

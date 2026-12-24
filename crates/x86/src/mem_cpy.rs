@@ -791,7 +791,7 @@ pub proof fn lemma_cpy(z: Fix, s: MState, f: MemFn) -> (r: (nat, MState))
     requires
         inside(z, s), z.bs == cpy_code(), s.rip == z.at, f is Memcpy || f is Memmove, mem_pre(f, s),
     ensures
-        goesa(z, s, r.1, cpy_leak(z.at, s.gpr[4], s.gpr[7], s.gpr[6], s.gpr[2]), r.0), state_ok(r.1), mem_post(f, s, r.1),
+        goesa(z, s, r.1, cpy_leak(z.at, s.gpr[4], s.gpr[7], s.gpr[6], s.gpr[2]), r.0), state_ok(r.1), mem_post(f, s, r.1), r.0 >= 1,
 {
     hide(dec0);
     hide(code_in);

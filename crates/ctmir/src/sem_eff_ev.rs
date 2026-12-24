@@ -118,7 +118,7 @@ pub open spec fn shown(m: MirCrate, t: Ty, u: Seq<AB>) -> Result<EV, Er> {
 
 pub open spec fn get(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<EV, Er> {
     match szal(m, pl.ty) {
-        Some((n, al)) => if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) } else { match load(e.strict, mem, pl.p, n, al) {
+        Some((n, al)) => if pl.bad { Err(Er::Ub(Uk::Align)) } else if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) } else { match load(e.strict, mem, pl.p, n, al) {
             Ok(bs) => match tnorm(m, pl.ty, bs) {
                 Ok(x) => match e.num {
                     Some(f) => if stripped(bs, x) { shown(m, pl.ty, as_nums(bs, x, f(mem, pl.p))) } else { Ok(EV { ty: pl.ty, bs: x }) },
@@ -150,7 +150,7 @@ pub open spec fn set(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>) -> Res
 pub open spec fn loc_pl(b: Body, mem: Mem, fr: EFr, x: nat) -> Result<Pl, Er> {
     if x < b.locals@.len() && x < fr.locs.len() && fr.locs[x as int] < mem.objs.len() {
         let id = fr.locs[x as int];
-        Ok(Pl { p: obj_pv(mem.objs[id as int].addr, id), meta: None, ty: b.locals@[x as int].ty, var: None })
+        Ok(Pl { p: obj_pv(mem.objs[id as int].addr, id), meta: None, ty: b.locals@[x as int].ty, var: None, bad: false })
     } else { Err(Er::Unsup) }
 }
 
@@ -244,7 +244,7 @@ pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result
             match (off, layout(m, ft)) {
                 (Some(o), Some(fl)) => if !fld_is(m, pl, i, ft) || !thin_ok(m, pl) || packed(l, fl) { Err(Er::Unsup) } else { match if unsz_lay(fl) { dsz(m, mem, ft, pl.meta, tfuel(m)) } else { Ok((0, 1)) } {
                     Ok((_, al)) => match shift(mem, match pl.var { Some(k) => guard(mem, pl.p, pl.ty, k), None => pl.p }, round(o, al) as int) {
-                        Ok(p) => Ok(Pl { p, meta: if unsz_lay(fl) { pl.meta } else { None }, ty: ft, var: None }),
+                        Ok(p) => Ok(Pl { p, meta: if unsz_lay(fl) { pl.meta } else { None }, ty: ft, var: None, bad: pl.bad }),
                         Err(r) => Err(r),
                     },
                     Err(r) => Err(r),
@@ -270,7 +270,7 @@ pub open spec fn pl_len(m: MirCrate, pl: Pl) -> Result<nat, Er> {
 pub open spec fn elem_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat) -> Result<Pl, Er> {
     match (elem(m, pl.ty), pl_len(m, pl)) {
         (Some((e, z)), Ok(n)) => if !thin_ok(m, pl) { Err(Er::Unsup) } else if i < n {
-            match shift(mem, pl.p, (i * z) as int) { Ok(p) => Ok(Pl { p, meta: None, ty: e, var: None }), Err(r) => Err(r) }
+            match shift(mem, pl.p, (i * z) as int) { Ok(p) => Ok(Pl { p, meta: None, ty: e, var: None, bad: pl.bad }), Err(r) => Err(r) }
         } else { Err(Er::Ub(Uk::Index)) },
         (_, Err(r)) => Err(r),
         _ => Err(Er::Unsup),
@@ -287,6 +287,9 @@ pub open spec fn pl_active(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<nat
     }
 }
 
+/// `p` is aligned for the type `q`, as far as that is known without a vtable.
+pub open spec fn ty_level(m: MirCrate, q: Ty, p: PV) -> bool { al_of(m, q) matches Some(al) ==> p.addr % al == 0 }
+
 /// The value of type `q` that `p` points to lies in a live object (checked under `strict` when a pointer is followed).
 pub open spec fn covers(m: MirCrate, mem: Mem, q: Ty, p: PV, meta: Option<PV>) -> bool {
     dsz(m, mem, q, meta, tfuel(m)) matches Ok((n, _)) && (n > 0 ==> target(mem, p, n) is Some)
@@ -299,7 +302,7 @@ pub open spec fn proj(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, pl: Pl, 
         ProjectionElem::Deref => match pointee(m, pl.ty) {
             Some(q) => match get(m, e, mem, pl) {
                 Ok(v) => match split_ptr(v.bs) {
-                    Ok((p, meta)) => if e.strict && !covers(m, mem, q, p, meta) { Err(Er::Ub(Uk::Pointer)) } else { Ok(Pl { p, meta, ty: q, var: None }) },
+                    Ok((p, meta)) => if e.strict && !covers(m, mem, q, p, meta) { Err(Er::Ub(Uk::Pointer)) } else { Ok(Pl { p, meta, ty: q, var: None, bad: !ty_level(m, q, p) }) },
                     Err(r) => Err(r),
                 },
                 Err(r) => Err(r),

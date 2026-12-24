@@ -739,7 +739,7 @@ proof fn lemma_obs_vals(v: Vw, ns: Seq<Node>, q: Rho, q2: Rho, obs: Seq<Ob>)
     requires obs_ok(v, ns, q, obs), vals_same(ns, q2, q), sp0(q2) == sp0(q),
     ensures obs_ok(v, ns, q2, obs),
 {
-    assert forall|i: int| 0 <= i < obs.len() implies private(v.mem, v.l, #[trigger] v.ob[i]) && obs[i].live == v.mem.objs[v.ob[i] as int].live && v.mem.objs[v.ob[i] as int].align == obs[i].al
+    assert forall|i: int| 0 <= i < obs.len() implies private(v.mem, v.l, #[trigger] v.ob[i]) && (obs[i].live ==> v.mem.objs[v.ob[i] as int].live) && v.mem.objs[v.ob[i] as int].align == obs[i].al
         && (obs[i].live ==> cks_ok(v, ns, q2, obs[i].cs@, v.mem.objs[v.ob[i] as int].bytes)) by {
         if obs[i].live { lemma_cks_vals(v, ns, q, q2, obs[i].cs@, v.mem.objs[v.ob[i] as int].bytes); }
     }
@@ -1023,7 +1023,7 @@ proof fn lemma_has_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk
     lemma_gone_foot(t, we, f, b, v1, acts, stk, s);
     lemma_may_ok_to(t, we, f, b, v1, acts, stk, s);
     assert(b2.q.may =~= may_next(b2, hs, v1));
-    assert(b2.lay.rsp <= we.top && forall|x: u64| #[trigger] b2.lent.contains(x) ==> b2.lay.rsp + 8 <= x) by { reveal(stands); }
+    assert(b2.lay.rsp <= we.top && (forall|x: u64| #[trigger] b2.lent.contains(x) ==> b2.lay.rsp + 8 <= x < we.top) && we.floor <= b2.lay.rsp && we.floor % 8 == 0 && we.top % 8 == 0) by { reveal(stands); }
     lemma_virt_to(b.kn, v1.mem, v1.l, s, b2.s0);
     crate::ef_cut::lemma_may_free(we, b2, fun(t, a).hs@, v1);
 }

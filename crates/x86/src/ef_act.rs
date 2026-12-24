@@ -188,7 +188,7 @@ pub open spec fn act_mem(t: Tab, a: Act, mem: Map<u64, u8>) -> bool {
 }
 
 /// The bytes `[x, x + n)` are in the machine's memory.
-pub open spec fn mapped(mem: Map<u64, u8>, x: u64, n: u64) -> bool { x + n <= 0x1_0000_0000_0000_0000 && forall|b: u64| x <= b < x + n ==> #[trigger] mem.dom().contains(b) }
+pub open spec fn mapped(mem: Map<u64, u8>, x: u64, n: u64) -> bool { x + n <= 0x1_0000_0000_0000_0000 && forall|b: u64| x <= b < x + n ==> #[trigger] mem.dom().contains(b) && crate::eff_abi::full(mem.dom(), b) }
 
 pub open spec fn kept_held(t: Tab, a: Act, mem: Map<u64, u8>, k: Slot) -> bool { le_bytes(mem, kept_at(a, k), k.n as nat) == tv(t, a, k.t) }
 
@@ -438,6 +438,14 @@ proof fn lemma_mem_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
         assert(slot_apart(t, a, k));
         lemma_bytes_same(t, acts, u, hs, b, stk, mm, i, (a.lay.rsp - k.off) as u64, k.n as nat);
     }
+    assert forall|j: int| 0 <= j < site(t, a).cans@.len() implies mapped(mm, tv(t, a, (#[trigger] site(t, a).cans@[j]).t), site(t, a).cans@[j].n) by {
+        assert(mapped(b.s0.mem, tv(t, a, site(t, a).cans@[j].t), site(t, a).cans@[j].n));
+        let (z, n) = (tv(t, a, site(t, a).cans@[j].t), site(t, a).cans@[j].n);
+        assert forall|x: u64| z <= x < z + n implies #[trigger] mm.dom().contains(x) && crate::eff_abi::full(mm.dom(), x) by {
+            assert(b.s0.mem.dom().contains(x));
+            crate::eff_abi::lemma_full_sub(b.s0.mem.dom(), mm.dom(), x);
+        }
+    }
     assert forall|j: int| 0 <= j < site(t, a).kept@.len() implies kept_held(t, a, mm, #[trigger] site(t, a).kept@[j]) by {
         let k = site(t, a).kept@[j];
         assert(kept_apart(t, a, k));
@@ -524,7 +532,7 @@ proof fn lemma_mir_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     }
     lemma_owned(v0, v1);
     assert(obs_ok(v1, ns, q, c.st.obs@)) by {
-        assert forall|j: int| 0 <= j < c.st.obs@.len() implies private(v1.mem, v1.l, #[trigger] v1.ob[j]) && c.st.obs@[j].live == v1.mem.objs[v1.ob[j] as int].live && v1.mem.objs[v1.ob[j] as int].align == c.st.obs@[j].al
+        assert forall|j: int| 0 <= j < c.st.obs@.len() implies private(v1.mem, v1.l, #[trigger] v1.ob[j]) && (c.st.obs@[j].live ==> v1.mem.objs[v1.ob[j] as int].live) && v1.mem.objs[v1.ob[j] as int].align == c.st.obs@[j].al
             && (c.st.obs@[j].live ==> cks_ok(v1, ns, q, c.st.obs@[j].cs@, v1.mem.objs[v1.ob[j] as int].bytes)) by {
             assert(private(v0.mem, v0.l, v0.ob[j]));
             if c.st.obs@[j].live { lemma_cks_view(v0, v1, ns, q, c.st.obs@[j].cs@, v0.mem.objs[v0.ob[j] as int].bytes); }

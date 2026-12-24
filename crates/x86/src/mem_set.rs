@@ -810,6 +810,7 @@ pub proof fn lemma_set(z: Fix, s: MState) -> (r: (nat, MState))
         goesa(z, s, r.1, set_leak(z.at, s.gpr[4], s.gpr[7], s.gpr[2]), r.0),
         state_ok(r.1),
         mem_post(MemFn::Memset, s, r.1),
+        r.0 >= 1,
 {
     hide(dec0);
     hide(code_in);

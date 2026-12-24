@@ -1,0 +1,176 @@
+//! Where the arguments of a function are, if not where rustc's convention puts them: LLVM gives an internal function a convention of its own, drops what no call needs, and writes a
+//! constant that all calls pass into the function. So an entry cut is made from the calls: for each chunk of an argument the places that fit it at every call. Nothing here is trusted:
+//! each call is checked against the cut, and the function is walked from it.
+use super::*;
+use vstd::prelude::Ghost;
+use x86::ef_join::{facts_join, ob_join};
+use x86::tv_term::known;
+
+/// Where a chunk is: in a register from this byte on, a constant, somewhere unknown (a variable of the cut), or nothing is said of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum In { Reg(usize, u8), Is(u64), Some, Any }
+
+/// For each argument, each of its chunks, what fits; best first. And the facts of the entry, by number, that a call does not know.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Fits { of: Vec<Vec<Vec<In>>>, not: Vec<usize> }
+
+fn copy(c: &Stop) -> Stop {
+    let m = MS { g: c.m.g.clone(), fl: c.m.fl, stk: vec![], pc: c.m.pc, log: vec![], x: vec![], hs: c.m.hs.iter().map(|h| x86::tv_sym::Hole { off: h.off, n: h.n }).collect() };
+    Stop { f: c.f, a: Arena { ns: c.a.ns.clone() }, facts: c.facts.clone(), m, st: x86::ef_end::st_copy(&c.st), nv: c.nv, cans: c.cans.iter().map(|d| Rd { t: d.t, n: d.n }).collect() }
+}
+
+pub fn copies(c: &[Stop]) -> Vec<Stop> { c.iter().map(copy).collect() }
+
+/// The base's place of a chunk.
+fn base(c: &Stop, k: &Ck) -> Option<In> {
+    let (CK::Int(t) | CK::Word(t)) = k.k else { return None };
+    let t = if let Node::Low(_, x) = c.a.ns[t] { x } else { t };
+    match c.a.ns[t] {
+        Node::Var(v) if v >= V_GPR && v < V_CUT => Some(In::Reg(v - V_GPR, 0)),
+        Node::Bin(Op::Shr, x, k) => match (c.a.ns[x], c.a.ns[k]) { (Node::Var(v), Node::Const(s)) => Some(In::Reg(v - V_GPR, (s / 8) as u8)), _ => None },
+        _ => None,
+    }
+}
+
+fn put(a: &mut Arena, i: In, k: &Ck, nv: &mut usize) -> Ck {
+    let t = match i {
+        In::Reg(r, s) => { let v = var(a, if r == 4 { V_RSP } else { V_GPR + r }); if s == 0 { v } else { let k = konst(a, 8 * s as u64); intern(a, Node::Bin(Op::Shr, v, k)) } }
+        In::Is(c) => konst(a, c),
+        In::Some => { *nv += 1; var(a, V_CUT + *nv - 1) }
+        In::Any => return Ck { n: k.n, k: CK::Any },
+    };
+    let t = if let (In::Reg(..), true) = (i, k.n < 8) { x86::tv_term::low(a, k.n as u8, t) } else { t };
+    Ck { n: k.n, k: if let CK::Word(_) = k.k { CK::Word(t) } else { CK::Int(t) } }
+}
+
+/// The objects of the arguments: the callee's, and that of the node.
+fn pairs(h: &x86::ef_walk::Hit, c: &Stop) -> Vec<(usize, usize)> {
+    let f = h.st.frs.last().unwrap();
+    c.st.frs[0].locs.iter().zip(&f.locs).filter_map(|(x, y)| match (x, y) { (LK::Priv(o), LK::Priv(p)) => Some((*o, *p)), _ => None }).collect()
+}
+
+/// What fits at the call `h`, by the entry `c` that rustc's convention gives.
+pub fn fits(h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let fs = &h.facts;
+    let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    for r in 0..16 { ids[V_GPR + r] = h.m.g[r]; }
+    ids[V_RSP] = h.m.g[4];
+    let below = |a: &Arena, t: usize| x86::ef_match::past(a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).is_some_and(|p| p > 0 && p < 1 << 28);
+    let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![] };
+    let mut ca = Arena { ns: c.a.ns.clone() };
+    for (o, p) in pairs(h, c) {
+        let (x, y) = (&c.st.obs[o], &h.st.obs[p]);
+        if x.cs.len() != y.cs.len() { return None; }
+        for i in 0..x.cs.len() {
+            let mut w = vec![];
+            let home = base(c, &x.cs[i]);
+            if let Some(home) = home {
+                let mut regs = vec![home];
+                for s in 0..8 { for r in [7, 6, 2, 1, 8, 9, 0, 10, 11, 3, 5, 12, 13, 14, 15] { if s as usize + x.cs[i].n <= 8 && In::Reg(r, s) != home { regs.push(In::Reg(r, s)); } } }
+                for e in regs {
+                    let ok = match (y.cs[i].k, e) {
+                        // a pointer to a local that has no place yet: any address in the frame may be it
+                        (CK::Own { .. }, In::Reg(r, 0)) => below(&a, h.m.g[r]),
+                        _ => {
+                            let k = put(&mut ca, e, &x.cs[i], &mut 0);
+                            let cs = (0..x.cs.len()).map(|j| if j == i { k } else { Ck { n: x.cs[j].n, k: CK::Any } }).collect();
+                            ob_join(&ca, &Ob { cs, live: x.live, al: x.al, pos: x.pos }, &ids, Ghost::assume_new(), &mut a, fs, y, &vec![])
+                        }
+                    };
+                    if ok { w.push(e); }
+                }
+                if let (true, true, CK::Int(t) | CK::Word(t)) = (w.is_empty(), std::env::var("SHOW").is_ok(), y.cs[i].k) { if true { eprintln!("  AWAY {} {}: {} in {:?}", c.st.frs[0].inst, h.st.frs[0].inst, show(&a, t, 9), [home].into_iter().map(|e| if let In::Reg(r, _) = e { show(&a, h.m.g[r], 9) } else { String::new() }).collect::<Vec<_>>()); } }
+                if let CK::Int(t) | CK::Word(t) = y.cs[i].k { if let Some(k) = known(&a, fs, t) { w.push(In::Is(k)); } }
+                if matches!((x.cs[i].k, y.cs[i].k), (_, CK::Int(_) | CK::Un) | (CK::Word(_), CK::Word(_))) { w.push(In::Some); }
+                if x.cs[i].n != y.cs[i].n { return None; }
+                w.push(In::Any);
+            }
+            v.of[o].push(w);
+        }
+    }
+    for (i, f) in c.facts.iter().enumerate() { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs) { v.not.push(i); } }
+    Some(v)
+}
+
+impl Fits {
+    /// What fits at both calls.
+    pub fn and(self, o: Option<&Fits>) -> Fits {
+        let Some(o) = o else { return self };
+        let mut r = self;
+        for (x, y) in r.of.iter_mut().zip(&o.of) { for (x, y) in x.iter_mut().zip(y) { x.retain(|e| y.contains(e)); } }
+        r.not.extend(&o.not);
+        r.not.sort();
+        r.not.dedup();
+        r
+    }
+    /// What fits most of the calls, of which `plain` more are by rustc's convention; that, where nothing else does.
+    pub fn most(v: &[(usize, Fits)], c: &Stop, plain: usize) -> Fits {
+        let mut r = v[0].1.clone();
+        r.not.clear();
+        for o in 0..r.of.len() {
+            for i in 0..r.of[o].len() {
+                let mut n: Vec<(usize, In)> = base(c, &c.st.obs[o].cs[i]).into_iter().map(|h| (plain, h)).collect();
+                for (_, w) in v { for e in &w.of[o][i] { match n.iter_mut().find(|x| x.1 == *e) { Some(x) => x.0 += 1, None => n.push((1, *e)) } } }
+                // of two, the one that says something and that comes first
+                n.retain(|x| !matches!(x.1, In::Some | In::Any));
+                let best = n.iter().map(|x| x.0).max().and_then(|m| n.iter().find(|x| x.0 == m)).map(|x| x.1);
+                if !r.of[o][i].is_empty() { r.of[o][i] = vec![best.or_else(|| base(c, &c.st.obs[o].cs[i])).unwrap_or(In::Any)]; }
+            }
+        }
+        r
+    }
+    /// Whether the entry `e` has what fits here.
+    pub fn has(&self, e: &Fits) -> bool { self.of.iter().zip(&e.of).all(|(x, y)| x.iter().zip(y).all(|(x, y)| y.first().is_none_or(|b| x.contains(b)))) }
+    /// The chunks of which the entry says nothing.
+    pub fn loose(&self) -> usize { self.of.iter().flatten().filter(|w| matches!(w.first(), Some(In::Some | In::Any))).count() }
+    /// The entry with the best of what fits.
+    pub fn entry(&self, c: &Stop) -> Stop {
+        let mut r = copy(c);
+        r.cans.clear();
+        let mut moved = vec![];
+        for (o, ws) in self.of.iter().enumerate() {
+            for (i, w) in ws.iter().enumerate() {
+                let (Some(e), Some(h)) = (w.first(), base(c, &c.st.obs[o].cs[i])) else { continue };
+                let k = put(&mut r.a, *e, &c.st.obs[o].cs[i], &mut r.nv);
+                r.st.obs[o].cs[i] = k;
+                let (CK::Int(t) | CK::Word(t)) = c.st.obs[o].cs[i].k else { continue };
+                if *e != h { moved.push(t); }
+                if let (In::Reg(..), CK::Word(q)) = (e, k.k) { if let Some(d) = c.cans.iter().find(|d| d.t == t) { r.cans.push(Rd { t: q, n: d.n }); } }
+            }
+        }
+        for l in &c.st.frs[0].locs { if let LK::Pub(t, _) = l { if let Some(d) = c.cans.iter().find(|d| d.t == *t) { r.cans.push(Rd { t: d.t, n: d.n }); } } }
+        // a fact on an argument that is elsewhere now says nothing
+        fn has(a: &Arena, t: usize, v: &[usize]) -> bool { v.contains(&t) || match a.ns[t] { Node::Bin(_, x, y) => has(a, x, v) || has(a, y, v), Node::Low(_, x) => has(a, x, v), _ => false } }
+        let mut n = 0;
+        r.facts.retain(|f| { n += 1; !self.not.contains(&(n - 1)) && !has(&c.a, f.t, &moved) });
+        r
+    }
+}
+
+/// Whether the callee's activation at `h` is the cut `c`, or would be with places for the locals that are lent to it.
+pub fn right(h: &x86::ef_walk::Hit, c: &Stop) -> bool {
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let fs = &h.facts;
+    let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    for r in 0..16 { ids[V_GPR + r] = h.m.g[r]; }
+    ids[V_RSP] = h.m.g[4];
+    let Some((d, _)) = x86::ef_match::called_from(&a, &h.m) else { return true };
+    let _ = d;
+    let mut i2 = ids.clone();
+    // the variables of the cut are what the node has there
+    let mut own = vec![None; c.nv];
+    for (o, p) in pairs(h, c) { for (x, y) in c.st.obs[o].cs.iter().zip(&h.st.obs[p].cs) { if let (CK::Int(t) | CK::Word(t), CK::Int(u) | CK::Word(u)) = (x.k, y.k) { if let Node::Var(v) = c.a.ns[t] { if v >= V_CUT { own[v - V_CUT] = Some(u); } } } } }
+    let zero = konst(&mut a, 0);
+    i2.extend(own.into_iter().map(|x| x.unwrap_or(zero)));
+    for (o, p) in pairs(h, c) {
+        let (x, y) = (&c.st.obs[o], &h.st.obs[p]);
+        if x.cs.len() != y.cs.len() { return false; }
+        let cs = x.cs.iter().zip(&y.cs).map(|(x, y)| match (x.k, y.k) {
+            (CK::Word(t), CK::Own { .. }) => { let r = match c.a.ns[t] { Node::Var(v) if v < V_CUT => ids[v], _ => return *x }; if x86::ef_match::past(&a, r, V_RSP).is_some() { Ck { n: x.n, k: CK::Any } } else { *x } }
+            _ => *x,
+        }).collect();
+        if !ob_join(&c.a, &Ob { cs, live: x.live, al: x.al, pos: x.pos }, &i2, Ghost::assume_new(), &mut a, fs, y, &vec![]) { return false; }
+    }
+    facts_join(&c.a, &c.facts, &i2, Ghost::assume_new(), &mut a, fs)
+}

@@ -98,9 +98,12 @@ pub open spec fn reads(m: MirCrate, n0: Seq<Node>, n1: Seq<Node>, st: SSt, d: SP
     })) ==> cks_ok(v, n1, b.q, cs, get(m, e, v.mem, pl)->Ok_0.bs)
 }
 
+/// A read of bytes from a private object is from one that is known to be alive.
+pub open spec fn alive_at(m: MirCrate, st: SSt, d: SPl) -> bool { d.p matches PK::Own { ob, .. } ==> (szal(m, d.ty) matches Some((n, _)) && n == 0) || (ob < st.obs@.len() && st.obs@[ob as int].live) }
+
 /// The choices that settle what the read at `pl` needs.
 proof fn lemma_settled(w: Side, ns: Seq<Node>, st: SSt, d: SPl, b: Bk, v: Vw, p: Pt, pl: Pl) -> (ch1: Ch)
-    requires mir_ok(ns, st, b, v, p), pl_ok(v, ns, b.q, d, pl), szal(w.m, d.ty) is Some,
+    requires mir_ok(ns, st, b, v, p), pl_ok(v, ns, b.q, d, pl), szal(w.m, d.ty) is Some, alive_at(w.m, st, d),
     ensures ({
         let n = szal(w.m, d.ty)->Some_0.0;
         let s = virt(cx_of(b, v), ns, b.q, st.log@);
@@ -137,7 +140,7 @@ proof fn lemma_settled(w: Side, ns: Seq<Node>, st: SSt, d: SPl, b: Bk, v: Vw, p:
 /// **The read from one pair**, given what `read_seen` and `read_own` say of the chunks.
 proof fn thm_take_at(w: Side, n0: Seq<Node>, a1: Arena, a0: Arena, f0: Seq<Fact>, st: SSt, d: SPl, cs: Seq<Ck>, b: Bk, v: Vw, p: Pt, pl: Pl)
     requires
-        n0 == a0.ns@, ext(a0, a1), facts_in(n0, f0), st_in(n0, st), mir_ok(n0, st, b, v, p), facts_ok(n0, b.q, f0), pl_ok(v, n0, b.q, d, pl), szal(w.m, d.ty) is Some, means(w.m, d.ty),
+        n0 == a0.ns@, ext(a0, a1), facts_in(n0, f0), st_in(n0, st), mir_ok(n0, st, b, v, p), facts_ok(n0, b.q, f0), pl_ok(v, n0, b.q, d, pl), szal(w.m, d.ty) is Some, means(w.m, d.ty), alive_at(w.m, st, d),
         forall|e: EEnv| #[trigger] reads(w.m, n0, a1.ns@, st, d, cs, b, v, pl, e),
     ensures exists|ch1: Ch, o: Result<EV, Er>| #[trigger] get_at(w, a1.ns@, f0, st, cs, b, v, p, pl, ch1, o),
 {
@@ -198,7 +201,10 @@ pub fn take(a: &mut Arena, c: &ctmir::sem_eff_xt::Cx, fs: &Vec<Fact>, st: &SSt, 
     let c0 = if n == 0 { Vec::new() } else {
         match d.p {
             PK::Word(x) => read_seen(a, c, fs, &st.log, x, d.ty, fuel)?,
-            PK::Own { ob, off } => read_own(a, c, &st.obs, ob, off, d.ty)?,
+            PK::Own { ob, off } => {
+                if ob >= st.obs.len() || !st.obs[ob].live { return None; }
+                read_own(a, c, &st.obs, ob, off, d.ty)?
+            },
         }
     };
     let cs = crate::ef_nums::nums(c, d.ty, &c0);

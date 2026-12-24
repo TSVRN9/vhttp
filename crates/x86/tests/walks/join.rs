@@ -1,0 +1,277 @@
+//! Two cuts at one place as one that both are cases of: terms that differ become variables, and of the facts those stay that hold of both. This is what ends a loop, and what keeps the ways
+//! to one call from being told apart for ever. Nothing here is trusted: the walk checks that each way arrives at what this proposes.
+use super::*;
+use x86::tv_term::{bin_c, known, low};
+
+/// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
+struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)> }
+
+impl J<'_> {
+    /// The term for the pair over the variables that there are.
+    fn exact(&mut self, o: usize, n: usize) -> Option<usize> {
+        if let Some(x) = self.to.get(&(o, n)) { return Some(*x); }
+        let k = match (self.a[0].ns[o], self.a[1].ns[n]) {
+            (Node::Var(i), Node::Var(j)) if i == j && i < V_CUT => Node::Var(i),
+            (Node::Const(c), Node::Const(d)) if c == d => Node::Const(c),
+            (Node::Low(k, x), Node::Low(j, y)) if k == j => Node::Low(k, self.exact(x, y)?),
+            (Node::Bin(p, x, y), Node::Bin(q, u, v)) if p == q => { let x = self.exact(x, u)?; Node::Bin(p, x, self.exact(y, v)?) }
+            _ => return None,
+        };
+        let r = intern(&mut self.out, k);
+        self.to.insert((o, n), r);
+        Some(r)
+    }
+    fn term(&mut self, o: usize, n: usize) -> usize {
+        if let Some(x) = self.exact(o, n) { return x; }
+        if let (Node::Bin(Op::Add, x, y), Node::Bin(Op::Add, u, v)) = (self.a[0].ns[o], self.a[1].ns[n]) {
+            if let Some(c) = self.exact(y, v).filter(|c| matches!(self.out.ns[*c], Node::Const(_))) { let x = self.term(x, u); let r = intern(&mut self.out, Node::Bin(Op::Add, x, c)); self.to.insert((o, n), r); return r; }
+        }
+        for i in 0..self.all.len() {
+            let (p, q) = self.all[i];
+            if (p, q) == (o, n) { continue; }
+            for k in [1, 2, 4] {
+                if low(&mut self.a[0], k, p) == o && low(&mut self.a[1], k, q) == n && !(low(&mut self.a[0], k, o) == p && low(&mut self.a[1], k, n) == q) {
+                    let x = self.term(p, q);
+                    let r = intern(&mut self.out, Node::Low(k, x));
+                    self.to.insert((o, n), r);
+                    return r;
+                }
+            }
+        }
+        let r = intern(&mut self.out, Node::Var(V_CUT + self.ps.len()));
+        self.ps.push((o, n));
+        self.ids[0].push(o);
+        self.ids[1].push(n);
+        self.to.insert((o, n), r);
+        r
+    }
+    /// The term of side `s` over the variables of the join.
+    fn over(&mut self, s: usize, t: usize) -> Option<usize> {
+        if let Some(r) = self.to.iter().find(|(p, _)| [p.0, p.1][s] == t).map(|x| *x.1) { return Some(r); }
+        let k = match self.a[s].ns[t] {
+            Node::Var(i) if i < V_CUT => Node::Var(i),
+            Node::Const(c) => Node::Const(c),
+            Node::Low(k, x) => Node::Low(k, self.over(s, x)?),
+            Node::Bin(p, x, y) => { let x = self.over(s, x)?; Node::Bin(p, x, self.over(s, y)?) }
+            _ => return None,
+        };
+        Some(intern(&mut self.out, k))
+    }
+    /// The join's term `t` on side `s`.
+    fn back(&mut self, s: usize, t: usize) -> Option<usize> { x86::ef_join::build(&self.out, t, &self.ids[s], &mut self.a[s], 40) }
+    fn holds(&mut self, f: &Fact) -> bool { (0..2).all(|s| self.back(s, f.t).is_some_and(|t| known(&self.a[s], self.f[s], t) == Some(f.v))) }
+    fn facts(&mut self) -> Vec<Fact> {
+        let mut v: Vec<Fact> = vec![];
+        for s in 0..2 { for f in self.f[s] { if let Some(t) = self.over(s, f.t) { v.push(Fact { t, v: f.v }); } } }
+        for k in 0..self.ps.len() {
+            let x = var(&mut self.out, V_CUT + k);
+            for c in [2, 0x100, 0x1_0000, 0x1_0000_0000] { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); }
+            let t = bin_c(&mut self.out, Op::Eq, x, 0, 8);
+            v.push(Fact { t, v: 0 });
+            for c in [7, 3] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
+        }
+        let mut r: Vec<Fact> = vec![];
+        for f in v { if !matches!(self.out.ns[f.t], Node::Const(_)) && !r.iter().any(|g| (g.t, g.v) == (f.t, f.v)) && self.holds(&f) { r.push(f); } }
+        r
+    }
+    fn cans(&mut self, c: [&Vec<Rd>; 2]) -> Vec<Rd> {
+        let mut v: Vec<Rd> = vec![];
+        for s in 0..2 {
+            for e in c[s] {
+                let Some(t) = self.over(s, e.t) else { continue };
+                let n = |j: &mut J, s: usize| { let t = j.back(s, t)?; c[s].iter().filter(|e| e.t == t).map(|e| e.n).max() };
+                if let (Some(x), Some(y)) = (n(self, 0), n(self, 1)) { if !v.iter().any(|e| e.t == t) { v.push(Rd { t, n: x.min(y) }); } }
+            }
+        }
+        v
+    }
+    fn pk(&mut self, x: &PK, y: &PK) -> Option<PK> {
+        match (x, y) { (PK::Word(o), PK::Word(n)) => Some(PK::Word(self.term(*o, *n))), (PK::Own { ob, off }, PK::Own { ob: b, off: n }) if ob == b => Some(PK::Own { ob: *ob, off: self.term(*off, *n) }), _ => None }
+    }
+    fn pl(&mut self, x: &SPl, y: &SPl) -> Option<SPl> {
+        if x.ty != y.ty || x.var != y.var { return None; }
+        let p = self.pk(&x.p, &y.p)?;
+        let meta = match (&x.meta, &y.meta) { (None, None) => None, (Some(u), Some(v)) => Some(self.pk(u, v)?), _ => return None };
+        Some(SPl { p, meta, ty: x.ty, var: x.var })
+    }
+    fn ck(&mut self, x: Ck, y: Ck) -> Option<Ck> {
+        if x.n != y.n { return None; }
+        let nil = [konst(&mut self.a[0], 0), konst(&mut self.a[1], 0)];
+        let k = match (x.k, y.k) {
+            (CK::Un, CK::Un) => CK::Un,
+            (CK::Int(o), CK::Int(n)) => CK::Int(self.term(o, n)),
+            (CK::Nil(o), CK::Nil(n)) => CK::Nil(self.term(o, n)),
+            (CK::Word(o) | CK::Int(o), CK::Word(n) | CK::Int(n)) if x.n == 8 => CK::Word(self.term(o, n)),
+            (CK::Un, CK::Int(n)) if x.n <= 8 => CK::Int(self.term(nil[0], n)),
+            (CK::Int(o), CK::Un) if x.n <= 8 => CK::Int(self.term(o, nil[1])),
+            (CK::Un, CK::Word(n)) if x.n == 8 => CK::Word(self.term(nil[0], n)),
+            (CK::Word(o), CK::Un) if x.n == 8 => CK::Word(self.term(o, nil[1])),
+            (CK::Own { ob, off }, CK::Own { ob: b, off: n }) if ob == b => CK::Own { ob, off: self.term(off, n) },
+            _ => CK::Any,
+        };
+        Some(Ck { n: x.n, k })
+    }
+    fn st(&mut self, x: &SSt, y: &SSt) -> Result<SSt, &'static str> {
+        if x.frs.len() != y.frs.len() || x.mark != y.mark { return Err("join: activations"); }
+        if x.obs.len() != y.obs.len() { return Err("join: objects"); }
+        let (mut frs, mut obs) = (vec![], vec![]);
+        for (f, g) in x.frs.iter().zip(&y.frs) {
+            if (f.inst, f.bb, f.out, f.next, f.locs.len()) != (g.inst, g.bb, g.out, g.next, g.locs.len()) { return Err("join: blocks"); }
+            let dest = match (&f.dest, &g.dest) { (None, None) => None, (Some(p), Some(q)) => Some(self.pl(p, q).ok_or("join: a result's place")?), _ => return Err("join: a result's place") };
+            let mut locs = vec![];
+            for (l, k) in f.locs.iter().zip(&g.locs) {
+                locs.push(match (l, k) { (LK::Priv(o), LK::Priv(n)) if o == n => LK::Priv(*o), (LK::Pub(t, n), LK::Pub(u, k)) if n == k => LK::Pub(self.term(*t, *u), *n), (LK::Priv(_), LK::Priv(_)) => return Err("join: a local's object"), (LK::Pub(..), LK::Pub(..)) => return Err("join: a local's size"), _ => return Err("join: a local") });
+            }
+            frs.push(SFr { inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest, locs });
+        }
+        for (o, q) in x.obs.iter().zip(&y.obs) {
+            if (o.al, o.pos) != (q.al, q.pos) { return Err("join: an object"); }
+            // one that only one way has alive is not known to be
+            if !o.live || !q.live { obs.push(Ob { cs: vec![], live: false, al: o.al, pos: o.pos }); continue; }
+            if o.cs.len() != q.cs.len() { return Err("join: chunks"); }
+            let mut cs = vec![];
+            for (c, d) in o.cs.iter().zip(&q.cs) { cs.push(self.ck(*c, *d).ok_or("join: a chunk")?); }
+            obs.push(Ob { cs, live: o.live, al: o.al, pos: o.pos });
+        }
+        Ok(SSt { frs, obs, log: vec![], mark: x.mark })
+    }
+    /// The slots that both have; `all`: they have the same ones.
+    fn stk(&mut self, x: &[Slot], y: &[Slot], all: bool) -> Result<Vec<Slot>, &'static str> {
+        let v: Vec<Slot> = x.iter().filter_map(|s| y.iter().find(|k| (k.off, k.n) == (s.off, s.n)).map(|k| Slot { off: s.off, n: s.n, t: self.term(s.t, k.t) })).collect();
+        if all && (v.len() != x.len() || v.len() != y.len()) { return Err("join: what is kept"); }
+        Ok(v)
+    }
+    fn ms(&mut self, x: &MS, y: &MS) -> Result<MS, &'static str> {
+        if x.pc != y.pc || x.log.len() != y.log.len() { return Err("join: the machine"); }
+        let g = (0..16).map(|r| self.term(x.g[r], y.g[r])).collect();
+        let stk = self.stk(&x.stk, &y.stk, false)?;
+        let mut log = vec![];
+        for (u, w) in x.log.iter().zip(&y.log) { if u.n != w.n { return Err("join: a write"); } log.push(Wr { at: self.term(u.at, w.at), n: u.n, t: self.term(u.t, w.t) }); }
+        Ok(MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc: x.pc, log, x: vec![], hs: x.hs.clone() })
+    }
+}
+
+/// The terms of a state, side by side, for what is part of what.
+fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
+    let mut v: Vec<(usize, usize)> = m[0].g.iter().copied().zip(m[1].g.iter().copied()).collect();
+    for s in &m[0].stk { if let Some(k) = m[1].stk.iter().find(|k| (k.off, k.n) == (s.off, s.n)) { v.push((s.t, k.t)); } }
+    for (o, q) in st[0].obs.iter().zip(&st[1].obs) { for (c, d) in o.cs.iter().zip(&q.cs) { if let (CK::Int(x) | CK::Word(x), CK::Int(y) | CK::Word(y)) = (c.k, d.k) { v.push((x, y)); } } }
+    v.sort();
+    v.dedup();
+    v
+}
+
+fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], all: Vec<(usize, usize)>) -> J<'a> {
+    let mut a = a.map(|a| Arena { ns: a.ns.clone() });
+    let ids = [0, 1].map(|s| (0..V_CUT).map(|k| var(&mut a[s], k)).collect());
+    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all }
+}
+
+/// Two calls at one place.
+pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
+    if (x.f, x.to, x.next) != (y.f, y.to, y.next) { return Err("join: a call"); }
+    let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], pairs([&x.m, &y.m], [&x.st, &y.st]));
+    let m = j.ms(&x.m, &y.m)?;
+    let st = j.st(&x.st, &y.st)?;
+    let area = j.term(x.area, y.area);
+    let dest = j.pl(&x.dest, &y.dest).ok_or("join: a result's place")?;
+    let kept = j.stk(&x.kept, &y.kept, true)?;
+    let facts = j.facts();
+    let cans = j.cans([&x.cans, &y.cans]);
+    if std::env::var("SHOW").is_ok() { eprintln!("  SITE {} {:x}: vars {} {} -> {}, facts {} {} -> {}, cans {} {} -> {}, slots {} {} -> {}, kept {}, log {}", x.f, x.m.pc, x.nv, y.nv, j.ps.len(), x.facts.len(), y.facts.len(), facts.len(), x.cans.len(), y.cans.len(), cans.len(), x.m.stk.len(), y.m.stk.len(), m.stk.len(), kept.len(), m.log.len()); }
+    Ok(Site { f: x.f, to: x.to, facts, m, st, nv: j.ps.len(), area, dest, next: x.next, kept, cans, a: j.out })
+}
+
+/// Two cuts at one place, with a place of MIR on the terms of each.
+pub fn stops(x: &Stop, y: &Stop, d: [&SPl; 2]) -> Result<(Stop, SPl), &'static str> {
+    if x.f != y.f { return Err("join: a function"); }
+    let mut j = start([&x.a, &y.a], [&x.facts, &y.facts], pairs([&x.m, &y.m], [&x.st, &y.st]));
+    let m = j.ms(&x.m, &y.m)?;
+    let st = j.st(&x.st, &y.st)?;
+    let d = j.pl(d[0], d[1]).ok_or("join: a result's place")?;
+    let facts = j.facts();
+    let cans = j.cans([&x.cans, &y.cans]);
+    let c = Stop { f: x.f, facts, m, st, nv: j.ps.len(), cans, a: j.out };
+    for y in [x, y] { if let Some(e) = missed(&c, &y.a, &y.facts, &y.m, &y.st, &y.cans) { if std::env::var("SHOW").is_ok() { eprintln!("  MISSED {e} at {:x}", c.m.pc); } } }
+    if std::env::var("SHOW").is_ok() { eprintln!("  STOP {} {:x}: vars {} {} -> {}, facts {} {} -> {}, cans {} {} -> {}, slots {} {} -> {}", c.f, c.m.pc, x.nv, y.nv, c.nv, x.facts.len(), y.facts.len(), c.facts.len(), x.cans.len(), y.cans.len(), c.cans.len(), x.m.stk.len(), y.m.stk.len(), c.m.stk.len()); }
+    Ok((c, d))
+}
+
+/// Which part of the check that a state arrives at `c` refuses it.
+pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<Rd>) -> Option<&'static str> {
+    use vstd::prelude::*;
+    use x86::ef_join::*;
+    let mut a = Arena { ns: a.ns.clone() };
+    let mut fs = fs.clone();
+    for e in cans { let k = konst(&mut a, e.n); let t = intern(&mut a, Node::Can(false, e.t, k)); fs.push(Fact { t, v: 1 }); }
+    let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    let (is, ps) = x86::ef_match::at_cut(c, &mut a, m, st);
+    if is.len() != c.nv { return Some("the variables"); }
+    ids.extend(is);
+    if !mach_same(&c.a, &c.m, &ids, Ghost::assume_new(), &mut a, &fs, Ghost::assume_new(), m) { return Some("the machine"); }
+    if !mir_same(&c.a, &c.st, &ids, Ghost::assume_new(), &mut a, &fs, st, &ps) { return Some("MIR"); }
+    if !facts_join(&c.a, &c.facts, &ids, Ghost::assume_new(), &mut a, &fs) { return Some("a fact"); }
+    if !x86::ef_cans::rds_join(&c.a, &c.cans, &ids, Ghost::assume_new(), &mut a, &fs) { return Some("what may be read"); }
+    None
+}
+
+/// Whether the node `h` is the call at the site `s`.
+pub fn enters(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> bool {
+    use vstd::prelude::*;
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    let Some((d, _)) = x86::ef_match::called_from(&a, &h.m) else { return false };
+    let Some(e) = x86::ef_match::at_call(s, 0, c, d, us[s.to].area.is_some(), &mut a, &h.m, &h.st) else { return false };
+    x86::ef_enter::calls_x(Ghost::assume_new(), &us[s.f], &us[s.to], s, c, &e, &bs, &mut a, &h.facts, Ghost::assume_new(), &h.m, &h.st)
+}
+
+/// The same for the call at the node `h` and the site `s`, whose callee begins at the cut `c`.
+pub fn missed_call(s: &Site, c: &Stop, lent: bool, h: &x86::ef_walk::Hit) -> Option<String> {
+    use vstd::prelude::*;
+    use x86::ef_join::*;
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let fs = &h.facts;
+    let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    let (d, _) = x86::ef_match::called_from(&a, &h.m)?;
+    let Some(e) = x86::ef_match::at_call(s, 0, c, d, lent, &mut a, &h.m, &h.st) else { return Some("no proposal".into()) };
+    ids.extend(e.ids);
+    let vars: Vec<String> = ids[V_CUT..].iter().enumerate().map(|(k, x)| format!("v{} = {}", V_CUT + k, show(&a, *x, 6))).collect();
+    macro_rules! ts { ($i:expr, $x:expr) => { term_same(&s.a, $i, &ids, Ghost::assume_new(), &mut a, fs, $x) } }
+    for r in [3, 5, 12, 13, 14, 15] { if !ts!(s.m.g[r], h.m.g[r]) { return Some(format!("register {r}: {} is not {}; {vars:?}", show(&s.a, s.m.g[r], 6), show(&a, h.m.g[r], 6))); } }
+    for k in &s.m.stk { if slot_same_x(&s.a, &ids, Ghost::assume_new(), &mut a, fs, k, &h.m.stk).is_none() { return Some(format!("slot {}: {}; {vars:?}", k.off, show(&s.a, k.t, 6))); } }
+    for (i, f) in s.st.frs.iter().enumerate() { if !fr_join(&s.a, f, &ids, Ghost::assume_new(), &mut a, fs, &h.st.frs[i], &e.ps) { return Some(format!("activation {i}; {vars:?}")); } }
+    for (i, o) in s.st.obs.iter().enumerate() { if e.ps[i] >= h.st.obs.len() || !ob_join(&s.a, o, &ids, Ghost::assume_new(), &mut a, fs, &h.st.obs[e.ps[i]], &e.ps) { return Some(format!("object {i}: {} is not {}; {vars:?}", cks(&s.a, &o.cs), h.st.obs.get(e.ps[i]).map(|o| cks(&a, &o.cs)).unwrap_or_default())); } }
+    for f in &s.facts { if !facts_join(&s.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs) { return Some(format!("fact {} = {:x}; {vars:?}", show(&s.a, f.t, 8), f.v)); } }
+    if !x86::ef_cans::rds_join(&s.a, &s.cans, &ids, Ghost::assume_new(), &mut a, fs) { return Some(format!("what may be read; {vars:?}")); }
+    None
+}
+
+fn cks(a: &Arena, cs: &[Ck]) -> String { cs.iter().map(|c| match c.k { CK::Un => format!("{}:un ", c.n), CK::Any => format!("{}:any ", c.n), CK::Int(t) => format!("{}:{} ", c.n, show(a, t, 6)), CK::Word(t) => format!("{}:word {} ", c.n, show(a, t, 6)), CK::Nil(t) => format!("{}:nil {} ", c.n, show(a, t, 6)), CK::Own { ob, off } => format!("{}:own {ob} + {} ", c.n, show(a, off, 6)) }).collect() }
+
+/// Which part of `calls_x` refuses the node `h` at the site `s`, once `missed_call` has nothing to say.
+pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> String {
+    use vstd::prelude::*;
+    use x86::ef_join::*;
+    let (u, u2) = (&us[s.f], &us[s.to]);
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let fs = &h.facts;
+    let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
+    let Some((d, _)) = x86::ef_match::called_from(&a, &h.m) else { return "no return address".into() };
+    let Some(e) = x86::ef_match::at_call(s, 0, c, d, u2.area.is_some(), &mut a, &h.m, &h.st) else { return "no proposal".into() };
+    if !x86::ef_enter::has_left_x(u, u2, s.to == s.f, d) { return format!("the stack: need {:x} of {:x}, at {d:x}, rec {:x}", u2.need, u.need, u2.rec); }
+    let mut s2 = bs.clone();
+    for r in 0..16 { s2[V_GPR + r] = h.m.g[r]; }
+    s2[V_RSP] = h.m.g[4];
+    s2.extend(e.ids2.iter());
+    for r in 0..16 { if !term_same(&c.a, c.m.g[r], &s2, Ghost::assume_new(), &mut a, fs, h.m.g[r]) { return format!("the callee's register {r}"); } }
+    let n = s.st.frs.len();
+    for (i, f) in c.st.frs.iter().enumerate() { if !fr_join(&c.a, f, &s2, Ghost::assume_new(), &mut a, fs, &h.st.frs[n + i], &e.ps2) { return "the callee's activation".into(); } }
+    for (i, o) in c.st.obs.iter().enumerate() { if e.ps2[i] >= h.st.obs.len() || !ob_join(&c.a, o, &s2, Ghost::assume_new(), &mut a, fs, &h.st.obs[e.ps2[i]], &e.ps2) { return format!("argument {i}: {} is not {}; in {} at {:x}: rdi {} rsi {} rdx {} rcx {}", cks(&c.a, &o.cs), h.st.obs.get(e.ps2[i]).map(|o| cks(&a, &o.cs)).unwrap_or_default(), c.st.frs[0].inst, c.m.pc, show(&a, h.m.g[7], 6), show(&a, h.m.g[6], 6), show(&a, h.m.g[2], 6), show(&a, h.m.g[1], 6)); } }
+    for f in &c.facts { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &s2, Ghost::assume_new(), &mut a, fs) { return format!("the callee's fact {} = {:x}", show(&c.a, f.t, 8), f.v); } }
+    if !x86::ef_cans::rds_join(&c.a, &c.cans, &s2, Ghost::assume_new(), &mut a, fs) { return "what the callee may read".into(); }
+    if !x86::ef_logs::logs_same(&mut a, fs, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) {
+        let l = |a: &Arena, l: &[Wr]| l.iter().map(|w| format!("{}@{} = {}", w.n, show(a, w.at, 5), show(a, w.t, 5))).collect::<Vec<_>>().join(", ");
+        return format!("the writes: {} | MIR {}", l(&a, &h.m.log), l(&a, &h.st.log));
+    }
+    "sizes, places or what is kept".into()
+}

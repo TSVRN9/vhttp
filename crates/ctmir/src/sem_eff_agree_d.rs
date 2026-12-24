@@ -75,7 +75,7 @@ pub proof fn lemma_elem_step(m: MirCrate, mem: Mem, pl: Pl, i: nat, r: Rg)
             rg_step(m, r, PE::Index(i)) == Some(Rg { id: r.id, off: r.off + i * z, ty: elem(m, pl.ty)->Some_0.0, len: None, var: None, gd: r.gd }) && i * z >= 0
                 && size0(m, r) == pl_len(m, pl)->Ok_0 * z && i < pl_len(m, pl)->Ok_0
         }),
-        elem_pl(m, mem, pl, i)->Ok_0 == (Pl { p: PV { addr: pl.p.addr + i * elem(m, pl.ty)->Some_0.1, prov: pl.p.prov }, meta: None, ty: elem(m, pl.ty)->Some_0.0, var: None }),
+        elem_pl(m, mem, pl, i)->Ok_0 == (Pl { p: PV { addr: pl.p.addr + i * elem(m, pl.ty)->Some_0.1, prov: pl.p.prov }, meta: None, ty: elem(m, pl.ty)->Some_0.0, var: None, bad: pl.bad }),
 {
     let z = elem(m, pl.ty)->Some_0.1;
     assert(i * z >= 0) by (nonlinear_arith);
@@ -194,7 +194,7 @@ pub proof fn lemma_fld_off(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty, r: Rg)
             let o = (c.off - r.off) as nat;
             let p1 = match pl.var { Some(k) => guard(mem, pl.p, pl.ty, k), None => pl.p };
             c.off >= r.off && c.ty == ft && shift(mem, p1, o as int) == Ok::<PV, Er>(fld_pl(m, mem, pl, i, ft)->Ok_0.p)
-                && fld_pl(m, mem, pl, i, ft)->Ok_0 == (Pl { p: fld_pl(m, mem, pl, i, ft)->Ok_0.p, meta: None, ty: ft, var: None })
+                && fld_pl(m, mem, pl, i, ft)->Ok_0 == (Pl { p: fld_pl(m, mem, pl, i, ft)->Ok_0.p, meta: None, ty: ft, var: None, bad: pl.bad })
         }),
 {
     let l = layout(m, pl.ty)->Some_0;

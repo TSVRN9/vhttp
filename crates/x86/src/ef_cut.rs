@@ -18,6 +18,8 @@ use crate::ef_state::*;
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_wrote::{lemma_own_same, own_kept};
+#[cfg(verus_keep_ghost)]
+use crate::eff_abi::full;
 use crate::eff_abi::{Known, Lie};
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
@@ -100,7 +102,7 @@ pub open spec fn fun_ok(u: Fun) -> bool {
 pub open spec fn stands(t: Tab, we: We, f: nat, lay: Layout, vs: Seq<u64>, lent: ISet<u64>, since: nat, c: nat) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && fun_ok(u) && lay.stk == u.g.stk && we.floor + u.need <= lay.rsp && c < LEVELS && we.floor + down(u, c) <= lay.rsp && lay.rsp + 8 <= we.top && since >= we.f
-    &&& forall|x: u64| #[trigger] lent.contains(x) ==> lay.rsp + 8 <= x < we.top
+    &&& we.floor % 8 == 0 && we.top % 8 == 0 && forall|x: u64| #[trigger] lent.contains(x) ==> lay.rsp + 8 <= x < we.top
     &&& u.area matches Some(n) ==> vs[V_GPR + 7] + n <= u64::MAX
     &&& forall|x: u64| #[trigger] lent.contains(x) <==> (u.area matches Some(n) && vs[V_GPR + 7] <= x < vs[V_GPR + 7] + n)
 }
@@ -261,7 +263,7 @@ pub open spec fn cks_same(cs: Seq<Node>, q2: Rho, c: Seq<Ck>, ns: Seq<Node>, q: 
     c.len() == k.len() && forall|i: int| 0 <= i < c.len() ==> ck_same(cs, q2, #[trigger] c[i], ns, q, k[i], ps)
 }
 
-pub open spec fn ob_same(cs: Seq<Node>, q2: Rho, c: Ob, ns: Seq<Node>, q: Rho, k: Ob, ps: Seq<usize>) -> bool { c.live == k.live && c.al == k.al && pos_same(sp0(q2), c.pos, sp0(q), k.pos) && (c.live ==> cks_same(cs, q2, c.cs@, ns, q, k.cs@, ps)) }
+pub open spec fn ob_same(cs: Seq<Node>, q2: Rho, c: Ob, ns: Seq<Node>, q: Rho, k: Ob, ps: Seq<usize>) -> bool { (c.live ==> k.live) && c.al == k.al && pos_same(sp0(q2), c.pos, sp0(q), k.pos) && (c.live ==> cks_same(cs, q2, c.cs@, ns, q, k.cs@, ps)) }
 
 /// The private objects `ps` are different ones, of `n`.
 pub open spec fn picks(ps: Seq<usize>, n: nat) -> bool { (forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < n) && forall|i: int, j: int| 0 <= i < j < ps.len() ==> #[trigger] ps[i] != #[trigger] ps[j] }
@@ -319,16 +321,38 @@ pub open spec fn may_next(b: Bk, hs: Seq<Hole>, v: Vw) -> ISet<(u64, bool)> {
     })
 }
 
+/// It is in a word that is mapped whole.
+proof fn lemma_may_full(we: We, b: Bk, hs: Seq<Hole>, v: Vw, x: u64)
+    requires
+        we.floor % 8 == 0, we.top % 8 == 0, may_next(b, hs, v).contains((x, false)), !in_hole(hs, b.lay, x), mem_rep(v.kn, v.mem, v.l, b.s0),
+        forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x), b.lent.contains(x) ==> we.floor <= x < we.top,
+    ensures full(b.s0.mem.dom(), x), b.s0.mem.dom().contains(x),
+{
+    hide(mem_rep);
+    let d = b.s0.mem.dom();
+    if exists|k: nat| #[trigger] on_obj(v.mem, v.l, k, x) {
+        let k = choose|k: nat| #[trigger] on_obj(v.mem, v.l, k, x);
+        crate::eff_abi::lemma_obj_full(v.kn, v.mem, v.l, b.s0, k, x);
+    } else if exists|k: nat, a: nat| #[trigger] on_copy(v.kn, v.mem, k, a, x) {
+        let (k, a) = choose|k: nat, a: nat| #[trigger] on_copy(v.kn, v.mem, k, a, x);
+        crate::eff_abi::lemma_copy_full(v.kn, v.mem, v.l, b.s0, k, a, x);
+    } else if b.lent.contains(x) {
+        assert forall|y: u64| we.floor <= y < we.top implies #[trigger] d.contains(y) by { assert(b.s0.wr.contains(y)); }
+        crate::eff_abi::lemma_full_in(d, we.floor, we.top, x);
+    }
+}
+
 /// What may be read there is free or in a hole.
 pub proof fn lemma_may_free(we: We, b: Bk, hs: Seq<Hole>, v: Vw)
     requires
-        b.q.may == may_next(b, hs, v), b.floor == we.floor, deep(we, b), b.mem0 == v.mem, b.l0 == v.l, mem_rep(v.kn, v.mem, v.l, b.s0), may_ok(b.q.may, b.lay, b.s0), holes_ok(hs, b.q.may, b.lay),
-        forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x), forall|x: u64| #[trigger] b.lent.contains(x) ==> b.lay.rsp + 8 <= x, b.lay.rsp <= we.top,
+        we.floor % 8 == 0, we.top % 8 == 0, we.floor <= b.lay.rsp, b.q.may == may_next(b, hs, v), b.floor == we.floor, deep(we, b), b.mem0 == v.mem, b.l0 == v.l, mem_rep(v.kn, v.mem, v.l, b.s0), may_ok(b.q.may, b.lay, b.s0), holes_ok(hs, b.q.may, b.lay),
+        forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x), forall|x: u64| #[trigger] b.lent.contains(x) ==> b.lay.rsp + 8 <= x < we.top, b.lay.rsp <= we.top,
         forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, true)),
     ensures may_has(b, hs),
 {
     hide(mem_rep);
     assert forall|x: u64| #[trigger] b.q.may.contains((x, false)) implies free(b, x) || in_hole(hs, b.lay, x) by {
+        if !in_hole(hs, b.lay, x) && !free(b, x) { lemma_may_full(we, b, hs, v, x); }
         if we.floor <= x < b.lay.rsp && !in_hole(hs, b.lay, x) {
             assert(!own(b.lay, x));
             if exists|k: nat| #[trigger] on_obj(v.mem, v.l, k, x) {} else {
@@ -337,6 +361,28 @@ pub proof fn lemma_may_free(we: We, b: Bk, hs: Seq<Hole>, v: Vw)
                 assert(b.s0.wr.contains(x));
             }
         }
+    }
+}
+
+/// The stack of the run is whole words.
+pub proof fn lemma_stack_full(t: Tab, we: We, f: nat, b: Bk, x: u64)
+    requires footing(t, we, f, b), we.floor <= x < we.top,
+    ensures full(b.s0.mem.dom(), x), b.s0.mem.dom().contains(x),
+{
+    reveal(stands);
+    let d = b.s0.mem.dom();
+    assert forall|y: u64| we.floor <= y < we.top implies #[trigger] d.contains(y) by { assert(b.s0.wr.contains(y)); }
+    crate::eff_abi::lemma_full_in(d, we.floor, we.top, x);
+}
+
+/// Whatever a piece may read is in words that are mapped whole.
+pub proof fn lemma_reads(t: Tab, we: We, f: nat, b: Bk, x: u64)
+    requires footing(t, we, f, b), b.q.may.contains((x, false)),
+    ensures b.s0.mem.dom().contains(x), full(b.s0.mem.dom(), x),
+{
+    if !free(b, x) {
+        assert(we.floor <= x < we.top) by { reveal(stands); }
+        lemma_stack_full(t, we, f, b, x);
     }
 }
 
@@ -553,7 +599,7 @@ pub proof fn lemma_obs_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: R
 {
     let v2 = v_next(v, ps);
     assert forall|i: int, j: int| 0 <= i < j < v2.ob.len() implies #[trigger] v2.ob[i] != #[trigger] v2.ob[j] by { assert(ps[i] != ps[j]); assert(v.ob[ps[i] as int] != v.ob[ps[j] as int]); }
-    assert forall|i: int| 0 <= i < c.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && c.obs@[i].live == v2.mem.objs[v2.ob[i] as int].live && v2.mem.objs[v2.ob[i] as int].align == c.obs@[i].al
+    assert forall|i: int| 0 <= i < c.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && (c.obs@[i].live ==> v2.mem.objs[v2.ob[i] as int].live) && v2.mem.objs[v2.ob[i] as int].align == c.obs@[i].al
         && (c.obs@[i].live ==> cks_ok(v2, cs, q2, c.obs@[i].cs@, v2.mem.objs[v2.ob[i] as int].bytes)) by {
         let j = ps[i] as int;
         assert(ob_same(cs, q3, c.obs@[i], ns, q, st.obs@[j], ps) && private(v.mem, v.l, v.ob[j]));

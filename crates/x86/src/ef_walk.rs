@@ -567,7 +567,7 @@ fn deeper(a: &Arena, facts: Vec<Fact>) -> (r: Vec<Fact>)
 pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
     ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, m, st, h),
-    decreases fuel, 2nat, st.obs@.len(),
+    decreases fuel, 3nat, st.obs@.len(),
 {
     let ghost (a0, f0) = (*a, facts@);
     if let Some(st1) = crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &st, 0) {
@@ -580,6 +580,28 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     let f1 = slim(a, facts);
     let f1 = deeper(a, f1);
     let ghost g1 = f1@;
+    let f2 = crate::ef_wide::wide_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, f1);
+    let ghost (a1, g2) = (*a, f2@);
+    proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); }
+    let ok = walk_at(z, f, bs, a, f2, m, st, h, fuel, lg);
+    proof {
+        if ok {
+            lemma_ext_trans(a0, a1, *a);
+            assert(led(*z, f as nat, a1.ns@, g1, m, st, h)) by { reveal(crate::ef_wide::wider); crate::ef_led::lemma_led_begun(*z, f as nat, a1.ns@, g1, g2, m, st, h); }
+            lemma_led_back(*z, f as nat, a0, a1, g1, m, st, h);
+            crate::ef_led::lemma_led_weaker(*z, f as nat, a0.ns@, f0, g1, m, st, h);
+        }
+    }
+    ok
+}
+
+/// From a node whose facts are in order.
+fn walk_at(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, f1: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), f1@, m, st),
+    ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, f1@, m, st, h),
+    decreases fuel, 2nat, 0nat,
+{
+    let ghost (a0, g1) = (*a, f1@);
     if m.pc != OUT && fuel > 0 && lg.left > 0 && (m.pc < z.t.funs[f].g.sym || m.pc - z.t.funs[f].g.sym >= z.t.funs[f].g.code.len() as u64) {
         let mut b = arena_clone(a);
         proof { assert(b.ns@ == a0.ns@); }
@@ -593,15 +615,28 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
                 if ok {
                     lemma_ext_trans(a0, a1, *a);
                     crate::ef_noop::thm_led_noop(*z, f as nat, a0, a1, g1, m, gm, j@, st, h);
-                    crate::ef_led::lemma_led_weaker(*z, f as nat, a0.ns@, f0, g1, m, st, h);
+                }
+            }
+            return ok;
+        }
+        let mut b = arena_clone(a);
+        proof { assert(b.ns@ == a0.ns@); }
+        if let Some((m1, c)) = crate::ef_copy::copy(z.img, &z.t.funs[f].g, &mut b, &f1, &m) {
+            let ghost (a1, gm) = (b, m1);
+            *a = b;
+            if m1.pc == OUT { return false; }
+            proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); reveal(z_ok); assert(fun_ok(z.t.funs@[f as int])); }
+            let ok = walk(z, f, bs, a, f1, m1, st, Went { mir: h.mir, mach: true }, fuel - 1, lg);
+            proof {
+                if ok {
+                    lemma_ext_trans(a0, a1, *a);
+                    crate::ef_copy::thm_led_copy(*z, f as nat, g1, m, c@, st, h);
                 }
             }
             return ok;
         }
     }
-    let ok = walk_on(z, f, bs, a, f1, m, st, h, fuel, lg);
-    proof { if ok { crate::ef_led::lemma_led_weaker(*z, f as nat, a0.ns@, f0, g1, m, st, h); } }
-    ok
+    walk_on(z, f, bs, a, f1, m, st, h, fuel, lg)
 }
 
 fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)

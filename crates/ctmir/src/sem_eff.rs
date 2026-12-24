@@ -256,8 +256,11 @@ pub struct EEnv {
 // ------------------------------------------------------------------ configurations
 
 /// An evaluated place: where it is, the metadata of an unsized one (a slice's length, a trait object's vtable), its type,
-/// and the variant a downcast chose.
-pub struct Pl { pub p: PV, pub meta: Option<PV>, pub ty: Ty, pub var: Option<nat> }
+/// and the variant a downcast chose. `bad`: the last pointer followed to it was not aligned for the type it points to. Such a place may
+/// be named, and a pointer to it made, but not read (Rust reference, "Behavior considered undefined": a load from "a place that is
+/// ... based on a misaligned pointer"; `sem_eff_ev::get`). rustc tells LLVM so: a byte of a node is loaded with the node's alignment. A store
+/// through one is undefined too, which is not said here: nothing needs it, and what is said is a hypothesis.
+pub struct Pl { pub p: PV, pub meta: Option<PV>, pub ty: Ty, pub var: Option<nat>, pub bad: bool }
 
 /// A value: a byte string at a type.
 pub struct EV { pub ty: Ty, pub bs: Seq<AB> }

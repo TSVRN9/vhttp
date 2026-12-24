@@ -611,6 +611,35 @@ pub fn r_not(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     None
 }
 
+/// `y` is the comparison `x == 0`, where `x` is a comparison.
+fn negates(a: &Arena, x: usize, y: usize) -> (r: bool)
+    requires opnds_in(*a, x, y),
+    ensures r ==> forall|q: Rho| #![trigger val(a.ns@, q, x)] #![trigger val(a.ns@, q, y)] val(a.ns@, q, x) <= 1 && val(a.ns@, q, y) == 1 - val(a.ns@, q, x),
+{
+    if !cmp_node(a, x) { return false; }
+    proof { assert(node_ok(a.ns@[y as int], y as int)); }
+    if let Node::Bin(Op::Eq, z, w) = a.ns[y] {
+        if z == x {
+            if let Some(0) = as_const(a, w) {
+                proof { lemma_node_bin(*a, y, Op::Eq, z, w); lemma_node_const(*a, w, 0); }
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// A comparison or its negation, and both.
+pub fn r_neg(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Or) && !op_eq(op, Op::And) { return None; }
+    if !negates(a, x, y) && !negates(a, y, x) { return None; }
+    proof { assert(0u64 | 1 == 1 && 1u64 | 0 == 1 && 0u64 & 1 == 0 && 1u64 & 0 == 0) by (bit_vector); }
+    if op_eq(op, Op::Or) { Some(Rw::C(1)) } else { Some(Rw::C(0)) }
+}
+
 /// `c < x` is `!(x < c + 1)`, so that a bound is always written on the right.
 pub fn r_bound(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
@@ -838,6 +867,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_lin(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_compl(a, op, x, y);
+    if r.is_some() { return r; }
     // before the chains, which would take the bytes of one load apart
     let r = r_bytes(a, op, x, y);
     if r.is_some() { return r; }
@@ -850,6 +881,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     let r = r_const(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_not(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = r_neg(a, op, x, y);
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_mask(a, op, x, y);
     if r.is_some() { return r; }
@@ -1084,7 +1117,18 @@ pub fn mask_of(n: u8) -> (r: u64)
     if n == 1 { 0xff } else if n == 2 { 0xffff } else if n == 4 { 0xffff_ffff } else { u64::MAX }
 }
 
-/// The low `n` bytes of `x`: `x` itself if it is known to fit.
+/// The low bytes of a load are a narrower load.
+proof fn lemma_low_load(m: Map<u64, u8>, a: u64, n: u8, k: u8)
+    requires n == 1 || n == 2 || n == 4, k == 2 || k == 4 || k == 8, n < k,
+    ensures le_bytes(m, a, n as nat) == (le_bytes(m, a, k as nat) as u64) as nat % bmod(n),
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    crate::tv_bits::lemma_le_bmod(m, a, k);
+    crate::tv_step_opnd::lemma_le_low(m, a, n as nat, k as nat);
+    assert(pow2((8 * n) as nat) == bmod(n));
+}
+
+/// The low `n` bytes of `x`: `x` itself if it is known to fit, and a narrower load of a load.
 pub fn low(a: &mut Arena, n: u8, x: usize) -> (r: usize)
     requires old(a).wf(), old(a).has(x),
     ensures
@@ -1101,6 +1145,21 @@ pub fn low(a: &mut Arena, n: u8, x: usize) -> (r: usize)
             }
         }
         return x;
+    }
+    if n == 1 || n == 2 || n == 4 {
+        if let Node::Load(k, y) = a.ns[x] {
+            if n < k && (k == 2 || k == 4 || k == 8) {
+                let ghost a1 = *a;
+                proof { assert(node_ok(a.ns@[x as int], x as int)); }
+                let r = load(a, n, y);
+                proof {
+                    assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, x) as nat % bmod(n) by {
+                        lemma_low_load(q.mem, val(a1.ns@, q, y), n, k);
+                    }
+                }
+                return r;
+            }
+        }
     }
     let r = intern(a, Node::Low(n, x));
     proof {

@@ -28,7 +28,7 @@ use crate::ef_state::*;
 use crate::ef_store::*;
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
-use crate::eff_abi::{byte_rep, bytes_rep, extent, frozen, is_block, loose, mem_rep, off, ptr_rep, seen, tight, within, Known, Lie};
+use crate::eff_abi::{full, byte_rep, bytes_rep, extent, frozen, is_block, loose, mem_rep, off, ptr_rep, seen, tight, within, Known, Lie};
 #[cfg(verus_keep_ghost)]
 use crate::state::{mapped, wrap, writable, MState};
 #[cfg(verus_keep_ghost)]
@@ -466,6 +466,15 @@ proof fn lemma_mod_even(x: int, z: int, n: int, m: int)
     vstd::arithmetic::div_mod::lemma_mod_multiples_basic(m * i - j, n);
 }
 
+/// A hole is in the stack.
+proof fn lemma_hole_full(t: Tab, we: We, f: nat, b: Bk, z: u64)
+    requires begun(t, we, f, b), free_at(t.funs[f as int], b, z),
+    ensures full(b.s0.mem.dom(), z),
+{
+    assert(crate::ef_cut::footing(t, we, f, b)) by { reveal(begun); }
+    crate::ef_cut::lemma_reads(t, we, f, b, z);
+}
+
 /// **The memories are related with the object in its place.**
 proof fn lemma_mem_see(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>, st: SSt, st2: SSt, b: Bk, v: Vw, p: Pt)
     requires
@@ -495,6 +504,7 @@ proof fn lemma_mem_see(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>
     }
     assert(placed(v.kn, v.mem, v2.l, t2, k)) by {
         assert forall|i: int| 0 <= i < y.n implies t2.mem.dom().contains(#[trigger] wrap(a + i)) && t2.wr.contains(wrap(a + i)) by { assert(wrap(a + i) == a + i); }
+        assert forall|z: u64| a <= z < a + y.n implies #[trigger] full(t2.mem.dom(), z) by { assert(free_at(t.funs[f as int], b, z)); lemma_hole_full(t, we, f, b, z); assert(t2.mem.dom() == b.s0.mem.dom()); }
         if v.l.heap {
             let recs = v.kn.recs;
             lemma_heap_now(t, we, f, ns, st, b, v, p);
@@ -621,7 +631,7 @@ proof fn lemma_obs_see(ns: Seq<Node>, y: Sp, q: Rho, v: Vw, v2: Vw, st: SSt, st2
     hide(cks_to);
     reveal(st_to);
     assert forall|i: int| 0 <= i < v2.ob.len() implies #[trigger] v2.ob[i] == v.ob[up(i, y.o as int)] by {}
-    assert forall|i: int| 0 <= i < st2.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && st2.obs@[i].live == v2.mem.objs[v2.ob[i] as int].live && v2.mem.objs[v2.ob[i] as int].align == st2.obs@[i].al
+    assert forall|i: int| 0 <= i < st2.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && (st2.obs@[i].live ==> v2.mem.objs[v2.ob[i] as int].live) && v2.mem.objs[v2.ob[i] as int].align == st2.obs@[i].al
         && (st2.obs@[i].live ==> cks_ok(v2, ns, q, st2.obs@[i].cs@, v2.mem.objs[v2.ob[i] as int].bytes)) && lies(sp0(q), v2.mem.objs[v2.ob[i] as int], st2.obs@[i].pos) by {
         let j = up(i, y.o as int);
         assert(ob_to(ns, y, st.obs@[j], st2.obs@[i]));

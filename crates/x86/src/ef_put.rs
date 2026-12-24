@@ -161,7 +161,7 @@ proof fn lemma_obs_put(v: Vw, a: Arena, a2: Arena, q: Rho, st: SSt, r: SSt, ob: 
     hide(kept);
     let id = v.ob[ob as int];
     let v2 = Vw { mem: put_bytes(v.mem, id, off, bs), ..v };
-    assert forall|i: int| 0 <= i < r.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && r.obs@[i].live == v2.mem.objs[v2.ob[i] as int].live && v2.mem.objs[v2.ob[i] as int].align == r.obs@[i].al
+    assert forall|i: int| 0 <= i < r.obs@.len() implies private(v2.mem, v2.l, #[trigger] v2.ob[i]) && (r.obs@[i].live ==> v2.mem.objs[v2.ob[i] as int].live) && v2.mem.objs[v2.ob[i] as int].align == r.obs@[i].al
         && (r.obs@[i].live ==> cks_ok(v2, a2.ns@, q, r.obs@[i].cs@, v2.mem.objs[v2.ob[i] as int].bytes)) by {
         assert(private(v.mem, v.l, v.ob[i]));
         if i == ob {

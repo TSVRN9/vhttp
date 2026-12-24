@@ -4,12 +4,16 @@
 use std::collections::BTreeMap;
 
 use x86::ef_reads::Tables;
+use x86::ef_routine_x::Rou;
 use x86::ef_table::{table, walk_all};
 use x86::ef_walk::{Lg, Sort};
 use x86::elf::Image;
 mod known;
 mod walks;
 use walks::*;
+
+/// How many ways to one call are told apart.
+const WAYS: usize = 4;
 
 struct In { m: ctmir::mir::MirCrate, img: Image, ss: Vec<Sym>, nm: BTreeMap<String, u64> }
 
@@ -113,6 +117,11 @@ fn all_functions() {
     let (n, mut sites, mut todo, mut lost) = (us.len(), vec![], (0..us.len()).map(At::Cut).collect::<Vec<At>>(), vec![false; us.len()]);
     let mut leafs: Vec<x86::ef_led::Lc> = vec![];
     let mut round = 0;
+    let mut tries = vec![0; us.len()];
+    // the entries by rustc's convention, and what of the arguments fits all calls seen
+    let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
+    // an entry that says nothing of an argument is an attempt: if the function is lost from it, the calls that asked for it are at fault, and it is not tried again
+    let (mut firm, mut seen) = (vec![false; n], vec![Vec::<(usize, args::Fits)>::new(); n]);
     loop {
         round += 1;
         let t = match table(z, r, &img, us, sites, cuts, leafs, re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
@@ -133,10 +142,13 @@ fn all_functions() {
         let mut bads: Vec<(At, Lg)> = std::thread::scope(|s| { let hs: Vec<_> = (0..4).map(|_| s.spawn(&work)).collect(); hs.into_iter().flat_map(|h| h.join().unwrap()).collect() });
         bads.sort_by_key(|b| b.0);
         let mut new: Vec<x86::ef_act::Site> = vec![];
-        let (mut again, mut drops) = (vec![], vec![]);
+        let (mut again, mut drops) = (vec![], Vec::<(usize, Vec<usize>)>::new());
         // the locals that got a place: the function is walked again from its entry
         let (mut moved, mut fresh) = (Vec::<(x86::ef_state::Spot, u64)>::new(), std::collections::BTreeSet::new());
         let mut calls: Vec<(x86::ef_led::Lc, x86::ef_cut::Stop)> = vec![];
+        let mut merged: Vec<(usize, &x86::ef_led::Lc, (x86::ef_led::Lc, x86::ef_cut::Stop))> = vec![];
+        let mut joined: Vec<(usize, x86::ef_act::Site)> = vec![];
+        let mut refit = std::collections::BTreeSet::new();
         for (i, mut lg) in bads {
             let f = match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.sites[k].f };
             if lost[f] { continue; }
@@ -145,7 +157,18 @@ fn all_functions() {
                 let bad = match leaf_call(h, &t.t.funs[f], &rts) {
                     Err(e) => e,
                     Ok((l, _)) if calls.iter().any(|y| y.0.c0.f == f && (y.0.y.c1.m.pc, y.0.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)) => { again.push(i); continue }
-                    Ok((l, _)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)).count() >= 6 => "too many calls of a leaf",
+                    Ok((l, _)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)).count() >= WAYS => {
+                        // one call instead of several, on what they have in common
+                        let Some(k) = t.t.leafs.iter().position(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && !merged.iter().any(|(_, x, _)| std::ptr::eq(*x, y))) else { again.push(i); continue };
+                        let y = &t.t.leafs[k];
+                        let r = if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::stops(&y.c0, &l.c0, [&y.y.d1, &l.y.d1]) }
+                            .and_then(|(c0, d)| after_leaf(l.r, l.k, l.y.c1.m.pc == x86::ef_seg::OUT, c0, d, Some(t.t.cuts[y.to].st.frs.last().unwrap().bb)));
+                        match r {
+                            Ok((n, c)) if [&n.c0, &n.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => { merged.push((k, y, (n, c))); again.push(i); continue }
+                            Ok(_) => "a leaf's cut that is none",
+                            Err(e) => e,
+                        }
+                    }
                     Ok((l, c)) if ![&l.c0, &l.y.c1, &c].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) => "a leaf's cut that is none",
                     Ok(x) => { calls.push(x); again.push(i); continue }
                 };
@@ -154,6 +177,23 @@ fn all_functions() {
                 continue;
             }
             if let Some(h) = lg.hit.take() {
+                // the arguments are not where the callee's cut has them
+                if !refit.contains(&h.to) && !args::right(&h, &t.t.cuts[h.to]) {
+                    if let Some(v) = args::fits(&h, &home[h.to]) {
+                        if firm[h.to] {
+                            if !v.has(fit[h.to].as_ref().unwrap()) { lost[f] = true; why.entry("an argument elsewhere".into()).or_default().push(format!("{:x} {}", h.m.pc, s.name)); continue; }
+                        } else {
+                            if !seen[h.to].iter().any(|x| x.0 == f && x.1 == v) { seen[h.to].push((f, v.clone())); }
+                            let v = v.and(fit[h.to].as_ref());
+                            if Some(&v) != fit[h.to].as_ref() {
+                                if std::env::var("SHOW").is_ok() { eprintln!("FIT {} {v:?}", ss[at[h.to]].name); }
+                                fit[h.to] = Some(v);
+                                refit.insert(h.to);
+                            }
+                        }
+                    }
+                }
+                if refit.contains(&h.to) { again.push(i); continue; }
                 let ps: Vec<_> = places(&h, &t.t.funs[h.to], &t.t.cuts[h.to]).into_iter().filter(|(p, n)| *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
                 if !ps.is_empty() { moved.extend(ps); fresh.insert(f); continue; }
                 if fresh.contains(&f) { continue; }
@@ -161,7 +201,20 @@ fn all_functions() {
                 if !gone.is_empty() { drops.push((h.to, gone)); again.push(i); continue; }
                 let bad = match site(&h, &t.t.funs[f], &t.t.funs[h.to]) {
                     None => "no site",
-                    Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc)).count() >= 6 => { let _ = x; "too many sites" }
+                    Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc)).count() >= WAYS => {
+                        let mine: Vec<usize> = (0..t.t.sites.len()).filter(|&k| { let y = &t.t.sites[k]; (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && !joined.iter().any(|(j, _)| *j == k) }).collect();
+                        if mine.is_empty() { again.push(i); continue }
+                        let v: Vec<_> = mine.iter().map(|&k| (k, join::sites(&t.t.sites[k], &x))).collect();
+                        match v.into_iter().map(|(k, r)| r.map(|r| (k, r))).reduce(|a, b| match (a, b) { (Ok(a), Ok(b)) => Ok(if (a.1.nv, usize::MAX - a.1.facts.len()) <= (b.1.nv, usize::MAX - b.1.facts.len()) { a } else { b }), (Ok(a), _) => Ok(a), (_, b) => b }).unwrap() {
+                            Ok((_, y)) if !x86::ef_table::site_x(&t.t.funs, &y) => "a joined site that is none",
+                            Ok((_, y)) if !t.t.funs[h.to].never && x86::ef_table::back(&t.c, &t.t.funs[f], &t.t.funs[h.to], &y).is_none() => "the state after a joined call",
+                            Ok(y) => {
+                                if std::env::var("SHOW").is_ok() { eprintln!("  ENTERS {f} {:x} {} {}", y.1.m.pc, join::enters(&t.t.funs, &x, &t.t.cuts[h.to], &h), join::enters(&t.t.funs, &y.1, &t.t.cuts[h.to], &h)); if let Some(e) = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), &h) { eprintln!("  REFUSED {f} {:x} {e}", y.1.m.pc); } else if !join::enters(&t.t.funs, &x, &t.t.cuts[h.to], &h) { eprintln!("  REFUSED {f} {:x} {}", y.1.m.pc, join::missed_enter(&t.t.funs, &x, &t.t.cuts[h.to], &h)); } }
+                                joined.push(y); again.push(i); continue
+                            }
+                            Err(e) => e,
+                        }
+                    }
                     Some(x) if t.t.sites.iter().chain(&new).any(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc) && new.iter().any(|z| std::ptr::eq(z, y))) => { let _ = x; again.push(i); continue }
                     Some(x) if !x86::ef_enter::has_left_x(&t.t.funs[f], &t.t.funs[h.to], f == h.to, 8) => { let _ = x; "recursion" }
                     Some(x) if !x86::ef_table::site_x(&t.t.funs, &x) => "a site that is none",
@@ -187,15 +240,40 @@ fn all_functions() {
             why.entry(format!("{mach} / {w}")).or_default().push(format!("{holes}{:x} {} {} {}{}", l.pc, l.inst, l.bb, if let At::Cut(..) = i { "" } else { "(after a call) " }, s.name));
         }
         eprintln!("round {round}: {:?}, {} looked at, {} sites, {} leaf calls, {} new, {} functions lost", t0.elapsed(), todo.len(), t.t.sites.len(), t.t.leafs.len(), new.len() + calls.len(), lost.iter().filter(|x| **x).count());
+        let merged: Vec<(usize, (x86::ef_led::Lc, x86::ef_cut::Stop))> = merged.into_iter().map(|(k, _, x)| (k, x)).collect();
         (us, sites, cuts, leafs) = (t.t.funs, t.t.sites, t.t.cuts, t.t.leafs);
         (z, r) = (t.c, t.rd);
         let old = sites.len();
+        for k in 0..n {
+            if !lost[k] || firm[k] || refit.contains(&k) || fit[k].as_ref().is_none_or(|x| x.loose() == 0) { continue; }
+            firm[k] = true;
+            let v = args::Fits::most(&seen[k], &home[k], sites.iter().filter(|s| s.to == k && !seen[k].iter().any(|x| x.0 == s.f)).count());
+            for (f, w) in &seen[k] { if *f != k && !lost[*f] && !w.has(&v) { lost[*f] = true; why.entry("an argument elsewhere".into()).or_default().push(format!("{} of {}", ss[at[*f]].name, ss[at[k]].name)); } }
+            fit[k] = Some(v);
+            lost[k] = false;
+            refit.insert(k);
+        }
+        for &k in &refit {
+            // the callee from its new entry, and all its callers once more
+            cuts[k] = fit[k].as_ref().unwrap().entry(&home[k]);
+            fresh.insert(k);
+            let by: Vec<usize> = (0..n).filter(|&f| !lost[f] && sites.iter().any(|s| s.f == f && s.to == k)).collect();
+            again.extend((0..cuts.len()).filter(|&i| by.contains(&cuts[i].f)).map(At::Cut));
+            again.extend((0..old).filter(|&i| by.contains(&sites[i].f) && !us[sites[i].to].never).map(At::Ret));
+        }
         again.retain(|&i| !lost[match i { At::Cut(i) => cuts[i].f, At::Ret(k) => sites[k].f }]);
         for (mut l, c) in calls {
             if lost[c.f] { continue; }
             if !matches!(l.r, x86::ef_routine_x::Rou::Exit) { l.to = cuts.len(); again.push(At::Cut(cuts.len())); cuts.push(c); }
             leafs.push(l);
         }
+        // a joined one stands where the first stood, and the function is looked at again from its entry
+        let mut anew = std::collections::BTreeSet::new();
+        for (k, y) in joined { if lost[y.f] { continue; } anew.insert(y.f); sites[k] = y; }
+        for (k, (mut l, c)) in merged { if lost[c.f] { continue; } anew.insert(c.f); l.to = leafs[k].to; cuts[l.to] = c; leafs[k] = l; }
+        for &f in &anew { tries[f] += 1; if tries[f] > 40 && !lost[f] { lost[f] = true; why.entry("joins without end".into()).or_default().push(ss[at[f]].name.clone()); } }
+        for &f in anew.iter().filter(|f| !lost[**f]) { again.extend((0..cuts.len()).filter(|&i| cuts[i].f == f).map(At::Cut)); again.extend((0..old).filter(|&i| sites[i].f == f && !us[sites[i].to].never).map(At::Ret)); }
+        drops.retain(|d| !refit.contains(&d.0));
         for (k, gone) in &drops { if std::env::var("SHOW").is_ok() { eprintln!("drop {} {gone:?} of {:?}", ss[at[*k]].name, cuts[*k].cans.len()); } }
         for (k, gone) in drops { cuts[k].cans.retain(|e| !gone.contains(&e.t)); again.push(At::Cut(k)); if std::mem::take(&mut lost[k]) { again.extend((0..cuts.len()).filter(|&i| cuts[i].f == k).map(At::Cut)); again.extend((0..old).filter(|&i| sites[i].f == k && !us[sites[i].to].never).map(At::Ret)); } }
         again.sort();

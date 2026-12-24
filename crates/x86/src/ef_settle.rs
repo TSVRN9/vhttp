@@ -171,7 +171,7 @@ pub proof fn thm_settle_seen(w: Side, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: P
 /// **For a read at `off` in the private object `ob`.**
 pub proof fn thm_settle_own(w: Side, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, x: PV, ob: usize, off: usize) -> (ch1: Ch)
     requires
-        mir_ok(ns, st, b, v, p), obs_ok(v, ns, b.q, st.obs@), pk_ok(v, ns, b.q, PK::Own { ob, off }, x), target(v.mem, x, 0) is Some,
+        mir_ok(ns, st, b, v, p), obs_ok(v, ns, b.q, st.obs@), pk_ok(v, ns, b.q, PK::Own { ob, off }, x), target(v.mem, x, 0) is Some, st.obs@[ob as int].live,
         forall|k: nat, a: nat| #[trigger] v.kn.copy.contains((k, a)) ==> frozen(v.mem, k),
     ensures
         ch_le(p.ch, ch1), mir_ok(ns, st, b, v, Pt { ch: ch1, ..p }), ch1.nu.contains_key((v.mem, x)),

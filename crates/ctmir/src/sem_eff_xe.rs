@@ -25,9 +25,9 @@ pub open spec fn st_ok(c: Cx, mem: XMem) -> bool { cx_ok(c) && mem_ok(mem) && lo
 
 // ------------------------------------------------------------------ places and frames
 
-pub struct XPl { pub p: XPV, pub meta: Option<XPV>, pub ty: Ty, pub var: Option<usize> }
+pub struct XPl { pub p: XPV, pub meta: Option<XPV>, pub ty: Ty, pub var: Option<usize>, pub bad: bool }
 
-pub open spec fn vpl(x: XPl) -> Pl { Pl { p: vpv(x.p), meta: vopv(x.meta), ty: x.ty, var: onat(x.var) } }
+pub open spec fn vpl(x: XPl) -> Pl { Pl { p: vpv(x.p), meta: vopv(x.meta), ty: x.ty, var: onat(x.var), bad: x.bad } }
 
 pub open spec fn vopl(o: Option<XPl>) -> Option<Pl> { match o { Some(p) => Some(vpl(p)), None => None } }
 
@@ -316,6 +316,7 @@ pub fn x_get(c: &Cx, mem: &XMem, pl: &XPl) -> (r: X<XEV>)
     ensures r_ev(r, get(*c.m, ev(c.env), mem.g@, vpl(*pl))),
 {
     let (n, al) = match x_szal(c, pl.ty) { Some(x) => x, None => return unsup() };
+    if pl.bad { return ub(Uk::Align); }
     x_inactive(c, mem, &pl.p)?;
     let (id, off) = x_loc(c.env.strict, mem, &pl.p, n as u64, al)?;
     let bs = if n == 0 {
@@ -362,7 +363,7 @@ pub fn x_loc_pl(b: &Body, mem: &XMem, fr: &XFr, x: usize) -> (r: X<XPl>)
 {
     if x < b.locals.len() && x < fr.locs.len() && (fr.locs[x] as usize) < mem.adr.len() {
         let id = fr.locs[x];
-        Ok(XPl { p: x_obj_pv(mem.adr[id as usize], id), meta: None, ty: b.locals[x].ty, var: None })
+        Ok(XPl { p: x_obj_pv(mem.adr[id as usize], id), meta: None, ty: b.locals[x].ty, var: None, bad: false })
     } else { unsup() }
 }
 
@@ -506,7 +507,7 @@ pub fn x_fld_pl(c: &Cx, mem: &XMem, pl: XPl, i: usize, ft: Ty) -> (r: X<XPl>)
     let d = match x_round(o as u64, al) { Some(d) => d, None => return Err(Halt::Gave) };
     let base = match pl.var { Some(k) => x_guard(mem, &pl.p, pl.ty, k), None => pl.p };
     let p = x_shift(mem, &base, d as i128)?;
-    Ok(XPl { p, meta: if uns { pl.meta } else { None }, ty: ft, var: None })
+    Ok(XPl { p, meta: if uns { pl.meta } else { None }, ty: ft, var: None, bad: pl.bad })
 }
 
 pub fn x_pl_len(c: &Cx, pl: &XPl) -> (r: X<u64>)
@@ -535,7 +536,7 @@ pub fn x_elem_pl(c: &Cx, mem: &XMem, pl: &XPl, i: u64) -> (r: X<XPl>)
     if i >= n { return ub(Uk::Index); }
     let d = match x_disp(i, z) { Some(d) => d, None => return Err(Halt::Gave) };
     let p = x_shift(mem, &pl.p, d)?;
-    Ok(XPl { p, meta: None, ty: e, var: None })
+    Ok(XPl { p, meta: None, ty: e, var: None, bad: pl.bad })
 }
 
 pub fn x_pl_active(c: &Cx, mem: &XMem, pl: &XPl) -> (r: X<usize>)
@@ -580,7 +581,7 @@ fn x_subslice(c: &Cx, mem: &XMem, pl: XPl, from: u64, to: u64, from_end: bool) -
     if !(from <= hi && hi <= n) { return ub(Uk::Index); }
     let d = match x_disp(from, z) { Some(d) => d, None => return Err(Halt::Gave) };
     let p = x_shift(mem, &pl.p, d)?;
-    Ok(XPl { p, meta: Some(x_word(hi - from)), ty: pl.ty, var: pl.var })
+    Ok(XPl { p, meta: Some(x_word(hi - from)), ty: pl.ty, var: pl.var, bad: pl.bad })
 }
 
 /// `covers`.
@@ -589,6 +590,14 @@ pub fn x_covers(c: &Cx, mem: &XMem, q: Ty, p: &XPV, meta: &Option<XPV>) -> (r: X
     ensures r matches Ok(b) ==> b == covers(*c.m, mem.g@, q, vpv(*p), vopv(*meta)), r matches Err(h) ==> h is Gave,
 {
     match x_dsz(c, mem, q, meta, c.fuel) { Ok((n, _)) => Ok(n == 0 || x_target(mem, p, n).is_some()), Err(Halt::Gave) => Err(Halt::Gave), Err(Halt::E(_)) => Ok(false) }
+}
+
+/// `ty_level`.
+fn x_level(c: &Cx, q: Ty, p: &XPV) -> (r: bool)
+    requires cx_ok(*c),
+    ensures r == ty_level(*c.m, q, vpv(*p)),
+{
+    match x_al_of(c, q) { Some(al) => p.addr % al == 0, None => true }
 }
 
 /// `proj`.
@@ -602,7 +611,8 @@ pub fn x_proj(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, pl: XPl, pe: &ProjectionEl
                 let v = x_get(c, mem, &pl)?;
                 let (p, meta) = x_split(&v.bs)?;
                 if c.env.strict && !x_covers(c, mem, q, &p, &meta)? { return ub(Uk::Pointer); }
-                Ok(XPl { p, meta, ty: q, var: None })
+                let bad = !x_level(c, q, &p);
+                Ok(XPl { p, meta, ty: q, var: None, bad })
             },
             None => unsup(),
         },
@@ -621,7 +631,7 @@ pub fn x_proj(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, pl: XPl, pe: &ProjectionEl
         ProjectionElem::Downcast(k) => {
             if !x_is_enum(c, pl.ty) || pl.var.is_some() { return unsup(); }
             if c.env.strict && x_pl_active(c, mem, &pl)? != *k { return ub(Uk::Inactive); }
-            Ok(XPl { p: pl.p, meta: pl.meta, ty: pl.ty, var: Some(*k) })
+            Ok(XPl { p: pl.p, meta: pl.meta, ty: pl.ty, var: Some(*k), bad: pl.bad })
         },
         ProjectionElem::OpaqueCast(_) | ProjectionElem::Unknown(_) => unsup(),
     }

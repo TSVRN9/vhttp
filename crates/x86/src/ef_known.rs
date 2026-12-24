@@ -156,12 +156,16 @@ proof fn lemma_obj_same(kn: Known, m1: Mem, m2: Mem, l: Lie, o: Obj, a: nat, s: 
 proof fn lemma_recs(kn: Known, mem: Mem, l: Lie, o: Obj, recs: u64, s: MState)
     requires
         o == (Obj { addr: recs as nat, size: 4096, align: 8, live: true, kind: OKind::Global, wr: true, bytes: Seq::new(4096, |_i: int| AB::By(0, None)) }),
-        recs_zero(s, recs as int), 0 < recs < 0x4000_0000_0000,
+        recs_zero(s, recs as int), 0 < recs < 0x4000_0000_0000, recs % 8 == 0,
     ensures obj_rep(kn, mem, l, o, recs as nat, s), writable(s, recs, 4096),
 {
     assert forall|k: int| 0 <= k < 4096 implies s.mem.dom().contains(#[trigger] wrap(recs + k)) && s.wr.contains(wrap(recs + k)) && s.mem[wrap(recs + k)] == 0 by {
         lemma_wrap_id((recs + k) as u64);
         assert(zero_at(s, (recs + k) as u64));
+    }
+    assert forall|x: u64| recs <= x < recs + 4096 implies #[trigger] full(s.mem.dom(), x) by {
+        assert forall|y: u64| recs <= y < recs + 4096 implies #[trigger] s.mem.dom().contains(y) by { assert(zero_at(s, y)); }
+        lemma_full_in(s.mem.dom(), recs, (recs + 4096) as u64, x);
     }
     let rd = mem_rd(s.mem, recs as int);
     assert forall|i: int| 0 <= i < 4096 implies #[trigger] byte_rep(kn, mem, l, o.bytes, o.addr, i, rd) by { assert(s.mem[wrap(recs + i)] == 0); }
@@ -262,6 +266,33 @@ proof fn lemma_rom(img: Image, a: u64, v: u8, s: MState)
 {
     let k = choose|k: int| 0 <= k < img.segs@.len() && !img.segs@[k].w && #[trigger] seg_hit(img.segs@[k], 0, a as int) && file_byte(img.segs@[k], 0, a as int) == v;
     assert(!stays_w(img, 0, img.segs@[k], a as int));
+}
+
+/// The words that `[a, a + n)` meets are read-only bytes of the file.
+pub open spec fn rom_words(img: Image, a: u64, n: nat) -> bool { forall|x: u64, s: MState| #![trigger loaded(img, 0, s), full(s.mem.dom(), x)] a <= x < a + n && loaded(img, 0, s) ==> full(s.mem.dom(), x) }
+
+pub open spec fn in_file(img: Image, z: u64) -> bool { exists|v: u8| #[trigger] rom(img, z, v) }
+
+fn rom_words_x(img: &Image, a: u64, n: u64) -> (r: bool)
+    requires img.rels@.len() == 0, a + n <= 0xffff_ffff_ffff_0000,
+    ensures r ==> rom_words(*img, a, n as nat),
+{
+    let (lo, hi) = (a - a % 8, a + n + 7 - (a + n + 7) % 8);
+    let mut y = lo;
+    while y < hi
+        invariant img.rels@.len() == 0, lo <= y <= hi, hi <= 0xffff_ffff_ffff_0007, forall|z: u64| lo <= z < y ==> #[trigger] in_file(*img, z),
+        decreases hi - y,
+    {
+        match rom_x(img, y) { Some(v) => { proof { assert(rom(*img, y, v)); assert(in_file(*img, y)); } }, None => return false }
+        y += 1;
+    }
+    proof {
+        assert forall|x: u64, s: MState| #![trigger loaded(*img, 0, s), full(s.mem.dom(), x)] a <= x < a + n && loaded(*img, 0, s) implies full(s.mem.dom(), x) by {
+            assert forall|z: u64| lo <= z < hi implies #[trigger] s.mem.dom().contains(z) by { assert(in_file(*img, z)); let v = choose|v: u8| #[trigger] rom(*img, z, v); lemma_rom(*img, z, v, s); }
+            lemma_full_in(s.mem.dom(), lo, hi, x);
+        }
+    }
+    true
 }
 
 /// `n` bytes from `a + j` as a number.
@@ -406,7 +437,7 @@ fn byte_x(img: &Image, t: &KTab, mem: &XMem, bs: &Vec<XB>, ph: u64, a: u64, i: u
 
 #[verifier::spinoff_prover]
 proof fn lemma_in_rom(img: Image, kn: Known, mem: Mem, o: Obj, a: u64)
-    requires a > 0, a + o.size <= u64::MAX, o.bytes.len() == o.size, a as nat % 4096 == o.addr % 4096, forall|i: int| 0 <= i < o.size ==> #[trigger] byte_rom(img, kn, mem, o.bytes, o.addr, a, i),
+    requires a > 0, a + o.size <= u64::MAX, o.bytes.len() == o.size, a as nat % 4096 == o.addr % 4096, forall|i: int| 0 <= i < o.size ==> #[trigger] byte_rom(img, kn, mem, o.bytes, o.addr, a, i), rom_words(img, a, o.size),
     ensures in_rom(img, kn, mem, o, a),
 {
     hide(loaded);
@@ -417,6 +448,7 @@ proof fn lemma_in_rom(img: Image, kn: Known, mem: Mem, o: Obj, a: u64)
             assert(byte_rom(img, kn, mem, o.bytes, o.addr, a, i));
             assert(byte_rep(kn, mem, l, o.bytes, o.addr, i, mem_rd(s.mem, a as int)));
         }
+        assert forall|x: u64| a <= x < a + o.size implies #[trigger] full(s.mem.dom(), x) by {}
     }
 }
 
@@ -430,10 +462,11 @@ fn global_x(img: &Image, t: &KTab, mem: &XMem, k: usize, a: u64, Ghost(recs): Gh
     proof { assert(obj_ok(mem.objs@[k as int], mem.g@.objs[k as int], mem.strict, mem.g@.log, k as int)); }
     let o = match &mem.objs[k] { Some(o) => o, None => return false };
     if o.wr || !matches!(o.kind, OKind::Global) || a == 0 || a % 4096 != o.addr % 4096 || a > 0x7fff_ffff_ffff_ffff || o.bytes.len() > 0xffff_ffff { return false; }
+    if !rom_words_x(img, a, o.bytes.len() as u64) { return false; }
     let mut i: usize = 0;
     while i < o.bytes.len()
         invariant
-            mem_ok(*mem), img.rels@.len() == 0, i <= o.bytes@.len(), a + o.bytes@.len() <= u64::MAX,
+            mem_ok(*mem), img.rels@.len() == 0, rom_words(*img, a, o.bytes@.len()), i <= o.bytes@.len(), a + o.bytes@.len() <= u64::MAX,
             forall|q: int| 0 <= q < i ==> #[trigger] byte_rom(*img, known_of(*t, recs), mem.g@, vbs(o.bytes@), o.addr as nat, a, q),
         decreases o.bytes@.len() - i,
     {

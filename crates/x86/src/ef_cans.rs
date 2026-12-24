@@ -251,7 +251,7 @@ pub proof fn lemma_rd_next(t: Tab, we: We, f: nat, b: Bk, b2: Bk, x: u64, n: u64
     ensures may_at(b2.q.may, x, n, false),
 {
     let hs = t.funs[f as int].hs@;
-    assert forall|y: u64| x <= y < x + n implies #[trigger] b2.q.may.contains((y, false)) by { assert(b.q.may.contains((y, false))); assert(free(b, y) || in_hole(hs, b.lay, y)); assert(free(b2, y) || in_hole(hs, b2.lay, y)); }
+    assert forall|y: u64| x <= y < x + n implies #[trigger] b2.q.may.contains((y, false)) by { assert(b.q.may.contains((y, false))); assert(free(b, y) || in_hole(hs, b.lay, y)); if free(b, y) { crate::eff_abi::lemma_full_sub(b.s0.mem.dom(), b2.s0.mem.dom(), y); } assert(free(b2, y) || in_hole(hs, b2.lay, y)); }
 }
 
 /// The places of a cut, at the piece that begins there. `q2`: the cut's variables, as the check of the arrival had them.

@@ -215,7 +215,7 @@ pub proof fn lemma_meta(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMa
         let (p, d) = split_ptr(x.bs)->Ok_0;
         assert(d->Some_0.addr == dec(bs)->Some_0);
         if let Val::Mut(l) = v {
-            let pl = Pl { p, meta: d, ty: q, var: None };
+            let pl = Pl { p, meta: d, ty: q, var: None, bad: false };
             lemma_len(m, e, mem, b, f, am, fr, lo, PRes::At(l), pl);
         }
     }

@@ -172,7 +172,7 @@ pub fn resolve(a: &Arena, t: usize) -> (r: Option<u64>)
 // ---- the stack ----
 
 /// A narrower load at the same address is the low bytes.
-proof fn lemma_le_low(m: Map<u64, u8>, a: u64, n: nat, k: nat)
+pub proof fn lemma_le_low(m: Map<u64, u8>, a: u64, n: nat, k: nat)
     requires n <= k,
     ensures le_bytes(m, a, n) == le_bytes(m, a, k) % (pow2(8 * n) as int) as nat,
     decreases n,

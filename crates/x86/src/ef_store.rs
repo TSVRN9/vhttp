@@ -556,7 +556,7 @@ proof fn lemma_seen_obs(v: Vw, m2: Mem, ns: Seq<Node>, q: Rho, st: SSt, id: nat,
     hide(cks_ok);
     hide(kept);
     let v2 = Vw { mem: m2, ..v };
-    assert forall|j: int| 0 <= j < st.obs@.len() implies private(m2, v2.l, #[trigger] v2.ob[j]) && st.obs@[j].live == m2.objs[v2.ob[j] as int].live && m2.objs[v2.ob[j] as int].align == st.obs@[j].al
+    assert forall|j: int| 0 <= j < st.obs@.len() implies private(m2, v2.l, #[trigger] v2.ob[j]) && (st.obs@[j].live ==> m2.objs[v2.ob[j] as int].live) && m2.objs[v2.ob[j] as int].align == st.obs@[j].al
         && (st.obs@[j].live ==> cks_ok(v2, ns, q, st.obs@[j].cs@, m2.objs[v2.ob[j] as int].bytes)) by {
         assert(private(v.mem, v.l, v.ob[j]));
         if st.obs@[j].live { lemma_cks_kept(v, v2, ns, q, st.obs@[j].cs@, v.mem.objs[v.ob[j] as int].bytes); }

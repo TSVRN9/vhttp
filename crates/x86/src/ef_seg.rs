@@ -73,7 +73,7 @@ pub open spec fn on_copy(kn: Known, mem: Mem, k: nat, a: nat, x: u64) -> bool { 
 
 /// Byte `x` is mapped, and off the stack below the activation and its own frame. Such a byte stays so as long as the activation, whatever MIR does with the object there: a machine may read it
 /// before MIR does, and beside what MIR reads.
-pub open spec fn free(b: Bk, x: u64) -> bool { b.s0.mem.dom().contains(x) && !(b.floor <= x < b.lay.rsp) }
+pub open spec fn free(b: Bk, x: u64) -> bool { b.s0.mem.dom().contains(x) && crate::eff_abi::full(b.s0.mem.dom(), x) && !(b.floor <= x < b.lay.rsp) }
 
 /// The run may read the bytes of every seen object, and write those of one that may be written. One that lies in the area lent for the result is this activation's own.
 pub open spec fn reach(b: Bk, v: Vw) -> bool {

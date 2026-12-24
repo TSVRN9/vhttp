@@ -395,8 +395,8 @@ proof fn lemma_still(w: Side, bd: Body, x: Operand, a0: Arena, a1: Arena, f0: Se
     reveal(oper_goes);
 }
 
-/// Copies and moves.
-fn read_x(a: &mut Arena, c: &Dump, t: &Tables, bd: &Body, fs: &Vec<Fact>, st: &SSt, y: &Place, Ghost(x): Ghost<Operand>) -> (r: Option<(Vec<Fact>, SV)>)
+/// Copies and moves, as they are.
+fn read_as(a: &mut Arena, c: &Dump, t: &Tables, bd: &Body, fs: &Vec<Fact>, st: &SSt, y: &Place, Ghost(x): Ghost<Operand>) -> (r: Option<(Vec<Fact>, SV)>)
     requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, t.rd@), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), x == Operand::Copy(*y) || x == Operand::Move(*y),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -429,6 +429,65 @@ fn read_x(a: &mut Arena, c: &Dump, t: &Tables, bd: &Body, fs: &Vec<Fact>, st: &S
         }
     }
     Some((f2, sv))
+}
+
+/// The same, in an arena that has grown since `a0`.
+fn read_past(a: &mut Arena, c: &Dump, t: &Tables, bd: &Body, fs: &Vec<Fact>, st: &SSt, y: &Place, Ghost(x): Ghost<Operand>, Ghost(a0): Ghost<Arena>) -> (r: Option<(Vec<Fact>, SV)>)
+    requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, t.rd@), ext(a0, *old(a)), a0.wf(), facts_in(a0.ns@, fs@), st_in(a0.ns@, *st), st_in(old(a).ns@, *st), x == Operand::Copy(*y) || x == Operand::Move(*y),
+    ensures
+        final(a).wf(), ext(a0, *final(a)), ext(*old(a), *final(a)),
+        r matches Some((f1, sv)) ==> facts_in(final(a).ns@, f1@) && cks_in(final(a).ns@, sv.cs@) && forall|w: Side| w.m == *c.m ==> #[trigger] oper_goes(w, *bd, x, a0.ns@, fs@, *st, final(a).ns@, f1@, sv),
+{
+    let ghost a1 = *a;
+    let ghost n1 = a1.ns@;
+    proof { lemma_facts_ext(a0, a1, fs@); }
+    let r = read_as(a, c, t, bd, fs, st, y, Ghost(x));
+    proof { lemma_ext_trans(a0, a1, *a); }
+    let r = r?;
+    proof { lemma_ext_trans(a0, a1, *a); assert forall|w: Side| w.m == *c.m implies #[trigger] oper_goes(w, *bd, x, a0.ns@, fs@, *st, a.ns@, r.0@, r.1) by { assert(oper_goes(w, *bd, x, n1, fs@, *st, a.ns@, r.0@, r.1)); lemma_oper_from(w, *bd, x, a0, a1, fs@, *st, a.ns@, r.0@, r.1); } }
+    Some(r)
+}
+
+/// Copies and moves. One of less than a word through a pointer says that the pointer was aligned (`ef_level`).
+fn read_x(a: &mut Arena, c: &Dump, t: &Tables, bd: &Body, fs: &Vec<Fact>, st: &SSt, y: &Place, Ghost(x): Ghost<Operand>) -> (r: Option<(Vec<Fact>, SV)>)
+    requires old(a).wf(), cx_ok(*c), rd_ok(*c.m, t.rd@), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), x == Operand::Copy(*y) || x == Operand::Move(*y),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((f1, sv)) ==> facts_in(final(a).ns@, f1@) && cks_in(final(a).ns@, sv.cs@) && forall|w: Side| w.m == *c.m ==> #[trigger] oper_goes(w, *bd, x, old(a).ns@, fs@, *st, final(a).ns@, f1@, sv),
+{
+    let ghost a0 = *a;
+    let j = crate::ef_level::last_star(y);
+    let u = crate::ef_level::star_x(a, c, &t.rd, bd, fs, st, y, j);
+    let ghost a1 = *a;
+    proof { crate::ef_seg::lemma_st_ext(a0, a1, arbitrary(), arbitrary(), *st, arbitrary()); }
+    match u {
+        Some((f1, d, k, z, g)) => {
+            let r = read_as(a, c, t, bd, &f1, st, y, Ghost(x));
+            let ghost a3 = *a;
+            proof { lemma_ext_trans(a0, a1, a3); crate::ef_seg::lemma_st_ext(a0, a3, arbitrary(), arbitrary(), *st, arbitrary()); crate::ef_seg::lemma_st_ext(a1, a3, arbitrary(), arbitrary(), *st, arbitrary()); }
+            let (f3, sv) = r?;
+            // the facts on the way are kept even where the alignment is of no use
+            let (n, _) = x_szal(c, sv.ty)?;
+            if n == 0 { return read_past(a, c, t, bd, fs, st, y, Ghost(x), Ghost(a0)); }
+            let f4 = crate::ef_level::level_x(a, f3, z, g, Ghost(x), Ghost(*y), Ghost(j as nat), Ghost(*bd), Ghost(*st), Ghost(*c.m), Ghost(a0.ns@), Ghost(fs@), Ghost(a1), Ghost(f1@), Ghost(d), Ghost(k), &sv);
+            proof { lemma_ext_trans(a0, a3, *a); lemma_cks_ext(a3, *a, arbitrary(), arbitrary(), sv.cs@, arbitrary()); }
+            Some((f4, sv))
+        },
+        None => read_past(a, c, t, bd, fs, st, y, Ghost(x), Ghost(a0)),
+    }
+}
+
+/// The claim from fewer terms.
+proof fn lemma_oper_from(w: Side, bd: Body, x: Operand, a0: Arena, a1: Arena, fs: Seq<Fact>, st: SSt, n: Seq<Node>, f1: Seq<Fact>, sv: SV)
+    requires ext(a0, a1), facts_in(a0.ns@, fs), st_in(a0.ns@, st), oper_goes(w, bd, x, a1.ns@, fs, st, n, f1, sv),
+    ensures oper_goes(w, bd, x, a0.ns@, fs, st, n, f1, sv),
+{
+    hide(mir_ok);
+    reveal(oper_goes);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, fs) && knows(w, b) implies exists|ch: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, x, n, f1, st, sv, b, v, p, ch, o) by {
+        lemma_mir_ext(a0, a1, st, b, v, p);
+        lemma_facts_ext(a0, a1, fs);
+    }
 }
 
 /// How deep `take` looks into a type.

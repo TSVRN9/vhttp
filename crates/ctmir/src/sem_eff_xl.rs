@@ -118,7 +118,7 @@ pub fn x_ty_arg(g: Option<&GenericArgs>) -> (r: Option<Ty>)
 pub fn x_at_ty(p: &XPV, t: Ty) -> (r: XPl)
     ensures vpl(r) == at_ty(vpv(*p), t),
 {
-    XPl { p: cp_pv(p), meta: None, ty: t, var: None }
+    XPl { p: cp_pv(p), meta: None, ty: t, var: None, bad: false }
 }
 
 // ------------------------------------------------------------------ memory intrinsics

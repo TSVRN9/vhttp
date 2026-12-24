@@ -107,8 +107,54 @@ pub open spec fn bytes_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, rd
     forall|i: int| 0 <= i < bs.len() ==> #[trigger] byte_rep(kn, mem, l, bs, ph, i, rd)
 }
 
-/// `n` mapped bytes at `a`, not null and without a wrap.
-pub open spec fn there(s: MState, a: int, n: int) -> bool { 0 < a && a + n <= u64::MAX && mapped(s, a as u64, n as nat) }
+/// The eight bytes of the word that `x` is in are in `d`.
+#[verifier::opaque]
+pub open spec fn full(d: Set<u64>, x: u64) -> bool { forall|y: u64| y / 8 == x / 8 ==> #[trigger] d.contains(y) }
+
+pub proof fn lemma_full(d: Set<u64>, x: u64, y: u64)
+    requires full(d, x), y / 8 == x / 8,
+    ensures d.contains(y), full(d, y),
+{
+    reveal(full);
+}
+
+pub proof fn lemma_full_sub(d: Set<u64>, e: Set<u64>, x: u64)
+    requires full(d, x), d.subset_of(e),
+    ensures full(e, x),
+{
+    reveal(full);
+}
+
+/// Between two multiples of 8 all is in whole words.
+pub proof fn lemma_full_in(d: Set<u64>, lo: u64, hi: u64, x: u64)
+    requires lo % 8 == 0, hi % 8 == 0, lo <= x < hi, forall|y: u64| lo <= y < hi ==> #[trigger] d.contains(y),
+    ensures full(d, x),
+{
+    reveal(full);
+    assert forall|y: u64| y / 8 == x / 8 implies #[trigger] d.contains(y) by { assert(lo <= y < hi); }
+}
+
+/// The bytes of a seen object are in whole words that are mapped, and so are those of a copy of a read-only one.
+pub proof fn lemma_obj_full(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: u64)
+    requires mem_rep(kn, mem, l, s), seen(mem, l, k), (l.at)(k)->Some_0 <= x < (l.at)(k)->Some_0 + mem.objs[k as int].size,
+    ensures full(s.mem.dom(), x), s.mem.dom().contains(x),
+{
+    assert(obj_rep(kn, mem, l, mem.objs[k as int], (l.at)(k)->Some_0, s));
+    reveal(full);
+}
+
+pub proof fn lemma_copy_full(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, a: nat, x: u64)
+    requires mem_rep(kn, mem, l, s), kn.copy.contains((k, a)), a <= x < a + mem.objs[k as int].size,
+    ensures full(s.mem.dom(), x), s.mem.dom().contains(x),
+{
+    assert(obj_rep(kn, mem, l, mem.objs[k as int], a, s));
+    reveal(full);
+}
+
+/// `n` mapped bytes at `a`, not null and without a wrap, and the words that they are in are mapped whole: so an aligned load that has one of them does not trap (`ef_wide`).
+pub open spec fn there(s: MState, a: int, n: int) -> bool {
+    0 < a && a + n <= u64::MAX && mapped(s, a as u64, n as nat) && forall|x: u64| a <= x < a + n ==> #[trigger] full(s.mem.dom(), x)
+}
 
 /// `o` lies at `a`.
 pub open spec fn obj_rep(kn: Known, mem: Mem, l: Lie, o: Obj, a: nat, s: MState) -> bool {

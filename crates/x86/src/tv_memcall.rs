@@ -61,7 +61,7 @@ pub open spec fn span_rg(p: usize, n: u64, x: bool) -> Rg { Rg { arg: 0, p, len:
 
 /// A range the caller may hand on is mapped and does not wrap; one to write is writable and not over the return address.
 #[verifier::spinoff_prover]
-proof fn lemma_avail(hs: Seq<Rg>, stk: u64, off: u64, ns: Seq<Node>, m: MS, q: Rho, lay: Layout, s0: MState, s: MState, p: usize, n: u64, x: bool, pl: Place)
+pub proof fn lemma_avail(hs: Seq<Rg>, stk: u64, off: u64, ns: Seq<Node>, m: MS, q: Rho, lay: Layout, s0: MState, s: MState, p: usize, n: u64, x: bool, pl: Place)
     requires
         rel(ns, q, lay, s0, m, stk, s), q.gs == hs, 8 <= off <= stk, p < 16, placed(hs, stk, off, ns, m, span_rg(p, n, x), pl), s.gpr[4] == lay.rsp - off,
     ensures
@@ -160,20 +160,20 @@ pub open spec fn args_at(cx: Cx, facts: Seq<Fact>, m: MS, b: MB) -> bool {
 pub open spec fn down_by(ns: Seq<Node>, t: usize, off: u64, stk: u64) -> bool { forall|q: Rho| q.vars.len() >= V_CUT && q.vars[3] >= stk ==> #[trigger] val(ns, q, t) == q.vars[3] - off }
 
 /// The words, read and written.
-pub open spec fn moved_by(cx: Cx, facts: Seq<Fact>, m: MS, b: MB) -> bool {
+pub open spec fn moved_by(stk: u64, gs: Seq<Rg>, facts: Seq<Fact>, m: MS, b: MB) -> bool {
     &&& tiles(b.ds, b.n as int) && fresh(b.ar.ns@, b.v) && b.v + 16 + b.n <= usize::MAX && all_known(b.an.ns@, b.ds)
     &&& if b.f is Memset { forall|q: Rho, i: int| 0 <= i < b.ds.len() ==> #[trigger] ch_is(b.an.ns@, q, flat(b.x as u8), 0, b.ds[i]) } else {
-        tiles(b.cs, b.n as int) && read_all(cx.stk, cx.gs@, facts, b.a0.ns@, m, m.g@[6], b.ar.ns@, b.cs) && named(b.cs, (b.v + 16) as usize, b.an.ns@, b.ds)
+        tiles(b.cs, b.n as int) && read_all(stk, gs, facts, b.a0.ns@, m, m.g@[6], b.ar.ns@, b.cs) && named(b.cs, (b.v + 16) as usize, b.an.ns@, b.ds)
     }
-    &&& ms_in(b.aw.ns@, cx.stk, b.mw) && b.mw.g@ == m.g@ && b.mw.pc == m.pc
-    &&& forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(b.an.ns@, q, lay, s0, m, cx.stk, s) && q.gs == cx.gs@ && facts_ok(b.an.ns@, q, facts)
-        ==> rel(b.aw.ns@, q, lay, s0, b.mw, cx.stk, puts(b.an.ns@, q, val(b.an.ns@, q, m.g@[7]), b.ds, s))
+    &&& ms_in(b.aw.ns@, stk, b.mw) && b.mw.g@ == m.g@ && b.mw.pc == m.pc
+    &&& forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(b.an.ns@, q, lay, s0, m, stk, s) && q.gs == gs && facts_ok(b.an.ns@, q, facts)
+        ==> rel(b.aw.ns@, q, lay, s0, b.mw, stk, puts(b.an.ns@, q, val(b.an.ns@, q, m.g@[7]), b.ds, s))
 }
 
 /// The state after the return is right.
 pub open spec fn mem_did(cx: Cx, facts: Seq<Fact>, m: MS, b: MB) -> bool {
     &&& ext(b.a0, b.ar) && ext(b.ar, b.an) && ext(b.an, b.aw) && ext(b.aw, b.as_)
-    &&& args_at(cx, facts, m, b) && moved_by(cx, facts, m, b)
+    &&& args_at(cx, facts, m, b) && moved_by(cx.stk, cx.gs@, facts, m, b)
     &&& ms_in(b.as_.ns@, cx.stk, b.m2) && returned(b.aw.ns@, b.mw, b.as_.ns@, b.m2, b.off, b.ra, b.v, Some(m.g@[7]))
 }
 
@@ -220,7 +220,7 @@ pub open spec fn q_mem(q: Rho, b: MB, s: MState, s2: MState) -> Rho { q_after(q,
 #[verifier::spinoff_prover]
 proof fn lemma_mem_put(cx: Cx, facts: Seq<Fact>, m: MS, b: MB, q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, s2: MState) -> (sp: MState)
     requires
-        args_at(cx, facts, m, b), moved_by(cx, facts, m, b), ext(b.a0, b.ar), ext(b.ar, b.an), ext(b.an, b.aw), facts_in(b.a0.ns@, facts), ms_in(b.a0.ns@, cx.stk, m),
+        args_at(cx, facts, m, b), moved_by(cx.stk, cx.gs@, facts, m, b), ext(b.a0, b.ar), ext(b.ar, b.an), ext(b.an, b.aw), facts_in(b.a0.ns@, facts), ms_in(b.a0.ns@, cx.stk, m),
         at(cx, b.a0.ns@, facts, m, q, z, lay, s0, s), mem_post(b.f, s, s2),
     ensures ({
         let q2 = q_mem(q, b, s, s2);
@@ -288,7 +288,7 @@ proof fn lemma_left_same(cx: Cx, a: Arena, q: Rho, q2: Rho, l: ML, r: Rem)
 #[verifier::spinoff_prover]
 proof fn lemma_mem_back(cx: Cx, facts: Seq<Fact>, m: MS, b: MB, q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, s2: MState)
     requires
-        args_at(cx, facts, m, b), moved_by(cx, facts, m, b), ext(b.a0, b.ar), ext(b.ar, b.an), ext(b.an, b.aw), ext(b.aw, b.as_), facts_in(b.a0.ns@, facts), ms_in(b.a0.ns@, cx.stk, m),
+        args_at(cx, facts, m, b), moved_by(cx.stk, cx.gs@, facts, m, b), ext(b.a0, b.ar), ext(b.ar, b.an), ext(b.an, b.aw), ext(b.aw, b.as_), facts_in(b.a0.ns@, facts), ms_in(b.a0.ns@, cx.stk, m),
         ms_in(b.as_.ns@, cx.stk, b.m2), returned(b.aw.ns@, b.mw, b.as_.ns@, b.m2, b.off, b.ra, b.v, Some(m.g@[7])),
         at(cx, b.a0.ns@, facts, m, q, z, lay, s0, s), mem_post(b.f, s, s2), state_ok(s2),
     ensures same(b.ar.ns@, q, q_mem(q, b, s, s2)), at(cx, b.as_.ns@, facts, b.m2, q_mem(q, b, s, s2), z, lay, s0, s2),
@@ -406,7 +406,7 @@ proof fn lemma_mem_path(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, l: ML, 
 }
 
 /// The value of `t` under the facts, if they fix it.
-fn fixed_at(a: &mut Arena, facts: &Vec<Fact>, t: usize) -> (r: Option<u64>)
+pub fn fixed_at(a: &mut Arena, facts: &Vec<Fact>, t: usize) -> (r: Option<u64>)
     requires old(a).wf(), old(a).has(t), facts_in(old(a).ns@, facts@),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(c) ==> forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(old(a).ns@, q, t) == c,
 {
@@ -419,14 +419,14 @@ fn fixed_at(a: &mut Arena, facts: &Vec<Fact>, t: usize) -> (r: Option<u64>)
 
 /// The words of the copy or the fill, all known: read, then named from the variable `v + 16` on.
 #[verifier::spinoff_prover]
-fn read_words(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, f: MemFn, x: u64, n: u64) -> (r: Option<(usize, Ghost<Seq<Ch>>, Vec<Ch>, Ghost<Arena>)>)
-    requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), facts_in(old(a).ns@, facts@), x < 0x100, n <= MAX_COPY,
+pub fn read_words(stk: u64, gs: &Vec<Rg>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, f: MemFn, x: u64, n: u64) -> (r: Option<(usize, Ghost<Seq<Ch>>, Vec<Ch>, Ghost<Arena>)>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *m), facts_in(old(a).ns@, facts@), x < 0x100, n <= MAX_COPY,
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some((v, cs, ds, ar)) ==> {
             &&& ext(*old(a), ar@) && ext(ar@, *final(a)) && tiles(ds@, n as int) && fresh(ar@.ns@, v) && v + 16 + n <= usize::MAX && all_known(final(a).ns@, ds@)
             &&& if f is Memset { forall|q: Rho, i: int| 0 <= i < ds@.len() ==> #[trigger] ch_is(final(a).ns@, q, flat(x as u8), 0, ds@[i]) } else {
-                tiles(cs@, n as int) && read_all(cx.stk, cx.gs@, facts@, old(a).ns@, *m, m.g@[6], ar@.ns@, cs@) && named(cs@, (v + 16) as usize, final(a).ns@, ds@)
+                tiles(cs@, n as int) && read_all(stk, gs@, facts@, old(a).ns@, *m, m.g@[6], ar@.ns@, cs@) && named(cs@, (v + 16) as usize, final(a).ns@, ds@)
             }
         },
 {
@@ -443,7 +443,7 @@ fn read_words(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, f: MemFn, x: u6
         return Some((v, Ghost(ds@), ds, Ghost(*a)));
     }
     proof { assert(m.g@[6] < a.ns@.len()); }
-    let cs = words(a, cx.stk, &cx.gs, facts, m, m.g[6], n);
+    let cs = words(a, stk, gs, facts, m, m.g[6], n);
     let ghost ar = *a;
     let v = match fresh_var(a) { Some(v) => v, None => return None };
     if v > usize::MAX - 0x2000 { return None; }
@@ -511,7 +511,7 @@ fn args(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, f: MemFn) -> (r: Opti
     Some(MA { n, x, off, ra, j, pd, pq })
 }
 
-proof fn lemma_one_back(hs: Seq<Rg>, stk: u64, off: u64, a: Arena, b: Arena, m: MS, g: Rg, x: Place)
+pub proof fn lemma_one_back(hs: Seq<Rg>, stk: u64, off: u64, a: Arena, b: Arena, m: MS, g: Rg, x: Place)
     requires placed(hs, stk, off, b.ns@, m, g, x), ext(a, b), ms_in(a.ns@, stk, m),
     ensures placed(hs, stk, off, a.ns@, m, g, x),
 {
@@ -549,7 +549,7 @@ pub fn after_mem(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, f: MemFn) ->
         lemma_facts_ext(a0, a1, f0);
         assert(y.off <= cx.stk && y.n <= MAX_COPY && y.x < 0x100) by { reveal(args_at); }
     }
-    let (v, cs, ds, ar) = match read_words(cx, a, facts, m, f, y.x, y.n) { Some(x) => x, None => { proof { lemma_ext_trans(a0, a1, *a); } return None } };
+    let (v, cs, ds, ar) = match read_words(cx.stk, &cx.gs, a, facts, m, f, y.x, y.n) { Some(x) => x, None => { proof { lemma_ext_trans(a0, a1, *a); } return None } };
     let ghost an = *a;
     proof {
         lemma_ext_trans(a0, a1, ar@);
@@ -570,24 +570,24 @@ pub fn after_mem(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, f: MemFn) ->
     proof {
         lemma_ext_trans(a0, aw, *a);
         assert(args_at(*cx, f0, *m, b)) by { reveal(args_at); }
-        lemma_moved(*cx, a0, a1, f0, *m, mk, b);
+        lemma_moved(cx.stk, cx.gs@, a0, a1, f0, *m, mk, b);
     }
     Some((m2, Ghost(b)))
 }
 
 /// `moved_by`, from what the parts give: the words are read at `a1`, and `mk`, the state they are written from, is `m`.
 #[verifier::spinoff_prover]
-proof fn lemma_moved(cx: Cx, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, mk: MS, b: MB)
+pub proof fn lemma_moved(stk: u64, gs: Seq<Rg>, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, mk: MS, b: MB)
     requires
-        b.a0 == a0, ext(a0, a1), ms_in(a0.ns@, cx.stk, m), facts_in(a0.ns@, facts), tiles(b.ds, b.n as int), fresh(b.ar.ns@, b.v), b.v + 16 + b.n <= usize::MAX, all_known(b.an.ns@, b.ds),
+        b.a0 == a0, ext(a0, a1), ms_in(a0.ns@, stk, m), facts_in(a0.ns@, facts), tiles(b.ds, b.n as int), fresh(b.ar.ns@, b.v), b.v + 16 + b.n <= usize::MAX, all_known(b.an.ns@, b.ds),
         if b.f is Memset { forall|q: Rho, i: int| 0 <= i < b.ds.len() ==> #[trigger] ch_is(b.an.ns@, q, flat(b.x as u8), 0, b.ds[i]) } else {
-            tiles(b.cs, b.n as int) && read_all(cx.stk, cx.gs@, facts, a1.ns@, m, m.g@[6], b.ar.ns@, b.cs) && named(b.cs, (b.v + 16) as usize, b.an.ns@, b.ds)
+            tiles(b.cs, b.n as int) && read_all(stk, gs, facts, a1.ns@, m, m.g@[6], b.ar.ns@, b.cs) && named(b.cs, (b.v + 16) as usize, b.an.ns@, b.ds)
         },
-        ms_in(b.aw.ns@, cx.stk, b.mw), b.mw.g@ == m.g@, b.mw.pc == m.pc,
+        ms_in(b.aw.ns@, stk, b.mw), b.mw.g@ == m.g@, b.mw.pc == m.pc,
         mk.g@ == m.g@, mk.fl == m.fl, mk.stk@ == m.stk@, mk.log@ == m.log@, mk.x@ == m.x@, mk.hs@ == m.hs@,
-        forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(b.an.ns@, q, lay, s0, mk, cx.stk, s) && q.gs == cx.gs@ && facts_ok(b.an.ns@, q, facts)
-            ==> rel(b.aw.ns@, q, lay, s0, b.mw, cx.stk, puts(b.an.ns@, q, val(b.an.ns@, q, m.g@[7]), b.ds, s)),
-    ensures moved_by(cx, facts, m, b),
+        forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(b.an.ns@, q, lay, s0, mk, stk, s) && q.gs == gs && facts_ok(b.an.ns@, q, facts)
+            ==> rel(b.aw.ns@, q, lay, s0, b.mw, stk, puts(b.an.ns@, q, val(b.an.ns@, q, m.g@[7]), b.ds, s)),
+    ensures moved_by(stk, gs, facts, m, b),
 {
     hide(mrel);
     hide(ch_is);
@@ -596,13 +596,13 @@ proof fn lemma_moved(cx: Cx, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, mk: 
     hide(facts_ok);
     hide(fresh);
     assert(m.g@[6] < a0.ns@.len());
-    lemma_ms_view(b.an.ns@, cx.stk, m, mk);
-    assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(b.an.ns@, q, lay, s0, m, cx.stk, s) && q.gs == cx.gs@ && facts_ok(b.an.ns@, q, facts)
-        implies rel(b.aw.ns@, q, lay, s0, b.mw, cx.stk, puts(b.an.ns@, q, val(b.an.ns@, q, m.g@[7]), b.ds, s)) by {
+    lemma_ms_view(b.an.ns@, stk, m, mk);
+    assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(b.an.ns@, q, lay, s0, m, stk, s) && q.gs == gs && facts_ok(b.an.ns@, q, facts)
+        implies rel(b.aw.ns@, q, lay, s0, b.mw, stk, puts(b.an.ns@, q, val(b.an.ns@, q, m.g@[7]), b.ds, s)) by {
         let _ = mrel(b.an.ns@, q, lay, s0, mk, s);
-        assert(rel(b.an.ns@, q, lay, s0, mk, cx.stk, s));
+        assert(rel(b.an.ns@, q, lay, s0, mk, stk, s));
     }
-    if !(b.f is Memset) { lemma_read_back(cx.stk, cx.gs@, facts, a0, a1, m, m.g@[6], b.ar.ns@, b.cs); }
+    if !(b.f is Memset) { lemma_read_back(stk, gs, facts, a0, a1, m, m.g@[6], b.ar.ns@, b.cs); }
 }
 
 /// Words read in a longer arena are those of the shorter.

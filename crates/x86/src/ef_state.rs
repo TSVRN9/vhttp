@@ -166,7 +166,7 @@ pub open spec fn pos_same(r2: u64, c: u64, r: u64, k: u64) -> bool { c == 0 || (
 pub open spec fn obs_ok(v: Vw, ns: Seq<Node>, q: Rho, obs: Seq<Ob>) -> bool {
     &&& v.ob.len() == obs.len()
     &&& forall|i: int, j: int| 0 <= i < j < v.ob.len() ==> #[trigger] v.ob[i] != #[trigger] v.ob[j]
-    &&& forall|i: int| 0 <= i < obs.len() ==> private(v.mem, v.l, #[trigger] v.ob[i]) && obs[i].live == v.mem.objs[v.ob[i] as int].live && v.mem.objs[v.ob[i] as int].align == obs[i].al
+    &&& forall|i: int| 0 <= i < obs.len() ==> private(v.mem, v.l, #[trigger] v.ob[i]) && (obs[i].live ==> v.mem.objs[v.ob[i] as int].live) && v.mem.objs[v.ob[i] as int].align == obs[i].al
         && (obs[i].live ==> cks_ok(v, ns, q, obs[i].cs@, v.mem.objs[v.ob[i] as int].bytes))
     &&& forall|i: int| 0 <= i < obs.len() ==> lies(sp0(q), v.mem.objs[#[trigger] v.ob[i] as int], obs[i].pos)
 }

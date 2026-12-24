@@ -111,7 +111,7 @@ pub open spec fn ty_arg_in(g: GenericArgs) -> Option<Ty> {
     match crate::sem::find(g.0@, |x: GenericArgKind| x is Type) { Some(k) => match g.0@[k as int] { GenericArgKind::Type(t) => Some(t), _ => None }, None => None }
 }
 
-pub open spec fn at_ty(p: PV, t: Ty) -> Pl { Pl { p, meta: None, ty: t, var: None } }
+pub open spec fn at_ty(p: PV, t: Ty) -> Pl { Pl { p, meta: None, ty: t, var: None, bad: false } }
 
 // ------------------------------------------------------------------ memory intrinsics
 

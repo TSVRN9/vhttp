@@ -117,7 +117,7 @@ proof fn lemma_obs_less(v: Vw, mem2: Mem, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, o
 {
     hide(cks_ok);
     let v2 = Vw { mem: mem2, ..v };
-    assert forall|i: int| 0 <= i < obs2.len() implies private(mem2, v.l, #[trigger] v2.ob[i]) && obs2[i].live == mem2.objs[v2.ob[i] as int].live && mem2.objs[v2.ob[i] as int].align == obs2[i].al
+    assert forall|i: int| 0 <= i < obs2.len() implies private(mem2, v.l, #[trigger] v2.ob[i]) && (obs2[i].live ==> mem2.objs[v2.ob[i] as int].live) && mem2.objs[v2.ob[i] as int].align == obs2[i].al
         && (obs2[i].live ==> cks_ok(v2, ns, q, obs2[i].cs@, mem2.objs[v2.ob[i] as int].bytes)) by {
         assert(private(v.mem, v.l, v.ob[i]));
         assert(mem2.objs[v.ob[i] as int].kind == v.mem.objs[v.ob[i] as int].kind);
@@ -279,7 +279,7 @@ proof fn lemma_obs_called(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, m: MirC
     let (v, v2, h, n, len) = (x.v, more(x, mem2, b.locals@.len()).v, st.obs@.len() as int, b.locals@.len() as int, x.v.mem.objs.len());
     assert forall|i: int| 0 <= i < h implies #[trigger] v2.ob[i] == v.ob[i] && v.ob[i] < len by { assert(private(v.mem, v.l, v.ob[i])); }
     assert forall|i: int| h <= i < h + n implies #[trigger] v2.ob[i] == len + (i - h) by {}
-    assert forall|i: int| 0 <= i < h + n implies private(mem2, v.l, #[trigger] v2.ob[i]) && r.obs@[i].live == mem2.objs[v2.ob[i] as int].live && mem2.objs[v2.ob[i] as int].align == r.obs@[i].al
+    assert forall|i: int| 0 <= i < h + n implies private(mem2, v.l, #[trigger] v2.ob[i]) && (r.obs@[i].live ==> mem2.objs[v2.ob[i] as int].live) && mem2.objs[v2.ob[i] as int].align == r.obs@[i].al
         && (r.obs@[i].live ==> cks_ok(v2, ns, q, r.obs@[i].cs@, mem2.objs[v2.ob[i] as int].bytes)) by {
         if i < h {
             assert(private(v.mem, v.l, v.ob[i]));
@@ -780,7 +780,7 @@ proof fn lemma_obs_born(v: Vw, mem2: Mem, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, o
     hide(kept);
     let (h, v2) = (obs.len() as int, Vw { mem: mem2, ob: v.ob.push(v.mem.objs.len()), ..v });
     assert forall|i: int| 0 <= i < h implies #[trigger] v2.ob[i] == v.ob[i] && v.ob[i] < v.mem.objs.len() by { assert(private(v.mem, v.l, v.ob[i])); }
-    assert forall|i: int| 0 <= i < h + 1 implies private(mem2, v.l, #[trigger] v2.ob[i]) && obs2[i].live == mem2.objs[v2.ob[i] as int].live && mem2.objs[v2.ob[i] as int].align == obs2[i].al
+    assert forall|i: int| 0 <= i < h + 1 implies private(mem2, v.l, #[trigger] v2.ob[i]) && (obs2[i].live ==> mem2.objs[v2.ob[i] as int].live) && mem2.objs[v2.ob[i] as int].align == obs2[i].al
         && (obs2[i].live ==> cks_ok(v2, ns, q, obs2[i].cs@, mem2.objs[v2.ob[i] as int].bytes)) by {
         if i < h {
             assert(private(v.mem, v.l, v.ob[i]));

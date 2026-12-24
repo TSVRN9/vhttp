@@ -80,6 +80,7 @@ pub proof fn lemma_obj_kept(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, o: 
     ensures obj_rep(kn, mem2, l2, o, a, t),
 {
     assert forall|k: int| 0 <= k < o.size implies t.mem.dom().contains(#[trigger] wrap(a as u64 + k)) by { assert(s.mem.dom().contains(wrap(a as u64 + k))); }
+    assert forall|x: u64| a <= x < a + o.size implies #[trigger] full(t.mem.dom(), x) by { lemma_full_sub(s.mem.dom(), t.mem.dom(), x); }
     lemma_bytes_kept(kn, mem, l, mem2, l2, o.bytes, o.addr, mem_rd(s.mem, a as int), mem_rd(t.mem, a as int));
 }
 
@@ -368,6 +369,26 @@ pub proof fn lemma_new_block(s: MState, t: MState, hp: u64, size: u64, align: u6
     theorem_served(view(s, hp), Req::Alloc { size, align });
 }
 
+/// A block is whole words.
+proof fn lemma_block_full(s: MState, hp: u64, size: u64, align: u64, a: u64, x: u64)
+    requires heap_ok(s, hp), size >= 1, align >= 1, live(view(s, hp), cls_of(size, align), a), a <= x < a + blk(cls_of(size, align)), a + blk(cls_of(size, align)) <= u64::MAX,
+    ensures full(s.mem.dom(), x),
+{
+    hide(heap_ok);
+    hide(own);
+    let b = cls_of(size, align);
+    heap::model::lemma_cls(size, align);
+    vstd::arithmetic::power2::lemma2_to64();
+    heap::model::lemma_pow2_div(3, (b + 1) as nat);
+    let z = blk(b);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(z as int, 8);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(a as int, z as int);
+    let (i, j) = (z as int / 8, a as int / z as int);
+    assert(a == 8 * (i * j)) by (nonlinear_arith) requires a == z * j, z == 8 * i;
+    assert forall|y: u64| a <= y < a + z implies #[trigger] s.mem.dom().contains(y) by { lemma_block_not_own(s, hp, b, a, y as int); }
+    lemma_full_in(s.mem.dom(), a, (a + z) as u64, x);
+}
+
 /// The new object, where the allocator has it.
 proof fn lemma_new_placed(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, o: Obj, a: u64)
     requires
@@ -385,6 +406,7 @@ proof fn lemma_new_placed(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, o: 
     let hp = kn.recs;
     lemma_new_block(s, t, hp, o.size as u64, o.align as u64, a);
     assert forall|i: int| 0 <= i < o.size implies t.mem.dom().contains(#[trigger] wrap(a + i)) && t.wr.contains(wrap(a + i)) by { lemma_block_not_own(t, hp, cls(o), a, a + i); }
+    assert forall|x: u64| a <= x < a + o.size implies #[trigger] full(t.mem.dom(), x) by { lemma_block_full(t, hp, o.size as u64, o.align as u64, a, x); }
 }
 
 /// The new block meets no seen object.
