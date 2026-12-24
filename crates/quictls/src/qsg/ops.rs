@@ -193,6 +193,22 @@ proof fn lemma_inv_pn(c: quic::api_spec::conn_view::SpecConn)
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
+    /// All it sent is within the client's credit, by its log.
+    #[verifier::spinoff_prover]
+    proof fn lemma_credit(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::qs_credit::log_credit(self.view().tls.cfg, self.view().tls.tp, self.view().log, self.view().h3s.conn.v_out_log()),
+    {
+        let v = self.view();
+        self.lemma_wf();
+        assert(quic::api_spec::credit::credit_ok(v.h3s.conn));
+        assert(crate::api_spec::qs_link::link_ok(v));
+        assert(crate::api_spec::qs_tls::told(v));
+        crate::api_spec::qs_credit::lemma_log_credit(v);
+    }
+
     /// After an `H3ServerApi` call that kept the CRYPTO state: the glue's invariant back, the key slots synced.
     #[verifier::spinoff_prover]
     fn settle_keys(&mut self, Ghost(v0): Ghost<SpecQuicServer>, Tracked(b): Tracked<&mut Budget>)
@@ -562,6 +578,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             assert(h3s_held_ok(self.view().h3s));
             lemma_inv_pn(self.view().h3s.conn);
+            self.lemma_credit();
             lemma_close_then_update(v0, m0, now, r is Some);
             lemma_transmit_composes(v0, now, with_kp(m0, qs_updated(v0, now, r is Some)), self.view(), r, out@);
         }

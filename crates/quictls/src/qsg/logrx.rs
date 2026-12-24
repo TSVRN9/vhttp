@@ -706,6 +706,7 @@ proof fn lemma_born_ready(v: SpecQuicServer, n: SpecQuicServer, c0: SpecConn, od
         n.keys[0] == Some(crate::keys::rfc_initial_keys(od)),
         n.kp is None && n.sec is None,
         n.tls.hs == tls::whole::hs_start(),
+        n.tls.wire.peer_tp is None,
     ensures
         rx_ready(v),
         largest3(c0) == seq![None::<u64>, None, None],
@@ -813,6 +814,7 @@ proof fn lemma_run_ready(n: SpecQuicServer, od: Seq<u8>, d: Seq<u8>, path: PathI
         n.keys[0] == Some(crate::keys::rfc_initial_keys(od)),
         n.kp is None && n.sec is None,
         n.tls.hs == tls::whole::hs_start(),
+        n.tls.wire.peer_tp is None,
     ensures
         rx_ready(born(n, r.0, od)),
         largest3(r.0) == seq![None::<u64>, None, None],
@@ -866,6 +868,7 @@ pub proof fn lemma_accept_log(n: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         n.keys.len() == 3 && n.keys[1] is None && n.keys[2] is None,
         n.kp is None && n.sec is None,
         n.tls.hs == tls::whole::hs_start(),
+        n.tls.wire.peer_tp is None,
     ensures
         link_ok(SpecQuicServer { log: b, ..n }),
         born_logged(SpecQuicServer { log: b, ..n }, d),

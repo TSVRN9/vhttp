@@ -8,6 +8,8 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use super::qs_acts::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_credit::log_credit;
 use super::qs_ensures::*;
 use super::qs_heard::*;
 use super::qs_kp::*;
@@ -138,6 +140,8 @@ pub open spec fn transmit_step(
     &&& h3s_held_ok(new.h3s)
     // RFC 9000 §12.3, RFC 9001 §6.6: every packet logged so far has a number of its own, in order, under its level's cap.
     &&& quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec())
+    // RFC 9000 §4.1, §4.6: all it has sent is within the credit the client gave, by the packets and the ClientHello in its log.
+    &&& log_credit(new.tls.cfg, new.tls.tp, new.log, new.v_conn_spec().v_out_log())
 }
 
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the

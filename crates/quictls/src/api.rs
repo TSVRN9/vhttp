@@ -718,8 +718,13 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         v_crypto_held_ok(c2),
         sat_tls_ok(c2, t),
         h3s_silent(c2),
-        // `conn_inv(c2)`'s conjunct.
+        // `conn_inv(c2)`'s conjuncts.
         quic::api_spec::p4d_pipe::pn_inv(c2),
+        quic::api_spec::credit::credit_ok(c2),
+        // TLS at its start, which gave no parameters yet.
+        t.hs == tls::whole::hs_start(),
+        t.wire.peer_tp is None,
+        crate::api_spec::qs_view::tp_told(c2, t),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         transmit_step(r.0, now, r.1, None, Seq::empty()),
@@ -732,6 +737,13 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     assert(qs_aead_close(qs_updated(q, now, false), q, now));
     reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
+    assert(crate::api_spec::qs_tls::ran_ok(q2.log, t)) by {
+        let e = TlsCall::Born { odcid: Seq::empty() };
+        crate::api_spec::qs_tls::lemma_ran_start(t);
+        crate::api_spec::qs_tls::lemma_told_logged(Seq::empty(), e, t);
+        assert(Seq::<TlsCall>::empty().push(e) =~= q2.log);
+    }
+    crate::api_spec::qs_credit::lemma_log_credit(q2);
     reveal(transmit_step);
     (q, q2)
 }
@@ -1151,6 +1163,10 @@ pub proof fn sat_QuicServerApi(
         conn_step_poll_transmit(c, cp, now, None),
         v_crypto_held_ok(cp),
         quic::api_spec::p4d_pipe::pn_inv(cp),
+        quic::api_spec::credit::credit_ok(cp),
+        t.hs == tls::whole::hs_start(),
+        t.wire.peer_tp is None,
+        crate::api_spec::qs_view::tp_told(cp, t),
         sat_tls_ok(cp, t),
         h3s_silent(cp),
         conn_step_on_timeout(c, ct, now, rnd.conn),
