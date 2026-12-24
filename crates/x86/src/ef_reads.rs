@@ -2,7 +2,7 @@
 //!
 //! A constant is settled by the twin of the semantics (`sem_eff_xe::x_const_ev`) in the dump's environment, which has the globals and functions where the runs have
 //! them. Its integers are numbers here; a pointer to a read-only global is the address of the image's first copy, one to a function the first address that stands
-//! for it. Refused: a pointer to what the image does not have.
+//! for it. Of a pointer to what the image does not have nothing is claimed (`CK::Any`), and it can be passed on but not followed.
 use crate::ef_block::Reads;
 use crate::ef_callee::*;
 #[cfg(verus_keep_ghost)]
@@ -223,15 +223,23 @@ fn chunks(a: &mut Arena, t: &KTab, globs: &Vec<u64>, bs: &Vec<XB>, Ghost(at): Gh
                 if n < 8 { return None; }
                 let p = x_dec_pv(bs, i)?;
                 if p.prov.is_none() { return None; }
-                let w = word_of_ptr(t, globs, &p, Ghost(at))?;
-                let k = konst(a, w);
-                proof {
-                    assert forall|v: Vw, q: Rho| #[trigger] placed(*t, at, v) implies ck_ok(v, a.ns@, #[trigger] nop(q), Ck { n, k: CK::Word(k) }, z) by {
-                        assert(val(a.ns@, q, k) == w);
-                        lemma_ptr_word(v, z, w);
-                    }
+                match word_of_ptr(t, globs, &p, Ghost(at)) {
+                    Some(w) => {
+                        let k = konst(a, w);
+                        proof {
+                            assert forall|v: Vw, q: Rho| #[trigger] placed(*t, at, v) implies ck_ok(v, a.ns@, #[trigger] nop(q), Ck { n, k: CK::Word(k) }, z) by {
+                                assert(val(a.ns@, q, k) == w);
+                                lemma_ptr_word(v, z, w);
+                            }
+                        }
+                        CK::Word(k)
+                    },
+                    // the code never looked at it, and rustc or LLVM left the global out
+                    None => {
+                        proof { assert forall|v: Vw, q: Rho| #[trigger] placed(*t, at, v) implies ck_ok(v, a.ns@, #[trigger] nop(q), Ck { n, k: CK::Any }, z) by {} }
+                        CK::Any
+                    },
                 }
-                CK::Word(k)
             },
         };
         let c = Ck { n, k };
