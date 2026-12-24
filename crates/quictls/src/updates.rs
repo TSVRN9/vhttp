@@ -500,7 +500,6 @@ proof fn lemma_sealed_sum(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>
         ({
             let z = protect_keyed_kp(ps, keys, k).1;
             &&& z.gen == k.gen
-            &&& z.unacked_update is Some ==> k.unacked_update is Some
             &&& (forall|i: int| 0 <= i < ps.len() ==> !((#[trigger] ps[i]).kind is OneRtt)) ==> z == k
         }),
     decreases ps.len(),
@@ -523,11 +522,10 @@ pub open spec fn has_1rtt(ps: Seq<SpecOutPacket>) -> bool {
 }
 
 /// What `transmit` does to the key phase of a connection it leaves open. `v` is the one its packets are sealed in: the one held, or, once a
-/// packet of that was sent, the next. `ps` are its packets, if it gave any.
+/// packet of that was sent, the next, which seals 1-RTT packets alone. `ps` are its packets, if it gave any.
 pub open spec fn tx_went(a: Option<SpecKeyPhase>, v: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, ps: Option<Seq<SpecOutPacket>>) -> bool {
-    &&& v == a || a is Some && v is Some && ps is Some && v->Some_0.gen == a->Some_0.gen + 1 && a->Some_0.first_tx is Some
-    &&& b is Some ==> v is Some && top_gen(b) == top_gen(v) && (kp_sum(b).2 ==> kp_sum(v).2) && (ps is None || !has_1rtt(ps->Some_0) ==> kp_sum(b)
-        == kp_sum(v))
+    &&& kp_sum(v) == kp_sum(a) || kp_sum(a).1 is Some && top_gen(v) == top_gen(a) + 1 && (ps matches Some(x) && (x.len() > 0 ==> has_1rtt(x)))
+    &&& b is Some ==> top_gen(b) == top_gen(v) && (ps is None || !has_1rtt(ps->Some_0) ==> kp_sum(b) == kp_sum(v))
 }
 
 /// `transmit`.
@@ -538,7 +536,8 @@ pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicSer
         new.h3s.conn.v_phase_spec() is Open,
     ensures
         old.h3s.conn.v_phase_spec() is Open,
-        new.log == old.log,
+        new.log == old.log && new.stash == old.stash,
+        kp_sum(qs_updated(old, now, p is Some).kp) != kp_sum(old.kp) ==> old.tls.hs.phase is Complete,
         tx_went(old.kp, qs_updated(old, now, p is Some).kp, new.kp, match p {
             Some(_) => Some(new.h3s.conn.v_out_log().last().packets),
             None => None,
@@ -551,6 +550,11 @@ pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicSer
     lemma_close_open(i, m, now);
     lemma_polled_open(m, now, new, p, out);
     lemma_went_sealed(m, now, new, p, out);
+    if i.kp != old.kp {
+        reveal(crate::api_spec::qs_sealed::tx_turned);
+        let ps = new.h3s.conn.v_out_log().last().packets;
+        assert(ps.len() > 0 ==> ps[0].kind is OneRtt);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -558,11 +562,10 @@ proof fn lemma_went_sealed(m: SpecQuicServer, now: u64, new: SpecQuicServer, p: 
     requires
         qs_tx_kp(m, now, new, p, out),
     ensures
-        new.log == m.log,
+        new.log == m.log && new.stash == m.stash,
         new.kp is Some ==> {
             let ps = new.h3s.conn.v_out_log().last().packets;
             &&& m.kp is Some && top_gen(new.kp) == top_gen(m.kp)
-            &&& kp_sum(new.kp).2 ==> kp_sum(m.kp).2
             &&& p is None || !has_1rtt(ps) ==> kp_sum(new.kp) == kp_sum(m.kp)
         },
 {
