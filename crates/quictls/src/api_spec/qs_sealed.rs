@@ -1,0 +1,347 @@
+//! What a datagram's bytes are: its packets, each protected under the connection's keys of its level, a 1-RTT one under those of the
+//! generation in use (RFC 9001 §5.3, §6.1). `qs_tx_kp` says it in the terms of the keys held; here it is said in those of the log
+//! (`key_is`), which is what a run's history names keys by.
+//!
+//! It is said of a datagram that is as long as its packets. The connection may log a packet for which there are no keys, and that
+//! packet is then not in the bytes (`protect_keyed_kp`): docs/rca/2026-12-24-logged-not-sent.md.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::qs_acts::*;
+use super::qs_gen::*;
+use super::qs_held::*;
+use super::qs_kp::*;
+use super::qs_link::*;
+use super::qs_view::*;
+use crate::glue::*;
+use quic::aead::SpecKeyPair;
+use quic::api_spec::p4d::*;
+use quic::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::space_idx;
+use quic::datagram::*;
+use quic::payload::PacketKind;
+use quic::protect::*;
+use tls::flight::Level;
+
+verus! {
+
+/// The generation a packet of kind `k` is sealed under by a connection in key phase `kp`.
+pub open spec fn gen_now(kp: Option<SpecKeyPhase>, k: PacketKind) -> nat {
+    match kp {
+        Some(x) if k is OneRtt => x.gen,
+        _ => 0,
+    }
+}
+
+/// The keys a packet of kind `k` is sealed under.
+pub open spec fn pair_now(v: SpecQuicServer, k: PacketKind) -> SpecKeyPair {
+    if k is OneRtt {
+        v.kp->Some_0.cur
+    } else {
+        v.keys[space_idx(k)]->Some_0
+    }
+}
+
+/// The packets `ps` protected as `v` does, one after another, none left out.
+pub open spec fn sealed_all(ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> Seq<u8>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        Seq::empty()
+    } else {
+        let p = ps.last();
+        sealed_all(ps.drop_last(), v) + rfc_protect_g(p, pair_now(v, p.kind).tx, gen_now(v.kp, p.kind) % 2 == 1)
+    }
+}
+
+/// The keys `v` seals the packets `ps` under are the connection's, as the log has them.
+pub open spec fn sealed_under(log: Seq<TlsCall>, ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> bool {
+    forall|i: int| 0 <= i < ps.len() ==> key_is(log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind))
+}
+
+/// The datagram `out` that `transmit` gave, if any, is the packets logged, sealed under the connection's keys: of the generation held, or
+/// the next if this datagram begins one (`qs_updated`).
+#[verifier::opaque]
+pub open spec fn tx_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, sent: bool, out: Seq<u8>) -> bool {
+    let ps = new.h3s.conn.v_out_log().last().packets;
+    let v = qs_updated(old, now, true);
+    sent && out.len() == packets_len(ps) ==> out == sealed_all(ps, v) && sealed_under(new.log, ps, v)
+}
+
+/// One more packet, sealed or passed over: all the bytes there could be only if it was sealed, and all before it.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_step(p: SpecOutPacket, v: SpecQuicServer, r: (Seq<u8>, SpecKeyPhase), n: nat)
+    requires
+        protect_ok(p),
+        v.kp matches Some(k) && r.1.cur == k.cur && r.1.phase == k.phase && k.phase == (k.gen % 2 == 1),
+        r.0.len() <= n,
+    ensures
+        ({
+            let s = match v.keys[space_idx(p.kind)] {
+                None => r.0,
+                Some(kp) => if p.kind is OneRtt {
+                    if r.1.sent + 1 < conf_limit() {
+                        r.0 + rfc_protect_kp(p, r.1.cur.tx, r.1.phase)
+                    } else {
+                        r.0
+                    }
+                } else {
+                    r.0 + rfc_protect(p, kp.tx)
+                },
+            };
+            &&& s.len() <= n + out_packet_len(p)
+            &&& s.len() == n + out_packet_len(p) ==> {
+                &&& r.0.len() == n
+                &&& v.keys[space_idx(p.kind)] is Some
+                &&& s == r.0 + rfc_protect_g(p, pair_now(v, p.kind).tx, gen_now(v.kp, p.kind) % 2 == 1)
+            }
+        }),
+{
+    hide(rfc_protect);
+    hide(rfc_protect_g);
+    hide(rfc_protect_kp);
+    let (tx, bit) = (pair_now(v, p.kind).tx, gen_now(v.kp, p.kind) % 2 == 1);
+    lemma_protect_g(p, tx, bit);
+    lemma_rfc_protect_g_len(p, tx, bit);
+}
+
+/// `protect_keyed_kp`'s bytes, when they are all there could be.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_kp(ps: Seq<SpecOutPacket>, v: SpecQuicServer)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> protect_ok(#[trigger] ps[i]),
+        v.kp matches Some(k) && k.phase == (k.gen % 2 == 1),
+    ensures
+        ({
+            let r = protect_keyed_kp(ps, v.keys, v.kp->Some_0);
+            &&& r.0.len() <= packets_len(ps)
+            &&& r.0.len() == packets_len(ps) ==> r.0 == sealed_all(ps, v) && all_keyed(ps, v.keys)
+        }),
+    decreases ps.len(),
+{
+    hide(protect_ok);
+    hide(rfc_protect);
+    hide(rfc_protect_g);
+    hide(rfc_protect_kp);
+    hide(out_packet_len);
+    if ps.len() > 0 {
+        let q = ps.drop_last();
+        assert forall|i: int| 0 <= i < q.len() implies protect_ok(#[trigger] q[i]) by {
+            assert(q[i] == ps[i]);
+        }
+        lemma_whole_kp(q, v);
+        crate::qsg::kp::lemma_protect_keyed_keeps(q, v.keys, v.kp->Some_0);
+        assert(protect_ok(ps[ps.len() - 1]));
+        lemma_whole_step(ps.last(), v, protect_keyed_kp(q, v.keys, v.kp->Some_0), packets_len(q));
+        assert forall|i: int| 0 <= i < ps.len() && protect_keyed_kp(ps, v.keys, v.kp->Some_0).0.len() == packets_len(ps) implies (
+        #[trigger] v.keys[space_idx(ps[i].kind)]) is Some by {
+            if i < q.len() {
+                assert(q[i] == ps[i]);
+            }
+        }
+    }
+}
+
+/// The same before there is a key phase: no 1-RTT keys, so no 1-RTT packet in the bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_none(ps: Seq<SpecOutPacket>, v: SpecQuicServer)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> protect_ok(#[trigger] ps[i]),
+        v.kp is None,
+        v.keys[2] is None,
+    ensures
+        protect_keyed(ps, v.keys).len() <= packets_len(ps),
+        protect_keyed(ps, v.keys).len() == packets_len(ps) ==> protect_keyed(ps, v.keys) == sealed_all(ps, v) && all_keyed(ps, v.keys),
+    decreases ps.len(),
+{
+    hide(protect_ok);
+    hide(rfc_protect);
+    hide(rfc_protect_g);
+    hide(out_packet_len);
+    if ps.len() > 0 {
+        let (q, p) = (ps.drop_last(), ps.last());
+        assert forall|i: int| 0 <= i < q.len() implies protect_ok(#[trigger] q[i]) by {
+            assert(q[i] == ps[i]);
+        }
+        lemma_whole_none(q, v);
+        assert(protect_ok(ps[ps.len() - 1]));
+        assert(out_packet_len(p) > 0) by {
+            reveal(out_packet_len);
+        }
+        if v.keys[space_idx(p.kind)] is Some {
+            let tx = pair_now(v, p.kind).tx;
+            lemma_protect_g(p, tx, false);
+            lemma_rfc_protect_g_len(p, tx, false);
+        } else {
+            assert(protect_keyed(q, v.keys) + Seq::<u8>::empty() =~= protect_keyed(q, v.keys));
+        }
+        assert forall|i: int| 0 <= i < ps.len() && protect_keyed(ps, v.keys).len() == packets_len(ps) implies (
+        #[trigger] v.keys[space_idx(ps[i].kind)]) is Some by {
+            if i < q.len() {
+                assert(q[i] == ps[i]);
+            }
+        }
+    }
+}
+
+/// Each key held is the log's, of the generation in use.
+#[verifier::spinoff_prover]
+proof fn lemma_pair_held(v: SpecQuicServer, k: PacketKind)
+    requires
+        held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp),
+        gen_ok(v.log, v.kp, v.sec),
+        link_ok(v),
+        v.kp is Some <==> v.keys[2] is Some,
+        v.keys[space_idx(k)] is Some,
+    ensures
+        key_is(v.log, k, gen_now(v.kp, k), pair_now(v, k)),
+{
+    hide(gen_keys);
+    hide(entry_keys);
+    match k {
+        PacketKind::Initial => {},
+        PacketKind::Handshake => {
+            reveal(held_ok);
+        },
+        PacketKind::OneRtt => {
+            reveal(gen_at);
+        },
+    }
+}
+
+/// Our key update leaves the keys the log's, one generation on.
+#[verifier::spinoff_prover]
+proof fn lemma_updated_held(old: SpecQuicServer, now: u64, sends: bool)
+    requires
+        qs_kp_inv(old),
+    ensures
+        ({
+            let v = qs_updated(old, now, sends);
+            &&& v.log == old.log && v.keys == old.keys && v.tls == old.tls
+            &&& gen_ok(v.log, v.kp, v.sec)
+            &&& v.kp is Some <==> v.keys[2] is Some
+            &&& link_ok(v)
+            &&& held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp)
+        }),
+{
+    let v = qs_updated(old, now, sends);
+    if v.kp != old.kp {
+        assert(kp_shifted(old.kp, v.kp, qs_nn(old)));
+        lemma_gen_moved(old.log, old.kp, v.kp, old.sec);
+    }
+}
+
+/// The datagram of a transmit is the seal of the one logged, whose packets can be protected.
+#[verifier::spinoff_prover]
+proof fn lemma_tx_parts(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_tx_kp(m, now, new, r, out),
+        r is Some,
+    ensures
+        ({
+            let l = new.h3s.conn.v_out_log().last();
+            &&& out == rfc_protect_datagram_kp(l, m.keys, m.kp).0
+            &&& forall|i: int| 0 <= i < l.packets.len() ==> protect_ok(#[trigger] l.packets[i])
+        }),
+        new.log == m.log,
+{
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] quic::api_spec::h3s_compose::h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some
+        <==> dg is Some) && (dg matches Some(x) ==> r == Some(x.path));
+    crate::qsg::steps::lemma_transmit_facts(m.h3s, new.h3s, now, dg);
+    assert(new.h3s.conn.v_out_log().last() == dg->Some_0);
+}
+
+/// The packets that have keys are sealed under the log's.
+#[verifier::spinoff_prover]
+proof fn lemma_under(ps: Seq<SpecOutPacket>, v: SpecQuicServer)
+    requires
+        all_keyed(ps, v.keys),
+        held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp),
+        gen_ok(v.log, v.kp, v.sec),
+        link_ok(v),
+        v.kp is Some <==> v.keys[2] is Some,
+    ensures
+        sealed_under(v.log, ps, v),
+{
+    assert forall|i: int| 0 <= i < ps.len() implies key_is(v.log, (#[trigger] ps[i]).kind, gen_now(v.kp, ps[i].kind), pair_now(v, ps[i].kind)) by {
+        assert(v.keys[space_idx(ps[i].kind)] is Some);
+        lemma_pair_held(v, ps[i].kind);
+    }
+}
+
+/// `tx_sealed` of a transmit, from the seal and what the connection held.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tx_sealed_of(old: SpecQuicServer, now: u64, m: SpecQuicServer, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_kp_inv(old),
+        qs_tx_kp(m, now, new, r, out),
+        m.kp == qs_updated(old, now, r is Some).kp,
+        m.keys == old.keys,
+        m.log == old.log,
+    ensures
+        tx_sealed(old, now, new, r is Some, out),
+{
+    if r is Some {
+        lemma_tx_parts(m, now, new, r, out);
+        lemma_updated_held(old, now, true);
+        let (l, v) = (new.h3s.conn.v_out_log().last(), qs_updated(old, now, true));
+        lemma_seal_whole(l, v, out);
+    }
+    reveal(tx_sealed);
+}
+
+/// The two of the bytes `out`.
+#[verifier::spinoff_prover]
+proof fn lemma_seal_whole(l: SpecOutDatagram, v: SpecQuicServer, out: Seq<u8>)
+    requires
+        out == rfc_protect_datagram_kp(l, v.keys, v.kp).0,
+        forall|i: int| 0 <= i < l.packets.len() ==> protect_ok(#[trigger] l.packets[i]),
+        held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp),
+        gen_ok(v.log, v.kp, v.sec),
+        link_ok(v),
+        v.kp is Some <==> v.keys[2] is Some,
+    ensures
+        out.len() == packets_len(l.packets) ==> out == sealed_all(l.packets, v) && sealed_under(v.log, l.packets, v),
+{
+    if out.len() == packets_len(l.packets) {
+        lemma_whole(l, v);
+        lemma_under(l.packets, v);
+    }
+}
+
+/// A datagram's bytes, when they are all there could be.
+#[verifier::spinoff_prover]
+proof fn lemma_whole(l: SpecOutDatagram, v: SpecQuicServer)
+    requires
+        forall|i: int| 0 <= i < l.packets.len() ==> protect_ok(#[trigger] l.packets[i]),
+        gen_ok(v.log, v.kp, v.sec),
+        v.kp is Some <==> v.keys[2] is Some,
+        rfc_protect_datagram_kp(l, v.keys, v.kp).0.len() == packets_len(l.packets),
+    ensures
+        rfc_protect_datagram_kp(l, v.keys, v.kp).0 == sealed_all(l.packets, v),
+        all_keyed(l.packets, v.keys),
+{
+    hide(protect_ok);
+    hide(rfc_protect_g);
+    crate::qsg::kp::lemma_packets_count(l.packets);
+    if v.kp is Some {
+        assert(v.kp->Some_0.phase == (v.kp->Some_0.gen % 2 == 1)) by {
+            reveal(gen_at);
+        }
+        lemma_whole_kp(l.packets, v);
+    } else {
+        lemma_whole_none(l.packets, v);
+    }
+}
+
+/// Nothing sent, nothing to say.
+pub proof fn lemma_tx_none(old: SpecQuicServer, now: u64, new: SpecQuicServer, out: Seq<u8>)
+    ensures
+        tx_sealed(old, now, new, false, out),
+{
+    reveal(tx_sealed);
+}
+
+} // verus!
