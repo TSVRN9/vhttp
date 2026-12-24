@@ -9,9 +9,9 @@ apart into slices that each stand alone. Row ids are those of docs/carryovers.ts
 | 1b | What clients that have proved nothing can hold, at every view of the run (`share_ok`) | mem-unproven-share | done |
 | 1c | The certificate names' trie and the TLS configuration at their proved size | mem-exact-flag | waits for phase-cl-wipeerr2, which rewrites the same fns |
 | 2a | A meter of the bytes asked of the allocator beside the Budget (`asked`, `owed`): byteq and quic's receive path | mem-turn-peak, mem-ask-sites | done |
-| 2b | The same clause on every budgeted fn of h3, up to `H3Api` | mem-turn-peak | to do |
+| 2b | The same clause on every budgeted fn of h3, up to `H3Api` | mem-turn-peak | done |
 | 2c | The rest of quic, then quictls and shell, up to `Server::turn` and `Server::boot` | mem-turn-peak | to do |
-| 3 | Bounds for the per-call costs that have none, and constants that say something, leaf crates first | MC-7 | to do |
+| 3 | Bounds for the per-call costs that have none, and constants that say something | cost-parser-none, cost-turn-constant | not begun: neither can be cut by leaf crate, see below |
 
 ## The numbers
 
@@ -60,6 +60,20 @@ nothing of the bytes leaves them unknown, so nothing can be claimed at the top b
 - **No size is trusted.** Verus knows no number for `size_of` of these types, and a `global size_of` would be an axiom. `ask_z()` of each crate is the
   largest of them or 1,024, and `const` assertions, which rustc checks, say that each is within 1,024.
 - **What is not proved**: that each buffer is reported. `scripts/ask-sites.sh` looks for that over the text (docs/rca/2026-12-22-ask-not-reported.md).
+
+## What slice 3 turned out to be
+
+Read on 2026-12-24 against phase-cl-costmaster (d0ea5c6d2):
+
+- **The list without bounds** is `tools/ct-driver/expected-cost.txt`: 19 `bounded`, 18 `none` (row cost-parser-none). The fns have Verus bounds already, by
+  the Budget; the `none` says that `ctmir` cannot read their MIR. No change of a leaf crate adds a line, and costmaster leaves the file as it is.
+- **The turn's constant** (MC-7, row cost-turn-constant) is 1026 polls, each charged as the dearest unit. That branch brings 1.4e17 down to 2.8e9 with a
+  constant for each kind of call in `quictls::api`, and new terms in `x_turn`. Those are contracts of quictls, quic and shell (213 files there).
+- **Its leaf crates hold something else**: every buffer's free is charged, by a `CapVec` that no longer frees its elements when dropped. A caller that is not
+  changed with it leaks, so byteq cannot land without the crates above.
+
+And slice 2 needs it: at `ask_z` bytes for each of today's 1.4e17 units the peak of a turn would be a number without meaning. The clauses of 2a and 2b hold
+whatever the constant is.
 
 ## The branch was rewritten once
 

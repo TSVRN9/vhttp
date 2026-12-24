@@ -198,6 +198,7 @@ attr crates/h3/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( D
 mod crates/h3/src/lib.rs pub codes ;
 mod crates/h3/src/lib.rs pub api ;
 mod crates/h3/src/lib.rs pub api_spec ;
+mod crates/h3/src/lib.rs pub ask ;
 mod crates/h3/src/lib.rs pub conn ;
 mod crates/h3/src/lib.rs pub frame ;
 mod crates/h3/src/lib.rs pub head ;

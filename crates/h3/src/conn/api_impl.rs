@@ -2,6 +2,8 @@
 //! entries and machines (`conn/mem.rs`). Each method is the `_b` entry point into a fresh output buffer: its
 //! ensures carried to the view by the bridges in `conn/view.rs`, P6 by `api_spec/h3_codes.rs`, its cost by the
 //! table height against `mem_len` (`api_spec/h3_height.rs`).
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use crate::api::*;
 #[allow(unused_imports)]
@@ -315,9 +317,14 @@ impl H3Api for H3Conn {
             lemma_view_acc(*self);
         }
         // The output buffer, made at its final length (ruling R8).
+        let ghost ask0 = *b;
         tick(Tracked(b), 1);
         tick(Tracked(b), MAX_OUTS as u64);
         let mut out: CapVec<Output> = CapVec::new(MAX_OUTS);
+        proof {
+            lemma_ask_sizes();
+            Budget::ask_slots(b, ask0, MAX_OUTS as nat, slot_bytes::<Output>());
+        }
         let ghost o0 = out;
         self.on_stream_data_b(stream_id, data, fin, &mut out, Tracked(b));
         proof {
@@ -342,9 +349,14 @@ impl H3Api for H3Conn {
             lemma_in_cost(*self, stream_id, 0);
         }
         // The output buffer, made at its final length (ruling R8).
+        let ghost ask0 = *b;
         tick(Tracked(b), 1);
         tick(Tracked(b), MAX_OUTS as u64);
         let mut out: CapVec<Output> = CapVec::new(MAX_OUTS);
+        proof {
+            lemma_ask_sizes();
+            Budget::ask_slots(b, ask0, MAX_OUTS as nat, slot_bytes::<Output>());
+        }
         let ghost o0 = out;
         self.on_stream_reset_b(stream_id, code, &mut out, Tracked(b));
         proof {
@@ -366,9 +378,14 @@ impl H3Api for H3Conn {
             lemma_in_cost(*self, stream_id, 0);
         }
         // The output buffer, made at its final length (ruling R8).
+        let ghost ask0 = *b;
         tick(Tracked(b), 1);
         tick(Tracked(b), MAX_OUTS as u64);
         let mut out: CapVec<Output> = CapVec::new(MAX_OUTS);
+        proof {
+            lemma_ask_sizes();
+            Budget::ask_slots(b, ask0, MAX_OUTS as nat, slot_bytes::<Output>());
+        }
         let ghost o0 = out;
         self.on_stop_sending_b(stream_id, code, &mut out, Tracked(b));
         proof {
@@ -384,6 +401,9 @@ impl H3Api for H3Conn {
     }
 
     fn answerable(&self, stream_id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            lemma_tbl_sizes();
+        }
         proof {
             self.lemma_mem();
             lemma_tables_open(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
@@ -407,6 +427,9 @@ impl H3Api for H3Conn {
     }
 
     fn tracked(&self, stream_id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            lemma_tbl_sizes();
+        }
         proof {
             self.lemma_mem();
             lemma_tables_open(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
@@ -438,6 +461,7 @@ impl H3Api for H3Conn {
         CapVec<Output>,
     ))
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
             // The trait's acceptance clause, restated where the refusal is made (rule 5).
             r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@, fin),
     {
@@ -468,6 +492,7 @@ impl H3Api for H3Conn {
         CapVec<Output>,
     ))
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
             r.0 is Err ==> allowed_h3_body_err(old(self).view(), stream_id, data@),
     {
         proof {

@@ -11,6 +11,8 @@
 //! (`line_sum_ok`), so validation is O(1) per line. Its memory is a constant (`section_bytes_max`), its allocations a
 //! constant, and so is its drop (`Section::discard`).
 // Spec-only uses, erased by a plain `cargo build`.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 #[allow(unused_imports)]
 use super::field_section::*;
 #[allow(unused_imports)]
@@ -1029,6 +1031,7 @@ impl Section {
             sec_fits(old(self).arena@.len() + 1, old(self)@.len()),
             old(bud).n() >= arena_cost(old(self).arena@.len(), old(self).arena@.len() + 1),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self)@ == old(self)@,
             final(self).arena@ == old(self).arena@.push(c),
@@ -1037,6 +1040,7 @@ impl Section {
     {
         let ghost f0 = self@;
         proof {
+            lemma_ask_sizes();
             lemma_view_push_arena(self.arena@, self.recs@, c);
         }
         self.arena.push_b(c, Tracked(bud));
@@ -1072,6 +1076,7 @@ impl Section {
             sec_fits(old(self).arena@.len(), old(self)@.len() + 1),
             old(bud).n() >= 4 + CHUNK + MAX_CHUNKS,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
             final(self).arena@ == old(self).arena@,
@@ -1096,6 +1101,7 @@ impl Section {
                 assert(line_sum_ok(self@, i, self.sum_at(i)));
             }
             lemma_push_rec(a, r0, rec, x);
+            lemma_ask_sizes();
         }
         self.recs.push_w_b(rec, Tracked(bud));
         self.cl = cl;
@@ -1122,6 +1128,7 @@ impl Section {
         requires
             old(bud).n() >= c_section_drop(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             old(bud).n() - final(bud).n() == c_section_drop(),
     {
         tick(Tracked(bud), (1 + 2 * ARENA_CHUNKS + 1 + 2 * MAX_CHUNKS) as u64);
