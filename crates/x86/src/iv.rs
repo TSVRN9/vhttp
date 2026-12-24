@@ -181,6 +181,51 @@ fn div_up(a: Iv, c: u64) -> (r: Iv)
     Iv { lo: a.lo / c, hi: a.hi / c }
 }
 
+/// The high word of a product.
+fn high_up(a: Iv, b: Iv) -> (r: Iv)
+    ensures forall|x: u64, y: u64| isin(a, x) && isin(b, y) ==> isin(r, #[trigger] op_val(Op::Mulh, x, y)),
+{
+    proof { assert(a.hi as int * b.hi as int <= 0xffff_ffff_ffff_ffff * 0xffff_ffff_ffff_ffff) by (nonlinear_arith) requires 0 <= a.hi <= 0xffff_ffff_ffff_ffff, 0 <= b.hi <= 0xffff_ffff_ffff_ffff; }
+    let h = (a.hi as u128 * b.hi as u128) / 0x1_0000_0000_0000_0000;
+    proof {
+        assert forall|x: u64, y: u64| isin(a, x) && isin(b, y) implies #[trigger] op_val(Op::Mulh, x, y) <= h by {
+            assert(0 <= x * y <= a.hi * b.hi) by (nonlinear_arith) requires 0 <= x <= a.hi, 0 <= y <= b.hi;
+        }
+    }
+    Iv { lo: 0, hi: h as u64 }
+}
+
+/// `x`, where the high word of `x * y` is at most `h`, `y` being at least `c`.
+fn unhigh(h: u64, a: Iv, c: u64) -> (o: Iv)
+    ensures forall|x: u64, y: u64| isin(a, x) && y >= c && #[trigger] op_val(Op::Mulh, x, y) <= h ==> isin(o, x),
+{
+    if c == 0 || h == u64::MAX { return a; }
+    let m: u128 = (h as u128 + 1) * 0x1_0000_0000_0000_0000 - 1;
+    let k = m / c as u128;
+    proof {
+        assert forall|x: u64, y: u64| y >= c && #[trigger] op_val(Op::Mulh, x, y) <= h implies x <= k by {
+            assert(0 <= x * c <= x * y <= 0xffff_ffff_ffff_ffff * 0xffff_ffff_ffff_ffff) by (nonlinear_arith) requires 0 <= x <= 0xffff_ffff_ffff_ffff, 0 <= c <= y <= 0xffff_ffff_ffff_ffff;
+            assert(x * y <= m);
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(x * c, m as int, c as int);
+            vstd::arithmetic::div_mod::lemma_div_by_multiple(x as int, c as int);
+        }
+    }
+    meet(a, Iv { lo: 0, hi: if k > u64::MAX as u128 { u64::MAX } else { k as u64 } })
+}
+
+fn high_down(r: Iv, a: Iv, b: Iv) -> (o: (Iv, Iv))
+    ensures forall|x: u64, y: u64| isin(a, x) && isin(b, y) && isin(r, #[trigger] op_val(Op::Mulh, x, y)) ==> isin(o.0, x) && isin(o.1, y),
+{
+    let o = (unhigh(r.hi, a, b.lo), unhigh(r.hi, b, a.lo));
+    proof {
+        assert forall|x: u64, y: u64| isin(a, x) && isin(b, y) && isin(r, #[trigger] op_val(Op::Mulh, x, y)) implies isin(o.0, x) && isin(o.1, y) by {
+            assert(x * y == y * x) by (nonlinear_arith);
+            assert(op_val(Op::Mulh, y, x) == op_val(Op::Mulh, x, y));
+        }
+    }
+    o
+}
+
 fn bit() -> (r: Iv)
     ensures r == (Iv { lo: 0, hi: 1 }),
 {
@@ -196,7 +241,7 @@ pub fn up(op: Op, a: Iv, b: Iv) -> (r: Iv)
         Op::Add => add_up(a, b),
         Op::Sub => sub_up(a, b),
         Op::Mul => mul_up(a, b),
-        Op::Mulh => top(),
+        Op::Mulh => high_up(a, b),
         Op::Div => if b.lo == b.hi && b.lo > 0 { div_up(a, b.lo) } else { top() },
         Op::And => and_up(a, b),
         Op::Or => or_up(a, b),
@@ -369,6 +414,7 @@ pub fn down(op: Op, r: Iv, a: Iv, b: Iv) -> (o: (Iv, Iv))
         Op::Add => add_down(r, a, b),
         Op::Sub => sub_down(r, a, b),
         Op::Mul => mul_down(r, a, b),
+        Op::Mulh => high_down(r, a, b),
         Op::And => and_down(r, a, b),
         Op::Or => or_down(r, a, b),
         Op::Xor => xor_down(r, a, b),
