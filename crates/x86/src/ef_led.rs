@@ -161,7 +161,7 @@ pub open spec fn tb_ok(z: Wk) -> bool {
 // ---- rules ----
 
 /// Every piece has room for its locals and knows the constants.
-proof fn lemma_hy(z: Wk, f: nat, w: Side, we: We)
+pub proof fn lemma_hy(z: Wk, f: nat, w: Side, we: We)
     requires tb_ok(z), run_of(z, w, we),
     ensures forall|b: Bk| #[trigger] hy_of(z.t, we, f)(b) ==> roomy(b) && knows(w, b),
 {

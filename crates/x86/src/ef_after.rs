@@ -1,6 +1,6 @@
 //! **The caller's state after a return** (docs/x86/calls.md §2.4), built from the site: `ef_ret::takes` holds of it. Its variables are the site's, the sixteen registers and the parts of
 //! the result. A part in a register is the register's term, shifted; one in the area is a variable, which the machine's state has in a slot if the result goes to a place that is
-//! this function's own, and else as a write of what is there, to stand against MIR's write.
+//! this function's own and is in no hole, and else as a write of what is there, to stand against MIR's write.
 use crate::ef_act::*;
 use crate::ef_arrive::plain_x;
 use crate::ef_cut::*;
@@ -347,7 +347,8 @@ fn areas(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, vs: &Vec<usize>, stk: &mut 
                 if !(p.n == 1 || p.n == 2 || p.n == 4 || p.n == 8) { return None; }
                 let n = p.n as u8;
                 match u2.area { Some(z) => if o > z || n as u64 > z - o { return None; }, None => return None }
-                let d = if own { x_off(a, rsp, s.area) } else { None };
+                // two locals in the same bytes: what is there is to go to the one that others see
+                let d = if own { match x_off(a, rsp, s.area) { Some(d) if o < d && n as u64 <= d - o && !crate::tv_step_opnd::holes_x(&u.hs, d - o, n) => None, d => d } } else { None };
                 let x = vs[16 + i];
                 match d {
                     Some(d) => {

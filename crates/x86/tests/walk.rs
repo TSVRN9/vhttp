@@ -236,7 +236,11 @@ fn all_functions() {
                 continue;
             }
             lost[f] = true;
-            let Some(l) = last(&lg).copied() else { why.entry("no reason".into()).or_default().push(s.name.clone()); continue };
+            if last(&lg).is_none() && std::env::var("SHOW").is_ok() {
+                let c = match i { At::Cut(i) => &t.t.cuts[i], At::Ret(k) => &t.t.rets[k].as_ref().unwrap().r };
+                eprintln!("  NONE {} x {} hs {:x?} stk {:x?} log {} cans {}", s.name, c.m.x.len(), c.m.hs.iter().map(|h| (h.off, h.n)).collect::<Vec<_>>(), c.m.stk.iter().map(|s| (s.off, s.n)).collect::<Vec<_>>(), c.m.log.len(), c.cans.len());
+            }
+            let Some(l) = last(&lg).copied() else { why.entry("no reason".into()).or_default().push(format!("{} {} left {}", match i { At::Cut(i) => format!("cut {:x}", t.t.cuts[i].m.pc), At::Ret(k) => format!("return {:x}", t.t.rets[k].as_ref().unwrap().r.m.pc) }, s.name, lg.left)); continue };
             use x86::isa::Instr;
             let is = dis(&bytes(&img, s.at, s.size), s.at);
             let mach = match is.iter().find(|x| x.0 == l.pc).map(|x| x.1) { Some(Instr::Call { .. }) => "call", Some(Instr::Jmp { .. }) => "jump", Some(Instr::Jcc { .. }) => "branch", Some(Instr::Ret) => "ret", Some(_) => "step", None => "outside" };

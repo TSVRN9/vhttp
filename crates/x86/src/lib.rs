@@ -131,6 +131,7 @@ pub mod ef_take;
 pub mod ef_put;
 pub mod ef_re;
 pub mod ef_agg;
+pub mod ef_ahead;
 pub mod ef_al;
 pub mod ef_piece;
 pub mod ef_piece_heap;

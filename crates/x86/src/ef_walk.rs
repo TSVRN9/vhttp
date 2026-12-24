@@ -857,6 +857,28 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     let ghost gs = st2;
     proof { reveal(z_ok); lemma_like_in(a0.ns@, st, st2); }
     let (ws, die) = match block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => {
+        // neither side goes on: what MIR's block shows may let the machine
+        let ghost a1 = *a;
+        proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, s0); }
+        if let Some(f1) = crate::ef_ahead::ahead_x(&z.rd, a, &z.c, facts, &st) {
+            let ghost (a2, g1) = (*a, f1@);
+            proof { lemma_node_ext(*z, f, bs@, a1, a2, facts@, *m, s0); lemma_ext_trans(a0, a1, a2); }
+            if crate::ef_ahead::has_new(facts, &f1) {
+                let m2 = ms_clone(m, m.pc);
+                proof { lemma_view(a2.ns@, z.t.funs@[f as int].g.stk, *m, m2); }
+                let ghost gm = m2;
+                let ok = walk(z, f, bs, a, f1, m2, st, h, fuel - 1, lg);
+                proof {
+                    if ok {
+                        lemma_ext_trans(a0, a2, *a);
+                        lemma_led_like(*z, f as nat, a2.ns@, g1, *m, s0, gm, s0, h);
+                        crate::ef_ahead::thm_led_ahead(*z, f as nat, a1, a2, facts@, g1, *m, s0, h);
+                        lemma_led_back(*z, f as nat, a0, a1, facts@, *m, s0, h);
+                    }
+                }
+                return ok;
+            }
+        }
         say(lg, m, &st, Sort::Block);
         keep_node(lg, a, facts, m, &st);
         return false;

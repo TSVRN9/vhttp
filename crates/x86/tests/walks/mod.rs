@@ -78,8 +78,8 @@ pub fn travel(c: &Cx, t: Ty) -> Option<Option<Vec<Vec<Bit>>>> {
         let ((n, k), (n2, k2)) = (prim(&p[0])?, prim(&p[1])?);
         return Some(Some(vec![vec![Bit { off: 0, n, k, s: 0 }], vec![Bit { off: n.next_multiple_of(n2), n: n2, k: k2, s: 0 }]]));
     }
-    if z > 16 { return Some(None); }
-    // an aggregate in one or two registers
+    // an aggregate of more than a register goes in memory, a result too (rustc's `adjust_for_rust_abi`)
+    if z > 8 { return Some(None); }
     let mut v = vec![];
     leaves(c, t, 0, 32, &mut v)?;
     let ps = pieces(z, &v);
