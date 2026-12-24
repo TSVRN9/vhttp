@@ -1360,6 +1360,17 @@ pub(super) proof fn lemma_bridge_ld_alone()
     }
 }
 
+/// `v_local_ids` is `local_ids` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_local_ids()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_local_ids()] #![trigger cn.local_ids()] cn.view_spec().v_local_ids() == cn.local_ids(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_local_ids()] #![trigger cn.local_ids()] cn.view_spec().v_local_ids() == cn.local_ids() by {
+        lemma_unfold_v_local_ids(cn.view_spec());
+    }
+}
+
 /// `v_mtu_failed_at` is `mtu_failed_at` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_mtu_failed_at()
@@ -1523,6 +1534,17 @@ pub(super) proof fn lemma_bridge_peer_ack_tp_spec()
     lemma_bridge_peer_mad_spec();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec() by {
         lemma_unfold_v_peer_ack_tp_spec(cn.view_spec());
+    }
+}
+
+/// `v_peer_ids` is `peer_ids` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_peer_ids()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_peer_ids()] #![trigger cn.peer_ids()] cn.view_spec().v_peer_ids() == cn.peer_ids(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_ids()] #![trigger cn.peer_ids()] cn.view_spec().v_peer_ids() == cn.peer_ids() by {
+        lemma_unfold_v_peer_ids(cn.view_spec());
     }
 }
 
@@ -1982,6 +2004,8 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
     lemma_bridge_stream_backlog();
     lemma_bridge_td_pending();
     lemma_bridge_done_state();
+    lemma_bridge_peer_ids();
+    lemma_bridge_local_ids();
 }
 
 /// `close_ensures`'s ensures over the views is `conn_step_close`.
@@ -2407,6 +2431,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_paths_out();
     lemma_bridge_close_out();
     lemma_bridge_done_state();
+    lemma_bridge_peer_ids();
     lemma_bridge_poll_left();
     lemma_bridge_burst_live();
     lemma_bridge_crypto_kept();

@@ -566,6 +566,9 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         conn_step_on_timeout(z, z, 0, sat_rand()),
         conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0),
 {
+    super::unfold::lemma_unfold_v_peer_ids(z);
+    super::unfold::lemma_unfold_v_local_ids(z);
+    crate::conn::lemma_ids_idle(z.rs, z.cids.peer_cids, z.cids.local_cids, None);
     reveal(crate::api_spec::acks::conn_acks_told);
     crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
@@ -644,6 +647,9 @@ proof fn lemma_sat_teardown(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         conn_step_discard_closed(z, z),
         conn_droppable(zc),
 {
+    super::unfold::lemma_unfold_v_peer_ids(z);
+    super::unfold::lemma_unfold_v_local_ids(z);
+    crate::conn::lemma_ids_idle(z.rs, z.cids.peer_cids, z.cids.local_cids, None);
     crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
     crate::conn::lemma_ld_unpumped(z, z);
@@ -1330,6 +1336,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
             assert(rxq_of(n).crx(k) == rxq_of(o).crx(k) && rxq_of(o).crx(k).wf());
         }
     }
+    lemma_ids_idle(o.rs, o.cids.peer_cids, o.cids.local_cids, Some(d));
     crate::rfc_conn::lemma_sent_tied(o, n, d);
 }
 
@@ -1829,6 +1836,8 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
         conn_step_poll_transmit(z, z, 0, None),
 {
     reveal(crate::api_spec::acks::conn_acks_told);
+    super::unfold::lemma_unfold_v_peer_ids(z);
+    crate::conn::lemma_ids_idle(z.rs, z.cids.peer_cids, z.cids.local_cids, None);
     // No byte may go, so no owed frame fits.
     let k1 = PacketKind::OneRtt;
     super::unfold::lemma_unfold_v_left_for_ack(z);
@@ -2055,6 +2064,9 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {
     lemma_sat_ping_told(o, n);
+    super::unfold::lemma_unfold_v_peer_ids(o);
+    super::unfold::lemma_unfold_v_peer_ids(n);
+    crate::conn::lemma_ids_idle(o.rs, o.cids.peer_cids, o.cids.local_cids, Some(sat_ping()));
     crate::conn::lemma_credits_view_same(n);
     assert(crate::conn::ids_of(crate::conn::sent_frames(sat_ping().packets)) =~= Seq::<(u64, Seq<u8>)>::empty()) by {
         reveal_with_fuel(crate::conn::sent_frames, 2);
@@ -2452,6 +2464,11 @@ proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
         assert(crate::api_spec::ld_heard::did_one(sat_ldb(), sat_ld3(), crate::api_spec::ld_run::LdAct::Pump { mad: 25_000, now: 0 }));
     }
     // The record the pump reports carried no frame.
+    super::unfold::lemma_unfold_v_peer_ids(w.ze);
+    super::unfold::lemma_unfold_v_peer_ids(w.zb);
+    crate::conn::lemma_ids_idle(w.ze.rs, w.ze.cids.peer_cids, w.ze.cids.local_cids, None);
+    super::unfold::lemma_unfold_v_local_ids(w.ze);
+    super::unfold::lemma_unfold_v_local_ids(w.zb);
     super::unfold::lemma_unfold_v_done_state(w.ze);
     super::unfold::lemma_unfold_v_done_state(w.zb);
     reveal(done_rec_to);

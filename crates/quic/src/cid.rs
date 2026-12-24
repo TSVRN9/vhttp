@@ -2020,6 +2020,7 @@ impl PeerCids {
                 0
             }) <= 2 * PEER_CID_CAP,
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= c_pc_prefix(),
             final(self).wf_parts(),
             final(self).active@ == old(self).active@.skip(k as int),
@@ -2139,6 +2140,7 @@ impl PeerCids {
             !old(self).evicted(seq),
             1 <= cid@.len() <= MAX_CID_LEN,
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= 2 * c_pc_walk(),
             final(self).wf_parts(),
             final(self).active@.len() == old(self).active@.len() + 1,
@@ -2226,6 +2228,7 @@ impl PeerCids {
             1 <= old(self).active@.len(),
             old(bud).n() >= c_pc_walk() + 1,
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= c_pc_walk() + 1,
             final(self).wf(),
             final(self).active@.len() == old(self).active@.len(),
@@ -2343,6 +2346,7 @@ impl PeerCids {
             forall|j: int| 0 <= j < k ==> (#[trigger] old(self).active@[j]).0 < rpt,
             forall|j: int| k <= j < old(self).active@.len() ==> (#[trigger] old(self).active@[j]).0 >= rpt,
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= c_new_unseen(),
             final(self).wf(),
             r is Err ==> *final(self) == *old(self),
@@ -2513,6 +2517,7 @@ impl PeerCids {
             1 <= cid@.len() <= MAX_CID_LEN,
             2 <= local_limit <= PEER_CID_CAP,
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= c_pc_new(),
             final(self).wf(),
             r is Err ==> *final(self) == *old(self),
@@ -2653,6 +2658,7 @@ impl PeerCids {
                 0
             }) <= 2 * PEER_CID_CAP,
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= c_pc_prefix() + 3 * c_pc_walk() + 1,
             final(self).wf(),
             entries_survive(old(self).entries(), final(self).entries()),
@@ -2754,6 +2760,7 @@ impl PeerCids {
             old(self).retire_pending@.len() + old(self).retire_unacked@.len() + (rpt - old(
                 self).largest_rpt) <= 2 * PEER_CID_CAP,
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= c_pc_prefix() + c_pc_walk() + 1,
             final(self).wf(),
             final(self).largest_rpt == rpt,
@@ -2833,6 +2840,7 @@ impl PeerCids {
             old(self).retire_pending@.len() + old(self).retire_unacked@.len() + (rpt - old(
                 self).largest_rpt) <= 2 * PEER_CID_CAP,
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= c_pc_prefix() + c_pc_walk() + 1,
             final(self).wf(),
             cids_raised(*old(self), *final(self), rpt),
@@ -3129,6 +3137,7 @@ impl PeerCids {
         requires
             old(self).wf(),
         ensures
+            final(self).acked() == old(self).acked(),
             final(self).wf(),
             old(self).retire_pending_spec().len() + old(self).evict_pending_spec().len() == 0 ==> *final(self) == *old(self),
             old(self).retire_pending_spec().len() == 0 ==> {
@@ -3213,6 +3222,7 @@ impl PeerCids {
             old(self).wf(),
             old(bud).n() >= c_pc_retired(),
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= c_pc_retired(),
             final(self).wf(),
             !old(self).retire_unacked_spec().contains(seq) && !old(self).evict_unacked_spec().contains(seq) ==> *final(self) == *old(self),
@@ -3302,6 +3312,7 @@ impl PeerCids {
         ensures
             old(bud).n() - final(bud).n() <= c_pc_retired(),
             final(self).wf(),
+            forall|s: u64| #[trigger] final(self).acked().contains(s) ==> old(self).acked().contains(s) || s == seq,
             !old(self).retire_unacked_spec().contains(seq) && !old(self).evict_unacked_spec().contains(seq) ==> *final(self) == *old(self),
             !old(self).retire_unacked_spec().contains(seq) ==> {
                 &&& final(self).retire_pending_spec() == old(self).retire_pending_spec()
@@ -3614,6 +3625,7 @@ impl PeerCids {
             old(self).wf(),
             old(bud).n() >= c_pc_walk(),
         ensures
+            final(self).acked() == old(self).acked(),
             old(bud).n() - final(bud).n() <= c_pc_walk(),
             final(self).wf(),
             (r is None) == (forall|i: int|

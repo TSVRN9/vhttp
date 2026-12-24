@@ -996,6 +996,16 @@ pub proof fn lemma_unfold_v_live(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_local_ids`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_local_ids(this: SpecConn)
+    ensures
+        this.v_local_ids() == ({
+            this.cids.local_cids
+        }),
+{
+}
+
 /// `v_mtu_failed_at`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_mtu_failed_at(this: SpecConn, q: PathId)
@@ -1185,6 +1195,16 @@ pub proof fn lemma_unfold_v_peer_ack_tp_spec(this: SpecConn)
                     None => 3u64,
                 },
             }
+        }),
+{
+}
+
+/// `v_peer_ids`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_peer_ids(this: SpecConn)
+    ensures
+        this.v_peer_ids() == ({
+            this.cids.peer_cids
         }),
 {
 }

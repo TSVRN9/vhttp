@@ -1478,8 +1478,10 @@ impl Connection {
             r is None ==> done_kept(o.done_state(), c.done_state()),
             r matches Some(d) ==> done_polled(o.rs_view(), o.done_state(), c.done_state(), d@),
             r is None ==> done_moved(o.rs_view(), o.done_state(), c.done_state()),
+            rets_acked(o.rs_view(), o.peer_cids, c.peer_cids),
     {
         reveal(Connection::tx_frame);
+        lemma_rets_acked_same(o.rs_view(), o.peer_cids, c.peer_cids);
     }
 
     /// `poll_transmit_body_b`, its ensures under their name, from what `poll_ready` leaves.
@@ -2671,6 +2673,76 @@ impl Connection {
         }
     }
 
+    /// The close moves no connection ID (split off `poll_closing_b` for the rlimit).
+    proof fn lemma_closing_ids(o: Connection, c: Connection, r: Option<OutDatagram>)
+        requires
+            c.peer_cids == o.peer_cids,
+            c.local_cids.sent_spec() == o.local_cids.sent_spec(),
+            r matches Some(d) ==> only_close(d@),
+        ensures
+            c.local_cids.sent_spec() == o.local_cids.sent_spec() + match r {
+                Some(d) => ids_of(sent_frames(d@.packets)),
+                None => Seq::empty(),
+            },
+            rets_sent(o.peer_cids, c.peer_cids, match r { Some(d) => Some(d@), None => None }),
+            rets_acked(o.rs_view(), o.peer_cids, c.peer_cids),
+    {
+        lemma_ids_idle(o.rs_view(), o.peer_cids, o.local_cids, match r { Some(d) => Some(d@), None => None });
+        if let Some(d) = r {
+            lemma_only_close(d@);
+            lemma_own_no_id(d@);
+            assert(ids_of(sent_frames(d@.packets)) =~= Seq::empty());
+        }
+        assert(o.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= o.local_cids.sent_spec());
+    }
+
+    /// What a poll of `o`, a connection that is Closing, makes of it: `r` is its CONNECTION_CLOSE, if one is due.
+    pub(super) open(super) spec fn closing_polled(o: Connection, m: Connection, now: u64, r: Option<OutDatagram>) -> bool {
+        &&& m.local_cids.sent_spec() == o.local_cids.sent_spec() + match r {
+            Some(d) => ids_of(sent_frames(d@.packets)),
+            None => Seq::empty(),
+        }
+        &&& (m.phase_spec() is Open ==> rets_sent(o.peer_cids, m.peer_cids, match r { Some(d) => Some(d@), None => None }))
+        &&& Connection::tx_frame(Connection { now: m.now, polled: Ghost(Seq::empty()), ..o }, m)
+        &&& m.now == clamped(now, o.now)
+        &&& Connection::poll_transmit_ensures(o, m, now, r)
+        &&& crate::api_spec::path_heard::paths_sent(o.paths, m.paths, match r { Some(d) => Some(d@), None => None }, m.now)
+        &&& Connection::sent_counted(o, m, r)
+        &&& Connection::close_tx(o, r)
+        &&& Connection::streams_tx(Connection::unpolled(o), m)
+    }
+
+    /// What `build_close` leaves is what `poll_closing_b` says (split off it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_closing_done(o: Connection, c: Connection, m: Connection, now: u64, r: Option<OutDatagram>)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Closing,
+            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+            c.now == clamped(now, o.now),
+            Connection::close_step(o, c, m, r),
+        ensures
+            Connection::closing_polled(o, m, now, r),
+    {
+        hide(Connection::close_tx);
+        hide(Connection::close_out);
+        reveal(Connection::path_rules);
+        reveal(Connection::tx_frame);
+        Connection::lemma_close_tx_from(o, c, r);
+        Connection::lemma_stx_start(o, m);
+        Connection::lemma_probes_out_shut(m);
+        Connection::lemma_closing_ids(o, m, r);
+        if r is Some {
+            lemma_only_close(r->0@);
+            lemma_placed_own(m.polled@, r->0@);
+            lemma_transmit_pn_max(o, m, r->0@);
+        }
+        if now < u64::MAX && o.timers_later(now) {
+            Connection::lemma_closing_later(o, m, now);
+        }
+    }
+
     /// `poll_transmit_body_b` from Closing (split for the rlimit): the CONNECTION_CLOSE datagram, when one is due
     /// (RFC 9000 §10.2.1), and nothing else.
     #[verifier::spinoff_prover]
@@ -2680,70 +2752,44 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Closing,
         ensures
-            final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
-                Some(d) => ids_of(sent_frames(d@.packets)),
-                None => Seq::empty(),
-            },
-            final(self).phase_spec() is Open ==> rets_sent(old(self).peer_cids, final(self).peer_cids, match r { Some(d) => Some(d@), None => None }),
-            // `polled` starts empty.
-            Connection::tx_frame(Connection { now: final(self).now, polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
-            final(self).now == clamped(now, old(self).now),
-            Self::poll_transmit_ensures(*old(self), *final(self), now, r),
-            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),
-            Connection::sent_counted(*old(self), *final(self), r),
-            Connection::close_tx(*old(self), r),
-            Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
+            Connection::closing_polled(*old(self), *final(self), now, r),
     {
-        hide(Connection::close_tx);
-        hide(Connection::close_out);
-        proof { lemma_rets_none(self.peer_cids.retire_pending_spec()); }
+        hide(Connection::close_step);
+        hide(Connection::closing_polled);
         let ghost o = *old(self);
-        let ghost n0 = now;
-        if now > self.now {
-            self.now = now;
-        }
-        self.polled = Ghost(Seq::empty());
+        self.closing_clock(now);
         let ghost c = *self;
-        proof {
-            Connection::lemma_closing_start(o, c);
-            reveal(Connection::path_rules);
-            reveal(Connection::tx_frame);
-        }
         let r = self.build_close(Ghost(o));
-        proof { Connection::lemma_close_tx_from(o, c, r); }
         proof {
-            Connection::lemma_stx_start(*old(self), *self);
-            Connection::lemma_probes_out_shut(*self);
-            assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= old(self).local_cids.sent_spec());
-            if r is Some {
-                lemma_only_close(r->0@);
-                lemma_own_no_id(r->0@);
-                assert(ids_of(sent_frames(r->0@.packets)) =~= Seq::empty());
-                lemma_placed_own(self.polled@, r->0@);
-                lemma_transmit_pn_max(o, *self, r->0@);
-            }
-            if n0 < u64::MAX && o.timers_later(n0) {
-                Connection::lemma_closing_later(o, *self, n0);
-            }
+            Connection::lemma_closing_done(o, c, *self, now, r);
         }
         r
     }
 
     /// The clock moved and nothing polled yet (split from `poll_closing_b` for the rlimit).
     #[verifier::spinoff_prover]
-    proof fn lemma_closing_start(o: Connection, c: Connection)
+    fn closing_clock(&mut self, now: u64)
         requires
-            o.wf(),
-            o.settled(),
-            o.phase_spec() is Closing,
-            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Closing,
         ensures
-            c.wf(),
-            c.settled(),
-            c.tx_kept(o),
+            *final(self) == (Connection { now: final(self).now, polled: Ghost(Seq::empty()), ..*old(self) }),
+            final(self).now == clamped(now, old(self).now),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).tx_kept(*old(self)),
+            final(self).phase_spec() is Closing,
+            final(self).polled@.len() == 0,
     {
-        reveal(parts::wf_streams);
-        reveal(parts::wf_parts);
+        proof {
+            reveal(parts::wf_streams);
+            reveal(parts::wf_parts);
+        }
+        if now > self.now {
+            self.now = now;
+        }
+        self.polled = Ghost(Seq::empty());
     }
 
     /// A close moves no timer to `n` or before (split from `poll_closing_b` for the rlimit).

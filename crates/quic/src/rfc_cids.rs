@@ -11,7 +11,7 @@ use crate::cid::{LocalCids, PeerCids, PEER_CID_CAP};
 #[allow(unused_imports)]
 use crate::codes::{CONNECTION_ID_LIMIT_ERROR, PROTOCOL_VIOLATION};
 #[cfg(verus_keep_ghost)]
-use crate::conn::{ids_of, new_cid_moves, new_cid_stop, peer_ids_held, peer_ids_same, retire_due, retire_stop, rets_kept, rets_out, rets_sent};
+use crate::conn::{ids_of, new_cid_moves, new_cid_stop, peer_ids_held, peer_ids_left, retire_due, retire_stop, rets_kept, rets_out, rets_sent};
 #[allow(unused_imports)]
 use crate::frame::SpecFrame;
 
@@ -379,7 +379,8 @@ pub proof fn lemma_rets_new(s: Seq<SpecFrame>, q: PeerCids)
 pub proof fn lemma_rets_held(s: Seq<SpecFrame>, q: PeerCids, q2: PeerCids)
     requires
         rets_tied(s, q),
-        peer_ids_held(q, q2),
+        peer_ids_left(q, q2),
+        rets_kept(q, q2),
     ensures
         rets_tied(s, q2),
 {
@@ -477,7 +478,7 @@ pub proof fn lemma_entries_len(q: PeerCids, q2: PeerCids)
     requires
         q.wf(),
         q2.wf(),
-        peer_ids_same(q, q2),
+        peer_ids_left(q, q2),
     ensures
         q2.entries().len() == q.entries().len(),
 {
@@ -512,7 +513,7 @@ pub proof fn lemma_entries_len(q: PeerCids, q2: PeerCids)
 pub proof fn lemma_peer_kept(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, q2: PeerCids)
     requires
         peer_tied(cs, limit, g, q),
-        peer_ids_same(q, q2),
+        peer_ids_left(q, q2),
         q2.wf(),
     ensures
         peer_tied(cs, limit, g, q2),

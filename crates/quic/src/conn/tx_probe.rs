@@ -112,6 +112,16 @@ impl Connection {
             + crate::streams::POLL_MIN
     }
 
+    /// The client's connection IDs, and the retirements owed for them.
+    pub open(super) spec fn peer_ids(&self) -> PeerCids {
+        self.peer_cids
+    }
+
+    /// Our connection IDs, and those owed to the client.
+    pub open(super) spec fn local_ids(&self) -> LocalCids {
+        self.local_cids
+    }
+
     /// HANDSHAKE_DONE's state.
     pub open(super) spec fn done_state(&self) -> HsDone {
         self.hs_done

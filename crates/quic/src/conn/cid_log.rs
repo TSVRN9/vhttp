@@ -651,6 +651,13 @@ impl Connection {
         &&& peer_ids_held(o.peer_cids, c.peer_cids)
     }
 
+    /// `conn_ids_left` of the connection.
+    pub(super) open(super) spec fn ids_left(o: Connection, c: Connection) -> bool {
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+        &&& peer_ids_left(o.peer_cids, c.peer_cids)
+        &&& rets_kept(o.peer_cids, c.peer_cids)
+    }
+
     /// N9: the CIDs issued, in order.
     pub open(super) spec fn issued_g_spec(&self) -> Seq<Seq<u8>> {
         self.issued_g@
@@ -816,6 +823,19 @@ impl Connection {
             peer_ids_held(c0.peer_cids, c1.peer_cids),
         ensures
             conn_ids_kept(c0.view_spec(), c1.view_spec()),
+    {
+        c0.lemma_rx_ok();
+    }
+
+    /// `conn_ids_left` from the fields.
+    pub(super) proof fn lemma_left_fields(c0: Connection, c1: Connection)
+        requires
+            c0.wf(),
+            c1.wf(),
+            c1.issued_g == c0.issued_g,
+            Connection::ids_left(c0, c1),
+        ensures
+            conn_ids_left(c0.view_spec(), c1.view_spec()),
     {
         c0.lemma_rx_ok();
     }

@@ -157,6 +157,7 @@ pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid:
     &&& p2.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() }
     &&& p2.retire_pending_spec() == p.retire_pending_spec() + crate::cid::seq_range(p.largest_rpt_spec(), rpt)
     &&& p2.retire_unacked_spec() == p.retire_unacked_spec()
+    &&& p2.acked() == p.acked()
     &&& forall|s: u64| s >= p2.largest_rpt_spec() ==> #[trigger] p2.evicted(s) == p.evicted(s)
     &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
         m2 == m
@@ -177,6 +178,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
         peer_ids_same(p1, p2),
         p.entries().len() <= limit ==> p1.entries().len() <= limit,
         p1.zero_len_spec() == p.zero_len_spec(),
+        p1.acked() == p.acked(),
         p1.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() },
         p1.retire_pending_spec() == p.retire_pending_spec() + crate::cid::seq_range(p.largest_rpt_spec(), rpt),
         p1.retire_unacked_spec() == p.retire_unacked_spec(),

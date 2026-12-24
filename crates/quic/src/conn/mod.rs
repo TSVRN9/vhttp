@@ -2363,6 +2363,8 @@ impl Connection {
         &&& r is None ==> done_kept(old.done_state(), new.done_state())
         &&& r matches Some(d) ==> done_polled(old.rs_view(), old.done_state(), new.done_state(), d@)
         &&& r is None ==> done_moved(old.rs_view(), old.done_state(), new.done_state())
+        // §13.3: a RETIRE_CONNECTION_ID counts as acknowledged only by an acknowledged packet that carried it.
+        &&& rets_acked(old.rs_view(), old.peer_ids(), new.peer_ids())
         // Every datagram lowers `poll_left`, so polling until None ends.
         &&& r is Some ==> new.poll_left() < old.poll_left()
         // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
@@ -2470,6 +2472,8 @@ impl Connection {
         &&& done_kept(old.done_state(), new.done_state())
         // Exactly: the record this step reports, if it carried the frame, owes it again when lost, ends it when acknowledged.
         &&& old.rs_view() matches Some(v) ==> new.done_state() == done_report(old.done_state(), crate::api::recovery::pump_report(v))
+        // The same of the connection IDs either side gives and retires (§13.3).
+        &&& old.rs_view() matches Some(v) ==> ids_report(old.peer_ids(), old.local_ids(), crate::api::recovery::pump_report(v), new.peer_ids(), new.local_ids())
     }
 
     /// `free_teardown`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2845,6 +2849,8 @@ impl Connection {
         &&& done_kept(old.done_state(), new.done_state())
         // Exactly: the record this step reports, if it carried the frame, owes it again when lost, ends it when acknowledged.
         &&& old.rs_view() matches Some(v) ==> new.done_state() == done_report(old.done_state(), crate::api::recovery::pump_report(v))
+        // The same of the connection IDs either side gives and retires (§13.3).
+        &&& old.rs_view() matches Some(v) ==> ids_report(old.peer_ids(), old.local_ids(), crate::api::recovery::pump_report(v), new.peer_ids(), new.local_ids())
     }
 
     /// `free_teardown_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.

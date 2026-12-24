@@ -28,7 +28,7 @@ use crate::cid::ids_in_step;
 use crate::codes::*;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{
-    ids_of, conn_cids_ok, conn_close_kept, conn_counted, conn_frames_judged, ended_by, conn_ids_kept, conn_ids_sent, conn_judges_kept, error_code_v, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, gate_kept, in_tail, log_pns, marks_from, marks_run,
+    ids_of, conn_cids_ok, conn_close_kept, conn_counted, conn_frames_judged, ended_by, conn_ids_left, conn_ids_sent, conn_judges_kept, error_code_v, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, gate_kept, in_tail, log_pns, marks_from, marks_run,
     packet_runs, packet_settles, packet_stops, packet_taken, sent_frames, packets_from, past_floor, packets_pns, packets_run, plain_frames, pns_built,
     peer_tp_stands, polled_placed, polled_streams, rxq_of, RxQ,
 };
@@ -224,7 +224,7 @@ proof fn lemma_cids_kept(p: Ends, a: Seq<SpecFrame>, s: Seq<SpecFrame>, old: Spe
         cids_tied(p, a, s, rxq_of(old)),
         conn_cids_ok(old),
         conn_cids_ok(new),
-        conn_ids_kept(old, new),
+        conn_ids_left(old, new),
         ends_of(new) == ends_of(old),
     ensures
         cids_tied(p, a, s, rxq_of(new)),
@@ -1395,7 +1395,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
-        conn_ids_kept(old, new),
+        conn_ids_left(old, new),
         conn_tied(old),
         new.v_phase_spec() is Open ==> old.v_phase_spec() is Open && new.v_tx_pns_same(old) && (old.streams.streams is Some ==> new.streams.streams is Some),
         new.out_log == old.out_log,
@@ -1445,7 +1445,7 @@ pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
         new.v_phase_spec() is Open ==> debts_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
-        conn_ids_kept(old, new),
+        conn_ids_left(old, new),
         conn_tied(old),
         conn_peer_inv(new),
         conn_no_revival(old, new),
@@ -1470,7 +1470,7 @@ pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
-        conn_ids_kept(old, new),
+        conn_ids_left(old, new),
         conn_tied(old),
         new.streams.streams matches Some(s) ==> s.wf(),
         new.v_phase_spec() is Open ==> old.v_phase_spec() is Open && (old.streams.streams is Some ==> new.streams.streams is Some),
@@ -1499,7 +1499,7 @@ pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
-        conn_ids_kept(old, new),
+        conn_ids_left(old, new),
         conn_tied(old),
         new.v_phase_spec() is Open ==> old.v_phase_spec() is Open,
         conn_rec_kept(old, new),

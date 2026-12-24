@@ -135,7 +135,7 @@ impl Connection {
         ensures
             Connection::close_tx(*self, Some(d)),
     {
-        hide(Connection::close_built);
+        hide(Connection::close_step);
         hide(close_carries_at);
         let c = self.close_spec()->0;
         self.lemma_built_frame(d@.packets[0], spaces[0]);
@@ -450,6 +450,38 @@ impl Connection {
         }
     }
 
+    /// What `build_close` does to `a`, `o` with its clock moved: `r` is the close sent, if one is due.
+    pub(super) open(super) spec fn close_step(o: Connection, a: Connection, m: Connection, r: Option<OutDatagram>) -> bool {
+        &&& m.peer_cids == a.peer_cids
+        &&& m.hs_done == a.hs_done
+        &&& crate::api_spec::ld_run::sents(m.rs.ld().steps) == crate::api_spec::ld_run::sents(a.rs.ld().steps)
+        &&& Connection::tx_frame(a, m)
+        &&& m.wf()
+        &&& m.settled()
+        &&& m.polled@.len() == 0
+        &&& m.out_log() == match r {
+            Some(d) => a.out_log().push(d@),
+            None => a.out_log(),
+            }
+        &&& (r matches Some(d) ==> {
+                &&& transmit_ok(o, m, d@)
+                &&& out_datagram_len(d@) <= MAX_DATAGRAM
+                &&& only_close(d@)
+                &&& same_dcid(d@)
+                &&& m.close_sent(o, out_datagram_len(d@))
+                &&& m.path_rules(o, d@)
+                &&& m.poll_left() < a.poll_left()
+            })
+        &&& Connection::close_tx(a, r)
+        &&& (r is None ==> m.close_out())
+        &&& (m.lc.phase_spec() is Closed || (m.lc.phase_spec() is Closing
+                && m.lc.deadline_spec() == a.lc.deadline_spec()))
+        &&& m.expiries_kept(a)
+        &&& crate::api_spec::path_heard::paths_sent(a.paths, m.paths, match r { Some(d) => Some(d@), None => None }, a.now)
+        &&& Connection::streams_cut(a, m)
+        &&& Connection::tx_ended(a, m)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
     //# An endpoint in the closing
     //# state sends a packet containing a CONNECTION_CLOSE frame in response
@@ -466,34 +498,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
         ensures
-            final(self).peer_cids == old(self).peer_cids,
-            final(self).hs_done == old(self).hs_done,
-            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
-            Connection::tx_frame(*old(self), *final(self)),
-            final(self).wf(),
-            final(self).settled(),
-            final(self).polled@.len() == 0,
-            final(self).out_log() == match r {
-                Some(d) => old(self).out_log().push(d@),
-                None => old(self).out_log(),
-            },
-            r matches Some(d) ==> {
-                &&& transmit_ok(o, *final(self), d@)
-                &&& out_datagram_len(d@) <= MAX_DATAGRAM
-                &&& only_close(d@)
-                &&& same_dcid(d@)
-                &&& final(self).close_sent(o, out_datagram_len(d@))
-                &&& final(self).path_rules(o, d@)
-                &&& final(self).poll_left() < old(self).poll_left()
-            },
-            Connection::close_tx(*old(self), r),
-            r is None ==> final(self).close_out(),
-            final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
-                && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
-            final(self).expiries_kept(*old(self)),
-            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, old(self).now),
-            Connection::streams_cut(*old(self), *final(self)),
-            Connection::tx_ended(*old(self), *final(self)),
+            Connection::close_step(o, *old(self), *final(self), r),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }

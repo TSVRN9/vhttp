@@ -2588,7 +2588,8 @@ impl Connection {
             c.tokens_registered == o.tokens_registered,
             c.live_i == o.live_i,
             c.ids == o.ids,
-            Connection::n9_kept(o, c),
+            Connection::n9_marks(o, c),
+            Connection::ids_left(o, c),
             c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
         ensures
@@ -2617,7 +2618,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
-            Connection::ids_kept(o, c),
+            Connection::ids_left(o, c),
         ensures
             c.wf(),
             c.rx_measure() <= o.rx_measure(),
@@ -2647,7 +2648,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
-            Connection::ids_kept(o, c),
+            Connection::ids_left(o, c),
             c.local_cids.wf(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
             c.local_cids.ever_spec() == o.local_cids.ever_spec(),
@@ -2776,7 +2777,7 @@ impl Connection {
     /// 1-RTT level that may send stays open.
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
-        &&& Connection::ids_kept(o, c)
+        &&& Connection::ids_left(o, c)
         &&& done_kept(o.hs_done, c.hs_done)
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
@@ -2794,6 +2795,63 @@ impl Connection {
         })
         &&& o.tx_open() ==> c.tx_open()
         &&& c.written_same(o)
+    }
+
+    /// `ids_lost_one` from the two queues' own handlers.
+    proof fn lemma_lost_ids(p: PeerCids, l: LocalCids, f: RecFrame, p2: PeerCids, l2: LocalCids)
+        requires
+            p2.acked() == p.acked(),
+            l2.active_spec() == l.active_spec(),
+            f matches RecFrame::RetireConnectionId(s) ==> if p.retire_unacked_spec().contains(s) {
+                &&& p2.retire_pending_spec() == p.retire_pending_spec().push(s)
+                &&& exists|i: int|
+                    0 <= i < p.retire_unacked_spec().len() && #[trigger] p.retire_unacked_spec()[i] == s && p2.retire_unacked_spec()
+                        == p.retire_unacked_spec().remove(i)
+            } else {
+                p2.retire_pending_spec() == p.retire_pending_spec() && p2.retire_unacked_spec() == p.retire_unacked_spec()
+            },
+            !(f is RetireConnectionId) ==> p2 == p,
+            f matches RecFrame::NewConnectionId { seq } ==> l2.pending_spec() == if seq != 0 && local_has_seq(l.active_spec(), seq)
+                && !l.pending_spec().contains(seq) {
+                l.pending_spec().push(seq)
+            } else {
+                l.pending_spec()
+            },
+            !(f is NewConnectionId) ==> l2 == l,
+        ensures
+            super::ids_lost_one(p, l, f, p2, l2),
+    {
+        reveal(super::ids_lost_one);
+        if let RecFrame::RetireConnectionId(s) = f {
+            let (a, u) = (p.retire_pending_spec(), p.retire_unacked_spec());
+            if u.contains(s) {
+                let b = a.push(s);
+                assert(b[a.len() as int] == s);
+                assert forall|x: u64| #[trigger] a.contains(x) implies b.contains(x) by {
+                    let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+                    assert(b[i] == x);
+                }
+                let i = choose|i: int| 0 <= i < u.len() && #[trigger] u[i] == s && p2.retire_unacked_spec() == u.remove(i);
+                let w = u.remove(i);
+                assert forall|x: u64| #[trigger] u.contains(x) implies p2.retire_queued(x) by {
+                    let n = choose|n: int| 0 <= n < u.len() && u[n] == x;
+                    if n < i {
+                        assert(w[n] == x);
+                    } else if n > i {
+                        assert(w[n - 1] == x);
+                    }
+                }
+            }
+        }
+        if let RecFrame::NewConnectionId { seq } = f {
+            let a = l.pending_spec();
+            let b = a.push(seq);
+            assert(b[a.len() as int] == seq);
+            assert forall|x: u64| #[trigger] a.contains(x) implies b.contains(x) by {
+                let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+                assert(b[i] == x);
+            }
+        }
     }
 
     /// `rec_kept` leaves `rs` as it was.
@@ -2882,6 +2940,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part() + c_gc(),
         ensures
+            super::ids_acked_one(old(self).peer_cids, *d, final(self).peer_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -2907,6 +2966,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
+        proof { reveal(super::ids_acked_one); }
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -2931,6 +2991,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            super::ids_acked_one(old(self).peer_cids, *d, final(self).peer_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -2957,6 +3018,7 @@ impl Connection {
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        proof { reveal(super::ids_acked_one); }
         proof { reveal(Connection::rec_kept); }
         proof { crate::rec_frames::lemma_fd_tags(*d); }
         if let RecFrame::Crypto { .. } = d {
@@ -2991,6 +3053,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            super::ids_acked_one(old(self).peer_cids, *d, final(self).peer_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3017,6 +3080,7 @@ impl Connection {
             // The retire list's scan and shift (`PeerCids::retire_acked`).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        proof { reveal(super::ids_acked_one); }
         proof { reveal(Connection::rec_kept); }
         proof { crate::rec_frames::lemma_fd_tags(*d); }
         proof { crate::streams::lemma_map_costs(); }
@@ -3133,6 +3197,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            super::ids_lost_one(old(self).peer_cids, old(self).local_cids, *d, final(self).peer_cids, final(self).local_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3174,6 +3239,7 @@ impl Connection {
             // A CID list's scan, shift and push (`LocalCids::on_frame_lost`, `PeerCids::retire_lost`).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        proof { reveal(super::ids_lost_one); }
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -3270,6 +3336,7 @@ impl Connection {
             !is_stream_layer_frame(frame_of_desc(*d)) && !(frame_of_desc(*d) is Crypto),
             old(bud).n() >= c_ack_part(),
         ensures
+            super::ids_lost_one(old(self).peer_cids, old(self).local_cids, *d, final(self).peer_cids, final(self).local_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3335,6 +3402,9 @@ impl Connection {
                     let i = choose|i: int| 0 <= i < a.len() && a[i] == s;
                     assert(b[i] == s);
                 }
+            }
+            assert(super::ids_lost_one(old(self).peer_cids, old(self).local_cids, *d, self.peer_cids, self.local_cids)) by {
+                Connection::lemma_lost_ids(old(self).peer_cids, old(self).local_cids, *d, self.peer_cids, self.local_cids);
             }
             Connection::lemma_lost_other_wf(*old(self), *self, k, frame_of_desc(*d));
             assert(Connection::rec_kept(*old(self), *self)) by {

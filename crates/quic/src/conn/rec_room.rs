@@ -42,6 +42,7 @@ pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& b.view().loss_time == a.view().loss_time
     &&& forall|k: PacketKind| (#[trigger] b.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0)
     &&& acked_done(Some(b.view())) ==> acked_done(Some(a.view()))
+    &&& forall|s: u64| #[trigger] acked_ret(Some(b.view()), s) ==> acked_ret(Some(a.view()), s)
 }
 
 /// One pump step on `rs`: a free round with its stores as they were, one record freed when the pump had work.
@@ -77,6 +78,7 @@ pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64,
         rec_step_pump(v, w, mad, now),
     ensures
         acked_done(Some(w)) ==> acked_done(Some(v)),
+        forall|s: u64| #[trigger] acked_ret(Some(w), s) ==> acked_ret(Some(v), s),
         pump_report(v) matches Some((l, r)) ==> !l && done_rec(r.frames) && v.backlog[0].next < v.backlog[0].records.len()
             ==> acked_done(Some(v)),
 {
@@ -92,6 +94,33 @@ pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64,
         assert(v.backlog[i0].records[j] == w.backlog[i].records[j]);
         lemma_acked_at(v, i0, j);
     }
+    assert forall|s: u64| #[trigger] acked_ret(Some(w), s) implies acked_ret(Some(v), s) by {
+        let (i, j) = super::lemma_acked_ret_where(w, s);
+        let i0 = if w.backlog.len() < v.backlog.len() { i + 1 } else { i };
+        assert(v.backlog[i0].records[j] == w.backlog[i].records[j]);
+        super::lemma_acked_ret_at(v, i0, j, s);
+    }
+}
+
+/// The one report of a pump step out of `v`: a retirement it counts as acknowledged has its record among `v`'s.
+pub(super) proof fn lemma_report_acked(v: SpecRecovery, p: PeerCids, l: LocalCids, p2: PeerCids, l2: LocalCids)
+    requires
+        super::ids_report(p, l, pump_report(v), p2, l2),
+        pump_report(v) is Some ==> v.backlog[0].next < v.backlog[0].records.len(),
+    ensures
+        rets_acked(Some(v), p, p2),
+{
+    reveal(super::ids_report);
+    reveal(rets_acked);
+    if let Some((lost, r)) = pump_report(v) {
+        if !lost {
+            assert forall|s: u64| #[trigger] p2.acked().contains(s) implies p.acked().contains(s) || acked_ret(Some(v), s) by {
+                if !p.acked().contains(s) {
+                    super::lemma_acked_ret_at(v, 0, v.backlog[0].next as int, s);
+                }
+            }
+        }
+    }
 }
 
 /// An evicted batch is lost, not acknowledged.
@@ -100,12 +129,19 @@ proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs:
         rec_step_push(v, w, k, true, recs),
     ensures
         acked_done(Some(w)) ==> acked_done(Some(v)),
+        forall|s: u64| #[trigger] acked_ret(Some(w), s) ==> acked_ret(Some(v), s),
 {
     if acked_done(Some(w)) {
         let (i, j) = lemma_acked_where(w);
         assert(i < v.backlog.len());
         assert(v.backlog[i] == w.backlog[i]);
         lemma_acked_at(v, i, j);
+    }
+    assert forall|s: u64| #[trigger] acked_ret(Some(w), s) implies acked_ret(Some(v), s) by {
+        let (i, j) = super::lemma_acked_ret_where(w, s);
+        assert(i < v.backlog.len());
+        assert(v.backlog[i] == w.backlog[i]);
+        super::lemma_acked_ret_at(v, i, j, s);
     }
 }
 
@@ -118,6 +154,7 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
         w.burst_sent == v.burst_sent,
         w.loss_time == v.loss_time,
         acked_done(Some(w)) ==> acked_done(Some(v)),
+        forall|s: u64| #[trigger] acked_ret(Some(w), s) ==> acked_ret(Some(v), s),
 {
     lemma_pump_acked(v, w, mad, now);
     if v.teardown == 0 && v.backlog.len() > 0 {
@@ -174,7 +211,8 @@ impl Connection {
         &&& Connection::pns_kept(c, o)
         &&& o.tx_open() ==> c.tx_open()
         &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
-        &&& Connection::ids_kept(o, c)
+        &&& Connection::ids_left(o, c)
+        &&& rets_acked(o.rs_view(), o.peer_cids, c.peer_cids)
         &&& c.peer_cids.entries() == o.peer_cids.entries()
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
@@ -272,6 +310,8 @@ impl Connection {
             assert(crate::api_spec::ld_run::ld_sent(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
             assert(crate::api_spec::ld_run::ld_sent(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
             Connection::lemma_quiet_trans(c0, c1, *self);
+            super::lemma_rets_acked_same(c0.rs_view(), c0.peer_cids, c1.peer_cids);
+            super::lemma_rets_acked_trans(c0.rs_view(), c1.rs_view(), c0.peer_cids, c1.peer_cids, self.peer_cids);
         }
     }
 
@@ -308,6 +348,7 @@ impl Connection {
         } else {
             proof {
                 lemma_freed_refl(self.rs);
+                super::lemma_rets_acked_same(self.rs_view(), self.peer_cids, self.peer_cids);
             }
         }
     }
@@ -344,6 +385,8 @@ impl Connection {
             lemma_freed_trans(c0.rs, c2.rs, self.rs);
             Connection::lemma_quiet_trans(c0, c1, c2);
             Connection::lemma_quiet_trans(c0, c2, *self);
+            super::lemma_rets_acked_trans(c0.rs_view(), c1.rs_view(), c0.peer_cids, c1.peer_cids, c2.peer_cids);
+            super::lemma_rets_acked_trans(c0.rs_view(), c2.rs_view(), c0.peer_cids, c2.peer_cids, self.peer_cids);
             c0.rs.lemma_wf();
             if self.room_short() {
                 assert(c2.room_short());
@@ -547,6 +590,7 @@ impl Connection {
         assert(now < u64::MAX && o.timers_later(now) ==> n.timers_later(now));
         assert(n.crypto_kept(o));
         assert(drained_kept(n, o));
+        super::lemma_rets_acked_trans(o.rs_view(), m.rs_view(), o.peer_cids, m.peer_cids, n.peer_cids);
         Connection::lemma_stx_trans(Connection::unpolled(o), Connection::unpolled(m), n);
     }
 }
