@@ -345,4 +345,72 @@ proof fn lemma_kept_updates(a: SpecQuicServer, b: SpecQuicServer)
     lemma_ext_refl(a.log);
 }
 
+proof fn lemma_only_updates(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        qs_h3s_only(a, b),
+    ensures
+        updates_by(a, b, None),
+{
+    if b.kp is None || a.kp is Some {
+        lemma_kept_updates(a, b);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_timeout_updates(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        updates_by(old, new, None),
+{
+    reveal(timeout_step);
+    lemma_kept_updates(old, new);
+}
+
+/// Every step but `transmit` (`keys_run::lemma_key_step`'s steps).
+pub proof fn lemma_update_step(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, now, r, new, ev) ==> updates_by(old, new, Some(d)),
+        forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) ==> updates_by(old, new, None),
+        forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+            pump_step(old, now, r, new, ev, p) ==> updates_by(old, new, stashed(old)),
+        qs_h3s_only(old, new) ==> updates_by(old, new, None),
+        forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) ==> updates_by(old, new, None),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> updates_by(old, new, None),
+        qs_retire_step(old, new) ==> updates_by(old, new, None),
+        forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) ==> updates_by(old, new, None),
+        forall|now: u64| #[trigger] qs_end_step(old, new, now) ==> updates_by(old, new, None),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, e, x) ==> updates_by(old, new, None),
+        forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+            send_body_step(old, id, data, fin, new, e, x) ==> updates_by(old, new, None),
+{
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+        receive_step(old, d, path, now, r, new, ev) implies updates_by(old, new, Some(d)) by {
+        lemma_receive_updates(old, d, path, now, r, new, ev);
+    }
+    assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) implies updates_by(old, new, None) by {
+        lemma_timeout_updates(old, now, rand, new, ev);
+    }
+    assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+        pump_step(old, now, r, new, ev, p) implies updates_by(old, new, stashed(old)) by {
+        lemma_pump_updates(old, now, r, new, ev, p);
+    }
+    if qs_h3s_only(old, new) {
+        lemma_only_updates(old, new);
+    }
+    assert forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) implies updates_by(old, new, None) by {
+        reveal(qs_reset_step);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) implies updates_by(old, new, None) by {
+        reveal(respond_step);
+    }
+    assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+        send_body_step(old, id, data, fin, new, e, x) implies updates_by(old, new, None) by {
+        reveal(send_body_step);
+    }
+}
+
 } // verus!
