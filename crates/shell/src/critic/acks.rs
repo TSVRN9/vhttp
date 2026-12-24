@@ -133,6 +133,7 @@ pub proof fn lemma_ack_no_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
             a,
         ),
 {
+    reveal(ack_room);
 }
 
 /// With room for it, a server that sleeps past our max_ack_delay after an ack-eliciting packet, not yet acknowledged, is refused (§13.2.1).

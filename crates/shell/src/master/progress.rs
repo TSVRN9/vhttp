@@ -332,6 +332,7 @@ pub const ACK_DATAGRAM: u64 = 600;
 //# unvalidated address to three times the amount of data received from
 //# that address.
 /// The amplification limit lets an acknowledgement go to where the client is.
+#[verifier::opaque]
 pub open spec fn ack_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
     validated(h, a, to) || bytes_to(h, a, to) + ACK_DATAGRAM <= 3 * bytes_from(h, cfg, l, h.len(), to)
