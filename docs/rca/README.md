@@ -126,3 +126,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-ack-delay-exponent.md`: the peer's ACK Delay was used without its ack_delay_exponent, spec and code sharing the reading, behind a citation at the parser; `ack_delay_us` in the recovery step, and every QUIC and TLS citation read against its ensures (C6).
 - `2026-12-22-second-probe.md`: three paths validated below 1200 bytes in one datagram, and the third never probed at 1200; `after_one_rtt` owes a due probe (C7).
 - `2026-12-22-boot-without-df.md`: a refused DF bit was recorded and the server ran on; `Server::boot` now returns no server without it (C7).
+- `2026-12-24-state-gone-in-turn.md`: the master theorem refused a lawful Stateless Reset for a connection that ended earlier in the turn, and a lawful Retry by IDs given later; its clause is now ensured of the server's own lives (C12).

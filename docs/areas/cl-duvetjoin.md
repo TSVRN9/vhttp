@@ -1,6 +1,6 @@
 # cl-duvetjoin: the RFC text's MUSTs (cl-duvetquic) on integration
 
-phase-cl-duvetquic (ce9a70c8b) joined with integration as of phase-cl-processed (168beb4d0). Integration is the later side: where both say a
+phase-cl-duvetquic (ce9a70c8b) joined with integration as of phase-cl-processed (168beb4d0), then with its landing (c9b45f0cb) and cl-lift's (60835606e). Integration is the later side: where both say a
 thing, its statement stands and the citation points there. docs/areas/cl-duvetquic.md keeps the audit's own notes.
 
 The merge commit itself takes integration's code whole, with duvetquic's notes and RCAs. Each clause marked "carry" then comes in by a commit of

@@ -346,12 +346,13 @@ pub open spec fn retry_scid(rnd: SpecRand) -> Seq<u8> {
 /// A Retry in answer to client Initial `d`: no state kept, one datagram sent to `from`, the Retry packet
 /// (`rfc_retry_packet`) to the client's SCID from our new `retry_scid`, its token bound to `from` and the client's DCID
 /// under the server's key. The new SCID is not the client's DCID and no connection of ours has it, so the Initial that
-/// answers the Retry comes back here; the packet is no longer than `d`.
+/// answers the Retry comes back here; the packet is no longer than `d`. The client's DCID is no ID that a connection of ours issued.
 pub open spec fn retry_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     let (dcid, scid, _) = initial_of(d)->Some_0;
     let e = (retry_stamp(now) + retry_ttl_us()) as u64;
     &&& units_frame(old, new, None) && new.slots == old.slots
+    &&& unissued(old, dcid)
     &&& retry_scid(rnd) != dcid && find_key(old.route.cids, retry_scid(rnd)) is None
     &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
     &&& new.hist.last() matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == rfc_retry_packet(
@@ -450,9 +451,12 @@ pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     }
 }
 
-/// No connection of the server's has issued the connection ID `x`.
+/// No connection of the server's has issued the connection ID `x`: `x` is none of those it keeps, nor of its draws, which are what the
+/// datagrams it sent give the client (`quic::conn::packet_drawn`).
 pub open spec fn unissued(s: SpecServer, x: Seq<u8>) -> bool {
-    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !quictls::api::qs_issued(s.slots[c].q).contains(x)
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !quictls::api::qs_issued(s.slots[c].q).contains(x) && !quictls::drawn::draws_of(
+        s.slots[c].q,
+    ).contains(x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3

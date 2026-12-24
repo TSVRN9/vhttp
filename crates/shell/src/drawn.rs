@@ -79,7 +79,7 @@ pub open spec fn conn_drawn(h: Seq<Ev>, q: SpecQuicServer) -> bool {
 }
 
 /// What was drawn before `h[at]` was drawn before a later event of a longer history.
-proof fn lemma_drawn_later(h: Seq<Ev>, at: int, h2: Seq<Ev>, at2: int, u: Use, x: Seq<u8>)
+pub proof fn lemma_drawn_later(h: Seq<Ev>, at: int, h2: Seq<Ev>, at2: int, u: Use, x: Seq<u8>)
     requires
         was_drawn(h, at, u, x),
         h.is_prefix_of(h2),
@@ -185,7 +185,7 @@ pub proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: 
 
 /// What the work's random input lets a connection issue was drawn.
 #[verifier::spinoff_prover]
-proof fn lemma_rnd_ids(h: Seq<Ev>, rnd: SpecRand, at: (int, int))
+pub proof fn lemma_rnd_ids(h: Seq<Ev>, rnd: SpecRand, at: (int, int))
     requires
         h.len() > 0 && h[0] is Start,
         work_drew(h, at.0, rnd),

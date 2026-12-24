@@ -147,7 +147,7 @@ pub open spec fn act_of(e: TlsCall, at: int, r: int, s: nat) -> Act {
         TlsCall::Got { off, gen, p, .. } => Act::Opened { at, off, gen, seen: s, p },
         TlsCall::Bad { off, gen, code, p, .. } => Act::Refused { at, off, gen, seen: s, p, code },
         TlsCall::Fed { level, data, .. } => Act::Tls { level, data, rand: r },
-        _ => Act::Gone,
+        _ => Act::Gone { at: 0 },
     }
 }
 

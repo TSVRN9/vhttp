@@ -267,8 +267,8 @@ pub open spec fn tick_next(old: SpecServer, w: World) -> World {
 }
 
 /// Slot `c` was dropped.
-pub open spec fn gone_next(w: World, c: ConnId) -> World {
-    World { ls: w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Gone])), who: w.who.remove(c), owner: w.owner }
+pub open spec fn gone_next(old: SpecServer, w: World, c: ConnId) -> World {
+    World { ls: w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Gone { at: old.hist.len() as int }])), who: w.who.remove(c), owner: w.owner }
 }
 
 /// Slot `c` sent the datagrams the history gained.
@@ -301,7 +301,7 @@ pub open spec fn acts_next(old: SpecServer, u: Unit, new: SpecServer, w: World) 
             heard_next(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), draw_ix(old.hist))
         },
         Unit::Transmit { slot, .. } => sent_next(old, new, w, slot),
-        Unit::Slot { c } if !new.slots.contains_key(c) => gone_next(w, c),
+        Unit::Slot { c } if !new.slots.contains_key(c) => gone_next(old, w, c),
         _ => w,
     }
 }

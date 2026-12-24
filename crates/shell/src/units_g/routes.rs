@@ -934,24 +934,38 @@ pub proof fn lemma_routes_q<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, w: Spe
     }
 }
 
-/// A datagram the table drops names no connection ID a slot has issued: each one is routed (N12), so the table would
-/// have found it.
+/// A datagram the table drops, or one that opens a connection, names no connection ID a slot has issued (`lemma_unrouted`).
 pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
     requires
         routes_ok::<S>(v.slots, v.route),
         slots_at(v),
-        route_spec(v.route, d) == quic::route::SpecRoute::Drop,
-        rfc_reset_dcid(d) is Some,
     ensures
-        unissued(v, rfc_reset_dcid(d)->Some_0),
+        route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
+        route_spec(v.route, d) is NewInitial ==> (quic::api_spec::p10a::initial_of(d) matches Some(i) ==> unissued(v, i.0)),
 {
-    let x = rfc_reset_dcid(d)->Some_0;
+    if route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some {
+        lemma_unrouted::<S>(v, rfc_reset_dcid(d)->Some_0);
+    }
+    if route_spec(v.route, d) is NewInitial {
+        if let Some(i) = quic::api_spec::p10a::initial_of(d) {
+            lemma_unrouted::<S>(v, i.0);
+        }
+    }
+}
+
+/// A connection ID the table does not hold is none a slot has issued: each one is routed (N12), so the table would have found it.
+proof fn lemma_unrouted<'a, S: QsNeeds<'a>>(v: SpecServer, x: Seq<u8>)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        slots_at(v),
+        find_key(v.route.cids, x) is None,
+    ensures
+        unissued(v, x),
+{
     reveal(routes_ok);
-    assert(find_key(v.route.cids, x) is None);
-    assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies !quictls::api::qs_issued(v.slots[c].q).contains(
-        x,
-    ) by {
-        if quictls::api::qs_issued(v.slots[c].q).contains(x) {
+    assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies !quictls::api::qs_issued(v.slots[c].q).contains(x)
+        && !quictls::drawn::draws_of(v.slots[c].q).contains(x) by {
+        if quictls::api::qs_issued(v.slots[c].q).contains(x) || quictls::drawn::draws_of(v.slots[c].q).contains(x) {
             assert(no_adds(qlog(v.slots[c].q)) && S::cid_clean(v.slots[c].q));
             S::lemma_issued_routed(v.slots[c].q, v.cfg.reset_key, x);
             assert(S::cid_routed(v.slots[c].q).contains(x));

@@ -441,6 +441,7 @@ none quic::conn::rx::<impl quic::conn::Connection>::on_frame_rec_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_gated_one_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_packet_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::packet_recorded_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::record_packet Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unsupported

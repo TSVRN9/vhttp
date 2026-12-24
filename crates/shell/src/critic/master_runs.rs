@@ -33,15 +33,29 @@ pub proof fn lemma_master_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, fro
     assert forall|at: int| 0 <= at < h.len() implies #[trigger] clock_ok(h, at) by {
         assert(at == 0 || at == 1 || at == 2 || at == 3 || at == 4);
     }
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies received_ok(h, cfg, ls, at) by {
-        assert(at == 3);
-        assert(h[at + 1] is Sent);
-        assert(!opens_conn(h, cfg, ls, at));
+    assert(received_ok(h, cfg, ls, 3)) by {
+        lemma_probe_received(h, cfg);
     }
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
-        assert(at == 4);
-        assert(h[at - 1] is Recv);
+    assert forall|at: int| 0 <= at < h.len() implies (#[trigger] h[at] is Recv ==> at == 3) && (h[at] is Sent ==> at == 4) by {
+        assert(at == 0 || at == 1 || at == 2 || at == 3 || at == 4);
     }
+    assert(versions_told(h, 4));
+}
+
+/// The probe is answered with Version Negotiation.
+#[verifier::spinoff_prover]
+proof fn lemma_probe_received(h: Seq<Ev>, cfg: SpecConfig)
+    requires
+        h.len() == 5,
+        h[3] is Recv && ev_data(h[3]) == probe(),
+        h[4] is Sent && ev_peer(h[4]) == ev_peer(h[3]),
+        rfc_version_negotiation(probe()) == Some(ev_data(h[4])),
+    ensures
+        received_ok(h, cfg, Seq::empty(), 3),
+{
+    lemma_probe();
+    lemma_probe_header();
+    assert(!opens_conn(h, cfg, Seq::empty(), 3));
 }
 
 proof fn lemma_probe_header()

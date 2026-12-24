@@ -45,7 +45,7 @@ pub open spec fn c_run(cfg: SpecConfig, read: u64, later: u64, pool: Seq<u8>, fr
 }
 
 pub open spec fn c_life(cfg: SpecConfig, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8>) -> Life {
-    Life { acts: b_acts(p, ch, pool).push(Act::Tick { at: 5 }).push(Act::Gone), ..b_life(cfg, p, ch, pool) }
+    Life { acts: b_acts(p, ch, pool).push(Act::Tick { at: 5 }).push(Act::Gone { at: 6 }), ..b_life(cfg, p, ch, pool) }
 }
 
 /// The clocks of the run: the closing period is over when it wakes.
@@ -176,7 +176,7 @@ pub open spec fn parted(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: 
     w: Seq<u8>) -> bool {
     &&& alert_first(h, cfg, l, p, ch, read, pool, from, d, w)
     &&& h.len() == 6 && h[5] == woken(read, later)
-    &&& l.acts.len() == 5 && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] is Gone
+    &&& l.acts.len() == 5 && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] == (Act::Gone { at: 6 })
     &&& long_enough(read, later)
 }
 
@@ -302,12 +302,41 @@ proof fn lemma_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: S
     lemma_period_over(h, cfg, l, p, ch, read, later, pool, from, d, w);
 }
 
+/// The state goes where the history ends, after all that the connection took.
+proof fn lemma_gone_at_end(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        h.len() == 6,
+        a.len() == 4 && a[3] == (Act::Tick { at: 5 }),
+        a[0] matches Act::Opened { at, .. } && at == 3,
+        a[1] is Tls,
+        a[2] matches Act::Sent { at, .. } && at == 4,
+    ensures
+        gone_in(h, a, 6),
+{
+    assert(last_tick(a) == Some(5int));
+    assert forall|i: int, b: int| 0 <= i < a.len() && #[trigger] takes(a[i], b) implies b < 6 by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_parted_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
+    d: Seq<u8>, w: Seq<u8>)
+    requires
+        parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
+    ensures
+        gone_in(h, l.acts.take(4), 6),
+{
+    lemma_gone_at_end(h, l.acts.take(4));
+}
+
 proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         h.len() == 6 && h[5] is Clock,
-        l.acts.len() == 5 && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] is Gone,
+        l.acts.len() == 5 && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] == (Act::Gone { at: 6 }),
         ending(h, cfg, l, l.acts.take(3)),
         gone_ok(h, cfg, l, l.acts.take(4)),
+        gone_in(h, l.acts.take(4), 6),
     ensures
         act_fine(h, cfg, l, l.acts.take(3), l.acts[3]),
         act_fine(h, cfg, l, l.acts.take(4), l.acts[4]),
@@ -331,6 +360,7 @@ proof fn lemma_parted_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_alert_act_1(h, cfg, l, p, ch, read, pool, from, d, w, n);
     lemma_alert_act_2(h, cfg, l, p, ch, read, pool, from, d, w, n);
     lemma_dropped(h, cfg, l, p, ch, read, later, pool, from, d, w);
+    lemma_parted_gone(h, cfg, l, p, ch, read, later, pool, from, d, w);
     lemma_last_acts(h, cfg, l);
     reveal(acts_fine);
     assert forall|i: int| 0 <= i < l.acts.len() implies act_fine(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
@@ -363,7 +393,7 @@ proof fn lemma_parted_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
 proof fn lemma_parted_out(h: Seq<Ev>, l: Life, q: quic::datagram::SpecOutPacket)
     requires
         l.acts.len() == 5,
-        l.acts[0] is Opened && l.acts[1] is Tls && l.acts[3] is Tick && l.acts[4] is Gone,
+        l.acts[0] is Opened && l.acts[1] is Tls && l.acts[3] is Tick && l.acts[4] == (Act::Gone { at: 6 }),
         l.acts[2] == (Act::Sent { at: 4, ps: Seq::empty().push(q), gens: Seq::empty().push(0) }),
         q.frames.len() == 1 && q.frames[0] is ConnectionClose,
     ensures
@@ -402,7 +432,7 @@ proof fn lemma_parted_clocks(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
 proof fn lemma_parted_ticks(l: Life)
     requires
         l.acts.len() == 5,
-        l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] is Gone,
+        l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] == (Act::Gone { at: 6 }),
     ensures
         until_tick(l, 5) == Some(l.acts.take(3)),
         forall|at: int| at != 5 ==> #[trigger] until_tick(l, at) is None,

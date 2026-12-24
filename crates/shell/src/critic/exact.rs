@@ -316,7 +316,7 @@ pub proof fn lemma_gone_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k
         y.units[k] == (Unit::Slot { c }),
         !y.run[k + 1].slots.contains_key(c),
         lives_by(y, k).who.contains_key(c),
-        act_at(y, lives_by(y, k).who[c], done_by(y, k, lives_by(y, k).who[c])) != Some(Act::Gone),
+        act_at(y, lives_by(y, k).who[c], done_by(y, k, lives_by(y, k).who[c])) != Some(Act::Gone { at: y.run[k].hist.len() as int }),
     ensures
         !accounted_by(h, cfg, y),
 {
@@ -324,7 +324,7 @@ pub proof fn lemma_gone_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k
         lemma_unit_of(h, cfg, y, k);
         reveal(acts_next);
         let j = lives_by(y, k).who[c];
-        assert(lives_by(y, k + 1).ls[j].acts[done_by(y, k, j)] is Gone);
+        assert(lives_by(y, k + 1).ls[j].acts[done_by(y, k, j)] == (Act::Gone { at: y.run[k].hist.len() as int }));
         assert(life_grows(lives_by(y, k + 1).ls[j], y.ls[j]));
     }
 }
