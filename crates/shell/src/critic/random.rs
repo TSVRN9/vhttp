@@ -267,6 +267,36 @@ proof fn lemma_clocked_step(s: SpecServer, u: Unit, t: SpecServer)
     }
 }
 
+/// A run starts on time.
+#[verifier::spinoff_prover]
+proof fn lemma_clocked_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        run_ok(h, cfg, run, units),
+    ensures
+        clocked(run[0]),
+{
+    assert(run[0].hist.drop_last() =~= Seq::<Ev>::empty());
+    assert(clock_after(run[0].hist) == 0) by {
+        reveal_with_fuel(clock_after, 2);
+    }
+}
+
+/// And each unit keeps it so.
+#[verifier::spinoff_prover]
+proof fn lemma_clocked_on(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        clocked(s),
+        unit_ok(s, u, t),
+        unit_turn(s, u),
+        t.hist.take(s.hist.len() as int) == s.hist,
+    ensures
+        clocked(t),
+{
+    lemma_grows(s, u, t);
+    lemma_clocked_step(s, u, t);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
@@ -276,15 +306,12 @@ proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     decreases k,
 {
     if k == 0 {
-        assert(run[0].hist.drop_last() =~= Seq::<Ev>::empty());
-        assert(clock_after(run[0].hist) == 0) by {
-            reveal_with_fuel(clock_after, 2);
-        }
+        lemma_clocked_start(h, cfg, run, units);
     } else {
         lemma_clocked_run(h, cfg, run, units, k - 1);
-        assert(unit_ok(run[k - 1], units[k - 1], run[k]));
-        lemma_grows(run[k - 1], units[k - 1], run[k]);
-        lemma_clocked_step(run[k - 1], units[k - 1], run[k]);
+        assert(unit_ok(run[k - 1], units[k - 1], run[k]) && unit_turn(run[k - 1], units[k - 1]));
+        assert(run[k - 1 + 1].hist.take(run[k - 1].hist.len() as int) == run[k - 1].hist);
+        lemma_clocked_on(run[k - 1], units[k - 1], run[k]);
     }
 }
 

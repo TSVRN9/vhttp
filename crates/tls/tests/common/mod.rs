@@ -534,15 +534,21 @@ fn vectors_intact() {
     assert_eq!(RSA_N.len(), 256);
 }
 
+/// A handshake's random bytes from 96 of them.
+pub fn tls_rand(b: &[u8; 96]) -> tls::codes::TlsRand {
+    let part = |i: usize| b[i..i + 32].try_into().unwrap();
+    tls::codes::TlsRand { hello: part(0), scalar: part(32), salt: part(64) }
+}
+
 /// `on_crypto_cv`'s events appended to `ev` (tests only: the glue reads the `CapVec` in place).
 pub fn on_crypto_vec(
     hs: &mut tls::server::ServerHandshake<'_>,
     level: tls::flight::Level,
     data: &[u8],
-    rand: &[u8; tls::codes::TLS_RAND_LEN],
+    rand: &[u8; 96],
     ev: &mut Vec<tls::flight::TlsEvent>,
 ) -> Result<(), u64> {
-    let (r, mut evs) = hs.on_crypto_cv_b(level, data, rand, vstd::prelude::Tracked::assume_new());
+    let (r, mut evs) = hs.on_crypto_cv_b(level, data, &tls_rand(rand), vstd::prelude::Tracked::assume_new());
     for i in 0..evs.len() {
         ev.push(evs.replace(i, tls::flight::TlsEvent::Complete));
     }

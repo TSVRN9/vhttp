@@ -63,7 +63,7 @@ impl<'a> TlsApi<'a> for TlsServer<'a> {
         &mut self,
         level: Level,
         data: &[u8],
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (Result<(), u64>, CapVec<TlsEvent>)) {
         hide(spec_on_crypto);
@@ -71,6 +71,7 @@ impl<'a> TlsApi<'a> for TlsServer<'a> {
         let ghost v = TlsApi::view(self);
         proof {
             self.hs.lemma_wf();
+            rand.lemma_parts();
             crate::send_bound::theorem_send_bound(v.cfg, v.tp, v.hs, level, data@, rand@);
             crate::send_bound::theorem_params_fit(v.cfg, v.tp, v.hs, level, data@, rand@);
             crate::send_bound::theorem_send_pot(v.cfg, v.tp, v.hs, level, data@, rand@);

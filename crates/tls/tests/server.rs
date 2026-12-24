@@ -84,7 +84,7 @@ fn send(e: &TlsEvent) -> Vec<u8> {
 /// The client Finished for a flight `evs`, where `t0` is the transcript up to the ClientHello.
 fn fin_for(evs: &[TlsEvent], t0: &[u8]) -> Vec<u8> {
     let client = match &evs[2] {
-        TlsEvent::Secrets { level: Level::Handshake, client, .. } => *client,
+        TlsEvent::Secrets { level: Level::Handshake, keys } => keys.client,
         other => panic!("not Secrets(Handshake): {other:?}"),
     };
     let th = sha256(&[t0, &send(&evs[1]), &send(&evs[3])].concat());
@@ -167,7 +167,7 @@ fn hrr_then_ch2() {
     let want = handshake_secrets(&z, &sha256(&[&t0[..], &send(&ev[1])].concat()));
     assert_eq!(
         ev[2],
-        TlsEvent::Secrets { level: Level::Handshake, client: want.client, server: want.server }
+        TlsEvent::Secrets { level: Level::Handshake, keys: Box::new(Traffic { client: want.client, server: want.server }) }
     );
     let fin = fin_for(&ev, &t0);
     assert_eq!(feed(&mut hs, Level::Handshake, &fin), (Ok(()), vec![TlsEvent::Complete]));

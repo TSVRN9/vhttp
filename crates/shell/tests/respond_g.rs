@@ -455,7 +455,7 @@ pub type Pkts = Vec<(PacketKind, Vec<Frame>)>;
 
 use h3::frame::{parse_frame_header, serialize_frame_header, FrameHeader};
 use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
-use shell::io::{Io, RAND_POOL};
+use shell::io::{Io, Pool};
 use shell::server::Server;
 use shell::theorem::{Addr, MAX_RECV};
 use shell::units_g::qsg_needs::ShippedUnits;
@@ -525,9 +525,9 @@ impl Io for MockIo {
         self.now += 1;
         self.now
     }
-    fn random(&mut self, out: &mut [u8; RAND_POOL], more: &mut [u8; RAND_POOL]) {
+    fn random(&mut self, out: &mut Pool, more: &mut Pool) {
         self.draws += 1;
-        for (i, x) in out.iter_mut().chain(more.iter_mut()).enumerate() {
+        for (i, x) in [&mut out.open[..], &mut out.sec, &mut more.open, &mut more.sec].into_iter().flatten().enumerate() {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
         }
     }
@@ -556,10 +556,9 @@ impl Rig {
     /// The server booted on these PEM bytes; `None` when the verified loader refuses them.
     fn with(cert: &[u8], key: &[u8]) -> Option<Rig> {
         let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
-        let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
         let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None };
-        let s = Server::boot(&args, &files, true, &mut io, cfg).ok()?;
+        let s = Server::boot(&args, cert, key, true, &mut io, cfg).ok()?;
         Some(Rig { s: Some(s), io })
     }
 
@@ -1187,11 +1186,11 @@ fn short(dcid: &[u8], n: usize) -> Vec<u8> {
 #[test]
 fn unknown_connection_gets_a_reset() {
     let mut r = Rig::new();
-    let mut pool = [0u8; RAND_POOL];
+    let mut pool = Pool::zero();
     r.io.draws = 0;
-    r.io.random(&mut pool, &mut [0u8; RAND_POOL]);
+    r.io.random(&mut pool, &mut Pool::zero());
     let cid = [0x77u8; 8];
-    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &pool[48..64]);
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &pool.sec[48..64]);
     let mac = ring::hmac::sign(&key, &cid);
     for (n, want) in [(22, 21), (43, 42), (44, 43), (1200, 43)] {
         let out = r.exchange(addr(9), vec![short(&cid, n)]);

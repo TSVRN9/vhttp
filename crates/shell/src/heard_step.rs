@@ -941,7 +941,7 @@ pub proof fn lemma_drew_tls(h: Seq<Ev>, u: Unit, at: (int, int), rnd: SpecRand)
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>|
         half_at(h, at.0, false, p) && #[trigger] drawn_pool(p2, p) && rnd == crate::io::rand_of(p2);
     let o = 3 * quic::conn::RAND_LEN as int;
-    assert forall|i: int| o <= i < o + tls::codes::TLS_RAND_LEN implies p2[i] == p[i] by {
+    assert forall|i: int| o <= i < p.len() implies p2[i] == p[i] by {
         assert(!in_ranges(i));
     }
     assert(crate::io::rand_of(p2).tls =~= crate::io::rand_of(p).tls);

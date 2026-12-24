@@ -220,14 +220,14 @@ fn complete(c: &ClientConnection, hs: &ServerHandshake) {
 fn secrets_match(calls: &[Vec<TlsEvent>], log: &Log) {
     let mut n = 0;
     for e in all(calls) {
-        if let TlsEvent::Secrets { level, client, server } = e {
+        if let TlsEvent::Secrets { level, keys } = e {
             let (c, s) = match level {
                 Level::Handshake => ("CLIENT_HANDSHAKE_TRAFFIC_SECRET", "SERVER_HANDSHAKE_TRAFFIC_SECRET"),
                 Level::OneRtt => ("CLIENT_TRAFFIC_SECRET_0", "SERVER_TRAFFIC_SECRET_0"),
                 Level::Initial => panic!("Secrets(Initial)"),
             };
-            assert_eq!(log.get(c), client.to_vec(), "{c}");
-            assert_eq!(log.get(s), server.to_vec(), "{s}");
+            assert_eq!(log.get(c), keys.client.to_vec(), "{c}");
+            assert_eq!(log.get(s), keys.server.to_vec(), "{s}");
             n += 1;
         }
     }
