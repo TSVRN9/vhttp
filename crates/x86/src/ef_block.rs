@@ -23,6 +23,7 @@ use crate::ef_end_rets::{rets_as, thm_rets};
 use crate::ef_life::{st_dead, st_live};
 #[cfg(verus_keep_ghost)]
 use crate::ef_rval::{args, rval_goes, rval_of, thm_rval_vals};
+use crate::ef_rval::shown;
 use crate::ef_rval::vals_rv;
 #[cfg(verus_keep_ghost)]
 use crate::ef_rv::done;
@@ -261,16 +262,25 @@ fn rv_vals<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>,
     let r = vals_rv(a, c, rd.copies_x(c, dt), rv, &vs, dt);
     proof { lemma_ext_trans(a0, a1, *a); }
     let cs = r?;
+    let ghost (a2, g1) = (*a, f1@);
+    proof {
+        lemma_ext_trans(a0, a1, a2);
+        crate::tv_cut::lemma_facts_ext(a1, a2, f1@);
+        assert forall|i: int| 0 <= i < vs@.len() implies cks_in(a2.ns@, (#[trigger] vs@[i]).cs@) by { crate::ef_val::lemma_cks_ext(a1, a2, arbitrary(), arbitrary(), vs@[i].cs@, arbitrary()); }
+    }
+    let f2 = shown(a, c, f1, rv, &vs, Ghost(dt));
     proof {
         lemma_st_in(a0, a1, *st);
-        crate::tv_cut::lemma_facts_ext(a1, *a, f1@);
-        assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] rval_goes(w, *bd, *rv, dt, a0.ns@, fs@, *st, a.ns@, f1@, cs@) by {
+        lemma_ext_trans(a1, a2, *a);
+        lemma_ext_trans(a0, a1, *a);
+        crate::ef_val::lemma_cks_ext(a2, *a, arbitrary(), arbitrary(), cs@, arbitrary());
+        assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] rval_goes(w, *bd, *rv, dt, a0.ns@, fs@, *st, a.ns@, f2@, cs@) by {
             let ds = args(*rv)->Some_0;
-            assert(opers_goes(w, *bd, ds, ds.len(), a0.ns@, fs@, *st, a1.ns@, f1@, vs@));
-            thm_rval_vals(w, *bd, *rv, dt, a0.ns@, fs@, *st, a1, f1@, vs@, *a, cs@);
+            assert(opers_goes(w, *bd, ds, ds.len(), a0.ns@, fs@, *st, a1.ns@, g1, vs@));
+            thm_rval_vals(w, *bd, *rv, dt, a0.ns@, fs@, *st, a1, g1, vs@, a2, cs@, *a, f2@);
         }
     }
-    Some((f1, cs))
+    Some((f2, cs))
 }
 
 fn rv_place<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, rv: &Rvalue, p: &Place, dt: Ty) -> (r: Option<(Vec<Fact>, Vec<Ck>)>)

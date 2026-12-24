@@ -326,7 +326,8 @@ pub fn stills(img: &Image, ss: &[Sym], us: &mut [Fun], at: &[usize], calls: &[Ve
             Instr::Xchg { a, .. } => !far(a),
             Instr::Syscall | Instr::RepMovs { .. } | Instr::RepStos { .. } | Instr::Atomic { .. } => false,
             Instr::Call { t: Target::Direct(t) } | Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } => (s.at <= *t && *t < s.at + s.size) || quiet(t),
-            Instr::Call { t: Target::Ind(_) } => ts[k].iter().all(|t| quiet(t) || (s.at..s.at + s.size).contains(t)),
+            // the words that it loads may be of data, too
+            Instr::Call { t: Target::Ind(_) } | Instr::Jmp { t: Target::Ind(_) } => ts[k].iter().all(|t| quiet(t) || (s.at..s.at + s.size).contains(t) || !ss.iter().any(|x| x.at == *t) && !rts.iter().any(|r| r.1 == *t)),
             _ => true,
         });
     }
@@ -602,8 +603,8 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     let s = SSt { frs, obs, log: vec![], mark };
     let mut stk0 = stk;
     if !tail { stk0.push(Slot { off: k, n: 8, t: ret }); }
+    if std::env::var("VARS").is_ok_and(|d| d == "all") || std::env::var("VARS").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == pc)) { for (x, y) in &t.to { if let Some(Node::Var(k)) = t.b.ns.get(*y) { eprintln!("  VAR {pc:x} v{k} = {}", if *x < h.a.ns.len() { show(&h.a, *x, 12) } else { "?".into() }); } } }
     let c0 = Stop { f: h.f, a: std::mem::replace(&mut t.b, Arena { ns: vec![] }), facts, m: MS { g, fl, stk: stk0, pc: m.pc, log, x: vec![], hs: m.hs.clone() }, st: s, nv, cans };
-    if std::env::var("VARS").is_ok_and(|d| d == "all") || std::env::var("VARS").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == pc)) { for (x, y) in &t.to { if let Node::Var(k) = t.b.ns[*y] { eprintln!("  VAR {pc:x} v{k} = {}", show(&h.a, *x, 12)); } } }
     after_leaf(r, k, tail, c0, d1, c.k)
 }
 

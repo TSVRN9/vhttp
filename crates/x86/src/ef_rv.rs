@@ -539,6 +539,52 @@ pub fn checked_rv(a: &mut Arena, c: &Dump, op: &BinOp, x: &SV, y: &SV, dt: Ty) -
     Some(z)
 }
 
+/// An unchecked operator with a result did not overflow.
+proof fn lemma_no_over(m: MirCrate, mem: Mem, op: BinOp, x: EV, y: EV, dt: Ty, it: CTy, cop: COp, s: u64, t: u64, o: u64, f: u64)
+    requires
+        op is AddUnchecked && cop is Add || op is SubUnchecked && cop is Sub || op is MulUnchecked && cop is Mul, prim(m, x.ty) == Some(it), num_ok(int_val(x.bs), s), num_ok(int_val(y.bs), t),
+        over_is(cop, it, s, t, o, f), rbin(m, mem, op, x, y, dt) is Ok,
+    ensures f == 0,
+{
+    hide(int_val);
+    hide(in_range);
+    hide(ival);
+}
+
+/// **No overflow**: the flag of an unchecked `+`, `-` or `*` is 0, for with an overflow MIR has no run.
+pub fn no_over(a: &mut Arena, c: &Dump, op: &BinOp, x: &SV, y: &SV, Ghost(dt): Ghost<Ty>) -> (r: Vec<Fact>)
+    requires old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, x.cs@), cks_in(old(a).ns@, y.cs@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@),
+        forall|v: Vw, q: Rho, mem: Mem, u: EV, w: EV| #[trigger] sv_ok(v, old(a).ns@, q, *x, u) && #[trigger] sv_ok(v, old(a).ns@, q, *y, w) && (#[trigger] rbin(*c.m, mem, *op, u, w, dt)) is Ok
+            ==> facts_ok(final(a).ns@, q, r@),
+{
+    hide(cks_ok);
+    hide(cks_in);
+    hide(rbin);
+    hide(int_val);
+    hide(over_is);
+    hide(num_ok);
+    let ghost a0 = *a;
+    let mut r: Vec<Fact> = Vec::new();
+    let cop = match op { BinOp::AddUnchecked => COp::Add, BinOp::SubUnchecked => COp::Sub, BinOp::MulUnchecked => COp::Mul, _ => { proof { lemma_ext_refl(a0); } return r } };
+    let it = match x_prim(c, x.ty) { Some(i) => i, None => { proof { lemma_ext_refl(a0); } return r } };
+    let (s, t) = match two(a, x, y) { Some(p) => p, None => return r };
+    let ghost a1 = *a;
+    let (o, f) = match over_term(a, &cop, &it, s, t) { Some(p) => p, None => { proof { lemma_ext_trans(a0, a1, *a); } return r } };
+    proof { lemma_ext_trans(a0, a1, *a); }
+    r.push(Fact { t: f, v: 0 });
+    proof {
+        assert forall|v: Vw, q: Rho, mem: Mem, u: EV, w: EV| #[trigger] sv_ok(v, a0.ns@, q, *x, u) && #[trigger] sv_ok(v, a0.ns@, q, *y, w) && (#[trigger] rbin(*c.m, mem, *op, u, w, dt)) is Ok
+            implies facts_ok(a.ns@, q, r@) by {
+            let (vo, vf) = (val(a.ns@, q, o), val(a.ns@, q, f));
+            assert(over_is(cop, it, val(a1.ns@, q, s), val(a1.ns@, q, t), vo, vf));
+            lemma_no_over(*c.m, mem, *op, u, w, dt, it, cop, val(a1.ns@, q, s), val(a1.ns@, q, t), vo, vf);
+        }
+    }
+    r
+}
+
 // ---- unary operators ----
 
 proof fn lemma_runary(m: MirCrate, neg: bool, x: EV, dt: Ty, it: CTy, s: u64, o: u64)

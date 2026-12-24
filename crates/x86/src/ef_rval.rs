@@ -31,6 +31,8 @@ use ctmir::sem_eff_ty::{arr_len, elem, szal};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::Cx as Dump;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mt::lemma_ext_refl;
 use vstd::prelude::*;
 
 verus! {
@@ -291,13 +293,44 @@ proof fn lemma_oper_was(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, d: Op
     }
 }
 
+/// What a value of the rvalue shows of its operands (`ef_rv::no_over`).
+pub open spec fn shows(m: MirCrate, rv: Rvalue, dt: Ty, n1: Seq<Node>, svs: Seq<SV>, n2: Seq<Node>, fs: Seq<Fact>, more: Seq<Fact>) -> bool {
+    forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, n1, q, svs, xs) && (#[trigger] rval_of(m, e, mem, rv, xs, dt)) is Ok && facts_ok(n2, q, fs) ==> facts_ok(n2, q, more)
+}
+
+/// `fs` with what a value of the rvalue shows.
+pub fn shown(a: &mut Arena, c: &Dump, fs: Vec<Fact>, rv: &Rvalue, vs: &Vec<SV>, Ghost(dt): Ghost<Ty>) -> (r: Vec<Fact>)
+    requires old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), args(*rv) matches Some(ds) && vs@.len() == ds.len(), forall|i: int| 0 <= i < vs@.len() ==> cks_in(old(a).ns@, (#[trigger] vs@[i]).cs@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), shows(*c.m, *rv, dt, old(a).ns@, vs@, final(a).ns@, fs@, r@),
+{
+    hide(cks_ok);
+    hide(rbin);
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(a0); }
+    if let Rvalue::BinaryOp(op, _, _) = rv {
+        proof { assert(cks_in(a0.ns@, vs@[0].cs@) && cks_in(a0.ns@, vs@[1].cs@)); }
+        let more = no_over(a, c, op, &vs[0], &vs[1], Ghost(dt));
+        proof { crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
+        let r = crate::tv_was::with_facts(a, fs, &more);
+        proof {
+            assert forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, a0.ns@, q, vs@, xs) && (#[trigger] rval_of(*c.m, e, mem, *rv, xs, dt)) is Ok && facts_ok(a.ns@, q, fs@) implies facts_ok(a.ns@, q, r@) by {
+                assert(sv_ok(v, a0.ns@, q, vs@[0], xs[0]) && sv_ok(v, a0.ns@, q, vs@[1], xs[1]));
+                assert(rbin(*c.m, mem, *op, xs[0], xs[1], dt) is Ok);
+            }
+        }
+        return r;
+    }
+    fs
+}
+
 /// **An rvalue of operands**: what `vals_rv` gives for the values that they have.
-pub proof fn thm_rval_vals(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, svs: Seq<SV>, a2: Arena, cs: Seq<Ck>)
+pub proof fn thm_rval_vals(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, svs: Seq<SV>, a2: Arena, cs: Seq<Ck>, a3: Arena, f2: Seq<Fact>)
     requires
-        args(rv) matches Some(ds) && opers_goes(w, bd, ds, ds.len(), n0, f0, st, a1.ns@, f1, svs), ext(a1, a2), st_in(a1.ns@, st), facts_in(a1.ns@, f1),
-        rv matches Rvalue::Cast(_, _, to) ==> to == dt,
+        args(rv) matches Some(ds) && opers_goes(w, bd, ds, ds.len(), n0, f0, st, a1.ns@, f1, svs), ext(a1, a2), ext(a2, a3), st_in(a1.ns@, st), facts_in(a1.ns@, f1),
+        cks_in(a2.ns@, cs), svs_in(a1.ns@, svs), rv matches Rvalue::Cast(_, _, to) ==> to == dt,
         forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, a1.ns@, q, svs, xs) && read_ok(w.m, rv, xs) && looks(v, mem, rv) ==> done(#[trigger] rval_of(w.m, e, mem, rv, xs, dt), v, a2.ns@, q, cs),
-    ensures rval_goes(w, bd, rv, dt, n0, f0, st, a2.ns@, f1, cs),
+        shows(w.m, rv, dt, a2.ns@, svs, a3.ns@, f1, f2),
+    ensures rval_goes(w, bd, rv, dt, n0, f0, st, a3.ns@, f2, cs),
 {
     hide(mir_ok);
     hide(rval);
@@ -306,9 +339,11 @@ pub proof fn thm_rval_vals(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>,
     hide(opers);
     reveal(opers_goes);
     reveal(rval_goes);
-    let (n1, n2, ds) = (a1.ns@, a2.ns@, args(rv)->Some_0);
-    crate::tv_cut::lemma_facts_ext(a1, a2, f1);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n2, f1, st, cs, b, v, p, ch1, o) by {
+    let (n1, n2, n3, ds) = (a1.ns@, a2.ns@, a3.ns@, args(rv)->Some_0);
+    lemma_ext_trans(a1, a2, a3);
+    crate::tv_cut::lemma_facts_ext(a1, a3, f1);
+    lemma_svs_ext(a1, a2, svs);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) implies exists|ch1: Ch, o: Result<Seq<AB>, Er>| #[trigger] rval_at(w, bd, rv, dt, n3, f2, st, cs, b, v, p, ch1, o) by {
         let (ch1, u) = choose|ch1: Ch, u: Result<Seq<EV>, Er>| #[trigger] opers_at(w, bd, ds, ds.len(), n1, f1, st, svs, b, v, p, ch1, u);
         let (mem, fr, e1) = (p.c.mem, p.c.stk.last(), spot(w.fx, ch1, nums_of(ch1)));
         let o = match u { Ok(xs) => rval_of(w.m, e1, mem, rv, xs, dt), Err(r) => Err(r) };
@@ -322,9 +357,14 @@ pub proof fn thm_rval_vals(w: Side, bd: Body, rv: Rvalue, dt: Ty, n0: Seq<Node>,
             lemma_was_read(w.m, e1, bd, mem, fr, rv, xs);
             crate::ef_path::lemma_whole_sized(n1, st, b, v, Pt { ch: ch1, ..p });
             assert(done(rval_of(w.m, e1, mem, rv, xs, dt), v, n2, b.q, cs));
-            lemma_mir_ext(a1, a2, st, b, v, Pt { ch: ch1, ..p });
+            lemma_mir_ext(a1, a3, st, b, v, Pt { ch: ch1, ..p });
+            if let Ok(bs) = o {
+                assert(facts_ok(n3, b.q, f1));
+                assert(facts_ok(n3, b.q, f2));
+                lemma_cks_ext(a2, a3, v, b.q, cs, bs);
+            }
         }
-        assert(rval_at(w, bd, rv, dt, n2, f1, st, cs, b, v, p, ch1, o));
+        assert(rval_at(w, bd, rv, dt, n3, f2, st, cs, b, v, p, ch1, o));
     }
 }
 
