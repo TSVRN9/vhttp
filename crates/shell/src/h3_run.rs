@@ -589,7 +589,6 @@ proof fn lemma_unit_logged(old: SpecServer, u: Unit, new: SpecServer)
     ensures
         slots_logged(new),
 {
-    hide(unit_ok);
     reveal(slots_logged);
     assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies streams_took_log(new.slots[c].q.h3s.conn, new.slots[c].q.log) by {
         if old.slots.contains_key(c) {
@@ -763,42 +762,43 @@ proof fn lemma_still_at(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Se
     }
 }
 
+/// Slot `c`, there before and after a step.
+pub open spec fn conn_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    old.slots.contains_key(c) ==> went_on(old.slots[c].q, new.slots[c].q) && held(old.slots[c].q) && (u is Transmit || u is Observe
+        ==> stood_still(old.slots[c].q, new.slots[c].q))
+}
+
 /// What a step of the run says of the connections, for the lives.
 #[verifier::opaque]
 pub open spec fn conns_on(old: SpecServer, u: Unit, new: SpecServer) -> bool {
-    &&& unit_ok(old, u, new)
-    &&& slots_held(old) && slots_held(new)
-    &&& forall|c: ConnId| #[trigger] conn_on(old, new, c)
+    forall|c: ConnId| #[trigger] new.slots.contains_key(c) ==> held(new.slots[c].q) && conn_on(old, u, new, c)
 }
 
-pub open spec fn conn_on(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
-    new.slots.contains_key(c) && old.slots.contains_key(c) ==> crate::reads::reads_kept(old.slots[c].q, new.slots[c].q) && quictls::talked::spoke_on(
-        old.slots[c].q.h3s,
-        new.slots[c].q.h3s,
-    )
-}
-
-/// ... of slot `c`'s.
-#[verifier::spinoff_prover]
 proof fn lemma_conns_at(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         conns_on(old, u, new),
         new.slots.contains_key(c),
     ensures
-        unit_ok(old, u, new),
-        quic::h3_server_api::h3s_held_ok(new.slots[c].q.h3s),
-        old.slots.contains_key(c) ==> quic::h3_server_api::h3s_held_ok(old.slots[c].q.h3s),
-        conn_on(old, new, c),
+        held(new.slots[c].q),
+        conn_on(old, u, new, c),
 {
-    hide(unit_ok);
-    hide(conn_on);
-    hide(slots_held);
-    hide(quic::h3_server_api::h3s_held_ok);
     reveal(conns_on);
-    crate::reads::lemma_held_at(new, c);
-    if old.slots.contains_key(c) {
-        crate::reads::lemma_held_at(old, c);
-    }
+}
+
+/// A step of the run.
+#[verifier::opaque]
+pub open spec fn stepped(old: SpecServer, u: Unit, new: SpecServer) -> bool {
+    unit_ok(old, u, new)
+}
+
+/// The lives `w` before the unit and `w2` after it.
+#[verifier::opaque]
+pub open spec fn worlds_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World) -> bool {
+    &&& world_ok(old, w)
+    &&& world_ok(new, w2)
+    &&& carried(w, w2)
+    &&& heard_ok(new, w2)
+    &&& w2 == acts_next(old, u, new, w)
 }
 
 /// The acts of life `j` before the unit from `w`: none, if the unit began it.
@@ -821,8 +821,6 @@ proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
                 + said_acts(new.slots[c].q, b)
         }),
 {
-    hide(world_ok);
-    hide(said_acts);
     let m = moved_next(old, u, new, w);
     reveal(acts_next);
     if !(u is Transmit || u is Observe) {
@@ -843,86 +841,98 @@ proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
     }
 }
 
-/// Life `j` over a unit: its acts, `b`, that read and answered nothing, then what HTTP/3 of its connection did.
+/// Life `j` over a unit: `b`, that read and answered nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_life_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int) -> (b: Seq<Act>)
     requires
-        unit_ok(old, u, new),
-        world_ok(old, w),
-        w2 == acts_next(old, u, new, w),
-        world_ok(new, w2),
+        stepped(old, u, new),
+        worlds_on(old, u, new, w, w2),
         0 <= j < w2.ls.len(),
         reads_well(old.hist, acts_before(w, j)),
     ensures
+        b == moved_next(old, u, new, w).ls[j].acts,
         unsaid(acts_before(w, j), b),
         reads_well(new.hist, b),
-        u is Transmit || u is Observe || !led(w2, j) ==> w2.ls[j].acts == b,
-        !(u is Transmit || u is Observe) ==> forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j ==> w2.ls[j].acts == b + said_acts(
-            new.slots[c].q,
-            b,
-        ),
 {
-    hide(unit_ok);
-    hide(world_ok);
-    hide(unsaid);
-    hide(said_acts);
-    hide(said_on);
+    reveal(stepped);
+    reveal(worlds_on);
     let m = moved_next(old, u, new, w);
     lemma_moved(old, u, new, w);
     lemma_moved_unsaid(old, u, new, w);
-    let b = m.ls[j].acts;
     assert(unsaid(acts_before(w, j), m.ls[j].acts));
-    lemma_well_more(old.hist, new.hist, acts_before(w, j), b);
-    lemma_life_said(old, u, new, w, w2, j);
-    b
+    lemma_well_more(old.hist, new.hist, acts_before(w, j), m.ls[j].acts);
+    m.ls[j].acts
+}
+
+/// What any step of a connection, `p` to `q`, says for its life.
+#[verifier::opaque]
+pub open spec fn went_on(p: SpecQuicServer, q: SpecQuicServer) -> bool {
+    &&& took_logged(p, q)
+    &&& crate::reads::reads_kept(p, q)
+    &&& quictls::talked::spoke_on(p.h3s, q.h3s)
+}
+
+/// What a transmit or an event of the shell's own says.
+#[verifier::opaque]
+pub open spec fn stood_still(p: SpecQuicServer, q: SpecQuicServer) -> bool {
+    &&& conn_rx_run(p.h3s.conn, q.h3s.conn, Seq::empty())
+    &&& conn_read_still(p.h3s.conn, q.h3s.conn)
+    &&& q.h3s.emitted == p.h3s.emitted
+}
+
+#[verifier::opaque]
+pub open spec fn held(q: SpecQuicServer) -> bool {
+    quic::h3_server_api::h3s_held_ok(q.h3s)
+}
+
+/// The reads of `q`'s next unit go on from the acts `b`.
+#[verifier::opaque]
+pub open spec fn goes_from(b: Seq<Act>, q: SpecQuicServer) -> bool {
+    q.h3s.conn.v_phase_spec() is Open ==> forall|id: u64| #[trigger] reads_from(b, q, id)
 }
 
 /// After a transmit or an event of the shell's own.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_still(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>, b: Seq<Act>)
+proof fn lemma_slot_still(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>)
     requires
-        conns_on(old, u, new),
-        u is Transmit || u is Observe,
-        new.slots.contains_key(c),
-        h3_at(a, old.slots[c].q),
+        stood_still(p, q),
+        held(p),
+        held(q),
+        h3_at(a, p),
         unsaid(a, b),
     ensures
-        h3_at(b, new.slots[c].q),
+        h3_at(b, q),
 {
-    hide(unit_ok);
-    hide(quictls::talked::spoke_on);
-    hide(crate::reads::reads_kept);
-    hide(quic::h3_server_api::h3s_held_ok);
-    hide(unsaid);
-    lemma_conns_at(old, u, new, c);
-    lemma_h3_still(old, u, new, c);
-    lemma_still_at(old.slots[c].q, new.slots[c].q, a, b);
+    reveal(stood_still);
+    reveal(held);
+    lemma_still_at(p, q, a, b);
 }
 
-/// Where the connection of slot `c`, that was there, reads on from.
+/// A connection that is open after a step was before it.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_from(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>, b: Seq<Act>)
+proof fn lemma_open_before(p: SpecQuicServer, q: SpecQuicServer)
     requires
-        conns_on(old, u, new),
-        new.slots.contains_key(c),
-        old.slots.contains_key(c),
-        h3_at(a, old.slots[c].q),
+        took_logged(p, q),
+    ensures
+        q.h3s.conn.v_phase_spec() is Open ==> p.h3s.conn.v_phase_spec() is Open,
+{
+    reveal(took_logged);
+    reveal(conn_rx_run);
+}
+
+/// Where a connection that was there reads on from.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_from(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>)
+    requires
+        went_on(p, q),
+        h3_at(a, p),
         unsaid(a, b),
     ensures
-        new.slots[c].q.h3s.conn.v_phase_spec() is Open ==> forall|id: u64| #[trigger] reads_from(b, new.slots[c].q, id),
+        goes_from(b, q),
 {
-    hide(unit_ok);
-    hide(quictls::talked::spoke_on);
-    hide(crate::reads::reads_kept);
-    hide(quic::h3_server_api::h3s_held_ok);
-    hide(unsaid);
-    lemma_conns_at(old, u, new, c);
-    let (p, q) = (old.slots[c].q, new.slots[c].q);
-    assert(q.h3s.conn.v_phase_spec() is Open ==> p.h3s.conn.v_phase_spec() is Open) by {
-        lemma_slot_logged(old, u, new, c);
-        reveal(took_logged);
-        reveal(conn_rx_run);
-    }
+    reveal(went_on);
+    reveal(goes_from);
+    lemma_open_before(p, q);
     lemma_from_old(p, q, a, b);
 }
 
@@ -934,70 +944,112 @@ proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, q: S
         l.acts == b + said_acts(q, b),
         reads_well(h, b),
         streams_took_log(q.h3s.conn, q.log),
-        quic::h3_server_api::h3s_held_ok(q.h3s),
-        q.h3s.conn.v_phase_spec() is Open ==> forall|id: u64| #[trigger] reads_from(b, q, id),
+        held(q),
+        goes_from(b, q),
     ensures
         h3_at(l.acts, q),
         reads_well(h, l.acts),
 {
-    hide(quic::h3_server_api::h3s_held_ok);
+    reveal(held);
+    reveal(goes_from);
     lemma_said_at(q, b);
     lemma_told_less(h, cfg.chains, l, b, q);
     lemma_said_well(h, cfg.chains, Life { acts: b, ..l }, q);
+}
+
+/// Slot `c` leads the life it did, or a new one, whose acts before the unit are what HTTP/3 of its connection had read.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_before(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        h3_told(old, w),
+        worlds_on(old, u, new, w, w2),
+        w2.who.contains_key(c),
+    ensures
+        new.slots.contains_key(c),
+        0 <= w2.who[c] < w2.ls.len(),
+        reads_well(old.hist, acts_before(w, w2.who[c])),
+        if old.slots.contains_key(c) { h3_at(acts_before(w, w2.who[c]), old.slots[c].q) } else { acts_before(w, w2.who[c]) == Seq::<Act>::empty() },
+{
+    reveal(worlds_on);
+    lemma_who_in(new, w2, c);
+    lemma_who_in(old, w, c);
+    lemma_who_on(w, w2, c);
+    lemma_before_well(old, w, w2.who[c]);
+    reveal(h3_told);
+}
+
+/// The life of slot `c` after the unit, whose own acts were `b`.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_after(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
+    requires
+        worlds_on(old, u, new, w, w2),
+        w2.who.contains_key(c),
+        0 <= w2.who[c] < w2.ls.len(),
+        b == moved_next(old, u, new, w).ls[w2.who[c]].acts,
+    ensures
+        w2.ls[w2.who[c]].acts == if u is Transmit || u is Observe { b } else { b + said_acts(new.slots[c].q, b) },
+        slot_told(new.hist, new.cfg, w2.ls[w2.who[c]], new.slots[c].q),
+{
+    reveal(worlds_on);
+    lemma_life_said(old, u, new, w, w2, w2.who[c]);
+    reveal(heard_ok);
+}
+
+/// The streams of slot `c` in a server whose connections' all took their logs.
+proof fn lemma_logged_at(s: SpecServer, c: ConnId)
+    requires
+        slots_logged(s),
+        s.slots.contains_key(c),
+    ensures
+        streams_took_log(s.slots[c].q.h3s.conn, s.slots[c].q.log),
+{
+    reveal(slots_logged);
+}
+
+/// A transmit or an event of the shell's own makes no connection.
+proof fn lemma_still_there(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        stepped(old, u, new),
+        u is Transmit || u is Observe,
+        new.slots.contains_key(c),
+    ensures
+        old.slots.contains_key(c),
+{
+    reveal(stepped);
+    lemma_h3_still(old, u, new, c);
 }
 
 /// One unit, on the life of slot `c`.
 #[verifier::spinoff_prover]
 proof fn lemma_h3_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
+        stepped(old, u, new),
         conns_on(old, u, new),
+        worlds_on(old, u, new, w, w2),
         h3_told(old, w),
         slots_logged(new),
-        world_ok(old, w),
-        world_ok(new, w2),
-        carried(w, w2),
-        heard_ok(new, w2),
-        w2 == acts_next(old, u, new, w),
         w2.who.contains_key(c),
     ensures
         h3_at(w2.ls[w2.who[c]].acts, new.slots[c].q),
         reads_well(new.hist, w2.ls[w2.who[c]].acts),
 {
-    hide(unit_ok);
-    hide(quictls::talked::spoke_on);
-    hide(crate::reads::reads_kept);
-    hide(quic::h3_server_api::h3s_held_ok);
-    hide(ticks_ok);
-    hide(owns);
-    hide(slot_told);
-    hide(unsaid);
-    hide(world_ok);
-    hide(carried);
-    hide(conn_on);
-    let j = w2.who[c];
-    lemma_who_in(new, w2, c);
-    lemma_who_in(old, w, c);
-    lemma_who_on(w, w2, c);
+    lemma_slot_before(old, u, new, w, w2, c);
     lemma_conns_at(old, u, new, c);
-    let q = new.slots[c].q;
+    let (j, q) = (w2.who[c], new.slots[c].q);
     let a = acts_before(w, j);
-    lemma_before_well(old, w, j);
     let b = lemma_life_moved(old, u, new, w, w2, j);
-    let had = w.who.contains_key(c);
-    if had {
-        assert(h3_at(a, old.slots[c].q)) by { reveal(h3_told) }
-    }
+    lemma_slot_after(old, u, new, w, w2, c, b);
     if u is Transmit || u is Observe {
-        assert(old.slots.contains_key(c)) by { lemma_h3_still(old, u, new, c) }
-        lemma_slot_still(old, u, new, c, a, b);
+        lemma_still_there(old, u, new, c);
+        lemma_slot_still(old.slots[c].q, q, a, b);
     } else {
-        if had {
-            lemma_slot_from(old, u, new, c, a, b);
+        if old.slots.contains_key(c) {
+            lemma_slot_from(old.slots[c].q, q, a, b);
         } else {
             lemma_from_new(q, b);
+            reveal(goes_from);
         }
-        assert(slot_told(new.hist, new.cfg, w2.ls[j], q)) by { reveal(heard_ok) }
-        assert(streams_took_log(q.h3s.conn, q.log)) by { reveal(slots_logged) }
+        lemma_logged_at(new, c);
         lemma_slot_said(new.hist, new.cfg, w2.ls[j], b, q);
     }
 }
@@ -1097,41 +1149,35 @@ proof fn lemma_h3_still(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 #[verifier::spinoff_prover]
 proof fn lemma_h3_unled(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
-        unit_ok(old, u, new),
+        stepped(old, u, new),
+        worlds_on(old, u, new, w, w2),
         h3_told(old, w),
-        world_ok(old, w),
-        world_ok(new, w2),
-        w2 == acts_next(old, u, new, w),
         0 <= j < w2.ls.len(),
         !led(w2, j),
     ensures
         reads_well(new.hist, w2.ls[j].acts),
 {
-    hide(unit_ok);
-    hide(world_ok);
     lemma_before_well(old, w, j);
     let b = lemma_life_moved(old, u, new, w, w2, j);
+    assert(w2.ls[j].acts == b) by {
+        reveal(worlds_on);
+        lemma_life_said(old, u, new, w, w2, j);
+    }
 }
 
 /// One unit.
 #[verifier::spinoff_prover]
 proof fn lemma_h3_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
+        stepped(old, u, new),
         conns_on(old, u, new),
+        worlds_on(old, u, new, w, w2),
         h3_told(old, w),
-        world_ok(old, w),
-        world_ok(new, w2),
-        carried(w, w2),
-        heard_ok(new, w2),
-        w2 == acts_next(old, u, new, w),
     ensures
         h3_told(new, w2),
 {
-    hide(unit_ok);
-    hide(world_ok);
-    hide(carried);
-    assert(unit_ok(old, u, new)) by { reveal(conns_on) }
     assert(slots_logged(new)) by {
+        reveal(stepped);
         reveal(h3_told);
         lemma_unit_logged(old, u, new);
     }
@@ -1149,27 +1195,63 @@ proof fn lemma_h3_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
     reveal(h3_told);
 }
 
-/// What a run's step says of the connections.
+/// What a run's step says of slot `c`.
 #[verifier::spinoff_prover]
-proof fn lemma_conns_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+proof fn lemma_conn_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        slots_said(run[k]),
-        units[k] is Transmit || logs_same(run[k], run[k + 1]),
+        forall|c: ConnId| #[trigger] run[k + 1].slots.contains_key(c) && run[k].slots.contains_key(c) ==> quictls::talked::spoke_on(
+            run[k].slots[c].q.h3s,
+            run[k + 1].slots[c].q.h3s,
+        ),
+        run[k + 1].slots.contains_key(c),
     ensures
-        conns_on(run[k], units[k], run[k + 1]),
+        held(run[k + 1].slots[c].q),
+        conn_on(run[k], units[k], run[k + 1], c),
 {
-    lemma_said_next(h, cfg, run, units, k);
-    assert(unit_ok(run[k], units[k], run[k + 1]));
-    assert(slots_held(run[k]) && slots_held(run[k + 1])) by { reveal(requests_ok) }
-    assert forall|c: ConnId| #[trigger] conn_on(run[k], run[k + 1], c) by {
-        reveal(crate::reads::reads_ok);
-        assert(crate::reads::conn_reads(run, units, c));
-        let gs = choose|gs: Seq<Seq<SpecFrame>>| #[trigger] crate::reads::reads_with(run, units, c, gs);
-        assert(crate::reads::slot_keeps(run, c, k));
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    assert(unit_ok(old, u, new));
+    assert(slots_held(old) && slots_held(new)) by { reveal(requests_ok) }
+    crate::reads::lemma_held_at(new, c);
+    reveal(held);
+    if old.slots.contains_key(c) {
+        crate::reads::lemma_held_at(old, c);
+        lemma_slot_logged(old, u, new, c);
+        assert(crate::reads::reads_kept(old.slots[c].q, new.slots[c].q)) by {
+            reveal(crate::reads::reads_ok);
+            assert(crate::reads::conn_reads(run, units, c));
+            let gs = choose|gs: Seq<Seq<SpecFrame>>| #[trigger] crate::reads::reads_with(run, units, c, gs);
+            assert(crate::reads::slot_keeps(run, c, k));
+        }
+        reveal(went_on);
+        if u is Transmit || u is Observe {
+            lemma_h3_still(old, u, new, c);
+            reveal(stood_still);
+        }
     }
+}
+
+/// What `lemma_h3_unit` takes of a run's step.
+#[verifier::spinoff_prover]
+proof fn lemma_step_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        stepped(run[i], units[i], run[i + 1]),
+        conns_on(run[i], units[i], run[i + 1]),
+        worlds_on(run[i], units[i], run[i + 1], led_of(run, units, i).0, acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0)),
+{
+    lemma_led_told(h, cfg, run, units, i);
+    lemma_said_next(h, cfg, run, units, i);
+    reveal(stepped);
+    reveal(worlds_on);
+    reveal(sends_told);
     reveal(conns_on);
+    assert forall|c: ConnId| #[trigger] run[i + 1].slots.contains_key(c) implies held(run[i + 1].slots[c].q) && conn_on(run[i], units[i], run[i + 1], c) by {
+        lemma_conn_on(h, cfg, run, units, i, c);
+    }
 }
 
 /// `h3_told` of lives with the same acts.
@@ -1196,19 +1278,11 @@ proof fn lemma_h3_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     ensures
         h3_told(run[i + 1], led_of(run, units, i + 1).0),
 {
-    hide(server_ok_run);
-    hide(unit_ok);
-    hide(sends_told);
-    hide(world_ok);
-    hide(carried);
-    hide(slots_said);
-    hide(logs_same);
-    lemma_led_told(h, cfg, run, units, i);
-    lemma_conns_on(h, cfg, run, units, i);
+    lemma_step_facts(h, cfg, run, units, i);
     let w = led_of(run, units, i).0;
     let w2 = acts_next(run[i], units[i], run[i + 1], w);
-    assert(world_ok(run[i + 1], w2) && heard_ok(run[i + 1], w2)) by { reveal(sends_told) }
     lemma_h3_unit(run[i], units[i], run[i + 1], w, w2);
+    reveal(worlds_on);
     reveal(led_next);
     lemma_h3_filled(run[i + 1], w2, led_of(run, units, i + 1).0);
 }
@@ -1223,7 +1297,6 @@ pub proof fn lemma_h3_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         h3_told(run[k], led_of(run, units, k).0),
     decreases k,
 {
-    hide(server_ok_run);
     if k == 0 {
         assert(first_view(run[0])) by { reveal(server_ok_run) }
         reveal(h3_told);
@@ -1300,6 +1373,49 @@ pub proof fn lemma_seen_of(s: SpecServer, w: World, c: ConnId, id: u64)
     let m = rfc_received(chunks_in(fs, id));
     let n = h3s_read(q.h3s, id).0;
     assert(rfc_prefix(m, rfc_contiguous(m)).take(n as int) =~= rfc_prefix(m, n));
+}
+
+/// `h3_seen` of the acts is HTTP/3's state: at every view of a run, for every connection that is open and every stream, of the life
+/// that the fold gives the connection. What it says of a stream is by equality, so an act too few is refused as one too many is.
+#[verifier::spinoff_prover]
+pub proof fn lemma_seen_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, id: u64)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            &&& w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len()
+            &&& seen_of(run[k].hist, w.ls[w.who[c]], w.ls[w.who[c]].acts, run[k].slots[c].q, id)
+        }),
+{
+    let w = led_of(run, units, k).0;
+    lemma_h3_upto(h, cfg, run, units, k);
+    lemma_wrote_upto(h, cfg, run, units, k);
+    assert(world_ok(run[k], w) && heard_ok(run[k], w)) by {
+        reveal(led_at);
+        reveal(sends_told);
+    }
+    lemma_who_in(run[k], w, c);
+    assert(slots_held(run[k])) by { reveal(requests_ok) }
+    lemma_seen_of(run[k], w, c, id);
+}
+
+/// Every read of every life of a run is one that the packets before it allow (`read_ok`), and each request is answered once.
+#[verifier::spinoff_prover]
+pub proof fn lemma_reads_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        reads_well(run[units.len() as int].hist, ls[j].acts),
+{
+    lemma_h3_upto(h, cfg, run, units, units.len() as int);
+    reveal(h3_told);
+    reveal(lives_are);
 }
 
 } // verus!
