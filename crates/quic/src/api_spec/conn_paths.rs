@@ -132,6 +132,11 @@ pub open spec fn conn_accept_tp(r: Option<SpecConn>, dcid: Seq<u8>, tp: Transpor
     }
 }
 
+/// An accepted connection has processed no packet yet: its first datagram's come next.
+pub open spec fn conn_accept_rx(r: Option<SpecConn>) -> bool {
+    r matches Some(c) ==> c.rx_log.len() == 0
+}
+
 /// An accepted connection holds its first path only, to which nothing has happened yet: its first datagram is
 /// `on_datagram`'s to count.
 pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {

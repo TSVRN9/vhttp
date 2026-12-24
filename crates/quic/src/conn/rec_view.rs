@@ -56,7 +56,7 @@ pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
 }
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
-/// (`api::recovery::rec_weight`), and the burst gate live (`burst_live`).
+/// (`api::recovery::rec_weight`), and the burst gate live (`burst_live`); it takes no packet number (RFC 9000 §12.3).
 #[verifier::opaque]
 pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_measure(new) <= v_rec_measure(old)
@@ -64,6 +64,8 @@ pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& (new.rs is Some) == (old.rs is Some)
     // RFC 9002: loss recovery's history goes on, and no packet is sent.
     &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
+    // T4: nor does a space take a packet number.
+    &&& new.v_tx_pns_same(old)
 }
 
 /// The recovery is where its history led, and every step of that history is one RFC 9002 allows (`api_spec::ld_run`): the
@@ -201,11 +203,11 @@ pub(super) proof fn lemma_conn_ld_ok(c: Connection)
     assert(s.la =~= seq![v.spaces.sent_i.largest_acked, v.spaces.sent_h.largest_acked, v.spaces.sent_1.largest_acked]);
 }
 
-/// `rs_kept` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the
+/// `rs_left` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the
 /// relation stays opaque to quictls.
 pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
     requires
-        Connection::rs_kept(o, c),
+        Connection::rs_left(o, c),
     ensures
         #[trigger] conn_rec_kept(o.view_spec(), c.view_spec()),
 {
@@ -214,6 +216,8 @@ pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
     super::bridge::lemma_bridge_live();
     assert(o.view_spec().v_phase_spec() == o.phase_spec());
     assert(c.view_spec().v_phase_spec() == c.phase_spec());
+    super::bridge::lemma_bridge_tx_pns_same();
+    assert(c.view_spec().v_tx_pns_same(o.view_spec()) == c.tx_pns_same(o));
 }
 
 /// A view is `conn_rec_kept` of itself (the satisfiability witnesses' no-op steps).
@@ -231,6 +235,7 @@ pub proof fn lemma_rec_kept_same(a: SpecConn, b: SpecConn)
         a.live.complete ==> b.live.complete,
         a.ld == b.ld,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
+        b.v_tx_pns_same(a),
     ensures
         conn_rec_kept(a, b),
 {
@@ -274,11 +279,17 @@ impl Connection {
 
     /// What an op that does not send leaves of the budgeted chain's recovery (QC6CUT2-R3): its presence, and its
     /// weight no higher, and the burst gate live. `conn_rec_kept` over the views.
-    pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
+    pub open(super) spec fn rs_left(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
         &&& Connection::burst_kept(o, c)
         // RFC 9002: loss recovery's history goes on, and no packet is sent.
         &&& crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld())
+        &&& c.tx_pns_same(o)
+    }
+
+    /// `rs_left`, and no packet logged as processed: every op but `on_datagram`, whose log is written last.
+    pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
+        Connection::rs_left(o, c) && c.rx_log == o.rx_log
     }
 
     /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
@@ -298,6 +309,7 @@ impl Connection {
     pub open(super) spec fn rw_kept(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
         &&& crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld())
+        &&& c.tx_pns_same(o)
     }
 
     /// `rec_measure_spec`, readable in conn.
@@ -380,6 +392,7 @@ impl Connection {
     /// `rs_kept` is reflexive.
     pub proof fn lemma_rs_kept_refl(a: Connection)
         ensures
+            Connection::rs_left(a, a),
             Connection::rs_kept(a, a),
     {
     }

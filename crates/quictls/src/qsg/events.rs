@@ -10,6 +10,8 @@ use crate::api_spec::qs_heard::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::h3s_conn_only;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
 #[cfg(verus_keep_ghost)]
@@ -29,6 +31,8 @@ use super::inv::*;
 use super::out::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::tls_stop::{batch_stop, stopped};
 use crate::glue::{Rand, TlsCall};
 #[cfg(verus_keep_ghost)]
 use crate::glue::level_kind;
@@ -158,6 +162,11 @@ pub open spec fn no_done_before(dv: Seq<SpecTlsEvent>, i: int) -> bool {
 /// The Handshake keys came before the event at `i`.
 pub open spec fn hs_before(dv: Seq<SpecTlsEvent>, i: int) -> bool {
     exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(dv[j], Level::Handshake)
+}
+
+/// No `PeerParams` before `i` is refusable on `s`.
+pub open spec fn params_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>, i: int) -> bool {
+    forall|j: int| 0 <= j < i && #[trigger] dv[j] is PeerParams ==> !allowed_qs_tp_err(s.h3s.conn, dv[j]->PeerParams_0)
 }
 
 /// What the batch needs of TLS (`theorem_event_discipline`): no 1-RTT `Send`, and one `PeerParams` at most, from a
@@ -414,6 +423,7 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
     &&& batch_installs(s.log, v.log, dv, i)
     &&& c.v_phase_spec() is Open
     &&& v_fed_kept(c, o)
+    &&& h3s_conn_only(s.h3s, v.h3s)
     &&& c.v_out_log() == o.v_out_log()
     // The events applied took no more than their bytes of the room TLS has.
     &&& c.v_tls_left_spec() + tls_send_bytes(dv.take(i)) >= o.v_tls_left_spec()
@@ -469,6 +479,7 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
     &&& tls_only(s.log, v.log)
     &&& kp_step(s, v)
     &&& v_fed_kept(c, s.h3s.conn)
+    &&& h3s_conn_only(s.h3s, v.h3s)
     &&& c.v_out_log() == s.h3s.conn.v_out_log()
     &&& c.v_phase_spec() is Closing
     &&& c.v_close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty() && allowed_qs_apply_err(s, dv, code)
@@ -796,6 +807,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             ok ==> apply_inv(s, final(self).view(), dv, i + 1),
             !ok ==> apply_stop(s, final(self).view(), dv),
+            ok == !allowed_qs_tp_err(s.h3s.conn, tp@),
             old(b).n() - final(b).n() <= u_ev(),
     {
         let ghost v0 = self.view();
@@ -836,6 +848,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_unfold_v_crypto_kept_but(c, c0, None);
             lemma_kept_told(c, c0, None, 0);
             lemma_told_kept(v0, self.view(), Level::Initial, Seq::empty(), answers(v0.log).len() - dv.len() + i);
+            lemma_unfold_v_client_scid_spec(c0);
+            lemma_unfold_v_client_scid_spec(s.h3s.conn);
+            assert(allowed_qs_tp_err(c0, tp@) == allowed_qs_tp_err(s.h3s.conn, tp@));
             if ok {
                 lemma_sent_other(c, c0, s.h3s.conn, dv, i);
                 lemma_told_other(self.view(), answers(v0.log).len() - dv.len() + i);
@@ -845,9 +860,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_told_stop(self.view(), answers(v0.log).len() - dv.len() + i);
             }
             if !ok {
-                lemma_unfold_v_client_scid_spec(c0);
-                lemma_unfold_v_client_scid_spec(s.h3s.conn);
-                assert(allowed_qs_tp_err(c0, tp@) == allowed_qs_tp_err(s.h3s.conn, tp@));
                 assert(0 <= i < dv.len() && dv[i] is PeerParams && allowed_qs_tp_err(s.h3s.conn, dv[i]->PeerParams_0));
                 assert(allowed_qs_apply_err(s, dv, TRANSPORT_PARAMETER_ERROR));
                 lemma_only_after(s.log, dv, i);
@@ -944,6 +956,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             ok ==> apply_inv(s, final(self).view(), dv, i + 1),
             !ok ==> apply_stop(s, final(self).view(), dv),
+            ok == !(dv[i as int] is PeerParams && allowed_qs_tp_err(s.h3s.conn, dv[i as int]->PeerParams_0)),
             old(b).n() - final(b).n() <= u_ev() + 0x10_0000 * send_len(dv[i as int]),
     {
         proof {
@@ -957,8 +970,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 self.ev_send(*level, data, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b));
                 true
             },
-            TlsEvent::Secrets { level, client, server } => {
-                self.ev_secrets(*level, client, server, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b));
+            TlsEvent::Secrets { level, keys } => {
+                self.ev_secrets(*level, &keys.client, &keys.server, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b));
                 true
             },
             TlsEvent::PeerParams(tp) => self.ev_params(tp, now, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b)),
@@ -992,6 +1005,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             ok ==> apply_inv(old(self).view(), final(self).view(), dv, dv.len() as int),
             !ok ==> apply_stop(old(self).view(), final(self).view(), dv),
+            ok == params_ok(old(self).view(), dv, dv.len() as int),
             old(b).n() - final(b).n() <= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
     {
         let ghost s1 = self.view();
@@ -1015,6 +1029,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 old(self).tls.ready(dv),
                 s1.h3s.conn.v_phase_spec() is Open,
                 apply_inv(s1, self.view(), dv, i as int),
+                params_ok(s1, dv, i as int),
                 conn_cids_by(s1.h3s.conn, self.view().h3s.conn, qs_rand_cids(qs_rand(*r))),
                 s1 == old(self).view(),
                 b0 == old(b).n(),
@@ -1035,6 +1050,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_cids_by_trans(s1.h3s.conn, cp, self.view().h3s.conn, qs_rand_cids(qs_rand(*r)));
             }
             if !ok1 {
+                assert(0 <= i < dv.len() && dv[i as int] is PeerParams);
                 return false;
             }
             i += 1;
@@ -1080,6 +1096,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             tls_only(old(self).view().log, final(self).view().log),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
             // No silent drop: the batch's `Send` bytes are queued, in order. A stop closed the connection, which sends no
@@ -1094,6 +1111,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 tls_events(ev@),
                 code,
             )),
+            // S4: the exact close.
+            stopped(final(self).view().h3s.conn, batch_stop(old(self).view(), tls_events(ev@))),
+            ok == (batch_stop(old(self).view(), tls_events(ev@)) is None),
             old(b).n() - final(b).n() <= x_apply(ev@.len(), tls_send_bytes(tls_events(ev@))),
     {
         let ghost s0 = self.view();
@@ -1108,6 +1128,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_told_stop(self.view(), answers(s0.log).len() - dv.len());
                 assert(allowed_qs_apply_err(s0, dv, PROTOCOL_VIOLATION));
                 lemma_only_refl(s0.log);
+                assert(batch_stop(s0, dv) == Some(PROTOCOL_VIOLATION));
             }
             return false;
         }
@@ -1120,11 +1141,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 assert(!allowed_qs_key_changes_err(s0, dv));
             }
             lemma_apply_begin(s1, dv);
+            assert(!allowed_qs_key_changes_err(s0, dv));
+            assert(s1.h3s == s0.h3s);
             lemma_send_le(dv, 0);
         }
         if !self.apply_events(ev, now, r, Ghost(dv), Tracked(b)) {
             proof {
                 lemma_kp_step_trans(s0, s1, self.view());
+                assert(batch_stop(s0, dv) == Some(TRANSPORT_PARAMETER_ERROR));
                 let code = self.view().h3s.conn.v_close_spec().unwrap().1;
                 assert(s1.h3s == s0.h3s);
                 assert(allowed_qs_apply_err(s1, dv, code) == allowed_qs_apply_err(s0, dv, code));
@@ -1144,6 +1168,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_trans(s0, s1, self.view());
             assert(s1.h3s == s0.h3s);
             assert(dv.take(dv.len() as int) =~= dv);
+            assert(batch_stop(s0, dv) is None);
         }
         true
     }

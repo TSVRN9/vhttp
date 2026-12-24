@@ -159,6 +159,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-theorem | the master theorem's statement (`shell::master`) with its critic; its memory, time, clock and Retry key clauses and part of its account ensured by `Server::boot` and `turn`, the rest listed clause by clause in docs/master-theorem.md; `:scheme` and `:authority` checked against RFC 3986 | merged | 7 | 969799fc |
 | cl-ptoloss2 | loss recovery and paths as histories over a connection's whole life (`theorem_conn_life`; the shell's `acts_rec`), Stateless Resets with tokens made by a static key drawn at boot, no send past the window while lost packets wait (dq-gate-persist) | merged | cl-ptoloss | 04548d8c |
 | cl-ptoland | cl-ptoloss2 joined with the drawn connection IDs of cl-live and the received half of cl-received; the path a client left is always challenged (RFC 9000 §9.3.3; mm-left-path stays open for the lives) | merged | cl-ptoloss2 | 5cefdaff |
+| cl-closejoin | every violation closes the connection with the RFC's code, nothing else closes it, only the close is sent afterwards, and no packet is taken after the one that ends it (`closes_ok` in `server_ok_run`, `conn_ends_last`); proved over the run, the lift to the lives stays open | merged | 9b | f1080236 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

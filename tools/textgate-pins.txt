@@ -297,6 +297,7 @@ mod crates/quic/src/api_spec/mod.rs pub conn_events ;
 mod crates/quic/src/api_spec/mod.rs pub conn_step ;
 mod crates/quic/src/api_spec/mod.rs pub conn_view ;
 mod crates/quic/src/api_spec/mod.rs pub conn_vocab ;
+mod crates/quic/src/api_spec/mod.rs pub h3s_closes ;
 mod crates/quic/src/api_spec/mod.rs pub h3s_compose ;
 mod crates/quic/src/api_spec/mod.rs pub h3s_ensures ;
 mod crates/quic/src/api_spec/mod.rs pub h3s_rr ;
@@ -320,12 +321,12 @@ mod crates/quic/src/api_spec/mod.rs pub p4d_pipe ;
 mod crates/quic/src/api_spec/mod.rs pub p6 ;
 mod crates/quic/src/api_spec/mod.rs pub p9c ;
 mod crates/quic/src/api_spec/mod.rs pub pipe_step ;
-attr crates/quic/src/cid.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/cid.rs # [ cfg ( feature = "test-support" ) ]
 mod crates/quic/src/conn/mod.rs parts ;
 mod crates/quic/src/conn/mod.rs sizes ;
 mod crates/quic/src/conn/mod.rs log ;
 mod crates/quic/src/conn/mod.rs rfcq ;
+mod crates/quic/src/conn/mod.rs frame_stop ;
 mod crates/quic/src/conn/mod.rs cid_log ;
 mod crates/quic/src/conn/mod.rs cid_route ;
 mod crates/quic/src/conn/mod.rs pieces ;
@@ -466,6 +467,10 @@ mod crates/quic/src/lib.rs pub reassembly ;
 mod crates/quic/src/lib.rs pub recovery ;
 mod crates/quic/src/lib.rs pub recv_order ;
 mod crates/quic/src/lib.rs pub recv_stream ;
+mod crates/quic/src/lib.rs pub rfc_cids ;
+mod crates/quic/src/lib.rs pub rfc_close ;
+mod crates/quic/src/lib.rs pub rfc_conn ;
+mod crates/quic/src/lib.rs pub rfc_crypto ;
 mod crates/quic/src/lib.rs pub ring ;
 mod crates/quic/src/lib.rs pub route ;
 mod crates/quic/src/lib.rs pub send_stream ;
@@ -576,12 +581,16 @@ mod crates/quictls/src/api_spec/mod.rs pub qs_step ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_tls ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_tp ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_view ;
+mod crates/quictls/src/api_spec/mod.rs pub tls_stop ;
 attr crates/quictls/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/quictls/src/lib.rs pub api ;
 mod crates/quictls/src/lib.rs pub api_spec ;
 mod crates/quictls/src/lib.rs pub chals ;
 mod crates/quictls/src/lib.rs pub cids ;
 mod crates/quictls/src/lib.rs pub closing ;
+mod crates/quictls/src/lib.rs pub closing_h3 ;
+mod crates/quictls/src/lib.rs pub closing_tls ;
+mod crates/quictls/src/lib.rs pub closing_why ;
 mod crates/quictls/src/lib.rs pub compose ;
 mod crates/quictls/src/lib.rs pub drawn ;
 mod crates/quictls/src/lib.rs pub ended ;
@@ -642,6 +651,7 @@ mod crates/shell/src/critic/mod.rs pub cost ;
 mod crates/shell/src/critic/mod.rs pub debt ;
 mod crates/shell/src/critic/mod.rs pub drops ;
 mod crates/shell/src/critic/mod.rs pub ends ;
+mod crates/shell/src/critic/mod.rs pub exact ;
 mod crates/shell/src/critic/mod.rs pub fixed ;
 mod crates/shell/src/critic/mod.rs pub frames ;
 mod crates/shell/src/critic/mod.rs pub get ;
@@ -667,6 +677,8 @@ attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub came ;
 mod crates/shell/src/lib.rs pub challenged ;
+mod crates/shell/src/lib.rs pub closed_why ;
+mod crates/shell/src/lib.rs pub closes ;
 mod crates/shell/src/lib.rs pub compose ;
 mod crates/shell/src/lib.rs pub cost ;
 mod crates/shell/src/lib.rs pub critic ;
@@ -708,7 +720,9 @@ mod crates/shell/src/lib.rs pub waits ;
 mod crates/shell/src/lib.rs pub wake ;
 mod crates/shell/src/lib.rs pub wire ;
 mod crates/shell/src/lib.rs pub drawn ;
+mod crates/shell/src/lib.rs pub exact ;
 mod crates/shell/src/lib.rs pub draws ;
+mod crates/shell/src/lib.rs pub recovered ;
 mod crates/shell/src/lib.rs pub recs ;
 mod crates/shell/src/lib.rs pub wrote ;
 mod crates/shell/src/master.rs pub acts ;
@@ -760,6 +774,7 @@ attr crates/tls/src/ext.rs # [ cfg_attr ( feature = "test-support" , derive ( De
 debug crates/tls/src/ext.rs struct Ext
 attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/flight.rs enum Level
+attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/tls/src/flight.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/tls/src/flight.rs for TlsEvent

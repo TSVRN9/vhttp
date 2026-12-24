@@ -367,8 +367,17 @@ impl Lifecycle {
         &&& self.budget.wf()
         &&& amp_ok(self.budget.trace())
         &&& self.phase is Closing ==> self.close is Some && self.deadline is Some
-        &&& self.phase is Open ==> !self.first_sent
+        &&& self.phase is Open ==> !self.first_sent && self.close is None
         &&& self.close matches Some((_, c, r)) ==> c <= VARINT_MAX && r@.len() <= 64
+    }
+
+    /// An open connection has recorded no close.
+    pub proof fn lemma_open_no_close(&self)
+        requires
+            self.wf(),
+        ensures
+            self.phase_spec() is Open ==> self.close_spec() is None,
+    {
     }
 
     pub closed spec fn within_budget(&self, n: u64) -> bool {

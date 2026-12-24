@@ -6,8 +6,7 @@
 
 `h` is the history (every datagram in and out, every clock read, every random draw), `cfg` the configuration, `r` the
 server's own measurements (bytes held, steps per turn). `ls` is a list of connections, each with the acts of its life in
-order. In the finished theorem `Server` keeps it as a ghost and a turn only adds to it (`grows`); today each turn's ensures only
-says that such a list exists, and not that it extends the last turn's. The list is a witness. It claims nothing:
+order. `Server` keeps it as a ghost and a turn only adds to it (`goes_on`, MC-8). The list is a witness. It claims nothing:
 `accounts` checks every act against the history's bytes with the RFCs' spec fns, and checks that every datagram in the
 history is accounted for.
 
@@ -28,15 +27,20 @@ that its first datagram began, which has, in order, one act for each packet the 
 (`conns_told`), at the index of its datagram, or of its draw, in the history. Each packet is checked against the history's bytes (`acts_heard`,
 shell/heard.rs): B1's row says which clauses of `opened_ok` that leaves out. Of a call of TLS it is checked only that its draw is in the history.
 
+The lives are the run's by equality: `lives_are` (shell/exact.rs) says that they are the value of one spec fn of the run's views and units, so an account with an act, a
+life or an entry of `out`, `ids` or `chals` left out, doubled, moved or invented is refused (`critic/exact.rs`). `accounted` says so of some run that explains the history, `accounted_by` of the server's own, which ends at its state.
+
 What this does not say:
 
 - A connection whose `accept` logged no packet of its first datagram (`unheard`) may have the first packet alone as its account: whatever it
   takes later need not be said. Such a life is one that a step of the run began (`unheard_in`). That ours has none is not proved.
 - A packet that opens and that the connection dropped, so did not log, is in no act, and nothing says that it was dropped (`received_ok`, E4).
 - A key update that came too early closes the connection and has no act.
-- The acknowledgments and losses in a life's recovery history are not matched with the packets the life received: `acts_rec` alone would hold
-  of a history with acknowledgments nobody sent, so of a server that sends past its window. What a step did to an open connection's history is
-  said by the run (`server_ok_run`), not by the acts. The `addrs` of `acts_rec` may give two paths one address (`mm-rec-acts`).
+- The acknowledgments and losses in a life's recovery history are not matched with the packets the life received. The history is the connection's
+  own as of its last open state, or its last datagram that was no close (`recovered`, shell/recovered.rs), so none is made up beside the run; but that each acknowledgment in it is of a packet with an `Opened` act needs
+  quic to say that a packet it dropped acknowledges nothing (`mm-rec-acts`). Two paths of a connection may have one address.
+- The lives name some things by a choice among equals: which of two equal places of a draw, the states inside the transmit unit that ended with the connection not open, and the
+  first packet of an `unheard` life (`cl-exact`).
 
 ## Reading it
 
@@ -85,11 +89,11 @@ not), **missing**.
 | C2 the handshake is RFC 8446's | `tls` | `spec_on_crypto` | tls and quictls, ensured by `lemma_wf`: `rfc8446_server(cfg, tp, wire)` holds of all that TLS received, sent and derived; TLS moves only by reading CRYPTO bytes (`tls_fed_by`, in `accepted_ok`, `receive_step`, `pump_step`); `tls_step` stops only for a feed's refusal, with its code, or for late Initial data, no longer for an internal error at any time. `tls` over a life's Tls acts is `tls_fold` over its connection's log (`lemma_tls_raw`, shell/heard_fold.rs), and the keys its packets were opened with are that run's. Left: that the connection's own state is that fold (`ran_ok`) is proved in quictls and not ensured | halfrtt | partial |
 | C3 CRYPTO frames are TLS's messages, at their level | `frame_ok` (Crypto), `tls_messages` | | quictls, ensured by `lemma_wf` (`v_tls_sent`): every CRYPTO frame of every datagram the connection sent carries the bytes of TLS's record at its own level and offset. Left: that record is `tls_messages` of the Tls acts (C2) | ptoloss | partial |
 | C4 our transport parameters | `tp_ok` | `rfc_transport_params` | quictls, ensured by `lemma_wf` (`tp_told`): the parameters TLS sends read back (`rfc_transport_params`) as the connection's own, and the client's, those the connection goes by, are those of its ClientHello. `l.tp` of a life that is not `unheard` is those bytes (`conns_told`, B1). They name the ID of the history's datagram that began the life, and after a Retry its token's (`ids_told`, shell/tp_ids.rs, in `accounted`). Left: the rest of `tp_ok`, that the other parameters are the configuration's and the source ID ours (an ensures of quic's `conn_accept_tp`) | halfrtt | partial |
-| D1 closed only for a reason an RFC gives, with its code | `close_ok`, `broken`, `may_close` | `rfc_h3_close`, `spec_on_crypto` | quic, quictls: every close from `frame_broken`, `Refused`, TLS, HTTP/3 | closes | partial |
-| D2 a violation that must close does | `ending`, `sent_allowed` | the same | the converse, per frame | closes | partial: S1, S3, S4 of that area; S2 open |
+| D1 closed only for a reason an RFC gives, with its code | `close_ok`, `broken`, `may_close` | `rfc_h3_close`, `spec_on_crypto` | quic, quictls: ensured over the run by `closes_ok` (shell closes.rs, in `server_ok`): each unit that left a connection Closing recorded a code for a reason of a closed list (`closes_said`), and a frame closes only with a code `frame_may` gives it, over the packets the connection logged and the datagrams it sent. Left: the same over the history's datagrams (`broken`, `may_close`) | closes | partial: proved over the run; the lift to the history is open |
+| D2 a violation that must close does | `ending`, `sent_allowed` | the same | in `closes_ok`, over the run: a packet that is refused (S1), a frame that breaks a rule over the connection's logs (`frame_must`, S2), an HTTP/3 or QPACK error (S3) and what TLS refuses (S4) close with the RFC's code, unless an earlier step ended the connection first. A connection that is not Open takes no packet, and none is taken after a CONNECTION_CLOSE (`conn_ends_last`). `frame_must` leaves out a frame for a stream of ours not opened yet. The coalesced packets of a datagram are each taken by the gate the ones before left (`gate_follows`); a packet its space's record counts as a duplicate is dropped, and nothing yet says that it was one (E4). Left: `ending` over the history | closes | partial: proved over the run; the lift to the history is open |
 | D4 a connection whose keys or packet numbers are used up sends nothing more | `spent`, `sealed`, `sent_allowed` | `conf_limit` | quic: `hs_sealed_ok` and `pns_left` over the run; quictls: `kp`'s count. Not proved: that `spent` and the end of the life say the same | ptoloss | partial |
 | D5 a stateless reset ends it, and only one the client's token makes | `reset_ok`, `is_reset_to`, `reset_seen` | | quic: `reset_matches` over the frames received; shell: `SpecRoute::Reset` | cl-live | partial |
-| D3 after a close only the close | `sent_allowed` | | quictls: `close_sent` | closes | proved in that area over the run; not yet over the history |
+| D3 after a close only the close | `sent_allowed` | | quictls: `close_sent`, `lemma_close_dgram`, `lemma_close_kept`, and shell closes.rs (`only_close_sent`, `sends_close`): every datagram sent after a close carries that close, and nothing else, and so does the datagram of the call that closes for the AEAD's limits | closes | partial: proved over the run; the lift to the history is open |
 | E1 nothing sendable is kept while the server sleeps | `asleep_ok`, `may_go`, `Duty::Stream` to `Duty::Echo` | | shell: proved over the run, at every view between turns, so at every sleep: each connection is as a transmit poll at the server's clock left it that returned no datagram (`flushed`, shell/flushed.rs). Left: quic's half, what a connection owes when `poll_transmit` returned none (proved: no ACK is due, no probe that fits is owed, and no challenge to a path the connection came to or left is waiting that may go, `paths_out`); the lift to `asleep_ok` | cl-live, ptoloss | partial |
 | E2 every request that is here is answered | `Duty::Reply`, `Act::Reply` | `rfc_request_stream` | shell: `fair::sleep_ok` (`requests::at_rest`), of every turn since boot (`Server::sched`): it waits only when it began with nothing to do and no request owed an answer; that waiting output is really blocked is E1 | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
 | E3 it wakes in time | `Duty::Wake`, `due_at`, `Ev::Clock`'s `slept` | | shell: `slept_ok`, `fair::sleep_ok`, `timers_armed`; quic: of the deadlines `next_timeout` answers for, loss recovery's is the RFC's one loss detection timer (`ld_timer`: a set loss time before any PTO). Left: that it is at most every `due_at` time | cl-live, ptoloss | partial |

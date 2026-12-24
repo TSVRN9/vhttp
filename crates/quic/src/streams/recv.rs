@@ -203,6 +203,9 @@ impl Streams {
             hist_quiet(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
+            // T4: what received frames are judged by is unchanged.
+            rx_judges_kept(*old(self), *final(self)),
+            local_uni_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -847,6 +850,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // T4: the peer opens no stream of ours.
+            local_uni_kept(*old(self), *final(self)),
             Self::on_frame_ensures(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             // Rule 5: the direction, creation and limit table (RFC 9000 §4.6, §19.4-§19.13), or the frame's flow control or
             // final size (§4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
@@ -1609,6 +1614,9 @@ impl Streams {
             hist_quiet(*old(self), *final(self)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
+            // T4: what received frames are judged by is unchanged.
+            rx_judges_kept(*old(self), *final(self)),
+            local_uni_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1662,6 +1670,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // T4: the peer opens no stream of ours.
+            local_uni_kept(*old(self), *final(self)),
             Self::on_frame_ensures_b(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             old(bud).n() - final(bud).n() <= c_srx(f@),
             // The opens paid from the peer's stream credit, the rest this frame's own.

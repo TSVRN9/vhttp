@@ -174,6 +174,7 @@ impl Connection {
         &&& Connection::pns_kept(c, o)
         &&& o.tx_open() ==> c.tx_open()
         &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
+        &&& Connection::ids_kept(o, c)
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
         &&& c.written_same(o)
@@ -438,6 +439,30 @@ impl Connection {
             } else {
                 lemma_peer_quiet(s0, s1);
             }
+            lemma_polled_same(s0, s1, Seq::empty());
+        }
+    }
+
+    /// `send_ends` from the state after the free rounds back to `poll_transmit`'s argument.
+    proof fn lemma_freed_ends(o: Connection, m: Connection, n: Connection, sent: bool)
+        requires
+            Connection::freed_frame(o, m),
+            n.send_ends(m, sent),
+            m.tx_open() ==> n.tx_open(),
+            forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k),
+        ensures
+            n.send_ends(o, sent),
+    {
+        if n.no_pn_for(m) {
+            reveal(Connection::no_pn);
+            let k = choose|k: PacketKind| (m.tx_live(k) || n.tx_live(k)) && #[trigger] m.no_pn(k);
+            assert(m.sent(k) == o.sent(k) && m.live(k) == o.live(k));
+            assert((o.tx_live(k) || n.tx_live(k)) && o.no_pn(k));
+        }
+        if n.phase_spec() is Open && !sent {
+            assert forall|k: PacketKind| #[trigger] n.sent(k).next_pn_spec() == o.sent(k).next_pn_spec() by {
+                assert(m.sent(k) == o.sent(k));
+            }
         }
     }
 
@@ -488,6 +513,9 @@ impl Connection {
                 assert(m.live(k) == o.live(k));
                 assert(m.sent(k) == o.sent(k));
             }
+        }
+        if o.phase_spec() is Open {
+            Connection::lemma_freed_ends(o, m, n, r is Some);
         }
         assert(now < u64::MAX && o.timers_later(now) ==> n.timers_later(now));
         assert(n.crypto_kept(o));

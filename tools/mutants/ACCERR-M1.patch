@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/api_spec/pipe_step.rs b/crates/quic/src/api_spec/pipe_step.rs
-index d083d6a95..e25c24146 100644
+index 54e02782a..4ab50aec8 100644
 --- a/crates/quic/src/api_spec/pipe_step.rs
 +++ b/crates/quic/src/api_spec/pipe_step.rs
-@@ -174,7 +174,7 @@ pub open spec fn allowed_accept_err(d: Seq<u8>, tp: TransportParams, keys: Seq<O
+@@ -175,7 +175,7 @@ pub open spec fn allowed_accept_err(d: Seq<u8>, tp: TransportParams, keys: Seq<O
      ||| rx.packets.len() == 0 && rx.error is None
      ||| !(p.kind is Initial)
      ||| rfc_long_header(d) matches Some(SpecHeader::Long { dcid, .. }) && p.dcid != dcid

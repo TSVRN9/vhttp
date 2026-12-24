@@ -323,14 +323,7 @@ proof fn lemma_datagram_started(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
         },
         SpecRoute::Reset(c) if old.slots.contains_key(c) => {
             let tail = d.subrange(d.len() - 16, d.len() as int);
-            let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
-                old.slots[c].q,
-                new.slots[c].q,
-                tail,
-                now,
-                Seq::empty(),
-                ev,
-            ) && qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
             lemma_started_never(old.slots[c].q, new.slots[c].q);
             lemma_only(old, new, c, false, none, at);
             (None, none)
@@ -806,6 +799,7 @@ pub proof fn lemma_challenged_step(old: SpecServer, new: SpecServer, w: World, w
     ensures
         chals_told(new, filled(new, w2, ch2, tk), ch2, b2),
         forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).chals.submap_of(fill_one(new, w2, ch2, tk, j).chals),
+        ch2 == placed_on(old, new, w, w2, ch, mid),
 {
     let ch2 = placed_on(old, new, w, w2, ch, mid);
     let f = filled(new, w2, ch2, tk);

@@ -1,0 +1,411 @@
+//! The lives of a run, by equality (docs/areas/cl-exact.md): `led_of` folds one step fn, `led_next`, over the views and units of a
+//! run, and `accounted` says that the lives ARE its value. So a run has one list of lives (`lemma_one_account`), in which no act
+//! is missing, doubled, moved or made up, and no life is of no connection. What each clause of `lives_told` says of the lives is
+//! then a theorem about this value.
+//!
+//! A step reads the two views and the unit between them, never the rest of the run, so the lives of a longer run go on with those
+//! of a shorter (`lemma_led_prefix`). What a unit does not name is named here by a `choose` over those alone. Most have one value
+//! (`draw_ix`, `new_slot`, `stash_ix`, and the slot `pumped` has if its connection logged anything); the others choose among equal
+//! bytes of one draw (`id_offs`, `chal_mid`) and, for an `unheard` life, among the packets of its first datagram (`first_of`).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::challenged::*;
+use crate::draws::*;
+use crate::came::*;
+use crate::heard::*;
+use crate::heard_step::*;
+use crate::issued::*;
+use crate::lives::*;
+use crate::master::*;
+use crate::outs::*;
+use crate::theorem::*;
+use crate::wrote::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::route_spec;
+use quic::datagram::{PathId, SpecPlain};
+use quic::h3s_event::AppEvent;
+use quic::route::{ConnId, SpecRoute};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_heard::stashed;
+use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::sends::first_packet;
+
+verus! {
+
+// =====================================================================================================================
+// Where a unit drew
+// =====================================================================================================================
+
+/// Unit `u` took part `at` of a draw, and no part before rank `b`.
+pub open spec fn drew_from(h: Seq<Ev>, u: Unit, b: int, at: (int, int)) -> bool {
+    drew_at(h, u, at) && b <= rank(at)
+}
+
+/// `at` is the first such part.
+pub open spec fn drew_first(h: Seq<Ev>, u: Unit, b: int, at: (int, int)) -> bool {
+    drew_from(h, u, b, at) && forall|x: (int, int)| #[trigger] drew_from(h, u, b, x) ==> rank(at) <= rank(x)
+}
+
+/// The rank below which the units before `k` drew, each at the first part left that gives it its bytes.
+pub open spec fn drawn_to(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> int
+    decreases k,
+{
+    if k <= 0 {
+        0
+    } else if draws(units[k - 1]) {
+        rank(choose|at: (int, int)| #[trigger] drew_first(run[k - 1].hist, units[k - 1], drawn_to(run, units, k - 1), at)) + 1
+    } else {
+        drawn_to(run, units, k - 1)
+    }
+}
+
+/// Where unit `k` drew.
+pub open spec fn place_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> (int, int) {
+    choose|at: (int, int)| #[trigger] drew_first(run[k].hist, units[k], drawn_to(run, units, k), at)
+}
+
+proof fn lemma_first_place(h: Seq<Ev>, u: Unit, b: int, x: (int, int)) -> (at: (int, int))
+    requires
+        drew_from(h, u, b, x),
+    ensures
+        drew_first(h, u, b, at),
+    decreases rank(x) - b,
+{
+    if exists|y: (int, int)| #[trigger] drew_from(h, u, b, y) && rank(y) < rank(x) {
+        let y = choose|y: (int, int)| #[trigger] drew_from(h, u, b, y) && rank(y) < rank(x);
+        lemma_first_place(h, u, b, y)
+    } else {
+        x
+    }
+}
+
+/// Every unit that draws has its place, after those of the units before it: taking the first part left never runs out.
+#[verifier::spinoff_prover]
+pub proof fn lemma_place_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        draws_once(run, units),
+        0 <= k <= units.len(),
+    ensures
+        0 <= drawn_to(run, units, k) <= taken_to(run, units, k),
+        k < units.len() && draws(units[k]) ==> drew_from(run[k].hist, units[k], drawn_to(run, units, k), place_of(run, units, k)) && drawn_to(
+            run,
+            units,
+            k + 1,
+        ) == rank(place_of(run, units, k)) + 1 && rank(place_of(run, units, k)) <= rank(parts_of(run, units)[k]),
+        k < units.len() && !draws(units[k]) ==> drawn_to(run, units, k + 1) == drawn_to(run, units, k),
+    decreases k,
+{
+    if k > 0 {
+        lemma_place_of(run, units, k - 1);
+    }
+    if k < units.len() && draws(units[k]) {
+        lemma_taken_to(run, units, k);
+        let x = parts_of(run, units)[k];
+        assert(drew_from(run[k].hist, units[k], drawn_to(run, units, k), x));
+        let at = lemma_first_place(run[k].hist, units[k], drawn_to(run, units, k), x);
+        assert(drew_first(run[k].hist, units[k], drawn_to(run, units, k), at));
+    }
+}
+
+/// The draw of the turn that is on.
+pub open spec fn draw_ix(h: Seq<Ev>) -> int {
+    choose|r: int| #[trigger] turn_at(h, r)
+}
+
+/// A turn has one draw.
+pub proof fn lemma_draw_ix(h: Seq<Ev>, r: int)
+    requires
+        turn_at(h, r),
+    ensures
+        draw_ix(h) == r,
+{
+    let q = draw_ix(h);
+    assert(turn_at(h, q));
+    if q < r {
+        assert(r - 1 != q);
+        assert(h[r - 1] is Clock);
+    } else if r < q {
+        assert(q - 1 != r);
+        assert(h[q - 1] is Clock);
+    }
+}
+
+// =====================================================================================================================
+// What a connection received
+// =====================================================================================================================
+
+/// The acts that the entries `log[n..k]` are, after `m` acts: one for each that is a packet or a call of TLS, in order, of the datagram
+/// `h[at]` and the draw `h[r]`. Each packet names how many acts there were when its datagram was taken up.
+pub open spec fn log_acts(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat) -> Seq<Act>
+    decreases k,
+{
+    if k <= n || k <= 0 {
+        Seq::empty()
+    } else {
+        let xs = log_acts(log, n, k - 1, at, r, m);
+        if kept(log[k - 1]) {
+            xs.push(act_of(log[k - 1], at, r, seen_acts(log, n, log[k - 1], m)))
+        } else {
+            xs
+        }
+    }
+}
+
+/// The acts done when the datagram of the entry `e` was taken up: `m`, and one for each entry kept since `n`.
+pub open spec fn seen_acts(log: Seq<TlsCall>, n: int, e: TlsCall, m: nat) -> nat {
+    match e {
+        TlsCall::Got { seen, .. } | TlsCall::Bad { seen, .. } => (m + count(log.take(seen as int)) - count(log.take(n))) as nat,
+        _ => 0,
+    }
+}
+
+/// What life `l` does in a step that took its connection's log from `a` to `b`.
+pub open spec fn heard_more(l: Life, a: Seq<TlsCall>, b: Seq<TlsCall>, at: int, r: int) -> Seq<Act> {
+    if unheard(l) {
+        Seq::empty()
+    } else {
+        log_acts(b, a.len() as int, b.len() as int, at, r, l.acts.len())
+    }
+}
+
+/// The first packet of a datagram that opens, with its offset, and its error if it is one.
+pub open spec fn first_of(d: Seq<u8>) -> (SpecPlain, nat, Option<u64>) {
+    choose|x: (SpecPlain, nat, Option<u64>)| #[trigger] first_packet(d, x.0, x.1, x.2)
+}
+
+/// The life of the connection `q` that the datagram `d`, `h[n]`, made.
+pub open spec fn life_of(q: SpecQuicServer, d: Seq<u8>, n: int, r: int) -> Life {
+    if begun(q.log) {
+        Life {
+            odcid: quictls::cids::initial_od(d)->0,
+            tp: q.tls.tp,
+            out: Map::empty(),
+            ids: vstd::imap::IMap::empty(),
+            chals: vstd::imap::IMap::empty(),
+            acts: log_acts(q.log, 1, q.log.len() as int, n, r, 0),
+        }
+    } else {
+        first_life(n, first_of(d).1, first_of(d).0, first_of(d).2)
+    }
+}
+
+/// The slot that the step made.
+pub open spec fn new_slot(old: SpecServer, new: SpecServer) -> ConnId {
+    choose|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c)
+}
+
+/// The slot a backlog step served.
+pub open spec fn pumped(old: SpecServer, u: Unit, new: SpecServer) -> (ConnId, Seq<AppEvent>, (nat, nat, nat)) {
+    let (now, rnd) = (u->Pump_now, u->Pump_rnd);
+    choose|x: (ConnId, Seq<AppEvent>, (nat, nat, nat))|
+        old.backlog.contains(x.0) && old.slots.contains_key(x.0) && new.slots.contains_key(x.0) && #[trigger] pump_step(
+            old.slots[x.0].q, now, rnd, new.slots[x.0].q, x.1, x.2) && units_frame(old, new, Some(x.0)) && new.hist == old.hist
+}
+
+/// `h[at]` is the last datagram of life `j` that is `d`.
+pub open spec fn held_last(h: Seq<Ev>, owner: Map<int, int>, j: int, d: Seq<u8>, at: int) -> bool {
+    held_at(h, owner, j, d, at) && forall|b: int| #[trigger] held_at(h, owner, j, d, b) ==> b <= at
+}
+
+/// Where the datagram that connection `q` of life `j` keeps came in: the last equal one, since each datagram a connection is given
+/// takes the place of the one kept, or clears it (quictls `stash_after`). An equal one before it may be from another address.
+pub open spec fn stash_ix(h: Seq<Ev>, owner: Map<int, int>, j: int, q: SpecQuicServer) -> int {
+    match stashed(q) {
+        Some(d) => choose|at: int| #[trigger] held_last(h, owner, j, d, at),
+        None => 0,
+    }
+}
+
+proof fn lemma_held_last(h: Seq<Ev>, owner: Map<int, int>, j: int, d: Seq<u8>, x: int) -> (at: int)
+    requires
+        held_at(h, owner, j, d, x),
+    ensures
+        held_last(h, owner, j, d, at),
+    decreases h.len() - x,
+{
+    if exists|y: int| #[trigger] held_at(h, owner, j, d, y) && x < y {
+        let y = choose|y: int| #[trigger] held_at(h, owner, j, d, y) && x < y;
+        lemma_held_last(h, owner, j, d, y)
+    } else {
+        x
+    }
+}
+
+/// A datagram kept has its place.
+pub proof fn lemma_stash_ix(h: Seq<Ev>, owner: Map<int, int>, j: int, q: SpecQuicServer)
+    requires
+        stash_told(h, owner, j, q),
+    ensures
+        stashed(q) matches Some(d) ==> held_last(h, owner, j, d, stash_ix(h, owner, j, q)),
+{
+    if let Some(d) = stashed(q) {
+        let x = choose|at: int| #[trigger] held_at(h, owner, j, d, at);
+        let at = lemma_held_last(h, owner, j, d, x);
+        assert(held_last(h, owner, j, d, at));
+    }
+}
+
+// =====================================================================================================================
+// One unit
+// =====================================================================================================================
+
+/// The life of slot `c` does `xs`, and what the history gained is its.
+pub open spec fn touched(old: SpecServer, new: SpecServer, w: World, c: ConnId, xs: Seq<Act>) -> World {
+    World {
+        ls: w.ls.update(w.who[c], more(w.ls[w.who[c]], xs)),
+        who: w.who,
+        owner: owned(w.owner, old.hist.len() as int, new.hist.len() as int, w.who[c]),
+    }
+}
+
+/// Slot `c`'s connection logged what it did with the datagram `h[at]` and the draw `h[r]`.
+pub open spec fn heard_next(old: SpecServer, new: SpecServer, w: World, c: ConnId, at: int, r: int) -> World {
+    touched(old, new, w, c, heard_more(w.ls[w.who[c]], old.slots[c].q.log, new.slots[c].q.log, at, r))
+}
+
+/// Slot `c` was made by the datagram just received: a life more.
+pub open spec fn born_next(old: SpecServer, w: World, c: ConnId, l: Life) -> World {
+    World { ls: w.ls.push(l), who: w.who.insert(c, w.ls.len() as int), owner: w.owner.insert(old.hist.len() as int, w.ls.len() as int) }
+}
+
+/// The clock was read: every life that is not over ticks.
+pub open spec fn tick_next(old: SpecServer, w: World) -> World {
+    World {
+        ls: Seq::new(w.ls.len(), |j: int| if over(w.ls[j]) { w.ls[j] } else { more(w.ls[j], seq![Act::Tick { at: old.hist.len() as int }]) }),
+        ..w
+    }
+}
+
+/// Slot `c` was dropped.
+pub open spec fn gone_next(w: World, c: ConnId) -> World {
+    World { ls: w.ls.update(w.who[c], more(w.ls[w.who[c]], seq![Act::Gone])), who: w.who.remove(c), owner: w.owner }
+}
+
+/// Slot `c` sent the datagrams the history gained.
+pub open spec fn sent_next(old: SpecServer, new: SpecServer, w: World, c: ConnId) -> World {
+    touched(old, new, w, c, sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len()))
+}
+
+/// The acts of a datagram unit: of the connection it reached, or of the one it made; no other outcome is an act of any life.
+pub open spec fn dgram_next(old: SpecServer, u: Unit, new: SpecServer, w: World) -> World {
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let (n, r) = (old.hist.len() as int, draw_ix(old.hist));
+    match route_spec(old.route, d) {
+        SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => heard_next(old, new, w, c, n, r),
+        SpecRoute::NewInitial if new.slots != old.slots => {
+            let c = new_slot(old, new);
+            born_next(old, w, c, life_of(new.slots[c].q, d, n, r))
+        },
+        _ => w,
+    }
+}
+
+/// The acts of one unit. A timer, a call of the shell's own and a part of its stop are no act.
+#[verifier::opaque]
+pub open spec fn acts_next(old: SpecServer, u: Unit, new: SpecServer, w: World) -> World {
+    match u {
+        Unit::Observe { e } if e is Clock => tick_next(old, w),
+        Unit::Datagram { .. } => dgram_next(old, u, new, w),
+        Unit::Pump { .. } => {
+            let c = pumped(old, u, new).0;
+            heard_next(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), draw_ix(old.hist))
+        },
+        Unit::Transmit { slot, .. } => sent_next(old, new, w, slot),
+        Unit::Slot { c } if !new.slots.contains_key(c) => gone_next(w, c),
+        _ => w,
+    }
+}
+
+/// The slot that started path challenges in the unit, and how many of each path's came of the first of the draw's two slices.
+pub open spec fn mid_ok(old: SpecServer, u: Unit, new: SpecServer, q: int, x: (Option<ConnId>, spec_fn(PathId) -> int)) -> bool {
+    unit_started(old, new, x.0, x.1, q) && (x.0 is Some ==> u is Datagram || u is Pump)
+}
+
+pub open spec fn chal_mid(old: SpecServer, u: Unit, new: SpecServer, q: int) -> (Option<ConnId>, spec_fn(PathId) -> int) {
+    choose|x: (Option<ConnId>, spec_fn(PathId) -> int)| #[trigger] mid_ok(old, u, new, q, x)
+}
+
+/// The slot that issued connection IDs in the unit, and where in part `at` of the draw each was made.
+pub open spec fn offs_ok(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), x: (Option<ConnId>, (spec_fn(int) -> int, (int, int)))) -> bool {
+    unit_issued(old, new, x.0, x.1) && (x.0 is Some ==> draws(u)) && x.1.1 == at
+}
+
+pub open spec fn id_offs(old: SpecServer, u: Unit, new: SpecServer, at: (int, int)) -> (Option<ConnId>, (spec_fn(int) -> int, (int, int))) {
+    choose|x: (Option<ConnId>, (spec_fn(int) -> int, (int, int)))| #[trigger] offs_ok(old, u, new, at, x)
+}
+
+/// The lives after a unit that drew at `at`: their acts, and beside them what each connection has written, and where it drew its
+/// connection IDs and its path challenges.
+#[verifier::opaque]
+pub open spec fn led_next(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led) -> Led {
+    let w2 = acts_next(old, u, new, r.0);
+    let ch2 = placed_on(old, new, r.0, w2, r.1, (chal_mid(old, u, new, at.0).1, at.0));
+    let tk2 = issued_on(old, new, r.0, w2, r.2, id_offs(old, u, new, at).1);
+    (filled(new, w2, ch2, tk2), ch2, tk2)
+}
+
+// =====================================================================================================================
+// The lives of a run
+// =====================================================================================================================
+
+/// None yet.
+pub open spec fn led_none() -> Led {
+    (
+        World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() },
+        Chals { cnt: |j: int, p: PathId| 0nat, loc: |j: int, p: PathId, i: int| (0int, 0int) },
+        IdPlaces { cnt: |j: int| 0nat, loc: |j: int, n: int| (0int, 0int) },
+    )
+}
+
+/// The lives at view `k` of a run.
+pub open spec fn led_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> Led
+    decreases k,
+{
+    if k <= 0 {
+        led_none()
+    } else {
+        led_next(run[k - 1], units[k - 1], run[k], place_of(run, units, k - 1), led_of(run, units, k - 1))
+    }
+}
+
+/// `ls` are the lives of the run: all of them, whole, and nothing else.
+#[verifier::opaque]
+pub open spec fn lives_are(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>) -> bool {
+    ls == led_of(run, units, units.len() as int).0.ls
+}
+
+/// A run has one list of lives.
+pub proof fn lemma_one_account(run: Seq<SpecServer>, units: Seq<Unit>, a: Seq<Life>, b: Seq<Life>)
+    requires
+        lives_are(run, units, a),
+        lives_are(run, units, b),
+    ensures
+        a == b,
+{
+    reveal(lives_are);
+}
+
+/// The lives of a run are the same in a longer one.
+pub proof fn lemma_led_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run0.is_prefix_of(run),
+        units0.is_prefix_of(units),
+        run0.len() == units0.len() + 1,
+        0 <= k <= units0.len(),
+    ensures
+        drawn_to(run, units, k) == drawn_to(run0, units0, k),
+        led_of(run, units, k) == led_of(run0, units0, k),
+    decreases k,
+{
+    if k > 0 {
+        lemma_led_prefix(run0, units0, run, units, k - 1);
+        assert(run[k - 1] == run0[k - 1] && run[k] == run0[k] && units[k - 1] == units0[k - 1]);
+    }
+}
+
+} // verus!

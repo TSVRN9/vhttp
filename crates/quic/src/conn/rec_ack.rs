@@ -1424,6 +1424,7 @@ impl Connection {
             old(self).wf(),
             old(self).phase_spec() is Open,
             rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
+            crate::frame::frame_wf(SpecFrame::Ack(a@)),
             old(bud).n() >= c_rs_ack(a.ranges@.len() as nat),
         ensures
             Connection::n9_kept(*old(self), *final(self)),
@@ -1444,6 +1445,8 @@ impl Connection {
             r is Ok ==> rec_ack_step(old(self).rs_view()->0, final(self).rs_view()->0, k, a@, now, old(self).peer_ack_tp_spec()),
             r is Ok ==> crate::api_spec::ld_heard::ld_acked(old(self).ld_run(), final(self).ld_run(), k, a@, now, old(self).peer_ack_tp_spec()),
             r is Err ==> final(self).rs == old(self).rs,
+            // T4: the verdict, and what moved (frame_stop.rs).
+            old(self).phase_spec() is Open ==> forall|d: Seq<u8>| #[trigger] Connection::frame_judged(*old(self), *final(self), k, d, SpecFrame::Ack(a@), r),
             // P6ACK-R2.
             r is Ok ==> ack_exact(old(self).rs, final(self).rs, k, a@),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
@@ -1474,6 +1477,12 @@ impl Connection {
             if res is Err {
                 lemma_ack_largest_rfc(c0.out_log@, k, a.largest, r0.store(k).next_pn_spec());
             }
+            reveal(Connection::frame_judged);
+            reveal(frame_stop);
+            reveal(frame_moves);
+            assert(r0.store(PacketKind::Initial).next_pn_spec() == self.rs.store(PacketKind::Initial).next_pn_spec());
+            assert(r0.store(PacketKind::Handshake).next_pn_spec() == self.rs.store(PacketKind::Handshake).next_pn_spec());
+            assert(r0.store(PacketKind::OneRtt).next_pn_spec() == self.rs.store(PacketKind::OneRtt).next_pn_spec());
             if res is Ok {
                 r0.lemma_fl(k);
                 lemma_rec_ack_step_now(r0.view(), self.rs.view(), k, a@, t, now, tp);

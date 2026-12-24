@@ -63,7 +63,7 @@ fn run(cfg: &ServerConfig, ch: &ClientHello, scheme: u16, rand: &[u8; 96]) -> Fl
         0,
         scheme,
         0,
-        rand,
+        &tls_rand(rand),
         &mut evs,
         Tracked::assume_new(),
     );
@@ -87,7 +87,7 @@ fn check_flight(evs: &[TlsEvent], vd: &[u8; 32], cert: &[u8]) -> (Vec<u8>, Vec<u
     assert_eq!(evs[1], TlsEvent::Send { level: Level::Initial, data: R5_SH.to_vec() });
     let c_hs = s32("158aa7ab8855073582b41d674b4055cabcc534728f659314861b4e08e2011566");
     let s_hs = s32("3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1");
-    assert_eq!(evs[2], TlsEvent::Secrets { level: Level::Handshake, client: c_hs, server: s_hs });
+    assert_eq!(evs[2], TlsEvent::Secrets { level: Level::Handshake, keys: Box::new(Traffic { client: c_hs, server: s_hs }) });
     let data = send_data(&evs[3], Level::Handshake);
     let mut ee = Vec::new();
     serialize_encrypted_extensions(&[1, 0], &mut ee);
@@ -106,7 +106,7 @@ fn check_flight(evs: &[TlsEvent], vd: &[u8; 32], cert: &[u8]) -> (Vec<u8>, Vec<u
     let th4 = h(&[&t0, R5_SH, &data]);
     let hs = s32("ce022e5e6e81e50736d773f2d3adfce8220d049bf510f0dbfac927ef4243b148");
     let (c_ap, s_ap) = app_secrets(&master_secret(&hs), &th4);
-    assert_eq!(evs[4], TlsEvent::Secrets { level: Level::OneRtt, client: c_ap, server: s_ap });
+    assert_eq!(evs[4], TlsEvent::Secrets { level: Level::OneRtt, keys: Box::new(Traffic { client: c_ap, server: s_ap }) });
     assert_eq!(vd, &verify_data(&c_hs, &th4));
     let th_cert = h(&[&t0, R5_SH, &ee, &ct]);
     // RFC 8446 §4.4.3: 64 spaces, the context string, a 0 byte, then the transcript hash.
@@ -187,7 +187,7 @@ fn random_from_rand() {
 
 #[test]
 fn secrets_debug_redacted() {
-    let e = TlsEvent::Secrets { level: Level::Handshake, client: [0x5c; 32], server: [0xa7; 32] };
+    let e = TlsEvent::Secrets { level: Level::Handshake, keys: Box::new(Traffic { client: [0x5c; 32], server: [0xa7; 32] }) };
     let s = format!("{e:?}");
     for leak in ["92", "167", "5c5c", "a7a7", "5C5C", "A7A7"] {
         assert!(!s.contains(leak), "{s}");

@@ -19,9 +19,9 @@ use quic::route::MAX_CONNS;
 use crate::fair::{head_pumped, ring_grew, ring_popped};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, Pool, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::{allowed_load_err, config_of};
+use loader::load::{allowed_load_err, args::files_of, config_of};
 use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
@@ -282,13 +282,14 @@ pub trait Units<'a>: Sized + private::Sealed {
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
-    /// `key` is the route table's SipHash key (`RouteApi::new`), `rkey` the Retry token key (`AdmissionApi`) and `skey`
+    /// `sip` is the route table's SipHash key (`RouteApi::new`), `rkey` the Retry token key (`AdmissionApi`) and `skey`
     /// the static key of the stateless reset tokens (RFC 9000 §10.3.2, `quic::stateless::ResetKey`), all drawn by
     /// `Server::boot` from `Io::random`; the caller wipes its copies.
     fn boot(
         args: &[Vec<u8>],
-        files: &[Vec<u8>],
-        key: &[u8; 16],
+        cert: &[u8],
+        key: &[u8],
+        sip: &[u8; 16],
         rkey: &[u8; 32],
         skey: &[u8; 16],
         cfg: &'a mut Option<ServerConfig>,
@@ -296,11 +297,11 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             r matches Ok(u) ==> u.view().cfg.retry_key == rkey@ && u.view().cfg.reset_key == skey@,
             r matches Ok(u) ==> u.wf() && booted(u.view()),
-            r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
-            r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+            r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@)) is Some,
+            r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@), e),
             r matches Ok(u) ==> u.view().cfg.chains == config_of(
                 args@.map_values(|v: Vec<u8>| v@),
-                files@.map_values(|v: Vec<u8>| v@),
+                files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@),
             )->Some_0.chains,
     ;
 
@@ -376,7 +377,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -415,7 +416,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.
-    fn on_timer(&mut self, at: ConnId, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn on_timer(&mut self, at: ConnId, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             timer_due(old(self).view(), now),
@@ -452,7 +453,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// `on_timer` for slot `c`, due, with connection IDs known to be fresh (`part_fresh`): no draw, so it is never put off.
-    fn on_timer_of(&mut self, c: ConnId, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn on_timer_of(&mut self, c: ConnId, now: u64, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             slot_due(old(self).view(), c, now),
@@ -480,7 +481,7 @@ pub trait Units<'a>: Sized + private::Sealed {
 
     /// One backlog step (`pump_step`, at most `B_PUMP` units of a slot's backlog), then the shell's own calls on that
     /// slot (its removal once droppable among them); `r.0` is that slot, if it is still there.
-    fn pump(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn pump(&mut self, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             old(self).view().backlog.len() > 0,

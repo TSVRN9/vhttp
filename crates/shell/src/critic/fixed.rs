@@ -109,11 +109,13 @@ pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
-/// MM-7: a connection ID or a challenge has a byte of what TLS makes its secrets from.
-pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>, q: int, o: int)
+/// MM-7: a connection ID or a challenge has a byte TLS uses, of the first pool of a draw or the second (`z`): of its
+/// ServerHello random, or of what it makes its secrets from.
+pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>, q: int, z: int, o: int)
     requires
-        o + x.len() > 3 * quic::conn::RAND_LEN,
-        o < 3 * quic::conn::RAND_LEN + tls::codes::TLS_RAND_LEN,
+        z == 0 || z == crate::io::RAND_POOL,
+        (o + x.len() > z + 3 * quic::conn::RAND_LEN && o < z + SPARE_OFF) || (o + x.len() > z + crate::io::OPEN_LEN && o < z
+            + crate::io::RAND_POOL),
     ensures
         !drawn_at(h, at, u, x, q, o),
 {

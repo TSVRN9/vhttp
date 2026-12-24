@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use crate::cid::{LocalCids, PeerCids};
 use crate::conn::HsDone;
 use crate::crypto_stream::CryptoStream;
-use crate::datagram::{PathId, SpecOutDatagram};
+use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use crate::frame::SpecFrame;
 use crate::handshake::HandshakeIds;
 use crate::lifecycle::{IdleTimer, Lifecycle};
@@ -121,6 +121,15 @@ pub struct SpecCids {
     pub dirty_g: nat,
 }
 
+/// A packet processed: the path its datagram came on, the time given with it, how many datagrams had been sent
+/// (`out_log`), and what it held.
+pub ghost struct RxPkt {
+    pub path: PathId,
+    pub now: u64,
+    pub sent: nat,
+    pub p: SpecPlain,
+}
+
 /// A connection's view.
 pub struct SpecConn {
     pub now: u64,
@@ -134,6 +143,9 @@ pub struct SpecConn {
     pub cids: SpecCids,
     /// Every datagram `poll_transmit` has returned, in order.
     pub out_log: Seq<SpecOutDatagram>,
+    /// Every packet `on_datagram` processed, in order (`conn_rx_logged`): one the gate or its path's want of room
+    /// dropped is not in it, one whose frame ended the connection is its last.
+    pub rx_log: Seq<RxPkt>,
     /// The frames polled for the datagram being built (`polled_placed`).
     pub polled: Seq<SpecFrame>,
     /// The bytes TLS wrote per encryption level (`crypto_log`).

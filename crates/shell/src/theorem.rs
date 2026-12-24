@@ -16,6 +16,8 @@ use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::closes::{closes_ok, lemma_closes};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p10a::{
@@ -49,7 +51,6 @@ use quic::header::{rfc_long_header, LongType, SpecHeader};
 use quic::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::stateless::{RESET_KEY_LEN, rfc_reset_answer, rfc_reset_dcid};
-use tls::codes::TLS_RAND_LEN;
 use quictls::api_spec::qs_step::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -538,14 +539,13 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         SpecRoute::Reset(c) => new.hist == recv && if old.slots.contains_key(c) {
             new.slots.contains_key(c) && units_frame(old, new, Some(c)) && new.slots[c].addrs == old.slots[c].addrs
                 && new.slots[c].started == old.slots[c].started && exists|ev: Seq<AppEvent>| #[trigger]
-                quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
+                qs_reset_step(
                 old.slots[c].q,
-                new.slots[c].q,
                 d.subrange(d.len() - 16, d.len() as int),
                 now,
-                Seq::empty(),
+                new.slots[c].q,
                 ev,
-            ) && qs_reset_step(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q, ev) && h3s_held_ok(
+            ) && h3s_held_ok(
                 new.slots[c].q.h3s,
             ) && accept_kept(old.slots[c].q, new.slots[c].q) && key_carried(old.slots[c].q, new.slots[c].q)
         } else {
@@ -656,9 +656,26 @@ pub open spec fn unit_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
 //# The remainder of the first byte
 //# and an arbitrary number of bytes following it are set to values that
 //# SHOULD be indistinguishable from random.
-/// The TLS bytes of a pool: a reset takes its unpredictable bits from them (`unmatched_ok`).
+/// The TLS bytes of a pool, its ServerHello random and then its secrets: a reset takes its unpredictable bits from the first,
+/// which are public (`unmatched_ok`, `lemma_reset_open`).
 pub open spec fn tls_part(pool: Seq<u8>) -> Seq<u8> {
-    pool.subrange(3 * RAND_LEN as int, 3 * RAND_LEN as int + TLS_RAND_LEN as int)
+    crate::io::rand_of(pool).tls
+}
+
+/// A reset has no byte of `r` past the first 27: random bytes that begin alike give one answer. So it is made from the
+/// ServerHello random of the pool, 32 bytes, and none of the pool's secrets is in it.
+pub proof fn lemma_reset_open(key: Seq<u8>, d: Seq<u8>, hello: Seq<u8>, rest: Seq<u8>)
+    requires
+        hello.len() >= quic::stateless::RESET_MAX - quic::stateless::RESET_TOKEN,
+    ensures
+        rfc_reset_answer(key, d, hello + rest) == rfc_reset_answer(key, d, hello),
+{
+    if rfc_reset_dcid(d) is Some {
+        let n = quic::stateless::rfc_reset_len(d.len());
+        let r = hello + rest;
+        assert(r[0] == hello[0]);
+        assert(r.subrange(1, n - quic::stateless::RESET_TOKEN) =~= hello.subrange(1, n - quic::stateless::RESET_TOKEN));
+    }
 }
 
 /// The TLS bytes of `rnd` are those of the pool the turn drew for its work (`work_pool`), as `Io::random` gave them: no redraw
@@ -676,7 +693,7 @@ pub proof fn lemma_reset_drawn(h: Seq<Ev>, q: int, rnd: SpecRand)
         bits_drawn(h, rnd),
 {
     let (bytes, p) = choose|bytes: Seq<u8>, p: Seq<u8>| half_at(h, q, false, bytes) && #[trigger] drawn_pool(p, bytes) && rnd == crate::io::rand_of(p);
-    let (a, n) = (3 * RAND_LEN as int, TLS_RAND_LEN as int);
+    let a = 3 * RAND_LEN as int;
     assert forall|j: int| 0 <= j < N_RANGES implies #[trigger] range_off(j) + 8 <= a by {
         assert(j / 4 <= 2 && j % 4 <= 3);
         assert(RAND_LEN as int * (j / 4) <= RAND_LEN as int * 2) by (nonlinear_arith)
@@ -684,10 +701,10 @@ pub proof fn lemma_reset_drawn(h: Seq<Ev>, q: int, rnd: SpecRand)
                 j / 4 <= 2,
         ;
     }
-    assert forall|i: int| a <= i < a + n implies p[i] == bytes[i] by {
+    assert forall|i: int| a <= i < p.len() implies p[i] == bytes[i] by {
         assert(!in_ranges(i));
     }
-    assert(p.subrange(a, a + n) =~= bytes.subrange(a, a + n));
+    assert(tls_part(p) =~= tls_part(bytes));
     assert(work_pool(h, bytes));
 }
 
@@ -1007,7 +1024,7 @@ pub open spec fn conn_moved(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicS
     ||| exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(a, now, r, b, ev, p)
     ||| request_answered(names, a, b)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-        quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
+        qs_reset_step(a, tail, now, b, ev)
         && h3s_held_ok(b.h3s) && accept_kept(a, b) && key_carried(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
@@ -1058,6 +1075,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& handshakes_ok(run, units)  // the handshake deadline, the reset tokens
     &&& crate::phases::keys_ok(run)  // the 1-RTT keys
     &&& resets_known(run, units)  // RFC 9000 §10.3
+    &&& closes_ok(run, units)  // T4, what is sent after a close (closes.rs)
 }
 
 /// The resets over the run: whatever connection the server has had, at any earlier view, a reset for a connection ID it
@@ -1372,6 +1390,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     crate::phases::lemma_keys_boot(s0);
     lemma_goaways_ok(run, units);
     lemma_resets_sent(run);
+    lemma_closes(seq![Ev::Start { cfg }], cfg, run, units);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
@@ -1425,6 +1444,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     crate::phases::lemma_keys_boot(s0);
     lemma_goaways_ok(seq![s0], Seq::<Unit>::empty());
     lemma_resets_sent(seq![s0]);
+    lemma_closes(s0.hist, cfg, seq![s0], Seq::<Unit>::empty());
 }
 
 /// `handshakes_ok` after one step, from the step's own clauses.
@@ -1623,6 +1643,7 @@ pub proof fn lemma_run_observe(
     lemma_resets_sent(run2);
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);
     crate::reads::lemma_run_push_reads(run, units, Unit::Observe { e }, new);
+    lemma_closes(new.hist, cfg, run2, units2);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).
@@ -2192,8 +2213,8 @@ pub const DRAW_K: usize = 12;
 /// the refeed's and the completion's parts (`rand_of`).
 pub const N_RANGES: usize = 12;
 
-/// Where the spares start: after the parts `rand_of` takes.
-pub const SPARE_OFF: usize = 3 * RAND_LEN + TLS_RAND_LEN;
+/// Where the spares start: after the public parts `rand_of` takes, the last of them the 32-byte ServerHello random.
+pub const SPARE_OFF: usize = 3 * RAND_LEN + 32;
 
 /// Range `j`'s offset in the pool.
 pub open spec fn range_off(j: int) -> int {
