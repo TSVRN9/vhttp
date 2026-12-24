@@ -126,6 +126,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     away under seed 4 only (1.0M to 1.5M under the others); `assume(false)` before its last `Ok(..)` gave 1.6M, so the return was what ran away.
     `lemma_retired(o, n, i)`, with `n`'s fields in its requires and `n.wf()` as its ensures: 0.2M to 0.2M on five seeds. The same for `issue`
     (2.6M to 6.8M over the seeds, then 0.1M to 0.1M). Making the relation with an `exists` opaque (`order_kept`) did not help.
+58. **A caller whose lemmas' specs grew pays for relations it only passes on: hide them there.** `quictls::qsg::logrx::lemma_refeed_log` went from 64% of the cap to 149% when a lemma
+    beside it gained an ensures; `hide(conn_inv); hide(kp_ok);`, with one `reveal(kp_ok)` inside the `assert .. by` that needs it, gave 66% (dev, seed 0). Hidden without that reveal the
+    proof failed at 890%, so look at which precondition fails before undoing a hide.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
