@@ -132,7 +132,8 @@ impl Connection {
             c.local_tp == o.local_tp,
             c.tls_out == o.tls_out,
             c.issued_g == o.issued_g,
-            o.initial_done() ==> c.initial_done(),
+            // A send closes nothing but for good, so it finds a Closing connection so.
+            o.initial_done() && (c.lc.phase_spec() is Closing ==> !(o.lc.phase_spec() is Draining || o.lc.phase_spec() is Closed)) ==> c.initial_done(),
             c.live_i == o.live_i,
             c.live_h == o.live_h,
             c.complete == o.complete,

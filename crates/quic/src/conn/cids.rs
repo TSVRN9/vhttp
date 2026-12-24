@@ -1317,7 +1317,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_path_walk(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closed,
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).peer_cids == old(self).peer_cids,
             Connection::crx_kept(*old(self), *final(self)),
             Connection::n9_kept(*old(self), *final(self)),
@@ -1448,7 +1448,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_rw_active(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -1589,7 +1589,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_rw_stale(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             // RFC 9000 §10: it closes only with no path left to send on.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             // §17.4: a new active CID draws the spin bit afresh; the rest is kept.
@@ -1621,7 +1621,7 @@ impl Connection {
         while i < n
             invariant
                 self.phase_spec() is Closing ==> self.lc == old(self).lc,
-                self.close_spec() == old(self).close_spec(),
+                self.close_spec() == old(self).close_spec() && self.closes() == old(self).closes(),
                 self.lc == old(self).lc || self.phase_spec() is Closed && self.stranded(),
                 Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),

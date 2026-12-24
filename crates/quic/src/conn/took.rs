@@ -612,6 +612,7 @@ impl Connection {
         assert(took.take(ps.len() as int) =~= took);
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_pns_same();
         super::bridge::lemma_bridge_now_spec();
         let (v0, v, z) = (o.view_spec(), b.view_spec(), c.view_spec());

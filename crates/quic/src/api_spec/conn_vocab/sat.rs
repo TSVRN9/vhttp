@@ -73,6 +73,11 @@ pub open spec fn sat_tp_retry(z: SpecConn) -> bool {
     &&& z.hs.local_tp@.retry_source_connection_id == Some(z.hs.ids@.odcid)
 }
 
+/// A lifecycle no close was sent from; a closing one owes its first.
+pub open spec fn sat_unsent(l: crate::lifecycle::Lifecycle) -> bool {
+    l.closes_spec() == 0 && (l.phase_spec() is Closing ==> l.owed_spec())
+}
+
 /// What `sat_ConnApi`'s constructors give of its view `z` (Closing, as `enter_closing` leaves a new `Lifecycle`) and
 /// of `zc` (`z`, Closed by `close_silently`, its keys gone).
 pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams) -> bool {
@@ -91,6 +96,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.paths.paths.retired_spec() == Map::<crate::datagram::PathId, SpecPath>::empty()
     &&& z.paths.chal_used == 0
     &&& z.lc.lc.phase_spec() is Closing
+    &&& sat_unsent(z.lc.lc) && sat_unsent(zc.lc.lc)
     &&& z.lc.lc.deadline_spec() matches Some(d) && d > 0
     &&& sat_crx(z.crypto.crx_i)
     &&& sat_crx(z.crypto.crx_h)
@@ -706,6 +712,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         }
         super::trans::lemma_v_pto_pos(z);
         super::trans::lemma_v_pto_pos(zc);
+        super::unfold::lemma_unfold_v_closes(z);
+        super::unfold::lemma_unfold_v_closes(zc);
         reveal(crate::conn::conn_left_ok);
         reveal(crate::conn::conn_ld_ok);
         reveal(crate::api::recovery::burst_ok);
@@ -766,6 +774,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.paths.paths.retired_spec() == Map::<crate::datagram::PathId, SpecPath>::empty()
     &&& z.paths.chal_used == 0
     &&& z.lc.lc.phase_spec() is Open
+    &&& sat_unsent(z.lc.lc)
     &&& sat_crx(z.crypto.crx_i)
     &&& sat_crx(z.crypto.crx_h)
     &&& sat_crx(z.crypto.crx_1)
@@ -933,6 +942,7 @@ pub open spec fn sat_open_path(ps: crate::path::Paths, t: Seq<AmpEv>, b: u64) ->
 }
 
 pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
+    &&& sat_unsent(w.zx.lc.lc) && sat_unsent(w.zc.lc.lc) && sat_unsent(w.za.lc.lc)
     &&& w.zx.lc.lc.phase_spec() is Closing
     &&& w.zx.lc.lc.close_spec() == Some((false, 0x178u64, Seq::<u8>::empty()))
     &&& w.zc.lc.lc.phase_spec() is Closing
@@ -1191,8 +1201,8 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.spaces.sent_h.next_pn_spec() == 0,
         z.spaces.sent_1.next_pn_spec() == 0,
         z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
-        // RFC 9001 §4.9: open and not complete, both handshake spaces are live.
-        z.lc.lc.phase_spec() is Open && !z.live.complete ==> z.live.live_i && z.live.live_h,
+        // RFC 9001 §4.9: open or closing and not complete, both handshake spaces are live.
+        (z.lc.lc.phase_spec() is Open || z.lc.lc.phase_spec() is Closing) && !z.live.complete ==> z.live.live_i && z.live.live_h,
         z.paths.paths.ids().len() > 0,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
@@ -1200,10 +1210,12 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         // A Closed witness still has a space or its streams (RFC 9000 §10.2, `conn_left_ok`).
         z.lc.lc.phase_spec() is Closed ==> z.live.live_i || z.streams.streams is Some,
         crate::rfc_conn::conn_tied(z),
+        sat_unsent(z.lc.lc),
     ensures
         conn_inv(z),
 {
     lemma_sat_quiet(z);
+    super::unfold::lemma_unfold_v_closes(z);
     reveal(crate::conn::conn_left_ok);
     reveal(crate::api::recovery::burst_ok);
     super::trans::lemma_v_pto_pos(z);
@@ -2202,6 +2214,7 @@ proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
 {
     let s = sat_ping().packets;
     lemma_sat_ping();
+    super::unfold::lemma_unfold_v_tx_keyed(o, s[0].kind);
     assert(s.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
     assert(n.v_packet_said(o, s[0])) by {
         super::unfold::lemma_unfold_v_packet_said(n, o, s[0]);

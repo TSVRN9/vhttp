@@ -152,6 +152,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // RFC 9001 §4.9.1: the first Handshake packet processed ended the Initial space.
     &&& crate::api_spec::crypto_log::initial_ended(v)
     &&& crate::api_spec::crypto_log::spaces_kept(v)
+    // RFC 9000 §10.2: a closing connection that has not sent its close owes it; RFC 9001 §6.6: and it sends a bounded number.
+    &&& crate::api_spec::p9c::closes_ok(v)
     // RFC 9002 §6, §7: every step loss recovery ever took is one the RFC allows, and they led to the state it is in.
     &&& crate::conn::conn_ld_ok(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.

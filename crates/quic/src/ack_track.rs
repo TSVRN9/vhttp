@@ -247,6 +247,20 @@ impl RecvPns {
     {
     }
 
+    /// A space that processed no packet owes no ACK.
+    pub proof fn lemma_none_owed(&self)
+        requires
+            self.wf(),
+            self.whole(),
+        ensures
+            self.received_pns() == Set::<u64>::empty() ==> self.eliciting_since_ack() == 0,
+    {
+        if self.eliciting_since_ack() > 0 {
+            let r = self.ranges@[0];
+            assert(in_ranges(self.ranges@, r.0));
+        }
+    }
+
     /// A receive state that allows no lone ACK has no first packet to answer.
     pub proof fn lemma_first_owed(&self)
         requires

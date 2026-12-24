@@ -89,7 +89,7 @@ impl Connection {
     pub open(super) spec fn close_tx(o: Connection, r: Option<OutDatagram>) -> bool {
         r matches Some(d) ==> (o.phase_spec() is Closing ==> (o.close_spec() matches Some(c) && close_carries_at(
             o.live(PacketKind::Initial),
-            o.live(PacketKind::Handshake),
+            o.hs_keyed(),
             o.live(PacketKind::OneRtt),
             c,
             d@,
@@ -130,7 +130,7 @@ impl Connection {
             d@.packets.len() == spaces.len(),
             spaces.len() > 0,
             self.complete ==> spaces == seq![PacketKind::OneRtt],
-            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.live_h, false),
+            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.hs_keyed(), false),
             forall|i: int| 0 <= i < d@.packets.len() ==> self.close_built(#[trigger] d@.packets[i], spaces[i]),
         ensures
             Connection::close_tx(*self, Some(d)),
@@ -143,7 +143,7 @@ impl Connection {
             && d@.packets[i].frames == seq![close_frame_spec(c.0, c.1, c.2, spaces[i])] by {
             self.lemma_built_frame(d@.packets[i], spaces[i]);
         }
-        Connection::lemma_close_carries(self.live_i, self.live_h, self.complete, c, d@, spaces);
+        Connection::lemma_close_carries(self.live_i, self.hs_keyed(), self.complete, c, d@, spaces);
     }
 
     /// `close_tx` from `m`, which freed recovery room on `o`, on `o`'s view.
@@ -156,13 +156,27 @@ impl Connection {
     {
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_live();
+        super::bridge::lemma_bridge_hs_keyed();
+        assert(m.hs_keyed() == o.hs_keyed()) by { reveal(Connection::hs_keyed); }
     }
 
-    /// `spaces` are distinct live spaces, at most 2 (`close_spaces`).
+    /// `close_tx` from `c`, `o` with a later clock and nothing polled.
+    pub(super) proof fn lemma_close_tx_from(o: Connection, c: Connection, r: Option<OutDatagram>)
+        requires
+            c == (Connection { now: c.now, polled: c.polled, ..o }),
+            Connection::close_tx(c, r),
+        ensures
+            Connection::close_tx(o, r),
+    {
+        assert(c.hs_keyed() == o.hs_keyed()) by { reveal(Connection::hs_keyed); }
+    }
+
+    /// `spaces` are distinct live spaces with keys, at most 2 (`close_spaces`).
     pub(super) open(super) spec fn spaces_ok(&self, spaces: Seq<PacketKind>) -> bool {
         &&& spaces.len() <= 2
-        &&& forall|i: int| 0 <= i < spaces.len() ==> self.live(#[trigger] spaces[i])
+        &&& forall|i: int| 0 <= i < spaces.len() ==> self.live(#[trigger] spaces[i]) && self.tx_keyed(spaces[i])
         &&& forall|i: int, j: int| 0 <= i < j < spaces.len() ==> #[trigger] spaces[i] != #[trigger] spaces[j]
     }
 
@@ -170,23 +184,25 @@ impl Connection {
         requires
             self.wf(),
             self.complete ==> spaces == seq![PacketKind::OneRtt],
-            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.live_h, false),
+            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.hs_keyed(), false),
         ensures
             self.spaces_ok(spaces),
     {
+        reveal(Connection::tx_keyed);
+        reveal(Connection::hs_keyed);
         if !self.complete {
             let i0 = if self.live_i {
                 seq![PacketKind::Initial]
             } else {
                 Seq::empty()
             };
-            let h0 = if self.live_h {
+            let h0 = if self.hs_keyed() {
                 seq![PacketKind::Handshake]
             } else {
                 Seq::empty()
             };
             assert(spaces =~= i0 + h0);
-            assert forall|i: int| 0 <= i < spaces.len() implies self.live(#[trigger] spaces[i]) by {
+            assert forall|i: int| 0 <= i < spaces.len() implies self.live(#[trigger] spaces[i]) && self.tx_keyed(spaces[i]) by {
                 if self.live_i && i == 0 {
                     assert(spaces[i] == PacketKind::Initial);
                 } else {
@@ -332,6 +348,7 @@ impl Connection {
                 self.lemma_seen_kept(c);
                 assert(c0.live(k));
                 assert(c.live(k));
+                assert(c0.tx_keyed(k) && c.tx_keyed(k)) by { reveal(Connection::tx_keyed); reveal(Connection::hs_keyed); }
                 c0.lemma_tx_kept(o);
                 assert(c.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
                 assert(c.space_dcid(k) == c0.space_dcid(k));
@@ -466,6 +483,7 @@ impl Connection {
                 &&& final(self).poll_left() < old(self).poll_left()
             },
             Connection::close_tx(*old(self), r),
+            r is None ==> final(self).close_out(),
             final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
@@ -482,9 +500,13 @@ impl Connection {
         let q = self.paths.active();
         let (app, code, reason) = match self.lc.close_info() {
             Some((a, c, r)) => (*a, *c, slice_to_vec(r.as_slice())),
-            None => return None,
+            None => {
+                proof { self.lc.lemma_close_owed(); }
+                return None;
+            },
         };
-        let spaces = close_spaces(self.complete, self.live_i, self.live_h, self.complete);
+        let keyed = self.is_hs_keyed();
+        let spaces = close_spaces(self.complete, self.live_i, keyed, self.complete);
         proof {
             self.lemma_spaces_ok(spaces@);
         }
@@ -497,8 +519,16 @@ impl Connection {
                 return None;
             },
         };
-        if ps.len() == 0 {
-            return None;
+        proof {
+            // An unfinished handshake has a level to close at: its Initial space, or the Handshake one that took its place.
+            assert(self.spaces_kept());
+            assert(spaces@.len() > 0) by {
+                reveal(Connection::hs_keyed);
+                if !self.complete {
+                    assert(self.live_i || self.hs_keyed());
+                    assert(spaces@.len() == (if self.live_i { 1int } else { 0 }) + (if self.hs_keyed() { 1int } else { 0 }));
+                }
+            }
         }
         let d = OutDatagram { path: q, packets: ps };
         let ghost s = d@.packets;
@@ -521,6 +551,10 @@ impl Connection {
         //# three times the cumulative size of the packets that are received and
         //# attributed to the connection.
         if n > self.paths.budget(q) || !self.lc.may_send_close(n) {
+            proof {
+                assert(n <= CLOSE_DATAGRAM_MAX) by { assert(CLOSE_PACKET_MAX * 2 == CLOSE_DATAGRAM_MAX); }
+                self.lc.lemma_may_send(n, CLOSE_DATAGRAM_MAX);
+            }
             return None;
         }
         self.send_close(q, &d, n, &spaces, Ghost(o));

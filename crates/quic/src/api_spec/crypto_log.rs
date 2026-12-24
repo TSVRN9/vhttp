@@ -109,10 +109,11 @@ pub open spec fn initial_ended(v: SpecConn) -> bool {
 //# An endpoint cannot discard keys for a given encryption level unless
 //# it has received all the cryptographic handshake messages from its
 //# peer at that encryption level and its peer has done the same.
-/// Nothing else ends a space: an open connection whose handshake is not complete has its Handshake space, and its Initial
-/// space until a Handshake packet was processed. So TLS's flight is never handed to a level that is gone.
+/// Nothing else ends a space: a connection open or closing whose handshake is not complete has its Handshake space, and its Initial
+/// space until a Handshake packet was processed. So TLS's flight is never handed to a level that is gone, and a close always has
+/// one to go at (`v_hs_keyed`).
 pub open spec fn spaces_kept(v: SpecConn) -> bool {
-    v.lc.lc.phase_spec() is Open && !v.live.complete ==> v.live.live_h && (v.live.live_i || v.spaces.recv_h.received_pns()
+    (v.lc.lc.phase_spec() is Open || v.lc.lc.phase_spec() is Closing) && !v.live.complete ==> v.live.live_h && (v.live.live_i || v.spaces.recv_h.received_pns()
         != Set::<u64>::empty())
 }
 

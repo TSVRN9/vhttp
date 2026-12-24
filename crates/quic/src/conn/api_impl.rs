@@ -160,6 +160,7 @@ impl ConnApi for Connection {
             lemma_bridge_out_log();
             lemma_bridge_phase_spec();
             lemma_bridge_close_spec();
+            lemma_bridge_closes();
             lemma_bridge_live();
             lemma_bridge_crypto_end_spec();
             lemma_bridge_crypto_received();
@@ -221,7 +222,8 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
         self.stream_release_b(id, Tracked(b));
-        proof { lemma_step_stream_release(o, *self, id); self.lemma_conn_peer_inv(); lemma_bridge_phase_spec(); lemma_bridge_close_spec(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); }
+        proof { lemma_step_stream_release(o, *self, id); self.lemma_conn_peer_inv(); lemma_bridge_phase_spec(); lemma_bridge_close_spec();
+        lemma_bridge_closes(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
@@ -238,6 +240,7 @@ impl ConnApi for Connection {
             self.lemma_conn_peer_inv();
             lemma_bridge_phase_spec();
             lemma_bridge_close_spec();
+            lemma_bridge_closes();
             lemma_poll_judges(o.view_spec(), self.view_spec());
             self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_op_tied(o.view_spec(), self.view_spec());
         }
@@ -248,7 +251,8 @@ impl ConnApi for Connection {
         proof { lemma_api_costs(); lemma_bridge_updates_spec(); }
         let ghost o = *self;
         let r = self.poll_cid_updates_b(Tracked(b));
-        proof { lemma_bridge_phase_spec(); lemma_bridge_close_spec(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_still_tied(o.view_spec(), self.view_spec()); }
+        proof { lemma_bridge_phase_spec(); lemma_bridge_close_spec();
+        lemma_bridge_closes(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_still_tied(o.view_spec(), self.view_spec()); }
         r
     }
 

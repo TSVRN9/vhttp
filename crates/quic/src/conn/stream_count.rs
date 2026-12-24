@@ -182,9 +182,9 @@ pub open spec fn v_peer_room(v: SpecConn, b: bool) -> Set<u64> {
 //# to any incoming packet that it attributes to the connection.
 /// The first error wins (RFC 9000 §10.2, §11.1): a connection out of Open never returns to it, and keeps the close it
 /// recorded, so every CONNECTION_CLOSE it sends (`close_tx_ok`) carries the code it closed with; and one that drains or
-/// is over sends none (§10.2.2): it is never Closing again.
+/// is over sends none (§10.2.2): it is never Closing again. The closes sent are counted on (`v_closes`).
 pub open spec fn conn_close_kept(old: SpecConn, new: SpecConn) -> bool {
-    !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && new.v_close_spec() == old.v_close_spec() && (
+    !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && new.v_close_spec() == old.v_close_spec() && old.v_closes() <= new.v_closes() && (
     new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing)
 }
 
@@ -700,7 +700,7 @@ impl Connection {
     pub open(super) spec fn no_revival(o: Connection, c: Connection) -> bool {
         &&& c.phase_spec() is Open ==> o.phase_spec() is Open
         &&& o.streams is Some && c.streams is None ==> !(c.phase_spec() is Open)
-        &&& !(o.phase_spec() is Open) ==> c.close_spec() == o.close_spec() && (c.phase_spec() is Closing ==> o.phase_spec() is Closing)
+        &&& !(o.phase_spec() is Open) ==> c.close_spec() == o.close_spec() && o.closes() <= c.closes() && (c.phase_spec() is Closing ==> o.phase_spec() is Closing)
     }
 
     /// `rx_ended` over the view.
@@ -793,6 +793,7 @@ impl Connection {
         assert(c.wf_streams());
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
     }
 
     /// `ConnApi`'s `conn_peer_inv` from `wf` (`wf_streams`).

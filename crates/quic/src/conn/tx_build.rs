@@ -624,6 +624,7 @@ impl Connection {
         assert forall|k: PacketKind| pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()) by {
             lemma_one_packet(p, k);
         }
+        reveal(Connection::tx_keyed);
         if has_eliciting_initial(s) {
             let (a, b) = choose|a: int, b: int|
                 0 <= a < s.len() && s[a].kind is Initial && 0 <= b < s[a].frames.len() && ack_eliciting(
@@ -1616,6 +1617,16 @@ impl Connection {
             proof { Connection::lemma_stx_cut(*old(self), *self); lemma_ids_out_refl(self.local_cids.sent_spec(), sent_frames(d@.packets)); }
             return;
         }
+        // No packet without keys to seal it (RFC 9001 §4): nothing waits at the Handshake level before TLS gives its keys.
+        if matches!(k, PacketKind::Handshake) && !self.is_hs_keyed() {
+            proof {
+                Connection::lemma_stx_cut(*old(self), *self);
+                lemma_ids_out_refl(self.local_cids.sent_spec(), sent_frames(d@.packets));
+                self.lemma_unkeyed_idle();
+            }
+            return;
+        }
+        proof { reveal(Connection::tx_keyed); }
         let left = budget - datagram_len(d);
         let room = match self.room_for(k, left) {
             Some(r) => r,
@@ -1706,6 +1717,7 @@ impl Connection {
             polled_placed(c.polled@, d0),
             c.phase_spec() is Open,
             c.tx_live(k),
+            c.tx_keyed(k),
             k is OneRtt ==> c.complete || d0.packets.len() == 0,
             c.built_ok(o, d0.packets),
             c.unrec(d0.packets),
@@ -1912,8 +1924,9 @@ impl Connection {
             kinds_to(old(d)@.packets, crate::api::recovery::sp(k)),
             *old(n) == n_elic(old(d)@.packets),
             init_first(old(d)@.packets),
-            // `add_space_packet_b`'s checks: the space is live and `room_for(k, left)` gave `room`.
+            // `add_space_packet_b`'s checks: the space is live, with keys, and `room_for(k, left)` gave `room`.
             old(self).tx_live(k),
+            old(self).tx_keyed(k),
             k is OneRtt ==> old(self).complete || old(d)@.packets.len() == 0,
             left as int == budget - out_datagram_len(old(d)@),
             room <= MAX_DATAGRAM,
@@ -2121,6 +2134,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_cols(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        hide(Connection::packet_built);
         let ghost (s00, d00) = (*self, d@.packets);
         proof {
             self.lemma_tx_same(s00, now);
@@ -2645,18 +2659,22 @@ impl Connection {
             Connection::close_tx(*old(self), r),
             Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
     {
-        proof { reveal(Connection::tx_frame); }
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        hide(Connection::close_tx);
+        hide(Connection::close_out);
         let ghost o = *old(self);
         let ghost n0 = now;
-        proof {
-            reveal(Connection::path_rules);
-        }
         if now > self.now {
             self.now = now;
         }
         self.polled = Ghost(Seq::empty());
+        let ghost c = *self;
+        proof {
+            Connection::lemma_closing_start(o, c);
+            reveal(Connection::path_rules);
+            reveal(Connection::tx_frame);
+        }
         let r = self.build_close(Ghost(o));
+        proof { Connection::lemma_close_tx_from(o, c, r); }
         proof {
             Connection::lemma_stx_start(*old(self), *self);
             Connection::lemma_probes_out_shut(*self);
@@ -2668,15 +2686,50 @@ impl Connection {
                 lemma_placed_own(self.polled@, r->0@);
                 lemma_transmit_pn_max(o, *self, r->0@);
             }
-            if n0 < u64::MAX && o.timers_later(n0) && !(self.lc.phase_spec() is Closed) {
-                assert(self.pto_spec() == o.pto_spec());
-                assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies n0 < expiry(self.paths.path(q), self.pto_spec()) by {
-                    assert(self.paths.path(q).challenge == o.paths.path(q).challenge);
-                    assert(o.paths.has(q) && timed(o.paths.path(q)));
-                }
+            if n0 < u64::MAX && o.timers_later(n0) {
+                Connection::lemma_closing_later(o, *self, n0);
             }
         }
         r
+    }
+
+    /// The clock moved and nothing polled yet (split from `poll_closing_b` for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_closing_start(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Closing,
+            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+        ensures
+            c.wf(),
+            c.settled(),
+            c.tx_kept(o),
+    {
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
+    }
+
+    /// A close moves no timer to `n` or before (split from `poll_closing_b` for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_closing_later(o: Connection, c: Connection, n: u64)
+        requires
+            o.phase_spec() is Closing,
+            o.timers_later(n),
+            c.lc.phase_spec() is Closed || (c.lc.phase_spec() is Closing && c.lc.deadline_spec() == o.lc.deadline_spec()),
+            c.expiries_kept(o),
+            Connection::tx_frame(Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }, c),
+        ensures
+            c.timers_later(n),
+    {
+        reveal(Connection::tx_frame);
+        if !(c.lc.phase_spec() is Closed) {
+            assert(c.pto_spec() == o.pto_spec());
+            assert forall|q: PathId| #[trigger] c.paths.has(q) && timed(c.paths.path(q)) implies n < expiry(c.paths.path(q), c.pto_spec()) by {
+                assert(c.paths.path(q).challenge == o.paths.path(q).challenge);
+                assert(o.paths.has(q) && timed(o.paths.path(q)));
+            }
+        }
     }
 
     /// Every space a packet may go in has a packet number left.
@@ -2898,6 +2951,8 @@ impl Connection {
             r is None ==> final(self).crypto_out(),
             // RFC 9000 §8.2, §9.3.3: every PATH frame owed that fits went out.
             r is None ==> final(self).paths_out(),
+            // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
+            r is None ==> final(self).close_out(),
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),

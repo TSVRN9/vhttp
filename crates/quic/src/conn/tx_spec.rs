@@ -46,10 +46,11 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.streams_view(), #[trigger] d.packets[i].frames[j])
     // Master clause B: our connection IDs and their reset tokens are the ones drawn (conn/cid_log.rs).
     &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.draws_spec(), #[trigger] d.packets[i])
-    // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing). The 1-RTT
+    // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing, nor one TLS
+    // has not given yet). The 1-RTT
     // level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
     &&& forall|i: int|
-        0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
+        0 <= i < d.packets.len() ==> o.tx_keyed((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.tls_out())
     // RFC 9000 §13.2.1: no owed ACK is forgotten, and a lone ACK answers an ack-eliciting packet.
@@ -1258,6 +1259,9 @@ pub(super) const CLOSE_FRAME_MAX: usize = 83;
 /// adds. Two of them fit `MAX_DATAGRAM`.
 #[allow(dead_code)]
 pub(super) const CLOSE_PACKET_MAX: usize = 146;
+
+/// The longest datagram of closes: an Initial and a Handshake packet, or a 1-RTT one (`close_spaces`).
+pub const CLOSE_DATAGRAM_MAX: u64 = 292;
 
 /// A datagram of nothing but CONNECTION_CLOSE passes P2 and P17.
 pub(super) proof fn lemma_only_close(d: SpecOutDatagram)

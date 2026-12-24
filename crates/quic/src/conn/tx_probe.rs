@@ -75,9 +75,10 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
 impl Connection {
     /// QC6CUT5-R1: an owed probe of space `k` fits the datagram the next `poll_transmit` builds: the space is live with
     /// a packet number left (§12.3), the active path's MTU did not fail, its amplification budget leaves a byte of
-    /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
+    /// frames after the packet's overhead, TLS gave the keys to seal it with (`hs_keyed`), and an Initial can be padded to 1200 bytes (§14.1).
     pub open(super) spec fn probe_fits(&self, k: PacketKind) -> bool {
         &&& self.live(k)
+        &&& k is Handshake ==> self.hs_keyed()
         &&& self.sent(k).next_pn_spec() < pn_end(k)
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
         &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= 1
@@ -239,6 +240,7 @@ impl Connection {
             self.left_for_ack() == o.left_for_ack(),
     {
         self.lemma_tx_kept(o);
+        assert(self.hs_keyed() == o.hs_keyed()) by { reveal(Connection::hs_keyed); }
         assert forall|k: PacketKind| #[trigger] self.probe_fits(k) == o.probe_fits(k) by {
             assert(self.header_bytes_spec(k) == o.header_bytes_spec(k));
         }

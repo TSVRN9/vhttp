@@ -2302,7 +2302,7 @@ impl Connection {
             c == (Connection { now: c.now, lc: c.lc, streams: c.streams, dead: c.dead, ..b }),
             c.rx_measure() <= b.rx_measure(),
             b.phase_spec() is Open ==> c.phase_spec() is Closing,
-            !(b.phase_spec() is Open) ==> c.phase_spec() == b.phase_spec() && c.close_spec() == b.close_spec(),
+            !(b.phase_spec() is Open) ==> c.phase_spec() == b.phase_spec() && c.close_spec() == b.close_spec() && c.closes() == b.closes(),
             c.crypto_same(b),
             c.streams is None,
             c.now == b.now,

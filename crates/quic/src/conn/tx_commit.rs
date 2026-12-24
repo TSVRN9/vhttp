@@ -461,6 +461,7 @@ impl Connection {
                 #[trigger] ack_contains(a, pn) ==> self.recv(p.kind).seen().contains(pn))
         &&& forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone ==> self.complete
         &&& self.tx_live(p.kind)
+        &&& self.tx_keyed(p.kind)
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
         &&& frames_written(self.streams, p.frames)
         &&& packet_drawn(self.issued_g@, p)
@@ -638,6 +639,7 @@ impl Connection {
             c.wf(),
             c.built_ok(o, s),
             c.tx_live(p.kind),
+            c.tx_keyed(p.kind),
             // Before the handshake completes a 1-RTT packet goes alone.
             c.complete || forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
             p.kind is OneRtt ==> c.complete || s.len() == 0,
@@ -714,6 +716,7 @@ impl Connection {
         lemma_written_kept(o.streams, c.streams, p.frames);
         assert(frames_retire(p.frames, o.peer_cids)) by { reveal(frames_retire); }
         assert(retires_other(p, o.peer_cids)) by { c.lemma_goes_active(p, o.peer_cids); }
+        assert(o.tx_keyed(k)) by { reveal(Connection::tx_keyed); reveal(Connection::hs_keyed); }
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -923,7 +926,7 @@ impl Connection {
         ) by {
             assert(o.packet_built(d.packets[i]));
         }
-        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_live((#[trigger] d.packets[i]).kind) by {
+        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_keyed((#[trigger] d.packets[i]).kind) by {
             assert(o.packet_built(d.packets[i]));
         }
         assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, d.packets) by {
@@ -1161,7 +1164,7 @@ impl Connection {
     pub open(super) spec fn close_sent(&self, o: Connection, n: nat) -> bool {
         &&& n <= u64::MAX
         &&& o.lc.may_send_spec(n as u64)
-        &&& self.lc.first_sent_spec()
+        &&& self.closes() == o.closes() + 1
         &&& !self.lc.owed_spec()
         &&& o.lc.first_sent_spec() ==> self.lc.budget_trace() == o.lc.budget_trace().push(AmpEv::Sent(n))
     }

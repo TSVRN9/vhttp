@@ -170,7 +170,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& v_drained_kept(new, old)
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_phase_spec() == old.v_phase_spec()
-    &&& new.v_close_spec() == old.v_close_spec()
+    &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_end_spec(k) == old.v_crypto_end_spec(k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == old.v_crypto_held(k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_contiguous_spec(k) == old.v_crypto_contiguous_spec(k)
@@ -235,7 +235,7 @@ pub open spec fn conn_step_close(
     &&& old.v_phase_spec() is Open ==> new.v_phase_spec() is Closing
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
     &&& old.v_phase_spec() is Open ==> new.v_close_spec() == Some((app, code, reason_cap(reason)))
-    &&& !(old.v_phase_spec() is Open) ==> new.v_close_spec() == old.v_close_spec()
+    &&& !(old.v_phase_spec() is Open) ==> new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& new.v_events_spec() == old.v_events_spec()
     &&& new.v_keeps_later(old)
     // No timer moves to `now` or before, whatever the clock before: the closing period starts at the later of the two.
@@ -415,7 +415,7 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_phase_spec() == old.v_phase_spec()
-    &&& new.v_close_spec() == old.v_close_spec()
+    &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
     &&& new.v_live(PacketKind::OneRtt) == old.v_live(PacketKind::OneRtt)
@@ -472,7 +472,7 @@ pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& v_drained_kept(new, old)
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_phase_spec() == old.v_phase_spec()
-    &&& new.v_close_spec() == old.v_close_spec()
+    &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_end_spec(k) == old.v_crypto_end_spec(k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == old.v_crypto_held(k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_contiguous_spec(k) == old.v_crypto_contiguous_spec(k)
@@ -689,7 +689,7 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() && new.v_phase_spec() is Open ==> new.v_peer_tp_known_spec()
         && new.v_streams_known_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
-        && new.v_close_spec() == old.v_close_spec()
+        && new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& new.v_tp_by(old, tp@)
     &&& new.v_crypto_kept_base(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
@@ -734,7 +734,7 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& old.v_reset_matches(tail) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
     &&& old.v_reset_matches(tail) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
-    &&& new.v_close_spec() == old.v_close_spec()
+    &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing
     &&& forall|q: PathId| #[trigger] new.v_amp_trace(q) == old.v_amp_trace(q)
     &&& new.v_crypto_kept(old)
@@ -833,7 +833,7 @@ pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8,
     &&& old.v_phase_spec() is Open ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty()))
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
-        && new.v_close_spec() == old.v_close_spec()
+        && new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& new.v_crypto_kept(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_tls_alert(old, new)
@@ -1033,6 +1033,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r is None ==> new.v_crypto_out()
     // RFC 9000 §8.2, §9.3.3: nothing more to send, so no PATH_CHALLENGE or PATH_RESPONSE owed fits.
     &&& r is None ==> new.v_paths_out()
+    // RFC 9000 §10.2, §10.3: nothing more to send, so no CONNECTION_CLOSE owed fits.
+    &&& r is None ==> new.v_close_out()
     // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
     &&& r matches Some(d) ==> done_sent(old.v_done_state(), new.v_done_state(), d)
     &&& r is None ==> done_kept(old.v_done_state(), new.v_done_state())

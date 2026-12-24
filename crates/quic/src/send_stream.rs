@@ -1221,6 +1221,24 @@ impl SendStream {
     {
     }
 
+    /// A part given no byte and no FIN has nothing to send.
+    pub proof fn lemma_unwritten(&self)
+        requires
+            self.wf(),
+            self.all_written().len() == 0,
+            !self.fin_written_spec(),
+        ensures
+            self.next_off_spec() is None,
+            !self.data_owed_spec() && !self.dat_due_spec(),
+    {
+        if self.lost@.len() > 0 {
+            reveal(parts);
+            self.lost.lemma_wf();
+            let l = self.lost@[0];
+            assert(l.0 < l.1 <= self.sent_end);
+        }
+    }
+
     /// A flushed part with credit for all it holds and nothing in flight has what it owes ready to go: neither the cap on
     /// ranges nor the short pieces' slots hold a byte back but behind another in flight.
     pub proof fn lemma_idle_due(&self)

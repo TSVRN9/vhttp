@@ -412,7 +412,7 @@ impl Connection {
             o.wf(),
             m.events == o.events,
             m.phase_spec() == o.phase_spec(),
-            m.close_spec() == o.close_spec(),
+            m.close_spec() == o.close_spec() && m.closes() == o.closes(),
             Connection::streams_quiet(o, m),
             Connection::tx_ended(o, m),
         ensures
@@ -484,8 +484,10 @@ impl Connection {
             assert(m.recv(k) == o.recv(k));
             assert(acks_told(m.recv(k), n.recv(k), k, d.packets));
         }
-        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt
+        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_keyed((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt
             && n.tx_open()) by {
+            reveal(Connection::tx_keyed);
+            reveal(Connection::hs_keyed);
             assert(m.live(d.packets[i].kind) == o.live(d.packets[i].kind));
         }
         assert forall|i: int| 0 <= i < d.packets.len() implies n.packet_said(o, #[trigger] d.packets[i]) by {

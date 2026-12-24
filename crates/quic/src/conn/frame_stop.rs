@@ -1124,6 +1124,7 @@ impl Connection {
         super::bridge::lemma_bridge_pns_same();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_has_path();
     }
 
@@ -1285,6 +1286,7 @@ impl Connection {
         super::bridge::lemma_bridge_pns_same();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         o.lemma_rxq();
         c.lemma_rxq();
     }
@@ -1349,6 +1351,7 @@ impl Connection {
         super::bridge::lemma_bridge_pns_same();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         let f = ps[0].dcid;
         let (n, v) = if r is Some {
             m.lemma_rxq();
@@ -1375,6 +1378,7 @@ impl Connection {
         super::bridge::lemma_bridge_pns_same();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         o.lemma_rxq();
         c.lemma_rxq();
         lemma_judged_empty(o.view_spec(), c.view_spec(), path, len, err);
@@ -1400,6 +1404,7 @@ impl Connection {
         super::bridge::lemma_bridge_pns_same();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_has_path();
         m.lemma_rxq();
         c.lemma_rxq();
@@ -1429,6 +1434,7 @@ impl Connection {
         super::bridge::lemma_bridge_pns_same();
         super::bridge::lemma_bridge_now_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_has_path();
         m.lemma_rxq();
         c.lemma_rxq();

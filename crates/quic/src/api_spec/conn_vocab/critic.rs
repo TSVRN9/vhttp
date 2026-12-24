@@ -141,6 +141,36 @@ pub proof fn lemma_poll_keeps_cid_frame_rejects(old: SpecConn, new: SpecConn, no
     }
 }
 
+/// A closing connection that has told the peer nothing, polled and silent though the path has room for the close (RFC 9000 §10.3: it
+/// MUST use a CONNECTION_CLOSE if it is able to): refused.
+pub proof fn lemma_poll_sits_on_close_rejects(old: SpecConn, new: SpecConn, now: u64)
+    requires
+        new.v_phase_spec() is Closing,
+        new.v_closes() == 0,
+        new.v_budget_at(new.paths.paths.active_spec()) >= crate::conn::CLOSE_DATAGRAM_MAX,
+    ensures
+        !conn_step_poll_transmit(old, new, now, None),
+{
+    super::unfold::lemma_unfold_v_close_out(new);
+}
+
+/// A Handshake packet built before TLS has given the Handshake keys, which nothing can seal: refused.
+pub proof fn lemma_poll_unkeyed_handshake_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int)
+    requires
+        0 <= i < d.packets.len(),
+        d.packets[i].kind is Handshake,
+        old.v_tls_out().h.len() == 0,
+        old.v_live(PacketKind::Initial),
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        assert(old.v_tx_keyed(d.packets[i].kind));
+        super::unfold::lemma_unfold_v_tx_keyed(old, d.packets[i].kind);
+        super::unfold::lemma_unfold_v_hs_keyed(old);
+    }
+}
+
 /// A packet retires the connection ID it is sent to, the client's active one of sequence number `s` (RFC 9000 §19.16): refused.
 pub proof fn lemma_poll_retires_own_dcid_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int, j: int, s: u64)
     requires

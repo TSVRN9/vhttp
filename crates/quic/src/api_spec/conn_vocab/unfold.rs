@@ -157,6 +157,19 @@ pub proof fn lemma_unfold_v_client_scid_spec(this: SpecConn)
 {
 }
 
+/// `v_close_out`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_close_out(this: SpecConn)
+    ensures
+        this.v_close_out() == ({
+            this.v_phase_spec() is Closing ==> {
+                &&& this.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+                &&& this.v_closes() == 0 ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+            }
+        }),
+{
+}
+
 /// `v_close_sent`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_close_sent(this: SpecConn, o: SpecConn, n: nat)
@@ -164,7 +177,7 @@ pub proof fn lemma_unfold_v_close_sent(this: SpecConn, o: SpecConn, n: nat)
         this.v_close_sent(o, n) == ({
             &&& n <= u64::MAX
             &&& o.lc.lc.may_send_spec(n as u64)
-            &&& this.lc.lc.first_sent_spec()
+            &&& this.v_closes() == o.v_closes() + 1
             &&& !this.lc.lc.owed_spec()
             &&& o.lc.lc.first_sent_spec() ==> this.lc.lc.budget_trace() == o.lc.lc.budget_trace().push(AmpEv::Sent(n))
         }),
@@ -204,6 +217,16 @@ pub proof fn lemma_unfold_v_closed_retired(this: SpecConn)
             &&& this.crypto.ctx_h.ranges_held() == 0
             &&& this.spaces.recv_1.range_count() == 0
             &&& this.streams.events.len() == 0
+        }),
+{
+}
+
+/// `v_closes`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_closes(this: SpecConn)
+    ensures
+        this.v_closes() == ({
+            this.lc.lc.closes_spec()
         }),
 {
 }
@@ -808,6 +831,17 @@ pub proof fn lemma_unfold_v_hs_dl_spec(this: SpecConn)
 {
 }
 
+/// `v_hs_keyed`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_hs_keyed(this: SpecConn)
+    ensures
+        this.v_hs_keyed() == ({
+            this.live.live_h && (this.tls_out.h.len() > 0 || !this.live.live_i)
+        }),
+{
+    reveal(SpecConn::v_hs_keyed);
+}
+
 /// `v_hs_known_same`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_hs_known_same(this: SpecConn, o: SpecConn)
@@ -1213,6 +1247,7 @@ pub proof fn lemma_unfold_v_probe_fits(this: SpecConn, k: PacketKind)
     ensures
         this.v_probe_fits(k) == ({
             &&& this.v_live(k)
+            &&& k is Handshake ==> this.v_hs_keyed()
             &&& this.v_sent(k).next_pn_spec() < pn_end(k)
             &&& !this.paths.paths.mtu_failed_spec(this.paths.paths.active_spec())
             &&& this.v_room_spec(k, this.v_left_for_ack() as nat) matches Some(r) && r >= 1
@@ -1758,6 +1793,17 @@ pub proof fn lemma_unfold_v_tp_same(this: SpecConn, o: SpecConn)
 {
 }
 
+/// `v_tx_keyed`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tx_keyed(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_tx_keyed(k) == ({
+            this.v_tx_live(k) && (k is Handshake ==> this.v_hs_keyed())
+        }),
+{
+    reveal(SpecConn::v_tx_keyed);
+}
+
 /// `v_tx_live`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tx_live(this: SpecConn, k: PacketKind)
@@ -1956,7 +2002,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
             &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.v_draws_spec(), #[trigger] d.packets[i])
             &&& forall|i: int|
-                0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
+                0 <= i < d.packets.len() ==> o.v_tx_keyed((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
             &&& dgram_crypto(d, c.v_tls_out())
             &&& forall|k: PacketKind| #[trigger] acks_told(o.v_recv(k), c.v_recv(k), k, d.packets)
         }),

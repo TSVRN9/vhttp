@@ -20,6 +20,12 @@ impl Connection {
         }
     }
 
+    /// A packet of space `k` may be built and sealed: `tx_live`, and at the Handshake level TLS has given its keys.
+    #[verifier::opaque]
+    pub open(super) spec fn tx_keyed(&self, k: PacketKind) -> bool {
+        self.tx_live(k) && (k is Handshake ==> self.hs_keyed())
+    }
+
     /// Our flight is out, Finished last: the Handshake CRYPTO stream holds bytes and every one was sent at least once (TLS
     /// writes the flight in one call, tls `theorem_flight_order`), and the peer's transport parameters gave the streams.
     pub open(super) spec fn flight_sent(&self) -> bool {
@@ -67,6 +73,36 @@ impl Connection {
             PacketKind::OneRtt => self.complete || !matches!(self.hs_done, HsDone::No),
             _ => self.is_live(k),
         }
+    }
+
+    /// `hs_keyed`.
+    pub(super) fn is_hs_keyed(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.hs_keyed(),
+    {
+        proof { reveal(Connection::hs_keyed); reveal(parts::wf_parts); reveal(parts::wf_written); }
+        self.live_h && (self.ctx_h.written_len() > 0 || !self.live_i)
+    }
+
+    /// Before the Handshake keys the level holds nothing to send: no packet was opened there, so none is unacknowledged, and TLS
+    /// wrote nothing.
+    pub(super) proof fn lemma_unkeyed_idle(&self)
+        requires
+            self.wf(),
+            self.live_h,
+            !self.hs_keyed(),
+        ensures
+            self.ack_term(PacketKind::Handshake) is None,
+            !self.crypto_due(PacketKind::Handshake),
+    {
+        reveal(Connection::hs_keyed);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_written);
+        lemma_ctx_both(*self);
+        self.recv_h.lemma_none_owed();
+        self.ctx_h.lemma_unwritten();
     }
 
     /// Opens the send-only level once our flight is out.

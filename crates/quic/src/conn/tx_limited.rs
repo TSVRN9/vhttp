@@ -138,6 +138,7 @@ impl Connection {
         }
         assert(n.probes_out()) by {
             assert forall|k: PacketKind| #[trigger] n.probe_fits(k) && n.lc.phase_spec() is Open implies !n.probe_owed_spec(k) by {
+                assert(m.hs_keyed() == n.hs_keyed()) by { reveal(Connection::hs_keyed); }
                 assert(m.probe_fits(k));
             }
         }

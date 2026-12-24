@@ -75,11 +75,12 @@ pub open spec fn close_carries_at(li: bool, lh: bool, l1: bool, c: (bool, u64, S
     &&& exists|i: int| 0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind == top_live(li, lh, l1)
 }
 
-/// `close_carries_at` on a connection's view `v` (the state the datagram was built from) and its recorded close.
+/// `close_carries_at` on a connection's view `v` (the state the datagram was built from) and its recorded close: the levels are
+/// those TLS has given keys for (`v_hs_keyed`), so a close before the Handshake keys is an Initial packet alone.
 pub open spec fn close_carries(v: SpecConn, d: SpecOutDatagram) -> bool {
     v.v_close_spec() matches Some(c) && close_carries_at(
         v.v_live(PacketKind::Initial),
-        v.v_live(PacketKind::Handshake),
+        v.v_hs_keyed(),
         v.v_live(PacketKind::OneRtt),
         c,
         d,
@@ -93,6 +94,17 @@ pub open spec fn close_tx_ok(old: SpecConn, r: Option<SpecOutDatagram>) -> bool 
         Some(d) => old.v_phase_spec() is Closing ==> close_carries(old, d),
         None => true,
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//# An endpoint that wishes to communicate a fatal
+//# connection error MUST use a CONNECTION_CLOSE frame if it is able.
+/// The closes of every state: none sent while open; a closing connection that has sent none owes one, which goes by the first
+/// `poll_transmit` that §8.1's limit lets send it (`v_close_out`); and never more than `CLOSES_MAX`.
+pub open spec fn closes_ok(v: SpecConn) -> bool {
+    &&& v.v_phase_spec() is Open ==> v.v_closes() == 0
+    &&& v.v_phase_spec() is Closing && v.v_closes() == 0 ==> v.lc.lc.owed_spec()
+    &&& v.v_closes() <= crate::lifecycle::CLOSES_MAX
 }
 
 /// Rule 6's first fact for a close this call makes: an Open connection ends Closing with exactly `(app, code)` and no

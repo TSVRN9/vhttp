@@ -186,7 +186,7 @@ impl Connection {
             c1.crypto_td_total() == c0.crypto_td_total(),
             c1.out_log() == c0.out_log(),
             c1.phase_spec() == c0.phase_spec(),
-            c1.close_spec() == c0.close_spec(),
+            c1.close_spec() == c0.close_spec() && c1.closes() == c0.closes(),
             forall|k: PacketKind| #[trigger] c1.crypto_end_spec(k) == c0.crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] c1.crypto_held(k) == c0.crypto_held(k),
             forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k),
@@ -220,7 +220,7 @@ impl Connection {
             c1.crypto_td_total() == c0.crypto_td_total(),
             c1.out_log() == c0.out_log(),
             c1.phase_spec() == c0.phase_spec(),
-            c1.close_spec() == c0.close_spec(),
+            c1.close_spec() == c0.close_spec() && c1.closes() == c0.closes(),
             forall|k: PacketKind| #[trigger] c1.crypto_end_spec(k) == c0.crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] c1.crypto_held(k) == c0.crypto_held(k),
             forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k),
@@ -298,7 +298,7 @@ impl Connection {
             c1.crypto_td_total() == c0.crypto_td_total(),
             c1.out_log() == c0.out_log(),
             c1.phase_spec() == c0.phase_spec(),
-            c1.close_spec() == c0.close_spec(),
+            c1.close_spec() == c0.close_spec() && c1.closes() == c0.closes(),
             forall|k: PacketKind| #[trigger] c1.crypto_end_spec(k) == c0.crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] c1.crypto_held(k) == c0.crypto_held(k),
             forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k),
@@ -395,7 +395,7 @@ impl Connection {
             old(self).phase_spec() is Open && !old(self).peer_tp_known_spec() && final(self).phase_spec() is Open
                 ==> final(self).peer_tp_known_spec() && final(self).streams_known_spec(),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).tp_by(*old(self), tp@),
             final(self).crypto_kept_base(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
@@ -482,7 +482,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty())),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).crypto_kept(*old(self)),
             final(self).streams is None,
     {
@@ -644,6 +644,7 @@ impl Connection {
             lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
             super::bridge::lemma_bridge_phase_spec();
             super::bridge::lemma_bridge_close_spec();
+            super::bridge::lemma_bridge_closes();
         }
         r_rk
     }
@@ -796,7 +797,7 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt) == old(self).live(PacketKind::OneRtt),
@@ -861,7 +862,7 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
             forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
@@ -1101,7 +1102,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
@@ -1233,7 +1234,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
@@ -1288,7 +1289,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
@@ -1874,6 +1875,7 @@ impl Connection {
             lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
             super::bridge::lemma_bridge_phase_spec();
             super::bridge::lemma_bridge_close_spec();
+            super::bridge::lemma_bridge_closes();
         }
         r_rk
     }
