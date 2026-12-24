@@ -473,6 +473,35 @@ proof fn lemma_read_kp(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat
     lemma_kp_same(v0, w);
 }
 
+/// `lemma_feed_empty`'s exact close: none, and nothing given (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_empty_exact(v0: SpecQuicServer, w: SpecQuicServer, l: Level, rt: Seq<u8>, max: nat, data: Seq<u8>)
+    requires
+        feed_read_post(v0, w, l, max, data),
+        data.len() == 0,
+    ensures
+        feed_exact(v0, w, l, max, rt, true),
+{
+    reveal(read_exact);
+    reveal(feed_read_post);
+}
+
+/// `lemma_feed_empty`'s step (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_empty_stepped(v0: SpecQuicServer, w: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, data: Seq<u8>)
+    requires
+        feed_read_post(v0, w, l, max, data),
+        data.len() == 0,
+        cids_kept(v0.h3s.conn, w.h3s.conn),
+    ensures
+        qs_ensures_feed(v0, w, l, now, r, was, max, true, w, data),
+{
+    hide(feed_exact);
+    lemma_empty_exact(v0, w, l, r.tls, max, data);
+    reveal(feed_read_post);
+    lemma_by_refl(v0.log, None, r.tls);
+}
+
 /// `feed` with nothing read: `qs_ensures_feed` of the read alone.
 #[verifier::spinoff_prover]
 pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool,
@@ -500,10 +529,10 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
         }),
 {
     hide(kp_step);
+    hide(qs_ensures_feed);
     lemma_read_kp(v0, w, l, max, data);
-    reveal(read_exact);
+    lemma_empty_stepped(v0, w, l, now, r, was, max, data);
     reveal(feed_read_post);
-    lemma_by_refl(v0.log, None, r.tls);
 }
 
 /// TLS's step keeps its configuration and parameters.
