@@ -12,6 +12,8 @@
 //! `hist_step` composes, so a connection op states the same relation over the datagram's frames (`conn_hist_step`,
 //! conn/stream_count.rs).
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::grants::{end_on, stream_of};
 
 verus! {
 
@@ -493,6 +495,50 @@ pub open spec fn no_stream(sf: Seq<SpecFrame>) -> bool {
         is StopSending)
 }
 
+/// `s` counts the bytes `f` sent (`Streams::ends_spec`), so that the client's credit covers them
+/// (`Streams::lemma_send_limits`).
+#[verifier::opaque]
+pub open spec fn end_counted(s: Streams, f: SpecFrame) -> bool {
+    stream_of(f) matches Some(id) ==> s.ends_spec().contains_key(id) && end_on(f, id) <= s.ends_spec()[id]
+}
+
+/// `end_counted` of every frame of `sf`.
+pub open spec fn ends_counted(s: Streams, sf: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < sf.len() ==> end_counted(s, #[trigger] sf[i])
+}
+
+/// What was counted stays so: no byte sent is forgotten.
+pub proof fn lemma_ends_kept(s: Streams, s2: Streams, sf: Seq<SpecFrame>)
+    requires
+        ends_counted(s, sf),
+        ends_up(s, s2),
+    ensures
+        ends_counted(s2, sf),
+{
+    reveal(end_counted);
+    assert forall|i: int| 0 <= i < sf.len() implies end_counted(s2, #[trigger] sf[i]) by {
+        assert(end_counted(s, sf[i]));
+        if let Some(id) = stream_of(sf[i]) {
+            assert(s.ends_spec().contains_key(id));
+        }
+    }
+}
+
+/// A frame the sending part may send is counted.
+pub proof fn lemma_end_counted(s: Streams, f: SpecFrame)
+    requires
+        s.wf(),
+        tx_ok(s, f),
+    ensures
+        end_counted(s, f),
+{
+    reveal(end_counted);
+    s.lemma_send_limits();
+    if let Some(id) = stream_of(f) {
+        assert(s.tx_part(id) is Some);
+    }
+}
+
 /// `f` is a frame of a stream's sending part.
 pub open spec fn tx_data(f: SpecFrame) -> bool {
     f is Stream || f is ResetStream
@@ -501,8 +547,8 @@ pub open spec fn tx_data(f: SpecFrame) -> bool {
 /// What a frame the streams gave says of them as they then are: a RESET_STREAM's Final Size is the most sent (`tx_ok`).
 pub open spec fn frame_held(s: Option<Streams>, f: SpecFrame) -> bool {
     match f {
-        SpecFrame::Stream { .. } => s is Some,
-        SpecFrame::ResetStream { .. } => s matches Some(t) && tx_ok(t, f),
+        SpecFrame::Stream { .. } => s matches Some(t) && end_counted(t, f),
+        SpecFrame::ResetStream { .. } => s matches Some(t) && tx_ok(t, f) && end_counted(t, f),
         _ => true,
     }
 }

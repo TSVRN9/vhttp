@@ -177,4 +177,42 @@ pub proof fn lemma_api_costs()
     }
 }
 
+/// What `poll_transmit` acknowledges and retires is in the log of the packets processed.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_acks_polled(o: Connection, c: Connection, now: u64, r: Option<OutDatagram>)
+    requires
+        o.wf(),
+        c.wf(),
+        crate::rfc_conn::conn_tied(o.view_spec()),
+        Connection::poll_transmit_ensures(o, c, now, r),
+        crate::api_spec::conn_step::frame_poll_transmit(o.view_spec(), c.view_spec()),
+        crate::api_spec::p9c::close_tx_ok(o.view_spec(), match r { Some(d) => Some(d@), None => None }),
+    ensures
+        crate::api_spec::acks::conn_acks_told(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None }),
+{
+    let (v, w) = (o.view_spec(), c.view_spec());
+    lemma_bridge_phase_spec();
+    if let Some(d) = r {
+        if o.phase_spec() is Open {
+            assert(c.phase_spec() is Open);
+            lemma_bridge_transmit_ok();
+            lemma_bridge_crypto_kept();
+            lemma_bridge_recv();
+            crate::api_spec::acks::lemma_kept_pns(v, w);
+            crate::api_spec::acks::lemma_got_same(v, w);
+            reveal(crate::rfc_conn::q_tied);
+            assert forall|k: PacketKind| (#[trigger] w.v_recv(k)).wf() && w.v_recv(k).kind_spec() == k by {
+                reveal(super::parts::wf_parts);
+                assert(w.v_recv(k) == c.recv(k));
+            }
+            let p = crate::rfc_conn::ends_of(v);
+            crate::api_spec::acks::lemma_acks_sent(v, w, d@, p.cs, crate::conn::rxq_of(v).cid_limit);
+        } else {
+            crate::api_spec::acks::lemma_acks_closing(v, w, d@);
+        }
+    } else {
+        reveal(crate::api_spec::acks::conn_acks_told);
+    }
+}
+
 } // verus!

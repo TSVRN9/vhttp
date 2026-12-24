@@ -352,7 +352,7 @@ pub proof fn lemma_unfold_v_crypto_held(this: SpecConn, k: PacketKind)
 pub proof fn lemma_unfold_v_crypto_kept(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept(o) == ({
-            this.v_crypto_kept_g(o, 0) && this.v_pns_same(o)
+            this.v_crypto_kept_g(o, 0) && this.v_pns_same(o) && this.rx_log == o.rx_log
         }),
 {
 }
@@ -385,7 +385,7 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
 pub proof fn lemma_unfold_v_crypto_kept_but(this: SpecConn, o: SpecConn, skip: Option<PacketKind>)
     ensures
         this.v_crypto_kept_but(o, skip) == ({
-            this.v_crypto_kept_bg(o, skip, 0) && this.v_pns_same(o)
+            this.v_crypto_kept_bg(o, skip, 0) && this.v_pns_same(o) && this.rx_log == o.rx_log
         }),
 {
 }
@@ -408,6 +408,7 @@ pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept_sent(o) == ({
             &&& this.v_pns_same(o)
+            &&& this.rx_log == o.rx_log
             &&& this.v_crypto_recv_kept(o, None, 0)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
             &&& this.v_tp_same(o)
@@ -561,11 +562,13 @@ pub proof fn lemma_unfold_v_dcid_held(this: SpecConn, q: PathId, c: Seq<u8>)
 pub proof fn lemma_unfold_v_dcid_unshared(this: SpecConn, d: SpecOutDatagram)
     ensures
         this.v_dcid_unshared(d) == ({
-            forall|i: int|
+            &&& forall|i: int|
                 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> this.v_dcid_held(
                     d.path,
                     d.packets[i].dcid,
-                )
+                ) && d.packets[i].spin == this.paths.spin
+            &&& forall|i: int|
+                0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid == this.hs.ids@.client_scid
         }),
 {
 }
@@ -865,6 +868,7 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
             &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.v_timers_later(t) ==> this.v_timers_later(t)
             &&& this.v_crypto_same(o)
             &&& this.v_pns_same(o)
+            &&& this.rx_log == o.rx_log
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
             &&& this.v_rx_measure() <= o.v_rx_measure()
         }),
@@ -1037,8 +1041,18 @@ pub proof fn lemma_unfold_v_out_log(this: SpecConn)
 pub proof fn lemma_unfold_v_owed_clear(this: SpecConn)
     ensures
         this.v_owed_clear() == ({
-            &&& this.live.complete ==> !(this.hs.hs_done is Pending)
+            &&& this.live.complete ==> !(this.hs.hs_done is Pending) && crate::cid::cids_clear(this.cids.local_cids, this.cids.peer_cids)
             &&& this.streams.streams matches Some(s) ==> s.tx_clear()
+        }),
+{
+}
+
+/// `v_packet_said`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_packet_said(this: SpecConn, o: SpecConn, p: SpecOutPacket)
+    ensures
+        this.v_packet_said(o, p) == ({
+            packet_says(p, this.v_recv(p.kind), this.now, this.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
         }),
 {
 }
@@ -1169,6 +1183,7 @@ pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
                 &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
                 &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
                 &&& this.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
+                &&& this.spaces.recv_1.top() == o.spaces.recv_1.top()
             }
         }),
 {
@@ -1935,6 +1950,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (
                 #[trigger] d.packets[i].frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
                     #[trigger] ack_contains(a, pn) ==> c.v_recv(d.packets[i].kind).seen().contains(pn))
+            &&& forall|i: int| 0 <= i < d.packets.len() ==> c.v_packet_said(o, #[trigger] d.packets[i])
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
@@ -1944,6 +1960,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|i: int|
                 0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
             &&& dgram_crypto(d, c.v_tls_out())
+            &&& forall|k: PacketKind| #[trigger] acks_told(o.v_recv(k), c.v_recv(k), k, d.packets)
         }),
 {
 }

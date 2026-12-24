@@ -496,7 +496,7 @@ proof fn lemma_nth_secret(s: Seq<u8>, g: nat)
 
 /// The key the log says is the life's.
 #[verifier::spinoff_prover]
-proof fn lemma_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, k: PacketKind, g: nat, key: SpecKeyPair)
+pub proof fn lemma_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, k: PacketKind, g: nat, key: SpecKeyPair)
     requires
         acts_ok(cfg.chains, l.tp, log),
         l.odcid == odcid_of(log),
@@ -588,12 +588,17 @@ proof fn lemma_keys_hs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Tls
 {
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_keys_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, c: Seq<u8>, s: Seq<u8>)
     requires
         secrets(tls(h, cfg, l, a).1, Level::OneRtt) == Some((c, s)),
     ensures
         keys_of(h, cfg, l, a, PacketKind::OneRtt, g) == Some(gen_keys(c, s, g)),
 {
+    hide(quictls::keys::rfc_next_keys);
+    hide(quictls::keys::rfc_packet_keys);
+    hide(quictls::api_spec::qs_gen::nth_secret);
+    hide(nth_secret);
     lemma_nth_secret(c, g);
     lemma_nth_secret(s, g);
 }

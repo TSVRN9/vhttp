@@ -44,6 +44,7 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
         frame_pieces(frames_view(final(fs)@)) == Multiset::<PieceKey>::empty(),
         crypto_of(frames_view(final(fs)@), k, t),
         old(fs)@.len() == 1 ==> frames_view(final(fs)@)[0] is Ack,
+        frames_view(final(fs)@).last() is Ping,
         forall|i: int| 0 <= i < old(fs)@.len() ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(final(fs)@)[i])),
         ack_ok(frames_view(final(fs)@), r),
         no_stream(frames_view(final(fs)@)),
@@ -118,10 +119,16 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
     //# The server MUST send a HANDSHAKE_DONE
     //# frame as soon as the handshake is complete.
-    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
-    /// leaves when a 1-RTT packet fits (`streams_out`).
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+    //# An endpoint that receives a NEW_CONNECTION_ID frame with a sequence
+    //# number smaller than the Retire Prior To field of a previously
+    //# received NEW_CONNECTION_ID frame MUST send a corresponding
+    //# RETIRE_CONNECTION_ID frame that retires the newly received connection
+    //# ID, unless it has already done so for that sequence number.
+    /// No owed HANDSHAKE_DONE, no NEW_CONNECTION_ID or RETIRE_CONNECTION_ID in its queue, and no owed stream frame
+    /// (`Streams::tx_clear`): what a `poll_transmit` that sends nothing leaves when a 1-RTT packet fits (`streams_out`).
     pub open(super) spec fn owed_clear(&self) -> bool {
-        &&& self.complete ==> !(self.hs_done is Pending)
+        &&& self.complete ==> !(self.hs_done is Pending) && crate::cid::cids_clear(self.local_cids, self.peer_cids)
         &&& self.streams matches Some(s) ==> s.tx_clear()
     }
 
@@ -136,7 +143,8 @@ impl Connection {
     /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
-    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed HANDSHAKE_DONE (`owed_clear`).
+    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed
+    /// HANDSHAKE_DONE, NEW_CONNECTION_ID or RETIRE_CONNECTION_ID (`owed_clear`).
     pub open(super) spec fn streams_out(&self) -> bool {
         self.lc.phase_spec() is Open && self.stream_fits() ==> self.owed_clear()
     }
@@ -294,10 +302,12 @@ impl Connection {
             forall|i: int| 0 <= i < r.2 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), self.recv(k)),
+            frames_timed(frames_view(r.0@), self.recv(k).heard(), now, self.local_tp@.ack_delay_exponent),
             no_stream(frames_view(r.0@)),
             frames_drawn(self.issued_g@, frames_view(r.0@)),
             plain_frames(frames_view(r.0@)),
             no_new_id(frames_view(r.0@)),
+            frames_retire(frames_view(r.0@), self.peer_cids),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
             hd_ok(frames_view(r.0@), false),
             crypto_of(frames_view(r.0@), k, self.tls_out@),
@@ -312,13 +322,19 @@ impl Connection {
             proof {
                 lemma_frame_pieces_none(frames_view(fs@));
                 lemma_plain_start(frames_view(fs@), frames_view(fs@));
+                lemma_lead_retire(frames_view(fs@), frames_view(fs@), self.peer_cids);
             }
             let n = fs.len();
             return (fs, left, n);
         }
         let (mut fs, l) = self.start_frames(k, room - 1, now);
+        let ghost sf0 = frames_view(fs@);
         let n = fs.len();
         let left = place_ping(&mut fs, l, k, Ghost(self.recv(k)), Ghost(self.tls_out@), Ghost(room as nat));
+        proof {
+            lemma_lead_retire(sf0, frames_view(fs@), self.peer_cids);
+            crate::api_spec::acks::lemma_timed_extends(sf0, frames_view(fs@), self.recv(k).heard(), now, self.local_tp@.ack_delay_exponent);
+        }
         (fs, left, n)
     }
 
@@ -347,6 +363,7 @@ impl Connection {
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
             hd_ok(frames_view(r.0@), old(self).complete),
             ack_ok(frames_view(r.0@), old(self).recv(k)),
+            frames_timed(frames_view(r.0@), old(self).recv(k).heard(), now, old(self).local_tp@.ack_delay_exponent),
             frames_written(old(self).streams, frames_view(r.0@)),
             frames_drawn(old(self).issued_g@, frames_view(r.0@)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
@@ -367,6 +384,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
             crypto_of(frames_view(r.0@), k, old(self).tls_out@),
+            frames_retire(frames_view(r.0@), old(self).peer_cids),
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
             k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
@@ -401,6 +419,8 @@ impl Connection {
                 lemma_ids_out_from(old(self).local_cids.sent_spec(), sf1, self.local_cids.sent_spec(), frames_view(fs@));
                 lemma_tracks_from_empty(sf1, frames_view(fs@), pend_of(self.pend@, k));
                 lemma_ack_ok_extends(sf1, frames_view(fs@), old(self).recv(k), k, room as nat);
+                lemma_no_more_acks(sf1, frames_view(fs@), k, room as nat);
+                crate::api_spec::acks::lemma_timed_extends(sf1, frames_view(fs@), old(self).recv(k).heard(), now, old(self).local_tp@.ack_delay_exponent);
                 lemma_in_tail_lower(self.polled@, frames_view(fs@), sf1.len() as int, n as int);
                 if fs@.len() == sf1.len() {
                     assert(frames_view(fs@) =~= sf1);

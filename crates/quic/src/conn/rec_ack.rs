@@ -969,6 +969,80 @@ proof fn lemma_largest_acked_in(v: SpecRecovery, base: nat, k: PacketKind, a: Sp
     assert(v.backlog[i].records[x] == s && !v.backlog[i].lost);
 }
 
+/// `rs_range_step`'s ensures from `on_ack_range_b`'s (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_range_step(o: RecSpaces, r: RecSpaces, k: PacketKind, lo: u64, hi: u64, idx: int, c: LdCause, moved: bool)
+    requires
+        o.wf(),
+        r.wf(),
+        lo <= hi,
+        ack_cause(c, k) && -1 <= idx < c->a.ranges.len(),
+        crate::ack::ack_range(c->a, idx) == (lo as int, hi as int),
+        o.store(k).largest_acked_spec() matches Some(l) && hi <= l < o.store(k).next_pn_spec(),
+        crate::api::recovery::rec_weight(r.view()) <= crate::api::recovery::rec_weight(o.view()),
+        crate::recovery::spaces::epochs_kept(o.view(), r.view()),
+        r.clock() == o.clock(),
+        r.others_same(o, k),
+        r.store(k).next_pn_spec() == o.store(k).next_pn_spec(),
+        r.store(k).issued() == o.store(k).issued(),
+        r.store(k).largest_acked_spec() == o.store(k).largest_acked_spec(),
+        exists|i: int, j: int|
+        {
+            &&& crate::sent_store::range_cut(o.store(k).ents(), lo, hi, i, j)
+            &&& moved == (i < j)
+            &&& r.ld_did(o, LdAct::Acked { k, lo, hi, i, j })
+            &&& r.store(k).ents() == o.store(k).ents().subrange(0, i) + crate::sent_store::mark_first(
+                o.store(k).ents().subrange(j, o.store(k).ents().len() as int),
+            )
+            &&& if i < j {
+                crate::api::recovery::rec_step_push(o.view(), r.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)))
+            } else {
+                r.view() == o.view()
+            }
+        },
+        forall|k2: PacketKind| #[trigger] r.pieces(k2) == o.pieces(k2),
+    ensures
+        rs_ack_kept(o, r),
+        ld_by(o.ld(), r.ld(), c),
+        newly(r.ld().steps, k) == (newly(o.ld().steps, k) || moved),
+        forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec(),
+        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == o.store(k2),
+        r.view().loss_time == o.view().loss_time,
+        exists|i: int, j: int| #[trigger] range_push(o, r, k, lo, hi, i, j) && moved == (i < j),
+        exists|i: int, j: int| #[trigger] range_cut_ents(o.store(k).ents(), r.store(k).ents(), lo, hi, i, j),
+        grown(o.view().backlog, r.view().backlog),
+        moved_to(o.store(k).ents(), r.store(k).ents(), r.view().backlog, o.view().backlog.len(), k, false, lo, hi),
+{
+    lemma_same_sp_others(r, o, k);
+    o.lemma_wf();
+    r.lemma_wf();
+    let (i, j) = choose|i: int, j: int|
+        {
+            &&& crate::sent_store::range_cut(o.store(k).ents(), lo, hi, i, j)
+            &&& moved == (i < j)
+            &&& r.ld_did(o, LdAct::Acked { k, lo, hi, i, j })
+            &&& r.store(k).ents() == o.store(k).ents().subrange(0, i) + crate::sent_store::mark_first(
+                o.store(k).ents().subrange(j, o.store(k).ents().len() as int),
+            )
+            &&& if i < j {
+                crate::api::recovery::rec_step_push(o.view(), r.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)))
+            } else {
+                r.view() == o.view()
+            }
+        };
+    assert forall|k2: PacketKind| #[trigger] r.store(k2).next_pn_spec() == o.store(k2).next_pn_spec() by {}
+    assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {}
+    assert(r.view().loss_time == o.view().loss_time);
+    lemma_by_refl(o.ld(), c);
+    r.lemma_did_by(o, LdAct::Acked { k, lo, hi, i, j }, o.ld(), c);
+    r.lemma_did_facts(o, LdAct::Acked { k, lo, hi, i, j });
+    lemma_range_moved(o, r, k, lo, hi, i, j);
+    assert(range_push(o, r, k, lo, hi, i, j));
+    assert(range_cut_ents(o.store(k).ents(), r.store(k).ents(), lo, hi, i, j));
+    super::sizes::lemma_sub_cut(o.store(k).ents(), i, j);
+    super::sizes::lemma_rs_sub_step(o, r, k);
+}
+
 /// One range `[lo, hi]` of an ACK on `rs`: `on_ack_range_b`, with what `rs_ack_ranges` keeps and its batch
 /// (`range_push`).
 fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Ghost(idx): Ghost<int>, Ghost(c): Ghost<LdCause>, Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
@@ -994,36 +1068,7 @@ fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Ghost(idx):
 {
     let ghost o = *r;
     let moved = r.on_ack_range_b(k, lo, hi, Tracked(bud));
-    proof {
-        lemma_same_sp_others(*r, o, k);
-        o.lemma_wf();
-        r.lemma_wf();
-        let (i, j) = choose|i: int, j: int|
-            {
-                &&& crate::sent_store::range_cut(o.store(k).ents(), lo, hi, i, j)
-                &&& moved == (i < j)
-                &&& r.ld_did(o, LdAct::Acked { k, lo, hi, i, j })
-                &&& r.store(k).ents() == o.store(k).ents().subrange(0, i) + crate::sent_store::mark_first(
-                    o.store(k).ents().subrange(j, o.store(k).ents().len() as int),
-                )
-                &&& if i < j {
-                    crate::api::recovery::rec_step_push(o.view(), r.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)))
-                } else {
-                    r.view() == o.view()
-                }
-            };
-        assert forall|k2: PacketKind| #[trigger] r.store(k2).next_pn_spec() == o.store(k2).next_pn_spec() by {}
-        assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {}
-        assert(r.view().loss_time == o.view().loss_time);
-        lemma_by_refl(o.ld(), c);
-        r.lemma_did_by(o, LdAct::Acked { k, lo, hi, i, j }, o.ld(), c);
-        r.lemma_did_facts(o, LdAct::Acked { k, lo, hi, i, j });
-        lemma_range_moved(o, *r, k, lo, hi, i, j);
-        assert(range_push(o, *r, k, lo, hi, i, j));
-        assert(range_cut_ents(o.store(k).ents(), r.store(k).ents(), lo, hi, i, j));
-        super::sizes::lemma_sub_cut(o.store(k).ents(), i, j);
-        super::sizes::lemma_rs_sub_step(o, *r, k);
-    }
+    proof { lemma_range_step(o, *r, k, lo, hi, idx, c, moved); }
     moved
 }
 

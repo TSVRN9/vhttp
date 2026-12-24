@@ -50,6 +50,21 @@ pub open spec fn packet_drawn(g: Seq<Seq<u8>>, p: SpecOutPacket) -> bool {
     &&& frames_drawn(g, p.frames)
 }
 
+/// The spin bit `rand` draws.
+pub open spec fn rand_spin(rand: Seq<u8>) -> bool {
+    rand[128] & 1 == 1
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# An
+//# endpoint that does not support this feature MUST disable it, as
+//# defined below.
+/// The spin bit a step leaves is the one before it or the op's own draw `b`, never the peer's: what §17.4 lets an
+/// endpoint that disables the feature send. A 1-RTT packet carries it (`dcid_unshared`).
+pub open spec fn conn_spin_by(o: SpecConn, n: SpecConn, b: bool) -> bool {
+    n.paths.spin == o.paths.spin || n.paths.spin == b
+}
+
 /// `i1` extends `i0` by CIDs of `ks` only.
 pub open spec fn issued_from(i0: Seq<Seq<u8>>, i1: Seq<Seq<u8>>, ks: Seq<Seq<u8>>) -> bool {
     &&& i0.len() <= i1.len()
@@ -109,11 +124,17 @@ pub open spec fn reset_inv(v: SpecConn) -> bool {
     }
 }
 
+/// The client's transport parameters, once known, stand: what it lets us send starts from them (RFC 9000 §18.2).
+pub open spec fn peer_tp_stands(o: SpecConn, n: SpecConn) -> bool {
+    o.hs.peer_tp is Some ==> n.hs.peer_tp == o.hs.peer_tp
+}
+
 /// What every connection call keeps of the reset tokens: the static key, our transport parameters (the first CID's token
-/// among them), and that every datagram sent gave its CIDs their tokens (`log_crypto`).
+/// among them) and the client's, and that every datagram sent gave its CIDs their tokens (`log_crypto`).
 pub open spec fn tokens_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.local_cids.reset_key_spec() == o.cids.local_cids.reset_key_spec()
     &&& n.hs.local_tp == o.hs.local_tp
+    &&& peer_tp_stands(o, n)
     &&& n.tls_out.key == o.tls_out.key
     &&& log_crypto(o.out_log, o.tls_out) ==> log_crypto(n.out_log, n.tls_out)
 }
@@ -146,6 +167,7 @@ pub proof fn lemma_poll_reset(o: SpecConn, n: SpecConn)
     requires
         n.cids.local_cids == o.cids.local_cids,
         n.hs.local_tp == o.hs.local_tp,
+        peer_tp_stands(o, n),
         n.tls_out == o.tls_out,
         n.out_log == o.out_log,
         n.cids.issued_g == o.cids.issued_g,
@@ -664,13 +686,15 @@ impl Connection {
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
+        &&& c.spin == o.spin
         &&& chals_same(o.paths, c.paths)
         &&& c.chal_used == o.chal_used
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
     }
 
-    /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled.
+    /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled; the spin bit is
+    /// kept or drawn.
     pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
         &&& issued_from(o.issued_g@, c.issued_g@, rand_cids(rand))
         &&& chals_same(o.paths, c.paths) && c.chal_used == o.chal_used || chals_from(o.paths, c.paths, rand, o.chal_used as int, c.chal_used as int)
@@ -679,6 +703,7 @@ impl Connection {
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
+        &&& c.spin == o.spin || c.spin == rand_spin(rand)
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
     }
@@ -732,6 +757,7 @@ impl Connection {
             c1.out_log() == c0.out_log(),
             c1.written_same(c0),
             c1.local_tp == c0.local_tp,
+            peer_tp_stands(c0.view_spec(), c1.view_spec()),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
     {
@@ -763,9 +789,11 @@ impl Connection {
             c1.out_log() == c0.out_log(),
             c1.written_same(c0),
             c1.local_tp == c0.local_tp,
+            peer_tp_stands(c0.view_spec(), c1.view_spec()),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
             conn_chals_drawn(c0.view_spec(), c1.view_spec(), rand),
+            conn_spin_by(c0.view_spec(), c1.view_spec(), rand_spin(rand)),
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();

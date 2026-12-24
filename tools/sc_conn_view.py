@@ -319,8 +319,9 @@ REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new)']
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_chals(r)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path, now)',
                'conn_accept_rx(r, path)'],
-    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_chals_drawn(old, new, rand)', 'conn_moved_asked(old, new)'],
+    'on_datagram': ['conn_paths_within(old, new, path)', 'conn_chals_drawn(old, new, rand)', 'conn_spin_by(old, new, rand_spin(rand))', 'conn_moved_asked(old, new)'],
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)'],
+    'on_handshake_complete': ['conn_spin_by(old, new, rand_spin(rand))'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'conn_sent_held(old, r)',
                       'conn_limited(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
 }
@@ -329,12 +330,15 @@ PATHS_STEP = {
 HS_STEP = {
     'accept': ['crate::api_spec::crypto_log::hs_fresh(r)'],
     'on_datagram': ['crate::api_spec::crypto_log::hs_moved_by(old, new, packets)'],
+    # RFC 9000 §4: what we may send starts from the client's transport parameters, which stand once known.
+    'on_peer_params': ['peer_tp_stands(old, new)'],
     'poll_transmit': ['crate::api_spec::crypto_log::hs_same(old, new)'],
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
 # `on_datagram`: why a datagram closes the connection, that an error handed over with it does (conn/rfcq.rs),
 # each frame judged in the state the frames before it left (conn/frame_stop.rs), and the packets logged (rfc_conn.rs).
+# `poll_transmit`: what it acknowledges and retires is in that log (api_spec/acks.rs).
 CLOSE_STEP = {
     'on_datagram': ['crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))',
                     'crate::conn::conn_error_ends(new, path, datagram_len, packets, error)',
@@ -342,7 +346,7 @@ CLOSE_STEP = {
                     'crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, error)',
                     'crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))',
                     'crate::rfc_conn::conn_ends_last(old, new)'],
-    'poll_transmit': ['close_tx_ok(old, r)'],
+    'poll_transmit': ['close_tx_ok(old, r)', 'crate::api_spec::acks::conn_acks_told(old, new, r)'],
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],
 }

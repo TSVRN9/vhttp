@@ -63,8 +63,7 @@ pub proof fn lemma_datagram_drains_rejects(
     requires
         old.v_phase_spec() is Open,
         new.v_phase_spec() is Draining,
-        forall|i: int, j: int| 0 <= i < packets.len() && 0 <= j < packets[i].frames.len() ==> !((#[trigger] packets[i].frames[j]) is ConnectionClose)
-            && !(packets[i].frames[j] is NewConnectionId),
+        forall|i: int, j: int| 0 <= i < packets.len() && 0 <= j < packets[i].frames.len() ==> !((#[trigger] packets[i].frames[j]) is ConnectionClose),
     ensures
         !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
 {
@@ -77,10 +76,179 @@ pub proof fn lemma_datagram_drains_rejects(
             reveal(crate::conn::frames_end);
             assert(n < packets.len());
             let p = packets[n];
-            let (i, m) = choose|i: int, m: crate::conn::RxQ| #[trigger] crate::conn::frame_ends(crate::conn::rxq_of(v), p.kind, p.dcid, p.frames, i, m, None);
+            let (i, m) = choose|i: int, m: crate::conn::RxQ| #[trigger] crate::conn::frame_ends(crate::conn::rxq_of(v), p.kind, p.dcid, p.frames, i, m, None, true);
             assert(!(packets[n].frames[i] is ConnectionClose));
         }
     }
+}
+
+/// An owed ACK forgotten, no packet of its space having gone out (RFC 9000 §13.2.1): refused.
+pub proof fn lemma_poll_forgets_ack_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, k: PacketKind)
+    requires
+        old.v_recv(k).unreported() != Set::<u64>::empty(),
+        new.v_recv(k).unreported() == Set::<u64>::empty(),
+        forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).kind != k,
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        super::unfold::lemma_unfold_v_transmit_ok(old, new, d);
+        assert(crate::conn::acks_told(old.v_recv(k), new.v_recv(k), k, d.packets));
+        reveal(crate::conn::acks_told);
+    }
+}
+
+/// A poll that sends nothing forgets what space `k` owes an ACK for (RFC 9000 §13.2.1): refused.
+pub proof fn lemma_poll_drops_ack_silent_rejects(old: SpecConn, new: SpecConn, now: u64, k: PacketKind)
+    requires
+        new.v_phase_spec() is Open,
+        old.v_recv(k).eliciting_since_ack() > 0,
+        new.v_recv(k).eliciting_since_ack() == 0,
+    ensures
+        !conn_step_poll_transmit(old, new, now, None),
+{
+}
+
+/// The call that completes the handshake, or a later one, moves what a space still in use owes an ACK for: refused.
+pub proof fn lemma_complete_moves_ack_rejects(old: SpecConn, new: SpecConn, alpn: Seq<u8>, now: u64, rand: Seq<u8>, k: PacketKind)
+    requires
+        crate::api::conn::conn_inv(new),
+        new.v_phase_spec() is Open,
+        new.v_live(k),
+        new.v_recv(k) != old.v_recv(k),
+    ensures
+        !conn_step_on_handshake_complete(old, new, alpn, now, rand),
+{
+    super::unfold::lemma_unfold_v_recv(old, k);
+    super::unfold::lemma_unfold_v_recv(new, k);
+}
+
+/// A poll that sends nothing leaves a NEW_CONNECTION_ID or a RETIRE_CONNECTION_ID waiting though a 1-RTT packet fits
+/// (RFC 9000 §19.15: a retirement asked for MUST be sent): refused.
+pub proof fn lemma_poll_keeps_cid_frame_rejects(old: SpecConn, new: SpecConn, now: u64)
+    requires
+        new.v_phase_spec() is Open,
+        new.live.complete,
+        new.v_stream_fits(),
+        new.cids.local_cids.pending_spec().len() > 0 || new.cids.peer_cids.retires_owed() > 0,
+    ensures
+        !conn_step_poll_transmit(old, new, now, None),
+{
+    if conn_step_poll_transmit(old, new, now, None) {
+        super::unfold::lemma_unfold_v_streams_out(new);
+        super::unfold::lemma_unfold_v_owed_clear(new);
+        reveal(crate::cid::cids_clear);
+    }
+}
+
+/// A packet retires the connection ID it is sent to, the client's active one of sequence number `s` (RFC 9000 §19.16): refused.
+pub proof fn lemma_poll_retires_own_dcid_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int, j: int, s: u64)
+    requires
+        0 <= i < d.packets.len(),
+        0 <= j < d.packets[i].frames.len(),
+        d.packets[i].frames[j] == SpecFrame::RetireConnectionId(s),
+        crate::cid::peer_has_seq(old.cids.peer_cids.entries(), s),
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        super::unfold::lemma_unfold_v_transmit_ok(old, new, d);
+        super::unfold::lemma_unfold_v_packet_said(new, old, d.packets[i]);
+        assert(new.v_packet_said(old, d.packets[i]));
+        reveal(crate::api_spec::acks::frames_retire);
+    }
+}
+
+/// A 1-RTT packet that retires a connection ID goes to one that is not active (§19.16, §5.1.2): refused.
+pub proof fn lemma_poll_retires_from_retired_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int, j: int)
+    requires
+        0 <= i < d.packets.len(),
+        d.packets[i].kind is OneRtt,
+        0 <= j < d.packets[i].frames.len(),
+        d.packets[i].frames[j] is RetireConnectionId,
+        !crate::cid::peer_has_cid(old.cids.peer_cids.entries(), d.packets[i].dcid),
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        super::unfold::lemma_unfold_v_transmit_ok(old, new, d);
+        super::unfold::lemma_unfold_v_packet_said(new, old, d.packets[i]);
+        assert(new.v_packet_said(old, d.packets[i]));
+        reveal(crate::api_spec::acks::retires_other);
+    }
+}
+
+/// A packet of nothing but an ACK, though no ack-eliciting packet came since the last one, or that leaves another allowed
+/// for the same one (RFC 9000 §13.2.1): refused.
+pub proof fn lemma_poll_lone_ack_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int)
+    requires
+        0 <= i < d.packets.len(),
+        crate::conn::only_acks(d.packets[i]),
+        !old.v_recv(d.packets[i].kind).ack_only_allowed_spec() || new.v_recv(d.packets[i].kind).ack_only_allowed_spec(),
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        super::unfold::lemma_unfold_v_transmit_ok(old, new, d);
+        let k = d.packets[i].kind;
+        assert(crate::conn::acks_told(old.v_recv(k), new.v_recv(k), k, d.packets));
+        reveal(crate::conn::acks_told);
+    }
+}
+
+/// The peer's CONNECTION_CLOSE ends the connection without draining it (RFC 9000 §10.2.2): refused.
+pub proof fn lemma_datagram_close_undrained_rejects(
+    old: SpecConn,
+    new: SpecConn,
+    path: PathId,
+    len: usize,
+    p: SpecPlain,
+    now: u64,
+    rand: Seq<u8>,
+)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Closed,
+        p.frames.len() == 1,
+        p.frames[0] is ConnectionClose,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, seq![p], None, now, rand),
+{
+    let ps = seq![p];
+    if conn_step_on_datagram(old, new, path, len, ps, None, now, rand) {
+        reveal(crate::conn::conn_frames_judged);
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(old, path, len, v0)
+            && #[trigger] crate::conn::packets_from(v0, path, len, ps, n, v, new, None);
+        reveal(crate::conn::packet_stops);
+        reveal(crate::conn::frames_end);
+        assert(n == 0 && ps[n] == p);
+        let (i, m) = choose|i: int, m: crate::conn::RxQ| #[trigger] crate::conn::frame_ends(crate::conn::rxq_of(v), p.kind, p.dcid, p.frames, i, m, None, false);
+        assert(i == 0);
+    }
+}
+
+/// A Retire Prior To that passes a sequence number, with no RETIRE_CONNECTION_ID owed for it (RFC 9000 §19.15): refused.
+pub proof fn lemma_retire_left_out_rejects(p: PeerCids, p2: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, s: u64)
+    requires
+        p.largest_rpt_spec() <= s < rpt,
+        !p2.retire_pending_spec().contains(s),
+    ensures
+        !crate::conn::new_cid_moves(p, limit, seq, rpt, cid, token, p2),
+{
+    let r = p.largest_rpt_spec();
+    if crate::conn::new_cid_moves(p, limit, seq, rpt, cid, token, p2) {
+        assert(p2.retire_pending_spec()[p.retire_pending_spec().len() + (s - r)] == s);
+    }
+}
+
+/// A STOP_SENDING that leaves our sending part running, or resets it with another code (RFC 9000 §3.5): refused.
+pub proof fn lemma_stop_ignored_rejects(s: Streams, s2: Streams, id: u64, code: u64)
+    requires
+        s.tx_part(id) matches Some(p) && p.state() is Send || id % 4 == 0 && s.tx_part(id) is None && !s.ids_spec().peer_created_spec(id),
+        s2.reset_code(id) != Some(code),
+    ensures
+        !crate::conn::streams_move(s, SpecFrame::StopSending { stream_id: id, error_code: code }, s2),
+{
 }
 
 /// A datagram's packet processed after the one with the peer's CONNECTION_CLOSE, or that one with the connection left open:
@@ -133,7 +301,7 @@ proof fn lemma_step_marks(old: SpecConn, new: SpecConn, path: PathId, len: usize
     ensures
         took.len() == packets.len(),
         crate::conn::conn_marked(old, new, path, len, packets, error, took),
-        new.rx_log == old.rx_log + crate::rfc_conn::marked_pkts(path, now, old.out_log.len(), packets, took),
+        new.rx_log == old.rx_log + crate::rfc_conn::marked_pkts(path, crate::rfc_conn::rx_time(old, now), old.out_log.len(), packets, took),
 {
     reveal(crate::rfc_conn::conn_took_logged);
     choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error)
@@ -149,14 +317,14 @@ pub proof fn lemma_datagram_hides_packet_rejects(old: SpecConn, new: SpecConn, p
         old.v_has_path(path),
         packets.len() > 0,
         old.v_gate_spec(path, len, packets[0]),
-        !(old.rx_log.len() < new.rx_log.len() && new.rx_log[old.rx_log.len() as int] == (RxPkt { path, now, sent: old.out_log.len(), p: packets[0] })),
+        !(old.rx_log.len() < new.rx_log.len() && new.rx_log[old.rx_log.len() as int] == (RxPkt { path, now: crate::rfc_conn::rx_time(old, now), sent: old.out_log.len(), p: packets[0] })),
     ensures
         !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
 {
     if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
         let took = lemma_step_marks(old, new, path, len, packets, error, now, rand);
         crate::conn::lemma_first_marked(old, new, path, len, packets, error, took);
-        crate::rfc_conn::lemma_marked_first(path, now, old.out_log.len(), packets, took);
+        crate::rfc_conn::lemma_marked_first(path, crate::rfc_conn::rx_time(old, now), old.out_log.len(), packets, took);
     }
 }
 
@@ -222,7 +390,7 @@ pub proof fn lemma_datagram_hides_second_rejects(old: SpecConn, new: SpecConn, p
                 && b.last() == crate::conn::packet_taken(m, path, len, first, q);
             lemma_ping_ran(v0, path, len, first, a.drop_last(), b.drop_last(), m, p, q);
             assert forall|i: int| 0 <= i < took.len() implies #[trigger] took[i] by {}
-            crate::rfc_conn::lemma_marked_first(path, now, old.out_log.len(), packets, took);
+            crate::rfc_conn::lemma_marked_first(path, crate::rfc_conn::rx_time(old, now), old.out_log.len(), packets, took);
         } else {
             lemma_ping_ran(v0, path, len, first, a, b, v, p, q);
         }
@@ -269,6 +437,72 @@ pub proof fn lemma_datagram_moves_record_rejects(old: SpecConn, new: SpecConn, p
         !conn_step_on_datagram(old, new, path, len, Seq::empty(), error, now, rand),
 {
     reveal(crate::conn::conn_frames_judged);
+}
+
+/// The one packet of a datagram is taken, the connection goes on, and the space's debt is not what the packet makes it (RFC
+/// 9000 §13.2.1): refused.
+proof fn lemma_datagram_debt_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, p: SpecPlain, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        old.v_has_path(path),
+        old.v_gate_spec(path, len, p),
+        forall|t: u64| !#[trigger] new.v_recv(p.kind).noted(old.v_recv(p.kind), p.pn, t, crate::payload::frames_elicit(p.frames)),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, seq![p], error, now, rand),
+{
+    let ps = seq![p];
+    if conn_step_on_datagram(old, new, path, len, ps, error, now, rand) {
+        let took = lemma_step_marks(old, new, path, len, ps, error, now, rand);
+        reveal(crate::conn::conn_marked);
+        reveal(crate::conn::packet_stops);
+        reveal(crate::conn::packet_runs);
+        reveal(crate::conn::gate_moves);
+        reveal_with_fuel(crate::conn::marks_run, 2);
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(old, path, len, v0)
+            && #[trigger] crate::conn::marks_from(v0, path, len, ps, n, v, new, error, took);
+        assert(v0.v_gate_spec(path, len, p));
+        assert(v0.v_recv(p.kind) == old.v_recv(p.kind));
+        if n == 1 {
+            assert(ps.take(1).last() == p);
+            assert(v.v_recv(p.kind).noted(old.v_recv(p.kind), p.pn, v0.v_now_spec(), crate::payload::frames_elicit(p.frames)));
+            assert(new.v_recv(p.kind) == v.v_recv(p.kind));
+        }
+    }
+}
+
+/// An ack-eliciting packet is taken and never noted as owed an ACK: its number is not among those to report, or no such packet
+/// is counted, or none has a time (RFC 9000 §13.2.1). Refused.
+pub proof fn lemma_datagram_owes_no_ack_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, p: SpecPlain, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        old.v_has_path(path),
+        old.v_gate_spec(path, len, p),
+        crate::payload::frames_elicit(p.frames),
+        !new.v_recv(p.kind).unreported().contains(p.pn) || new.v_recv(p.kind).eliciting_since_ack() == 0 || new.v_recv(p.kind).first_unacked() is None,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, seq![p], error, now, rand),
+{
+    reveal(crate::ack_track::RecvPns::noted);
+    lemma_datagram_debt_rejects(old, new, path, len, p, error, now, rand);
+}
+
+/// A packet that elicits no ACK lets one go (§13.2.1: "MUST NOT send a non-ack-eliciting packet in response to a
+/// non-ack-eliciting packet"): refused.
+pub proof fn lemma_datagram_owes_ack_for_ack_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, p: SpecPlain, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        old.v_has_path(path),
+        old.v_gate_spec(path, len, p),
+        !crate::payload::frames_elicit(p.frames),
+        new.v_recv(p.kind).eliciting_since_ack() != old.v_recv(p.kind).eliciting_since_ack(),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, seq![p], error, now, rand),
+{
+    reveal(crate::ack_track::RecvPns::noted);
+    lemma_datagram_debt_rejects(old, new, path, len, p, error, now, rand);
 }
 
 /// The Initial packet `p` with a PING ran: a Handshake packet `q` that passed the gate before it still does.

@@ -36,7 +36,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-22-pto-without-room.md`: a PTO was armed, fired and backed off when the anti-amplification budget had no room for a probe (C20).
 - `2026-12-23-wrong-witness-accounts.md`: four wrong lists of lives met the facts the account stated of them; the lives are now said by equality (C6).
 - `2026-12-23-free-witness-closes.md`: three clauses on closes left a witness free (the keys and states of an accept, the state between two coalesced packets, the call that closes); each is now bound to the step that made it (C6).
-- `2026-12-23-key-file-on-refusal.md`: a refused start-up freed the key file's bytes unwiped; each place that frees them now asserts them zero, a new one is not caught (C17).
+- `2026-12-23-key-file-on-refusal.md`: a refused start-up freed the key file's bytes unwiped; closed by contract, with four more of its kind: who can fail holds a secret by `&mut` and ensures it zeroed in every outcome (C17).
 - `2026-12-23-left-path-unasked.md`: the path a client left was challenged only when it was validated already and a challenge was free, and the `ensures` repeated that guard; the duty is now stated without it at `ConnApi` (C6).
 - `2026-12-22-gate-past-persistent.md`: while lost packets waited to be declared, sends went by half the window even when persistent congestion was about to leave the minimum (C1).
 - `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
@@ -123,4 +123,9 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-dev-hides-idle-hide.md`: `dev.sh` dropped a `hide` that crashes Verus on the whole crate and did not say so; it now names every hide it leaves out.
 - `2026-12-22-turn-starves.md`: a due timer took the whole turn, so a timer due on every turn starved the backlog and the socket, and earliest-first starved a timer; each wait now has a bound proved over the run (C35, new).
 - `2026-12-22-schedule-invented-views.md`: the first `turns_fair` bound its views by an `exists` alone, so made-up views met it; they are now those of `server_ok`'s run (C28's shape).
+- `2026-12-22-ack-delay-exponent.md`: the peer's ACK Delay was used without its ack_delay_exponent, spec and code sharing the reading, behind a citation at the parser; `ack_delay_us` in the recovery step, and every QUIC and TLS citation read against its ensures (C6).
+- `2026-12-22-second-probe.md`: three paths validated below 1200 bytes in one datagram, and the third never probed at 1200; `after_one_rtt` owes a due probe (C7).
+- `2026-12-22-boot-without-df.md`: a refused DF bit was recorded and the server ran on; `Server::boot` now returns no server without it (C7).
 - `2026-12-24-state-gone-in-turn.md`: the master theorem refused a lawful Stateless Reset for a connection that ended earlier in the turn, and a lawful Retry by IDs given later; its clause is now ensured of the server's own lives (C12).
+- `2026-12-24-clauses-that-left-room.md`: clauses of the master statement that a bad server could meet, found by the audit of cl-witness; each has a critic lemma (C6).
+- `2026-12-24-logged-not-sent.md`: quic logs a Handshake close for which there are no keys yet, and quictls sends the datagram without it: the log has a packet that was never sent (open; quic).

@@ -101,6 +101,9 @@ impl Connection {
             Connection::poll_transmit_ensures(o, n, now, None),
             Connection::tx_ended(o, n),
     {
+        assert forall|k: PacketKind| #[trigger] n.recv(k) == m.recv(k) by {
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
         Connection::lemma_retired_same(m, n);
         assert(n.rec_w() == m.rec_w());
         Connection::lemma_ended_same(m, n);

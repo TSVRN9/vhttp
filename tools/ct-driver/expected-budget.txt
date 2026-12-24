@@ -436,11 +436,13 @@ none quic::conn::rx::<impl quic::conn::Connection>::on_counted_open_b Unsupporte
 none quic::conn::rx::<impl quic::conn::Connection>::on_counted_pkts_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_datagram_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_datagram_body_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::on_frame_app_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frame_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frame_rec_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_gated_one_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_packet_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::packet_recorded_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::record_packet Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unsupported
@@ -842,7 +844,9 @@ none tls::flight_s::flight_kx_b Unresolved
 none tls::flight_s::flight_mid_b Unresolved
 none tls::flight_s::flight_rest_b Unsupported
 none tls::flight_s::flight_sig_b Unresolved
+none tls::flight_s::flight_signed_b Unsupported
 none tls::flight_s::flight_tail_b UnpaidCycle
+none tls::flight_s::flight_z_b Unsupported
 none tls::flight_s::kx_b Unresolved
 none tls::hs_exec::ServerHandshake::ch1_done_b Unsupported
 none tls::hs_exec::ServerHandshake::ch1_nego_b Unsupported

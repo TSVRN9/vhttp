@@ -57,6 +57,129 @@ pub open spec fn log_pns(log: Seq<SpecOutDatagram>, k: PacketKind) -> Seq<u64>
     }
 }
 
+/// Nothing in the packet but an ACK and padding.
+pub open spec fn only_acks(p: SpecOutPacket) -> bool {
+    forall|j: int| 0 <= j < p.frames.len() ==> #[trigger] p.frames[j] is Ack || p.frames[j] is Padding
+}
+
+/// `p`, of space `k`, opens with an ACK of every packet number `r` had not reported.
+pub open spec fn ack_tells(p: SpecOutPacket, k: PacketKind, r: RecvPns) -> bool {
+    &&& p.kind == k
+    &&& p.frames.len() > 0
+    &&& p.frames[0] matches SpecFrame::Ack(a) && forall|u: u64| #[trigger] r.unreported().contains(u) ==> ack_contains(a, u)
+}
+
+/// What sending the packets `s` does to space `k`'s receive state, `r0` before and `r1` after: nothing, or they carry
+/// an ACK of all it had not reported. So no owed ACK is forgotten without being sent (then `acks_later` bounds its
+/// delay). A packet of nothing but an ACK needs an ack-eliciting packet received since the last ACK, and leaves none, so
+/// `s` has one at most, and the next needs another such packet. That receiving one is what owes the ACK is `RecvPns::noted`,
+/// in `gate_moves`.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+//# Since packets containing only ACK frames are not congestion
+//# controlled, an endpoint MUST NOT send more than one such packet in
+//# response to receiving an ack-eliciting packet.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+//# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
+//# non-ack-eliciting packet, even if there are packet gaps that precede
+//# the received packet.
+#[verifier::opaque]
+pub open spec fn acks_told(r0: RecvPns, r1: RecvPns, k: PacketKind, s: Seq<SpecOutPacket>) -> bool {
+    &&& r1 == r0 || {
+        &&& !r1.ack_only_allowed_spec()
+        &&& r1.unreported() == Set::<u64>::empty()
+        &&& exists|i: int| 0 <= i < s.len() && ack_tells(#[trigger] s[i], k, r0)
+    }
+    &&& forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == k && only_acks(s[i]) ==> r0.ack_only_allowed_spec()
+        && !r1.ack_only_allowed_spec()
+    &&& forall|i: int, j: int| 0 <= i < j < s.len() && (#[trigger] s[i]).kind == k && (#[trigger] s[j]).kind == k && only_acks(s[i])
+        ==> !only_acks(s[j])
+}
+
+/// Packets none of which is a lone ACK of `k`, and a receive state left alone.
+pub proof fn lemma_told_same(r: RecvPns, k: PacketKind, s: Seq<SpecOutPacket>)
+    requires
+        forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == k ==> !only_acks(s[i]),
+    ensures
+        acks_told(r, r, k, s),
+{
+    reveal(acks_told);
+}
+
+/// `p` joins `s`: at most one lone ACK, since one leaves none allowed.
+pub proof fn lemma_told_push(r0: RecvPns, rc: RecvPns, r1: RecvPns, k: PacketKind, s: Seq<SpecOutPacket>, p: SpecOutPacket)
+    requires
+        acks_told(r0, rc, k, s),
+        acks_told(rc, r1, k, seq![p]),
+    ensures
+        acks_told(r0, r1, k, s.push(p)),
+{
+    reveal(acks_told);
+    let t = s.push(p);
+    let one = seq![p];
+    assert(one[0] == p);
+    assert(t[s.len() as int] == p);
+    if rc != r0 {
+        let i = choose|i: int| 0 <= i < s.len() && ack_tells(#[trigger] s[i], k, r0);
+        assert(ack_tells(t[i], k, r0));
+    } else if r1 != r0 {
+        assert(ack_tells(t[s.len() as int], k, r0));
+    }
+    assert forall|i: int| 0 <= i < t.len() && (#[trigger] t[i]).kind == k && only_acks(t[i]) implies r0.ack_only_allowed_spec()
+        && !r1.ack_only_allowed_spec() by {
+        if i < s.len() {
+            assert(t[i] == s[i]);
+        } else {
+            assert(one[0].kind == k && only_acks(one[0]));
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < t.len() && (#[trigger] t[i]).kind == k && (#[trigger] t[j]).kind == k && only_acks(t[i])
+        implies !only_acks(t[j]) by {
+        assert(t[i] == s[i]);
+        if j < s.len() {
+            assert(t[j] == s[j]);
+        } else {
+            assert(one[0].kind == k && !rc.ack_only_allowed_spec());
+        }
+    }
+}
+
+/// One packet: an ACK first, and the state it leaves; or a state left alone and no lone ACK.
+pub proof fn lemma_told_one(r0: RecvPns, r1: RecvPns, k: PacketKind, p: SpecOutPacket)
+    requires
+        r1 == r0 || (!r1.ack_only_allowed_spec() && r1.unreported() == Set::<u64>::empty() && ack_tells(p, k, r0)),
+        p.kind == k && only_acks(p) ==> r0.ack_only_allowed_spec() && !r1.ack_only_allowed_spec(),
+    ensures
+        acks_told(r0, r1, k, seq![p]),
+{
+    reveal(acks_told);
+    assert(seq![p][0] == p);
+}
+
+/// Only the packets' kinds and frames are read: padding changes neither.
+pub proof fn lemma_told_padded(r0: RecvPns, r1: RecvPns, k: PacketKind, s: Seq<SpecOutPacket>, t: Seq<SpecOutPacket>)
+    requires
+        acks_told(r0, r1, k, s),
+        t.len() == s.len(),
+        forall|i: int| 0 <= i < s.len() ==> (#[trigger] t[i]).kind == s[i].kind && t[i].frames == s[i].frames,
+    ensures
+        acks_told(r0, r1, k, t),
+{
+    reveal(acks_told);
+    if r1 != r0 {
+        let i = choose|i: int| 0 <= i < s.len() && ack_tells(#[trigger] s[i], k, r0);
+        assert(ack_tells(t[i], k, r0));
+    }
+    assert forall|i: int| 0 <= i < t.len() && (#[trigger] t[i]).kind == k && only_acks(t[i]) implies r0.ack_only_allowed_spec()
+        && !r1.ack_only_allowed_spec() by {
+        assert(s[i].kind == k && only_acks(s[i]));
+    }
+    assert forall|i: int, j: int| 0 <= i < j < t.len() && (#[trigger] t[i]).kind == k && (#[trigger] t[j]).kind == k && only_acks(t[i])
+        implies !only_acks(t[j]) by {
+        assert(s[i].kind == k && only_acks(s[i]) && s[j].kind == k);
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
 //# A QUIC endpoint MUST NOT reuse a packet number within the same packet
 //# number space in one connection.

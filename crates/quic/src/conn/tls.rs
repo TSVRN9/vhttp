@@ -337,6 +337,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
+            peer_tp_stands(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -400,6 +401,7 @@ impl Connection {
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
             Connection::streams_opened(*old(self), *final(self)),
+            old(self).peer_tp is Some ==> final(self).peer_tp == old(self).peer_tp,
             !(old(self).phase_spec() is Open) ==> final(self).streams == old(self).streams,
     {
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {
@@ -750,6 +752,8 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
+            // §17.4: the spin bit is kept or drawn.
+            conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;

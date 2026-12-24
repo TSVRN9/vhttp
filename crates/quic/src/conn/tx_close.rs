@@ -71,6 +71,7 @@ impl Connection {
         &&& p.kind == k
         &&& p.pn == self.sent(k).next_pn_spec()
         &&& p.dcid == self.space_dcid(k)
+        &&& k is OneRtt ==> p.spin == self.spin
         &&& packet_drawn(self.issued_g@, p)
         &&& k is OneRtt || p.scid == self.issued_g@[0]
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
@@ -342,6 +343,14 @@ impl Connection {
                 v.frames[i] is PathResponse) by {
                     assert(i == 0);
                 }
+                assert forall|m: PacketKind| #[trigger] acks_told(c.recv(m), self.recv(m), m, seq![v]) by {
+                    match m { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    assert(self.recv(m) == c.recv(m));
+                    assert(v.frames[0] is ConnectionClose);
+                    lemma_told_one(c.recv(m), self.recv(m), m, v);
+                }
+                assert(frames_retire(v.frames, c.peer_cids)) by { reveal(frames_retire); }
+                assert(c.packet_timed(v)) by { reveal(frames_timed); }
                 self.lemma_built_push(c, o, s.take(j as int), v);
                 assert(s.take(j as int + 1) =~= s.take(j as int).push(v));
                 assert forall|i: int| j + 1 <= i < s.len() implies self.sent(#[trigger] spaces@[i]).next_pn_spec()

@@ -155,6 +155,8 @@ pub open spec fn conn_peer_inv(v: SpecConn) -> bool {
         &&& s.peer_limit(false) >= v.hs.local_tp@.initial_max_streams_uni
         // H34-R1: a peer stream's credit returned only after the application released it.
         &&& forall|x: u64| #[trigger] s.is_removed(x) ==> s.is_released(x)
+        // §4: what we may send starts from the client's transport parameters.
+        &&& v.hs.peer_tp matches Some(p) && grants_from(s.grants_spec(), p@)
     }
 }
 

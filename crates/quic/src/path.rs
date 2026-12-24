@@ -597,6 +597,11 @@ impl Paths {
         self.path(id).budget
     }
 
+    /// Path `id` is validated, its MTU is not, and no challenge is underway.
+    pub open spec fn mtu_due(&self, id: PathId) -> bool {
+        self.path(id).state is Validated && !self.path(id).mtu_ok && self.path(id).challenge is None
+    }
+
     pub open spec fn state_spec(&self, id: PathId) -> PathState {
         self.path(id).state
     }
@@ -1851,8 +1856,7 @@ impl Paths {
             self.wf(),
             self.has(id),
         ensures
-            r == (self.path(id).state is Validated && !self.path(id).mtu_ok
-                && self.path(id).challenge is None),
+            r == self.mtu_due(id),
     {
         let i = self.find(id);
         match self.paths[i].state {

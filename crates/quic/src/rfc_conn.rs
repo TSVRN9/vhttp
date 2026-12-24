@@ -9,9 +9,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::ack::{ack_contains, ack_range, spec_ack_smallest, SpecAck};
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::acks::{got_tied, lemma_got_new, lemma_got_same};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::p9c::close_carries;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::credit::{credit_ok, lemma_credit_close, lemma_credit_new, lemma_credit_open, lemma_credit_same};
 #[cfg(verus_keep_ghost)]
 use crate::cid::ids_in_step;
 #[allow(unused_imports)]
@@ -20,7 +27,7 @@ use crate::codes::*;
 use crate::conn::{
     ids_of, conn_cids_ok, conn_close_kept, conn_counted, conn_frames_judged, ended_by, conn_ids_kept, conn_ids_sent, conn_judges_kept, error_code_v, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, in_tail, log_pns, marks_from, marks_run,
     packet_runs, packet_settles, packet_stops, packet_taken, sent_frames, packets_from, past_floor, packets_pns, packets_run, plain_frames, pns_built,
-    polled_placed, polled_streams, rxq_of, RxQ,
+    peer_tp_stands, polled_placed, polled_streams, rxq_of, RxQ,
 };
 #[allow(unused_imports)]
 use crate::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
@@ -37,7 +44,7 @@ use crate::rfc_close::*;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_crypto::*;
 #[cfg(verus_keep_ghost)]
-use crate::streams::is_stream_layer_frame;
+use crate::streams::{end_counted, ends_counted, frame_held, is_stream_layer_frame};
 #[allow(unused_imports)]
 use crate::tp::SpecTp;
 
@@ -264,12 +271,16 @@ proof fn lemma_cids_fresh(v: SpecConn)
 }
 
 /// What was received was judged as the RFCs say (`conn_lawful`), and while the connection is open the next frame will be
-/// (`q_tied`). The NEW_CONNECTION_ID frames sent are those our connection IDs' record has, open or not (`ids_logged`).
+/// (`q_tied`). The NEW_CONNECTION_ID frames sent are those our connection IDs' record has, open or not (`ids_logged`), and
+/// every datagram was within the client's credit when it was sent (`credit_ok`). The packets it may acknowledge are packets of the
+/// log (`got_tied`).
 pub open spec fn conn_tied(v: SpecConn) -> bool {
     &&& conn_cids_ok(v)
     &&& ids_logged(v)
     &&& conn_lawful(v)
+    &&& credit_ok(v)
     &&& v.v_phase_spec() is Open ==> q_tied(ends_of(v), rx_of(v.rx_log), v.out_log, rxq_of(v))
+    &&& v.v_phase_spec() is Open ==> got_tied(v)
 }
 
 /// The NEW_CONNECTION_ID frames in the datagrams sent are those our record has, and are numbered as RFC 9000 §5.1.1 has it:
@@ -741,11 +752,16 @@ pub open spec fn conn_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len:
     }
 }
 
+/// The connection's clock (RFC 9000 §13.2.5 counts an ACK's delay on it) as a datagram that came at `now` is processed.
+pub open spec fn rx_time(old: SpecConn, now: u64) -> u64 {
+    crate::api_spec::ld_run::clamped(now, old.v_now_spec())
+}
+
 pub open spec fn rx_logged_by(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>) -> bool {
     &&& conn_counted(old, path, len, v0)
     &&& packets_from(v0, path, len, ps, n, v, new, err)
-    &&& packets_got(v0, path, len, now, old.out_log.len(), ps[0].dcid, ps.take(n), v, a)
-    &&& new.rx_log == old.rx_log + if n < ps.len() && !(new.v_phase_spec() is Open) { a.push(RxPkt { path, now, sent: old.out_log.len(), p: ps[n] }) } else { a }
+    &&& packets_got(v0, path, len, rx_time(old, now), old.out_log.len(), ps[0].dcid, ps.take(n), v, a)
+    &&& new.rx_log == old.rx_log + if n < ps.len() && !(new.v_phase_spec() is Open) { a.push(RxPkt { path, now: rx_time(old, now), sent: old.out_log.len(), p: ps[n] }) } else { a }
 }
 
 /// The peer closed with this packet: it has a CONNECTION_CLOSE frame.
@@ -829,7 +845,7 @@ pub proof fn lemma_ends_last(old: SpecConn, new: SpecConn, path: PathId, len: us
     let (l0, l1) = (old.rx_log, new.rx_log);
     if old.v_phase_spec() is Open && ps.len() > 0 {
         let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a);
-        lemma_got_unclosed(v0, path, len, now, old.out_log.len(), ps[0].dcid, ps.take(n), v, a);
+        lemma_got_unclosed(v0, path, len, rx_time(old, now), old.out_log.len(), ps[0].dcid, ps.take(n), v, a);
         assert(l1.take(l0.len() as int) =~= l0);
         assert forall|i: int| l0.len() <= i < l1.len() && #[trigger] pkt_closes(l1[i]) implies i == l1.len() - 1 && !(new.v_phase_spec() is Open) by {
             if i < l0.len() + a.len() {
@@ -859,7 +875,7 @@ pub open spec fn marked_pkts(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlai
 #[verifier::opaque]
 pub open spec fn conn_took_logged(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
     &&& crate::conn::conn_marked(old, new, path, len, ps, err, took)
-    &&& new.rx_log == old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took)
+    &&& new.rx_log == old.rx_log + marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, took)
 }
 
 /// `marked_pkts` reads the packets marked, and no other.
@@ -958,27 +974,35 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
     reveal(conn_took_logged);
     reveal(crate::conn::conn_marked);
     reveal(conn_frames_judged);
-    let sent = old.out_log.len();
+    let (sent, t0) = (old.out_log.len(), rx_time(old, now));
+    assert forall|l: Seq<RxPkt>| new.v_pns_same(old) && new.v_phase_spec() is Open implies #[trigger] (SpecConn { rx_log: l, ..new }).v_pns_same(old) by {
+        unfold::lemma_unfold_v_pns_same(new, old);
+        unfold::lemma_unfold_v_pns_same(SpecConn { rx_log: l, ..new }, old);
+    }
     if old.v_phase_spec() is Open && ps.len() > 0 {
         let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
-        let a = marked_pkts(path, now, sent, ps.take(n), took.take(n));
-        lemma_marks_got(v0, path, len, now, sent, ps[0].dcid, ps.take(n), took.take(n), v);
-        let l = old.rx_log + if n < ps.len() && !(new.v_phase_spec() is Open) { a.push(RxPkt { path, now, sent, p: ps[n] }) } else { a };
-        assert(l == old.rx_log + marked_pkts(path, now, sent, ps, took)) by {
-            lemma_marked_same(path, now, sent, ps, ps.take(n), took.take(n));
+        let a = marked_pkts(path, t0, sent, ps.take(n), took.take(n));
+        lemma_marks_got(v0, path, len, t0, sent, ps[0].dcid, ps.take(n), took.take(n), v);
+        let l = old.rx_log + if n < ps.len() && !(new.v_phase_spec() is Open) { a.push(RxPkt { path, now: t0, sent, p: ps[n] }) } else { a };
+        assert(l == old.rx_log + marked_pkts(path, t0, sent, ps, took)) by {
+            lemma_marked_same(path, t0, sent, ps, ps.take(n), took.take(n));
             if n < ps.len() && !(new.v_phase_spec() is Open) {
                 let t = took.take(n + 1);
-                lemma_marked_tail(path, now, sent, ps, took, n + 1);
+                lemma_marked_tail(path, t0, sent, ps, took, n + 1);
                 assert(t.drop_last() =~= took.take(n));
                 assert(took[n]);
                 assert(t.last());
             } else {
-                lemma_marked_tail(path, now, sent, ps, took, n);
+                lemma_marked_tail(path, t0, sent, ps, took, n);
             }
         }
         let new2 = SpecConn { rx_log: l, ..new };
         lemma_log_unread(new, new2, path, len);
         assert(packets_from(v0, path, len, ps, n, v, new2, err)) by {
+            crate::conn::lemma_pns_chain(new2, new, v);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(new2, new);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(new2);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(new);
             reveal(packet_stops);
         }
         assert(rx_logged_by(old, new2, path, len, now, ps, err, v0, n, v, a));
@@ -986,8 +1010,8 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
         l
     } else {
         lemma_log_unread(new, SpecConn { rx_log: old.rx_log, ..new }, path, len);
-        lemma_marked_tail(path, now, sent, ps, took, 0);
-        assert(old.rx_log + marked_pkts(path, now, sent, ps, took.take(0)) =~= old.rx_log);
+        lemma_marked_tail(path, t0, sent, ps, took, 0);
+        assert(old.rx_log + marked_pkts(path, t0, sent, ps, took.take(0)) =~= old.rx_log);
         old.rx_log
     }
 }
@@ -1005,8 +1029,8 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
     reveal(conn_took_logged);
     reveal(crate::conn::conn_marked);
     let (took, sent) = (Seq::new(ps.len(), |i: int| false), old.out_log.len());
-    lemma_marked_tail(path, now, sent, ps, took, 0);
-    assert(old.rx_log + marked_pkts(path, now, sent, ps, took.take(0)) =~= old.rx_log);
+    lemma_marked_tail(path, rx_time(old, now), sent, ps, took, 0);
+    assert(old.rx_log + marked_pkts(path, rx_time(old, now), sent, ps, took.take(0)) =~= old.rx_log);
 }
 
 /// `lemma_judged_one`, logged.
@@ -1021,7 +1045,7 @@ pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
         crate::conn::gate_moves(old, path, p, new),
         crate::conn::gate_follows(old, path, p, new),
-        new.rx_log == old.rx_log.push(RxPkt { path, now, sent: old.out_log.len(), p }),
+        new.rx_log == old.rx_log.push(RxPkt { path, now: rx_time(old, now), sent: old.out_log.len(), p }),
     ensures
         conn_frames_judged(old, new, path, len, seq![p], None),
         conn_rx_logged(old, new, path, len, now, seq![p], None),
@@ -1030,23 +1054,23 @@ pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
     crate::conn::lemma_judged_one(old, new, path, len, p);
     reveal(conn_rx_logged);
     let ps = seq![p];
-    let a = seq![RxPkt { path, now, sent: old.out_log.len(), p }];
-    assert(packets_got(old, path, len, now, old.out_log.len(), p.dcid, ps.take(1), new, a)) by {
+    let a = seq![RxPkt { path, now: rx_time(old, now), sent: old.out_log.len(), p }];
+    assert(packets_got(old, path, len, rx_time(old, now), old.out_log.len(), p.dcid, ps.take(1), new, a)) by {
         reveal(packets_got);
         let e = Seq::<RxPkt>::empty();
         let none = Seq::<SpecPlain>::empty();
-        assert(packets_got(old, path, len, now, old.out_log.len(), p.dcid, none, old, e));
+        assert(packets_got(old, path, len, rx_time(old, now), old.out_log.len(), p.dcid, none, old, e));
         assert(ps.take(1).drop_last() =~= none);
         assert(ps.take(1).last() == p);
-        assert(e.push(RxPkt { path, now, sent: old.out_log.len(), p }) =~= a);
-        assert(packet_got(old, path, len, now, old.out_log.len(), p.dcid, p, new, e, a));
+        assert(e.push(RxPkt { path, now: rx_time(old, now), sent: old.out_log.len(), p }) =~= a);
+        assert(packet_got(old, path, len, rx_time(old, now), old.out_log.len(), p.dcid, p, new, e, a));
     }
     assert(old.rx_log + a =~= new.rx_log);
     assert(rx_logged_by(old, new, path, len, now, ps, None, old, 1, new, a));
     assert(conn_took_logged(old, new, path, len, now, ps, None, seq![true])) by {
         reveal(conn_took_logged);
         reveal_with_fuel(marked_pkts, 2);
-        assert(marked_pkts(path, now, old.out_log.len(), ps, seq![true]) =~= a);
+        assert(marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, seq![true]) =~= a);
     }
 }
 
@@ -1114,17 +1138,17 @@ pub proof fn lemma_lawful_none(old: SpecConn, new: SpecConn)
 }
 
 /// The frames of a packet up to the one that ended the connection.
-proof fn lemma_frames_ended(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, x: Option<u64>) -> (n: int)
+proof fn lemma_frames_ended(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, x: Option<u64>, drains: bool) -> (n: int)
     requires
         q.opens(k),
         q_tied(p, g, log, q),
-        frames_end(q, k, dcid, fs, x),
+        frames_end(q, k, dcid, fs, x, drains),
     ensures
         0 <= n < fs.len(),
         rx_judged(p, g, log, rx_frames(k, dcid, fs.take(n + 1)), x),
 {
     reveal(frames_end);
-    let (n, m) = choose|n: int, m: RxQ| #[trigger] frame_ends(q, k, dcid, fs, n, m, x);
+    let (n, m) = choose|n: int, m: RxQ| #[trigger] frame_ends(q, k, dcid, fs, n, m, x, drains);
     lemma_frames_ran(p, g, log, q, k, dcid, fs.take(n), m);
     let (a, b) = (rx_frames(k, dcid, fs.take(n)), rx_frames(k, dcid, fs.take(n + 1)));
     let y = RxFr { k, dcid, f: fs[n] };
@@ -1170,6 +1194,7 @@ proof fn lemma_judged_after(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, a:
 #[verifier::spinoff_prover]
 pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>) -> (j: Option<int>)
     requires
+        new.v_now_spec() == rx_time(old, now),
         conn_cids_ok(new),
         conn_tied(old),
         old.v_phase_spec() is Open,
@@ -1178,8 +1203,43 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
         new.out_log == old.out_log,
         new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec(),
         ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
     ensures
         rx_step_ok(old, new, error_code_v(err), j),
+        conn_frames_lawful(old, new, error_code_v(err)),
+        conn_tied(new),
+{
+    if ps.len() == 0 {
+        lemma_dgram_tied_empty(old, new, path, len, now, ps, err);
+        return None;
+    }
+    let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a);
+    assert(rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a)) by { reveal(conn_rx_logged); }
+    if n < ps.len() && !(new.v_phase_spec() is Open) {
+        Some(lemma_dgram_tied_ended(old, new, path, len, now, ps, err, v0, n, v, a))
+    } else {
+        lemma_dgram_tied_all(old, new, path, len, now, ps, err, v0, n, v, a);
+        None
+    }
+}
+
+/// `lemma_dgram_tied` of a datagram with no packet opened.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_tied_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+    requires
+        new.v_now_spec() == rx_time(old, now),
+        conn_cids_ok(new),
+        conn_tied(old),
+        old.v_phase_spec() is Open,
+        conn_frames_judged(old, new, path, len, ps, err),
+        conn_rx_logged(old, new, path, len, now, ps, err),
+        new.out_log == old.out_log,
+        new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec(),
+        ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
+        ps.len() == 0,
+    ensures
+        rx_step_ok(old, new, error_code_v(err), None),
         conn_frames_lawful(old, new, error_code_v(err)),
         conn_tied(new),
 {
@@ -1190,50 +1250,125 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
     reveal(conn_rx_logged);
     reveal(conn_frames_lawful);
     reveal(conn_lawful);
-    if ps.len() == 0 {
-        lemma_none_refl(p, rx_of(l0), log);
-        assert(l1.take(l0.len() as int) =~= l0);
-        assert(rx_step_ok(old, new, error_code_v(err), None));
-        assert(lawful_at(new, None)) by { lemma_lawful_open(old); }
-        return None;
+    lemma_none_refl(p, rx_of(l0), log);
+    assert(l1.take(l0.len() as int) =~= l0);
+    lemma_credit_same(old, new);
+    assert(rx_step_ok(old, new, error_code_v(err), None));
+    assert(lawful_at(new, None)) by { lemma_lawful_open(old); }
+    if new.v_phase_spec() is Open {
+        lemma_got_same(old, new);
     }
-    let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a);
+}
+
+/// `lemma_dgram_tied` where packet `n` ended the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_tied_ended(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>,
+    v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>) -> (j: int)
+    requires
+        new.v_now_spec() == rx_time(old, now),
+        conn_cids_ok(new),
+        conn_tied(old),
+        old.v_phase_spec() is Open,
+        conn_frames_judged(old, new, path, len, ps, err),
+        conn_rx_logged(old, new, path, len, now, ps, err),
+        new.out_log == old.out_log,
+        new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec(),
+        ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
+        ps.len() > 0,
+        rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a),
+        n < ps.len() && !(new.v_phase_spec() is Open),
+    ensures
+        rx_step_ok(old, new, error_code_v(err), Some(j)),
+        conn_frames_lawful(old, new, error_code_v(err)),
+        conn_tied(new),
+{
+    new.cids.local_cids.lemma_wf();
+    reveal(ids_logged);
+    let (p, log, l0, l1) = (ends_of(old), old.out_log, old.rx_log, new.rx_log);
+    reveal(conn_frames_judged);
+    reveal(conn_rx_logged);
+    reveal(conn_frames_lawful);
+    reveal(conn_lawful);
     let first = ps[0].dcid;
-    lemma_lawful_open(old);
-    lemma_packets_ran(p, l0, log, v0, path, len, now, log.len(), first, ps.take(n), v, a);
-    reveal(packet_stops);
-    if n < ps.len() && !(new.v_phase_spec() is Open) {
-        let y = ps[n];
-        let x = if new.v_phase_spec() is Closing { Some((new.v_close_spec()->0).1) } else { None };
-        let g = rx_of(l0 + a);
-        lemma_taken_opens(v, path, len, first, y);
-        let j = lemma_frames_ended(p, g, log, rxq_of(v), y.kind, y.dcid, y.frames, x);
-        let last = RxPkt { path, now, sent: log.len(), p: y };
-        let c = pkt_cut(last, j + 1);
-        lemma_rx_cat(l0, a);
-        lemma_judged_after(p, rx_of(l0), log, rx_of(a), pkt_frames(c), x);
-        assert(l1.skip(l0.len() as int).drop_last() =~= a);
-        assert(a.push(c).drop_last() =~= a);
-        assert(l1.last() == last);
-        assert(l1.take(l0.len() as int) =~= l0);
-        assert(rx_step_ok(old, new, error_code_v(err), Some(j)));
-        assert(l1.drop_last() =~= l0 + a);
-        lemma_judged_more(p, l0, a, log);
-        assert(log.take(log.len() as int) =~= log);
-        assert(lawful_at(new, Some(j)));
-        Some(j)
-    } else {
-        assert(l1.take(l0.len() as int) =~= l0);
-        assert(rx_step_ok(old, new, error_code_v(err), None));
-        lemma_judged_more(p, l0, a, log);
-        assert(lawful_at(new, None));
-        None
+    if new.v_phase_spec() is Open {
+        crate::api_spec::acks::lemma_got_dgram(old, v0, v, new, path, len, rx_time(old, now), log.len(), first, ps.take(n), a);
     }
+    lemma_lawful_open(old);
+    lemma_packets_ran(p, l0, log, v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
+    assert(l1.take(l0.len() as int) =~= l0);
+    lemma_credit_same(old, new);
+    reveal(packet_stops);
+    let y = ps[n];
+    let x = if new.v_phase_spec() is Closing { Some((new.v_close_spec()->0).1) } else { None };
+    let g = rx_of(l0 + a);
+    lemma_taken_opens(v, path, len, first, y);
+    let j = lemma_frames_ended(p, g, log, rxq_of(v), y.kind, y.dcid, y.frames, x, new.v_phase_spec() is Draining);
+    let last = RxPkt { path, now: rx_time(old, now), sent: log.len(), p: y };
+    let c = pkt_cut(last, j + 1);
+    lemma_rx_cat(l0, a);
+    lemma_judged_after(p, rx_of(l0), log, rx_of(a), pkt_frames(c), x);
+    assert(l1.skip(l0.len() as int).drop_last() =~= a);
+    assert(a.push(c).drop_last() =~= a);
+    assert(l1.last() == last);
+    assert(l1.take(l0.len() as int) =~= l0);
+    assert(rx_step_ok(old, new, error_code_v(err), Some(j)));
+    assert(l1.drop_last() =~= l0 + a);
+    lemma_judged_more(p, l0, a, log);
+    assert(log.take(log.len() as int) =~= log);
+    assert(lawful_at(new, Some(j)));
+    j
+}
+
+/// `lemma_dgram_tied` where every packet was gone through.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>,
+    v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>)
+    requires
+        new.v_now_spec() == rx_time(old, now),
+        conn_cids_ok(new),
+        conn_tied(old),
+        old.v_phase_spec() is Open,
+        conn_frames_judged(old, new, path, len, ps, err),
+        conn_rx_logged(old, new, path, len, now, ps, err),
+        new.out_log == old.out_log,
+        new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec(),
+        ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
+        ps.len() > 0,
+        rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a),
+        !(n < ps.len() && !(new.v_phase_spec() is Open)),
+    ensures
+        rx_step_ok(old, new, error_code_v(err), None),
+        conn_frames_lawful(old, new, error_code_v(err)),
+        conn_tied(new),
+{
+    new.cids.local_cids.lemma_wf();
+    reveal(ids_logged);
+    let (p, log, l0, l1) = (ends_of(old), old.out_log, old.rx_log, new.rx_log);
+    reveal(conn_frames_judged);
+    reveal(conn_rx_logged);
+    reveal(conn_frames_lawful);
+    reveal(conn_lawful);
+    let first = ps[0].dcid;
+    if new.v_phase_spec() is Open {
+        crate::api_spec::acks::lemma_got_dgram(old, v0, v, new, path, len, rx_time(old, now), log.len(), first, ps.take(n), a);
+    }
+    lemma_lawful_open(old);
+    lemma_packets_ran(p, l0, log, v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
+    assert(l1.take(l0.len() as int) =~= l0);
+    lemma_credit_same(old, new);
+    reveal(packet_stops);
+    assert(l1.take(l0.len() as int) =~= l0);
+    assert(rx_step_ok(old, new, error_code_v(err), None));
+    lemma_judged_more(p, l0, a, log);
+    assert(lawful_at(new, None));
 }
 
 /// Any step that neither receives nor sends a frame.
 pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
     requires
+        new.v_phase_spec() is Open ==> new.v_pns_same(old),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1243,14 +1378,20 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
         new.out_log == old.out_log,
         new.rx_log == old.rx_log,
         ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
         new.streams.streams matches Some(s) ==> s.wf(),
         conn_judges_kept(old, new),
     ensures
         conn_tied(new),
 {
+    if new.v_phase_spec() is Open {
+        lemma_got_same(old, new);
+    }
     new.cids.local_cids.lemma_wf();
     reveal(ids_logged);
     lemma_lawful_same(old, new);
+    assert(new.rx_log.take(old.rx_log.len() as int) =~= old.rx_log);
+    lemma_credit_same(old, new);
     if new.v_phase_spec() is Open {
         reveal(q_tied);
         let (p, log, g) = (ends_of(old), old.out_log, rx_of(old.rx_log));
@@ -1276,6 +1417,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
 /// `lemma_kept_tied` from an op's clauses.
 pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
     requires
+        new.v_phase_spec() is Open ==> new.v_pns_same(old),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
         conn_ids_kept(old, new),
@@ -1287,6 +1429,7 @@ pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
         new.out_log == old.out_log,
         new.rx_log == old.rx_log,
         ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
     ensures
         conn_tied(new),
 {
@@ -1297,6 +1440,7 @@ pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
 /// The same of a step whose frame keeps the spaces (`backlog_step`).
 pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
     requires
+        new.v_phase_spec() is Open ==> new.v_pns_same(old),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1309,6 +1453,7 @@ pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
         new.out_log == old.out_log,
         new.rx_log == old.rx_log,
         ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
     ensures
         conn_tied(new),
 {
@@ -1323,6 +1468,7 @@ pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
 /// The same, of an op that leaves the streams.
 pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
     requires
+        new.v_phase_spec() is Open ==> new.v_pns_same(old),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1334,12 +1480,18 @@ pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
         new.out_log == old.out_log,
         new.rx_log == old.rx_log,
         ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
     ensures
         conn_tied(new),
 {
+    if new.v_phase_spec() is Open {
+        lemma_got_same(old, new);
+    }
     new.cids.local_cids.lemma_wf();
     reveal(ids_logged);
     lemma_lawful_same(old, new);
+    assert(new.rx_log.take(old.rx_log.len() as int) =~= old.rx_log);
+    lemma_credit_same(old, new);
     reveal(conn_rec_kept);
     reveal(q_tied);
     if new.v_phase_spec() is Open {
@@ -1428,6 +1580,8 @@ proof fn lemma_plain_packets(ps: Seq<SpecOutPacket>)
 /// A new connection: nothing sent or received, no packet number taken, no streams.
 pub proof fn lemma_new_tied(v: SpecConn)
     requires
+        forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns() == Set::<u64>::empty(),
+        v.v_recv(PacketKind::OneRtt).top() is None,
         levels_fresh(rxq_of(v)),
         conn_cids_fresh(v),
         v.out_log.len() == 0,
@@ -1437,9 +1591,11 @@ pub proof fn lemma_new_tied(v: SpecConn)
     ensures
         conn_tied(v),
 {
+    lemma_got_new(v);
     v.cids.local_cids.lemma_wf();
     reveal(ids_logged);
     lemma_lawful_new(v);
+    lemma_credit_new(v);
     reveal(q_tied);
     lemma_cids_fresh(v);
     assert(v.cids.local_cids.sent_spec() =~= ids_of(log_frames(v.out_log)));
@@ -1450,6 +1606,8 @@ pub proof fn lemma_new_tied(v: SpecConn)
 /// Nothing sent or received, and streams, if any, as `Streams::new` made them.
 pub proof fn lemma_fresh_tied(v: SpecConn)
     requires
+        forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns() == Set::<u64>::empty(),
+        v.v_recv(PacketKind::OneRtt).top() is None,
         levels_fresh(rxq_of(v)),
         conn_cids_fresh(v),
         v.out_log.len() == 0,
@@ -1461,9 +1619,11 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
     ensures
         conn_tied(v),
 {
+    lemma_got_new(v);
     v.cids.local_cids.lemma_wf();
     reveal(ids_logged);
     lemma_lawful_new(v);
+    lemma_credit_new(v);
     reveal(q_tied);
     lemma_cids_fresh(v);
     assert(v.cids.local_cids.sent_spec() =~= ids_of(log_frames(v.out_log)));
@@ -1475,6 +1635,7 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
 /// `poll_transmit` that sends nothing.
 pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
     requires
+        new.v_phase_spec() is Open ==> new.v_pns_same(old),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
         conn_ids_sent(old, new, None),
@@ -1485,15 +1646,21 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
         new.out_log == old.out_log,
         new.rx_log == old.rx_log,
         ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
         new.polled.len() == 0,
         crate::conn::conn_credits_sent(old, new),
         conn_peer_step(old, new),
     ensures
         conn_tied(new),
 {
+    if new.v_phase_spec() is Open {
+        lemma_got_same(old, new);
+    }
     new.cids.local_cids.lemma_wf();
     reveal(ids_logged);
     lemma_lawful_same(old, new);
+    assert(new.rx_log.take(old.rx_log.len() as int) =~= old.rx_log);
+    lemma_credit_same(old, new);
     assert(old.cids.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= old.cids.local_cids.sent_spec());
     if new.v_phase_spec() is Open {
         reveal(q_tied);
@@ -1518,6 +1685,7 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
 /// `poll_transmit`: the limits it raised are those its frames advertise, and its packet numbers follow the last.
 pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
     requires
+        new.v_phase_spec() is Open ==> new.v_pns_same(old),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1527,13 +1695,21 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         new.out_log == old.out_log.push(d),
         new.rx_log == old.rx_log,
         ends_of(new) == ends_of(old),
+        peer_tp_stands(old, new),
         new.streams.streams matches Some(s) ==> s.wf(),
         forall|k: PacketKind| pns_built(#[trigger] packets_pns(d.packets, k), old.v_sent(k).next_pn_spec(), new.v_sent(k).next_pn_spec()),
         polled_placed(new.polled, d),
         crate::conn::conn_credits_sent(old, new),
+        crate::streams::frames_held(new.streams.streams, new.polled),
+        conn_peer_inv(new),
+        new.hs.peer_tp == old.hs.peer_tp,
+        !(new.v_phase_spec() is Open) ==> close_carries(old, d),
     ensures
         conn_tied(new),
 {
+    if new.v_phase_spec() is Open {
+        lemma_got_same(old, new);
+    }
     new.cids.local_cids.lemma_wf();
     reveal(ids_logged);
     assert(new.out_log.take(old.out_log.len() as int) =~= old.out_log);
@@ -1564,8 +1740,19 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
             if new.polled.len() > 0 && new.polled[0] is HandshakeDone {
                 crate::streams::lemma_credits_undone(t, new.streams.streams->0, new.polled);
             }
+            assert(ends_counted(new.streams.streams->0, q)) by {
+                reveal(end_counted);
+                let h = if new.polled.len() > 0 && new.polled[0] is HandshakeDone { 1int } else { 0 };
+                assert forall|i: int| 0 <= i < q.len() implies end_counted(new.streams.streams->0, #[trigger] q[i]) by {
+                    assert(q[i] == new.polled[i + h]);
+                    assert(frame_held(new.streams.streams, new.polled[i + h]));
+                }
+            }
             lemma_tied_sent(p.us, g1, s + a, t, new.streams.streams->0, q);
         }
+        lemma_credit_open(old, new);
+    } else {
+        lemma_credit_close(old, new, d);
     }
 }
 

@@ -1616,6 +1616,20 @@ spec fn ev_ok(e: Seq<PeerEntry>, ev: EvictedCids, rpt: u64) -> bool {
     &&& ev.wf()
     &&& forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).0 <= VARINT_MAX
     &&& forall|s: u64| #[trigger] ev.gone_spec(s) && s >= rpt ==> !peer_has_seq(e, s) && seq_above(e, s)
+    &&& ev_past(ev, rpt)
+}
+
+/// Each sequence number whose RETIRE_CONNECTION_ID is owed or unacknowledged for an evicted path was retired with it, or by
+/// the client's Retire Prior To since: no active ID has it.
+spec fn ev_past(ev: EvictedCids, rpt: u64) -> bool {
+    &&& forall|i: int| 0 <= i < ev.pending_spec().len() ==> (#[trigger] ev.pending_spec()[i]) < rpt || ev.gone_spec(ev.pending_spec()[i])
+    &&& forall|i: int| 0 <= i < ev.unacked_spec().len() ==> (#[trigger] ev.unacked_spec()[i]) < rpt || ev.gone_spec(ev.unacked_spec()[i])
+}
+
+/// Each connection ID whose RETIRE_CONNECTION_ID is owed or unacknowledged for an evicted path is one the peer gave.
+spec fn ev_known(ev: EvictedCids, got: Map<u64, (Seq<u8>, Option<[u8; 16]>)>) -> bool {
+    &&& forall|i: int| 0 <= i < ev.pending_spec().len() ==> got.dom().contains(#[trigger] ev.pending_spec()[i])
+    &&& forall|i: int| 0 <= i < ev.unacked_spec().len() ==> got.dom().contains(#[trigger] ev.unacked_spec()[i])
 }
 
 /// `n` has `o`'s evicted CIDs, but for those below Retire Prior To.
@@ -1748,6 +1762,7 @@ impl PeerCids {
                 || self.retire_pending@.contains(s) || self.retire_unacked@.contains(s)
                 || self.acked@.contains(s) || self.ev.gone_spec(s)
         &&& ev_ok(e, self.ev, self.largest_rpt)
+        &&& ev_known(self.ev, self.received@)
         &&& forall|s: u64| s < self.largest_rpt ==> #[trigger] self.retired(s)
         &&& forall|s: u64| #[trigger] self.acked@.contains(s) ==> s < self.largest_rpt
         &&& self.acked@.finite()
@@ -1865,6 +1880,12 @@ impl PeerCids {
     /// sequence number below the largest Retire Prior To is retired (`wf`).
     pub open spec fn retired(&self, s: u64) -> bool {
         self.retire_queued(s) || self.acked().contains(s)
+    }
+
+    /// A RETIRE_CONNECTION_ID for `s` may go out: the peer told us to retire it, or gave it to us, and we no longer send under it.
+    pub open spec fn may_retire(&self, s: u64) -> bool {
+        &&& s < self.largest_rpt_spec() || self.received_cids().dom().contains(s)
+        &&& !peer_has_seq(self.entries(), s)
     }
 
     /// How many sequence numbers an increase of the largest Retire Prior To to `rpt` retires
@@ -3090,6 +3111,7 @@ impl PeerCids {
             r matches Some(f) ==> frame_wf(f@) && f@ == SpecFrame::RetireConnectionId(
                 if self.retire_pending_spec().len() > 0 { self.retire_pending_spec()[0] } else { self.evict_pending_spec()[0] },
             ),
+            r matches Some(f) ==> self.may_retire(f@->RetireConnectionId_0),
     {
         proof { reveal(rings_of); reveal(ev_ok); }
         if self.retire_pending.len() == 0 {
@@ -3382,6 +3404,7 @@ impl PeerCids {
                 self.received@.dom().contains(s) ==> peer_has_seq(self.active@, s)
                     || rp0.contains(s) || ru0.contains(s) || self.acked@.contains(s) || self.ev.gone_spec(s),
             ev_ok(self.active@, self.ev, self.largest_rpt),
+            ev_known(self.ev, self.received@),
             forall|s: u64|
                 s < self.largest_rpt ==> rp0.contains(s) || ru0.contains(s) || self.acked@.contains(
                     s,
@@ -4013,6 +4036,12 @@ pub open spec fn evictable_at(e: Seq<PeerEntry>, i: int, c: Seq<u8>) -> bool {
     &&& exists|j: int| 0 <= j < e.len() && j != i && (#[trigger] e[j]).3
 }
 
+/// No NEW_CONNECTION_ID waits in `l`'s queue and no RETIRE_CONNECTION_ID in `p`'s.
+#[verifier::opaque]
+pub open spec fn cids_clear(l: LocalCids, p: PeerCids) -> bool {
+    l.pending_spec().len() == 0 && p.retires_owed() == 0
+}
+
 /// `n` is `o` with every CID below the increased Retire Prior To `rpt` retired.
 pub open spec fn cids_raised(o: PeerCids, n: PeerCids, rpt: u64) -> bool {
     &&& n.largest_rpt_spec() == rpt
@@ -4095,6 +4124,9 @@ proof fn lemma_evict_wf(o: PeerCids, n: PeerCids, i: int, j: int)
         o.active@[j].3,
         n.rings_ok(),
         n.ev.wf(),
+        ev_known(n.ev, n.received@),
+        n.ev.pending_spec() == o.ev.pending_spec().push(o.active@[i].0),
+        n.ev.unacked_spec() == o.ev.unacked_spec(),
         n.active@ == o.active@.remove(i),
         forall|s: u64| #[trigger] n.ev.gone_spec(s) == (o.ev.gone_spec(s) || s == o.active@[i].0),
         n.current == if o.current == o.active@[i].0 { o.active@[j].0 } else { o.current },
@@ -4119,6 +4151,12 @@ proof fn lemma_evict_wf(o: PeerCids, n: PeerCids, i: int, j: int)
         assert(seq_above(e0, v)) by {
             reveal(seq_above);
             assert(e0[i + 1].0 > v);
+        }
+        assert(ev_past(n.ev, n.largest_rpt)) by {
+            let (p, q) = (o.ev.pending_spec(), n.ev.pending_spec());
+            assert forall|x: int| 0 <= x < q.len() implies (#[trigger] q[x]) < n.largest_rpt || n.ev.gone_spec(q[x]) by {
+                assert(x == p.len() || q[x] == p[x]);
+            }
         }
         assert forall|s: u64| #[trigger] n.ev.gone_spec(s) && s >= n.largest_rpt implies !peer_has_seq(e1, s) && seq_above(e1, s) by {
             if s != v {
@@ -4269,6 +4307,7 @@ proof fn lemma_ev_skip(e: Seq<PeerEntry>, ev0: EvictedCids, rpt0: u64, k: int, e
         ev_ok(e, ev0, rpt0),
         ev1.wf(),
         rpt0 <= rpt1,
+        ev1.pending_spec() == ev0.pending_spec() && ev1.unacked_spec() == ev0.unacked_spec(),
         0 <= k <= e.len(),
         forall|j: int| 0 <= j < k ==> (#[trigger] e[j]).0 < rpt1,
         forall|s: u64| s >= rpt1 ==> #[trigger] ev1.gone_spec(s) == ev0.gone_spec(s),
@@ -4352,6 +4391,8 @@ proof fn lemma_ev_moved(o: PeerCids, n: PeerCids)
         o.wf(),
         n == (PeerCids { ev: n.ev, ..o }),
         n.ev.wf(),
+        ev_known(n.ev, n.received@),
+        ev_past(n.ev, n.largest_rpt),
         forall|s: u64| #[trigger] n.ev.gone_spec(s) == o.ev.gone_spec(s),
     ensures
         n.wf(),

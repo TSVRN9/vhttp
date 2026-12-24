@@ -4,6 +4,8 @@
 pub mod qs_ensures;
 pub mod qs_acts;
 pub mod qs_link;
+pub mod qs_credit;
+pub mod qs_told;
 pub mod qs_taken;
 pub mod qs_heard;
 pub mod qs_fed;
@@ -12,6 +14,7 @@ pub mod qs_gen;
 pub mod qs_held;
 pub mod qs_kp;
 pub mod qs_refused;
+pub mod qs_sealed;
 pub mod qs_step;
 pub mod qs_tls;
 pub mod qs_tp;

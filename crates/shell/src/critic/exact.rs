@@ -277,7 +277,7 @@ pub proof fn lemma_tick_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k
     }
 }
 
-/// A datagram that the connection of slot `c` sent left out of its life, or there with other packets, or elsewhere.
+/// A datagram that the connection of slot `c` sent left out of its life, or there with other packets or key generations, or elsewhere.
 pub proof fn lemma_sent_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int, i: int)
     requires
         0 <= k < y.units.len(),
@@ -291,7 +291,7 @@ pub proof fn lemma_sent_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k
                 Act::Sent {
                     at: y.run[k].hist.len() + i,
                     ps: y.run[k + 1].slots[c].q.h3s.conn.v_out_log()[y.run[k].slots[c].q.h3s.conn.v_out_log().len() + i].packets,
-                    gens: Seq::empty(),
+                    gens: crate::sealed::unit_gens(y.run[k], c, y.units[k]->Transmit_now, y.run[k + 1])[i],
                 },
             )
         }),
@@ -303,7 +303,7 @@ pub proof fn lemma_sent_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k
         reveal(acts_next);
         let c = y.units[k]->Transmit_slot;
         let j = lives_by(y, k).who[c];
-        let xs = sent_acts(y.run[k].hist.len() as int, y.run[k].slots[c].q, y.run[k + 1].slots[c].q, y.run[k + 1].hist.len() - y.run[k].hist.len());
+        let xs = sent_acts(y.run[k].hist.len() as int, y.run[k].slots[c].q, y.run[k + 1].slots[c].q, y.run[k + 1].hist.len() - y.run[k].hist.len(), crate::sealed::unit_gens(y.run[k], c, y.units[k]->Transmit_now, y.run[k + 1]));
         assert(lives_by(y, k + 1).ls[j].acts[done_by(y, k, j) + i] == xs[i]);
         assert(life_grows(lives_by(y, k + 1).ls[j], y.ls[j]));
     }
