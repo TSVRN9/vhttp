@@ -10,6 +10,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `begins_with` | | proved | `lifted::lemma_begins` |
 | `life_timed` of each life: every clock read of its life, once, in order (was inside `life_ok`) | B1, E1 | proved | `lifted::lemma_lift_timed` |
 | `numbers_rise` of each life: no packet number twice (was only inside `packet_allowed`) | B3 | proved | `numbers.rs` |
+| `dgrams_sealed` of each life: a datagram as long as its packets is those, under the keys and generations its act names (was only inside `sent_allowed`) | B2 | proved | `sealed.rs` |
 | `owned_once`: each datagram is one connection's | | proved | `outs.rs` |
 | `one_clock` | T1 | proved | `master_proof.rs` |
 | `draws_apart`: `rand_apart` of every two lives, the draws given to TLS too | T2 | proved | `lifted.rs`, `fed_once.rs` |
@@ -20,7 +21,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `received_ok` | E4 | **open** | below |
 | `retry_first` | B11 | **open** | below |
 
-Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`, `retry_first`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Eight are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`, `retry_first`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
@@ -33,8 +34,7 @@ Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`,
   `conn_step_poll_transmit`: a datagram polled from an Open connection has no CONNECTION_CLOSE frame. P3 (`only_close`) speaks of Closing alone. With it, `closed_by_us(acts) is Some` gives a connection that ended.
 - **D1, D2** (`close_ok`, `ending`): `closes_said` and `frame_must` are over the connection's log. Needs that log's packets as the acts' (`acts_heard` has it), and
   for the reasons that are not frames (HTTP/3, TLS) the folds `h3_seen` and `tls` of the acts as the connection's state: `tls` is (`ran::tls_at`, cl-tlsens), `h3_seen` not yet.
-- **B2** (`wire`): a `Sent` act has no generations yet (`gens` is empty, `cl-exact`), and `wire` of it is false until it has. Needs of quictls: `transmit_step` to name the generation each packet was
-  sealed under. `ran_ok` it has (cl-tlsens). The history's bytes are the logged packets' (`acts_logged`).
+- **B2** (`wire`): proved of every datagram that is as long as its packets (`dgrams_sealed`, cl-tlsens2). Needs of quic: that it logs no packet there are no keys for (docs/areas/cl-tlsens2.md).
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`), **E6** (`moves`): need `h3_seen` of the acts as HTTP/3's state, as D2 does; `moves` counts turns by the acts' ticks (`life_timed`), and `no_wait_over` by the units.
 - **E4** (`received_ok`): `all_came` gives that each act was in time. Needs of quic: a packet dropped as a duplicate is one that its space's record holds.

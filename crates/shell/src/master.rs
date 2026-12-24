@@ -49,6 +49,8 @@ use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, r
 use quic::api_spec::p10a::Token;
 #[allow(unused_imports)]
 use quic::codes::*;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::packets_len;
 #[allow(unused_imports)]
 use quic::datagram::{SpecOutPacket, SpecPlain};
 #[allow(unused_imports)]
@@ -660,6 +662,23 @@ pub open spec fn numbers_rise(h: Seq<Ev>, l: Life) -> bool {
         h, l.acts)[i].pn < pkts(h, l.acts)[j].pn
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
+//# The key and IV for the packet are computed as described in
+//# Section 5.1.
+/// B2, of a datagram as long as its packets: its bytes are `ps`, each protected under the keys that the acts before it, `a`, give for its
+/// level and generation, and they give them all. `sent_allowed` asks it of every datagram (`critic::sealed`).
+pub open spec fn sealed_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    &&& gens.len() == ps.len()
+    &&& ev_data(h[at]).len() == packets_len(ps) ==> {
+        &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
+        &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
+    }
+}
+
+pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts.take(i), at, ps, gens))
+}
+
 /// Every datagram sent has its cause.
 pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
@@ -670,6 +689,7 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)

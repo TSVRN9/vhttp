@@ -205,8 +205,9 @@ proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, w: World)
             lemma_pumped(old, u, new);
             lemma_heard_fed(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), r);
         },
-        Unit::Transmit { slot, .. } => {
-            lemma_quiet_fed(w.ls, w.who[slot], sent_acts(old.hist.len() as int, old.slots[slot].q, new.slots[slot].q, new.hist.len() - old.hist.len()));
+        Unit::Transmit { slot, now } => {
+            let gs = crate::sealed::unit_gens(old, slot, now, new);
+            lemma_quiet_fed(w.ls, w.who[slot], sent_acts(old.hist.len() as int, old.slots[slot].q, new.slots[slot].q, new.hist.len() - old.hist.len(), gs));
         },
         Unit::Slot { c } => if !new.slots.contains_key(c) {
             lemma_quiet_fed(w.ls, w.who[c], seq![Act::Gone { at: old.hist.len() as int }]);

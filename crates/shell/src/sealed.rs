@@ -1,0 +1,503 @@
+//! What each datagram's bytes are (master clause B2, `master::dgrams_sealed`; RFC 9001 §5.3, §6.1): the packets the life's act names, each
+//! under the keys that the acts before it give for the packet's level and the generation the act names. quictls says it of each transmit in
+//! the terms of the connection's log (`tx_sealed`); a life received what its log did (`told_by`), so its keys are the log's.
+//!
+//! The generations are those of the states the unit passed through (`unit_gens`), so an act names no other.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::exact::*;
+use crate::heard::*;
+use crate::heard_step::*;
+use crate::lives::*;
+use crate::master::*;
+use crate::numbers::*;
+use crate::outs::*;
+#[cfg(verus_keep_ghost)]
+use crate::recovered::chain_of;
+use crate::theorem::*;
+use crate::wrote::*;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::packets_len;
+use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
+#[cfg(verus_keep_ghost)]
+use quic::protect::rfc_protect_g;
+use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_acts::key_is;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_kp::qs_updated;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_sealed::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::transmit_step;
+use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::recs::last_dgram;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::sends::lemma_sent_transmit;
+
+verus! {
+
+// =====================================================================================================================
+// The generations
+// =====================================================================================================================
+
+/// The generations of the keys that the packets `ps` are sealed under by a transmit from `q` at `now`.
+pub open spec fn gens_from(q: SpecQuicServer, now: u64, ps: Seq<SpecOutPacket>) -> Seq<nat> {
+    Seq::new(ps.len(), |m: int| gen_now(qs_updated(q, now, true).kp, ps[m].kind))
+}
+
+/// Those of each datagram of a transmit unit, from the states it passed through.
+pub open spec fn unit_gens(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> Seq<Seq<nat>> {
+    let ch = chain_of(old, slot, now, new).0;
+    Seq::new((new.hist.len() - old.hist.len()) as nat, |i: int| gens_from(ch[i], now, last_dgram(ch[i + 1]).packets))
+}
+
+// =====================================================================================================================
+// One datagram
+// =====================================================================================================================
+
+/// The seal under the keys held is `wire`, when the acts give those keys.
+#[verifier::spinoff_prover]
+proof fn lemma_wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, v: SpecQuicServer)
+    requires
+        gens.len() == ps.len(),
+        forall|j: int| 0 <= j < ps.len() ==> #[trigger] gens[j] == gen_now(v.kp, ps[j].kind),
+        forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) == Some(pair_now(v, ps[j].kind)),
+    ensures
+        sealed_all(ps, v) == wire(h, cfg, l, a, ps, gens),
+    decreases ps.len(),
+{
+    hide(keys_of);
+    if ps.len() > 0 {
+        let (p, g) = (ps.drop_last(), gens.drop_last());
+        assert forall|j: int| 0 <= j < p.len() implies keys_of(h, cfg, l, a, (#[trigger] p[j]).kind, g[j]) == Some(pair_now(v, p[j].kind)) by {
+            assert(p[j] == ps[j] && g[j] == gens[j]);
+        }
+        lemma_wire(h, cfg, l, a, p, g, v);
+        let n = ps.len() - 1;
+        assert(ps[n] == ps.last() && gens[n] == gens.last());
+    }
+}
+
+/// One transmit of a life whose log is `q.log`.
+#[verifier::spinoff_prover]
+proof fn lemma_one_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer, path: PathId)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, q.log),
+        q2.log == q.log,
+        transmit_step(q, now, q2, Some(path), ev_data(h[at])),
+    ensures
+        sealed_ok(h, cfg, l, a, at, last_dgram(q2).packets, gens_from(q, now, last_dgram(q2).packets)),
+{
+    let (ps, d) = (last_dgram(q2).packets, ev_data(h[at]));
+    let gens = gens_from(q, now, ps);
+    let v = qs_updated(q, now, true);
+    if d.len() == packets_len(ps) {
+        assert(d == sealed_all(ps, v) && sealed_under(q.log, ps, v)) by {
+            reveal(transmit_step);
+            reveal(tx_sealed);
+        }
+        lemma_keys_all(h, cfg, l, a, q.log, ps, v, gens);
+        lemma_wire(h, cfg, l, a, ps, gens, v);
+    }
+}
+
+/// The keys of the log are those of the acts.
+#[verifier::spinoff_prover]
+proof fn lemma_keys_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, ps: Seq<SpecOutPacket>, v: SpecQuicServer, gens: Seq<nat>)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, log),
+        sealed_under(log, ps, v),
+        gens.len() == ps.len(),
+        forall|j: int| 0 <= j < ps.len() ==> #[trigger] gens[j] == gen_now(v.kp, ps[j].kind),
+    ensures
+        forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) == Some(pair_now(v, ps[j].kind)),
+{
+    hide(keys_of);
+    reveal(told_by);
+    let n = log.len() as int;
+    assert(log.take(n) =~= log);
+    assert(n > 0) by {
+        reveal(quictls::api_spec::qs_acts::acts_ok);
+    }
+    assert forall|j: int| 0 <= j < ps.len() implies keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) == Some(pair_now(v, ps[j].kind)) by {
+        assert(gens[j] == gen_now(v.kp, ps[j].kind));
+        crate::heard_fold::lemma_keys(h, cfg, l, a, log, n, ps[j].kind, gens[j], pair_now(v, ps[j].kind));
+    }
+}
+
+// =====================================================================================================================
+// One unit
+// =====================================================================================================================
+
+/// The log of a state of a chain stays in those after it.
+proof fn lemma_chain_kept(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, m: int, i: int)
+    requires
+        0 <= m <= i <= k,
+        forall|j: int| 0 <= j < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, j),
+    ensures
+        chain[m].h3s.conn.v_out_log().is_prefix_of(chain[i].h3s.conn.v_out_log()),
+    decreases i,
+{
+    if m < i {
+        lemma_chain_kept(h, n0, s0, now, paths, chain, k, m, i - 1);
+        assert(sent_at(h, n0, s0, now, paths, chain, i - 1));
+        lemma_sent_transmit(chain[i - 1], now, chain[i], Some(paths[i - 1]), ev_data(h[n0 + i - 1]));
+        let (a, b, c) = (chain[m].h3s.conn.v_out_log(), chain[i - 1].h3s.conn.v_out_log(), chain[i].h3s.conn.v_out_log());
+        assert(a =~= c.take(a.len() as int)) by {
+            assert forall|j: int| 0 <= j < a.len() implies a[j] == c[j] by {
+                assert(a[j] == b.take(a.len() as int)[j]);
+            }
+        }
+    }
+}
+
+/// Act `m` of a transmit unit names the packets of the unit's datagram `m`.
+#[verifier::spinoff_prover]
+proof fn lemma_chain_dgram(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        0 <= m < new.hist.len() - old.hist.len(),
+    ensures
+        ({
+            let (n, k) = (old.hist.len() as int, new.hist.len() - old.hist.len());
+            &&& sent_acts(n, old.slots[c].q, new.slots[c].q, k, unit_gens(old, c, now, new))[m]->Sent_ps == last_dgram(chain[m + 1]).packets
+            &&& chain[m].log == old.slots[c].q.log && chain[m + 1].log == old.slots[c].q.log
+        }),
+{
+    let (h, n, k) = (new.hist, old.hist.len() as int, new.hist.len() - old.hist.len());
+    let s = old.slots[c];
+    lemma_chain_log(h, n, s, now, paths, chain, k, m);
+    lemma_chain_log(h, n, s, now, paths, chain, k, m + 1);
+    lemma_chain_kept(h, n, s, now, paths, chain, k, m + 1, k);
+    if chain[k + 1] != chain[k] {
+        lemma_sent_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
+    }
+    let (a, b) = (chain[m + 1].h3s.conn.v_out_log(), chain[k].h3s.conn.v_out_log());
+    assert(new.slots[c].q.h3s.conn.v_out_log() == b);
+    assert(a[a.len() - 1] == b.take(a.len() as int)[a.len() - 1]);
+}
+
+/// The datagrams of a transmit unit, over a history `h` that goes on from the unit's.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: ConnId, now: u64, new: SpecServer, l: Life, m: int)
+    requires
+        sent_ok(old, c, now, new),
+        old.hist.is_prefix_of(new.hist),
+        new.hist.is_prefix_of(h),
+        told_by(old.hist, cfg.chains, l, old.slots[c].q.log),
+        0 <= m < new.hist.len() - old.hist.len(),
+    ensures
+        ({
+            let (n, k) = (old.hist.len() as int, new.hist.len() - old.hist.len());
+            let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, k, unit_gens(old, c, now, new));
+            sealed_ok(h, cfg, l, l.acts + xs.take(m), n + m, xs[m]->Sent_ps, xs[m]->Sent_gens)
+        }),
+{
+    let (n, k) = (old.hist.len() as int, new.hist.len() - old.hist.len());
+    let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, k, unit_gens(old, c, now, new));
+    let (chain, paths) = chain_of(old, c, now, new);
+    assert(sends_chain(old, c, now, new, chain, paths)) by {
+        let (x, y) = choose|x: Seq<SpecQuicServer>, y: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, x, y);
+        let z = (x, y);
+        assert(sends_chain(old, c, now, new, z.0, z.1));
+    }
+    lemma_chain_dgram(old, c, now, new, chain, paths, m);
+    let a = l.acts + xs.take(m);
+    let l2 = Life { acts: a, ..l };
+    assert(old.hist.is_prefix_of(h)) by {
+        assert(old.hist =~= h.take(n)) by {
+            assert forall|i: int| 0 <= i < n implies old.hist[i] == h[i] by {
+                assert(old.hist[i] == new.hist.take(n)[i]);
+                assert(new.hist[i] == h.take(new.hist.len() as int)[i]);
+            }
+        }
+    }
+    assert(l.acts =~= a.take(l.acts.len() as int));
+    lemma_told_idle(old.hist, h, cfg.chains, l, l2, old.slots[c].q.log);
+    assert(sent_at(new.hist, n, old.slots[c], now, paths, chain, m));
+    assert(new.hist[n + m] == h.take(new.hist.len() as int)[n + m]);
+    lemma_one_sealed(h, cfg, l, a, n + m, chain[m], now, chain[m + 1], paths[m]);
+}
+
+// =====================================================================================================================
+// Over the run
+// =====================================================================================================================
+
+/// Every datagram of the lives, over the history `h`.
+#[verifier::opaque]
+pub open spec fn lives_sealed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
+}
+
+/// Acts that send nothing.
+pub open spec fn unsent(xs: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < xs.len() ==> !(#[trigger] xs[i] is Sent)
+}
+
+/// `sealed_ok` reads a life's `tp` and `odcid`, and no act but those given.
+proof fn lemma_sealed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        sealed_ok(h, cfg, l, a, at, ps, gens),
+        m.tp == l.tp && m.odcid == l.odcid,
+    ensures
+        sealed_ok(h, cfg, m, a, at, ps, gens),
+{
+    hide(keys_of);
+    lemma_keys_life(h, cfg, l, m, a);
+    lemma_wire_life(h, cfg, l, m, a, ps, gens);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_keys_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+    requires
+        m.tp == l.tp && m.odcid == l.odcid,
+    ensures
+        forall|k: quic::payload::PacketKind, g: nat| #[trigger] keys_of(h, cfg, m, a, k, g) == keys_of(h, cfg, l, a, k, g),
+{
+    lemma_tls_life(h, cfg, l, m, a);
+}
+
+proof fn lemma_tls_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+    requires
+        m.tp == l.tp,
+    ensures
+        tls(h, cfg, m, a) == tls(h, cfg, l, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_tls_life(h, cfg, l, m, a.drop_last());
+    }
+}
+
+proof fn lemma_wire_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        forall|k: quic::payload::PacketKind, g: nat| #[trigger] keys_of(h, cfg, m, a, k, g) == keys_of(h, cfg, l, a, k, g),
+    ensures
+        wire(h, cfg, m, a, ps, gens) == wire(h, cfg, l, a, ps, gens),
+    decreases ps.len(),
+{
+    hide(keys_of);
+    if ps.len() > 0 && gens.len() == ps.len() {
+        lemma_wire_life(h, cfg, l, m, a, ps.drop_last(), gens.drop_last());
+    }
+}
+
+/// A life that did more: the new acts are what is left to show.
+#[verifier::spinoff_prover]
+proof fn lemma_sealed_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, xs: Seq<Act>)
+    requires
+        dgrams_sealed(h, cfg, l),
+        forall|i: int| 0 <= i < xs.len() ==> ((#[trigger] xs[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts + xs.take(i), at, ps, gens)),
+    ensures
+        dgrams_sealed(h, cfg, more(l, xs)),
+{
+    hide(sealed_ok);
+    let m = more(l, xs);
+    let n = l.acts.len() as int;
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, m, m.acts.take(i), at, ps, gens)) by {
+        if let Act::Sent { at, ps, gens } = m.acts[i] {
+            if i < n {
+                assert(m.acts[i] == l.acts[i]);
+                assert(m.acts.take(i) =~= l.acts.take(i));
+            } else {
+                assert(m.acts[i] == xs[i - n]);
+                assert(m.acts.take(i) =~= l.acts + xs.take(i - n));
+            }
+            lemma_sealed_life(h, cfg, l, m, m.acts.take(i), at, ps, gens);
+        }
+    }
+}
+
+/// Acts that add nothing to what was sent.
+proof fn lemma_unsent(xs: Seq<Act>)
+    requires
+        sents(xs).len() == 0,
+    ensures
+        unsent(xs),
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        assert(!(xs.last() is Sent));
+        lemma_unsent(xs.drop_last());
+        assert forall|i: int| 0 <= i < xs.len() implies !(#[trigger] xs[i] is Sent) by {
+            assert(i < xs.len() - 1 ==> xs[i] == xs.drop_last()[i]);
+        }
+    }
+}
+
+/// A unit that sent nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_sealed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Life>, b: Seq<Life>)
+    requires
+        lives_sealed(h, cfg, a),
+        grows(a, b),
+        none_sent(a, b),
+    ensures
+        lives_sealed(h, cfg, b),
+{
+    hide(sealed_ok);
+    reveal(lives_sealed);
+    assert forall|j: int| 0 <= j < b.len() implies dgrams_sealed(h, cfg, #[trigger] b[j]) by {
+        if j < a.len() {
+            let (l, m) = (a[j], b[j]);
+            assert(life_grows(l, m));
+            let xs = m.acts.skip(l.acts.len() as int);
+            assert(m.acts =~= l.acts + xs);
+            lemma_sents_more(l.acts, xs);
+            lemma_unsent(xs);
+            lemma_sealed_more(h, cfg, l, xs);
+            lemma_sealed_as(h, cfg, more(l, xs), m);
+        } else {
+            lemma_unsent(b[j].acts);
+        }
+    }
+}
+
+/// `dgrams_sealed` reads a life's acts, `tp` and `odcid`.
+pub proof fn lemma_sealed_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        dgrams_sealed(h, cfg, l),
+        m.acts == l.acts && m.tp == l.tp && m.odcid == l.odcid,
+    ensures
+        dgrams_sealed(h, cfg, m),
+{
+    hide(sealed_ok);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, m, m.acts.take(i), at, ps, gens)) by {
+        if let Act::Sent { at, ps, gens } = m.acts[i] {
+            assert(l.acts[i] == m.acts[i]);
+            lemma_sealed_life(h, cfg, l, m, m.acts.take(i), at, ps, gens);
+        }
+    }
+}
+
+/// One transmit unit.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        u is Transmit,
+        world_ok(old, w),
+        heard_ok(old, w),
+        old.cfg == cfg,
+        unit_ok(old, u, new),
+        old.hist.is_prefix_of(new.hist),
+        new.hist.is_prefix_of(h),
+        lives_sealed(h, cfg, w.ls),
+    ensures
+        lives_sealed(h, cfg, acts_next(old, u, new, w).ls),
+{
+    hide(sealed_ok);
+    reveal(acts_next);
+    let (c, now) = (u->Transmit_slot, u->Transmit_now);
+    let (n, k) = (old.hist.len() as int, new.hist.len() - old.hist.len());
+    let gs = unit_gens(old, c, now, new);
+    let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, k, gs);
+    let j = w.who[c];
+    assert(w.who.contains_key(c)) by {
+        assert(old.slots.dom().contains(c));
+        assert(w.who.dom().contains(c));
+    }
+    let l = w.ls[j];
+    assert(told_by(old.hist, cfg.chains, l, old.slots[c].q.log)) by {
+        reveal(heard_ok);
+    }
+    assert(dgrams_sealed(h, cfg, l)) by {
+        reveal(lives_sealed);
+    }
+    assert forall|i: int| 0 <= i < xs.len() implies ((#[trigger] xs[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts + xs.take(i), at, ps, gens)) by {
+        lemma_unit_sealed(h, cfg, old, c, now, new, l, i);
+    }
+    lemma_sealed_more(h, cfg, l, xs);
+    let w2 = acts_next(old, u, new, w);
+    assert(w2.ls == w.ls.update(j, more(l, xs)));
+    reveal(lives_sealed);
+}
+
+/// At every view of a run.
+#[verifier::spinoff_prover]
+pub proof fn lemma_sealed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        lives_sealed(h, cfg, led_of(run, units, k).0.ls),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k > 0 {
+        lemma_sealed_upto(h, cfg, run, units, k - 1);
+        lemma_sealed_next(h, cfg, run, units, k - 1);
+    } else {
+        reveal(lives_sealed);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sealed_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        lives_sealed(h, cfg, led_of(run, units, i).0.ls),
+    ensures
+        lives_sealed(h, cfg, led_of(run, units, i + 1).0.ls),
+{
+    let (old, u, new, w) = (run[i], units[i], run[i + 1], led_of(run, units, i).0);
+    lemma_led_step(h, cfg, run, units, i);
+    assert(run_ok(h, cfg, run, units));
+    crate::taken::lemma_prefix(h, cfg, run, units, i + 1);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, i);
+    lemma_unit_next(h, cfg, run, units, i, old, u, new, w);
+}
+
+/// The step, the run out of sight.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        old == run[i] && u == units[i] && new == run[i + 1] && w == led_of(run, units, i).0,
+        old.cfg == cfg,
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        old.hist.is_prefix_of(new.hist),
+        new.hist == h.take(new.hist.len() as int) && new.hist.len() <= h.len(),
+        grows(w.ls, led_of(run, units, i + 1).0.ls),
+        lives_sealed(h, cfg, w.ls),
+    ensures
+        lives_sealed(h, cfg, led_of(run, units, i + 1).0.ls),
+{
+    hide(server_ok_run);
+    let w2 = acts_next(old, u, new, w);
+    let ls = led_of(run, units, i + 1).0.ls;
+    assert(ls.len() == w2.ls.len() && forall|j: int| 0 <= j < ls.len() ==> #[trigger] ls[j].acts == w2.ls[j].acts && ls[j].tp == w2.ls[j].tp && ls[j].odcid
+        == w2.ls[j].odcid) by {
+        reveal(led_next);
+    }
+    if u is Transmit {
+        lemma_wrote_upto(h, cfg, run, units, i);
+        assert(heard_ok(old, w)) by { reveal(led_at) }
+        lemma_transmit_sealed(h, cfg, old, u, new, w);
+        reveal(lives_sealed);
+        assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
+            assert(ls[j].acts == w2.ls[j].acts);
+            lemma_sealed_as(h, cfg, w2.ls[j], ls[j]);
+        }
+    } else {
+        lemma_unit_silent(old, u, new, w);
+        assert(none_sent(w.ls, ls)) by {
+            assert forall|j: int| 0 <= j < ls.len() implies sents((#[trigger] ls[j]).acts) == if j < w.ls.len() {
+                sents(w.ls[j].acts)
+            } else {
+                Seq::<Seq<SpecOutPacket>>::empty()
+            } by {
+                assert(ls[j].acts == w2.ls[j].acts);
+            }
+        }
+        lemma_quiet_sealed(h, cfg, w.ls, ls);
+    }
+}
+
+} // verus!

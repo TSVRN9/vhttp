@@ -45,7 +45,13 @@ proof fn lemma_sent_step(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
             let (c, w2) = (u->Transmit_slot, led_next(old, u, new, p, r).0);
             let j = r.0.who[c];
             &&& 0 <= j < r.0.ls.len() && w2.ls.len() == r.0.ls.len()
-            &&& w2.ls[j].acts == r.0.ls[j].acts + sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len())
+            &&& w2.ls[j].acts == r.0.ls[j].acts + sent_acts(
+                old.hist.len() as int,
+                old.slots[c].q,
+                new.slots[c].q,
+                new.hist.len() - old.hist.len(),
+                crate::sealed::unit_gens(old, c, u->Transmit_now, new),
+            )
         }),
 {
     reveal(led_next);
@@ -80,7 +86,7 @@ proof fn lemma_lift_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     reveal(later);
     let j = r.0.who[c];
     let (n, m) = (old.hist.len() as int, r.0.ls[j].acts.len() as int);
-    let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n);
+    let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n, crate::sealed::unit_gens(old, c, units[k]->Transmit_now, new));
     assert(r2.0.ls[j].acts[m + (at - n)] == xs[at - n]);
     assert(life_grows(r2.0.ls[j], ls[j]));
     assert(ls[j].acts.take(r2.0.ls[j].acts.len() as int)[m + (at - n)] == xs[at - n]);
@@ -242,6 +248,23 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     crate::numbers::lemma_numbers_rise(h, ls[j]);
 }
 
+/// `dgrams_sealed`.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_sealed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        dgrams_sealed(h, cfg, ls[j]),
+{
+    hide(server_ok_run);
+    crate::sealed::lemma_sealed_upto(h, cfg, run, units, units.len() as int);
+    reveal(crate::sealed::lives_sealed);
+    reveal(lives_are);
+    crate::sealed::lemma_sealed_as(h, cfg, led_of(run, units, units.len() as int).0.ls[j], ls[j]);
+}
+
 /// The conjuncts of `accounts` that the lives of a run keep.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
@@ -259,6 +282,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) by {
         lemma_lift_timed(h, ls, j);
         lemma_lift_numbers(h, cfg, run, units, ls, j);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
+        lemma_lift_sealed(h, cfg, run, units, ls, j);
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         lemma_lift_sent(h, cfg, run, units, ls, at);
