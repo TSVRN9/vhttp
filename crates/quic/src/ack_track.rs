@@ -247,6 +247,15 @@ impl RecvPns {
     {
     }
 
+    /// A receive state that allows no lone ACK has no first packet to answer.
+    pub proof fn lemma_first_owed(&self)
+        requires
+            self.wf(),
+        ensures
+            !self.ack_only_allowed_spec() ==> self.first_unacked() is None && self.eliciting_since_ack() == 0,
+    {
+    }
+
     /// The smallest ack-eliciting packet number received since the last ACK was sent.
     pub closed spec fn unacked_low_spec(&self) -> Option<u64> {
         self.unacked_low
@@ -520,6 +529,7 @@ impl RecvPns {
             r.top() is None,
             r.largest_spec() is None,
             r.eliciting_since_ack() == 0,
+            r.first_unacked() is None,
             !r.has_new_spec(),
             r.eliciting_rcvd() == 0,
             r.ack_only_sent() == 0,

@@ -215,4 +215,36 @@ pub(super) proof fn lemma_acks_polled(o: Connection, c: Connection, now: u64, r:
     }
 }
 
+/// `poll_transmit` that sends nothing keeps every ACK owed.
+pub(super) proof fn lemma_debts_unsent(o: Connection, c: Connection, now: u64)
+    requires
+        crate::api_spec::conn_step::conn_step_poll_transmit(o.view_spec(), c.view_spec(), now, None),
+        c.view_spec().v_phase_spec() is Open ==> crate::rfc_conn::levels_kept(crate::conn::rxq_of(o.view_spec()), crate::conn::rxq_of(c.view_spec())),
+    ensures
+        c.view_spec().v_phase_spec() is Open ==> crate::api_spec::owed::debts_kept(o.view_spec(), c.view_spec()),
+{
+    let (v, w) = (crate::conn::rxq_of(o.view_spec()), crate::conn::rxq_of(c.view_spec()));
+    assert forall|k: PacketKind| c.view_spec().v_phase_spec() is Open && w.opens(k) implies v.opens(k) && #[trigger] c.view_spec().v_recv(k) == o.view_spec().v_recv(k) by {
+        assert(w.crx(k).wf());
+    }
+}
+
+/// `poll_transmit` that sends `d` tells what it forgets it owed (`acks_told`).
+pub(super) proof fn lemma_debts_sent(o: Connection, c: Connection, now: u64, d: SpecOutDatagram)
+    requires
+        c.wf(),
+        crate::api_spec::conn_step::conn_step_poll_transmit(o.view_spec(), c.view_spec(), now, Some(d)),
+    ensures
+        o.view_spec().v_now_spec() <= c.view_spec().v_now_spec(),
+        forall|k: PacketKind| (#[trigger] c.view_spec().v_recv(k)).wf(),
+        forall|k: PacketKind| #[trigger] acks_told(o.view_spec().v_recv(k), c.view_spec().v_recv(k), k, d.packets),
+{
+    lemma_bridge_recv();
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(o.view_spec(), c.view_spec(), d);
+    assert forall|k: PacketKind| (#[trigger] c.view_spec().v_recv(k)).wf() by {
+        reveal(super::parts::wf_parts);
+        assert(c.view_spec().v_recv(k) == c.recv(k));
+    }
+}
+
 } // verus!

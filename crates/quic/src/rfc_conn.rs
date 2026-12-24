@@ -11,6 +11,9 @@ use crate::ack::{ack_contains, ack_range, spec_ack_smallest, SpecAck};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::acks::{got_tied, lemma_got_new, lemma_got_same};
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::owed::{acks_tied, debts_kept, lemma_acks_dgram, lemma_acks_kept, lemma_acks_new, lemma_acks_told};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
@@ -25,7 +28,7 @@ use crate::cid::ids_in_step;
 use crate::codes::*;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{
-    ids_of, conn_cids_ok, conn_close_kept, conn_counted, conn_frames_judged, ended_by, conn_ids_kept, conn_ids_sent, conn_judges_kept, error_code_v, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, in_tail, log_pns, marks_from, marks_run,
+    ids_of, conn_cids_ok, conn_close_kept, conn_counted, conn_frames_judged, ended_by, conn_ids_kept, conn_ids_sent, conn_judges_kept, error_code_v, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, gate_kept, in_tail, log_pns, marks_from, marks_run,
     packet_runs, packet_settles, packet_stops, packet_taken, sent_frames, packets_from, past_floor, packets_pns, packets_run, plain_frames, pns_built,
     peer_tp_stands, polled_placed, polled_streams, rxq_of, RxQ,
 };
@@ -273,7 +276,7 @@ proof fn lemma_cids_fresh(v: SpecConn)
 /// What was received was judged as the RFCs say (`conn_lawful`), and while the connection is open the next frame will be
 /// (`q_tied`). The NEW_CONNECTION_ID frames sent are those our connection IDs' record has, open or not (`ids_logged`), and
 /// every datagram was within the client's credit when it was sent (`credit_ok`). The packets it may acknowledge are packets of the
-/// log (`got_tied`).
+/// log (`got_tied`), and each that asks for an acknowledgment had one or is owed it (`acks_tied`).
 pub open spec fn conn_tied(v: SpecConn) -> bool {
     &&& conn_cids_ok(v)
     &&& ids_logged(v)
@@ -281,6 +284,7 @@ pub open spec fn conn_tied(v: SpecConn) -> bool {
     &&& credit_ok(v)
     &&& v.v_phase_spec() is Open ==> q_tied(ends_of(v), rx_of(v.rx_log), v.out_log, rxq_of(v))
     &&& v.v_phase_spec() is Open ==> got_tied(v)
+    &&& v.v_phase_spec() is Open ==> acks_tied(v)
 }
 
 /// The NEW_CONNECTION_ID frames in the datagrams sent are those our record has, and are numbered as RFC 9000 §5.1.1 has it:
@@ -1257,6 +1261,8 @@ proof fn lemma_dgram_tied_empty(old: SpecConn, new: SpecConn, path: PathId, len:
     assert(lawful_at(new, None)) by { lemma_lawful_open(old); }
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
+        assert(debts_kept(old, new));
+        lemma_acks_kept(old, new);
     }
 }
 
@@ -1353,6 +1359,8 @@ proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: u
     let first = ps[0].dcid;
     if new.v_phase_spec() is Open {
         crate::api_spec::acks::lemma_got_dgram(old, v0, v, new, path, len, rx_time(old, now), log.len(), first, ps.take(n), a);
+        assert(gate_kept(v, new, path, len) && rxq_of(new) == rxq_of(v)) by { reveal(packet_stops); }
+        lemma_acks_dgram(old, v0, v, new, path, len, rx_time(old, now), first, ps.take(n), a);
     }
     lemma_lawful_open(old);
     lemma_packets_ran(p, l0, log, v0, path, len, rx_time(old, now), log.len(), first, ps.take(n), v, a);
@@ -1369,6 +1377,7 @@ proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: u
 pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
     requires
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
+        new.v_phase_spec() is Open ==> debts_kept(old, new),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1386,6 +1395,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
 {
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
+        lemma_acks_kept(old, new);
     }
     new.cids.local_cids.lemma_wf();
     reveal(ids_logged);
@@ -1418,6 +1428,7 @@ pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
 pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
     requires
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
+        new.v_phase_spec() is Open ==> debts_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
         conn_ids_kept(old, new),
@@ -1441,6 +1452,7 @@ pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
 pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
     requires
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
+        new.v_phase_spec() is Open ==> debts_kept(old, new),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1469,6 +1481,7 @@ pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
 pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
     requires
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
+        new.v_phase_spec() is Open ==> debts_kept(old, new),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1486,6 +1499,7 @@ pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
 {
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
+        lemma_acks_kept(old, new);
     }
     new.cids.local_cids.lemma_wf();
     reveal(ids_logged);
@@ -1582,6 +1596,7 @@ pub proof fn lemma_new_tied(v: SpecConn)
     requires
         forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns() == Set::<u64>::empty(),
         v.v_recv(PacketKind::OneRtt).top() is None,
+        forall|k: PacketKind| (#[trigger] v.v_recv(k)).first_unacked() is None,
         levels_fresh(rxq_of(v)),
         conn_cids_fresh(v),
         v.out_log.len() == 0,
@@ -1592,6 +1607,7 @@ pub proof fn lemma_new_tied(v: SpecConn)
         conn_tied(v),
 {
     lemma_got_new(v);
+    lemma_acks_new(v);
     v.cids.local_cids.lemma_wf();
     reveal(ids_logged);
     lemma_lawful_new(v);
@@ -1608,6 +1624,7 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
     requires
         forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns() == Set::<u64>::empty(),
         v.v_recv(PacketKind::OneRtt).top() is None,
+        forall|k: PacketKind| (#[trigger] v.v_recv(k)).first_unacked() is None,
         levels_fresh(rxq_of(v)),
         conn_cids_fresh(v),
         v.out_log.len() == 0,
@@ -1620,6 +1637,7 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
         conn_tied(v),
 {
     lemma_got_new(v);
+    lemma_acks_new(v);
     v.cids.local_cids.lemma_wf();
     reveal(ids_logged);
     lemma_lawful_new(v);
@@ -1636,6 +1654,7 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
 pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
     requires
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
+        new.v_phase_spec() is Open ==> debts_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
         conn_ids_sent(old, new, None),
@@ -1655,6 +1674,7 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
 {
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
+        lemma_acks_kept(old, new);
     }
     new.cids.local_cids.lemma_wf();
     reveal(ids_logged);
@@ -1686,6 +1706,8 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
 pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
     requires
         new.v_phase_spec() is Open ==> new.v_pns_same(old),
+        new.v_phase_spec() is Open ==> old.v_now_spec() <= new.v_now_spec() && forall|k: PacketKind| (#[trigger] new.v_recv(k)).wf(),
+        new.v_phase_spec() is Open ==> forall|k: PacketKind| #[trigger] crate::conn::acks_told(old.v_recv(k), new.v_recv(k), k, d.packets),
         conn_close_kept(old, new),
         new.v_phase_spec() is Open ==> levels_kept(rxq_of(old), rxq_of(new)),
         conn_cids_ok(new),
@@ -1709,6 +1731,10 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
 {
     if new.v_phase_spec() is Open {
         lemma_got_same(old, new);
+        assert forall|k: PacketKind| rxq_of(new).opens(k) implies #[trigger] rxq_of(old).opens(k) by {
+            assert(rxq_of(new).crx(k).wf());
+        }
+        lemma_acks_told(old, new, d);
     }
     new.cids.local_cids.lemma_wf();
     reveal(ids_logged);
