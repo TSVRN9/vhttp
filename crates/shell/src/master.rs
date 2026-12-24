@@ -853,7 +853,7 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
-        && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && reads_heard(h, ls[j])
+        && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j])
         && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j])
         // the server's own configuration names no connection (`UnitsApi::lemma_wf`)
         && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))

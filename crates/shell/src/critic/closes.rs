@@ -1,6 +1,7 @@
 //! `master::closes_known` is what `frame_ok` asks of a CONNECTION_CLOSE's code but for the kinds it names as open, read over the whole life:
 //! a life that is `life_ok` has it. It refuses a transport close for no reason, one for a reason that came later, and HTTP/3's own close
-//! before 1-RTT.
+//! before 1-RTT. `errors_end` (D2) is likewise what `sent_allowed` asks of a life that is `ending`; it refuses one that goes on after a
+//! violation.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -143,6 +144,97 @@ pub proof fn lemma_quiet_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         !accounts_proved(h, cfg, ls),
 {
     lemma_groundless_rejects(h, cfg, ls, k, n, j, i, INTERNAL_ERROR);
+}
+
+// ---- D2 ----
+
+/// A violation that must end the connection is one of `must_close`.
+#[verifier::spinoff_prover]
+proof fn lemma_end_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        must_end(h, cfg, l, a),
+    ensures
+        must_close(h, cfg, l, a),
+{
+    let (_, ev, stop) = tls(h, cfg, l, a);
+    let c = if let Some(c) = stop {
+        c
+    } else if exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused {
+        let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused;
+        a[i]->Refused_code
+    } else if left_behind(h, cfg, l, a) {
+        PROTOCOL_VIOLATION
+    } else {
+        match quic::tp::rfc_transport_params(peer_params(ev)->0, true) {
+            Err(e) => e,
+            Ok(_) => TRANSPORT_PARAMETER_ERROR,
+        }
+    };
+    assert(broken(h, cfg, l, a, false, c));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_ending_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+        must_close(h, cfg, l, a),
+    ensures
+        only_closes(ps),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        must_end(h, cfg, l, a),
+    ensures
+        only_closes(ps),
+{
+    hide(sent_allowed);
+    lemma_end_must(h, cfg, l, a);
+    lemma_ending_shuts(h, cfg, l, a, at, ps, gens);
+}
+
+/// A life that is `life_ok` sends only closes after a violation.
+#[verifier::spinoff_prover]
+pub proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        errors_end(h, cfg, l),
+{
+    hide(act_ok);
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (must_end(
+        h, cfg, l, l.acts.take(n)) ==> only_closes(ps))) by {
+        if let Act::Sent { at, ps, gens } = l.acts[n] {
+            let a = l.acts.take(n);
+            assert(act_ok(h, cfg, l, a, l.acts[n]));
+            if must_end(h, cfg, l, a) {
+                lemma_dgram_ends(h, cfg, l, a, at, ps, gens);
+            }
+        }
+    }
+}
+
+/// Once it refused a packet, or TLS failed, a life that sends anything but a close is refused.
+pub proof fn lemma_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, i: int, n: int, m: int, x: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        0 <= i < n && ls[k].acts[i] is Refused || tls(h, cfg, ls[k], ls[k].acts.take(n)).2 is Some,
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && !(ps[m].frames[x] is ConnectionClose),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    let a = ls[k].acts.take(n);
+    if errors_end(h, cfg, ls[k]) {
+        if 0 <= i < n && ls[k].acts[i] is Refused {
+            assert(a[i] is Refused);
+        }
+        assert(must_end(h, cfg, ls[k], a));
+        assert(only_closes(ls[k].acts[n]->Sent_ps));
+    }
 }
 
 } // verus!

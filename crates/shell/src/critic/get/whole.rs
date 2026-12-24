@@ -696,6 +696,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
     crate::critic::credit::lemma_life_credit(h, cfg, l);
     crate::critic::causes::lemma_life_causes(h, cfg, l);
     crate::critic::closes::lemma_life_closes(h, cfg, l);
+    crate::critic::closes::lemma_life_ends(h, cfg, l);
     crate::critic::id_nums::lemma_life_ids(h, cfg, l);
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         lemma_sent_alone(h, cfg, l, ls, at);
