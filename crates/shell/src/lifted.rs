@@ -201,6 +201,37 @@ pub open spec fn retry_unheld(h: Seq<Ev>, old: SpecServer, at: int) -> bool {
     exists|c: Seq<u8>, t: Seq<u8>| #[trigger] retry_gives(h, at, c, t) && unissued(old, c)
 }
 
+/// Bytes `p`, then `c` with its length byte, then `r`: where `c` is.
+#[verifier::spinoff_prover]
+proof fn lemma_id_at(p: Seq<u8>, c: Seq<u8>, r: Seq<u8>)
+    ensures
+        ({
+            let x = p + (seq![c.len() as u8] + c) + r;
+            let n = p.len() as int;
+            x[n] == c.len() as u8 && x.subrange(n + 1, n + 1 + c.len()) == c
+        }),
+{
+    let x = p + (seq![c.len() as u8] + c) + r;
+    let n = p.len() as int;
+    assert(x.subrange(n + 1, n + 1 + c.len()) =~= c);
+}
+
+/// Where a Retry packet has the new connection ID `c`: behind the client's, with its length byte.
+#[verifier::spinoff_prover]
+proof fn lemma_retry_id(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, od: Seq<u8>)
+    ensures
+        rfc_retry_packet(scid, c, t, od)[6 + scid.len() as int] == c.len() as u8,
+        rfc_retry_packet(scid, c, t, od).subrange(7 + scid.len() as int, 7 + scid.len() as int + c.len()) == c,
+{
+    let h = quic::api_spec::p10a::retry_head(scid, c, t);
+    let x = rfc_retry_packet(scid, c, t, od);
+    let g = x.skip(h.len() as int);
+    let p = seq![0xf0u8, 0x00, 0x00, 0x00, 0x01] + (seq![scid.len() as u8] + scid);
+    assert(x =~= h + g);
+    assert(x =~= p + (seq![c.len() as u8] + c) + (t + g));
+    lemma_id_at(p, c, t + g);
+}
+
 /// A Retry packet has one new connection ID.
 proof fn lemma_retry_one(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: Seq<u8>, od: Seq<u8>)
     requires
@@ -209,11 +240,9 @@ proof fn lemma_retry_one(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: S
     ensures
         c == d,
 {
-    let n = 7 + scid.len() as int;
-    let (x, y) = (rfc_retry_packet(scid, c, t, od), rfc_retry_packet(scid, d, u, od));
-    assert(x[n - 1] == c.len() as u8 && y[n - 1] == d.len() as u8);
-    assert(x.subrange(n, n + c.len()) =~= c);
-    assert(y.subrange(n, n + d.len()) =~= d);
+    hide(rfc_retry_packet);
+    lemma_retry_id(scid, c, t, od);
+    lemma_retry_id(scid, d, u, od);
 }
 
 /// A Retry.
