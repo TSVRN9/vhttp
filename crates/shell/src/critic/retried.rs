@@ -440,6 +440,8 @@ proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         ls.len() == 1 && ls[0] == l,
         life_timed(h, l) && numbers_rise(h, l) && dgrams_sealed(h, cfg, l),
         credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l),
+        reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l),
+        crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l),
         one_clock(h),
         resets_apart(h, cfg, ls),
         owned_once(ls),
@@ -484,6 +486,12 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     crate::critic::credit::lemma_life_credit(h, cfg, l);
     crate::critic::causes::lemma_life_causes(h, cfg, l);
     crate::critic::id_nums::lemma_life_ids(h, cfg, l);
+    crate::critic::reads::lemma_life_reads(h, cfg, l);
+    crate::critic::owed::lemma_life_owed(h, cfg, l);
+    crate::critic::spoken::lemma_life_spoken(h, cfg, l);
+    crate::critic::spoken::lemma_life_given(h, cfg, l);
+    crate::critic::sourced::lemma_life_params(h, cfg, l);
+    crate::critic::shut::lemma_one_datagram(l, 0);
     lemma_life_is_timed(h, cfg, l);
     lemma_proved(h, cfg, l, ls);
     lemma_together(h, cfg, l, ls);

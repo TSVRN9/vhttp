@@ -44,6 +44,8 @@ breach alone.
 | `rand_apart` (`id_made_at`) | `fixed`: `id_reused` |
 | `ids_apart` | `id_shared` |
 | `close_last` | `shut`: `data_after_close`, `other_close` |
+| `reads_heard`, `replies_owed` | `reads`: `unheard`, `read_unheard`, `read_twice`; `owed`: `wrong_reply`, `reply_twice`, `unsaid_frame` |
+| `crypto_given`, `crypto_said`, `params_told` | `spoken`: `ungiven`, `unspoken`; `sourced`: `other_params` |
 | `moves` | `busy`: `never_answered`, `excused_by_others`, `excused_later`, `pings_are_no_progress`, `same_bytes_again`; `debt`: `same_id_again` |
 | `retry_first`, `retry_made` | `caused`: `retry_names_another`, `retry_of_an_old_draw`, `retry_unlawful`, `retries_of_one_id`, `retry_to_a_new_ones_id` |
 | `received_ok` | `caused`: `dead_unreset`, `version_untold`; `drops`: `first_datagram_rest`; `ends`: `move_ignored`; `fixed`: `error_ignored`; `reset_ignored`, `reset_ignored_by_all` |

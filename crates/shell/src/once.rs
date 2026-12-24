@@ -81,7 +81,8 @@ proof fn lemma_none_born(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
         led_next(old, u, new, p, r).0.ls.len() == r.0.ls.len(),
 {
     reveal(led_next);
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
 }
 
 /// The datagram that unit `k` answered without a connection began none.
