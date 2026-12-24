@@ -88,7 +88,7 @@ pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 }
 
 /// A packet that opens under keys to be tried, and was not opened, breaks `all_opened`.
-proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
+pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
     requires
         tries_gen(h, cfg, l, a, p.kind, gen),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
@@ -96,7 +96,7 @@ proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
-        !passed_over(h, cfg, l, a, b, at, p),
+        !passed_over(h, cfg, l, a, b, at, off, p),
     ensures
         !all_opened(h, cfg, l, a, b, at),
 {
@@ -111,7 +111,7 @@ pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
     &&& !was_opened(b, p.kind, p.pn)
     &&& !forgotten(a, p.kind, p.pn)
     &&& !ending(h, cfg, l, b)
-    &&& !passed_over(h, cfg, l, a, b, at, p)
+    &&& !passed_over(h, cfg, l, a, b, at, off, p)
 }
 
 /// No later datagram may be treated so.

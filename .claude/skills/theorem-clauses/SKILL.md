@@ -15,6 +15,10 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
    lifted.rs and numbers.rs are short examples. One new module per clause.
 4. Split a clause proved alone out of `life_ok`, as `life_timed` was; `life_ok` still includes it. Add it to `accounts_proved`.
 
+A clause about what one turn does more than once ("no other Retry of its turn"): a turn takes one datagram, so two datagrams received have two
+clock reads (`once::lemma_one_a_turn`). The other thing is then not there at all, and nothing has to be proved of its bytes.
+A new conjunct of `accounts_proved` also goes into `critic::retried::lemma_proved`, `critic::get::whole::lemma_proved_is` and `lifted::lemma_accounts_proved`.
+
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
 - **Free witness.** An `exists` or an unbound variable claims nothing. Name the witness from the views before and after the step

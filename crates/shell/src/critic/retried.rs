@@ -439,12 +439,16 @@ proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         ls.len() == 1 && ls[0] == l,
         life_timed(h, l) && numbers_rise(h, l) && dgrams_sealed(h, cfg, l),
-        credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l),
+        credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l),
+        reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l),
+        crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l),
         one_clock(h),
         resets_apart(h, cfg, ls),
         owned_once(ls),
         draws_apart(ls),
         sents_for(h, cfg, ls),
+        forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
 {
@@ -456,10 +460,8 @@ proof fn lemma_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         ls.len() == 1 && ls[0] == l,
         accounts_proved(h, cfg, ls),
         life_ok(h, cfg, l),
-        forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]),
         forall|j: int, m: int, n: int, x: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, x),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
     ensures
         accounts(h, cfg, ls),
 {
@@ -484,6 +486,12 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     crate::critic::credit::lemma_life_credit(h, cfg, l);
     crate::critic::causes::lemma_life_causes(h, cfg, l);
     crate::critic::id_nums::lemma_life_ids(h, cfg, l);
+    crate::critic::reads::lemma_life_reads(h, cfg, l);
+    crate::critic::owed::lemma_life_owed(h, cfg, l);
+    crate::critic::spoken::lemma_life_spoken(h, cfg, l);
+    crate::critic::spoken::lemma_life_given(h, cfg, l);
+    crate::critic::sourced::lemma_life_params(h, cfg, l);
+    crate::critic::shut::lemma_one_datagram(l, 0);
     lemma_life_is_timed(h, cfg, l);
     lemma_proved(h, cfg, l, ls);
     lemma_together(h, cfg, l, ls);

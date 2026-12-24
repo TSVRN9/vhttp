@@ -119,6 +119,17 @@ pub open spec fn conn_limited(new: SpecConn, r: Option<SpecOutDatagram>) -> bool
     )
 }
 
+/// `sent` are the parameters `tp`, but for the three connection IDs and the reset token, which are each connection's own.
+pub open spec fn tp_rest(sent: crate::tp::SpecTp, tp: crate::tp::SpecTp) -> bool {
+    sent == crate::tp::SpecTp {
+        original_destination_connection_id: sent.original_destination_connection_id,
+        retry_source_connection_id: sent.retry_source_connection_id,
+        initial_source_connection_id: sent.initial_source_connection_id,
+        stateless_reset_token: sent.stateless_reset_token,
+        ..tp
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
 //# If it sends a Retry packet, a server also includes the
 //# Source Connection ID field from the Retry packet in the
@@ -129,6 +140,9 @@ pub open spec fn conn_accept_tp(r: Option<SpecConn>, dcid: Seq<u8>, tp: Transpor
     r matches Some(c) ==> {
         &&& c.hs.local_tp@.original_destination_connection_id == Some(tp_odcid(tp@, dcid))
         &&& c.hs.local_tp@.retry_source_connection_id == tp_retry_scid(tp@, dcid)
+        // the source ID is the first the connection drew, which its long headers carry (`packet_drawn`); the rest is the caller's
+        &&& c.cids.issued_g.len() > 0 && c.hs.local_tp@.initial_source_connection_id == Some(c.cids.issued_g[0])
+        &&& tp_rest(c.hs.local_tp@, tp@)
     }
 }
 

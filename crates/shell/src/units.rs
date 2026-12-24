@@ -260,6 +260,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.wf(),
         ensures
             units_inv(self.view()),
+            // no connection ID names two connections (RFC 9000 §5.1)
+            crate::theorem::ids_own(self.view()),
             // each connection keeps its own invariants (`dropped`)
             slots_sound(self.view()),
             self.hist() == self.view().hist,

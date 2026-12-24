@@ -6,6 +6,8 @@ use byteq::budget::{tick, Budget};
 use wire::varint::*;
 
 use crate::ack::*;
+#[allow(unused_imports)]
+use crate::ack_runs::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use crate::codes::*;
@@ -232,7 +234,7 @@ impl RecvPns {
         &&& self.eliciting_since_ack > 0 ==> self.new_since_ack && self.ranges@.len() > 0
         &&& forall|p: u64| #[trigger] self.unreported@.contains(p) ==> in_ranges(self.ranges@, p)
         &&& match self.unacked_low {
-            Some(u) => forall|p: u64| #[trigger] self.unreported@.contains(p) ==> u <= p,
+            Some(u) => self.unreported@.contains(u) && forall|p: u64| #[trigger] self.unreported@.contains(p) ==> u <= p,
             None => self.unreported@ == Set::<u64>::empty(),
         }
         &&& self.unacked_low is Some ==> self.eliciting_since_ack > 0
@@ -342,6 +344,69 @@ impl RecvPns {
         &&& self.is_duplicate_spec(pn)
         &&& o.range_count() < MAX_ACK_RANGES ==> forall|q: u64| #[trigger] o.is_duplicate_spec(q) ==> self.is_duplicate_spec(q)
         &&& self.range_count() < MAX_ACK_RANGES ==> forall|q: u64| #[trigger] self.is_duplicate_spec(q) ==> q == pn || o.is_duplicate_spec(q)
+        // Of a full record: the minimum rises only over `MAX_ACK_RANGES` runs of numbers received, and a number refused was
+        // received, lies below it, or finds the record held (`ack_blocked`).
+        &&& self.seen() == o.seen().insert(pn)
+        &&& self.min_kept() > o.min_kept() ==> runs_above(self.seen(), self.min_kept())
+        &&& forall|q: u64| #[trigger] self.is_duplicate_spec(q) == (self.seen().contains(q) || q < self.min_kept() || self.ack_blocked())
+        &&& self.ack_blocked() ==> exists|lows: Seq<u64>, u: u64| #[trigger] held_by(self.seen(), self.unreported(), lows, u)
+    }
+
+    /// The minimum packet number of §12.3: every one below it is refused.
+    pub closed spec fn min_kept(&self) -> u64 {
+        if self.ranges@.len() == MAX_ACK_RANGES {
+            self.ranges@.last().0
+        } else {
+            self.floor
+        }
+    }
+
+    /// Why a packet number is refused: it was received, it lies below the minimum, or the record is held (`lemma_held_why`).
+    pub proof fn lemma_dup_why(&self, pn: u64)
+        requires
+            self.wf(),
+        ensures
+            self.is_duplicate_spec(pn) == (self.seen().contains(pn) || pn < self.min_kept() || self.ack_blocked()),
+    {
+        let r = self.ranges@;
+        if r.len() == MAX_ACK_RANGES {
+            assert(r[r.len() - 1] == r.last());
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+    //# Every packet SHOULD be acknowledged at least once, and ack-eliciting
+    //# packets MUST be acknowledged at least once within the maximum delay
+    //# an endpoint communicated using the max_ack_delay transport parameter;
+    //# see Section 18.2.
+    /// What holds the record: `MAX_ACK_RANGES` separate runs of numbers received, the lowest with an ack-eliciting one that no ACK
+    /// has told yet. To take a fresh number would forget it before its one acknowledgement; so the packet is dropped, as if lost on
+    /// the way, and the ACK is due at once (`ack_deadline`).
+    pub proof fn lemma_held_why(&self) -> (w: (Seq<u64>, u64))
+        requires
+            self.wf(),
+            self.ack_blocked(),
+        ensures
+            held_by(self.seen(), self.unreported(), w.0, w.1),
+    {
+        let r = self.ranges@;
+        let u = self.unacked_low->0;
+        self.lemma_held_facts();
+        lemma_held_runs(r, self.floor, self.seen@, u);
+        (lows_of(r, self.seen@), u)
+    }
+
+    /// The parts of `wf` that `lemma_held_why` reads.
+    proof fn lemma_held_facts(&self)
+        requires
+            self.wf(),
+            self.ack_blocked(),
+        ensures
+            held_at(self.ranges@, self.floor, self.seen@, self.unacked_low->0),
+            self.unreported().contains(self.unacked_low->0),
+    {
+        reveal(held_at);
+        assert(self.ranges@[0].1 <= PN_MAX);
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
@@ -525,6 +590,7 @@ impl RecvPns {
             r.ack_only_sent() == 0,
             r.unreported() == Set::<u64>::empty(),
             r.range_count() == 0,
+            r.min_kept() == 0,
             // CACK-R1's witness (conn/rx_rec.rs `sat_cack_r1`): a fresh space takes any packet number.
             forall|pn: u64| !#[trigger] r.is_duplicate_spec(pn),
     {
@@ -1126,6 +1192,8 @@ fn add_range(
         forall|p: u64| #[trigger] unrep.contains(p) ==> in_ranges(final(v)@, p),
         final(v)@.len() <= old(v)@.len() + 1,
         ranges_grew(old(v)@, *old(floor), final(v)@, *final(floor), pn),
+        *old(floor) <= *final(floor),
+        *old(floor) < *final(floor) ==> final(v)@.len() == MAX_ACK_RANGES && final(v)@.last().0 > *final(floor),
 {
     hide(ranges_wf);
     hide(ranges_inv);
@@ -1158,9 +1226,10 @@ fn add_range(
                 proof {
                     lemma_drop_lowest(mid, *floor, seen.insert(pn));
                     lemma_drop_keeps(r0, mid, *floor, pn, unrep);
-                    assert(*floor <= mid.last().1 <= PN_MAX) by {
+                    assert(*floor <= mid.last().1 <= PN_MAX && mid.drop_last().last().0 > mid.last().1 + 1) by {
                         reveal(ranges_inv);
                         assert(mid.last() == mid[mid.len() - 1]);
+                        assert(mid.drop_last().last() == mid[mid.len() - 2]);
                     }
                     lemma_grew_dropped(r0, mid, *floor, pn);
                 }
@@ -1171,6 +1240,28 @@ fn add_range(
     }
 }
 
+/// The minimum rises to the lowest range of a full record, below which the number before was not received.
+proof fn lemma_min_rises(o: RecvPns, c: RecvPns, pn: u64)
+    requires
+        c.wf(),
+        o.floor <= c.floor,
+        o.floor < c.floor ==> c.ranges@.len() == MAX_ACK_RANGES && c.ranges@.last().0 > c.floor,
+        o.wf(),
+        c.min_kept() > o.min_kept(),
+    ensures
+        runs_above(c.seen(), c.min_kept()),
+{
+    let r = c.ranges@;
+    assert(o.min_kept() >= o.floor) by {
+        if o.ranges@.len() == MAX_ACK_RANGES {
+            assert(o.ranges@[o.ranges@.len() - 1] == o.ranges@.last());
+        }
+    }
+    assert(r[0].1 <= PN_MAX);
+    lemma_lows(r, c.floor, c.seen@);
+    assert(runs_of(c.seen(), lows_of(r, c.seen@)));
+}
+
 proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64, now: u64)
     requires
         c.top() == top_after(o.top(), pn, now),
@@ -1178,9 +1269,24 @@ proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64, now: u64)
         ranges_grew(o.ranges@, o.floor, c.ranges@, c.floor, pn),
         c.ranges@.len() <= o.ranges@.len() + 1,
         c.received@ == o.received@.insert(pn),
+        c.seen@ == o.seen@.insert(pn),
+        o.wf(),
+        c.wf(),
+        o.floor <= c.floor,
+        o.floor < c.floor ==> c.ranges@.len() == MAX_ACK_RANGES && c.ranges@.last().0 > c.floor,
     ensures
         c.grew_by(o, pn, now),
 {
+    assert forall|q: u64| #[trigger] c.is_duplicate_spec(q) == (c.seen().contains(q) || q < c.min_kept() || c.ack_blocked()) by {
+        c.lemma_dup_why(q);
+    }
+    if c.min_kept() > o.min_kept() {
+        lemma_min_rises(o, c, pn);
+    }
+    if c.ack_blocked() {
+        let w = c.lemma_held_why();
+        assert(held_by(c.seen(), c.unreported(), w.0, w.1));
+    }
     reveal(ranges_grew);
     let (r, f, s, g) = (o.ranges@, o.floor, c.ranges@, c.floor);
     assert(ranged(s, g, pn));
@@ -1539,6 +1645,7 @@ proof fn lemma_merge(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
 }
 
 /// `pn` lies just below range `i - 1`.
+#[verifier::spinoff_prover]
 proof fn lemma_extend_down(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
     requires
         insert_pre(r, pn, m),
@@ -1549,7 +1656,6 @@ proof fn lemma_extend_down(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
     ensures
         insert_post(r, r.update(i - 1, (pn, r[i - 1].1)), pn, m),
 {
-    hide(insert_post);
     let x = (pn, r[i - 1].1);
     lemma_eq_update(r, i - 1, x);
     if i > 1 {

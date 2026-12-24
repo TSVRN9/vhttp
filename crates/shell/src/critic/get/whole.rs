@@ -653,6 +653,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     requires
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
+        close_last(l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -677,6 +678,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
+        close_last(l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
@@ -685,6 +687,11 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
 {
     lemma_alone(h, cfg, ls);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
+    crate::critic::reads::lemma_life_reads(h, cfg, l);
+    crate::critic::owed::lemma_life_owed(h, cfg, l);
+    crate::critic::spoken::lemma_life_spoken(h, cfg, l);
+    crate::critic::spoken::lemma_life_given(h, cfg, l);
+    crate::critic::sourced::lemma_life_params(h, cfg, l);
     crate::critic::sealed::lemma_life_sealed(h, cfg, l);
     crate::critic::credit::lemma_life_credit(h, cfg, l);
     crate::critic::causes::lemma_life_causes(h, cfg, l);
@@ -734,6 +741,11 @@ pub proof fn lemma_good_get(r: Run)
         lemma_received(r, ls, 16, 17);
     }
     assert(takes(l.acts[2], 4) && takes(l.acts[6], 8) && takes(l.acts[13], 12));
+    assert(close_last(l)) by {
+        crate::critic::get::state::lemma_still_open(r, 16);
+        assert(l.acts.take(16) =~= upto(r, 16));
+        crate::critic::shut::lemma_open_last(h, l, 16);
+    }
     lemma_accounts_is(h, r.cfg, l, ls);
 }
 
