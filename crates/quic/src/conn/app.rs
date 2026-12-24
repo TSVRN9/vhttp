@@ -477,6 +477,7 @@ impl Connection {
             (*final(s) == *old(s) && (r matches Ok(n) ==> n == 0)) || peer_app(*old(s), *final(s), write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r)),
             write_open(Some(*old(s)), id, data@.len(), fin, r),
             inits_kept(*old(s), *final(s)),
+            crate::streams::grants_kept(*old(s), *final(s)),
     {
         let ghost w = write_cap(*s, id);
         let room = s.send_room_b(id, Tracked(bud));
@@ -499,6 +500,10 @@ impl Connection {
                 // The refusal is `write_ensures`' `Ok <==>` at the `n` bytes the room allows.
                 assert(data@.subrange(0, n as int).len() == n);
                 assert(n as int <= s0.send_room_spec(id));
+                let r: Result<usize, ()> = match w { Ok(()) => Ok(n), Err(()) => Err(()) };
+                if peer_app(s0, *s, write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r)) {
+                    crate::streams::lemma_peer_app(s0, *s, write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r));
+                }
                 if w is Ok {
                     lemma_written_open(s0, id, n as nat);
                 }

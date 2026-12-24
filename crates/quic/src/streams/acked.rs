@@ -43,6 +43,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::on_frame_acked_ensures(*old(self), *final(self), f, r),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -104,6 +106,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -132,6 +136,9 @@ impl Streams {
             Frame::MaxStreams { bidi, .. } => {
                 self.ids.max_streams_lost(*bidi);
                 proof {
+                    s0.ids.lemma_wf();
+                    self.ids.lemma_wf();
+                    lemma_grants_same(s0, *self);
                     lemma_ids_frame(s0, *self);
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
                     lemma_measure_ent(s0, *self);
@@ -163,6 +170,7 @@ impl Streams {
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
+            grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
@@ -202,6 +210,7 @@ impl Streams {
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
+            grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] old(self).is_removed(j) ==> final(self).is_removed(j),
             op >= 2 ==> forall|j: u64|
@@ -275,6 +284,7 @@ impl Streams {
             final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
             final(self).ids == old(self).ids,
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,
@@ -377,6 +387,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::on_frame_acked_ensures_b(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -416,6 +428,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -445,6 +459,9 @@ impl Streams {
             Frame::MaxStreams { bidi, .. } => {
                 self.ids.max_streams_lost(*bidi);
                 proof {
+                    s0.ids.lemma_wf();
+                    self.ids.lemma_wf();
+                    lemma_grants_same(s0, *self);
                     lemma_ids_frame(s0, *self);
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
                     lemma_measure_ent(s0, *self);
@@ -478,6 +495,7 @@ impl Streams {
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
+            grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
@@ -520,6 +538,7 @@ impl Streams {
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_rec(j) == old(self).reset_rec(j),
+            grants_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] old(self).is_removed(j) ==> final(self).is_removed(j),
             op >= 2 ==> forall|j: u64|
@@ -601,6 +620,7 @@ impl Streams {
             final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
             final(self).ids == old(self).ids,
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,
@@ -718,6 +738,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::on_frame_acked_ensures_s(*old(self), *final(self), frame_of_desc(*d)),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -757,6 +779,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::on_frame_lost_ensures_s(*old(self), *final(self), frame_of_desc(*d)),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -786,6 +810,9 @@ impl Streams {
             RecFrame::MaxStreams { bidi, .. } => {
                 self.ids.max_streams_lost(*bidi);
                 proof {
+                    s0.ids.lemma_wf();
+                    self.ids.lemma_wf();
+                    lemma_grants_same(s0, *self);
                     lemma_ids_frame(s0, *self);
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
                     lemma_measure_ent(s0, *self);

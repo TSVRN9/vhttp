@@ -53,6 +53,8 @@ use crate::api_spec::conn_view::RxPkt;
 use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::conn_view::pns_of;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, told_same};
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 use crate::api_spec::evict::*;
@@ -739,13 +741,20 @@ impl Connection {
         self.crypto_kept_g(o, 0) && self.pns_same(o)
     }
 
-    /// No packet was processed since `o`: while open, the packet numbers received are the same.
+    /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
+    /// largest 1-RTT one was.
     pub closed spec fn pns_same(&self, o: Connection) -> bool {
         self.lc.phase_spec() is Open ==> {
             &&& self.recv_i.received_pns() == o.recv_i.received_pns()
             &&& self.recv_h.received_pns() == o.recv_h.received_pns()
             &&& self.recv_1.received_pns() == o.recv_1.received_pns()
+            &&& self.recv_1.top() == o.recv_1.top()
         }
+    }
+
+    /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
+    pub closed spec fn packet_said(&self, o: Connection, p: SpecOutPacket) -> bool {
+        packet_says(p, self.recv(p.kind), self.now, self.local_tp@.ack_delay_exponent, o.peer_cids)
     }
 
     /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
@@ -966,6 +975,7 @@ impl Connection {
     /// `discard_closed`'s ensures read of the CRYPTO levels, the spaces, the phase, the measures and the log.
     proof fn lemma_one_rtt_retired(o: Connection, c: Connection)
         requires
+            !(o.phase_spec() is Open),
             c == (Connection { recv_1: c.recv_1, events: c.events, ..o }),
             c.recv_1.received_pns() == o.recv_1.received_pns(),
         ensures
@@ -1288,7 +1298,7 @@ impl Connection {
     }
 
     closed spec fn wf_streams(&self) -> bool {
-        parts::wf_streams(self.streams, self.dead, self.lc, self.local_tp)
+        parts::wf_streams(self.streams, self.dead, self.lc, self.local_tp, self.peer_tp)
     }
 
     closed spec fn wf_ev(&self) -> bool {

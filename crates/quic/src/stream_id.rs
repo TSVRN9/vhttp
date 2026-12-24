@@ -521,6 +521,7 @@ impl StreamIds {
             final(self).peer_credit_spec(true).window_spec() == old(self).peer_credit_spec(true).window_spec(),
             final(self).peer_credit_spec(false).window_spec() == old(self).peer_credit_spec(false).window_spec(),
             final(self).wf(),
+            forall|y: u64| #[trigger] final(self).local_uni_created_spec(y) == old(self).local_uni_created_spec(y),
             bidi ==> *final(self) == *old(self),
             !bidi ==> final(self).local_uni_limit_spec() == if max > old(self).local_uni_limit_spec() {
                 max

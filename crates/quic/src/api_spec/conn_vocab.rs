@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_eliciting_initial, in_tail, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_eliciting_initial, in_tail, initial_padded, known_path, later, mtu_failed_frames, one_if, only_acks, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -44,6 +44,9 @@ use crate::pn::*;
 use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, told_same};
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 #[allow(unused_imports)]
@@ -453,14 +456,20 @@ impl SpecConn {
                 ==> self.paths.paths.path(r).peer_used == self.paths.paths.path(q).peer_used
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.2
+    //# A server MUST set the Destination Connection ID it
+    //# uses for sending packets based on the first received Initial packet.
     /// P14 (§9.5), per state, at this send: a 1-RTT packet of `d` goes under the DCID `d`'s path
-    /// holds, shared only as the NAT-rebinding MAY allows.
+    /// holds, shared only as the NAT-rebinding MAY allows, and its spin bit is the connection's (`conn_spin_by`, §17.4).
+    /// An Initial or Handshake packet goes to the Source Connection ID of the client's first Initial (§7.2).
     pub closed spec fn v_dcid_unshared(&self, d: SpecOutDatagram) -> bool {
-        forall|i: int|
+        &&& forall|i: int|
             0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> self.v_dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            )
+            ) && d.packets[i].spin == self.paths.spin
+        &&& forall|i: int|
+            0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid == self.hs.ids@.client_scid
     }
 
     pub closed spec fn v_dead_measure(&self) -> nat {
@@ -792,6 +801,11 @@ impl SpecConn {
         &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 
+    /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
+    pub closed spec fn v_packet_said(&self, o: SpecConn, p: SpecOutPacket) -> bool {
+        packet_says(p, self.v_recv(p.kind), self.now, self.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
+    }
+
     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
     /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
     /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
@@ -869,12 +883,14 @@ impl SpecConn {
         self.lc.lc.phase_spec()
     }
 
-    /// No packet was processed since `o`: while open, the packet numbers received are the same.
+    /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
+    /// largest 1-RTT one was.
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
         self.lc.lc.phase_spec() is Open ==> {
             &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
             &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
             &&& self.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
+            &&& self.spaces.recv_1.top() == o.spaces.recv_1.top()
         }
     }
 
@@ -1450,6 +1466,8 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (
         #[trigger] d.packets[i].frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
             #[trigger] ack_contains(a, pn) ==> c.v_recv(d.packets[i].kind).seen().contains(pn))
+    // §13.2.5: with the time since the largest came; §19.16: only connection IDs the client gave or told of are retired.
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> c.v_packet_said(o, #[trigger] d.packets[i])
     // P9.
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
@@ -1465,6 +1483,8 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
         0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.v_tls_out())
+    // RFC 9000 §13.2.1: no owed ACK is forgotten, and a lone ACK answers an ack-eliciting packet.
+    &&& forall|k: PacketKind| #[trigger] acks_told(o.v_recv(k), c.v_recv(k), k, d.packets)
 }
 
 } // verus!

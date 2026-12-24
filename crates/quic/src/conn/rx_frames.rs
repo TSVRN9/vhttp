@@ -302,6 +302,8 @@ impl Connection {
                 proof {
                     crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths);
                     reveal(parts::wf_parts);
+                    assert(n0.peer_cids.retire_pending_spec() =~= s0.peer_cids.retire_pending_spec() + crate::cid::seq_range(
+                        s0.peer_cids.largest_rpt_spec(), *retire_prior_to));
                     super::frame_stop::lemma_new_cid_moves(s0.peer_cids, limit, *seq, *retire_prior_to, cid@, *reset_token, n0.peer_cids, self.peer_cids);
                 }
                 proof { reveal(Connection::frame_judged); reveal(frame_stop); reveal(frame_moves); }

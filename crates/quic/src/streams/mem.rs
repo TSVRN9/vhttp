@@ -175,6 +175,8 @@ impl Streams {
             resets: _,
             fins: _,
             released: _,
+            grants: _,
+            ends: _,
             gone: _,
             tx_gone: _,
             q: _,

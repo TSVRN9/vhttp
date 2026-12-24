@@ -133,6 +133,21 @@ pub open spec fn ack_delay_field(now: u64, received: u64, exp: u64) -> u64 {
     }
 }
 
+/// What an ACK frame is made from: the space, the packet numbers processed, and the largest with when it was.
+pub ghost struct Heard {
+    pub kind: PacketKind,
+    pub seen: Set<u64>,
+    pub top: Option<(u64, u64)>,
+}
+
+/// `top` once `pn` is processed at `now`.
+pub open spec fn top_after(top: Option<(u64, u64)>, pn: u64, now: u64) -> Option<(u64, u64)> {
+    match top {
+        Some(t) if t.0 > pn => top,
+        _ => Some((pn, now)),
+    }
+}
+
 /// Received packet numbers in one packet number space.
 pub struct RecvPns {
     kind: PacketKind,
@@ -202,6 +217,7 @@ impl RecvPns {
 
     pub closed spec fn wf(&self) -> bool {
         &&& ranges_wf(self.ranges@, self.floor, self.seen@)
+        &&& self.seen@.subset_of(self.received@)
         &&& match self.largest {
             Some(l) => {
                 &&& self.ranges@.len() > 0
@@ -255,6 +271,38 @@ impl RecvPns {
         self.largest_time
     }
 
+    /// The largest packet number received, and when.
+    pub closed spec fn top(&self) -> Option<(u64, u64)> {
+        match self.largest {
+            Some(l) => Some((l, self.largest_time)),
+            None => None,
+        }
+    }
+
+    pub open spec fn heard(&self) -> Heard {
+        Heard { kind: self.kind_spec(), seen: self.seen(), top: self.top() }
+    }
+
+    /// An ACK `build_ack` makes at `now` carries the delay since the largest came.
+    pub proof fn lemma_ack_timed(&self, a: SpecAck, now: u64, exp: u64)
+        requires
+            self.wf(),
+            self.largest_spec() == Some(a.largest),
+            a == self.ack_candidate(a.ranges.len() as nat, if self.kind_spec() is OneRtt { ack_delay_field(now, self.largest_time_spec(), exp) } else { 0 }),
+        ensures
+            crate::api_spec::acks::ack_timed(a, self.heard(), now, exp),
+    {
+    }
+
+    /// What was ever processed is what an ACK may name, and more once the space was discarded.
+    pub proof fn lemma_seen_received(&self)
+        requires
+            self.wf(),
+        ensures
+            self.seen().subset_of(self.received_pns()),
+    {
+    }
+
     /// Ack-eliciting packets received since the last ACK was sent (saturating).
     pub closed spec fn eliciting_since_ack(&self) -> u64 {
         self.eliciting_since_ack
@@ -285,9 +333,10 @@ impl RecvPns {
         self.unacked_low matches Some(u) && self.ranges@.last().1 >= u))
     }
 
-    /// `self` is `o` with `pn` processed: what it refuses, and no more, is what `o` refused and `pn`, but where the range
+    /// `self` is `o` with `pn` processed at `now`: what it refuses, and no more, is what `o` refused and `pn`, but where the range
     /// list is full and forgets.
-    pub open spec fn grew_by(&self, o: RecvPns, pn: u64) -> bool {
+    pub open spec fn grew_by(&self, o: RecvPns, pn: u64, now: u64) -> bool {
+        &&& self.top() == top_after(o.top(), pn, now)
         &&& self.received_pns() == o.received_pns().insert(pn)
         &&& self.range_count() <= o.range_count() + 1
         &&& self.is_duplicate_spec(pn)
@@ -399,6 +448,37 @@ impl RecvPns {
         }
     }
 
+    /// `build_ack`'s frame `a`, of the first range and `m` more, the most that `max_len` takes (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_built(&self, a: SpecAck, m: nat, delay: u64, max_len: usize)
+        requires
+            self.wf(),
+            m < self.ranges@.len(),
+            delay <= VARINT_MAX,
+            a == ack_of(self.ranges@, m, delay),
+            m + 1 < self.ranges@.len() ==> spec_ack_bytes(ack_of(self.ranges@, m + 1, delay)).len() > max_len,
+            spec_ack_bytes(a).len() <= max_len,
+        ensures
+            Some(a.largest) == self.largest_spec(),
+            ack_encodable(a),
+            rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges),
+            forall|pn: u64| #[trigger] ack_contains(a, pn) ==> self.seen().contains(pn),
+            max_len >= FULL_ACK_LEN ==> m + 1 == self.ranges@.len(),
+            (spec_ack_bytes(ack_of(self.ranges@, (self.ranges@.len() - 1) as nat, delay)).len() <= max_len) == (m + 1 == self.ranges@.len()),
+    {
+        let r = self.ranges@;
+        self.lemma_build_facts();
+        lemma_ranges_wf_ok(r, self.floor, self.seen@);
+        lemma_ack_valid(r, m, delay);
+        lemma_acked_seen(r, self.floor, self.seen@, m, delay);
+        if max_len >= FULL_ACK_LEN {
+            lemma_ack_complete(r, m, delay, max_len as int);
+        }
+        if m + 1 < r.len() {
+            lemma_ack_grows(r, m + 1, (r.len() - 1) as nat, delay);
+        }
+    }
+
     /// The parts of `wf` that `build_ack` reads.
     proof fn lemma_build_facts(&self)
         requires
@@ -416,6 +496,7 @@ impl RecvPns {
             r.kind_spec() == kind,
             r.seen() == Set::<u64>::empty(),
             r.received_pns() == Set::<u64>::empty(),
+            r.top() is None,
             r.largest_spec() is None,
             r.eliciting_since_ack() == 0,
             !r.has_new_spec(),
@@ -589,7 +670,7 @@ impl RecvPns {
                 Some(now)
             }) && final(self).unreported() == old(self).unreported().insert(pn),
             final(self).has_new_spec(),
-            final(self).grew_by(*old(self), pn),
+            final(self).grew_by(*old(self), pn, now),
     {
         hide(ranges_wf);
         hide(in_ranges);
@@ -635,7 +716,7 @@ impl RecvPns {
         self.seen = Ghost(s1);
         self.received = Ghost(self.received@.insert(pn));
         self.unreported = Ghost(u1);
-        proof { lemma_grew_by(*old(self), *self, pn); }
+        proof { lemma_grew_by(*old(self), *self, pn, now); }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
@@ -825,9 +906,7 @@ impl RecvPns {
             let (gap, rl) = ack_pair(&self.ranges, i);
             let pl = varint_len(gap) + varint_len(rl);
             proof {
-                lemma_ack_len(r, (i - 1) as nat, delay);
-                lemma_ack_len(r, i as nat, delay);
-                lemma_pairs_step(r, i - 1);
+                lemma_ack_step(r, i as int, delay);
             }
             if pl > max_len - len {
                 full = true;
@@ -837,16 +916,7 @@ impl RecvPns {
                 i = i + 1;
             }
         }
-        proof {
-            lemma_ack_valid(r, (i - 1) as nat, delay);
-            lemma_acked_seen(r, self.floor, self.seen@, (i - 1) as nat, delay);
-            if max_len >= FULL_ACK_LEN {
-                lemma_ack_complete(r, (i - 1) as nat, delay, max_len as int);
-            }
-            if full {
-                lemma_ack_grows(r, i as nat, (n - 1) as nat, delay);
-            }
-        }
+        proof { self.lemma_built(ack_of(r, (i - 1) as nat, delay), (i - 1) as nat, delay, max_len); }
         // §13.4 exceptions: see below.
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.4.1
         //= type=exception
@@ -907,6 +977,7 @@ impl RecvPns {
             final(self).received_pns() == old(self).received_pns(),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == old(self).largest_spec(),
+            final(self).heard() == old(self).heard(),
             final(self).eliciting_since_ack() == 0,
             final(self).unreported() == Set::<u64>::empty(),
             !final(self).has_new_spec(),
@@ -1075,14 +1146,15 @@ fn add_range(
     }
 }
 
-proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64)
+proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64, now: u64)
     requires
+        c.top() == top_after(o.top(), pn, now),
         o.ranges@.len() <= MAX_ACK_RANGES,
         ranges_grew(o.ranges@, o.floor, c.ranges@, c.floor, pn),
         c.ranges@.len() <= o.ranges@.len() + 1,
         c.received@ == o.received@.insert(pn),
     ensures
-        c.grew_by(o, pn),
+        c.grew_by(o, pn, now),
 {
     reveal(ranges_grew);
     let (r, f, s, g) = (o.ranges@, o.floor, c.ranges@, c.floor);
@@ -1937,6 +2009,25 @@ proof fn lemma_full_ack_fits(r: Seq<(u64, u64)>, k: nat, delay: u64)
 {
     lemma_ack_len(r, k, delay);
     lemma_pairs_len_bound(r, k);
+}
+
+/// The ACK of one more range than `ack_of(r, i - 1, ..)`: one more pair, and its two varints longer.
+#[verifier::spinoff_prover]
+proof fn lemma_ack_step(r: Seq<(u64, u64)>, i: int, delay: u64)
+    requires
+        ranges_ok(r),
+        1 <= i < r.len(),
+        r.len() <= MAX_ACK_RANGES,
+        delay <= VARINT_MAX,
+    ensures
+        spec_ack_bytes(ack_of(r, i as nat, delay)).len() == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len()
+            + rfc_varint_min_len(ack_pairs(r)[i - 1].0) + rfc_varint_min_len(ack_pairs(r)[i - 1].1),
+        ack_pairs(r).take(i) == ack_pairs(r).take(i - 1).push(ack_pairs(r)[i - 1]),
+{
+    lemma_ack_len(r, (i - 1) as nat, delay);
+    lemma_ack_len(r, i as nat, delay);
+    lemma_pairs_step(r, i - 1);
+    assert(ack_pairs(r).take(i) =~= ack_pairs(r).take(i - 1).push(ack_pairs(r)[i - 1]));
 }
 
 /// One more pair adds exactly its two varints.

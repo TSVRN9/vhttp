@@ -826,3 +826,44 @@ fn response_of_one_mebibyte() {
     let mut body = Vec::new();
     assert!(collect(&all, 0, &mut body) && body.len() > n);
 }
+
+/// RFC 9000 §8.2.1: a path validated with challenges below 1200 bytes "MUST" be validated again at 1200. One datagram
+/// answers three such challenges; the first two spend its probe draws, so the active path's own probe starts with the
+/// next packet on it.
+#[test]
+fn third_path_gets_its_1200_byte_probe() {
+    let mut c = established();
+    let mut chal = [None; 4];
+    let note = |out: Vec<OutDatagram>, chal: &mut [Option<([u8; 8], usize)>; 4]| {
+        for d in &out {
+            for f in d.packets.iter().flat_map(|p| p.frames.iter()) {
+                if let Frame::PathChallenge(x) = f {
+                    chal[d.path as usize] = Some((*x, datagram_len(d)));
+                }
+            }
+        }
+    };
+    // The client's address changes three times (NAT rebinding: the same connection IDs), each time in a small datagram.
+    for q in 1..4u64 {
+        c.on_datagram_b(q, 40, vec![one(q, vec![Frame::Ping])], None, 20 + q, &rnd(20 * q as u8), Tracked::assume_new());
+        note(drain(&mut c, 20 + q), &mut chal);
+    }
+    let sent = chal;
+    let f = (1..4).map(|q| {
+        let (x, n) = sent[q].expect("challenged");
+        assert!(n < 1200);
+        Frame::PathResponse(x)
+    }).collect();
+    c.on_datagram_b(3, 62, vec![one(4, f)], None, 30, &rnd(90), Tracked::assume_new());
+    for q in 1..4 {
+        assert_eq!(c.path_state(q), Some(quic::path::PathState::Validated));
+    }
+    note(drain(&mut c, 30), &mut chal);
+    c.on_datagram_b(3, 40, vec![one(5, vec![Frame::Ping])], None, 40, &rnd(120), Tracked::assume_new());
+    note(drain(&mut c, 40), &mut chal);
+    for q in 1..4 {
+        let (x, n) = chal[q].unwrap();
+        assert!(x != sent[q].unwrap().0, "path {q} was not probed again");
+        assert_eq!(n, 1200);
+    }
+}

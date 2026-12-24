@@ -438,6 +438,7 @@ impl Connection {
         &&& self.complete == o.complete
         &&& self.paths == o.paths
         &&& self.ids == o.ids
+        &&& self.spin == o.spin
         &&& self.lc == o.lc
         &&& self.rs_view() == o.rs_view()
     }

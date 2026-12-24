@@ -157,6 +157,8 @@ pub open spec fn retry_mac_input(expiry: u64, addr: Seq<u8>, odcid: Seq<u8>) -> 
     be64(expiry) + lv(odcid) + lv(addr)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
+//# An address validation token MUST be difficult to guess.
 /// The Retry token (ruling CONN-IF2-R7, the server's own format; RFC 9000 §8.1.4 leaves it to the server): its expiry,
 /// the original DCID and the client's address with their lengths, then HMAC-SHA256 under the server's token key over
 /// those bytes, so a token validates only the address it was sent to (RFC 9000 §8.1.2, §8.1.4), and one that comes from
@@ -185,7 +187,16 @@ pub open spec fn is_token(key: Seq<u8>, tok: Seq<u8>, e: u64, addr: Seq<u8>, o: 
     o.len() <= 20 && addr.len() <= 32 && tok == retry_token(key, e, addr, o)
 }
 
-/// What token `tok` from `addr` is at `now`.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.1
+//# A token sent in a NEW_TOKEN frame or a Retry packet MUST be
+//# constructed in a way that allows the server to identify how it was
+//# provided to a client.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
+//# To protect against such attacks, servers MUST ensure that
+//# replay of tokens is prevented or limited.
+/// What token `tok` from `addr` is at `now`. A token of ours came in a Retry: no NEW_TOKEN is ever sent. It is accepted from
+/// the one address it was sent to, until it expires.
 pub open spec fn token_check(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64) -> Token<Seq<u8>> {
     if exists|e: u64, a: Seq<u8>, o: Seq<u8>| #[trigger] is_token(key, tok, e, a, o) {
         let (e, a, o) = choose|e: u64, a: Seq<u8>, o: Seq<u8>| #[trigger] is_token(key, tok, e, a, o);

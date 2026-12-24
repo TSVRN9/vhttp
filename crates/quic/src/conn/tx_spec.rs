@@ -35,6 +35,8 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (
         #[trigger] d.packets[i].frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
             #[trigger] ack_contains(a, pn) ==> c.recv(d.packets[i].kind).seen().contains(pn))
+    // §13.2.5: with the time since the largest came; §19.16: only connection IDs the client gave or told of are retired.
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> c.packet_said(o, #[trigger] d.packets[i])
     // P9.
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
@@ -50,6 +52,8 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
         0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.tls_out())
+    // RFC 9000 §13.2.1: no owed ACK is forgotten, and a lone ACK answers an ack-eliciting packet.
+    &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), c.recv(k), k, d.packets)
 }
 
 /// `transmit_ok`'s last conjunct, from the state after a step that wrote nothing.
@@ -396,6 +400,66 @@ pub(super) proof fn lemma_polled_no_id(s0: Streams, out0: Seq<Frame>, out1: Seq<
         assert(v[i] == new[i]@);
         assert(polled_rule(s0, new[i]@));
     }
+}
+
+/// One more frame, no RETIRE_CONNECTION_ID or one `q` may send.
+pub(super) proof fn lemma_retire_push(v: Seq<SpecFrame>, f: SpecFrame, q: PeerCids)
+    requires
+        f matches SpecFrame::RetireConnectionId(s) ==> q.may_retire(s),
+    ensures
+        frames_retire(v, q) ==> frames_retire(v.push(f), q),
+{
+    reveal(frames_retire);
+}
+
+pub(super) proof fn lemma_retire_same(v: Seq<SpecFrame>, a: PeerCids, b: PeerCids)
+    requires
+        told_same(a, b),
+    ensures
+        frames_retire(v, a) == frames_retire(v, b),
+{
+    reveal(frames_retire);
+}
+
+/// No frame a stream poll returns is a RETIRE_CONNECTION_ID.
+pub(super) proof fn lemma_polled_retire(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>, q: PeerCids)
+    requires
+        out0.len() <= out1.len(),
+        out1.subrange(0, out0.len() as int) == out0,
+        ({
+            let new = out1.skip(out0.len() as int);
+            forall|k: int| 0 <= k < new.len() ==> polled_rule(s0, (#[trigger] new[k])@)
+        }),
+    ensures
+        frames_retire(frames_view(out0), q) ==> frames_retire(frames_view(out1), q),
+{
+    reveal(frames_retire);
+    let n = out0.len() as int;
+    let (v0, v1) = (frames_view(out0), frames_view(out1));
+    if frames_retire(v0, q) {
+        assert forall|j: int| 0 <= j < v1.len() implies ((#[trigger] v1[j]) matches SpecFrame::RetireConnectionId(s) ==> q.may_retire(s)) by {
+            if j < n {
+                assert(out1.subrange(0, n)[j] == out1[j]);
+                assert(v0[j] == v1[j]);
+            } else {
+                assert(polled_rule(s0, out1.skip(n)[j - n]@));
+            }
+        }
+    }
+}
+
+/// A packet's leading ACK and PING retire nothing.
+pub(super) proof fn lemma_lead_retire(sf0: Seq<SpecFrame>, sf: Seq<SpecFrame>, q: PeerCids)
+    requires
+        sf0.len() <= 1,
+        sf0.len() == 1 ==> sf0[0] is Ack,
+        extends(sf0, sf),
+        sf.len() <= sf0.len() + 1,
+        sf.len() == sf0.len() + 1 ==> sf.last() is Ping,
+    ensures
+        frames_retire(sf, q),
+{
+    reveal(frames_retire);
 }
 
 /// Frames added that are no NEW_CONNECTION_ID, and none sent.
@@ -1153,6 +1217,21 @@ pub(super) proof fn lemma_ack_ok_extends(a: Seq<SpecFrame>, b: Seq<SpecFrame>, r
         } else {
             assert(b[i] == a[i]);
         }
+    }
+}
+
+/// What follows a packet's leading frames is no ACK.
+pub(super) proof fn lemma_no_more_acks(a: Seq<SpecFrame>, b: Seq<SpecFrame>, k: PacketKind, room: nat)
+    requires
+        extends(a, b),
+        tx_frames(b, k, a.len() as int, 0, room),
+    ensures
+        a.len() <= b.len(),
+        forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i],
+        forall|i: int| a.len() <= i < b.len() ==> !(#[trigger] b[i] is Ack),
+{
+    assert forall|i: int| a.len() <= i < b.len() implies !(#[trigger] b[i] is Ack) by {
+        assert(ack_eliciting(spec_frame_type(b[i])));
     }
 }
 
