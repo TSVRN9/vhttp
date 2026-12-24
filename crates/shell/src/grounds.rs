@@ -23,13 +23,14 @@ use quic::api_spec::conn_view::{RxPkt, SpecConn};
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
 use quic::api_spec::credit::{no_data, within_credit};
 use quic::api_spec::grants::on_stream;
+use quic::codes::KEY_UPDATE_ERROR;
 use quic::datagram::{SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::route::ConnId;
 use quictls::api_spec::qs_acts::got_pkts;
 use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
 use quictls::api_spec::qs_view::SpecQuicServer;
-use quictls::why_known::why_told;
+use quictls::why_known::{reasoned, why_told};
 use tls::config::SpecCertChain;
 use tls::flight::SpecTlsEvent;
 
@@ -44,6 +45,9 @@ pub open spec fn ground(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: 
     &&& sents(a).is_prefix_of(sent_log(q))
     &&& opened_none(frames_out(h, a))
     &&& recorded(ps, q.v_conn_spec())
+    &&& has_close(ps) ==> reasoned(q)
+    // a key update that came too early is no act (`kept`)
+    &&& a.len() > 0 ==> !(a[0] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR)
 }
 
 pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
@@ -175,6 +179,14 @@ proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
         assert(recorded(ps, q.v_conn_spec())) by {
             reveal(shut_by);
             assert(recorded(sents(a)[sents(a.take(i)).len() as int], q.v_conn_spec()));
+        }
+        assert(has_close(ps) ==> reasoned(q)) by {
+            reveal(close_told);
+            assert(sent_log(q)[sents(a.take(i)).len() as int] == ps);
+        }
+        assert(i > 0 ==> !(a[0] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR)) by {
+            reveal(told_by);
+            reveal(acts_in);
         }
         assert(ground(h, cfg.chains, l.tp, a.take(i), ps, q)) by {
             reveal(ground);

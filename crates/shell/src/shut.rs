@@ -174,7 +174,7 @@ proof fn lemma_polled_out(m: SpecQuicServer, now: u64, new: SpecQuicServer, dg: 
 
 /// One `transmit`.
 #[verifier::spinoff_prover]
-proof fn lemma_one_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (d: SpecOutDatagram)
+pub proof fn lemma_one_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (d: SpecOutDatagram)
     requires
         transmit_step(old, now, new, r, out),
     ensures

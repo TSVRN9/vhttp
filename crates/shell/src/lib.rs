@@ -61,6 +61,9 @@ pub mod closing_frame;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod grounds;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod reasons;
 pub mod sealed;
 mod rfc9110;
 pub mod reads;

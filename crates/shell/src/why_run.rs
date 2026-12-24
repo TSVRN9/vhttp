@@ -17,16 +17,17 @@ use crate::wrote::*;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
 use quic::conn::rx_between;
-use quic::datagram::SpecOutDatagram;
+use quic::datagram::{PathId, SpecOutDatagram};
 use quic::route::ConnId;
 use quictls::api_spec::qs_acts::{got_pkts, lemma_got_push};
 use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
 use quictls::api_spec::qs_held::log_ext;
+use quictls::api_spec::qs_step::transmit_step;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::glue::TlsCall;
 use quictls::pkts_run::{lemma_accept_pkts, lemma_pkts_step};
 use quictls::qsg::sends::lemma_sent_accept;
-use quictls::why_known::{lemma_accept_known, lemma_known_step, one_call, why_told};
+use quictls::why_known::{lemma_accept_known, lemma_close_reasoned, lemma_known_step, one_call, reasoned, why_told};
 
 verus! {
 
@@ -119,13 +120,20 @@ pub proof fn lemma_opened_count(h: Seq<Ev>, a: Seq<Act>)
 /// The log's first entry after the birth is a packet that the life has an act for.
 #[verifier::opaque]
 pub open spec fn first_rx(log: Seq<TlsCall>) -> bool {
-    log.len() > 1 && (log[1] is Got || log[1] is Bad) && kept(log[1])
+    log.len() > 1 && log[0] is Born && (log[1] is Got || log[1] is Bad) && kept(log[1])
+}
+
+/// Once `q` sent a CONNECTION_CLOSE, its record gives the reason, whatever became of `q` since.
+#[verifier::opaque]
+pub open spec fn close_told(q: SpecQuicServer) -> bool {
+    (exists|i: int| 0 <= i < sent_log(q).len() && has_close(#[trigger] sent_log(q)[i])) ==> reasoned(q)
 }
 
 /// A connection and the life that its slot leads.
 pub open spec fn led_ok(l: Life, q: SpecQuicServer) -> bool {
     &&& first_rx(q.log)
     &&& why_told(q)
+    &&& close_told(q)
     &&& pkts_told(q)
     &&& placed(l.acts, q.h3s.conn.rx_log)
 }
@@ -160,6 +168,7 @@ proof fn lemma_moved_known(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSe
         why_told(b),
         pkts_told(b),
         first_rx(a.log) ==> first_rx(b.log),
+        reasoned(a) ==> reasoned(b),
         rx_between(a.h3s.conn, b.h3s.conn),
 {
     if a != b {
@@ -182,9 +191,11 @@ proof fn lemma_slot_on(names: Seq<Seq<u8>>, h: Seq<Ev>, cfg: SpecConfig, l: Life
         sents(l.acts) == sent_log(a),
         sents(m.acts) == sent_log(b),
         a.log == b.log || sent_log(a) == sent_log(b),
+        sent_log(a) == sent_log(b) || close_told(b),
     ensures
         led_ok(m, b),
 {
+    reveal(close_told);
     lemma_moved_known(names, a, b);
     lemma_rx_len(h, cfg, m, b);
     lemma_unfold_v_out_log(a.h3s.conn);
@@ -209,8 +220,18 @@ proof fn lemma_first_born(d: Seq<u8>, now: u64, r: quictls::api_spec::qs_view::S
 {
     reveal(quictls::api_spec::qs_step::accepted_ok);
     reveal(quictls::api_spec::qs_heard::born_by);
+    reveal(quictls::api_spec::qs_heard::log_by);
+    reveal(log_ext);
     reveal(quictls::api_spec::qs_taken::first_entry);
     reveal(first_rx);
+    let od = quictls::cids::initial_od(d)->0;
+    assert(quictls::api_spec::qs_taken::first_entry(q.log, od));
+    assert(q.log.len() > 1);
+    assert(q.log[1] is Got || q.log[1] is Bad);
+    assert(kept(q.log[1]));
+    let z = seq![TlsCall::Born { odcid: od }];
+    assert(log_ext(z, q.log));
+    assert(q.log[0] == z[0]);
 }
 
 /// A connection the unit made.
@@ -234,6 +255,9 @@ proof fn lemma_slot_born(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, m
     lemma_sent_accept(d, 0, now, r, tp, q, ev);
     lemma_rx_len(new.hist, new.cfg, m, q);
     lemma_unfold_v_out_log(q.h3s.conn);
+    assert(close_told(q)) by {
+        reveal(close_told);
+    }
     let none = Seq::<Act>::empty();
     assert(placed(none, Seq::empty())) by {
         reveal(placed);
@@ -257,6 +281,7 @@ proof fn lemma_unit_led(names: Seq<Seq<u8>>, old: SpecServer, u: Unit, new: Spec
         led_carried(w, w2),
         grows(w.ls, w2.ls),
         u is Transmit ==> logs_kept(old, new),
+        u is Transmit ==> closes_told(old, new),
         !(u is Transmit) ==> logs_same(old, new),
         forall|c: ConnId| old.slots.contains_key(c) && #[trigger] new.slots.contains_key(c) ==> conn_moved(names, old.slots[c].q, new.slots[c].q),
         all_led(old, w),
@@ -302,6 +327,99 @@ proof fn lemma_sent_logs(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
     lemma_chain_ends(old, slot, now, new);
 }
 
+/// Each connection the unit left sent what it had, or its close has a reason.
+pub open spec fn closes_told(old: SpecServer, new: SpecServer) -> bool {
+    forall|c: ConnId| old.slots.contains_key(c) && #[trigger] new.slots.contains_key(c) ==> sent_log(old.slots[c].q) == sent_log(new.slots[c].q)
+        || close_told(new.slots[c].q)
+}
+
+/// One `transmit`.
+#[verifier::spinoff_prover]
+proof fn lemma_one_told(a: SpecQuicServer, now: u64, b: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(a, now, b, r, out),
+        why_told(a),
+        close_told(a),
+    ensures
+        why_told(b),
+        close_told(b),
+{
+    assert(one_call(a, b));
+    lemma_known_step(a, b);
+    let d = crate::shut::lemma_one_sent(a, now, b, r, out);
+    reveal(close_told);
+    if r is Some && has_close(d.packets) {
+        let l = b.h3s.conn.v_out_log().last();
+        assert(sent_log(b).last() == l.packets);
+        assert(sent_log(b).last() == d.packets);
+        lemma_close_reasoned(a, now, b, r, out);
+    } else {
+        assert forall|i: int| 0 <= i < sent_log(b).len() && has_close(#[trigger] sent_log(b)[i]) implies reasoned(b) by {
+            assert(i < sent_log(a).len() && sent_log(a)[i] == sent_log(b)[i]);
+        }
+    }
+}
+
+proof fn lemma_chain_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int)
+    requires
+        sends_chain(old, slot, now, new, chain, paths),
+        why_told(chain[0]),
+        close_told(chain[0]),
+        0 <= j <= paths.len(),
+    ensures
+        why_told(chain[j]),
+        close_told(chain[j]),
+    decreases j,
+{
+    if j > 0 {
+        let i = j - 1;
+        lemma_chain_told(old, slot, now, new, chain, paths, i);
+        let n0 = old.hist.len() as int;
+        assert(sent_at(new.hist, n0, old.slots[slot], now, paths, chain, i));
+        lemma_one_told(chain[i], now, chain[i + 1], Some(paths[i]), new.hist[n0 + i]->Sent_bytes);
+    }
+}
+
+/// A transmit's closes have their reasons.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, slot, now, new),
+        why_told(old.slots[slot].q),
+        close_told(old.slots[slot].q),
+    ensures
+        closes_told(old, new),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths);
+    let k = paths.len() as int;
+    lemma_chain_told(old, slot, now, new, chain, paths, k);
+    assert(chain.last() == chain[k + 1]);
+    if !(k > 0 && chain[k + 1] == chain[k]) {
+        lemma_one_told(chain[k], now, chain[k + 1], None, Seq::empty());
+    }
+}
+
+/// What a transmit unit moves of its connection.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_led(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World)
+    requires
+        sent_ok(old, c, now, new),
+        world_ok(old, w),
+        all_led(old, w),
+    ensures
+        logs_kept(old, new),
+        closes_told(old, new),
+{
+    lemma_sent_logs(old, c, now, new);
+    assert(old.slots.dom().contains(c));
+    assert(w.who.dom().contains(c));
+    assert(led_ok(w.ls[w.who[c]], old.slots[c].q)) by {
+        reveal(all_led);
+        assert(w.who.contains_key(c));
+    }
+    lemma_sent_told(old, c, now, new);
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_led_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -322,7 +440,7 @@ pub proof fn lemma_led_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lemma_run_led(h, cfg, run, units, i);
         lemma_run_moved(h, cfg, run, units, i);
         if u is Transmit {
-            lemma_sent_logs(old, u->Transmit_slot, u->Transmit_now, new);
+            lemma_transmit_led(old, u->Transmit_slot, u->Transmit_now, new, w);
         }
         let w1 = acts_next(old, u, new, w);
         assert(w2.who == w1.who && w2.ls.len() == w1.ls.len()) by {

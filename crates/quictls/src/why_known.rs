@@ -20,8 +20,9 @@ use crate::glue::TlsCall;
 use h3::message::SpecResponse;
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_client_scid_spec, lemma_unfold_v_close_spec, lemma_unfold_v_out_log, lemma_unfold_v_phase_spec};
 use quic::codes::AEAD_LIMIT_REACHED;
-use quic::conn::{conn_cids_by, conn_why_kept, lemma_cids_by_trans, log_grown};
-use quic::datagram::PathId;
+use quic::conn::{conn_cids_by, conn_close_kept, conn_why_kept, lemma_cids_by_trans, log_grown};
+use quic::api_spec::h3s_compose::h3s_step_transmit;
+use quic::datagram::{PathId, SpecOutDatagram};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
@@ -44,25 +45,36 @@ pub open spec fn reason_known(v: SpecQuicServer, code: u64) -> bool {
     ||| code == AEAD_LIMIT_REACHED
 }
 
-/// If `v` is closing with a transport error, its record gives the reason.
+/// `v` has ended, its close recorded, and the record gives the reason unless the close is the application's.
+pub open spec fn reasoned(v: SpecQuicServer) -> bool {
+    &&& !(v.h3s.conn.v_phase_spec() is Open)
+    &&& v.h3s.conn.v_close_spec() matches Some((app, c, _)) && (app || reason_known(v, c))
+}
+
+/// If `v` is closing with a transport error, its record gives the reason; and it does if `b`, whatever became of `v` since.
 #[verifier::opaque]
+pub open spec fn why_so(b: bool, v: SpecQuicServer) -> bool {
+    b || v.h3s.conn.v_phase_spec() is Closing ==> reasoned(v)
+}
+
+/// If `v` is closing with a transport error, its record gives the reason.
 pub open spec fn why_known(v: SpecQuicServer) -> bool {
-    v.h3s.conn.v_phase_spec() is Closing ==> (v.h3s.conn.v_close_spec() matches Some((app, c, _)) && (app || reason_known(v, c)))
+    why_so(false, v)
 }
 
 /// An ended connection whose log and TLS stay keeps the reason.
 #[verifier::spinoff_prover]
-proof fn lemma_ended_known(o: SpecQuicServer, n: SpecQuicServer)
+proof fn lemma_ended_known(b: bool, o: SpecQuicServer, n: SpecQuicServer)
     requires
-        why_known(o),
+        why_so(b, o),
         !(o.h3s.conn.v_phase_spec() is Open),
         end_kept(o, n),
         n.log == o.log,
         n.tls == o.tls,
     ensures
-        why_known(n),
+        why_so(b, n),
 {
-    reveal(why_known);
+    reveal(why_so);
     let (a, b) = (o.h3s.conn, n.h3s.conn);
     lemma_unfold_v_out_log(a);
     lemma_unfold_v_out_log(b);
@@ -75,54 +87,54 @@ proof fn lemma_ended_known(o: SpecQuicServer, n: SpecQuicServer)
 }
 
 /// A step that neither packets nor TLS closed.
-pub proof fn lemma_aside_known(o: SpecQuicServer, n: SpecQuicServer)
+pub proof fn lemma_aside_known(b: bool, o: SpecQuicServer, n: SpecQuicServer)
     requires
-        why_known(o),
+        why_so(b, o),
         aside_told(o, n),
     ensures
-        why_known(n),
+        why_so(b, n),
 {
     reveal(aside_told);
     if o.h3s.conn.v_phase_spec() is Open {
-        reveal(why_known);
+        reveal(why_so);
     } else {
-        lemma_ended_known(o, n);
+        lemma_ended_known(b, o, n);
     }
 }
 
 /// A datagram's packets.
-proof fn lemma_rx_known(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+proof fn lemma_rx_known(b: bool, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
-        why_known(o),
+        why_so(b, o),
         rx_logged(o, n, d),
         end_kept(o, n),
         n.tls == o.tls,
     ensures
-        why_known(n),
+        why_so(b, n),
 {
     reveal(rx_logged);
     if o.h3s.conn.v_phase_spec() is Open {
-        reveal(why_known);
+        reveal(why_so);
         reveal(closed_told);
     } else {
-        lemma_ended_known(o, n);
+        lemma_ended_known(b, o, n);
     }
 }
 
 /// What TLS does with the CRYPTO bytes.
-proof fn lemma_tls_known(o: SpecQuicServer, n: SpecQuicServer)
+proof fn lemma_tls_known(b: bool, o: SpecQuicServer, n: SpecQuicServer)
     requires
-        why_known(o),
+        why_so(b, o),
         tls_told(o, n),
     ensures
-        why_known(n),
+        why_so(b, n),
 {
     reveal(tls_told);
     if o.h3s.conn.v_phase_spec() is Open {
-        reveal(why_known);
+        reveal(why_so);
         reveal(closed_by_tls);
     } else {
-        lemma_ended_known(o, n);
+        lemma_ended_known(b, o, n);
     }
 }
 
@@ -158,10 +170,10 @@ pub proof fn lemma_settle_aside(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<Ap
 
 /// The refeed, from `s2` to `s3c`.
 #[verifier::spinoff_prover]
-proof fn lemma_refed_known(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s2b: SpecQuicServer, s3: SpecQuicServer,
+proof fn lemma_refed_known(b: bool, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s2b: SpecQuicServer, s3: SpecQuicServer,
     s3c: SpecQuicServer)
     requires
-        why_known(s2),
+        why_so(b, s2),
         quic::api_spec::p4d_pipe::h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, rand, s2b.h3s, s2b.kp,
             s2b.failed_lh),
         rx_logged(s2, s2b, d),
@@ -169,73 +181,73 @@ proof fn lemma_refed_known(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
         tls_told(s2b, s3),
         qs_aead_close(s3, s3c, now),
     ensures
-        why_known(s3c),
+        why_so(b, s3c),
 {
     lemma_refeed_cids(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, rand, s2b.h3s, s2b.kp, s2b.failed_lh);
-    lemma_rx_known(s2, s2b, d);
-    lemma_tls_known(s2b, s3);
+    lemma_rx_known(b, s2, s2b, d);
+    lemma_tls_known(b, s2b, s3);
     lemma_aead_aside(s3, s3c, now);
-    lemma_aside_known(s3, s3c);
+    lemma_aside_known(b, s3, s3c);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_receive_known(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+proof fn lemma_receive_known(b: bool, old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
-        why_known(old),
+        why_so(b, old),
         receive_step(old, d, path, now, r, new, ev),
     ensures
-        why_known(new),
+        why_so(b, new),
 {
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_pipe_cids(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh);
-    lemma_rx_known(old, s1, d);
-    lemma_tls_known(s1, s2);
+    lemma_rx_known(b, old, s1, d);
+    lemma_tls_known(b, s1, s2);
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_refed_known(s2, d, path, now, r.refeed, s2b, s3, s3c);
+        lemma_refed_known(b, s2, d, path, now, r.refeed, s2b, s3, s3c);
     } else {
         lemma_aead_aside(s3, s3c, now);
-        lemma_aside_known(s3, s3c);
+        lemma_aside_known(b, s3, s3c);
     }
     let s4 = SpecQuicServer { stash: new.stash, ..s3c };
-    lemma_stash_known(s3c, s4);
+    lemma_stash_known(b, s3c, s4);
     lemma_settle_aside(s4, new, ev);
-    lemma_aside_known(s4, new);
+    lemma_aside_known(b, s4, new);
 }
 
 /// The datagram kept for later says nothing of a close.
-proof fn lemma_stash_known(o: SpecQuicServer, n: SpecQuicServer)
+proof fn lemma_stash_known(b: bool, o: SpecQuicServer, n: SpecQuicServer)
     requires
-        why_known(o),
+        why_so(b, o),
         n.h3s == o.h3s,
         n.log == o.log,
         n.tls == o.tls,
     ensures
-        why_known(n),
+        why_so(b, n),
 {
-    reveal(why_known);
+    reveal(why_so);
     reveal(closed_by_tls);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_pump_known(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
+proof fn lemma_pump_known(b: bool, old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
     requires
-        why_known(old),
+        why_so(b, old),
         pump_step(old, now, r, new, ev, p),
     ensures
-        why_known(new),
+        why_so(b, new),
 {
     reveal(pump_step);
     let (s2, s2b, s3, s3c) = choose|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
         #[trigger] pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c);
-    lemma_tls_known(old, s2);
+    lemma_tls_known(b, old, s2);
     if pump_refeeds(old, s2) {
-        lemma_refed_known(s2, old.stash->Some_0.0, old.stash->Some_0.1, now, r.refeed, s2b, s3, s3c);
+        lemma_refed_known(b, s2, old.stash->Some_0.0, old.stash->Some_0.1, now, r.refeed, s2b, s3, s3c);
     } else {
-        lemma_stash_known(s2, s3c);
+        lemma_stash_known(b, s2, s3c);
     }
-    lemma_aside_known(s3c, new);
+    lemma_aside_known(b, s3c, new);
 }
 
 /// The connection just accepted.
@@ -282,21 +294,21 @@ pub proof fn lemma_accept_known(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     let (k, c, s1, s2) = choose|k: Seq<Option<quic::aead::SpecKeyPair>>, c: quic::api_spec::conn_view::SpecConn, s1: SpecQuicServer,
         s2: SpecQuicServer| #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
     reveal(accept_mid_kp);
-    assert(why_known(s1)) by {
+    assert(why_so(false, s1)) by {
         reveal(born_logged);
         reveal(closed_told);
-        reveal(why_known);
+        reveal(why_so);
     }
-    lemma_tls_known(s1, s2);
+    lemma_tls_known(false, s1, s2);
     lemma_settle_aside(s2, q, ev);
-    lemma_aside_known(s2, q);
+    lemma_aside_known(false, s2, q);
     lemma_accept_ends(d, path, now, r, tp, q, ev, k, c, s1, s2);
 }
 
 /// Every other call, once it is known to close for no transport error but the AEAD's.
-proof fn lemma_call_known(old: SpecQuicServer, new: SpecQuicServer)
+proof fn lemma_call_known(b: bool, old: SpecQuicServer, new: SpecQuicServer)
     requires
-        why_known(old),
+        why_so(b, old),
         conn_why_kept(old.h3s.conn, new.h3s.conn),
         log_grown(old.v_conn_spec().v_out_log(), new.v_conn_spec().v_out_log()),
         new.log == old.log,
@@ -304,62 +316,62 @@ proof fn lemma_call_known(old: SpecQuicServer, new: SpecQuicServer)
         old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> closing_with(new.h3s.conn, false, AEAD_LIMIT_REACHED)
             || exists|c: u64| #[trigger] closing_with(new.h3s.conn, true, c),
     ensures
-        why_known(new),
+        why_so(b, new),
         new.log == old.log,
         new.tls == old.tls,
 {
     assert(aside_told(old, new)) by {
         reveal(aside_told);
     }
-    lemma_aside_known(old, new);
+    lemma_aside_known(b, old, new);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_timeout_known(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+proof fn lemma_timeout_known(b: bool, old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
-        why_known(old),
+        why_so(b, old),
         timeout_step(old, now, rand, new, ev),
     ensures
-        why_known(new),
+        why_so(b, new),
         new.log == old.log,
         new.tls == old.tls,
 {
     lemma_issues_timeout(old, now, rand, new, ev);
     lemma_timeout_why(old, now, rand, new, ev);
     reveal(timeout_step);
-    lemma_call_known(old, new);
+    lemma_call_known(b, old, new);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_reset_known(old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+proof fn lemma_reset_known(b: bool, old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
-        why_known(old),
+        why_so(b, old),
         qs_reset_step(old, d, now, new, ev),
     ensures
-        why_known(new),
+        why_so(b, new),
         new.log == old.log,
         new.tls == old.tls,
 {
     lemma_issues_reset(old, d, now, new, ev);
     lemma_reset_why(old, d, now, new, ev);
     reveal(qs_reset_step);
-    lemma_call_known(old, new);
+    lemma_call_known(b, old, new);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_transmit_known(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+proof fn lemma_transmit_known(b: bool, old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
-        why_known(old),
+        why_so(b, old),
         transmit_step(old, now, new, p, o),
     ensures
-        why_known(new),
+        why_so(b, new),
         new.log == old.log,
         new.tls == old.tls,
 {
     lemma_issues_transmit(old, now, new, p, o);
     lemma_transmit_why(old, now, new, p, o);
     crate::keys_run::lemma_tx_log(old, now, new, p, o);
-    lemma_call_known(old, new);
+    lemma_call_known(b, old, new);
 }
 
 /// The calls that receive nothing and wait for nothing.
@@ -375,12 +387,12 @@ pub open spec fn app_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_app_known(old: SpecQuicServer, new: SpecQuicServer)
+proof fn lemma_app_known(b: bool, old: SpecQuicServer, new: SpecQuicServer)
     requires
-        why_known(old),
+        why_so(b, old),
         app_call(old, new),
     ensures
-        why_known(new),
+        why_so(b, new),
         new.log == old.log,
         new.tls == old.tls,
 {
@@ -413,7 +425,7 @@ proof fn lemma_app_known(old: SpecQuicServer, new: SpecQuicServer)
         lemma_issues_body(old, id, data, fin, new, e, x);
         reveal(send_body_step);
     }
-    lemma_call_known(old, new);
+    lemma_call_known(b, old, new);
 }
 
 /// `new` is `old` after one call.
@@ -464,7 +476,12 @@ pub proof fn lemma_known_step(old: SpecQuicServer, new: SpecQuicServer)
         why_told(new),
         conn_why_kept(old.h3s.conn, new.h3s.conn),
         log_ext(old.log, new.log),
+        reasoned(old) ==> reasoned(new),
 {
+    let b = reasoned(old);
+    assert(why_so(b, old)) by {
+        reveal(why_so);
+    }
     lemma_close_kept(old, new);
     assert(old.log == new.log ==> log_ext(old.log, new.log)) by {
         reveal(log_ext);
@@ -472,27 +489,63 @@ pub proof fn lemma_known_step(old: SpecQuicServer, new: SpecQuicServer)
     if exists|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, now, r, new, ev) {
         let (d, path, now, r, ev) = choose|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
             receive_step(old, d, path, now, r, new, ev);
-        lemma_receive_known(old, d, path, now, r, new, ev);
+        lemma_receive_known(b, old, d, path, now, r, new, ev);
         lemma_issues_receive(old, d, path, now, r, new, ev);
         lemma_receive_ext(old, d, path, now, r, new, ev);
     } else if exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) {
         let (now, rand, ev) = choose|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev);
-        lemma_timeout_known(old, now, rand, new, ev);
+        lemma_timeout_known(b, old, now, rand, new, ev);
     } else if exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, now, r, new, ev, p) {
         let (now, r, ev, p) = choose|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
             pump_step(old, now, r, new, ev, p);
-        lemma_pump_known(old, now, r, new, ev, p);
+        lemma_pump_known(b, old, now, r, new, ev, p);
         lemma_pump_ext(old, now, r, new, ev, p);
     } else if exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) {
         let (d, now, ev) = choose|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev);
-        lemma_reset_known(old, d, now, new, ev);
+        lemma_reset_known(b, old, d, now, new, ev);
     } else if exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) {
         let (now, p, o) = choose|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o);
-        lemma_transmit_known(old, now, new, p, o);
+        lemma_transmit_known(b, old, now, new, p, o);
     } else {
-        lemma_app_known(old, new);
+        lemma_app_known(b, old, new);
     }
     lemma_ends_kept(old, new);
+    reveal(why_so);
+}
+
+/// A datagram with a CONNECTION_CLOSE comes of a connection that has ended for a reason its record gives.
+#[verifier::spinoff_prover]
+pub proof fn lemma_close_reasoned(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        why_told(old),
+        transmit_step(old, now, new, p, o),
+        p is Some,
+        !quic::conn::no_close(new.h3s.conn.v_out_log().last()),
+    ensures
+        reasoned(new),
+{
+    assert(one_call(old, new));
+    lemma_known_step(old, new);
+    if !reasoned(old) {
+        reveal(transmit_step);
+        let i = qs_updated(old, now, p is Some);
+        let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+        reveal(qs_tx_kp);
+        let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some <==> dg is Some) && (
+        dg matches Some(x) ==> p == Some(x.path));
+        reveal(h3s_step_transmit);
+        let d = dg->0;
+        let (c, n) = (m.h3s.conn, new.h3s.conn);
+        assert(n.v_out_log().last() == d);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(c, n, d);
+        assert(!(c.v_phase_spec() is Open));
+        assert(c.v_phase_spec() is Closing);
+        // `old` is Open, or it would be Closing, and `reasoned`
+        assert(old.h3s.conn.v_phase_spec() is Open) by {
+            reveal(why_so);
+        }
+        assert(conn_close_kept(c, n));
+    }
 }
 
 } // verus!
