@@ -131,6 +131,47 @@ proof fn lemma_shut_push(s: Seq<Seq<SpecOutPacket>>, a: SpecConn, b: SpecConn, d
     }
 }
 
+/// The step opened: the state `m` that the poll starts from, and the datagram polled.
+#[verifier::spinoff_prover]
+proof fn lemma_step_opened(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (z: (SpecQuicServer, Option<SpecOutDatagram>))
+    requires
+        transmit_step(old, now, new, r, out),
+    ensures
+        h3s_step_transmit(z.0.h3s, new.h3s, now, z.1),
+        r is Some <==> z.1 is Some,
+        z.0.h3s.conn.v_out_log() == old.h3s.conn.v_out_log(),
+        z.0.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, r is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, r, out);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some) && (
+    dg matches Some(x) ==> r == Some(x.path));
+    (m, dg)
+}
+
+/// The poll from `m`: the datagram is logged, and is `one_sent`.
+#[verifier::spinoff_prover]
+proof fn lemma_polled_out(m: SpecQuicServer, now: u64, new: SpecQuicServer, dg: Option<SpecOutDatagram>)
+    requires
+        h3s_step_transmit(m.h3s, new.h3s, now, dg),
+    ensures
+        dg is None ==> new.h3s.conn.v_out_log() == m.h3s.conn.v_out_log(),
+        dg matches Some(d) ==> new.h3s.conn.v_out_log() == m.h3s.conn.v_out_log().push(d) && one_sent(m.h3s.conn, new.h3s.conn, d),
+{
+    reveal(h3s_step_transmit);
+    let (c, n) = (m.h3s.conn, new.h3s.conn);
+    if let Some(d) = dg {
+        lemma_unfold_v_transmit_ok(c, n, d);
+        if !(c.v_phase_spec() is Open) {
+            assert(c.v_phase_spec() is Closing);
+            assert(close_carries(c, d));
+            assert(conn_close_kept(c, n));
+        }
+    }
+}
+
 /// One `transmit`.
 #[verifier::spinoff_prover]
 proof fn lemma_one_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (d: SpecOutDatagram)
@@ -141,25 +182,11 @@ proof fn lemma_one_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: O
         r is None ==> sent_log(new) == sent_log(old),
         r is Some ==> sent_log(new) == sent_log(old).push(d.packets) && one_sent(old.v_conn_spec(), new.v_conn_spec(), d),
 {
-    quictls::closing::lemma_close_kept(old, new);
-    reveal(transmit_step);
-    let i = qs_updated(old, now, r is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, r, out);
-    reveal(qs_tx_kp);
-    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some) && (
-    dg matches Some(x) ==> r == Some(x.path));
-    reveal(h3s_step_transmit);
-    let (c, n) = (m.h3s.conn, new.h3s.conn);
-    assert(c.v_out_log() == old.h3s.conn.v_out_log());
-    if dg is Some {
-        let d = dg->0;
-        lemma_unfold_v_transmit_ok(c, n, d);
+    assert(conn_close_kept(old.v_conn_spec(), new.v_conn_spec())) by { quictls::closing::lemma_close_kept(old, new); }
+    let (m, dg) = lemma_step_opened(old, now, new, r, out);
+    lemma_polled_out(m, now, new, dg);
+    if let Some(d) = dg {
         assert(sent_log(new) =~= sent_log(old).push(d.packets));
-        if !(c.v_phase_spec() is Open) {
-            assert(c.v_phase_spec() is Closing);
-            assert(close_carries(c, d));
-            assert(conn_close_kept(c, n));
-        }
         d
     } else {
         arbitrary()
