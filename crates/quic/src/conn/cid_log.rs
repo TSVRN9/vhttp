@@ -827,19 +827,6 @@ impl Connection {
         c0.lemma_rx_ok();
     }
 
-    /// `conn_ids_left` from the fields.
-    pub(super) proof fn lemma_left_fields(c0: Connection, c1: Connection)
-        requires
-            c0.wf(),
-            c1.wf(),
-            c1.issued_g == c0.issued_g,
-            Connection::ids_left(c0, c1),
-        ensures
-            conn_ids_left(c0.view_spec(), c1.view_spec()),
-    {
-        c0.lemma_rx_ok();
-    }
-
     /// `wf` of both records of connection IDs and of the CRYPTO streams, over the view.
     pub proof fn lemma_rx_ok(&self)
         requires
