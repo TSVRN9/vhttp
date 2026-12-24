@@ -61,3 +61,8 @@ wait that could block began with no acknowledgement due at the server's clock (`
 
 - recov: `Acked`, `Lost`, `Counted`, `Pto` acts of the lives, and that `rtt`, `cc`, `pto_at`, `lost_at` of them are the connection's.
 - quictls: `ran_ok` ensured (C2). quicens2: `idle_at` and `end_at` as `v_idle_term` and `lc.deadline_spec`.
+
+## Next
+
+- Row `close-unkeyed`: no packet built for a level without keys, and a bound on the 1-RTT closes under one key (asked by cl-tlsens2).
+  Not begun: it changes what a close is built of, which is work of its own.
