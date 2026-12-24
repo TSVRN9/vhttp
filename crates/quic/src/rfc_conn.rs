@@ -997,7 +997,7 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
             }
         }
         let new2 = SpecConn { rx_log: l, ..new };
-        lemma_log_unread(new, new2, path);
+        lemma_log_unread(new, new2, path, len);
         assert(packets_from(v0, path, len, ps, n, v, new2, err)) by {
             crate::conn::lemma_pns_chain(new2, new, v);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(new2, new);
@@ -1009,7 +1009,7 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
         assert(marks_from(v0, path, len, ps, n, v, new2, err, took));
         l
     } else {
-        lemma_log_unread(new, SpecConn { rx_log: old.rx_log, ..new }, path);
+        lemma_log_unread(new, SpecConn { rx_log: old.rx_log, ..new }, path, len);
         lemma_marked_tail(path, t0, sent, ps, took, 0);
         assert(old.rx_log + marked_pkts(path, t0, sent, ps, took.take(0)) =~= old.rx_log);
         old.rx_log
@@ -1075,21 +1075,20 @@ pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
 }
 
 /// Nothing the frames are judged by reads the log.
-proof fn lemma_log_unread(v: SpecConn, v2: SpecConn, path: PathId)
+proof fn lemma_log_unread(v: SpecConn, v2: SpecConn, path: PathId, len: usize)
     requires
         v2 == (SpecConn { rx_log: v2.rx_log, ..v }),
     ensures
         v2.v_phase_spec() == v.v_phase_spec(),
         v2.v_close_spec() == v.v_close_spec(),
-        v2.v_has_path(path) == v.v_has_path(path),
+        crate::conn::gate_kept(v, v2, path, len),
         rxq_of(v2) == rxq_of(v),
 {
     unfold::lemma_unfold_v_phase_spec(v);
     unfold::lemma_unfold_v_phase_spec(v2);
     unfold::lemma_unfold_v_close_spec(v);
     unfold::lemma_unfold_v_close_spec(v2);
-    unfold::lemma_unfold_v_has_path(v, path);
-    unfold::lemma_unfold_v_has_path(v2, path);
+    crate::conn::lemma_gate_kept(v, v2, path, len);
 }
 
 /// What a datagram's packets did, by the RFCs: `new.rx_log` is `old`'s and more, none of the new frames broke a MUST;

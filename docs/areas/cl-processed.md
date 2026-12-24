@@ -17,8 +17,23 @@ life with a packet its connection took or closed for. All of it is ghost: no pro
   of the run that `on_datagram` ensures, not of the code's variables. `gate_follows` (cl-closejoin's landing) stays beside it: what the gate says of the next packet of a
   long-header datagram, where `gate_moves` gives the state it is read from, for every kind.
 - **One `took` for the marks, what they did and the log** (`conn_took_logged` stands inside the same `exists|took|`): with an `exists` of its own, the log could be of
-  other packets than those that moved the connection. The states between packets are bound too: from `conn_counted` of the old connection, by `packet_runs`, to the new one
-  (docs/rca/2026-12-23-free-witness-closes.md).
+  other packets than those that moved the connection. The states between packets are bound at both ends: `conn_counted` leaves the old connection's record of numbers, path table and gate verdicts, `packet_runs`
+  moves them, and an open connection keeps what the last packet left (`gate_kept`). A path not known may be turned away only when the table has no room for it (`no_room`).
+  The last three came with the landing (docs/rca/2026-12-23-free-witness-closes.md, 4 to 6; `lemma_datagram_no_room_rejects`, `lemma_datagram_moves_record_rejects`).
+- **What the gate may drop, and the sentence that allows it** (`v_gate_spec`):
+
+  | Conjunct | RFC |
+  |---|---|
+  | an Initial's datagram has 1200 bytes | 9000 §14.1 "MUST discard an Initial packet" |
+  | the space's keys are not discarded | 9001 §4.9.1, §4.9.2 |
+  | Initial and Handshake: from the handshake's address | 9000 §21.2 "endpoints can discard packets that are received on a different network path" |
+  | an Initial has the client's first Source Connection ID | 9000 §7.2 "MUST be discarded" |
+  | its Destination Connection ID is an active one of ours, or for an Initial the original one | 9000 §5.2 "inconsistent with the state of that connection", §5.1.1 |
+  | 1-RTT: the handshake is complete | 9001 §5.7 |
+  | its number was not received, nor lies below what the record keeps | 9000 §12.3 "MUST discard a newly unprotected packet unless it is certain" |
+  | there is room to answer its PATH_CHALLENGEs | 9000 §21.9 "or by dropping packets" |
+  | the ID is that of the datagram's first packet | 9000 §12.2 "SHOULD ignore any subsequent packets" |
+  | the record is not full of ranges with its lowest unacknowledged | none: row `gate-acks-full` |
 - **Marks in both directions.** A packet the gate passes and the log leaves out is refused, and so is one it drops and the log has
   (`lemma_datagram_hides_packet_rejects`, `lemma_datagram_hides_second_rejects`, `lemma_datagram_invents_packet_rejects`).
 - **The first entry carries its kind and ID, not its offset**: that it is a packet of the datagram, and opens there, `acts_ok` has of every entry.
@@ -32,4 +47,7 @@ life with a packet its connection took or closed for. All of it is ghost: no pro
   the connection, is one the gate refused, so a clause of the account can name which conjunct of `gate_spec` it failed (RFC 9000 §5.2, §12.2, §13.1).
   Until then a packet dropped as a duplicate (`is_duplicate_spec`) is in no log, and nothing over the run says that it was one (rows E4 and D2 of docs/master-theorem.md):
   the clause must read the space's record at the drop, and say of an entry left out that its number was received before, or lies below what the record still holds.
+- **Rows `gate-acks-full` and `gate-walk-ends`** (docs/carryovers.tsv): a drop no RFC sentence allows, and what the walk over a datagram's packets leaves unsaid.
+- **Between datagrams the record of received numbers is free**: `conn_step_poll_transmit` says nothing of it, so over the run the duplicate conjunct reads a record that
+  is not yet tied to the packets received (piece 4).
 - Not done here because each is about as much work again as pieces 1 and 2: three crates' contracts for 3, and a new entry kind in the log for 4.
