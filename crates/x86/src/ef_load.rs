@@ -114,6 +114,21 @@ proof fn lemma_le_rd(m: Map<u64, u8>, a: u64, off: nat, k: nat, w: u64, i: int)
     assert(a + off + i == a + (off + i));
 }
 
+/// Bytes without provenance are those of the number.
+proof fn lemma_bare_bytes(v: Vw, bs: Seq<AB>, ph: nat, off: nat, k: nat, w: u64, f: spec_fn(int) -> u8)
+    requires off + k <= bs.len(), bytes_rep(v.kn, v.mem, v.l, bs, ph, f), forall|i: int| 0 <= i < bs.len() ==> !has_prov(#[trigger] bs[i]), forall|i: int| 0 <= i < k ==> #[trigger] byte_of(w, i) == f(off + i),
+    ensures forall|i: int| 0 <= i < k ==> #[trigger] bs.subrange(off as int, (off + k) as int)[i] is Un || bs.subrange(off as int, (off + k) as int)[i] == AB::By(byte_of(w, i), None),
+{
+    hide(ptr_rep);
+    hide(byte_of);
+    let u = bs.subrange(off as int, (off + k) as int);
+    assert forall|i: int| 0 <= i < k implies #[trigger] u[i] is Un || u[i] == AB::By(byte_of(w, i), None) by {
+        assert(byte_rep(v.kn, v.mem, v.l, bs, ph, off + i, f));
+        assert(!has_prov(bs[off + i]));
+        assert(byte_of(w, i) == f(off + i));
+    }
+}
+
 /// The `k` bytes from `off` on are the term `t`.
 proof fn lemma_chunk(v: Vw, ns: Seq<Node>, q: Rho, log: Seq<Wr>, x: usize, bs: Seq<AB>, ph: nat, plain: bool, off: nat, k: nat, t: usize)
     requires
@@ -130,11 +145,8 @@ proof fn lemma_chunk(v: Vw, ns: Seq<Node>, q: Rho, log: Seq<Wr>, x: usize, bs: S
     let (f, g) = (mem_rd(m, a as int), |i: int| byte_of(w, i));
     assert forall|i: int| 0 <= i < k implies #[trigger] g(i) == f(off + i) by { lemma_le_rd(m, a, off, k, w, i); }
     if plain {
-        assert forall|i: int| 0 <= i < k implies #[trigger] u[i] is Un || u[i] == AB::By(byte_of(w, i), None) by {
-            assert(byte_rep(v.kn, v.mem, v.l, bs, ph, off + i, f));
-            assert(!has_prov(bs[off + i]));
-            assert(g(i) == f(off + i));
-        }
+        assert forall|i: int| 0 <= i < k implies #[trigger] byte_of(w, i) == f(off + i) by { assert(g(i) == f(off + i)); }
+        lemma_bare_bytes(v, bs, ph, off, k, w, f);
     } else {
         lemma_part(v.kn, v.mem, v.l, bs, ph, off as int, k as int, f, g);
         lemma_phase(v.kn, v.mem, v.l, u, (ph + off) as nat, 0, g);

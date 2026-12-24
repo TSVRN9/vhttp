@@ -399,7 +399,7 @@ fn out_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m:
     ok
 }
 
-/// No valuation satisfies the facts: one of them, from the `k`th on, is not what those before it decide.
+/// No valuation satisfies the facts: one of them, from the `k`th on, is not what those before it decide, or their intervals leave nothing.
 fn none_x(a: &mut Arena, facts: &Vec<Fact>, k: usize) -> (r: bool)
     requires old(a).wf(), facts_in(old(a).ns@, facts@),
     ensures final(a).wf(), final(a).ns@ == old(a).ns@, r ==> forall|q: Rho| !#[trigger] facts_ok(old(a).ns@, q, facts@),
@@ -442,7 +442,7 @@ fn none_x(a: &mut Arena, facts: &Vec<Fact>, k: usize) -> (r: bool)
         pre.push(x);
         i += 1;
     }
-    false
+    k < facts.len() && crate::ef_iv::refute(a, facts, 40)
 }
 
 fn at_stop(ps: &Vec<u64>, p: u64) -> (r: bool)
