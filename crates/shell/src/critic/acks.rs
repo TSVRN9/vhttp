@@ -59,7 +59,7 @@ pub proof fn lemma_every_number_kept_rejects(a: Seq<Act>, k: PacketKind, pn: u64
 }
 
 /// A full record whose lowest run is acknowledged is no reason to drop: a packet passed over with every ack-eliciting one opened
-/// before it acknowledged, and its number not below what is kept, is owed (row gate-acks-full).
+/// before it acknowledged, and its number not below what is kept, is owed.
 pub proof fn lemma_acked_record_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
     requires
         tries_gen(h, cfg, l, a, p.kind, gen),

@@ -19,13 +19,13 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `moves` | E6 | **open** | below |
 | `received_ok` | E4 | **open** | below |
 | `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md) |
+| `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
 
-Nine are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Ten are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
-- **D3** (`sent_allowed`, after a close only the close): the run says it from the view on that the connection had ended (`sends_close`); the acts know of a close by its frame. Needs of quic, in
-  `conn_step_poll_transmit`: a datagram polled from an Open connection has no CONNECTION_CLOSE frame. P3 (`only_close`) speaks of Closing alone. With it, `closed_by_us(acts) is Some` gives a connection that ended.
+- **D3**, what is left of it in `sent_allowed`: after the client's close, no close of ours that was not out before (`closed_by_them ==> closed_by_us is None`). `close_last` has the rest.
 - **D1, D2** (`close_ok`, `ending`): `closes_said` and `frame_must` are over the connection's log. Needs that log's packets as the acts' (`acts_heard` has it), and
   for the reasons that are not frames (HTTP/3, TLS) the folds `h3_seen` and `tls` of the acts as the connection's state: quictls proves `ran_ok` and does not ensure it (row C2).
 - **B2** (`wire`): a `Sent` act has no generations yet (`gens` is empty, `cl-exact`), and `wire` of it is false until it has. Needs of quictls: `transmit_step` to name the generation each packet was
@@ -43,4 +43,4 @@ Nine are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is
 - **The end of a connection has a place in the history** (`Act::Gone { at }`). A slot freed by a turn's timer is gone for the datagram of the same turn; with only clock reads to go by, `master.rs`
   called it alive and refused the lawful Stateless Reset (docs/rca/2026-12-24-state-gone-in-turn.md).
 - **`unissued` (theorem.rs) says more**: no connection there drew the ID, not only that none issued it. The run then gives what the acts need: what a life gave is among its connection's draws.
-- **D and E stop here.** D3 needs a clause of quic first; the others need HTTP/3's and TLS's state read off the acts, an induction over the log of its own, like `heard_fold.rs`. quic and quictls are another session's.
+- **D and E stop here.** They need HTTP/3's and TLS's state read off the acts, an induction over the log of its own, like `heard_fold.rs`. quic and quictls are another session's.
