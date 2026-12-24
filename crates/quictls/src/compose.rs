@@ -90,6 +90,7 @@ pub proof fn lemma_transmit_composes(
         qs_tx_kp(m, now, new, r, out),
         h3s_held_ok(new.h3s),
         quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec()),
+        v_tls_sent(new),
     ensures
         transmit_step(old, now, new, r, out),
 {

@@ -693,6 +693,21 @@ pub open spec fn params_told(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
             h, cfg, l, l.acts[i]->Sent_ps[k].scid)
 }
 
+/// C3: every CRYPTO frame sent is, at its offset, a piece of the messages TLS had answered with at its packet's level. `act_ok` asks
+/// it of each, so a life that is `life_ok` has it (`critic::spoken`).
+pub open spec fn crypto_said(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> speaks_tls(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+pub open spec fn speaks_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    x matches Act::Sent { ps, .. } ==> forall|k: int, j: int|
+        0 <= k < ps.len() && 0 <= j < ps[k].frames.len() ==> crypto_piece(tls(h, cfg, l, a).1, ps[k].kind, #[trigger] ps[k].frames[j])
+}
+
+pub open spec fn crypto_piece(ev: Seq<tls::flight::SpecTlsEvent>, k: PacketKind, f: SpecFrame) -> bool {
+    f matches SpecFrame::Crypto { offset, data } ==> is_piece(data, tls_messages(ev, level_of(k)), offset)
+}
+
 /// Every datagram sent has its cause.
 pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
@@ -703,7 +718,7 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && reads_heard(h, ls[j])
-        && replies_owed(h, cfg, ls[j])
+        && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j])
         // the server's own configuration names no connection (`UnitsApi::lemma_wf`)
         && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))
     &&& owned_once(ls)

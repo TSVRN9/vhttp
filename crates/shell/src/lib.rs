@@ -63,6 +63,7 @@ pub mod h3_told;
 pub mod h3_run;
 pub mod owed;
 pub mod sourced;
+pub mod spoken;
 pub mod draws;
 pub mod recovered;
 pub mod ran;

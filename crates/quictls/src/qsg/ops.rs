@@ -562,6 +562,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             assert(h3s_held_ok(self.view().h3s));
             lemma_inv_pn(self.view().h3s.conn);
+            assert(v_tls_sent(self.view())) by { self.lemma_wf(); }
             lemma_close_then_update(v0, m0, now, r is Some);
             lemma_transmit_composes(v0, now, with_kp(m0, qs_updated(v0, now, r is Some)), self.view(), r, out@);
         }

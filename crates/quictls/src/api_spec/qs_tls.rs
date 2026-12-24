@@ -19,6 +19,9 @@ use quic::reassembly::{frames_grown, lemma_carries_next, rfc_carries, rfc_prefix
 use tls::config::SpecCertChain;
 use tls::api_spec::SpecTls;
 use tls::flight::{Level, SpecTlsEvent};
+#[cfg(verus_keep_ghost)]
+use tls::rfc8446::{wire_events, wire_rx};
+use tls::rfc8446::SpecHsWire;
 use tls::server::*;
 use tls::whole::*;
 
@@ -122,6 +125,62 @@ pub open spec fn fold_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
 pub open spec fn ran_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
     &&& exists|r: TlsRun| #[trigger] ran_by(log, t, r)
     &&& fold_ok(log, t)
+    &&& record_ok(answers(log), t)
+}
+
+/// TLS's record of what it sent is the messages it answered with, at each level (`v_tls_sent` ties the CRYPTO frames to the record),
+/// and it holds an alert only if a call was refused.
+pub open spec fn record_ok(evs: Seq<SpecTlsEvent>, t: SpecTls) -> bool {
+    &&& t.wire.tx_i == tls_sent(evs, PacketKind::Initial)
+    &&& t.wire.tx_h == tls_sent(evs, PacketKind::Handshake)
+    &&& t.wire.out is Alert ==> t.hs.phase is Failed
+}
+
+/// The record grows by the messages of the events answered.
+proof fn lemma_wire_sent(w: SpecHsWire, evs: Seq<SpecTlsEvent>)
+    ensures
+        wire_events(w, evs).tx_i == w.tx_i + tls_sent(evs, PacketKind::Initial),
+        wire_events(w, evs).tx_h == w.tx_h + tls_sent(evs, PacketKind::Handshake),
+        wire_events(w, evs).out is Alert ==> w.out is Alert,
+    decreases evs.len(),
+{
+    if evs.len() == 0 {
+        assert(w.tx_i + tls_sent(evs, PacketKind::Initial) =~= w.tx_i);
+        assert(w.tx_h + tls_sent(evs, PacketKind::Handshake) =~= w.tx_h);
+    } else {
+        let v = wire_events(w, evs.drop_last());
+        lemma_wire_sent(w, evs.drop_last());
+        assert(wire_events(w, evs).tx_i =~= w.tx_i + tls_sent(evs, PacketKind::Initial));
+        assert(wire_events(w, evs).tx_h =~= w.tx_h + tls_sent(evs, PacketKind::Handshake));
+    }
+}
+
+/// `record_ok` over a call.
+#[verifier::spinoff_prover]
+proof fn lemma_record_fed(evs: Seq<SpecTlsEvent>, t: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        record_ok(evs, t),
+    ensures
+        record_ok(evs + (match spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand).1 {
+            Ok(e) => e,
+            Err(_) => Seq::empty(),
+        }), tls::api_spec::tls_next(t, l, data, rand)),
+{
+    hide(spec_drain);
+    hide(spec_step);
+    let (n, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
+    match res {
+        Ok(e) => {
+            lemma_ok_not_failed(t.cfg, t.tp, t.hs, l, data, rand);
+            lemma_wire_sent(wire_rx(t.wire, l, data, rand), e);
+            lemma_sent_cat(evs, e, PacketKind::Initial);
+            lemma_sent_cat(evs, e, PacketKind::Handshake);
+        },
+        Err(_) => {
+            lemma_refused_failed(t, l, data, rand);
+            assert(evs + Seq::<SpecTlsEvent>::empty() =~= evs);
+        },
+    }
 }
 
 /// The bytes TLS was given are the client's CRYPTO streams, from their first byte: at their offsets in the CRYPTO frames that
@@ -394,6 +453,7 @@ pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, 
     assert(log.take(log.len() as int) =~= log);
     reveal(ran_ok);
     lemma_fold_fed(log, t, l, cur, data, rand);
+    lemma_record_fed(answers(log), t, l, data, rand);
     let r = choose|r: TlsRun| #[trigger] ran_by(log, t, r);
     match res {
         Ok(evs) => {
@@ -753,6 +813,7 @@ pub proof fn lemma_told_start(v: SpecQuicServer)
     requires
         v.log == Seq::<TlsCall>::empty(),
         v.tls.hs == hs_start(),
+        v.tls.wire == tls::rfc8446::wire_start(),
         v.fed_i == 0,
         v.fed_h == 0,
         v.h3s.conn.v_crypto_written_spec(PacketKind::Initial) == Seq::<u8>::empty(),
@@ -779,6 +840,7 @@ pub proof fn lemma_told_start(v: SpecQuicServer)
 pub proof fn lemma_ran_start(t: SpecTls)
     requires
         t.hs == hs_start(),
+        t.wire == tls::rfc8446::wire_start(),
     ensures
         ran_ok(Seq::empty(), t),
 {

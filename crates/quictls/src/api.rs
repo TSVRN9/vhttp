@@ -722,6 +722,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         h3s_silent(c2),
         // `conn_inv(c2)`'s conjunct.
         quic::api_spec::p4d_pipe::pn_inv(c2),
+        quic::api_spec::crypto_log::log_crypto(c2.v_out_log(), tls_out_of(t.wire, c2.v_tls_out().key)),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         transmit_step(r.0, now, r.1, None, Seq::empty()),
@@ -1155,6 +1156,7 @@ pub proof fn sat_QuicServerApi(
         conn_step_poll_transmit(c, cp, now, None),
         v_crypto_held_ok(cp),
         quic::api_spec::p4d_pipe::pn_inv(cp),
+        quic::api_spec::crypto_log::log_crypto(cp.v_out_log(), tls_out_of(t.wire, cp.v_tls_out().key)),
         sat_tls_ok(cp, t),
         h3s_silent(cp),
         conn_step_on_timeout(c, ct, now, rnd.conn),

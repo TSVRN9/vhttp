@@ -562,7 +562,7 @@ proof fn lemma_new_reply(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
 
 /// A transmit unit's acts are its datagrams.
 #[verifier::spinoff_prover]
-proof fn lemma_sends_calm(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World)
+pub proof fn lemma_sends_calm(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World)
     requires
         w.who.contains_key(c),
         0 <= w.who[c] < w.ls.len(),
