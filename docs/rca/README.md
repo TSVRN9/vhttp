@@ -131,3 +131,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-first-id-given-up-early.md`: a connection that closed during the handshake gave up the client's first ID with its Initial keys, so a second connection could begin under it; the ID now goes at the first Handshake packet (C6).
 - `2026-12-24-full-record-drop-refused.md`: the master theorem refused a lawful drop while a full record waits for its lowest run's ACK; `passed_over` now names it by its reason (C6).
 - `2026-12-24-logged-not-sent.md`: quic logs a Handshake close for which there are no keys yet, and quictls sends the datagram without it: the log has a packet that was never sent (open; quic).
+- `2026-12-24-amp-count-refused.md`: the master theorem's amplification clause left out datagrams that the connection counts, so it refused a lawful server; it now counts all that are attributed to the connection (C12).
