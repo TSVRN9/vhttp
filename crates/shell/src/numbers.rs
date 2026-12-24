@@ -279,6 +279,29 @@ pub proof fn lemma_unit_silent(old: SpecServer, u: Unit, new: SpecServer, w: Wor
     }
 }
 
+/// The same with what HTTP/3 read and answered.
+#[verifier::spinoff_prover]
+pub proof fn lemma_acts_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        !(u is Transmit),
+    ensures
+        none_sent(w.ls, acts_next(old, u, new, w).ls),
+{
+    lemma_unit_silent(old, u, new, w);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    let (m, w2) = (moved_next(old, u, new, w), acts_next(old, u, new, w));
+    assert forall|j: int| 0 <= j < w2.ls.len() implies sents((#[trigger] w2.ls[j]).acts) == if j < w.ls.len() {
+        sents(w.ls[j].acts)
+    } else {
+        Seq::<Seq<SpecOutPacket>>::empty()
+    } by {
+        crate::h3_told::lemma_said_sents(m.ls[j], w2.ls[j]);
+        assert(sents(m.ls[j].acts) == sents(w2.ls[j].acts));
+    }
+}
+
 /// After a transmit, what the connection of its slot has logged rises.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_rises(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
@@ -354,12 +377,7 @@ pub proof fn lemma_rise_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         if u is Transmit {
             lemma_transmit_rises(old, u, new, w);
         } else {
-            lemma_unit_silent(old, u, new, w);
-            crate::h3_told::lemma_moved(old, u, new, w);
-            let m = moved_next(old, u, new, w);
-            assert forall|j: int| 0 <= j < w2.ls.len() implies sents((#[trigger] w2.ls[j]).acts) == sents(m.ls[j].acts) by {
-                crate::h3_told::lemma_said_sents(m.ls[j], w2.ls[j]);
-            }
+            lemma_acts_silent(old, u, new, w);
             assert(all_rise(Seq::<Seq<SpecOutPacket>>::empty())) by {
                 reveal(all_rise);
             }

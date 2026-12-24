@@ -345,7 +345,7 @@ proof fn lemma_unit_issued(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
             }
         }
     } else {
-        lemma_unit_silent(old, u, new, r.0);
+        lemma_acts_silent(old, u, new, r.0);
         let w1 = acts_next(old, u, new, r.0);
         assert(w2.ls.len() == w1.ls.len() && forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).acts == w1.ls[j].acts) by {
             reveal(led_next);
@@ -378,7 +378,8 @@ proof fn lemma_slot_log(old: SpecServer, u: Unit, new: SpecServer, p: (int, int)
     assert(r.0.who.dom().contains(c));
     assert(w2.who.contains_key(c) && w2.who[c] == r.0.who[c]) by {
         reveal(led_next);
-        reveal(acts_next);
+        crate::h3_told::lemma_moved(old, u, new, r.0);
+        reveal(moved_next);
     }
     assert(new.slots.contains_key(c));
 }
