@@ -46,6 +46,36 @@ fn fit(a: &mut Arena, n: u8, x: usize) -> (r: usize)
     low(a, n, x)
 }
 
+/// Of the operands of a sum, a difference or a product only the low bytes count.
+fn low_sum(a: &mut Arena, n: u8, x: usize) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(x), n == 1 || n == 2 || n == 4,
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)), r is None ==> *final(a) == *old(a),
+        r matches Some(y) ==> grew(*old(a), *final(a), y) && forall|q: Rho| #[trigger] val(final(a).ns@, q, y) == val(old(a).ns@, q, x) as nat % bmod(n),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[x as int], x as int)); }
+    let (op, u, v) = match a.ns[x] { Node::Bin(op, u, v) => (op, u, v), _ => return None };
+    if !matches!(op, Op::Add | Op::Sub | Op::Mul) { return None; }
+    proof { lemma_node_bin(*a, x, op, u, v); }
+    let (s, t) = (crate::tv_simp::strip(a, n, u, 4), crate::tv_simp::strip(a, n, v, 4));
+    if s == u && t == v { return None; }
+    let y = bin(a, op, s, t, 8);
+    let ghost a1 = *a;
+    let r = fit(a, n, y);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, x) as nat % bmod(n) by {
+            crate::tv_lows::lemma_mod_arith(n, val(a0.ns@, q, u), val(a0.ns@, q, v), op);
+            crate::tv_lows::lemma_mod_arith(n, val(a0.ns@, q, s), val(a0.ns@, q, t), op);
+            assert(val(a0.ns@, q, s) as nat % bmod(n) == val(a0.ns@, q, u) as nat % bmod(n));
+            assert(val(a0.ns@, q, t) as nat % bmod(n) == val(a0.ns@, q, v) as nat % bmod(n));
+            assert(val(a1.ns@, q, y) == op_val(op, val(a0.ns@, q, s), val(a0.ns@, q, t)));
+        }
+    }
+    Some(r)
+}
+
 /// `low(n, x)`, over the operands of the bitwise operations.
 pub fn low_bits(a: &mut Arena, n: u8, x: usize, fuel: u8) -> (r: usize)
     requires old(a).wf(), old(a).has(x), n == 1 || n == 2 || n == 4,
@@ -98,6 +128,9 @@ pub fn low_bits(a: &mut Arena, n: u8, x: usize, fuel: u8) -> (r: usize)
                 }
             }
         }
+    }
+    if fuel > 0 {
+        if let Some(r) = low_sum(a, n, x) { return r; }
     }
     if n == 1 {
         if let Some(r) = crate::tv_rule_msk::low_mask(a, x) { return r; }

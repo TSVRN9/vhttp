@@ -330,6 +330,8 @@ fn simp2(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
         proof { lemma_memo_ext(a0, *a, facts@, c@); }
         return r;
     }
+    let t = crate::tv_was::told(a, facts, i);
+    if t != i { return simp1(a, facts, t, fuel - 1, c); }
     proof { assert(node_ok(a.ns@[i as int], i as int)); }
     match a.ns[i] {
         Node::Bin(op, x, y) => {
@@ -392,8 +394,6 @@ fn simp2(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
             r
         },
         Node::Load(n, x) => {
-            let t = crate::tv_was::told(a, facts, i);
-            if t != i { return t; }
             let u = simp1(a, facts, x, fuel - 1, c);
             let ghost a1 = *a;
             proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }

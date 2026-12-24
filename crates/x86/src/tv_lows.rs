@@ -7,7 +7,7 @@ use vstd::prelude::*;
 
 verus! {
 
-spec fn small(n: u8) -> bool { n == 1 || n == 2 || n == 4 }
+pub open spec fn small(n: u8) -> bool { n == 1 || n == 2 || n == 4 }
 
 pub proof fn lemma_mod_bits(n: u8, x: u64, y: u64)
     requires n == 1 || n == 2 || n == 4,
@@ -37,7 +37,7 @@ proof fn lemma_wrap_low(n: u8, t: int)
 }
 
 /// The low bytes of a sum, a difference and a product are those of the low bytes'.
-proof fn lemma_mod_arith(n: u8, x: u64, y: u64, op: Op)
+pub proof fn lemma_mod_arith(n: u8, x: u64, y: u64, op: Op)
     requires small(n), op is Add || op is Sub || op is Mul,
     ensures op_val(op, x, y) as nat % bmod(n) == op_val(op, (x as nat % bmod(n)) as u64, (y as nat % bmod(n)) as u64) as nat % bmod(n),
 {

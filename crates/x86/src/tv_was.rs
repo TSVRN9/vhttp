@@ -14,12 +14,12 @@ proof fn lemma_xor_zero(x: u64, y: u64)
     assert(x ^ y == 0u64 ==> x == y) by (bit_vector);
 }
 
-/// The term that the facts say the load `i` is, or `i`.
+/// The term that the facts say `i` is, or `i`: what a load is, and of two terms known to be equal the older one.
 pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
     requires a.wf(), a.has(i), facts_in(a.ns@, fs@),
     ensures a.has(r), forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, r) == val(a.ns@, q, i),
 {
-    if !matches!(a.ns[i], Node::Load(_, _)) { return i; }
+    if matches!(a.ns[i], Node::Const(_)) { return i; }
     let mut k: usize = 0;
     while k < fs.len()
         invariant a.wf(), a.has(i), facts_in(a.ns@, fs@), k <= fs@.len(),
@@ -39,6 +39,16 @@ pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
                     }
                     return y;
                 }
+            }
+        }
+        if fs[k].v == 1 {
+            if let Node::Bin(Op::Eq, x, y) = a.ns[t] {
+                proof {
+                    assert(node_ok(a.ns@[t as int], t as int));
+                    assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, y) == val(a.ns@, q, x) by { assert(val(a.ns@, q, fs@[k as int].t) == 1); }
+                }
+                if x == i && y < x { return y; }
+                if y == i && x < y { return x; }
             }
         }
         k += 1;

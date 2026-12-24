@@ -341,6 +341,7 @@ fn node(a: &x86::tv_term::Arena, fs: &[x86::tv_term::Fact], st: &x86::ef_state::
     for f in fs { eprintln!("  fact {} = {:#x}", term(a, f.t), f.v); }
     for (k, r) in m.g.iter().enumerate() { eprintln!("  r{k} {}", term(a, *r)); }
     for w in &m.log { eprintln!("  wrote {} [{}] {}", w.n, term(a, w.at), term(a, w.t)); }
+    for w in &st.log { eprintln!("  mir wrote {} [{}] {}", w.n, term(a, w.at), term(a, w.t)); }
     eprintln!("  frames {:?}", st.frs.iter().map(|x| (x.inst, x.bb)).collect::<Vec<_>>());
     if let Some(f) = st.frs.last() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Priv(o) = l { eprintln!("  local {k} {}", chunks(a, &st.obs[*o].cs)); } } }
 }

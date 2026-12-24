@@ -80,7 +80,7 @@ pub fn fits(h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
                     };
                     if ok { w.push(e); }
                 }
-                if let (true, true, CK::Int(t) | CK::Word(t)) = (w.is_empty(), std::env::var("SHOW").is_ok(), y.cs[i].k) { if true { eprintln!("  AWAY {} {}: {} in {:?}", c.st.frs[0].inst, h.st.frs[0].inst, show(&a, t, 9), [home].into_iter().map(|e| if let In::Reg(r, _) = e { show(&a, h.m.g[r], 9) } else { String::new() }).collect::<Vec<_>>()); } }
+                if let (true, true, CK::Int(t) | CK::Word(t)) = (!w.contains(&home), std::env::var("SHOW").is_ok(), y.cs[i].k) { if true { eprintln!("  AWAY {} {}: {} in {:?}", c.st.frs[0].inst, h.st.frs[0].inst, show(&a, t, 9), [home].into_iter().map(|e| if let In::Reg(r, _) = e { show(&a, h.m.g[r], 9) } else { String::new() }).collect::<Vec<_>>()); } }
                 if let CK::Int(t) | CK::Word(t) = y.cs[i].k { if let Some(k) = known(&a, fs, t) { w.push(In::Is(k)); } }
                 if matches!((x.cs[i].k, y.cs[i].k), (_, CK::Int(_) | CK::Un) | (CK::Word(_), CK::Word(_))) { w.push(In::Some); }
                 if x.cs[i].n != y.cs[i].n { return None; }
