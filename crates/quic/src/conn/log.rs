@@ -233,10 +233,10 @@ pub open spec fn cids_only(s: Seq<CidUpdate>) -> bool {
 /// releasing the buffer.
 pub const CID_UPDATES_CAP: usize = 2 + ISSUE_CAP_LIFETIME;
 
-/// What bounds `cid_updates`' length: the original DCID's `Add` and, while Initial keys live, its pending `Remove`
+/// What bounds `cid_updates`' length: the original DCID's `Add` and, while no Handshake packet was processed, its pending `Remove`
 /// (1, then 2 once it is pushed); an `Add` per sequence number issued.
-pub open spec fn cid_upd_room(live_i: bool, l: LocalCids) -> int {
-    (if live_i { 1int } else { 2int }) + l.next_seq_spec()
+pub open spec fn cid_upd_room(od_used: bool, l: LocalCids) -> int {
+    (if od_used { 1int } else { 2int }) + l.next_seq_spec()
 }
 
 /// Each queued CID is at most `MAX_CID_LEN` bytes (the original DCID; ours are 8), so a payload fits its allocation.

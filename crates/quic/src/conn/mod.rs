@@ -17,9 +17,9 @@
 //!   `used_tokens()` between polls (a retirement in `on_new_cid` shrinks the latter), so that is
 //!   an ensures of `poll_cid_updates` and not part of `wf`.
 //!
-//! Registration: every active local CID, and `odcid` while the Initial space is live, goes
+//! Registration: every active local CID, and `odcid` until a Handshake packet is processed, goes
 //! through `cid_updates`. Each `issue` pushes its `Add`, each retirement its `Remove`,
-//! `discard(Initial)` the `Remove(odcid)`, and a `Remove` is queued before its replacement `Add`.
+//! `record_packet` of the first Handshake packet the `Remove(odcid)`, and a `Remove` is queued before its replacement `Add`.
 //! So at every prefix of a poll a connection owns at most `ISSUE_CAP_ACTIVE` active CIDs plus
 //! `odcid`, `PER_CONN` table entries, and `apply(Add)` fails only on a key collision.
 use vstd::prelude::*;
@@ -1305,8 +1305,14 @@ impl Connection {
         parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None)
     }
 
+    /// The client's first Destination Connection ID is in use: no Handshake packet was processed, with which the Initial keys go
+    /// (RFC 9001 §4.9.1). However the connection ends, the ID stays its own until then.
+    pub(super) closed spec fn od_used(&self) -> bool {
+        self.recv_h.received_pns() == Set::<u64>::empty()
+    }
+
     closed spec fn wf_cidq(&self) -> bool {
-        &&& parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids, self.issued_g@, self.add_mark@, self.od_add@,
+        &&& parts::wf_cidq(self.cid_updates@, self.od_used(), self.local_cids, self.issued_g@, self.add_mark@, self.od_add@,
             self.routed_g@, self.dirty_g@, self.ids)
         // `poll_cid_updates`' RemoveTokens are within `cid_poll_bound` (CONN-IMPL): the registered tokens are the
         // last poll's `used_tokens`, at most `PEER_CID_CAP`.

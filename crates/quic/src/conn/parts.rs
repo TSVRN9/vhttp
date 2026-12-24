@@ -71,7 +71,7 @@ pub(crate) open spec fn wf_parts(
 #[verifier::opaque]
 pub(crate) open spec fn wf_cidq(
     cid_updates: Seq<CidUpdate>,
-    live_i: bool,
+    od_used: bool,
     local_cids: LocalCids,
     issued_g: Seq<Seq<u8>>,
     add_mark: nat,
@@ -80,9 +80,9 @@ pub(crate) open spec fn wf_cidq(
     dirty_g: nat,
     ids: HandshakeIds,
 ) -> bool {
-    &&& cid_updates.len() <= cid_upd_room(live_i, local_cids)
+    &&& cid_updates.len() <= cid_upd_room(od_used, local_cids)
     // N11: the log applied to the routed CIDs gives those in use (cid_route.rs).
-    &&& super::cid_route::routed_inv(routed_g, dirty_g == 0, cid_updates, super::cid_route::routed_seq(live_i, ids@.odcid, issued_g))
+    &&& super::cid_route::routed_inv(routed_g, dirty_g == 0, cid_updates, super::cid_route::routed_seq(od_used, ids@.odcid, issued_g))
     &&& cid_payloads_ok(cid_updates)
     // N9: the log's `Add`s are the unpolled original DCID's, then the issued CIDs from `add_mark` on.
     &&& add_mark <= issued_g.len()

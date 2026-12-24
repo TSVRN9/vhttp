@@ -1031,6 +1031,7 @@ impl Connection {
             // RFC 9001 §4.9.1: a Handshake packet is recorded once the Initial space is discarded.
             k is Handshake ==> !old(self).live(PacketKind::Initial),
             old(self).initial_done() || k is Handshake && old(self).live(k),
+            old(self).live(k),
         ensures
             old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
@@ -1042,8 +1043,9 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK): only the space's receive state and the idle timer move; `pn` joins the space's
-            // received history (CACK-R1).
-            *final(self) == (Connection { recv_i: final(self).recv_i, recv_h: final(self).recv_h, recv_1: final(self).recv_1, idle: final(self).idle, ..*old(self) }),
+            // received history (CACK-R1). And with the first Handshake packet the client's first connection ID goes out of use.
+            *final(self) == (Connection { recv_i: final(self).recv_i, recv_h: final(self).recv_h, recv_1: final(self).recv_1, idle: final(self).idle,
+                cid_updates: final(self).cid_updates, ..*old(self) }),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
                 old(self).recv(k).received_pns().insert(pn)
             } else {
@@ -1055,10 +1057,27 @@ impl Connection {
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); reveal(Connection::recv_moved); }
+        proof { reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::dgram_frame); reveal(Connection::recv_moved); }
         match k {
             PacketKind::Initial => self.recv_i.on_packet_b(pn, eliciting, now, Tracked(bud)),
-            PacketKind::Handshake => self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud)),
+            PacketKind::Handshake => {
+                // The Initial keys went with this packet (RFC 9001 §4.9.1), and the ID the client chose for them goes too. Not before: a
+                // connection that ends with no Handshake packet processed keeps the ID until its state is dropped.
+                let first = self.recv_h.largest().is_none();
+                proof { self.recv_h.lemma_wf(); }
+                self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud));
+                if first {
+                    let ghost l0 = self.cid_updates@;
+                    self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+                    proof {
+                        lemma_adds_push(l0, self.cid_updates@.last());
+                        assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                        super::cid_route::lemma_route_drop_od(self.routed_g@, self.dirty_g@ == 0, l0, self.ids@.odcid,
+                            self.issued_g@, self.cid_updates@.last());
+                        assert(cids_only(self.cid_updates@));
+                    }
+                }
+            },
             PacketKind::OneRtt => self.recv_1.on_packet_b(pn, eliciting, now, Tracked(bud)),
         }
         self.idle.on_packet_processed(now);

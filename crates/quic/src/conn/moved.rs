@@ -8,7 +8,7 @@ verus! {
 broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 impl Connection {
-    /// `discard_b`: a non-1-RTT space's own state, the CID update queue and the recoveries.
+    /// `discard_b`: a non-1-RTT space's own state and the recoveries.
     #[verifier::opaque]
     pub(super) open(super) spec fn moved_discard(o: Connection, c: Connection) -> bool {
         c == (Connection {
@@ -20,7 +20,6 @@ impl Connection {
             ctx_h: c.ctx_h,
             recv_i: c.recv_i,
             recv_h: c.recv_h,
-            cid_updates: c.cid_updates,
             rs: c.rs,
             ..o
         })
