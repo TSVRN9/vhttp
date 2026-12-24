@@ -133,7 +133,7 @@ fn all_functions() {
         let mut bads: Vec<(At, Lg)> = std::thread::scope(|s| { let hs: Vec<_> = (0..4).map(|_| s.spawn(&work)).collect(); hs.into_iter().flat_map(|h| h.join().unwrap()).collect() });
         bads.sort_by_key(|b| b.0);
         let mut new: Vec<x86::ef_act::Site> = vec![];
-        let mut again = vec![];
+        let (mut again, mut drops) = (vec![], vec![]);
         let mut calls: Vec<(x86::ef_led::Lc, x86::ef_cut::Stop)> = vec![];
         for (i, mut lg) in bads {
             let f = match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.sites[k].f };
@@ -152,6 +152,8 @@ fn all_functions() {
                 continue;
             }
             if let Some(h) = lg.hit.take() {
+                let gone = unknown(&h, &t.t.cuts[h.to]);
+                if !gone.is_empty() { drops.push((h.to, gone)); again.push(i); continue; }
                 let bad = match site(&h, &t.t.funs[f], &t.t.funs[h.to]) {
                     None => "no site",
                     Some(x) if t.t.sites.iter().filter(|y| (y.f, y.to, y.m.pc) == (f, x.to, x.m.pc)).count() >= 6 => { let _ = x; "too many sites" }
@@ -183,6 +185,10 @@ fn all_functions() {
             if !matches!(l.r, x86::ef_routine_x::Rou::Exit) { l.to = cuts.len(); again.push(At::Cut(cuts.len())); cuts.push(c); }
             leafs.push(l);
         }
+        for (k, gone) in &drops { if std::env::var("SHOW").is_ok() { eprintln!("drop {} {gone:?} of {:?}", ss[at[*k]].name, cuts[*k].cans.len()); } }
+        for (k, gone) in drops { cuts[k].cans.retain(|e| !gone.contains(&e.t)); again.push(At::Cut(k)); if std::mem::take(&mut lost[k]) { again.extend((0..cuts.len()).filter(|&i| cuts[i].f == k).map(At::Cut)); again.extend((0..old).filter(|&i| sites[i].f == k && !us[sites[i].to].never).map(At::Ret)); } }
+        again.sort();
+        again.dedup();
         new.retain(|s| !lost[s.f]);
         sites.extend(new);
         again.extend((old..sites.len()).filter(|&k| !us[sites[k].to].never).map(At::Ret));

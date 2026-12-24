@@ -23,6 +23,8 @@ use crate::tv_mem::*;
 use crate::tv_ret::x_off;
 use crate::tv_sym::*;
 use crate::tv_term::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_cans::rds_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -462,6 +464,7 @@ pub fn calls_x(Ghost(t): Ghost<Tab>, u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &
     proof { assert forall|i: int| 0 <= i < s.kept@.len() implies n_ok((#[trigger] s.kept@[i]).n) by { assert(kept_size(*u, *u2, *x, s.kept@[i])); } }
     if !kepts_x(s, &s1, bs, Ghost(a0), a, fs, m) { return false; }
     if !callee_x(c, s.st.frs.len(), x, &s2, Ghost(a0), a, fs, Ghost(stk), m, st) { return false; }
+    if !crate::ef_cans::rds_join(&s.a, &s.cans, &s1, Ghost(a0), a, fs) || !crate::ef_cans::rds_join(&c.a, &c.cans, &s2, Ghost(a0), a, fs) { return false; }
     let ghost a1 = *a;
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), m.log@); lemma_lmem_ext(a0, a1, rho0(), st.log@); }
     let r = logs_same(a, fs, &m.log, &st.log, but_x(u));
@@ -480,6 +483,8 @@ pub open spec fn checked(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<
     &&& kepts_is(s, bs + x.ids@, ns, fs, m) && caller_is(s, x, bs + x.ids@, ns, fs, m, st, u2.area is Some) && callee_is(c, n, x, entry_of(bs, m, e) + x.ids2@, ns, fs, m, st)
     &&& entry_ids(ns, bs) && ext(a0, a1) && facts_in(ns, fs) && log_in(ns, m.log@) && log_in(ns, st.log@)
     &&& forall|q: Rho| lit(q, but(u)) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(u))
+    &&& forall|q: Rho| lit(q, None) && #[trigger] facts_ok(ns, q, fs) ==> rds_ok(s.a.ns@, sq(ns, q, bs + x.ids@), s.cans@, q.may)
+    &&& forall|q: Rho| lit(q, None) && #[trigger] facts_ok(ns, q, fs) ==> rds_ok(c.a.ns@, sq(ns, q, entry_of(bs, m, e) + x.ids2@), c.cans@, q.may)
 }
 
 proof fn lemma_calls(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<usize>, e: usize, fs: Seq<Fact>, m: MS, st: SSt)
@@ -493,6 +498,7 @@ proof fn lemma_calls(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<usiz
         lemma_vars_at(a0.ns@, q, bs, x.ids@);
         lemma_entry(a0.ns@, q, bs, m, e, x.d, s.m.pc, x.ids2@);
         lemma_lit(u, q);
+        assert(lit(q, None));
         assert(logs(a0.ns@, q, m.log@, st.log@, but(u))) by {
             crate::tv_cut::lemma_facts_ext(a0, a1, fs);
             assert(facts_ok(a1.ns@, q, fs));

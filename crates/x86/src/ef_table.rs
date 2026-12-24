@@ -69,6 +69,8 @@ use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xt::Cx as Dump;
 #[cfg(verus_keep_ghost)]
 use crate::tv_rom::all_rom;
+#[cfg(verus_keep_ghost)]
+use crate::ef_led::{led_from, opens};
 use vstd::prelude::*;
 
 verus! {
@@ -231,7 +233,7 @@ pub fn stop_x(t: &Vec<Fun>, c: &Stop) -> (r: bool)
     if c.f >= t.len() { return false; }
     let n = c.a.ns.len();
     let ghost ns = c.a.ns@;
-    st_x(n, &c.st, Ghost(ns)) && crate::tv_fun::arena_ok(&c.a) && plain_x(&c.a) && crate::tv_fun::facts_ok_x(n, &c.facts, Ghost(ns)) && ms_x(n, t[c.f].g.stk, &c.m, Ghost(ns))
+    st_x(n, &c.st, Ghost(ns)) && crate::tv_fun::arena_ok(&c.a) && plain_x(&c.a) && crate::tv_fun::facts_ok_x(n, &c.facts, Ghost(ns)) && crate::ef_cans::rds_x(n, &c.cans, Ghost(ns)) && ms_x(n, t[c.f].g.stk, &c.m, Ghost(ns))
 }
 
 /// The locals of MIR's activations are no more than `PER`.
@@ -261,7 +263,7 @@ pub fn site_x(t: &Vec<Fun>, s: &Site) -> (r: bool)
     if s.f >= t.len() || s.to >= t.len() || s.nv > 0x1000_0000 { return false; }
     let n = s.a.ns.len();
     let ghost ns = s.a.ns@;
-    crate::tv_fun::arena_ok(&s.a) && plain_x(&s.a) && under_x(&s.a, V_CUT + s.nv) && ms_x(n, t[s.f].g.stk, &s.m, Ghost(ns)) && s.area < n && crate::tv_fun::facts_ok_x(n, &s.facts, Ghost(ns))
+    crate::tv_fun::arena_ok(&s.a) && plain_x(&s.a) && under_x(&s.a, V_CUT + s.nv) && ms_x(n, t[s.f].g.stk, &s.m, Ghost(ns)) && s.area < n && crate::tv_fun::facts_ok_x(n, &s.facts, Ghost(ns)) && crate::ef_cans::rds_x(n, &s.cans, Ghost(ns))
         && s.st.frs.len() > 0 && s.st.log.len() == 0 && st_x(n, &s.st, Ghost(ns)) && pl_x(n, &s.dest, Ghost(ns)) && s.st.mark.1 == s.st.obs.len() && few_x(&s.st.frs)
 }
 
@@ -287,7 +289,7 @@ pub fn back(c: &Dump, u: &Fun, u2: &Fun, s: &Site) -> (r: Option<Rets>)
 {
     let f = after(u, s, u2)?;
     let ghost f0 = f;
-    let Aft { a, facts, m, st0, rs, nv } = f;
+    let Aft { a, facts, m, st0, rs, nv, cans } = f;
     let mut a = a;
     let ghost a0 = a;
     if !log_x(a.ns.len(), &m.log, Ghost(a.ns@)) { return None; }
@@ -299,7 +301,7 @@ pub fn back(c: &Dump, u: &Fun, u2: &Fun, s: &Site) -> (r: Option<Rets>)
     let ghost g1 = st1;
     let st = set_st(&mut a, c, st1, &s.dest, &rs)?;
     if !plain_x(&a) { return None; }
-    let y = Rets { r: Stop { f: s.f, a, facts, m, st, nv }, st0, rs };
+    let y = Rets { r: Stop { f: s.f, a, facts, m, st, nv, cans }, st0, rs };
     proof {
         let y0 = rets(*s, f0, st);
         assert(takes(*u, *u2, *s, y0));
@@ -568,7 +570,7 @@ proof fn lemma_area_can(t: Tab, we: We, f: nat, b: Bk, n: u64)
 /// The walk from one place of the relation.
 pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z),
-    ensures r ==> led(*z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, first(c.m.pc)),
+    ensures r ==> led_from(*z, *c),
 {
     if !stop_x(&z.t.funs, c) { return false; }
     assert(stop_ok(z.t, *c));
@@ -577,9 +579,11 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     let bs = entry(&mut a);
     let ghost a1 = a;
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, c.facts@); }
-    let facts = opening(z, c.f, &mut a, &bs, &c.facts);
+    let f1 = crate::ef_cans::rds_open(Ghost(c.a), &c.cans, &mut a, &c.facts);
+    let ghost a3 = a;
+    let facts = opening(z, c.f, &mut a, &bs, &f1);
     let ghost (a2, gf) = (a, facts@);
-    proof { lemma_ext_trans(a0, a1, a2); }
+    proof { lemma_ext_trans(a1, a3, a2); lemma_ext_trans(a0, a1, a2); }
     let (m, st) = (ms_clone(&c.m, c.m.pc), st_copy(&c.st));
     let ghost (gm, gs) = (m, st);
     let h = Went { mir: false, mach: m.pc == OUT };
@@ -593,8 +597,14 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     proof {
         if ok {
             lemma_led_like(*z, c.f as nat, a2.ns@, gf, c.m, c.st, gm, gs, h);
-            lemma_led_begun(*z, c.f as nat, a2.ns@, c.facts@, gf, c.m, c.st, h);
-            lemma_led_back(*z, c.f as nat, a0, a2, c.facts@, c.m, c.st, h);
+            lemma_led_begun(*z, c.f as nat, a2.ns@, f1@, gf, c.m, c.st, h);
+            assert forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, c.facts@) && crate::ef_cans::rds_ok(c.a.ns@, q, c.cans@, q.may) implies facts_ok(a2.ns@, q, f1@) by {
+                crate::tv_cut::lemma_facts_ext(a0, a2, c.facts@);
+                crate::tv_cut::lemma_facts_ext(a0, a3, c.facts@);
+                crate::tv_cut::lemma_facts_ext(a3, a2, f1@);
+                assert(facts_ok(a3.ns@, q, c.facts@));
+            }
+            assert(opens(*z, *c, a2, f1@));
         }
     }
     ok
@@ -626,7 +636,7 @@ pub fn walk_all(z: &Wk, fuel: u64, each: u64, lg: &mut Lg) -> (r: bool)
     }
     proof {
         if ok {
-            assert forall|j: int| 0 <= j < z.t.cuts@.len() + z.t.rets@.len() implies (#[trigger] stop_at(z.t, j) matches Some(c) ==> led(*z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, first(c.m.pc))) by {
+            assert forall|j: int| 0 <= j < z.t.cuts@.len() + z.t.rets@.len() implies (#[trigger] stop_at(z.t, j) matches Some(c) ==> led_from(*z, c)) by {
                 assert(from_ok(*z, stop_at(z.t, j)));
             }
         }
@@ -634,6 +644,6 @@ pub fn walk_all(z: &Wk, fuel: u64, each: u64, lg: &mut Lg) -> (r: bool)
     ok
 }
 
-pub open spec fn from_ok(z: Wk, o: Option<Stop>) -> bool { o matches Some(c) ==> led(z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, first(c.m.pc)) }
+pub open spec fn from_ok(z: Wk, o: Option<Stop>) -> bool { o matches Some(c) ==> led_from(z, c) }
 
 } // verus!

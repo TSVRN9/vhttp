@@ -49,6 +49,8 @@ use heap::model::theorem_disjoint;
 use crate::ef_bare::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_rom::all_rom;
+#[cfg(verus_keep_ghost)]
+use crate::ef_cans::rds_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -57,8 +59,8 @@ verus! {
 /// of the first function of the run; the image, where it is loaded (`base`), whether the allocator is set up (`heap`), and where MIR has the globals (`glob`).
 pub struct We { pub kn: Known, pub glob: spec_fn(nat) -> nat, pub f: nat, pub floor: u64, pub top: u64, pub img: Image, pub base: u64, pub heap: bool }
 
-/// A place in the code of `funs[f]` where a piece begins, over an arena of its own whose variables past the entry's are `nv` in number. No term of it reads memory.
-pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize }
+/// A place in the code of `funs[f]` where a piece begins, over an arena of its own whose variables past the entry's are `nv` in number. No term of it reads memory. `cans`: places that may be read.
+pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub cans: Vec<crate::ef_act::Rd> }
 
 // ---- how a piece begins ----
 
@@ -104,7 +106,7 @@ pub open spec fn stands(t: Tab, we: We, f: nat, lay: Layout, vs: Seq<u64>, lent:
 }
 
 /// Those that wait stand so.
-pub open spec fn stood(t: Tab, we: We, acts: Seq<Act>, i: int) -> bool { stands(t, we, site(t, acts[i]).f as nat, acts[i].lay, acts[i].vs, acts[i].given, acts[i].from, acts[i].c) }
+pub open spec fn stood(t: Tab, we: We, acts: Seq<Act>, i: int) -> bool { crate::ef_cans::rds_off(t, we, acts[i]) && stands(t, we, site(t, acts[i]).f as nat, acts[i].lay, acts[i].vs, acts[i].given, acts[i].from, acts[i].c) }
 
 pub open spec fn all_stood(t: Tab, we: We, acts: Seq<Act>) -> bool { forall|i: int| 0 <= i < acts.len() ==> #[trigger] stood(t, we, acts, i) }
 
@@ -181,7 +183,7 @@ pub proof fn lemma_anchored_older(kn: Known, m1: Mem, m2: Mem, at: spec_fn(nat) 
 pub open spec fn at(t: Tab, we: We, w: Side, c: Stop, b: Bk, v: Vw, p: Pt) -> bool {
     &&& c.f < t.funs.len() && b.q.vars.len() == V_CUT + c.nv
     &&& mac_ok(w, t.funs[c.f as int].g, c.a.ns@, c.m, b, p) && mir_ok(c.a.ns@, c.st, b, v, p) && facts_ok(c.a.ns@, b.q, c.facts@)
-    &&& begun(t, we, c.f as nat, b)
+    &&& begun(t, we, c.f as nat, b) && rds_ok(c.a.ns@, b.q, c.cans@, b.q.may)
 }
 
 // ---- terms that read no memory ----
@@ -300,7 +302,7 @@ pub open spec fn joins(t: Tab, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, 
     &&& forall|q: Rho| sane(u, q) && #[trigger] facts_ok(ns, q, facts) ==> {
         let q2 = vars_at(ns, q, ids);
         &&& m_same(c.a.ns@, q2, c.m, ns, q, m) && st_same(c.a.ns@, q2, c.st, ns, q, st, ps) && facts_ok(c.a.ns@, q2, c.facts@)
-        &&& logs(ns, q, m.log@, st.log@, but(u)) && crate::ef_area::log_there(u, c.a.ns@, q2, c.m.log@, q.vars[V_GPR + 7], lmem(ns, q, m.log@))
+        &&& logs(ns, q, m.log@, st.log@, but(u)) && crate::ef_area::log_there(u, c.a.ns@, q2, c.m.log@, q.vars[V_GPR + 7], lmem(ns, q, m.log@)) && rds_ok(c.a.ns@, q2, c.cans@, q.may)
     }
 }
 
@@ -650,6 +652,18 @@ pub proof fn lemma_deep_next(t: Tab, we: We, f: nat, b: Bk, v: Vw)
     }
 }
 
+/// The places that the cut says may be read.
+proof fn lemma_cans_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
+    requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p), footing(t, we, c.f as nat, next(t, c, ns, ids, b, v, p)),
+    ensures rds_ok(c.a.ns@, next(t, c, ns, ids, b, v, p).q, c.cans@, next(t, c, ns, ids, b, v, p).q.may),
+{
+    lemma_sane(t, we, w, c.f as nat, ns, m, b, p);
+    let q2 = vars_at(ns, b.q, ids);
+    assert(plain(c.a.ns@) && rds_ok(c.a.ns@, q2, c.cans@, b.q.may)) by { reveal(joins); }
+    assert(footing(t, we, c.f as nat, b)) by { reveal(begun); }
+    crate::ef_cans::lemma_rds_next(t, we, c.f as nat, b, next(t, c, ns, ids, b, v, p), c.a.ns@, q2, c.cans@);
+}
+
 /// **Where the check of an arrival holds, the pair at the end of the piece is at the cut.**
 pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
     requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
@@ -670,6 +684,7 @@ pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     lemma_same_up(t, acts, me(f, b), me(f, b2), b.kn, v.mem, v.l, s1, p.s.mem);
     assert(starts(t, acts, me(f, b2), hs, b2, s1));
     assert(begun(t, we, f, b2)) by { reveal(begun); }
+    lemma_cans_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
 }
 
 } // verus!

@@ -65,6 +65,7 @@ pub open spec fn turns(u: Fun, c0: Stop, c1: Stop, k: u64, q: Rho, q1: Rho) -> b
     &&& forall|i: int| 0 <= i < c1.m.stk@.len() ==> #[trigger] slot_same(n1, q1, c1.m.stk@[i], n0, q, c0.m.stk@)
     &&& k > 0 ==> exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(n0, q, c0.m.stk@[j].t) == wrap(q.vars[V_BASE as int] + c1.m.pc)
     &&& st_same(n1, q1, c1.st, n0, q, c0.st, same_ids(c0.st.obs@.len()))
+    &&& forall|i: int| 0 <= i < c1.cans@.len() ==> crate::ef_cans::rd_from(n1, q1, #[trigger] c1.cans@[i], n0, q, c0.cans@)
     &&& crate::ef_area::log_there(u, n1, q1, c1.m.log@, q.vars[V_GPR + 7], lmem(n0, q, c0.m.log@))
 }
 
@@ -354,6 +355,7 @@ proof fn lemma_quiet(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: B
     hide(mem_rep);
     reveal(stands);
     let (m0, m1) = (b.mem0, p1.c.mem);
+    assert(b.s0.mem.dom().subset_of(p1.s.mem.dom())) by { reveal(stirs); }
     assert(wrote(b, p1.s.mem)) by {
         assert forall|x: u64| higher(b, x) && !b.q.may.contains((x, true)) implies #[trigger] p1.s.mem[x] == b.s0.mem[x] by {
             assert(we.floor <= x < we.top);
@@ -695,6 +697,23 @@ proof fn lemma_mir_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
     assert(facts_ok(n1, b1.q, c1.facts@));
 }
 
+/// The places of `c1` may be read.
+proof fn lemma_cans_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), crate::ef_cans::rds_ok(c0.a.ns@, b.q, c0.cans@, b.q.may), footing(t, we, c0.f as nat, b_left(t, c0, b, v, l1, p1)),
+    ensures crate::ef_cans::rds_ok(c1.a.ns@, b_left(t, c0, b, v, l1, p1).q, c1.cans@, b_left(t, c0, b, v, l1, p1).q.may),
+{
+    let (b1, q1, n0, n1) = (b_left(t, c0, b, v, l1, p1), q_after(b.q, words(p1.s)), c0.a.ns@, c1.a.ns@);
+    assert(b.s0.mem.dom().subset_of(b1.s0.mem.dom())) by { reveal(stirs); }
+    assert forall|i: int| 0 <= i < c1.cans@.len() implies crate::ef_cans::rd_ok(n1, b1.q, #[trigger] c1.cans@[i], b1.q.may) by {
+        let e = c1.cans@[i];
+        assert(crate::ef_cans::rd_from(n1, q1, e, n0, b.q, c0.cans@));
+        let j = choose|j: int| #[trigger] crate::ef_cans::rd_as(n1, q1, e, n0, b.q, c0.cans@, j);
+        assert(crate::ef_cans::rd_ok(n0, b.q, c0.cans@[j], b.q.may));
+        crate::ef_cut::lemma_plain(n1, q1, b1.q, e.t);
+        crate::ef_cans::lemma_rd_next(t, we, c0.f as nat, b, b1, val(n1, q1, e.t), e.n);
+    }
+}
+
 /// **Where the check holds, the pair after a leaf is at the cut `c1`.**
 pub proof fn thm_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
     requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1),
@@ -724,6 +743,7 @@ pub proof fn thm_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need:
     lemma_may_made(Bk { s0: MState { gpr: b.s0.gpr, ..p1.s }, mem0: v1.mem, l0: v1.l, ..b }, hs, v1);
     assert(starts(t, acts, me(f, b1), hs, b1, s1));
     assert(begun(t, we, f, b1)) by { reveal(begun); }
+    lemma_cans_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
 }
 
 } // verus!

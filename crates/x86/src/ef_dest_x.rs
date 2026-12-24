@@ -169,25 +169,29 @@ fn ids_in_x(a: &Arena, ids: &Vec<usize>) -> (r: bool)
 /// variables, and those of `c2` with its private objects, in the nodes of `c1`.
 pub fn lands_x(Ghost(t): Ghost<Tab>, u: &Fun, c1: &Stop, c2: &Stop, d1: &SPl, cs: &Vec<Ck>, n: usize, k: usize, bs: &Vec<usize>, ids: &Vec<usize>, ps: &Vec<usize>) -> (r: Option<Ghost<Then>>)
     requires
-        c1.f < t.funs.len(), t.funs[c1.f as int] == *u, c1.a.wf(), st_in(c1.a.ns@, c1.st), facts_in(c1.a.ns@, c1.facts@), ms_in(c1.a.ns@, u.g.stk, c1.m), pl_in(c1.a.ns@, *d1), cks_in(c1.a.ns@, cs@),
+        c1.f < t.funs.len(), t.funs[c1.f as int] == *u, c1.a.wf(), st_in(c1.a.ns@, c1.st), facts_in(c1.a.ns@, c1.facts@), ms_in(c1.a.ns@, u.g.stk, c1.m), pl_in(c1.a.ns@, *d1), cks_in(c1.a.ns@, cs@), crate::ef_cans::rds_in(c1.a.ns@, c1.cans@),
     ensures r matches Some(y) ==> lands(t, *c1, *c2, y@) && y@.d1 == *d1 && y@.cs == cs@ && y@.n == n && y@.k == k,
 {
     if c2.f != c1.f || !plain_x(&c2.a) { return None; }
     let (mut a, st) = (arena_clone(&c1.a), st_copy(&c1.st));
-    let (facts, m) = (&c1.facts, &c1.m);
+    let m = &c1.m;
     let ghost (g1, a1, r1) = (*c1, a, st);
     proof { lemma_like_in(a1.ns@, c1.st, st); }
     let st1 = match put(&mut a, st, d1, cs, n) { Some(r) => r, None => return None };
     let ghost (a2, g2) = (a, st1);
     let st2 = match jump(st1, k) { Some(r) => r, None => return None };
+    proof { crate::tv_cut::lemma_facts_ext(g1.a, a2, c1.facts@); }
+    let facts = crate::ef_cans::rds_open(Ghost(g1.a), &c1.cans, &mut a, &c1.facts);
+    let ghost a3 = a;
     if !entry_ids_x(&a, bs) || !ids_in_x(&a, ids) { return None; }
     proof {
-        crate::tv_cut::lemma_facts_ext(g1.a, a2, facts@);
-        crate::tv_cut::lemma_ms_ext(g1.a, a2, u.g.stk, *m);
+        lemma_ext_trans(g1.a, a2, a3);
+        crate::tv_cut::lemma_ms_ext(g1.a, a3, u.g.stk, *m);
         assert(st_in(a2.ns@, st2)) by { assert(fr_in(a2.ns@, g2.frs@.last())); }
+        crate::ef_seg::lemma_st_ext(a2, a3, arbitrary(), arbitrary(), st2, arbitrary());
     }
-    if !joins_x(Ghost(t), u, c2, bs, &mut a, facts, Ghost(u.g.stk), m, &st2, ids, ps) { return None; }
-    let ghost y = Then { a1, r1, d1: *d1, cs: cs@, n, a2, r: g2, k, r2: st2, ids: ids@, ps: ps@ };
+    if !joins_x(Ghost(t), u, c2, bs, &mut a, &facts, Ghost(u.g.stk), m, &st2, ids, ps) { return None; }
+    let ghost y = Then { a1, r1, d1: *d1, cs: cs@, n, a2, r: g2, k, r2: st2, ids: ids@, ps: ps@, a3, fs: facts@ };
     proof { assert(lands(t, g1, *c2, y)) by { reveal(lands); } }
     Some(Ghost(y))
 }

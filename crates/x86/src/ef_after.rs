@@ -440,13 +440,13 @@ fn kept(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, Ghost(stk): Ghost<Seq<Slot>>
 /// What a site in the table is, whatever the valuation: the preconditions here.
 pub open spec fn site_ok(s: Site) -> bool {
     &&& s.a.wf() && plain(s.a.ns@) && vars_under(s.a.ns@, V_CUT + s.nv) && s.m.g@.len() == 16 && forall|i: int| 0 <= i < 16 ==> #[trigger] s.m.g@[i] < s.a.ns@.len()
-    &&& s.area < s.a.ns@.len() && facts_in(s.a.ns@, s.facts@) && s.st.frs@.len() > 0 && st_in(s.a.ns@, s.st) && pl_in(s.a.ns@, s.dest) && s.st.log@.len() == 0 && s.st.mark.1 == s.st.obs@.len()
+    &&& s.area < s.a.ns@.len() && facts_in(s.a.ns@, s.facts@) && crate::ef_cans::rds_in(s.a.ns@, s.cans@) && s.st.frs@.len() > 0 && st_in(s.a.ns@, s.st) && pl_in(s.a.ns@, s.dest) && s.st.log@.len() == 0 && s.st.mark.1 == s.st.obs@.len()
 }
 
 /// The state after the return to `s` of `u2`, without that of MIR after the write of the result.
-pub struct Aft { pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st0: SSt, pub rs: Vec<Ck>, pub nv: usize }
+pub struct Aft { pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st0: SSt, pub rs: Vec<Ck>, pub nv: usize, pub cans: Vec<crate::ef_act::Rd> }
 
-pub open spec fn rets(s: Site, f: Aft, st: SSt) -> Rets { Rets { r: Stop { f: s.f, a: f.a, facts: f.facts, m: f.m, st, nv: f.nv }, st0: f.st0, rs: f.rs } }
+pub open spec fn rets(s: Site, f: Aft, st: SSt) -> Rets { Rets { r: Stop { f: s.f, a: f.a, facts: f.facts, m: f.m, st, nv: f.nv, cans: f.cans }, st0: f.st0, rs: f.rs } }
 
 /// **The state after the return.**
 pub fn after(u: &Fun, s: &Site, u2: &Fun) -> (r: Option<Aft>)
@@ -487,7 +487,7 @@ pub fn after(u: &Fun, s: &Site, u2: &Fun) -> (r: Option<Aft>)
     }
     proof { assert(u.hs@.take(hs@.len() as int) =~= u.hs@); }
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc: s.m.pc, log, x: Vec::new(), hs };
-    let f = Aft { a, facts, m, st0, rs, nv: s.nv + 16 + k };
+    let f = Aft { a, facts, m, st0, rs, nv: s.nv + 16 + k, cans: crate::ef_cans::rds_clone(&s.cans) };
     proof {
         lemma_ext_trans(s.a, a2, a);
         lemma_vars_ext(a2, a, vs@, V_CUT + s.nv);

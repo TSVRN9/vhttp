@@ -217,7 +217,7 @@ pub fn need_x(r: Rou) -> (n: u64)
 pub fn leaf_x(Ghost(t): Ghost<Tab>, u: &Fun, cx: &Cx, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, bs: &Vec<usize>, c: &LCall, r: Rou, k: u64, c0: &Stop, ids: &Vec<usize>, ps: &Vec<usize>, y: &Back, c2: &Stop) -> (o: Option<Ghost<Way>>)
     requires
         c0.f < t.funs.len(), t.funs[c0.f as int] == *u, cx_ok(*cx), a.wf(), facts_in(a.ns@, fs@), ms_in(a.ns@, u.g.stk, *m), st_in(a.ns@, *st), log_in(a.ns@, m.log@), entry_ids(a.ns@, bs@), ids_in(a.ns@, ids@),
-        svs_in(a.ns@, c.args@), pl_in(a.ns@, c.d), c0.a.wf(), facts_in(c0.a.ns@, c0.facts@), ms_in(c0.a.ns@, u.g.stk, c0.m), st_in(c0.a.ns@, c0.st),
+        svs_in(a.ns@, c.args@), pl_in(a.ns@, c.d), c0.a.wf(), facts_in(c0.a.ns@, c0.facts@), crate::ef_cans::rds_in(c0.a.ns@, c0.cans@), crate::ef_cans::rds_in(y.c1.a.ns@, y.c1.cans@), ms_in(c0.a.ns@, u.g.stk, c0.m), st_in(c0.a.ns@, c0.st),
         y.c1.a.wf(), facts_in(y.c1.a.ns@, y.c1.facts@), ms_in(y.c1.a.ns@, u.g.stk, y.c1.m), st_in(y.c1.a.ns@, y.c1.st), pl_in(y.c1.a.ns@, y.d1),
     ensures o matches Some(x) ==> checked(*cx.m, t, r, a.ns@, fs@, *m, *st, *c, x@) && x@.c0 == *c0 && x@.c1 == y.c1 && x@.c2 == *c2 && x@.k == k,
 {

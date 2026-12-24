@@ -183,7 +183,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     let mut g: Vec<usize> = (0..16).map(|r| var(&mut a, V_GPR + r)).collect();
     g[4] = var(&mut a, V_RSP);
     // a caller extends a `bool` to 32 bits (rustc's `arg_attrs_for_rust_scalar`: no other type)
-    let (mut locs, mut obs, mut facts) = (vec![], vec![], vec![]);
+    let (mut locs, mut obs, mut facts, mut cans) = (vec![], vec![], vec![], vec![]);
     let mut used = vec![];
     for (k, l) in b.locals.iter().enumerate() {
         let (z, al) = x_szal(c, l.ty).ok_or("a local's size")?;
@@ -195,6 +195,8 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 r += 1;
                 assert!(!used.contains(&t), "two arguments in one register");
                 used.push(t);
+                // what a reference is of is there (rustc's `dereferenceable`); the calls whose caller does not know it take it off again
+                if let Some(n) = referent(c, l.ty) { cans.push(Rd { t, n }); }
                 if matches!(x_prim(c, l.ty), Some(ctcore::syntax::IntTy::Bool)) {
                     let (l, z) = (intern(&mut a, Node::Low(4, t)), konst(&mut a, 2));
                     facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, l, z)), v: 1 });
@@ -216,7 +218,30 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     let n = obs.len();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.at, log: vec![], x: vec![], hs: vec![] };
     let st = SSt { frs: vec![SFr { inst, bb: 0, locs, out: true, dest: None, next: None }], obs, log: vec![], mark: (1, n) };
-    Ok((u, Stop { f, a, facts, m, st, nv: 0 }))
+    Ok((u, Stop { f, a, facts, m, st, nv: 0, cans }))
+}
+
+/// The bytes that a reference to a sized type is of.
+fn referent(c: &Cx, t: ctmir::mir::Ty) -> Option<u64> {
+    match &c.m.tys.iter().find(|x| x.id == t)?.kind { TyKind::RigidTy(RigidTy::Ref(_, p, _)) => x_szal(c, *p).map(|z| z.0 as u64).filter(|n| *n > 0), _ => None }
+}
+
+/// The places of the entry `c` that the node at a call of it does not know to be readable.
+pub fn unknown(h: &x86::ef_walk::Hit, c: &Stop) -> Vec<usize> {
+    c.cans.iter().filter(|e| !matches!(c.a.ns[e.t], Node::Var(k) if x86::ef_cans::has_can(&h.a, &h.facts, h.m.g[k - V_GPR], e.n))).map(|e| e.t).collect()
+}
+
+/// The places that the facts say may be read, over the terms that a cut has anyway.
+fn cans(h: &x86::ef_walk::Hit, t: &mut Tr) -> Vec<Rd> {
+    let mut v: Vec<Rd> = vec![];
+    for f in &h.facts {
+        let Node::Can(_, p, l) = h.a.ns[f.t] else { continue };
+        let Node::Const(n) = h.a.ns[l] else { continue };
+        if f.v != 1 { continue; }
+        let Some(p) = t.old(p) else { continue };
+        match v.iter_mut().find(|e| e.t == p) { Some(e) => e.n = e.n.max(n), None => v.push(Rd { t: p, n }) }
+    }
+    v
 }
 
 /// The entries of the panic code, each after those that its runs end in.
@@ -387,7 +412,8 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let facts = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
-    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next, kept })
+    let cans = cans(h, &mut t);
+    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next, kept, cans })
 }
 
 // ---- the runtime ----
@@ -465,12 +491,14 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     }).collect();
     let facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
+    let cans = cans(h, &mut t);
+    let again = || x86::ef_cans::rds_clone(&cans);
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
     let s = SSt { frs, obs, log: vec![], mark };
     let copy = |s: &SSt| x86::ef_end::st_copy(s);
     let mut stk0: Vec<Slot> = stk.iter().map(|s| Slot { off: s.off, n: s.n, t: s.t }).collect();
     if !tail { stk0.push(Slot { off: k, n: 8, t: ret }); }
-    let c0 = Stop { f: h.f, a: Arena { ns: t.b.ns.clone() }, facts: facts.clone(), m: MS { g: g.clone(), fl, stk: stk0, pc: m.pc, log: log.clone(), x: vec![], hs: m.hs.clone() }, st: copy(&s), nv };
+    let c0 = Stop { f: h.f, a: Arena { ns: t.b.ns.clone() }, facts: facts.clone(), m: MS { g: g.clone(), fl, stk: stk0, pc: m.pc, log: log.clone(), x: vec![], hs: m.hs.clone() }, st: copy(&s), nv, cans: again() };
     // after the return: nine registers are new, rax the first
     let mut a = t.b;
     let g1: Vec<usize> = (0..16).map(|r| match r { 0..=2 => var(&mut a, V_CUT + nv + r), 6..=11 => var(&mut a, V_CUT + nv + r - 3), 4 => s1, _ => g[r] }).collect();
@@ -487,7 +515,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         }
     };
     let ps = (0..s.obs.len()).collect();
-    let next = Stop { f: h.f, a: a2, facts: facts.clone(), m: m1(g1.clone()), st: c2.unwrap_or_else(|| copy(&s)), nv: nv + 9 };
-    let c1 = Stop { f: h.f, a, facts, m: m1(g1), st: s, nv: nv + 9 };
+    let next = Stop { f: h.f, a: a2, facts: facts.clone(), m: m1(g1.clone()), st: c2.unwrap_or_else(|| copy(&s)), nv: nv + 9, cans: again() };
+    let c1 = Stop { f: h.f, a, facts, m: m1(g1), st: s, nv: nv + 9, cans: again() };
     Ok((Lc { r, k, c0, y: Back { c1, d1, bs, ids, ps }, to: 0 }, next))
 }

@@ -102,6 +102,7 @@ pub fn joins_x(Ghost(t): Ghost<Tab>, u: &Fun, c: &Stop, bs: &Vec<usize>, a: &mut
     if !facts_join(&c.a, &c.facts, &sb, Ghost(a0), a, fs) { return false; }
     proof { assert(bs@[V_GPR + 7] < a0.ns@.len()); }
     if !crate::ef_area::log_same(u, &c.a, &c.m.log, &sb, bs[V_GPR + 7], Ghost(a0), a, fs, m) { return false; }
+    if !crate::ef_cans::rds_join(&c.a, &c.cans, &sb, Ghost(a0), a, fs) { return false; }
     let ghost a1 = *a;
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), m.log@); lemma_lmem_ext(a0, a1, rho0(), st.log@); }
     let r = logs_same(a, fs, &m.log, &st.log, but_x(u));
@@ -118,6 +119,7 @@ proof fn lemma_joins(t: Tab, c: Stop, a0: Arena, a1: Arena, bs: Seq<usize>, fs: 
         forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs) ==> m_same(c.a.ns@, sq(a0.ns@, q, bs + ids), c.m, a0.ns@, q, m),
         forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs) ==> st_same(c.a.ns@, sq(a0.ns@, q, bs + ids), c.st, a0.ns@, q, st, ps),
         forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs) ==> facts_ok(c.a.ns@, sq(a0.ns@, q, bs + ids), c.facts@),
+        forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a0.ns@, q, fs) ==> crate::ef_cans::rds_ok(c.a.ns@, sq(a0.ns@, q, bs + ids), c.cans@, q.may),
         crate::ef_area::log_is(t.funs[c.f as int], c.a.ns@, c.m.log@, bs + ids, a0.ns@, fs, bs[V_GPR + 7], m),
         forall|q: Rho| lit(q, but(t.funs[c.f as int])) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(t.funs[c.f as int])),
     ensures joins(t, c, a0.ns@, fs, m, st, ids, ps),
@@ -127,7 +129,7 @@ proof fn lemma_joins(t: Tab, c: Stop, a0: Arena, a1: Arena, bs: Seq<usize>, fs: 
     assert forall|q: Rho| sane(u, q) && #[trigger] facts_ok(a0.ns@, q, fs) implies ({
         let q2 = vars_at(a0.ns@, q, ids);
         &&& m_same(c.a.ns@, q2, c.m, a0.ns@, q, m) && st_same(c.a.ns@, q2, c.st, a0.ns@, q, st, ps) && facts_ok(c.a.ns@, q2, c.facts@)
-        &&& logs(a0.ns@, q, m.log@, st.log@, but(u)) && crate::ef_area::log_there(u, c.a.ns@, q2, c.m.log@, q.vars[V_GPR + 7], lmem(a0.ns@, q, m.log@))
+        &&& logs(a0.ns@, q, m.log@, st.log@, but(u)) && crate::ef_area::log_there(u, c.a.ns@, q2, c.m.log@, q.vars[V_GPR + 7], lmem(a0.ns@, q, m.log@)) && crate::ef_cans::rds_ok(c.a.ns@, q2, c.cans@, q.may)
     }) by {
         lemma_vars_at(a0.ns@, q, bs, ids);
         lemma_lit(u, q);

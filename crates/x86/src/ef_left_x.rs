@@ -162,6 +162,7 @@ pub open spec fn turned_in(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize
     &&& forall|q: Rho| #[trigger] val(c1.a.ns@, sq(a0.ns@, q, ids), c1.m.g@[4]) == wrap(val(a0.ns@, q, c0.m.g@[4]) + 8)
     &&& forall|r: int| 0 <= r < 16 && r != 4 ==> #[trigger] reg_back(c0, c1, a0, ids, r)
     &&& forall|i: int| 0 <= i < c1.m.stk@.len() ==> slot_back(c1.a.ns@, ids, a0.ns@, c0.facts@, #[trigger] c1.m.stk@[i], c0.m.stk@)
+    &&& forall|i: int| 0 <= i < c1.cans@.len() ==> crate::ef_cans::rd_back(c1.a.ns@, ids, a0.ns@, c0.facts@, #[trigger] c1.cans@[i], c0.cans@)
     &&& k > 0 ==> exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && forall|q: Rho| #[trigger] val(a0.ns@, q, c0.m.stk@[j].t) == wrap(val(a0.ns@, q, ids[V_BASE as int]) + c1.m.pc)
     &&& forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, c0.facts@) ==> st_same(c1.a.ns@, sq(a0.ns@, q, ids), c1.st, a0.ns@, q, c0.st, same_ids(c0.st.obs@.len()))
 }
@@ -250,7 +251,7 @@ fn count_x(n: usize) -> (r: Vec<usize>)
 
 /// **The routine at `c0` returns to `c1`.** `stk`: the bound of the frame that `ms_in` speaks of.
 pub fn comes_back_x(Ghost(t): Ghost<Tab>, u: &Fun, c0: &Stop, c1: &Stop, k: u64, need: u64, Ghost(stk): Ghost<u64>) -> (r: bool)
-    requires c0.f < t.funs.len(), t.funs[c0.f as int] == *u, c0.a.wf(), c1.a.wf(), facts_in(c0.a.ns@, c0.facts@), ms_in(c0.a.ns@, stk, c0.m), st_in(c0.a.ns@, c0.st),
+    requires c0.f < t.funs.len(), t.funs[c0.f as int] == *u, c0.a.wf(), c1.a.wf(), facts_in(c0.a.ns@, c0.facts@), ms_in(c0.a.ns@, stk, c0.m), st_in(c0.a.ns@, c0.st), crate::ef_cans::rds_in(c0.a.ns@, c0.cans@),
     ensures r ==> comes_back(t, *c0, *c1, k, need),
 {
     if !shapes_x(u, c0, c1, k, need) || !below_x(&c0.a, V_CUT + c0.nv) { return false; }
@@ -266,6 +267,7 @@ pub fn comes_back_x(Ghost(t): Ghost<Tab>, u: &Fun, c0: &Stop, c1: &Stop, k: u64,
     if !term_off_x(&c1.a, c1.m.g[4], &ids, Ghost(a0), &mut a, Ghost(c0.facts@), c0.m.g[4], 8) || !regs_back(c0, c1, &ids, Ghost(a0), &mut a) || !slots_back(c0, c1, &ids, Ghost(a0), &mut a) { return false; }
     let ps = count_x(c0.st.obs.len());
     if !mir_same(&c1.a, &c1.st, &ids, Ghost(a0), &mut a, &c0.facts, &c0.st, &ps) || !facts_join(&c1.a, &c1.facts, &ids, Ghost(a0), &mut a, &c0.facts) { return false; }
+    if !crate::ef_cans::rds_back(&c1.a, &c1.cans, &c0.cans, &ids, Ghost(a0), &mut a, &c0.facts) { return false; }
     proof { crate::tv_mem::lemma_lmem_ext(c0.a, a0, rho0(), c0.m.log@); }
     if !crate::ef_area::log_same(u, &c1.a, &c1.m.log, &ids, ids[V_GPR + 7], Ghost(a0), &mut a, &c0.facts, &c0.m) { return false; }
     proof {
@@ -286,7 +288,7 @@ proof fn lemma_in_ext(a: Arena, b: Arena, stk: u64, m: MS, st: SSt)
 /// The comparisons, at a valuation of the first cut and the nine words.
 proof fn lemma_comes_back(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64, a0: Arena, ids: Seq<usize>, stk: u64)
     requires
-        ms_in(c0.a.ns@, stk, c0.m), st_in(c0.a.ns@, c0.st), turned_in(c0, c1, k, a0, ids), c0.f < t.funs.len(), shapes(t.funs[c0.f as int], c0, c1, k, need), below_n(c0.a.ns@, V_CUT + c0.nv), facts_in(c0.a.ns@, c0.facts@),
+        ms_in(c0.a.ns@, stk, c0.m), st_in(c0.a.ns@, c0.st), turned_in(c0, c1, k, a0, ids), c0.f < t.funs.len(), shapes(t.funs[c0.f as int], c0, c1, k, need), below_n(c0.a.ns@, V_CUT + c0.nv), facts_in(c0.a.ns@, c0.facts@), crate::ef_cans::rds_in(c0.a.ns@, c0.cans@),
         crate::ef_area::log_is(t.funs[c0.f as int], c1.a.ns@, c1.m.log@, ids, a0.ns@, c0.facts@, ids[V_GPR + 7], c0.m),
     ensures comes_back(t, c0, c1, k, need),
 {
@@ -394,6 +396,17 @@ proof fn lemma_slots_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, 
     assert(slot_in(c0.a.ns@, stk, c0.m.stk@[j]));
 }
 
+proof fn lemma_can_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q: Rho, q1: Rho, i: int)
+    requires turned_in(c0, c1, k, a0, ids), over_at(c0, a0, ids, q, q1), 0 <= i < c1.cans@.len(), crate::ef_cans::rds_in(c0.a.ns@, c0.cans@),
+    ensures crate::ef_cans::rd_from(c1.a.ns@, q1, c1.cans@[i], c0.a.ns@, q, c0.cans@),
+{
+    let e = c1.cans@[i];
+    assert(crate::ef_cans::rd_back(c1.a.ns@, ids, a0.ns@, c0.facts@, e, c0.cans@)) by { reveal(turned_in); }
+    let j = choose|j: int| #[trigger] crate::ef_cans::rd_at(c1.a.ns@, ids, a0.ns@, c0.facts@, e, c0.cans@, j);
+    assert(c0.cans@[j].t < c0.a.ns@.len());
+    assert(crate::ef_cans::rd_as(c1.a.ns@, q1, e, c0.a.ns@, q, c0.cans@, j));
+}
+
 proof fn lemma_ret_at(c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<usize>, q: Rho, q1: Rho, stk: u64)
     requires turned_in(c0, c1, k, a0, ids), over_at(c0, a0, ids, q, q1), q1.vars.len() >= V_CUT, ms_in(c0.a.ns@, stk, c0.m), k > 0,
     ensures exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(c0.a.ns@, q, c0.m.stk@[j].t) == wrap(q1.vars[V_BASE as int] + c1.m.pc),
@@ -446,7 +459,7 @@ proof fn lemma_log_at(u: Fun, c0: Stop, c1: Stop, k: u64, a0: Arena, ids: Seq<us
 proof fn lemma_turned(u: Fun, c0: Stop, c1: Stop, k: u64, need: u64, a0: Arena, ids: Seq<usize>, q: Rho, ws: Seq<u64>, stk: u64)
     requires
         turned_in(c0, c1, k, a0, ids), shapes(u, c0, c1, k, need), below_n(c0.a.ns@, V_CUT + c0.nv), facts_in(c0.a.ns@, c0.facts@), ms_in(c0.a.ns@, stk, c0.m), st_in(c0.a.ns@, c0.st),
-        q.vars.len() == V_CUT + c0.nv, ws.len() == 9, facts_ok(c0.a.ns@, q, c0.facts@),
+        q.vars.len() == V_CUT + c0.nv, ws.len() == 9, facts_ok(c0.a.ns@, q, c0.facts@), crate::ef_cans::rds_in(c0.a.ns@, c0.cans@),
         crate::ef_area::log_there(u, c1.a.ns@, q_after(q, ws), c1.m.log@, q.vars[V_GPR + 7], lmem(c0.a.ns@, q, c0.m.log@)),
     ensures turns(u, c0, c1, k, q, q_after(q, ws)),
 {
@@ -456,6 +469,7 @@ proof fn lemma_turned(u: Fun, c0: Stop, c1: Stop, k: u64, need: u64, a0: Arena, 
     lemma_mir_at(c0, c1, k, a0, ids, q, q1);
     lemma_sp_at(c0, c1, k, a0, ids, q, q1);
     if k > 0 { lemma_ret_at(c0, c1, k, a0, ids, q, q1, stk); }
+    assert forall|i: int| 0 <= i < c1.cans@.len() implies crate::ef_cans::rd_from(c1.a.ns@, q1, #[trigger] c1.cans@[i], c0.a.ns@, q, c0.cans@) by { lemma_can_at(c0, c1, k, a0, ids, q, q1, i); }
     assert forall|r: int| 0 <= r < 16 && r != 4 implies val(c1.a.ns@, q1, #[trigger] c1.m.g@[r]) == if saved(r) { val(c0.a.ns@, q, c0.m.g@[r]) } else { q1.vars[V_CUT + c0.nv + spilt(r)] } by { lemma_regs_at(c0, c1, k, a0, ids, q, q1, r); }
     assert forall|i: int| 0 <= i < c1.m.stk@.len() implies #[trigger] slot_same(c1.a.ns@, q1, c1.m.stk@[i], c0.a.ns@, q, c0.m.stk@) by { lemma_slots_at(c0, c1, k, a0, ids, q, q1, i, stk); }
 }

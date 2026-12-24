@@ -38,7 +38,7 @@ fn enter() -> Stop {
     g[7] = konst(&mut a, 24);
     g[6] = konst(&mut a, 8);
     let ret = add(&mut a, base, BACK);
-    Stop { f: 0, a, facts: vec![], m: mac(g, vec![Slot { off: 8, n: 8, t: rbx }, Slot { off: K, n: 8, t: ret }], 0x1000), st: mir(1, vec![Ck { n: 8, k: CK::Un }]), nv: 0 }
+    Stop { f: 0, a, facts: vec![], m: mac(g, vec![Slot { off: 8, n: 8, t: rbx }, Slot { off: K, n: 8, t: ret }], 0x1000), st: mir(1, vec![Ck { n: 8, k: CK::Un }]), nv: 0, cans: vec![] }
 }
 
 /// After the return: nine registers are new variables, rax the first. `done`: the result is written, and MIR in its next block.
@@ -50,7 +50,7 @@ fn back(done: bool) -> Stop {
     g[4] = add(&mut a, sp, (K - 8).wrapping_neg());
     let (rax, rbx) = (g[0], g[3]);
     let st = if done { mir(2, vec![Ck { n: 8, k: CK::Word(rax) }]) } else { mir(1, vec![Ck { n: 8, k: CK::Un }]) };
-    Stop { f: 0, a, facts: vec![], m: mac(g, vec![Slot { off: 8, n: 8, t: rbx }], BACK), st, nv: 9 }
+    Stop { f: 0, a, facts: vec![], m: mac(g, vec![Slot { off: 8, n: 8, t: rbx }], BACK), st, nv: 9, cans: vec![] }
 }
 
 fn comes(c0: &Stop, c1: &Stop) -> bool { comes_back_x(Ghost::assume_new(), &fun(), c0, c1, K, 0, Ghost::assume_new()) }

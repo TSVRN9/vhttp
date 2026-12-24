@@ -136,7 +136,7 @@ pub open spec fn led(z: Wk, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: 
 
 /// The terms of a cut are its own.
 pub open spec fn stop_ok(t: Tb, c: Stop) -> bool {
-    c.f < t.funs@.len() && c.a.wf() && plain(c.a.ns@) && facts_in(c.a.ns@, c.facts@) && ms_in(c.a.ns@, t.funs@[c.f as int].g.stk, c.m) && st_in(c.a.ns@, c.st)
+    c.f < t.funs@.len() && c.a.wf() && plain(c.a.ns@) && facts_in(c.a.ns@, c.facts@) && crate::ef_cans::rds_in(c.a.ns@, c.cans@) && ms_in(c.a.ns@, t.funs@[c.f as int].g.stk, c.m) && st_in(c.a.ns@, c.st)
 }
 
 /// The state after the return is what the call leaves, with MIR's write of the result.
@@ -536,8 +536,13 @@ proof fn lemma_all_set(z: Wk, f: nat, w: Side)
 
 /// **The walk went from every cut and from every return.** Where the machine has returned already it stands still.
 pub open spec fn all_led(z: Wk) -> bool {
-    forall|i: int| 0 <= i < z.t.cuts@.len() + z.t.rets@.len() ==> (#[trigger] stop_at(z.t, i) matches Some(c) ==> led(z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, first(c.m.pc)))
+    forall|i: int| 0 <= i < z.t.cuts@.len() + z.t.rets@.len() ==> (#[trigger] stop_at(z.t, i) matches Some(c) ==> led_from(z, c))
 }
+
+/// The walk went from `c`, over a larger arena and with the facts that the cut's places may be read.
+pub open spec fn led_from(z: Wk, c: Stop) -> bool { exists|a1: Arena, f1: Seq<Fact>| #[trigger] opens(z, c, a1, f1) && led(z, c.f as nat, a1.ns@, f1, c.m, c.st, first(c.m.pc)) }
+
+pub open spec fn opens(z: Wk, c: Stop, a1: Arena, f1: Seq<Fact>) -> bool { stop_ok(z.t, c) && ext(c.a, a1) && crate::ef_cans::rds_told(c.a.ns@, c.cans@, a1.ns@, c.facts@, f1) }
 
 pub open spec fn first(pc: u64) -> Went { Went { mir: false, mach: pc == OUT } }
 
@@ -551,12 +556,19 @@ pub proof fn theorem_led(z: Wk, w: Side, we: We, p: Pt)
     let c = stop_at(z.t, i)->Some_0;
     let (h, n) = (first(c.m.pc), (b.low.len(), p.k));
     let (inv, hy, g) = (inv_at(z.t, we, w, c.m.pc, n), hy_at(z.t, we, c.f as nat, c.m.pc, n), gl(z, c.f as nat));
-    assert(led(z, c.f as nat, c.a.ns@, c.facts@, c.m, c.st, h));
+    assert(led_from(z, c));
+    let (a1, f1) = choose|a1: Arena, f1: Seq<Fact>| #[trigger] opens(z, c, a1, f1) && led(z, c.f as nat, a1.ns@, f1, c.m, c.st, h);
     assert(runs(z, w, we, n));
-    assert(seg(w, inv, hy, g, c.a.ns@, c.facts@, c.m, c.st, h)) by { reveal(led); }
+    assert(seg(w, inv, hy, g, a1.ns@, f1, c.m, c.st, h)) by { reveal(led); }
     reveal(at);
     assert(mir_ok(c.a.ns@, c.st, b, v, p));
     lemma_aligned(w, g, c.a.ns@, c.m, b, p);
+    crate::ef_seg::lemma_mac_ext(w, g, c.a, a1, c.m, b, p);
+    crate::ef_seg::lemma_mir_ext(c.a, a1, c.st, b, v, p);
+    crate::tv_cut::lemma_facts_ext(c.a, a1, c.facts@);
+    assert(facts_ok(c.a.ns@, b.q, c.facts@) && crate::ef_cans::rds_ok(c.a.ns@, b.q, c.cans@, b.q.may));
+    assert(facts_ok(a1.ns@, b.q, c.facts@));
+    assert(facts_ok(a1.ns@, b.q, f1));
     assert(hy(b));
     assert(goal(w, inv, p, h)) by { reveal(seg); }
     if c.m.pc == OUT {

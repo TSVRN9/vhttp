@@ -56,7 +56,10 @@ pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, p
 /// `m` is the machine's state after the return (of the registers only those are known that a callee preserves), `st` MIR's, with the caller at the block of the call. The result
 /// goes to `dest`, and MIR on to block `next`; `area`: the address of the area lent. `kept`: what the caller has written to the area that it was given itself (`Slot::off` from its start),
 /// which the callee leaves alone.
-pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: SPl, pub next: usize, pub kept: Vec<Slot> }
+pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: SPl, pub next: usize, pub kept: Vec<Slot>, pub cans: Vec<Rd> }
+
+/// `n` bytes at the term `t`, which may be read (`ef_cans`).
+pub struct Rd { pub t: usize, pub n: u64 }
 
 /// A waiting activation: its call, its frame, its variables, the MIR objects of its private ones, its first activation of MIR, how many objects there were at the call, and how many when it
 /// was called itself, with `given`, the bytes of the area that it got for its result; `c`: of its instance, how many activations of MIR are below it.
@@ -181,7 +184,11 @@ pub open spec fn act_mem(t: Tab, a: Act, mem: Map<u64, u8>) -> bool {
         le_bytes(mem, (a.lay.rsp - k.off) as u64, k.n as nat) == tv(t, a, k.t)
     }
     &&& forall|i: int| 0 <= i < site(t, a).kept@.len() ==> kept_held(t, a, mem, #[trigger] site(t, a).kept@[i])
+    &&& forall|i: int| 0 <= i < site(t, a).cans@.len() ==> mapped(mem, tv(t, a, (#[trigger] site(t, a).cans@[i]).t), site(t, a).cans@[i].n)
 }
+
+/// The bytes `[x, x + n)` are in the machine's memory.
+pub open spec fn mapped(mem: Map<u64, u8>, x: u64, n: u64) -> bool { x + n <= 0x1_0000_0000_0000_0000 && forall|b: u64| x <= b < x + n ==> #[trigger] mem.dom().contains(b) }
 
 pub open spec fn kept_held(t: Tab, a: Act, mem: Map<u64, u8>, k: Slot) -> bool { le_bytes(mem, kept_at(a, k), k.n as nat) == tv(t, a, k.t) }
 
@@ -293,7 +300,7 @@ pub open spec fn below(acts: Seq<Act>, top: int) -> bool {
 pub open spec fn higher(b: Bk, x: u64) -> bool { b.lay.rsp <= x < b.z.rsp0 + 8 }
 
 /// There the machine wrote only where `may` lets it.
-pub open spec fn wrote(b: Bk, mm: Map<u64, u8>) -> bool { forall|x: u64| higher(b, x) && !b.q.may.contains((x, true)) ==> #[trigger] mm[x] == b.s0.mem[x] }
+pub open spec fn wrote(b: Bk, mm: Map<u64, u8>) -> bool { b.s0.mem.dom().subset_of(mm.dom()) && forall|x: u64| higher(b, x) && !b.q.may.contains((x, true)) ==> #[trigger] mm[x] == b.s0.mem[x] }
 
 /// Of `reach`, what concerns those that wait: a new object that may be written and lies there is where `may` has room for it.
 pub open spec fn reach_up(b: Bk, v: Vw) -> bool {

@@ -45,6 +45,8 @@ use ctmir::sem_eff::{Cfg, EFr, Mem, Pl, AB};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_leaf::Leaf;
 use ctmir::sem_eff_run::Tgt;
+#[cfg(verus_keep_ghost)]
+use crate::ef_cans::rds_told;
 use vstd::prelude::*;
 
 verus! {
@@ -52,14 +54,15 @@ verus! {
 // ---- MIR goes on after the return ----
 
 /// What MIR makes of the state at `c1`: the chunks `cs` go to `d1` (`r`), and the last activation to block `k` (`r2`).
-/// `a1` and `r1` are copies of the cut's terms and MIR state.
-pub ghost struct Then { pub a1: Arena, pub r1: SSt, pub d1: SPl, pub cs: Seq<Ck>, pub n: usize, pub a2: Arena, pub r: SSt, pub k: usize, pub r2: SSt, pub ids: Seq<usize>, pub ps: Seq<usize> }
+/// `a1` and `r1` are copies of the cut's terms and MIR state; `fs`, over `a3`, says also that the cut's places may be read.
+pub ghost struct Then { pub a1: Arena, pub r1: SSt, pub d1: SPl, pub cs: Seq<Ck>, pub n: usize, pub a2: Arena, pub r: SSt, pub k: usize, pub r2: SSt, pub ids: Seq<usize>, pub ps: Seq<usize>, pub a3: Arena, pub fs: Seq<Fact> }
 
 /// **What the check of the way from `c1` to `c2` shows.**
 #[verifier::opaque]
 pub open spec fn lands(t: Tab, c1: Stop, c2: Stop, y: Then) -> bool {
     &&& c1.f == c2.f && y.a1.ns@ == c1.a.ns@ && st_like(c1.st, y.r1) && puts(y.a1, y.r1, y.d1, y.cs, y.n, y.a2, y.r) && jumped(y.r, y.k, y.r2) && ext(c1.a, y.a2)
-    &&& ms_in(c1.a.ns@, t.funs[c1.f as int].g.stk, c1.m) && facts_in(c1.a.ns@, c1.facts@) && joins(t, c2, y.a2.ns@, c1.facts@, c1.m, y.r2, y.ids, y.ps)
+    &&& ms_in(c1.a.ns@, t.funs[c1.f as int].g.stk, c1.m) && facts_in(c1.a.ns@, c1.facts@) && ext(y.a2, y.a3) && st_in(y.a2.ns@, y.r2) && rds_told(c1.a.ns@, c1.cans@, y.a3.ns@, c1.facts@, y.fs)
+    &&& joins(t, c2, y.a3.ns@, y.fs, c1.m, y.r2, y.ids, y.ps)
 }
 
 pub open spec fn jump(p: Pt, k: nat) -> Pt { Pt { c: Cfg { stk: p.c.stk.update(p.c.stk.len() - 1, EFr { bb: k, ..p.c.stk.last() }), ..p.c }, ..p } }
@@ -77,7 +80,7 @@ pub proof fn lemma_jump(ns: Seq<Node>, st: SSt, k: usize, r: SSt, b: Bk, v: Vw, 
 /// The pair when MIR has written the result and jumped.
 pub open spec fn p_then(p: Pt, pl: Pl, bs: Seq<AB>, k: usize) -> Pt { jump(p_put(p, pl, bs), k as nat) }
 
-pub open spec fn b_then(t: Tab, c2: Stop, y: Then, b: Bk, v: Vw, p: Pt, pl: Pl, bs: Seq<AB>) -> Bk { next(t, c2, y.a2.ns@, y.ids, b, v_put(v, pl, bs), p_then(p, pl, bs, y.k)) }
+pub open spec fn b_then(t: Tab, c2: Stop, y: Then, b: Bk, v: Vw, p: Pt, pl: Pl, bs: Seq<AB>) -> Bk { next(t, c2, y.a3.ns@, y.ids, b, v_put(v, pl, bs), p_then(p, pl, bs, y.k)) }
 
 /// **From the cut after the return to the next one.**
 #[verifier::spinoff_prover]
@@ -93,11 +96,13 @@ pub proof fn thm_then(t: Tab, we: We, w: Side, c1: Stop, c2: Stop, y: Then, b: B
     lemma_mir_like(c1.a.ns@, c1.st, y.r1, b, v, p);
     thm_put(y.a1, y.r1, y.d1, y.cs, y.n, y.a2, y.r, b, v, p, pl, bs);
     lemma_jump(y.a2.ns@, y.r, y.k, y.r2, b, v2, p_put(p, pl, bs));
-    lemma_mac_ext(w, g, c1.a, y.a2, c1.m, b, p);
-    assert(mac_ok(w, g, y.a2.ns@, c1.m, b, p2));
-    lemma_facts_ext(c1.a, y.a2, c1.facts@);
-    assert(facts_ok(y.a2.ns@, b.q, c1.facts@));
-    thm_arrive(t, we, w, c2, y.a2.ns@, c1.facts@, c1.m, y.r2, y.ids, y.ps, b, v2, p2);
+    lemma_ext_trans(c1.a, y.a2, y.a3);
+    crate::ef_seg::lemma_mir_ext(y.a2, y.a3, y.r2, b, v2, p2);
+    lemma_mac_ext(w, g, c1.a, y.a3, c1.m, b, p);
+    assert(mac_ok(w, g, y.a3.ns@, c1.m, b, p2));
+    lemma_facts_ext(c1.a, y.a3, c1.facts@);
+    assert(facts_ok(y.a3.ns@, b.q, c1.facts@));
+    thm_arrive(t, we, w, c2, y.a3.ns@, y.fs, c1.m, y.r2, y.ids, y.ps, b, v2, p2);
 }
 
 // ---- the piece ----

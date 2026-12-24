@@ -30,6 +30,8 @@ use crate::tv_mem::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use ctmir::sem_eff::{EFr, Mem, Pl};
+#[cfg(verus_keep_ghost)]
+use crate::ef_cans::{rds_off, rds_ok};
 use vstd::prelude::*;
 
 verus! {
@@ -74,6 +76,8 @@ pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st
     &&& forall|k: int| 0 <= k < s.kept@.len() ==> kept_same(sa, r1, #[trigger] s.kept@[k], ns, q, m.log@)
     &&& s.m.pc != OUT ==> exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.d && m.stk@[j].n == 8 && val(ns, q, m.stk@[j].t) == wrap(q.vars[V_BASE as int] + s.m.pc)
     &&& u2.area is Some ==> val(sa, r1, s.area) == val(ns, q, m.g@[7]) && area_at(x.ar, q, val(ns, q, m.g@[7]))
+    // what may be read
+    &&& rds_ok(sa, r1, s.cans@, q.may) && rds_ok(ca, r2, c.cans@, q.may)
     // the callee's registers
     &&& forall|r: int| 0 <= r < 16 ==> val(ca, r2, #[trigger] c.m.g@[r]) == val(ns, q, m.g@[r])
     // MIR
@@ -410,6 +414,11 @@ proof fn lemma_act_mem(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
         let k = #[trigger] s.m.stk@[i];
         le_bytes(p.s.mem, (a.lay.rsp - k.off) as u64, k.n as nat) == tv(t, a, k.t)
     } by { assert(slot_same(s.a.ns@, vars_at(ns, b.q, x.ids@), s.m.stk@[i], ns, b.q, m.stk@)); }
+    assert forall|i: int| 0 <= i < s.cans@.len() implies mapped(p.s.mem, tv(t, a, (#[trigger] s.cans@[i]).t), s.cans@[i].n) by {
+        assert(crate::ef_cans::rd_ok(s.a.ns@, vars_at(ns, b.q, x.ids@), s.cans@[i], b.q.may));
+        let z = tv(t, a, s.cans@[i].t);
+        assert forall|y: u64| z <= y < z + s.cans@[i].n implies #[trigger] p.s.mem.dom().contains(y) by { assert(b.q.may.contains((y, false))); }
+    }
 }
 
 /// Its activations of MIR and its private objects are as the site says, and the result goes where the site says.
@@ -638,7 +647,7 @@ proof fn lemma_stands_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
 
 /// So do all that wait, the caller among them.
 proof fn lemma_stood_in(t: Tab, we: We, acts: Seq<Act>, a: Act)
-    requires all_stood(t, we, acts), stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from, a.c),
+    requires all_stood(t, we, acts), stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from, a.c), rds_off(t, we, a),
     ensures all_stood(t, we, acts.push(a)),
 {
     let all = acts.push(a);
@@ -889,6 +898,42 @@ proof fn lemma_lies(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
     reveal(stands);
 }
 
+/// The places of the site are off the caller's private stack.
+proof fn lemma_cans_off(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures rds_off(t, we, act_of(x, ns, st, b, v)),
+{
+    let (a, s) = (act_of(x, ns, st, b, v), t.sites[x.t as int]);
+    reveal(rds_off);
+    assert forall|i: int, y: u64| 0 <= i < site(t, a).cans@.len() && crate::ef_cans::rd_has(t, a, i, y) implies #[trigger] crate::ef_cans::rd_off(t, we, a, i, y) by {
+        assert(crate::ef_cans::rd_ok(s.a.ns@, vars_at(ns, b.q, x.ids@), s.cans@[i], b.q.may));
+        assert(b.q.may.contains((y, false)));
+        assert(free(b, y) || in_hole(fun(t, a).hs@, b.lay, y));
+    }
+}
+
+/// What the caller may read the callee may, if its frame is below the caller's holes.
+proof fn lemma_cans_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), footing(t, we, c.f as nat, b_in(t, x, ns, m, st, b, v, p)), p.s.mem.dom() == b.s0.mem.dom(),
+    ensures rds_ok(c.a.ns@, b_in(t, x, ns, m, st, b, v, p).q, c.cans@, b_in(t, x, ns, m, st, b, v, p).q.may),
+{
+    let (b2, s) = (b_in(t, x, ns, m, st, b, v, p), t.sites[x.t as int]);
+    let (u, r2) = (t.funs[s.f as int], q_of(b2.q.vars));
+    assert forall|i: int| 0 <= i < c.cans@.len() implies crate::ef_cans::rd_ok(c.a.ns@, b2.q, #[trigger] c.cans@[i], b2.q.may) by {
+        let e = c.cans@[i];
+        assert(crate::ef_cans::rd_ok(c.a.ns@, r2, e, b.q.may));
+        lemma_plain(c.a.ns@, r2, b2.q, e.t);
+        let z = val(c.a.ns@, b2.q, e.t);
+        assert forall|y: u64| z <= y < z + e.n implies #[trigger] b2.q.may.contains((y, false)) by {
+            assert(b.q.may.contains((y, false)));
+            assert(free(b, y) || in_hole(u.hs@, b.lay, y));
+            assert(b2.lay.rsp <= b.lay.rsp);
+            if in_hole(u.hs@, b.lay, y) { assert(y >= b2.lay.rsp); assert(b.s0.mem.dom().contains(y)); }
+            assert(free(b2, y));
+        }
+    }
+}
+
 /// **Where the check of a call holds, the pair is at the callee's entry**, and the caller waits.
 pub proof fn thm_enter(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters(t, we, w, c, x, ns, facts, m, st, b, v, p),
@@ -910,8 +955,10 @@ pub proof fn thm_enter(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, 
     assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }
     lemma_starts_in(t, we, w, c, x, ns, facts, m, st, b, v, p, acts, stk);
     lemma_lies(t, we, c, x, ns, m, st, b, v, p, acts, stk);
+    lemma_cans_off(t, we, c, x, ns, m, st, b, v, p);
     lemma_stood_in(t, we, acts, a);
     assert(begun(t, we, f2, b2)) by { reveal(begun); }
+    lemma_cans_in(t, we, c, x, ns, m, st, b, v, p);
 }
 
 /// The private objects of all that wait, the caller among them.

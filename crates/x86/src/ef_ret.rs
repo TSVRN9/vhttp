@@ -297,7 +297,7 @@ pub open spec fn fr_on(s: Site, i: int) -> SFr { if i == s.st.frs@.len() - 1 { S
 /// What of the check depends on no valuation.
 pub open spec fn takes_at(u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
     let (cs, rn, z0, n) = (s.a.ns@, y.r.a.ns@, V_CUT + s.nv, s.st.frs@.len() as int);
-    &&& y.r.f == s.f && ext(s.a, y.r.a) && s.a.wf() && y.r.a.wf() && plain(cs) && plain(rn) && vars_under(cs, z0) && y.r.nv == s.nv + 16 + u2.res@.len() && z0 + 16 + u2.res@.len() <= usize::MAX
+    &&& y.r.f == s.f && ext(s.a, y.r.a) && s.a.wf() && y.r.a.wf() && y.r.cans@ == s.cans@ && crate::ef_cans::rds_in(cs, s.cans@) && plain(cs) && plain(rn) && vars_under(cs, z0) && y.r.nv == s.nv + 16 + u2.res@.len() && z0 + 16 + u2.res@.len() <= usize::MAX
     // the machine
     &&& y.r.m.pc == s.m.pc && y.r.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && y.r.m.x@.len() == 0 && y.r.m.hs@ == u.hs@ && y.r.m.g@.len() == 16 && s.m.g@.len() == 16
     &&& forall|r: int| 0 <= r < 16 ==> (#[trigger] y.r.m.g@[r]) < rn.len() && if saved(r) || r == 4 { y.r.m.g@[r] == s.m.g@[r] && s.m.g@[r] < cs.len() } else if r == 0 && u2.area is Some { y.r.m.g@[r] == s.area } else { rn[y.r.m.g@[r] as int] == Node::Var((z0 + r) as usize) }
@@ -353,7 +353,7 @@ proof fn lemma_last_ok(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
     ensures ({
         let a = acts.last();
         &&& act_ok(t, a) && link(t, a, me(f, b)) && act_mem(t, a, s.mem) && act_mir(t, a, b.kn, v1.mem, v1.l, stk) && act_clear(t, a, v1.mem, v1.l) && act_dest(t, a, b.kn, v1.mem, v1.l, back_of(stk, b.low.len()))
-        &&& stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from, a.c) && a.given == lent_of(t, acts.drop_last()) && since_ok(acts.drop_last(), a.from)
+        &&& stands(t, we, site(t, a).f as nat, a.lay, a.vs, a.given, a.from, a.c) && a.given == lent_of(t, acts.drop_last()) && since_ok(acts.drop_last(), a.from) && crate::ef_cans::rds_off(t, we, a)
     }),
 {
     let n = acts.len() - 1;
@@ -875,6 +875,9 @@ proof fn lemma_links_to(t: Tab, f: nat, b: Bk, acts: Seq<Act>, u: Up)
         assert(link(t, acts[i], above(t, acts, me(f, b), i)));
         if i == n - 1 { lemma_link_up(t, acts[i], up_of(t, a), u); }
     }
+    assert forall|i: int, j: int| 0 <= i < j < dl.len() implies (#[trigger] dl[i]).len <= (#[trigger] dl[j]).len && dl[j].lay.rsp + 8 <= sp_of(t, dl[i]) by { assert(dl[i] == acts[i] && dl[j] == acts[j]); }
+    assert forall|i: int, j: int, x: u64| 0 <= i < j < dl.len() && #[trigger] lent(t, dl[j], x) && #[trigger] zone(t, dl[i], x) implies lent(t, dl[i], x) by { assert(dl[i] == acts[i] && dl[j] == acts[j]); }
+    assert forall|i: int, j: int, x: u64| 0 <= i < j < dl.len() && #[trigger] lent(t, dl[j], x) && #[trigger] dl[i].given.contains(x) implies lent(t, dl[i], x) by { assert(dl[i] == acts[i] && dl[j] == acts[j]); }
 }
 
 /// Those that wait below the caller.
@@ -1234,7 +1237,7 @@ pub open spec fn can_back(c: Cfg) -> bool { c.stk.len() > 1 && c.stk.last().dest
 #[verifier::opaque]
 pub open spec fn back_mach(t: Tab, we: We, w: Side, y: Rets, p: Pt, c: Site, b2: Bk) -> bool {
     &&& y.r.f == c.f && c.f < t.funs.len() && b2.q.vars.len() == V_CUT + y.r.nv && begun(t, we, c.f as nat, b2) && facts_ok(y.r.a.ns@, b2.q, y.r.facts@)
-    &&& mac_ok(w, t.funs[c.f as int].g, y.r.a.ns@, y.r.m, b2, p)
+    &&& mac_ok(w, t.funs[c.f as int].g, y.r.a.ns@, y.r.m, b2, p) && crate::ef_cans::rds_ok(y.r.a.ns@, b2.q, y.r.cans@, b2.q.may)
 }
 
 /// MIR at site `k`, its configuration `c0`, the result `bs` still to be written.
@@ -1260,6 +1263,33 @@ proof fn lemma_pin_to(t: Tab, we: We, w: Side, f: nat, y: Rets, b2: Bk, p: Pt)
     lemma_pinned(w, t.funs[f as int].g, y.r.a.ns@, y.r.m, b2, p);
 }
 
+/// The places of the site may be read from the cut on.
+proof fn lemma_cans_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y: Rets, stk: Seq<EFr>, s: MState)
+    requires
+        gone(t, we, f, b, v1, acts, stk, s), takes_t(t, acts.last(), y), begun(t, we, site(t, acts.last()).f as nat, b_to(t, b, v1, acts, stk, s)),
+        to_q(t, acts.last(), ex_of(t.funs[site(t, acts.last()).to as int].res@, s, tv(t, acts.last(), site(t, acts.last()).area)), b_to(t, b, v1, acts, stk, s).q),
+    ensures crate::ef_cans::rds_ok(y.r.a.ns@, b_to(t, b, v1, acts, stk, s).q, y.r.cans@, b_to(t, b, v1, acts, stk, s).q.may),
+{
+    let (a, b2) = (acts.last(), b_to(t, b, v1, acts, stk, s));
+    let c = site(t, a);
+    lemma_last_ok(t, we, f, b, v1, acts, stk, s);
+    lemma_terms(t, a, y, ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)), b2.q);
+    assert(footing(t, we, c.f as nat, b2)) by { reveal(begun); }
+    reveal(act_mem);
+    reveal(crate::ef_cans::rds_off);
+    assert forall|i: int| 0 <= i < y.r.cans@.len() implies crate::ef_cans::rd_ok(y.r.a.ns@, b2.q, #[trigger] y.r.cans@[i], b2.q.may) by {
+        let e = c.cans@[i];
+        let z = tv(t, a, e.t);
+        assert(mapped(s.mem, z, e.n));
+        assert forall|x: u64| z <= x < z + e.n implies #[trigger] b2.q.may.contains((x, false)) by {
+            assert(s.mem.dom().contains(x));
+            assert(crate::ef_cans::rd_has(t, a, i, x));
+            assert(crate::ef_cans::rd_off(t, we, a, i, x));
+            assert(crate::ef_seg::free(b2, x) || in_hole(fun(t, a).hs@, b2.lay, x));
+        }
+    }
+}
+
 /// **Where the check of a return holds, the pair is in the caller**, at one of the sites that call the function.
 pub proof fn thm_back(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, cs: Seq<Ck>, bs: Seq<AB>, b: Bk, v: Vw, p: Pt) -> (r: (int, Bk, Vw))
     requires done(t, we, w, f, ns, facts, m, st, cs, bs, b, v, p), rets_ok(t, f, rt),
@@ -1278,6 +1308,7 @@ pub proof fn thm_back(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, ns: Seq<No
     lemma_mac_to(t, we, w, f, b, v1, acts, y, p, stk);
     lemma_begun_to(t, we, f, b, v1, acts, stk, p.s);
     lemma_pin_to(t, we, w, c.f as nat, y, b2, p);
+    lemma_cans_to(t, we, f, b, v1, acts, y, stk, p.s);
     lemma_mir_to(t, we, f, b, v1, acts, y, stk, p);
     lemma_dest_to(t, we, f, b, v1, acts, y, stk, p.s);
     lemma_parts(v, v2, t.funs[f as int].res@, ex.skip(16), cs, ns, b.q, y.rs@, y.r.a.ns@, b2.q, bs);
