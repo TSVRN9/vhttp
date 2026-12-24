@@ -76,6 +76,17 @@ pub open spec fn no_bytes(h: Seq<Ev>, l: Life, i: int) -> bool {
     #[trigger] frames_of(0, ev_peer(h[at]), ps)[n]).f is Stream) && !(frames_of(0, ev_peer(h[at]), ps)[n].f is Crypto)
 }
 
+proof fn lemma_all_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, n: int, d: Duty)
+    requires
+        forall|k: int| m <= k <= n ==> #[trigger] owes_at(h, cfg, l, clocks(h)[k], d),
+    ensures
+        forall|k: int| m <= k <= n ==> #[trigger] in_debt(h, cfg, l, clocks(h)[k], d),
+{
+    assert forall|k: int| m <= k <= n implies #[trigger] in_debt(h, cfg, l, clocks(h)[k], d) by {
+        assert(owes_at(h, cfg, l, clocks(h)[k], d));
+    }
+}
+
 proof fn lemma_no_bytes_pay_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     requires
         no_bytes(h, l, i),
@@ -83,6 +94,19 @@ proof fn lemma_no_bytes_pay_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
         !sent_owed(h, cfg, l, i),
 {
     hide(debt);
+}
+
+proof fn lemma_none_between(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: int, y: int)
+    requires
+        forall|i: int| 0 <= i < l.acts.len() ==> #[trigger] no_bytes(h, l, i) || !(x < l.acts[i]->Sent_at < y),
+    ensures
+        !sent_between(h, cfg, l, x, y),
+{
+    assert forall|i: int| 0 <= i < l.acts.len() && #[trigger] sent_owed(h, cfg, l, i) implies !(x < l.acts[i]->Sent_at < y) by {
+        if no_bytes(h, l, i) {
+            lemma_no_bytes_pay_none(h, cfg, l, i);
+        }
+    }
 }
 
 /// MM-94 (fixed): a server that is never idle owes a response (or its handshake flight) for ever, and sends a PING, an ACK or credit now
@@ -99,16 +123,8 @@ pub proof fn lemma_pings_are_no_progress_rejects(h: Seq<Ev>, cfg: SpecConfig, ls
         !accounts(h, cfg, ls),
 {
     lemma_all_count(h, cfg, ls, j, m, n, d);
-    assert forall|k: int| m <= k <= n implies #[trigger] in_debt(h, cfg, ls[j], clocks(h)[k], d) by {
-        assert(owes_at(h, cfg, ls[j], clocks(h)[k], d));
-    }
-    assert forall|i: int| 0 <= i < ls[j].acts.len() && #[trigger] sent_owed(h, cfg, ls[j], i) implies !(clocks(h)[m] < ls[j].acts[i]->Sent_at
-        < clocks(h)[n]) by {
-        assert(no_bytes(h, ls[j], i) || !(clocks(h)[m] < ls[j].acts[i]->Sent_at < clocks(h)[n]));
-        if no_bytes(h, ls[j], i) {
-            lemma_no_bytes_pay_none(h, cfg, ls[j], i);
-        }
-    }
+    lemma_all_owed(h, cfg, ls[j], m, n, d);
+    lemma_none_between(h, cfg, ls[j], clocks(h)[m], clocks(h)[n]);
     lemma_excused_by_others_rejects(h, cfg, ls, j, m, n, d);
 }
 
