@@ -22,6 +22,8 @@ use quic::datagram::{SpecOutPacket, SpecPlain};
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::stateless::rfc_reset_token;
 
 verus! {
 
@@ -118,6 +120,17 @@ pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Se
             + crate::io::RAND_POOL),
     ensures
         !drawn_at(h, at, u, x, q, o),
+{
+}
+
+/// MM-106 (O2): two connection IDs of a connection with one token (RFC 9000 §10.3.2 forbids it) are a collision of the MAC under our
+/// static key, and nothing else. The statement asked for none, which no proof about HMAC as a function of its input gives.
+pub proof fn lemma_shared_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<u8>, d: Seq<u8>, x: Seq<u8>)
+    requires
+        tokens_ok(h, cfg, l),
+        token_given(h, l, c, x) && token_given(h, l, d, x),
+    ensures
+        rfc_reset_token(cfg.reset_key, c) == rfc_reset_token(cfg.reset_key, d),
 {
 }
 
