@@ -36,7 +36,7 @@ merge would have given one commit that does not build until the end.)
 |---|---|---|
 | The peer's ACK Delay decoded with its ack_delay_exponent (RFC 9000 §19.3) | integration has the code (`v_peer_ack_tp_spec`) and its test | 2026-12-22-ack-delay-exponent.md, brought by the merge |
 | Boot refuses to run without the DF bit (§14) | integration has it (`Server::boot`, `Ev::DfRequested { ok: true }`) | none was written; row `dq-df` |
-| A path validated below 1200 bytes is probed again (§8.2.1) | **to do** | 2026-12-22-second-probe.md, comes with the fix |
+| A path validated below 1200 bytes is probed again (§8.2.1) | `Connection::after_one_rtt` (conn/cids.rs), `Paths::mtu_due`; test `third_path_gets_its_1200_byte_probe`. The gate is `chal_used < 2`, not 4: integration keeps two draws for `ask_moved` | 2026-12-22-second-probe.md |
 
 ## Rulings
 

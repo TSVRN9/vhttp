@@ -2143,9 +2143,20 @@ impl Connection {
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
             peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            // §8.2.1: the active path in use, validated at a smaller size, is being probed at 1200 bytes.
+            path == old(self).paths.active_spec() && old(self).paths.mtu_due(path) && old(self).chal_used < 2
+                ==> final(self).paths.path(path).owed,
     {
         if path == self.paths.active() {
-            proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+            // `on_path_response` starts the second validation unless this datagram's draws for it were spent
+            // (`chal_used`): then it starts here, with the next packet on the path. So does the next probe of a path
+            // that failed one, at most one a 3·PTO (`reprobe_failed` does the same off the active path).
+            proof { reveal(parts::wf_parts); }
+            if self.chal_used < 2 && self.paths.needs_mtu_probe(path) {
+                self.challenge_path(path, now, rand);
+            } else {
+                proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+            }
             return;
         }
         self.assign_dcid(path, rand, Tracked(bud));
