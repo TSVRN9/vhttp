@@ -31,7 +31,7 @@ use crate::h3s_glue::*;
 use crate::header::*;
 use crate::lifecycle::Phase;
 use crate::payload::PacketKind;
-use crate::pipeline::gate_keys;
+use crate::pipeline::{gate_keys, one_rtt_only};
 use crate::protect::*;
 use crate::conn::RAND_LEN;
 use byteq::budget::{tick, Budget};
@@ -155,19 +155,6 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
     parse_header(d, LOCAL_CID_LEN)
 }
 
-/// `refeed_one_rtt`'s `k1`: only the 1-RTT key.
-#[verifier::spinoff_prover]
-pub(crate) fn one_rtt_only(keys: &[Option<KeyPair>; 3]) -> (k1: [Option<KeyPair>; 3])
-    ensures
-        k1.deep_view() =~= seq![None, None, keys.deep_view()[2]],
-{
-    let k1 = [None, None, keys[2]];
-    proof {
-        assert(k1.deep_view() =~= seq![None, None, keys.deep_view()[2]]);
-    }
-    k1
-}
-
 /// The datagram opened for a refeed: only the 1-RTT key (`refeed_one_rtt`'s `k1`).
 fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
     requires
@@ -185,7 +172,7 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
 }
 
 /// `pipeline::open_for` over `ConnApi`: the datagram opened for the connection, its 1-RTT keys gated on `gate`.
-fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
+fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
     requires
         conn.wf(),
         // four conn reads, and the datagram's opening (AEAD-COST)
@@ -353,7 +340,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_h3s_cost_values();
         }
         let ghost v0 = self.view();
-        let rx = open_gen(&self.conn, d, keys, Tracked(b));
+        let rx = open_gen(&self.conn, d, &lend_keys(keys), Tracked(b));
         let ghost c0 = self.conn.view();
         proof {
             let ks = rx_keys(keys.deep_view(), c0.v_live(PacketKind::OneRtt));

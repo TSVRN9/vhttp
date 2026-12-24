@@ -453,6 +453,40 @@ proof fn lemma_gctr_padded(key: Seq<u8>, nonce: Seq<u8>, p: Seq<u8>, d: nat, y0:
     lemma_gctr_len(key, icb, p);
 }
 
+// The tag computed at the secret split s, in the shape `spec_gcm_open` asks for (split from `open_sel_in` for the rlimit).
+proof fn lemma_sel_tag(key: Seq<u8>, nonce: Seq<u8>, w: Seq<u8>, s: int, t: Seq<u8>)
+    requires
+        1 <= s <= w.len() - 16,
+        t == gcm_tag(key, nonce, w.subrange(0, s), w.subrange(s, w.len() - 16)),
+    ensures
+        t == gcm_tag(key, nonce, w.take(s), w.skip(s).subrange(0, w.skip(s).len() - 16)),
+        w.skip(s).subrange(w.skip(s).len() - 16, w.skip(s).len() as int) == w.subrange(w.len() - 16, w.len() as int),
+{
+    hide(gcm_tag);
+    assert(w.subrange(0, s) =~= w.take(s));
+    assert(w.skip(s).subrange(0, w.skip(s).len() - 16) =~= w.subrange(s, w.len() - 16));
+    assert(w.skip(s).subrange(w.skip(s).len() - 16, w.skip(s).len() as int) =~= w.subrange(w.len() - 16, w.len() as int));
+}
+
+// What the open of `w` at the split s gives, once the tag is compared (split from `open_sel_in` for the rlimit).
+proof fn lemma_sel_opened(key: Seq<u8>, nonce: Seq<u8>, w: Seq<u8>, s: int, t: Seq<u8>)
+    requires
+        1 <= s <= w.len() - 16,
+        t == gcm_tag(key, nonce, w.take(s), w.skip(s).subrange(0, w.skip(s).len() - 16)),
+    ensures
+        spec_gcm_open(key, nonce, w.take(s), w.skip(s)) == if w.subrange(w.len() - 16, w.len() as int) == t {
+            Some(gctr(key, inc32(gcm_j0(nonce)), w.subrange(s, w.len() - 16)))
+        } else {
+            None
+        },
+{
+    hide(gcm_tag);
+    hide(gctr);
+    let ct = w.skip(s);
+    assert(ct.subrange(0, ct.len() - 16) =~= w.subrange(s, w.len() - 16));
+    assert(ct.subrange(ct.len() - 16, ct.len() as int) =~= w.subrange(w.len() - 16, w.len() as int));
+}
+
 // The tag verdict of `aes128_gcm_open_sel` is its outcome, so it may be released.
 proof fn lemma_sel_verdict(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8, t: Seq<u8>)
     requires
@@ -493,24 +527,50 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     hide(key_word);
     hide(gcm_tag);
     hide(gctr);
+    let (mut rk, Ghost(wr)) = expand_key(key);
+    open_sel_in(&mut rk, Ghost(key), nonce, w, lo, d, Ghost(wr))
+}
+
+// `aes128_gcm_open_sel` once the key schedule is made: whatever the tag says, the schedule is zeroed (tr-43).
+#[verifier::spinoff_prover]
+#[ct::secret(rk, nonce, w, d)] #[ct::public(lo)]
+fn open_sel_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], w: &[u8], lo: usize, d: u8, Ghost(wr): Ghost<nat>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+    requires
+        key@.len() == 16,
+        rk_ok(old(rk)@, key@),
+        nonce@.len() == 12,
+        d < 4,
+        lo + 20 <= w@.len() <= GCM_MAX_PT_LEN,
+        wr <= c_expand(),
+    ensures
+        final(rk)@ == zeroed(176),
+        r.1@ <= 1300 * w@.len() + 200000,
+        r.0.deep_view() == match spec_gcm_open(key@, nonce@, w@.take(lo + 1 + d), w@.skip(lo + 1 + d)) {
+            Some(p) => Some(p + zeros(d as nat)),
+            None => None,
+        },
+{
+    hide(spec_aes128_encrypt);
+    hide(gf128_mul);
+    hide(key_word);
+    hide(gcm_tag);
+    hide(gctr);
+    hide(spec_gcm_open);
     let ghost s = lo + 1 + d;
     let ghost icb = inc32(gcm_j0(nonce@));
     let ghost ct = w@.skip(s as int);
-    let (mut rk, Ghost(wr)) = expand_key(key);
     let m = masks(d);
     let e = w.len() - 16;
     let n = e - lo - 1;
     // SP 800-38D §7.2 steps 2, 3, 5-7 at each candidate split
-    let (t0, Ghost(w0)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 1), vstd::slice::slice_subrange(w, lo + 1, e));
-    let (t1, Ghost(w1)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(w, lo + 2, e));
-    let (t2, Ghost(w2)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(w, lo + 3, e));
-    let (t3, Ghost(w3)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(w, lo + 4, e));
+    let (t0, Ghost(w0)) = gcm_tag_exec(rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 1), vstd::slice::slice_subrange(w, lo + 1, e));
+    let (t1, Ghost(w1)) = gcm_tag_exec(rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(w, lo + 2, e));
+    let (t2, Ghost(w2)) = gcm_tag_exec(rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(w, lo + 3, e));
+    let (t3, Ghost(w3)) = gcm_tag_exec(rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(w, lo + 4, e));
     let (t, Ghost(ws)) = sel_block(&m, Ghost(d), &t0, &t1, &t2, &t3);
     proof {
-        assert(w@.subrange(0, s as int) =~= w@.take(s as int));
-        assert(ct.subrange(0, ct.len() - 16) =~= w@.subrange(s as int, e as int));
-        assert(ct.subrange(ct.len() - 16, ct.len() as int) =~= w@.subrange(e as int, e + 16));
-        assert(t@ == gcm_tag(key@, nonce@, w@.take(s as int), ct.subrange(0, ct.len() - 16)));
+        lemma_sel_tag(key@, nonce@, w@, s as int, t@);
+        lemma_sel_opened(key@, nonce@, w@, s as int, t@);
     }
     // SP 800-38D §7.2 step 8
     proof {
@@ -522,17 +582,15 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
         lemma_open_work_tag(w@.len() as int, lo as int, n as int, wr, w0, w1, w2, w3, ws, wn);
     }
     if ne {
-        wipe176(&mut rk);
-        assert(rk@ == zeroed(176));
+        wipe176(rk);
         return (None, Ghost(wt));
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched
     let (x, Ghost(wx)) = shift_sel(w, &m, Ghost(d), lo, e);
     let mut y: Vec<u8> = vec![0u8; n];
     let ghost y0 = y@;
-    let Ghost(wg) = gctr_write(&rk, Ghost(key@), nonce, 2, x.as_slice(), &mut y);
-    wipe176(&mut rk);
-    assert(rk@ == zeroed(176));
+    let Ghost(wg) = gctr_write(rk, Ghost(key@), nonce, 2, x.as_slice(), &mut y);
+    wipe176(rk);
     let ghost c = w@.subrange(s as int, e as int);
     proof {
         lemma_gctr_padded(key@, nonce@, c, d as nat, y0, y@);
