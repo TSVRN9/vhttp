@@ -219,7 +219,7 @@ pub open spec fn h3s_bytes_on(v: SpecH3Server, x: u64) -> bool {
     match v.conn.streams.streams {
         Some(s) => {
             &&& tx_match(s, v.pending, v.v_emitted(x), x)
-            &&& s.fin_sent(x) ==> x % 4 == 0 && !pq_has(v.pending, x)
+            &&& s.fin_sent(x) ==> x % 4 == 0 && !pq_has(v.pending, x) && v.v_emitted(x).len() > 0
         },
         None => v.conn.v_phase_spec() is Open ==> v.v_emitted(x).len() == 0 && (x % 4 == 0 ==> !pq_has(v.pending, x)),
     }
@@ -1187,6 +1187,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));
+    crate::h3s_heard::lemma_heard_unread(h3s_around(c));
     h3s_around(c)
 }
 
@@ -1410,6 +1411,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     lemma_sat_bytes(r);
     crate::h3s_rxall::lemma_rx_unread(r);
+    crate::h3s_heard::lemma_heard_unread(r);
     r
 }
 
@@ -1438,6 +1440,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     lemma_sat_bytes(r);
     crate::h3s_rxall::lemma_rx_unread(r);
+    crate::h3s_heard::lemma_heard_unread(r);
     r
 }
 

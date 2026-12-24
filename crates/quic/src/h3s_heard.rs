@@ -321,6 +321,24 @@ pub open spec fn h3s_heard_ok(v: SpecH3Server) -> bool {
     v.conn.v_phase_spec() is Open ==> forall|x: u64| #[trigger] heard_read(v, x)
 }
 
+/// A view that read no event and heard nothing.
+pub proof fn lemma_heard_unread(v: SpecH3Server)
+    requires
+        v.conn.streams.streams matches Some(s) ==> forall|x: u64| (#[trigger] s.rx_spec(x)).events.len() == rx_left(v.conn, Seq::empty(), x),
+        forall|x: u64| (#[trigger] v.v_heard(x)).len() == 0,
+    ensures
+        h3s_heard_ok(v),
+{
+    reveal(h3s_heard_ok);
+    if let Some(s) = v.conn.streams.streams {
+        assert forall|x: u64| #[trigger] heard_read(v, x) by {
+            assert(s.rx_spec(x).events.len() == rx_left(v.conn, Seq::empty(), x));
+            assert(rx_fed(v.conn, s, Seq::empty(), x) =~= Seq::empty());
+            assert(v.v_heard(x) =~= Seq::<u8>::empty());
+        }
+    }
+}
+
 pub proof fn lemma_heard_view(v: SpecH3Server, es: Option<Streams>)
     requires
         h3s_link(v.conn, es),

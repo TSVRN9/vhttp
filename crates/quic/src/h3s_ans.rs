@@ -54,7 +54,7 @@ pub open spec fn ans_done(c: SpecConn, es: Option<Streams>, x: u64) -> bool {
 /// bytes it was fed.
 /// - Fed nothing: nothing written.
 /// - Tracked by h3: h3's own copy of its bytes is `hd` while it is received, and a prefix of it once its head arrived;
-///   nothing is written while a response may still begin.
+///   nothing is written while a response may still begin, and something once one began.
 /// - Fed and no longer tracked: no event of it is left.
 pub open spec fn ans_one(c: SpecConn, h: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, em: Seq<u8>, hd: Seq<u8>, x: u64) -> bool {
     let fed = ans_cnt(c, es, x) > rx_of(bt, x).len();
@@ -63,7 +63,7 @@ pub open spec fn ans_one(c: SpecConn, h: SpecH3, es: Option<Streams>, bt: Seq<Sp
         let s = h.v_req_state(x)->0;
         &&& s.receiving ==> h.v_req_hist(x).0 == hd
         &&& s.head ==> fed && h.v_req_hist(x).0.is_prefix_of(hd)
-        &&& s.resp_open ==> fed
+        &&& s.resp_open ==> fed && em.len() > 0
         &&& s.send_open && !s.resp_open ==> em.len() == 0
     }
     &&& !h.v_closed() && !h.v_req_known(x) && fed ==> ans_done(c, es, x) && rx_of(bt, x).len() == 0
@@ -886,6 +886,9 @@ pub proof fn lemma_ans_send(
         em1(id) != em(id) ==> !h0.v_closed() && h0.v_req_known(id) && h0.v_req_state(id)->0.send_open && (h0.v_req_state(id)->0.head || h0.v_req_state(id)->0.resp_open)
             && !h1.v_req_answerable(id) && (h1.v_req_known(id) && h1.v_req_state(id)->0.send_open
             ==> h1.v_req_state(id)->0.resp_open),
+        em(id).len() <= em1(id).len(),
+        !h1.v_closed() && h1.v_req_known(id) && h1.v_req_state(id)->0.resp_open ==> em1(id).len() > 0 || h0.v_req_known(id)
+            && h0.v_req_state(id)->0.resp_open,
         forall|x: u64| x % 4 == 0 && x != id ==> #[trigger] em1(x) == em(x),
         ans_ok(c, h0, es, Seq::empty(), em, hd),
     ensures
@@ -939,10 +942,19 @@ proof fn lemma_resp_state(
         h1.v_highest_accepted() == h0.v_highest_accepted(),
         h1.v_goaways() == h0.v_goaways(),
         r is Ok ==> !h0.v_closed() && h0.v_req_answerable(id) && !h1.v_req_answerable(id) && (h1.v_req_known(id)
-            && h1.v_req_state(id)->0.send_open ==> h1.v_req_state(id)->0.resp_open),
+            && h1.v_req_state(id)->0.send_open ==> h1.v_req_state(id)->0.resp_open) && writes_on(outs_view(o1), id).len() > 0,
+        r is Err ==> h1.v_req_state(id) == h0.v_req_state(id),
 {
     h3::api_spec::h3_codes::lemma_added_empty(o1);
-    reveal(one_response_f);
+    if r is Ok {
+        let o = outs_view(o1);
+        assert(one_response_f(o, id, resp, fin));
+        h3::api_spec::h3_own::lemma_wire_says(o[0]->StreamWrite_data, resp);
+        assert(o.drop_last() =~= Seq::<SpecOutput>::empty());
+        assert(writes_on(o.drop_last(), id) == Seq::<u8>::empty());
+        assert(o.last() == o[0]);
+        assert(writes_on(o, id) =~= o[0]->StreamWrite_data);
+    }
 }
 
 /// The outputs of a call that writes only stream `id` leave the others' `emitted`.
@@ -1011,6 +1023,7 @@ pub proof fn lemma_ans_body(
         ans_ok(c, h0, es, Seq::empty(), em, hd),
         h3_step_send_body(h0, h1, id, data, fin, Seq::empty(), o1, r),
     ensures
+        r is Ok ==> em(id).len() > 0,
         ans_ok(c, h1, es, Seq::empty(), emitted_after(em, outs_view(o1)), hd),
 {
     hide(h3_step_send_body);
@@ -1022,9 +1035,14 @@ pub proof fn lemma_ans_body(
         &&& h1.v_goaways() == h0.v_goaways()
         &&& r is Ok ==> !h0.v_closed() && h0.v_req_body_open(id) && !h1.v_req_answerable(id) && (h1.v_req_known(id)
             && h1.v_req_state(id)->0.send_open ==> h1.v_req_state(id)->0.resp_open)
+        &&& !h1.v_closed() && h1.v_req_known(id) && h1.v_req_state(id)->0.resp_open ==> h0.v_req_known(id) && h0.v_req_state(id)->0.resp_open
     }) by {
         reveal(h3_step_send_body);
         h3::api_spec::h3_codes::lemma_added_empty(o1);
+    }
+    assert(r is Ok ==> em(id).len() > 0) by {
+        reveal(ans_ok);
+        assert(ans_one(c, h0, es, Seq::empty(), em(id), hd(id), id));
     }
     lemma_emitted_only(em, outs_view(o1), id);
     if r is Err {
