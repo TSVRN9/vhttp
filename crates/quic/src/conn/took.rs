@@ -373,6 +373,7 @@ impl Connection {
             b.hs_path == o.hs_path,
             c.amp_grew(b),
             b.frames_same(o),
+            b.rs == o.rs,
             b.live_i == o.live_i,
             b.live_h == o.live_h,
             b.complete == o.complete,

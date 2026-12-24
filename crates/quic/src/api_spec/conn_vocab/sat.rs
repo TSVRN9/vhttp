@@ -360,6 +360,8 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         || crate::conn::took_pn(packets, took, k, pn) by {
         assert(n.v_recv(k) == o.v_recv(k));
     }
+    crate::api_spec::ld_frames::lemma_idle_refl(o.ld);
+    crate::api_spec::ld_frames::lemma_frames_nil(o.ld, n.ld, crate::api_spec::ld_frames::taken_kinds(packets, took), n.v_now_spec(), n.v_peer_ack_tp_spec());
     assert(n.v_dgram_took(o, path, packets, took));
     super::unfold::lemma_unfold_v_dgram_in(n, o, packets, took, None);
     assert forall|k: PacketKind| crate::conn::carries_also(
@@ -407,6 +409,29 @@ pub open spec fn sat_tops(z: SpecConn) -> bool {
     &&& is_top(z.spaces.recv_i.received_pns(), z.spaces.recv_i.largest_spec())
     &&& is_top(z.spaces.recv_h.received_pns(), z.spaces.recv_h.largest_spec())
     &&& is_top(z.spaces.recv_1.received_pns(), z.spaces.recv_1.largest_spec())
+}
+
+/// The packet's STREAM frame does nothing to the recovery, its new allowance no frame's.
+proof fn lemma_sat_frames_one(p: SpecPlain, now: u64, tp: crate::api::recovery::AckTp)
+    requires
+        p.kind is OneRtt,
+        p.frames == seq![sat_frame()],
+    ensures
+        crate::api_spec::ld_frames::ld_frames(sat_ld2(), sat_ldb(), crate::api_spec::ld_frames::taken_kinds(seq![p], seq![true]), now, tp),
+{
+    let (o, n, x) = (sat_ld2(), sat_ldb(), (p.kind, sat_frame()));
+    let e = Seq::<(PacketKind, SpecFrame)>::empty();
+    assert(crate::api_spec::ld_heard::did_one(o, n, crate::api_spec::ld_run::LdAct::Burst)) by {
+        crate::api_spec::ld_run::lemma_sat_ld();
+    }
+    crate::api_spec::ld_frames::lemma_idle_one(o, n, crate::api_spec::ld_run::LdAct::Burst);
+    crate::api_spec::ld_frames::lemma_frames_one(o, o, x, now, tp);
+    crate::api_spec::ld_frames::lemma_frames_nil(o, n, e, now, tp);
+    crate::api_spec::ld_frames::lemma_frames_cat(o, o, n, seq![x], e, now, tp);
+    assert(seq![x] + e =~= seq![x]);
+    assert(crate::api_spec::ld_frames::taken_kinds(seq![p], seq![true]) =~= seq![x]) by {
+        reveal_with_fuel(crate::api_spec::ld_frames::taken_kinds, 2);
+    }
 }
 
 /// The witness's datagram, its one 1-RTT packet taken: its number recorded, its STREAM frame its stream's
@@ -488,6 +513,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
             assert(took[0] && ps[0].kind == k && ps[0].pn == pn);
         }
     }
+    lemma_sat_frames_one(p, n.v_now_spec(), n.v_peer_ack_tp_spec());
     assert(n.v_dgram_took(o, 0, ps, took));
     // No CRYPTO byte came, and the packet, sent to the first connection ID, was new to a live space.
     super::unfold::lemma_unfold_v_dgram_in(n, o, ps, took, None);

@@ -311,6 +311,7 @@ mod crates/quic/src/api_spec/mod.rs pub open_kinds ;
 mod crates/quic/src/api_spec/mod.rs pub ld_run ;
 mod crates/quic/src/api_spec/mod.rs pub ld_sent ;
 mod crates/quic/src/api_spec/mod.rs pub ld_heard ;
+mod crates/quic/src/api_spec/mod.rs pub ld_frames ;
 mod crates/quic/src/api_spec/mod.rs pub rec_at ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fold ;
 mod crates/quic/src/api_spec/mod.rs pub path_run ;

@@ -446,6 +446,9 @@ impl Connection {
         lemma_streams_took_trans(a.streams, b.streams, c.streams, Seq::empty(), f2);
         assert(Seq::<SpecFrame>::empty() + f2 =~= f2);
         assert(b.recv(p.kind).received_pns() == a.recv(p.kind).received_pns());
+        let (x, y) = (Seq::<(PacketKind, SpecFrame)>::empty(), if t { crate::api_spec::ld_frames::of_kind(p.kind, p.frames) } else { Seq::empty() });
+        crate::api_spec::ld_frames::lemma_frames_cat(a.ld_run(), b.ld_run(), c.ld_run(), x, y, c.now, c.peer_ack_tp_spec());
+        assert(x + y =~= y);
         assert forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == if t && k == p.kind {
             a.recv(k).received_pns().insert(p.pn)
         } else {
@@ -472,6 +475,9 @@ impl Connection {
                 b.recv(k).received_pns()
             },
             !a.recv(p.kind).received_pns().contains(p.pn),
+            c.now == a.now,
+            c.peer_tp == a.peer_tp,
+            crate::api_spec::ld_frames::ld_frames(a.ld_run(), c.ld_run(), crate::api_spec::ld_frames::of_kind(p.kind, p.frames), c.now, c.peer_ack_tp_spec()),
         ensures
             Connection::packet_took(a, c, path, p, true),
     {
@@ -496,10 +502,14 @@ impl Connection {
             streams_took(a.streams, b.streams, Seq::empty()),
             forall|q: PathId| #[trigger] b.paths.has(q) && b.paths.state_spec(q) is Validated ==> known_path(a.paths, q).state is Validated,
             forall|k: PacketKind| #[trigger] b.recv(k) == a.recv(k),
+            b.now == a.now,
+            b.peer_tp == a.peer_tp,
+            crate::api_spec::ld_frames::ld_idle(a.ld_run(), b.ld_run()),
         ensures
             Connection::packet_took(a, b, path, p, false),
     {
         reveal(Connection::packet_took);
+        crate::api_spec::ld_frames::lemma_frames_nil(a.ld_run(), b.ld_run(), Seq::empty(), b.now, b.peer_ack_tp_spec());
         lemma_took_idle(a.paths, b.paths, a.hs_path, path);
     }
 
@@ -515,6 +525,8 @@ impl Connection {
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.recv(ps[i].kind).received_pns().contains(ps[i].pn)
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
             && ps[i].pn == ps[j].pn)
+        // RFC 9002 A.7: loss recovery took their ACK frames, and no other, in order (ld_frames.rs).
+        &&& crate::api_spec::ld_frames::ld_frames(o.ld_run(), self.ld_run(), crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.peer_ack_tp_spec())
     }
 
     /// `dgram_took`'s step for one packet `p`: processed and recorded (`t`), or dropped.
@@ -528,6 +540,8 @@ impl Connection {
             o.recv(k).received_pns()
         }
         &&& t ==> !o.recv(p.kind).received_pns().contains(p.pn)
+        &&& c.now == o.now && c.peer_tp == o.peer_tp
+        &&& crate::api_spec::ld_frames::ld_frames(o.ld_run(), c.ld_run(), if t { crate::api_spec::ld_frames::of_kind(p.kind, p.frames) } else { Seq::empty() }, c.now, c.peer_ack_tp_spec())
     }
 
     pub(super) proof fn lemma_took_nil(o: Connection, path: PathId, ps: Seq<SpecPlain>)
@@ -542,6 +556,8 @@ impl Connection {
         lemma_took_idle(o.paths, o.paths, o.hs_path, path);
         lemma_streams_took_same(o.streams, Seq::empty());
         assert(taken_frames(ps, Seq::<bool>::empty()) =~= Seq::<SpecFrame>::empty());
+        crate::api_spec::ld_frames::lemma_idle_refl(o.ld_run());
+        crate::api_spec::ld_frames::lemma_frames_nil(o.ld_run(), o.ld_run(), Seq::empty(), o.now, o.peer_ack_tp_spec());
     }
 
     pub(super) proof fn lemma_took_step(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, t: bool)
@@ -563,6 +579,8 @@ impl Connection {
         assert(took2.drop_last() =~= took);
         let f2 = if t { p.frames } else { Seq::<SpecFrame>::empty() };
         assert(taken_frames(ps, took2) =~= taken_frames(ps, took) + f2);
+        crate::api_spec::ld_frames::lemma_kinds_push(ps, took, t);
+        crate::api_spec::ld_frames::lemma_frames_cat(o.ld_run(), b.ld_run(), c.ld_run(), crate::api_spec::ld_frames::taken_kinds(ps, took), if t { crate::api_spec::ld_frames::of_kind(p.kind, p.frames) } else { Seq::empty() }, c.now, c.peer_ack_tp_spec());
         lemma_took_cat(o.paths, b.paths, c.paths, o.hs_path, path, taken_frames(ps, took), f2);
         lemma_streams_took_trans(o.streams, b.streams, c.streams, taken_frames(ps, took), f2);
         assert forall|k: PacketKind, pn: u64| #[trigger] c.recv(k).received_pns().contains(pn) <==> o.recv(k).received_pns().contains(pn)
@@ -641,6 +659,7 @@ impl Connection {
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == o.paths.state_spec(q),
             forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == o.recv(k).received_pns(),
             b.hs_path == o.hs_path,
+            b.rs == o.rs,
             c.dgram_took(b, path, ps, took),
             c.amp_grew(b),
         ensures

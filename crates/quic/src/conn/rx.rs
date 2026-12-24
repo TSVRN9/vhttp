@@ -358,6 +358,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the path's slot on `rs`.
             ok ==> Connection::rx_add_work(*old(self), *final(self), seq![RxRecEv::AddPath(path)], cx),
+            ok ==> crate::api_spec::ld_frames::ld_idle(old(self).ld_run(), final(self).ld_run()),
+            final(self).peer_tp == old(self).peer_tp,
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
     {
@@ -369,6 +371,8 @@ impl Connection {
         let ghost b1 = *self;
         self.count_recv(path, n);
         proof {
+            crate::api_spec::ld_frames::lemma_idle_one(b0.ld_run(), b1.ld_run(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
+            assert(self.peer_tp == b0.peer_tp) by { reveal(Connection::dgram_frame); }
             Connection::lemma_dgram_frame_trans(b0, b1, *self);
             self.lemma_grew_trans(b1, b0);
             Connection::lemma_crypto_kept_trans(b0, b1, *self);
@@ -2276,6 +2280,7 @@ impl Connection {
             Connection::n9_from(o, o, rand),
     {
         o.lemma_grew_same(o);
+        crate::api_spec::ld_frames::lemma_idle_refl(o.ld_run());
         Connection::lemma_dgram_frame_refl(o);
         Connection::lemma_crypto_kept_g_refl(o, g);
         Connection::lemma_still_struct(o, o, path);
@@ -2688,6 +2693,7 @@ impl Connection {
             }
             Connection::lemma_quiet_streams(s1, *self, SpecFrame::Ping);
             Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
+            assert(self.peer_tp == old(self).peer_tp) by { reveal(Connection::dgram_frame); }
             Connection::lemma_packet_took(*old(self), s1, *self, path, cx.packets[i]);
         }
         Ok(())

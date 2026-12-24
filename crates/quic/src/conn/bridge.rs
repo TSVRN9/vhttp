@@ -1060,6 +1060,8 @@ pub(super) proof fn lemma_bridge_dgram_took()
         forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took),
 {
     lemma_bridge_recv();
+    lemma_bridge_now_spec();
+    lemma_bridge_peer_ack_tp_spec();
     assert forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took) by {
         reveal(Connection::dgram_took);
         lemma_unfold_v_dgram_took(cn.view_spec(), o.view_spec(), path, ps, took);
