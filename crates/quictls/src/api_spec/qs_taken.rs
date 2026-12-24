@@ -443,12 +443,19 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& conn_rx_run(o.h3s.conn, n.h3s.conn, got_frames(n.log, o.log.len() as int))
     &&& n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec()
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
-        && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c))
+        && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c) && closed_told(n.h3s.conn, o.log, n.log, c))
 }
 
 /// `sent` and the log's new entries give the reason a connection closed.
 pub open spec fn reason_in(sent: Seq<quic::datagram::SpecOutDatagram>, a: Seq<TlsCall>, b: Seq<TlsCall>, code: u64) -> bool {
     exists|i: int| a.len() <= i < b.len() && closes_for(sent, #[trigger] b[i], code)
+}
+
+/// Why packets closed the connection `c` with `code`: a frame of the last one it took (`frame_ended`), or the packet refused that
+/// the log's new entries have.
+#[verifier::opaque]
+pub open spec fn closed_told(c: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall>, code: u64) -> bool {
+    quic::rfc_conn::frame_ended(c) || exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i] matches TlsCall::Bad { code: x, .. } && x == code)
 }
 
 /// The first entry after the birth is the packet the connection was accepted for, an Initial for the ID `od`: taken, or the
@@ -472,7 +479,8 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& first_entry(n.log, crate::cids::initial_od(d)->Some_0)
     &&& streams_took_log(c, n.log)
     &&& c.v_client_scid_spec() == scid_of(n.log)
-    &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x))
+    &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x)
+        && closed_told(c, a, n.log, x))
 }
 
 /// No entry since the `n`th is a packet taken.

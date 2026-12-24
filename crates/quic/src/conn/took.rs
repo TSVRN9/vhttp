@@ -640,6 +640,9 @@ impl Connection {
             if ps.len() > 0 {
                 assert(packets_from(v0, path, len, ps, ps.len() as int, v, z, e));
                 assert(marks_from(v0, path, len, ps, ps.len() as int, v, z, e, took));
+                assert(err_new(v0, z, ps, ps.len() as int, e, took)) by {
+                    super::bridge::lemma_bridge_refused_new();
+                }
                 assert(conn_counted(v0, path, len, v0));
             }
         }
@@ -660,7 +663,8 @@ impl Connection {
         assert(conn_marked(v, z, path, len, ps, e, took)) by {
             reveal(conn_marked);
             if v.v_phase_spec() is Open && ps.len() > 0 {
-                let (v0, n, m) = choose|v0: SpecConn, n: int, m: SpecConn| conn_counted(v, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, m, z, None, took);
+                let (v0, n, m) = choose|v0: SpecConn, n: int, m: SpecConn| conn_counted(v, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, m, z, None, took)
+                    && err_new(v, z, ps, n, None, took);
                 assert(packets_from(v0, path, len, ps, n, m, z, e));
                 assert(marks_from(v0, path, len, ps, n, m, z, e, took));
             }
@@ -881,6 +885,7 @@ impl Connection {
             b.odcid_spec() == o.odcid_spec() && b.client_scid_spec() == o.client_scid_spec(),
         ensures
             c.dgram_in(o, ps, took, Some((x, h))),
+            c.phase_spec() is Closing ==> c.refused_new(o, ps, took, h),
     {
         reveal(Connection::dgram_in);
         if c.phase_spec() is Closing {

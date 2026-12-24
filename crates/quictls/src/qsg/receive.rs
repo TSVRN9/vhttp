@@ -445,6 +445,73 @@ pub proof fn lemma_settle_mono(a: nat, c: nat)
     ;
 }
 
+/// `lemma_rx_post` with the refeed (apart for rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_rx_post_refed(
+    v0: SpecQuicServer,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    v: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    was: bool,
+    refed: bool,
+)
+    requires
+        refed,
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        rx_step_post(v0, s1, s2, d, path, now, r),
+        qsg_core_ok(s2),
+        ended_ok(s2),
+        refeed_maybe(s2, v, d, path, now, r, was, refed, s2b),
+        v.keys.len() == 3,
+    ensures
+        rx_post(v0, v, d, path, now, r, s1, s2, s2b),
+{
+    hide(qsg_core_ok);
+    reveal(rx_post);
+    reveal(rx_step_post);
+    reveal(refeed_maybe);
+    reveal(refeed_post);
+    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
+}
+
+/// `lemma_rx_post` without the refeed.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_post_not(
+    v0: SpecQuicServer,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    v: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    was: bool,
+    refed: bool,
+)
+    requires
+        !refed,
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        rx_step_post(v0, s1, s2, d, path, now, r),
+        qsg_core_ok(s2),
+        ended_ok(s2),
+        refeed_maybe(s2, v, d, path, now, r, was, refed, s2b),
+        v.keys.len() == 3,
+    ensures
+        rx_post(v0, v, d, path, now, r, s1, s2, s2b),
+{
+    hide(qsg_core_ok);
+    reveal(rx_post);
+    reveal(rx_step_post);
+    reveal(refeed_maybe);
+    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
+}
+
 /// `rx_post` from its parts: the pipeline (`v0` to `s1`), TLS's step (`s1` to `s2`), and the refeed (`s2` to `v`
 /// through `s2b`) when TLS completed on this datagram (`refed`).
 #[verifier::spinoff_prover]
@@ -471,13 +538,10 @@ pub proof fn lemma_rx_post(
     ensures
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
 {
-    hide(qsg_core_ok);
-    reveal(rx_post);
-    reveal(rx_step_post);
-    reveal(refeed_maybe);
-    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
     if refed {
-        reveal(refeed_post);
+        lemma_rx_post_refed(v0, s1, s2, s2b, v, d, path, now, r, was, refed);
+    } else {
+        lemma_rx_post_not(v0, s1, s2, s2b, v, d, path, now, r, was, refed);
     }
 }
 

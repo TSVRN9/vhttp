@@ -630,6 +630,12 @@ pub open spec fn marks_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Spec
     &&& forall|i: int| n <= i < took.len() ==> #[trigger] took[i] == (i == n && !(new.v_phase_spec() is Open))
 }
 
+/// No packet stopped the datagram, and the connection closed: the packet in error is why, and it could have been processed after
+/// those that `took` marks.
+pub open spec fn err_new(old: SpecConn, new: SpecConn, ps: Seq<SpecPlain>, n: int, err: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
+    n == ps.len() && new.v_phase_spec() is Closing ==> (err matches Some((_, h)) && new.v_refused_new(old, ps, took, h))
+}
+
 /// `ConnApi::on_datagram`'s clause on which packets of `ps` are processed: `took` marks exactly those the gate passes, up to the
 /// one that ends the connection.
 #[verifier::opaque]
@@ -637,6 +643,7 @@ pub open spec fn conn_marked(old: SpecConn, new: SpecConn, path: PathId, len: us
     &&& took.len() == ps.len()
     &&& if old.v_phase_spec() is Open && ps.len() > 0 {
         exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took)
+            && err_new(old, new, ps, n, err, took)
     } else {
         forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i]
     }
@@ -1418,6 +1425,7 @@ impl Connection {
             c.lc == m.lc,
             c.pns_same(m),
             c.now == m.now,
+            c.issued_g@ == m.issued_g@,
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_marked(o.view_spec(), m.view_spec(), path, len, ps, err, took),
         ensures
@@ -1434,10 +1442,13 @@ impl Connection {
         c.lemma_rxq();
         if o.phase_spec() is Open && ps.len() > 0 {
             let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(o.view_spec(), path, len, v0)
-                && #[trigger] marks_from(v0, path, len, ps, n, v, m.view_spec(), err, took);
+                && #[trigger] marks_from(v0, path, len, ps, n, v, m.view_spec(), err, took) && err_new(o.view_spec(), m.view_spec(), ps, n, err, took);
             lemma_pns_chain(c.view_spec(), m.view_spec(), v);
             assert(packets_from(v0, path, len, ps, n, v, c.view_spec(), err));
             assert(marks_from(v0, path, len, ps, n, v, c.view_spec(), err, took));
+            assert(err_new(o.view_spec(), c.view_spec(), ps, n, err, took)) by {
+                super::bridge::lemma_bridge_refused_new();
+            }
         }
     }
 
@@ -1450,6 +1461,10 @@ impl Connection {
             s.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
+            s.live_i == o.live_i,
+            s.live_h == o.live_h,
+            s.complete == o.complete,
+            s.odcid_spec() == o.odcid_spec(),
             conn_marked(s.view_spec(), c.view_spec(), path, len, ps, err, took),
         ensures
             conn_marked(o.view_spec(), c.view_spec(), path, len, ps, err, took),
@@ -1463,9 +1478,12 @@ impl Connection {
         s.lemma_rxq();
         if o.phase_spec() is Open && ps.len() > 0 {
             let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(s.view_spec(), path, len, v0)
-                && #[trigger] marks_from(v0, path, len, ps, n, v, c.view_spec(), err, took);
+                && #[trigger] marks_from(v0, path, len, ps, n, v, c.view_spec(), err, took) && err_new(s.view_spec(), c.view_spec(), ps, n, err, took);
             lemma_pns_chain(v0, s.view_spec(), o.view_spec());
             assert(conn_counted(o.view_spec(), path, len, v0));
+            assert(err_new(o.view_spec(), c.view_spec(), ps, n, err, took)) by {
+                super::bridge::lemma_bridge_refused_new();
+            }
         }
     }
 

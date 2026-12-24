@@ -2402,10 +2402,15 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
         crate::conn::conn_frames_judged(w.zo, w.zs, 0, 1200, seq![w.pkt], None),
         crate::rfc_conn::conn_rx_logged(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None),
         crate::rfc_conn::conn_ends_last(w.zo, w.zs),
+        crate::rfc_conn::conn_closed_why(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None),
         crate::rfc_conn::conn_took_logged(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None, seq![true]),
 {
     let (z, zs, k) = (w.zo, w.zs, w.pkt);
     super::unfold::lemma_unfold_v_gate_spec(z, 0, 1200, k);
+    assert(crate::rfc_conn::conn_closed_why(z, zs, 0, 1200, 0, seq![k], None)) by {
+        reveal(crate::rfc_conn::conn_closed_why);
+        super::unfold::lemma_unfold_v_phase_spec(zs);
+    }
     super::unfold::lemma_unfold_v_recv(z, k.kind);
     super::unfold::lemma_unfold_v_count_ch(k.frames);
     super::unfold::lemma_unfold_v_count_ch(k.frames.drop_last());
