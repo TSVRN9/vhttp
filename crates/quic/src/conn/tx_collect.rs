@@ -4,6 +4,57 @@ use super::*;
 
 verus! {
 
+/// What the 1-RTT frames `f0` have, `f1`, grown by connection ID frames, has too: no STREAM frame, `w`'s CRYPTO bytes,
+/// the CIDs drawn as `g`, only the peer's CIDs of `q` retired; and the pieces are the same.
+#[verifier::opaque]
+spec fn cid_frames_on(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>, w: SpecTlsOut, g: Seq<Seq<u8>>, q: PeerCids) -> bool {
+    &&& extends(f0, f1)
+    &&& no_stream(f0) ==> no_stream(f1)
+    &&& crypto_of(f0, PacketKind::OneRtt, w) ==> crypto_of(f1, PacketKind::OneRtt, w)
+    &&& frames_drawn(g, f0) ==> frames_drawn(g, f1)
+    &&& frames_retire(f0, q) ==> frames_retire(f1, q)
+    &&& plain_frames(f0) ==> plain_frames(f1)
+    &&& frame_pieces(f1) == frame_pieces(f0)
+    &&& no_crypto_from(f1, f0.len() as int)
+}
+
+/// `cid_frames_on` one more such frame.
+proof fn lemma_cid_frame_on(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>, f2: Seq<SpecFrame>, w: SpecTlsOut, g: Seq<Seq<u8>>, q: PeerCids)
+    requires
+        cid_frames_on(f0, f1, w, g, q),
+        extends(f1, f2),
+        f2.len() == f1.len() + 1,
+        frame_pieces(f2) == frame_pieces(f1),
+        f2.last() is NewConnectionId || f2.last() is RetireConnectionId,
+        frame_of(f2.last(), PacketKind::OneRtt, w),
+        frame_drawn(g, f2.last()),
+        f2.last() matches SpecFrame::RetireConnectionId(s) ==> q.may_retire(s),
+    ensures
+        cid_frames_on(f0, f2, w, g, q),
+{
+    reveal(cid_frames_on);
+    assert(f2 =~= f1.push(f2.last()));
+    lemma_drawn_push(g, f1, f2, f2.last());
+    lemma_retire_push(f1, f2.last(), q);
+    lemma_crypto_push(f1, f2, PacketKind::OneRtt, w);
+}
+
+/// One more NEW_CONNECTION_ID `g` placed: the CIDs sent grow by its own.
+proof fn lemma_new_cid_out(s0: Seq<(u64, Seq<u8>)>, f0: Seq<SpecFrame>, s1: Seq<(u64, Seq<u8>)>, f1: Seq<SpecFrame>, g: SpecFrame, f2: Seq<SpecFrame>)
+    requires
+        ids_out(s0, f0, s1, f1),
+        g is NewConnectionId,
+        extends(f1, f2),
+        f2.len() == f1.len() + 1,
+        f2.last() == g,
+    ensures
+        ids_out(s0, f0, s1.push((g->NewConnectionId_seq, g->NewConnectionId_cid)), f2),
+{
+    assert(f2 =~= f1.push(g));
+    lemma_ids_out_push(s1, f1, g);
+    lemma_ids_out_trans(s0, f0, s1, f1, s1.push((g->NewConnectionId_seq, g->NewConnectionId_cid)), f2);
+}
+
 /// Frames none of which elicits an ACK give out no connection ID.
 proof fn lemma_quiet_ids(fs: Seq<Frame>, n: int)
     requires
@@ -628,6 +679,7 @@ impl Connection {
             lemma_ids_out_none(s0.local_cids.sent_spec(), sf0, sf0);
         }
         proof { self.local_cids.lemma_wf(); }
+        proof { reveal(cid_frames_on); }
         loop
             invariant_except_break
                 old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_lc_find() + 2),
@@ -640,15 +692,8 @@ impl Connection {
                 self.polled == s0.polled,
                 self.hs_done == s0.hs_done,
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
-                extends(sf0, frames_view(fs@)),
-                no_stream(sf0) ==> no_stream(frames_view(fs@)),
-                crypto_of(sf0, PacketKind::OneRtt, s0.tls_out@) ==> crypto_of(frames_view(fs@), PacketKind::OneRtt, s0.tls_out@),
                 self.tls_out == s0.tls_out,
-                frames_drawn(s0.issued_g@, sf0) ==> frames_drawn(s0.issued_g@, frames_view(fs@)),
-                frames_retire(sf0, old(self).peer_cids) ==> frames_retire(frames_view(fs@), old(self).peer_cids),
-                plain_frames(sf0) ==> plain_frames(frames_view(fs@)),
-                frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
-                no_crypto_from(frames_view(fs@), sf0.len() as int),
+                cid_frames_on(sf0, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids),
                 self.pend == s0.pend,
                 self.local_cids.pending_spec().len() + fs@.len() == total,
                 self.peer_cids == s0.peer_cids,
@@ -678,21 +723,16 @@ impl Connection {
                 }
                 self.local_cids.lemma_active_drawn();
             }
-            let ghost f0 = f@;
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
             proof {
-                lemma_drawn_push(self.issued_g@, sf1, frames_view(fs@), f0);
-                lemma_retire_push(sf1, f0, old(self).peer_cids);
+                lemma_cid_frame_on(sf0, sf1, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids);
             }
             let ghost c = *self;
-            proof { lemma_crypto_push(sf1, frames_view(fs@), PacketKind::OneRtt, self.tls_out@); }
             self.local_cids.commit_pending();
             proof {
-                assert(frames_view(fs@) =~= sf1.push(g));
-                lemma_ids_out_push(c.local_cids.sent_spec(), sf1, g);
-                lemma_ids_out_trans(s0.local_cids.sent_spec(), sf0, c.local_cids.sent_spec(), sf1, self.local_cids.sent_spec(), frames_view(fs@));
+                lemma_new_cid_out(s0.local_cids.sent_spec(), sf0, c.local_cids.sent_spec(), sf1, g, frames_view(fs@));
                 assert(self.wf_cidq()) by {
                     reveal(parts::wf_cidq);
                     assert(c.wf_cidq());
@@ -750,6 +790,7 @@ impl Connection {
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.peer_cids.retires_owed() + fs@.len();
         proof { self.peer_cids.lemma_wf(); }
+        proof { reveal(cid_frames_on); }
         loop
             invariant_except_break
                 old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * 2,
@@ -762,15 +803,8 @@ impl Connection {
                 self.polled == s0.polled,
                 self.hs_done == s0.hs_done,
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
-                extends(sf0, frames_view(fs@)),
-                no_stream(sf0) ==> no_stream(frames_view(fs@)),
-                crypto_of(sf0, PacketKind::OneRtt, s0.tls_out@) ==> crypto_of(frames_view(fs@), PacketKind::OneRtt, s0.tls_out@),
                 self.tls_out == s0.tls_out,
-                frames_drawn(s0.issued_g@, sf0) ==> frames_drawn(s0.issued_g@, frames_view(fs@)),
-                frames_retire(sf0, old(self).peer_cids) ==> frames_retire(frames_view(fs@), old(self).peer_cids),
-                plain_frames(sf0) ==> plain_frames(frames_view(fs@)),
-                frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
-                no_crypto_from(frames_view(fs@), sf0.len() as int),
+                cid_frames_on(sf0, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids),
                 self.pend == s0.pend,
                 self.peer_cids.retires_owed() + fs@.len() == total,
                 self.local_cids == s0.local_cids,
@@ -794,10 +828,9 @@ impl Connection {
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
-            proof { lemma_crypto_push(sf1, frames_view(fs@), PacketKind::OneRtt, self.tls_out@); }
+            proof { lemma_cid_frame_on(sf0, sf1, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids); }
             self.peer_cids.commit_retire();
             proof {
-                lemma_retire_push(sf1, g, old(self).peer_cids);
                 assert(frames_view(fs@) =~= sf1.push(g));
                 assert(sf1.push(g).drop_last() =~= sf1);
             }
