@@ -25,7 +25,8 @@ Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`,
 ## What each open one needs
 
 - **`retry_first`** (the last of `retry_ok`): a Retry answers an Initial to an ID that is no connection's first either. `sent_for` says it of the IDs we gave. Needs of
-  quic: while a connection's Initial keys are live, the routes it asked for (`route_fold` of its CID updates) hold the client's first ID, so that an ID with no route is no live connection's first;
+  quic: while a connection's Initial keys are live, the routes it asked for (`route_fold` of its CID updates) hold the client's first ID, so that an ID with no route is no live connection's first.
+  quic's invariant has it (`routed_inv` over `routed_seq(live_i, odcid, ..)`, cid_route.rs); `lemma_issued_routed` ensures it of the IDs issued alone;
   and that those keys live until a Handshake packet is processed (`discarded` of the acts; quictls has it as `v_keys_dropped` one way only).
 - **`ids_apart`**: the same ensures, for the first IDs. For those we gave, `drawn_for` (`named.rs`) puts them among the connection's draws, and the route table has one slot for each.
 - **D3** (`sent_allowed`, after a close only the close): the run says it from the view on that the connection had ended (`sends_close`); the acts know of a close by its frame. Needs of quic, in
@@ -34,7 +35,7 @@ Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`,
   for the reasons that are not frames (HTTP/3, TLS) the folds `h3_seen` and `tls` of the acts as the connection's state: quictls proves `ran_ok` and does not ensure it (row C2).
 - **B2** (`wire`): a `Sent` act has no generations yet (`gens` is empty, `cl-exact`), and `wire` of it is false until it has. Needs of quictls: `transmit_step` to name the generation each packet was
   sealed under, and `ran_ok`, so that the keys held are `keys_of` the acts. The history's bytes are the logged packets' (`acts_logged`).
-- **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines as functions of the two logs.
+- **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`), **E6** (`moves`): need `h3_seen` of the acts as HTTP/3's state, as D2 does; `moves` counts turns by the acts' ticks (`life_timed`), and `no_wait_over` by the units.
 - **E4** (`received_ok`): `all_came` gives that each act was in time. Needs of quic: a packet dropped as a duplicate is one that its space's record holds.
 - **`tokens_ok`**, second half (one token, one ID): not provable of a MAC as a spec fn; it is an assumption about HMAC or it goes.
@@ -46,4 +47,4 @@ Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`,
 - **The end of a connection has a place in the history** (`Act::Gone { at }`). A slot freed by a turn's timer is gone for the datagram of the same turn; with only clock reads to go by, `master.rs`
   called it alive and refused the lawful Stateless Reset (docs/rca/2026-12-24-state-gone-in-turn.md).
 - **`unissued` (theorem.rs) says more**: no connection there drew the ID, not only that none issued it. The run then gives what the acts need: what a life gave is among its connection's draws.
-- **D and E stop here.** Each needs an ensures of quic or quictls first, which another session has.
+- **D and E stop here.** D3 needs a clause of quic first; the others need HTTP/3's and TLS's state read off the acts, an induction over the log of its own, like `heard_fold.rs`. quic and quictls are another session's.
