@@ -1,0 +1,345 @@
+//! What one step of loss recovery (`ld_run`) does to the packets' fates: which leave the packets in flight, which join and leave the
+//! detected ones that the congestion controller has yet to take, and that no packet is sent under a number already spent. The
+//! layers above read a connection's history through these facts (the shell's `woven`, `judged`), not through `ld_step`.
+use super::ld_fold::{detects, fates, lemma_queue_step, lemma_waiting_in, takes, waiting, Fate};
+use super::ld_run::*;
+use super::ld_thm::*;
+use crate::api::recovery::*;
+use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+use crate::payload::PacketKind;
+use vstd::prelude::*;
+
+verus! {
+
+/// The keys of the space of the detected packet `f` are not discarded since (RFC 9002 §6.4).
+pub open spec fn live(v: SpecRecovery, f: Fate) -> bool {
+    f.gen == v.space_gen[f.space as int]
+}
+
+/// Packet `pn` is in `s`.
+pub open spec fn holds(s: Seq<SpecRecord>, pn: u64) -> bool {
+    exists|y: int| 0 <= y < s.len() && (#[trigger] s[y]).pn == pn
+}
+
+/// Step `act` from `a` to `b` detects packets in flight, each once, and leaves none of them in flight.
+pub open spec fn detects_flying(a: LdState, act: LdAct, b: LdState) -> bool {
+    let d = detects(a, act);
+    &&& forall|m: int| 0 <= m < d.len() ==> (#[trigger] d[m]).space < 3 && live(a.v, d[m]) && holds(a.fl[d[m].space as int], d[m].r.pn)
+        && !holds(b.fl[d[m].space as int], d[m].r.pn)
+    &&& forall|m: int, n: int| 0 <= m < n < d.len() ==> (#[trigger] d[m]).space == (#[trigger] d[n]).space && d[m].r.pn != d[n].r.pn
+}
+
+/// What waits for the controller after a step of space `f.space` waits under live keys only if it did before.
+pub open spec fn live_kept(a: LdState, b: LdState) -> bool {
+    forall|n: int| #![trigger waiting(b.v.backlog)[n]]
+        0 <= n < waiting(b.v.backlog).len() ==> waiting(b.v.backlog)[n].space < 3 && (live(b.v, waiting(b.v.backlog)[n]) ==> live(
+            a.v,
+            waiting(b.v.backlog)[n],
+        ))
+}
+
+/// Step `i` of `r`, by the packets' fates.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fate_step(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+    ensures
+        waiting(r.at(i).v.backlog) + detects(r.at(i), r.steps[i].act) == takes(r.at(i), r.steps[i].act) + waiting(r.at(i + 1).v.backlog),
+        detects_flying(r.at(i), r.steps[i].act, r.at(i + 1)),
+        live_kept(r.at(i), r.at(i + 1)),
+{
+    let (a, act, b) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    lemma_queue_step(a, act, b);
+    lemma_detects(r, i);
+    lemma_live_kept(a, act, b);
+}
+
+/// The recovery's invariant holds all the way.
+pub proof fn lemma_fit(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+    ensures
+        rec_inv(r.at(i).v),
+        rec_inv(r.at(i + 1).v),
+{
+    reveal(ld_ok);
+    reveal(ld_fit);
+    lemma_ld_init_fit(r.first);
+    assert(r.steps[i] == r.steps[i]);
+    if i > 0 {
+        assert(ld_fit(r.steps[i - 1].to));
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_live_kept(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        rec_inv(a.v),
+        rec_inv(b.v),
+        waiting(a.v.backlog) + detects(a, act) == takes(a, act) + waiting(b.v.backlog),
+    ensures
+        live_kept(a, b),
+{
+    let w = waiting(b.v.backlog);
+    assert forall|n: int| 0 <= n < w.len() implies (#[trigger] w[n]).space < 3 && (live(b.v, w[n]) ==> live(a.v, w[n])) by {
+        lemma_waiting_in(b.v.backlog, n);
+        let i = choose|i: int| 0 <= i < b.v.backlog.len() && (#[trigger] b.v.backlog[i]).lost == w[n].lost && b.v.backlog[i].space == w[n].space
+            && b.v.backlog[i].gen == w[n].gen;
+        lemma_gens(a, act, b, i);
+    }
+}
+
+/// A batch of `b`'s backlog is of `a`'s generation if it is of `b`'s: a space's keys are discarded once.
+proof fn lemma_gens(a: LdState, act: LdAct, b: LdState, i: int)
+    requires
+        ld_step(a, act, b),
+        rec_inv(a.v),
+        rec_inv(b.v),
+        0 <= i < b.v.backlog.len(),
+    ensures
+        b.v.backlog[i].space < 3,
+        b.v.backlog[i].gen == b.v.space_gen[b.v.backlog[i].space as int] ==> b.v.backlog[i].gen == a.v.space_gen[b.v.backlog[i].space as int],
+{
+    assert(b.v.backlog[i].space < 3);
+    if act is Discard {
+        assert(b.v.backlog == a.v.backlog);
+        assert(a.v.backlog[i].gen <= a.v.space_gen[a.v.backlog[i].space as int]);
+    } else {
+        lemma_gen_same(a, act, b);
+    }
+}
+
+proof fn lemma_gen_same(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        !(act is Discard),
+    ensures
+        b.v.space_gen == a.v.space_gen,
+{
+}
+
+/// The space of the packets in flight that `act` detects, and which of them it does: `x` to `y`.
+pub open spec fn picks(act: LdAct) -> Option<(PacketKind, int, int)> {
+    match act {
+        LdAct::Acked { k, i, j, .. } => Some((k, i, j)),
+        LdAct::Lost { k, n, .. } => Some((k, 0, n)),
+        LdAct::Evicted { k } => Some((k, 0, 1)),
+        _ => None,
+    }
+}
+
+pub proof fn lemma_picks(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+    ensures
+        match picks(act) {
+            Some((k, x, y)) => cut(a.fl[sp(k)], b.fl[sp(k)], x, y) && exists|lost: bool| detects(a, act) == #[trigger] fates(
+                lost,
+                sp(k) as nat,
+                a.v.space_gen[sp(k)],
+                a.fl[sp(k)].subrange(x, y),
+            ),
+            None => detects(a, act).len() == 0,
+        },
+{
+    match act {
+        LdAct::Lost { k, n, .. } => {
+            assert(a.fl[sp(k)].subrange(0, n) =~= a.fl[sp(k)].take(n));
+            assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, n)));
+        },
+        LdAct::Evicted { k } => {
+            assert(a.fl[sp(k)].subrange(0, 1) =~= a.fl[sp(k)].take(1));
+            assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, 1)));
+        },
+        LdAct::Acked { k, i, j, .. } => {
+            assert(detects(a, act) == fates(false, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(i, j)));
+        },
+        _ => {},
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_detects(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+    ensures
+        detects_flying(r.at(i), r.steps[i].act, r.at(i + 1)),
+{
+    hide(ld_step);
+    let (a, act, b) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    lemma_at(r, i);
+    lemma_shaped(r, i);
+    lemma_picks(a, act, b);
+    if let Some((k, x, y)) = picks(act) {
+        lemma_flight(r, i, k);
+        let (s, t, g) = (a.fl[sp(k)], b.fl[sp(k)], a.v.space_gen[sp(k)]);
+        lemma_cut(s, t, x, y);
+        let lost = choose|lost: bool| detects(a, act) == #[trigger] fates(lost, sp(k) as nat, g, s.subrange(x, y));
+        lemma_fates_flying(a, act, b, lost, k, x, y);
+    }
+}
+
+proof fn lemma_fates_flying(a: LdState, act: LdAct, b: LdState, lost: bool, k: PacketKind, x: int, y: int)
+    requires
+        detects(a, act) == fates(lost, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(x, y)),
+        0 <= x <= y <= a.fl[sp(k)].len(),
+        in_order(a.fl[sp(k)]),
+        forall|z: int| x <= z < y ==> !holds(b.fl[sp(k)], (#[trigger] a.fl[sp(k)][z]).pn),
+    ensures
+        detects_flying(a, act, b),
+{
+    hide(detects);
+    let (d, s) = (detects(a, act), a.fl[sp(k)]);
+    assert forall|m: int| 0 <= m < d.len() implies (#[trigger] d[m]).space < 3 && live(a.v, d[m]) && holds(a.fl[d[m].space as int], d[m].r.pn)
+        && !holds(b.fl[d[m].space as int], d[m].r.pn) by {
+        assert(d[m].r == s[x + m]);
+    }
+    assert forall|m: int, n: int| 0 <= m < n < d.len() implies (#[trigger] d[m]).space == (#[trigger] d[n]).space && d[m].r.pn != d[n].r.pn by {
+        assert(d[m].r == s[x + m] && d[n].r == s[x + n]);
+    }
+}
+
+/// `t` is `s` without its packets `x` to `y`.
+pub open spec fn cut(s: Seq<SpecRecord>, t: Seq<SpecRecord>, x: int, y: int) -> bool {
+    &&& 0 <= x <= y <= s.len()
+    &&& t.len() == s.len() - (y - x)
+    &&& forall|z: int| 0 <= z < t.len() ==> (#[trigger] t[z]).pn == s[if z < x { z } else { z - x + y }].pn
+}
+
+proof fn lemma_cut(s: Seq<SpecRecord>, t: Seq<SpecRecord>, x: int, y: int)
+    requires
+        in_order(s),
+        cut(s, t, x, y),
+    ensures
+        forall|z: int| x <= z < y ==> !holds(t, (#[trigger] s[z]).pn),
+{
+    assert forall|z: int| x <= z < y implies !holds(t, (#[trigger] s[z]).pn) by {
+        if holds(t, s[z].pn) {
+            let w = choose|w: int| 0 <= w < t.len() && (#[trigger] t[w]).pn == s[z].pn;
+            let v = if w < x { w } else { w - x + y };
+            assert(s[v].pn == s[z].pn);
+        }
+    }
+}
+
+/// What is in flight in space `k` after step `i` was before it, or left in it under a number that was not spent.
+#[verifier::spinoff_prover]
+pub proof fn lemma_flight_step(r: LdRun, i: int, k: PacketKind, pn: u64)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        holds(r.at(i + 1).fl[sp(k)], pn),
+    ensures
+        holds(r.at(i).fl[sp(k)], pn) || !spent(r, i, k, pn),
+{
+    lemma_at(r, i);
+    lemma_shaped(r, i);
+    let (s, t) = (r.at(i).fl[sp(k)], r.at(i + 1).fl[sp(k)]);
+    let z = choose|z: int| 0 <= z < t.len() && (#[trigger] t[z]).pn == pn;
+    match r.steps[i].act {
+        LdAct::Sent { k: k2, r: p, .. } if sp(k2) == sp(k) => {
+            if z < s.len() {
+                assert(s[z].pn == pn);
+            } else {
+                assert(k2 == k);
+                assert(sent_at(r, i, k, p));
+                lemma_sent_spent(r, i, k, p);
+            }
+        },
+        LdAct::Acked { k: k2, i: x, j: y, .. } if sp(k2) == sp(k) => {
+            assert(s[if z < x { z } else { z - x + y }].pn == pn);
+        },
+        LdAct::Lost { k: k2, n, .. } if sp(k2) == sp(k) => {
+            assert(s[z + n].pn == pn);
+        },
+        LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => {
+            assert(s[z + 1].pn == pn);
+        },
+        _ => {
+            lemma_other_space(r.at(i), r.steps[i].act, r.at(i + 1), k);
+            assert(s[z].pn == pn);
+        },
+    }
+}
+
+proof fn lemma_other_space(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        !(act matches LdAct::Sent { k: k2, .. } && sp(k2) == sp(k)),
+        !(act matches LdAct::Acked { k: k2, .. } && sp(k2) == sp(k)),
+        !(act matches LdAct::Lost { k: k2, .. } && sp(k2) == sp(k)),
+        !(act matches LdAct::Evicted { k: k2 } && sp(k2) == sp(k)),
+        b.fl[sp(k)].len() > 0,
+    ensures
+        b.fl[sp(k)] == a.fl[sp(k)],
+{
+}
+
+/// The steps sent `x`th the packet that is in flight at step `m`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_flying_sent(r: LdRun, m: int, k: PacketKind, pn: u64) -> (x: int)
+    requires
+        ld_ok(r),
+        0 <= m <= r.steps.len(),
+        holds(r.at(m).fl[sp(k)], pn),
+    ensures
+        0 <= x < sents(r.steps.take(m)).len(),
+        x < sents(r.steps).len(),
+        sents(r.steps)[x].0 == k,
+        sents(r.steps)[x].1.pn == pn,
+{
+    lemma_flight(r, m, k);
+    let s = r.at(m).fl[sp(k)];
+    let z = choose|z: int| 0 <= z < s.len() && (#[trigger] s[z]).pn == pn;
+    let (j, q) = choose|j: int, q: SpecRecord| 0 <= j < m && #[trigger] sent_at(r, j, k, q) && same_packet(q, s[z]);
+    assert(q.pn == after_acked(q).pn && s[z].pn == after_acked(s[z]).pn);
+    let n = r.steps.len() as int;
+    let x = sents(r.steps.take(j)).len() as int;
+    lemma_sents_take(r.steps, j);
+    lemma_sents_grow(r.steps, j + 1, m);
+    lemma_sents_grow(r.steps, j + 1, n);
+    assert(r.steps.take(n) =~= r.steps);
+    assert(sents(r.steps.take(j + 1))[x] == (k, q));
+    assert(sents(r.steps).take(x + 1)[x] == sents(r.steps)[x]);
+    x
+}
+
+pub proof fn lemma_sents_take(s: Seq<LdStep>, j: int)
+    requires
+        0 <= j < s.len(),
+    ensures
+        sents(s.take(j + 1)) == sents(s.take(j)) + act_sent(s[j].act),
+{
+    reveal_with_fuel(sents, 2);
+    assert(s.take(j + 1).drop_last() =~= s.take(j));
+    assert(s.take(j + 1).last() == s[j]);
+}
+
+/// What was sent stays the beginning of what is.
+pub proof fn lemma_sents_grow(s: Seq<LdStep>, i: int, j: int)
+    requires
+        0 <= i <= j <= s.len(),
+    ensures
+        sents(s.take(i)).len() <= sents(s.take(j)).len(),
+        sents(s.take(j)).take(sents(s.take(i)).len() as int) == sents(s.take(i)),
+    decreases j - i,
+{
+    let n = sents(s.take(i)).len() as int;
+    if i == j {
+        assert(sents(s.take(i)).take(n) =~= sents(s.take(i)));
+    } else {
+        lemma_sents_grow(s, i, j - 1);
+        lemma_sents_take(s, j - 1);
+        assert(sents(s.take(j)).take(n) =~= sents(s.take(j - 1)).take(n));
+    }
+}
+
+} // verus!

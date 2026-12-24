@@ -40,8 +40,8 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
    ACK frames of exactly the packets entered, in order, at the datagram's time, each under the client's transport parameters as TLS had answered with them when the datagram was taken up (`ack_tp_in`). A pump
    first counts at most one packet found lost (`conn_ld_pumped`); TLS's steps and h3's pump find none (`ld_idle` in `v_fed_kept`). Not said: what a datagram that closes the connection did before it did.
 3. **shell. Done** (`woven::whole`). The acts themselves, in a second list of lives beside the first and not in the lives that the inductions over the run carry: `whole` puts the acts of each recovery step (`step_acts`)
-   where the step was taken. What an ACK frame decided stands right after the packet that brought it (each ACK frame's steps begin with one `Named`), what a transmit did for a datagram right before the datagram; `seen`
+   where the step was taken. What an ACK frame decided stands right after the packet that brought it (each ACK frame's steps begin with one `Named`), a datagram sent stands right before the steps that send its packets; `seen`
    counts the acts put in too. It is a fold like `led_of`, so there is one such list. `strip` drops these acts again: `lemma_whole_same` says that the life left is the one there was, and `blind.rs` that every
    conjunct of `accounts_proved` holds of the whole lives if it does of the others; a new conjunct needs a lemma there. `story::accounted_by` states both lists, `goes_on` that both only grow.
-   A datagram that ended the connection has no recovery acts: `settled` does not ask for them (`ending`). Not said yet: that each ACK frame has its `Named` (from `log_ran`), so that no frame's acts stand at another's.
+   A unit that ended the connection has no recovery acts: `settled` does not ask for them (`ending`). Not said yet: that each ACK frame has its `Named` (from `log_ran`), so that no frame's acts stand at another's.
 4. **shell.** `act_ok`'s arms for them, from `ld_ok`.

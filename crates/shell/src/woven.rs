@@ -1,8 +1,9 @@
 //! The lives of a run with loss recovery's acts (master clauses B7 and B8; docs/areas/cl-recov2.md): `whole` puts into each life of
 //! `exact::led_of` the acts of the steps that its connection's recovery took (`LdRun`), each where it was taken. What an ACK frame
 //! decided stands right after the packet that brought it: each ACK frame's steps begin with one `Named` step, so the steps from the
-//! n-th to the next are the n-th frame's. What a transmit did for a datagram stands before the datagram, up to its last `Sent` step.
-//! No step is left out, and nothing is said that is no step's; stripped of these acts a life is the one it was (`lemma_whole_same`).
+//! n-th to the next are the n-th frame's. A datagram sent stands before the steps that send its packets, and after those before them,
+//! so a packet is a life's before anything is decided of it.
+//! No step of a connection that stays open is left out, and nothing is said that is no step's; stripped of these acts a life is the one it was (`lemma_whole_same`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -191,22 +192,9 @@ pub open spec fn marks_in(xs: Seq<Act>, tx: bool, n: int) -> nat
     }
 }
 
-/// The steps up to here belong to the first `n` acts of `xs` or came before them. A received frame's steps begin with its mark, a sent
-/// packet's end with its.
+/// The steps up to here belong to the first `n` acts of `xs` or came before them: those of an act begin with its first mark.
 pub open spec fn stop(r: LdRun, tx: bool, o: int, xs: Seq<Act>, n: int) -> int {
-    let c = marks_in(xs, tx, n);
-    if !tx {
-        nth_mark(r.steps, tx, o, c)
-    } else if c == 0 {
-        o
-    } else {
-        let i = nth_mark(r.steps, tx, o, (c - 1) as nat);
-        if i < r.steps.len() {
-            i + 1
-        } else {
-            i
-        }
-    }
+    nth_mark(r.steps, tx, o, marks_in(xs, tx, n))
 }
 
 // =====================================================================================================================
@@ -257,13 +245,7 @@ pub open spec fn weave(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: 
     if n <= 0 {
         add(b, run_acts(r, addrs, o, stop(r, tx, o, xs, 0)))
     } else {
-        let a = weave(r, addrs, tx, o, b, xs, n - 1);
-        let ys = run_acts(r, addrs, stop(r, tx, o, xs, n - 1), stop(r, tx, o, xs, n));
-        if tx {
-            put(add(a, ys), xs[n - 1])
-        } else {
-            add(put(a, xs[n - 1]), ys)
-        }
+        add(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]), run_acts(r, addrs, stop(r, tx, o, xs, n - 1), stop(r, tx, o, xs, n)))
     }
 }
 
@@ -288,12 +270,12 @@ pub open spec fn put_all(b: Seq<Act>, xs: Seq<Act>) -> Seq<Act>
 // The lives of a run
 // =====================================================================================================================
 
-/// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. A datagram that ended the
-/// connection leaves nothing more to recover (RFC 9000 §10.2): its ACK frames are no acts.
+/// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. A unit that ended the
+/// connection leaves nothing more to recover (RFC 9000 §10.2): its steps are no acts.
 pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>) -> Seq<Act> {
     let q = new.slots[c].q.h3s.conn;
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
-    if (u is Datagram || u is Pump) && !(q.v_phase_spec() is Open) {
+    if !(q.v_phase_spec() is Open) {
         put_all(b, xs)
     } else {
         woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs)
@@ -483,8 +465,6 @@ proof fn lemma_weave_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int,
         lemma_weave_strip(r, addrs, tx, o, b, xs, n - 1);
         lemma_steps_rec(r, addrs, i, j);
         lemma_strip_next(xs, n);
-        lemma_strip_add(a, ys);
-        lemma_strip_put(add(a, ys), x);
         lemma_strip_put(a, x);
         lemma_strip_add(put(a, x), ys);
         assert(strip(b) + strip(xs.take(n)) =~= strip(b) + strip(xs.take(n - 1)) + strip(seq![x]));
