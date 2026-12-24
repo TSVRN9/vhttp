@@ -130,4 +130,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-clauses-that-left-room.md`: clauses of the master statement that a bad server could meet, found by the audit of cl-witness; each has a critic lemma (C6).
 - `2026-12-24-first-id-given-up-early.md`: a connection that closed during the handshake gave up the client's first ID with its Initial keys, so a second connection could begin under it; the ID now goes at the first Handshake packet (C6).
 - `2026-12-24-full-record-drop-refused.md`: the master theorem refused a lawful drop while a full record waits for its lowest run's ACK; `passed_over` now names it by its reason (C6).
+- `2026-12-24-lawful-drops-refused.md`: the master theorem refused four lawful drops and silences (a minimum packet number that stays, a datagram that is a Stateless Reset, an ID drawn and not told, a packet no client sends so); each is named by its reason (C6).
 - `2026-12-24-logged-not-sent.md`: quic logs a Handshake close for which there are no keys yet, and quictls sends the datagram without it: the log has a packet that was never sent (open; quic).

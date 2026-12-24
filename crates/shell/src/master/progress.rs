@@ -605,7 +605,8 @@ pub open spec fn has_gen(x: Act, g: nat) -> bool {
 }
 
 /// What a server may pass over like a packet lost on the way, with no acknowledgement: a packet with more PATH_CHALLENGEs than
-/// `MAX_RESPONSES` with those its address waits to have answered already; one of the handshake from elsewhere than its path; and one
+/// `MAX_RESPONSES` with those its address waits to have answered already; one of the handshake from elsewhere than its path; one that is
+/// not sent as a client sends (`misplaced`), after the packets before it; and one
 /// whose number the record of its space, full as the packets before it left it, cannot take (`full_record`).
 pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain) -> bool {
     let x = ev_peer(h[at]);
@@ -615,12 +616,32 @@ pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     //# The design of QUIC relies on endpoints retaining a stable address for
     //# the duration of the handshake.
     ||| !(p.kind is OneRtt) && x != current_path(h, cfg, l, a)
+    ||| exists|n: int| a.len() <= n <= b.len() && #[trigger] misplaced(h, cfg, l, b.take(n), at, p) && opened_before(b.take(n), at, off)
     ||| exists|n: int| a.len() <= n <= b.len() && #[trigger] full_record(h, b.take(n), p.kind, p.pn) && opened_before(b.take(n), at, off)
 }
 
-/// Of the datagram `h[at]`, `a` has opened only packets in front of offset `off`.
+/// `a` has opened no packet that came behind the one at offset `off` of the datagram `h[at]`, there or in a later datagram.
 pub open spec fn opened_before(a: Seq<Act>, at: int, off: nat) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: m, off: o, .. } ==> m == at ==> o < off)
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: m, off: o, .. } ==> m < at || m == at && o < off)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# Receivers
+//# SHOULD ignore any subsequent packets with a different Destination
+//# Connection ID than the first packet in the datagram.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
+//# Sending a
+//# RETIRE_CONNECTION_ID frame indicates that the connection ID will not
+//# be used again and requests that the peer replace it with a new
+//# connection ID using a NEW_CONNECTION_ID frame.
+/// A packet `p` of the datagram `h[at]` that no client which keeps to RFC 9000 sends after `a`: to another connection ID than the first
+/// packet of its datagram (§12.2); to one that is not in use, retired say (§5.1.2, §19.16), or, past the Initial packets, to the one the
+/// client chose itself (§7.2); or with keys that went as the client's next were used (RFC 9001 §4.9).
+pub open spec fn misplaced(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecPlain) -> bool {
+    ||| dcid_of(ev_data(h[at])) != Some(p.dcid)
+    ||| !(if p.kind is Initial { in_use(h, cfg, l, a, p.dcid) } else { given_in_use(h, a, p.dcid) })
+    ||| discarded(h, cfg, l, a, p.kind)
 }
 
 /// After `a`, the record of the packets opened of `k` is full, and either `pn` lies below what it keeps, or its lowest run waits for an ACK.

@@ -339,12 +339,13 @@ pub open spec fn in_turn(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
 }
 
 /// The datagram `h[at]` opens a connection: a client Initial that names no connection of ours and opens with the keys
-/// its connection ID gives.
+/// its connection ID gives. An ID that a connection there drew, whether it told its client yet or not, is that connection's.
 pub open spec fn opens_conn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let d = ev_data(h[at]);
     &&& d.len() >= MIN_INITIAL_DATAGRAM
     &&& dcid_of(d) matches Some(c) && c.len() >= 8 && {
         &&& forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, c)
+        &&& forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> !issued_id(h, ls[j], c)
         &&& rfc_unprotect(d, seq![Some(rfc_initial_keys(c)), None, None], seq![None, None, None]) matches Ok((Some(p), _))
             && p.kind is Initial
     }
@@ -354,6 +355,16 @@ pub open spec fn opens_conn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 pub open spec fn names_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid, .. })
         && forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//# However, endpoints MUST treat any packet ending in a
+//# valid stateless reset token as a Stateless Reset, as other QUIC
+//# versions might allow the use of a long header.
+/// The datagram `h[at]` ends in a reset token that the client of a connection there gave it, for an ID in use (`is_reset_to`): it is a
+/// Stateless Reset, whatever its header, and nothing answers it.
+pub open spec fn ends_in_token(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    exists|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) && reset_ok(h, acts_before(ls[j], at), at)
 }
 
 /// The turns in which a connection that has something to do may be passed over for others.
@@ -597,15 +608,15 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         //# If the version selected by the client is not acceptable to the
         //# server, the server responds with a Version Negotiation packet; see
         //# Section 17.2.1.
-        &&& names_none(h, cfg, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
+        &&& names_none(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
             + 1] matches Ev::Sent { to, bytes, .. } && to == from && bytes == v))
         //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
         //# An endpoint that receives packets that it cannot process sends a
         //# packet in the following layout (see Section 1.3):
         &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
-            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len() && h[at + 1] is Sent
+            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) && !ends_in_token(h, ls, at) ==> at + 1 < h.len() && h[at + 1] is Sent
             && stateless_reset(h, cfg, ls, at + 1))
-        &&& opens_conn(h, cfg, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
+        &&& opens_conn(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
             && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || stopped(h, at) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
             >= quic::route::MAX_CONNS || alive(h, ls, at).filter(
             |j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a)),
