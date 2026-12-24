@@ -1068,7 +1068,7 @@ impl Connection {
                 self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud));
                 if first {
                     let ghost l0 = self.cid_updates@;
-                    self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+                    self.cid_updates.push(CidUpdate::Remove(exact_copy(self.ids.odcid())));
                     proof {
                         lemma_adds_push(l0, self.cid_updates@.last());
                         assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
@@ -1280,6 +1280,20 @@ impl Connection {
         assert(c.crypto_backlog() == m.crypto_backlog());
         assert(c.rec_w() == m.rec_w());
         assert(m.closed_retired() ==> c.closed_retired());
+        assert(c.phase_spec() == m.phase_spec() && c.close_spec() == m.close_spec());
+        assert(c.streams == m.streams && c.events@ == m.events@);
+        assert(Connection::ended_less(o, m) ==> Connection::ended_less(o, c));
+        assert(Connection::rx_ended(o, m) ==> Connection::rx_ended(o, c));
+        assert(Connection::no_revival(o, m) ==> Connection::no_revival(o, c));
+        assert forall|src: ISet<SpecFrame>| Connection::streams_rx(o, m, src) implies #[trigger] Connection::streams_rx(o, c, src) by {
+            let n = ev_pushed(o.events@, m.events@);
+            if let Some(s0) = o.streams {
+                if m.streams is None {
+                    let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n);
+                    assert(s1.wf() && peer_step(s0, s1, n));
+                }
+            }
+        }
     }
 
     /// `lemma_relogged` for the packets processed.

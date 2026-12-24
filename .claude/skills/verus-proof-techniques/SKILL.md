@@ -207,6 +207,16 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     `nth_secret`s 18%.
 80. **A `broadcast use` left at the top of a fn that no longer needs it.** `quic::Connection::poll_transmit_body_b` 7.20M to 4.53M (seed 2; 4.35M to 4.53M on five) by deleting `broadcast use group_ld_grew`:
     try that before a split. And a step relation that gains clauses (`transmit_step`) is opened in a lemma of its own: `shell::shut::lemma_one_sent` 99% to under 15% of the cap (dev, seed 0).
+81. **"Verus does not recognize this trait bound" on a tuple: take the type as a parameter.** Verus takes `(u64, u64): Clone`, and refuses `T::S: Clone` where `T::S` is that tuple, be it a bound of the
+    trait's associated type or of a fn. Move: `fn new<S: Clone>(c: usize) -> CapVec<T> where T: Elem<S = S>`; callers infer `S` (`byteq::capvec`). A newtype around the tuple works too, but
+    `ctmir` does not read an index into a `Vec` of it, and two fns of quic lost their `cost-rel` line. `cargo check` and a dev run of the generic crate pass either way: check a crate that calls it.
+82. **A quantity that must not rise: carry the comparison, not the sum.** When: a second resource (bytes) goes along with the budget through hundreds of fns. Move: one closed `owed(b, z)` (`asked + z * left`)
+    and one clause `owed(final, z) <= owed(old, z)`; calls and loops chain by transitivity, and only a fn that allocates meets a product (`Budget::ask_slots`). The clause on all of h3's budgeted fns moved
+    no fn over 71% of the cap (dev.sh, seed 0). Pitfall: it proves at once in a fn that forgot its report, so it needs `scripts/ask-sites.sh`.
+83. **A fn whose call costs though nothing is left to prove: its own `requires` out of sight.** When: `assume(false)` before a call shows 0.4% of the cap and right after it 46%, no clause of the
+    callee's `ensures` and no `hide` makes a difference. Move: the call and what follows go to an inner fn with the same `ensures`, whose `requires` are the callee's and one `#[verifier::opaque]`
+    bundle of the outer fn's; each closing lemma gets a wrapper that reveals the bundle. The inner fn then needs no `hide`. `quic::Connection::add_built_b` 69% to 7%, wrappers 45% and 37% (dev, seed 0;
+    103% on seed 3 before).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

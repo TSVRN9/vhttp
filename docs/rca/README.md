@@ -126,6 +126,8 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-ack-delay-exponent.md`: the peer's ACK Delay was used without its ack_delay_exponent, spec and code sharing the reading, behind a citation at the parser; `ack_delay_us` in the recovery step, and every QUIC and TLS citation read against its ensures (C6).
 - `2026-12-22-second-probe.md`: three paths validated below 1200 bytes in one datagram, and the third never probed at 1200; `after_one_rtt` owes a due probe (C7).
 - `2026-12-22-boot-without-df.md`: a refused DF bit was recorded and the server ran on; `Server::boot` now returns no server without it (C7).
+- `2026-12-22-ask-not-reported.md`: eight fns stated how many bytes they ask for and reported none of them, so the clause followed from the units alone; `scripts/ask-sites.sh` now asks for a report beside each step that may allocate (C1).
+- `2026-12-22-mem-grown-vecs.md`: memory sums charged a `Vec` at its length, or at std's doubling as remembered, and not at its buffer; quic's lists are now made once at the size charged (C1).
 - `2026-12-24-state-gone-in-turn.md`: the master theorem refused a lawful Stateless Reset for a connection that ended earlier in the turn, and a lawful Retry by IDs given later; its clause is now ensured of the server's own lives (C12).
 - `2026-12-24-clauses-that-left-room.md`: clauses of the master statement that a bad server could meet, found by the audit of cl-witness; each has a critic lemma (C6).
 - `2026-12-24-first-id-given-up-early.md`: a connection that closed during the handshake gave up the client's first ID with its Initial keys, so a second connection could begin under it; the ID now goes at the first Handshake packet (C6).

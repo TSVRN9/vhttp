@@ -1096,6 +1096,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& crate::phases::keys_ok(run)  // the 1-RTT keys
     &&& resets_known(run, units)  // RFC 9000 §10.3
     &&& closes_ok(run, units)  // T4, what is sent after a close (closes.rs)
+    &&& crate::share::share_ok(run, units)  // what clients that have proved nothing hold
 }
 
 /// The resets over the run: whatever connection the server has had, at any earlier view, a reset for a connection ID it
@@ -1411,6 +1412,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     lemma_goaways_ok(run, units);
     lemma_resets_sent(run);
     lemma_closes(seq![Ev::Start { cfg }], cfg, run, units);
+    crate::share::lemma_share(seq![Ev::Start { cfg }], cfg, run, units);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
@@ -1465,6 +1467,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     lemma_goaways_ok(seq![s0], Seq::<Unit>::empty());
     lemma_resets_sent(seq![s0]);
     lemma_closes(s0.hist, cfg, seq![s0], Seq::<Unit>::empty());
+    crate::share::lemma_share(s0.hist, cfg, seq![s0], Seq::<Unit>::empty());
 }
 
 /// `handshakes_ok` after one step, from the step's own clauses.
@@ -1664,6 +1667,7 @@ pub proof fn lemma_run_observe(
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);
     crate::reads::lemma_run_push_reads(run, units, Unit::Observe { e }, new);
     lemma_closes(new.hist, cfg, run2, units2);
+    crate::share::lemma_share(new.hist, cfg, run2, units2);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).

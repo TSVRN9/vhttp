@@ -52,6 +52,7 @@ pub mod resets;
 pub mod said;
 pub mod server;
 pub mod settled;
+pub mod share;
 pub mod sockaddr;
 pub mod sys;
 pub mod turns;

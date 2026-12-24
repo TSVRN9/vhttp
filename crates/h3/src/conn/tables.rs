@@ -1,4 +1,6 @@
 //! The stream tables: avl trees keyed by stream ID, viewed as maps.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use byteq::budget::{tick, Budget};
 
@@ -134,7 +136,19 @@ pub proof fn lemma_key_ge<V>(s: Seq<(u64, V)>, r: u64, i: int)
         lemma_key_ge(s, r, i - 1);
         assert(s[i - 1].0 < s[i].0);
         assert(s[i - 1].0 % 4 == r && s[i].0 % 4 == r);
+        lemma_step4(s[i - 1].0 as int, s[i].0 as int, i);
     }
+}
+
+/// Two numbers equal mod 4, in order: at least 4 apart.
+proof fn lemma_step4(a: int, b: int, i: int)
+    requires
+        a < b,
+        a % 4 == b % 4,
+        a >= 4 * (i - 1),
+    ensures
+        b >= 4 * i,
+{
 }
 
 /// A table holds fewer than `2^63` entries.
@@ -502,6 +516,7 @@ pub(super) fn tbl_get_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mu
         wf(*t),
         old(bud).n() >= c_get() * (ht(*t) + 1) + 1,
     ensures
+        forall|z: nat| z >= byteq::avl::node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         (r is Some) == tv(*t).contains_key(k),
         r matches Some(v) ==> *v == tv(*t)[k],
         old(bud).n() - final(bud).n() <= c_get() * (ht(*t) + 1) + 1,
@@ -553,6 +568,7 @@ pub(super) fn req_take_w_b(t: Tree<Box<ReqEntry>>, id: u64, Tracked(bud): Tracke
         old(bud).n() >= c_take() * (ht(t) + 1),
         tbl(t, 0),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         tbl(r.0, 0),
         tbl(r.2, 0),
         keys_lt(r.0, id),
@@ -567,6 +583,9 @@ pub(super) fn req_take_w_b(t: Tree<Box<ReqEntry>>, id: u64, Tracked(bud): Tracke
 {
     let ghost t0 = t;
     let ghost bs0 = bud.n();
+    proof {
+        lemma_tbl_sizes();
+    }
     proof {
         lemma_tbl_len(t0, 0);
         assert(c_split6() == 37 && c_first() == 1 && c_pop() == 6);
@@ -614,12 +633,16 @@ pub(super) fn req_put_w_b(lo: Tree<Box<ReqEntry>>, e: Box<ReqEntry>, hi: Tree<Bo
         ht(lo) <= h,
         ht(hi) <= h,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         tbl(r, 0),
         tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
         seq(r).len() == seq(lo).len() + seq(hi).len() + 1,
         old(bud).n() - final(bud).n() <= c_join() * (h + 1),
 {
     let ghost (a, b) = (lo, hi);
+    proof {
+        lemma_tbl_sizes();
+    }
     let k = e.id;
     proof {
         lemma_put_len(a, k, e, b, 0);
@@ -641,6 +664,7 @@ pub(super) fn uni_take_w_b(t: Tree<Box<UniEntry>>, id: u64, Tracked(bud): Tracke
         old(bud).n() >= c_take() * (ht(t) + 1),
         tbl(t, 2),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         tbl(r.0, 2),
         tbl(r.2, 2),
         keys_lt(r.0, id),
@@ -655,6 +679,9 @@ pub(super) fn uni_take_w_b(t: Tree<Box<UniEntry>>, id: u64, Tracked(bud): Tracke
 {
     let ghost t0 = t;
     let ghost bs0 = bud.n();
+    proof {
+        lemma_tbl_sizes();
+    }
     proof {
         lemma_tbl_len(t0, 2);
         assert(c_split6() == 37 && c_first() == 1 && c_pop() == 6);
@@ -702,12 +729,16 @@ pub(super) fn uni_put_w_b(lo: Tree<Box<UniEntry>>, e: Box<UniEntry>, hi: Tree<Bo
         ht(lo) <= h,
         ht(hi) <= h,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         tbl(r, 2),
         tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
         seq(r).len() == seq(lo).len() + seq(hi).len() + 1,
         old(bud).n() - final(bud).n() <= c_join() * (h + 1),
 {
     let ghost (a, b) = (lo, hi);
+    proof {
+        lemma_tbl_sizes();
+    }
     let k = e.id;
     proof {
         lemma_put_len(a, k, e, b, 2);
@@ -733,6 +764,7 @@ pub(super) fn tbl_join_b<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Ghos
         ht(lo) <= h,
         ht(hi) <= h,
     ensures
+        forall|z: nat| z >= byteq::avl::node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         tbl(res, r),
         tv(res) == tv(lo).union_prefer_right(tv(hi)),
         seq(res).len() == seq(lo).len() + seq(hi).len(),

@@ -24,6 +24,7 @@
 //! `odcid`, `PER_CONN` table entries, and `apply(Add)` fails only on a key collision.
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
+use crate::mem::exact_copy;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use vstd::multiset::Multiset;
@@ -363,7 +364,8 @@ pub struct Connection {
     local_cids: LocalCids,
     peer_cids: PeerCids,
     cid_updates: Vec<CidUpdate>,
-    tokens_registered: Vec<[u8; 16]>,
+    /// Made with its `PEER_CID_CAP` slots, as is each that replaces it (`used_tokens`).
+    tokens_registered: CapVec<[u8; 16]>,
     /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
     issued_g: Ghost<Seq<Seq<u8>>>,
@@ -1316,6 +1318,7 @@ impl Connection {
             self.routed_g@, self.dirty_g@, self.ids)
         // `poll_cid_updates`' RemoveTokens are within `cid_poll_bound` (CONN-IMPL): the registered tokens are the
         // last poll's `used_tokens`, at most `PEER_CID_CAP`.
+        &&& self.tokens_registered.wf() && self.tokens_registered.cap() == PEER_CID_CAP
         &&& self.tokens_registered@.len() <= PEER_CID_CAP
     }
 

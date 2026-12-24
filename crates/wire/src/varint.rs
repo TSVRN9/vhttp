@@ -1197,6 +1197,8 @@ pub fn parse_varint_w_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Opt
             Some((n, v)) => rfc_varint_decode(b@) == Some((n as nat, v)) && 1 <= n <= b@.len(),
             None => rfc_varint_decode(b@) is None,
         },
+        final(bud).asked() == old(bud).asked(),
+        forall|z: nat| #[trigger] byteq::budget::owed(*final(bud), z) <= byteq::budget::owed(*old(bud), z),
         old(bud).n() - final(bud).n() <= c_varint(),
 {
     let ghost b0 = bud.n();
@@ -1216,6 +1218,8 @@ pub fn parse_varint_w_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Opt
             1 <= i <= n <= b@.len(),
             n <= 8,
             v == rfc_varint_read_remaining((b0b & 0x3f) as u64, b@.subrange(1, i as int)),
+            bud.asked() == old(bud).asked(),
+            forall|z: nat| #[trigger] byteq::budget::owed(*bud, z) <= byteq::budget::owed(*old(bud), z),
             bud.n() + i == b0,
             b0 >= c_varint(),
         decreases n - i,
