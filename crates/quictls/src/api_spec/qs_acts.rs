@@ -173,8 +173,7 @@ pub open spec fn may_follow(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall
         TlsCall::Born { .. } => a.len() == 0,
         TlsCall::Got { d, off, gen, seen, p } => got_ok(cfg, tp, a, d, off, gen, seen, p),
         TlsCall::Bad { d, off, gen, seen, code, p } => bad_ok(cfg, tp, a, d, off, gen, seen, code, p),
-        // At 1-RTT TLS refuses any byte (RFC 9001 §8.3), whatever it is.
-        TlsCall::Fed { level, data, .. } => data.len() > 0 && !level_left(cfg, tp, a, level) && (level is OneRtt || next_ok(a, level, data)),
+        TlsCall::Fed { level, data, .. } => data.len() > 0 && !level_left(cfg, tp, a, level) && next_ok(a, level, data),
         TlsCall::Installed { level, client, server } => gave(cfg, tp, a, level, client, server),
         _ => true,
     }

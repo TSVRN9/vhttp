@@ -1,4 +1,4 @@
-//! What C3 (`master::crypto_said`) is held to: a CRYPTO frame of bytes that TLS did not write at its level, or at another offset, or
+//! What C3 (`master::crypto_said`) and C1 (`crypto_given`) are held to: a CRYPTO frame of bytes that TLS did not write at its level, or at another offset, or
 //! before TLS did, is refused; and a life that is `life_ok` has it.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -29,6 +29,37 @@ pub proof fn lemma_life_spoken(h: Seq<Ev>, cfg: SpecConfig, l: Life)
             }
         }
     }
+}
+
+/// And `crypto_given`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_life_given(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        crypto_given(h, cfg, l),
+{
+    assert forall|i: int| 0 <= i < l.acts.len() implies gives_tls(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
+        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+    }
+}
+
+/// TLS was given, at any level, bytes that are not the next of the client's stream there: some were left out, or given twice.
+pub proof fn lemma_ungiven_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Tls { level, data, .. } && ({
+            let a = ls[j].acts.take(i);
+            let b = in_order_of(crypto_chunks(frames_in(h, a), kind_at(level)));
+            let n = tls_fed(a, level);
+            n + data.len() > b.len() || data != b.subrange(n as int, (n + data.len()) as int)
+        }),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(!gives_tls(h, cfg, ls[j], ls[j].acts.take(i), ls[j].acts[i]));
+    assert(!crypto_given(h, cfg, ls[j]));
 }
 
 /// CRYPTO bytes TLS had not answered with by then, there.

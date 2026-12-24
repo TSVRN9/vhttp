@@ -143,7 +143,6 @@ pub proof fn lemma_skipped_crypto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     requires
         0 <= i < l.acts.len(),
         l.acts[i] == (Act::Tls { level, data, rand }),
-        !(level is OneRtt),
         ({
             let a = l.acts.take(i);
             let b = in_order_of(crypto_chunks(frames_in(h, a), kind_at(level)));

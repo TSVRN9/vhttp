@@ -191,8 +191,7 @@ pub proof fn lemma_heard_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 {
 }
 
-/// Every packet and every call of TLS of life `l` is as the RFC allows after the acts before it, but for `taken_rest` and 1-RTT's
-/// CRYPTO bytes (`tls_heard`).
+/// Every packet and every call of TLS of life `l` is as the RFC allows after the acts before it, but for `taken_rest`.
 #[verifier::opaque]
 pub open spec fn acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> match #[trigger] l.acts[i] {

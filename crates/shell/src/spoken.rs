@@ -308,6 +308,32 @@ proof fn lemma_led_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     reveal(heard_ok);
 }
 
+/// C1 of a life (`fed.rs`: `tls_heard` is `act_ok`'s clause).
+pub proof fn lemma_lift_given(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        acts_heard(h, cfg, l),
+    ensures
+        crypto_given(h, cfg, l),
+{
+    assert forall|i: int| 0 <= i < l.acts.len() implies gives_tls(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
+        if l.acts[i] is Tls {
+            lemma_given_at(h, cfg, l, i);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        acts_heard(h, cfg, l),
+        0 <= i < l.acts.len(),
+        l.acts[i] is Tls,
+    ensures
+        gives_tls(h, cfg, l, l.acts.take(i), l.acts[i]),
+{
+    reveal(acts_heard);
+}
+
 /// C3 of every life of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_crypto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
