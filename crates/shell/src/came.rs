@@ -49,7 +49,7 @@ pub open spec fn first_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act) -> bool
 pub open spec fn came(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
     &&& a.len() == 0 ==> begins(h, l, x) && first_ids(h, cfg, l, x)
     &&& match x {
-        // before its first clock read a life has one datagram; `this_turns` compares with the packets opened alone
+        // before its first clock read a life has one datagram
         Act::Opened { at, p, .. } | Act::Refused { at, p, .. } => 0 <= at < h.len() && h[at] is Recv && (this_turns(h, a, at) || held_back(
             h, cfg, l, a, at, p)) && (last_tick(a) is None ==> at == born(l)),
         Act::Tls { rand, .. } => 0 <= rand < h.len() && h[rand] is Rand && tick_of(h, rand) > 0,
@@ -484,7 +484,8 @@ pub proof fn lemma_came_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, r: 
         let a = l.acts.take(i);
         assert(is_rx(l.acts[i]));
         lemma_tick_last(a);
-        assert forall|k: int| 0 <= k < a.len() implies !(#[trigger] a[k] is Tick) && (a[k] matches Act::Opened { at: b, .. } ==> b == at) by {
+        assert forall|k: int| 0 <= k < a.len() implies !(#[trigger] a[k] is Tick) && (a[k] matches Act::Opened { at: b, .. } ==> b == at)
+            && (a[k] matches Act::Refused { at: b, .. } ==> b == at) by {
             assert(a[k] == l.acts[k]);
         }
     }

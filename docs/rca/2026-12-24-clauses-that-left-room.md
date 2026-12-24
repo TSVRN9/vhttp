@@ -10,6 +10,8 @@ bug of the server: each is a history that a wrong server could have and that the
      the act that made the server discard the packet's keys (RFC 9001 §4.9.2). No `Tick` lies between `seen` and the packet now.
   3. `stateless_reset` (MM-96): its comment said that nothing else takes the draw a reset shows bytes of; no clause did. The random of a
      ServerHello could be sent in a reset on another path. `resets_apart` says it, proved of the server (`fed_once::lemma_unfed_upto`).
+  4. `this_turns` (MM-97): before a life's first clock read a packet's datagram was compared with those of packets that opened, not with
+     one that was refused, so a life born of a refused packet could take any other datagram's.
 
 - **Escape**: the critic lemmas were written beside each clause, from the breach its author had in mind; no one listed the clauses against
   the critics, and a history that is *accepted* leaves no trace in any gate.

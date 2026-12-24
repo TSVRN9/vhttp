@@ -188,7 +188,10 @@ pub open spec fn last_read(a: Seq<Act>) -> int {
 pub open spec fn this_turns(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     match last_tick(a) {
         Some(t) => tick_of(h, at) == t,
-        None => forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at),
+        None => forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at) && (a[i] matches Act::Refused {
+            at: b,
+            ..
+        } ==> b == at),
     }
 }
 
