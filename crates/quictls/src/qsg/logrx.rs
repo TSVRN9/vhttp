@@ -531,6 +531,7 @@ proof fn lemma_dgram_ran(v: SpecQuicServer, c1: SpecConn, d: Seq<u8>, path: Path
             lemma_unfold_v_peer_mad_spec(c1);
         }
         lemma_unfold_v_dgram_took(c1, c0, path, ps, took);
+        lemma_unfold_v_now_spec(c1);
         lemma_ran_gots(v.tls.cfg, v.tls.tp, v.log, d, ps, took, c0.ld, c1.ld, c1.v_now_spec());
     }
 }
