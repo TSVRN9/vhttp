@@ -66,6 +66,34 @@ pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     reveal(owing);
 }
 
+/// The connection is up.
+#[verifier::opaque]
+spec fn is_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        is_up(h, cfg, l, a),
+        !answered(h, cfg, l, a, 3),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Control),
+{
+    reveal(is_up);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_control_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        hs_complete(h, cfg, l, a),
+        !answered(h, cfg, l, a, 3),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+    ensures
+        able(h, cfg, l, a, Duty::Control),
+{
+}
+
 /// So is our control stream, once the handshake is complete.
 #[verifier::spinoff_prover]
 pub proof fn lemma_control_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
@@ -76,6 +104,11 @@ pub proof fn lemma_control_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     ensures
         owing(h, cfg, l, a, until, Duty::Control),
 {
+    assert(is_up(h, cfg, l, a)) by {
+        reveal(is_up);
+    }
+    lemma_control_due(h, cfg, l, a, until);
+    lemma_control_able(h, cfg, l, a);
     reveal(owing);
 }
 
