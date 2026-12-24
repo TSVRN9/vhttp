@@ -17,6 +17,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `owned_once`: each datagram is one connection's | | proved | `outs.rs` |
 | `one_clock` | T1 | proved | `master_proof.rs` |
 | `draws_apart`: `rand_apart` of every two lives, the draws given to TLS too | T2 | proved | `lifted.rs`, `fed_once.rs` |
+| `resets_apart`: no Stateless Reset shows bytes of a draw given to TLS | T2, B11 | proved | `lifted::lemma_lift_reset_draw` |
 | `sents_for`: every datagram sent has its cause | B11 | proved | `lifted::lemma_lift_sent`, `named.rs` |
 | `life_ok` of each life | A to E | **open** | below |
 | `ids_apart` of every two lives | T2 | **open** | below |
@@ -24,7 +25,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `received_ok` | E4 | **open** | below |
 | `retry_first` | B11 | **open** | below |
 
-Eleven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`, `retry_first`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Twelve are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`, `retry_first`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
