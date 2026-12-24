@@ -10,6 +10,7 @@
 #![register_tool(ct)]
 pub mod amps;
 pub mod backlog;
+pub mod blind;
 pub mod came;
 pub mod challenged;
 pub mod closed_why;
@@ -26,6 +27,7 @@ pub mod fed;
 pub mod fed_once;
 pub mod tp_ids;
 pub mod story;
+pub mod strip;
 pub mod heard;
 pub mod heard_fold;
 pub mod heard_step;
@@ -42,6 +44,7 @@ pub mod id_nums;
 pub mod numbers;
 pub mod master_proof;
 pub mod phases;
+pub mod plain;
 pub mod sealed;
 mod rfc9110;
 pub mod reads;
@@ -68,6 +71,7 @@ pub mod draws;
 pub mod recovered;
 pub mod ran;
 pub mod recs;
+pub mod woven;
 pub mod wrote;
 
 use quic::route::MAX_CONNS;

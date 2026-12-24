@@ -1,0 +1,270 @@
+//! The lives that `exact::led_of` folds hold no act of loss recovery (`strip::is_rec`), so what `woven.rs` puts in is all there is of
+//! them; and the whole lives account for the history as they do.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::blind::*;
+use crate::exact::*;
+#[cfg(verus_keep_ghost)]
+use crate::fed_once::lemma_pumped;
+use crate::heard_step::*;
+use crate::lives::*;
+use crate::master::*;
+use crate::outs::*;
+use crate::strip::*;
+use crate::theorem::*;
+use crate::woven::*;
+use crate::wrote::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::route_spec;
+use quic::route::{ConnId, SpecRoute};
+use quictls::glue::TlsCall;
+
+verus! {
+
+#[verifier::opaque]
+pub open spec fn all_plain(ls: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> #[trigger] plain_acts(ls[j].acts)
+}
+
+proof fn lemma_log_plain(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+    ensures
+        plain_acts(log_acts(log, n, k, at, r, m)),
+    decreases k,
+{
+    reveal(plain_acts);
+    if !(k <= n || k <= 0) {
+        lemma_log_plain(log, n, k - 1, at, r, m);
+        let (xs, ys) = (log_acts(log, n, k - 1, at, r, m), log_acts(log, n, k, at, r, m));
+        assert forall|i: int| 0 <= i < ys.len() implies !is_rec(#[trigger] ys[i]) by {
+            if i < xs.len() {
+                assert(ys[i] == xs[i]);
+            }
+        }
+    }
+}
+
+/// One life does `xs`.
+proof fn lemma_more_plain(ls: Seq<Life>, j: int, xs: Seq<Act>)
+    requires
+        all_plain(ls),
+        0 <= j < ls.len(),
+        plain_acts(xs),
+    ensures
+        all_plain(ls.update(j, more(ls[j], xs))),
+{
+    reveal(all_plain);
+    reveal(plain_acts);
+    let ms = ls.update(j, more(ls[j], xs));
+    let a = ls[j].acts;
+    assert(plain_acts(a));
+    assert forall|k: int| 0 <= k < ms.len() implies #[trigger] plain_acts(ms[k].acts) by {
+        if k == j {
+            assert forall|i: int| 0 <= i < (a + xs).len() implies !is_rec(#[trigger] (a + xs)[i]) by {
+                if i < a.len() {
+                    assert((a + xs)[i] == a[i]);
+                } else {
+                    assert((a + xs)[i] == xs[i - a.len()]);
+                }
+            }
+        } else {
+            assert(plain_acts(ls[k].acts));
+        }
+    }
+}
+
+proof fn lemma_push_plain(ls: Seq<Life>, l: Life)
+    requires
+        all_plain(ls),
+        plain_acts(l.acts),
+    ensures
+        all_plain(ls.push(l)),
+{
+    reveal(all_plain);
+    assert forall|k: int| 0 <= k < ls.push(l).len() implies #[trigger] plain_acts(ls.push(l)[k].acts) by {
+        if k < ls.len() {
+            assert(plain_acts(ls[k].acts));
+        }
+    }
+}
+
+proof fn lemma_tick_plain(old: SpecServer, w: World)
+    requires
+        all_plain(w.ls),
+    ensures
+        all_plain(tick_next(old, w).ls),
+{
+    let ms = tick_next(old, w).ls;
+    let xs = seq![Act::Tick { at: old.hist.len() as int }];
+    assert(plain_acts(xs)) by {
+        reveal(plain_acts);
+    }
+    assert forall|k: int| 0 <= k < ms.len() implies #[trigger] plain_acts(ms[k].acts) by {
+        lemma_more_plain(w.ls, k, xs);
+        reveal(all_plain);
+        assert(plain_acts(w.ls[k].acts));
+        let ns = w.ls.update(k, more(w.ls[k], xs));
+        assert(plain_acts(ns[k].acts));
+    }
+    reveal(all_plain);
+}
+
+/// One unit.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_plain(old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        all_plain(w.ls),
+    ensures
+        all_plain(acts_next(old, u, new, w).ls),
+{
+    reveal(acts_next);
+    let (n, r) = (old.hist.len() as int, draw_ix(old.hist));
+    assert forall|c: ConnId| old.slots.contains_key(c) implies w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len() by {
+        assert(old.slots.dom().contains(c));
+        assert(w.who.dom().contains(c));
+    }
+    match u {
+        Unit::Observe { e } => if e is Clock {
+            lemma_tick_plain(old, w);
+        },
+        Unit::Datagram { d, from, now, rnd } => match route_spec(old.route, d) {
+            SpecRoute::Existing(c) => if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
+                lemma_heard_plain(old, new, w, c, n, r);
+            },
+            SpecRoute::NewInitial => if new.slots != old.slots {
+                let q = new.slots[new_slot(old, new)].q;
+                lemma_log_plain(q.log, 1, q.log.len() as int, n, r, 0);
+                lemma_push_plain(w.ls, life_of(q, d, n, r));
+            },
+            _ => {},
+        },
+        Unit::Pump { .. } => {
+            let c = pumped(old, u, new).0;
+            lemma_pumped(old, u, new);
+            lemma_heard_plain(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), r);
+        },
+        Unit::Transmit { slot, now } => {
+            let xs = sent_acts(n, old.slots[slot].q, new.slots[slot].q, new.hist.len() - n, crate::sealed::unit_gens(old, slot, now, new));
+            assert(plain_acts(xs)) by {
+                reveal(plain_acts);
+            }
+            lemma_more_plain(w.ls, w.who[slot], xs);
+        },
+        Unit::Slot { c } => if !new.slots.contains_key(c) {
+            let xs = seq![Act::Gone { at: n }];
+            assert(plain_acts(xs)) by {
+                reveal(plain_acts);
+            }
+            lemma_more_plain(w.ls, w.who[c], xs);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_heard_plain(old: SpecServer, new: SpecServer, w: World, c: ConnId, at: int, r: int)
+    requires
+        world_ok(old, w),
+        w.who.contains_key(c),
+        all_plain(w.ls),
+    ensures
+        all_plain(heard_next(old, new, w, c, at, r).ls),
+{
+    let (l, x, y) = (w.ls[w.who[c]], old.slots[c].q.log, new.slots[c].q.log);
+    lemma_log_plain(y, x.len() as int, y.len() as int, at, r, l.acts.len());
+    lemma_more_plain(w.ls, w.who[c], heard_more(l, x, y, at, r));
+}
+
+/// The lives of a run at view `k`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_plain_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        all_plain(led_of(run, units, k).0.ls),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k == 0 {
+        reveal(all_plain);
+    } else {
+        lemma_plain_upto(h, cfg, run, units, k - 1);
+        lemma_led_step(h, cfg, run, units, k - 1);
+        let (old, u, new, r) = (run[k - 1], units[k - 1], run[k], led_of(run, units, k - 1));
+        lemma_unit_plain(old, u, new, r.0);
+        lemma_filled_plain(old, u, new, place_of(run, units, k - 1), r);
+    }
+}
+
+/// The ghosts beside the acts are no acts.
+proof fn lemma_filled_plain(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led)
+    requires
+        all_plain(acts_next(old, u, new, r.0).ls),
+    ensures
+        all_plain(led_next(old, u, new, at, r).0.ls),
+{
+    reveal(led_next);
+    reveal(all_plain);
+    let (a, b) = (acts_next(old, u, new, r.0).ls, led_next(old, u, new, at, r).0.ls);
+    assert forall|j: int| 0 <= j < b.len() implies #[trigger] plain_acts(b[j].acts) by {
+        assert(plain_acts(a[j].acts));
+        assert(b[j].acts == a[j].acts);
+    }
+}
+
+/// The whole lives of a run keep the conjuncts of the master theorem that are proved.
+#[verifier::spinoff_prover]
+pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        accounts_proved(h, cfg, ls),
+    ensures
+        same_lives(ls, whole(run, units, ls)),
+        accounts_proved(h, cfg, whole(run, units, ls)),
+{
+    hide(server_ok_run);
+    hide(accounts_proved);
+    lemma_plain_upto(h, cfg, run, units, units.len() as int);
+    assert(all_plain(ls)) by {
+        reveal(lives_are);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies #[trigger] plain_acts(ls[j].acts) by {
+        reveal(all_plain);
+    }
+    lemma_whole_same(h, cfg, run, units, ls);
+    lemma_blind_accounts(h, cfg, ls, whole(run, units, ls));
+}
+
+/// The whole lives of a longer run go on from those of a shorter.
+#[verifier::spinoff_prover]
+pub proof fn lemma_whole_grows(h: Seq<Ev>, cfg: SpecConfig, run0: Seq<SpecServer>, units0: Seq<Unit>, ls0: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>,
+    ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run0.is_prefix_of(run) && units0.is_prefix_of(units),
+        run0.len() == units0.len() + 1,
+        ls0 == led_of(run0, units0, units0.len() as int).0.ls,
+        ls == led_of(run, units, units.len() as int).0.ls,
+        grows(ls0, ls),
+    ensures
+        grows(whole(run0, units0, ls0), whole(run, units, ls)),
+{
+    hide(server_ok_run);
+    let (m, n) = (units0.len() as int, units.len() as int);
+    lemma_whole_prefix(run0, units0, run, units, m);
+    lemma_led_prefix(run0, units0, run, units, m);
+    lemma_wholes_upto(h, cfg, run, units, m, n);
+    lemma_wholes_upto(h, cfg, run, units, m, m);
+    reveal(wholes);
+    let (a, b) = (whole(run0, units0, ls0), whole(run, units, ls));
+    let (fs, gs) = (whole_of(run, units, m), whole_of(run, units, n));
+    assert forall|j: int| 0 <= j < a.len() implies life_grows(#[trigger] a[j], b[j]) by {
+        assert(life_grows(ls0[j], ls[j]));
+        assert(fs[j].is_prefix_of(gs[j]));
+    }
+}
+
+} // verus!

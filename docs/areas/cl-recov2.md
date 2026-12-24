@@ -6,7 +6,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 |---|---|
 | B6 the address a Handshake packet validates | settled by reading, below; not proved yet |
 | B6 over the lives | pieces 1 to 4 done here; 5, the statement and its proof, is done on a tree with phase-cl-quicens2 merged and lands after it |
-| B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 and 2 of 4 done, below |
+| B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
 | D4 | open: needs `gens` of a `Sent` act (phase-cl-tlsens2) |
 | D5 | open |
 
@@ -39,5 +39,9 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
 2. **quictls. Done** (`log_ran`, api_spec/qs_ran.rs; the calls in qsg/rans.rs). The same over the log's `Got` entries: over `receive` (its refeed too), a pump's refeed and `accept`, a connection still open took the
    ACK frames of exactly the packets entered, in order, at the datagram's time, each under the client's transport parameters as TLS had answered with them when the datagram was taken up (`ack_tp_in`). A pump
    first counts at most one packet found lost (`conn_ld_pumped`); TLS's steps and h3's pump find none (`ld_idle` in `v_fed_kept`). Not said: what a datagram that closes the connection did before it did.
-3. **shell.** The acts themselves: `exact::heard_more` puts them after the `Opened` act that caused them, so `seen`, which counts acts, moves with them, and `heard::raw` drops them.
+3. **shell. Done** (`woven::whole`). The acts themselves, in a second list of lives beside the first and not in the lives that the inductions over the run carry: `whole` puts the acts of each recovery step (`step_acts`)
+   where the step was taken. What an ACK frame decided stands right after the packet that brought it (each ACK frame's steps begin with one `Named`), what a transmit did for a datagram right before the datagram; `seen`
+   counts the acts put in too. It is a fold like `led_of`, so there is one such list. `strip` drops these acts again: `lemma_whole_same` says that the life left is the one there was, and `blind.rs` that every
+   conjunct of `accounts_proved` holds of the whole lives if it does of the others; a new conjunct needs a lemma there. `story::accounted_by` states both lists, `goes_on` that both only grow.
+   A datagram that ended the connection has no recovery acts: `settled` does not ask for them (`ending`). Not said yet: that each ACK frame has its `Named` (from `log_ran`), so that no frame's acts stand at another's.
 4. **shell.** `act_ok`'s arms for them, from `ld_ok`.
