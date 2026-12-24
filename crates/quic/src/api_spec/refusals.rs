@@ -687,7 +687,7 @@ proof fn lemma_ran_took(m: SpecConn, path: PathId, len: usize, first: Seq<u8>, p
     }
 }
 
-proof fn lemma_ran(old: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u64, first: Seq<u8>, ps: Seq<SpecPlain>, n: int, took: Seq<bool>, v: SpecConn)
+proof fn lemma_walk_ran(old: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u64, first: Seq<u8>, ps: Seq<SpecPlain>, n: int, took: Seq<bool>, v: SpecConn)
     requires
         rec_tied(old),
         recs_plain(old),
@@ -712,7 +712,7 @@ proof fn lemma_ran(old: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u
             && took.last() == packet_taken(m, path, len, first, qs.last());
         assert(qs.drop_last() =~= ps.take(n - 1));
         assert(qs.last() == ps[n - 1]);
-        lemma_ran(old, v0, path, len, now, first, ps, n - 1, took.drop_last(), m);
+        lemma_walk_ran(old, v0, path, len, now, first, ps, n - 1, took.drop_last(), m);
         lemma_ran_one(old, v0, path, len, now, first, ps, took, m, v);
     }
 }
@@ -791,13 +791,13 @@ pub proof fn lemma_dropped_why(old: SpecConn, new: SpecConn, path: PathId, len: 
         let m = lemma_run_cut(v0, path, len, first, ps.take(n), took.take(n), v, i);
         assert(ps.take(n).take(i) =~= ps.take(i) && took.take(n).take(i) =~= took.take(i));
         assert(took.take(n)[i] == took[i] && ps.take(n)[i] == ps[i]);
-        lemma_ran(old, v0, path, len, now, first, ps, i, took.take(i), m);
+        lemma_walk_ran(old, v0, path, len, now, first, ps, i, took.take(i), m);
         lemma_shut(old, new, v0, path, len, now, ps, took, i, m);
     } else {
         reveal(crate::conn::packet_stops);
         reveal(dropped_for);
         if new.v_phase_spec() is Open {
-            lemma_ran(old, v0, path, len, now, first, ps, n, took.take(n), v);
+            lemma_walk_ran(old, v0, path, len, now, first, ps, n, took.take(n), v);
             reveal(ran);
             assert(no_room(old, path));
         } else {
