@@ -123,8 +123,8 @@ proof fn lemma_shut_push(s: Seq<Seq<SpecOutPacket>>, a: SpecConn, b: SpecConn, d
                 assert(d.packets[n].frames[y] is ConnectionClose);
             }
             assert forall|m: int, x: int, n: int, y: int| 0 <= m < s[i].len() && 0 <= x < s[i][m].frames.len() && 0 <= n < p.len() && 0 <= y
-                < p[n].frames.len() && s[i][m].kind == p[n].kind && #[trigger] s[i][m].frames[x] is ConnectionClose implies same_close(
-                s[i][m].frames[x], #[trigger] p[n].frames[y]) by {
+                < p[n].frames.len() && #[trigger] s[i][m].frames[x] is ConnectionClose implies same_close(
+                s[i][m].kind, s[i][m].frames[x], p[n].kind, #[trigger] p[n].frames[y]) by {
                 assert(d.packets[n].frames[y] is ConnectionClose);
             }
         }

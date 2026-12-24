@@ -205,6 +205,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 79. **After specs grow, run the whole crate: a lemma you never touched can run out.** `shell::heard_fold::lemma_keys_app` (two calls, one unfolding of `keys_of`) went over 12M once `master.rs` gained three
     clauses; `dev.sh` of the changed modules had not shown it. `spinoff_prover` alone did not help. Hiding the key derivations did (dev, seed 0): `rfc_next_keys` 97%, `rfc_packet_keys` 40%, both 50%, both and the two
     `nth_secret`s 18%.
+80. **A `broadcast use` left at the top of a fn that no longer needs it.** `quic::Connection::poll_transmit_body_b` 7.20M to 4.53M (seed 2; 4.35M to 4.53M on five) by deleting `broadcast use group_ld_grew`:
+    try that before a split. And a step relation that gains clauses (`transmit_step`) is opened in a lemma of its own: `shell::shut::lemma_one_sent` 99% to under 15% of the cap (dev, seed 0).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
