@@ -853,6 +853,16 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(parts::wf_cidq);
         self.local_cids.lemma_wf();
+        assert(crate::api_spec::refusals::recs_plain(self.view_spec())) by {
+            reveal(crate::api_spec::refusals::recs_plain);
+            super::bridge::lemma_bridge_recv();
+            super::bridge::lemma_bridge_phase_spec();
+            assert forall|k: PacketKind| crate::api_spec::refusals::in_use(self.view_spec(), k) && self.phase_spec() is Open implies
+                crate::api_spec::refusals::rec_plain(#[trigger] self.view_spec().v_recv(k)) by {
+                assert(self.view_spec().v_recv(k) == self.recv(k));
+                crate::api_spec::refusals::lemma_plain(self.recv(k));
+            }
+        }
     }
 
     /// `wf` gives N9's view invariant.

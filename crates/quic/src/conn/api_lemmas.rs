@@ -189,6 +189,7 @@ pub(super) proof fn lemma_acks_polled(o: Connection, c: Connection, now: u64, r:
         crate::api_spec::p9c::close_tx_ok(o.view_spec(), match r { Some(d) => Some(d@), None => None }),
     ensures
         crate::api_spec::acks::conn_acks_told(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        r matches Some(d) ==> o.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] crate::conn::acks_told(o.view_spec().v_recv(k), c.view_spec().v_recv(k), k, d@.packets),
 {
     let (v, w) = (o.view_spec(), c.view_spec());
     lemma_bridge_phase_spec();
@@ -205,6 +206,7 @@ pub(super) proof fn lemma_acks_polled(o: Connection, c: Connection, now: u64, r:
                 reveal(super::parts::wf_parts);
                 assert(w.v_recv(k) == c.recv(k));
             }
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(v, w, d@);
             let p = crate::rfc_conn::ends_of(v);
             crate::api_spec::acks::lemma_acks_sent(v, w, d@, p.cs, crate::conn::rxq_of(v).cid_limit);
         } else {

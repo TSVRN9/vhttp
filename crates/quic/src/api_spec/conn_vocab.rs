@@ -896,13 +896,15 @@ impl SpecConn {
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
-    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
+    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name. No number is refused
+    /// or waits for an ACK that was not (`holds_as`).
     pub closed spec fn v_pns_same(&self, o: SpecConn) -> bool {
         &&& self.hs.ids@.odcid == o.hs.ids@.odcid
         &&& self.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
         &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
         &&& self.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
         &&& self.lc.lc.phase_spec() is Open ==> self.spaces.recv_1.top() == o.spaces.recv_1.top()
+        &&& self.lc.lc.phase_spec() is Open ==> self.spaces.recv_i.holds_as(o.spaces.recv_i) && self.spaces.recv_h.holds_as(o.spaces.recv_h) && self.spaces.recv_1.holds_as(o.spaces.recv_1)
     }
 
     /// The datagrams `poll_transmit` may still return before anything else happens to the connection.

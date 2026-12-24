@@ -2305,6 +2305,40 @@ impl Connection {
         Connection::lemma_one(o, o, path, len, first, cx.packets[i], false);
     }
 
+    /// A packet processed, from `o` over `b` (its path added first, if it was new) to `c`: what it leaves of what the gate reads.
+    #[verifier::spinoff_prover]
+    proof fn lemma_gated_ran(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, p: PlainPacket, r: Result<(), u64>)
+        requires
+            o.wf(),
+            o.gate_spec(path, len, &p),
+            plain_wf(p@),
+            Connection::packet_took(o, b, path, p@, false),
+            Connection::packet_took(b, c, path, p@, true),
+            b.hs_path == o.hs_path,
+            b.amp_grew(o),
+            c.amp_grew(b),
+            b.rxq() == o.rxq(),
+            forall|k: PacketKind| #[trigger] b.recv(k) == o.recv(k),
+            Connection::recv_moved(b, c, p.kind, p.pn, crate::payload::frames_elicit(p@.frames)),
+            Connection::recv_others(b, c, p.kind),
+            Connection::dgram_frame(o, c),
+            Connection::packet_judged(b, c, p@, r),
+            r is Ok,
+            c.phase_spec() is Open,
+            c.paths.has(path),
+            b.now == o.now,
+            c.now == o.now,
+        ensures
+            Connection::packet_took(o, c, path, p@, true),
+            gate_moves(o.view_spec(), path, p@, c.view_spec()),
+            gate_follows(o.view_spec(), path, p@, c.view_spec()),
+    {
+        Connection::lemma_admit_took(o, b, c, path, p@, true);
+        Connection::lemma_gate_moved(o, b, c, path, len, p);
+        assert(o.paths.wf()) by { reveal(parts::wf_parts); }
+        Connection::lemma_gate_follows(o, b, c, path, p@, r);
+    }
+
     /// A packet's refusal, from `o` to `b`, then the close it makes (`close_internal`, from `b` to `c`): what `on_gated_one_b`
     /// keeps, kept.
     #[verifier::spinoff_prover]
@@ -2506,10 +2540,7 @@ impl Connection {
         proof {
             let res = if self.phase_spec() is Open { Some(known) } else { None };
             if self.phase_spec() is Open {
-                Connection::lemma_admit_took(*old(self), b2, *self, path, cx.packets[i], true);
-                Connection::lemma_gate_moved(*old(self), b2, *self, path, datagram_len, p0);
-                assert(old(self).paths.wf()) by { reveal(parts::wf_parts); }
-                Connection::lemma_gate_follows(*old(self), b2, *self, path, p0@, r);
+                Connection::lemma_gated_ran(*old(self), b2, *self, path, datagram_len, p0, r);
             }
             Connection::lemma_one_taken(*old(self), b2, *self, *self, path, datagram_len, first, p0, r, res);
         }
@@ -2552,6 +2583,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the received histories kept (CACK-R1); only the handshake path's state moves; the
             // Initial space's discard on `rs`.
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
+            forall|j: PacketKind| (#[trigger] final(self).recv(j)).holds_as(old(self).recv(j)),
             forall|q: PathId| q != old(self).hs_path ==> #[trigger] final(self).paths.state_spec(q) == old(self).paths.state_spec(q),
             !final(self).live(PacketKind::Initial),
             final(self).recv_h == old(self).recv_h,

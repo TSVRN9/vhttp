@@ -385,6 +385,7 @@ impl Connection {
             b.pns_same(o),
             b.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), b.view_spec(), path, len),
+            gate_reads(o.view_spec(), b.view_spec(), path),
             no_room(b.view_spec(), path) == no_room(o.view_spec(), path),
         ensures
             c.took_all(o, path, len, ps, e),

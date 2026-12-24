@@ -135,11 +135,13 @@ pub open spec fn ack_delay_field(now: u64, received: u64, exp: u64) -> u64 {
     }
 }
 
-/// What an ACK frame is made from: the space, the packet numbers processed, and the largest with when it was.
+/// What an ACK frame is made from: the space, the packet numbers processed, and the largest with when it was; and the minimum below which
+/// numbers are refused (`RecvPns::min_kept`), which no ACK moves.
 pub ghost struct Heard {
     pub kind: PacketKind,
     pub seen: Set<u64>,
     pub top: Option<(u64, u64)>,
+    pub min: u64,
 }
 
 /// `top` once `pn` is processed at `now`.
@@ -282,7 +284,7 @@ impl RecvPns {
     }
 
     pub open spec fn heard(&self) -> Heard {
-        Heard { kind: self.kind_spec(), seen: self.seen(), top: self.top() }
+        Heard { kind: self.kind_spec(), seen: self.seen(), top: self.top(), min: self.min_kept() }
     }
 
     /// An ACK `build_ack` makes at `now` carries the delay since the largest came.
@@ -350,6 +352,13 @@ impl RecvPns {
         &&& self.min_kept() > o.min_kept() ==> runs_above(self.seen(), self.min_kept())
         &&& forall|q: u64| #[trigger] self.is_duplicate_spec(q) == (self.seen().contains(q) || q < self.min_kept() || self.ack_blocked())
         &&& self.ack_blocked() ==> exists|lows: Seq<u64>, u: u64| #[trigger] held_by(self.seen(), self.unreported(), lows, u)
+    }
+
+    /// `self` refuses and owes no more than `o`, which had the same packets: the minimum is `o`'s, or none as the space went; and each
+    /// ack-eliciting number not reported yet was not reported by `o` either.
+    pub open spec fn holds_as(&self, o: RecvPns) -> bool {
+        &&& self.min_kept() == o.min_kept() || self.min_kept() == 0
+        &&& self.unreported().subset_of(o.unreported())
     }
 
     /// The minimum packet number of §12.3: every one below it is refused.
@@ -630,6 +639,7 @@ impl RecvPns {
             final(self).eliciting_rcvd() == 0,
             final(self).ack_only_sent() == 0,
             final(self).unreported() == Set::<u64>::empty(),
+            final(self).min_kept() == 0,
             final(self).range_count() == 0,
     {
         let ghost h = self.received@;
