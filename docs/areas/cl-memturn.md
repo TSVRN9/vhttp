@@ -8,7 +8,9 @@ apart into slices that each stand alone. Row ids are those of docs/carryovers.ts
 | 1a | quic's lists and rings are made once, at the size that is charged | mem-pushed-len, mem-with-cap | done; what is left of mem-with-cap is below |
 | 1b | What clients that have proved nothing can hold, at every view of the run (`share_ok`) | mem-unproven-share | done |
 | 1c | The certificate names' trie and the TLS configuration at their proved size | mem-exact-flag | waits for phase-cl-wipeerr2, which rewrites the same fns |
-| 2 | The peak of a turn and of start-up, ensured by `Server::turn` and `Server::boot` | mem-turn-peak | to do |
+| 2a | A meter of the bytes asked of the allocator beside the Budget (`asked`, `owed`): byteq and quic's receive path | mem-turn-peak, mem-ask-sites | done |
+| 2b | The same clause on every budgeted fn of h3, up to `H3Api` | mem-turn-peak | to do |
+| 2c | The rest of quic, then quictls and shell, up to `Server::turn` and `Server::boot` | mem-turn-peak | to do |
 | 3 | Bounds for the per-call costs that have none, and constants that say something, leaf crates first | MC-7 | to do |
 
 ## The numbers
@@ -45,6 +47,19 @@ It adds no code. Each step was limited already (`admitted_ok`, `initial_adm`); w
 
 **Not limited: one validated address** (row mem-per-address, which needs a ruling). quinn-proto 0.11.19 limits what waits in total and tells the application
 whether the address is validated; quiche 0.30.2 leaves accepting to the application; ngtcp2 1.26.0 has no endpoint. None has a limit per address.
+
+## The meter of slice 2
+
+`Server::turn` is to ensure `peak <= held before + TURN_MEM`, with `TURN_MEM` every byte the turn asks the allocator for, freed before its end or not. A count
+of the live bytes would need each drop tied to its allocation; the bytes asked bound them from above with no fact about drops.
+
+`Budget::asked()` counts them, and only a fn that allocates raises it, by slots times `size_of` of a slot. `owed(b, z)` is `asked + z * units left`. A fn
+that asks at most `z` bytes for each unit it spends ensures `owed(final, z) <= owed(old, z)`, which chains over calls and loops as a comparison. A fn that says
+nothing of the bytes leaves them unknown, so nothing can be claimed at the top before every callee has its clause.
+
+- **No size is trusted.** Verus knows no number for `size_of` of these types, and a `global size_of` would be an axiom. `ask_z()` of each crate is the
+  largest of them or 1,024, and `const` assertions, which rustc checks, say that each is within 1,024.
+- **What is not proved**: that each buffer is reported. `scripts/ask-sites.sh` looks for that over the text (docs/rca/2026-12-22-ask-not-reported.md).
 
 ## The branch was rewritten once
 

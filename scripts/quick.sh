@@ -110,6 +110,7 @@ step quotes "$root/scripts/check-quotes.sh"
 step textgate "$root/scripts/textgate.sh" "$root"
 step proof-callers "$root/scripts/proof-callers.sh" "$root"
 step exec-callers "$root/scripts/exec-callers.sh" "$root"
+step ask-sites "$root/scripts/ask-sites.sh" "$root"
 step gates-wired "$root/scripts/gates-wired.sh" "$root"
 step stub-gate "$root/scripts/stub-gate.sh" "$root"  # lists SC-STUB markers off main; verify.sh fails on any
 step acceptance "$root/scripts/acceptance.sh"
