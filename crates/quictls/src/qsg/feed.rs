@@ -764,6 +764,79 @@ proof fn lemma_feed_told(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServe
     }
 }
 
+/// All that `feed` ensures of the views when nothing was read (one lemma, for `feed`'s rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_feed_none(v0: SpecQuicServer, v: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, data: Seq<u8>)
+    requires
+        feed_read_post(v0, v, l, max, data),
+        data.len() == 0,
+        cids_kept(v0.h3s.conn, v.h3s.conn),
+        v.tls == v0.tls,
+    ensures
+        qs_ensures_feed(v0, v, l, now, r, was, max, true, v, data),
+        v.tls.cfg == v0.tls.cfg,
+        v == (SpecQuicServer {
+            h3s: h3s_moved(v0.h3s, v.h3s),
+            tls: v.tls,
+            keys: v.keys, kp: v.kp, sec: v.sec,
+            level: v.level,
+            init_end: v.init_end,
+            fed_i: v.fed_i,
+            fed_h: v.fed_h,
+            init_rx: v.init_rx,
+            log: v.log,
+            ..v0
+        }),
+        ended_ok(v0) ==> ended_ok(v),
+        kp_step(v0, v),
+        kp_ok(v0) ==> tls_told(v0, v),
+{
+    hide(qs_ensures_feed);
+    lemma_feed_empty(v0, v, l, now, r, was, max, data);
+    lemma_ended_read(v0, v, l, max, data);
+    lemma_feed_told(v0, v, v, l, max, data, r.tls, was, true);
+}
+
+/// The same when TLS was given what was read.
+#[verifier::spinoff_prover]
+proof fn lemma_feed_some(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat,
+    data: Seq<u8>, ok: bool)
+    requires
+        data.len() > 0,
+        feed_read_post(v0, w, l, max, data),
+        feed_tls_post(w, v, l, data, r.tls, was, ok),
+        cids_kept(v0.h3s.conn, w.h3s.conn),
+        conn_cids_by(w.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
+        w.tls == v0.tls,
+    ensures
+        qs_ensures_feed(v0, v, l, now, r, was, max, ok, w, data),
+        qsg_core_ok(v),
+        v.tls.cfg == v0.tls.cfg,
+        v == (SpecQuicServer {
+            h3s: h3s_moved(v0.h3s, v.h3s),
+            tls: v.tls,
+            keys: v.keys, kp: v.kp, sec: v.sec,
+            level: v.level,
+            init_end: v.init_end,
+            fed_i: v.fed_i,
+            fed_h: v.fed_h,
+            init_rx: v.init_rx,
+            log: v.log,
+            ..v0
+        }),
+        ended_ok(v0) ==> ended_ok(v),
+        kp_step(v0, v),
+        kp_ok(v0) ==> tls_told(v0, v),
+{
+    hide(qs_ensures_feed);
+    lemma_ended_read(v0, w, l, max, data);
+    assert(ended_ok(w) ==> ended_ok(v)) by {
+        reveal(feed_tls_post);
+    }
+    lemma_feed_full(v0, w, v, l, now, r, was, max, data, ok);
+    lemma_feed_told(v0, w, v, l, max, data, r.tls, was, ok);
+}
+
 /// Clause C of `T` alone.
 proof fn lemma_tls_rfc<'a, T: TlsApi<'a>>(t: &super::tls_tp::TlsTp<T>)
     requires
@@ -1522,10 +1595,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost w = self.view();
         if data.len() == 0 {
             proof {
-                lemma_gap_none(w, l, data@, answers(w.log).len() as int);
-                lemma_feed_empty(v0, w, l, now, qs_rand(*r), was, max as nat, data@);
-                lemma_ended_read(v0, w, l, max as nat, data@);
-                lemma_feed_told(v0, w, w, l, max as nat, data@, r.tls@, was, true);
+                lemma_feed_none(v0, w, l, now, qs_rand(*r), was, max as nat, data@);
             }
             return (true, Ghost((w, data@)));
         }
@@ -1536,11 +1606,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let ok = self.feed_tls(l, &data, now, r, was, Tracked(b));
         proof {
-            assert(ended_ok(w) ==> ended_ok(self.view())) by {
-                reveal(feed_tls_post);
-            }
-            lemma_feed_full(v0, w, self.view(), l, now, qs_rand(*r), was, max as nat, data@, ok);
-            lemma_feed_told(v0, w, self.view(), l, max as nat, data@, r.tls@, was, ok);
+            lemma_feed_some(v0, w, self.view(), l, now, qs_rand(*r), was, max as nat, data@, ok);
         }
         (ok, Ghost((w, data@)))
     }
