@@ -303,6 +303,15 @@ proof fn lemma_first_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 {
 }
 
+/// No one asked the server to stop.
+proof fn lemma_first_unstopped(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>)
+    requires
+        hello(h, cfg, read, from, d),
+    ensures
+        !stopped(h, 3),
+{
+}
+
 /// The act is allowed.
 #[verifier::spinoff_prover]
 proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
@@ -323,6 +332,7 @@ proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
 {
     lemma_first_settled(h, cfg, l, a);
     crate::critic::alert::lemma_opened_fine(h, cfg, l, a, 3, 0, 0, 0, p, n);
+    lemma_first_unstopped(h, cfg, read, from, d);
     crate::critic::alert::lemma_opened_act(h, cfg, l, a, 3, 0, 0, 0, p);
 }
 

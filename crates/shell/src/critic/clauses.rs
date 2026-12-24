@@ -715,4 +715,18 @@ pub proof fn lemma_starts_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     assert(!clock_ok(h, at));
 }
 
+/// MM-108: a server asked to stop (`Ev::Stop`) takes a new connection, so it may never end. That it takes none was said of the
+/// statement and in no clause of it.
+pub proof fn lemma_born_after_the_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.acts.len() > 0,
+        stopped(h, born(l)),
+    ensures
+        !life_ok(h, cfg, l),
+{
+    if life_ok(h, cfg, l) {
+        assert(act_ok(h, cfg, l, l.acts.take(0), l.acts[0]));
+    }
+}
+
 } // verus!

@@ -173,7 +173,7 @@ pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         this_turns(h, a, at),
         a.len() > 0 ==> !(a.last() is Gone),
         settled(h, cfg, l, a),
-        a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid),
+        a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid) && !stopped(h, at),
     ensures
         act_fine(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {

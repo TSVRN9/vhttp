@@ -133,9 +133,12 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     &&& a.len() == 0 ==> match x {
         // RFC 9000 §7.2, §14.1: a connection begins with a client's Initial, in a datagram of at least 1200 bytes; it is the
         // first packet of the datagram that opens (§12.2 has the others processed when one does not), and the datagram is
-        // that connection's alone (§8.1): its first packet has the same connection ID
-        Act::Opened { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid),
-        Act::Refused { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid),
+        // that connection's alone (§8.1): its first packet has the same connection ID. A server asked to stop begins none:
+        // it ends when those it has are over
+        Act::Opened { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid)
+            && !stopped(h, at),
+        Act::Refused { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid)
+            && !stopped(h, at),
         _ => false,
     }
     &&& a.len() > 0 ==> !(a.last() is Gone)
