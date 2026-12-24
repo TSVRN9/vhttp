@@ -52,6 +52,9 @@ pub mod why_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod judged;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod tls_judged;
 pub mod sealed;
 mod rfc9110;
 pub mod reads;

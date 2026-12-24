@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::credit::*;
 use crate::master::*;
 use crate::theorem::*;
+use crate::tls_judged::lemma_in_chunk;
 use quic::ack::ack_contains;
 use quic::api_spec::conn_paths::tp_rest;
 use quic::cid::PEER_CID_CAP;
@@ -321,24 +322,6 @@ proof fn lemma_crypto_same(g: Seq<RxFr>, f: Seq<Fr>, k: PacketKind)
         }
     } else {
         assert(crypto_chunks(f, k) =~= Seq::empty());
-    }
-}
-
-/// An offset received is in a chunk.
-proof fn lemma_in_chunk(x: Seq<(nat, Seq<u8>)>, p: nat) -> (i: int)
-    requires
-        rfc_received(x).contains_key(p),
-    ensures
-        0 <= i < x.len() && x[i].0 <= p < x[i].0 + x[i].1.len(),
-    decreases x.len(),
-{
-    let q = x.drop_last();
-    lemma_received_push(q, x.last().0, x.last().1);
-    assert(q.push(x.last()) =~= x);
-    if x.last().0 <= p < x.last().0 + x.last().1.len() {
-        x.len() - 1
-    } else {
-        lemma_in_chunk(q, p)
     }
 }
 

@@ -116,7 +116,7 @@ proof fn lemma_norm_at(x: Seq<TlsCall>, n: nat) -> (m: int)
 }
 
 /// The entry of `y` that entry `i` of `x` is, when both keep the same.
-proof fn lemma_twin(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int) -> (m: int)
+pub proof fn lemma_twin(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int) -> (m: int)
     requires
         norm(x) == norm(y),
         0 <= i < x.len(),
