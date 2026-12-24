@@ -304,14 +304,18 @@ pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: S
         quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
     ensures
         !(c0.v_phase_spec() is Open) ==> !(c1.v_phase_spec() is Open),
+        c1.v_client_scid_spec() == c0.v_client_scid_spec(),
 {
     hide(quic::protect::rfc_open_datagram);
     reveal(quic::api_spec::pipe_step::pipe_receive_step);
     let rx = quic::api_spec::pipe_step::rx_of(c0, keys, d);
     let c = choose|c: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c, c1);
     lemma_dgram_phase(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    let took = super::logrx::lemma_rx_took(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_dgram_in(c, c0, rx.packets, took, rx.error);
     if rx.reset_tail is Some {
         lemma_kept_elim(c1, c);
+        crate::api_spec::tls_broke::lemma_scid_same(c1, c);
     }
 }
 

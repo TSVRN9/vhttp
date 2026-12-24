@@ -742,9 +742,9 @@ impl Connection {
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
-    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
+    /// largest 1-RTT one was. Nor did the client's first connection IDs change, which its Initial packets name.
     pub closed spec fn pns_same(&self, o: Connection) -> bool {
-        &&& self.ids@.odcid == o.ids@.odcid
+        &&& self.ids@.odcid == o.ids@.odcid && self.ids@.client_scid == o.ids@.client_scid
         &&& self.recv_i.received_pns() == o.recv_i.received_pns()
         &&& self.recv_h.received_pns() == o.recv_h.received_pns()
         &&& self.recv_1.received_pns() == o.recv_1.received_pns()

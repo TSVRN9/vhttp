@@ -63,6 +63,30 @@ pub open spec fn link_ok(v: SpecQuicServer) -> bool {
     &&& taken_same(v.h3s.conn, v.log)
 }
 
+/// The client's connection ID, as the connection keeps it, is the one that the log's first packet names. Apart from `link_ok`, which
+/// already holds before the first packet is entered.
+#[verifier::opaque]
+pub open spec fn scid_ok(v: SpecQuicServer) -> bool {
+    v.log.len() > 1 && v.h3s.conn.v_client_scid_spec() == scid_of(v.log)
+}
+
+/// The log only grows, and the connection keeps the ID.
+pub proof fn lemma_scid_kept(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        scid_ok(o),
+        log_ext(o.log, n.log),
+        n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec() || n.h3s.conn.v_pns_same(o.h3s.conn),
+    ensures
+        scid_ok(n),
+{
+    reveal(scid_ok);
+    reveal(log_ext);
+    unfold::lemma_unfold_v_client_scid_spec(n.h3s.conn);
+    unfold::lemma_unfold_v_client_scid_spec(o.h3s.conn);
+    unfold::lemma_unfold_v_pns_same(n.h3s.conn, o.h3s.conn);
+    assert(n.log[1] == o.log[1]);
+}
+
 /// Nothing arrived, and the connection did not reopen: the log is still the connection's.
 pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
     requires

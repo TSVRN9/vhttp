@@ -1046,6 +1046,7 @@ pub(super) proof fn lemma_bridge_dgram_in()
     lemma_bridge_live();
     lemma_bridge_recv();
     lemma_bridge_odcid_spec();
+    lemma_bridge_client_scid_spec();
     lemma_bridge_crypto_frames();
     assert forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>| #![trigger cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e)] #![trigger cn.dgram_in(o, ps, took, e)] cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e) == cn.dgram_in(o, ps, took, e) by {
         reveal(Connection::dgram_in);

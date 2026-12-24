@@ -2469,7 +2469,7 @@ impl Connection {
         //# changes made during that processing.
         proof {
             Connection::lemma_dgram_frame_keys(*old(self), b2);
-            assert(b2.odcid_spec() == old(self).odcid_spec()) by { reveal(Connection::dgram_frame); }
+            assert(b2.odcid_spec() == old(self).odcid_spec() && b2.client_scid_spec() == old(self).client_scid_spec()) by { reveal(Connection::dgram_frame); }
             assert forall|j: PacketKind| #[trigger] b2.recv(j).received_pns() == old(self).recv(j).received_pns() by {}
         }
         proof {
@@ -2704,7 +2704,7 @@ impl Connection {
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, *self, g, 0);
             Connection::lemma_dgram_frame_trans(*old(self), s1, *self);
             assert forall|j: PacketKind| #[trigger] s1.recv(j) == old(self).recv(j) by {}
-            assert(self.odcid_spec() == s1.odcid_spec()) by { reveal(Connection::dgram_frame); }
+            assert(self.odcid_spec() == s1.odcid_spec() && self.client_scid_spec() == s1.client_scid_spec()) by { reveal(Connection::dgram_frame); }
             assert(Connection::recv_moved(*old(self), *self, k, pn, eliciting)) by { reveal(Connection::recv_moved); }
             assert(!old(self).recv(k).received_pns().contains(pn)) by {
                 old(self).recv(k).lemma_wf();

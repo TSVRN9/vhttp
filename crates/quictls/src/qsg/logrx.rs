@@ -100,7 +100,7 @@ pub proof fn lemma_quiet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
 }
 
 /// What the pipeline's `on_datagram` gave of the packets it processed (`v_dgram_in`, `v_dgram_took`).
-proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
+pub proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
     rand: Seq<u8>) -> (took: Seq<bool>)
     requires
         conn_step_on_datagram(c0, c1, path, len, ps, e, now, rand),
@@ -535,12 +535,14 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         conn_rx_run(v.h3s.conn, c1, got_frames(b, v.log.len() as int)),
         enters_first(v.h3s.conn, path, len, ps, e, v.log, b),
         gens_by(v.log, b, top_gen(kp2)),
+        c1.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec(),
 {
     hide(conn_step_on_datagram);
     hide(got_run);
     let (cfg, tp, a, c0, top) = (v.tls.cfg, v.tls.tp, v.log, v.h3s.conn, top_gen(kp2));
     let took = lemma_rx_took(c0, c1, path, len, ps, e, now, rand);
     let g = lemma_enter_gots(v, ks, d, ps, e, c1, took, kp2);
+    lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
     lemma_gots_rx(a, g, d);
     assert(a.len() > 0) by {
         reveal(acts_ok);
@@ -674,6 +676,7 @@ pub open spec fn logs(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecConn, 
     &&& c.v_phase_spec() is Open ==> v.h3s.conn.v_phase_spec() is Open && kp_led(v.kp, kp, b, d)
     &&& conn_rx_run(v.h3s.conn, c, got_frames(b, v.log.len() as int))
     &&& taken_same(c, b)
+    &&& c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec()
     &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app
         && reason_in(v.h3s.conn.v_out_log(), v.log, b, x))
 }
@@ -703,6 +706,7 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
         c.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
         c.v_phase_spec() is Open ==> kp_led(v.kp, kp, v.log, d),
         c.v_odcid_spec() == v.h3s.conn.v_odcid_spec(),
+        c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec(),
         forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) ==> v.h3s.conn.v_recv(k).received_pns().contains(pn),
         c.rx_log == v.h3s.conn.rx_log,
     ensures
@@ -729,6 +733,9 @@ proof fn lemma_logs_reset(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c1: SpecC
 {
     reveal(logs);
     lemma_kept_elim(c2, c1);
+    lemma_unfold_v_pns_same(c2, c1);
+    lemma_unfold_v_client_scid_spec(c2);
+    lemma_unfold_v_client_scid_spec(c1);
     lemma_taken_kept(c2, c1, b);
     lemma_rx_run_op(c1, c2, None, None, None);
     let fs = got_frames(b, v.log.len() as int);
@@ -994,6 +1001,7 @@ proof fn lemma_born_logged(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, d: Seq<
         rx_ext(seq![TlsCall::Born { odcid: od }], b, d),
         first_entry(b, od),
         streams_took_log(n.h3s.conn, b),
+        n.h3s.conn.v_client_scid_spec() == scid_of(b),
         taken_same(n.h3s.conn, b),
         n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && reason_in(Seq::empty(),
             seq![TlsCall::Born { odcid: od }], b, c)),
@@ -1070,6 +1078,7 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
         odcid_of(b) == odcid_of(v.log),
         rx_ext(v.log, b, d),
         first_entry(b, r.1.dcid),
+        scid_of(b) == r.1.scid && c.v_client_scid_spec() == r.1.scid,
         conn_rx_run(r.0, c, got_frames(b, 1)),
         taken_same(c, b),
         c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(r.0.v_out_log(), v.log, b, x)),
@@ -1126,6 +1135,7 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         !(o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing),
         conn_rx_run(o.h3s.conn, n.h3s.conn, Seq::empty()),
+        n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec(),
     ensures
         rx_logged(o, n, d),
 {

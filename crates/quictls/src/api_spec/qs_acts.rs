@@ -87,6 +87,15 @@ pub open spec fn odcid_of(log: Seq<TlsCall>) -> Seq<u8> {
     log[0]->odcid
 }
 
+/// The Source Connection ID of the client's first packet, which its transport parameters name again (RFC 9000 §7.3).
+pub open spec fn scid_of(log: Seq<TlsCall>) -> Seq<u8> {
+    match log[1] {
+        TlsCall::Got { p, .. } => p.scid,
+        TlsCall::Bad { p, .. } => p.scid,
+        _ => Seq::empty(),
+    }
+}
+
 /// The handshake is complete: TLS's run over the calls so far ends there.
 pub open spec fn done_at(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>) -> bool {
     tls_fold(cfg, tp, log).0.phase is Complete

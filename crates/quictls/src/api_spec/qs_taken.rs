@@ -441,6 +441,7 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open && kp_led(o.kp, n.kp, n.log, d)
     // the streams took the frames of the packets entered, and no other
     &&& conn_rx_run(o.h3s.conn, n.h3s.conn, got_frames(n.log, o.log.len() as int))
+    &&& n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec()
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c))
 }
@@ -470,6 +471,7 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& rx_ext(a, n.log, d)
     &&& first_entry(n.log, crate::cids::initial_od(d)->Some_0)
     &&& streams_took_log(c, n.log)
+    &&& c.v_client_scid_spec() == scid_of(n.log)
     &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x))
 }
 

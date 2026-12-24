@@ -82,6 +82,86 @@ pub open spec fn closed_by_tls(v: SpecQuicServer) -> bool {
     v.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && tls_broke(v.tls.cfg, v.tls.tp, v.log, v.h3s.conn.v_client_scid_spec(), c)
 }
 
+/// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then.
+#[verifier::opaque]
+pub open spec fn tls_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    o.h3s.conn.v_phase_spec() is Open && !(n.h3s.conn.v_phase_spec() is Open) ==> closed_by_tls(n)
+}
+
+/// No packet processed: the client's connection ID kept.
+pub proof fn lemma_scid_same(c: SpecConn, o: SpecConn)
+    requires
+        c.v_pns_same(o),
+    ensures
+        c.v_client_scid_spec() == o.v_client_scid_spec(),
+{
+    unfold::lemma_unfold_v_pns_same(c, o);
+    unfold::lemma_unfold_v_client_scid_spec(c);
+    unfold::lemma_unfold_v_client_scid_spec(o);
+}
+
+/// Two steps; the second does nothing to a connection that ended.
+pub proof fn lemma_tls_told_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
+    requires
+        tls_told(a, b),
+        b.h3s.conn.v_phase_spec() is Open ==> tls_told(b, c),
+        !(b.h3s.conn.v_phase_spec() is Open) ==> c.h3s.conn == b.h3s.conn && c.tls == b.tls && c.log == b.log,
+    ensures
+        tls_told(a, c),
+{
+    reveal(tls_told);
+    reveal(closed_by_tls);
+}
+
+/// The connection did not end.
+pub proof fn lemma_tls_told_on(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        o.h3s.conn.v_phase_spec() is Open ==> n.h3s.conn.v_phase_spec() is Open,
+    ensures
+        tls_told(o, n),
+{
+    reveal(tls_told);
+}
+
+/// `n` is `m` but for its keys.
+pub proof fn lemma_tls_told_same(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer)
+    requires
+        tls_told(o, m),
+        n.h3s.conn == m.h3s.conn,
+        n.tls == m.tls,
+        n.log == m.log,
+    ensures
+        tls_told(o, n),
+{
+    reveal(tls_told);
+    reveal(closed_by_tls);
+}
+
+/// The batch `dv` that TLS answered with, refused with `c`, and the log's entries of what was carried out of it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_batch_closed(v: SpecQuicServer, n: SpecQuicServer, dv: Seq<SpecTlsEvent>, c: u64)
+    requires
+        told_at(v, dv, 0),
+        link_ok(v),
+        v.h3s.conn.v_phase_spec() is Open,
+        params_all(v.tls.wire, dv),
+        v_spec_key_events(dv).1 ==> v.tls.hs.phase is Complete,
+        batch_stop(v, dv) == Some(c),
+        n.tls == v.tls,
+        n.h3s.conn.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec(),
+        n.h3s.conn.v_close_spec() matches Some((app, x, _)) && !app && x == c,
+        log_by(v.log, n.log, None, seq![0u8]),
+        log_by(v.log, n.log, None, seq![1u8]),
+    ensures
+        closed_by_tls(n),
+{
+    hide(link_ok);
+    hide(told_at);
+    lemma_batch_broke(v, dv, c);
+    lemma_broke_only(v.tls.cfg, v.tls.tp, v.log, n.log, v.h3s.conn.v_client_scid_spec(), c);
+    reveal(closed_by_tls);
+}
+
 /// Past the ClientHellos TLS has given the Handshake secrets.
 #[verifier::spinoff_prover]
 proof fn lemma_has_secrets(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>)

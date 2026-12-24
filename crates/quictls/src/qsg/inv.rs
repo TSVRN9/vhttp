@@ -493,6 +493,8 @@ pub open spec fn qsg_glue_ok(v: SpecQuicServer) -> bool {
     &&& qsg_stash_ok(v.stash)
     &&& super::out::qsg_out_ok(v.h3s.conn, v.tls.wire)
     &&& super::out::qsg_tp_ok(v.h3s.conn, v.tls)
+    // TLS receives at Handshake once it gave that level's secrets
+    &&& v.level is Handshake ==> v.tls.wire.hs is Some
 }
 
 /// The parts a connection step must carry (everything but the key slots, which the sync re-establishes).
@@ -1082,6 +1084,7 @@ pub proof fn lemma_leave_initial(v0: SpecQuicServer, v1: SpecQuicServer, l: Leve
         v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v0.h3s.conn.v_crypto_base_spec(PacketKind::Initial),
         v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v0.fed_i,
         l is OneRtt ==> v0.h3s.conn.v_live(PacketKind::OneRtt),
+        l is Handshake ==> v0.tls.wire.hs is Some,
         v1 == (SpecQuicServer {
             level: l,
             init_end: v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) as u64,
