@@ -569,6 +569,22 @@ impl LocalCids {
         lemma_distinct_below(self.pending@, self.next_seq, self.active@);
     }
 
+    /// Every ID issued but the handshake's was sent, or its NEW_CONNECTION_ID is owed.
+    pub proof fn lemma_issued_owed(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|s: u64| 1 <= s < self.issued().len() ==> #[trigger] self.pending_spec().contains(s) || self.sent_spec().contains((s, self.issued()[s as int])),
+    {
+        reveal(local_steps_ok);
+        assert forall|s: u64| 1 <= s < self.issued().len() implies #[trigger] self.pending_spec().contains(s) || self.sent_spec().contains(
+            (s, self.issued()[s as int])) by {
+            if s <= self.max_sent {
+                assert(sent_no(self.ever@, self.sent@, s));
+            }
+        }
+    }
+
     /// An active entry holds the CID issued under its sequence number.
     pub proof fn lemma_active_drawn(&self)
         requires

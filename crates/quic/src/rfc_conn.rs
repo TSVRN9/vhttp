@@ -290,6 +290,42 @@ pub open spec fn conn_tied(v: SpecConn) -> bool {
     &&& v.v_phase_spec() is Open ==> acks_tied(v)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+//# An endpoint sends a NEW_CONNECTION_ID frame (type=0x18) to provide its
+//# peer with alternative connection IDs that can be used to break
+//# linkability when migrating connections;
+/// Each connection ID issued after the handshake's went to the client in a NEW_CONNECTION_ID of a datagram sent, or waits for one
+/// (`cids_clear`: then only while none fits). A frame reported lost waits again (`ids_report`).
+pub open spec fn new_ids_owed(v: SpecConn) -> bool {
+    forall|s: u64| 1 <= s < v.cids.issued_g.len() ==> #[trigger] v.cids.local_cids.pending_spec().contains(s)
+        || ids_of(log_frames(v.out_log)).contains((s, v.cids.issued_g[s as int]))
+}
+
+/// Of every state a connection reaches (`conn_tied` is in `conn_inv`).
+pub proof fn lemma_new_ids_owed(v: SpecConn)
+    requires
+        conn_tied(v),
+    ensures
+        new_ids_owed(v),
+{
+    reveal(ids_logged);
+    v.cids.local_cids.lemma_issued_owed();
+}
+
+/// What the invariant refuses: an ID issued and marked as sent that no datagram has given the client.
+pub proof fn lemma_new_id_forgotten_rejects(v: SpecConn, s: u64)
+    requires
+        1 <= s < v.cids.issued_g.len(),
+        !v.cids.local_cids.pending_spec().contains(s),
+        !ids_of(log_frames(v.out_log)).contains((s, v.cids.issued_g[s as int])),
+    ensures
+        !conn_tied(v),
+{
+    if conn_tied(v) {
+        lemma_new_ids_owed(v);
+    }
+}
+
 /// The NEW_CONNECTION_ID frames in the datagrams sent are those our record has, and are numbered as RFC 9000 §5.1.1 has it:
 /// each repeats an earlier one or has the next sequence number, whatever was lost, retired or received.
 #[verifier::opaque]
