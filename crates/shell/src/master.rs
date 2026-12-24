@@ -47,6 +47,8 @@ use crate::theorem::*;
 use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
 #[allow(unused_imports)]
 use quic::api_spec::p10a::Token;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::conf_limit;
 #[allow(unused_imports)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
@@ -730,6 +732,31 @@ pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts.take(i), at, ps, gens))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# If the total number of encrypted packets with the same key
+//# exceeds the confidentiality limit for the selected AEAD, the endpoint
+//# MUST stop using those keys.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# If the packet number for sending
+//# reaches 2^62-1, the sender MUST close the connection without sending
+//# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+//# a Stateless Reset (Section 10.3) in response to further packets that
+//# it receives.
+/// D4, in part: when the datagram of `ps` goes out, an Initial or Handshake key it uses, which has no update, may seal one packet more, and a
+/// 1-RTT packet in it has a packet number left. Packets are counted, not numbers. `sent_allowed` asks it of every datagram
+/// (`critic::room`).
+pub open spec fn room_for(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    forall|j: int| 0 <= j < ps.len() ==> if (#[trigger] ps[j]).kind is OneRtt {
+        count_of(pkts(h, a), PacketKind::OneRtt) < PN_MAX
+    } else {
+        sealed(a, ps[j].kind, gens[j]) < conf_limit()
+    }
+}
+
+pub open spec fn room_kept(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { ps, gens, .. } ==> room_for(h, l.acts.take(i), ps, gens))
+}
+
 /// Act `x` after `a` decides what became of a packet in flight that was sent and not decided yet, acknowledged only if an ACK frame that
 /// was received names it; or takes for the congestion controller a packet decided and not taken yet.
 pub open spec fn decides_new(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
@@ -767,6 +794,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> room_kept(h, #[trigger] ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)

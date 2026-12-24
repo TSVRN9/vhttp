@@ -310,11 +310,13 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         0 <= j < ls.len(),
     ensures
         numbers_rise(h, ls[j]),
+        room_kept(h, ls[j]),
 {
     hide(server_ok_run);
     crate::numbers::lemma_rise_upto(h, cfg, run, units, units.len() as int);
     reveal(lives_are);
     crate::numbers::lemma_numbers_rise(h, ls[j]);
+    crate::numbers::lemma_room_kept(h, ls[j]);
 }
 
 /// `credit_kept`, `causes_kept` and `ids_numbered`.
@@ -433,6 +435,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
         lemma_lift_sealed(h, cfg, run, units, ls, j);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies room_kept(h, #[trigger] ls[j]) by {
+        lemma_lift_numbers(h, cfg, run, units, ls, j);
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         lemma_lift_sent(h, cfg, run, units, ls, at);

@@ -174,6 +174,45 @@ proof fn lemma_blind_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
+proof fn lemma_blind_sealing(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, g: nat)
+    ensures
+        pkts(h, strip(a)) == pkts(h, a),
+        sealed(strip(a), k, g) == sealed(a, k, g),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = strip(a.drop_last());
+        lemma_blind_sealing(h, a.drop_last(), k, g);
+        assert(b.push(blank(a.last())).drop_last() =~= b);
+    } else {
+        assert(strip(a) =~= a);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        room_kept(h, l),
+    ensures
+        room_kept(h, m),
+{
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, gens, .. } ==> room_for(h, m.acts.take(i), ps, gens)) by {
+        if let Act::Sent { ps, gens, .. } = m.acts[i] {
+            let n = lemma_same_at(h, cfg, l, m, i);
+            let (a, b) = (l.acts.take(n), m.acts.take(i));
+            assert(l.acts[n] == m.acts[i]);
+            assert(room_for(h, a, ps, gens));
+            lemma_blind_sealing(h, a, PacketKind::OneRtt, 0);
+            lemma_blind_sealing(h, b, PacketKind::OneRtt, 0);
+            assert forall|j: int| 0 <= j < ps.len() implies sealed(b, (#[trigger] ps[j]).kind, gens[j]) == sealed(a, ps[j].kind, gens[j]) by {
+                lemma_blind_sealing(h, a, ps[j].kind, gens[j]);
+                lemma_blind_sealing(h, b, ps[j].kind, gens[j]);
+            }
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_blind_numbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
@@ -632,6 +671,10 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
     assert forall|j: int| 0 <= j < ms.len() implies dgrams_sealed(h, cfg, #[trigger] ms[j]) by {
         assert(dgrams_sealed(h, cfg, ls[j]));
         lemma_blind_sealed(h, cfg, ls[j], ms[j]);
+    }
+    assert forall|j: int| 0 <= j < ms.len() implies room_kept(h, #[trigger] ms[j]) by {
+        assert(room_kept(h, ls[j]));
+        lemma_blind_room(h, cfg, ls[j], ms[j]);
     }
     lemma_blind_owned(ls, ms);
     lemma_blind_draws(ls, ms);
