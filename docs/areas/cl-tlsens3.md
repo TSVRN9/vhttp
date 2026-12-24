@@ -6,7 +6,7 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
 |---|---|---|
 | **H2** no Handshake keys once TLS is complete, whatever the phase | fixed, proved | quictls `qsg_done_ok`; docs/rca/2026-12-24-complete-but-not-told.md |
 | **B5** no packet under discarded keys | proved over the lives, but for one kind of close (below) | quictls `in_use`, `sealed_in_use` in `tx_sealed`; shell `keys_in_use` in `master::dgrams_sealed` |
-| **B4** we update our keys only when `gen_ok` allows it | open | |
+| **B4** we update our keys only when `gen_ok` allows it | proved over the lives, but for the acknowledgement, closes and ill-shaped datagrams (below) | quictls `updates.rs`; shell `gens.rs`, `gens_led` in `master::sealed_ok` |
 | **D1, D2, E6** | open | needs phase-cl-fed's `h3_seen` |
 
 ## Decisions
@@ -17,6 +17,11 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
 - **`hs_last` is said of the log, whatever the phase**, and carried to the acts through `norm`: positions differ between the two, but the count of kept entries does not (`heard_fold::lemma_hs_same`).
 - **`qs_complete_ok` holds of a closed connection too** (`Complete` has 1-RTT live), so the Handshake half of B5 needs no exception.
 
+- **B4 is `gen_ok` without its acknowledgement** (`gens_led`), beside it and not in its place: `life_ok` still asks `gen_ok`, and `critic/sealed.rs` proves that `gen_ok` gives `gens_led`. The generation held
+  is the last one the acts used, or the next: the next only between the client's update and our first packet in it, since a datagram that turns our own keys has a 1-RTT packet (`tx_turned`).
+- **An update is read off the key phase's sum** (`kp_sum`: generation, whether a packet went out in it, whether the client's update is unanswered), not off its keys: three fields carry the induction.
+- **The time bound of `authentic`** comes from the clock alone (`gens::lemma_came_by`): a life not over has ticked at every clock read since it began, so no invariant carries it.
+
 ## Needed of quic (crates/quic is another session's)
 
 1 and 2: as in docs/areas/cl-tlsens2.md (session owes).
@@ -24,3 +29,8 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
 3. The Initial keys go with the first Handshake packet processed, also when that packet's own frames close the connection (RFC 9001 §4.9.1; session quicens2). Today such a close goes out in an Initial packet
    too. And quic says nothing of `live_i` on a datagram that closes the connection: `packets_from` and `packet_stops` should say that no space comes back to life, and that Initial is not live after a
    Handshake packet.
+
+4. That a `Named` recovery event comes from an ACK frame of a packet processed (one in `rx_log`), as recov2's `paths_by` says of path validations; and `conn_rec_same` in `h3s_ensures_pump` (session quicens2;
+   row mm-update-acked). `conn_ld_ok` ties the largest acknowledged to the history, so `gen_acked` follows from these.
+5. A datagram polled holds a packet, and a 1-RTT packet only as its last (session owes; row mm-dgram-shape).
+6. Of a datagram that closes the connection, which packets were processed before it closed (session quicens2; row mm-close-gen).

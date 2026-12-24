@@ -6,7 +6,6 @@ use vstd::prelude::*;
 use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_ensures::*;
-use crate::api_spec::qs_gen::gen_keys;
 use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
@@ -699,7 +698,6 @@ proof fn lemma_got_keyed(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, b: S
     ensures
         0 <= j < i && b[j] is Installed,
 {
-    hide(done_at);
     let y = b.take(i);
     assert(may_follow(cfg, tp, y, b[i])) by {
         reveal(acts_ok);
@@ -718,10 +716,20 @@ proof fn lemma_got_key(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, y: Seq
     ensures
         exists|j: int| #[trigger] installs(y, j, Level::OneRtt),
 {
-    hide(removed);
-    hide(done_at);
-    hide(gen_keys);
     reveal(got_ok);
+    let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, y, d, off, gen, seen, p, key);
+    lemma_take_key(cfg, tp, y, d, off, gen, seen, p, key);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_take_key(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, y: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, seen: nat, p: SpecPlain,
+    key: SpecKeyPair)
+    requires
+        may_take(cfg, tp, y, d, off, gen, seen, p, key),
+        p.kind is OneRtt,
+    ensures
+        exists|j: int| #[trigger] installs(y, j, Level::OneRtt),
+{
     reveal(may_take);
 }
 

@@ -1,7 +1,7 @@
 //! The key generation of each connection over its life (master clause B4, `master::gens_led`; RFC 9001 §6.1, §6.2), by induction over the run:
 //! it is the last one the life's acts used, or the next, begun by the client in a datagram received (`gens_told`). quictls says what each step
 //! does to it (`updates_by`, `lemma_transmit_went`). An update of ours comes after the handshake and a packet sent in the last generation; that
-//! it also waits for an acknowledgement is not shown here (docs/areas/cl-tlsens3.md).
+//! it also waits for an acknowledgement is not shown here (row mm-update-acked).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
