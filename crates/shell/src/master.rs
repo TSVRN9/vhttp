@@ -348,8 +348,7 @@ pub open spec fn opens_conn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 /// The unsupported-version datagram `h[at]` names no connection of ours.
 pub open spec fn names_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid, .. })
-        && forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid) && !(alive(h, ls, at).contains(j)
-            && issued_id(h, ls[j], dcid))
+        && forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid)
 }
 
 /// The turns in which a connection that has something to do may be passed over for others.

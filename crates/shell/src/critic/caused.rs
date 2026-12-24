@@ -7,7 +7,10 @@ use vstd::prelude::*;
 use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use quic::stateless::rfc_reset_dcid;
+use quic::header::rfc_header;
+use quic::header::SpecHeader;
+#[cfg(verus_keep_ghost)]
+use quic::stateless::{rfc_reset_dcid, rfc_version_negotiation};
 
 verus! {
 
@@ -113,6 +116,22 @@ pub proof fn lemma_dead_unreset_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     assert forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) implies !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c) by {
         lemma_gone_names_nothing(h, cfg, ls, at, j, c);
     }
+}
+
+/// The clause owes Version Negotiation (RFC 9000 §6.1) for every ID that names no connection, one that a living connection drew but whose
+/// client retired it, or was not told of it yet, included: a server that says nothing is refused.
+pub proof fn lemma_version_untold_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, dcid: Seq<u8>)
+    requires
+        0 <= at < h.len() && h[at] is Recv,
+        rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid: c, .. }) && c == dcid,
+        rfc_version_negotiation(ev_data(h[at])) is Some,
+        forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid),
+        at + 1 < h.len() ==> !(h[at + 1] is Sent),
+        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
+    ensures
+        !received_ok(h, cfg, ls, at),
+{
+    assert(names_none(h, cfg, ls, at));
 }
 
 /// A Stateless Reset for an ID given by a connection whose state goes only after the datagram is refused.
