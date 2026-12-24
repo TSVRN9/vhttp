@@ -7,6 +7,6 @@
 - **Class**: C12, semantics unfaithful.
 - **Fix**: `ack_room`: the address is validated, or the limit leaves room for a datagram that is one ACK of the runs of packet numbers opened, at most `MAX_ACK_RANGES` (87 bytes for one run, 16 for each more). The first
   fix asked for 600 bytes, the longest ACK there is, whatever was opened: it let a server with 599 bytes left keep a short ACK back (found at the landing).
-- **Catch**: critic lemmas both ways: `acks::lemma_ack_no_room_rejects` (with no room, only a loss time, a probe that may go or the idle timeout is due), `acks::lemma_ack_short_has_room` (87 bytes are room enough when no number is missing), `acks::lemma_ack_overslept_rejects` (with room, a server that sleeps past the delay is
+- **Catch**: critic lemmas both ways: `acks::lemma_ack_no_room_rejects` (with no room, only a loss time, a probe that may go or the idle timeout is due), `acks::lemma_ack_short_kept_rejects` (87 bytes are room enough when no number is missing), `acks::lemma_ack_overslept_rejects` (with room, a server that sleeps past the delay is
   refused). The table in docs/areas/cl-owes.md sets each disjunct beside quic's term. A proof of `asleep_ok` of the server's own lives would catch the class; it is open (row `owes-lift`).
 - **Evidence**: both lemmas verify. There is no concrete history with a migration.

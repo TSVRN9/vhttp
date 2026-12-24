@@ -139,18 +139,6 @@ pub proof fn lemma_ack_no_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     }
 }
 
-/// And no wider than that: the client's packets came with no gap, so an ACK of them has one range and 87 bytes carry it. With so many left
-/// by the limit there is room, though a longer ACK would not go.
-pub proof fn lemma_ack_short_has_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
-    requires
-        bytes_to(h, a, current_path(h, cfg, l, a)) + 87 <= 3 * bytes_from(h, cfg, l, h.len(), current_path(h, cfg, l, a)),
-        forall|s: Seq<u64>| #[trigger] run_starts(a, k, s) ==> s.len() <= 1,
-    ensures
-        ack_room(h, cfg, l, a, k),
-{
-    reveal(ack_room);
-}
-
 /// With room for it, a server that sleeps past our max_ack_delay after an ack-eliciting packet, not yet acknowledged, is refused (§13.2.1).
 pub proof fn lemma_ack_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
@@ -167,6 +155,26 @@ pub proof fn lemma_ack_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     assert(due_at(h, cfg, l, a, t));
     crate::critic::debt::lemma_wake_debt(h, cfg, l, a, until, t);
     crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Wake(t));
+}
+
+/// The excuse is no wider than that: the client's packets came with no gap, so an ACK of them has one range and 87 bytes carry it. With so
+/// many left by the limit, a server that sleeps past the delay is refused, though a longer ACK would not go.
+pub proof fn lemma_ack_short_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
+    requires
+        !ending(h, cfg, l, a) && !mute(h, cfg, l, a),
+        bytes_to(h, a, current_path(h, cfg, l, a)) + 87 <= 3 * bytes_from(h, cfg, l, h.len(), current_path(h, cfg, l, a)),
+        forall|s: Seq<u64>| #[trigger] run_starts(a, PacketKind::OneRtt, s) ==> s.len() <= 1,
+        0 <= i < a.len(),
+        unacked(h, cfg, l, a, i),
+        a[i]->Opened_p.kind is OneRtt,
+        until matches Some(u) ==> u > time_of(h, a.take(i)) + cfg.params@.max_ack_delay * 1000,
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    assert(ack_room(h, cfg, l, a, PacketKind::OneRtt)) by {
+        reveal(ack_room);
+    }
+    lemma_ack_overslept_rejects(h, cfg, l, a, until, i);
 }
 
 } // verus!
