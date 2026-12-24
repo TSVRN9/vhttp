@@ -257,30 +257,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         if !df {
             return Err(None);
         }
-        let mut pool = Pool::zero();
-        let mut more = Pool::zero();
-        io.random(&mut pool, &mut more);
-        let mut sip: [u8; 16] = [
-            pool.sec[0], pool.sec[1], pool.sec[2], pool.sec[3], pool.sec[4], pool.sec[5], pool.sec[6], pool.sec[7],
-            pool.sec[8], pool.sec[9], pool.sec[10], pool.sec[11], pool.sec[12], pool.sec[13], pool.sec[14], pool.sec[15],
-        ];
-        let ghost pool0 = pool@ + more@;
-        let mut rkey = retry_key_of(&pool);
-        let mut skey: [u8; 16] = [
-            pool.sec[48], pool.sec[49], pool.sec[50], pool.sec[51], pool.sec[52], pool.sec[53], pool.sec[54], pool.sec[55],
-            pool.sec[56], pool.sec[57], pool.sec[58], pool.sec[59], pool.sec[60], pool.sec[61], pool.sec[62], pool.sec[63],
-        ];
-        assert(pool0.subrange(OPEN_LEN + 16, OPEN_LEN + 48) =~= pool@.subrange(OPEN_LEN + 16, OPEN_LEN + 48));
-        assert(skey@ =~= pool0.subrange(OPEN_LEN + 48, OPEN_LEN + 64));
-        let booted = U::boot(args, cert, key, &sip, &rkey, &skey, cfg);
-        // the pools and the copies of the route, Retry and reset keys are done with (tr-43)
-        pool.wipe();
-        more.wipe();
-        wipe16(&mut sip);
-        wipe32(&mut rkey);
-        wipe16(&mut skey);
-        assert(pool@ == zeroed(RAND_POOL as nat) && more@ == zeroed(RAND_POOL as nat));
-        assert(sip@ == zeroed(16) && rkey@ == zeroed(32) && skey@ == zeroed(16));
+        let (mut sip, mut rkey, mut skey, Ghost(pool0)) = boot_keys(io);
+        let booted = boot_units::<U>(args, cert, key, &mut sip, &mut rkey, &mut skey, cfg);
         match booted {
             Err(e) => Err(Some(e)),
             Ok(u) => {
@@ -1052,6 +1030,65 @@ proof fn lemma_part_flushed(
     lemma_others_sent(v.0, v.1, v.1, v.2, t, now);
     lemma_ran_trans(run0, units0, run3, units3, run4, units4, Some(aside()), None);
     lemma_flushed_on(v.0, run0, units0, v.2, run4, units4, t, Some(aside()));
+}
+
+/// The one draw of boot, and the route, Retry and reset keys copied from it. The pools are zeroed (tr-43); it cannot fail.
+fn boot_keys<I: Io>(io: &mut I) -> (r: ([u8; 16], [u8; 32], [u8; 16], Ghost<Seq<u8>>))
+    ensures
+        r.0@.len() == 16 && r.1@ == r.3@.subrange(OPEN_LEN + 16, OPEN_LEN + 48) && r.2@ == r.3@.subrange(OPEN_LEN + 48, OPEN_LEN + 64),
+        kept(*old(io), *final(io)),
+        final(io).seen() == old(io).seen().drew(r.3@),
+        r.3@.len() == 2 * RAND_POOL,
+{
+    let mut pool = Pool::zero();
+    let mut more = Pool::zero();
+    io.random(&mut pool, &mut more);
+    let sip: [u8; 16] = [
+        pool.sec[0], pool.sec[1], pool.sec[2], pool.sec[3], pool.sec[4], pool.sec[5], pool.sec[6], pool.sec[7],
+        pool.sec[8], pool.sec[9], pool.sec[10], pool.sec[11], pool.sec[12], pool.sec[13], pool.sec[14], pool.sec[15],
+    ];
+    let ghost pool0 = pool@ + more@;
+    let rkey = retry_key_of(&pool);
+    let skey: [u8; 16] = [
+        pool.sec[48], pool.sec[49], pool.sec[50], pool.sec[51], pool.sec[52], pool.sec[53], pool.sec[54], pool.sec[55],
+        pool.sec[56], pool.sec[57], pool.sec[58], pool.sec[59], pool.sec[60], pool.sec[61], pool.sec[62], pool.sec[63],
+    ];
+    assert(pool0.subrange(OPEN_LEN + 16, OPEN_LEN + 48) =~= pool@.subrange(OPEN_LEN + 16, OPEN_LEN + 48));
+    assert(skey@ =~= pool0.subrange(OPEN_LEN + 48, OPEN_LEN + 64));
+    pool.wipe();
+    more.wipe();
+    assert(pool@ == zeroed(RAND_POOL as nat) && more@ == zeroed(RAND_POOL as nat));
+    (sip, rkey, skey, Ghost(pool0))
+}
+
+/// `U::boot` over boot's copies of the route, Retry and reset keys: booted or refused, the copies are zeroed (tr-43).
+fn boot_units<'a, U: Units<'a>>(
+    args: &[Vec<u8>],
+    cert: &[u8],
+    key: &[u8],
+    sip: &mut [u8; 16],
+    rkey: &mut [u8; 32],
+    skey: &mut [u8; 16],
+    cfg: &'a mut Option<ServerConfig>,
+) -> (r: Result<U, LoadErr>)
+    ensures
+        final(sip)@ == zeroed(16),
+        final(rkey)@ == zeroed(32),
+        final(skey)@ == zeroed(16),
+        r matches Ok(u) ==> u.view().cfg.retry_key == old(rkey)@ && u.view().cfg.reset_key == old(skey)@,
+        r matches Ok(u) ==> u.wf() && booted(u.view()),
+        r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@)) is Some,
+        r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@), e),
+        r matches Ok(u) ==> u.view().cfg.chains == config_of(
+            args@.map_values(|v: Vec<u8>| v@),
+            files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@),
+        )->Some_0.chains,
+{
+    let r = U::boot(args, cert, key, sip, rkey, skey, cfg);
+    wipe16(sip);
+    wipe32(rkey);
+    wipe16(skey);
+    r
 }
 
 /// The Retry token key: bytes 16 to 47 of the secret part of the pool drawn at boot.
