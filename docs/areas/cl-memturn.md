@@ -43,3 +43,9 @@ It adds no code. Each step was limited already (`admitted_ok`, `initial_adm`); w
 
 **Not limited: one validated address** (row mem-per-address, which needs a ruling). quinn-proto 0.11.19 limits what waits in total and tells the application
 whether the address is validated; quiche 0.30.2 leaves accepting to the application; ngtcp2 1.26.0 has no endpoint. None has a limit per address.
+
+## The branch was rewritten once
+
+The first push of slice 1a (0c67a7120) had a merge marker line in docs/carryovers.tsv and lacked the row sc-input-cost-retired. `ratchet_walk.py` reads every
+commit of a branch, so a later commit cannot mend that. On 2026-12-24, before anything was offered, the six commits were made again with that file right in the
+first and pushed over the old ones (old tip 97836677b). Their code is the same but for one import in the two files `sc_conn_view.py` writes.
