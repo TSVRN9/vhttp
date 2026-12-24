@@ -1377,13 +1377,26 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
         conn_sat_open_inv(w),
 {
     reveal(conn_sat_open_inv);
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_inv_a(w, p);
     lemma_sat_open_inv_b(w, p);
     lemma_sat_open_inv_e(w, p);
     lemma_sat_open_inv_c(w, p);
     lemma_sat_open_inv_d(w, p);
+    lemma_sat_open_inv_f(w, p);
+}
+
+/// From the stop to the closes.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_f(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zu),
+        conn_inv(w.zc),
+        conn_inv(w.za),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
     lemma_sat_open_tied(w, p);
@@ -2470,6 +2483,7 @@ proof fn lemma_sat_open_reset(w: SatOpen, p: SatOpenParts)
 }
 
 #[verifier::spinoff_prover]
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_stop(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2477,10 +2491,26 @@ proof fn lemma_sat_open_stop(w: SatOpen, p: SatOpenParts)
         conn_step_stream_stop_sending(w.zt, w.zu, 0, 0),
 {
     reveal(crate::api::recovery::burst_ok);
-    lemma_sat_open_limits(w, p);
     lemma_sat_crypto(w.zs);
     crate::conn::lemma_rec_kept_same(w.zt, w.zu);
     crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_stop_s(w, p);
+}
+
+/// `lemma_sat_open_stop`'s streams (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_stop_s(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::conn_peer_step(w.zt, w.zu),
+        crate::conn::conn_hist_by(w.zt, w.zu, ISet::empty(), None, ISet::empty(), Some(0u64)),
+        crate::conn::conn_judges_kept(w.zt, w.zu),
+        crate::conn::conn_stop_recorded(w.zt, w.zu, 0, 0),
+        crate::conn::conn_stop_queued(w.zt, w.zu, 0, 0),
+        crate::conn::conn_stop_kept(w.zt, w.zu, 0),
+{
+    lemma_sat_open_limits(w, p);
     let eb = p.evb;
     assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
