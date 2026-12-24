@@ -76,7 +76,7 @@ pub proof fn thm_dealloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSt
         mem.objs[id as int].size == fr_n(d, s), mem.objs[id as int].align == fr_a(d, s),
     ensures
         restored(lay, s, g) && state_ok(g) && reaches(z, s, g), stirs(kn.recs, true, frame(lay.rsp, 0), s, g), stays(mem, l, kill(mem, id), l), kill(mem, id) != mem, mem_rep(kn, kill(mem, id), l, g), whole_objs(kill(mem, id)), low(kill(mem, id), l, top),
-        forall|p: PV, y: nat| #[trigger] ptr_rep(kn, mem, l, p, y) ==> ptr_rep(kn, kill(mem, id), l, p, y),
+        forall|p: PV, y: nat| #[trigger] ptr_rep(kn, mem, l, p, y) ==> ptr_rep(kn, kill(mem, id), l, p, y), crate::ef_olds::lasting(kn, mem, l, s.mem, kill(mem, id), l, g.mem),
 {
     lemma_enters(img, tab, z, lay, 0, s, sym, kn, mem, l, top);
     assert(req_ok(view(s, kn.recs), Req::Free { ptr: fr_p(d, s), size: fr_n(d, s), align: fr_a(d, s) })) by { lemma_block_live(kn, mem, l, s, id); }
@@ -84,6 +84,7 @@ pub proof fn thm_dealloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSt
     thm_stir_one(kn.recs, frame(lay.rsp, 0), s, t, Req::Free { ptr: fr_p(d, s), size: fr_n(d, s), align: fr_a(d, s) });
     thm_free(kn, mem, l, s, t, top, id);
     lemma_stays_killed(mem, l, id);
+    crate::ef_olds::lemma_lasting_free(kn, mem, l, s, t, Req::Free { ptr: fr_p(d, s), size: fr_n(d, s), align: fr_a(d, s) }, id);
     t
 }
 

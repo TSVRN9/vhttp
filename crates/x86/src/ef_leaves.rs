@@ -51,7 +51,7 @@ pub ghost struct Got { pub m1: Mid, pub l1: Lie, pub bs: Seq<AB>, pub h: How }
 
 /// It is what the leaf rule asks for (`ef_leafcall::did`).
 pub open spec fn does(w: Side, we: We, need: u64, l: Leaf, v: Vw, pm: Pt, tg: Tgt, rt: Ty, g: Got) -> bool {
-    served(w, mid_of(pm), tg, l, rt, g.m1, g.bs, g.h) && g.h.b >= 1 && left(we, need, v.l, pm, g.l1, mid_pt(pm, g.m1))
+    served(w, mid_of(pm), tg, l, rt, g.m1, g.bs, g.h) && g.h.b >= 1 && left(we, need, v.l, pm, g.l1, mid_pt(pm, g.m1)) && (l is Dealloc ==> crate::ef_olds::gentle(we.kn, v.l, pm, g.l1, mid_pt(pm, g.m1)))
 }
 
 /// MIR leaves the call undefined, in every environment that goes on as the run did.
@@ -138,6 +138,7 @@ proof fn lemma_left(we: We, w: Side, need: u64, b: Bk, v: Vw, pm: Pt, m1: Mid, l
     requires
         enters_leaf(we, w, need, b, v, pm), we.heap, served(w, mid_of(pm), tg, l, rt, m1, bs, h), tied(we.kn, l1, heap_base() as int, m1), ptrs_stay(we.kn, pm.c.mem, v.l, m1.mem, l1),
         restored(lay_leaf(we, need, b, pm), pm.s, m1.s), stirs(we.kn.recs, true, frame(pm.s.gpr[4], need), pm.s, m1.s), stays(pm.c.mem, v.l, m1.mem, l1), m1.mem != pm.c.mem, m1.ch.nu == pm.ch.nu,
+        l is Dealloc ==> need == 0 && crate::ef_olds::lasting(we.kn, pm.c.mem, v.l, pm.s.mem, m1.mem, l1, m1.s.mem),
     ensures does(w, we, need, l, v, pm, tg, rt, Got { m1, l1, bs, h }),
 {
     hide(mem_rep);
@@ -159,6 +160,7 @@ proof fn lemma_left(we: We, w: Side, need: u64, b: Bk, v: Vw, pm: Pt, m1: Mid, l
     lemma_stir_wide(we.kn.recs, frame(r, need), d2, pm.s, m1.s);
     assert(ptrs_kept(we.kn, pm.c.mem, v.l, m1.mem, l1));
     reveal(left);
+    reveal(crate::ef_olds::gentle);
 }
 
 /// The result is the pointer that rax stands for.

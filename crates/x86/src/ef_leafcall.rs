@@ -233,7 +233,7 @@ proof fn lemma_fits_left(m: ctmir::mir::MirCrate, we: We, need: u64, ns: Seq<Nod
 /// What the leaf did: `m1` is where both sides are after it, `l1` where the machine has the objects then, `bs` the result.
 pub open spec fn did(w: Side, we: We, need: u64, l: Leaf, v: Vw, p: Pt, ch1: crate::ef_sim::Ch, mem: Mem, fr: EFr, tg: Tgt, d: Pl, m1: Mid, l1: crate::eff_abi::Lie, bs: Seq<AB>, h: How) -> bool {
     let pm = amid(p, ch1, mem, fr);
-    served(w, Mid { ch: ch1, mem, io: p.c.io, s: p.s, k: p.k }, tg, l, d.ty, m1, bs, h) && h.b >= 1 && left(we, need, v.l, pm, l1, mid_pt(pm, m1))
+    served(w, Mid { ch: ch1, mem, io: p.c.io, s: p.s, k: p.k }, tg, l, d.ty, m1, bs, h) && h.b >= 1 && left(we, need, v.l, pm, l1, mid_pt(pm, m1)) && (l is Dealloc ==> crate::ef_olds::gentle(we.kn, v.l, pm, l1, mid_pt(pm, m1)))
 }
 
 /// The three cuts of a leaf's call, and what the checks show of the way between them.
@@ -249,10 +249,13 @@ pub open spec fn v_back(x: Way, v: Vw, l1: crate::eff_abi::Lie, p1: Pt) -> Vw { 
 
 pub open spec fn b_back(t: Tab, x: Way, ns: Seq<Node>, b: Bk, v: Vw, pm: Pt, l1: crate::eff_abi::Lie, p1: Pt) -> Bk { b_left(t, x.c0, b_at(t, x.c0, ns, x.ids, b, v, pm), v_next(v, x.ps), l1, p1) }
 
+/// A leaf from which the caller must find the memory as it was is one that does no more than give a block back.
+pub open spec fn soft_ok(t: Tab, x: Way, l: Leaf) -> bool { soft(t, x.c0, x.c1) ==> l is Dealloc || l is Exit }
+
 /// The pair at the cut after the return, with the place of the result.
 #[verifier::spinoff_prover]
 pub proof fn lemma_back_at(t: Tab, we: We, w: Side, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, pm: Pt, l1: crate::eff_abi::Lie, p1: Pt, d: Pl)
-    requires calls(t, we, w, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, pm), way(w, t, ns, fs, c, x), left(we, x.need, v.l, pm, l1, p1), pl_ok(v, ns, b.q, c.d, d),
+    requires calls(t, we, w, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, pm), way(w, t, ns, fs, c, x), left(we, x.need, v.l, pm, l1, p1), pl_ok(v, ns, b.q, c.d, d), soft(t, x.c0, x.c1) ==> crate::ef_olds::gentle(we.kn, v.l, pm, l1, p1),
     ensures at(t, we, w, x.c1, b_back(t, x, ns, b, v, pm, l1, p1), v_back(x, v, l1, p1), p1), pl_ok(v_back(x, v, l1, p1), x.c1.a.ns@, b_back(t, x, ns, b, v, pm, l1, p1).q, x.y.d1, d),
 {
     let (v0, b0) = (v_next(v, x.ps), b_at(t, x.c0, ns, x.ids, b, v, pm));
@@ -280,7 +283,7 @@ proof fn lemma_place_left(t: Tab, we: We, w: Side, ns: Seq<Node>, fs: Seq<Fact>,
 #[verifier::spinoff_prover]
 proof fn lemma_at_last(t: Tab, we: We, w: Side, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, pm: Pt, l1: crate::eff_abi::Lie, p1: Pt, d: Pl, bs: Seq<AB>)
     requires
-        calls(t, we, w, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, pm), way(w, t, ns, fs, c, x), left(we, x.need, v.l, pm, l1, p1), pl_ok(v, ns, b.q, c.d, d), bs.len() == x.y.n,
+        calls(t, we, w, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, pm), way(w, t, ns, fs, c, x), left(we, x.need, v.l, pm, l1, p1), pl_ok(v, ns, b.q, c.d, d), bs.len() == x.y.n, soft(t, x.c0, x.c1) ==> crate::ef_olds::gentle(we.kn, v.l, pm, l1, p1),
         cks_ok(v_back(x, v, l1, p1), x.c1.a.ns@, b_back(t, x, ns, b, v, pm, l1, p1).q, x.y.cs, bs),
     ensures ends_at(t, we, w, x.c2, p_then(p1, d, bs, x.y.k)),
 {
@@ -338,7 +341,7 @@ pub proof fn thm_leaf(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, g: Went
         way(w, t, ns, fs, c, x), calls(t, we, w, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, amid(p, ch1, mem, fr)), p.c.stk.len() > 0,
         to_leaf(w, l, c, ns, fs, st, b, p, ch1, v, Ok((mem, fr, tg, d))), did(w, we, x.need, l, v, p, ch1, mem, fr, tg, d, m1, l1, bs, h), bs.len() == x.y.n,
         cks_ok(v_back(x, v, l1, mid_pt(amid(p, ch1, mem, fr), m1)), x.c1.a.ns@, b_back(t, x, ns, b, v, amid(p, ch1, mem, fr), l1, mid_pt(amid(p, ch1, mem, fr), m1)).q, x.y.cs, bs),
-        holds_at(t, we, w, x.c2, inv),
+        holds_at(t, we, w, x.c2, inv), soft_ok(t, x, l), !(l is Exit),
     ensures goal(w, inv, p, g),
 {
     let pm = amid(p, ch1, mem, fr);

@@ -194,7 +194,7 @@ pub fn tr(e: &Ec, a: &mut Arena, i: usize, fuel: u8) -> (o: Option<usize>)
             }
             Some(t)
         },
-        Node::Can(_, _, _) => None,
+        Node::Can(_, _, _) | Node::Live(_, _) => None,
         Node::Load(n, x) => {
             let (r, c) = match reg_off(e.b, x) { Some(p) => p, None => return None };
             let t = match rd(e, a, r, c, n) { Some(t) => t, None => return None };

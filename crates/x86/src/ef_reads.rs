@@ -428,6 +428,9 @@ fn read_as(a: &mut Arena, c: &Dump, t: &Tables, bd: &Body, fs: &Vec<Fact>, st: &
             lemma_read(w, *bd, x, *y, a0.ns@, a1, a2, *a, fs@, *st, g1, f2@, n, d, sv);
         }
     }
+    let ghost s0 = sv;
+    let sv = crate::ef_was::oper_told(a, &f2, sv, Ghost(*st), Ghost(*bd), Ghost(x), Ghost(a0.ns@), Ghost(fs@));
+    proof { assert forall|w: Side| w.m == *c.m implies #[trigger] oper_goes(w, *bd, x, a0.ns@, fs@, *st, a.ns@, f2@, sv) by { assert(oper_goes(w, *bd, x, a0.ns@, fs@, *st, a.ns@, f2@, s0)); } }
     Some((f2, sv))
 }
 

@@ -94,16 +94,23 @@ proof fn lemma_mask(y: u64, g: u64)
     if g == 4 { assert(y & 3 == 0 ==> y % 4 == 0) by (bit_vector); } else { assert(y & 7 == 0 ==> y % 8 == 0) by (bit_vector); }
 }
 
+proof fn lemma_sum(x: u64, y: u64)
+    ensures wrap(x + y) == add(x, y),
+{
+    assert(add(x, y) == ((x as u128 + y as u128) % 0x1_0000_0000_0000_0000) as u64) by (bit_vector);
+}
+
 /// The block about `y + c`, where `y` is a multiple of `g`.
 proof fn lemma_about(y: u64, c: u64, d: u64, g: u64)
     requires g == 4 || g == 8, y % g == 0, d == c - c % g,
     ensures ({ let (p, q) = (wrap(y + c), wrap(y + d)); q % g == 0 && q + g <= 0x1_0000_0000_0000_0000 && q <= p < q + g }),
 {
-    let (p, q) = (wrap(y + c), wrap(y + d));
+    lemma_sum(y, c);
+    lemma_sum(y, d);
     if g == 4 {
-        assert(p % 4 == c % 4 && q % 4 == 0 && q + 4 <= 0x1_0000_0000_0000_0000 && q <= p < q + 4);
+        assert(y % 4 == 0 && d == sub(c, c % 4) ==> add(y, d) % 4 == 0 && add(y, d) <= 0xffff_ffff_ffff_fffc && add(y, d) <= add(y, c) && sub(add(y, c), add(y, d)) < 4) by (bit_vector);
     } else {
-        assert(p % 8 == c % 8 && q % 8 == 0 && q + 8 <= 0x1_0000_0000_0000_0000 && q <= p < q + 8);
+        assert(y % 8 == 0 && d == sub(c, c % 8) ==> add(y, d) % 8 == 0 && add(y, d) <= 0xffff_ffff_ffff_fff8 && add(y, d) <= add(y, c) && sub(add(y, c), add(y, d)) < 8) by (bit_vector);
     }
 }
 

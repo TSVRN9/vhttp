@@ -420,7 +420,7 @@ pub fn arena_ok(a: &Arena) -> (r: bool)
         invariant k <= a.ns@.len(), forall|i: int| 0 <= i < k ==> node_ok(#[trigger] a.ns@[i], i),
         decreases a.ns@.len() - k,
     {
-        let ok = match a.ns[k] { Node::Bin(_, x, y) | Node::Can(_, x, y) => x < k && y < k, Node::Low(_, x) | Node::Load(_, x) => x < k, _ => true };
+        let ok = match a.ns[k] { Node::Bin(_, x, y) | Node::Can(_, x, y) | Node::Live(x, y) => x < k && y < k, Node::Low(_, x) | Node::Load(_, x) => x < k, _ => true };
         if !ok { return false; }
         k += 1;
     }

@@ -627,7 +627,7 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
         if ok {
             lemma_led_like(*z, c.f as nat, a2.ns@, gf, c.m, c.st, gm, gs, h);
             lemma_led_begun(*z, c.f as nat, a2.ns@, f1@, gf, c.m, c.st, h);
-            assert forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, c.facts@) && crate::ef_cans::rds_ok(c.a.ns@, q, c.cans@, q.may) implies facts_ok(a2.ns@, q, f1@) by {
+            assert forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, c.facts@) && crate::ef_cans::rds_ok(c.a.ns@, q, c.cans@, q) implies facts_ok(a2.ns@, q, f1@) by {
                 crate::tv_cut::lemma_facts_ext(a0, a2, c.facts@);
                 crate::tv_cut::lemma_facts_ext(a0, a3, c.facts@);
                 crate::tv_cut::lemma_facts_ext(a3, a2, f1@);

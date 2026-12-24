@@ -604,8 +604,8 @@ proof fn lemma_seen_rest(n0: Seq<Node>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v
     assert forall|k: nat| #[trigger] seen(m2, v.l, k) == seen(v.mem, v.l, k) by {}
     assert(calm(b, v2)) by { crate::ef_place::lemma_owned_same(v, m2); assert forall|k: nat| #[trigger] b.rest.contains(k) implies k < b.mem0.objs.len() && m2.objs[k as int] == b.mem0.objs[k as int] && private(m2, v.l, k) && !v.ob.contains(k) by { assert(k != id); } }
     assert(reach(b, v2)) by {
-        assert forall|k: nat, y: u64| #[trigger] on_obj(m2, v.l, k, y) implies b.q.may.contains((y, false)) && (m2.objs[k as int].wr ==> b.q.may.contains((y, true))) && (b.lent.contains(y) ==> k >= b.since && b.sees) by { assert(on_obj(v.mem, v.l, k, y)); }
-        assert forall|k: nat, a: nat, y: u64| #[trigger] on_copy(v.kn, m2, k, a, y) implies b.q.may.contains((y, false)) by { assert(on_copy(v.kn, v.mem, k, a, y)); }
+        assert forall|k: nat, y: u64| #[trigger] on_obj(m2, v.l, k, y) implies b.q.may.contains((y, false)) && b.q.lv.contains(y) && (m2.objs[k as int].wr ==> b.q.may.contains((y, true))) && (b.lent.contains(y) ==> k >= b.since && b.sees) by { assert(on_obj(v.mem, v.l, k, y)); }
+        assert forall|k: nat, a: nat, y: u64| #[trigger] on_copy(v.kn, m2, k, a, y) implies b.q.may.contains((y, false)) && b.q.lv.contains(y) by { assert(on_copy(v.kn, v.mem, k, a, y)); }
     }
     if b.l0.heap {
         let hp = b.kn.recs;

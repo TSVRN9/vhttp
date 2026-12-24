@@ -227,6 +227,9 @@ pub fn go_deref(a: &mut Arena, c: &Dump, rd: &Vec<bool>, fs: &Vec<Fact>, st: &SS
             lemma_deref_more(w, bd, a0, a2, *a, fs@, f1@, n, *st, s, k0, z, k);
         }
     }
+    let ghost z0 = z;
+    let z = crate::ef_was::place_told(a, &f1, z, Ghost(*st), Ghost(bd), Ghost(ProjectionElem::Deref), Ghost(a0.ns@), Ghost(fs@), Ghost(s), Ghost(k0), Ghost(k));
+    proof { assert forall|w: Side| w.m == *c.m implies #[trigger] step_goes(w, bd, ProjectionElem::Deref, a0.ns@, fs@, *st, s, k0, a.ns@, f1@, z, k) by { assert(step_goes(w, bd, ProjectionElem::Deref, a0.ns@, fs@, *st, s, k0, a.ns@, f1@, z0, k)); } }
     Some((f1, z, k))
 }
 

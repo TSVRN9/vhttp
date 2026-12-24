@@ -75,10 +75,10 @@ pub open spec fn on_copy(kn: Known, mem: Mem, k: nat, a: nat, x: u64) -> bool { 
 /// before MIR does, and beside what MIR reads.
 pub open spec fn free(b: Bk, x: u64) -> bool { b.s0.mem.dom().contains(x) && crate::eff_abi::full(b.s0.mem.dom(), x) && !(b.floor <= x < b.lay.rsp) }
 
-/// The run may read the bytes of every seen object, and write those of one that may be written. One that lies in the area lent for the result is this activation's own.
+/// The run may read the bytes of every seen object, and write those of one that may be written; they are the living ones (`Rho::lv`). One that lies in the area lent for the result is this activation's own.
 pub open spec fn reach(b: Bk, v: Vw) -> bool {
-    &&& forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) ==> b.q.may.contains((x, false)) && (v.mem.objs[k as int].wr ==> b.q.may.contains((x, true))) && (b.lent.contains(x) ==> k >= b.since && b.sees)
-    &&& forall|k: nat, a: nat, x: u64| #[trigger] on_copy(v.kn, v.mem, k, a, x) ==> b.q.may.contains((x, false))
+    &&& forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) ==> b.q.may.contains((x, false)) && b.q.lv.contains(x) && (v.mem.objs[k as int].wr ==> b.q.may.contains((x, true))) && (b.lent.contains(x) ==> k >= b.since && b.sees)
+    &&& forall|k: nat, a: nat, x: u64| #[trigger] on_copy(v.kn, v.mem, k, a, x) ==> b.q.may.contains((x, false)) && b.q.lv.contains(x)
 }
 
 /// Object `u` is what is left of `o`: only its bytes and its life may have changed, and if it lives and the machine had a place for it, that is still its place.

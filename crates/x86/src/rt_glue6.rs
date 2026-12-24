@@ -134,7 +134,7 @@ pub fn pub_x(a: &Arena, t: usize, fuel: u8) -> (r: bool)
         Node::Const(_) => true,
         Node::Bin(_, x, y) => pub_x(a, x, fuel - 1) && pub_x(a, y, fuel - 1),
         Node::Low(_, x) => pub_x(a, x, fuel - 1),
-        Node::Can(_, _, _) => false,
+        Node::Can(_, _, _) | Node::Live(_, _) => false,
         Node::Load(n, x) => {
             if n != 8 { return false; }
             match a.ns[x] {

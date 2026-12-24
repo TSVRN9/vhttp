@@ -75,6 +75,8 @@ use ctmir::sem_eff_ty::szal;
 use ctmir::sem_eff_xt::cx_ok;
 use ctmir::sem_eff_xl::x_leaf_of;
 use ctmir::sem_eff_xt::{x_szal, Cx};
+#[cfg(verus_keep_ghost)]
+use crate::ef_leafcall::soft_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -92,7 +94,7 @@ pub open spec fn exits(w: Side) -> bool { forall|tg: Tgt| #[trigger] is_leaf_of(
 
 /// What the checks show of the call, for the program `m1`.
 pub open spec fn checked(m1: MirCrate, t: Tab, r: Rou, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way) -> bool {
-    &&& joins(t, x.c0, ns, fs, m, st, x.ids, x.ps) && comes_back(t, x.c0, x.c1, x.k, x.need) && x.k % 16 == 0 && x.need == need_of(r) && rou_ok(ns, fs, m, c.args@, x.k, r)
+    &&& joins(t, x.c0, ns, fs, m, st, x.ids, x.ps) && comes_back(t, x.c0, x.c1, x.k, x.need) && x.k % 16 == 0 && x.need == need_of(r) && rou_ok(ns, fs, m, c.args@, x.k, r) && soft_ok(t, x, leaf_is(r))
     &&& r is Exit || (forall|w: Side| w.m == m1 ==> #[trigger] way(w, t, ns, fs, c, x)) && x.y.cs == res_of(r, x.c1.m.g@[0]) && x.y.n == res_of(r, 0).len() * 8
 }
 
@@ -106,7 +108,7 @@ pub open spec fn served_by(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, ta
 proof fn lemma_near(w: Side, t: Tab, we: We, l: Leaf, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem, fr: EFr, tg: Tgt, d: Pl)
     requires
         to_leaf(w, l, c, ns, fs, st, b, p, ch1, v, Ok((mem, fr, tg, d))), begun(t, we, x.c0.f as nat, b), mac_ok(w, t.funs[x.c0.f as int].g, ns, m, b, p), p.c.stk.len() > 0,
-        joins(t, x.c0, ns, fs, m, st, x.ids, x.ps), comes_back(t, x.c0, x.c1, x.k, x.need), x.k % 16 == 0,
+        joins(t, x.c0, ns, fs, m, st, x.ids, x.ps), comes_back(t, x.c0, x.c1, x.k, x.need), x.k % 16 == 0, soft_ok(t, x, l),
     ensures near(w, t, we, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), is_leaf_of(w, tg, l),
 {
     let pm = amid(p, ch1, mem, fr);
@@ -224,6 +226,7 @@ pub fn leaf_x(Ghost(t): Ghost<Tab>, u: &Fun, cx: &Cx, a: &Arena, fs: &Vec<Fact>,
     let need = need_x(r);
     let c1 = &y.c1;
     if k % 16 != 0 || c1.f != c0.f || !plain_x(&c0.a) || !rou_x(a, fs, Ghost(u.g.stk), m, &c.args, k, r) || !comes_back_x(Ghost(t), u, c0, c1, k, need, Ghost(u.g.stk)) { return None; }
+    if !matches!(r, Rou::Dealloc | Rou::Free { .. } | Rou::Exit) && (u.still || crate::ef_olds::has_old_x(&c1.cans)) { return None; }
     let mut a1 = arena_clone(a);
     if !joins_x(Ghost(t), u, c0, bs, &mut a1, fs, Ghost(u.g.stk), m, st, ids, ps) { return None; }
     let ghost z = Way { c0: *c0, c1: *c1, c2: *c2, k, need, ids: ids@, ps: ps@, y: arbitrary() };

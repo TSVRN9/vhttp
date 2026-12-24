@@ -201,7 +201,7 @@ proof fn lemma_copy_same(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, r: R
     if own(s, kn.recs, x as int) { lemma_own_wr(s, kn.recs, x); }
 }
 
-proof fn lemma_bytes_same(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, r: Req)
+pub proof fn lemma_bytes_same(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, r: Req)
     requires mem_rep(kn, mem, l, s), l.heap, heap_call(s, t, kn.recs, r),
     ensures
         forall|k: nat, x: u64| #[trigger] seen(mem, l, k) && (l.at)(k)->Some_0 <= x < (l.at)(k)->Some_0 + mem.objs[k as int].size ==> #[trigger] t.mem[x] == s.mem[x],

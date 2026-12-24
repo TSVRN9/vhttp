@@ -28,7 +28,7 @@ pub open spec fn rv(q: Rho, k: usize) -> u64 { if k < q.vars.len() { q.vars[k as
 
 /// `q2` is `q` for every variable that `ns` names, and for the entry's.
 pub open spec fn same(ns: Seq<Node>, q: Rho, q2: Rho) -> bool {
-    &&& q2.mem == q.mem && q2.vals == q.vals && q2.may == q.may
+    &&& q2.mem == q.mem && q2.vals == q.vals && q2.may == q.may && q2.lv == q.lv
     &&& q2.vars.len() >= q.vars.len() && forall|k: int| 0 <= k < V_CUT && k < q.vars.len() ==> #[trigger] q2.vars[k] == q.vars[k]
     &&& forall|i: int| #![trigger ns[i]] 0 <= i < ns.len() ==> (ns[i] matches Node::Var(k) ==> rv(q2, k) == rv(q, k) && q2.cs[k] == q.cs[k])
 }
@@ -57,7 +57,7 @@ pub proof fn lemma_same_val(ns: Seq<Node>, q: Rho, q2: Rho, i: usize)
         match ns[i as int] {
             Node::Var(k) => { assert(rv(q2, k) == rv(q, k)); },
             Node::Const(_) => {},
-            Node::Bin(_, x, y) | Node::Can(_, x, y) => if x < i && y < i { lemma_same_val(ns, q, q2, x); lemma_same_val(ns, q, q2, y); },
+            Node::Bin(_, x, y) | Node::Can(_, x, y) | Node::Live(x, y) => if x < i && y < i { lemma_same_val(ns, q, q2, x); lemma_same_val(ns, q, q2, y); },
             Node::Low(_, x) | Node::Load(_, x) => if x < i { lemma_same_val(ns, q, q2, x); },
         }
     }

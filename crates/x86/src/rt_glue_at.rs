@@ -248,7 +248,7 @@ pub fn plain_x(a: &Arena, t: usize, fuel: u8) -> (r: bool)
             }
             r
         },
-        Node::Load(_, _) | Node::Can(_, _, _) => false,
+        Node::Load(_, _) | Node::Can(_, _, _) | Node::Live(_, _) => false,
     }
 }
 

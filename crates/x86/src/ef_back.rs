@@ -234,6 +234,23 @@ proof fn lemma_low_one(t: Tab, f: nat, ns: Seq<Node>, y: Mw, cs: Seq<Ck>, m: MS,
     reveal(gives);
 }
 
+proof fn lemma_gives_logs(t: Tab, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, cs: Seq<Ck>, q: Rho)
+    requires gives(t, f, ns, facts, m, st, cs), sane(t.funs[f as int], q), facts_ok(ns, q, facts),
+    ensures m.hs@ == t.funs[f as int].hs@, t.funs[f as int].still ==> m.log@.len() == 0, logs(ns, q, m.log@, st.log@, but(t.funs[f as int])),
+{
+    reveal(gives);
+}
+
+proof fn lemma_done_mid(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, y: Mw, cs: Seq<Ck>, ty: Ty, m2: MS, b: Bk, p: Pt, ch1: Ch, v1: Vw, mem: Mem, fr: EFr, bs: Seq<AB>)
+    requires p.s.rip == b.lay.ret, p.s.gpr[4] == wrap(b.lay.rsp + 8), begun(t, we, f, b), mac_ok(w, t.funs[f as int].g, ns, m2, b, p_end(p, ch1, mem, fr)), gives(t, f, ns, y.facts@, m2, y.st, cs), went_back(w, ns, y, cs, ty, b, p, ch1, v1, mem, fr, bs),
+    ensures done(t, we, w, f, ns, y.facts@, m2, y.st, cs, bs, b, v1, p_end(p, ch1, mem, fr)),
+{
+    let pe = p_end(p, ch1, mem, fr);
+    lemma_sane(t, we, w, f, ns, m2, b, pe);
+    assert(facts_ok(ns, b.q, y.facts@));
+    lemma_gives_logs(t, f, ns, y.facts@, m2, y.st, cs, b.q);
+}
+
 /// MIR's step from there.
 proof fn lemma_ret_mid(
     t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, inv: spec_fn(Pt) -> bool, ns: Seq<Node>, m2: MS, y: Mw, cs: Seq<Ck>, ty: Ty, b: Bk, p: Pt, ch1: Ch, v1: Vw, mem: Mem, fr: EFr, bs: Seq<AB>, h: Went, n: (nat, nat),
@@ -245,9 +262,7 @@ proof fn lemma_ret_mid(
     ensures goal(w, inv, p, h),
 {
     let pe = p_end(p, ch1, mem, fr);
-    lemma_sane(t, we, w, f, ns, m2, b, pe);
-    assert(m2.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m2.log@, y.st.log@, but(t.funs[f as int]))) by { reveal(gives); }
-    assert(done(t, we, w, f, ns, y.facts@, m2, y.st, cs, bs, b, v1, pe));
+    lemma_done_mid(t, we, w, f, ns, y, cs, ty, m2, b, p, ch1, v1, mem, fr, bs);
     lemma_low_one(t, f, ns, y, cs, m2, b, v1, pe);
     assert(pe.c.stk.len() == p.c.stk.len());
     lemma_in_caller(t, we, w, f, rt, inv, ns, y, cs, ty, m2, b, p, ch1, v1, mem, fr, bs, h, n);

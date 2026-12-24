@@ -96,12 +96,12 @@ pub proof fn lemma_grown(ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v: Vw, v2: Vw, p
     assert(calm(b, v2)) by { lemma_grown_calm(b, v, v2); }
     assert(reach(b, v2)) by {
         assert forall|k: nat, x: u64| #[trigger] on_obj(v2.mem, v2.l, k, x) implies
-            b.q.may.contains((x, false)) && (v2.mem.objs[k as int].wr ==> b.q.may.contains((x, true))) && (b.lent.contains(x) ==> k >= b.since && b.sees) by {
+            b.q.may.contains((x, false)) && b.q.lv.contains(x) && (v2.mem.objs[k as int].wr ==> b.q.may.contains((x, true))) && (b.lent.contains(x) ==> k >= b.since && b.sees) by {
             assert(seen(v2.mem, v2.l, k));
             assert(same_shape(v.mem.objs[k as int], v2.mem.objs[k as int]));
             assert(on_obj(v.mem, v.l, k, x));
         }
-        assert forall|k: nat, a: nat, x: u64| #[trigger] on_copy(v2.kn, v2.mem, k, a, x) implies b.q.may.contains((x, false)) by {
+        assert forall|k: nat, a: nat, x: u64| #[trigger] on_copy(v2.kn, v2.mem, k, a, x) implies b.q.may.contains((x, false)) && b.q.lv.contains(x) by {
             if k >= n { assert(v2.mem.objs[k as int].kind is Stack); }
             assert(same_shape(v.mem.objs[k as int], v2.mem.objs[k as int]));
             assert(on_copy(v.kn, v.mem, k, a, x));

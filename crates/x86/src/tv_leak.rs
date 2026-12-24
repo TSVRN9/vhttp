@@ -56,7 +56,7 @@ pub open spec fn pv(ns: Seq<Node>, vars: Seq<u64>, bs: Seq<(usize, u64)>, i: usi
             Node::Const(c) => c,
             Node::Bin(op, x, y) => if x < i && y < i { op_val(op, pv(ns, vars, bs, x), pv(ns, vars, bs, y)) } else { 0 },
             Node::Low(n, x) => if x < i { (pv(ns, vars, bs, x) as nat % bmod(n)) as u64 } else { 0 },
-            Node::Load(_, _) | Node::Can(_, _, _) => 0,
+            Node::Load(_, _) | Node::Can(_, _, _) | Node::Live(_, _) => 0,
         }
     }
 }
@@ -70,7 +70,7 @@ pub open spec fn ispub(ns: Seq<Node>, fl: Seq<bool>, bd: Seq<usize>, i: usize) -
         Node::Const(_) => true,
         Node::Bin(_, x, y) => x < i && y < i && ispub(ns, fl, bd, x) && ispub(ns, fl, bd, y),
         Node::Low(_, x) => x < i && ispub(ns, fl, bd, x),
-        Node::Load(_, _) | Node::Can(_, _, _) => false,
+        Node::Load(_, _) | Node::Can(_, _, _) | Node::Live(_, _) => false,
     }
 }
 
@@ -661,7 +661,7 @@ pub fn is_pub(a: &Arena, fl: &Vec<bool>, bd: &Vec<usize>, i: usize, fuel: u8) ->
         Node::Const(_) => true,
         Node::Bin(_, x, y) => x < i && y < i && is_pub(a, fl, bd, x, fuel - 1) && is_pub(a, fl, bd, y, fuel - 1),
         Node::Low(_, x) => x < i && is_pub(a, fl, bd, x, fuel - 1),
-        Node::Load(_, _) | Node::Can(_, _, _) => false,
+        Node::Load(_, _) | Node::Can(_, _, _) | Node::Live(_, _) => false,
     }
 }
 

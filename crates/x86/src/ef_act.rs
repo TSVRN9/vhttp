@@ -49,8 +49,8 @@ pub struct Rp { pub n: usize, pub k: Rk, pub at: Rl }
 /// A function: an instance of MIR and its machine code. `hs`: where its frame has objects that others may see, the same at all its cuts. A call takes at most `need` bytes of
 /// stack below its return address, those of the calls it makes counted; those that it makes of itself take `rec` bytes each instead, and there are never more than `LEVELS` activations of it. `area`: it writes its result to that many bytes at the address in `rdi`, and if `sees`, it has objects
 /// there that others may see before it returns. `never`: it does not return. `res`: the bytes of
-/// its result from the first on.
-pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, pub rec: u64, pub area: Option<u64>, pub sees: bool, pub never: bool, pub res: Vec<Rp> }
+/// its result from the first on. `still`: it writes to its own frame alone, frees blocks and makes none, and so do all that it calls.
+pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, pub rec: u64, pub area: Option<u64>, pub sees: bool, pub never: bool, pub still: bool, pub res: Vec<Rp> }
 
 /// A call in the code of `funs[f]`, to `funs[to]`, and what is known of the caller until it returns, over an arena of its own whose variables past the entry's are `nv` in number:
 /// `m` is the machine's state after the return (of the registers only those are known that a callee preserves), `st` MIR's, with the caller at the block of the call. The result
@@ -58,8 +58,15 @@ pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, p
 /// which the callee leaves alone.
 pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: Option<SPl>, pub next: usize, pub kept: Vec<Slot>, pub cans: Vec<Rd> }
 
-/// `n` bytes at the term `t`, which may be read (`ef_cans`).
-pub struct Rd { pub t: usize, pub n: u64 }
+/// `n` bytes at the term `t`, which may be read (`ef_cans`); `w`: what the first of them are, as long as they are of living objects.
+pub struct Rd { pub t: usize, pub n: u64, pub w: Option<Old> }
+
+/// `n` bytes with the value of the term `t`.
+#[derive(Clone, Copy)]
+pub struct Old { pub n: u8, pub t: usize }
+
+/// The list says what is in some of its places.
+pub open spec fn has_old(es: Seq<Rd>) -> bool { exists|i: int| 0 <= i < es.len() && (#[trigger] es[i]).w is Some }
 
 /// A waiting activation: its call, its frame, its variables, the MIR objects of its private ones, its first activation of MIR, how many objects there were at the call, and how many when it
 /// was called itself, with `given`, the bytes of the area that it got for its result; `c`: of its instance, how many activations of MIR are below it.
@@ -173,6 +180,8 @@ pub open spec fn act_ok(t: Tab, a: Act) -> bool {
     &&& forall|i: int| 0 <= i < a.ob.len() ==> a.from <= #[trigger] a.ob[i] < a.len
     &&& forall|x: u64| #[trigger] lent(t, a, x) ==> !(a.lay.rsp <= x < a.lay.rsp + 8)
     &&& a.from <= a.len && c.st.frs@.len() > 0 && c.st.frs@[0].inst == f.inst && has_left(f, t.funs[c.to as int], c.to == c.f, 0)
+    &&& has_old(c.cans@) || f.still ==> t.funs[c.to as int].still
+    &&& forall|j: int| 0 <= j < f.hs@.len() ==> sp_of(t, a) + (#[trigger] f.hs@[j]).off <= a.lay.rsp
 }
 
 /// Its frame in the machine's memory: the return address and the slots, and what it wrote to its area. After a tail jump there is none: the callee's return address is this one's.
@@ -267,6 +276,23 @@ pub open spec fn waits(t: Tab, acts: Seq<Act>, u: Up, kn: Known, mem: Mem, l: Li
     }
 }
 
+/// While the bytes at `at` are all of `lv`, `mem` has there the value `x`.
+pub open spec fn old_at(lv: ISet<u64>, mem: Map<u64, u8>, at: u64, n: u8, x: u64) -> bool { lv_at(lv, at, n as u64) ==> le_bytes(mem, at, n as nat) == x }
+
+/// The byte is one of a living object that others may see, or of the image's copy of a constant.
+pub open spec fn alive(kn: Known, mem: Mem, l: Lie, x: u64) -> bool { (exists|k: nat| #[trigger] on_obj(mem, l, k, x)) || exists|k: nat, a: nat| #[trigger] on_copy(kn, mem, k, a, x) }
+
+/// Where MIR may have an object when the callee returns to `a`: `Rho::lv` of the caller's next piece.
+pub open spec fn lv_of(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie) -> ISet<u64> { ISet::new(|x: u64| alive(kn, mem, l, x) || a.given.contains(x) || in_hole(fun(t, a).hs@, a.lay, x)) }
+
+pub open spec fn old_waits(t: Tab, a: Act, e: Rd, lv: ISet<u64>, mm: Map<u64, u8>) -> bool { e.w matches Some(o) ==> n_ok(o.n) && o.n <= e.n && old_at(lv, mm, tv(t, a, e.t), o.n, tv(t, a, o.t)) }
+
+/// What the sites say is in the places that may be read is there.
+#[verifier::opaque]
+pub open spec fn olds_wait(t: Tab, acts: Seq<Act>, kn: Known, mem: Mem, l: Lie, mm: Map<u64, u8>) -> bool {
+    forall|i: int, j: int| 0 <= i < acts.len() && 0 <= j < site(t, acts[i]).cans@.len() ==> old_waits(t, acts[i], #[trigger] site(t, #[trigger] acts[i]).cans@[j], lv_of(t, acts[i], kn, mem, l), mm)
+}
+
 /// The private objects of all that wait.
 pub open spec fn rest_of(acts: Seq<Act>) -> ISet<nat> { ISet::new(|k: nat| exists|i: int| 0 <= i < acts.len() && (#[trigger] acts[i]).ob.contains(k)) }
 
@@ -288,7 +314,7 @@ pub open spec fn starts(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     &&& u.lay == b.lay && u.lo == b.low.len() && b.low == stk.take(u.lo as int) && u.lo < stk.len() && back_of(stk, u.lo) == b.back
     &&& b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && since_ok(acts, b.since)
     &&& may_is(b.q.may, hs, b.lay, b.kn, b.mem0, b.l0, b.lent) && forall|j: int| 0 <= j < hs.len() ==> (#[trigger] hs[j]).n <= hs[j].off
-    &&& b.lay.rsp <= b.z.rsp0 && below(acts, b.z.rsp0 + 8)
+    &&& b.lay.rsp <= b.z.rsp0 && below(acts, b.z.rsp0 + 8) && olds_wait(t, acts, b.kn, b.mem0, b.l0, b.s0.mem)
 }
 
 /// Those that wait stand below `top`, and what is lent to each is above its frame and below `top`: `ef_cut::stands` of each.

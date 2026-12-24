@@ -100,7 +100,7 @@ pub fn build(cs: &Arena, i: usize, ids: &Vec<usize>, a: &mut Arena, fuel: u8) ->
             }
             Some(r)
         },
-        Node::Can(_, _, _) | Node::Load(_, _) => None,
+        Node::Can(_, _, _) | Node::Live(_, _) | Node::Load(_, _) => None,
     }
 }
 

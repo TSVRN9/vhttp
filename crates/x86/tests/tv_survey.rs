@@ -510,7 +510,7 @@ fn lowered(m: &MirCrate, pol: &Policy, j: usize) -> String {
 /// Every term in `x`.
 fn below(a: &Arena, x: usize, r: &mut std::collections::BTreeSet<usize>) {
     if !r.insert(x) { return; }
-    match a.ns[x] { Node::Bin(_, u, v) | Node::Can(_, u, v) => { below(a, u, r); below(a, v, r) }, Node::Low(_, u) | Node::Load(_, u) => below(a, u, r), _ => {} }
+    match a.ns[x] { Node::Bin(_, u, v) | Node::Can(_, u, v) | Node::Live(u, v) => { below(a, u, r); below(a, v, r) }, Node::Low(_, u) | Node::Load(_, u) => below(a, u, r), _ => {} }
 }
 
 /// Prints where two different terms begin to differ: the terms of one side only whose operands both sides have.
@@ -519,9 +519,9 @@ fn differ(a: &Arena, x: usize, y: usize) {
     below(a, x, &mut l);
     below(a, y, &mut r);
     for (n, p, q) in [("left", &l, &r), ("right", &r, &l)] {
-        if std::env::var("TV_NODES").is_ok() { for t in p { println!("  NODE {n} {t} {}", match a.ns[*t] { Node::Var(k) => format!("var {k}"), Node::Const(c) => format!("const {c}"), Node::Low(k, x) => format!("low {k} {x}"), Node::Load(k, x) => format!("load {k} {x}"), Node::Can(w, x, n) => format!("can {w} {x} {n}"), Node::Bin(o, x, y) => format!("bin {} {x} {y}", opn(o)) }); } }
+        if std::env::var("TV_NODES").is_ok() { for t in p { println!("  NODE {n} {t} {}", match a.ns[*t] { Node::Var(k) => format!("var {k}"), Node::Const(c) => format!("const {c}"), Node::Low(k, x) => format!("low {k} {x}"), Node::Load(k, x) => format!("load {k} {x}"), Node::Can(w, x, n) => format!("can {w} {x} {n}"), Node::Live(x, n) => format!("live {x} {n}"), Node::Bin(o, x, y) => format!("bin {} {x} {y}", opn(o)) }); } }
         for t in p.difference(q) {
-            let new = match a.ns[*t] { Node::Bin(_, u, v) | Node::Can(_, u, v) => q.contains(&u) && q.contains(&v), Node::Low(_, u) | Node::Load(_, u) => q.contains(&u), _ => true };
+            let new = match a.ns[*t] { Node::Bin(_, u, v) | Node::Can(_, u, v) | Node::Live(u, v) => q.contains(&u) && q.contains(&v), Node::Low(_, u) | Node::Load(_, u) => q.contains(&u), _ => true };
             if new { println!("  DIFFER {n} {t}: {}", show(a, *t, 9)); }
         }
     }
@@ -534,6 +534,7 @@ fn show(a: &Arena, t: usize, d: usize) -> String {
         Node::Const(c) => format!("{c:x}"),
         Node::Low(n, x) => format!("low{n}({})", show(a, x, d - 1)),
         Node::Load(n, x) => format!("load{n}({})", show(a, x, d - 1)),
+        Node::Live(x, n) => format!("live({}, {})", show(a, x, d - 1), show(a, n, d - 1)),
         Node::Can(w, x, n) => format!("can{}({}, {})", if w { "w" } else { "r" }, show(a, x, d - 1), show(a, n, d - 1)),
         Node::Bin(o, x, y) => format!("({} {} {})", show(a, x, d - 1), opn(o), show(a, y, d - 1)),
     }

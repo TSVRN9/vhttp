@@ -195,7 +195,7 @@ fn entry_only(a: &Arena, t: usize) -> bool {
         Node::Const(_) => true,
         Node::Bin(_, x, y) => entry_only(a, x) && entry_only(a, y),
         Node::Low(_, x) | Node::Load(_, x) => entry_only(a, x),
-        Node::Can(..) => false,
+        Node::Can(..) | Node::Live(..) => false,
     }
 }
 
@@ -311,7 +311,7 @@ impl Join<'_> {
             Node::Bin(op, u, v) => { let u = self.said(x, u, open)?; let v = self.said(x, v, open)?; Some(bin(&mut self.a, op, u, v, 8)) },
             Node::Low(n, u) => { let u = self.said(x, u, open)?; Some(low(&mut self.a, n, u)) },
             Node::Load(n, u) => { let u = self.said(x, u, open)?; Some(load(&mut self.a, n, u)) },
-            Node::Can(..) => None,
+            Node::Can(..) | Node::Live(..) => None,
         }
     }
 }

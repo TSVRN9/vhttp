@@ -18,26 +18,30 @@ verus! {
 pub enum Op { Add, Sub, Mul, Mulh, Div, And, Or, Xor, Shl, Shr, Lt, Slt, Eq }
 
 /// `Var` is a variable of the valuation; `Low(n, x)` the low `n` bytes of `x`; `Load(n, a)` the `n` bytes at `a` of the
-/// memory at entry. `Can(w, p, n)`: 1 if the run may read the `n` bytes at `p`, and if `w` write them too (`may_at`), else 0; no rule makes one of another.
+/// memory at entry. `Can(w, p, n)`: 1 if the run may read the `n` bytes at `p`, and if `w` write them too (`may_at`), else 0; `Live(p, n)`: 1 if they are all alive (`lv_at`), else 0. No rule makes one of another.
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum Node { Var(usize), Const(u64), Bin(Op, usize, usize), Low(u8, usize), Load(u8, usize), Can(bool, usize, usize) }
+pub enum Node { Var(usize), Const(u64), Bin(Op, usize, usize), Low(u8, usize), Load(u8, usize), Can(bool, usize, usize), Live(usize, usize) }
 
 pub struct Arena { pub ns: Vec<Node> }
 
 /// A valuation: the variables, the memory at the last cut, the MIR values no term describes (`tv_sym::SV::Free`), and the regions of the
 /// call's reference parameters, the same at every cut. `cs[v]`: the events and the leaks of the call to another row whose first variable is `v`.
 /// `may`: bytes besides its own stack and `gs` that the run may read, `(a, false)`, and write, `(a, true)`: those of the live objects of a piece of an eff row (calls.md §2.1); none in other rows.
-pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8>, pub vals: Seq<Val>, pub gs: Seq<Rg>, pub cs: Map<usize, (Seq<Event>, Seq<Leak>)>, pub may: ISet<(u64, bool)> }
+/// `lv`: the bytes that MIR may have an object at, when the piece begins (`ef_cut::lv_next`); none in other rows.
+pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8>, pub vals: Seq<Val>, pub gs: Seq<Rg>, pub cs: Map<usize, (Seq<Event>, Seq<Leak>)>, pub may: ISet<(u64, bool)>, pub lv: ISet<u64> }
 
 /// The `n` bytes at `a` are bytes that `may` lets the run read, or write.
 pub open spec fn may_at(may: ISet<(u64, bool)>, a: u64, n: u64, w: bool) -> bool {
     a + n <= 0x1_0000_0000_0000_0000 && forall|b: u64| a <= b < a + n ==> #[trigger] may.contains((b, w))
 }
 
+/// The `n` bytes at `a` are of `lv`.
+pub open spec fn lv_at(lv: ISet<u64>, a: u64, n: u64) -> bool { a + n <= 0x1_0000_0000_0000_0000 && forall|b: u64| a <= b < a + n ==> #[trigger] lv.contains(b) }
+
 /// No memory but the call's own and its regions: a row that is no eff row.
 pub open spec fn no_may(q: Rho) -> bool { q.may == ISet::<(u64, bool)>::empty() }
 
-pub open spec fn rho0() -> Rho { Rho { vars: seq![], mem: Map::empty(), vals: seq![], gs: seq![], cs: Map::empty(), may: ISet::empty() } }
+pub open spec fn rho0() -> Rho { Rho { vars: seq![], mem: Map::empty(), vals: seq![], gs: seq![], cs: Map::empty(), may: ISet::empty(), lv: ISet::empty() } }
 
 pub open spec fn s64(x: u64) -> int { if x >= 0x8000_0000_0000_0000 { x - 0x1_0000_0000_0000_0000 } else { x as int } }
 
@@ -77,12 +81,13 @@ pub open spec fn val(ns: Seq<Node>, r: Rho, i: usize) -> u64
             Node::Low(n, x) => if x < i { (val(ns, r, x) as nat % bmod(n)) as u64 } else { 0 },
             Node::Load(n, x) => if x < i { le_bytes(r.mem, val(ns, r, x), n as nat) as u64 } else { 0 },
             Node::Can(w, x, n) => if x < i && n < i { b2u(may_at(r.may, val(ns, r, x), val(ns, r, n), w)) } else { 0 },
+            Node::Live(x, n) => if x < i && n < i { b2u(lv_at(r.lv, val(ns, r, x), val(ns, r, n))) } else { 0 },
         }
     }
 }
 
 pub open spec fn node_ok(n: Node, i: int) -> bool {
-    match n { Node::Bin(_, x, y) | Node::Can(_, x, y) => x < i && y < i, Node::Low(_, x) | Node::Load(_, x) => x < i, _ => true }
+    match n { Node::Bin(_, x, y) | Node::Can(_, x, y) | Node::Live(x, y) => x < i && y < i, Node::Low(_, x) | Node::Load(_, x) => x < i, _ => true }
 }
 
 impl Arena {
@@ -104,7 +109,7 @@ pub proof fn lemma_ext_val(a: Arena, b: Arena, r: Rho, i: usize)
 {
     assert(a.ns@[i as int] == b.ns@[i as int]);
     match a.ns@[i as int] {
-        Node::Bin(_, x, y) | Node::Can(_, x, y) => if x < i && y < i { lemma_ext_val(a, b, r, x); lemma_ext_val(a, b, r, y); },
+        Node::Bin(_, x, y) | Node::Can(_, x, y) | Node::Live(x, y) => if x < i && y < i { lemma_ext_val(a, b, r, x); lemma_ext_val(a, b, r, y); },
         Node::Low(_, x) | Node::Load(_, x) => if x < i { lemma_ext_val(a, b, r, x); },
         _ => {},
     }
@@ -159,6 +164,7 @@ fn node_eq(a: &Node, b: &Node) -> (r: bool)
         (Node::Low(n, x), Node::Low(m, y)) => *n == *m && *x == *y,
         (Node::Load(n, x), Node::Load(m, y)) => *n == *m && *x == *y,
         (Node::Can(w, x, n), Node::Can(v, y, m)) => *w == *v && *x == *y && *n == *m,
+        (Node::Live(x, n), Node::Live(y, m)) => *x == *y && *n == *m,
         _ => false,
     }
 }

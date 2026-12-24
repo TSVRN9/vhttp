@@ -52,7 +52,7 @@ use crate::ef_bare::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_rom::all_rom;
 #[cfg(verus_keep_ghost)]
-use crate::ef_cans::rds_ok;
+use crate::ef_cans::{now, rds_ok};
 use vstd::prelude::*;
 
 verus! {
@@ -71,9 +71,14 @@ pub open spec fn areas(s: MState, hp: u64, x: int) -> bool { exists|c: int| 0 <=
 
 /// `may` has the holes of the function's frame and the area lent, to write too; what may be read is just what is free and the holes.
 pub open spec fn may_has(b: Bk, hs: Seq<Hole>) -> bool {
-    &&& forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, false)) && b.q.may.contains((x, true))
+    &&& forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, false)) && b.q.may.contains((x, true)) && b.q.lv.contains(x)
     &&& forall|x: u64| #[trigger] b.q.may.contains((x, false)) <==> free(b, x) || in_hole(hs, b.lay, x)
 }
+
+/// What `lv` has, and nothing else: the bytes that are alive when the piece begins, and where it may make objects.
+pub open spec fn lv_in(b: Bk, hs: Seq<Hole>) -> bool { forall|x: u64| #[trigger] b.q.lv.contains(x) ==> alive(b.kn, b.mem0, b.l0, x) || b.lent.contains(x) || in_hole(hs, b.lay, x) }
+
+pub open spec fn lv_has(b: Bk) -> bool { forall|x: u64| #[trigger] alive(b.kn, b.mem0, b.l0, x) ==> b.q.lv.contains(x) }
 
 pub open spec fn on_stack(we: We, x: u64) -> bool { we.floor <= x < we.top }
 
@@ -92,7 +97,7 @@ pub open spec fn deep(we: We, b: Bk) -> bool {
 
 /// The function's entry in the table is right in itself.
 pub open spec fn fun_ok(u: Fun) -> bool {
-    &&& no_x(u.g.gs@) && u.g.up == 0 && u.g.stk <= u.need && (u.area is None ==> !u.sees)
+    &&& no_x(u.g.gs@) && u.g.up == 0 && u.g.stk <= u.need && (u.area is None ==> !u.sees) && (u.still ==> u.area is None)
     &&& forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).n <= u.hs@[j].off <= u.g.stk
 }
 
@@ -141,7 +146,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.base == we.base && b.l0.heap == we.heap && lone_below(b.mem0, b.f)
     &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
-    &&& may_has(b, u.hs@) && b.q.gs == u.g.gs@ && all_words(t, we)
+    &&& may_has(b, u.hs@) && lv_in(b, u.hs@) && lv_has(b) && b.q.gs == u.g.gs@ && all_words(t, we)
     &&& mem_rep(b.kn, b.mem0, b.l0, b.s0) && anchored(we.kn, b.mem0, we.glob)
     &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b.s0, b.kn.recs, x as int) && !areas(b.s0, b.kn.recs, x as int)
 }
@@ -185,12 +190,12 @@ pub proof fn lemma_anchored_older(kn: Known, m1: Mem, m2: Mem, at: spec_fn(nat) 
 pub open spec fn at(t: Tab, we: We, w: Side, c: Stop, b: Bk, v: Vw, p: Pt) -> bool {
     &&& c.f < t.funs.len() && b.q.vars.len() == V_CUT + c.nv
     &&& mac_ok(w, t.funs[c.f as int].g, c.a.ns@, c.m, b, p) && mir_ok(c.a.ns@, c.st, b, v, p) && facts_ok(c.a.ns@, b.q, c.facts@)
-    &&& begun(t, we, c.f as nat, b) && rds_ok(c.a.ns@, b.q, c.cans@, b.q.may)
+    &&& begun(t, we, c.f as nat, b) && rds_ok(c.a.ns@, b.q, c.cans@, b.q)
 }
 
 // ---- terms that read no memory ----
 
-pub open spec fn plain(ns: Seq<Node>) -> bool { forall|i: int| 0 <= i < ns.len() ==> !((#[trigger] ns[i]) is Load) && !(ns[i] is Can) }
+pub open spec fn plain(ns: Seq<Node>) -> bool { forall|i: int| 0 <= i < ns.len() ==> !((#[trigger] ns[i]) is Load) && !(ns[i] is Can) && !(ns[i] is Live) }
 
 pub proof fn lemma_plain(ns: Seq<Node>, q: Rho, q2: Rho, i: usize)
     requires plain(ns), q.vars == q2.vars,
@@ -305,11 +310,11 @@ pub proof fn lemma_sane(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, m: MS, b
 #[verifier::opaque]
 pub open spec fn joins(t: Tab, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>) -> bool {
     let u = t.funs[c.f as int];
-    &&& c.f < t.funs.len() && plain(c.a.ns@) && ids.len() == c.nv && c.m.hs@ == u.hs@
+    &&& c.f < t.funs.len() && plain(c.a.ns@) && ids.len() == c.nv && c.m.hs@ == u.hs@ && (u.still ==> m.log@.len() == 0)
     &&& forall|q: Rho| sane(u, q) && #[trigger] facts_ok(ns, q, facts) ==> {
         let q2 = vars_at(ns, q, ids);
         &&& m_same(c.a.ns@, q2, c.m, ns, q, m) && st_same(c.a.ns@, q2, c.st, ns, q, st, ps) && facts_ok(c.a.ns@, q2, c.facts@)
-        &&& logs(ns, q, m.log@, st.log@, but(u)) && crate::ef_area::log_there(u, c.a.ns@, q2, c.m.log@, q.vars[V_GPR + 7], lmem(ns, q, m.log@)) && rds_ok(c.a.ns@, q2, c.cans@, q.may)
+        &&& logs(ns, q, m.log@, st.log@, but(u)) && crate::ef_area::log_there(u, c.a.ns@, q2, c.m.log@, q.vars[V_GPR + 7], lmem(ns, q, m.log@)) && rds_ok(c.a.ns@, q2, c.cans@, now(ns, q, m.log@))
     }
 }
 
@@ -324,6 +329,12 @@ pub open spec fn may_next(b: Bk, hs: Seq<Hole>, v: Vw) -> ISet<(u64, bool)> {
         ||| !e.1 && free(b, e.0)
     })
 }
+
+/// Where MIR may have an object from the new cut on: `Rho::lv` of the piece.
+pub open spec fn lv_next(b: Bk, hs: Seq<Hole>, v: Vw) -> ISet<u64> { ISet::new(|x: u64| lives(v, x) || b.lent.contains(x) || in_hole(hs, b.lay, x)) }
+
+/// The byte is one of a living object that others may see, or of the image's copy of a constant.
+pub open spec fn lives(v: Vw, x: u64) -> bool { alive(v.kn, v.mem, v.l, x) }
 
 /// It is in a word that is mapped whole.
 proof fn lemma_may_full(we: We, b: Bk, hs: Seq<Hole>, v: Vw, x: u64)
@@ -354,10 +365,16 @@ pub proof fn lemma_may_free(we: We, b: Bk, hs: Seq<Hole>, v: Vw)
     requires
         we.floor % 8 == 0, we.top % 8 == 0, we.floor <= b.lay.rsp, b.q.may == may_next(b, hs, v), b.floor == we.floor, deep(we, b), b.mem0 == v.mem, b.l0 == v.l, mem_rep(v.kn, v.mem, v.l, b.s0), may_ok(b.q.may, b.lay, b.s0), holes_ok(hs, b.q.may, b.lay),
         stack_there(we, b.s0), forall|x: u64| #[trigger] b.lent.contains(x) ==> b.lay.rsp + 8 <= x < we.top, b.lay.rsp <= we.top,
-        forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, true)),
+        forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, true)) && b.q.lv.contains(x),
     ensures may_has(b, hs),
 {
     hide(mem_rep);
+    assert forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) implies b.q.may.contains((x, false)) && b.q.may.contains((x, true)) && b.q.lv.contains(x) by {
+        if b.lent.contains(x) {} else {}
+        assert(b.q.may.contains((x, true)));
+        assert(b.q.may.contains((x, false)));
+        assert(b.q.lv.contains(x));
+    }
     assert forall|x: u64| #[trigger] b.q.may.contains((x, false)) implies free(b, x) || in_hole(hs, b.lay, x) by {
         if !in_hole(hs, b.lay, x) && !free(b, x) { lemma_may_full(we, b, hs, v, x); }
         if we.floor <= x < b.lay.rsp && !in_hole(hs, b.lay, x) {
@@ -369,6 +386,12 @@ pub proof fn lemma_may_free(we: We, b: Bk, hs: Seq<Hole>, v: Vw)
             }
         }
     }
+    assert forall|x: u64| free(b, x) || in_hole(hs, b.lay, x) implies #[trigger] b.q.may.contains((x, false)) by { if in_hole(hs, b.lay, x) { assert(b.q.may.contains((x, true))); } }
+    assert forall|x: u64| #[trigger] b.q.may.contains((x, false)) <==> free(b, x) || in_hole(hs, b.lay, x) by {
+        if b.q.may.contains((x, false)) { assert(free(b, x) || in_hole(hs, b.lay, x)); }
+    }
+    assert forall|x: u64| #[trigger] in_hole(hs, b.lay, x) implies b.q.may.contains((x, false)) && b.q.may.contains((x, true)) && b.q.lv.contains(x) by { let _ = b.lent.contains(x); }
+    assert(may_has(b, hs));
 }
 
 /// The stack of the run is whole words.
@@ -396,7 +419,7 @@ pub proof fn lemma_reads(t: Tab, we: We, f: nat, b: Bk, x: u64)
 /// The piece that begins at `p`.
 pub open spec fn b_next(b: Bk, hs: Seq<Hole>, vars: Seq<u64>, v: Vw, p: Pt) -> Bk {
     let b1 = Bk { s0: MState { gpr: b.s0.gpr, ..p.s }, mem0: v.mem, l0: v.l, ..b };
-    Bk { q: Rho { vars, mem: p.s.mem, may: may_next(b1, hs, v), ..b.q }, ..b1 }
+    Bk { q: Rho { vars, mem: p.s.mem, may: may_next(b1, hs, v), lv: lv_next(b1, hs, v), ..b.q }, ..b1 }
 }
 
 pub open spec fn v_next(v: Vw, ps: Seq<usize>) -> Vw { Vw { ob: Seq::new(ps.len(), |i: int| v.ob[ps[i] as int]), ..v } }
@@ -410,7 +433,7 @@ pub open spec fn ends(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Se
 /// **The end of a piece in the code of `funs[f]`**, whatever comes next: the machine's memory is what MIR's writes leave.
 pub open spec fn ended(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
     &&& begun(t, we, f, b) && mac_ok(w, t.funs[f as int].g, ns, m, b, p) && mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts)
-    &&& m.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m.log@, st.log@, but(t.funs[f as int]))
+    &&& (t.funs[f as int].still ==> m.log@.len() == 0) && m.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m.log@, st.log@, but(t.funs[f as int]))
 }
 
 /// The bytes in which the memories may differ at the end of a piece.
@@ -713,13 +736,17 @@ pub proof fn lemma_deep_next(t: Tab, we: We, f: nat, b: Bk, v: Vw)
 /// The places that the cut says may be read.
 proof fn lemma_cans_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
     requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p), footing(t, we, c.f as nat, next(t, c, ns, ids, b, v, p)),
-    ensures rds_ok(c.a.ns@, next(t, c, ns, ids, b, v, p).q, c.cans@, next(t, c, ns, ids, b, v, p).q.may),
+    ensures rds_ok(c.a.ns@, next(t, c, ns, ids, b, v, p).q, c.cans@, next(t, c, ns, ids, b, v, p).q),
 {
     lemma_sane(t, we, w, c.f as nat, ns, m, b, p);
     let q2 = vars_at(ns, b.q, ids);
-    assert(plain(c.a.ns@) && rds_ok(c.a.ns@, q2, c.cans@, b.q.may)) by { reveal(joins); }
+    assert(plain(c.a.ns@) && rds_ok(c.a.ns@, q2, c.cans@, now(ns, b.q, m.log@))) by { reveal(joins); }
     assert(footing(t, we, c.f as nat, b)) by { reveal(begun); }
-    crate::ef_cans::lemma_rds_next(t, we, c.f as nat, b, next(t, c, ns, ids, b, v, p), c.a.ns@, q2, c.cans@);
+    let b2 = next(t, c, ns, ids, b, v, p);
+    assert(v.kn == b.kn && mem_now(ns, b.q, b.lay, b.s0, m.log@, p.s) && b2.q.mem == p.s.mem);
+    assert forall|x: u64| #[trigger] b2.q.lv.contains(x) implies b.q.lv.contains(x) || alive(b.kn, v.mem, v.l, x) by { if !alive(b.kn, v.mem, v.l, x) { let _ = b.lent.contains(x); } }
+    crate::ef_olds::lemma_flows(t, we, c.f as nat, ns, b, v, m.log@, p.s, b2.q);
+    crate::ef_cans::lemma_rds_next(t, we, c.f as nat, b, b2, c.a.ns@, q2, c.cans@, now(ns, b.q, m.log@));
 }
 
 /// **Where the check of an arrival holds, the pair at the end of the piece is at the cut.**
@@ -739,6 +766,10 @@ pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }
     let s1 = p.c.stk;
     thm_chain(t, acts, me(f, b), hs, b, stk, v, s1, p.s.mem);
+    lemma_ended(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    if t.funs[f as int].still { crate::ef_olds::lemma_idle(t, we, w, f, ns, facts, m, st, b, v, p); }
+    assert(b.floor == we.floor) by { reveal(begun); }
+    crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, v, p.s.mem);
     lemma_same_up(t, acts, me(f, b), me(f, b2), b.kn, v.mem, v.l, s1, p.s.mem);
     assert(starts(t, acts, me(f, b2), hs, b2, s1));
     assert(begun(t, we, f, b2)) by { reveal(begun); }

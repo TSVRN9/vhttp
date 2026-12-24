@@ -1,0 +1,141 @@
+//! **Terms for words that are known to be in memory.** `ef_cans::old_open` tells of a place `live * (load ^ t) == 0`: if its bytes are of living objects, they are `t`. Once a run has read
+//! there in MIR they are (`ef_may::permit`), and the fact becomes `load ^ t == 0` (`woken`); from then on the load is written as `t` (`told`).
+#[cfg(verus_keep_ghost)]
+use crate::state::wrap;
+use crate::tv_term::*;
+use vstd::prelude::*;
+
+verus! {
+
+proof fn lemma_xor_zero(x: u64, y: u64)
+    requires x ^ y == 0,
+    ensures x == y,
+{
+    assert(x ^ y == 0u64 ==> x == y) by (bit_vector);
+}
+
+/// The term that the facts say the load `i` is, or `i`.
+pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
+    requires a.wf(), a.has(i), facts_in(a.ns@, fs@),
+    ensures a.has(r), forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, r) == val(a.ns@, q, i),
+{
+    if !matches!(a.ns[i], Node::Load(_, _)) { return i; }
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), a.has(i), facts_in(a.ns@, fs@), k <= fs@.len(),
+        decreases fs.len() - k,
+    {
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        let t = fs[k].t;
+        if fs[k].v == 0 {
+            if let Node::Bin(Op::Xor, x, y) = a.ns[t] {
+                proof { assert(node_ok(a.ns@[t as int], t as int)); }
+                if x == i {
+                    proof {
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, y) == val(a.ns@, q, i) by {
+                            assert(val(a.ns@, q, fs@[k as int].t) == 0);
+                            lemma_xor_zero(val(a.ns@, q, x), val(a.ns@, q, y));
+                        }
+                    }
+                    return y;
+                }
+            }
+        }
+        k += 1;
+    }
+    i
+}
+
+/// What the facts say of the first bytes at `x`, once `n` bytes there are known to be of living objects.
+pub open spec fn wakes(ns: Seq<Node>, fs: Seq<Fact>, x: usize, n: u64, r: Seq<Fact>) -> bool {
+    forall|q: Rho| #[trigger] facts_ok(ns, q, fs) && lv_at(q.lv, val(ns, q, x), n) ==> facts_ok(ns, q, r)
+}
+
+pub fn woken(a: &Arena, fs: &Vec<Fact>, x: usize, n: u64) -> (r: Vec<Fact>)
+    requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
+    ensures facts_in(a.ns@, r@), wakes(a.ns@, fs@, x, n, r@),
+{
+    let mut r: Vec<Fact> = Vec::new();
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), a.has(x), facts_in(a.ns@, fs@), k <= fs@.len(), facts_in(a.ns@, r@), wakes(a.ns@, fs@, x, n, r@),
+        decreases fs.len() - k,
+    {
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        let t = fs[k].t;
+        if fs[k].v == 0 {
+            if let Node::Bin(Op::Mul, l, e) = a.ns[t] {
+                proof { assert(node_ok(a.ns@[t as int], t as int)); }
+                if let Node::Live(p, m) = a.ns[l] {
+                    proof { assert(node_ok(a.ns@[l as int], l as int)); }
+                    if let (true, Some(m1)) = (p == x, as_const(a, m)) {
+                        if m1 <= n {
+                            let ghost r0 = r@;
+                            r.push(Fact { t: e, v: 0 });
+                            proof {
+                                lemma_node_const(*a, m, m1);
+                                assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && lv_at(q.lv, val(a.ns@, q, x), n) implies facts_ok(a.ns@, q, r@) by {
+                                    assert(val(a.ns@, q, fs@[k as int].t) == 0);
+                                    assert(val(a.ns@, q, m) == m1);
+                                    assert(lv_at(q.lv, val(a.ns@, q, p), m1));
+                                    assert(l < t && p < l && m < l);
+                                    assert(val(a.ns@, q, l) == 1);
+                                    crate::tv_step_rg::lemma_wrap_id(val(a.ns@, q, e));
+                                    assert(1 * val(a.ns@, q, e) == val(a.ns@, q, e)) by (nonlinear_arith);
+                                    assert(val(a.ns@, q, e) == 0);
+                                    assert forall|j: int| 0 <= j < r@.len() implies val(a.ns@, q, (#[trigger] r@[j]).t) == r@[j].v by { if j < r0.len() { assert(r@[j] == r0[j]); } }
+                                }
+                                assert forall|j: int| 0 <= j < r@.len() implies (#[trigger] r@[j]).t < a.ns@.len() by { if j < r0.len() { assert(r@[j] == r0[j]); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    r
+}
+
+/// `fs` with those of `more` that it has not.
+pub fn with_facts(a: &Arena, fs: Vec<Fact>, more: &Vec<Fact>) -> (r: Vec<Fact>)
+    requires facts_in(a.ns@, fs@), facts_in(a.ns@, more@),
+    ensures facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && facts_ok(a.ns@, q, more@) ==> facts_ok(a.ns@, q, r@),
+{
+    let mut r = fs;
+    let mut k: usize = 0;
+    while k < more.len()
+        invariant k <= more@.len(), facts_in(a.ns@, more@), facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && facts_ok(a.ns@, q, more@) ==> facts_ok(a.ns@, q, r@),
+        decreases more.len() - k,
+    {
+        let f = Fact { t: more[k].t, v: more[k].v };
+        if !has_fact(&r, &f) {
+            let ghost r0 = r@;
+            r.push(f);
+            proof {
+                assert(more@[k as int].t < a.ns@.len());
+                assert forall|j: int| 0 <= j < r@.len() implies (#[trigger] r@[j]).t < a.ns@.len() by { if j < r0.len() { assert(r@[j] == r0[j]); } }
+                assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && facts_ok(a.ns@, q, more@) implies facts_ok(a.ns@, q, r@) by {
+                    assert(facts_ok(a.ns@, q, r0));
+                    assert(val(a.ns@, q, more@[k as int].t) == more@[k as int].v);
+                    assert forall|j: int| 0 <= j < r@.len() implies val(a.ns@, q, (#[trigger] r@[j]).t) == r@[j].v by { if j < r0.len() { assert(r@[j] == r0[j]); } }
+                }
+            }
+        }
+        k += 1;
+    }
+    r
+}
+
+fn has_fact(fs: &Vec<Fact>, f: &Fact) -> bool {
+    let mut k: usize = 0;
+    while k < fs.len()
+        decreases fs.len() - k,
+    {
+        if fs[k].t == f.t && fs[k].v == f.v { return true; }
+        k += 1;
+    }
+    false
+}
+
+} // verus!

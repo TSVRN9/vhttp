@@ -24,7 +24,7 @@ use crate::tv_ret::x_off;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
-use crate::ef_cans::rds_ok;
+use crate::ef_cans::rds_are;
 use vstd::prelude::*;
 
 verus! {
@@ -51,7 +51,7 @@ pub fn fun_ok_x(u: &Fun) -> (r: bool)
     ensures r ==> fun_ok(*u),
 {
     if !crate::ef_bare::no_x_x(&u.g.gs) { return false; }
-    if u.g.up != 0 || u.g.stk > u.need || (u.area.is_none() && u.sees) { return false; }
+    if u.g.up != 0 || u.g.stk > u.need || (u.area.is_none() && u.sees) || (u.still && u.area.is_some()) { return false; }
     let mut j: usize = 0;
     while j < u.hs.len()
         invariant j <= u.hs@.len(), forall|i: int| 0 <= i < j ==> (#[trigger] u.hs@[i]).n <= u.hs@[i].off <= u.g.stk,
@@ -196,7 +196,7 @@ pub open spec fn mach_sizes(u: Fun, u2: Fun, s: Site, c: Stop, x: Ent, m: MS) ->
     &&& c.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c.m.x@.len() == 0 && c.m.log@.len() == 0 && c.m.stk@.len() == 0 && c.m.g@.len() == 16
     &&& m.g@.len() == 16 && s.m.g@.len() == 16
     &&& (if s.m.pc == OUT { x.d == 0 } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && has_left(u, u2, s.to == s.f, x.d) && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
-    &&& kept_sizes(u, u2, s, x) && site_slots(u, s, x) && (u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k) && (x.ar matches Place::Frame(o) ==> area_clear(s, o, k)))
+    &&& kept_sizes(u, u2, s, x) && site_slots(u, s, x) && still_calls(u, u2, s, m) && (u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k) && (x.ar matches Place::Frame(o) ==> area_clear(s, o, k)))
 }
 
 /// `has_left`.
@@ -215,6 +215,7 @@ fn mach_sizes_x(u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &Ent, m: &MS) -> (r: b
 {
     if x.ids.len() != s.nv || x.ids2.len() != c.nv || c.m.pc != m.pc || !holes_same_x(&c.m.hs, &u2.hs) || !holes_same_x(&m.hs, &u.hs) || !is_free(&c.m.fl) || c.m.x.len() != 0 || c.m.log.len() != 0 || c.m.stk.len() != 0 { return false; }
     if c.m.g.len() != 16 || m.g.len() != 16 || s.m.g.len() != 16 || m.pc == OUT || (if s.m.pc == OUT { x.d != 0 } else { x.d < 8 }) || x.d > u.g.stk || x.d % 16 != 0 || !has_left_x(u, u2, s.to == s.f, x.d) || !under(u, x.d) || !site_slots_x(u, s, x) || !kept_sizes_x(u, u2, s, x) { return false; }
+    if (u.still && m.log.len() > 0) || (!u2.still && (u.still || crate::ef_olds::has_old_x(&s.cans))) { return false; }
     match u2.area {
         Some(k) => area_in_x(u, x.d, &x.ar, k) && match x.ar { Place::Frame(o) => area_clear_x(s, o, k), _ => true },
         None => true,
@@ -464,7 +465,7 @@ pub fn calls_x(Ghost(t): Ghost<Tab>, u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &
     proof { assert forall|i: int| 0 <= i < s.kept@.len() implies n_ok((#[trigger] s.kept@[i]).n) by { assert(kept_size(*u, *u2, *x, s.kept@[i])); } }
     if !kepts_x(s, &s1, bs, Ghost(a0), a, fs, m) { return false; }
     if !callee_x(c, s.st.frs.len(), x, &s2, Ghost(a0), a, fs, Ghost(stk), m, st) { return false; }
-    if !crate::ef_cans::rds_join(&s.a, &s.cans, &s1, Ghost(a0), a, fs) || !crate::ef_cans::rds_join(&c.a, &c.cans, &s2, Ghost(a0), a, fs) { return false; }
+    if !crate::ef_cans::rds_join(&s.a, &s.cans, &s1, Ghost(a0), a, fs, &m.log) || !crate::ef_cans::rds_join(&c.a, &c.cans, &s2, Ghost(a0), a, fs, &m.log) { return false; }
     let ghost a1 = *a;
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), m.log@); lemma_lmem_ext(a0, a1, rho0(), st.log@); }
     let r = logs_same(a, fs, &m.log, &st.log, but_x(u));
@@ -483,8 +484,7 @@ pub open spec fn checked(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<
     &&& kepts_is(s, bs + x.ids@, ns, fs, m) && caller_is(s, x, bs + x.ids@, ns, fs, m, st, u2.area is Some) && callee_is(c, n, x, entry_of(bs, m, e) + x.ids2@, ns, fs, m, st)
     &&& entry_ids(ns, bs) && ext(a0, a1) && facts_in(ns, fs) && log_in(ns, m.log@) && log_in(ns, st.log@)
     &&& forall|q: Rho| lit(q, but(u)) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(u))
-    &&& forall|q: Rho| lit(q, None) && #[trigger] facts_ok(ns, q, fs) ==> rds_ok(s.a.ns@, sq(ns, q, bs + x.ids@), s.cans@, q.may)
-    &&& forall|q: Rho| lit(q, None) && #[trigger] facts_ok(ns, q, fs) ==> rds_ok(c.a.ns@, sq(ns, q, entry_of(bs, m, e) + x.ids2@), c.cans@, q.may)
+    &&& rds_are(s.a.ns@, s.cans@, bs + x.ids@, ns, fs, m.log@) && rds_are(c.a.ns@, c.cans@, entry_of(bs, m, e) + x.ids2@, ns, fs, m.log@)
 }
 
 proof fn lemma_calls(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<usize>, e: usize, fs: Seq<Fact>, m: MS, st: SSt)

@@ -29,7 +29,7 @@ fn ev(a: &Arena, v: &[u64], t: usize) -> u64 {
         Node::Bin(op, x, y) => op_x(op, ev(a, v, x), ev(a, v, y)),
         Node::Low(n, x) => { let r = ev(a, v, x); if n >= 8 { r } else { r & ((1u64 << (8 * n)) - 1) } },
         Node::Load(..) => panic!("no region here"),
-        Node::Can(..) => panic!("no permission here"),
+        Node::Can(..) | Node::Live(..) => panic!("no permission here"),
     }
 }
 

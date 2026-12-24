@@ -588,7 +588,7 @@ pub proof fn theorem_led(z: Wk, w: Side, we: We, p: Pt)
     crate::ef_seg::lemma_mac_ext(w, g, c.a, a1, c.m, b, p);
     crate::ef_seg::lemma_mir_ext(c.a, a1, c.st, b, v, p);
     crate::tv_cut::lemma_facts_ext(c.a, a1, c.facts@);
-    assert(facts_ok(c.a.ns@, b.q, c.facts@) && crate::ef_cans::rds_ok(c.a.ns@, b.q, c.cans@, b.q.may));
+    assert(facts_ok(c.a.ns@, b.q, c.facts@) && crate::ef_cans::rds_ok(c.a.ns@, b.q, c.cans@, b.q));
     assert(facts_ok(a1.ns@, b.q, c.facts@));
     assert(facts_ok(a1.ns@, b.q, f1));
     assert(hy(b));

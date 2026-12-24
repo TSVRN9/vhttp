@@ -80,7 +80,11 @@ impl J<'_> {
             for e in c[s] {
                 let Some(t) = self.over(s, e.t) else { continue };
                 let n = |j: &mut J, s: usize| { let t = j.back(s, t)?; c[s].iter().filter(|e| e.t == t).map(|e| e.n).max() };
-                if let (Some(x), Some(y)) = (n(self, 0), n(self, 1)) { if !v.iter().any(|e| e.t == t) { v.push(Rd { t, n: x.min(y) }); } }
+                if let (Some(x), Some(y)) = (n(self, 0), n(self, 1)) { if !v.iter().any(|e| e.t == t) { v.push(Rd { t, n: x.min(y), w: None }); } }
+                // what is there, if both know it
+                let (Some(p), Some(q)) = (self.back(0, t), self.back(1, t)) else { continue };
+                let w = |s: usize, t: usize| c[s].iter().find(|e| e.t == t).and_then(|e| e.w);
+                if let (Some(x), Some(y)) = (w(0, p), w(1, q)) { if x.n == y.n { let u = self.term(x.t, y.t); if let Some(e) = v.iter_mut().find(|e| e.t == t) { e.w = Some(x86::ef_act::Old { n: x.n, t: u }); } } }
             }
         }
         v
@@ -203,7 +207,8 @@ pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<
     use x86::ef_join::*;
     let mut a = Arena { ns: a.ns.clone() };
     let mut fs = fs.clone();
-    for e in cans { let k = konst(&mut a, e.n); let t = intern(&mut a, Node::Can(false, e.t, k)); fs.push(Fact { t, v: 1 }); }
+    let mut fs2 = x86::ef_cans::rds_open(Ghost::assume_new(), cans, &mut a, &fs);
+    std::mem::swap(&mut fs, &mut fs2);
     let mut ids: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let (is, ps) = x86::ef_match::at_cut(c, &mut a, m, st);
     if is.len() != c.nv { return Some("the variables"); }
@@ -211,7 +216,7 @@ pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<
     if !mach_same(&c.a, &c.m, &ids, Ghost::assume_new(), &mut a, &fs, Ghost::assume_new(), m) { return Some("the machine"); }
     if !mir_same(&c.a, &c.st, &ids, Ghost::assume_new(), &mut a, &fs, st, &ps) { return Some("MIR"); }
     if !facts_join(&c.a, &c.facts, &ids, Ghost::assume_new(), &mut a, &fs) { return Some("a fact"); }
-    if !x86::ef_cans::rds_join(&c.a, &c.cans, &ids, Ghost::assume_new(), &mut a, &fs) { return Some("what may be read"); }
+    if !x86::ef_cans::rds_join(&c.a, &c.cans, &ids, Ghost::assume_new(), &mut a, &fs, &m.log) { return Some("what may be read"); }
     None
 }
 
@@ -242,7 +247,7 @@ pub fn missed_call(s: &Site, c: &Stop, lent: bool, h: &x86::ef_walk::Hit) -> Opt
     for (i, f) in s.st.frs.iter().enumerate() { if !fr_join(&s.a, f, &ids, Ghost::assume_new(), &mut a, fs, &h.st.frs[i], &e.ps) { return Some(format!("activation {i}; {vars:?}")); } }
     for (i, o) in s.st.obs.iter().enumerate() { if e.ps[i] >= h.st.obs.len() || !ob_join(&s.a, o, &ids, Ghost::assume_new(), &mut a, fs, &h.st.obs[e.ps[i]], &e.ps) { return Some(format!("object {i}: {} is not {}; {vars:?}", cks(&s.a, &o.cs), h.st.obs.get(e.ps[i]).map(|o| cks(&a, &o.cs)).unwrap_or_default())); } }
     for f in &s.facts { if !facts_join(&s.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs) { return Some(format!("fact {} = {:x}; {vars:?}", show(&s.a, f.t, 8), f.v)); } }
-    if !x86::ef_cans::rds_join(&s.a, &s.cans, &ids, Ghost::assume_new(), &mut a, fs) { return Some(format!("what may be read; {vars:?}")); }
+    if !x86::ef_cans::rds_join(&s.a, &s.cans, &ids, Ghost::assume_new(), &mut a, fs, &h.m.log) { return Some(format!("what may be read; {vars:?}")); }
     None
 }
 
@@ -268,7 +273,7 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
     for (i, f) in c.st.frs.iter().enumerate() { if !fr_join(&c.a, f, &s2, Ghost::assume_new(), &mut a, fs, &h.st.frs[n + i], &e.ps2) { return "the callee's activation".into(); } }
     for (i, o) in c.st.obs.iter().enumerate() { if e.ps2[i] >= h.st.obs.len() || !ob_join(&c.a, o, &s2, Ghost::assume_new(), &mut a, fs, &h.st.obs[e.ps2[i]], &e.ps2) { return format!("argument {i}: {} is not {}; in {} at {:x}: rdi {} rsi {} rdx {} rcx {}", cks(&c.a, &o.cs), h.st.obs.get(e.ps2[i]).map(|o| cks(&a, &o.cs)).unwrap_or_default(), c.st.frs[0].inst, c.m.pc, show(&a, h.m.g[7], 6), show(&a, h.m.g[6], 6), show(&a, h.m.g[2], 6), show(&a, h.m.g[1], 6)); } }
     for f in &c.facts { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &s2, Ghost::assume_new(), &mut a, fs) { return format!("the callee's fact {} = {:x}", show(&c.a, f.t, 8), f.v); } }
-    if !x86::ef_cans::rds_join(&c.a, &c.cans, &s2, Ghost::assume_new(), &mut a, fs) { return "what the callee may read".into(); }
+    if !x86::ef_cans::rds_join(&c.a, &c.cans, &s2, Ghost::assume_new(), &mut a, fs, &h.m.log) { return "what the callee may read".into(); }
     if !x86::ef_logs::logs_same(&mut a, fs, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) {
         let l = |a: &Arena, l: &[Wr]| l.iter().map(|w| format!("{}@{} = {}", w.n, show(a, w.at, 5), show(a, w.t, 5))).collect::<Vec<_>>().join(", ");
         return format!("the writes: {} | MIR {}", l(&a, &h.m.log), l(&a, &h.st.log));

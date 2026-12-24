@@ -130,7 +130,7 @@ proof fn lemma_parts(v: Vw, v2: Vw, res: Seq<Rp>, xs: Seq<u64>, cs: Seq<Ck>, ns:
 #[verifier::opaque]
 pub open spec fn gives(t: Tab, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, cs: Seq<Ck>) -> bool {
     let u = t.funs[f as int];
-    &&& f < t.funs.len() && !u.never && m.hs@ == u.hs@ && m.g@.len() == 16 && st.frs@.len() == 1 && cs.len() == u.res@.len()
+    &&& f < t.funs.len() && !u.never && (u.still ==> m.log@.len() == 0) && m.hs@ == u.hs@ && m.g@.len() == 16 && st.frs@.len() == 1 && cs.len() == u.res@.len()
     &&& forall|i: int| 0 <= i < cs.len() ==> ((#[trigger] u.res@[i]).at matches Rl::Area(o) ==> u.area matches Some(n) && o + u.res@[i].n <= n)
     &&& forall|q: Rho| sane(u, q) && #[trigger] facts_ok(ns, q, facts) ==> {
         &&& logs(ns, q, m.log@, st.log@, but(u)) && (u.area is Some ==> val(ns, q, m.g@[0]) == q.vars[V_GPR + 7])
@@ -326,7 +326,7 @@ pub open spec fn takes(u: Fun, u2: Fun, s: Site, y: Rets) -> bool {
 
 /// Everything known of the pair once the callee's locals are dead; `stk`: MIR's activations before the return, `s`: the machine after it.
 pub open spec fn gone(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState) -> bool {
-    &&& footing(t, we, f, b) && acts.len() > 0 && chain(t, acts, me(f, b)) && waits(t, acts, me(f, b), b.kn, v1.mem, v1.l, stk, s.mem) && all_stood(t, we, acts)
+    &&& footing(t, we, f, b) && acts.len() > 0 && chain(t, acts, me(f, b)) && waits(t, acts, me(f, b), b.kn, v1.mem, v1.l, stk, s.mem) && all_stood(t, we, acts) && olds_wait(t, acts, b.kn, v1.mem, v1.l, s.mem)
     &&& rel(b.kn, v1.mem, v1.l, s, b.f, locs_of(b.low)) && v1.kn == b.kn && b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && since_ok(acts, b.since)
     &&& calm(b, v1) && reach(b, v1) && may_ok(b.q.may, b.lay, b.s0) && s.mem.dom() == b.s0.mem.dom() && s.wr == b.s0.wr && state_ok(s) && !s.df
     &&& stk.len() == b.low.len() + 1 && stk.drop_last() == b.low && le_bytes(s.mem, b.lay.rsp, 8) == b.lay.ret
@@ -345,7 +345,7 @@ pub open spec fn b_to(t: Tab, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: M
         z: fix_of(t, b, c.f as int), lay: a.lay, s0: MState { gpr: a.vs.subrange(V_GPR as int, V_GPR + 16), ..s }, low: stk.take(a.lo as int), mem0: v1.mem, l0: v1.l, rest: rest_of(dl),
         since: a.from, lent: a.given, sees: fun(t, a).sees, back: back_of(stk, a.lo), ..b
     };
-    Bk { q: Rho { vars: a.vs + ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)), mem: s.mem, may: may_next(b1, fun(t, a).hs@, v1), gs: fun(t, a).g.gs@, ..b.q }, ..b1 }
+    Bk { q: Rho { vars: a.vs + ex_of(t.funs[c.to as int].res@, s, tv(t, a, c.area)), mem: s.mem, may: may_next(b1, fun(t, a).hs@, v1), lv: crate::ef_cut::lv_next(b1, fun(t, a).hs@, v1), gs: fun(t, a).g.gs@, ..b.q }, ..b1 }
 }
 
 proof fn lemma_last_ok(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
@@ -886,7 +886,7 @@ proof fn lemma_chain_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, s
     ensures ({
         let (a, b2, dl, c0) = (acts.last(), b_to(t, b, v1, acts, stk, s), acts.drop_last(), c_to(t, acts, b, v1.mem));
         let u = me(site(t, a).f as nat, b2);
-        chain(t, dl, u) && waits(t, dl, u, b.kn, v1.mem, v1.l, c0.stk, s.mem) && all_stood(t, we, dl)
+        chain(t, dl, u) && waits(t, dl, u, b.kn, v1.mem, v1.l, c0.stk, s.mem) && all_stood(t, we, dl) && olds_wait(t, dl, b.kn, v1.mem, v1.l, s.mem)
     }),
 {
     let (a, b2, dl, c0) = (acts.last(), b_to(t, b, v1, acts, stk, s), acts.drop_last(), c_to(t, acts, b, v1.mem));
@@ -905,6 +905,7 @@ proof fn lemma_chain_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, s
         reveal(waits);
     }
     assert forall|i: int| 0 <= i < dl.len() implies #[trigger] stood(t, we, dl, i) by { assert(stood(t, we, acts, i)); }
+    assert(olds_wait(t, dl, b.kn, v1.mem, v1.l, s.mem)) by { reveal(olds_wait); assert forall|i: int, j: int| 0 <= i < dl.len() && 0 <= j < site(t, dl[i]).cans@.len() implies old_waits(t, dl[i], #[trigger] site(t, #[trigger] dl[i]).cans@[j], lv_of(t, dl[i], b.kn, v1.mem, v1.l), s.mem) by { assert(dl[i] == acts[i]); } }
 }
 
 /// The activations of MIR of one that waits depend only on their part of the stack.
@@ -1004,7 +1005,7 @@ proof fn lemma_heap_to(we: We, kn: Known, mem: Mem, l: Lie, s: MState, s2: MStat
 proof fn lemma_may_ok_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, stk: Seq<EFr>, s: MState)
     requires gone(t, we, f, b, v1, acts, stk, s), b.z.rsp0 + 8 <= u64::MAX, b.z.ctx.fs == b.lay.fs,
     ensures ({ let (b2, hs) = (b_to(t, b, v1, acts, stk, s), fun(t, acts.last()).hs@); may_ok(b2.q.may, b2.lay, s) && holes_ok(hs, b2.q.may, b2.lay)
-        && forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) ==> b2.q.may.contains((x, true)) }),
+        && forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) ==> b2.q.may.contains((x, true)) && b2.q.lv.contains(x) }),
 {
     let (hs, b2) = (fun(t, acts.last()).hs@, b_to(t, b, v1, acts, stk, s));
     assert forall|z: u64, wr: bool| #[trigger] b2.q.may.contains((z, wr)) implies s.mem.dom().contains(z) && b2.q.may.contains((z, false)) && (wr ==> s.wr.contains(z) && !(b2.lay.rsp <= z < b2.lay.rsp + 8)) by {
@@ -1133,6 +1134,23 @@ proof fn lemma_some_wait(t: Tab, we: We, f: nat, b: Bk, acts: Seq<Act>, stk: Seq
     if acts.len() > 0 { assert(act_ok(t, acts[acts.len() - 1])); assert(above(t, acts, me(f, b), acts.len() - 1) == me(f, b)); } else { assert(above(t, acts, me(f, b), -1) == me(f, b)); }
 }
 
+proof fn lemma_idle_left(b: Bk, v: Vw, v1: Vw, p: Pt)
+    requires crate::ef_olds::idle(b, v, p.s.mem), v1 == v_r(v, p), v.mem == p.c.mem, v.kn == b.kn,
+    ensures crate::ef_olds::idle(b, v1, p.s.mem),
+{
+    reveal(crate::ef_olds::idle);
+    crate::ef_term::lemma_who_dies(p.c.mem, p.c.stk.last().locs, p.c.stk.last().locs.len());
+    assert forall|x: u64| #[trigger] alive(b.kn, v1.mem, v1.l, x) implies alive(b.kn, v.mem, v.l, x) by {
+        if exists|k: nat| #[trigger] on_obj(v1.mem, v1.l, k, x) {
+            let k = choose|k: nat| #[trigger] on_obj(v1.mem, v1.l, k, x);
+            assert(on_obj(v.mem, v.l, k, x));
+        } else {
+            let (k, a) = choose|k: nat, a: nat| #[trigger] on_copy(b.kn, v1.mem, k, a, x);
+            assert(on_copy(b.kn, v.mem, k, a, x));
+        }
+    }
+}
+
 proof fn lemma_gone(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, cs: Seq<Ck>, bs: Seq<AB>, b: Bk, v: Vw, p: Pt) -> (acts: Seq<Act>)
     requires done(t, we, w, f, ns, facts, m, st, cs, bs, b, v, p),
     ensures gone(t, we, f, b, v_r(v, p), acts, p.c.stk, p.s), told(v_r(v, p), p.ch.nu, p.s.mem), none_for(p.ch.nu, mem_r(p)), words_kept(b.kn, v.mem, v.l, mem_r(p), v.l), mem_r(p).objs.len() == v.mem.objs.len(), mem_r(p).maps == v.mem.maps,
@@ -1151,6 +1169,8 @@ proof fn lemma_gone(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<F
     lemma_reach_up(b, v1);
     crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s);
     thm_chain(t, acts, me(f, b), hs, b, stk, v1, p.c.stk, p.s.mem);
+    if t.funs[f as int].still { crate::ef_olds::lemma_idle(t, we, w, f, ns, facts, m, st, b, v, p); lemma_idle_left(b, v, v1, p); }
+    crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, v1, p.s.mem);
     lemma_deep_next(t, we, f, b, v1);
     assert(v1.l.heap == b.l0.heap) by { reveal(calm); }
     assert forall|k: nat, x: u64| #[trigger] on_obj(v1.mem, v1.l, k, x) && on_stack(we, x) implies k < b.since && x >= b.lay.rsp + 8 by {
@@ -1237,7 +1257,7 @@ pub open spec fn can_back(c: Cfg) -> bool { c.stk.len() > 1 && c.stk.last().next
 #[verifier::opaque]
 pub open spec fn back_mach(t: Tab, we: We, w: Side, y: Rets, p: Pt, c: Site, b2: Bk) -> bool {
     &&& y.r.f == c.f && c.f < t.funs.len() && b2.q.vars.len() == V_CUT + y.r.nv && begun(t, we, c.f as nat, b2) && facts_ok(y.r.a.ns@, b2.q, y.r.facts@)
-    &&& mac_ok(w, t.funs[c.f as int].g, y.r.a.ns@, y.r.m, b2, p) && crate::ef_cans::rds_ok(y.r.a.ns@, b2.q, y.r.cans@, b2.q.may)
+    &&& mac_ok(w, t.funs[c.f as int].g, y.r.a.ns@, y.r.m, b2, p) && crate::ef_cans::rds_ok(y.r.a.ns@, b2.q, y.r.cans@, b2.q)
 }
 
 /// MIR at site `k`, its configuration `c0`, the result `bs` still to be written.
@@ -1268,7 +1288,7 @@ proof fn lemma_cans_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y:
     requires
         gone(t, we, f, b, v1, acts, stk, s), takes_t(t, acts.last(), y), begun(t, we, site(t, acts.last()).f as nat, b_to(t, b, v1, acts, stk, s)),
         to_q(t, acts.last(), ex_of(t.funs[site(t, acts.last()).to as int].res@, s, tv(t, acts.last(), site(t, acts.last()).area)), b_to(t, b, v1, acts, stk, s).q),
-    ensures crate::ef_cans::rds_ok(y.r.a.ns@, b_to(t, b, v1, acts, stk, s).q, y.r.cans@, b_to(t, b, v1, acts, stk, s).q.may),
+    ensures crate::ef_cans::rds_ok(y.r.a.ns@, b_to(t, b, v1, acts, stk, s).q, y.r.cans@, b_to(t, b, v1, acts, stk, s).q),
 {
     let (a, b2) = (acts.last(), b_to(t, b, v1, acts, stk, s));
     let c = site(t, a);
@@ -1277,7 +1297,7 @@ proof fn lemma_cans_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y:
     assert(footing(t, we, c.f as nat, b2)) by { reveal(begun); }
     reveal(act_mem);
     reveal(crate::ef_cans::rds_off);
-    assert forall|i: int| 0 <= i < y.r.cans@.len() implies crate::ef_cans::rd_ok(y.r.a.ns@, b2.q, #[trigger] y.r.cans@[i], b2.q.may) by {
+    assert forall|i: int| 0 <= i < y.r.cans@.len() implies crate::ef_cans::rd_ok(y.r.a.ns@, b2.q, #[trigger] y.r.cans@[i], b2.q) by {
         let e = c.cans@[i];
         let z = tv(t, a, e.t);
         assert(mapped(s.mem, z, e.n));
@@ -1287,6 +1307,10 @@ proof fn lemma_cans_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, y:
             assert(crate::ef_cans::rd_off(t, we, a, i, x));
             assert(crate::ef_seg::free(b2, x) || in_hole(fun(t, a).hs@, b2.lay, x));
         }
+        if let Some(o) = e.w {
+            assert(old_waits(t, a, e, lv_of(t, a, b.kn, v1.mem, v1.l), s.mem)) by { reveal(olds_wait); assert(acts[acts.len() - 1] == a); let _ = site(t, acts[acts.len() - 1]).cans@[i]; }
+            assert(b2.q.lv =~= lv_of(t, a, b.kn, v1.mem, v1.l));
+        }
     }
 }
 
@@ -1295,6 +1319,7 @@ pub proof fn thm_back(t: Tab, we: We, w: Side, f: nat, rt: Seq<Rets>, ns: Seq<No
     requires done(t, we, w, f, ns, facts, m, st, cs, bs, b, v, p), rets_ok(t, f, rt),
     ensures back_at(t, we, w, f, rt, bs, p, r.0, r.1, r.2),
 {
+    hide(gone);
     let acts = lemma_gone(t, we, w, f, ns, facts, m, st, cs, bs, b, v, p);
     let (a, v1, stk) = (acts.last(), v_r(v, p), p.c.stk);
     let (k, c, c0, v2, b2) = (a.t as int, site(t, a), c_to(t, acts, b, v1.mem), v_to(v1, a), b_to(t, b, v1, acts, stk, p.s));

@@ -85,7 +85,7 @@ pub open spec fn known_as(ns: Seq<Node>, fs: Seq<Fact>, x: usize, k: u64) -> boo
 /// MIR calls the leaf and the machine is at the routine, which may not return.
 #[verifier::opaque]
 pub open spec fn near(w: Side, t: Tab, we: We, l: Leaf, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem, fr: EFr, tg: Tgt, d: Pl) -> bool {
-    &&& comes_back(t, x.c0, x.c1, x.k, x.need) && calls(t, we, w, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, amid(p, ch1, mem, fr)) && p.c.stk.len() > 0 && x.k % 16 == 0
+    &&& comes_back(t, x.c0, x.c1, x.k, x.need) && calls(t, we, w, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, amid(p, ch1, mem, fr)) && p.c.stk.len() > 0 && x.k % 16 == 0 && soft_ok(t, x, l)
     &&& to_leaf(w, l, c, ns, fs, st, b, p, ch1, v, Ok((mem, fr, tg, d)))
 }
 
@@ -119,7 +119,7 @@ pub proof fn thm_did(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went,
     fr: EFr, tg: Tgt, d: Pl, r: Got)
     requires
         there(w, t, we, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), does(w, we, x.need, l, v_next(v, x.ps), amid(p, ch1, mem, fr), tg, d.ty, r), holds_at(t, we, w, x.c2, inv),
-        x.y.n == r.bs.len(), res_as(we, x, r),
+        x.y.n == r.bs.len(), res_as(we, x, r), !(l is Exit),
     ensures goal(w, inv, p, g),
 {
     reveal(there);
@@ -182,7 +182,7 @@ proof fn lemma_undef(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went,
 #[verifier::spinoff_prover]
 proof fn lemma_came(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, l: Leaf, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
     fr: EFr, tg: Tgt, d: Pl, r: Result<Got, Uk>)
-    requires there(w, t, we, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), came(w, we, x, l, v_next(v, x.ps), amid(p, ch1, mem, fr), tg, d, r),
+    requires !(l is Exit), there(w, t, we, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), came(w, we, x, l, v_next(v, x.ps), amid(p, ch1, mem, fr), tg, d, r),
     ensures goal(w, inv, p, g),
 {
     match r {

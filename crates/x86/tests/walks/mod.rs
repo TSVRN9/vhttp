@@ -171,7 +171,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     x86::tv_rom::roms(img, &code, s.at, &mut gs);
     let ret = travel(c, b.locals[0].ty).ok_or("result")?;
     let z = x_szal(c, b.locals[0].ty).ok_or("result")?.0;
-    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never: false, res: vec![] };
+    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never: false, still: false, res: vec![] };
     let mut r = 0;
     match ret {
         Some(rs) => { let v: Vec<(Bit, Rl)> = rs.iter().enumerate().flat_map(|(k, bs)| bs.iter().map(move |b| (*b, Rl::Reg { d: k == 1, s: b.s }))).collect(); u.res = parts(z, &v); }
@@ -197,7 +197,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 let t = var(&mut a, V_GPR + *ARGS.get(r).ok_or("an argument on the stack")?);
                 r += 1;
                 used.push(t);
-                cans.push(Rd { t, n: z as u64 });
+                cans.push(Rd { t, n: z as u64, w: None });
                 locs.push(LK::Pub(t, z));
                 continue;
             };
@@ -207,7 +207,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 assert!(!used.contains(&t), "two arguments in one register");
                 used.push(t);
                 // what a reference is of is there (rustc's `dereferenceable`); the calls whose caller does not know it take it off again
-                if let Some(n) = referent(c, l.ty) { cans.push(Rd { t, n }); }
+                if let Some(n) = referent(c, l.ty) { cans.push(Rd { t, n, w: None }); }
                 if matches!(x_prim(c, l.ty), Some(ctcore::syntax::IntTy::Bool)) {
                     let (l, z) = (intern(&mut a, Node::Low(4, t)), konst(&mut a, 2));
                     facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, l, z)), v: 1 });
@@ -293,8 +293,50 @@ fn cans(h: &x86::ef_walk::Hit, t: &mut Tr) -> Vec<Rd> {
         let Node::Const(n) = h.a.ns[l] else { continue };
         if f.v != 1 { continue; }
         let Some(p) = t.old(p) else { continue };
-        match v.iter_mut().find(|e| e.t == p) { Some(e) => e.n = e.n.max(n), None => v.push(Rd { t: p, n }) }
+        match v.iter_mut().find(|e| e.t == p) { Some(e) => e.n = e.n.max(n), None => v.push(Rd { t: p, n, w: None }) }
     }
+    v
+}
+
+/// To the places of a site before something that writes nothing its caller knows of: what is in each word there that the site has a name for.
+fn olds(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
+    let ls: Vec<(usize, usize)> = t.to.iter().filter(|(x, _)| matches!(h.a.ns[**x], Node::Load(..))).map(|(x, y)| (*x, *y)).collect();
+    let mut a = Arena { ns: h.a.ns.clone() };
+    for (l, x) in ls {
+        let Node::Load(n, at) = h.a.ns[l] else { continue };
+        if n < 8 || matches!(t.b.ns[x], Node::Const(_)) { continue; }
+        let Some(p) = t.old(at) else { continue };
+        if p >= x && !matches!(t.b.ns[x], Node::Var(_)) { continue; }
+        if !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, n) != Some(l) { continue; }
+        let w = Some(x86::ef_act::Old { n, t: x });
+        match cans.iter_mut().find(|e| e.t == p) { Some(e) => e.w = w, None => cans.push(Rd { t: p, n: n as u64, w }) }
+    }
+}
+
+/// Which functions write nothing but their own frame, and call only such, or the routines that give a block back: by the instructions, so holes are to be looked at besides.
+pub fn stills(img: &Image, ss: &[Sym], us: &mut [Fun], at: &[usize], calls: &[Vec<usize>], ts: &[Vec<u64>], ds: &[u64], rts: &[(Rou, u64)]) {
+    let far = |o: &Opnd| matches!(o, Opnd::Mem(m) if m.rip || !matches!(m.base, Some(Gpr::Rsp)));
+    let quiet = |t: &u64| ds.contains(t) || at.iter().any(|&k| ss[k].at == *t) || rts.iter().any(|r| r.1 == *t && matches!(r.0, Rou::Dealloc | Rou::Free { .. } | Rou::Exit));
+    for k in 0..us.len() {
+        let s = &ss[at[k]];
+        us[k].still = us[k].area.is_none() && us[k].hs.is_empty() && dis(&bytes(img, s.at, s.size), s.at).iter().all(|(_, i)| match i {
+            Instr::Alu { op, dst, .. } => matches!(op, Alu::Cmp | Alu::Test) || !far(dst),
+            Instr::Mov { dst, .. } | Instr::Sh { dst, .. } | Instr::Shd { dst, .. } | Instr::Un { dst, .. } | Instr::Setcc { dst, .. } | Instr::Pop { dst } | Instr::Sse { dst, .. } => !far(dst),
+            Instr::Bit { op, dst, .. } => matches!(op, x86::isa::BitOp::Bt) || !far(dst),
+            Instr::Xchg { a, .. } => !far(a),
+            Instr::Syscall | Instr::RepMovs { .. } | Instr::RepStos { .. } | Instr::Atomic { .. } => false,
+            Instr::Call { t: Target::Direct(t) } | Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } => (s.at <= *t && *t < s.at + s.size) || quiet(t),
+            Instr::Call { t: Target::Ind(_) } => ts[k].iter().all(|t| quiet(t) || (s.at..s.at + s.size).contains(t)),
+            _ => true,
+        });
+    }
+    settle(us, calls);
+}
+
+/// A still function calls none that is not; those that stop being so.
+pub fn settle(us: &mut [Fun], calls: &[Vec<usize>]) -> Vec<usize> {
+    let mut v = vec![];
+    while let Some(k) = (0..us.len()).find(|&k| us[k].still && (!us[k].hs.is_empty() || calls[k].iter().any(|&j| !us[j].still))) { us[k].still = false; v.push(k); }
     v
 }
 
@@ -475,7 +517,8 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let facts = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
-    let cans = cans(h, &mut t);
+    let mut cans = cans(h, &mut t);
+    if u2.still { olds(h, &mut t, &mut cans); }
     Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next, kept, cans })
 }
 
@@ -553,7 +596,8 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     }).collect();
     let facts: Vec<Fact> = h.facts.iter().filter_map(|f| Some(Fact { t: t.old(f.t)?, v: f.v })).collect();
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
-    let cans = cans(h, &mut t);
+    let mut cans = cans(h, &mut t);
+    if matches!(r, Rou::Dealloc | Rou::Free { .. }) { olds(h, &mut t, &mut cans); }
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
     let s = SSt { frs, obs, log: vec![], mark };
     let mut stk0 = stk;
@@ -597,5 +641,5 @@ pub fn after_leaf(r: Rou, k: u64, tail: bool, c0: Stop, d1: SPl, block: Option<u
 /// A term, for a look.
 pub fn show(a: &Arena, t: usize, d: usize) -> String {
     if d == 0 { return "..".into(); }
-    match a.ns[t] { Node::Bin(o, x, y) => format!("({} {} {})", show(a, x, d - 1), match o { Op::Add => "+", Op::Sub => "-", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Lt => "<", Op::Eq => "==", Op::Shr => ">>", Op::Shl => "<<", _ => "?" }, show(a, y, d - 1)), Node::Low(n, x) => format!("low{n}({})", show(a, x, d - 1)), Node::Load(n, x) => format!("[{}]{n}", show(a, x, d - 1)), Node::Var(k) => format!("v{k}"), Node::Const(c) => format!("{c:#x}"), Node::Can(..) => "can".into() }
+    match a.ns[t] { Node::Bin(o, x, y) => format!("({} {} {})", show(a, x, d - 1), match o { Op::Add => "+", Op::Sub => "-", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Lt => "<", Op::Eq => "==", Op::Shr => ">>", Op::Shl => "<<", _ => "?" }, show(a, y, d - 1)), Node::Low(n, x) => format!("low{n}({})", show(a, x, d - 1)), Node::Load(n, x) => format!("[{}]{n}", show(a, x, d - 1)), Node::Var(k) => format!("v{k}"), Node::Const(c) => format!("{c:#x}"), Node::Can(..) => "can".into(), Node::Live(..) => "live".into() }
 }

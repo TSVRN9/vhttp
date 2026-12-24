@@ -257,7 +257,7 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
 {
     proof { lemma_ext(*a, *a); }
     if let Some(c) = known(a, facts, i) { return konst(a, c); }
-    if matches!(a.ns[i], Node::Const(_) | Node::Var(_) | Node::Load(_, _) | Node::Can(_, _, _)) { return i; }
+    if matches!(a.ns[i], Node::Const(_) | Node::Var(_) | Node::Can(_, _, _) | Node::Live(_, _)) { return i; }
     let mut c: Vec<(usize, usize)> = Vec::with_capacity(MEMO);
     while c.len() < MEMO
         invariant c.len() <= MEMO, forall|k: int| 0 <= k < c.len() ==> (#[trigger] c@[k]).0 == usize::MAX,
@@ -387,6 +387,24 @@ fn simp2(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
                 assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
                     assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
                     assert(val(a0.ns@, q, i) == (val(a0.ns@, q, x) as nat % bmod(n)) as u64);
+                }
+            }
+            r
+        },
+        Node::Load(n, x) => {
+            let t = crate::tv_was::told(a, facts, i);
+            if t != i { return t; }
+            let u = simp1(a, facts, x, fuel - 1, c);
+            let ghost a1 = *a;
+            proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
+            if u == x { return i; }
+            let r = intern(a, Node::Load(n, u));
+            proof {
+                lemma_ext_trans(a0, a1, *a);
+                lemma_memo_ext(a1, *a, facts@, c@);
+                assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+                    assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
+                    lemma_ext_val(a1, *a, q, u);
                 }
             }
             r

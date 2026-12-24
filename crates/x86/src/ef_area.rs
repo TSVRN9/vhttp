@@ -75,21 +75,34 @@ pub proof fn lemma_log_there(u: Fun, cs: Seq<Node>, q: Rho, log: Seq<Wr>, rdi: u
     }
 }
 
+proof fn lemma_in_line(r: u64, o: u64, k: int)
+    requires 0 <= k, r + o + k <= u64::MAX,
+    ensures wrap(wrap(r + o) + k) == r + o + k,
+{
+}
+
+proof fn lemma_held_too(u: Fun, cs: Seq<Node>, q: Rho, q2: Rho, w: Wr, rdi: u64, m1: Map<u64, u8>, m2: Map<u64, u8>)
+    requires held(u, cs, q, w, rdi, m1), area_same(u, rdi, m1, m2), val(cs, q2, w.at) == val(cs, q, w.at), val(cs, q2, w.t) == val(cs, q, w.t),
+    ensures held(u, cs, q2, w, rdi, m2),
+{
+    let z = u.area->Some_0;
+    let o = choose|o: u64| #[trigger] held_at(cs, q, w, rdi, m1, z, o);
+    let p = wrap(rdi + o);
+    assert forall|k: int| 0 <= k < w.n implies m1[#[trigger] wrap(p + k)] == m2[wrap(p + k)] by { lemma_in_line(rdi, o, k); }
+    crate::mem_run::lemma_le_same(m1, m2, p, w.n as nat);
+    assert(held_at(cs, q2, w, rdi, m2, z, o));
+}
+
 /// They are there in another memory with the same area, and under a valuation that gives the terms the same values.
 pub proof fn lemma_there_too(u: Fun, cs: Seq<Node>, q: Rho, q2: Rho, log: Seq<Wr>, rdi: u64, m1: Map<u64, u8>, m2: Map<u64, u8>)
     requires log_there(u, cs, q, log, rdi, m1), area_same(u, rdi, m1, m2), forall|i: usize| #[trigger] val(cs, q2, i) == val(cs, q, i),
     ensures log_there(u, cs, q2, log, rdi, m2),
 {
+    hide(held);
     reveal(log_there);
     assert forall|i: int| 0 <= i < log.len() implies held(u, cs, q2, #[trigger] log[i], rdi, m2) by {
-        let w = log[i];
-        assert(held(u, cs, q, w, rdi, m1));
-        let z = u.area->Some_0;
-        let o = choose|o: u64| #[trigger] held_at(cs, q, w, rdi, m1, z, o);
-        let p = wrap(rdi + o);
-        assert forall|k: int| 0 <= k < w.n implies m1[#[trigger] wrap(p + k)] == m2[wrap(p + k)] by { assert(wrap(p + k) == rdi + o + k); }
-        crate::mem_run::lemma_le_same(m1, m2, p, w.n as nat);
-        assert(held_at(cs, q2, w, rdi, m2, z, o));
+        assert(held(u, cs, q, log[i], rdi, m1));
+        lemma_held_too(u, cs, q, q2, log[i], rdi, m1, m2);
     }
 }
 

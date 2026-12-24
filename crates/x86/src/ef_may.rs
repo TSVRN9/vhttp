@@ -33,7 +33,7 @@ pub open spec fn granted(ns: Seq<Node>, st: SSt, d: SPl, n: nat, w: bool, f1: Se
 /// The run may do with the bytes at the machine's word for `p` what MIR may with those at `p`.
 proof fn lemma_may(b: Bk, v: Vw, s: crate::state::MState, p: PV, x: u64, n: u64, w: bool)
     requires reach(b, v), mem_rep(v.kn, v.mem, v.l, s), ptr_rep(v.kn, v.mem, v.l, p, x as nat), n > 0, has(v.mem, p, n as nat, w),
-    ensures may_at(b.q.may, x, n, w),
+    ensures may_at(b.q.may, x, n, w), lv_at(b.q.lv, x, n),
 {
     let (id, d) = target(v.mem, p, n as nat)->Some_0;
     let o = v.mem.objs[id as int];
@@ -42,12 +42,14 @@ proof fn lemma_may(b: Bk, v: Vw, s: crate::state::MState, p: PV, x: u64, n: u64,
         assert(obj_rep(v.kn, v.mem, v.l, o, a, s));
         assert(x == a + d);
         assert forall|y: u64| x <= y < x + n implies #[trigger] b.q.may.contains((y, w)) by { assert(on_copy(v.kn, v.mem, id, a, y)); }
+        assert forall|y: u64| x <= y < x + n implies #[trigger] b.q.lv.contains(y) by { assert(on_copy(v.kn, v.mem, id, a, y)); }
     } else {
         let a = (v.l.at)(id)->Some_0;
         assert(seen(v.mem, v.l, id));
         assert(obj_rep(v.kn, v.mem, v.l, o, a, s));
         assert(x == a + d);
         assert forall|y: u64| x <= y < x + n implies #[trigger] b.q.may.contains((y, w)) by { assert(on_obj(v.mem, v.l, id, y)); }
+        assert forall|y: u64| x <= y < x + n implies #[trigger] b.q.lv.contains(y) by { assert(on_obj(v.mem, v.l, id, y)); }
     }
 }
 
@@ -77,25 +79,23 @@ pub fn permit(a: &mut Arena, fs: Vec<Fact>, Ghost(st): Ghost<SSt>, d: &SPl, n: u
     let ghost a1 = *a;
     let t = intern(a, Node::Can(w, x, k));
     proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a0, *a, fs@); }
-    let mut i: usize = 0;
-    while i < fs.len()
-        decreases fs.len() - i,
-    {
-        if fs[i].t == t { proof { reveal(granted); } return fs; }
-        i += 1;
-    }
-    let mut r = fs;
-    r.push(Fact { t, v: 1 });
+    let mut m = crate::tv_was::woken(a, &fs, x, n as u64);
+    let ghost m0 = m@;
+    m.push(Fact { t, v: 1 });
+    proof { assert forall|j: int| 0 <= j < m@.len() implies (#[trigger] m@[j]).t < a.ns@.len() by { if j < m0.len() { assert(m@[j] == m0[j]); } } }
+    let ghost f0 = fs@;
+    let r = crate::tv_was::with_facts(a, fs, &m);
     proof {
         let ns = a.ns@;
-        assert(granted(ns, st, *d, n as nat, w, fs@, r@)) by {
+        assert(granted(ns, st, *d, n as nat, w, f0, r@)) by {
             reveal(granted);
-            assert forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, fs@) && #[trigger] pl_ok(v, ns, b.q, *d, pl) && has(v.mem, pl.p, n as nat, w) implies facts_ok(ns, b.q, r@) by {
+            assert forall|b: Bk, v: Vw, p: Pt, pl: Pl| #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) && #[trigger] pl_ok(v, ns, b.q, *d, pl) && has(v.mem, pl.p, n as nat, w) implies facts_ok(ns, b.q, r@) by {
                 crate::ef_store::lemma_st_facts(cx_of(b, v), ns, b.q, st, p.c);
                 lemma_may(b, v, virt(cx_of(b, v), ns, b.q, st.log@), pl.p, val(ns, b.q, x), n as u64, w);
                 lemma_ext_val(a1, *a, b.q, k);
                 assert(val(ns, b.q, t) == 1);
-                assert forall|j: int| 0 <= j < r@.len() implies val(ns, b.q, (#[trigger] r@[j]).t) == r@[j].v by { if j < fs@.len() { assert(r@[j] == fs@[j]); } }
+                assert(facts_ok(ns, b.q, m0));
+                assert(facts_ok(ns, b.q, m@)) by { assert forall|j: int| 0 <= j < m@.len() implies val(ns, b.q, (#[trigger] m@[j]).t) == m@[j].v by { if j < m0.len() { assert(m@[j] == m0[j]); } } }
             }
         }
     }

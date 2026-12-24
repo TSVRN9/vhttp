@@ -136,17 +136,17 @@ proof fn lemma_waits_same(t: Tab, acts: Seq<Act>, u: Up, u2: Up, b: Bk, stk: Seq
 }
 
 proof fn lemma_may_same(b: Bk, q2: Rho, hs: Seq<Hole>)
-    requires may_has(b, hs), q2.may == b.q.may,
+    requires may_has(b, hs), q2.may == b.q.may, q2.lv == b.q.lv,
     ensures may_has(turned(b, q2), hs),
 {
     let b2 = turned(b, q2);
-    assert forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) implies b2.q.may.contains((x, false)) && b2.q.may.contains((x, true)) by { let _ = b.lent.contains(x); }
+    assert forall|x: u64| in_hole(hs, b2.lay, x) || #[trigger] b2.lent.contains(x) implies b2.q.may.contains((x, false)) && b2.q.may.contains((x, true)) && b2.q.lv.contains(x) by { let _ = b.lent.contains(x); }
     assert forall|x: u64| #[trigger] b2.q.may.contains((x, false)) <==> free(b2, x) || in_hole(hs, b2.lay, x) by { assert(b.q.may.contains((x, false)) <==> free(b, x) || in_hole(hs, b.lay, x)); }
 }
 
 /// The piece began as it did.
 pub proof fn lemma_begun_same(t: Tab, we: We, f: nat, b: Bk, q2: Rho)
-    requires begun(t, we, f, b), q2.mem == b.q.mem, q2.may == b.q.may, q2.gs == b.q.gs, low_same(b.q.vars, q2.vars),
+    requires begun(t, we, f, b), q2.mem == b.q.mem, q2.may == b.q.may, q2.lv == b.q.lv, q2.gs == b.q.gs, low_same(b.q.vars, q2.vars),
     ensures begun(t, we, f, turned(b, q2)),
 {
     reveal(begun);
@@ -166,6 +166,7 @@ pub proof fn lemma_begun_same(t: Tab, we: We, f: nat, b: Bk, q2: Rho)
         assert(mem_rep(b2.kn, b2.mem0, b2.l0, b2.s0) && anchored(we.kn, b2.mem0, we.glob));
         assert(b2.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b2.s0, b2.kn.recs, x as int) && !areas(b2.s0, b2.kn.recs, x as int));
         lemma_may_same(b, q2, t.funs[f as int].hs@);
+        assert(lv_in(b2, t.funs[f as int].hs@) && lv_has(b2)) by { assert(lv_in(b, t.funs[f as int].hs@) && lv_has(b)); }
     }
 }
 

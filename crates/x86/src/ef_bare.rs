@@ -46,7 +46,7 @@ pub proof fn lemma_bare_val(ns: Seq<Node>, q: Rho, i: usize)
 {
     if i < ns.len() {
         match ns[i as int] {
-            Node::Bin(_, x, y) | Node::Can(_, x, y) => { if x < i && y < i { lemma_bare_val(ns, q, x); lemma_bare_val(ns, q, y); } },
+            Node::Bin(_, x, y) | Node::Can(_, x, y) | Node::Live(x, y) => { if x < i && y < i { lemma_bare_val(ns, q, x); lemma_bare_val(ns, q, y); } },
             Node::Low(_, x) | Node::Load(_, x) => { if x < i { lemma_bare_val(ns, q, x); } },
             _ => {},
         }

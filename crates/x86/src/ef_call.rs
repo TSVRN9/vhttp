@@ -33,7 +33,7 @@ use crate::tv_sym::*;
 use crate::tv_term::*;
 use ctmir::sem_eff::{EFr, Mem, Pl};
 #[cfg(verus_keep_ghost)]
-use crate::ef_cans::{rds_off, rds_ok};
+use crate::ef_cans::{now, rds_off, rds_ok};
 use vstd::prelude::*;
 
 verus! {
@@ -79,7 +79,7 @@ pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st
     &&& s.m.pc != OUT ==> exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.d && m.stk@[j].n == 8 && val(ns, q, m.stk@[j].t) == wrap(q.vars[V_BASE as int] + s.m.pc)
     &&& u2.area is Some ==> val(sa, r1, s.area) == val(ns, q, m.g@[7]) && area_at(x.ar, q, val(ns, q, m.g@[7]))
     // what may be read
-    &&& rds_ok(sa, r1, s.cans@, q.may) && rds_ok(ca, r2, c.cans@, q.may)
+    &&& rds_ok(sa, r1, s.cans@, now(ns, q, m.log@)) && rds_ok(ca, r2, c.cans@, now(ns, q, m.log@))
     // the callee's registers
     &&& forall|r: int| 0 <= r < 16 ==> val(ca, r2, #[trigger] c.m.g@[r]) == val(ns, q, m.g@[r])
     // MIR
@@ -109,6 +109,9 @@ pub open spec fn kept_same(sa: Seq<Node>, r1: Rho, k: Slot, ns: Seq<Node>, q: Rh
     le_bytes(lmem(ns, q, log), wrap(q.vars[V_GPR + 7] + k.off), k.n as nat) == val(sa, r1, k.t)
 }
 
+/// A still function calls only such, and so does a site that says what is in memory.
+pub open spec fn still_calls(u: Fun, u2: Fun, s: Site, m: MS) -> bool { (u.still ==> m.log@.len() == 0) && (has_old(s.cans@) || u.still ==> u2.still) }
+
 /// The part of the check that is about numbers.
 pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
     let s = t.sites[x.t as int];
@@ -120,7 +123,7 @@ pub open spec fn sizes(t: Tab, c: Stop, x: Ent, m: MS, st: SSt) -> bool {
     // the stack
     &&& (if s.m.pc == OUT { x.d == 0 } else { 8 <= x.d }) && c.m.pc != OUT && x.d <= u.g.stk && x.d % 16 == 0 && has_left(u, u2, s.to == s.f, x.d) && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= x.d
     &&& forall|k: int| 0 <= k < s.m.stk@.len() ==> n_ok((#[trigger] s.m.stk@[k]).n) && inside(u, x.d, s.m.stk@[k].off, s.m.stk@[k].n as u64)
-    &&& kept_sizes(u, u2, s, x)
+    &&& kept_sizes(u, u2, s, x) && still_calls(u, u2, s, m)
     &&& u2.area matches Some(k) ==> area_in(u, x.d, x.ar, k)
         && (x.ar matches Place::Frame(o) ==> forall|j: int| 0 <= j < s.m.stk@.len() ==> o - k >= (#[trigger] s.m.stk@[j]).off || s.m.stk@[j].off - s.m.stk@[j].n >= o)
     // MIR
@@ -156,7 +159,7 @@ pub open spec fn b_in(t: Tab, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: V
         z: fix_of(t, b, s.to as int), lay, s0: p.s, low: p.c.stk.take(lo as int), mem0: v.mem, l0: v.l, rest: ISet::new(|k: nat| b.rest.contains(k) || a.ob.contains(k)),
         since: a.len, lent: ISet::new(|x: u64| lent(t, a, x)), sees: u2.sees, back: back_of(p.c.stk, lo), ..b
     };
-    Bk { q: Rho { vars: entry_vars(ns, b.q, m, lay.ret, x.ids2@), mem: p.s.mem, may: may_next(b1, u2.hs@, v), gs: u2.g.gs@, ..b.q }, ..b1 }
+    Bk { q: Rho { vars: entry_vars(ns, b.q, m, lay.ret, x.ids2@), mem: p.s.mem, may: may_next(b1, u2.hs@, v), lv: crate::ef_cut::lv_next(b1, u2.hs@, v), gs: u2.g.gs@, ..b.q }, ..b1 }
 }
 
 /// Everything known at the end of the piece.
@@ -429,7 +432,7 @@ proof fn lemma_act_mem(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
         le_bytes(p.s.mem, (a.lay.rsp - k.off) as u64, k.n as nat) == tv(t, a, k.t)
     } by { assert(slot_same(s.a.ns@, vars_at(ns, b.q, x.ids@), s.m.stk@[i], ns, b.q, m.stk@)); }
     assert forall|i: int| 0 <= i < s.cans@.len() implies mapped(p.s.mem, tv(t, a, (#[trigger] s.cans@[i]).t), s.cans@[i].n) by {
-        assert(crate::ef_cans::rd_ok(s.a.ns@, vars_at(ns, b.q, x.ids@), s.cans@[i], b.q.may));
+        assert(crate::ef_cans::rd_ok(s.a.ns@, vars_at(ns, b.q, x.ids@), s.cans@[i], now(ns, b.q, m.log@)));
         let z = tv(t, a, s.cans@[i].t);
         assert forall|y: u64| z <= y < z + s.cans@[i].n implies #[trigger] p.s.mem.dom().contains(y) && full(p.s.mem.dom(), y) by { lemma_reads_full(t, we, c, x, ns, m, st, b, v, p, y); }
     }
@@ -705,7 +708,7 @@ proof fn lemma_there_facts(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS
         let hs = t.funs[t.sites[x.t as int].to as int].hs@;
         &&& we.floor % 8 == 0 && we.top % 8 == 0 && we.floor <= b2.lay.rsp <= we.top && b2.floor == we.floor && b2.mem0 == v.mem && b2.l0 == v.l
         &&& b2.s0 == p.s && b2.lay == lay_in(t, x, b) && c.m.hs@ == hs
-        &&& b2.q.may == crate::ef_cut::may_next(b2, hs, v) && mem_rep(v.kn, v.mem, v.l, b2.s0)
+        &&& b2.q.may == crate::ef_cut::may_next(b2, hs, v) && b2.q.lv == crate::ef_cut::lv_next(b2, hs, v) && mem_rep(v.kn, v.mem, v.l, b2.s0)
         &&& forall|y: u64| #[trigger] b2.lent.contains(y) ==> b2.lay.rsp + 8 <= y < we.top
         &&& crate::ef_cut::stack_there(we, b2.s0)
     }),
@@ -985,22 +988,42 @@ proof fn lemma_cans_off(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
     let (a, s) = (act_of(x, ns, st, b, v), t.sites[x.t as int]);
     reveal(rds_off);
     assert forall|i: int, y: u64| 0 <= i < site(t, a).cans@.len() && crate::ef_cans::rd_has(t, a, i, y) implies #[trigger] crate::ef_cans::rd_off(t, we, a, i, y) by {
-        assert(crate::ef_cans::rd_ok(s.a.ns@, vars_at(ns, b.q, x.ids@), s.cans@[i], b.q.may));
+        assert(crate::ef_cans::rd_ok(s.a.ns@, vars_at(ns, b.q, x.ids@), s.cans@[i], now(ns, b.q, m.log@)));
         assert(b.q.may.contains((y, false)));
         assert(free(b, y) || in_hole(fun(t, a).hs@, b.lay, y));
     }
 }
 
+/// What the caller may read and may be alive in the callee was so in the caller: neither the callee's holes nor what is lent from the caller's frame may be read.
+proof fn lemma_flows_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), footing(t, we, c.f as nat, b_in(t, x, ns, m, st, b, v, p)),
+    ensures crate::ef_cans::flows(now(ns, b.q, m.log@), b_in(t, x, ns, m, st, b, v, p).q),
+{
+    let (b2, s) = (b_in(t, x, ns, m, st, b, v, p), t.sites[x.t as int]);
+    let (a, u) = (act_of(x, ns, st, b, v), t.funs[s.f as int]);
+    lemma_lent(t, we, c, x, ns, m, st, b, v, p);
+    reveal(stands);
+    assert forall|y: u64| #[trigger] b2.q.lv.contains(y) && b.q.may.contains((y, false)) implies b.q.lv.contains(y) || alive(b.kn, v.mem, v.l, y) by {
+        assert(free(b, y) || in_hole(u.hs@, b.lay, y));
+        if !alive(b.kn, v.mem, v.l, y) && !b.lent.contains(y) && !in_hole(u.hs@, b.lay, y) {
+            assert(lent(t, a, y) || in_hole(t.funs[c.f as int].hs@, b2.lay, y));
+            if lent(t, a, y) { assert(lent_right(fun(t, a), x, b, y)); }
+        }
+    }
+    crate::ef_olds::lemma_flows(t, we, s.f as nat, ns, b, v, m.log@, p.s, b2.q);
+}
+
 /// What the caller may read the callee may, if its frame is below the caller's holes.
 proof fn lemma_cans_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p), footing(t, we, c.f as nat, b_in(t, x, ns, m, st, b, v, p)), p.s.mem.dom() == b.s0.mem.dom(),
-    ensures rds_ok(c.a.ns@, b_in(t, x, ns, m, st, b, v, p).q, c.cans@, b_in(t, x, ns, m, st, b, v, p).q.may),
+    ensures rds_ok(c.a.ns@, b_in(t, x, ns, m, st, b, v, p).q, c.cans@, b_in(t, x, ns, m, st, b, v, p).q),
 {
     let (b2, s) = (b_in(t, x, ns, m, st, b, v, p), t.sites[x.t as int]);
     let (u, r2) = (t.funs[s.f as int], q_of(b2.q.vars));
-    assert forall|i: int| 0 <= i < c.cans@.len() implies crate::ef_cans::rd_ok(c.a.ns@, b2.q, #[trigger] c.cans@[i], b2.q.may) by {
+    lemma_flows_in(t, we, c, x, ns, m, st, b, v, p);
+    assert forall|i: int| 0 <= i < c.cans@.len() implies crate::ef_cans::rd_ok(c.a.ns@, b2.q, #[trigger] c.cans@[i], b2.q) by {
         let e = c.cans@[i];
-        assert(crate::ef_cans::rd_ok(c.a.ns@, r2, e, b.q.may));
+        assert(crate::ef_cans::rd_ok(c.a.ns@, r2, e, now(ns, b.q, m.log@)));
         lemma_plain(c.a.ns@, r2, b2.q, e.t);
         let z = val(c.a.ns@, b2.q, e.t);
         assert forall|y: u64| z <= y < z + e.n implies #[trigger] b2.q.may.contains((y, false)) by {
@@ -1011,6 +1034,8 @@ proof fn lemma_cans_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
             lemma_reads_full(t, we, c, x, ns, m, st, b, v, p, y);
             assert(free(b2, y));
         }
+        if let Some(o) = e.w { lemma_plain(c.a.ns@, r2, b2.q, o.t); }
+        crate::ef_cans::lemma_rd_to(c.a.ns@, r2, e, now(ns, b.q, m.log@), c.a.ns@, b2.q, e, b2.q);
     }
 }
 
@@ -1063,11 +1088,41 @@ pub proof fn lemma_may_made(b1: Bk, hs: Seq<Hole>, v: Vw)
         || !wr || b1.lent.contains(y) || in_hole(hs, b1.lay, y) by { if wr { let _ = lemma_why(b1, b1, hs, v, y, wr); } }
 }
 
+/// What the site says of the memory is so while it waits.
+proof fn lemma_act_olds(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, i: int)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), 0 <= i < t.sites[x.t as int].cans@.len(),
+    ensures ({ let a = act_of(x, ns, st, b, v); old_waits(t, a, site(t, a).cans@[i], lv_of(t, a, b.kn, v.mem, v.l), p.s.mem) }),
+{
+    let (a, s) = (act_of(x, ns, st, b, v), t.sites[x.t as int]);
+    let (e, q, lb) = (s.cans@[i], now(ns, b.q, m.log@), lv_of(t, a, b.kn, v.mem, v.l));
+    assert(crate::ef_cans::rd_ok(s.a.ns@, vars_at(ns, b.q, x.ids@), e, q));
+    if let Some(o) = e.w {
+        let at = tv(t, a, e.t);
+        let q2 = Rho { mem: p.s.mem, lv: lb, ..b.q };
+        assert forall|y: u64| #[trigger] q2.lv.contains(y) && b.q.may.contains((y, false)) implies b.q.lv.contains(y) || alive(b.kn, v.mem, v.l, y) by { if !alive(b.kn, v.mem, v.l, y) { let _ = b.lent.contains(y); } }
+        crate::ef_olds::lemma_flows(t, we, s.f as nat, ns, b, v, m.log@, p.s, q2);
+        assert forall|y: u64| at <= y < at + o.n && #[trigger] lb.contains(y) implies q.lv.contains(y) && p.s.mem[y] == q.mem[y] by { assert(q2.lv.contains(y)); assert(q.may.contains((y, false))); }
+        crate::ef_cans::lemma_old_to(q.lv, q.mem, lb, p.s.mem, at, o.n, tv(t, a, o.t));
+    }
+}
+
+proof fn lemma_olds_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, acts: Seq<Act>)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), olds_wait(t, acts, b.kn, v.mem, v.l, p.s.mem),
+    ensures olds_wait(t, acts.push(act_of(x, ns, st, b, v)), b.kn, v.mem, v.l, p.s.mem),
+{
+    let a = act_of(x, ns, st, b, v);
+    let all = acts.push(a);
+    reveal(olds_wait);
+    assert forall|i: int, j: int| 0 <= i < all.len() && 0 <= j < site(t, all[i]).cans@.len() implies old_waits(t, all[i], #[trigger] site(t, #[trigger] all[i]).cans@[j], lv_of(t, all[i], b.kn, v.mem, v.l), p.s.mem) by {
+        if i < acts.len() { assert(all[i] == acts[i]); assert(old_waits(t, acts[i], site(t, acts[i]).cans@[j], lv_of(t, acts[i], b.kn, v.mem, v.l), p.s.mem)); } else { lemma_act_olds(t, we, c, x, ns, m, st, b, v, p, j); }
+    }
+}
+
 /// The chain that the callee begins with.
 proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, acts: Seq<Act>, stk: Seq<EFr>)
     requires
         enters_x(t, we, c, x, ns, m, st, b, v, p), ended(t, we, w, t.sites[x.t as int].f as nat, ns, facts, m, st, b, v, p),
-        starts(t, acts, me(t.sites[x.t as int].f as nat, b), t.funs[t.sites[x.t as int].f as int].hs@, b, stk),
+        starts(t, acts, me(t.sites[x.t as int].f as nat, b), t.funs[t.sites[x.t as int].f as int].hs@, b, stk), all_stood(t, we, acts), b.floor == we.floor,
     ensures starts(t, acts.push(act_of(x, ns, st, b, v)), me(c.f as nat, b_in(t, x, ns, m, st, b, v, p)), t.funs[c.f as int].hs@, b_in(t, x, ns, m, st, b, v, p), p.c.stk),
 {
     let f = t.sites[x.t as int].f as nat;
@@ -1076,6 +1131,9 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
     lemma_reach_up(b, v);
     thm_chain(t, acts, me(f, b), hs, b, stk, v, p.c.stk, p.s.mem);
+    if t.funs[f as int].still { crate::ef_olds::lemma_idle(t, we, w, f, ns, facts, m, st, b, v, p); }
+    crate::ef_olds::thm_olds(t, we, acts, me(f, b), hs, b, stk, v, p.s.mem);
+    lemma_olds_in(t, we, c, x, ns, m, st, b, v, p, acts);
     lemma_deep_next(t, we, f, b, v);
     lemma_kept_now(t, we, c, x, ns, m, st, b, v, p);
     lemma_waits_in(t, we, c, x, ns, m, st, b, v, p, acts);

@@ -114,6 +114,9 @@ fn all_functions() {
     for (u, t) in us.iter_mut().zip(&ts) { u.g.stops = ds.clone(); u.g.stops.extend(rts.iter().map(|r| r.1)); u.g.stops.extend(t.iter().filter(|t| at.iter().any(|&k| ss[k].at == **t))); }
     let calls: Vec<Vec<usize>> = ts.iter().map(|t| t.iter().filter_map(|t| at.iter().position(|&k| ss[k].at == *t)).collect()).collect();
     needs(&mut us, &calls);
+    stills(&img, &ss, &mut us, &at, &calls, &ts, &ds, &rts);
+    if std::env::var("SHOW").is_ok() { eprintln!("{} still", us.iter().filter(|u| u.still).count()); }
+    let calls_of = calls;
     let (n, mut sites, mut todo, mut lost) = (us.len(), vec![], (0..us.len()).map(At::Cut).collect::<Vec<At>>(), vec![false; us.len()]);
     let mut leafs: Vec<x86::ef_led::Lc> = vec![];
     let mut round = 0;
@@ -292,6 +295,9 @@ fn all_functions() {
             for &f in &fresh { if us[f].inst == p.root { us[f].hs.push(x86::tv_sym::Hole { off: p.pos, n }); } }
             r.spots.push(p);
         }
+        // what is not still any more is that for its callers too, who said what is in memory after it
+        let noisy = settle(&mut us, &calls_of);
+        if !noisy.is_empty() { let by: Vec<usize> = (0..n).filter(|&f| calls_of[f].iter().any(|k| noisy.contains(k)) && !lost[f]).collect(); fresh.extend(by); }
         for &f in &fresh { lost[f] = false; cuts[f].m.hs = us[f].hs.iter().map(|h| x86::tv_sym::Hole { off: h.off, n: h.n }).collect(); }
         if !fresh.is_empty() {
             // without the sites, the leafs and the later cuts of those, and with new numbers for the rest
@@ -428,6 +434,7 @@ fn term_at(a: &x86::tv_term::Arena, t: usize, d: usize) -> String {
         Low(n, x) => format!("low{n}({})", term(a, x)),
         Load(n, x) => format!("[{}]{n}", term(a, x)),
         Can(w, x, n) => format!("can{}({}, {})", if w { "w" } else { "r" }, term(a, x), term(a, n)),
+        Live(x, n) => format!("live({}, {})", term(a, x), term(a, n)),
     }
 }
 
