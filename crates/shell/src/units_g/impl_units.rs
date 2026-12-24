@@ -155,6 +155,12 @@ pub(crate) fn pool_rand_keyed(p: &Pool, key: &[u8; 16]) -> (r: Rand)
     r
 }
 
+/// Path `p` holds `from`, or is free and no path holds it.
+#[verifier::opaque]
+pub(crate) open spec fn path_for_ok(a: [Option<Addr>; MAX_PATHS], from: Addr, p: usize) -> bool {
+    a@[p as int] == Some(from) || a@[p as int] is None && forall|q: int| 0 <= q < MAX_PATHS ==> #[trigger] a@[q] != Some(from)
+}
+
 /// The path a datagram from `from` takes: the one holding `from`, else the first free one; `None` when every path
 /// holds another address (aud-s6).
 pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
@@ -162,7 +168,7 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
         old(b).n() >= PATH_SCAN,
     ensures
         old(b).n() - final(b).n() <= PATH_SCAN,
-        r matches Some(p) ==> p < MAX_PATHS && (a@[p as int] == Some(*from) || a@[p as int] is None),
+        r matches Some(p) ==> p < MAX_PATHS && path_for_ok(*a, *from, p),
         r is None ==> forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] a@[p] is Some && a@[p] != Some(*from),
 {
     let ghost b0 = b.n();
@@ -183,6 +189,9 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
         match &a[i] {
             Some(x) => {
                 if addr_eq(x, from) {
+                    proof {
+                        reveal(path_for_ok);
+                    }
                     return Some(i);
                 }
             },
@@ -193,6 +202,9 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
             },
         }
         i += 1;
+    }
+    proof {
+        reveal(path_for_ok);
     }
     free
 }

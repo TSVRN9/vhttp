@@ -275,6 +275,8 @@ pub open spec fn path_of(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot)
     &&& path < MAX_PATHS
     &&& new.addrs.contains_key(path) && new.addrs[path] == from
     &&& old.addrs.contains_key(path) ==> old.addrs[path] == from
+    // a free path is taken only for an address no other path has
+    &&& !old.addrs.contains_key(path) ==> forall|q: PathId| #[trigger] old.addrs.contains_key(q) ==> old.addrs[q] != from
     &&& forall|q: PathId| q != path ==> (#[trigger] new.addrs.contains_key(q) <==> old.addrs.contains_key(q))
     &&& forall|q: PathId| q != path && #[trigger] old.addrs.contains_key(q) ==> new.addrs[q] == old.addrs[q]
 }

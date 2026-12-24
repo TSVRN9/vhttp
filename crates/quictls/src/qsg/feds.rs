@@ -36,7 +36,7 @@ use quic::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
 use quic::conn::conn_accept_ld;
 #[allow(unused_imports)]
-use quic::datagram::{PathId, SpecOutDatagram};
+use quic::datagram::{out_datagram_len, PathId, SpecOutDatagram};
 #[allow(unused_imports)]
 use quic::h3_server_api::SendError;
 #[allow(unused_imports)]
@@ -186,7 +186,7 @@ pub proof fn lemma_feds_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         feds_polled(old, r.0, new, r.1),
         trs_lawful(new.h3s.conn),
         p is Some <==> r.1 is Some,
-        r.1 matches Some(x) ==> p == Some(x.path) && x == new.h3s.conn.v_out_log().last(),
+        r.1 matches Some(x) ==> p == Some(x.path) && x == new.h3s.conn.v_out_log().last() && out.len() <= out_datagram_len(x),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
@@ -303,6 +303,16 @@ pub proof fn lemma_feds_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
     reveal(pump_step);
 }
 
+/// The datagram a receive keeps is its own, with its path; a pump keeps none but the one there was.
+pub proof fn lemma_stash_path(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        stash_path(new) is None || stash_path(new) == Some(path),
+{
+    reveal(receive_step);
+}
+
 pub proof fn lemma_feds_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, tail, now, new, ev),
@@ -347,10 +357,11 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     }
 }
 
-/// Nothing processed yet, and no path used.
-pub open spec fn fed_none(c: SpecConn) -> bool {
+/// Nothing processed yet, and no path used but `path`, which has no history.
+pub open spec fn fed_none(c: SpecConn, path: PathId) -> bool {
     &&& c.rs is Some
     &&& c.rx_log.len() == 0
+    &&& forall|i: PathId| #[trigger] c.paths.paths.ever(i) ==> i == path
     &&& forall|i: PathId| (#[trigger] quic::api_spec::path_heard::tr(c.paths.paths, i)).len() == 0
 }
 
@@ -361,7 +372,7 @@ pub proof fn lemma_feds_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
-        fed_none(c0),
+        fed_none(c0, path),
         conn_fed(c0, q.h3s.conn, Some(path), d.len()),
 {
     reveal(accepted_ok);
@@ -382,7 +393,7 @@ proof fn lemma_feds_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures
-        fed_none(c0),
+        fed_none(c0, path),
         conn_fed(c0, c, Some(path), d.len()),
 {
     reveal(accept_datagram_step);

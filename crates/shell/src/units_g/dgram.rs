@@ -250,6 +250,19 @@ proof fn lemma_dcid_room(d: nat)
     ;
 }
 
+/// The path taken, as the view has it.
+proof fn lemma_path_taken(a: [Option<Addr>; MAX_PATHS], s0: SpecSlot, from: Addr, p: usize, sl: SpecSlot)
+    requires
+        p < MAX_PATHS,
+        path_for_ok(a, from, p),
+        addrs_ok(a, s0.addrs),
+        sl.addrs == s0.addrs.insert(p as u64, from),
+    ensures
+        path_of(s0, from, p as u64, sl),
+{
+    reveal(path_for_ok);
+}
+
 /// The end of `UnitsG::deliver`: `m`, the step's state before its tail, is the server that the datagram's delivery left.
 proof fn lemma_delivered(
     v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, path: PathId, now: u64, rnd: SpecRand, sl: SpecSlot, ev: Seq<AppEvent>,
@@ -500,7 +513,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).v == a.v && old(self).backlog == a.backlog && old(self).free == a.free && old(self).hs == a.hs,
             route_spec(a.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
-            p < MAX_PATHS && (g.addrs@[p as int] == Some(from) || g.addrs@[p as int] is None),
+            p < MAX_PATHS && path_for_ok(g.addrs, from, p),
             fresh_pool(rnd@, a.v@.route, None),
             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
         ensures
@@ -569,6 +582,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(addrs_ok(g.addrs, sl.addrs));
             assert(path_of(s0, from, p as u64, sl)) by {
                 assert(addrs_ok(a0, s0.addrs));
+                lemma_path_taken(a0, s0, from, p, sl);
             }
             assert(base0.slots[cc] == sl);
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
