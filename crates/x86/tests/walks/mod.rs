@@ -183,16 +183,27 @@ pub fn dies(img: &Image, ss: &[Sym]) -> Vec<u64> {
 
 // ---- calls ----
 
-/// The functions that the code of each calls or jumps to, by address.
+/// The functions that the code of each calls or jumps to, by address: also through a word of the image, or a register loaded from one.
 pub fn targets(img: &Image, s: &Sym) -> Vec<u64> {
     let far = |t: &u64| *t < s.at || *t >= s.at + s.size || *t == s.at;
-    let mut v: Vec<u64> = dis(&bytes(img, s.at, s.size), s.at).iter().filter_map(|(_, i)| match i {
+    let is = dis(&bytes(img, s.at, s.size), s.at);
+    let end = |k: usize| is.get(k + 1).map_or(s.at + s.size, |x| x.0);
+    let mut v: Vec<u64> = is.iter().enumerate().filter_map(|(k, (_, i))| { let word = |o: &Opnd| match o { Opnd::Mem(m) if m.rip => word_at(img, end(k).wrapping_add(m.disp as u64)), _ => None }; match i {
         Instr::Call { t: Target::Direct(t) } | Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } if far(t) => Some(*t),
+        Instr::Call { t: Target::Ind(o) } | Instr::Jmp { t: Target::Ind(o) } => word(o),
+        Instr::Mov { src, .. } => word(src),
         _ => None,
-    }).collect();
+    } }).collect();
     v.sort();
     v.dedup();
     v
+}
+
+/// The word that the file has at `at`.
+fn word_at(img: &Image, at: u64) -> Option<u64> {
+    let g = img.segs.iter().find(|g| !g.w && g.vaddr <= at && at - g.vaddr + 8 <= g.data.len() as u64)?;
+    let o = (at - g.vaddr) as usize;
+    Some(u64::from_le_bytes(g.data[o..o + 8].try_into().unwrap()))
 }
 
 /// Sets `need` to the stack of the function and that of what it calls, with 48 bytes for a routine of the runtime. A function that comes back to itself keeps its own frame, so its calls are refused.
