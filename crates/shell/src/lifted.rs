@@ -35,7 +35,7 @@ verus! {
 
 /// The life of the slot a transmit unit served, after it: its datagrams are its next acts.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_step(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+pub proof fn lemma_sent_step(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         u is Transmit,
         world_ok(old, r.0),
@@ -242,6 +242,21 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     crate::numbers::lemma_numbers_rise(h, ls[j]);
 }
 
+/// `credit_kept`.
+proof fn lemma_lift_credit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        credit_kept(h, cfg, ls[j]),
+{
+    hide(server_ok_run);
+    crate::credit::lemma_within_upto(h, cfg, run, units, units.len() as int);
+    reveal(lives_are);
+}
+
 /// The conjuncts of `accounts` that the lives of a run keep.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
@@ -256,9 +271,10 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
 {
     hide(server_ok_run);
     lemma_begins(h, cfg, run, units);
-    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) by {
+    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) by {
         lemma_lift_timed(h, ls, j);
         lemma_lift_numbers(h, cfg, run, units, ls, j);
+        lemma_lift_credit(h, cfg, run, units, ls, j);
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         lemma_lift_sent(h, cfg, run, units, ls, at);

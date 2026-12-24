@@ -28,6 +28,7 @@ pub mod keys;
 pub mod master_rejects;
 pub mod received;
 pub mod master_runs;
+pub mod credit;
 pub mod numbers;
 pub mod outgoing;
 pub mod paths;

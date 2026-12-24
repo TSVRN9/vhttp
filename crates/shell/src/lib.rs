@@ -35,6 +35,7 @@ pub mod outs;
 pub mod master;
 pub mod lifted;
 pub mod named;
+pub mod credit;
 pub mod numbers;
 pub mod master_proof;
 pub mod phases;

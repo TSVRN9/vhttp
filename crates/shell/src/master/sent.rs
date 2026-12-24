@@ -77,9 +77,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
             // the control stream goes on past its SETTINGS, with a GOAWAY, only once the server was asked to stop
             &&& stream_id == 3 && offset + data.len() > ctrl_preamble().len() ==> (last_tick(a) matches Some(t) && stopped(h, t))
-            &&& stream_id % 4 == 3 ==> stream_id / 4 < max_streams(g, false, their_tp(ev).initial_max_streams_uni)
-            &&& offset + data.len() <= may_send(ev, g, stream_id)
-            &&& high_all(s.push(Fr { k, pn, now: 0, peer: arbitrary(), f })) <= may_send_all(ev, g)
+            &&& frame_within(ev, g, s, Fr { k, pn, now: 0, peer: arbitrary(), f })
         },
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
         //# A packet MUST NOT be acknowledged until packet protection has been
