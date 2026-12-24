@@ -119,8 +119,10 @@ pub proof fn lemma_reads_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
         qs_aead_close(o, n, now),
     ensures
         conn_rx_run(o.h3s.conn, n.h3s.conn, Seq::empty()),
+        conn_read_still(o.h3s.conn, n.h3s.conn),
 {
     if n == o {
+        lemma_still_refl(o.h3s.conn);
         lemma_rx_run_refl(o.h3s.conn);
     } else {
         lemma_rx_run_op(o.h3s.conn, n.h3s.conn, None, None, None);
@@ -267,6 +269,8 @@ pub proof fn lemma_reads_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
         transmit_step(old, now, new, p, out),
     ensures
         conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
+        conn_read_still(old.h3s.conn, new.h3s.conn),
+        new.h3s.emitted == old.h3s.emitted,
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
@@ -276,6 +280,7 @@ pub proof fn lemma_reads_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     lemma_reads_send(m.h3s, new.h3s, now, dg);
+    lemma_still_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn);
     lemma_rx_run_quiet(old.h3s.conn, m.h3s.conn, new.h3s.conn);
 }
 
@@ -285,6 +290,8 @@ proof fn lemma_reads_send(o: quic::api_spec::h3s_view::SpecH3Server, n: quic::ap
         h3s_step_transmit(o, n, now, dg),
     ensures
         conn_rx_run(o.conn, n.conn, Seq::empty()),
+        conn_read_still(o.conn, n.conn),
+        n.emitted == o.emitted,
 {
     reveal(h3s_step_transmit);
     lemma_rx_run_op(o.conn, n.conn, None, None, None);

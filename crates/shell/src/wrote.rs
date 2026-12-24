@@ -94,8 +94,18 @@ pub proof fn lemma_out_of(q: SpecQuicServer)
     <u64 as vstd::set_lib::FiniteFull>::full_properties();
 }
 
+/// A connection that emitted nothing more has written nothing more.
+pub proof fn lemma_out_same(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        b.h3s.emitted == a.h3s.emitted,
+    ensures
+        out_of(b) == out_of(a),
+{
+    assert(out_of(b) =~= out_of(a));
+}
+
 /// Out of a step of its connection, a life's `out` grows and its frames stay pieces of it.
-proof fn lemma_out_grows(a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_out_grows(a: SpecQuicServer, b: SpecQuicServer)
     requires
         spoke_on(a.h3s, b.h3s),
     ensures
@@ -420,7 +430,7 @@ proof fn lemma_fill_grows(old: SpecServer, new: SpecServer, w: World, w2: World,
 
 /// What the connections of the next view said.
 #[verifier::spinoff_prover]
-proof fn lemma_said_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_said_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -567,7 +577,10 @@ pub proof fn lemma_led_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         unit_ok(run[k], units[k], run[k + 1]),
         world_ok(run[k], led_of(run, units, k).0),
-        logs_ok(run[k + 1], acts_next(run[k], units[k], run[k + 1], led_of(run, units, k).0)),
+        slots_said(run[k]),
+        units[k] is Transmit || logs_same(run[k], run[k + 1]),
+        sends_told(run[k + 1], acts_next(run[k], units[k], run[k + 1], led_of(run, units, k).0)),
+        carried(led_of(run, units, k).0, acts_next(run[k], units[k], run[k + 1], led_of(run, units, k).0)),
 {
     hide(server_ok_run);
     let r = led_of(run, units, k);

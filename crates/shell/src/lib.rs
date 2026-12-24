@@ -60,6 +60,7 @@ pub mod wire;
 pub mod drawn;
 pub mod exact;
 pub mod h3_told;
+pub mod h3_run;
 pub mod draws;
 pub mod recovered;
 pub mod ran;
