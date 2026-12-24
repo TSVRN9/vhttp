@@ -46,7 +46,7 @@ use crate::recovery::*;
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, told_same};
+use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, retires_other, told_same};
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 #[allow(unused_imports)]
