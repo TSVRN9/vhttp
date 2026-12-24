@@ -882,6 +882,7 @@ proof fn lemma_still_at(v0: SpecQuicServer, l: Level, data: Seq<u8>)
         tls::api_spec::tls_left_ok(v0.tls),
     ensures
         !level_left(v0.tls.cfg, v0.tls.tp, v0.log, l),
+        !(v0.tls.wire.out is Alert),
 {
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);
@@ -919,8 +920,8 @@ proof fn lemma_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Se
     lemma_log_owed(v0, l, data, rand, called_entry(v0, l, data, rand)->Fed_out);
     lemma_called_batch(v0, v1, l, data, rand, res, dv);
     lemma_call_secrets(t, l, data, rand);
-    lemma_told_fed(v0, v1, l, v0.level, data, rand);
     lemma_still_at(v0, l, data);
+    lemma_told_fed(v0, v1, l, v0.level, data, rand);
     lemma_called_kp(v0, v1, l, data, rand);
     if let Ok(evs) = out.1 {
         assert(Seq::<SpecTlsEvent>::empty() + evs =~= evs);

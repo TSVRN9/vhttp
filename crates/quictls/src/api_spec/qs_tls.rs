@@ -22,6 +22,8 @@ use tls::flight::{Level, SpecTlsEvent};
 #[cfg(verus_keep_ghost)]
 use tls::rfc8446::{wire_events, wire_rx};
 use tls::rfc8446::SpecHsWire;
+#[cfg(verus_keep_ghost)]
+use tls::rfc8446_run::{lemma_params_cat, lemma_wire_params, params_in};
 use tls::server::*;
 use tls::whole::*;
 
@@ -121,10 +123,16 @@ pub open spec fn fold_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
     s == t.hs && evs == answers(log) && (stop is Some) == (s.phase is Failed)
 }
 
+/// The client's transport parameters on TLS's record are those it answered with, and there are none until it did.
+pub open spec fn params_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
+    t.wire.peer_tp == params_in(answers(log))
+}
+
 #[verifier::opaque]
 pub open spec fn ran_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
     &&& exists|r: TlsRun| #[trigger] ran_by(log, t, r)
     &&& fold_ok(log, t)
+    &&& params_ok(log, t)
     &&& record_ok(answers(log), t)
     // The 1-RTT bytes it was given, until a call is refused: the connection's read offset there is their count (`qsg_rx_ok`).
     &&& t.wire.out is Alert || t.wire.rx_1 == read_of(log, Level::OneRtt)
@@ -444,10 +452,40 @@ proof fn lemma_fold_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, dat
     }
 }
 
+/// `params_ok` over a call.
+#[verifier::spinoff_prover]
+proof fn lemma_params_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        params_ok(log, t),
+        !(t.wire.out is Alert),
+    ensures
+        ({
+            let (_, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
+            params_ok(log.push(fed_entry(l, cur, data, rand, res)), tls::api_spec::tls_next(t, l, data, rand))
+        }),
+{
+    hide(spec_drain);
+    hide(spec_step);
+    let (_, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
+    let b = log.push(fed_entry(l, cur, data, rand, res));
+    assert(b.drop_last() =~= log);
+    match res {
+        Ok(evs) => {
+            lemma_ok_not_failed(t.cfg, t.tp, t.hs, l, data, rand);
+            lemma_params_cat(answers(log), evs);
+            lemma_wire_params(tls::rfc8446::wire_rx(t.wire, l, data, rand), evs);
+        },
+        Err(_) => {
+            assert(answers(log) + Seq::<SpecTlsEvent>::empty() =~= answers(log));
+        },
+    }
+}
+
 /// The call that gives TLS `data` at `l`, answered as TLS answers.
 pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
         ran_ok(log, t),
+        !(t.wire.out is Alert),
         data.len() > 0,
     ensures
         ({
@@ -477,6 +515,7 @@ pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, 
     lemma_record_fed(answers(log), t, l, data, rand);
     lemma_one_fed(t, l, data, rand);
     assert(read_of(log, Level::OneRtt) + Seq::<u8>::empty() =~= read_of(log, Level::OneRtt));
+    lemma_params_fed(log, t, l, cur, data, rand);
     let r = choose|r: TlsRun| #[trigger] ran_by(log, t, r);
     match res {
         Ok(evs) => {
@@ -797,6 +836,7 @@ pub proof fn lemma_told_read(o: SpecQuicServer, n: SpecQuicServer, l: Level, dat
 pub proof fn lemma_told_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, cur: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
         told_upto(o, l, data, answers(o.log).len() as int),
+        !(o.tls.wire.out is Alert),
         data.len() > 0,
         n == (SpecQuicServer {
             tls: tls::api_spec::tls_next(o.tls, l, data, rand),

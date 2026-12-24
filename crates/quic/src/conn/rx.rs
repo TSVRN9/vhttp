@@ -1049,7 +1049,7 @@ impl Connection {
             } else {
                 old(self).recv(j).received_pns()
             },
-            Connection::recv_moved(*old(self), *final(self), k, pn),
+            Connection::recv_moved(*old(self), *final(self), k, pn, eliciting),
             Connection::recv_others(*old(self), *final(self), k),
             Connection::dgram_frame(*old(self), *final(self)),
             // N9: no CID issued.
@@ -1136,6 +1136,10 @@ impl Connection {
             self.rx_log = Ghost(l);
             proof {
                 assert(*self == (Connection { rx_log: Ghost(l), ..m }));
+                assert(!(o_rk.phase_spec() is Open) ==> l == o_rk.rx_log@) by {
+                    reveal(crate::rfc_conn::conn_rx_logged);
+                    super::bridge::lemma_bridge_phase_spec();
+                }
                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
                 Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@);
             }
@@ -1154,7 +1158,7 @@ impl Connection {
         ensures
             m.wf() ==> c.wf(),
             m.settled() ==> c.settled(),
-            m.crypto_kept(o) ==> c.crypto_kept(o),
+            m.crypto_kept(o) && c.rx_log == m.rx_log ==> c.crypto_kept(o),
             forall|n: nat| #[trigger] m.crypto_kept_g(o, n) ==> c.crypto_kept_g(o, n),
             c.amp_trace(path) == m.amp_trace(path),
             c.ld_run() == m.ld_run(),
@@ -2601,7 +2605,7 @@ impl Connection {
         ensures
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Ok && final(self).phase_spec() is Open ==> Connection::packet_took(*old(self), *final(self), path, p@, true)
-                && final(self).got(*old(self), p.kind, p@.frames) && Connection::recv_moved(*old(self), *final(self), p.kind, p.pn),
+                && final(self).got(*old(self), p.kind, p@.frames) && Connection::recv_moved(*old(self), *final(self), p.kind, p.pn, crate::payload::frames_elicit(p@.frames)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -2641,6 +2645,9 @@ impl Connection {
         let dcid = p.dcid;
         let frames = p.frames;
         let (eliciting, non_probing, _) = scan_frames_b(frames.as_slice(), Tracked(bud));
+        proof {
+            assert(eliciting == crate::payload::frames_elicit(p@.frames)) by { lemma_elicit_view(frames@); }
+        }
         let f = self.on_frames_b(k, path, dcid.as_slice(), frames, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
         let ghost s1 = *self;
         let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(*old(self), s1, e, cx, i, f is Ok);
@@ -2667,7 +2674,7 @@ impl Connection {
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, *self, g, 0);
             Connection::lemma_dgram_frame_trans(*old(self), s1, *self);
             assert forall|j: PacketKind| #[trigger] s1.recv(j) == old(self).recv(j) by {}
-            assert(Connection::recv_moved(*old(self), *self, k, pn)) by { reveal(Connection::recv_moved); }
+            assert(Connection::recv_moved(*old(self), *self, k, pn, eliciting)) by { reveal(Connection::recv_moved); }
             assert(!old(self).recv(k).received_pns().contains(pn)) by {
                 old(self).recv(k).lemma_wf();
                 reveal(parts::wf_parts);
@@ -2776,7 +2783,7 @@ impl Connection {
             Connection::recv_others(*old(self), *final(self), k),
             // T4: what the next packet is judged by (frame_stop.rs).
             packet_settles(k, old(self).rxq(), final(self).rxq()),
-            Connection::recv_moved(*old(self), *final(self), k, pn),
+            Connection::recv_moved(*old(self), *final(self), k, pn, eliciting),
     {
         proof {
             reveal(parts::wf_parts);
@@ -2800,7 +2807,7 @@ impl Connection {
         self.record_packet(k, pn, eliciting, now, Tracked(bud));
         let ghost s01 = *self;
         proof {
-            assert(Connection::recv_moved(*old(self), s01, k, pn)) by {
+            assert(Connection::recv_moved(*old(self), s01, k, pn, eliciting)) by {
                 reveal(Connection::recv_moved);
                 assert(s00.recv(PacketKind::OneRtt) == old(self).recv(PacketKind::OneRtt));
                 assert(s00.recv(PacketKind::Handshake) == old(self).recv(PacketKind::Handshake));
@@ -2846,7 +2853,7 @@ impl Connection {
         self.note_peer_used(path, dcid, Tracked(bud));
         let ghost s2 = *self;
         proof {
-            assert(Connection::recv_moved(*old(self), s2, k, pn)) by {
+            assert(Connection::recv_moved(*old(self), s2, k, pn, eliciting)) by {
                 reveal(Connection::recv_moved);
                 assert forall|j: PacketKind| #[trigger] s2.recv(j) == s01.recv(j) by {}
             }
@@ -2936,7 +2943,7 @@ impl Connection {
             Connection::recv_others(*old(self), *final(self), k),
             // T4: what the next packet is judged by (frame_stop.rs).
             packet_settles(k, old(self).rxq(), final(self).rxq()),
-            Connection::recv_moved(*old(self), *final(self), k, pn),
+            Connection::recv_moved(*old(self), *final(self), k, pn, eliciting),
     {
         proof {
             reveal(parts::wf_parts);
@@ -2960,7 +2967,7 @@ impl Connection {
                     Connection::lemma_n9_trans(*old(self), s2, *self, rand@);
                     lemma_took_cat(old(self).paths, s2.paths, self.paths, old(self).hs_path, path, Seq::empty(), Seq::empty());
                     assert forall|j: PacketKind| #[trigger] self.recv(j) == s2.recv(j) by {}
-                    assert(Connection::recv_moved(*old(self), *self, k, pn)) by { reveal(Connection::recv_moved); }
+                    assert(Connection::recv_moved(*old(self), *self, k, pn, eliciting)) by { reveal(Connection::recv_moved); }
                     assert(Connection::recv_others(*old(self), *self, k)) by {
                         assert forall|j: PacketKind| j != k && !(j is Initial && !self.live_i) implies #[trigger] self.recv(j) == old(self).recv(j) by {
                             assert(self.recv(j) == s2.recv(j));
