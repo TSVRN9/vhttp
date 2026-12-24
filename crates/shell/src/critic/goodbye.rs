@@ -535,6 +535,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         l.acts.len() == 5 && takes(l.acts[2], 4),
+        close_last(l),
         one_clock(h),
         clocks(h).len() == 2,
         heard(h, cfg, ls),
@@ -572,6 +573,10 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_parted_life(h, cfg, l);
     crate::critic::get::opens::lemma_first_whole(h, cfg, l, 3, d, p, n);
     lemma_parted_heard(h, cfg, ls, p);
+    assert(close_last(l)) by {
+        assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[3] is Tick && l.acts[4] is Gone);
+        crate::critic::shut::lemma_one_datagram(l, 2);
+    }
     lemma_parted_accounts(h, cfg, l, ls);
 }
 

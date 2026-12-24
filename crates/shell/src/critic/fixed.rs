@@ -103,7 +103,7 @@ pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         tries_gen(h, cfg, l, a, p.kind, g),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
-        !passed_over(h, cfg, l, a, b, at, p),
+        !passed_over(h, cfg, l, a, b, at, off, p),
     ensures
         !errors_seen(h, cfg, l, a, b, at),
 {
@@ -142,7 +142,7 @@ pub proof fn lemma_id_reused_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
 }
 
 /// MM-7b: two connections were given connection IDs made at one place of a draw. (A reset token is the MAC of its ID, so two that
-/// are equal come from equal IDs, or a collision of the MAC.)
+/// are equal come from equal IDs, or the MAC gave two one value.)
 pub proof fn lemma_id_twice_rejects(x: Life, y: Life, m: u64, n: u64)
     requires
         x.ids.contains_key(m),

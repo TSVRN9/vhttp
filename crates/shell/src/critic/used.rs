@@ -74,10 +74,11 @@ proof fn lemma_not_passed(r: Run)
     requires
         good_run(r) && bytes_good(r) && !r.idle,
     ensures
-        !passed_over(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, plain(c_close(r))),
+        !passed_over(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, plain(c_close(r))),
 {
     let (h, a, x) = (hist(r), upto(r, 16), ev_peer(hist(r)[15]));
     let p = plain(c_close(r));
+    lemma_unforgotten(r);
     lemma_got(r, 16);
     let g = got(r, 16);
     assert(a.take(16) =~= a);
@@ -117,6 +118,7 @@ proof fn lemma_unforgotten(r: Run)
         good_run(r) && bytes_good(r) && !r.idle,
     ensures
         !forgotten(upto(r, 16), PacketKind::OneRtt, 1),
+        !full_record(hist(r), upto(r, 16), PacketKind::OneRtt, 1),
 {
     lemma_opened(r, 16);
     assert forall|n: u64| n > 1 implies !#[trigger] was_opened(upto(r, 16), PacketKind::OneRtt, n) by {}
@@ -128,6 +130,13 @@ proof fn lemma_unforgotten(r: Run)
         )) by {
         let n = s[0];
         assert(n > 1 ==> !was_opened(upto(r, 16), PacketKind::OneRtt, n));
+    }
+    // two packets are no full record
+    assert forall|s: Seq<u64>, i: int| !#[trigger] ack_awaited(hist(r), upto(r, 16), PacketKind::OneRtt, s, i) by {
+        if ack_awaited(hist(r), upto(r, 16), PacketKind::OneRtt, s, i) {
+            assert(s[0] < s[1] && s[1] < s[2]);
+            assert(was_opened(upto(r, 16), PacketKind::OneRtt, s[2]));
+        }
     }
 }
 

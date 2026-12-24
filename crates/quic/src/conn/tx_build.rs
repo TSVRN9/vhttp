@@ -1996,23 +1996,13 @@ impl Connection {
     proof fn lemma_nothing_added(&self, s00: Connection, s01: Connection, s02: Connection, budget: usize, can_pad: bool, now: u64)
         requires
             budget == s00.left_for_ack(),
-            s01.tx_kept(s00),
-            s02.tx_kept(s01),
+            Connection::long_none(s00, s01, s02, budget, can_pad, now),
             self.tx_kept(s02),
-            s02.now == s01.now,
             self.now == s02.now,
-            s01.ctxs_same(s00),
-            s02.ctxs_same(s01),
             self.ctxs_same(s02),
-            later(s01.ack_term(PacketKind::Initial), now),
-            budget == s01.left_for_ack() ==> later(s02.ack_term(PacketKind::Handshake), now),
             budget == s02.left_for_ack() ==> later(self.ack_term(PacketKind::OneRtt), now),
-            can_pad ==> !s00.probe_ready(PacketKind::Initial),
-            budget == s01.left_for_ack() ==> !s01.probe_ready(PacketKind::Handshake),
             budget == s02.left_for_ack() ==> !s02.probe_ready(PacketKind::OneRtt),
             budget == s02.left_for_ack() && s02.stream_fits() ==> self.owed_clear(),
-            can_pad && s00.crypto_fits(PacketKind::Initial) ==> !s01.crypto_due(PacketKind::Initial),
-            budget == s01.left_for_ack() && s01.crypto_fits(PacketKind::Handshake) ==> !s02.crypto_due(PacketKind::Handshake),
             budget == s02.left_for_ack() && s02.crypto_fits(PacketKind::OneRtt) ==> !self.crypto_due(PacketKind::OneRtt),
         ensures
             self.acks_later(now),
@@ -2021,6 +2011,7 @@ impl Connection {
             (budget >= MIN_INITIAL_DATAGRAM ==> can_pad) ==> forall|k: PacketKind| !#[trigger] s00.probe_ready(k),
             (budget >= MIN_INITIAL_DATAGRAM ==> can_pad) ==> forall|k: PacketKind| #[trigger] s00.crypto_fits(k) ==> !self.crypto_due(k),
     {
+        reveal(Connection::long_none);
         s01.lemma_probe_kept(s00);
         s02.lemma_probe_kept(s01);
         self.lemma_no_packet_acks(s01, s02, now);
@@ -2049,6 +2040,150 @@ impl Connection {
                 }
             }
         }
+    }
+
+    /// What two steps of `add_spaces_b` leave between them (split for the rlimit).
+    proof fn lemma_two_added(a: Connection, da: Seq<SpecOutPacket>, b: Connection, db: Seq<SpecOutPacket>, c: Connection, dc: Seq<SpecOutPacket>, now: u64)
+        requires
+            Connection::streams_tx(a, b),
+            Connection::streams_tx(b, c),
+            ids_out(a.local_cids.sent_spec(), sent_frames(da), b.local_cids.sent_spec(), sent_frames(db)),
+            ids_out(b.local_cids.sent_spec(), sent_frames(db), c.local_cids.sent_spec(), sent_frames(dc)),
+            Connection::tx_frame(a, b),
+            Connection::tx_frame(b, c),
+            b.tx_timers(a, now),
+            c.tx_timers(b, now),
+        ensures
+            Connection::streams_tx(a, c),
+            ids_out(a.local_cids.sent_spec(), sent_frames(da), c.local_cids.sent_spec(), sent_frames(dc)),
+            Connection::tx_frame(a, c),
+            c.tx_timers(a, now),
+    {
+        Connection::lemma_stx_trans(a, b, c);
+        lemma_ids_out_trans(a.local_cids.sent_spec(), sent_frames(da), b.local_cids.sent_spec(), sent_frames(db), c.local_cids.sent_spec(), sent_frames(dc));
+        Connection::lemma_tx_frame_trans(a, b, c);
+        c.lemma_tx_trans(b, a, now);
+    }
+
+    /// The steps of `add_spaces_b` before the 1-RTT one, `s1` between them, added no packet: what `lemma_nothing_added` reads of them.
+    #[verifier::opaque]
+    spec fn long_none(s0: Connection, s1: Connection, s2: Connection, budget: usize, can_pad: bool, now: u64) -> bool {
+        &&& s1.tx_kept(s0) && s2.tx_kept(s1)
+        &&& s2.now == s1.now
+        &&& s1.ctxs_same(s0) && s2.ctxs_same(s1)
+        &&& later(s1.ack_term(PacketKind::Initial), now)
+        &&& budget == s1.left_for_ack() ==> later(s2.ack_term(PacketKind::Handshake), now)
+        &&& can_pad ==> !s0.probe_ready(PacketKind::Initial)
+        &&& budget == s1.left_for_ack() ==> !s1.probe_ready(PacketKind::Handshake)
+        &&& can_pad && s0.crypto_fits(PacketKind::Initial) ==> !s1.crypto_due(PacketKind::Initial)
+        &&& budget == s1.left_for_ack() && s1.crypto_fits(PacketKind::Handshake) ==> !s2.crypto_due(PacketKind::Handshake)
+    }
+
+    /// `add_spaces_b`'s Initial and Handshake steps; the connection between them is returned (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn add_long_spaces_b(
+        &mut self,
+        budget: usize,
+        can_pad: bool,
+        now: u64,
+        d: &mut OutDatagram,
+        pad: &mut bool,
+        n: &mut u64,
+        Ghost(o): Ghost<Connection>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Ghost<Connection>)
+        requires
+            now == old(self).now,
+            o.wf(),
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).polled@.len() == 0,
+            forall|k: PacketKind| #[trigger] old(self).tx_live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
+            old(self).built_ok(o, old(d)@.packets),
+            old(d)@.packets == Seq::<SpecOutPacket>::empty(),
+            out_datagram_sized(old(d)@),
+            out_datagram_len(old(d)@) <= budget <= MAX_DATAGRAM,
+            budget == old(self).left_for_ack(),
+            !*old(pad) && !has_eliciting_initial(old(d)@.packets),
+            *old(n) == 0 && n_elic(old(d)@.packets) == 0,
+            init_first(old(d)@.packets),
+            polled_placed(old(self).polled@, old(d)@),
+            old(self).unrec(old(d)@.packets),
+            kinds_to(old(d)@.packets, 0),
+            old(self).tx_timers(*old(self), now),
+            old(bud).n() >= c_tx_col(PacketKind::Initial) + c_tx_col(PacketKind::Handshake),
+            can_pad ==> budget >= MIN_INITIAL_DATAGRAM,
+        ensures
+            Connection::tx_frame(*old(self), *final(self)),
+            Connection::streams_tx(*old(self), *final(self)),
+            ids_out(old(self).local_cids.sent_spec(), sent_frames(old(d)@.packets), final(self).local_cids.sent_spec(), sent_frames(final(d)@.packets)),
+            final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
+            final(self).tx_timers(*old(self), now),
+            final(self).wf(),
+            final(self).unrec(final(d)@.packets),
+            final(d)@.packets.len() <= 2,
+            *final(n) == n_elic(final(d)@.packets),
+            final(self).rs_view() == old(self).rs_view(),
+            sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
+            final(self).rs.clock() == old(self).rs.clock(),
+            final(self).paths == old(self).paths,
+            final(self).out_log() == old(self).out_log(),
+            final(self).polled@.len() == 0,
+            final(d)@.path == old(d)@.path,
+            !(final(self).phase_spec() is Open) ==> final(self).phase_spec() is Closed && old(self).no_pn_left(),
+            final(self).phase_spec() is Open ==> {
+                &&& kinds_to(final(d)@.packets, 2)
+                &&& final(self).acks_due() <= old(self).acks_due()
+                &&& final(self).now == old(self).now
+                &&& final(self).tx_live(PacketKind::OneRtt) == old(self).tx_live(PacketKind::OneRtt)
+                &&& final(self).sent(PacketKind::OneRtt).next_pn_spec() == old(self).sent(PacketKind::OneRtt).next_pn_spec()
+                &&& final(self).built_ok(o, final(d)@.packets)
+                &&& out_datagram_sized(final(d)@)
+                &&& out_datagram_len(final(d)@) <= budget
+                &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
+                &&& *final(pad) ==> can_pad
+                &&& init_first(final(d)@.packets)
+                &&& polled_placed(final(self).polled@, final(d)@)
+                &&& final(d)@.packets.len() > 0 && *final(n) == 0 ==> final(self).acks_due() < old(self).acks_due()
+                &&& final(d)@.packets.len() == 0 ==> Connection::long_none(*old(self), r@, *final(self), budget, can_pad, now)
+            },
+            old(bud).n() - final(bud).n() <= c_tx_col(PacketKind::Initial) + c_tx_col(PacketKind::Handshake),
+    {
+        let ghost (s00, d00) = (*self, d@.packets);
+        proof {
+            assert(self.tx_live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < pn_end(PacketKind::Initial));
+            assert(self.tx_live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < pn_end(PacketKind::Handshake));
+        }
+        self.add_space_packet_b(PacketKind::Initial, budget, can_pad, now, d, pad, n, Ghost(o), Tracked(bud));
+        if !matches!(self.lc.phase(), Phase::Open) {
+            assert(s00.tx_live(PacketKind::Initial) && s00.no_pn(PacketKind::Initial));
+            return Ghost(*self);
+        }
+        let ghost (s01, d01) = (*self, d@.packets);
+        proof {
+            Connection::lemma_left_kept(s00, s01);
+            Connection::lemma_tx_levels(s00, s01);
+        }
+        self.add_space_packet_b(PacketKind::Handshake, budget, can_pad, now, d, pad, n, Ghost(o), Tracked(bud));
+        proof {
+            Connection::lemma_two_added(s00, d00, s01, d01, *self, d@.packets, now);
+            Connection::lemma_left_kept(s01, *self);
+            Connection::lemma_tx_levels(s01, *self);
+        }
+        if !matches!(self.lc.phase(), Phase::Open) {
+            proof {
+                s01.lemma_no_pn_kept(s00, o, d01, Seq::empty(), PacketKind::Handshake);
+                assert(s00.tx_live(PacketKind::Handshake) && s00.no_pn(PacketKind::Handshake));
+            }
+            return Ghost(s01);
+        }
+        proof {
+            assert(d@.packets.len() > 0 && *n == 0 ==> self.acks_due() < s00.acks_due());
+        }
+        proof {
+            assert(d@.packets.len() == 0 ==> Connection::long_none(s00, s01, *self, budget, can_pad, now)) by { reveal(Connection::long_none); }
+        }
+        Ghost(s01)
     }
 
     #[verifier::spinoff_prover]
@@ -2123,7 +2258,7 @@ impl Connection {
     {
         let ghost (s00, d00) = (*self, d@.packets);
         proof {
-            self.lemma_tx_same(s00, now);
+            self.lemma_tx_refl(now);
             assert(has_eliciting_initial(d@.packets) == *pad);
             lemma_init_first_empty();
             assert(d@.packets =~= Seq::<SpecOutPacket>::empty());
@@ -2139,60 +2274,26 @@ impl Connection {
         // A packet number that cannot be encoded closes silently (`collect_frames`). An earlier space's
         // packet is then recorded and unsent (`data_datagram_b`), harmless once Closed; OneRtt runs last, so no polled
         // frame is at risk.
-        self.add_space_packet_b(PacketKind::Initial, budget, can_pad, now, d, pad, n, Ghost(o), Tracked(bud));
+        let s1 = self.add_long_spaces_b(budget, can_pad, now, d, pad, n, Ghost(o), Tracked(bud));
         if !matches!(self.lc.phase(), Phase::Open) {
-            assert(s00.tx_live(PacketKind::Initial) && s00.no_pn(PacketKind::Initial));
             return;
         }
-        let ghost (s01, d01) = (*self, d@.packets);
-        proof {
-            Connection::lemma_left_kept(s00, s01);
-            Connection::lemma_tx_levels(s00, s01);
-        }
-        let ghost l0 = d@.packets.len();
-        self.add_space_packet_b(PacketKind::Handshake, budget, can_pad, now, d, pad, n, Ghost(o), Tracked(bud));
-        proof {
-            Connection::lemma_stx_trans(s00, s01, *self);
-            lemma_ids_out_trans(s00.local_cids.sent_spec(), sent_frames(d00), s01.local_cids.sent_spec(), sent_frames(d01), self.local_cids.sent_spec(), sent_frames(d@.packets));
-            Connection::lemma_tx_frame_trans(s00, s01, *self);
-            Connection::lemma_left_kept(s01, *self);
-            Connection::lemma_tx_levels(s01, *self);
-        }
-        if !matches!(self.lc.phase(), Phase::Open) {
-            proof {
-                self.lemma_tx_trans(s01, s00, now);
-                s01.lemma_no_pn_kept(s00, o, d01, Seq::empty(), PacketKind::Handshake);
-                assert(s00.tx_live(PacketKind::Handshake) && s00.no_pn(PacketKind::Handshake));
-            }
-            return;
-        }
-        proof {
-            self.lemma_tx_trans(s01, s00, now);
-            assert(d@.packets.len() > 0 && *n == 0 ==> self.acks_due() < s00.acks_due());
-        }
+        let ghost s01 = s1@;
         let ghost (s02, d02) = (*self, d@.packets);
-        let ghost l1 = d@.packets.len();
         self.add_space_packet_b(PacketKind::OneRtt, budget, can_pad, now, d, pad, n, Ghost(o), Tracked(bud));
         proof {
-            Connection::lemma_stx_trans(s00, s02, *self);
-            lemma_ids_out_trans(s00.local_cids.sent_spec(), sent_frames(d00), s02.local_cids.sent_spec(), sent_frames(d02), self.local_cids.sent_spec(), sent_frames(d@.packets));
-            Connection::lemma_tx_frame_trans(s00, s02, *self);
+            Connection::lemma_two_added(s00, d00, s02, d02, *self, d@.packets, now);
         }
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
-                self.lemma_tx_trans(s02, s00, now);
-                assert(s02.sent(PacketKind::OneRtt).next_pn_spec() == s01.sent(PacketKind::OneRtt).next_pn_spec());
                 s02.lemma_no_pn_kept(s00, o, d02, Seq::empty(), PacketKind::OneRtt);
                 assert(s00.tx_live(PacketKind::OneRtt) && s00.no_pn(PacketKind::OneRtt));
             }
             return;
         }
         proof {
-            self.lemma_tx_trans(s02, s00, now);
-        }
-        proof {
             if d@.packets.len() == 0 {
-                assert(l0 == 0 && l1 == 0);
+                assert(d02.len() == 0);
                 self.lemma_nothing_added(s00, s01, s02, budget, can_pad, now);
             }
         }
@@ -2658,6 +2759,7 @@ impl Connection {
         self.polled = Ghost(Seq::empty());
         let r = self.build_close(Ghost(o));
         proof {
+            assert(self.pns_same(o));
             Connection::lemma_stx_start(*old(self), *self);
             Connection::lemma_probes_out_shut(*self);
             assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= old(self).local_cids.sent_spec());
@@ -2910,7 +3012,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
     {
-        broadcast use crate::api_spec::ld_run::group_ld_grew;
 
         let ghost o = *old(self);
         let ghost n0 = now;

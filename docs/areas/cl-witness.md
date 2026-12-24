@@ -43,6 +43,7 @@ breach alone.
 | `resets_apart`, `sents_for` | `caused`: `reset_shows_a_tls_draw`, `uncaused`, `retry_to_given`, `reset_to_living` |
 | `rand_apart` (`id_made_at`) | `fixed`: `id_reused` |
 | `ids_apart` | `id_shared` |
+| `close_last` | `shut`: `data_after_close`, `other_close` |
 | `moves` | `busy`: `never_answered`, `excused_by_others`, `excused_later`, `pings_are_no_progress`, `same_bytes_again`; `debt`: `same_id_again` |
 | `retry_first`, `retry_made` | `caused`: `retry_names_another`, `retry_of_an_old_draw`, `retry_unlawful`, `retries_of_one_id`, `retry_to_a_new_ones_id` |
 | `received_ok` | `caused`: `dead_unreset`, `version_untold`; `drops`: `first_datagram_rest`; `ends`: `move_ignored`; `fixed`: `error_ignored`; `reset_ignored`, `reset_ignored_by_all` |
@@ -98,12 +99,15 @@ MM-110 and MM-112 to MM-121 (docs/rca/2026-12-24-master-refused-and-let-through.
 `tokens_ok` (made on phase-cl-quicens2), `id_made_at`, a stopped server, `remembered`, `params_ok`, `retry_once`. O2, O4, O6, O7 and O8 of the first pass are among them.
 `critic/used.rs` has the too strict ones each on one history: what was asked wrongly is not asked there, and the breach is still refused.
 
+Closed: **O2** (`tokens_ok`: cl-quicens2 took out the clause on two IDs with one token, by ruling, and has no ID given twice in its place) and
+**O3**: `retry_apart` and `retry_once` are no RFC's own sentence (they follow from RFC 9000 §17.2.5.1 and §5.2), and the server is proved to
+meet both, in `accounts_proved`: `retry_sent` looks the ID up in the table (`lifted::lemma_lift_apart_id`), and a turn takes one datagram, so
+no other Retry and no connection comes of the Retry's turn (`once::lemma_lift_once`).
+
 Open (carryover `cl-witness-audit`, and `cl-slot-unopened` for the last):
 
 - **O1** a second datagram taken in the turn a connection was born in is owed nothing, and `this_turns` lets no packet of it be opened then.
   Our server takes one datagram a turn. Another's may only pass it over, which its client cannot tell from a loss on the way.
-- **O3** `retry_apart` and `retry_once` are no RFC's own sentence (they follow from RFC 9000 §17.2.5.1 and §5.2) and are not proved of the
-  server; it meets them, as `retry_sent` tries the ID against its table and a turn takes one datagram. The proof is a lift of that.
 - **O5** a server may take an Initial and also answer it with a Retry; the client then drops the Retry (RFC 9000 §17.2.5.2) and nothing is lost.
 - **O9** `id_made_at`: a spare of a pool may stand for more than one of its IDs. Two parts of a pool are drawn for by two timer units; that
   they take different spares is not said by `drew_at`, as each unit has a redrawn pool of its own there.

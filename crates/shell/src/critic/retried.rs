@@ -439,12 +439,14 @@ proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         ls.len() == 1 && ls[0] == l,
         life_timed(h, l) && numbers_rise(h, l) && dgrams_sealed(h, cfg, l),
-        credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l),
+        credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l),
         one_clock(h),
         resets_apart(h, cfg, ls),
         owned_once(ls),
         draws_apart(ls),
         sents_for(h, cfg, ls),
+        forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
 {
@@ -456,10 +458,8 @@ proof fn lemma_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         ls.len() == 1 && ls[0] == l,
         accounts_proved(h, cfg, ls),
         life_ok(h, cfg, l),
-        forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]),
         forall|j: int, m: int, n: int, x: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, x),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
     ensures
         accounts(h, cfg, ls),
 {
