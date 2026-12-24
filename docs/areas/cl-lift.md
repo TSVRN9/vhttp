@@ -2,7 +2,7 @@
 
 What is proved over the run (`server_ok_run`) is said here of the lives, by the names `master.rs` has. All of it is ghost, in `crates/shell`.
 
-`master::accounts` is now `accounts_proved` and five clauses more. `story::accounted_by` has
+`master::accounts` is now `accounts_proved` and three clauses more. `story::accounted_by` has
 `accounts_proved`, so `boot`, `turn`, `part` and `stop` ensure it of the server's own lives.
 
 | Conjunct of `accounts` | Clause | State | Lemma |
@@ -15,20 +15,15 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `draws_apart`: `rand_apart` of every two lives, the draws given to TLS too | T2 | proved | `lifted.rs`, `fed_once.rs` |
 | `sents_for`: every datagram sent has its cause | B11 | proved | `lifted::lemma_lift_sent`, `named.rs` |
 | `life_ok` of each life | A to E | **open** | below |
-| `ids_apart` of every two lives | T2 | **open** | below |
+| `ids_apart` of every two lives | T2 | proved | `firsts::lemma_lift_apart` (cl-quicens2.md) |
 | `moves` | E6 | **open** | below |
 | `received_ok` | E4 | **open** | below |
-| `retry_first` | B11 | **open** | below |
+| `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md) |
 
-Seven are proved. Five are left: `life_ok`, `ids_apart`, `moves`, `received_ok`, `retry_first`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Nine are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
-- **`retry_first`** (the last of `retry_ok`): a Retry answers an Initial to an ID that is no connection's first either. `sent_for` says it of the IDs we gave. Needs of
-  quic: while a connection's Initial keys are live, the routes it asked for (`route_fold` of its CID updates) hold the client's first ID, so that an ID with no route is no live connection's first.
-  quic's invariant has it (`routed_inv` over `routed_seq(live_i, odcid, ..)`, cid_route.rs); `lemma_issued_routed` ensures it of the IDs issued alone;
-  and that those keys live until a Handshake packet is processed (`discarded` of the acts; quictls has it as `v_keys_dropped` one way only).
-- **`ids_apart`**: the same ensures, for the first IDs. For those we gave, `drawn_for` (`named.rs`) puts them among the connection's draws, and the route table has one slot for each.
 - **D3** (`sent_allowed`, after a close only the close): the run says it from the view on that the connection had ended (`sends_close`); the acts know of a close by its frame. Needs of quic, in
   `conn_step_poll_transmit`: a datagram polled from an Open connection has no CONNECTION_CLOSE frame. P3 (`only_close`) speaks of Closing alone. With it, `closed_by_us(acts) is Some` gives a connection that ended.
 - **D1, D2** (`close_ok`, `ending`): `closes_said` and `frame_must` are over the connection's log. Needs that log's packets as the acts' (`acts_heard` has it), and

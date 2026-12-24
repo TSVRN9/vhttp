@@ -45,6 +45,40 @@ pub proof fn lemma_retry_to_given_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     assert(!sent_for(h, cfg, ls, at));
 }
 
+/// So is a Retry to an ID that is a connection's first, while that still names it.
+pub proof fn lemma_retry_to_first_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
+    requires
+        0 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+        !versions_told(h, at),
+        !reset_answers(h, cfg, at),
+        0 <= j < ls.len(),
+        names_first(h, cfg, ls[j], at - 1, dcid_retried(h, at)),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert(!retry_first(h, cfg, ls, at));
+}
+
+/// Two living connections that began with one ID, neither past its Initial keys, are refused: an Initial to it would have two owners. An
+/// account that leaves out the Handshake packets which ended that is refused too.
+pub proof fn lemma_first_shared_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, k: int)
+    requires
+        0 <= j < k < ls.len(),
+        !(ls[j].acts.last() is Gone) && !(ls[k].acts.last() is Gone),
+        ls[j].odcid == ls[k].odcid,
+        forall|i: int| 0 <= i < ls[j].acts.len() ==> !((#[trigger] ls[j].acts[i]) matches Act::Opened { p, .. } && p.kind is Handshake),
+        forall|i: int| 0 <= i < ls[k].acts.len() ==> !((#[trigger] ls[k].acts[i]) matches Act::Opened { p, .. } && p.kind is Handshake),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    let c = ls[j].odcid;
+    assert(in_use(h, cfg, ls[j], ls[j].acts, c));
+    assert(in_use(h, cfg, ls[k], ls[k].acts, c));
+    assert(!ids_apart(h, cfg, ls[j], ls[k]));
+}
+
 /// With `retry_first`, `sent_for` says all that `retry_ok` does: a Retry is only for an ID that names no connection.
 proof fn lemma_retry_whole(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
