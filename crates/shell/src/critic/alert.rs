@@ -1107,6 +1107,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         l.acts.len() == 3 && takes(l.acts[2], 4),
+        close_last(l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,

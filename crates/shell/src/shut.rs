@@ -259,7 +259,8 @@ proof fn lemma_who(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnI
             w.who.contains_key(c) && w2.who[c] == w.who[c] || w2.who[c] == w.ls.len() && w2.ls.len() == w.ls.len() + 1 && !(u is Transmit)
         }),
 {
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    reveal(moved_next);
 }
 
 /// A unit that is no transmit.
@@ -324,7 +325,8 @@ proof fn lemma_sent_shut(old: SpecServer, u: Unit, new: SpecServer, w: World)
     }
     let j0 = w.who[slot];
     assert(w2.who == w.who && w2.ls.len() == w.ls.len() && forall|j: int| 0 <= j < w.ls.len() && j != j0 ==> #[trigger] w2.ls[j] == w.ls[j]) by {
-        reveal(acts_next);
+        crate::h3_told::lemma_moved(old, u, new, w);
+        reveal(moved_next);
     }
     reveal(lives_shut);
     lemma_transmit_shut(old, slot, now, new);
