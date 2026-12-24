@@ -69,22 +69,64 @@ proof fn lemma_lift_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         sent_by_life(ls, at),
 {
-    hide(server_ok_run);
-    let (old, new) = (run[k], run[k + 1]);
-    let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
-    let c = units[k]->Transmit_slot;
-    lemma_led_step(h, cfg, run, units, k);
+    let r2 = led_of(run, units, k + 1);
+    lemma_lift_now(h, cfg, run, units, k, at);
     lemma_later(h, cfg, run, units, k + 1, units.len() as int);
-    lemma_sent_step(old, units[k], new, place_of(run, units, k), r);
     reveal(lives_are);
-    reveal(later);
+    lemma_sent_kept(run[k + 1].hist.len() as int, r2.0.ls, ls, at);
+}
+
+/// It is one as soon as its unit is over.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Transmit,
+        run[k].hist.len() <= at < run[k + 1].hist.len(),
+        sent_by(run[k], units[k], run[k + 1], at),
+    ensures
+        sent_by_life(led_of(run, units, k + 1).0.ls, at),
+{
+    lemma_led_step(h, cfg, run, units, k);
+    lemma_sent_in(run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k), at);
+}
+
+/// The unit's datagrams are acts of the life it adds to.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_in(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, at: int)
+    requires
+        u is Transmit,
+        world_ok(old, r.0),
+        old.slots.contains_key(u->Transmit_slot),
+        old.hist.len() <= at < new.hist.len(),
+        sent_by(old, u, new, at),
+    ensures
+        sent_by_life(led_next(old, u, new, p, r).0.ls, at),
+{
+    lemma_sent_step(old, u, new, p, r);
+    let c = u->Transmit_slot;
     let j = r.0.who[c];
+    let ls = led_next(old, u, new, p, r).0.ls;
     let (n, m) = (old.hist.len() as int, r.0.ls[j].acts.len() as int);
     let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, new.hist.len() - n);
-    assert(r2.0.ls[j].acts[m + (at - n)] == xs[at - n]);
-    assert(life_grows(r2.0.ls[j], ls[j]));
-    assert(ls[j].acts.take(r2.0.ls[j].acts.len() as int)[m + (at - n)] == xs[at - n]);
+    assert(ls[j].acts[m + (at - n)] == xs[at - n]);
     assert(takes(ls[j].acts[m + (at - n)], at));
+}
+
+/// And stays one as the lives go on.
+proof fn lemma_sent_kept(n: int, a: Seq<Life>, b: Seq<Life>, at: int)
+    requires
+        later(n, a, b),
+        sent_by_life(a, at),
+    ensures
+        sent_by_life(b, at),
+{
+    reveal(later);
+    let (j, i) = choose|j: int, i: int| #![trigger a[j].acts[i]] 0 <= j < a.len() && 0 <= i < a[j].acts.len() && takes(a[j].acts[i], at);
+    assert(life_grows(a[j], b[j]));
+    assert(b[j].acts.take(a[j].acts.len() as int)[i] == a[j].acts[i]);
+    assert(takes(b[j].acts[i], at));
 }
 
 /// The new connection ID of a Retry was drawn before it.

@@ -2410,12 +2410,21 @@ proof fn lemma_sat_open_events(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec()),
 {
-    reveal(crate::api::recovery::burst_ok);
-    lemma_sat_open_limits(w, p);
-    lemma_sat_crypto(w.zs);
+    lemma_sat_events_streams(w, p);
     crate::conn::lemma_rec_kept_same(w.zr, w.ze);
     assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
     crate::api_spec::ld_run::lemma_sat_ld();
+}
+
+/// What the streams did in it.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_events_streams(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::conn_poll_step(w.zr, w.ze),
+{
+    lemma_sat_open_limits(w, p);
 }
 
 /// The stream ops after the datagram: the release, the events polled, one backlog step (each its own lemma, for the rlimit).
