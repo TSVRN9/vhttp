@@ -4,11 +4,11 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 
 | Piece | State |
 |---|---|
-| B6 the address a Handshake packet validates | settled by reading, below; not proved yet |
-| B6 over the lives | pieces 1 to 4 done here; 5, the statement and its proof, is done on a tree with phase-cl-quicens2 merged and lands after it |
+| B6 the address a Handshake packet validates | settled by reading, below |
+| B6 over the lives | pieces 1 to 4 done here; 5, the statement and its proof (`amp_kept`), is done with its RCA on branch `claude/phase-cl-recov2-ksljh4` (a8b0e22e5), which has phase-cl-quicens2 merged: it lands after that |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
-| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), as `dgrams_sealed` does: quictls passes over a 1-RTT packet at the limit, and the log still names it (mm-logged-unsent). Open: that nothing at all goes once a key or the numbers are `spent` |
-| D5 | open |
+| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), as `dgrams_sealed` does: quictls passes over a 1-RTT packet at the limit, and the log still names it (mm-logged-unsent). Open: that nothing at all goes once a key or the numbers are `spent` (below; row mm-spent-silent) |
+| D5 | open: the server's own lives have no `Reset` act (below; row mm-client-reset) |
 
 ## B6: the address question
 
@@ -51,3 +51,24 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
      And an ACK frame received before names each packet acknowledged. quic's `ld_named::acked_by` counts the frames a history took (one `Named` each, which `ld_ack` now says) and gives each acknowledgment to the latest;
      quictls's `acked.rs` keeps it between a connection's history and its log over every call; `acked_run.rs` reads the log's frames off the acts (`told_by`) and carries it over the weaving.
    - **Open**: that this frame is one of the last packet opened (`fated` asks that; `acked_by` has it of the latest frame, the weaving must keep it); `overtaken` of a lost one; `flight_bytes`, `cc`, `rtt`, `pto_at`; that nothing decided is left undone (`settled`).
+
+## D4: what is left
+
+`sent_allowed` asks `!spent`: once an Initial or Handshake key not discarded sealed all it may, or the 1-RTT numbers are gone, or four bytes no longer tell a number, no datagram goes, of any kind. In order:
+
+1. **quic.** `conn_step_poll_transmit` has it of an open connection and a `v_live` space at `pn_end`. Needed of a closing one too: `build_close` gives up when one of `close_spaces` has no number, which is every live space
+   before the handshake is complete and the 1-RTT one after; before it, an open 1-RTT space (`v_tx_live`) is not looked at. And the same for `v_no_pn`'s other half (`pn_len_ok`), which `next_pn_len` tests.
+2. **quic, quictls.** Why a space is not `v_live`: Initial only once a Handshake packet was processed or the handshake is complete, Handshake only once it is complete (`Connection::spaces_kept`, private, has it while open).
+   A closing connection keeps its spaces. And complete only if TLS's run over the log is.
+3. **shell.** `!discarded` of the acts gives `v_live` (`told_by`, as `numbers.rs` and `heard_fold.rs` do for the rest); `sealed` is at most the numbers used (`numbers.rs`); `top_named` is the largest acknowledged (`acked_run.rs`).
+
+## D5: what is left
+
+`exact::dgram_next` puts no act for a datagram routed as `SpecRoute::Reset`, nor for one whose first packet did not open and whose last 16 bytes ended the connection (`pipe_step`'s tail). So `reset_ok`, which says that only a token of the
+client's makes a `Reset`, holds of the server's own lives for want of one, and the life of a connection that the client reset does not say why it ended. In order:
+
+1. **shell.** `Act::Reset { at }` in `exact`: the connection was open before the datagram and is draining after it, and its log is as it was. The inductions over the acts take it as they take a `Tick`.
+2. **quictls.** Of such a step: the datagram's last 16 bytes are a token `v_reset_matches`, and it is 21 bytes at least.
+3. **quic.** A peer ID's entry with a token came in a NEW_CONNECTION_ID frame received, and it goes when its RETIRE_CONNECTION_ID is due or the client says so (`we_retired`).
+4. **The question of "used".** quic marks an ID used once a path holds it; `is_reset_to` asks for a packet sent with it, as RFC 9000 §10.3.1 does ("MUST NOT check for any stateless reset tokens associated with connection IDs it has not
+   used"). Between the two is an ID given to a path to which nothing went yet. The code is what should change: `on_reset_candidate` should pass over an entry with which no packet was sent.
