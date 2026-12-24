@@ -924,7 +924,8 @@ impl Connection {
         &&& self.paths.active_spec() != o.paths.active_spec() ==> expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
             && crate::api_spec::p10a::fallback_target(self.paths.hist_spec(), self.paths) == Some(self.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
-        // revert to.
+        // revert to; and silently, with no CONNECTION_CLOSE.
+        &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Closing
         &&& self.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> o.deadline_passed(self.now) || (
             expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids.entries()))
@@ -1444,6 +1445,7 @@ impl Connection {
             crate::api_spec::path_heard::tr_same(old(self).paths, final(self).paths),
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
+            Connection::ids_kept(*old(self), *final(self)),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1524,6 +1526,7 @@ impl Connection {
             crate::api_spec::path_heard::tr_same(old(self).paths, final(self).paths),
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
+            Connection::ids_kept(*old(self), *final(self)),
     {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
         hide(Connection::peer_used_kept);
@@ -2307,17 +2310,19 @@ impl Connection {
             // RFC 9000 §8.2.4: the timer only abandons a validation whose time is over.
             crate::api_spec::conn_paths::conn_paths_timed(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
+            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): no path added or removed (a failed one is kept, §8.2.4).
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
+            conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); }
+        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); }
         r_rk
     }
 
@@ -2384,6 +2389,7 @@ impl Connection {
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(Connection::moved_paths); }
         let ghost s5 = *self;
@@ -2577,6 +2583,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
         let (pto0, Ghost(s2)) = self.timeout_ends(now, Tracked(bud));
@@ -2634,6 +2641,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
         if now > self.now {
@@ -2696,6 +2704,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         let t = if now > self.now { now } else { self.now };
         if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {

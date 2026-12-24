@@ -512,6 +512,8 @@ none quic::conn::tx_collect::<impl quic::conn::Connection>::control_frames Unsup
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_frame_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_poll_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::new_cid_frames Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::others_app_b Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::others_crypto_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::rec_room Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::retire_cid_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::stream_frames_b Unsupported

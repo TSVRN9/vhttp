@@ -42,6 +42,7 @@ pub proof fn lemma_conn_inv(c: Connection)
         c.wf(),
         c.settled(),
         c.burst_live(),
+        crate::rfc_conn::conn_tied(c.view_spec()),
     ensures
         conn_inv(c.view_spec()),
 {

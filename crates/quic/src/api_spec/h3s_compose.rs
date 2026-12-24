@@ -7,6 +7,8 @@ use super::conn_step::*;
 #[allow(unused_imports)]
 use crate::conn::*;
 use super::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use super::h3s_closes::h3s_pump_closes;
 use super::h3s_ensures::*;
 #[allow(unused_imports)]
 use h3::api_spec::h3_view::SpecH3;
@@ -50,7 +52,7 @@ pub open spec fn h3s_conn_only(old: SpecH3Server, new: SpecH3Server) -> bool {
     new == (SpecH3Server { conn: new.conn, ..old })
 }
 
-/// `pump`: H3Server's ensures, and the reset-id set (9b4 D12) is not its to change.
+/// `pump`: H3Server's ensures, the closes h3's errors make, and the reset-id set (9b4 D12) is not its to change.
 #[verifier::opaque]
 pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
     &&& h3s_ensures_pump(old, new, a0, a1)
@@ -59,6 +61,9 @@ pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<App
     &&& conn_paths_kept(old.conn, new.conn)
     // What h3 emitted, exactly.
     &&& h3s_pump_emits(old, new)
+    // S3 (RFC 9114 §8): an HTTP/3 or QPACK connection error h3 reports closes with exactly its code, and nothing else
+    // the pump does closes but the start gate.
+    &&& h3s_pump_closes(old, new)
 }
 
 /// An application call on stream `id`, for the rest of h3: every other stream's state and history kept, `id`'s history
@@ -159,6 +164,8 @@ pub open spec fn h3s_step_send_response(
         ==> h3s_cancel_conn(old.conn, new.conn, id)
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // The call closes nothing and ends no close.
+    &&& new.conn.lc == old.conn.lc
     // No timer moves to a time `on_timeout` has passed (`shell::wake`).
     &&& new.conn.v_keeps_later(old.conn)
     // A GOAWAY sent stays sent.
@@ -265,6 +272,8 @@ pub open spec fn h3s_step_send_body(
     &&& new.heard == old.heard
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // The call closes nothing and ends no close.
+    &&& new.conn.lc == old.conn.lc
     // A GOAWAY sent stays sent.
     &&& h3s_h3_called(old.h3, new.h3)
     // Every request waiting for the application still waits, and the other streams stay as they were.
@@ -323,6 +332,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
     &&& conn_rx_run(old.conn, new.conn, Seq::empty())
     &&& conn_paths_kept(old.conn, new.conn)
+    // The call closes nothing and ends no close.
+    &&& new.conn.lc == old.conn.lc
 }
 
 /// `pipeline::receive` on the connection (the first half of `QuicServerApi::receive`): only the connection moves.

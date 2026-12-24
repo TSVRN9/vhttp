@@ -192,6 +192,20 @@ proof fn lemma_told_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: S
     lemma_told_trans(old.h3s, m, new.h3s);
 }
 
+proof fn lemma_told_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        h3s_told_kept(old.h3s, new.h3s),
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    lemma_told_conn(old.h3s, m);
+    lemma_told_pump(m, new.h3s, Seq::empty(), ev);
+    lemma_told_trans(old.h3s, m, new.h3s);
+}
+
 /// `pump_backlog`: only an Open connection can be Open after it.
 #[verifier::spinoff_prover]
 proof fn lemma_told_backlog(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
@@ -239,7 +253,7 @@ pub proof fn lemma_told(old: SpecQuicServer, new: SpecQuicServer)
         forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
             pump_step(old, now, r, new, ev, p) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
         forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
+            qs_reset_step(old, tail, now, new, ev) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
             transmit_step(old, now, new, p, o) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
@@ -267,6 +281,12 @@ pub proof fn lemma_told(old: SpecQuicServer, new: SpecQuicServer)
         pump_step(old, now, r, new, ev, p) implies qs_told_kept(old, new)
         && h3s_told_kept(old.h3s, new.h3s) by {
         lemma_told_backlog(old, now, r, new, ev, p);
+        lemma_told_of(old, new);
+    }
+    assert forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+        qs_reset_step(old, tail, now, new, ev) implies qs_told_kept(old, new)
+        && h3s_told_kept(old.h3s, new.h3s) by {
+        lemma_told_reset(old, tail, now, new, ev);
         lemma_told_of(old, new);
     }
     assert forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]

@@ -100,11 +100,32 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 50. **After a join, look for what each side put first in a body.** Two parents that each added a cheap fact to one fn leave both in scope. `quictls::pump_run` 7.13M to 5.49M (seed 0,
     whole crate) with one parent's `lemma_wf` call scoped in an `assert .. by`. And a fn that passed on both sides can run out on one seed in the join alone (`shell::outs::lemma_told_sent`,
     seed 2; `critic::random::lemma_clocked_datagram`, 8.43M on seed 4 only): seed 0 of the joined crate says nothing of them.
+51. **What a join did to the hides, measured (moves 14, 24).** Both parents verified; the join of their contexts did not, and most of what went
+    over had hides. `quic::Connection::on_frame_b`: an empty body cost 5.4M with one hide, 0.5M without. `Connection::add_spaces_b` 9.2M to 4.3M
+    and `quictls` `lemma_feed_stepped` 11.8M to under 4.7M, by taking all hides out. Where the hidden spec is the reason, make it `opaque` and
+    reveal it in the lemmas about it (`allowed_conn_frame_err`, `space_done`). Seed 0 only. Counter-example: `add_built_b` still needs five.
+52. **A callee's conditional ensures as one opaque bundle.** When: a fn ensures four `A && B && .. ==> C` that its one caller only passes on. Move: one
+    opaque spec fn holds them (`Connection::none_left`), proved in a lemma, revealed in the caller, which still ensures them literally.
+53. **A match arm moved out must hand back all it proved.** `on_arrived_b`'s `None` arm into `lemma_arrived_none`: 6.90M to 8.39M while the lemma
+    ensured half of what the arm knew (the rest was proved again at the end), 6.09M once it also ensured the frame clauses (`paths_within`,
+    `rs_left`, `moved_asked`, `n9_op`). Seed 0 only.
+54. **A step made opaque by one parent is a missing `reveal` in the other's lemmas.** "postcondition not satisfied" at a call of a step lemma, in one
+    arm only: look whether the merged relation names an opaque step there (`qs_reset_step`: shell goaway, wrote, dropped). And a witness that
+    gained a wrapper (`rand_keyed(rnd, key)` for `rnd`) shows as an rlimit failure, not as a type error (shell closes, closed_why).
+55. **What one exec helper hands the next, as one opaque fact.** When: a fn calls two helpers and the first's ensures are the second's requires, up to
+    a `match`. `quictls` `seal`: per-arm calls or per-arm asserts made it dearer (7.06M to 8.43M and 7.54M); an opaque `sealed_as` ensured by
+    `seal_one` and required by `settle_sealed` 4.47M, and `seal` lost its `hide` (which it could not lose before: over 12M).
+56. **The `choose` of a step in the middle of a chain goes with that step.** `lemma_paths_receive`, whose optional refeed opened two big relations in one
+    branch: 11.62M to 1.69M with the branch in `lemma_paths_receive_refeed`. Module runs, seed 0.
 
 51. **Say a ghost record by equality.** When: a witness is described by a growing list of facts, and a review keeps finding a wrong one that meets them. Move: a step spec fn and its fold
     over the run; each lemma of the induction that builds the next witness also ensures `w2 == step(old, u, new, w)`; the fold itself never enters the proofs. A `choose` in the step may read
     only what is before it: take the least candidate, not one for the whole run (`shell::exact::place_of`). Make the step fn `opaque`: `shell::wrote::lemma_wrote_from` took 110% of the cap with it
     open and hidden there, under 24% opaque (dev, seed 0). And bundle what the induction carries under one opaque name: `shell::story::lemma_story_on` 150% to under 23% with `led_at`.
+57. **An exec fn that ends by rebuilding a private `wf` with six quantifiers: a lemma from the old value to the new.** `quic::cid::LocalCids::on_retire` ran
+    away under seed 4 only (1.0M to 1.5M under the others); `assume(false)` before its last `Ok(..)` gave 1.6M, so the return was what ran away.
+    `lemma_retired(o, n, i)`, with `n`'s fields in its requires and `n.wf()` as its ensures: 0.2M to 0.2M on five seeds. The same for `issue`
+    (2.6M to 6.8M over the seeds, then 0.1M to 0.1M). Making the relation with an `exists` opaque (`order_kept`) did not help.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
@@ -114,6 +135,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 - Always measure the parent and every new helper. A split that moves cost into a helper only relocates it.
 - Check the exit code, never the output tail.
 - `scripts/dev.sh` says which users of a changed contract it did not recheck; read that line. An `ensures` threaded through a crate also needs the trait impl's `lemma_wf` (`quictls/qsg`), and a lemma another module calls. A fn whose contract did not change can still cross the cap when its module's specs grow (`ping_start`: 131% to 76% with `spinoff_prover`).
+- A module run alone takes 3 to 4.4 GB (quic, quictls, shell): three at once on 16 GB, no more.
+- A Verus run sees `#[cfg(verus_keep_ghost)]` items always: an import that lacks it fails in the plain build only. Run `cargo build` too.
 - One quick.sh at a time in a tree: a second one overwrites the first's result file, and both then read as failed.
 
 - A seed run can fail with no Verus error: a fn between 8M and the hard limit verifies and is still over the cap. The gate's tail may cut the names off; `python3 -I tools/rlseeds.py <crate> --pin tools/verus-pin.txt --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/<crate>/seed-{0,1,2,3,4}.json` prints them, and the first seeds' files can be read while the rest still run.

@@ -117,6 +117,13 @@ impl Connection {
         assert(rs_freed(m.rs, n.rs));
         assert(Connection::freed_frame(m, n));
         Connection::lemma_freed_timers(m, n);
+        assert forall|k: PacketKind| #[trigger] n.sent(k) == m.sent(k) && n.live(k) == m.live(k) by {}
+        assert(o.phase_spec() is Open ==> n.send_ends(o, false)) by {
+            if m.phase_spec() is Open && o.phase_spec() is Open {
+                assert(m.tx_pns_same(o));
+                assert(n.tx_pns_same(o));
+            }
+        }
         assert(m.acks_later(now));
         assert(n.acks_later(now)) by {
             if n.lc.phase_spec() is Open {

@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_in_datagram, frames_drawn, has_eliciting_initial, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{acked_done, acked_largest, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_eliciting_initial, in_tail, initial_padded, known_path, later, mtu_failed_frames, one_if, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -736,6 +736,19 @@ impl SpecConn {
         self.paths.paths.mtu_failed_spec(q)
     }
 
+    /// Space `k` can number no packet more: its numbers are used up (`pn_end`), or four bytes no longer tell the next one
+    /// from those the peer has not acknowledged (§17.1).
+    #[verifier::opaque]
+    pub open spec fn v_no_pn(&self, k: PacketKind) -> bool {
+        self.v_sent(k).next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(self.v_sent(k).next_pn_spec(), self.v_sent(k).largest_acked_spec(), 4)
+    }
+
+    /// Some space in use, in `o` or by the end of the call (which may open the 1-RTT one, conn/half_rtt.rs), could
+    /// number no packet more in `o`.
+    pub open spec fn v_no_pn_for(&self, o: SpecConn) -> bool {
+        exists|k: PacketKind| (o.v_tx_live(k) || self.v_tx_live(k)) && #[trigger] o.v_no_pn(k)
+    }
+
     /// The clock `now()` reads.
     pub closed spec fn v_now_spec(&self) -> u64 {
         self.now
@@ -1089,6 +1102,16 @@ impl SpecConn {
         }
     }
 
+    /// `self` after `poll_transmit` on the open connection `o`, `sent` if it returned a datagram: open, with packet
+    /// numbers taken only for a datagram, or closed because none is left.
+    pub open spec fn v_send_ends(&self, o: SpecConn, sent: bool) -> bool {
+        if self.v_phase_spec() is Open {
+            sent || self.v_tx_pns_same(o)
+        } else {
+            !sent && self.v_phase_spec() is Closed && self.v_no_pn_for(o)
+        }
+    }
+
     /// How many more bytes `stream_write` accepts on stream `id` (`Streams::send_room_spec`).
     pub closed spec fn v_send_room_spec(&self, id: u64) -> int {
         match self.streams.streams {
@@ -1187,7 +1210,8 @@ impl SpecConn {
         &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
             && crate::api_spec::p10a::fallback_target(self.paths.paths.hist_spec(), self.paths.paths) == Some(self.paths.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
-        // revert to.
+        // revert to; and silently, with no CONNECTION_CLOSE.
+        &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing
         &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
             expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids.entries()))
@@ -1295,6 +1319,11 @@ impl SpecConn {
     /// never returns to).
     pub closed spec fn v_tx_open(&self) -> bool {
         self.live.complete || !(self.hs.hs_done is No)
+    }
+
+    /// The spaces took no packet number since `o`.
+    pub open spec fn v_tx_pns_same(&self, o: SpecConn) -> bool {
+        forall|k: PacketKind| #[trigger] self.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec()
     }
 
     pub closed spec fn v_updates_spec(&self) -> Seq<CidUpdate> {
@@ -1414,6 +1443,8 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
         0 <= i < d.packets.len() ==> o.v_sent((#[trigger] d.packets[i]).kind).next_pn_spec()
             <= d.packets[i].pn
     &&& forall|k: PacketKind| #[trigger] pns_ok(packets_pns(d.packets, k), c.v_sent(k).next_pn_spec())
+    // §13.1: a space's next number moves only by the packets sent, so an ACK for one below it is of a packet we sent.
+    &&& forall|k: PacketKind| pns_built(#[trigger] packets_pns(d.packets, k), o.v_sent(k).next_pn_spec(), c.v_sent(k).next_pn_spec())
     // P5.
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (

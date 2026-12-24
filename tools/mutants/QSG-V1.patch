@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
-index b2d8af377..00fc381c7 100644
+index 93f7680ec..12a54b6c6 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -172,7 +172,7 @@ pub open spec fn v_tls_unconsumed(s: SpecQuicServer, l: Level, k: PacketKind) ->
+@@ -174,7 +174,7 @@ pub open spec fn v_tls_unconsumed(s: SpecQuicServer, l: Level, k: PacketKind) ->
  /// consumed: Handshake keys (`Secrets { Handshake }`) above Initial, 1-RTT keys (`Complete`)
  /// above Initial and Handshake.
  pub open spec fn allowed_qs_key_changes_err(s: SpecQuicServer, ev: Seq<SpecTlsEvent>) -> bool {

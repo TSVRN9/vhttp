@@ -22,7 +22,7 @@ use quic::api::conn::conn_inv;
 use quic::h3s_event::AppEvent;
 use quic::route::{ConnId, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{conn_ended, qs_inv};
+use quictls::api::{conn_ended, qs_inv, qs_reset_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units_g::tail_view::{tail_chain, tail_done};
 #[cfg(verus_keep_ghost)]  // a spec type: erased in a plain build
@@ -207,6 +207,7 @@ pub proof fn lemma_left_kept_moved(a: SpecServer, b: SpecServer)
         let (p, q) = (a.slots[c].q, b.slots[c].q);
         assert(conn_moved(cert_names(a.cfg), p, q));
         lemma_left(p, q);
+        reveal(qs_reset_step);
         reveal(qs_left_kept);
     }
 }
