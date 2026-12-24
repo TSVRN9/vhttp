@@ -182,7 +182,7 @@ proof fn lemma_left_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
 
 // ---- the parameters ----------------------------------------------------------------------------------------------------
 
-proof fn lemma_params_are(ev: Seq<SpecTlsEvent>)
+pub proof fn lemma_params_are(ev: Seq<SpecTlsEvent>)
     ensures
         peer_params(ev) == params_in(ev),
     decreases ev.len(),

@@ -139,7 +139,7 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: i
 
 /// How a life began.
 #[verifier::spinoff_prover]
-proof fn lemma_began(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
+pub proof fn lemma_began(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     requires
         lives_told(h, cfg, ls),
         0 <= j < ls.len(),

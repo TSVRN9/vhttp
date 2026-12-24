@@ -51,6 +51,12 @@ pub mod gens;
 pub mod why_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod open_sent;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod ends_on;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod judged;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

@@ -317,6 +317,7 @@ proof fn lemma_call_known(b: bool, old: SpecQuicServer, new: SpecQuicServer)
             || exists|c: u64| #[trigger] closing_with(new.h3s.conn, true, c),
     ensures
         why_so(b, new),
+        end_kept(old, new),
         new.log == old.log,
         new.tls == old.tls,
 {
@@ -327,12 +328,13 @@ proof fn lemma_call_known(b: bool, old: SpecQuicServer, new: SpecQuicServer)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_timeout_known(b: bool, old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub proof fn lemma_timeout_known(b: bool, old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         why_so(b, old),
         timeout_step(old, now, rand, new, ev),
     ensures
         why_so(b, new),
+        end_kept(old, new),
         new.log == old.log,
         new.tls == old.tls,
 {
@@ -343,12 +345,13 @@ proof fn lemma_timeout_known(b: bool, old: SpecQuicServer, now: u64, rand: Seq<u
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_reset_known(b: bool, old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub proof fn lemma_reset_known(b: bool, old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         why_so(b, old),
         qs_reset_step(old, d, now, new, ev),
     ensures
         why_so(b, new),
+        end_kept(old, new),
         new.log == old.log,
         new.tls == old.tls,
 {
@@ -359,12 +362,13 @@ proof fn lemma_reset_known(b: bool, old: SpecQuicServer, d: Seq<u8>, now: u64, n
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_transmit_known(b: bool, old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+pub proof fn lemma_transmit_known(b: bool, old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         why_so(b, old),
         transmit_step(old, now, new, p, o),
     ensures
         why_so(b, new),
+        end_kept(old, new),
         new.log == old.log,
         new.tls == old.tls,
 {
@@ -387,12 +391,13 @@ pub open spec fn app_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_app_known(b: bool, old: SpecQuicServer, new: SpecQuicServer)
+pub proof fn lemma_app_known(b: bool, old: SpecQuicServer, new: SpecQuicServer)
     requires
         why_so(b, old),
         app_call(old, new),
     ensures
         why_so(b, new),
+        end_kept(old, new),
         new.log == old.log,
         new.tls == old.tls,
 {

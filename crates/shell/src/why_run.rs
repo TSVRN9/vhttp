@@ -27,6 +27,8 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::glue::TlsCall;
 use quictls::pkts_run::{lemma_accept_pkts, lemma_pkts_step};
 use quictls::qsg::sends::lemma_sent_accept;
+use quictls::api_spec::tls_broke::{clean, unbroken};
+use quictls::unbroken::{lemma_clean_sent, lemma_unbroken_accept, lemma_unbroken_step};
 use quictls::why_known::{lemma_accept_known, lemma_close_reasoned, lemma_known_step, one_call, reasoned, why_told};
 
 verus! {
@@ -135,6 +137,7 @@ pub open spec fn led_ok(l: Life, q: SpecQuicServer) -> bool {
     &&& why_told(q)
     &&& close_told(q)
     &&& pkts_told(q)
+    &&& unbroken(q)
     &&& placed(l.acts, q.h3s.conn.rx_log)
 }
 
@@ -164,9 +167,11 @@ proof fn lemma_moved_known(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSe
         conn_moved(names, a, b),
         why_told(a),
         pkts_told(a),
+        unbroken(a),
     ensures
         why_told(b),
         pkts_told(b),
+        unbroken(b),
         first_rx(a.log) ==> first_rx(b.log),
         reasoned(a) ==> reasoned(b),
         rx_between(a.h3s.conn, b.h3s.conn),
@@ -175,6 +180,7 @@ proof fn lemma_moved_known(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSe
         assert(one_call(a, b));
         lemma_known_step(a, b);
         lemma_pkts_step(a, b);
+        lemma_unbroken_step(a, b);
         reveal(log_ext);
         reveal(first_rx);
     }
@@ -249,6 +255,7 @@ proof fn lemma_slot_born(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, m
     let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
     let q = new.slots[c].q;
     lemma_accept_known(d, 0, now, r, tp, q, ev);
+    lemma_unbroken_accept(d, 0, now, r, tp, q, ev);
     lemma_first_born(d, now, r, tp, q, ev);
     lemma_accept_pkts(d, 0, now, r, tp, q, ev);
     quictls::cids::lemma_accept_state(d, 0, now, r, tp, q, ev);
@@ -453,7 +460,7 @@ pub proof fn lemma_led_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
-proof fn lemma_run_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_run_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

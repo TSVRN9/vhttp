@@ -784,6 +784,11 @@ pub open spec fn has_close(ps: Seq<SpecOutPacket>) -> bool {
     exists|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose
 }
 
+/// `ps` has nothing but CONNECTION_CLOSE.
+pub open spec fn only_closes(ps: Seq<SpecOutPacket>) -> bool {
+    forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> #[trigger] ps[m].frames[x] is ConnectionClose
+}
+
 /// Two CONNECTION_CLOSE frames with one code.
 pub open spec fn same_close(f: SpecFrame, g: SpecFrame) -> bool {
     f matches SpecFrame::ConnectionClose { app: a, error_code: x, .. } && g matches SpecFrame::ConnectionClose { app: b, error_code: y, .. } && a == b

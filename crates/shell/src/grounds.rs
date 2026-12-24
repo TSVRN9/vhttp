@@ -14,6 +14,7 @@ use crate::judged::opened_none;
 use crate::lives::*;
 use crate::master::*;
 use crate::numbers::*;
+use crate::open_sent::*;
 use crate::outs::*;
 use crate::shut::*;
 use crate::theorem::*;
@@ -30,6 +31,7 @@ use quic::route::ConnId;
 use quictls::api_spec::qs_acts::got_pkts;
 use quictls::api_spec::qs_link::{pkts_told, rx_pkts};
 use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::api_spec::tls_broke::clean;
 use quictls::why_known::{reasoned, why_told};
 use tls::config::SpecCertChain;
 use tls::flight::SpecTlsEvent;
@@ -46,8 +48,10 @@ pub open spec fn ground(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: 
     &&& opened_none(frames_out(h, a))
     &&& recorded(ps, q.v_conn_spec())
     &&& has_close(ps) ==> reasoned(q)
+    // it was open when `ps` went out, unless that is its close
+    &&& !only_closes(ps) ==> clean(q)
     // a key update that came too early is no act (`kept`)
-    &&& a.len() > 0 ==> !(a[0] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR)
+    &&& forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR)
 }
 
 pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
@@ -104,6 +108,17 @@ proof fn lemma_on_some(fs: Seq<SpecFrame>, id: u64, i: int)
     if i < fs.len() - 1 {
         lemma_on_some(fs.drop_last(), id, i);
     }
+}
+
+/// More acts sent no fewer datagrams.
+proof fn lemma_sents_grow(a: Seq<Act>, n: int)
+    requires
+        0 <= n <= a.len(),
+    ensures
+        sents(a.take(n)).len() <= sents(a).len(),
+{
+    assert(a =~= a.take(n) + a.skip(n));
+    lemma_sents_more(a.take(n), a.skip(n));
 }
 
 /// Up to act `i` the life took in all it did, if it only sent since.
@@ -184,7 +199,14 @@ proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
             reveal(close_told);
             assert(sent_log(q)[sents(a.take(i)).len() as int] == ps);
         }
-        assert(i > 0 ==> !(a[0] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR)) by {
+        assert(!only_closes(ps) ==> clean(q)) by {
+            reveal(clean_since);
+            assert(sent_log(q)[sents(a.take(i)).len() as int] == ps);
+            assert(a.take(i).take(n) =~= a.take(n));
+            lemma_sents_grow(a.take(i), n);
+        }
+        assert forall|m: int| 0 <= m < i implies !(#[trigger] a.take(i)[m] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR) by {
+            assert(a.take(i)[m] == a[m]);
             reveal(told_by);
             reveal(acts_in);
         }
@@ -204,6 +226,27 @@ pub open spec fn just_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
     &&& shut_by(sents(l.acts), q.v_conn_spec())
     &&& opened_none(frames_out(h, l.acts))
     &&& sends_from(l.acts, n)
+    &&& clean_since(q, sents(l.acts.take(n)).len() as int)
+}
+
+/// The life of the slot before the transmit, `m` after it.
+#[verifier::spinoff_prover]
+proof fn lemma_life_clean(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, m: Life)
+    requires
+        sent_ok(old, c, now, new),
+        all_led(old, w),
+        logs_ok(old, w),
+        w.who.contains_key(c),
+        w.ls[w.who[c]].acts.is_prefix_of(m.acts),
+    ensures
+        clean_since(new.slots[c].q, sents(m.acts.take(w.ls[w.who[c]].acts.len() as int)).len() as int),
+{
+    let l = w.ls[w.who[c]];
+    assert(led_ok(l, old.slots[c].q)) by {
+        reveal(all_led);
+    }
+    lemma_transmit_clean(old, c, now, new);
+    assert(m.acts.take(l.acts.len() as int) =~= l.acts);
 }
 
 /// The life of the slot a transmit served; the others stay.
@@ -212,6 +255,8 @@ proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     requires
         u is Transmit,
         step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+        all_led(old, r.0),
+        logs_ok(old, r.0),
         all_led(new, led_next(old, u, new, p, r).0),
         lives_shut(new, led_next(old, u, new, p, r).0),
     ensures
@@ -248,6 +293,9 @@ proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     assert(shut_by(sents(m.acts), q.v_conn_spec())) by {
         reveal(lives_shut);
     }
+    assert(sent_ok(old, c, u->Transmit_now, new));
+    assert(life_grows(r.0.ls[i], m));
+    lemma_life_clean(old, c, u->Transmit_now, new, r.0, m);
     reveal(just_sent);
     i
 }
@@ -274,6 +322,8 @@ proof fn lemma_transmit_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
     requires
         u is Transmit,
         step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
+        all_led(old, r.0),
+        logs_ok(old, r.0),
         all_led(new, led_next(old, u, new, p, r).0),
         lives_shut(new, led_next(old, u, new, p, r).0),
         lives_grounded(h, cfg.chains, r.0.ls),
@@ -354,6 +404,8 @@ pub proof fn lemma_grounds_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         lemma_step_of(h, cfg, run, units, i);
         let (p, r) = (place_of(run, units, i), led_of(run, units, i));
         if units[i] is Transmit {
+            lemma_led_known(h, cfg, run, units, i);
+            lemma_run_led(h, cfg, run, units, i);
             lemma_led_known(h, cfg, run, units, k);
             lemma_shut_upto(h, cfg, run, units, k);
             lemma_transmit_ground(h, cfg, run[i], units[i], run[k], p, r);

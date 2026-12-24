@@ -230,7 +230,7 @@ pub proof fn lemma_pkts_step(old: SpecQuicServer, new: SpecQuicServer)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_other_pkts(old: SpecQuicServer, new: SpecQuicServer)
+pub proof fn lemma_other_pkts(old: SpecQuicServer, new: SpecQuicServer)
     requires
         ({
             ||| exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev)

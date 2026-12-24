@@ -629,4 +629,25 @@ pub open spec fn closes_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_closes(h, cfg, l, l.acts.take(n), ps))
 }
 
+/// D2, as far as the server's lives are proved to keep it: by the acts `a` the connection must end, for a packet refused, or for what TLS
+/// or the client's transport parameters are. What it leaves open of `must_close`: the frames that break a rule (row mm-end-frames), and
+/// HTTP/3's errors (row mm-end-h3).
+pub open spec fn must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    let (_, ev, stop) = tls(h, cfg, l, a);
+    ||| exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused
+    ||| stop is Some
+    ||| left_behind(h, cfg, l, a)
+    ||| peer_params(ev) matches Some(b) && match rfc_transport_params(b, true) {
+        Err(_) => true,
+        Ok(t) => t.initial_source_connection_id != Some(first_scid(a)),
+    }
+}
+
+/// From then on every datagram of the life has only its CONNECTION_CLOSE: the violation is not passed over. `sent_allowed` asks it of each
+/// (`ending`); that the close does go out is `Duty::Close`.
+pub open spec fn errors_end(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (must_end(h, cfg, l, l.acts.take(n))
+        ==> only_closes(ps)))
+}
+
 } // verus!
