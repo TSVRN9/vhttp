@@ -98,6 +98,24 @@ pub proof fn lemma_poll_forgets_ack_rejects(old: SpecConn, new: SpecConn, now: u
     }
 }
 
+/// A poll that sends nothing leaves a NEW_CONNECTION_ID or a RETIRE_CONNECTION_ID waiting though a 1-RTT packet fits
+/// (RFC 9000 §19.15: a retirement asked for MUST be sent): refused.
+pub proof fn lemma_poll_keeps_cid_frame_rejects(old: SpecConn, new: SpecConn, now: u64)
+    requires
+        new.v_phase_spec() is Open,
+        new.live.complete,
+        new.v_stream_fits(),
+        new.cids.local_cids.pending_spec().len() > 0 || new.cids.peer_cids.retires_owed() > 0,
+    ensures
+        !conn_step_poll_transmit(old, new, now, None),
+{
+    if conn_step_poll_transmit(old, new, now, None) {
+        super::unfold::lemma_unfold_v_streams_out(new);
+        super::unfold::lemma_unfold_v_owed_clear(new);
+        reveal(crate::cid::cids_clear);
+    }
+}
+
 /// A packet of nothing but an ACK, though no ack-eliciting packet came since the last one (RFC 9000 §13.2.1): refused.
 pub proof fn lemma_poll_lone_ack_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int)
     requires
