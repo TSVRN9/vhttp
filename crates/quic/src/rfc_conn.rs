@@ -215,6 +215,7 @@ pub open spec fn cids_tied(p: Ends, a: Seq<SpecFrame>, s: Seq<SpecFrame>, q: RxQ
     &&& q.cid_limit == p.us.active_connection_id_limit
     &&& peer_tied(p.cs, q.cid_limit, a, q.peer_cids)
     &&& local_tied(p.us.initial_source_connection_id, s, q.local_cids)
+    &&& rets_tied(s, q.peer_cids)
 }
 
 /// They stand over a step that receives and sends no connection ID frame.
@@ -230,6 +231,7 @@ proof fn lemma_cids_kept(p: Ends, a: Seq<SpecFrame>, s: Seq<SpecFrame>, old: Spe
 {
     lemma_peer_kept(p.cs, rxq_of(old).cid_limit, a, old.cids.peer_cids, new.cids.peer_cids);
     lemma_local_kept(p.us.initial_source_connection_id, s, old.cids.local_cids, new.cids.local_cids);
+    lemma_rets_held(s, old.cids.peer_cids, new.cids.peer_cids);
 }
 
 /// The records of a new connection.
@@ -270,6 +272,7 @@ proof fn lemma_cids_fresh(v: SpecConn)
 {
     assert(frames_of(rx_of(v.rx_log)) =~= Seq::<SpecFrame>::empty());
     lemma_peer_new(ends_of(v).cs, rxq_of(v).cid_limit, v.cids.peer_cids);
+    lemma_rets_new(log_frames(v.out_log), v.cids.peer_cids);
     lemma_local_new(ends_of(v).us.initial_source_connection_id, v.cids.local_cids);
 }
 
@@ -400,10 +403,12 @@ pub proof fn lemma_frame_ran(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q
     }
     if x.f is NewConnectionId {
         lemma_new_cid_ran(p.cs, q.cid_limit, a, q.peer_cids, x.f, q2.peer_cids);
+        lemma_rets_ran(s, q.peer_cids, q.cid_limit, x.f->NewConnectionId_seq, x.f->retire_prior_to, x.f->NewConnectionId_cid, x.f->reset_token, q2.peer_cids);
     } else {
         lemma_peer_other(p.cs, q.cid_limit, a, q.peer_cids, x.f);
         if x.f is PathResponse {
             lemma_peer_kept(p.cs, q.cid_limit, a.push(x.f), q.peer_cids, q2.peer_cids);
+            lemma_rets_held(s, q.peer_cids, q2.peer_cids);
         }
     }
     if let SpecFrame::RetireConnectionId(seq) = x.f {
@@ -552,6 +557,7 @@ proof fn lemma_packets_ran(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v:
                 reveal(q_tied);
                 let q2 = rxq_of(v2);
                 lemma_peer_kept(p.cs, q.cid_limit, frames_of(rx_of(l + add)), q.peer_cids, q2.peer_cids);
+                lemma_rets_held(log_frames(log), q.peer_cids, q2.peer_cids);
                 lemma_local_kept(p.us.initial_source_connection_id, log_frames(log), q.local_cids, q2.local_cids);
                 assert forall|k: PacketKind| q2.opens(k) implies crypto_tied(rx_of(l + add), k, #[trigger] q2.crx(k)) by {
                     assert(crypto_tied(rx_of(l + add), k, q.crx(k)));
@@ -1693,6 +1699,8 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
     if new.v_phase_spec() is Open {
         reveal(q_tied);
         let (p, log, g) = (ends_of(old), old.out_log, frames_of(rx_of(old.rx_log)));
+        unfold::lemma_unfold_v_phase_spec(new);
+        lemma_rets_none(old.cids.peer_cids, new.cids.peer_cids);
         lemma_cids_kept(p, g, log_frames(log), old, new);
         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
         lemma_rxq_pns(old);
@@ -1762,6 +1770,8 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
             assert(log_pns(l1, k) == log_pns(l0, k) + packets_pns(d.packets, k));
         }
         lemma_peer_kept(p.cs, rxq_of(old).cid_limit, frames_of(rx_of(old.rx_log)), old.cids.peer_cids, new.cids.peer_cids);
+        unfold::lemma_unfold_v_phase_spec(new);
+        lemma_rets_sent(log_frames(l0), old.cids.peer_cids, sent_frames(d.packets), new.cids.peer_cids);
         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
         lemma_local_sent(p.us.initial_source_connection_id, log_frames(l0), old.cids.local_cids, sent_frames(d.packets), new.cids.local_cids);
         assert(log_frames(l1) == log_frames(l0) + sent_frames(d.packets));

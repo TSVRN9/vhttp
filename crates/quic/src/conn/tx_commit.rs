@@ -80,6 +80,7 @@ impl Connection {
             old(self).wf(),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec(),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -263,6 +264,7 @@ impl Connection {
             // RFC 9001 §4.9.
             dgram_crypto(d@, old(self).tls_out@),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1443,6 +1445,7 @@ impl Connection {
             ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
             !ack_only ==> !only_acks(p@),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).pend == old(self).pend,
@@ -1651,6 +1654,10 @@ impl Connection {
             final(self).tx_timers(*old(self), now),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             ids_added(k, old(self).local_cids.sent_spec(), match r { Some((p, _, _)) => Some(p@), None => None }, final(self).local_cids.sent_spec()),
+            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), Seq::empty(), final(self).peer_cids.retire_pending_spec(), match r {
+                Some((p, _, _)) => p@.frames,
+                None => Seq::empty(),
+            }),
             r is None && final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
                 now,
                 old(self).local_tp.ack_delay_exponent,

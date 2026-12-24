@@ -11,7 +11,7 @@ use crate::cid::{LocalCids, PeerCids, PEER_CID_CAP};
 #[allow(unused_imports)]
 use crate::codes::{CONNECTION_ID_LIMIT_ERROR, PROTOCOL_VIOLATION};
 #[cfg(verus_keep_ghost)]
-use crate::conn::{ids_of, new_cid_moves, new_cid_stop, peer_ids_same, retire_stop};
+use crate::conn::{ids_of, new_cid_moves, new_cid_stop, peer_ids_held, peer_ids_same, retire_due, retire_stop, rets_kept, rets_out, rets_sent};
 #[allow(unused_imports)]
 use crate::frame::SpecFrame;
 
@@ -349,6 +349,126 @@ pub proof fn lemma_peer_other(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pee
     let m = q.received_cids();
     assert forall|s: u64| #[trigger] m.dom().contains(s) implies gave(cs, g2, s, m[s].0, tok_view(m[s].1)) by {
         lemma_gave_more(cs, g, f, s, m[s].0, tok_view(m[s].1));
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+//# An endpoint that receives a NEW_CONNECTION_ID frame with a sequence
+//# number smaller than the Retire Prior To field of a previously
+//# received NEW_CONNECTION_ID frame MUST send a corresponding
+//# RETIRE_CONNECTION_ID frame that retires the newly received connection
+//# ID, unless it has already done so for that sequence number.
+/// Each connection ID the client told us to retire, by the largest Retire Prior To received, has had its RETIRE_CONNECTION_ID in a datagram
+/// sent (`s` are the frames of those) or is owed one, which goes as soon as a 1-RTT packet has room (`cids_clear`).
+#[verifier::opaque]
+pub open spec fn rets_tied(s: Seq<SpecFrame>, q: PeerCids) -> bool {
+    forall|x: u64| x < q.largest_rpt_spec() ==> #[trigger] retire_due(q.retire_pending_spec(), s, x)
+}
+
+/// No NEW_CONNECTION_ID received, none owed.
+pub proof fn lemma_rets_new(s: Seq<SpecFrame>, q: PeerCids)
+    requires
+        q.largest_rpt_spec() == 0,
+    ensures
+        rets_tied(s, q),
+{
+    reveal(rets_tied);
+}
+
+/// A step that neither receives a NEW_CONNECTION_ID nor sends.
+pub proof fn lemma_rets_held(s: Seq<SpecFrame>, q: PeerCids, q2: PeerCids)
+    requires
+        rets_tied(s, q),
+        peer_ids_held(q, q2),
+    ensures
+        rets_tied(s, q2),
+{
+    reveal(rets_tied);
+    assert forall|x: u64| x < q2.largest_rpt_spec() implies #[trigger] retire_due(q2.retire_pending_spec(), s, x) by {
+        assert(retire_due(q.retire_pending_spec(), s, x));
+    }
+}
+
+/// A NEW_CONNECTION_ID taken: each sequence number its Retire Prior To passes is owed.
+pub proof fn lemma_rets_ran(s: Seq<SpecFrame>, q: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, q2: PeerCids)
+    requires
+        rets_tied(s, q),
+        new_cid_moves(q, limit, seq, rpt, cid, token, q2),
+    ensures
+        rets_tied(s, q2),
+{
+    reveal(rets_tied);
+    let (p, r) = (q.retire_pending_spec(), q.largest_rpt_spec());
+    let p2 = q2.retire_pending_spec();
+    assert forall|x: u64| x < q2.largest_rpt_spec() implies #[trigger] retire_due(p2, s, x) by {
+        if x < r {
+            assert(retire_due(p, s, x));
+            if p.contains(x) {
+                let i = choose|i: int| 0 <= i < p.len() && p[i] == x;
+                assert(p2[i] == x);
+            }
+        } else {
+            assert(p2[p.len() + (x - r)] == x);
+        }
+    }
+}
+
+/// With no frame sent, none left those owed.
+pub proof fn lemma_rets_none(q: PeerCids, q2: PeerCids)
+    requires
+        rets_sent(q, q2, None),
+    ensures
+        rets_kept(q, q2),
+{
+    reveal(rets_out);
+    let e = Seq::<SpecFrame>::empty();
+    assert forall|x: u64| #[trigger] q.retire_pending_spec().contains(x) implies q2.retire_pending_spec().contains(x) by {
+        assert(retire_due(q.retire_pending_spec(), e, x));
+        assert(retire_due(q2.retire_pending_spec(), e, x));
+    }
+}
+
+/// The frames `f` sent after `s`: what left those owed is among them.
+pub proof fn lemma_rets_sent(s: Seq<SpecFrame>, q: PeerCids, f: Seq<SpecFrame>, q2: PeerCids)
+    requires
+        rets_tied(s, q),
+        q2.largest_rpt_spec() == q.largest_rpt_spec(),
+        rets_out(q.retire_pending_spec(), Seq::empty(), q2.retire_pending_spec(), f),
+    ensures
+        rets_tied(s + f, q2),
+{
+    reveal(rets_tied);
+    reveal(rets_out);
+    let (p, p2) = (q.retire_pending_spec(), q2.retire_pending_spec());
+    assert forall|x: u64| x < q2.largest_rpt_spec() implies #[trigger] retire_due(p2, s + f, x) by {
+        let r = SpecFrame::RetireConnectionId(x);
+        assert(retire_due(p, s, x));
+        if s.contains(r) {
+            let i = choose|i: int| 0 <= i < s.len() && s[i] == r;
+            assert((s + f)[i] == r);
+        } else {
+            assert(retire_due(p, Seq::empty(), x));
+            assert(retire_due(p2, f, x));
+            if f.contains(r) {
+                let i = choose|i: int| 0 <= i < f.len() && f[i] == r;
+                assert((s + f)[s.len() + i] == r);
+            }
+        }
+    }
+}
+
+/// A server that forgets one: told to retire `x`, it neither sent the frame nor owes it.
+pub proof fn lemma_ret_forgotten_rejects(s: Seq<SpecFrame>, q: PeerCids, x: u64)
+    requires
+        x < q.largest_rpt_spec(),
+        !q.retire_pending_spec().contains(x),
+        !s.contains(SpecFrame::RetireConnectionId(x)),
+    ensures
+        !rets_tied(s, q),
+{
+    reveal(rets_tied);
+    if rets_tied(s, q) {
+        assert(retire_due(q.retire_pending_spec(), s, x));
     }
 }
 

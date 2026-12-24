@@ -521,7 +521,7 @@ impl Connection {
             final(self).crx_i == old(self).crx_i && final(self).crx_h == old(self).crx_h && final(self).crx_1 == old(self).crx_1,
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             local_adds(old(self).local_cids, final(self).local_cids),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); }
@@ -1606,7 +1606,7 @@ impl Connection {
             if final(self).complete && !old(self).complete { ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h) } else { final(self).rs == old(self).rs },
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_op(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -1703,7 +1703,7 @@ impl Connection {
             Connection::pns_kept(*final(self), *old(self)),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
@@ -1778,7 +1778,7 @@ impl Connection {
             ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }

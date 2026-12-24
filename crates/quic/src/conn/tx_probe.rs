@@ -372,6 +372,7 @@ impl Connection {
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + ids_of(frames_view(r.0@)),
+            rets_out(old(self).peer_cids.retire_pending_spec(), Seq::empty(), final(self).peer_cids.retire_pending_spec(), frames_view(r.0@)),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             pend_of(final(self).pend@, k) == frame_pieces(frames_view(r.0@)),
             r.0@.len() == r.1 ==> frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
@@ -414,10 +415,13 @@ impl Connection {
             lemma_in_tail_none(self.polled@, sf1, n as int);
             lemma_ids_none(sf1);
             assert(self.local_cids.sent_spec() + ids_of(sf1) =~= self.local_cids.sent_spec());
+            lemma_rets_more(old(self).peer_cids.retire_pending_spec(), Seq::empty(), self.peer_cids.retire_pending_spec(), sf1);
         }
         if may_elicit {
+            let ghost p1 = self.peer_cids.retire_pending_spec();
             self.collect_others_b(k, left, &mut fs, Ghost(room as nat), Tracked(bud));
             proof {
+                lemma_rets_trans(old(self).peer_cids.retire_pending_spec(), Seq::empty(), p1, sf1, self.peer_cids.retire_pending_spec(), frames_view(fs@));
                 lemma_ids_out_from(old(self).local_cids.sent_spec(), sf1, self.local_cids.sent_spec(), frames_view(fs@));
                 lemma_tracks_from_empty(sf1, frames_view(fs@), pend_of(self.pend@, k));
                 lemma_ack_ok_extends(sf1, frames_view(fs@), old(self).recv(k), k, room as nat);

@@ -630,7 +630,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {
@@ -2145,7 +2145,7 @@ impl Connection {
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             // §8.2.1: the active path in use, validated at a smaller size, is being probed at 1200 bytes.
             path == old(self).paths.active_spec() && old(self).paths.mtu_due(path) && old(self).chal_used < 2
                 ==> final(self).paths.path(path).owed,
@@ -2208,7 +2208,7 @@ impl Connection {
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         // The peer is sending from here: probe again, at most one a 3·PTO (§14.2 allows it).
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -2314,7 +2314,7 @@ impl Connection {
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         // §9.5: no fresh CID for a second destination.
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -3328,6 +3328,14 @@ impl Connection {
         }
         self.pend = Ghost(np);
         proof {
+            // One lost is owed again, behind those owed.
+            assert(super::rets_kept(old(self).peer_cids, self.peer_cids)) by {
+                let (a, b) = (old(self).peer_cids.retire_pending_spec(), self.peer_cids.retire_pending_spec());
+                assert forall|s: u64| #[trigger] a.contains(s) implies b.contains(s) by {
+                    let i = choose|i: int| 0 <= i < a.len() && a[i] == s;
+                    assert(b[i] == s);
+                }
+            }
             Connection::lemma_lost_other_wf(*old(self), *self, k, frame_of_desc(*d));
             assert(Connection::rec_kept(*old(self), *self)) by {
                 reveal(Connection::rec_kept);

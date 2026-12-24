@@ -440,7 +440,7 @@ pub open spec fn conn_poll_step(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_ids_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec()
     &&& new.cids.issued_g.len() > 0 && new.cids.issued_g[0] == old.cids.issued_g[0]
-    &&& peer_ids_same(old.cids.peer_cids, new.cids.peer_cids)
+    &&& peer_ids_held(old.cids.peer_cids, new.cids.peer_cids)
 }
 
 /// Both records of connection IDs are well formed, and `issued_g` is ours.
@@ -451,7 +451,7 @@ pub open spec fn conn_cids_ok(v: SpecConn) -> bool {
     &&& v.cids.issued_g.len() > 0
 }
 
-/// `poll_transmit`'s: the NEW_CONNECTION_IDs sent grow by the datagram's.
+/// `poll_transmit`'s: the NEW_CONNECTION_IDs sent grow by the datagram's, and of the RETIRE_CONNECTION_IDs owed none leaves but in it.
 pub open spec fn conn_ids_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec() + match r {
         Some(d) => ids_of(sent_frames(d.packets)),
@@ -459,6 +459,36 @@ pub open spec fn conn_ids_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDa
     }
     &&& new.cids.issued_g == old.cids.issued_g
     &&& peer_ids_same(old.cids.peer_cids, new.cids.peer_cids)
+    &&& new.lc.lc.phase_spec() is Open ==> rets_sent(old.cids.peer_cids, new.cids.peer_cids, r)
+}
+
+/// We owe the client a RETIRE_CONNECTION_ID for `s`, one of `p`, or it is among the frames `f` (RFC 9000 §19.15).
+pub open spec fn retire_due(p: Seq<u64>, f: Seq<SpecFrame>, s: u64) -> bool {
+    p.contains(s) || f.contains(SpecFrame::RetireConnectionId(s))
+}
+
+/// Those owed went from `p0` to `p1` and the frames from `f0` to `f1`: one owed is owed still, or in a frame.
+#[verifier::opaque]
+pub open spec fn rets_out(p0: Seq<u64>, f0: Seq<SpecFrame>, p1: Seq<u64>, f1: Seq<SpecFrame>) -> bool {
+    forall|s: u64| #[trigger] retire_due(p0, f0, s) ==> retire_due(p1, f1, s)
+}
+
+/// `rets_out` of a poll that returns `r`.
+pub open spec fn rets_sent(o: PeerCids, c: PeerCids, r: Option<SpecOutDatagram>) -> bool {
+    rets_out(o.retire_pending_spec(), Seq::empty(), c.retire_pending_spec(), match r {
+        Some(d) => sent_frames(d.packets),
+        None => Seq::empty(),
+    })
+}
+
+/// Each RETIRE_CONNECTION_ID owed for an ID the client told us to retire is owed still.
+pub open spec fn rets_kept(o: PeerCids, c: PeerCids) -> bool {
+    forall|s: u64| #[trigger] o.retire_pending_spec().contains(s) ==> c.retire_pending_spec().contains(s)
+}
+
+/// `peer_ids_same` of a step that sends nothing.
+pub open spec fn peer_ids_held(o: PeerCids, c: PeerCids) -> bool {
+    peer_ids_same(o, c) && rets_kept(o, c)
 }
 
 pub open spec fn peer_ids_same(o: PeerCids, c: PeerCids) -> bool {

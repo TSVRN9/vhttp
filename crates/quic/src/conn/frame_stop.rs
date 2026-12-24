@@ -203,7 +203,7 @@ pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: 
 
 /// Which of the client's connection IDs are in use may change, nothing it gave does.
 pub open spec fn peer_uses(p: PeerCids, p2: PeerCids) -> bool {
-    p2.wf() && peer_ids_same(p, p2)
+    p2.wf() && peer_ids_held(p, p2)
 }
 
 /// Our connection IDs retired and issued; none sent.

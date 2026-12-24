@@ -974,6 +974,7 @@ impl Connection {
             d@.packets.len() <= 3,
             old(bud).n() >= 3 * c_tx_com(),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             final(self).wf(),
             final(self).settled(),
             Connection::pass_kept(*old(self), *final(self), now),

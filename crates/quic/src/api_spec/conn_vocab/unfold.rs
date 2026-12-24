@@ -1997,7 +1997,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
     ensures
         v_transmit_ok(o, c, d) == ({
             &&& out_datagram_len(d) <= MAX_DATAGRAM
-            &&& d.packets.len() <= 3
+            &&& 1 <= d.packets.len() <= 3
             &&& forall|i: int|
                 0 <= i < d.packets.len() ==> out_packet_wf(
                     #[trigger] d.packets[i],
