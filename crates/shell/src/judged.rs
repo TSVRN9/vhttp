@@ -30,7 +30,7 @@ verus! {
 // ---- limits and what was used of them ----
 
 /// The largest limits that the frames sent give.
-proof fn lemma_given(s: Seq<Fr>, id: u64, two_way: bool, m: u64)
+pub proof fn lemma_given(s: Seq<Fr>, id: u64, two_way: bool, m: u64)
     ensures
         max_data(s, m) == max_data_after(m, bare(s)),
         max_stream_data(s, id, m) == max_stream_data_after(id, m as nat, bare(s)),
@@ -45,7 +45,7 @@ proof fn lemma_given(s: Seq<Fr>, id: u64, two_way: bool, m: u64)
 
 /// What a stream's record says of it: no more than its frames reach, all of it while no frame has the final size; and a frame has the size
 /// that the record does.
-proof fn lemma_got(g: Seq<Fr>, id: u64)
+pub proof fn lemma_got(g: Seq<Fr>, id: u64)
     ensures
         got(bare(g), id).0 <= high(g, id),
         got(bare(g), id).1 is None ==> got(bare(g), id).0 == high(g, id),
@@ -171,7 +171,7 @@ proof fn lemma_ack_judged(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, 
 // ---- connection IDs ----
 
 /// Each ID in the record is a frame's.
-proof fn lemma_ids_from(s: Seq<Fr>)
+pub proof fn lemma_ids_from(s: Seq<Fr>)
     ensures
         forall|j: int| 0 <= j < ids_of(bare(s)).len() ==> exists|i: int| 0 <= i < s.len() && ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId {
             seq,

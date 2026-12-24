@@ -57,6 +57,9 @@ pub mod open_sent;
 pub mod ends_on;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod frame_ends;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod judged;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

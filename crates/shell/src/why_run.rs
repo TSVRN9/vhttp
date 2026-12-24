@@ -47,7 +47,7 @@ pub open spec fn placed(a: Seq<Act>, rx: Seq<RxPkt>) -> bool {
 }
 
 /// More acts took in no fewer packets, and sent no fewer datagrams.
-proof fn lemma_counts(a: Seq<Act>, n: int)
+pub proof fn lemma_counts(a: Seq<Act>, n: int)
     requires
         0 <= n <= a.len(),
     ensures

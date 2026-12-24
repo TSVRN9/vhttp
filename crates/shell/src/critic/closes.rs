@@ -148,29 +148,107 @@ pub proof fn lemma_quiet_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 
 // ---- D2 ----
 
-/// A violation that must end the connection is one of `must_close`.
+/// A frame that must end the connection breaks a rule.
 #[verifier::spinoff_prover]
-proof fn lemma_end_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: int) -> (c: u64)
     requires
-        must_end(h, cfg, l, a),
+        act_ends(h, cfg, a, n),
     ensures
-        must_close(h, cfg, l, a),
+        act_broken(h, cfg, a, n, c),
 {
+    hide(frame_ends);
+    let (q, all) = (a.take(n), frames_in(h, a.take(n + 1)));
+    let i = choose|i: int| frames_in(h, q).len() <= i < all.len() && frame_ends(cfg, first_scid(a).len() == 0, all.take(i), frames_out(h, q), #[trigger] all[i]);
+    let no_id = first_scid(a).len() == 0;
+    lemma_ends_broken(cfg, no_id, all.take(i), frames_out(h, q), all[i])
+}
+
+proof fn lemma_ends_broken(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr) -> (c: u64)
+    requires
+        frame_ends(cfg, no_id, g, s, x),
+    ensures
+        frame_broken(cfg, no_id, g, s, x, c),
+{
+    choose|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) && !may_pass(g, x, c)
+}
+
+/// What must end the connection has a code to end it with.
+#[verifier::spinoff_prover]
+pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (r: (bool, u64))
+    requires
+        must_close(h, cfg, l, a),
+    ensures
+        broken(h, cfg, l, a, r.0, r.1),
+{
+    hide(act_broken);
+    hide(act_ends);
     let (_, ev, stop) = tls(h, cfg, l, a);
-    let c = if let Some(c) = stop {
-        c
+    if !must_end(h, cfg, l, a) {
+        (true, choose|c: u64| #[trigger] broken(h, cfg, l, a, true, c))
+    } else if let Some(c) = stop {
+        (false, c)
     } else if exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused {
         let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused;
-        a[i]->Refused_code
+        (false, a[i]->Refused_code)
+    } else if exists|n: int| #[trigger] act_ends(h, cfg, a, n) {
+        let n = choose|n: int| #[trigger] act_ends(h, cfg, a, n);
+        let c = lemma_act_ends(h, cfg, a, n);
+        assert(act_broken(h, cfg, a, n, c));
+        (false, c)
     } else if left_behind(h, cfg, l, a) {
-        PROTOCOL_VIOLATION
+        (false, PROTOCOL_VIOLATION)
     } else {
         match quic::tp::rfc_transport_params(peer_params(ev)->0, true) {
-            Err(e) => e,
-            Ok(_) => TRANSPORT_PARAMETER_ERROR,
+            Err(e) => (false, e),
+            Ok(_) => (false, TRANSPORT_PARAMETER_ERROR),
         }
-    };
-    assert(broken(h, cfg, l, a, false, c));
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
+//# Generating these errors is not mandatory, because
+//# requiring that an endpoint generate these errors also means that the
+//# endpoint needs to maintain the final size state for closed streams,
+//# which could mean a significant state commitment.
+/// MM-133 (fixed): a STREAM frame `x` that goes against a final size, or a STOP_SENDING for a stream of ours that nothing went out on, does
+/// not have to end the connection: a life that goes on after it is no longer refused for it.
+pub proof fn lemma_should_passes(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr)
+    requires
+        ({
+            ||| x.f matches SpecFrame::Stream { stream_id, offset, data, .. } && {
+                &&& stream_id % 2 == 0 && !past_streams(cfg, s, stream_id)
+                &&& exists|n: nat| #[trigger] final_size(g, stream_id, n) && offset + data.len() > n
+            }
+            ||| x.f matches SpecFrame::StopSending { stream_id, .. } && stream_id % 4 == 3 && never_opened(s, stream_id)
+        }),
+    ensures
+        !frame_ends(cfg, no_id, g, s, x),
+        x.f is Stream ==> frame_broken(cfg, no_id, g, s, x, FINAL_SIZE_ERROR),
+        x.f is StopSending ==> frame_broken(cfg, no_id, g, s, x, STREAM_STATE_ERROR),
+{
+    assert forall|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) implies may_pass(g, x, c) by {
+        if let SpecFrame::Stream { stream_id, offset, data, .. } = x.f {
+            let n = choose|n: nat| #[trigger] final_size(g, stream_id, n) && offset + data.len() > n;
+            assert(final_size(g, stream_of(x.f)->0, n));
+            assert(c == FINAL_SIZE_ERROR || c == FLOW_CONTROL_ERROR);
+        } else {
+            assert(c == STREAM_STATE_ERROR);
+        }
+    }
+}
+
+/// The MUSTs still end it: here data past the credit of a stream whose client kept to its final sizes (RFC 9000 §4.1).
+pub proof fn lemma_credit_ends(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr)
+    requires
+        x.f matches SpecFrame::Stream { stream_id, offset, data, .. } && {
+            &&& stream_id % 4 == 0 && offset + data.len() > max_stream_data(s, stream_id, cfg.params@.initial_max_stream_data_bidi_remote)
+            &&& forall|n: nat| !#[trigger] final_size(g, stream_id, n)
+        },
+        sizes_kept(g),
+    ensures
+        frame_ends(cfg, no_id, g, s, x),
+{
+    assert(frame_broken(cfg, no_id, g, s, x, FLOW_CONTROL_ERROR));
 }
 
 #[verifier::spinoff_prover]
@@ -192,7 +270,6 @@ proof fn lemma_dgram_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
         only_closes(ps),
 {
     hide(sent_allowed);
-    lemma_end_must(h, cfg, l, a);
     lemma_ending_shuts(h, cfg, l, a, at, ps, gens);
 }
 
@@ -217,12 +294,12 @@ pub proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
-/// Once it refused a packet, or TLS failed, a life that sends anything but a close is refused.
+/// Once it refused a packet, took in a frame that must end it, or TLS failed, a life that sends anything but a close is refused.
 pub proof fn lemma_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, i: int, n: int, m: int, x: int)
     requires
         0 <= k < ls.len(),
         0 <= n < ls[k].acts.len(),
-        0 <= i < n && ls[k].acts[i] is Refused || tls(h, cfg, ls[k], ls[k].acts.take(n)).2 is Some,
+        0 <= i < n && ls[k].acts[i] is Refused || act_ends(h, cfg, ls[k].acts.take(n), i) || tls(h, cfg, ls[k], ls[k].acts.take(n)).2 is Some,
         ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && !(ps[m].frames[x] is ConnectionClose),
     ensures
         !accounts_proved(h, cfg, ls),

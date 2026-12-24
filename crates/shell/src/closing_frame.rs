@@ -29,7 +29,7 @@ pub open spec fn took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> bool {
 }
 
 /// One more act.
-proof fn lemma_took_last(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
+pub proof fn lemma_took_last(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
     requires
         took(h, a, rx),
         a.len() > 0,
@@ -51,7 +51,7 @@ proof fn lemma_took_last(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
 }
 
 /// The frames are alike too.
-proof fn lemma_took_alike(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
+pub proof fn lemma_took_alike(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
     requires
         took(h, a, rx),
     ensures
@@ -375,7 +375,7 @@ proof fn lemma_frame_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
 
 /// `a` had sent `out` when it took in its last packet, act `n`.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_then(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, log: Seq<SpecOutDatagram>, n: int, out: Seq<SpecOutDatagram>)
+pub proof fn lemma_sent_then(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, log: Seq<SpecOutDatagram>, n: int, out: Seq<SpecOutDatagram>)
     requires
         placed(a, rx),
         0 <= n < a.len(),

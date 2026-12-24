@@ -8,7 +8,7 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
 | **B5** no packet under discarded keys | proved over the lives, but for one kind of close (below) | quictls `in_use`, `sealed_in_use` in `tx_sealed`; shell `keys_in_use` in `master::dgrams_sealed` |
 | **B4** we update our keys only when `gen_ok` allows it | proved over the lives, but for the acknowledgement, closes and ill-shaped datagrams (below) | quictls `updates.rs`; shell `gens.rs`, `gens_led` in `master::sealed_ok` |
 | **D1** a transport close has a code the RFC gives | proved over the lives, but for five kinds named in `close_known` (rows mm-close-app, -aead, -early, -ids, -milder) | quictls `why_known.rs`; shell `judged.rs`, `tls_judged.rs`, `closing_frame.rs`, `why_run.rs`, `grounds.rs`, `reasons.rs`; `closes_known` in `master::accounts_proved` |
-| **D2** after a violation only the close | proved over the lives for refused packets, TLS and the transport parameters; frames and HTTP/3 left (rows mm-end-frames, mm-end-h3) | quictls `clean`, `unbroken` (`unbroken.rs`); shell `open_sent.rs`, `grounds.rs`, `ends_on.rs`; `errors_end` in `master::accounts_proved` |
+| **D2** after a violation only the close | proved over the lives for everything but HTTP/3's and QPACK's errors (row mm-end-h3) | quictls `clean`, `unbroken` (`unbroken.rs`); shell `open_sent.rs`, `grounds.rs`, `frame_ends.rs`, `ends_on.rs`; `errors_end` in `master::accounts_proved` |
 | **E6** | open | |
 
 ## Decisions
@@ -30,6 +30,8 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
   datagram that carries the close (`lemma_close_reasoned`) and every call keeps it.
 - **D2 is what an open connection's record cannot show** (`unbroken`), not what each step does. It is read off the glue's invariant at every view (TLS not failed, its readers empty, nothing arrived past them, the
   parameters parsed and naming the client's ID), so a call keeps it for free. In the shell a datagram with any other frame than a close went from a connection open when its unit began (`clean_since`).
+- **MM-133: what ends a connection is less than what it may end with.** `broken` gives the codes; `must_end` leaves out the SHOULDs and what the datagrams do not show (`may_pass`). Our server does go on after a
+  changed final size on a stream it has forgotten, and after a STOP_SENDING for stream 3 before its first byte, so `life_ok` refused it.
 - **MM-130 to MM-132** made `may_close` take three lawful closes that it refused: a NEW_CONNECTION_ID against the client's handshake ID, RETIRE_CONNECTION_ID of our number 0, and CRYPTO past the buffer whose
   gap a later frame of the packet fills.
 

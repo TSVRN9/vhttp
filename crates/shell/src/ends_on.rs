@@ -16,6 +16,7 @@ use crate::master::*;
 use crate::outs::*;
 use crate::theorem::*;
 use crate::tls_judged::*;
+use crate::tp_ids::ids_told;
 use crate::why_run::*;
 use quic::codes::*;
 use quic::datagram::SpecOutPacket;
@@ -25,7 +26,7 @@ use quic::tp::rfc_transport_params;
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_ensures::v_report_code;
 use quictls::api_spec::qs_fed::level_left;
-use quictls::api_spec::qs_link::{ends_told, none_refused};
+use quictls::api_spec::qs_link::{ends_told, none_refused, pkts_told};
 use quictls::api_spec::qs_tls::*;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::api_spec::tls_broke::*;
@@ -114,12 +115,14 @@ proof fn lemma_end_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq
         norm(raw(h, a)) == norm(y),
         a.len() > 0 ==> first_scid(a) == scid_of(y),
         must_end(h, cfg, l, a),
+        forall|n: int| !#[trigger] act_ends(h, cfg, a, n),
         forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR),
         a.len() > 0,
     ensures
         !none_refused(y) || tls_broke(cfg.chains, l.tp, y, scid_of(y), e),
 {
     hide(spec_on_crypto);
+    hide(act_ends);
     let (s, ev, stop) = tls(h, cfg, l, a);
     if exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused {
         let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused;
@@ -165,6 +168,32 @@ proof fn lemma_refused_log(h: Seq<Ev>, a: Seq<Act>, y: Seq<TlsCall>, i: int)
     assert(y[m] is Bad);
 }
 
+/// No frame that must end the connection is in a clean record.
+#[verifier::spinoff_prover]
+proof fn lemma_no_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, n: int)
+    requires
+        ground(h, cfg.chains, l.tp, a, ps, q),
+        !only_closes(ps),
+        first_scid(a) == scid_of(q.log),
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
+    ensures
+        !act_ends(h, cfg, a, n),
+{
+    hide(act_ends);
+    reveal(ground);
+    let v = q.h3s.conn;
+    assert(crate::closing_frame::took(h, a, v.rx_log)) by {
+        reveal(pkts_told);
+        crate::credit::lemma_pkts_norm(raw(h, a));
+        crate::credit::lemma_pkts_norm(q.log);
+    }
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    reveal(ends_told);
+    reveal(ids_told);
+    reveal(clean);
+    crate::frame_ends::lemma_none_ends(h, cfg, a, quic::rfc_conn::ends_of(v), v.rx_log, v.out_log, n);
+}
+
 /// One datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
@@ -173,6 +202,7 @@ proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         0 < n < l.acts.len(),
         l.acts[0] is Opened || l.acts[0] is Refused,
         l.acts[n] is Sent,
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
         must_end(h, cfg, l, l.acts.take(n)),
     ensures
         only_closes(l.acts[n]->Sent_ps),
@@ -188,6 +218,9 @@ proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         assert(first_scid(a) == scid_of(q.log)) by {
             reveal(first_rx);
             lemma_scid_first(h, a, q.log);
+        }
+        assert forall|k: int| !#[trigger] act_ends(h, cfg, a, k) by {
+            lemma_no_frame(h, cfg, l, a, ps, q, k);
         }
         let e = lemma_end_log(h, cfg, l, a, q.log);
         assert(q.h3s.conn.v_client_scid_spec() == scid_of(q.log)) by {
@@ -228,6 +261,7 @@ proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         life_grounded(h, cfg.chains, l),
         l.acts.len() > 0,
         l.acts[0] is Opened || l.acts[0] is Refused,
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
     ensures
         errors_end(h, cfg, l),
 {
