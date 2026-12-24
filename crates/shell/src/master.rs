@@ -660,6 +660,43 @@ pub open spec fn numbers_rise(h: Seq<Ev>, l: Life) -> bool {
         h, l.acts)[i].pn < pkts(h, l.acts)[j].pn
 }
 
+/// One of `ps` has a CONNECTION_CLOSE.
+pub open spec fn has_close(ps: Seq<SpecOutPacket>) -> bool {
+    exists|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose
+}
+
+/// Two CONNECTION_CLOSE frames with one code.
+pub open spec fn same_close(f: SpecFrame, g: SpecFrame) -> bool {
+    f matches SpecFrame::ConnectionClose { app: a, error_code: x, .. } && g matches SpecFrame::ConnectionClose { app: b, error_code: y, .. } && a == b
+        && x == y
+}
+
+/// `qs` has nothing but the close of `ps`: in packets of one kind the code is the same (§10.2.3 has another for an application's
+/// close below 1-RTT).
+pub open spec fn close_again(ps: Seq<SpecOutPacket>, qs: Seq<SpecOutPacket>) -> bool {
+    &&& forall|n: int, y: int| 0 <= n < qs.len() && 0 <= y < qs[n].frames.len() ==> #[trigger] qs[n].frames[y] is ConnectionClose
+    &&& forall|m: int, x: int, n: int, y: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && 0 <= n < qs.len() && 0 <= y < qs[n].frames.len()
+        && ps[m].kind == qs[n].kind && #[trigger] ps[m].frames[x] is ConnectionClose ==> same_close(ps[m].frames[x], #[trigger] qs[n].frames[y])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# After sending a
+//# CONNECTION_CLOSE frame, an endpoint immediately enters the closing
+//# state; see Section 10.2.1.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# In the closing state, an endpoint retains only enough information to
+//# generate a packet containing a CONNECTION_CLOSE frame and to identify
+//# packets as belonging to the connection.
+/// D3: once a datagram with a CONNECTION_CLOSE went out, every later one of the connection is that close again. `sent_allowed` asks it
+/// of each datagram (`ending`).
+pub open spec fn close_last(l: Life) -> bool {
+    forall|i: int, j: int| #![trigger l.acts[i], l.acts[j]]
+        0 <= i < j < l.acts.len() && l.acts[i] is Sent && l.acts[j] is Sent && has_close(l.acts[i]->Sent_ps) ==> close_again(
+            l.acts[i]->Sent_ps,
+            l.acts[j]->Sent_ps,
+        )
+}
+
 /// Every datagram sent has its cause.
 pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
@@ -669,7 +706,7 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 /// docs/areas/cl-lift.md).
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
-    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && close_last(ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)

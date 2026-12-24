@@ -37,6 +37,7 @@ pub mod firsts;
 pub mod lifted;
 pub mod named;
 pub mod numbers;
+pub mod shut;
 pub mod master_proof;
 pub mod phases;
 mod rfc9110;

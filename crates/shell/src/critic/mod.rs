@@ -29,6 +29,7 @@ pub mod master_rejects;
 pub mod received;
 pub mod master_runs;
 pub mod numbers;
+pub mod shut;
 pub mod outgoing;
 pub mod paths;
 pub mod random;

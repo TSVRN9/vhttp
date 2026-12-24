@@ -217,7 +217,7 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
         &&& ack_ok(p.frames, self.recv(k))
-        &&& no_path_frames(p.frames)
+        &&& data_frames(p.frames)
         // P9.
         &&& hd_ok(p.frames, self.complete)
         &&& crypto_of(p.frames, k, self.tls_out@)

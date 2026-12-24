@@ -1086,6 +1086,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         l.acts.len() == 3 && takes(l.acts[2], 4),
+        close_last(l),
         one_clock(h),
         clocks(h).len() == 1,
         received_ok(h, cfg, ls, 3),
@@ -1166,6 +1167,11 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
     lemma_alert_ticks(h, cfg, l, p, ch, read, pool, from, d, w);
     crate::critic::get::opens::lemma_first_whole(h, cfg, l, 3, d, p, n);
     lemma_alert_taken_up(h, cfg, ls, l, d, p);
+    assert(close_last(l)) by {
+        assert(l.acts == b_acts(p, ch, pool));
+        assert(l.acts[0] is Opened && l.acts[1] is Tls);
+        crate::critic::shut::lemma_one_datagram(l, 2);
+    }
     lemma_alert_accounts(h, cfg, l, ls);
 }
 

@@ -54,6 +54,8 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& dgram_crypto(d, c.tls_out())
     // RFC 9000 §13.2.1: no owed ACK is forgotten, and a lone ACK answers an ack-eliciting packet.
     &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), c.recv(k), k, d.packets)
+    // RFC 9000 §10.2.1: a CONNECTION_CLOSE leaves only a connection that is closing, so what follows one is the close again (P3).
+    &&& o.phase_spec() is Open ==> no_close(d)
 }
 
 /// `transmit_ok`'s last conjunct, from the state after a step that wrote nothing.
@@ -748,7 +750,7 @@ pub(super) open spec fn min_pn_len(pn: u64, la: Option<u64>, n: nat) -> bool {
 pub(super) open spec fn tx_frames(sf: Seq<SpecFrame>, k: PacketKind, base: int, left: nat, room: nat) -> bool {
     &&& 0 <= base <= sf.len()
     &&& frames_sendable(sf, k)
-    &&& no_path_frames(sf)
+    &&& data_frames(sf)
     &&& forall|i: int| base <= i < sf.len() ==> ack_eliciting(spec_frame_type(#[trigger] sf[i]))
     &&& spec_frames_bytes(sf).len() + left <= room
     // D19: every frame of the packet, ACK included, fits one record's descriptors.
@@ -760,6 +762,21 @@ pub(super) open spec fn tx_frames(sf: Seq<SpecFrame>, k: PacketKind, base: int, 
 /// No PATH_CHALLENGE or PATH_RESPONSE: `build_path_datagram` is their only sender.
 pub(super) open spec fn no_path_frames(sf: Seq<SpecFrame>) -> bool {
     forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is PathChallenge) && !(sf[i] is PathResponse)
+}
+
+/// Nor a CONNECTION_CLOSE, which `build_close` alone sends (RFC 9000 §10.2: of a connection that is closing).
+pub(super) open spec fn data_frames(sf: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is PathChallenge) && !(sf[i] is PathResponse) && !(sf[i] is ConnectionClose)
+}
+
+/// The frames of a packet of a connection that is open, or is closing.
+pub(super) open spec fn phase_frames(open: bool, sf: Seq<SpecFrame>) -> bool {
+    if open { data_frames(sf) } else { no_path_frames(sf) }
+}
+
+/// No packet of `d` closes the connection.
+pub open spec fn no_close(d: SpecOutDatagram) -> bool {
+    forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !(#[trigger] d.packets[i].frames[j] is ConnectionClose)
 }
 
 pub(super) open spec fn extends(a: Seq<SpecFrame>, b: Seq<SpecFrame>) -> bool {
