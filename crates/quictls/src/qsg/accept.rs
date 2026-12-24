@@ -421,6 +421,7 @@ proof fn lemma_first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat,
         s2.stash == s1.stash,
         kp_pre(s1),
         kp_step(s1, s2),
+        crate::api_spec::tls_broke::tls_told(s1, s2),
     ensures
         first_step(c, k, failed, s1, s2, now, r, d),
         kp_pre(s2),
@@ -658,6 +659,7 @@ pub open spec fn first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: na
     &&& s2.stash == s1.stash
     &&& kp_ok(s1)
     &&& kp_step(s1, s2)
+    &&& crate::api_spec::tls_broke::tls_told(s1, s2)
 }
 
 /// `accepted_ok` from its parts.

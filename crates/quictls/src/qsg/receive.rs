@@ -119,6 +119,7 @@ pub open spec fn refeed_post(
     &&& only_app(v0.log, s2b.log)
     &&& kp_ok(v)
     &&& qs_kp_glue(s2b, v)
+    &&& crate::api_spec::tls_broke::tls_told(s2b, v)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb)
     &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
@@ -162,6 +163,7 @@ pub open spec fn rx_post(
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
     &&& qs_kp_glue(s1, s2)
+    &&& crate::api_spec::tls_broke::tls_told(s1, s2)
     &&& if !v0.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         &&& qs_ensures_refeed(s2, v, d, path, now, r, feed_max(d))
         &&& h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
@@ -170,6 +172,7 @@ pub open spec fn rx_post(
         &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
         &&& rx_logged(s2, s2b, d)
         &&& qs_kp_glue(s2b, v)
+        &&& crate::api_spec::tls_broke::tls_told(s2b, v)
         &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
             qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb)
         &&& v.stash == s2.stash
@@ -402,6 +405,7 @@ pub open spec fn rx_step_post(v0: SpecQuicServer, s1: SpecQuicServer, v: SpecQui
     &&& rx_logged(v0, s1, d)
     &&& kp_ok(s1)
     &&& kp_step(s1, v)
+    &&& crate::api_spec::tls_broke::tls_told(s1, v)
     &&& ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
     &&& qs_ensures_tls_step(s1, v, now, r, feed_max(d))
     &&& qsg_keys_ok(v)
@@ -597,6 +601,7 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
         only_app(v0.log, s2b.log),
         kp_ok(s2b),
         kp_step(s2b, v),
+        crate::api_spec::tls_broke::tls_told(s2b, v),
         ended_ok(v0) ==> ended_ok(v),
         qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb),
         qsg_core_ok(v),

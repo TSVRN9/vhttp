@@ -846,6 +846,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         reveal(crate::api_spec::qs_late::late);
     }
     quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
+    crate::api_spec::tls_broke::lemma_tls_told_on(q, q);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
         reveal(pump_refeed);
@@ -987,6 +988,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     crate::api_spec::qs_heard::lemma_by_refl(old.log, None, r.tls);
     assert(crate::api_spec::qs_acts::acts_ok(old.tls.cfg, old.tls.tp, old.log));
     sat_qs_tls_none(s1, now, r, feed_max(d));
+    crate::api_spec::tls_broke::lemma_tls_told_on(s1, s1);
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)

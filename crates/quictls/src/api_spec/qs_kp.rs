@@ -490,6 +490,8 @@ pub open spec fn receive_mid_kp(
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
     &&& qs_kp_glue(s1, s2)
+    // if TLS closed the connection, the log says why
+    &&& super::tls_broke::tls_told(s1, s2)
     // the refeed, once TLS completed on this datagram
     &&& if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         &&& qs_ensures_refeed(s2, s3, d, path, now, r, feed_max(d))
@@ -523,6 +525,7 @@ pub open spec fn receive_mid_kp(
             wb,
         )
         &&& qs_kp_glue(s2b, s3)
+        &&& super::tls_broke::tls_told(s2b, s3)
         &&& s3.stash == s2.stash
     } else {
         s2b == s2 && s3 == s2
@@ -583,6 +586,7 @@ pub open spec fn pump_refeed_kp(
         })
         &&& rx_logged(s2, s2b, stash->Some_0.0)
         &&& qs_kp_glue(s2b, s3)
+        &&& super::tls_broke::tls_told(s2b, s3)
         &&& qs_aead_close(s3, s3c, now)
     } else {
         s2b == s2 && s3 == s2 && s3c == (SpecQuicServer { stash: s3c.stash, ..s2 })
@@ -603,6 +607,7 @@ pub open spec fn pump_mid_kp(
 ) -> bool {
     &&& s2.stash == old.stash
     &&& qs_kp_glue(old, s2)
+    &&& super::tls_broke::tls_told(old, s2)
     &&& pump_refeed_kp(pump_refeeds(old, s2), old.stash, s2, now, r, s2b, s3, s3c)
     &&& qs_kp_glue(s3c, new)
     // no refeed: the key phase and its secrets kept, forgotten only with the 1-RTT keys (`kp_synced`, `sec_synced`), or
@@ -631,6 +636,7 @@ pub open spec fn accept_mid_kp(
     // the datagram's packets are entered in the log
     &&& born_logged(s1, d)
     &&& qs_kp_glue(s1, s2)
+    &&& super::tls_broke::tls_told(s1, s2)
     &&& qs_kp_glue(s2, q)
 }
 
