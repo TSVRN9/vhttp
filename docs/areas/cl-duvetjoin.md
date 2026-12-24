@@ -1,0 +1,44 @@
+# cl-duvetjoin: the RFC text's MUSTs (cl-duvetquic) on integration
+
+phase-cl-duvetquic (ce9a70c8b) joined with integration as of phase-cl-processed (168beb4d0). Integration is the later side: where both say a
+thing, its statement stands and the citation points there. docs/areas/cl-duvetquic.md keeps the audit's own notes.
+
+The merge commit itself takes integration's code whole, with duvetquic's notes and RCAs. Each clause marked "carry" then comes in by a commit of
+its own that verifies; "to do" in the last column until it has. (Integration has restructured most fns duvetquic edits, so resolving them in the
+merge would have given one commit that does not build until the end.)
+
+## Each clause of cl-duvetquic
+
+| Clause | Decision | Why, and where it is now |
+|---|---|---|
+| `dgram_fx` (`frame_fx.rs`: what each received frame does) | dropped | `packet_runs` is integration's one run over a datagram's packets, bound to the log by `conn_took_logged`; a second `exists` chain over the same packets could be of other states. What it alone said goes into `frame_moves`: next three rows |
+| - STOP_SENDING resets the stream with its code (§3.5) | carry | `streams_move` **(to do)** |
+| - the sequence numbers a Retire Prior To passes are queued (§19.15) | carry | `new_cid_moves` **(to do)** |
+| - the client's CONNECTION_CLOSE leaves the connection Draining (§10.2.2) | carry | `conn_ends_last` **(to do)** |
+| - challenge echoed, path validated by its response only (§8.2.2, §8.2.3) | integration's | `paths_heard`, `validated_by` (`path_heard.rs`, `path_run.rs`) |
+| `conn_chals_by`, `Paths::drawn_spec` (challenge data drawn, §8.2.1) | integration's | `conn_chals_drawn`, `n9_from`: also which slice of the draw |
+| `conn_spin_by` (spin bit, §17.4) | carry | a conjunct of `n9_from` and of the steps **(to do)** |
+| `sends_bounded` (§8.1 over the log) | integration's | the paths' histories: `path_ran`, `paths_sent` |
+| `pns_once` (§12.3 over the log) | integration's | `pns_ok` in `conn_inv` |
+| `grants.rs`, `wf_grants`, `conn_credit_kept` (limits are the folds of the credit frames) | carry | new **(to do)** |
+| `sent_within`, `credit_ok` (§4.1, §4.6 over the run, when each datagram was sent) | carry | new **(to do)** |
+| `resets_exact`, `unblocked` (§3.3, §4.5, §13.3, §19.4) | carry | new **(to do)** |
+| `acks_known`, `acks_after`, `conn_got_in` (§13.1, §13.2.5, §5.1.2) | carry | new. `conn_got_in` follows from `packet_runs` (`grew_by`), so `rx.rs` needs no clause of its own **(to do)** |
+| `acks_told` (§13.2.1), `within_limits` (§4.1), first DCID in `v_transmit_ok` (§7.2) | carry | new **(to do)** |
+| `solicited` (RFC 8446 §4.2) | integration's | `theorem_run_rfc8446` |
+| TLS's transport parameters at accept | integration's | `lemma_out_wf`, `QuicServerApi::lemma_wf` |
+| the wildcard address refused at boot | integration's | the source address is the path's (`route::Addr::local`) |
+| `closes.rs`, `closing*.rs`, `ended.rs` | integration's | older copies of cl-closes; cl-closejoin's landing stands |
+
+## Bug fixes of duvetquic
+
+| Fix | State | RCA |
+|---|---|---|
+| The peer's ACK Delay decoded with its ack_delay_exponent (RFC 9000 §19.3) | integration has the code (`v_peer_ack_tp_spec`) and its test | 2026-12-22-ack-delay-exponent.md, brought by the merge |
+| Boot refuses to run without the DF bit (§14) | integration has it (`Server::boot`, `Ev::DfRequested { ok: true }`) | none was written; row `dq-df` |
+| A path validated below 1200 bytes is probed again (§8.2.1) | **to do** | 2026-12-22-second-probe.md, comes with the fix |
+
+## Rulings
+
+- `dq-migrate-zero-cid`: `cid_reuse_ok` is not weakened; the row stays open unless it is restated with §5.1.1's sentence.
+- No `allowed_*err` is widened.
