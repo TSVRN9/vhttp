@@ -916,7 +916,10 @@ impl<T: Elem> CapVec<T> {
 
     /// Test support: the elements of `v`, in an exact buffer.
     #[doc(hidden)]
-    pub fn from_vec(v: Vec<T>) -> Self {
+    pub fn from_vec(v: Vec<T>) -> Self
+    where
+        T::S: Clone,
+    {
         let n = v.len();
         let mut r = CapVec::new(n);
         for x in v {
