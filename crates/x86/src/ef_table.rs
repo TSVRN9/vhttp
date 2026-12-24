@@ -178,7 +178,7 @@ fn cks_x(n: usize, cs: &Vec<Ck>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
         invariant k <= cs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> ck_in(ns, #[trigger] cs@[i]),
         decreases cs.len() - k,
     {
-        let ok = match cs[k].k { CK::Un | CK::Any => true, CK::Int(t) | CK::Word(t) => t < n, CK::Own { off, .. } => off < n };
+        let ok = match cs[k].k { CK::Un | CK::Any => true, CK::Int(t) | CK::Word(t) | CK::Nil(t) => t < n, CK::Own { off, .. } => off < n };
         if !ok { return false; }
         k += 1;
     }

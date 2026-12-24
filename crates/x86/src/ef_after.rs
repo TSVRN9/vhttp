@@ -165,7 +165,7 @@ proof fn lemma_chunk_ext(u: Fun, s: Site, u2: Fun, a: Arena, b: Arena, i: int, c
 {
     assert forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, vs, ex) implies part_to(u2.res@[i], ex[16 + i], c, b.ns@, q_of(vs + ex)) by {
         assert(part_to(u2.res@[i], ex[16 + i], c, a.ns@, q_of(vs + ex)));
-        match c.k { CK::Int(t) | CK::Word(t) => { lemma_ext_val(a, b, q_of(vs + ex), t); }, _ => {} }
+        match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => { lemma_ext_val(a, b, q_of(vs + ex), t); }, _ => {} }
     }
 }
 
@@ -536,7 +536,7 @@ proof fn lemma_part_back(r: Rp, x: u64, c: Ck, a: Arena, b: Arena, q: Rho)
     requires ext(a, b), ck_in(a.ns@, c), part_to(r, x, c, a.ns@, q),
     ensures part_to(r, x, c, b.ns@, q),
 {
-    match c.k { CK::Int(t) | CK::Word(t) => { lemma_ext_val(a, b, q, t); }, _ => {} }
+    match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => { lemma_ext_val(a, b, q, t); }, _ => {} }
 }
 
 /// The write of the result has added terms to the arena, and made the state `y2.r.st`.

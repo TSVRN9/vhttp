@@ -385,7 +385,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     for s in &slots { ts.push(s.t); }
     for s in &kept { ts.push(s.t); }
     for f in &st.frs[..n] { for l in &f.locs { if let LK::Pub(t) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
-    for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
+    for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
     pl_terms(&dest, &mut ts);
     ts.sort();
     ts.dedup();
@@ -405,7 +405,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
         locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x) => LK::Pub(t.term(*x)) }).collect(),
     }).collect();
     let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
-        CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
+        CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Nil(x) => CK::Nil(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
     } }).collect() }).collect();
     let dest = pl(&mut t, &dest);
     let area = if u2.area.is_some() { t.term(m.g[7]) } else { zero };
@@ -460,7 +460,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     let kept = in_area(&h.a, m, u, None);
     ts.extend(kept.iter().map(|s| s.t));
     for f in &st.frs { for l in &f.locs { if let LK::Pub(t) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
-    for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
+    for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
     pl_terms(&c.d, &mut ts);
     ts.sort();
     ts.dedup();
@@ -481,7 +481,7 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
         locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x) => LK::Pub(t.term(*x)) }).collect(),
     }).collect();
     let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
-        CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
+        CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Nil(x) => CK::Nil(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
     } }).collect() }).collect();
     let d1 = pl(&mut t, &c.d);
     let rdi = var(&mut t.b, V_GPR + 7);

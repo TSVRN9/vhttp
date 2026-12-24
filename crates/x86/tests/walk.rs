@@ -216,10 +216,11 @@ fn node(a: &x86::tv_term::Arena, fs: &[x86::tv_term::Fact], st: &x86::ef_state::
     for (k, r) in m.g.iter().enumerate() { eprintln!("  r{k} {}", term(a, *r)); }
     for w in &m.log { eprintln!("  wrote {} [{}] {}", w.n, term(a, w.at), term(a, w.t)); }
     eprintln!("  frames {:?}", st.frs.iter().map(|x| (x.inst, x.bb)).collect::<Vec<_>>());
+    if let Some(f) = st.frs.last() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Priv(o) = l { eprintln!("  local {k} {}", chunks(a, &st.obs[*o].cs)); } } }
 }
 
 fn chunks(a: &x86::tv_term::Arena, cs: &[x86::ef_val::Ck]) -> String {
-    cs.iter().map(|c| match c.k { x86::ef_val::CK::Un => format!("{}:un ", c.n), x86::ef_val::CK::Any => format!("{}:any ", c.n), x86::ef_val::CK::Int(t) => format!("{}:{} ", c.n, term(a, t)), x86::ef_val::CK::Word(t) => format!("{}:word {} ", c.n, term(a, t)), x86::ef_val::CK::Own { ob, off } => format!("{}:own {ob}+{} ", c.n, term(a, off)) }).collect()
+    cs.iter().map(|c| match c.k { x86::ef_val::CK::Un => format!("{}:un ", c.n), x86::ef_val::CK::Any => format!("{}:any ", c.n), x86::ef_val::CK::Nil(t) => format!("{}:nil {} ", c.n, term(a, t)), x86::ef_val::CK::Int(t) => format!("{}:{} ", c.n, term(a, t)), x86::ef_val::CK::Word(t) => format!("{}:word {} ", c.n, term(a, t)), x86::ef_val::CK::Own { ob, off } => format!("{}:own {ob}+{} ", c.n, term(a, off)) }).collect()
 }
 
 /// What MIR returns, and what the function is to give.
@@ -292,7 +293,12 @@ fn steps() {
     }).unwrap().join().unwrap();
 }
 
-fn term(a: &x86::tv_term::Arena, t: usize) -> String {
+/// A term, cut off where it is deep.
+fn term(a: &x86::tv_term::Arena, t: usize) -> String { term_at(a, t, 14) }
+
+fn term_at(a: &x86::tv_term::Arena, t: usize, d: usize) -> String {
+    if d == 0 { return "..".into(); }
+    let term = |a: &x86::tv_term::Arena, t: usize| term_at(a, t, d - 1);
     use x86::tv_term::Node::*;
     match a.ns[t] {
         Var(k) => format!("v{k}"),

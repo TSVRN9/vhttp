@@ -18,6 +18,8 @@ use ctmir::sem_eff::{dec, dec_pv, over, Prov};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ev::has_prov;
 #[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_kept::kept1;
+#[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_adds, lemma_pow2_pos, pow2};
 use vstd::prelude::*;
 
@@ -27,9 +29,9 @@ verus! {
 pub struct Vw { pub kn: Known, pub mem: Mem, pub l: Lie, pub ob: Seq<nat> }
 
 /// `Un`: uninitialised. `Int(t)`: the low bytes of `t`. `Word(t)`: eight bytes, an integer or a pointer that the machine has as `t`. `Own`: a pointer
-/// to private object `ob`, `off` (a term) bytes in. `Any`: nothing is claimed, for a pointer that the machine does not have.
+/// to private object `ob`, `off` (a term) bytes in. `Nil(t)`: eight bytes, the address of a pointer as a number: MIR's, which the machine does not have, but 0 where `t` is. `Any`: nothing is claimed, for a pointer that the machine does not have.
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum CK { Un, Int(usize), Word(usize), Own { ob: usize, off: usize }, Any }
+pub enum CK { Un, Int(usize), Word(usize), Own { ob: usize, off: usize }, Nil(usize), Any }
 
 /// `n` bytes.
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -37,6 +39,9 @@ pub struct Ck { pub n: usize, pub k: CK }
 
 /// Each byte is uninitialised or that of `w`, and no part of a pointer.
 pub open spec fn ints(bs: Seq<AB>, w: u64) -> bool { forall|i: int| 0 <= i < bs.len() ==> #[trigger] bs[i] is Un || bs[i] == AB::By(byte_of(w, i), None) }
+
+/// The bytes are no part of a pointer, and if they are all there, their number is 0 where `w` is.
+pub open spec fn nil_as(bs: Seq<AB>, w: u64) -> bool { (forall|i: int| 0 <= i < bs.len() ==> !has_prov(#[trigger] bs[i])) && (dec(bs) matches Some(x) ==> (x == 0) == (w == 0)) }
 
 /// If the bytes are all there, they are a pointer `off` bytes into private object `ob`.
 pub open spec fn owns(v: Vw, ob: usize, off: u64, bs: Seq<AB>) -> bool {
@@ -51,6 +56,7 @@ pub open spec fn ck_ok(v: Vw, ns: Seq<Node>, q: Rho, c: Ck, bs: Seq<AB>) -> bool
         CK::Int(t) => c.n <= 8 && ints(bs, val(ns, q, t)),
         CK::Word(t) => c.n == 8 && bytes_rep(v.kn, v.mem, v.l, bs, 0, |i: int| byte_of(val(ns, q, t), i)),
         CK::Own { ob, off } => c.n == 8 && owns(v, ob, val(ns, q, off), bs),
+        CK::Nil(t) => c.n == 8 && nil_as(bs, val(ns, q, t)),
     }
 }
 
@@ -63,7 +69,7 @@ pub open spec fn cks_ok(v: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, bs: Seq<AB>) 
     }
 }
 
-pub open spec fn ck_in(ns: Seq<Node>, c: Ck) -> bool { match c.k { CK::Un | CK::Any => true, CK::Int(t) | CK::Word(t) => t < ns.len(), CK::Own { off, .. } => off < ns.len() } }
+pub open spec fn ck_in(ns: Seq<Node>, c: Ck) -> bool { match c.k { CK::Un | CK::Any => true, CK::Int(t) | CK::Word(t) | CK::Nil(t) => t < ns.len(), CK::Own { off, .. } => off < ns.len() } }
 
 pub open spec fn cks_in(ns: Seq<Node>, cs: Seq<Ck>) -> bool { forall|i: int| 0 <= i < cs.len() ==> ck_in(ns, #[trigger] cs[i]) }
 
@@ -673,6 +679,39 @@ pub proof fn lemma_word_ptr(v: Vw, bs: Seq<AB>, w: u64)
     }
 }
 
+/// Bytes with the same numbers are the same number.
+proof fn lemma_dec_same(b: Seq<AB>, z: Seq<AB>)
+    requires b.len() == z.len(), forall|i: int| 0 <= i < b.len() ==> kept1(b[i], #[trigger] z[i]),
+    ensures dec(z) is Some ==> dec(b) == dec(z),
+    decreases b.len(),
+{
+    if b.len() > 0 {
+        assert(kept1(b[0], z[0]));
+        assert forall|i: int| 0 <= i < b.len() - 1 implies kept1(b.drop_first()[i], #[trigger] z.drop_first()[i]) by { assert(kept1(b[i + 1], z[i + 1])); }
+        lemma_dec_same(b.drop_first(), z.drop_first());
+    }
+}
+
+/// The address of the pointer `b` as a number.
+pub proof fn lemma_nil(v: Vw, b: Seq<AB>, z: Seq<AB>, w: u64)
+    requires
+        b.len() == 8, z.len() == 8, forall|i: int| 0 <= i < 8 ==> kept1(b[i], #[trigger] z[i]), forall|i: int| 0 <= i < 8 ==> !has_prov(#[trigger] z[i]),
+        one_prov(b), bytes_rep(v.kn, v.mem, v.l, b, 0, |i: int| byte_of(w, i)),
+    ensures nil_as(z, w),
+{
+    lemma_word_ptr(v, b, w);
+    lemma_dec_same(b, z);
+}
+
+/// What a typed copy leaves of it.
+pub proof fn lemma_nil_kept(b: Seq<AB>, z: Seq<AB>, w: u64)
+    requires b.len() == z.len(), nil_as(b, w), forall|i: int| 0 <= i < b.len() ==> kept1(b[i], #[trigger] z[i]),
+    ensures nil_as(z, w),
+{
+    lemma_dec_same(b, z);
+    assert forall|i: int| 0 <= i < z.len() implies !has_prov(#[trigger] z[i]) by { assert(!has_prov(b[i])); }
+}
+
 /// The pointer in the eight bytes of `cs`, if they are all there. `None`: they are not one chunk.
 pub fn pointer(a: &Arena, cs: &Vec<Ck>) -> (r: Option<PK>)
     requires a.wf(), cks_in(a.ns@, cs@),
@@ -681,7 +720,7 @@ pub fn pointer(a: &Arena, cs: &Vec<Ck>) -> (r: Option<PK>)
 {
     if cs.len() != 1 || cs[0].n != 8 { return None; }
     let c = cs[0];
-    let k = match c.k { CK::Un | CK::Any => return None, CK::Int(t) | CK::Word(t) => PK::Word(t), CK::Own { ob, off } => PK::Own { ob, off } };
+    let k = match c.k { CK::Un | CK::Any | CK::Nil(_) => return None, CK::Int(t) | CK::Word(t) => PK::Word(t), CK::Own { ob, off } => PK::Own { ob, off } };
     proof {
         assert(ck_in(a.ns@, cs@[0]));
         assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a.ns@, q, cs@, bs) && one_prov(bs) implies (dec_pv(bs) matches Some(p) ==> pk_ok(v, a.ns@, q, k, p)) by {

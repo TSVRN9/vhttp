@@ -49,7 +49,7 @@ pub open spec fn reads(m: MirCrate, t: Ty, g: nat, np: bool, bs: Seq<AB>, h: Seq
 proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np: bool, bs: Seq<AB>, h: Seq<u8>, y: Seq<AB>, o: nat, c: Ck, d: Ck)
     requires
         reads(m, t, g, np, bs, h, y), o + c.n <= bs.len(), ck_ok(v, ns, q, c, bs.subrange(o as int, (o + c.n) as int)), word_told(ns, q, c, mask(bs, h, 0), o as int), d.n == c.n,
-        match c.k { CK::Un => d.k is Un, CK::Int(_) => d.k == c.k, CK::Word(w) => d.k == if np { CK::Int(w) } else { c.k }, CK::Own { .. } => d.k == c.k && keeps(m, t, o, true, g), CK::Any => d.k is Any },
+        match c.k { CK::Un => d.k is Un, CK::Int(_) => d.k == c.k, CK::Word(w) => d.k == if np { CK::Int(w) } else { c.k }, CK::Own { .. } => d.k == c.k && keeps(m, t, o, true, g), CK::Nil(_) => d.k == c.k, CK::Any => d.k is Any },
     ensures ck_ok(v, ns, q, d, y.subrange(o as int, (o + c.n) as int)),
 {
     hide(ptr_rep);
@@ -77,6 +77,10 @@ proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, t: Ty, g: nat, np:
             }
         },
         CK::Any => {},
+        CK::Nil(w) => {
+            assert forall|i: int| 0 <= i < 8 implies ctmir::sem_eff_kept::kept1(b[i], #[trigger] z[i]) by { assert(!has_prov(b[i])); }
+            crate::ef_val::lemma_nil_kept(b, z, val(ns, q, w));
+        },
         CK::Own { ob, off } => {
             lemma_dec(z);
             if dec_pv(z) is Some {
@@ -98,7 +102,7 @@ pub open spec fn retyped(m: MirCrate, t: Ty, g: nat, np: bool, cs: Seq<Ck>, ds: 
 proof fn lemma_retyped(m: MirCrate, t: Ty, g: nat, np: bool, cs: Seq<Ck>, d: Ck, ds: Seq<Ck>, o: nat)
     requires
         cs.len() > 0, d.n == cs[0].n, retyped(m, t, g, np, cs.drop_first(), ds, (o + cs[0].n) as nat),
-        match cs[0].k { CK::Un => d.k is Un, CK::Int(_) => d.k == cs[0].k, CK::Word(w) => d.k == if np { CK::Int(w) } else { cs[0].k }, CK::Own { .. } => d.k == cs[0].k && keeps(m, t, o, true, g), CK::Any => d.k is Any },
+        match cs[0].k { CK::Un => d.k is Un, CK::Int(_) => d.k == cs[0].k, CK::Word(w) => d.k == if np { CK::Int(w) } else { cs[0].k }, CK::Own { .. } => d.k == cs[0].k && keeps(m, t, o, true, g), CK::Nil(_) => d.k == cs[0].k, CK::Any => d.k is Any },
     ensures retyped(m, t, g, np, cs, seq![d] + ds, o),
 {
     hide(reads);

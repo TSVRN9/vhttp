@@ -66,7 +66,7 @@ pub open spec fn holds(ns: Seq<Node>, q: Rho, cs: Seq<Ck>, f: spec_fn(int) -> u8
 }
 
 pub open spec fn holds1(ns: Seq<Node>, q: Rho, c: Ck, f: spec_fn(int) -> u8, o: int) -> bool {
-    !(c.k is Own) && !(c.k is Any) && (term_of(c) matches Some(t) ==> forall|i: int| 0 <= i < c.n ==> f(o + i) == #[trigger] nth(val(ns, q, t), i))
+    !(c.k is Own) && !(c.k is Nil) && !(c.k is Any) && (term_of(c) matches Some(t) ==> forall|i: int| 0 <= i < c.n ==> f(o + i) == #[trigger] nth(val(ns, q, t), i))
 }
 
 /// `byte_of`, under a name that is not recursive: a quantifier matches on it whatever the fuel.
@@ -179,7 +179,7 @@ fn log1(a: &mut Arena, log: &mut Vec<Wr>, x: usize, c: Ck, o: usize) -> (r: bool
     let t = match c.k {
         CK::Un => { proof { lemma_ext(a0, *a); } return true; },
         CK::Int(t) | CK::Word(t) => t,
-        CK::Own { .. } | CK::Any => return false,
+        CK::Own { .. } | CK::Nil(_) | CK::Any => return false,
     };
     if !(c.n == 1 || c.n == 2 || c.n == 4 || c.n == 8) { return false; }
     let at = bin_c(a, Op::Add, x, o as u64, 8);

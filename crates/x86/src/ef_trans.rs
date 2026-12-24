@@ -1,7 +1,7 @@
 //! Casts that make a value of its bytes at another type: `Transmute`, which is a typed copy (`ctmir::sem_eff_ty::tnorm`), and a function as a pointer.
 //!
 //! A typed copy takes the provenance from the bytes of an integer, and what is left is MIR's address, a number that the machine does not have. So a word that may be a pointer keeps its
-//! meaning only where the new type surely keeps a pointer (`sem_eff_whole8::x_keeps`); elsewhere nothing is claimed of it (`CK::Any`). A function's address is not in the
+//! meaning only where the new type surely keeps a pointer (`sem_eff_whole8::x_keeps`); as a number only whether it is 0 is known (`CK::Nil`), and elsewhere nothing (`CK::Any`). A function's address is not in the
 //! file if only ghost code asks for it, so nothing is claimed of that either.
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::byte_of;
@@ -24,7 +24,10 @@ use ctmir::sem_eff::{dec_pv, enc_pv, prov_of, Er, AB, EV, PV};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_agree_b::{lemma_dec, lemma_enc};
 #[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_ev::reified;
+use ctmir::sem_eff_bare8::{bare, none8};
+use ctmir::sem_eff_bare8::x_bare;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_ev::{has_prov, reified};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_kept::{kept, kept1, lemma_norm_kept, read1};
 #[cfg(verus_keep_ghost)]
@@ -42,12 +45,13 @@ verus! {
 
 /// `y` is what a typed copy at `t` makes of `bs`.
 pub open spec fn normed(m: MirCrate, t: Ty, g: nat, bs: Seq<AB>, y: Seq<AB>) -> bool {
-    kept(bs, y) && forall|off: nat| #[trigger] keeps(m, t, off, true, g) && ptr8(bs, off) ==> same8(bs, y, off)
+    kept(bs, y) && (forall|off: nat| #[trigger] keeps(m, t, off, true, g) && ptr8(bs, off) ==> same8(bs, y, off))
+        && forall|off: nat| #[trigger] bare(m, t, off, g) ==> none8(y, off)
 }
 
 /// What the copy leaves of the chunk `c` at byte `o`. A word whose bytes might belong to two pointers would become MIR's numbers: the type `s` that the value has must exclude it.
 pub open spec fn left_as(m: MirCrate, s: Ty, t: Ty, g: nat, o: nat, c: Ck, d: Ck) -> bool {
-    d.n == c.n && (d.k is Any || d.k == c.k && ((c.k is Word || c.k is Own) ==> keeps(m, t, o, true, g)) && (c.k is Word ==> keeps(m, s, o, false, g)))
+    d.n == c.n && (d.k is Any || d.k is Nil && c.k is Word && d.k->Nil_0 == c.k->Word_0 && c.n == 8 && keeps(m, s, o, false, g) && bare(m, t, o, g) || d.k == c.k && ((c.k is Word || c.k is Own) ==> keeps(m, t, o, true, g)) && (c.k is Word ==> keeps(m, s, o, false, g)))
 }
 
 /// What is asked of the bytes `bs` of a value of type `s`.
@@ -60,11 +64,22 @@ proof fn lemma_one(v: Vw, ns: Seq<Node>, q: Rho, m: MirCrate, s: Ty, t: Ty, g: n
     hide(ptr_rep);
     hide(val);
     hide(keeps);
+    hide(bare);
     let n = c.n as int;
     let (b, z) = (bs.subrange(o as int, o + n), y.subrange(o as int, o + n));
     assert forall|i: int| 0 <= i < n implies kept1(b[i], #[trigger] z[i]) by { assert(kept1(bs[o + i], y[o + i])); }
     match d.k {
         CK::Any => {},
+        CK::Nil(w) => {
+            assert(forall|i: int| 0 <= i < n ==> kept1(b[i], #[trigger] z[i]));
+            if let CK::Word(_) = c.k {
+                assert(one8(bs, o));
+                assert(none8(y, o));
+                assert forall|i: int| 0 <= i < 8 implies !has_prov(#[trigger] z[i]) by { assert(z[i] == y[o + i]); }
+                assert(one_prov(b)) by { assert forall|i: int, j: int| 0 <= i < 8 && 0 <= j < 8 && b[i] is By && b[j] is By implies (#[trigger] b[i])->By_1 == (#[trigger] b[j])->By_1 by { assert(b[i] == bs[o + i] && b[j] == bs[o + j]); } }
+                lemma_nil(v, b, z, val(ns, q, w));
+            } else { lemma_nil_kept(b, z, val(ns, q, w)); }
+        },
         CK::Un => { assert forall|i: int| 0 <= i < n implies #[trigger] z[i] is Un by { assert(b[i] is Un); } },
         CK::Int(w) => { assert forall|i: int| 0 <= i < n implies #[trigger] z[i] is Un || z[i] == AB::By(byte_of(val(ns, q, w), i), None) by { assert(b[i] is Un || b[i] == AB::By(byte_of(val(ns, q, w), i), None)); } },
         CK::Word(w) => {
@@ -137,7 +152,7 @@ fn retype(c: &Cx, s: Ty, t: Ty, cs: &Vec<Ck>, from: usize, o: usize) -> (r: Opti
         return Some(r);
     }
     let x = cs[from];
-    let k = match x.k { CK::Word(_) => if x_keeps(c, t, o, true, c.fuel) && x_keeps(c, s, o, false, c.fuel) { x.k } else { CK::Any }, CK::Own { .. } => if x_keeps(c, t, o, true, c.fuel) { x.k } else { CK::Any }, _ => x.k };
+    let k = match x.k { CK::Word(w) => if x_keeps(c, t, o, true, c.fuel) && x_keeps(c, s, o, false, c.fuel) { x.k } else if x.n == 8 && x_keeps(c, s, o, false, c.fuel) && x_bare(c, t, o, c.fuel) { CK::Nil(w) } else { CK::Any }, CK::Own { .. } => if x_keeps(c, t, o, true, c.fuel) { x.k } else { CK::Any }, _ => x.k };
     if x.n > usize::MAX - o { return None; }
     let mut ds = retype(c, s, t, cs, from + 1, o + x.n)?;
     let d = Ck { n: x.n, k };
@@ -176,6 +191,7 @@ pub fn trans(c: &Cx, s: Ty, t: Ty, cs: &Vec<Ck>) -> (r: Option<Vec<Ck>>)
             if let Ok(y) = tnorm(*c.m, t, bs) {
                 lemma_norm_kept(*c.m, t, bs, tfuel(*c.m));
                 assert forall|off: nat| #[trigger] keeps(*c.m, t, off, true, g) && ptr8(bs, off) implies same8(bs, y, off) by { lemma_keeps(*c.m, t, bs, off, tfuel(*c.m), true, g); }
+                assert forall|off: nat| #[trigger] bare(*c.m, t, off, g) implies none8(y, off) by { ctmir::sem_eff_bare8::lemma_bare(*c.m, t, bs, off, tfuel(*c.m), g); }
                 assert(normed(*c.m, t, g, bs, y));
                 let u = choose|u: Seq<AB>| #[trigger] tnorm(*c.m, x.ty, u) == Ok::<Seq<AB>, Er>(x.bs);
                 assert forall|off: nat| #[trigger] keeps(*c.m, s, off, false, g) implies one8(bs, off) by { lemma_lone(*c.m, s, u, off, tfuel(*c.m), g); }

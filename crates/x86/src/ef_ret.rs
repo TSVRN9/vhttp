@@ -709,7 +709,7 @@ proof fn lemma_cks_vals(v: Vw, ns: Seq<Node>, q: Rho, q2: Rho, cs: Seq<Ck>, bs: 
 {
     if cs.len() > 0 {
         assert(ck_ok(v, ns, q, cs[0], bs.take(cs[0].n as int)));
-        match cs[0].k { CK::Int(t) | CK::Word(t) => { assert(val(ns, q2, t) == val(ns, q, t)); }, CK::Own { ob, off } => { assert(val(ns, q2, off) == val(ns, q, off)); }, CK::Un | CK::Any => {} }
+        match cs[0].k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => { assert(val(ns, q2, t) == val(ns, q, t)); }, CK::Own { ob, off } => { assert(val(ns, q2, off) == val(ns, q, off)); }, CK::Un | CK::Any => {} }
         lemma_cks_vals(v, ns, q, q2, cs.drop_first(), bs.skip(cs[0].n as int));
     }
 }

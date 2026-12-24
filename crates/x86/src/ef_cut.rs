@@ -250,6 +250,7 @@ pub open spec fn ck_same(cs: Seq<Node>, q2: Rho, c: Ck, ns: Seq<Node>, q: Rho, k
         (_, CK::Un) => c.k is Un || (c.k is Int && c.n <= 8) || (c.k is Word && c.n == 8),
         (CK::Int(x), CK::Int(y)) => val(cs, q2, x) == val(ns, q, y),
         (CK::Word(x), CK::Word(y)) => val(cs, q2, x) == val(ns, q, y),
+        (CK::Nil(x), CK::Nil(y)) => c.n == 8 && val(cs, q2, x) == val(ns, q, y),
         (CK::Word(x), CK::Int(y)) => c.n == 8 && val(cs, q2, x) == val(ns, q, y),
         (CK::Own { ob: i, off: x }, CK::Own { ob: j, off: y }) => ob_to(ps, i, j) && val(cs, q2, x) == val(ns, q, y),
         _ => false,

@@ -229,7 +229,7 @@ proof fn lemma_part_back(a: Arena, b: Arena, r: Rp, fs: Seq<Fact>, m: MS, c: Ck)
         assert(facts_ok(b.ns@, q, fs));
         lemma_lmem_ext(a, b, q, m.log@);
         assert(regs(a.ns@, q, m) =~= regs(b.ns@, q, m)) by { assert forall|i: int| 0 <= i < 16 implies val(a.ns@, q, #[trigger] m.g@[i]) == val(b.ns@, q, m.g@[i]) by { lemma_ext_val(a, b, q, m.g@[i]); } }
-        match c.k { CK::Int(t) | CK::Word(t) => { lemma_ext_val(a, b, q, t); }, _ => {} }
+        match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => { lemma_ext_val(a, b, q, t); }, _ => {} }
     }
 }
 

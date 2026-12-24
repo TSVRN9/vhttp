@@ -3,6 +3,8 @@
 //!
 //! Each function gives the chunks of the result (`done`): where the semantics gives bytes, they are these; where it gives none, that is undefined behaviour and
 //! never a form without a meaning. `None` is a refusal and says nothing. Refused: `u128` and `i128`, the address of a pointer as a number, signed division.
+#[cfg(verus_keep_ghost)]
+use crate::tv_mt::lemma_ext_refl;
 use crate::ef_callee::*;
 use crate::ef_state::*;
 use crate::ef_val::*;
@@ -199,6 +201,87 @@ proof fn lemma_rbin(m: MirCrate, mem: Mem, op: BinOp, x: EV, y: EV, dt: Ty, it: 
     }
 }
 
+/// Whether a number is 0 is all that a comparison with 0 asks.
+proof fn lemma_zero_same(cop: COp, n: u64, s: u64)
+    requires cop is Eq || cop is Ne, (n == 0) == (s == 0),
+    ensures binop(cop, CTy::Usize, n as u128, 0) == binop(cop, CTy::Usize, s as u128, 0),
+{
+    reveal(binop);
+    lemma2_to64();
+    assert(bits(CTy::Usize) == 64 && !signed(CTy::Usize));
+    vstd::arithmetic::div_mod::lemma_small_mod(n as nat, pow2(64));
+    vstd::arithmetic::div_mod::lemma_small_mod(s as nat, pow2(64));
+    vstd::arithmetic::div_mod::lemma_small_mod(0, pow2(64));
+    assert(ival(CTy::Usize, n as u128) == n && ival(CTy::Usize, s as u128) == s && ival(CTy::Usize, 0) == 0);
+}
+
+/// What `rbin` is for the address `x` of a pointer against 0, `s` being 0 where the address is.
+proof fn lemma_rbin_nil(m: MirCrate, mem: Mem, op: BinOp, x: EV, y: EV, dt: Ty, cop: COp, s: u64, o: u64)
+    requires
+        !(op is Offset), core_bin(op) == Some(cop), cop is Eq || cop is Ne, cmp_prim(m, x.ty) == Some(CTy::Usize), cmp_prim(m, y.ty) is Some, prim(m, dt) == Some(CTy::Bool),
+        x.bs.len() == 8, nil_as(x.bs, s), num_ok(int_val(y.bs), 0), binop(cop, CTy::Usize, s as u128, 0) == o,
+    ensures
+        rbin(m, mem, op, x, y, dt) matches Ok(bs) ==> bs == enc(o as nat, pbytes(CTy::Bool), None),
+        rbin(m, mem, op, x, y, dt) matches Err(e) ==> e is Ub,
+{
+    hide(rbin);
+    ctmir::sem_eff_agree_b::lemma_dec(x.bs);
+    assert(ctmir::sem_eff_agree_b::cap(8) == 0x1_0000_0000_0000_0000) by (compute);
+    lemma2_to64();
+    let n = match dec(x.bs) { Some(n) => n as u64, None => s };
+    assert(bits(CTy::Usize) == 64);
+    assert(w_ok(8) || w_ok(64));
+    lemma_zero_same(cop, n, s);
+    assert(num_ok(int_val(x.bs), n));
+    lemma_rbin(m, mem, op, x, y, dt, CTy::Usize, cmp_prim(m, y.ty)->Some_0, cop, n, 0, o);
+}
+
+/// The term of an address.
+fn nil_of(cs: &Vec<Ck>) -> (r: Option<usize>)
+    ensures r matches Some(t) ==> cs@ =~= seq![Ck { n: 8, k: CK::Nil(t) }],
+{
+    if cs.len() != 1 || cs[0].n != 8 { return None; }
+    match cs[0].k { CK::Nil(t) => Some(t), _ => None }
+}
+
+/// **The address of a pointer compared with 0**, as `is_null` does it.
+fn null_eq(a: &mut Arena, c: &Dump, op: &BinOp, x: &SV, s: usize, y: &SV, dt: Ty) -> (r: Option<Vec<Ck>>)
+    requires old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, x.cs@), cks_in(old(a).ns@, y.cs@), x.cs@ == seq![Ck { n: 8, k: CK::Nil(s) }],
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(z) ==> cks_in(final(a).ns@, z@) && forall|v: Vw, q: Rho, mem: Mem, u: EV, w: EV| #[trigger] sv_ok(v, old(a).ns@, q, *x, u) && #[trigger] sv_ok(v, old(a).ns@, q, *y, w)
+            ==> done(#[trigger] rbin(*c.m, mem, *op, u, w, dt), v, final(a).ns@, q, z@),
+{
+    hide(cks_in);
+    hide(rbin);
+    hide(int_val);
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); assert(ck_in(a0.ns@, x.cs@[0])) by { reveal(cks_in); } }
+    let cop = match x_core_bin(op) { Some(o) => o, None => return None };
+    if matches!(op, BinOp::Offset) || !matches!(cop, COp::Eq | COp::Ne) { return None; }
+    let it = match (x_cmp_prim(c, x.ty), x_cmp_prim(c, y.ty)) { (Some(i), Some(_)) => i, _ => return None };
+    if !matches!(it, CTy::Usize) || !matches!(x_prim(c, dt), Some(CTy::Bool)) { return None; }
+    let t = match int_of(a, &y.cs) { Some(t) => t, None => return None };
+    let ghost a1 = *a;
+    if !matches!(a.ns[t], Node::Const(0)) { return None; }
+    let o = match op_term(a, &cop, &it, s, t) { Some(o) => o, None => { proof { lemma_ext_trans(a0, a1, *a); } return None } };
+    let z = int_ck(1, o);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        lemma_ext(a0, a1);
+        assert forall|v: Vw, q: Rho, mem: Mem, u: EV, w: EV| #[trigger] sv_ok(v, a0.ns@, q, *x, u) && #[trigger] sv_ok(v, a0.ns@, q, *y, w)
+            implies done(#[trigger] rbin(*c.m, mem, *op, u, w, dt), v, a.ns@, q, z@) by {
+            assert(cks_ok(v, a0.ns@, q, x.cs@.drop_first(), u.bs.skip(8)));
+            assert(u.bs.take(8) =~= u.bs);
+            assert(ck_ok(v, a0.ns@, q, x.cs@[0], u.bs));
+            assert(val(a1.ns@, q, t) == 0);
+            lemma_rbin_nil(*c.m, mem, *op, u, w, dt, cop, val(a0.ns@, q, s), val(a.ns@, q, o));
+            assert(cks_ok(v, a.ns@, q, z@, enc(val(a.ns@, q, o) as nat, 1, None)));
+        }
+    }
+    Some(z)
+}
+
 /// **A binary operator** on numbers.
 pub fn bin_rv(a: &mut Arena, c: &Dump, op: &BinOp, x: &SV, y: &SV, dt: Ty) -> (r: Option<Vec<Ck>>)
     requires old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, x.cs@), cks_in(old(a).ns@, y.cs@),
@@ -212,6 +295,7 @@ pub fn bin_rv(a: &mut Arena, c: &Dump, op: &BinOp, x: &SV, y: &SV, dt: Ty) -> (r
     hide(rbin);
     hide(int_val);
     let ghost a0 = *a;
+    if let Some(s) = nil_of(&x.cs) { return null_eq(a, c, op, x, s, y, dt); }
     let cop = match x_core_bin(op) { Some(o) => o, None => return None };
     if matches!(op, BinOp::Offset) { return None; }
     let (it, rt) = match (x_cmp_prim(c, x.ty), x_cmp_prim(c, y.ty)) { (Some(i), Some(j)) => (i, j), _ => return None };
@@ -385,6 +469,13 @@ fn over_term(a: &mut Arena, op: &COp, it: &CTy, s: usize, t: usize) -> (r: Optio
 /// The two fields of a checked result.
 pub open spec fn pair(t: Ty, n: nat, o: u64, f: u64) -> Seq<EV> { seq![EV { ty: t, bs: enc(o as nat, n, None) }, EV { ty: t, bs: enc(f as nat, 1, None) }] }
 
+proof fn lemma_pair_ok(v: Vw, ns: Seq<Node>, q: Rho, vs: Seq<SV>, t: Ty, n: nat, o: u64, f: u64)
+    requires vs.len() == 2, vs[0].ty == t, vs[1].ty == t, cks_ok(v, ns, q, vs[0].cs@, enc(o as nat, n, None)), cks_ok(v, ns, q, vs[1].cs@, enc(f as nat, 1, None)),
+    ensures svs_ok(v, ns, q, vs, pair(t, n, o, f)),
+{
+    hide(cks_ok);
+}
+
 proof fn lemma_rchecked(m: MirCrate, op: BinOp, x: EV, y: EV, dt: Ty, it: CTy, cop: COp, s: u64, t: u64, o: u64, f: u64, os: Seq<MachineSize>, n: nat)
     requires
         op is Add && cop is Add || op is Sub && cop is Sub || op is Mul && cop is Mul, prim(m, x.ty) == Some(it), num_ok(int_val(x.bs), s), num_ok(int_val(y.bs), t),
@@ -442,7 +533,7 @@ pub fn checked_rv(a: &mut Arena, c: &Dump, op: &BinOp, x: &SV, y: &SV, dt: Ty) -
             let (ro, rf) = (val(a2.ns@, q, o), val(a2.ns@, q, f));
             assert(over_is(cop, it, val(a1.ns@, q, s), val(a1.ns@, q, t), ro, rf));
             lemma_rchecked(*c.m, *op, u, w, dt, it, cop, val(a1.ns@, q, s), val(a1.ns@, q, t), ro, rf, os@, n as nat);
-            assert(svs_ok(v, a2.ns@, q, vs@, pair(x.ty, k as nat, ro, rf)));
+            lemma_pair_ok(v, a2.ns@, q, vs@, x.ty, k as nat, ro, rf);
         }
     }
     Some(z)
