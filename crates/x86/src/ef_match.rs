@@ -1,0 +1,363 @@
+//! **What the variables and the private objects of a cut are at a node**: proposals for the checks of `ef_arrive` and `ef_enter`.
+//!
+//! Nothing here is trusted and nothing is claimed but that the terms are in the arena: the checks decide whether the proposal is right. A cut's term is laid beside the
+//! node's: a variable takes the node's term, a sum with a constant the node's term less that constant, and two terms of one operator are taken apart.
+use crate::ef_act::Site;
+use crate::ef_call::{Ent, Place};
+use crate::ef_cut::Stop;
+use crate::ef_state::*;
+use crate::ef_val::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_cut::ids_in;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mt::lemma_ext_refl;
+use crate::tv_sym::*;
+use crate::tv_term::*;
+use vstd::prelude::*;
+
+verus! {
+
+/// The proposal so far. `base`: the number of the first variable asked for. `got`, `gop`: which are found.
+pub struct Mt { pub base: usize, pub ids: Vec<usize>, pub got: Vec<bool>, pub ps: Vec<usize>, pub gop: Vec<bool> }
+
+pub open spec fn mt_ok(ns: Seq<Node>, t: Mt) -> bool { t.got@.len() == t.ids@.len() && t.gop@.len() == t.ps@.len() && ids_in(ns, t.ids@) }
+
+/// The arena has grown and the proposal is in it.
+pub open spec fn went_on(a0: Arena, a1: Arena, t: Mt) -> bool { a1.wf() && ext(a0, a1) && mt_ok(a1.ns@, t) }
+
+/// `nv` variables from `base` on and `np` objects, none found.
+fn none_yet(a: &mut Arena, base: usize, nv: usize, np: usize) -> (r: Mt)
+    requires old(a).wf(),
+    ensures went_on(*old(a), *final(a), r),
+{
+    let z = konst(a, 0);
+    let mut t = Mt { base, ids: Vec::new(), got: Vec::new(), ps: Vec::new(), gop: Vec::new() };
+    let mut i: usize = 0;
+    while i < nv
+        invariant mt_ok(a.ns@, t), z < a.ns@.len(),
+        decreases nv - i,
+    {
+        t.ids.push(z);
+        t.got.push(false);
+        i += 1;
+    }
+    i = 0;
+    while i < np
+        invariant mt_ok(a.ns@, t),
+        decreases np - i,
+    {
+        t.ps.push(0);
+        t.gop.push(false);
+        i += 1;
+    }
+    t
+}
+
+proof fn lemma_mt_ext(a: Arena, b: Arena, t: Mt)
+    requires ext(a, b), mt_ok(a.ns@, t),
+    ensures mt_ok(b.ns@, t),
+{
+}
+
+/// The cut's term `i` beside the node's `x`.
+fn term(cs: &Arena, i: usize, a: &mut Arena, x: usize, t: &mut Mt, fuel: u8)
+    requires old(a).wf(), x < old(a).ns@.len(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+    decreases fuel,
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    if fuel == 0 || i >= cs.ns.len() { return; }
+    match cs.ns[i] {
+        Node::Var(v) => {
+            if v >= t.base && v - t.base < t.ids.len() && !t.got[v - t.base] {
+                let k = v - t.base;
+                t.ids.set(k, x);
+                t.got.set(k, true);
+            }
+        },
+        Node::Bin(o, p, q) => {
+            if q >= cs.ns.len() { return; }
+            if let (Op::Add, Node::Const(c)) = (o, cs.ns[q]) {
+                let y = bin_c(a, Op::Sub, x, c, 8);
+                proof { lemma_mt_ext(a0, *a, *t); }
+                let ghost a1 = *a;
+                term(cs, p, a, y, t, fuel - 1);
+                proof { lemma_ext_trans(a0, a1, *a); }
+                return;
+            }
+            if let Node::Bin(o2, y, z) = a.ns[x] {
+                if op_eq(o, o2) && y < a.ns.len() && z < a.ns.len() {
+                    term(cs, p, a, y, t, fuel - 1);
+                    let ghost a1 = *a;
+                    term(cs, q, a, z, t, fuel - 1);
+                    proof { lemma_ext_trans(a0, a1, *a); }
+                }
+            }
+        },
+        Node::Low(n, p) => {
+            if let Node::Low(n2, y) = a.ns[x] { if n == n2 && y < a.ns.len() { term(cs, p, a, y, t, fuel - 1); return; } }
+            term(cs, p, a, x, t, fuel - 1);
+        },
+        _ => {},
+    }
+}
+
+/// The cut's object `i` is the node's `j`.
+fn obj(i: usize, j: usize, t: &mut Mt, Ghost(ns): Ghost<Seq<Node>>)
+    requires mt_ok(ns, *old(t)),
+    ensures mt_ok(ns, *final(t)),
+{
+    if i < t.ps.len() && !t.gop[i] {
+        t.ps.set(i, j);
+        t.gop.set(i, true);
+    }
+}
+
+fn ptr(cs: &Arena, c: PK, a: &mut Arena, k: PK, t: &mut Mt)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    proof { lemma_ext_refl(*a); }
+    match (c, k) {
+        (PK::Word(x), PK::Word(y)) => if y < a.ns.len() { term(cs, x, a, y, t, 16) },
+        (PK::Own { ob: i, off: x }, PK::Own { ob: j, off: y }) => {
+            obj(i, j, t, Ghost(a.ns@));
+            if y < a.ns.len() { term(cs, x, a, y, t, 16) }
+        },
+        _ => {},
+    }
+}
+
+fn place(cs: &Arena, c: &SPl, a: &mut Arena, k: &SPl, t: &mut Mt)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    let ghost a0 = *a;
+    ptr(cs, c.p, a, k.p, t);
+    let ghost a1 = *a;
+    if let (Some(x), Some(y)) = (c.meta, k.meta) {
+        ptr(cs, x, a, y, t);
+        proof { lemma_ext_trans(a0, a1, *a); }
+    }
+}
+
+/// The activations `c` beside those of `k` from `lo` on.
+fn acts(cs: &Arena, c: &Vec<SFr>, a: &mut Arena, k: &Vec<SFr>, lo: usize, t: &mut Mt)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    if lo >= k.len() { return; }
+    let mut i: usize = 0;
+    while i < c.len() && i < k.len() - lo
+        invariant went_on(a0, *a, *t), lo <= k@.len(),
+        decreases c.len() - i,
+    {
+        let (x, y) = (&c[i], &k[lo + i]);
+        let mut j: usize = 0;
+        while j < x.locs.len() && j < y.locs.len()
+            invariant went_on(a0, *a, *t),
+            decreases x.locs.len() - j,
+        {
+            let ghost a1 = *a;
+            match (x.locs[j], y.locs[j]) {
+                (LK::Pub(u), LK::Pub(v)) => if v < a.ns.len() { term(cs, u, a, v, t, 16); proof { lemma_ext_trans(a0, a1, *a); } },
+                (LK::Priv(u), LK::Priv(v)) => obj(u, v, t, Ghost(a.ns@)),
+                _ => {},
+            }
+            j += 1;
+        }
+        let ghost a1 = *a;
+        if let (Some(d), Some(e)) = (&x.dest, &y.dest) { place(cs, d, a, e, t); proof { lemma_ext_trans(a0, a1, *a); } }
+        i += 1;
+    }
+}
+
+fn chunks(cs: &Arena, c: &Vec<Ck>, a: &mut Arena, k: &Vec<Ck>, t: &mut Mt)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let mut j: usize = 0;
+    while j < c.len() && j < k.len()
+        invariant went_on(a0, *a, *t),
+        decreases c.len() - j,
+    {
+        let ghost a1 = *a;
+        match (c[j].k, k[j].k) {
+            (CK::Int(u), CK::Int(v)) | (CK::Word(u), CK::Word(v)) | (CK::Word(u), CK::Int(v)) => if v < a.ns.len() { term(cs, u, a, v, t, 16); proof { lemma_ext_trans(a0, a1, *a); } },
+            (CK::Own { ob: i, off: u }, CK::Own { ob: h, off: v }) => {
+                obj(i, h, t, Ghost(a.ns@));
+                if v < a.ns.len() { term(cs, u, a, v, t, 16); proof { lemma_ext_trans(a0, a1, *a); } }
+            },
+            _ => {},
+        }
+        j += 1;
+    }
+}
+
+/// The private objects found, and those that their bytes lead to, `turns` deep.
+fn objs(cs: &Arena, c: &Vec<Ob>, a: &mut Arena, k: &Vec<Ob>, t: &mut Mt, turns: usize)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let mut n: usize = 0;
+    while n < turns
+        invariant went_on(a0, *a, *t),
+        decreases turns - n,
+    {
+        let mut i: usize = 0;
+        while i < c.len()
+            invariant went_on(a0, *a, *t),
+            decreases c.len() - i,
+        {
+            if i < t.ps.len() && t.gop[i] && t.ps[i] < k.len() {
+                let ghost a1 = *a;
+                let j = t.ps[i];
+                chunks(cs, &c[i].cs, a, &k[j].cs, t);
+                proof { lemma_ext_trans(a0, a1, *a); }
+            }
+            i += 1;
+        }
+        n += 1;
+    }
+}
+
+/// The registers, all or those that a callee preserves, and the slots.
+fn mach(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, t: &mut Mt)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let mut r: usize = 0;
+    while r < 16 && r < c.g.len() && r < m.g.len()
+        invariant went_on(a0, *a, *t),
+        decreases 16 - r,
+    {
+        if (all || r == 3 || r == 5 || r >= 12) && m.g[r] < a.ns.len() {
+            let ghost a1 = *a;
+            term(cs, c.g[r], a, m.g[r], t, 16);
+            proof { lemma_ext_trans(a0, a1, *a); }
+        }
+        r += 1;
+    }
+    let mut i: usize = 0;
+    while i < c.stk.len()
+        invariant went_on(a0, *a, *t),
+        decreases c.stk.len() - i,
+    {
+        let mut j: usize = 0;
+        while j < m.stk.len()
+            invariant went_on(a0, *a, *t), i < c.stk@.len(),
+            decreases m.stk.len() - j,
+        {
+            if c.stk[i].off == m.stk[j].off && c.stk[i].n == m.stk[j].n && m.stk[j].t < a.ns.len() {
+                let ghost a1 = *a;
+                term(cs, c.stk[i].t, a, m.stk[j].t, t, 16);
+                proof { lemma_ext_trans(a0, a1, *a); }
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+}
+
+/// The variables and private objects of the cut `c` at the node. The variables below `V_CUT` are the entry's, which the check knows.
+pub fn at_cut(c: &Stop, a: &mut Arena, m: &MS, st: &SSt) -> (r: (Vec<usize>, Vec<usize>))
+    requires old(a).wf(),
+    ensures final(a).wf(), ext(*old(a), *final(a)), ids_in(final(a).ns@, r.0@),
+{
+    let ghost a0 = *a;
+    let mut t = none_yet(a, V_CUT, c.nv, c.st.obs.len());
+    let ghost a1 = *a;
+    acts(&c.a, &c.st.frs, a, &st.frs, 0, &mut t);
+    let ghost a2 = *a;
+    mach(&c.a, &c.m, a, m, true, &mut t);
+    let ghost a3 = *a;
+    objs(&c.a, &c.st.obs, a, &st.obs, &mut t, 4);
+    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a0, a3, *a); }
+    (t.ids, t.ps)
+}
+
+/// `k` if the term `x` is the entry's variable `v` and `k` more.
+pub fn past(a: &Arena, x: usize, v: usize) -> (r: Option<u64>) {
+    if x >= a.ns.len() { return None; }
+    match a.ns[x] {
+        Node::Var(u) => if u == v { Some(0) } else { None },
+        Node::Bin(o, y, z) => {
+            if y >= a.ns.len() || z >= a.ns.len() { return None; }
+            match (o, a.ns[y], a.ns[z]) {
+                (Op::Add, Node::Var(u), Node::Const(k)) => if u == v { Some(k) } else { None },
+                (Op::Sub, Node::Var(u), Node::Const(k)) => if u == v { Some(0u64.wrapping_sub(k)) } else { None },
+                _ => None,
+            }
+        },
+        _ => None,
+    }
+}
+
+/// Where the return address is, below that of the entry, and what it is, from the image's base on: the machine is at the first instruction of a callee.
+pub fn called_from(a: &Arena, m: &MS) -> (r: Option<(u64, u64)>) {
+    if m.g.len() != 16 { return None; }
+    let d = 0u64.wrapping_sub(past(a, m.g[4], V_RSP)?);
+    let mut j: usize = 0;
+    while j < m.stk.len()
+        decreases m.stk.len() - j,
+    {
+        if m.stk[j].off == d && m.stk[j].n == 8 { return match past(a, m.stk[j].t, V_BASE) { Some(p) => Some((d, p)), None => None }; }
+        j += 1;
+    }
+    None
+}
+
+/// The proposal for the call at the site `s`, number `k`, of the callee whose entry is the cut `c`; `d` as `called_from` gives it, `lent`: the callee writes its result to an area.
+pub fn at_call(s: &Site, k: usize, c: &Stop, d: u64, lent: bool, a: &mut Arena, m: &MS, st: &SSt) -> (r: Option<Ent>)
+    requires old(a).wf(),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(x) ==> x.t == k && ids_in(final(a).ns@, x.ids@) && ids_in(final(a).ns@, x.ids2@),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    if m.g.len() != 16 { return None; }
+    let ar = if !lent { Place::Frame(0) } else {
+        match (past(a, m.g[7], V_RSP), past(a, m.g[7], V_GPR + 7)) { (Some(o), _) => Place::Frame(0u64.wrapping_sub(o)), (_, Some(e)) => Place::Lent(e), _ => return None }
+    };
+    let n = s.st.frs.len();
+    // the caller
+    let mut t = none_yet(a, V_CUT, s.nv, s.st.obs.len());
+    let ghost a1 = *a;
+    acts(&s.a, &s.st.frs, a, &st.frs, 0, &mut t);
+    let ghost a2 = *a;
+    mach(&s.a, &s.m, a, m, false, &mut t);
+    let ghost a3 = *a;
+    if lent && m.g[7] < a.ns.len() { term(&s.a, s.area, a, m.g[7], &mut t, 16); } else { proof { lemma_ext_refl(*a); } }
+    let ghost a4 = *a;
+    if n < st.frs.len() { if let Some(e) = &st.frs[n].dest { place(&s.a, &s.dest, a, e, &mut t); } else { proof { lemma_ext_refl(*a); } } } else { proof { lemma_ext_refl(*a); } }
+    let ghost a5 = *a;
+    objs(&s.a, &s.st.obs, a, &st.obs, &mut t, 4);
+    let ghost a6 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a0, a3, a4); lemma_ext_trans(a0, a4, a5); lemma_ext_trans(a0, a5, a6); }
+    // the callee
+    let mut u = none_yet(a, V_CUT, c.nv, c.st.obs.len());
+    let ghost a7 = *a;
+    acts(&c.a, &c.st.frs, a, &st.frs, n, &mut u);
+    let ghost a8 = *a;
+    mach(&c.a, &c.m, a, m, true, &mut u);
+    let ghost a9 = *a;
+    objs(&c.a, &c.st.obs, a, &st.obs, &mut u, 4);
+    proof {
+        lemma_ext_trans(a6, a7, a8);
+        lemma_ext_trans(a6, a8, a9);
+        lemma_ext_trans(a6, a9, *a);
+        lemma_ext_trans(a0, a6, *a);
+        lemma_mt_ext(a6, *a, t);
+    }
+    Some(Ent { t: k, ids: t.ids, ps: t.ps, ids2: u.ids, ps2: u.ps, d, ar })
+}
+
+} // verus!

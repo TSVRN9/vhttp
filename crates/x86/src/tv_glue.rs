@@ -146,7 +146,7 @@ proof fn lemma_steps(g: Gl, fs: Seq<Fact>, a0: Arena, m0: MS, a1: Arena, m1: MS,
 }
 
 #[verifier::spinoff_prover]
-fn one(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &mut MS) -> (r: Option<(Go, Vec<SL>)>)
+pub fn one(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &mut MS) -> (r: Option<(Go, Vec<SL>)>)
     requires old(a).wf(), ms_in(old(a).ns@, g.stk, *old(m)), facts_in(old(a).ns@, facts@),
     ensures
         r matches Some((go, ls)) ==> {

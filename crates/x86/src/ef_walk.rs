@@ -1,0 +1,456 @@
+//! **The walk over the MIR and the machine together** (docs/x86/calls.md §2.4a): from a cut, along every way, to the next cuts, the calls, the return, or an end.
+//!
+//! The machine goes first. MIR takes a block when the machine has come to a place where the walk stops (a cut, the entry of a callee or of the panic code, RET), and the pair is
+//! not yet one that a check accepts; and when the machine cannot go on, for what it lacks may be a fact of the next block: that a word may be read, or that the way is not one.
+//! What the walk accepts is `ef_led::led`. It may refuse anything; `Lg` says where it did.
+use crate::ef_act::*;
+use crate::ef_arrive::{entry_ids, joins_x};
+use crate::ef_block::{block_x, ret_block_x, Reads};
+use crate::ef_cut::*;
+use crate::ef_end::st_copy;
+#[cfg(verus_keep_ghost)]
+use crate::ef_end::{fr_like, mws_in, ob_like, st_like};
+use crate::ef_enter::calls_x;
+use crate::ef_exit::gives_x;
+use crate::ef_go::Went;
+use crate::ef_led::*;
+use crate::ef_match::{at_call, at_cut, called_from};
+use crate::ef_seg::Mw;
+#[cfg(verus_keep_ghost)]
+use crate::ef_seg::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_sim::Side;
+use crate::ef_state::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_val::cks_in;
+use crate::tv_case::decide;
+#[cfg(verus_keep_ghost)]
+use crate::tv_cut::{ids_in, lemma_facts_ext};
+#[cfg(verus_keep_ghost)]
+use crate::tv_glue::{lemma_view, ms_view};
+use crate::tv_glue::one;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mt::lemma_ext_refl;
+use crate::tv_mx::{add_fact, ms_clone};
+use crate::tv_seg::{arena_clone, facts_clone};
+use crate::tv_step::Go;
+use crate::tv_sym::*;
+use crate::tv_term::*;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_idem::fit;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_xt::cx_ok;
+use vstd::prelude::*;
+
+verus! {
+
+/// Why the walk stopped, for whoever writes the table: the machine's place, MIR's, and which rule refused.
+#[derive(Clone, Copy)]
+pub enum Sort { Fuel, Block, Panic, Lost }
+
+#[derive(Clone, Copy)]
+pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
+
+/// How many nodes may still be looked at, and where the walk refused.
+pub struct Lg { pub left: u64, pub why: Vec<Why> }
+
+fn say(lg: &mut Lg, m: &MS, st: &SSt, sort: Sort) {
+    let n = st.frs.len();
+    let (inst, bb) = if n > 0 { (st.frs[n - 1].inst, st.frs[n - 1].bb) } else { (0, 0) };
+    if lg.why.len() < 64 { lg.why.push(Why { pc: m.pc, inst, bb, sort }); }
+}
+
+/// What the checks of the table and the dump give once.
+#[verifier::opaque]
+pub open spec fn z_ok(z: Wk) -> bool {
+    &&& tb_ok(z) && cx_ok(z.c) && fit(*z.c.m) && z.rd.ok(z.c) && z.t.rets@.len() == z.t.sites@.len()
+    &&& forall|i: int| 0 <= i < z.t.cuts@.len() ==> stop_ok(z.t, #[trigger] z.t.cuts@[i])
+    &&& forall|k: int| 0 <= k < z.t.sites@.len() ==> site_in(z.t, #[trigger] z.t.sites@[k])
+    &&& forall|k: int| 0 <= k < z.t.funs@.len() ==> fun_ok(#[trigger] z.t.funs@[k])
+}
+
+pub open spec fn site_in(t: Tb, s: Site) -> bool { s.f < t.funs@.len() && s.to < t.funs@.len() && plain(s.a.ns@) }
+
+/// A node of the walk in the code of `funs[f]`; `bs`: the entry's variables.
+pub open spec fn node(z: Wk, f: usize, bs: Seq<usize>, a: Arena, facts: Seq<Fact>, m: MS, st: SSt) -> bool {
+    &&& f < z.t.funs@.len() && a.wf() && entry_ids(a.ns@, bs)
+    &&& facts_in(a.ns@, facts) && ms_in(a.ns@, z.t.funs@[f as int].g.stk, m) && st_in(a.ns@, st)
+}
+
+pub open spec fn grown(a0: Arena, a1: Arena) -> bool { a1.wf() && ext(a0, a1) }
+
+/// The rest of the node in a larger arena.
+proof fn lemma_node_ext(z: Wk, f: usize, bs: Seq<usize>, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, st: SSt)
+    requires node(z, f, bs, a0, facts, m, st), grown(a0, a1),
+    ensures node(z, f, bs, a1, facts, m, st),
+{
+    lemma_facts_ext(a0, a1, facts);
+    crate::tv_cut::lemma_ms_ext(a0, a1, z.t.funs@[f as int].g.stk, m);
+    lemma_st_ext(a0, a1, arbitrary(), arbitrary(), st, arbitrary());
+}
+
+proof fn lemma_like_in(ns: Seq<Node>, st: SSt, st2: SSt)
+    requires st_like(st, st2), st_in(ns, st),
+    ensures st_in(ns, st2),
+{
+    assert forall|i: int| 0 <= i < st2.frs@.len() implies fr_in(ns, #[trigger] st2.frs@[i]) by { assert(fr_like(st.frs@[i], st2.frs@[i])); assert(fr_in(ns, st.frs@[i])); }
+    assert forall|i: int| 0 <= i < st2.obs@.len() implies cks_in(ns, (#[trigger] st2.obs@[i]).cs@) by { assert(ob_like(st.obs@[i], st2.obs@[i])); assert(cks_in(ns, st.obs@[i].cs@)); }
+}
+
+/// The node is at one of the function's cuts.
+fn arrive_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, Went { mir: true, mach: true }),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let mut i: usize = 0;
+    while i < z.t.cuts.len()
+        invariant a0 == *old(a), z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *a),
+        decreases z.t.cuts.len() - i,
+    {
+        let c = &z.t.cuts[i];
+        if c.f == f && c.m.pc == m.pc {
+            let ghost a1 = *a;
+            let (ids, ps) = at_cut(c, a, m, st);
+            let ghost a2 = *a;
+            proof {
+                lemma_ext_trans(a0, a1, a2);
+                lemma_node_ext(*z, f, bs@, a0, a2, facts@, *m, *st);
+                assert(stop_ok(z.t, z.t.cuts@[i as int])) by { reveal(z_ok); }
+            }
+            let ok = joins_x(Ghost(tab(z.t)), &z.t.funs[f], c, bs, a, facts, Ghost(z.t.funs@[f as int].g.stk), m, st, &ids, &ps);
+            proof { lemma_ext_trans(a0, a2, *a); }
+            if ok {
+                proof {
+                    thm_led_arrive(*z, i as int, a2.ns@, facts@, *m, *st, ids@, ps@);
+                    lemma_led_back(*z, f as nat, a0, a2, facts@, *m, *st, Went { mir: true, mach: true });
+                }
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The node is one of the calls, at the entry of its callee.
+fn enter_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, Went { mir: true, mach: true }),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let (d, pc) = match called_from(a, m) { Some(x) => x, None => return false };
+    let mut k: usize = 0;
+    while k < z.t.sites.len()
+        invariant a0 == *old(a), z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *a),
+        decreases z.t.sites.len() - k,
+    {
+        if z.t.sites[k].f == f && z.t.sites[k].m.pc == pc {
+            proof { assert(site_in(z.t, z.t.sites@[k as int])) by { reveal(z_ok); } }
+            if call_x(z, f, bs, a, facts, m, st, k, d, Ghost(a0)) { return true; }
+        }
+        k += 1;
+    }
+    false
+}
+
+/// It is the call at site `k`.
+fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, k: usize, d: u64, Ghost(a0): Ghost<Arena>) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *old(a)), k < z.t.sites@.len(), z.t.sites@[k as int].f == f,
+    ensures grown(a0, *final(a)), r ==> led(*z, f as nat, a0.ns@, facts@, *m, *st, Went { mir: true, mach: true }),
+{
+    let s = &z.t.sites[k];
+    proof { reveal(z_ok); assert(site_in(z.t, z.t.sites@[k as int])); }
+    let (u, u2) = (&z.t.funs[f], &z.t.funs[s.to]);
+    let lent = u2.area.is_some();
+    let mut i: usize = 0;
+    while i < z.t.cuts.len()
+        invariant
+            z_ok(*z), node(*z, f, bs@, a0, facts@, *m, *st), grown(a0, *a), k < z.t.sites@.len(), *s == z.t.sites@[k as int], s.f == f, s.to < z.t.funs@.len(), plain(s.a.ns@),
+            *u == z.t.funs@[f as int], *u2 == z.t.funs@[s.to as int], fun_ok(*u), fun_ok(*u2),
+        decreases z.t.cuts.len() - i,
+    {
+        let c = &z.t.cuts[i];
+        if c.f == s.to && c.m.pc == m.pc {
+            let ghost a1 = *a;
+            let e = at_call(s, k, c, d, lent, a, m, st);
+            let ghost a2 = *a;
+            proof {
+                lemma_ext_trans(a0, a1, a2);
+                lemma_node_ext(*z, f, bs@, a0, a2, facts@, *m, *st);
+                assert(stop_ok(z.t, z.t.cuts@[i as int])) by { reveal(z_ok); }
+            }
+            if let Some(x) = e {
+                let ok = calls_x(Ghost(tab(z.t)), u, u2, s, c, &x, bs, a, facts, Ghost(u.g.stk), m, st);
+                proof { lemma_ext_trans(a0, a2, *a); }
+                if ok {
+                    proof {
+                        thm_led_enter(*z, i as int, x, a2.ns@, facts@, *m, *st);
+                        lemma_led_back(*z, f as nat, a0, a2, facts@, *m, *st, Went { mir: true, mach: true });
+                    }
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Every call of `funs[f]` has a state after the return.
+fn all_back_x(t: &Tb, f: usize) -> (r: bool)
+    requires t.rets@.len() == t.sites@.len(),
+    ensures r ==> all_back(*t, f as nat),
+{
+    let mut k: usize = 0;
+    while k < t.sites.len()
+        invariant t.rets@.len() == t.sites@.len(), forall|j: int| 0 <= j < k ==> ((#[trigger] t.sites@[j]).to == f ==> t.rets@[j] is Some),
+        decreases t.sites.len() - k,
+    {
+        if t.sites[k].to == f && t.rets[k].is_none() { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// The machine is at RET, which leads from `m0` in `a0` to `m1`; MIR returns with this block.
+fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, facts: &Vec<Fact>, Ghost(m0): Ghost<MS>, st: &SSt, m1: &MS, Ghost(ls): Ghost<Seq<SL>>, h: Went) -> (r: bool)
+    requires
+        z_ok(*z), node(*z, f, bs@, a0, facts@, m0, *st), node(*z, f, bs@, *old(a), facts@, *m1, *st), ext(a0, *old(a)),
+        crate::tv_glue::steps(z.t.funs@[f as int].g, facts@, a0.ns@, m0, old(a).ns@, *m1, Go::Ret, ls),
+    ensures r ==> led(*z, f as nat, a0.ns@, facts@, m0, *st, h),
+{
+    let ghost a1 = *a;
+    let st2 = st_copy(st);
+    proof { reveal(z_ok); lemma_like_in(a1.ns@, *st, st2); lemma_like_in(a0.ns@, *st, st2); }
+    if !all_back_x(&z.t, f) { return false; }
+    let ghost gs = st2;
+    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => return false };
+    let ghost a2 = *a;
+    proof { lemma_node_ext(*z, f, bs@, a1, a2, facts@, *m1, *st); }
+    let ok = gives_x(Ghost(tab(z.t)), Ghost(f as nat), &z.t.funs[f], bs, a, &y.facts, Ghost(z.t.funs@[f as int].g.stk), m1, &y.st, &cs);
+    if ok {
+        proof {
+            thm_led_ret(*z, f as nat, a0, a1, a2, facts@, m0, gs, *m1, ls, y, cs@, ty, h);
+            lemma_led_like(*z, f as nat, a0.ns@, facts@, m0, *st, m0, gs, h);
+        }
+    }
+    ok
+}
+
+/// No valuation satisfies the facts: one of them, from the `k`th on, is not what those before it decide.
+fn none_x(a: &mut Arena, facts: &Vec<Fact>, k: usize) -> (r: bool)
+    requires old(a).wf(), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), final(a).ns@ == old(a).ns@, r ==> forall|q: Rho| !#[trigger] facts_ok(old(a).ns@, q, facts@),
+{
+    let mut pre: Vec<Fact> = Vec::new();
+    let mut i: usize = 0;
+    while i < facts.len()
+        invariant a.wf(), a.ns@ == old(a).ns@, i <= facts@.len(), pre@ =~= facts@.take(i as int), facts_in(old(a).ns@, facts@),
+        decreases facts.len() - i,
+    {
+        let x = facts[i];
+        if i >= k {
+            proof { assert(facts_in(a.ns@, pre@)); assert(a.has(x.t)); }
+            if let Some(v) = decide(a, &pre, x.t) {
+                if v != x.v {
+                    proof {
+                        assert forall|q: Rho| !#[trigger] facts_ok(old(a).ns@, q, facts@) by {
+                            if facts_ok(old(a).ns@, q, facts@) {
+                                assert(facts_ok(a.ns@, q, pre@)) by { assert forall|j: int| 0 <= j < pre@.len() implies val(a.ns@, q, (#[trigger] pre@[j]).t) == pre@[j].v by { assert(pre@[j] == facts@[j]); } }
+                                assert(val(a.ns@, q, facts@[i as int].t) == facts@[i as int].v);
+                            }
+                        }
+                    }
+                    return true;
+                }
+            }
+        }
+        pre.push(x);
+        i += 1;
+    }
+    false
+}
+
+fn at_stop(ps: &Vec<u64>, p: u64) -> (r: bool)
+    ensures r ==> ps@.contains(p),
+{
+    let mut k: usize = 0;
+    while k < ps.len()
+        decreases ps@.len() - k,
+    {
+        if ps[k] == p { proof { assert(ps@[k as int] == p); } return true; }
+        k += 1;
+    }
+    false
+}
+
+/// **The walk** from a node.
+pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
+    ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, m, st, h),
+    decreases fuel, 1nat,
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    if fuel == 0 || lg.left == 0 { say(lg, &m, &st, Sort::Fuel); return false; }
+    lg.left = lg.left - 1;
+    let g = &z.t.funs[f].g;
+    if h.mach && at_stop(&g.stops, m.pc) {
+        if h.mir {
+            if arrive_x(z, f, bs, a, &facts, &m, &st) { return true; }
+            let ghost a1 = *a;
+            proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, m, st); }
+            let ok = enter_x(z, f, bs, a, &facts, &m, &st);
+            proof { lemma_ext_trans(a0, a1, *a); lemma_node_ext(*z, f, bs@, a0, *a, facts@, m, st); }
+            if ok { proof { lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } return true; }
+        }
+        let ghost a1 = *a;
+        let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg);
+        proof { if ok { lemma_ext_trans(a0, a1, *a); lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } }
+        return ok;
+    }
+    let mut a1 = arena_clone(a);
+    let mut m1 = ms_clone(&m, m.pc);
+    proof { lemma_view(a0.ns@, g.stk, m, m1); assert(a1.ns@ == a0.ns@); }
+    let ghost mc = m1;
+    match one(g, &mut a1, &facts, &mut m1) {
+        None => mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg),
+        Some((go, ls)) => {
+            *a = a1;
+            let ghost g1 = *a;
+            proof { lemma_node_ext(*z, f, bs@, a0, g1, facts@, m, st); }
+            let ok = went_x(z, f, bs, Ghost(a0), a, facts, Ghost(mc), st, m1, go, Ghost(ls@), h, fuel, lg);
+            proof { if ok { lemma_ext_trans(a0, g1, *a); lemma_led_like(*z, f as nat, a0.ns@, facts@, m, st, mc, st, h); } }
+            ok
+        },
+    }
+}
+
+/// After the machine's step from `m0` in `a0` to `m1`.
+fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, facts: Vec<Fact>, Ghost(m0): Ghost<MS>, st: SSt, m1: MS, go: Go, Ghost(ls): Ghost<Seq<SL>>, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires
+        z_ok(*z), node(*z, f, bs@, a0, facts@, m0, st), node(*z, f, bs@, *old(a), facts@, m1, st), ext(a0, *old(a)), go matches Go::Br { c, .. } ==> old(a).has(c),
+        crate::tv_glue::steps(z.t.funs@[f as int].g, facts@, a0.ns@, m0, old(a).ns@, m1, go, ls), fuel > 0,
+    ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, a0.ns@, facts@, m0, st, h),
+    decreases fuel, 0nat,
+{
+    let ghost (a1, f0, s0) = (*a, facts@, st);
+    let h1 = Went { mir: h.mir, mach: true };
+    proof { lemma_ext_refl(a1); }
+    match go {
+        Go::On => {
+            let ghost gm = m1;
+            let ok = walk(z, f, bs, a, facts, m1, st, h1, fuel - 1, lg);
+            proof { if ok { thm_led_mach(*z, f as nat, a0, a1, f0, m0, s0, gm, go, ls, gm, f0, gm, f0, h); } }
+            ok
+        },
+        Go::Ret => false,
+        Go::Br { c, t, f: e } => {
+            let ghost gm = m1;
+            if let Some(v) = decide(a, &facts, c) {
+                if v > 1 { return false; }
+                let ghost a2 = *a;
+                proof { assert(a2.ns@ == a1.ns@); assert(ext(a1, a2)); lemma_node_ext(*z, f, bs@, a1, a2, f0, gm, s0); }
+                let m2 = ms_clone(&m1, if v == 1 { t } else { e });
+                proof { lemma_view(a1.ns@, z.t.funs@[f as int].g.stk, m1, m2); }
+                let ghost g2 = m2;
+                let ok = walk(z, f, bs, a, facts, m2, st, h1, fuel - 1, lg);
+                proof { if ok { lemma_ext_trans(a1, a2, *a); thm_led_mach(*z, f as nat, a0, a1, f0, m0, s0, gm, go, ls, g2, f0, g2, f0, h); } }
+                return ok;
+            }
+            let ghost a2 = *a;
+            proof { assert(a2.ns@ == a1.ns@); assert(ext(a1, a2)); lemma_node_ext(*z, f, bs@, a1, a2, f0, gm, s0); }
+            let mut fa = facts_clone(&facts);
+            let mut fb = facts;
+            add_fact(a, &mut fa, c, 1);
+            add_fact(a, &mut fb, c, 0);
+            let (ma, mb) = (ms_clone(&m1, t), ms_clone(&m1, e));
+            let sb = st_copy(&st);
+            let ghost (gfa, gfb, ga, gb, gs) = (fa@, fb@, ma, mb, sb);
+            proof {
+                lemma_view(a1.ns@, z.t.funs@[f as int].g.stk, m1, ma);
+                lemma_view(a1.ns@, z.t.funs@[f as int].g.stk, m1, mb);
+                lemma_like_in(a1.ns@, st, sb);
+            }
+            if !walk(z, f, bs, a, fa, ma, st, h1, fuel - 1, lg) { return false; }
+            let ghost a3 = *a;
+            proof { lemma_ext_trans(a1, a2, a3); lemma_node_ext(*z, f, bs@, a1, a3, gfb, mb, sb); }
+            if !walk(z, f, bs, a, fb, mb, sb, h1, fuel - 1, lg) { return false; }
+            proof {
+                lemma_ext_trans(a1, a3, *a);
+                lemma_led_back(*z, f as nat, a1, a3, gfb, gb, gs, h1);
+                lemma_led_like(*z, f as nat, a1.ns@, gfb, gb, s0, gb, gs, h1);
+                thm_led_mach(*z, f as nat, a0, a1, f0, m0, s0, gm, go, ls, ga, gfa, gb, gfb, h);
+            }
+            true
+        },
+    }
+}
+
+/// MIR takes its block, and the walk goes on along each way.
+fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, st), fuel > 0,
+    ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, *m, st, h),
+    decreases fuel, 0nat,
+{
+    let ghost (a0, s0) = (*a, st);
+    let st2 = st_copy(&st);
+    let ghost gs = st2;
+    proof { reveal(z_ok); lemma_like_in(a0.ns@, st, st2); }
+    let (ws, die) = match block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => { say(lg, m, &st, Sort::Block); return false; } };
+    let ghost a1 = *a;
+    if die && !at_stop(&z.t.dies, m.pc) { say(lg, m, &st, Sort::Panic); return false; }
+    proof { if die { assert(crate::ef_die::panics(*z.img, m.pc)) by { reveal(tb_ok); } } }
+    let h1 = Went { mir: true, mach: h.mach };
+    let ghost gw = ws@;
+    let mut ws = ws;
+    proof { lemma_ext_refl(a1); lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, s0); }
+    // from the last way to the first
+    while ws.len() > 0
+        invariant
+            z_ok(*z), fuel > 0, h1 == (Went { mir: true, mach: h.mach }), grown(a1, *a), ws@ =~= gw.take(ws@.len() as int), ws@.len() <= gw.len(), node(*z, f, bs@, a1, facts@, *m, s0), mws_in(a1.ns@, gw),
+            forall|j: int| ws@.len() <= j < gw.len() ==> led_way(*z, f as nat, a1.ns@, #[trigger] gw[j], *m, h),
+        decreases ws.len(),
+    {
+        let ghost a2 = *a;
+        let ghost n = ws@.len() - 1;
+        let y = match ws.pop() { Some(y) => y, None => return false };
+        let Mw { facts: fy, st: sy } = y;
+        proof {
+            assert(gw[n] == y);
+            assert(facts_in(a1.ns@, gw[n].facts@) && st_in(a1.ns@, gw[n].st));
+            assert(node(*z, f, bs@, a1, fy@, *m, sy));
+            lemma_node_ext(*z, f, bs@, a1, a2, fy@, *m, sy);
+        }
+        let k = if facts.len() <= fy.len() { facts.len() } else { 0 };
+        if none_x(a, &fy, k) {
+            proof { assert(a.ns@ == a2.ns@); lemma_ext_trans(a1, a2, *a); lemma_led_none(*z, f as nat, a2.ns@, fy@, *m, sy, h1); }
+            proof { lemma_led_back(*z, f as nat, a1, a2, y.facts@, *m, y.st, h1); assert(led_way(*z, f as nat, a1.ns@, gw[n], *m, h)); }
+        } else {
+            let ghost a5 = *a;
+            proof { assert(a5.ns@ == a2.ns@); assert(ext(a2, a5)); lemma_node_ext(*z, f, bs@, a2, a5, fy@, *m, sy); }
+            let m2 = ms_clone(m, m.pc);
+            proof { lemma_view(a2.ns@, z.t.funs@[f as int].g.stk, *m, m2); }
+            let ghost (g2, gf) = (m2, fy@);
+            if !walk(z, f, bs, a, fy, m2, sy, h1, fuel - 1, lg) { return false; }
+            proof {
+                lemma_ext_trans(a2, a5, *a);
+                lemma_ext_trans(a1, a2, *a);
+                lemma_led_like(*z, f as nat, a2.ns@, gf, *m, sy, g2, sy, h1);
+                lemma_led_back(*z, f as nat, a1, a2, y.facts@, *m, y.st, h1);
+                assert(led_way(*z, f as nat, a1.ns@, gw[n], *m, h));
+            }
+        }
+    }
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        thm_led_mir(*z, f as nat, a0, a1, facts@, *m, gs, gw, die, h);
+        lemma_led_like(*z, f as nat, a0.ns@, facts@, *m, s0, *m, gs, h);
+    }
+    true
+}
+
+} // verus!
