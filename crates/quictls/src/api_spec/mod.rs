@@ -36,6 +36,8 @@ pub mod qs_kp;
 pub mod qs_refused;
 pub mod qs_rest;
 pub mod qs_sealed;
+#[cfg(verus_keep_ghost)]
+pub mod qs_second;
 pub mod qs_step;
 pub mod qs_tls;
 pub mod qs_tp;
