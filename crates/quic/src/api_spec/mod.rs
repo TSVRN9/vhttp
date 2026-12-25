@@ -36,6 +36,9 @@ pub mod grants;
 pub mod credit;
 /// Proof only: RFC 9000 §13 of every datagram sent.
 pub mod acks;
+/// Proof only: what a packet makes us owe is sent (RFC 9000 §13.2.1).
+#[cfg(verus_keep_ghost)]
+pub mod owed;
 /// Proof only: why a packet number is refused, by the logs (RFC 9000 §12.3).
 pub mod refusals;
 /// Round-robin vocabulary (ruling H34F6-R1).
@@ -48,10 +51,13 @@ pub mod evict;
 pub mod open_kinds;
 /// RFC 9002 over a connection's whole life: every step its loss recovery took.
 pub mod ld_run;
+pub mod ld_told;
 #[cfg(verus_keep_ghost)]
 pub mod ld_sent;
 #[cfg(verus_keep_ghost)]
 pub mod ld_heard;
+#[cfg(verus_keep_ghost)]
+pub mod ld_from;
 #[cfg(verus_keep_ghost)]
 pub mod ld_named;
 #[cfg(verus_keep_ghost)]
@@ -75,6 +81,7 @@ pub mod p4d;
 #[cfg(verus_keep_ghost)]
 pub mod p4d_order;
 pub mod opened;
+pub mod walk_gen;
 pub mod p4d_pipe;
 pub mod p6;
 pub mod p9c;

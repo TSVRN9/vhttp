@@ -237,7 +237,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, code, Seq::<u8>::empty())),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).crypto_same(*old(self)),
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
@@ -269,7 +269,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, code, Seq::<u8>::empty())),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).crypto_same(*old(self)),
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
@@ -332,7 +332,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing,
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec(),
             old(self).phase_spec() is Open ==> final(self).close_spec() == Some((app, code, reason_cap(reason@))),
-            !(old(self).phase_spec() is Open) ==> final(self).close_spec() == old(self).close_spec(),
+            !(old(self).phase_spec() is Open) ==> final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
             now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
@@ -399,7 +399,7 @@ impl Connection {
             !(old(self).lc.phase_spec() is Open) ==> {
                 &&& final(self).lc.phase_spec() == old(self).lc.phase_spec()
                 &&& final(self).lc.deadline_spec() == old(self).lc.deadline_spec()
-                &&& final(self).lc.close_spec() == old(self).lc.close_spec()
+                &&& final(self).lc.close_spec() == old(self).lc.close_spec() && final(self).lc.closes_spec() == old(self).lc.closes_spec()
                 &&& final(self).lc.owed_spec() == old(self).lc.owed_spec()
                 &&& final(self).lc.first_sent_spec() == old(self).lc.first_sent_spec()
                 &&& final(self).lc.budget_trace() == old(self).lc.budget_trace()
@@ -653,9 +653,9 @@ impl Connection {
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).pend@ == pend_empty(),
-            (old(self).settled() || k is Initial) && (old(self).phase_spec() is Open && !old(self).complete ==> k is Initial
-                && old(self).live(PacketKind::Handshake) && old(self).recv(PacketKind::Handshake).received_pns()
-                != Set::<u64>::empty()) ==> final(self).settled(),
+            (old(self).settled() || k is Initial) && ((old(self).phase_spec() is Open || old(self).phase_spec() is Closing) && !old(self).complete ==> k is Initial
+                && old(self).live(PacketKind::Handshake) && (old(self).phase_spec() is Open ==> old(self).recv(PacketKind::Handshake).received_pns()
+                != Set::<u64>::empty())) ==> final(self).settled(),
             !final(self).live(k),
             k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
                 PacketKind::Handshake,
@@ -674,7 +674,7 @@ impl Connection {
             final(self).peer_tp == old(self).peer_tp,
             final(self).streams == old(self).streams,
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
-            final(self).crypto_kept(*old(self)),
+            final(self).crypto_kept_g(*old(self), 0) && final(self).pns_same(*old(self)) && final(self).rx_log == old(self).rx_log,
             drained_kept(*final(self), *old(self)),
             crypto_drained(*final(self), k),
             // The store's retire (`CryptoStream::retire`) and the send context's (`SendStream::retire`). Excluded: the

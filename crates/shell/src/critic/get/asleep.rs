@@ -5,7 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::debt::owing;
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::{b_tp, lemma_one_chunk};
+use crate::critic::alert::lemma_one_chunk;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::calm::*;
 #[cfg(verus_keep_ghost)]
@@ -105,7 +105,8 @@ pub proof fn lemma_stream_elicits(fs: Seq<SpecFrame>)
     assert(quic::payload::ack_eliciting(spec_frame_type(fs[1])));
 }
 
-proof fn lemma_newest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, k: PacketKind)
+/// The last of `xs`, if it is outstanding and elicits an ACK, is the last that does.
+pub proof fn lemma_newest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, k: PacketKind)
     requires
         xs.len() > 0,
         xs.last().k == k && xs.last().eliciting,
@@ -198,7 +199,9 @@ proof fn lemma_sent_active(h: Seq<Ev>, a: Seq<Act>)
     let q4 = q3.drop_last();
     assert(q4.last() == a[a.len() - 6]);
     assert(!eliciting_since(q4));
-    assert(!eliciting_since(q3) && !eliciting_since(q2) && !eliciting_since(q1));
+    assert(!eliciting_since(q3));
+    assert(!eliciting_since(q2));
+    assert(!eliciting_since(q1));
     assert(!eliciting_since(q));
 }
 
@@ -487,7 +490,7 @@ proof fn lemma_acks_used(r: Run)
 /// No probe is owed.
 proof fn lemma_no_probe(r: Run, n: nat, k: PacketKind)
     requires
-        n <= 17,
+        n <= 16,
     ensures
         !owes_probe(upto(r, n), k),
     decreases n,
@@ -611,6 +614,7 @@ proof fn lemma_no_reset_answered(r: Run)
 }
 
 /// Nor is another request's, which the client neither reset nor asked us to stop.
+#[verifier::spinoff_prover]
 proof fn lemma_no_reset_other(r: Run, id: u64)
     requires
         calm_run(r),
@@ -1082,7 +1086,7 @@ pub proof fn lemma_asleep(r: Run)
         calm_run(r),
         !r.short,
     ensures
-        sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 15), Some(nap(r))),
+        sleeps_ok(hist(r).take(13 + z(r)), r.cfg, life(r), upto(r, 15), Some(nap(r))),
 {
     lemma_cut(r);
     lemma_nap_in_time(cut(r));
@@ -1096,7 +1100,7 @@ pub proof fn lemma_asleep_until(r: Run, u: u64)
         !r.short,
         in_time(cut(r), u),
     ensures
-        sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 15), Some(u)),
+        sleeps_ok(hist(r).take(13 + z(r)), r.cfg, life(r), upto(r, 15), Some(u)),
 {
     let q = cut(r);
     lemma_cut(r);
@@ -1114,13 +1118,16 @@ proof fn lemma_cut(r: Run)
         !r.short,
     ensures
         calm_run(cut(r)),
-        hist(cut(r)) == hist(r).take(13),
+        hist(cut(r)) == hist(r).take(13 + z(r)),
         life(cut(r)) == life(r),
         upto(cut(r), 15) == upto(r, 15),
 {
     let q = cut(r);
-    assert(hist(q) =~= hist(r).take(13));
-    assert(upto(q, 17) =~= upto(r, 17));
+    assert(tp_of(q) == tp_of(r)) by {
+        reveal(tp_of);
+    }
+    assert(hist(q) =~= hist(r).take(13 + z(r)));
+    assert(upto(q, ends(q)) =~= upto(r, ends(r)));
     assert(upto(q, 15) =~= upto(r, 15));
     lemma_cut_tls(r);
     lemma_cut_events(r);
@@ -1133,7 +1140,8 @@ proof fn lemma_cut_tls(r: Run)
         ours_wf(cut(r)) == ours_wf(r),
 {
     let q = cut(r);
-    assert(b_tp(q.cfg, q.pool1, q.p.dcid) == b_tp(r.cfg, r.pool1, r.p.dcid));
+    assert(our_tp(q) == our_tp(r));
+    reveal(tp_of);
     reveal(tls_good);
     reveal(ours_wf);
 }

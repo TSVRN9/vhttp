@@ -3,6 +3,8 @@
 //! bytes. Interface-only (ruling H34F-R12): over `ConnApi`'s vocabulary, its unfold lemmas and quic's counting lemmas.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_keyed::*;
 
 use super::inv::*;
 use crate::api_spec::qs_view::*;
@@ -131,17 +133,23 @@ pub proof fn lemma_quiet_moved(c: SpecConn, o: SpecConn, packets: Seq<SpecPlain>
         kinds_keyed(packets, keys),
         c.v_live(PacketKind::OneRtt) ==> o.v_live(PacketKind::OneRtt),
     ensures
-        keys[1] is None ==> quiet_kept(c, o),
+        keys[1] is None ==> quiet_kept(c, o) && hs_none_kept(c, o),
         done_kept(c, o),
 {
     lemma_unfold_v_live(c, PacketKind::OneRtt);
     lemma_unfold_v_live(o, PacketKind::OneRtt);
     lemma_unfold_v_phase_spec(c);
-    if c.v_phase_spec() is Open && hs_quiet(o) && keys[1] is None {
+    lemma_unfold_v_recv(c, PacketKind::Handshake);
+    lemma_unfold_v_recv(o, PacketKind::Handshake);
+    crate::api_spec::qs_keyed::lemma_live3(c);
+    crate::api_spec::qs_keyed::lemma_live3(o);
+    if keys[1] is None {
         assert forall|i: int| 0 <= i < packets.len() implies !((#[trigger] packets[i]).kind is Handshake) by {
             assert(keys[space_idx(packets[i].kind)] is Some);
         }
-        assert(c.spaces.recv_h.received_pns() =~= Set::<u64>::empty());
+        if sends(c) && o.spaces.recv_h.received_pns() == Set::<u64>::empty() {
+            assert(c.spaces.recv_h.received_pns() =~= Set::<u64>::empty());
+        }
     }
 }
 
@@ -167,14 +175,14 @@ pub proof fn lemma_pipe_step(
         tp_base(c2, c0),
         done_kept(c2, c0),
         // RFC 9001 §4.9.1: without Handshake keys, no Handshake packet is processed.
-        keys.len() == 3 && keys[1] is None ==> quiet_kept(c2, c0),
+        keys.len() == 3 && keys[1] is None ==> quiet_kept(c2, c0) && hs_none_kept(c2, c0),
         ev_load(c2) <= ev_load(c0) + d.len(),
         c2.v_client_scid_spec() == c0.v_client_scid_spec(),
 {
     hide(rfc_open_datagram_kp);
     lemma_unfold_v_client_scid_spec(c2);
     lemma_unfold_v_client_scid_spec(c0);
-    let ks = rx_keys(keys, c0.v_live(PacketKind::OneRtt));
+    let ks = rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c0));
     let rx = rx_of_kp(c0, keys, kp, f, nn, d, now).0;
     let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
     lemma_open_datagram_kp_crypto(d, ks, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
@@ -189,6 +197,8 @@ pub proof fn lemma_pipe_step(
     if rx.reset_tail is Some {
         lemma_tp_kept_of(c2, c1);
         lemma_kept_g_then(c2, c1, c0, dgram_g(d));
+        lemma_unfold_v_crypto_kept(c2, c1);
+        lemma_none_kept(c2, c1);
         lemma_unfold_v_events_spec(c1);
         lemma_unfold_v_events_spec(c2);
     }
@@ -215,6 +225,7 @@ pub proof fn lemma_refeed_pipe(
     ensures
         n.v_crypto_kept_g(c, dgram_g(d)),
         tp_kept(n, c),
+        hs_none_kept(n, c),
         ev_load(n) <= ev_load(c) + d.len(),
         conn_rec_kept(c, n),
         n.v_client_scid_spec() == c.v_client_scid_spec(),
@@ -225,7 +236,7 @@ pub proof fn lemma_refeed_pipe(
     reveal(conn_rec_kept);
     lemma_kept_g_refl(c, dgram_g(d));
     let k1 = seq![None, None, keys[2]];
-    let ks = rx_keys(k1, c.v_live(PacketKind::OneRtt));
+    let ks = rx_keys(k1, quic::api_spec::pipe_step::opens_1rtt(c));
     let rx = rx_of_kp(c, k1, kp, f, nn, d, now).0;
     lemma_open_datagram_kp_crypto(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
     lemma_open_datagram_kp_load(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
@@ -361,6 +372,7 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     reveal(qsg_send_ok);
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);
+    lemma_wrote_kept(c, o, v0.log);
     super::out::lemma_out_kept(c, o, v0.tls);
     if c.v_phase_spec() is Open {
         super::out::lemma_open_kept(c, o, v0.tls);

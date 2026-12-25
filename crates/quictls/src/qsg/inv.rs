@@ -334,9 +334,12 @@ pub open spec fn qsg_core_ok(v: SpecQuicServer) -> bool {
     &&& level_told(v)
 }
 
-/// The glue's receive level is past Initial once TLS has given the Handshake keys and they were applied.
+/// The glue's receive level is past Initial once TLS has given the Handshake keys and they were applied, and the 1-RTT keys are
+/// installed once TLS has sent its flight.
 pub open spec fn level_told(v: SpecQuicServer) -> bool {
-    v.h3s.conn.v_phase_spec() is Open && v.tls.wire.hs is Some ==> !(v.level is Initial)
+    &&& v.h3s.conn.v_phase_spec() is Open && v.tls.wire.hs is Some ==> !(v.level is Initial)
+    &&& v.h3s.conn.v_phase_spec() is Open ==> !(v.tls.hs.phase is Failed)
+    &&& v.h3s.conn.v_phase_spec() is Open && past_hello(v.tls.hs.phase) ==> installed(v.log, Level::OneRtt)
 }
 
 /// While the connection is open, every level TLS has left ended with what TLS read of it (`v_ended_at`).
@@ -495,6 +498,7 @@ pub open spec fn qsg_glue_ok(v: SpecQuicServer) -> bool {
     &&& super::out::qsg_tp_ok(v.h3s.conn, v.tls)
     // TLS receives at Handshake once it gave that level's secrets
     &&& v.level is Handshake ==> v.tls.wire.hs is Some
+    &&& crate::api_spec::qs_keyed::wrote_ok(v.h3s.conn, v.log)
 }
 
 /// The parts a connection step must carry (everything but the key slots, which the sync re-establishes).
@@ -553,7 +557,7 @@ pub proof fn lemma_sent_elim(c: SpecConn, o: SpecConn)
         c.v_crypto_kept_sent(o),
     ensures
         c.v_frames_same(o),
-        c.v_pns_same(o),
+        c.v_pns_keyed(o),
         c.rx_log == o.rx_log,
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
@@ -632,7 +636,7 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
         c.v_crypto_kept(o),
     ensures
         c.v_frames_same(o),
-        c.v_pns_same(o),
+        c.v_pns_keyed(o),
         c.rx_log == o.rx_log,
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
@@ -676,6 +680,7 @@ pub proof fn lemma_batch_kept(v0: SpecQuicServer, v1: SpecQuicServer)
         qsg_batch_ok(v0),
         v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
         v1.h3s.conn.v_crypto_kept(v0.h3s.conn),
+        v1.h3s.conn.v_live(PacketKind::OneRtt) ==> v0.h3s.conn.v_live(PacketKind::OneRtt) || installed(v0.log, Level::OneRtt),
         conn_inv(v1.h3s.conn),
     ensures
         qsg_batch_ok(v1),
@@ -684,6 +689,7 @@ pub proof fn lemma_batch_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     let o = v0.h3s.conn;
     lemma_kept_elim(c, o);
     crate::api_spec::tls_broke::lemma_scid_same(c, o);
+    crate::api_spec::qs_keyed::lemma_wrote_kept(c, o, v0.log);
     super::out::lemma_out_kept(c, o, v0.tls);
     lemma_rx_kept_of(c, o);
     lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
@@ -705,6 +711,7 @@ pub proof fn lemma_batch_sent(v0: SpecQuicServer, v1: SpecQuicServer)
         v1.h3s.conn.v_crypto_kept_sent(v0.h3s.conn),
         tls::send_bound::send_pot(v0.tls.hs.phase) <= v1.h3s.conn.v_tls_left_spec(),
         super::out::qsg_out_ok(v1.h3s.conn, v1.tls.wire),
+        crate::api_spec::qs_keyed::wrote_ok(v1.h3s.conn, v0.log),
         conn_inv(v1.h3s.conn),
     ensures
         qsg_batch_ok(v1),
@@ -825,7 +832,7 @@ pub proof fn lemma_read_elim(c: SpecConn, o: SpecConn, skip: Option<PacketKind>)
         c.v_read_same(o),
     ensures
         c.v_frames_same(o),
-        c.v_pns_same(o),
+        c.v_pns_keyed(o),
         c.rx_log == o.rx_log,
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
@@ -925,6 +932,9 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
     lemma_read_elim(c, o, Some(crate::glue::level_kind(l)));
     reveal(qsg_known_ok);
     crate::api_spec::tls_broke::lemma_scid_same(c, o);
+    assert(crate::api_spec::qs_keyed::wrote_ok(c, v0.log)) by {
+        crate::api_spec::qs_keyed::lemma_wrote_kept(c, o, v0.log);
+    }
     super::out::lemma_out_kept(c, o, v0.tls);
     if c.v_phase_spec() is Open {
         super::out::lemma_open_kept(c, o, v0.tls);
@@ -969,7 +979,7 @@ pub proof fn lemma_base_elim(c: SpecConn, o: SpecConn)
         c.v_crypto_kept_base(o),
     ensures
         c.v_frames_same(o),
-        c.v_pns_same(o),
+        c.v_pns_keyed(o),
         c.rx_log == o.rx_log,
         c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
         c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
@@ -1055,6 +1065,7 @@ pub proof fn lemma_batch_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
         v1.h3s.conn.v_crypto_kept_base(v0.h3s.conn),
         conn_inv(v1.h3s.conn),
         spec_rank(v0.tls.hs.phase) <= 1,
+        v1.h3s.conn.v_live(PacketKind::OneRtt) ==> v0.h3s.conn.v_live(PacketKind::OneRtt),
         // the client's transport parameters may be new
         super::out::qsg_tp_ok(v1.h3s.conn, v1.tls),
     ensures
@@ -1063,6 +1074,7 @@ pub proof fn lemma_batch_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_base_elim(c, o);
+    crate::api_spec::qs_keyed::lemma_wrote_kept(c, o, v0.log);
     reveal(super::out::qsg_out_ok);
     lemma_rx_kept_base(c, o);
     lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
@@ -1139,6 +1151,7 @@ pub proof fn lemma_kept_refl(c: SpecConn)
     lemma_unfold_v_crypto_end_spec(c, PacketKind::Initial);
     lemma_unfold_v_frames_same(c, c);
     lemma_unfold_v_pns_same(c, c);
+    lemma_unfold_v_keyed_same(c, c);
     lemma_done_same(c, c);
     assert forall|p: nat| #[trigger] c.crypto.crx_i.received(p) implies c.crypto.crx_i.received(p) by {}
 }

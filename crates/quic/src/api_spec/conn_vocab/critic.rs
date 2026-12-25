@@ -25,6 +25,18 @@ pub proof fn lemma_poll_closes_silently_rejects(old: SpecConn, new: SpecConn, no
 {
 }
 
+/// A poll that returns a datagram of no packets: nothing on the wire, and nothing the log could say of it (docs/rca/2026-12-24-logged-not-sent.md).
+pub proof fn lemma_poll_empty_dgram_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        d.packets.len() == 0,
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        super::unfold::lemma_unfold_v_transmit_ok(old, new, d);
+    }
+}
+
 /// MC-19 (fixed): a datagram sets a next packet number to another value, one already used among them (RFC 9000 §12.3: "A
 /// QUIC endpoint MUST NOT reuse a packet number within the same packet number space in one connection"; under RFC 9001
 /// §5.3 that reuses the AEAD nonce). In every phase, as a CONNECTION_CLOSE takes a number too.
@@ -138,6 +150,36 @@ pub proof fn lemma_poll_keeps_cid_frame_rejects(old: SpecConn, new: SpecConn, no
         super::unfold::lemma_unfold_v_streams_out(new);
         super::unfold::lemma_unfold_v_owed_clear(new);
         reveal(crate::cid::cids_clear);
+    }
+}
+
+/// A closing connection that has told the peer nothing, polled and silent though the path has room for the close (RFC 9000 §10.3: it
+/// MUST use a CONNECTION_CLOSE if it is able to): refused.
+pub proof fn lemma_poll_sits_on_close_rejects(old: SpecConn, new: SpecConn, now: u64)
+    requires
+        new.v_phase_spec() is Closing,
+        new.v_closes() == 0,
+        new.v_budget_at(new.paths.paths.active_spec()) >= crate::conn::CLOSE_DATAGRAM_MAX,
+    ensures
+        !conn_step_poll_transmit(old, new, now, None),
+{
+    super::unfold::lemma_unfold_v_close_out(new);
+}
+
+/// A Handshake packet built before TLS has given the Handshake keys, which nothing can seal: refused.
+pub proof fn lemma_poll_unkeyed_handshake_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int)
+    requires
+        0 <= i < d.packets.len(),
+        d.packets[i].kind is Handshake,
+        old.v_tls_out().h.len() == 0,
+        old.v_live(PacketKind::Initial),
+    ensures
+        !conn_step_poll_transmit(old, new, now, Some(d)),
+{
+    if conn_step_poll_transmit(old, new, now, Some(d)) {
+        assert(old.v_tx_keyed(d.packets[i].kind));
+        super::unfold::lemma_unfold_v_tx_keyed(old, d.packets[i].kind);
+        super::unfold::lemma_unfold_v_hs_keyed(old);
     }
 }
 
@@ -365,6 +407,31 @@ pub proof fn lemma_datagram_invents_packet_rejects(old: SpecConn, new: SpecConn,
         reveal_with_fuel(crate::rfc_conn::marked_pkts, 2);
         assert(!took[0]);
         assert(old.rx_log + Seq::<RxPkt>::empty() =~= old.rx_log);
+    }
+}
+
+/// An acknowledgement from a packet not processed: the datagram's one packet does not pass the gate, and the recovery took its ACK
+/// frame all the same (RFC 9001 §6.1 would let a key update start on it). Refused, also where the connection closed.
+pub proof fn lemma_datagram_acks_unprocessed_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>, i: int)
+    requires
+        old.v_phase_spec() is Open,
+        old.v_has_path(path),
+        packets.len() == 1,
+        !old.v_gate_spec(path, len, packets[0]),
+        old.ld.steps.len() <= i < new.ld.steps.len(),
+        new.ld.steps[i].act is Named,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
+        let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error)
+            && crate::rfc_conn::conn_took_logged(old, new, path, len, now, packets, error, took);
+        let (k, a) = crate::api_spec::ld_from::theorem_named_logged_rfc9001_6_1(old, new, path, len, now, packets, error, took, i);
+        if new.rx_log == old.rx_log {
+            assert(false);
+        }
+        lemma_datagram_invents_packet_rejects(old, new, path, len, packets, error, now, rand);
     }
 }
 
@@ -729,14 +796,15 @@ pub proof fn lemma_preamble_len()
     wire::varint::theorem_serialize_matches_rfc(b.len() as u64);
 }
 
-proof fn lemma_phase_clear(b: u8, spin: u8, n: u8)
+proof fn lemma_phase_of(b: u8, spin: u8, k: u8, n: u8)
     by (bit_vector)
     requires
-        b == 0x40u8 | spin | 0u8 | n,
+        b == 0x40u8 | spin | k | n,
         spin == 0u8 || spin == 0x20u8,
+        k == 0u8 || k == 4u8,
         n <= 3u8,
     ensures
-        b & 4u8 == 0,
+        b & 4u8 == k,
         b & 0x80u8 == 0,
 {
 }
@@ -747,18 +815,19 @@ proof fn lemma_mask_is(hp: Seq<u8>, s: Seq<u8>)
 {
 }
 
-/// The Key Phase bit of a 1-RTT packet under its first keys is clear (RFC 9001 §6: "initially set to 0").
-pub proof fn lemma_first_phase(p: SpecOutPacket, k: crate::aead::SpecKeys)
+/// The Key Phase bit of a 1-RTT packet is the one it was protected under (RFC 9000 §17.3.1).
+pub proof fn lemma_phase_kept(p: SpecOutPacket, k: crate::aead::SpecKeys, kp: bool)
     requires
         crate::protect::protect_ok(p),
         p.kind is OneRtt,
-        crate::protect::rfc_protect(p, k).len() == out_packet_len(p),
     ensures
-        !crate::api_spec::p4d::kp_bit(crate::protect::rfc_protect(p, k), (1 + p.dcid.len()) as nat, k.hp),
+        crate::api_spec::p4d::kp_bit(crate::protect::rfc_protect_g(p, k, kp), (1 + p.dcid.len()) as nat, k.hp) == kp,
 {
-    let h = crate::protect::spec_header_bytes(p);
+    let h = crate::protect::spec_header_bytes_kp(p, kp);
     let o = (h.len() - p.pn_len) as nat;
     crate::protect::lemma_header_len(p);
+    crate::protect::lemma_protect_g(p, k, kp);
+    crate::protect::lemma_rfc_protect_g_len(p, k, kp);
     crate::pn::lemma_pn_roundtrip(p.pn, p.pn_len as nat);
     assert(o == 1 + p.dcid.len());
     let w = h + crypto::gcm::spec_gcm_seal(k.key, crate::aead::rfc_nonce(k.iv, p.pn), h, crate::protect::spec_plaintext(p));
@@ -766,7 +835,7 @@ pub proof fn lemma_first_phase(p: SpecOutPacket, k: crate::aead::SpecKeys)
     lemma_mask_is(k.hp, crate::hp::rfc_sample(w, o));
     crate::hp::lemma_hp_frame(w, o, mask);
     crate::hp::lemma_hp_roundtrip(w, o, mask);
-    lemma_phase_clear(h[0], if p.spin { 0x20u8 } else { 0u8 }, (p.pn_len - 1) as u8);
+    lemma_phase_of(h[0], if p.spin { 0x20u8 } else { 0u8 }, if kp { 4u8 } else { 0u8 }, (p.pn_len - 1) as u8);
     assert(w[0] == h[0]);
 }
 

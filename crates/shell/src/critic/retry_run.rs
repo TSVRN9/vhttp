@@ -123,7 +123,7 @@ proof fn lemma_retry_len(dcid: Seq<u8>, scid: Seq<u8>, tok: Seq<u8>, od: Seq<u8>
     quic::aead::lemma_gcm_open_seal(retry_key(), retry_nonce(), lv(od) + h, Seq::empty());
 }
 
-proof fn lemma_token_len(key: Seq<u8>, e: u64, addr: Seq<u8>, od: Seq<u8>)
+pub proof fn lemma_token_len(key: Seq<u8>, e: u64, addr: Seq<u8>, od: Seq<u8>)
     ensures
         retry_token(key, e, addr, od).len() == 42 + addr.len() + od.len(),
 {

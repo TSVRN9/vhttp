@@ -30,3 +30,14 @@ Stop at a head that can land: three clauses proved and landed beat six half done
 
 A reviewer sends a branch back most often for: a statement that lets a bad server through (skill theorem-clauses), a row closed for
 half of its sentence, a secret copied by a move or a realloc, and a contract changed without a word in the last commit.
+
+## Merge several branches into one batch
+- Merge one branch at a time and get it through `scripts/dev.sh` on the modules that conflicted before the next. git's clean merges break too:
+  two branches that each add a lemma of the same name in different places merge into a duplicate, and an import one side made private goes.
+- Two branches that each add a parameter to the same log spec (`got_run`: one the exact generation, the other a bound on it): keep both parameters.
+  Each side's lemmas then still say what they said; do not derive one from the other.
+- Two exact clauses can contradict where they meet (which refused packets a log leaves out, `qsg::logrx::lemma_enters_bad`): make the layer
+  below say the fact that decides, not a weaker clause above.
+- An acceptance lemma that lists the conjuncts of `accounts_proved` conflicts at every merge: take one named bundle (`life_proved`).
+- Look for fns over the budget first: `scripts/quick.sh CRATE` (seed 0), then five seeds. A fn that both sides added facts to is the one that goes over
+  (`transmit_back`, `feed`): take out its `hide`s, then split it.

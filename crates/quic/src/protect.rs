@@ -1065,7 +1065,7 @@ proof fn lemma_decode_same(x: Seq<u8>, y: Seq<u8>, n: nat)
 
 /// `rfc_header` reads only what header protection leaves alone: the length, byte 0's high
 /// nibble (long) or 3 high bits (short), and the bytes before the Packet Number field at `o`.
-proof fn lemma_header_frame(a: Seq<u8>, u: Seq<u8>, o: nat)
+pub(crate) proof fn lemma_header_frame(a: Seq<u8>, u: Seq<u8>, o: nat)
     requires
         (rfc_header(u, LOCAL_CID_LEN as nat) matches Some(SpecHeader::Long { pn_offset, .. })
             && pn_offset == o) || (rfc_header(u, LOCAL_CID_LEN as nat) matches Some(
@@ -1122,7 +1122,7 @@ proof fn lemma_header_frame(a: Seq<u8>, u: Seq<u8>, o: nat)
 }
 
 /// The header protection mask is 5 bytes.
-proof fn lemma_mask_len(hp: Seq<u8>, s: Seq<u8>)
+pub(crate) proof fn lemma_mask_len(hp: Seq<u8>, s: Seq<u8>)
     ensures
         rfc_hp_mask(hp, s).len() == 5,
 {
@@ -1131,12 +1131,12 @@ proof fn lemma_mask_len(hp: Seq<u8>, s: Seq<u8>)
 
 /// The protected packet: `w`, the header and AEAD output, under header protection whose
 /// sample is the same before and after.
-proof fn lemma_protected_shape(p: SpecOutPacket, k: SpecKeys)
+proof fn lemma_protected_shape(p: SpecOutPacket, k: SpecKeys, kp: bool)
     requires
         protect_ok(p),
     ensures
         ({
-            let h = spec_header_bytes(p);
+            let h = spec_header_bytes_kp(p, kp);
             let o = (h.len() - p.pn_len) as nat;
             let w = h + spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, spec_plaintext(p));
             let mask = rfc_hp_mask(k.hp, rfc_sample(w, o));
@@ -1144,27 +1144,28 @@ proof fn lemma_protected_shape(p: SpecOutPacket, k: SpecKeys)
             &&& 1 <= o
             &&& o + 20 <= w.len()
             &&& mask.len() == 5
-            &&& rfc_protect(p, k) == rfc_hp_apply(w, o, mask)
-            &&& rfc_sample(rfc_protect(p, k), o) == rfc_sample(w, o)
-            &&& rfc_protect(p, k).len() == w.len()
-            &&& rfc_protect(p, k).subrange(1, o as int) == w.subrange(1, o as int)
-            &&& (w[0] & 0x80u8 == 0x80u8 ==> rfc_protect(p, k)[0] & 0xf0u8 == w[0] & 0xf0u8)
-            &&& (w[0] & 0x80u8 != 0x80u8 ==> rfc_protect(p, k)[0] & 0xe0u8 == w[0] & 0xe0u8)
+            &&& rfc_protect_g(p, k, kp) == rfc_hp_apply(w, o, mask)
+            &&& rfc_sample(rfc_protect_g(p, k, kp), o) == rfc_sample(w, o)
+            &&& rfc_protect_g(p, k, kp).len() == w.len()
+            &&& rfc_protect_g(p, k, kp).subrange(1, o as int) == w.subrange(1, o as int)
+            &&& (w[0] & 0x80u8 == 0x80u8 ==> rfc_protect_g(p, k, kp)[0] & 0xf0u8 == w[0] & 0xf0u8)
+            &&& (w[0] & 0x80u8 != 0x80u8 ==> rfc_protect_g(p, k, kp)[0] & 0xe0u8 == w[0] & 0xe0u8)
         }),
 {
-    let h = spec_header_bytes(p);
+    let h = spec_header_bytes_kp(p, kp);
     let o = (h.len() - p.pn_len) as nat;
     let pt = spec_plaintext(p);
     let w = h + spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, pt);
     let mask = rfc_hp_mask(k.hp, rfc_sample(w, o));
     lemma_header_len(p);
+    lemma_protect_g(p, k, kp);
     lemma_gcm_open_seal(k.key, rfc_nonce(k.iv, p.pn), h, pt);
     assert(pt.len() == plaintext_len(p));
     lemma_mask_len(k.hp, rfc_sample(w, o));
     lemma_hp_frame(w, o, mask);
 }
 
-proof fn lemma_header_long(b: Seq<u8>)
+pub(crate) proof fn lemma_header_long(b: Seq<u8>)
     requires
         b.len() > 0,
         b[0] & 0x80u8 != 0,
@@ -1176,15 +1177,15 @@ proof fn lemma_header_long(b: Seq<u8>)
 
 /// The facts both header lemmas start from: the unprotected `w + rest` and the protected
 /// `prot + rest` agree on bytes 1 to `o`.
-proof fn lemma_protected_prefix(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
+proof fn lemma_protected_prefix(p: SpecOutPacket, k: SpecKeys, kp: bool, rest: Seq<u8>)
     requires
         protect_ok(p),
     ensures
         ({
-            let h = spec_header_bytes(p);
+            let h = spec_header_bytes_kp(p, kp);
             let o = (h.len() - p.pn_len) as nat;
             let w = h + spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, spec_plaintext(p));
-            let prot = rfc_protect(p, k);
+            let prot = rfc_protect_g(p, k, kp);
             &&& (prot + rest).len() == (w + rest).len()
             &&& (prot + rest).subrange(1, o as int) == (w + rest).subrange(1, o as int)
             &&& (prot + rest)[0] == prot[0]
@@ -1193,13 +1194,14 @@ proof fn lemma_protected_prefix(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
                 == plaintext_len(p) + AEAD_TAG_LEN
         }),
 {
-    let h = spec_header_bytes(p);
+    let h = spec_header_bytes_kp(p, kp);
     let o = (h.len() - p.pn_len) as nat;
     let pt = spec_plaintext(p);
     let w = h + spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, pt);
-    let prot = rfc_protect(p, k);
-    lemma_protected_shape(p, k);
+    let prot = rfc_protect_g(p, k, kp);
+    lemma_protected_shape(p, k, kp);
     lemma_header_len(p);
+    lemma_protect_g(p, k, kp);
     lemma_gcm_open_seal(k.key, rfc_nonce(k.iv, p.pn), h, pt);
     assert(pt.len() == plaintext_len(p));
     assert((prot + rest).subrange(1, o as int) =~= prot.subrange(1, o as int));
@@ -1207,31 +1209,32 @@ proof fn lemma_protected_prefix(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
 }
 
 /// A protected long header parses as the unprotected one does (3b's round trip).
-proof fn lemma_protected_long(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
+proof fn lemma_protected_long(p: SpecOutPacket, k: SpecKeys, kp: bool, rest: Seq<u8>)
     requires
         protect_ok(p),
         !(p.kind is OneRtt),
     ensures
-        rfc_header(rfc_protect(p, k) + rest, LOCAL_CID_LEN as nat) == Some(
+        rfc_header(rfc_protect_g(p, k, kp) + rest, LOCAL_CID_LEN as nat) == Some(
             SpecHeader::Long {
                 ty: long_ty(p.kind),
                 dcid: p.dcid,
                 scid: p.scid,
                 token: Seq::empty(),
-                pn_offset: (spec_header_bytes(p).len() - p.pn_len) as nat,
+                pn_offset: (spec_header_bytes_kp(p, kp).len() - p.pn_len) as nat,
                 packet_end: out_packet_len(p),
             },
         ),
 {
-    let h = spec_header_bytes(p);
+    let h = spec_header_bytes_kp(p, kp);
     let n = p.pn_len;
     let o = (h.len() - n) as nat;
     let c = spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, spec_plaintext(p));
     let w = h + c;
-    let prot = rfc_protect(p, k);
-    lemma_protected_shape(p, k);
-    lemma_protected_prefix(p, k, rest);
+    let prot = rfc_protect_g(p, k, kp);
+    lemma_protected_shape(p, k, kp);
+    lemma_protected_prefix(p, k, kp, rest);
     lemma_header_len(p);
+    lemma_protect_g(p, k, kp);
     let ty = long_ty(p.kind);
     theorem_long_header_roundtrip(ty, p.dcid, p.scid, p.pn, n, c, rest);
     bv_long_first_byte(long_type_code(ty), (n - 1) as u8);
@@ -1245,38 +1248,43 @@ proof fn lemma_protected_long(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
 }
 
 /// A protected short header parses as the unprotected one does (3b's round trip).
-proof fn lemma_protected_short(p: SpecOutPacket, k: SpecKeys)
+proof fn lemma_protected_short(p: SpecOutPacket, k: SpecKeys, kp: bool)
     requires
         protect_ok(p),
         p.kind is OneRtt,
         p.dcid.len() == LOCAL_CID_LEN,
     ensures
-        rfc_header(rfc_protect(p, k), LOCAL_CID_LEN as nat) == Some(
+        rfc_header(rfc_protect_g(p, k, kp), LOCAL_CID_LEN as nat) == Some(
             SpecHeader::Short {
                 dcid: p.dcid,
-                pn_offset: (spec_header_bytes(p).len() - p.pn_len) as nat,
+                pn_offset: (spec_header_bytes_kp(p, kp).len() - p.pn_len) as nat,
             },
         ),
 {
-    let h = spec_header_bytes(p);
+    let h = spec_header_bytes_kp(p, kp);
     let n = p.pn_len;
     let o = (h.len() - n) as nat;
     let c = spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, spec_plaintext(p));
     let w = h + c;
     let e = Seq::<u8>::empty();
-    let prot = rfc_protect(p, k);
-    lemma_protected_shape(p, k);
-    lemma_protected_prefix(p, k, e);
+    let prot = rfc_protect_g(p, k, kp);
+    lemma_protected_shape(p, k, kp);
+    lemma_protected_prefix(p, k, kp, e);
     lemma_header_len(p);
+    lemma_protect_g(p, k, kp);
     lemma_pn_roundtrip(p.pn, n as nat);
-    theorem_short_header_roundtrip(p.dcid, false, p.spin, p.pn, n, c);
+    theorem_short_header_roundtrip(p.dcid, kp, p.spin, p.pn, n, c);
     bv_short_first_byte(
         if p.spin {
             0x20u8
         } else {
             0u8
         },
-        0u8,
+        if kp {
+            0x04u8
+        } else {
+            0u8
+        },
         (n - 1) as u8,
     );
     assert(prot + e =~= prot);
@@ -1285,7 +1293,7 @@ proof fn lemma_protected_short(p: SpecOutPacket, k: SpecKeys)
 }
 
 /// The end of `a + c` is `c`.
-proof fn lemma_tail(a: Seq<u8>, c: Seq<u8>)
+pub(crate) proof fn lemma_tail(a: Seq<u8>, c: Seq<u8>)
     ensures
         (a + c).subrange((a + c).len() - c.len(), (a + c).len() as int) == c,
 {
@@ -1293,20 +1301,20 @@ proof fn lemma_tail(a: Seq<u8>, c: Seq<u8>)
 }
 
 /// `lemma_header_pn` for a short header.
-proof fn lemma_header_pn_short(p: SpecOutPacket)
+proof fn lemma_header_pn_short(p: SpecOutPacket, kp: bool)
     requires
         protect_ok(p),
         p.kind is OneRtt,
     ensures
         ({
-            let h = spec_header_bytes(p);
+            let h = spec_header_bytes_kp(p, kp);
             &&& spec_pn_len(h[0]) == p.pn_len
             &&& spec_reserved_bits_zero(h[0], !(p.kind is OneRtt))
             &&& h.subrange(h.len() - p.pn_len, h.len() as int) == pn_be(p.pn, p.pn_len as nat)
         }),
 {
     hide(pn_be);
-    let h = spec_header_bytes(p);
+    let h = spec_header_bytes_kp(p, kp);
     let n = p.pn_len;
     let b0 = h[0];
     let c = pn_be(p.pn, n as nat);
@@ -1317,7 +1325,11 @@ proof fn lemma_header_pn_short(p: SpecOutPacket)
         } else {
             0u8
         },
-        0u8,
+        if kp {
+            0x04u8
+        } else {
+            0u8
+        },
         (n - 1) as u8,
     );
     let a = seq![b0] + p.dcid;
@@ -1326,13 +1338,13 @@ proof fn lemma_header_pn_short(p: SpecOutPacket)
 }
 
 /// `lemma_header_pn` for a long header.
-proof fn lemma_header_pn_long(p: SpecOutPacket)
+proof fn lemma_header_pn_long(p: SpecOutPacket, kp: bool)
     requires
         protect_ok(p),
         !(p.kind is OneRtt),
     ensures
         ({
-            let h = spec_header_bytes(p);
+            let h = spec_header_bytes_kp(p, kp);
             &&& spec_pn_len(h[0]) == p.pn_len
             &&& spec_reserved_bits_zero(h[0], !(p.kind is OneRtt))
             &&& h.subrange(h.len() - p.pn_len, h.len() as int) == pn_be(p.pn, p.pn_len as nat)
@@ -1340,7 +1352,7 @@ proof fn lemma_header_pn_long(p: SpecOutPacket)
 {
     hide(pn_be);
     hide(spec_varint);
-    let h = spec_header_bytes(p);
+    let h = spec_header_bytes_kp(p, kp);
     let n = p.pn_len;
     let c = pn_be(p.pn, n as nat);
     lemma_pn_roundtrip(p.pn, n as nat);
@@ -1355,26 +1367,26 @@ proof fn lemma_header_pn_long(p: SpecOutPacket)
 
 /// What `rfc_open` reads of the unprotected header: the packet number length and zero
 /// reserved bits from byte 0, and the packet number at the end.
-proof fn lemma_header_pn(p: SpecOutPacket)
+proof fn lemma_header_pn(p: SpecOutPacket, kp: bool)
     requires
         protect_ok(p),
     ensures
         ({
-            let h = spec_header_bytes(p);
+            let h = spec_header_bytes_kp(p, kp);
             &&& spec_pn_len(h[0]) == p.pn_len
             &&& spec_reserved_bits_zero(h[0], !(p.kind is OneRtt))
             &&& h.subrange(h.len() - p.pn_len, h.len() as int) == pn_be(p.pn, p.pn_len as nat)
         }),
 {
     if p.kind is OneRtt {
-        lemma_header_pn_short(p);
+        lemma_header_pn_short(p, kp);
     } else {
-        lemma_header_pn_long(p);
+        lemma_header_pn_long(p, kp);
     }
 }
 
 /// Removing protection with the same keys gives back the packet number and the frames.
-proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, largest: Option<u64>)
+proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, kp: bool, largest: Option<u64>)
     requires
         protect_ok(p),
         forall|i: int| 0 <= i < p.frames.len() ==> !(#[trigger] p.frames[i] is HandshakeDone),
@@ -1382,9 +1394,9 @@ proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, largest: Option<u64
             + pow2((8 * p.pn_len - 1) as nat),
     ensures
         rfc_open(
-            rfc_protect(p, k),
+            rfc_protect_g(p, k, kp),
             p.kind,
-            (spec_header_bytes(p).len() - p.pn_len) as nat,
+            (spec_header_bytes_kp(p, kp).len() - p.pn_len) as nat,
             k,
             largest,
         ) == Some((p.pn, Ok::<Seq<SpecFrame>, u64>(non_padding(p.frames)))),
@@ -1394,24 +1406,25 @@ proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, largest: Option<u64
     hide(spec_gcm_open);
     hide(rfc_payload);
     hide(rfc_header);
-    hide(rfc_protect);
+    hide(rfc_protect_g);
     hide(rfc_hp_remove);
     hide(rfc_hp_apply);
     hide(rfc_decode_pn);
     hide(pn_be);
     hide(be_val);
-    hide(spec_header_bytes);
-    let h = spec_header_bytes(p);
+    hide(spec_header_bytes_kp);
+    let h = spec_header_bytes_kp(p, kp);
     let n = p.pn_len;
     let o = (h.len() - n) as nat;
     let pt = spec_plaintext(p);
     let c = spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, pt);
     let w = h + c;
     let mask = rfc_hp_mask(k.hp, rfc_sample(w, o));
-    lemma_protected_shape(p, k);
+    lemma_protected_shape(p, k, kp);
     lemma_header_len(p);
+    lemma_protect_g(p, k, kp);
     lemma_hp_roundtrip(w, o, mask);
-    lemma_header_pn(p);
+    lemma_header_pn(p, kp);
     lemma_pn_roundtrip(p.pn, n as nat);
     assert(w[0] == h[0]);
     assert(w.subrange(o as int, o + n) =~= h.subrange(o as int, h.len() as int));
@@ -1420,6 +1433,67 @@ proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, largest: Option<u64
     assert(w.take(o + n) =~= h);
     assert(w.subrange(o + n, w.len() as int) =~= c);
     theorem_payload_padded(p.frames, p.padding, p.kind);
+}
+
+/// `theorem_unprotect_protect` under either Key Phase bit (RFC 9001 §6): `rfc_unprotect` reads a packet of the second phase
+/// as one of the first.
+pub proof fn theorem_unprotect_protect_g(
+    p: SpecOutPacket,
+    k: SpecKeyPair,
+    kp: bool,
+    keys: Seq<Option<SpecKeyPair>>,
+    largest: Seq<Option<u64>>,
+    rest: Seq<u8>,
+)
+    requires
+        protect_ok(p),
+        keys[space_idx(p.kind)] == Some(k),
+        forall|i: int| 0 <= i < p.frames.len() ==> !(#[trigger] p.frames[i] is HandshakeDone),
+        p.kind is OneRtt ==> p.dcid.len() == LOCAL_CID_LEN && rest.len() == 0,
+        largest[space_idx(p.kind)] matches Some(l) ==> l < PN_MAX,
+        expected_pn(largest[space_idx(p.kind)]) - pow2((8 * p.pn_len - 1) as nat) < p.pn
+            <= expected_pn(largest[space_idx(p.kind)]) + pow2((8 * p.pn_len - 1) as nat),
+        out_packet_len(p) + rest.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        rfc_unprotect(rfc_protect_g(p, k.rx, kp) + rest, keys, largest) == Ok::<
+            (Option<SpecPlain>, nat),
+            (u64, SpecPlain),
+        >(
+            (
+                Some(
+                    SpecPlain {
+                        kind: p.kind,
+                        dcid: p.dcid,
+                        scid: p.scid,
+                        token: Seq::empty(),
+                        pn: p.pn,
+                        frames: non_padding(p.frames),
+                    },
+                ),
+                out_packet_len(p),
+            ),
+        ),
+{
+    hide(spec_aes128_encrypt);
+    hide(spec_gcm_seal);
+    hide(rfc_open);
+    hide(rfc_protect_g);
+    hide(rfc_header);
+    let o = (spec_header_bytes_kp(p, kp).len() - p.pn_len) as nat;
+    let prot = rfc_protect_g(p, k.rx, kp);
+    let b = prot + rest;
+    lemma_protected_shape(p, k.rx, kp);
+    if p.kind is OneRtt {
+        lemma_protected_short(p, k.rx, kp);
+    } else {
+        lemma_protected_long(p, k.rx, kp, rest);
+    }
+    lemma_protected_open(p, k.rx, kp, largest[space_idx(p.kind)]);
+    assert(b.take(out_packet_len(p) as int) =~= prot);
+    if p.kind is OneRtt {
+        assert(b =~= prot);
+        assert(p.scid =~= Seq::<u8>::empty());
+    }
 }
 
 /// Unprotecting what `protect` wrote with the same keys gives back the packet: its header
@@ -1464,26 +1538,8 @@ pub proof fn theorem_unprotect_protect(
             ),
         ),
 {
-    hide(spec_aes128_encrypt);
-    hide(spec_gcm_seal);
-    hide(rfc_open);
-    hide(rfc_protect);
-    hide(rfc_header);
-    let o = (spec_header_bytes(p).len() - p.pn_len) as nat;
-    let prot = rfc_protect(p, k.rx);
-    let b = prot + rest;
-    lemma_protected_shape(p, k.rx);
-    if p.kind is OneRtt {
-        lemma_protected_short(p, k.rx);
-    } else {
-        lemma_protected_long(p, k.rx, rest);
-    }
-    lemma_protected_open(p, k.rx, largest[space_idx(p.kind)]);
-    assert(b.take(out_packet_len(p) as int) =~= prot);
-    if p.kind is OneRtt {
-        assert(b =~= prot);
-        assert(p.scid =~= Seq::<u8>::empty());
-    }
+    lemma_protect_g(p, k.rx, false);
+    theorem_unprotect_protect_g(p, k, false, keys, largest, rest);
 }
 
 // =============================================================================

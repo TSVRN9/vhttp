@@ -409,6 +409,8 @@ pub proof fn lemma_app_known(b: bool, old: SpecQuicServer, new: SpecQuicServer)
         lemma_unfold_v_close_spec(new.h3s.conn);
         lemma_unfold_v_out_log(old.h3s.conn);
         lemma_unfold_v_out_log(new.h3s.conn);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_closes(old.h3s.conn);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_closes(new.h3s.conn);
     } else if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {

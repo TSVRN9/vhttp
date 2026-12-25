@@ -191,6 +191,7 @@ pub proof fn lemma_other_kept(a: Seq<TlsCall>, e: TlsCall, keys: Seq<Option<Spec
         log_ext(a, a.push(e)),
         held_ok(a, keys, cfg, tp) ==> held_ok(a.push(e), keys, cfg, tp),
         installed(a.push(e), Level::OneRtt) == installed(a, Level::OneRtt),
+        installed(a.push(e), Level::Handshake) == installed(a, Level::Handshake),
         forall|p: SpecPhase| #[trigger] unkeyed_ok(a, p) ==> unkeyed_ok(a.push(e), p),
         forall|t: SpecTls, dv: Seq<SpecTlsEvent>| #[trigger] secrets_new(a, t, dv) ==> secrets_new(a.push(e), t, dv),
 {

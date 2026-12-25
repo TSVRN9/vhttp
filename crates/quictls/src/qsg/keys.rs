@@ -103,6 +103,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if kp_ok(v0) {
                 lemma_held_forget(v0.log, k0, k1, v0.tls.cfg, v0.tls.tp);
                 lemma_slots_forget(v0, self.view());
+                crate::api_spec::qs_keyed::lemma_keyed_forget(v0, self.view());
                 lemma_logged_same(self.view().h3s.conn.v_out_log(), v0.kp, self.view().kp);
             }
         }

@@ -380,7 +380,9 @@ pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
         lemma_none_sealed(a, k, g);
     }
     assert forall|x: Addr| #[trigger] bytes_to(h, a, x) == 0 by {
-        assert(bytes_to(h, b.drop_last(), x) == 0 && bytes_to(h, b, x) == 0);
+        assert(b.drop_last().len() == 0 && a.last() == a[1]);
+        assert(bytes_to(h, b.drop_last(), x) == 0);
+        assert(bytes_to(h, b, x) == 0);
     }
 }
 
@@ -811,6 +813,7 @@ proof fn lemma_alert_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: 
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_alert_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, ps: Seq<SpecOutPacket>)
     requires
         ps.len() == 1,
@@ -837,6 +840,16 @@ proof fn lemma_alert_from(h: Seq<Ev>, a: Seq<Act>, from: Addr)
             && ev_peer(h[a[i]->Refused_at]) == from),
 {
     assert(a[0] is Opened);
+}
+
+/// `fits`, read. A `reveal` in the proof below would cost it a case split on every definition in reach.
+proof fn lemma_fits_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        fits(h, cfg, l, a, now, to, ps, gens),
+    ensures
+        forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, now, to, ps, #[trigger] gens_at(gens, j), j),
+{
+    reveal(fits);
 }
 
 /// `sent_allowed` of a datagram `h[4]` that holds closes only, clause by clause.
@@ -868,7 +881,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
     ensures
         sent_allowed(h, cfg, l, a, 4, ps, gens),
 {
-    reveal(fits);
+    lemma_fits_open(h, cfg, l, a, ev_now(h[4]), ev_peer(h[4]), ps, gens);
 }
 
 /// `sent_allowed`, from its parts.
@@ -1094,6 +1107,42 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     reveal(tokens_fine);
 }
 
+/// The conjuncts of `accounts` make it.
+#[verifier::spinoff_prover]
+proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
+        forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
+        ls.len() == 1,
+        forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
+    ensures
+        accounts(h, cfg, ls),
+{
+}
+
+/// The clauses proved of the server's own lives, of this one.
+#[verifier::spinoff_prover]
+proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        life_fine(h, cfg, l),
+        l.acts.len() == 3 && takes(l.acts[2], 4),
+        close_last(l),
+        one_clock(h),
+        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
+    ensures
+        accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
+{
+    hide(life_ok);
+    reveal(life_fine);
+    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+}
+
 /// The whole history is accounted for: its one connection is, and it sent the one datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
@@ -1111,30 +1160,14 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     ensures
         accounts(h, cfg, ls),
 {
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies crate::critic::get::whole::received_fine(h, cfg, ls, at) by {
-        lemma_alert_received(h, cfg, ls);
+    hide(life_ok);
+    reveal(life_fine);
+    lemma_alone(h, cfg, ls);
+    lemma_alert_proved(h, cfg, l, ls);
+    assert(sent_by_life(ls, 4)) by {
+        assert(takes(ls[0].acts[2], 4));
     }
-    lemma_alert_first(h, l);
-    crate::critic::get::whole::lemma_accounts_is(h, cfg, l, ls);
-}
-
-proof fn lemma_alert_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
-    requires
-        received_ok(h, cfg, ls, 3),
-    ensures
-        crate::critic::get::whole::received_fine(h, cfg, ls, 3),
-{
-    reveal(crate::critic::get::whole::received_fine);
-}
-
-/// The one datagram sent is the life's.
-proof fn lemma_alert_first(h: Seq<Ev>, l: Life)
-    requires
-        l.acts.len() == 3 && takes(l.acts[2], 4),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
-    ensures
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
-{
+    lemma_accounts_made(h, cfg, ls);
 }
 
 proof fn lemma_alert_drawn(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,

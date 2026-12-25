@@ -428,7 +428,7 @@ impl Connection {
     /// What a send leaves alone among what the timer terms read, and the Initial CRYPTO stream.
     pub(super) open(super) spec fn tx_fixed(&self, o: Connection) -> bool {
         &&& self.crypto_same(o)
-        &&& self.pns_same(o)
+        &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.idle == o.idle
         &&& self.local_tp == o.local_tp
@@ -457,7 +457,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn tx_timers(&self, o: Connection, t: u64) -> bool {
         &&& self.crypto_same(o)
-        &&& self.pns_same(o)
+        &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.phase_spec() is Closed || {
             &&& self.lc.phase_spec() == o.lc.phase_spec()
@@ -735,7 +735,7 @@ impl Connection {
         &&& o.now <= self.now
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) ==> self.timers_later(t)
         &&& self.crypto_same(o)
-        &&& self.pns_same(o)
+        &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
@@ -943,7 +943,7 @@ impl Connection {
             && crate::api_spec::p10a::fallback_target(self.paths.hist_spec(), self.paths) == Some(self.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
-        &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Closing
+        &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Closing && self.closes() == o.closes()
         &&& self.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> o.deadline_passed(self.now) || (
             expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids.entries()))
@@ -2419,7 +2419,7 @@ impl Connection {
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(Connection::moved_paths); }
         let ghost s5 = *self;
@@ -2469,11 +2469,13 @@ impl Connection {
 
     /// `burst_timed` of a timeout with a timer due: the allowance is new wherever the connection stays open.
     /// A timeout processes no packet.
-    proof fn lemma_timeout_pns(o: Connection, c: Connection)
+    proof fn lemma_timeout_pns(o: Connection, c: Connection, now: u64)
         requires
             Connection::moved_timeout(o, c),
+            c.timed_out(o, now),
+            c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open,
         ensures
-            c.pns_same(o),
+            c.pns_keyed(o),
     {
         reveal(Connection::moved_timeout);
     }
@@ -2615,7 +2617,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
         let (pto0, Ghost(s2)) = self.timeout_ends(now, Tracked(bud));
@@ -2634,7 +2636,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_fired_burst(o, *self, now);
-            Connection::lemma_timeout_pns(o, *self);
+            Connection::lemma_timeout_pns(o, *self, now);
             if self.rs == o.rs {
                 lemma_by_refl(o.rs.ld(), LdCause::Timer { e: self.ld_env(), t: self.now });
             }
@@ -2674,7 +2676,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
         if now > self.now {
@@ -2738,7 +2740,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         let t = if now > self.now { now } else { self.now };
         if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {

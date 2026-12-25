@@ -52,9 +52,19 @@ pub open spec fn largest_ok(c: SpecConn) -> bool {
     forall|k: PacketKind| c.v_phase_spec() is Open && #[trigger] c.v_live(k) ==> is_top(c.v_recv(k).received_pns(), c.v_recv(k).largest_spec())
 }
 
-/// `pipeline::open_for`: the datagram opened with the 1-RTT keys gated on completion (RFC 9001 §5.7).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# In the closing state, an endpoint retains only enough information to
+//# generate a packet containing a CONNECTION_CLOSE frame and to identify
+//# packets as belonging to the connection.
+/// Whether 1-RTT packets are opened: once the handshake is complete (RFC 9001 §5.7), and while the connection is open. One that is over
+/// processes no packet, so it opens none, and no packet moves its key phase (RFC 9001 §6).
+pub open spec fn opens_1rtt(c: SpecConn) -> bool {
+    c.v_live(PacketKind::OneRtt) && c.v_phase_spec() is Open
+}
+
+/// `pipeline::open_for`: the datagram opened with the 1-RTT keys gated on `opens_1rtt`.
 pub open spec fn rx_of(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>) -> SpecRx {
-    rfc_open_datagram(d, rx_keys(keys, c.v_live(PacketKind::OneRtt)), largest3(c))
+    rfc_open_datagram(d, rx_keys(keys, opens_1rtt(c)), largest3(c))
 }
 
 /// `pipeline::receive`'s middle state `c1`: after `on_datagram`, before the reset tail.

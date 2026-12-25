@@ -303,6 +303,44 @@ proof fn lemma_paths_receive_refeed(c0: SpecConn, s2: SpecQuicServer, d: Seq<u8>
     }
 }
 
+/// `receive` up to TLS's step.
+#[verifier::spinoff_prover]
+proof fn lemma_paths_receive_tls(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
+    s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        conn_paths_within(old.h3s.conn, s2.h3s.conn, path),
+{
+    lemma_paths_receive_pass(old, d, path, now, r.conn, s1);
+    assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
+    assert forall|x: PathId| #[trigger] s2.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
+        || x == path by {
+        assert(s1.h3s.conn.paths.paths.has(x));
+    }
+    assert forall|x: PathId| #[trigger] old.h3s.conn.paths.paths.has(x) implies s2.h3s.conn.paths.paths.has(x) by {
+        assert(s1.h3s.conn.paths.paths.has(x));
+    }
+}
+
+/// And its refeed.
+#[verifier::spinoff_prover]
+proof fn lemma_paths_receive_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
+    s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        conn_paths_within(old.h3s.conn, s2.h3s.conn, path),
+    ensures
+        conn_paths_within(old.h3s.conn, s3.h3s.conn, path),
+{
+    if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
+        quic::payload::PacketKind::OneRtt) {
+        lemma_paths_receive_refeed(old.h3s.conn, s2, d, path, now, r, s2b, s3);
+    }
+}
+
 /// `receive`: at most its path more.
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
@@ -317,19 +355,8 @@ pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_paths_receive_pass(old, d, path, now, r.conn, s1);
-    assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
-    assert forall|x: PathId| #[trigger] s2.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
-        || x == path by {
-        assert(s1.h3s.conn.paths.paths.has(x));
-    }
-    assert forall|x: PathId| #[trigger] old.h3s.conn.paths.paths.has(x) implies s2.h3s.conn.paths.paths.has(x) by {
-        assert(s1.h3s.conn.paths.paths.has(x));
-    }
-    if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
-        quic::payload::PacketKind::OneRtt) {
-        lemma_paths_receive_refeed(old.h3s.conn, s2, d, path, now, r, s2b, s3);
-    }
+    lemma_paths_receive_tls(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_paths_receive_fed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_paths_receive_end(old, d, path, now, new, ev, s3, s3c);
 }
 

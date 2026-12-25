@@ -134,7 +134,7 @@ proof fn lemma_rtt_frames(r: Run, m: nat, n: int)
 }
 
 /// The estimate at every act but the last.
-proof fn lemma_rtt_low(r: Run, n: nat)
+pub proof fn lemma_rtt_low(r: Run, n: nat)
     requires
         n <= 16,
         within(r, n),
@@ -155,7 +155,7 @@ proof fn lemma_rtt_low(r: Run, n: nat)
 }
 
 /// Three probe timeouts fit in the silence.
-proof fn lemma_base_low(x: SpecPathRtt, mad: u64, m: int)
+pub proof fn lemma_base_low(x: SpecPathRtt, mad: u64, m: int)
     requires
         within_rtt(x, m),
         m >= 0,
@@ -200,7 +200,7 @@ pub proof fn lemma_gone_act(r: Run)
     lemma_idle_over(r);
     lemma_when(r, 16);
     lemma_event(r);
-    assert forall|i: int, b: int| 0 <= i < a.len() && #[trigger] takes(a[i], b) implies b < 15 by {
+    assert forall|i: int, b: int| 0 <= i < a.len() && #[trigger] takes(a[i], b) implies b < 15 + z(r) by {
         lemma_each(i);
     }
     assert(a.last() == act(r, 15));

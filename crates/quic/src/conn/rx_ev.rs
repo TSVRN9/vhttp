@@ -29,9 +29,11 @@ impl Connection {
         &&& crate::api_spec::path_heard::paths_heard(a.paths, b.paths, evs, a.hs_path, cx, false)
     }
 
-    /// The received histories only grow (`RecvPns::received_pns`).
+    /// The received histories only grow (`RecvPns::received_pns`), the Initial space does not come back, nor does an ended connection.
     pub(super) open(super) spec fn rx_grew(a: Connection, b: Connection) -> bool {
-        forall|k: PacketKind, pn: u64| a.recv(k).received_pns().contains(pn) ==> #[trigger] b.recv(k).received_pns().contains(pn)
+        &&& b.live(PacketKind::Initial) ==> a.live(PacketKind::Initial)
+        &&& b.phase_spec() is Open ==> a.phase_spec() is Open
+        &&& forall|k: PacketKind, pn: u64| a.recv(k).received_pns().contains(pn) ==> #[trigger] b.recv(k).received_pns().contains(pn)
     }
 
     /// No packet recorded, no path added or removed, the Initial space not discarded, from `a` to `b`.
@@ -39,7 +41,8 @@ impl Connection {
     pub(super) open(super) spec fn rx_owes_base(a: Connection, b: Connection, path: PathId) -> bool {
         &&& forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == a.recv(k).received_pns()
         &&& b.paths.has(path) == a.paths.has(path)
-        &&& a.live(PacketKind::Initial) ==> b.live(PacketKind::Initial)
+        &&& b.live(PacketKind::Initial) == a.live(PacketKind::Initial)
+        &&& b.phase_spec() is Open ==> a.phase_spec() is Open
         &&& b.frames_same(a)
     }
 
@@ -118,6 +121,7 @@ impl Connection {
             b.recv_h == a.recv_h,
             b.recv_1 == a.recv_1,
             b.live_i == a.live_i,
+            b.phase_spec() is Open ==> a.phase_spec() is Open,
             b.frames_same(a),
             b.paths.has(path) == a.paths.has(path),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == a.paths.state_spec(q),
@@ -141,6 +145,7 @@ impl Connection {
             b.recv_h == a.recv_h,
             b.recv_1 == a.recv_1,
             b.live_i == a.live_i,
+            b.phase_spec() is Open ==> a.phase_spec() is Open,
             b.frames_same(a),
             b.paths.has(path) == a.paths.has(path),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == a.paths.state_spec(q),
@@ -709,6 +714,16 @@ impl Connection {
         assert(cx.packets[i].frames.take(cx.packets[i].frames.len() as int) =~= cx.packets[i].frames);
     }
 
+    /// The frames that ran, when they did not all.
+    pub(super) proof fn lemma_frames_end(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int, ok: bool)
+        requires
+            Connection::rx_frames_work(a, b, e, cx, i, ok),
+        ensures
+            Connection::rx_frames_work(a, b, e, cx, i, false),
+    {
+        reveal(Connection::rx_frames_work);
+    }
+
     pub(super) proof fn lemma_frames_false(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int, ok: bool)
         requires
             Connection::rx_frames_work(a, b, e, cx, i, false),
@@ -761,6 +776,7 @@ impl Connection {
             b.paths == d.paths,
             b.frames_same(a),
             b.live(PacketKind::Initial) == d.live(PacketKind::Initial),
+            b.phase_spec() is Open ==> a.phase_spec() is Open,
         ensures
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(a, b, e, cx, i),
     {
@@ -863,7 +879,7 @@ impl Connection {
         assert(e + Seq::<RxRecEv>::empty() =~= e);
         crate::api_spec::path_by::lemma_by_cat(a.paths, b.paths, c.paths, a.hs_path, iset![cx.packets[i]], ISet::empty(), iset![cx.packets[i]]);
         assert(r.new_path ==> r1.new_path);
-        assert(r.discarded ==> r1.discarded);
+        assert(r.discarded == r1.discarded);
     }
 
     /// The validations a datagram starts, after its packets.
@@ -1214,6 +1230,33 @@ impl Connection {
         crate::api_spec::path_by::lemma_by_same(b.paths, c.paths, a.hs_path, iset![cx.packets[i]]);
         crate::api_spec::path_by::lemma_by_cat(a.paths, b.paths, c.paths, a.hs_path, iset![cx.packets[i]], iset![cx.packets[i]], iset![cx.packets[i]]);
         assert(e + Seq::<RxRecEv>::empty() =~= e);
+    }
+
+    /// What a packet processed made the recovery do is by its own ACK frames.
+    pub(super) proof fn lemma_one_from(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
+        requires
+            Connection::rx_one_work(a, b, e, cx, i),
+        ensures
+            crate::api_spec::ld_from::ld_from(a.ld_run(), b.ld_run(), crate::api_spec::ld_from::took_if(cx.packets[i], true)),
+    {
+        reveal(Connection::rx_one_work);
+        reveal(Connection::rx_work);
+        assert forall|x: int| 0 <= x < e.len() implies crate::api_spec::ld_from::ev_of(#[trigger] e[x], i) by {
+            assert(rx_ev_pos(cx.packets, e[x]).0 == i || e[x] == RxRecEv::AddPath(cx.path));
+        }
+        crate::api_spec::ld_from::lemma_from_evs(a.rec_st(), b.rec_st(), e, cx, i, crate::api_spec::ld_from::took_if(cx.packets[i], true));
+    }
+
+    /// A path's admission takes no ACK frame.
+    pub(super) proof fn lemma_add_from(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx)
+        requires
+            Connection::rx_add_work(a, b, e, cx),
+        ensures
+            crate::api_spec::ld_from::ld_from(a.ld_run(), b.ld_run(), ISet::empty()),
+    {
+        reveal(Connection::rx_add_work);
+        reveal(Connection::rx_work);
+        crate::api_spec::ld_from::lemma_from_evs(a.rec_st(), b.rec_st(), e, cx, 0, ISet::empty());
     }
 
     // ---- The datagram's packets (`on_counted_b`).

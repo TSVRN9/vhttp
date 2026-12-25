@@ -15,11 +15,11 @@
 | STREAM bytes, lost ranges, a lone FIN | `v_streams_out`: `Streams::tx_clear` | `v_stream_fits`: as above, the window, the burst limit, a record slot; and for new bytes the client's credit and row `mm-stream-held` |
 | RESET_STREAM, STOP_SENDING, MAX_DATA, MAX_STREAM_DATA, MAX_STREAMS | the same | `v_stream_fits` |
 | HANDSHAKE_DONE | `v_streams_out`: `v_owed_clear` | the same |
-| NEW_CONNECTION_ID, RETIRE_CONNECTION_ID | `v_owed_clear`: `cids_clear` (new here): none left in the queue. That what left the queue was sent is not said (row `dq-ctrl-out`) | the same, and the handshake not complete |
+| NEW_CONNECTION_ID, RETIRE_CONNECTION_ID | `v_owed_clear`: `cids_clear`: none left in the queue. Each ID issued or retired is in the queue or in a datagram sent (`new_ids_owed`, `rets_tied`), and queued again when lost (`ids_report`; inside a poll: row `dq-lost-in-poll`) | the same, and the handshake not complete |
 | CRYPTO | `v_crypto_out` | `v_crypto_fits` |
 | PATH_CHALLENGE, PATH_RESPONSE | `v_paths_out` | `v_path_fits` |
-| CONNECTION_CLOSE | none: `owes_none` is of Open connections alone | nothing says that a Closing connection's close goes out (row `dq-close-sent`) |
-| ACK | by time: `v_acks_later`, `v_ack_term` | `v_ack_fits`: §8.1's budget, a failed path |
+| CONNECTION_CLOSE | `v_close_out`; one that has sent none owes one (`closes_ok`) | §8.1's budget; for a second one also the closing state's (`Lifecycle`) and `CLOSES_MAX` |
+| ACK | by time: `v_acks_later`, `v_ack_term`, and `answers`: by when the packet came (`acks_tied`) | `v_ack_fits`: §8.1's budget, a failed path |
 
 What a retirement names: a RETIRE_CONNECTION_ID is for no ID that is active, and its packet goes to one that is (RFC 9000 §19.16; `may_retire`, `retires_other`). It rests on a new fact of `PeerCids::wf` (`ev_past`): an ID
 whose retirement waits is gone.
@@ -33,7 +33,7 @@ wait that could block began with no acknowledgement due at the server's clock (`
 |---|---|
 | `end_at` | `lc.deadline_spec` |
 | `pto_at`, `lost_at` | `v_rs_term` (`ld_term`: a loss time first, RFC 9002 §6.2.1) |
-| an acknowledgement within `max_ack_delay` | `v_ack_term` |
+| an acknowledgement within `max_ack_delay` | `v_ack_term`; counted from the packet's own time, `answers` |
 | `idle_at` | `v_idle_term` |
 
 ## Found in `master.rs`
@@ -56,14 +56,22 @@ wait that could block began with no acknowledgement due at the server's clock (`
 - **No time is named free.** `flushed` gives a poll at some earlier clock; "no ACK due then" would be about a time the reader cannot place. So `settled` says of ACKs only what holds at the wait: the deadline itself (`wakes`), and none due
   at the clock of the view the turn began from.
 - **`cids_clear` is one opaque fact.** Two inline conjuncts in `owed_clear` put `add_spaces_b` at 150% of the cap; opaque, 40% (dev, seed 0).
-- **The lift stops here.** It needs the acts of recovery, which recov holds, and TLS's state over the acts.
+- **The lift stops here**, looked at again in cl-owes2: each duty needs two or more of what row `owes-lift` lists, all of it work in progress of recov2, tlsens3 and quicens2. A clause over the lives with
+  the missing parts as its premise would say less than its name, so none is in `accounts_proved`.
+
+## cl-owes2: what is owed, tied to what was received and sent
+
+- **ACKs** (quic `api_spec/owed.rs`): `acks_tied` over `rx_log` and `out_log`, an invariant.
+- **Connection IDs** (quic `rfc_cids.rs`, `conn/stream_count.rs`, `rfc_conn.rs`): `rets_tied`, `new_ids_owed`, `ids_report`.
+- **Closes**: a poll sends the close owed (`closes_ok`, `v_close_out`), and at most `CLOSES_MAX` go.
+- **The log names only what was sent** (`tx_sealed`; shell: every datagram sent is its packets sealed): docs/rca/2026-12-24-logged-not-sent.md.
 
 ## Needs of others
 
-- recov: `Acked`, `Lost`, `Counted`, `Pto` acts of the lives, and that `rtt`, `cc`, `pto_at`, `lost_at` of them are the connection's.
-- quictls: `ran_ok` ensured (C2). quicens2: `idle_at` and `end_at` as `v_idle_term` and `lc.deadline_spec`.
+- recov2: `flight_bytes`, `cc`, `rtt`, `pto_at` and `lost_at` of the acts are the connection's; `mm-held-records`.
+- tlsens3: a connection not Open has its reason in the acts. quicens2: `idle_at` and `end_at` as `v_idle_term` and `lc.deadline_spec`.
 
 ## Next
 
-- Row `mm-logged-unsent`: no packet built for a level without keys, and a bound on the 1-RTT closes under one key (asked by cl-tlsens2).
-  Not begun: it changes what a close is built of, which is work of its own.
+- Row `owes-lift`, once those land: start with `Duty::Wake` of an acknowledgement, whose run half is `settled::answers`.
+- Row `dq-lost-in-poll`.

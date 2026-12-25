@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api_spec/qs_kp.rs b/crates/quictls/src/api_spec/qs_kp.rs
-index cc017cdda..b9e225d2a 100644
+index de7114b7d..376c9101a 100644
 --- a/crates/quictls/src/api_spec/qs_kp.rs
 +++ b/crates/quictls/src/api_spec/qs_kp.rs
-@@ -288,14 +288,7 @@ pub open spec fn qs_close_due(v: SpecQuicServer, now: u64) -> bool {
+@@ -290,14 +290,7 @@ pub open spec fn qs_close_due(v: SpecQuicServer, now: u64) -> bool {
  //# packets.
  /// AEAD_LIMIT_REACHED's acceptance clause at the glue (rule 5): `allowed_aead_limit_err` on the count across all keys.
  pub open spec fn allowed_qs_aead_err(failed_lh: nat, kp: Option<SpecKeyPhase>, may: bool) -> bool {

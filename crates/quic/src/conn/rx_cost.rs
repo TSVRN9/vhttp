@@ -271,6 +271,20 @@ impl Connection {
         reveal(Connection::asks_rx);
     }
 
+    /// The same where the packet ended the connection: its frames alone ran, and the Initial space goes.
+    pub(super) proof fn lemma_asks_ended(o: Connection, a0: nat, m: Connection, a1: nat, c: Connection, a2: nat, d: Connection, a3: nat, p: SpecPlain)
+        requires
+            m.streams == o.streams,
+            a1 <= a0 + crate::ask::m_new_path(),
+            Connection::asks_rx(m, a1, c, a2, m_c_load() * crate::crypto_count::frames_load(p.frames)),
+            d.streams == c.streams || d.streams is None,
+            a3 <= a2 + crate::conn::m_pns(),
+        ensures
+            Connection::asks_rx(o, a0, d, a3, m_c_load() * crate::crypto_count::plain_load(p)),
+    {
+        reveal(Connection::asks_rx);
+    }
+
     /// Packet `i` of `ps` processed after the first `i`.
     pub(super) proof fn lemma_asks_packet(o: Connection, a0: nat, m: Connection, a1: nat, c: Connection, a2: nat, ps: Seq<SpecPlain>, i: int)
         requires

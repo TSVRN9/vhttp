@@ -102,12 +102,13 @@ pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 {
 }
 
-/// The packet `p` at `off` of the datagram `h[at]` opens under the connection's first keys after `a`, and by `b` was passed over.
+/// The packet `p` at `off` of the datagram `h[at]` opens under keys to be tried after `a`, those of generation `g`, and by `b` was
+/// passed over.
 #[verifier::opaque]
-pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain) -> bool {
-    &&& gen_got(a) == 0 && gen_sent(a) == 0
-    &&& taken_ok(h, cfg, l, a, at, off, 0, a.len(), p) && addressed(h, cfg, l, at, p)
-    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, 0, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
+pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
+    &&& tries_gen(h, cfg, l, a, p.kind, g)
+    &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p)
+    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
     &&& !was_opened(b, p.kind, p.pn)
     &&& !forgotten(a, p.kind, p.pn)
     &&& !ending(h, cfg, l, b)
@@ -144,16 +145,31 @@ pub proof fn lemma_misplaced_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     }
 }
 
-/// No later datagram may be treated so.
-pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
+/// `missed` from its clauses.
+pub proof fn lemma_missed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
-        missed(h, cfg, l, a, b, at, off, p),
+        tries_gen(h, cfg, l, a, p.kind, g),
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+        !passed_over(h, cfg, l, a, b, at, off, p),
+    ensures
+        missed(h, cfg, l, a, b, at, off, g, p),
+{
+    reveal(missed);
+}
+
+/// No later datagram may be treated so.
+pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        missed(h, cfg, l, a, b, at, off, g, p),
     ensures
         !all_opened(h, cfg, l, a, b, at),
 {
     reveal(missed);
-    assert(tries_gen(h, cfg, l, a, p.kind, 0));
-    lemma_owed_open(h, cfg, l, a, b, at, off, 0, p);
+    lemma_owed_open(h, cfg, l, a, b, at, off, g, p);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
@@ -163,16 +179,16 @@ pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 //# datagrams.
 /// MM-47 (fixed): another packet, `p` at `off`, of the datagram that begins a connection opens under the connection's keys and is
 /// passed over for good.
-pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, p: SpecPlain)
+pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
         ls.len() == 1 && ls[0].acts.len() > 0,
         born(ls[0]) == at,
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
-        missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, p),
+        missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, g, p),
     ensures
         !received_ok(h, cfg, ls, at),
 {
-    lemma_packet_missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, p);
+    lemma_packet_missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, g, p);
 }
 
 /// MM-110 (fixed), which was too strict: a packet that opens had to be opened though its connection ID is not the one its datagram

@@ -977,6 +977,7 @@ impl Connection {
             d@.packets.len() <= 3,
             old(bud).n() >= 3 * c_tx_com(),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             sized() ==> final(bud).asked() <= old(bud).asked() + 3 * m_record(),
             final(self).wf(),
             final(self).settled(),

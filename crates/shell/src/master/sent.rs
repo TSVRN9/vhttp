@@ -398,7 +398,7 @@ pub open spec fn gen_acked(h: Seq<Ev>, a: Seq<Act>, n: nat) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
 //# If a packet is successfully processed using the next key and IV, then
 //# the peer has initiated a key update.
-/// The key generation of a 1-RTT packet: the last one used or opened, or a new one when it may be begun or the client began it.
+/// The key generation of a 1-RTT packet: the last one used or opened, or the next when it may be begun or the client began it.
 pub open spec fn gen_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat) -> bool {
     p.kind is OneRtt ==> {
         let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
@@ -416,26 +416,23 @@ pub open spec fn gen_used(a: Seq<Act>) -> nat {
     }
 }
 
-/// Every datagram sent holds a packet, and a 1-RTT packet only as its last (RFC 9000 §12.2): `sent_allowed` asks it of each.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# A packet with a short header does not include a length,
+//# so it can only be the last packet included in a UDP datagram.
+/// The datagram holds a packet, and a 1-RTT packet only as its last: `sent_allowed` asks it of each.
+pub open spec fn shape_ok(ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    ps.len() > 0 && gens.len() == ps.len() && forall|j: int| 0 <= j < ps.len() - 1 ==> !((#[trigger] ps[j]).kind is OneRtt)
+}
+
+/// So every datagram sent.
 pub open spec fn shaped(a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> ps.len() > 0 && gens.len() == ps.len() && forall|j: int|
-        0 <= j < ps.len() - 1 ==> !((#[trigger] ps[j]).kind is OneRtt))
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> shape_ok(ps, gens))
 }
 
-/// `gen_ok` less the acknowledgement: a 1-RTT packet's generation is the last one used, or the next, once: after a packet of ours in the last one
-/// when the handshake is complete, or when the client began it.
-pub open spec fn gen_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat) -> bool {
-    p.kind is OneRtt ==> {
-        let n = gen_used(a);
-        g == n || g == n + 1 && (hs_complete(h, cfg, l, a) && (exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Sent && has_gen(a[i], n))
-            || exists|at: int, off: nat, seen: nat| #[trigger] authentic(h, cfg, l, a, at, off, seen, g))
-    }
-}
-
-/// B4 of the datagram `ps`, of a life whose datagrams are `shaped`; one that holds a close alone is left out.
+/// B4 of the datagram `ps`, and its shape (`shape_ok`).
 pub open spec fn gens_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    shaped(a) && !(forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose)
-        ==> forall|j: int| 0 <= j < ps.len() ==> gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j])
+    &&& shape_ok(ps, gens)
+    &&& forall|j: int| 0 <= j < ps.len() ==> gen_ok(h, cfg, l, a, #[trigger] ps[j], gens[j])
 }
 
 /// The 1-RTT packet at `off` of the datagram `h[at]`, received by now, was protected with the keys of generation `g`; it need not

@@ -7,7 +7,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 | B6 the address a Handshake packet validates | settled by reading, below |
 | B6 over the lives | done: `amp_kept` in `accounts_proved` (`master/limits.rs`, `attributed.rs`, `critic/amp.rs`; docs/rca/2026-12-24-amp-count-refused.md), of the lives with recovery's acts too (`blind.rs`) |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
-| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), as `dgrams_sealed` does: quictls passes over a 1-RTT packet at the limit, and the log still names it (mm-logged-unsent). Open: that nothing at all goes once a key or the numbers are `spent` (below; row mm-spent-silent) |
+| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), which every one is (`wired_ok`). Open: that nothing at all goes once a key or the numbers are `spent` (below; row mm-spent-silent) |
 | D5 | open: the server's own lives have no `Reset` act (below; row mm-client-reset) |
 
 ## B6: the address question
@@ -42,7 +42,7 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
 3. **shell. Done** (`woven::whole`). The acts themselves, in a second list of lives beside the first and not in the lives that the inductions over the run carry: `whole` puts the acts of each recovery step (`step_acts`)
    where the step was taken. What an ACK frame decided stands right after the packet that brought it (each ACK frame's steps begin with one `Named`), a datagram sent stands right before the steps that send its packets; `seen`
    counts the acts put in too. It is a fold like `led_of`, so there is one such list. `strip` drops these acts again: `lemma_whole_same` says that the life left is the one there was, and `blind.rs` that every
-   conjunct of `accounts_woven` holds of the whole lives if it does of the others; a new conjunct needs a lemma there. `closes_known`, `errors_end`, `keys_in_use` and `gens_led` (cl-tlsens3) have none yet: row mm-woven-rest. `story::accounted_by` states both lists, `goes_on` that both only grow.
+   conjunct of `accounts_woven` holds of the whole lives if it does of the others; a new conjunct needs a lemma there. `closes_known`, `errors_end`, `!discarded` and `gens_led` (cl-tlsens3), `tokens_ok`, `ids_drawn_for`, `goaways_ok` and `acts_rested` (cl-parts) have none yet: row mm-woven-rest. `story::accounted_by` states both lists, `goes_on` that both only grow.
    A unit that ended the connection has no recovery acts: `settled` does not ask for them (`ending`). Each ACK frame has its one `Named` (`acked_by`), so no frame's acts stand at another's.
 4. **shell.** `act_ok`'s arms for them, from `ld_ok`, one at a time.
    - **Done**: `decided_once` (`recovery_proved` in `accounts`): each packet acknowledged or lost was sent, in flight, and neither before; each counted one was one of the two and not counted before. `decided::agrees` is the

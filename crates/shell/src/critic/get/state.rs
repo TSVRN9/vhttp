@@ -14,6 +14,8 @@ use quic::api::recovery::cc_init;
 #[cfg(verus_keep_ghost)]
 use quic::codes::PN_MAX;
 #[cfg(verus_keep_ghost)]
+use quic::datagram::SpecOutPacket;
+#[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quictls::keys::rfc_initial_keys;
@@ -37,6 +39,42 @@ pub open spec fn tls_at(r: Run, n: nat) -> (SpecServerHs, Seq<SpecTlsEvent>, Opt
     }
 }
 
+/// What the two turns that hand TLS a message drew.
+proof fn lemma_draws(r: Run)
+    ensures
+        hist(r)[2 + z(r)] == (Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool1) }),
+        hist(r)[6 + z(r)] == (Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool2) }),
+        hist(r).len() > 6 + z(r) && z(r) >= 0,
+{
+    lemma_event(r);
+}
+
+proof fn lemma_tls_rests(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>)
+    requires
+        b.len() > 0 && !(b.last() is Tls),
+    ensures
+        tls(h, cfg, l, b) == tls(h, cfg, l, b.drop_last()),
+{
+}
+
+/// TLS takes one message with the turn's draw `pool`.
+proof fn lemma_tls_takes(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, pool: Seq<u8>, s: SpecServerHs, ev: Seq<SpecTlsEvent>, s2: SpecServerHs,
+    e: Seq<SpecTlsEvent>)
+    requires
+        b.len() > 0 && b.last() is Tls,
+        tls(h, cfg, l, b.drop_last()) == (s, ev, None::<u64>),
+        h[b.last()->Tls_rand] == (Ev::Rand { bytes: crate::critic::hello::two_pools(pool) }),
+        pool.len() == crate::io::RAND_POOL,
+        tls::server::spec_on_crypto(cfg.chains, l.tp, s, b.last()->Tls_level, b.last()->Tls_data, crate::io::rand_of(pool).tls) == (s2, Ok::<
+            Seq<SpecTlsEvent>,
+            u64,
+        >(e)),
+    ensures
+        tls(h, cfg, l, b) == (s2, ev + e, None::<u64>),
+{
+    crate::critic::hello::lemma_two_pools(pool);
+}
+
 pub proof fn lemma_tls(r: Run, n: nat)
     requires
         within(r, n),
@@ -45,16 +83,25 @@ pub proof fn lemma_tls(r: Run, n: nat)
         tls(hist(r), r.cfg, life(r), upto(r, n)) == tls_at(r, n),
     decreases n,
 {
-    if n > 0 {
+    if n == 0 {
+        assert(upto(r, 0) =~= Seq::empty());
+    } else {
         let m = (n - 1) as nat;
         lemma_upto(r, m);
         lemma_tls(r, m);
-        lemma_event(r);
-        lemma_each(m as int);
-        reveal(tls_good);
-        crate::critic::hello::lemma_two_pools(r.pool1);
-        crate::critic::hello::lemma_two_pools(r.pool2);
-        assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
+        if m == 1 || m == 5 {
+            lemma_draws(r);
+            reveal(tls_good);
+            assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
+            if m == 1 {
+                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
+            } else {
+                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool2, r.s1, r.e1, r.s2, r.e2);
+            }
+        } else {
+            lemma_each(m as int);
+            lemma_tls_rests(hist(r), r.cfg, life(r), upto(r, n));
+        }
     }
 }
 
@@ -143,10 +190,11 @@ proof fn lemma_keys_late(r: Run, n: nat)
         events_good(r),
     ensures
         keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 0) == Some(r.ak),
+        keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 1) == Some(r.nk),
 {
     lemma_tls(r, n);
     reveal(events_good);
-    reveal_with_fuel(nth_secret, 1);
+    reveal_with_fuel(nth_secret, 2);
 }
 
 /// The keys each kind has.
@@ -159,6 +207,7 @@ pub proof fn lemma_keys(r: Run, n: nat)
         keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Initial, 0) == Some(rfc_initial_keys(r.p.dcid)),
         2 <= n <= 5 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Handshake, 0) == Some(r.hk),
         n >= 6 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 0) == Some(r.ak),
+        n >= 6 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, late_gen(r)) == Some(late_keys(r)),
 {
     lemma_keys_early(r, n);
     if n >= 6 {
@@ -203,7 +252,7 @@ pub proof fn lemma_validated(r: Run, n: nat)
     lemma_since(upto(r, n), r.from);
     if n >= 5 {
         assert(upto(r, n)[4] == act(r, 4));
-        assert(hist(r)[7] == event(r, 7));
+        assert(hist(r)[7 + z(r)] == event(r, 7 + z(r)));
     }
 }
 
@@ -268,6 +317,37 @@ pub proof fn lemma_window(r: Run, n: nat)
 // Not ending
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// The packet holds no close.
+spec fn mute(p: SpecOutPacket) -> bool {
+    forall|j: int| 0 <= j < p.frames.len() ==> !((#[trigger] p.frames[j]) is ConnectionClose)
+}
+
+proof fn lemma_mute(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> mute(#[trigger] ps[i]),
+    ensures
+        forall|i: int| 0 <= i < frames_of(now, to, ps).len() ==> !((#[trigger] frames_of(now, to, ps)[i]).f is ConnectionClose),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        assert forall|i: int| 0 <= i < ps.drop_last().len() implies mute(#[trigger] ps.drop_last()[i]) by {
+            assert(ps.drop_last()[i] == ps[i]);
+        }
+        lemma_mute(now, to, ps.drop_last());
+        assert(mute(ps[ps.len() - 1]));
+    }
+}
+
+/// Of the run's packets none does.
+proof fn lemma_all_mute(r: Run)
+    ensures
+        mute(o_hello(r)),
+        mute(o_flight(r)),
+        mute(o_done(r)),
+        mute(o_resp(r)),
+{
+}
+
 /// None of the datagrams it sends holds a close.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_no_close(r: Run, n: nat)
@@ -278,13 +358,21 @@ proof fn lemma_sent_no_close(r: Run, n: nat)
     ensures
         last_close(frames_of(0, arbitrary(), upto(r, n).last()->Sent_ps)) is None,
 {
+    hide(mute);
+    hide(frames_of);
+    hide(last_close);
+    hide(o_hello);
+    hide(o_flight);
+    hide(o_done);
+    hide(o_resp);
     let m = (n - 1) as nat;
+    let ps = upto(r, n).last()->Sent_ps;
     lemma_upto(r, m);
     lemma_each(m as int);
-    lemma_of_two(0, arbitrary(), o_hello(r), o_flight(r));
-    lemma_of_one(0, arbitrary(), o_done(r));
-    lemma_of_one(0, arbitrary(), o_resp(r));
-    lemma_no_close(frames_of(0, arbitrary(), upto(r, n).last()->Sent_ps));
+    lemma_all_mute(r);
+    assert(ps == two(o_hello(r), o_flight(r)) || ps == just(o_done(r)) || ps == just(o_resp(r)));
+    lemma_mute(0, arbitrary(), ps);
+    lemma_no_close(frames_of(0, arbitrary(), ps));
 }
 
 #[verifier::spinoff_prover]

@@ -427,6 +427,7 @@ none quic::conn::rec_room::<impl quic::conn::Connection>::free_one_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_room_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_step_b Unsupported
 none quic::conn::rec_room::rs_evict Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::admit_gated_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::close_on_error Unsupported
@@ -454,6 +455,8 @@ none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Uns
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_retire_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unsupported
+none quic::conn::rx_gone::<impl quic::conn::Connection>::drop_initial_b Unsupported
+none quic::conn::rx_gone::<impl quic::conn::Connection>::end_gated_b Unsupported
 none quic::conn::rx_rec::sat_cack_r1 Unresolved
 none quic::conn::timers::<impl quic::conn::Connection>::fail_paths Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::fall_back Unsupported

@@ -745,6 +745,15 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
         lemma_lift_sealed(h, cfg, run, units, ls, j);
     }
+    assert forall|j: int| 0 <= j < ls.len() implies tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j]) by {
+        crate::given::lemma_lift_given(h, cfg, run, units, ls, j);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies goaways_ok(h, #[trigger] ls[j]) by {
+        crate::parted::lemma_lift_goaways(h, cfg, run, units, ls, j);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies crate::rested::acts_rested(h, #[trigger] ls[j]) by {
+        crate::rested::lemma_lift_rested(h, cfg, run, units, ls, j);
+    }
     assert forall|j: int| 0 <= j < ls.len() implies room_kept(h, #[trigger] ls[j]) by {
         lemma_lift_numbers(h, cfg, run, units, ls, j);
     }

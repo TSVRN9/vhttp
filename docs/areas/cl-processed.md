@@ -8,7 +8,7 @@ life with a packet its connection took or closed for. All of it is ghost: no pro
 | 1. Of each packet of a datagram, up to one that ends the connection: it is taken, or the connection closed for it, exactly when the gate (`v_gate_spec`) passes it in the state the packets before it left. The same run of marks gives the log its entries: `conn_took_logged`, an ensures of `conn_step_on_datagram` | proved | `quic/conn/frame_stop.rs` (`gate_moves`, `packet_runs`, `conn_marked`), `took.rs`, `rx.rs`, `rfc_conn.rs` |
 | 2. A new connection's gate passes the packet it was accepted for (`lemma_first_passes`), so its log begins with that packet (`first_entry`, in `born_logged` and `born_by`); every life is told whole, and its first act's packet names `l.odcid` (`begins`). `unheard`, `unheard_in` and `first_of` are gone | proved | `quic/api_spec/conn_paths.rs`, `pipe_step.rs`; `quictls/qsg/logrx.rs`; `shell/came.rs`, `exact.rs`, `outs.rs` |
 | 3. Row `mm-rec-acts`: an `Ack` event only of a packet that `took` marks, and the steps of a life's recovery history matched with the ACK frames of its `Opened` acts | open | below |
-| 4. The rest of `taken_rest`, and a reason for each packet that opens and is dropped | open | below |
+| 4. A reason for each packet that opens and is dropped (the rest of `taken_rest` is proved, cl-parts.md) | open | below |
 
 ## Decisions
 
@@ -43,7 +43,7 @@ life with a packet its connection took or closed for. All of it is ghost: no pro
 
 - **Piece 3.** quic: `rx_ev_recorded` lets an `Ack(i, j)` event come from any packet `i`; it must be one that `took` marks, inside the same `exists`. quictls: compose
   `all_heard` over the log's `Got` entries, as `recs_on` does. shell: with `recovered` and `conns_told`, match each `Named`, `Acked` and `Sample` step with an `Opened` act's ACK frame, both ways.
-- **Piece 4.** The three clauses of `taken_rest` (docs/areas/cl-received.md, Left). The reason of a drop is now in reach: a packet that `took` does not mark, before one that ends
+- **Piece 4.** The three clauses of `taken_rest` are proved (cl-parts.md). The reason of a drop is now in reach: a packet that `took` does not mark, before one that ends
   the connection, is one the gate refused, so a clause of the account can name which conjunct of `gate_spec` it failed (RFC 9000 §5.2, §12.2, §13.1).
   Until then a packet dropped as a duplicate (`is_duplicate_spec`) is in no log, and nothing over the run says that it was one (rows E4 and D2 of docs/master-theorem.md):
   the clause must read the space's record at the drop, and say of an entry left out that its number was received before, or lies below what the record still holds.

@@ -59,6 +59,9 @@ pub mod phases;
 pub mod gens;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod phase;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod why_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -89,6 +92,12 @@ pub mod sealed;
 mod rfc9110;
 pub mod reads;
 pub mod requests;
+pub mod given;
+pub mod parted;
+#[cfg(verus_keep_ghost)]
+pub mod early;
+#[cfg(verus_keep_ghost)]
+pub mod rested;
 pub mod goaway;
 pub mod resets;
 pub mod said;

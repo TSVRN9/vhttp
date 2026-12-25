@@ -13,7 +13,12 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
 2. The shell has it over the run (`server_ok_run`).
 3. The lives are one spec fn of the run (exact.rs: `led_of`, `lives_are`), so a lemma takes the run's clause to master.rs's own clause.
    lifted.rs and numbers.rs are short examples. One new module per clause.
-4. Split a clause proved alone out of `life_ok`, as `life_timed` was; `life_ok` still includes it. Add it to `accounts_proved`.
+4. Split a clause proved alone out of `life_ok`, as `life_timed` was; `life_ok` still includes it. Add it to `accounts_proved`,
+   and to `life_proved` (critic/get/whole.rs), or the critics' lawful history no longer meets it.
+5. Ask what makes the clause true today. `goaways_ok`'s "read before the stop" held only because no life had a read yet: say so in the
+   area's doc, and prove it when the acts come (parted.rs, early.rs).
+6. A clause must outlive the connection's Open phase and its slot: a step fact stated only "while Open" (`h3s_told_kept` was) is
+   lost at the close, and a life whose slot is gone keeps only what the predicate itself carries (`parted::stayed`: the same acts, or `Gone` after them).
 
 ## A clause the layer below has not proved yet
 Do not wait for it and do not leave its clause out. Give the trait a `spec fn capped() -> bool` (or such a name), put the clause on every method as
@@ -23,7 +28,8 @@ conjunct of `master` (`peak_ok`, docs/areas/cl-m7.md).
 
 A clause about what one turn does more than once ("no other Retry of its turn"): a turn takes one datagram, so two datagrams received have two
 clock reads (`once::lemma_one_a_turn`). The other thing is then not there at all, and nothing has to be proved of its bytes.
-A new conjunct of `accounts_proved` also goes into `critic::retried::lemma_proved`, `critic::get::whole::lemma_proved_is` and `lifted::lemma_accounts_proved`.
+A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_proved` with its lemma (both accepted histories, `critic/retried.rs` and `critic/get`, take it from there) and
+`lifted::lemma_accounts_proved`.
 
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
@@ -47,6 +53,8 @@ It is what a reader must trust. Show the lawful history it refuses or the bad on
 lemma in crates/shell/src/critic that refuses the bad history. Check that some history meets the critic's premises. Moving a clause must
 leave `accounts` as strong as it was. For a clause that was too strict, name the lemma after the old rule it
 refuses (`lemma_every_number_kept_rejects`): tools/proof_callers.py wants a caller for every other name. Push such a change by itself, with the clause in the subject.
+A lemma that puts an accepted history together: no `hide` (each adds an axiom over every spec fn, see verus-proof-techniques 14), one
+`spinoff_prover` lemma per clause, said of any `at` and `ls` with the facts it needs as `requires`; `critic/retried.rs` is one.
 
 ## A clause about why, or about what must not go on (D1, D2)
 - **Read it off the record, not off the step.** At each datagram sent there is a connection whose log is the acts' so far (`grounds::ground`, by induction). State the fact of that connection, and translate it to the acts only where the
@@ -58,8 +66,9 @@ refuses (`lemma_every_number_kept_rejects`): tools/proof_callers.py wants a call
 - **One word for two questions.** "Which code fits" and "must it end" were one definition, and three SHOULDs became MUSTs. Ask of each use of a definition which one it needs.
 - **A clause proved alone leaves its exceptions out by name** (`close_known`, `may_pass`), each with its row; an `exists` under a `forall` goes in a spec fn of its own.
 - A new conjunct in a step relation breaks the critics that build one step from another (`critic/keys.rs`): run them, they are not callers.
-A lemma that puts an accepted history together: no `hide` (each adds an axiom over every spec fn, see verus-proof-techniques 14), one
-`spinoff_prover` lemma per clause, said of any `at` and `ls` with the facts it needs as `requires`; `critic/retried.rs` is one.
+- **An invariant over a history beats a clause on each step.** "Every number acknowledged is one a packet processed names" went into `conn_inv` (`named_told`), and quictls and the shell needed no step lemma for it; the plan had been
+  to say of each call of three crates how those numbers move. Look for the fact that holds of every state before lifting how one step changes it.
+- **Two layers that name one thing differently** (a key phase by its first packet number, a generation by its count) are joined by an invariant of the outer one, with the inner one's fields in it (`phase::in_phase`).
 
 ## From cl-recov2
 - An upper count for a limit and a lower count for an excuse are two folds. One fold for both makes the clause refuse a lawful run (B6: `bytes_from`).

@@ -39,9 +39,9 @@ Rows B1, C1, C2 and C4 of docs/master-theorem.md, and of A1 that the packets are
 | Gap | What closes it |
 |---|---|
 | ~~Lives of which only the first packet is told (`unheard`)~~ | Done (cl-processed): a new connection's log begins with the packet it was accepted for (`first_entry`), so there are none |
-| `taken_rest`: the packet went to an ID of ours | `v_dgram_in` (quic) has it of the packets taken, against `v_odcid_spec` and the IDs issued; the log must carry it, and the shell tie issued IDs to `l.ids` |
-| `taken_rest`: an Initial's datagram has 1200 bytes, and its Source Connection ID is the first's | An ensures of quic's receive step over the packets taken; then a clause of `may_take` |
-| `taken_rest`: generations rise with the packet numbers (RFC 9001 §6.4) | `v_keys_ordered` (`lemma_wf`) has it of the connection; the log must carry it per entry |
+| ~~`taken_rest`: the packet went to an ID of ours~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
+| ~~`taken_rest`: an Initial's datagram has 1200 bytes, and its Source Connection ID is the first's~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
+| ~~`taken_rest`: generations rise with the packet numbers (RFC 9001 §6.4)~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
 | `act_ok` beside them: not `ending` | The quic half is done (cl-closejoin): `conn_step_on_datagram` ensures `conn_ends_last` (rfc_conn.rs): a connection that is not Open logs no packet and keeps its close, and a packet with a CONNECTION_CLOSE is the last one logged. A reset is `on_reset_candidate`, after which the connection is not Open. Left: the lift to the acts of the lives |
 | ~~The first act's packet names `l.odcid` itself~~ | Done (cl-processed): `begins` (shell/came.rs) |
 | ~~3. `tls_ok` at 1-RTT~~ | Done (cl-fed): `arrived_ok` has the 1-RTT stream, and `next_ok` no exception |
