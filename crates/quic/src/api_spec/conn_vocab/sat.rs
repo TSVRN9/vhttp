@@ -2435,35 +2435,58 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
         plain_wf(w.pkt),
         conn_step_on_datagram(w.zo, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand()),
 {
-    reveal(crate::api::recovery::burst_ok);
-    crate::conn::lemma_cids_inv_polled(w.zo);
     let (zo, zs) = (w.zo, w.zs);
-    crate::api::recovery::lemma_sat_rec_chain();
-    lemma_sat_dgram_paths(w, p);
     lemma_sat_dgram_rec(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(w.zo, 0);
-    assert(w.zo.paths.paths.ids()[0] == 0u64);
-    // The datagram's bytes counted on path 0.
-    assert(w.zo.paths.paths.amp_trace(0).push(AmpEv::Recv(1200)) =~= w.zs.paths.paths.amp_trace(0));
     lemma_sat_open_judged(w, p);
     lemma_sat_dgram_took(w, p);
+    lemma_sat_dgram_counted(w, p);
+    lemma_sat_dgram_shut(w, p);
+    lemma_sat_dgram_same(w, p);
+    lemma_sat_dgram_streams(w, p);
+    lemma_sat_open_load(w, p);
+    lemma_sat_open_tied(w, p);
+}
+
+/// What it leaves as it was: the CRYPTO bytes held, the fields it never writes, the paths and the connection IDs.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_dgram_same(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        plain_wf(w.pkt),
+        w.zs.v_crypto_kept_g(w.zo, plains_crypto(seq![w.pkt])),
+        frame_on_datagram(w.zo, w.zs),
+        conn_paths_within(w.zo, w.zs, 0),
+        conn_chals_drawn(w.zo, w.zs, sat_rand()),
+        conn_spin_by(w.zo, w.zs, rand_spin(sat_rand())),
+        conn_issued_by(w.zo, w.zs, rand_cids(sat_rand())),
+{
+    let (zo, zs) = (w.zo, w.zs);
+    crate::conn::lemma_cids_inv_polled(zo);
+    lemma_sat_dgram_paths(w, p);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(zo, 0);
+    assert(zo.paths.paths.ids()[0] == 0u64);
+    assert(zo.paths.paths.has(0));
     assert(spec_frame_type(sat_frame()) == 0x0a) by {
         assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);
     }
     assert(frames_received(w.pkt.frames, PacketKind::OneRtt)) by {
         assert forall|i: int| 0 <= i < w.pkt.frames.len() implies #[trigger] w.pkt.frames[i] == sat_frame() by {}
     }
-    assert(zo.paths.paths.has(0)) by {
-        assert(zo.paths.paths.ids()[0] == 0u64);
-    }
-    lemma_sat_dgram_counted(w, p);
-    assert(zs.v_crypto_kept_g(zo, plains_crypto(seq![w.pkt])));
-    assert(frame_on_datagram(zo, zs));
-    lemma_sat_dgram_streams(w, p);
-    lemma_sat_open_load(w, p);
-    assert(crate::conn::conn_rec_kept(zo, zs));
-    lemma_sat_open_tied(w, p);
+}
+
+/// It ends nothing: no close to refuse, no error, the handshake's spaces as they were.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_dgram_shut(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::conn_close_refused(w.zo, w.zs, seq![w.pkt], crate::conn::error_code_v(None)),
+        crate::conn::conn_error_ends(w.zs, 0, 1200, seq![w.pkt], None),
+        crate::api_spec::crypto_log::hs_moved_by(w.zo, w.zs, seq![w.pkt]),
+        conn_rx_ended(w.zo, w.zs),
+        conn_moved_asked(w.zo, w.zs),
+{
 }
 
 /// Its bytes are counted on path 0.
