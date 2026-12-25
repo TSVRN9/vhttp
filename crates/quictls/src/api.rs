@@ -964,6 +964,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         !h3s_can_start(s1.h3s.conn),
         c0.v_live(PacketKind::OneRtt) || !s1.h3s.conn.v_live(PacketKind::OneRtt),
         !(c0.v_phase_spec() is Open && s1.h3s.conn.v_phase_spec() is Closing),
+        quic::api_spec::conn_rx::conn_rx_run(c0, s1.h3s.conn, Seq::empty()),
         qs_inv(old),
         new.v_one_rtt_forgotten(),
     ensures
