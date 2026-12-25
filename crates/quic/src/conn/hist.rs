@@ -546,6 +546,39 @@ impl Connection {
         }
     }
 
+    /// Each path's DCID is one the client gave, and while the connection is open one in use (`crate::rfc_dcids`).
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_dcids_theirs(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::rfc_dcids::dcids_theirs(self.view_spec()),
+    {
+        reveal(crate::rfc_dcids::dcids_theirs);
+        reveal(parts::wf_hist);
+        reveal(parts::wf_dcids);
+        let v = self.view_spec();
+        let ps = self.paths;
+        assert(self.wf_hist());
+        assert(v.paths.paths == ps && v.cids.peer_cids == self.peer_cids && v.lc.lc.phase_spec() == self.lc.phase_spec());
+        if !(self.lc.phase_spec() is Closed) {
+            assert forall|q: PathId| #[trigger] ps.has(q) && ps.path(q).dcid is Some implies crate::rfc_dcids::on_record(v, ps.path(q).dcid->0) && (
+            self.lc.phase_spec() is Open ==> crate::cid::peer_has_cid(self.peer_cids.entries(), ps.path(q).dcid->0)) by {
+                let c = ps.path(q).dcid->0;
+                assert(cid_held(ps, q, c));
+                assert(cid_known(self.peer_cids.received_cids(), c));
+                let s = choose|s: u64| #[trigger] self.peer_cids.received_cids().dom().contains(s) && self.peer_cids.received_cids()[s].0 == c;
+                assert(v.cids.peer_cids.received_cids().dom().contains(s));
+                if self.lc.phase_spec() is Open {
+                    assert(self.wf_dcids());
+                    let e = self.peer_cids.entries();
+                    let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).1@ == c && e[i].3;
+                    assert(e[i].1@ == c);
+                }
+            }
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.

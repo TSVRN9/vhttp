@@ -180,6 +180,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::rfc_conn::conn_tied(v)
     // RFC 9000 §10.3.1: an ID of the client's counts as used only once a datagram went under it (rfc_resets.rs).
     &&& crate::rfc_resets::used_sent(v)
+    // RFC 9000 §5.1.2, §7.2: a path sends under an ID the client gave, and while the connection is open under one not retired.
+    &&& crate::rfc_dcids::dcids_theirs(v)
 }
 
 /// A connection that sent a HANDSHAKE_DONE frame is past its handshake (RFC 9001 §4.1.2).

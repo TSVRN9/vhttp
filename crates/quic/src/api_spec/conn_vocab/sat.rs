@@ -775,6 +775,7 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
 {
     assert(conn_inv(z) && conn_inv(zc)) by {
         reveal(crate::rfc_resets::used_sent);
+        reveal(crate::rfc_dcids::dcids_theirs);
         crate::conn::lemma_cids_inv_polled(zc);
         crate::conn::lemma_cids_inv_polled(z);
         lemma_sat_quiet(z);
@@ -1358,6 +1359,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         // RFC 9001 §4.9: open or closing and not complete, both handshake spaces are live.
         (z.lc.lc.phase_spec() is Open || z.lc.lc.phase_spec() is Closing) && !z.live.complete ==> z.live.live_i && z.live.live_h,
         z.paths.paths.ids() == seq![0u64],
+        z.paths.paths.path(0).dcid is None,
         z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         sat_trace(z.paths.paths.path(0).amp_trace),
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
@@ -1373,6 +1375,12 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         conn_inv(z),
 {
     reveal(crate::rfc_resets::used_sent);
+    assert(crate::rfc_dcids::dcids_theirs(z)) by {
+        reveal(crate::rfc_dcids::dcids_theirs);
+        assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies z.paths.paths.path(q).dcid is None by {
+            assert(z.paths.paths.ids().contains(q));
+        }
+    }
     lemma_sat_quiet(z);
     super::unfold::lemma_unfold_v_closes(z);
     lemma_sat_trs(z);

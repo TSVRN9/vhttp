@@ -472,7 +472,7 @@ impl SpecConn {
 
     /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has.
     pub closed spec fn v_dcid_held(&self, q: PathId, c: Seq<u8>) -> bool {
-        &&& self.paths.paths.path(q).dcid == Some(c)
+        &&& self.paths.paths.has(q) && self.paths.paths.path(q).dcid == Some(c)
         &&& forall|r: PathId|
             #[trigger] self.paths.paths.has(r) && r != q && self.paths.paths.path(r).dcid == Some(c)
                 ==> self.paths.paths.path(r).peer_used == self.paths.paths.path(q).peer_used

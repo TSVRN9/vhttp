@@ -8,11 +8,15 @@ use crate::api_spec::conn_view::{RxPkt, SpecConn};
 use crate::api_spec::conn_vocab::unfold;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{
-    conn_counted, conn_frames_judged, frame_gives, frames_run, given_by, lemma_given_at, lemma_given_run, packet_runs, packet_settles, packet_stops, packet_taken,
+    conn_counted, conn_frames_judged, frame_gives, frames_run, gate_moves, given_by, lemma_given_at, lemma_given_run, packet_runs, packet_settles, packet_stops, packet_taken,
     packets_from, recorded_as, rxq_of, RxQ,
 };
 #[allow(unused_imports)]
 use crate::datagram::{PathId, SpecPlain};
+#[cfg(verus_keep_ghost)]
+use crate::datagram::plain_wf;
+#[cfg(verus_keep_ghost)]
+use crate::payload::frames_received;
 #[allow(unused_imports)]
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -35,10 +39,50 @@ pub open spec fn token_told(l: Seq<RxPkt>, t: Seq<u8>) -> bool {
     exists|i: int, j: int| #[trigger] token_at(l, i, j, t)
 }
 
-/// Every token the connection has recorded came in one of the packets `l`.
+/// Frame `j` of packet `i` of `l` gives the connection ID `c`, number `s`, with the token `t`.
+pub open spec fn id_at(l: Seq<RxPkt>, i: int, j: int, s: u64, c: Seq<u8>, t: Seq<u8>) -> bool {
+    0 <= i < l.len() && 0 <= j < l[i].p.frames.len() && crate::rfc_cids::gives(l[i].p.frames[j], s, c, t)
+}
+
+/// One of the packets `l` has the NEW_CONNECTION_ID frame.
+pub open spec fn id_told(l: Seq<RxPkt>, s: u64, c: Seq<u8>, t: Seq<u8>) -> bool {
+    exists|i: int, j: int| #[trigger] id_at(l, i, j, s, c, t)
+}
+
+/// Every connection ID recorded came in one of the packets `l`, with its token, or is the client's first, `cs`, which has none.
 #[verifier::opaque]
-pub open spec fn recorded_told(q: crate::cid::PeerCids, l: Seq<RxPkt>) -> bool {
-    forall|s: u64| #[trigger] q.received_cids().dom().contains(s) ==> (q.received_cids()[s].1 matches Some(t) ==> token_told(l, t@))
+pub open spec fn recorded_told(cs: Seq<u8>, q: crate::cid::PeerCids, l: Seq<RxPkt>) -> bool {
+    forall|s: u64| #[trigger] q.received_cids().dom().contains(s) ==> match q.received_cids()[s].1 {
+        Some(t) => id_told(l, s, q.received_cids()[s].0, t@),
+        None => s == 0 && q.received_cids()[s].0 == cs,
+    }
+}
+
+/// No 1-RTT packet is processed before the handshake is complete (RFC 9001 §5.7), and the frames of each other are of its level's.
+#[verifier::opaque]
+pub open spec fn rtt_heard(complete: bool, l: Seq<RxPkt>) -> bool {
+    !complete ==> forall|i: int| 0 <= i < l.len() ==> !((#[trigger] l[i]).p.kind is OneRtt) && frames_received(l[i].p.frames, l[i].p.kind)
+}
+
+proof fn lemma_id_token(l: Seq<RxPkt>, s: u64, c: Seq<u8>, t: Seq<u8>)
+    requires
+        id_told(l, s, c, t),
+    ensures
+        token_told(l, t),
+{
+    let (i, j) = choose|i: int, j: int| #[trigger] id_at(l, i, j, s, c, t);
+    assert(token_at(l, i, j, t));
+}
+
+proof fn lemma_id_more(l: Seq<RxPkt>, a: Seq<RxPkt>, s: u64, c: Seq<u8>, t: Seq<u8>)
+    requires
+        id_told(l, s, c, t),
+    ensures
+        id_told(l + a, s, c, t),
+{
+    let (i, j) = choose|i: int, j: int| #[trigger] id_at(l, i, j, s, c, t);
+    assert((l + a)[i] == l[i]);
+    assert(id_at(l + a, i, j, s, c, t));
 }
 
 /// Every token registered for the connection, too.
@@ -48,12 +92,63 @@ pub open spec fn registered_told(v: SpecConn) -> bool {
 }
 
 pub open spec fn tokens_given(v: SpecConn) -> bool {
-    recorded_told(v.cids.peer_cids, v.rx_log) && registered_told(v)
+    &&& rtt_heard(v.live.complete, v.rx_log)
+    &&& recorded_told(v.hs.ids@.client_scid, v.cids.peer_cids, v.rx_log)
+    &&& registered_told(v)
 }
 
-/// No call but the CID poll changes the tokens registered, and that one takes those of the connection IDs in use.
+/// No call but the CID poll changes the tokens registered, and that one takes those of the connection IDs in use; and a complete handshake
+/// stays so.
 pub open spec fn tokens_moved(o: SpecConn, n: SpecConn) -> bool {
-    n.cids.tokens_registered == o.cids.tokens_registered || n.v_tokens_in_sync()
+    &&& n.cids.tokens_registered == o.cids.tokens_registered || n.v_tokens_in_sync()
+    &&& o.live.complete ==> n.live.complete
+}
+
+/// So nothing told us to retire an ID by then.
+pub proof fn lemma_rtt_prior(l: Seq<RxPkt>)
+    requires
+        rtt_heard(false, l),
+    ensures
+        crate::rfc_cids::told_prior(crate::rfc_conn::frames_of(crate::rfc_conn::rx_of(l))) == 0,
+    decreases l.len(),
+{
+    reveal(rtt_heard);
+    if l.len() > 0 {
+        let (b, x) = (l.drop_last(), l.last());
+        assert(rtt_heard(false, b)) by {
+            assert forall|i: int| 0 <= i < b.len() implies !((#[trigger] b[i]).p.kind is OneRtt) && frames_received(b[i].p.frames, b[i].p.kind) by {
+                assert(b[i] == l[i]);
+            }
+        }
+        lemma_rtt_prior(b);
+        let (g, fs) = (crate::rfc_conn::frames_of(crate::rfc_conn::rx_of(b)), x.p.frames);
+        assert(l[l.len() - 1] == x);
+        assert forall|i: int| 0 <= i < fs.len() implies !(#[trigger] fs[i] is NewConnectionId) by {}
+        lemma_prior_plain(g, fs);
+        assert(crate::rfc_conn::frames_of(crate::rfc_conn::rx_of(l)) =~= g + fs);
+    } else {
+        assert(crate::rfc_conn::frames_of(crate::rfc_conn::rx_of(l)) =~= Seq::<SpecFrame>::empty());
+    }
+}
+
+proof fn lemma_prior_plain(g: Seq<SpecFrame>, fs: Seq<SpecFrame>)
+    requires
+        forall|i: int| 0 <= i < fs.len() ==> !(#[trigger] fs[i] is NewConnectionId),
+    ensures
+        crate::rfc_cids::told_prior(g + fs) == crate::rfc_cids::told_prior(g),
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        assert(g + fs =~= g);
+    } else {
+        let b = fs.drop_last();
+        assert forall|i: int| 0 <= i < b.len() implies !(#[trigger] b[i] is NewConnectionId) by {
+            assert(b[i] == fs[i]);
+        }
+        lemma_prior_plain(g, b);
+        assert((g + fs).drop_last() =~= g + b);
+        assert((g + fs).last() == fs[fs.len() - 1]);
+    }
 }
 
 proof fn lemma_told_more(l: Seq<RxPkt>, a: Seq<RxPkt>, t: Seq<u8>)
@@ -67,17 +162,18 @@ proof fn lemma_told_more(l: Seq<RxPkt>, a: Seq<RxPkt>, t: Seq<u8>)
     assert(token_at(l + a, i, j, t));
 }
 
-proof fn lemma_recorded_more(q: crate::cid::PeerCids, l: Seq<RxPkt>, a: Seq<RxPkt>, q2: crate::cid::PeerCids)
+proof fn lemma_recorded_more(cs: Seq<u8>, q: crate::cid::PeerCids, l: Seq<RxPkt>, a: Seq<RxPkt>, q2: crate::cid::PeerCids)
     requires
-        recorded_told(q, l),
+        recorded_told(cs, q, l),
         q2.received_cids() == q.received_cids(),
     ensures
-        recorded_told(q2, l + a),
+        recorded_told(cs, q2, l + a),
 {
     reveal(recorded_told);
-    assert forall|s: u64| #[trigger] q2.received_cids().dom().contains(s) && q2.received_cids()[s].1 is Some implies token_told(l + a, (q2.received_cids()[s].1->0)@) by {
+    assert forall|s: u64| #[trigger] q2.received_cids().dom().contains(s) && q2.received_cids()[s].1 is Some implies id_told(l + a, s, q2.received_cids()[s].0,
+        (q2.received_cids()[s].1->0)@) by {
         assert(q.received_cids().dom().contains(s));
-        lemma_told_more(l, a, (q.received_cids()[s].1->0)@);
+        lemma_id_more(l, a, s, q.received_cids()[s].0, (q.received_cids()[s].1->0)@);
     }
 }
 
@@ -85,7 +181,7 @@ proof fn lemma_recorded_more(q: crate::cid::PeerCids, l: Seq<RxPkt>, a: Seq<RxPk
 proof fn lemma_registered(o: SpecConn, n: SpecConn, a: Seq<RxPkt>)
     requires
         registered_told(o),
-        recorded_told(n.cids.peer_cids, n.rx_log),
+        recorded_told(n.hs.ids@.client_scid, n.cids.peer_cids, n.rx_log),
         n.rx_log == o.rx_log + a,
         tokens_moved(o, n),
         n.cids.peer_cids.wf(),
@@ -106,6 +202,7 @@ proof fn lemma_registered(o: SpecConn, n: SpecConn, a: Seq<RxPkt>)
             reveal(recorded_told);
             assert(q.received_cids().dom().contains(e[i].0));
             assert(q.received_cids()[e[i].0] == (e[i].1@, e[i].2));
+            lemma_id_token(n.rx_log, e[i].0, e[i].1@, t@);
         }
     }
 }
@@ -118,12 +215,14 @@ pub proof fn lemma_tokens_kept(o: SpecConn, n: SpecConn)
         n.cids.peer_cids.wf(),
         n.rx_log == o.rx_log,
         tokens_moved(o, n),
+        n.hs.ids@.client_scid == o.hs.ids@.client_scid,
     ensures
         tokens_given(n),
 {
+    reveal(rtt_heard);
     let z = Seq::<RxPkt>::empty();
     assert(o.rx_log + z =~= o.rx_log);
-    lemma_recorded_more(o.cids.peer_cids, o.rx_log, z, n.cids.peer_cids);
+    lemma_recorded_more(o.hs.ids@.client_scid, o.cids.peer_cids, o.rx_log, z, n.cids.peer_cids);
     lemma_registered(o, n, z);
 }
 
@@ -131,62 +230,81 @@ pub proof fn lemma_tokens_kept(o: SpecConn, n: SpecConn)
 pub proof fn lemma_tokens_new(v: SpecConn)
     requires
         v.cids.tokens_registered.len() == 0,
+        v.rx_log.len() == 0,
         v.cids.peer_cids.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (v.hs.ids@.client_scid, None)),
     ensures
         tokens_given(v),
 {
     reveal(recorded_told);
     reveal(registered_told);
+    reveal(rtt_heard);
 }
 
 /// The packet `x`, whose frames gave what is new.
-proof fn lemma_recorded_packet(q: crate::cid::PeerCids, l: Seq<RxPkt>, x: RxPkt, q2: crate::cid::PeerCids)
+proof fn lemma_recorded_packet(cs: Seq<u8>, q: crate::cid::PeerCids, l: Seq<RxPkt>, x: RxPkt, q2: crate::cid::PeerCids)
     requires
-        recorded_told(q, l),
+        recorded_told(cs, q, l),
         given_by(q, x.p.frames, q2),
     ensures
-        recorded_told(q2, l.push(x)),
+        recorded_told(cs, q2, l.push(x)),
 {
-    lemma_recorded_more(q, l, seq![x], q);
+    lemma_recorded_more(cs, q, l, seq![x], q);
     let l2 = l.push(x);
     assert(l + seq![x] =~= l2);
     reveal(recorded_told);
-    assert forall|s: u64| #[trigger] q2.received_cids().dom().contains(s) && q2.received_cids()[s].1 is Some implies token_told(l2, (q2.received_cids()[s].1->0)@) by {
+    assert forall|s: u64| #[trigger] q2.received_cids().dom().contains(s) implies match q2.received_cids()[s].1 {
+        Some(t) => id_told(l2, s, q2.received_cids()[s].0, t@),
+        None => s == 0 && q2.received_cids()[s].0 == cs,
+    } by {
         let j = lemma_given_at(q, x.p.frames, q2, s);
         if recorded_as(q, s, q2.received_cids()[s]) {
             assert(q.received_cids().dom().contains(s));
         } else {
             assert(l2[l.len() as int] == x);
-            assert(token_at(l2, l.len() as int, j, (q2.received_cids()[s].1->0)@));
+            assert(id_at(l2, l.len() as int, j, s, q2.received_cids()[s].0, (q2.received_cids()[s].1->0)@));
         }
     }
 }
 
 /// The packets `add` ran.
-proof fn lemma_recorded_ran(l: Seq<RxPkt>, v: SpecConn, path: PathId, len: usize, now: u64, sent: nat, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxPkt>)
+proof fn lemma_recorded_ran(cs: Seq<u8>, l: Seq<RxPkt>, v: SpecConn, path: PathId, len: usize, now: u64, sent: nat, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxPkt>)
     requires
-        recorded_told(v.cids.peer_cids, l),
+        recorded_told(cs, v.cids.peer_cids, l),
         packets_got(v, path, len, now, sent, first, ps, v2, add),
+        forall|i: int| 0 <= i < ps.len() ==> plain_wf(#[trigger] ps[i]),
     ensures
-        recorded_told(v2.cids.peer_cids, l + add),
+        v2.live.complete == v.live.complete,
+        rtt_heard(v.live.complete, add),
+        recorded_told(cs, v2.cids.peer_cids, l + add),
     decreases ps.len(),
 {
     reveal(packets_got);
+    reveal(rtt_heard);
+    if ps.len() > 0 {
+        assert(plain_wf(ps.last()));
+        assert forall|i: int| 0 <= i < ps.len() - 1 implies plain_wf(#[trigger] ps.drop_last()[i]) by {
+            assert(ps.drop_last()[i] == ps[i]);
+        }
+    }
     if ps.len() == 0 {
         assert(l + add =~= l);
     } else {
         let y = ps.last();
         let (m, a) = choose|m: SpecConn, a: Seq<RxPkt>|
             packets_got(v, path, len, now, sent, first, ps.drop_last(), m, a) && #[trigger] packet_got(m, path, len, now, sent, first, y, v2, a, add);
-        lemma_recorded_ran(l, v, path, len, now, sent, first, ps.drop_last(), m, a);
+        lemma_recorded_ran(cs, l, v, path, len, now, sent, first, ps.drop_last(), m, a);
         reveal(packet_runs);
+        assert(packet_taken(m, path, len, first, y) ==> (y.kind is OneRtt ==> m.live.complete)) by {
+            unfold::lemma_unfold_v_gate_spec(m, path, len, y);
+        }
+        reveal(gate_moves);
         if packet_taken(m, path, len, first, y) {
             let q = choose|q: RxQ| #[trigger] frames_run(rxq_of(m), y.kind, y.dcid, y.frames, q) && packet_settles(y.kind, q, rxq_of(v2));
             lemma_given_run(rxq_of(m), y.kind, y.dcid, y.frames, q);
             let x = RxPkt { path, now, sent, p: y };
-            lemma_recorded_packet(m.cids.peer_cids, l + a, x, q.peer_cids);
+            lemma_recorded_packet(cs, m.cids.peer_cids, l + a, x, q.peer_cids);
             assert((l + a).push(x) =~= l + add);
-            lemma_recorded_more(q.peer_cids, l + add, Seq::empty(), v2.cids.peer_cids);
+            lemma_recorded_more(cs, q.peer_cids, l + add, Seq::empty(), v2.cids.peer_cids);
             assert((l + add) + Seq::<RxPkt>::empty() =~= l + add);
         }
     }
@@ -201,10 +319,15 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
         conn_rx_logged(o, n, path, len, now, ps, err),
         n.cids.tokens_registered == o.cids.tokens_registered,
         n.cids.peer_cids.wf(),
+        n.hs.ids@.client_scid == o.hs.ids@.client_scid,
+        o.live.complete ==> n.live.complete,
+        forall|i: int| 0 <= i < ps.len() ==> plain_wf(#[trigger] ps[i]),
     ensures
         tokens_given(n),
 {
     reveal(conn_rx_logged);
+    reveal(rtt_heard);
+    let cs = o.hs.ids@.client_scid;
     let l = o.rx_log;
     if ps.len() == 0 {
         assert(n.cids.peer_cids.received_cids() == o.cids.peer_cids.received_cids()) by { reveal(conn_frames_judged); }
@@ -214,11 +337,19 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
         let (t, sent, first) = (rx_time(o, now), o.out_log.len(), ps[0].dcid);
         assert(rxq_of(v0) == rxq_of(o));
         assert(v0.cids.peer_cids == o.cids.peer_cids) by { assert(rxq_of(v0).peer_cids == rxq_of(o).peer_cids); }
-        lemma_recorded_ran(l, v0, path, len, t, sent, first, ps.take(k), v, a);
+        assert forall|i: int| 0 <= i < k implies plain_wf(#[trigger] ps.take(k)[i]) by {
+            assert(ps.take(k)[i] == ps[i]);
+        }
+        lemma_recorded_ran(cs, l, v0, path, len, t, sent, first, ps.take(k), v, a);
         if k < ps.len() && !(n.v_phase_spec() is Open) {
             let x = RxPkt { path, now: t, sent, p: ps[k] };
             assert(given_by(v.cids.peer_cids, ps[k].frames, n.cids.peer_cids)) by { reveal(packet_stops); }
-            lemma_recorded_packet(v.cids.peer_cids, l + a, x, n.cids.peer_cids);
+            assert(plain_wf(ps[k]));
+            assert(ps[k].kind is OneRtt ==> v.live.complete) by {
+                reveal(packet_stops);
+                unfold::lemma_unfold_v_gate_spec(v, path, len, ps[k]);
+            }
+            lemma_recorded_packet(cs, v.cids.peer_cids, l + a, x, n.cids.peer_cids);
             assert((l + a).push(x) =~= l + a.push(x));
             lemma_registered(o, n, a.push(x));
         } else {
@@ -228,7 +359,7 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
                     assert(rxq_of(n).peer_cids == rxq_of(v).peer_cids);
                 }
             }
-            lemma_recorded_more(v.cids.peer_cids, l + a, Seq::empty(), n.cids.peer_cids);
+            lemma_recorded_more(cs, v.cids.peer_cids, l + a, Seq::empty(), n.cids.peer_cids);
             assert((l + a) + Seq::<RxPkt>::empty() =~= l + a);
             lemma_registered(o, n, a);
         }

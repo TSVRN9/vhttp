@@ -1510,6 +1510,8 @@ proof fn lemma_judged_after(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, a:
 pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>) -> (j: Option<int>)
     requires
         new.cids.tokens_registered == old.cids.tokens_registered,
+        old.live.complete ==> new.live.complete,
+        forall|i: int| 0 <= i < ps.len() ==> crate::datagram::plain_wf(#[trigger] ps[i]),
         new.v_now_spec() == rx_time(old, now),
         conn_cids_ok(new),
         conn_tied(old),

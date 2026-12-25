@@ -66,6 +66,9 @@ pub proof fn lemma_conn_inv(c: Connection)
         reveal(super::parts::wf_went);
         assert(c.wf_went());
     }
+    assert(crate::rfc_dcids::dcids_theirs(v)) by {
+        c.lemma_dcids_theirs();
+    }
     assert(v.streams.streams matches Some(s) ==> crate::streams::ev_match(s, crate::recv_stream::event_views(v.streams.events))) by {
         reveal(super::parts::wf_ev);
     }

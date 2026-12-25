@@ -574,7 +574,7 @@ pub proof fn lemma_unfold_v_ctx_weight(this: SpecConn)
 pub proof fn lemma_unfold_v_dcid_held(this: SpecConn, q: PathId, c: Seq<u8>)
     ensures
         this.v_dcid_held(q, c) == ({
-            &&& this.paths.paths.path(q).dcid == Some(c)
+            &&& this.paths.paths.has(q) && this.paths.paths.path(q).dcid == Some(c)
             &&& forall|r: PathId|
                 #[trigger] this.paths.paths.has(r) && r != q && this.paths.paths.path(r).dcid == Some(c)
                     ==> this.paths.paths.path(r).peer_used == this.paths.paths.path(q).peer_used
