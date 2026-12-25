@@ -11,6 +11,9 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
 | **D2** after a violation only the close | proved over the lives for everything but HTTP/3's and QPACK's errors (row mm-end-h3) | quictls `clean`, `unbroken` (`unbroken.rs`); shell `open_sent.rs`, `grounds.rs`, `frame_ends.rs`, `ends_on.rs`; `errors_end` in `master::accounts_proved` |
 | **E6** `moves` | open, not begun (row moves-lift; below) | |
 
+The heads at which each clause was first proved: B5 `1deb30efc`, B4 `9dde59a23`, D1 `12c4e1c65`, D2 `f5f28f942`. Each passed the full check under seed 0 only, and `why_run::lemma_led_known`
+(10.1M on seed 4) was split after all of them: land the head named in the last commit, not one of these.
+
 ## Decisions
 
 - **B5's one exception is named, not excused.** A close may go out under Initial keys after the Handshake packet that discards them, if no datagram was taken up since: that packet ended the connection, and
