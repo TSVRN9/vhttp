@@ -444,6 +444,8 @@ pub proof fn lemma_transmit_shape(old: SpecQuicServer, now: u64, new: SpecQuicSe
 pub proof fn lemma_tx_turned(old: SpecQuicServer, now: u64, m0: SpecQuicServer, m: SpecQuicServer, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         qs_complete_ok(old),
+        quic::api::conn::conn_inv(old.h3s.conn),
+        crate::api_spec::qs_link::rx_pkts(old.h3s.conn) == got_pkts(old.log),
         old.h3s.conn.v_live(PacketKind::OneRtt) ==> !old.h3s.conn.v_live(PacketKind::Initial) && !old.h3s.conn.v_live(PacketKind::Handshake),
         qs_aead_close(old, m0, now),
         m.h3s == m0.h3s,
@@ -454,6 +456,7 @@ pub proof fn lemma_tx_turned(old: SpecQuicServer, now: u64, m0: SpecQuicServer, 
     reveal(crate::api_spec::qs_sealed::tx_turned);
     if r is Some && qs_updated(old, now, true).kp != old.kp {
         assert(old.h3s.conn.v_live(PacketKind::OneRtt));
+        let n = crate::api_spec::qs_sealed::lemma_may_acked(old, now);
         lemma_close_live(old, m0, now);
         lemma_polled_1rtt(m, now, new, r, out);
     }
@@ -482,6 +485,7 @@ proof fn lemma_sealed_sum(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>
             let z = protect_keyed_kp(ps, keys, k).1;
             &&& z.gen == k.gen
             &&& (forall|i: int| 0 <= i < ps.len() ==> !((#[trigger] ps[i]).kind is OneRtt)) ==> z == k
+            &&& first_by(k.first_tx, z.first_tx, ps)
         }),
     decreases ps.len(),
 {
@@ -494,7 +498,17 @@ proof fn lemma_sealed_sum(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>
                 assert(q[i] == ps[i]);
             }
         }
+        let (m, z) = (protect_keyed_kp(q, keys, k).1, protect_keyed_kp(ps, keys, k).1);
+        if m.first_tx != k.first_tx {
+            let i = choose|i: int| 0 <= i < q.len() && (#[trigger] q[i]).kind is OneRtt && m.first_tx == Some(q[i].pn);
+            assert(ps[i] == q[i]);
+        }
     }
+}
+
+/// The first packet sent in a key phase, `a` before the packets `ps` were sealed and `b` after: once there it stays, and else it is one of them.
+pub open spec fn first_by(a: Option<u64>, b: Option<u64>, ps: Seq<SpecOutPacket>) -> bool {
+    b == a || a is None && (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt && b == Some(ps[i].pn))
 }
 
 /// Some packet of `ps` is a 1-RTT one.
@@ -506,7 +520,10 @@ pub open spec fn has_1rtt(ps: Seq<SpecOutPacket>) -> bool {
 /// packet of that was sent, the next, which seals 1-RTT packets alone. `ps` are its packets, if it gave any.
 pub open spec fn tx_went(a: Option<SpecKeyPhase>, v: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, ps: Option<Seq<SpecOutPacket>>) -> bool {
     &&& kp_sum(v) == kp_sum(a) || kp_sum(a).1 is Some && top_gen(v) == top_gen(a) + 1 && (ps matches Some(x) && (x.len() > 0 ==> has_1rtt(x)))
-    &&& b is Some ==> top_gen(b) == top_gen(v) && (ps is None || !has_1rtt(ps->Some_0) ==> kp_sum(b) == kp_sum(v))
+    &&& b is Some ==> top_gen(b) == top_gen(v) && (ps is None || !has_1rtt(ps->Some_0) ==> kp_sum(b) == kp_sum(v)) && (ps matches Some(x)
+        ==> first_by(kp_sum(v).1, kp_sum(b).1, x))
+    // the packet that an update of ours begins has none before it in its phase
+    &&& kp_sum(v) != kp_sum(a) ==> kp_sum(v).1 is None
 }
 
 /// `transmit`.
@@ -517,7 +534,8 @@ pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicSer
     ensures
         new.log == old.log && new.stash == old.stash,
         new.kp is Some ==> old.kp is Some,
-        kp_sum(qs_updated(old, now, p is Some).kp) != kp_sum(old.kp) ==> old.tls.hs.phase is Complete,
+        kp_sum(qs_updated(old, now, p is Some).kp) != kp_sum(old.kp) ==> old.tls.hs.phase is Complete && exists|n: u64| #[trigger]
+            crate::api_spec::qs_sealed::acked_since(old, n),
         tx_went(old.kp, qs_updated(old, now, p is Some).kp, new.kp, match p {
             Some(_) => Some(new.h3s.conn.v_out_log().last().packets),
             None => None,
@@ -546,6 +564,7 @@ proof fn lemma_went_sealed(m: SpecQuicServer, now: u64, new: SpecQuicServer, p: 
             let ps = new.h3s.conn.v_out_log().last().packets;
             &&& m.kp is Some && top_gen(new.kp) == top_gen(m.kp)
             &&& p is None || !has_1rtt(ps) ==> kp_sum(new.kp) == kp_sum(m.kp)
+            &&& p is Some ==> first_by(kp_sum(m.kp).1, kp_sum(new.kp).1, ps)
         },
 {
     reveal(qs_tx_kp);

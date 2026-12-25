@@ -142,6 +142,9 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
     crate::qsg::kp::lemma_aead_close_kept(v0, m0, now);
     lemma_close_then_update(v0, m0, now, r is Some);
     crate::api_spec::qs_sealed::lemma_tx_sealed_of(v0, now, m, new, r, out);
+    assert(crate::api_spec::qs_link::rx_pkts(v0.h3s.conn) == crate::api_spec::qs_acts::got_pkts(v0.log)) by {
+        reveal(crate::api_spec::qs_link::taken_same);
+    }
     crate::updates::lemma_tx_turned(v0, now, m0, m, new, r, out);
     lemma_transmit_composes(v0, now, m, new, r, out);
 }
