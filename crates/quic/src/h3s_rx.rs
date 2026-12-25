@@ -2,6 +2,8 @@
 //! opening (`pipeline::receive_b`, `refeed_one_rtt_b` over any `ConnApi`), with G1 carried by `lemma_g1_step` and the
 //! ghost streams `es` (rulings H34F-R5, H34F-R10). The datagram's opening is not charged (Q22-Q25, as `pipeline::receive_b`).
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 use crate::aead::KeyPair;
@@ -235,6 +237,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
             old(b).n() >= x_conn(plains_load(rx@.packets)) + x_conn(0),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(rx@.packets)) + m_c_small(),
             final(self).wf(),
             pipe_receive_rx(old(self).view().conn, rx@, d@, path, now, rand@, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -285,6 +288,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
             old(b).n() >= x_conn(plains_load(rx@.packets)),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(rx@.packets)),
             final(self).wf(),
             all_to_spec(rx@, first@) ==> conn_step_on_datagram(
                 old(self).view().conn,
@@ -361,6 +365,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_transmit(),
             final(self).wf(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
             old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
