@@ -973,6 +973,31 @@ impl Streams {
 
 
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
+/// The entry `i` at the queue's head: queued and in order (split from `deliver_at_head_b` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_head_at(s0: Streams, i: int)
+    requires
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        s0.q@.len() > 0,
+        s0.q@[0] == s0.entries@[i].id,
+    ensures
+        s0.q.wf(),
+        qinv(s0.entries@, s0.q@),
+        s0.entries@[i].queued,
+        entry_ok(s0.entries@[i], s0.rx_bidi, s0.rx_uni),
+{
+    reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries);
+    let a = s0.entries@;
+    let x = a[i].id;
+    lemma_queue_ok(a, s0.q);
+    lemma_qinv_facts(a, s0.q@);
+    assert(qd(a, x));
+    let j = choose|j: int| 0 <= j < a.len() && (#[trigger] a[j]).id == x && a[j].queued;
+    assert(entry_ok(a[j], s0.rx_bidi, s0.rx_uni));
+    assert(j == i);
+}
+
 impl Streams {
     /// `deliver_some_b`'s postcondition but its cost, which its ensures states on the budget: `deliver_some_ensures` without `r`.
     pub open spec fn deliver_some_ensures_b(old: Streams, new: Streams, budget: u64, old_ev: Seq<StreamEvent>, new_ev: Seq<StreamEvent>) -> bool {
@@ -1168,13 +1193,7 @@ impl Streams {
         let ghost a = self.entries@;
         let ghost x = a[i as int].id;
         proof {
-            lemma_queue_ok(a, s0.q);
-            lemma_qinv_facts(a, s0.q@);
-            assert(qd(a, x));
-            let j = choose|j: int| 0 <= j < a.len() && (#[trigger] a[j]).id == x && a[j].queued;
-            assert(entry_ok(a[j], s0.rx_bidi, s0.rx_uni));
-            assert(j == i as int);
-            assert(entry_ok(a[i as int], s0.rx_bidi, s0.rx_uni));
+            lemma_head_at(s0, i as int);
             self.conn_recv.lemma_wf();
             self.q.lemma_len();
         }

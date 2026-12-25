@@ -2507,6 +2507,30 @@ impl Connection {
         Connection::lemma_one_after(o, b, c, e, cx, i);
     }
 
+    /// A packet past the gate that closed the connection with `e`: `on_gated_one_b`'s clauses for it (split for the rlimit).
+    proof fn lemma_one_shut(o: Connection, b: Connection, m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: PlainPacket, e: u64)
+        requires
+            Connection::admits(o, p@),
+            b.frames_same(o),
+            c.records_only(o, true, p.kind, p.pn),
+            packet_refused(o.out_log(), p@, e),
+            Connection::marks_one(o, c, path, len, first, p@),
+            p@.dcid == first,
+            o.gate_spec(path, len, &p),
+            b.rxq() == o.rxq(),
+            Connection::packet_judged(b, m, p@, Err(e)),
+            !(c.phase_spec() is Open),
+            m.phase_spec() is Open || m.phase_spec() is Closing ==> c.phase_spec() is Closing,
+            c.phase_spec() is Closing ==> c.close_spec() == Some((false, e, Seq::<u8>::empty())),
+        ensures
+            c.took_one(o, path, len, first, p@),
+            Connection::one_judged(o, c, path, len, first, p@, None),
+    {
+        Connection::lemma_in_pre(o, b, c, p@, true);
+        Connection::lemma_one(o, c, path, len, first, p@, true);
+        Connection::lemma_one_taken(o, b, m, c, path, len, first, p, Err(e), None);
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
     //# Errors that result in the connection being unusable, such as an
     //# obvious violation of protocol semantics or corruption of state that
@@ -2580,6 +2604,7 @@ impl Connection {
             // T4 (frame_stop.rs): the packet ran, or stopped the datagram.
             Connection::one_judged(*old(self), *final(self), path, datagram_len, first, p@, r),
     {
+        hide(Connection::records_only);
         let ghost g = frames_crypto(p@.frames);
         let ghost p0 = p;
         proof { Connection::lemma_gate_taken(*self, path, datagram_len, first, p); }
@@ -2657,7 +2682,12 @@ impl Connection {
             }
             return None;
         }
-        proof { Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true); }
+        proof {
+            assert(self.records_only(*old(self), true, p0.kind, p0.pn)) by {
+                reveal(Connection::records_only);
+            }
+            Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
+        }
         // CONNECTION_CLOSE, or a closed connection.
         proof {
             Connection::lemma_gated_judged(*old(self), b2, *self, path, datagram_len, first, p0, r, known);

@@ -136,5 +136,6 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-ask-sites-const.md`: the byte gate took a fn that a `const` follows for a declaration and read ten fns not at all, so `vn_part` could state that it asks for nothing; the body is now found whatever comes after it (C1).
 - `2026-12-25-ask-sites-else.md`: the byte gate took `{ b }` of `if a { b } else { c }` in an ensures for the body and never read the real one; `else` now goes on with the clause (C1).
 - `2026-12-25-merge-lost-rows.md`: a merge cut 161 rows of docs/carryovers.tsv and six clauses, as a script matched a conflict marker inside a line and the gate that counts rows was not run; all are back (C1).
+- `2026-12-25-caps-read-off-the-code.md`: three byte caps of quic, read off the code and checked by one run, were under what the code may ask; the fns now ensure them (C1).
 - `2026-12-25-a-push-that-grows.md`: `ask_sites.py` said it finds a push that makes a `Vec` grow and took each for `CapVec::push`; the verified textgate now lists every place that asks the allocator outside byteq, under a cap (C4).
 - `2026-12-25-trees-remade-their-boxes.md`: byteq's trees made a new box for each node on the path, so ACK ranges could ask for gigabytes by the proved bounds; they keep their boxes, by ensures (C10).
