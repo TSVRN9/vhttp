@@ -2432,6 +2432,7 @@ pub fn put_varint_c(v: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Bud
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_varint(v),
         old(bud).n() - final(bud).n() <= 8,
+        final(bud).asked() <= old(bud).asked(),
 {
     proof {
         lemma_serialize_bytes::<true>(v);
