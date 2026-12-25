@@ -7,6 +7,10 @@ use super::qs_step::*;
 use super::qs_view::*;
 #[cfg(verus_keep_ghost)]
 use crate::cids::initial_od;
+#[cfg(verus_keep_ghost)]
+use crate::drawn::draws_of;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::tp_rest;
 use quic::aead::SpecKeyPair;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
@@ -25,7 +29,12 @@ verus! {
 /// client chose first, and after a Retry the one the Retry gave it.
 pub open spec fn tp_names(sent: Seq<u8>, tp: TransportParams, od: Seq<u8>) -> bool {
     rfc_transport_params(sent, false) matches Ok(t) && t.original_destination_connection_id == Some(tp_odcid(tp@, od))
-        && t.retry_source_connection_id == tp_retry_scid(tp@, od)
+        && t.retry_source_connection_id == tp_retry_scid(tp@, od) && tp_rest(t, tp@)
+}
+
+/// They name `id` as the connection's own.
+pub open spec fn tp_source(sent: Seq<u8>, id: Seq<u8>) -> bool {
+    rfc_transport_params(sent, false) matches Ok(t) && t.initial_source_connection_id == Some(id)
 }
 
 /// The accepted connection's own parameters, before its first datagram and after it.
@@ -37,6 +46,9 @@ proof fn lemma_accept_ids(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
     ensures
         c.hs.local_tp@.original_destination_connection_id == Some(tp_odcid(tp@, initial_od(d)->Some_0)),
         c.hs.local_tp@.retry_source_connection_id == tp_retry_scid(tp@, initial_od(d)->Some_0),
+        tp_rest(c.hs.local_tp@, tp@),
+        c.cids.issued_g.len() > 0,
+        c.hs.local_tp@.initial_source_connection_id == Some(c.cids.issued_g[0]),
 {
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
@@ -62,6 +74,7 @@ pub proof fn lemma_tp_names(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
         initial_od(d) matches Some(od) && tp_names(q.tls.tp, tp, od),
+        draws_of(q).len() > 0 && tp_source(q.tls.tp, draws_of(q)[0]),
 {
     reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer| #[trigger]
@@ -69,6 +82,8 @@ pub proof fn lemma_tp_names(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
     lemma_accept_tls(d, path, now, r, tp, q, ev, k, c, s1, s2);
     lemma_mid_ids(d, path, now, r, tp, q, ev, k, c, s1, s2);
     lemma_accept_ids(d, path, now, r.conn, tp, k, c);
+    let (k2, c2) = crate::cids::lemma_accept_glue(d, path, now, r, tp, q, ev);
+    lemma_accept_ids(d, path, now, r.conn, tp, k2, c2);
 }
 
 } // verus!

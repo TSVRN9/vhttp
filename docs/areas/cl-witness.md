@@ -95,8 +95,8 @@ Open (carryover `cl-witness-audit`):
 
 - **O1** `received_ok`: a second datagram taken in the turn a connection was born in is owed nothing. Our server takes one datagram a turn, so no
   history of it has one; another server's could drop it. With `acts.take(1)` as the acts before it, a lawful packet number decode can be refused.
-- **O2** `tokens_ok`, no two IDs with one token: true of a MAC but for collisions, so not provable for every history. It is an open conjunct.
-- **O3** `retry_apart` is no RFC's own sentence (it follows from RFC 9000 §17.2.5.1 and §5.2) and is not proved of the server; it meets it, as `retry_sent` tries the ID against its table. The proof is a lift of that.
+- **O2** `tokens_ok`, no two IDs with one token: true of a MAC but for collisions, so not provable for every history. Closed (cl-quicens2, by ruling): the clause is gone, and no ID is given twice in its place (docs/master-theorem.md).
+- **O3** `retry_apart` is no RFC's own sentence (it follows from RFC 9000 §17.2.5.1 and §5.2) Closed (cl-quicens2): proved, `lifted::lemma_lift_apart_id`, from `retry_sent`, which looks the ID up in the table.
 - **O4** `id_made_at` ignores the offset that `l.ids` records, and `l.ids` may hold keys never given. `rand_apart` is only stronger for it.
 - **O5** a server may take an Initial and also answer it with a Retry; the client then drops the Retry (RFC 9000 §17.2.5.2) and nothing is lost.
 - **O6** an ACK's `Wake` is not excused while the amplification limit holds it back: too strict, and a client's own doing.

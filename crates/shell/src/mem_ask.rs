@@ -1,7 +1,7 @@
-//! What one unit and one turn may ask of the allocator, in bytes (row mem-turn-peak; docs/areas/cl-mem0.md). At any moment of
-//! a turn the bytes held are at most those held at its start and those asked for since, so `MEM_TOTAL + TURN_MEM` bounds the
-//! peak once each unit ensures its cap here. Nothing proves that yet: these are the caps, with the clauses of
-//! `h3::api_spec::mem_ask`. Boot has mints of its own and is not covered.
+//! What one unit and one turn may ask of the allocator, in bytes (row mem-turn-peak; docs/areas/cl-mem0.md, cl-m7.md). At any
+//! moment of a turn the bytes held are at most those held at its start and those asked for since, so `MEM_TOTAL + TURN_MEM` bounds
+//! the peak (`crate::peak`). Every unit ensures its cap here if the calls below it keep theirs (`calls_capped`), which is not proved
+//! yet of the shipped connection, route table and Retry key. Boot has mints of its own and is not covered.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]

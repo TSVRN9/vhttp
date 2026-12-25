@@ -496,7 +496,7 @@ none quic::conn::tls::<impl quic::conn::Connection>::reap_dead_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::step_dead_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_built_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_built_in Unsupported
-none quic::conn::tx_build::<impl quic::conn::Connection>::add_hs_spaces_b Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::add_long_spaces_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_space_packet_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_spaces_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::build_path_datagram Unsupported

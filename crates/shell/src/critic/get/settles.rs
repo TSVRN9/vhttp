@@ -332,7 +332,19 @@ proof fn lemma_acked_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
     reveal(act_fine);
 }
 
+proof fn lemma_counted_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        find_pkt(pkts(h, a), k, pn) == Some(y),
+        uncounted(h, cfg, l, a, y),
+    ensures
+        act_fine(h, cfg, l, a, Act::Counted { k, pn, grow: false }),
+{
+    reveal(act_fine);
+}
+
 /// The controller takes that packet; its window was not in use.
+#[verifier::spinoff_prover]
 pub proof fn lemma_counted_act(r: Run)
     requires
         good_run(r),
@@ -354,7 +366,7 @@ pub proof fn lemma_counted_act(r: Run)
     assert(a[12] == act(r, 12));
     assert(is_acked(a, PacketKind::OneRtt, 0));
     assert(a.last() == act(r, 13));
-    reveal(act_fine);
+    lemma_counted_step(hist(r), r.cfg, life(r), a, PacketKind::OneRtt, 0, x);
 }
 
 } // verus!

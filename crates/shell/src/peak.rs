@@ -272,7 +272,7 @@ pub proof fn lemma_peak_boot(h: Seq<Ev>)
     lemma_cost_boot(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty() });
 }
 
-/// The bytes held at any moment of any turn are at most 2,201,753,723 (2.05 GiB). `held` is what the server held when turn `i`
+/// The bytes held at any moment of any turn are at most 2,357,438,587 (2.20 GiB). `held` is what the server held when turn `i`
 /// began: `mem_bounded` of the measurements then (`before`), which `Server` ensures after boot and after every turn. `since` is what the
 /// turn had asked of the allocator by that moment: `Budget::asked` only rises, so it is at most the turn's whole. What the
 /// turn gives back is not taken off, so the bytes held are at most the sum. Boot, and what `Io`'s implementation allocates, are outside.
@@ -280,11 +280,11 @@ pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since
     requires
         peak_ok(h, r.asked),
         mem_bounded(before),
-        0 <= i < clocks(h).len(),
+        0 <= i < r.asked.len(),
         since <= r.asked[i],
     ensures
         before.mem + since <= MEM_TOTAL() + TURN_MEM(),
-        MEM_TOTAL() + TURN_MEM() == 2_201_753_723,
+        MEM_TOTAL() + TURN_MEM() == 2_357_438_587,
 {
     reveal(peak_ok);
     lemma_turn_mem(0, 0);

@@ -362,6 +362,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
             U::capped() ==> peak_ok(r.hist(), r.res().asked),
+            // and so at every moment of this turn: what was held before it and all it asked for (`crate::peak`)
+            U::capped() ==> s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
@@ -528,6 +530,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             key_drawn(r.hist(), r.cfg_spec()),
             cost_ok(r.hist(), r.res()),
             U::capped() ==> peak_ok(r.hist(), r.res().asked),
+            U::capped() ==> s.mem_len() + r.res().asked.last() <= MEM_TOTAL() + TURN_MEM(),
             timers_armed(r.view()),
             rested(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
@@ -554,13 +557,14 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost mut led4 = s.led@;
         proof {
             led4 = lemma_story_turn(v0, s.run@, s.units@, s.led@, run2, units2, runt, unitst, v4, run4, units4, None, None, Some(last));
-            lemma_story_told(v4, run4, units4, led4);
             u.lemma_wf();
+            lemma_story_told(v4, run4, units4, led4);
             s.u.lemma_wf();
             lemma_slot_push(s.sched@.ts, last);
             lemma_turn_kept(v0, v4, run4, units4, s.steps@, used, u.mem_len(), u.tables_mem(), s.asked@.push(asked));
             if U::capped() {
                 lemma_peak_turn(v0.hist, v4.hist, v0.last_now, s.asked@, asked);
+                lemma_turn_peak(v0, v4.hist, s.u.mem_len(), s.u.tables_mem(), s.asked@.push(asked));
             }
             sched2 = lemma_sched_turn(
                 s.sched@, s.run@, run2, runt, run4, s.units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, s.dgrams_next, dgrams_next2,
@@ -1213,6 +1217,25 @@ proof fn lemma_turn_books(
     lemma_mem_bounded(v4, mem, tables, steps.push(used), asked);
     lemma_explained_held(v4, run4, units4);
     lemma_rested(v4);
+}
+
+/// The peak of the last turn, begun at `v0` with `mem` bytes held.
+proof fn lemma_turn_peak(v0: SpecServer, h: Seq<Ev>, mem: nat, tables: nat, asked: Seq<nat>)
+    requires
+        crate::theorem::mem_ok(v0),
+        v0.slots.dom().finite(),
+        mem == slots_mem(v0.slots) + tables,
+        tables <= mem_tables(),
+        mem <= MEM_TOTAL(),
+        peak_ok(h, asked),
+        asked.len() > 0,
+    ensures
+        mem + asked.last() <= MEM_TOTAL() + TURN_MEM(),
+{
+    lemma_mem_bounded(v0, mem, tables, Seq::empty(), Seq::empty());
+    let before = Res { conns: slot_bytes(v0.slots), mem, steps: Seq::empty(), asked: Seq::empty() };
+    let r = Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked };
+    theorem_peak_shipped(h, r, before, asked.len() - 1, asked.last());
 }
 
 /// What a whole turn keeps and what it cost, from its two halves.

@@ -230,7 +230,7 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
         &&& ack_ok(p.frames, self.recv(k))
-        &&& no_path_frames(p.frames)
+        &&& data_frames(p.frames)
         // P9.
         &&& hd_ok(p.frames, self.complete)
         &&& crypto_of(p.frames, k, self.tls_out@)
@@ -238,37 +238,6 @@ impl Connection {
         &&& packet_drawn(self.issued_g@, p)
         &&& frames_retire(p.frames, self.peer_cids)
         &&& frames_timed(p.frames, self.recv(k).heard(), self.now, self.local_tp@.ack_delay_exponent)
-    }
-
-    /// The packet `make_packet` made of `frames_b`'s frames, over the connection before both (split from `collect_frames_b` for the
-    /// rlimit).
-    #[verifier::spinoff_prover]
-    proof fn lemma_packed(s: Connection, c: Connection, p: SpecOutPacket, k: PacketKind, base: int, room: nat)
-        requires
-            Connection::tx_frame(s, c),
-            c.tx_kept(s),
-            0 <= base,
-            p.kind == k,
-            p.pn == c.sent(k).next_pn_spec(),
-            p.dcid == c.space_dcid(k),
-            p.kind is OneRtt || p.scid == c.issued_g@[0],
-            k is OneRtt ==> p.spin == c.spin,
-            out_packet_wf(p, c.sent(k).largest_acked_spec()),
-            out_packet_len(p) <= room + c.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3,
-            tx_frames(p.frames, k, base, 0, room),
-            hd_ok(p.frames, s.complete),
-            ack_ok(p.frames, s.recv(k)),
-            frames_timed(p.frames, s.recv(k).heard(), s.now, s.local_tp@.ack_delay_exponent),
-            frames_written(s.streams, p.frames),
-            frames_drawn(s.issued_g@, p.frames),
-            in_tail(c.polled@, p.frames, base),
-            crypto_of(p.frames, k, s.tls_out@),
-            frames_retire(p.frames, s.peer_cids),
-        ensures
-            s.packet_ok(p, k, room),
-            polled_in_packet(c.polled@, p),
-    {
-        reveal(Connection::tx_frame);
     }
 
     /// Space `k`'s next packet number (RFC 9000 §12.3), `rs`'s store's.
@@ -986,7 +955,7 @@ impl Connection {
             self.wf(),
             fs@.len() >= 1,
             room <= MAX_DATAGRAM,
-            tx_frames(frames_view(fs@), k, base, 0, room),
+            tx_sized(frames_view(fs@), k, base, 0, room),
             min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
         ensures
             p@.kind == k,
@@ -1727,6 +1696,40 @@ impl Connection {
         }
     }
 
+    /// The packet `p` that `c`, `self` with the frames of `p` collected, made of them (split from `collect_frames_b` for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_packet_made(&self, c: Connection, p: SpecOutPacket, k: PacketKind, base: int, room: nat, eliciting: bool)
+        requires
+            self.now == c.now,
+            c.tx_kept(*self),
+            p.kind == k,
+            p.pn == c.sent(k).next_pn_spec(),
+            p.dcid == c.space_dcid(k),
+            p.kind is OneRtt || p.scid == c.issued_g@[0],
+            k is OneRtt ==> p.spin == c.spin,
+            out_packet_wf(p, c.sent(k).largest_acked_spec()),
+            out_packet_len(p) <= room + c.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3,
+            tx_frames(p.frames, k, base, 0, room),
+            hd_ok(p.frames, self.complete),
+            ack_ok(p.frames, self.recv(k)),
+            frames_timed(p.frames, self.recv(k).heard(), self.now, self.local_tp@.ack_delay_exponent),
+            frames_written(self.streams, p.frames),
+            frames_drawn(self.issued_g@, p.frames),
+            crypto_of(p.frames, k, self.tls_out@),
+            frames_retire(p.frames, self.peer_cids),
+            base == 1 ==> p.frames.len() > 0 && p.frames[0] is Ack,
+            p.frames.len() == 1 && p.frames[0] is Ack ==> p.padding == 0,
+            eliciting || base == 1 && p.frames.len() == base,
+            eliciting == exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i])),
+        ensures
+            self.packet_ok(p, k, room),
+            eliciting == exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i])),
+            !eliciting ==> lone_ack(p) && p.frames[0] is Ack,
+            p.frames.len() <= crate::sent::MAX_REC_FRAMES,
+    {
+        c.lemma_tx_kept(*self);
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn collect_frames_b(
         &mut self,
@@ -1842,7 +1845,7 @@ impl Connection {
         proof { Budget::ask(bud, 2 * crate::ask::m_cid() + measure()); }
         let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat));
         proof {
-            Connection::lemma_packed(*old(self), *self, p@, k, head as int, room as nat);
+            old(self).lemma_packet_made(*self, p@, k, head as int, room as nat, eliciting);
         }
         Some((p, eliciting, !eliciting))
     }

@@ -17,9 +17,9 @@
 //!   `used_tokens()` between polls (a retirement in `on_new_cid` shrinks the latter), so that is
 //!   an ensures of `poll_cid_updates` and not part of `wf`.
 //!
-//! Registration: every active local CID, and `odcid` while the Initial space is live, goes
+//! Registration: every active local CID, and `odcid` until a Handshake packet is processed, goes
 //! through `cid_updates`. Each `issue` pushes its `Add`, each retirement its `Remove`,
-//! `discard(Initial)` the `Remove(odcid)`, and a `Remove` is queued before its replacement `Add`.
+//! `record_packet` of the first Handshake packet the `Remove(odcid)`, and a `Remove` is queued before its replacement `Add`.
 //! So at every prefix of a poll a connection owns at most `ISSUE_CAP_ACTIVE` active CIDs plus
 //! `odcid`, `PER_CONN` table entries, and `apply(Add)` fails only on a key collision.
 use vstd::prelude::*;
@@ -748,15 +748,14 @@ impl Connection {
         self.crypto_kept_g(o, 0) && self.pns_same(o) && self.rx_log == o.rx_log
     }
 
-    /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
-    /// largest 1-RTT one was.
+    /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
+    /// largest 1-RTT one was. Nor did the client's first connection ID change, which its Initial packets name.
     pub closed spec fn pns_same(&self, o: Connection) -> bool {
-        self.lc.phase_spec() is Open ==> {
-            &&& self.recv_i.received_pns() == o.recv_i.received_pns()
-            &&& self.recv_h.received_pns() == o.recv_h.received_pns()
-            &&& self.recv_1.received_pns() == o.recv_1.received_pns()
-            &&& self.recv_1.top() == o.recv_1.top()
-        }
+        &&& self.ids@.odcid == o.ids@.odcid
+        &&& self.recv_i.received_pns() == o.recv_i.received_pns()
+        &&& self.recv_h.received_pns() == o.recv_h.received_pns()
+        &&& self.recv_1.received_pns() == o.recv_1.received_pns()
+        &&& self.lc.phase_spec() is Open ==> self.recv_1.top() == o.recv_1.top()
     }
 
     /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
@@ -1313,8 +1312,14 @@ impl Connection {
         parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None)
     }
 
+    /// The client's first Destination Connection ID is in use: no Handshake packet was processed, with which the Initial keys go
+    /// (RFC 9001 §4.9.1). However the connection ends, the ID stays its own until then.
+    pub(super) closed spec fn od_used(&self) -> bool {
+        self.recv_h.received_pns() == Set::<u64>::empty()
+    }
+
     closed spec fn wf_cidq(&self) -> bool {
-        &&& parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids, self.issued_g@, self.add_mark@, self.od_add@,
+        &&& parts::wf_cidq(self.cid_updates@, self.od_used(), self.local_cids, self.issued_g@, self.add_mark@, self.od_add@,
             self.routed_g@, self.dirty_g@, self.ids)
         // `poll_cid_updates`' RemoveTokens are within `cid_poll_bound` (CONN-IMPL): the registered tokens are the
         // last poll's `used_tokens`, at most `PEER_CID_CAP`.

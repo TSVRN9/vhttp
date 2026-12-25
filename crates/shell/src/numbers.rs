@@ -230,17 +230,17 @@ proof fn lemma_heard_silent(old: SpecServer, new: SpecServer, w: World, c: ConnI
     lemma_silent(w.ls, j, heard_more(w.ls[j], x, y, at, r));
 }
 
-/// Only a transmit adds to what a life sent.
+/// Only a transmit adds to what a life sent, here before what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unit_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
+proof fn lemma_moved_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
         !(u is Transmit),
     ensures
-        none_sent(w.ls, acts_next(old, u, new, w).ls),
+        none_sent(w.ls, moved_next(old, u, new, w).ls),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     let (n, r) = (old.hist.len() as int, draw_ix(old.hist));
     assert forall|c: ConnId| old.slots.contains_key(c) implies w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len() by {
         assert(old.slots.dom().contains(c));
@@ -311,6 +311,23 @@ proof fn lemma_slot_rises(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
     }
 }
 
+/// And with that.
+pub proof fn lemma_unit_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        !(u is Transmit),
+    ensures
+        none_sent(w.ls, acts_next(old, u, new, w).ls),
+{
+    lemma_moved_silent(old, u, new, w);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    let (m, w2) = (moved_next(old, u, new, w), acts_next(old, u, new, w));
+    assert forall|j: int| 0 <= j < w2.ls.len() implies sents((#[trigger] w2.ls[j]).acts) == sents(m.ls[j].acts) by {
+        crate::h3_told::lemma_said_sents(m.ls[j], w2.ls[j]);
+    }
+}
+
 /// One transmit.
 #[verifier::spinoff_prover]
 proof fn lemma_transmit_rises(old: SpecServer, u: Unit, new: SpecServer, w: World)
@@ -323,7 +340,8 @@ proof fn lemma_transmit_rises(old: SpecServer, u: Unit, new: SpecServer, w: Worl
     ensures
         lives_rise(acts_next(old, u, new, w).ls),
 {
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    reveal(moved_next);
     let c = u->Transmit_slot;
     lemma_slot_rises(old, c, u->Transmit_now, new);
     assert(w.who.contains_key(c)) by {

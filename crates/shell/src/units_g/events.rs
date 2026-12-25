@@ -100,7 +100,7 @@ pub fn drop_events(ev: CapVec<AppEvent>, cap: u64, Tracked(b): Tracked<&mut Budg
         ;
         assert((n - n) * c_ev_drop() == 0) by (nonlinear_arith);
     }
-    while let Some(e) = ev.pop()
+    while let Some(e) = CapVec::pop(&mut ev)
         invariant
             b.asked() <= old(b).asked(),
             ev.wf(),
