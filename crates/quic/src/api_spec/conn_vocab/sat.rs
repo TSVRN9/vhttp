@@ -1611,6 +1611,8 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_sat_ping_tied(w.zd, w.zy);
     lemma_same_pns_tied(w.zy, w.zo);
     lemma_sat_open_judged(w, p);
+    lemma_sat_pkt_wf(w, p);
+    assert(seq![w.pkt][0] == w.pkt);
     let _ = lemma_dgram_tied(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None);
     lemma_sat_open_app_a(w, p);
     lemma_sat_open_app_b(w, p);
@@ -2818,6 +2820,21 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_tied(w, p);
 }
 
+/// Its packet is well-formed.
+proof fn lemma_sat_pkt_wf(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        plain_wf(w.pkt),
+{
+    assert(spec_frame_type(sat_frame()) == 0x0a) by {
+        assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);
+    }
+    assert(frames_received(w.pkt.frames, PacketKind::OneRtt)) by {
+        assert forall|i: int| 0 <= i < w.pkt.frames.len() implies #[trigger] w.pkt.frames[i] == sat_frame() by {}
+    }
+}
+
 /// What it leaves as it was: the CRYPTO bytes held, the fields it never writes, the paths and the connection IDs.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_dgram_same(w: SatOpen, p: SatOpenParts)
@@ -2838,12 +2855,7 @@ proof fn lemma_sat_dgram_same(w: SatOpen, p: SatOpenParts)
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(zo, 0);
     assert(zo.paths.paths.ids()[0] == 0u64);
     assert(zo.paths.paths.has(0));
-    assert(spec_frame_type(sat_frame()) == 0x0a) by {
-        assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);
-    }
-    assert(frames_received(w.pkt.frames, PacketKind::OneRtt)) by {
-        assert forall|i: int| 0 <= i < w.pkt.frames.len() implies #[trigger] w.pkt.frames[i] == sat_frame() by {}
-    }
+    lemma_sat_pkt_wf(w, p);
 }
 
 /// It ends nothing: no close to refuse, no error, the handshake's spaces as they were.

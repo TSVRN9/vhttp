@@ -1251,6 +1251,7 @@ impl Connection {
     pub open(super) spec fn close_sent(&self, o: Connection, n: nat) -> bool {
         &&& n <= u64::MAX
         &&& o.lc.may_send_spec(n as u64)
+        &&& self.lc.phase_spec() == o.lc.phase_spec()
         &&& self.closes() == o.closes() + 1
         &&& !self.lc.owed_spec()
         &&& o.lc.first_sent_spec() ==> self.lc.budget_trace() == o.lc.budget_trace().push(AmpEv::Sent(n))

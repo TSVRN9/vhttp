@@ -177,6 +177,7 @@ pub proof fn lemma_unfold_v_close_sent(this: SpecConn, o: SpecConn, n: nat)
         this.v_close_sent(o, n) == ({
             &&& n <= u64::MAX
             &&& o.lc.lc.may_send_spec(n as u64)
+            &&& this.lc.lc.phase_spec() == o.lc.lc.phase_spec()
             &&& this.v_closes() == o.v_closes() + 1
             &&& !this.lc.lc.owed_spec()
             &&& o.lc.lc.first_sent_spec() ==> this.lc.lc.budget_trace() == o.lc.lc.budget_trace().push(AmpEv::Sent(n))

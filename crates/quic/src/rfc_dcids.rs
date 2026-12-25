@@ -127,13 +127,15 @@ proof fn lemma_transmit_parts(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
         conn_step_poll_transmit(o, v, now, Some(d)),
     ensures
         v.v_dcid_unshared(d),
-        o.v_phase_spec() is Open ==> v.v_phase_spec() is Open,
-        o.v_phase_spec() is Closed ==> false,
-        o.v_phase_spec() is Draining ==> false,
+        v.v_phase_spec() is Open <==> o.v_phase_spec() is Open,
+        !(v.v_phase_spec() is Closed),
         v_transmit_ok(o, v, d),
 {
     hide(v_transmit_ok);
     unfold::lemma_unfold_v_send_ends(v, o, true);
+    unfold::lemma_unfold_v_close_sent(v, o, crate::datagram::out_datagram_len(d));
+    unfold::lemma_unfold_v_phase_spec(v);
+    unfold::lemma_unfold_v_phase_spec(o);
 }
 
 /// A long header goes only before the handshake completes (RFC 9001 §4.9).
@@ -162,12 +164,12 @@ pub proof fn lemma_sent_under(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
     requires
         conn_step_poll_transmit(o, v, now, Some(d)),
         conn_inv(v),
-        conn_inv(o),
-        !(v.v_phase_spec() is Closed),
+        o.v_phase_spec() is Open ==> conn_inv(o),
         0 <= j < d.packets.len(),
     ensures
         sent_under(v, d.packets[j]),
-        o.v_phase_spec() is Open ==> v.v_phase_spec() is Open,
+        v.v_phase_spec() is Open <==> o.v_phase_spec() is Open,
+        !(v.v_phase_spec() is Closed),
 {
     let p = d.packets[j];
     assert(conn_tied(v) && dcids_theirs(v));
@@ -185,8 +187,8 @@ pub proof fn lemma_sent_under(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
             lemma_unretired(v, p.dcid);
         }
     } else {
-        lemma_long_live(o, v, d, j);
         if v.v_phase_spec() is Open {
+            lemma_long_live(o, v, d, j);
             assert(tokens_given(o));
             lemma_first_unretired(v, o.live.complete);
         }

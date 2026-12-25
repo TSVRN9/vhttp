@@ -188,7 +188,7 @@ proof fn lemma_act_rested(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
         }
         let b = a.take(i);
         if p.kind is Initial && i > 0 {
-            lemma_first_scid(h, cfg, l, q);
+            lemma_first_scid(h, cfg, l, l, q);
             assert(b[0] == a[0]);
         }
         if p.kind is OneRtt {
@@ -207,21 +207,21 @@ proof fn lemma_act_rested(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
     }
 }
 
-/// The first packet came from the client's first ID.
-proof fn lemma_first_scid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+/// The first packet came from the client's first ID: `l` is the life `m` so far.
+pub proof fn lemma_first_scid(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQuicServer)
     requires
         told_by(h, cfg.chains, l, q.log),
-        all_came(h, cfg, l),
+        all_came(h, cfg, m),
+        l.acts.len() > 0 && l.acts.is_prefix_of(m.acts),
         rest_ok(q),
     ensures
-        l.acts.len() > 0,
         first_scid(l.acts) == q.h3s.conn.hs.ids@.client_scid,
 {
     let (a, c, y) = (l.acts, q.h3s.conn, norm(q.log));
     lemma_came_norm(c, q.log);
     reveal(crate::came::all_came);
-    assert(crate::came::came(h, cfg, l, a.take(0), a[0]));
-    assert(a.take(0) =~= Seq::<Act>::empty());
+    assert(crate::came::came(h, cfg, m, m.acts.take(0), m.acts[0]));
+    assert(a[0] == m.acts[0]);
     reveal(told_by);
     let n = lemma_act_kept(h, a, 0);
     reveal(quictls::api_spec::qs_rest::all_came);

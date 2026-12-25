@@ -197,6 +197,7 @@ impl SpecConn {
     pub closed spec fn v_close_sent(&self, o: SpecConn, n: nat) -> bool {
         &&& n <= u64::MAX
         &&& o.lc.lc.may_send_spec(n as u64)
+        &&& self.lc.lc.phase_spec() == o.lc.lc.phase_spec()
         &&& self.v_closes() == o.v_closes() + 1
         &&& !self.lc.lc.owed_spec()
         &&& o.lc.lc.first_sent_spec() ==> self.lc.lc.budget_trace() == o.lc.lc.budget_trace().push(AmpEv::Sent(n))
