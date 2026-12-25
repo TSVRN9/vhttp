@@ -176,6 +176,23 @@ pub proof fn lemma_hasty_few_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     lemma_app_groundless_rejects(h, cfg, ls, k, n, j, i, h3::codes::H3_GENERAL_PROTOCOL_ERROR);
 }
 
+/// "A server asked to stop writes a GOAWAY before it ends a connection" refused a lawful server: once the last request stream there can be
+/// was read, no GOAWAY can name the one after it.
+pub proof fn lemma_goaway_always_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        last_tick(a) matches Some(t) && stopped(h, t),
+        hs_complete(h, cfg, l, a),
+        id == 0x3fff_ffff_ffff_fffc && h3_read(a, id).0 > 0,
+        l.out.contains_key(3) && l.out[3] == h3::conn::spec_control::ctrl_preamble(),
+    ensures
+        may_close(h, cfg, l, a, true, h3::codes::H3_NO_ERROR),
+        !(!hs_complete(h, cfg, l, a) || l.out[3].len() > h3::conn::spec_control::ctrl_preamble().len()),
+{
+    assert(id % 4 == 0 && id + 4 > 0x3fff_ffff_ffff_ffff);
+    assert(h3_read(a, id) != (0nat, false));
+    assert(last_used(a));
+}
+
 /// APPLICATION_ERROR below 1-RTT is refused when no error of HTTP/3's stands behind it.
 pub proof fn lemma_masked_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int)
     requires

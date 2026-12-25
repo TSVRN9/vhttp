@@ -408,9 +408,18 @@ pub open spec fn app_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u
     //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
     //# Endpoints initiate the graceful shutdown of an HTTP/3 connection by
     //# sending a GOAWAY frame.
-    // the operator asked the server to stop, and the GOAWAY is written (if the client's credit let nothing more out, it waits)
+    // the operator asked the server to stop, and the GOAWAY is written (if the client's credit let nothing more out, it waits), or no
+    // request is left for it to name
     ||| c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t)) && (!hs_complete(h, cfg, l, a)
-        || l.out.contains_key(3) && l.out[3].len() > ctrl_preamble().len())
+        || l.out.contains_key(3) && l.out[3].len() > ctrl_preamble().len() || last_used(a))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-2.1
+//# A stream ID is a 62-bit integer (0 to
+//# 2^62-1) that is unique for all streams on a connection.
+/// HTTP/3 has read of the last request stream there can be: the one after it, which a GOAWAY would name, has no number.
+pub open spec fn last_used(a: Seq<Act>) -> bool {
+    exists|id: u64| id % 4 == 0 && id + 4 > h3::frame::VARINT_MAX && #[trigger] h3_read(a, id) != (0nat, false)
 }
 
 /// The 1-RTT packet `p` at `off` of `h[at]`, received by now, opens under keys of generation `g`, though the client used newer

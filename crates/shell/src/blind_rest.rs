@@ -292,6 +292,12 @@ proof fn lemma_app_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
         app_may(h, cfg, m, b, c),
 {
     lemma_folds(h, cfg, l, m, a, b);
+    if last_used(a) {
+        let id = choose|id: u64| id % 4 == 0 && id + 4 > h3::frame::VARINT_MAX && #[trigger] h3_read(a, id) != (0nat, false);
+        lemma_strip_reads(a, id, Level::Initial);
+        lemma_strip_reads(b, id, Level::Initial);
+        assert(h3_read(b, id) != (0nat, false));
+    }
 }
 
 /// The codes that `close_known` leaves open need nothing: of the others `may_close` reads no act of recovery's.
