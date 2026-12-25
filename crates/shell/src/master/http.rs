@@ -102,6 +102,19 @@ pub open spec fn goaways_ok(h: Seq<Ev>, l: Life) -> bool {
             || read_before_stop(h, l.acts, id)) ==> id < gs[i])
 }
 
+/// `goaways_ok` of the GOAWAYs whose identifiers are varints. `goaways_ok` has no such bound: `spec_varint` writes a number past
+/// `VARINT_MAX` as it does 0, so it refuses the GOAWAY of 0 that says no request was processed (`critic/goaway.rs`).
+pub open spec fn goaways_past(h: Seq<Ev>, l: Life) -> bool {
+    l.out.contains_key(3) ==> forall|gs: Seq<u64>, i: int, id: u64| #![trigger goaway_frames(gs), gs[i], l.out.contains_key(id)]
+        l.out[3] == ctrl_preamble() + goaway_frames(gs) && varints(gs) && 0 <= i < gs.len() ==> gs[i] % 4 == 0 && (id % 4 == 0
+            && (l.out.contains_key(id) || read_before_stop(h, l.acts, id)) ==> id < gs[i])
+}
+
+/// Each of `gs` is a number a varint holds (RFC 9000 §16).
+pub open spec fn varints(gs: Seq<u64>) -> bool {
+    forall|i: int| 0 <= i < gs.len() ==> #[trigger] gs[i] <= h3::frame::VARINT_MAX
+}
+
 /// HTTP/3 had read request stream `id` at a clock read before which nobody had asked the server to stop.
 pub open spec fn read_before_stop(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
     exists|n: int| 0 <= n <= a.len() && (last_tick(#[trigger] a.take(n)) matches Some(t) && !stopped(h, t)) && h3_read(a.take(n), id).0 > 0

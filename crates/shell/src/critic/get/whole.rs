@@ -672,6 +672,44 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     lemma_proved_is(h, cfg, l, ls);
 }
 
+/// The proved clauses of the one life.
+pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
+    &&& dgrams_sealed(h, cfg, l)
+    &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
+    &&& goaways_past(h, l)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_life_given(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        life_timed(h, l),
+        tokens_ok(h, cfg, l),
+        ids_drawn_for(h, l),
+{
+    hide(act_ok);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+        close_last(l),
+    ensures
+        life_proved(h, cfg, l),
+{
+    hide(life_ok);
+    lemma_life_given(h, cfg, l);
+    crate::critic::goaway::lemma_life_goaways(h, cfg, l);
+    crate::critic::numbers::lemma_life_numbers(h, cfg, l);
+    crate::critic::sealed::lemma_life_sealed(h, cfg, l);
+    crate::critic::credit::lemma_life_credit(h, cfg, l);
+    crate::critic::causes::lemma_life_causes(h, cfg, l);
+    crate::critic::id_nums::lemma_life_ids(h, cfg, l);
+}
+
 /// The proved clauses.
 #[verifier::spinoff_prover]
 pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
@@ -685,12 +723,9 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
     ensures
         accounts_proved(h, cfg, ls),
 {
+    hide(life_ok);
+    lemma_life_proved(h, cfg, l);
     lemma_alone(h, cfg, ls);
-    crate::critic::numbers::lemma_life_numbers(h, cfg, l);
-    crate::critic::sealed::lemma_life_sealed(h, cfg, l);
-    crate::critic::credit::lemma_life_credit(h, cfg, l);
-    crate::critic::causes::lemma_life_causes(h, cfg, l);
-    crate::critic::id_nums::lemma_life_ids(h, cfg, l);
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         lemma_sent_alone(h, cfg, l, ls, at);
     }
