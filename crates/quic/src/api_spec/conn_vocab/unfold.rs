@@ -2033,7 +2033,6 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
         v_transmit_ok(o, c, d) == ({
             &&& out_datagram_len(d) <= MAX_DATAGRAM
             &&& 1 <= d.packets.len() <= 3
-            // RFC 9000 §12.2: nothing can follow a short header.
             &&& one_rtt_last(d.packets)
             &&& forall|i: int|
                 0 <= i < d.packets.len() ==> out_packet_wf(
