@@ -1538,12 +1538,6 @@ pub open spec fn reset_match(e: Seq<PeerEntry>, t: Seq<u8>) -> bool {
     exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 && tok_is(e[i].2, t)
 }
 
-/// Some active CID given to a path carries reset token `t`: what the shell's table holds. A path takes a CID before the first datagram
-/// goes under it, so the table never lacks a token of `reset_match`; the connection's own check decides (`Connection::reset_matches`).
-pub open spec fn token_match(e: Seq<PeerEntry>, t: Seq<u8>) -> bool {
-    exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && tok_is(e[i].2, t)
-}
-
 /// How many entries have a sequence number below `rpt`.
 pub open spec fn count_below(e: Seq<PeerEntry>, rpt: u64) -> nat
     decreases e.len(),
@@ -3634,7 +3628,7 @@ impl PeerCids {
         r
     }
 
-    /// The reset tokens of every active CID given to a path (registered with the shell).
+    /// The reset tokens of every active CID we have sent with (registered with the shell).
     pub fn used_tokens(&self) -> (r: CapVec<[u8; 16]>)
         requires
             self.wf(),
@@ -3642,9 +3636,9 @@ impl PeerCids {
             r.wf(),
             r.cap() == PEER_CID_CAP,
             r@.len() <= self.entries().len(),
-            forall|j: int| 0 <= j < r@.len() ==> token_match(self.entries(), (#[trigger] r@[j])@),
+            forall|j: int| 0 <= j < r@.len() ==> reset_match(self.entries(), (#[trigger] r@[j])@),
             forall|i: int|
-                0 <= i < self.entries().len() && (#[trigger] self.entries()[i]).3
+                0 <= i < self.entries().len() && (#[trigger] self.entries()[i]).4
                     && self.entries()[i].2 is Some ==> r@.contains(self.entries()[i].2->0),
     {
         proof { reveal(rings_of); }
@@ -3660,15 +3654,15 @@ impl PeerCids {
                 out.cap() == PEER_CID_CAP,
                 i <= e.len(),
                 out@.len() <= i,
-                forall|j: int| 0 <= j < out@.len() ==> token_match(e, (#[trigger] out@[j])@),
+                forall|j: int| 0 <= j < out@.len() ==> reset_match(e, (#[trigger] out@[j])@),
                 forall|m: int|
-                    0 <= m < i && (#[trigger] e[m]).3 && e[m].2 is Some ==> out@.contains(
+                    0 <= m < i && (#[trigger] e[m]).4 && e[m].2 is Some ==> out@.contains(
                         e[m].2->0,
                     ),
             decreases e.len() - i,
         {
             proof { reveal(rings_of); }
-            if self.active.get(i).3 {
+            if self.active.get(i).4 {
                 if let Some(t) = self.active.get(i).2 {
                     let ghost o0 = out@;
                     out.push(t);
@@ -3676,7 +3670,7 @@ impl PeerCids {
                         assert(tok_is(e[i as int].2, t@));
                         assert(out@[o0.len() as int] == t);
                         assert forall|m: int|
-                            0 <= m < i + 1 && (#[trigger] e[m]).3 && e[m].2 is Some implies out@.contains(
+                            0 <= m < i + 1 && (#[trigger] e[m]).4 && e[m].2 is Some implies out@.contains(
                             e[m].2->0,
                         ) by {
                             if m < i {

@@ -212,8 +212,8 @@ impl Connection {
             r@.len() <= self.peer_cids.entries().len(),
             forall|t: [u8; 16]|
                 #![trigger r@.contains(t)]
-                #![trigger token_match(self.peer_cids.entries(), t@)]
-                r@.contains(t) <==> !(self.lc.phase_spec() is Closed) && token_match(self.peer_cids.entries(), t@),
+                #![trigger reset_match(self.peer_cids.entries(), t@)]
+                r@.contains(t) <==> !(self.lc.phase_spec() is Closed) && reset_match(self.peer_cids.entries(), t@),
     {
         if matches!(self.lc.phase(), Phase::Closed) {
             return CapVec::new(PEER_CID_CAP as usize);
@@ -222,20 +222,20 @@ impl Connection {
         proof {
             self.peer_cids.lemma_wf();
             assert forall|t: [u8; 16]| #[trigger]
-                token_match(self.peer_cids.entries(), t@) implies used@.contains(t) by {
+                reset_match(self.peer_cids.entries(), t@) implies used@.contains(t) by {
                 let e = self.peer_cids.entries();
-                let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && tok_is(e[i].2, t@);
+                let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 && tok_is(e[i].2, t@);
                 let x = e[i].2->0;
                 assert(x@ == t@);
                 assert(x =~= t);
                 assert(used@.contains(x));
             }
-            assert forall|t: [u8; 16]| #[trigger] used@.contains(t) implies token_match(
+            assert forall|t: [u8; 16]| #[trigger] used@.contains(t) implies reset_match(
                 self.peer_cids.entries(),
                 t@,
             ) by {
                 let j = choose|j: int| 0 <= j < used@.len() && used@[j] == t;
-                assert(token_match(self.peer_cids.entries(), used@[j]@));
+                assert(reset_match(self.peer_cids.entries(), used@[j]@));
             }
         }
         used

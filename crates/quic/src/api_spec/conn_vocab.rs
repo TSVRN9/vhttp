@@ -1381,8 +1381,8 @@ impl SpecConn {
         &&& self.cids.tokens_registered.len() <= PEER_CID_CAP
         &&& forall|t: [u8; 16]|
             #![trigger self.cids.tokens_registered.contains(t)]
-            #![trigger token_match(self.cids.peer_cids.entries(), t@)]
-            self.cids.tokens_registered.contains(t) <==> !(self.lc.lc.phase_spec() is Closed) && token_match(
+            #![trigger reset_match(self.cids.peer_cids.entries(), t@)]
+            self.cids.tokens_registered.contains(t) <==> !(self.lc.lc.phase_spec() is Closed) && reset_match(
                 self.cids.peer_cids.entries(),
                 t@,
             )

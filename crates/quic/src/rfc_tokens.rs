@@ -100,8 +100,8 @@ proof fn lemma_registered(o: SpecConn, n: SpecConn, a: Seq<RxPkt>)
             let q = n.cids.peer_cids;
             let e = q.entries();
             unfold::lemma_unfold_v_tokens_in_sync(n);
-            assert(crate::cid::token_match(e, t@));
-            let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && crate::cid::tok_is(e[i].2, t@);
+            assert(crate::cid::reset_match(e, t@));
+            let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 && crate::cid::tok_is(e[i].2, t@);
             q.lemma_wf();
             reveal(recorded_told);
             assert(q.received_cids().dom().contains(e[i].0));

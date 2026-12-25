@@ -1315,8 +1315,8 @@ impl Connection {
         &&& self.tokens_registered@.len() <= PEER_CID_CAP
         &&& forall|t: [u8; 16]|
             #![trigger self.tokens_registered@.contains(t)]
-            #![trigger token_match(self.peer_cids.entries(), t@)]
-            self.tokens_registered@.contains(t) <==> !(self.lc.phase_spec() is Closed) && token_match(
+            #![trigger reset_match(self.peer_cids.entries(), t@)]
+            self.tokens_registered@.contains(t) <==> !(self.lc.phase_spec() is Closed) && reset_match(
                 self.peer_cids.entries(),
                 t@,
             )
