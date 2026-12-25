@@ -167,6 +167,24 @@ pub open spec fn transmit_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
 }
 
+/// What a transmit says of its seal (stated here for the rlimit of those who need only this).
+#[verifier::spinoff_prover]
+pub proof fn lemma_step_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, Some(path), out),
+    ensures
+        ({
+            let ps = new.h3s.conn.v_out_log().last().packets;
+            let v = qs_updated(old, now, true);
+            &&& out == super::qs_sealed::sealed_all(ps, v)
+            &&& super::qs_sealed::sealed_under(new.log, ps, v)
+            &&& super::qs_sealed::sealed_in_use(ps, old)
+        }),
+{
+    reveal(transmit_step);
+    reveal(super::qs_sealed::tx_sealed);
+}
+
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the
 /// connection's own as a client reads them, nothing fed, no stash, no log.
 pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
