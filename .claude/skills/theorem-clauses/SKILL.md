@@ -124,6 +124,8 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **An act for what the server could not do** (`Act::Path`): where a duty has an exception, let the acts say that it was used, and check the exception there.
 - **Each arm added to `act_ok` puts some lemma over the cap that unfolds it whole.** Split at once: the part's lemma (`opened_ok`, `sent_allowed`), then one step with that part hidden, to `act_ok`.
   The modules you changed do not show them all: only the whole-crate run does.
+- **After you loosen a clause, ask what else it lets through now.** Two of eight had to be tightened at the merge: `path_ok` let the connection jump to any validated address
+  though its own path was usable, and `unneeded` excused every request after a stop, also those below the GOAWAY. For each new arm write the breach nearest to the lawful history, not the old breach alone.
 - **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.
 
 ## From cl-r9
