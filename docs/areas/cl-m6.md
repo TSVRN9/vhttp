@@ -48,5 +48,7 @@ bytes too: a constant (`A_INITIAL`, `MAX_DATAGRAM`), or the sum of what it calls
 
 `has_path`, new with phase-srv-int, is the 141st: it asks for nothing.
 
-What was checked, and at which commit, is in the last commit's body. QSG-M10 is rewritten by hand for `pump_next`; whether it still fails as its
+Unfinished: `scripts/prepush.sh` never ran to its end on this branch (left to phase-cl-m45, which takes this head): shell's seeds 1 to 4 have
+not run, and nothing but dev.sh on three fns of shell was run after the last merge of phase-cl-m3. Before it, at 6bbb4035e, tls, quictls and quic
+passed 5 seeds and shell passed seed 0. QSG-M10 is rewritten by hand for `pump_next`; whether it still fails as its
 row says was not run.
