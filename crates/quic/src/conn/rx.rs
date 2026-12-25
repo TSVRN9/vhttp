@@ -2614,7 +2614,11 @@ impl Connection {
         }
         // An error, CONNECTION_CLOSE, or a closed connection.
         if r.is_err() || !matches!(self.lc.phase(), Phase::Open) {
-            self.end_gated_b(r, hs, Tracked(bud), Ghost(*old(self)), Ghost(b2), Ghost(p0), Ghost(path), Ghost(datagram_len), Ghost(first), Ghost(e_add), Ghost(e1), Ghost(cx), Ghost(i));
+            let ghost b3 = *self;
+            if let Err(c) = r {
+                self.close_internal(c);
+            }
+            self.end_gated_b(hs, Tracked(bud), Ghost(*old(self)), Ghost(b2), Ghost(b3), Ghost(r), Ghost(p0), Ghost(path), Ghost(datagram_len), Ghost(first), Ghost(e_add), Ghost(e1), Ghost(cx), Ghost(i));
             return None;
         }
         proof {

@@ -58,7 +58,7 @@ impl ConnApi for Connection {
         let r = Connection::accept_b(first, datagram_len, path, now, rand, local_tp, Tracked(b));
         proof {
             lemma_step_accept(first, datagram_len, path, now, rand, local_tp, r);
-            if let Some(c) = r {
+            if let Some(c) = &r {
                 crate::api_spec::ld_told::lemma_told_new(c.view_spec());
             }
         }
