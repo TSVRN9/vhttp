@@ -88,6 +88,31 @@ pub proof fn lemma_goaway_processed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     }
 }
 
+/// Request `id` was answered, or read before the stop.
+pub open spec fn processed(h: Seq<Ev>, l: Life, id: u64) -> bool {
+    id % 4 == 0 && (l.out.contains_key(id) || read_before_stop(h, l.acts, id))
+}
+
+/// A GOAWAY of 0 is refused exactly when a request was answered, or read before the stop.
+pub proof fn lemma_goaway_zero_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.out.contains_key(3),
+        l.out[3] == ctrl_preamble() + goaway_frames(seq![0u64]),
+    ensures
+        !goaways_ok(h, l) <==> exists|id: u64| #[trigger] processed(h, l, id),
+{
+    if exists|id: u64| #[trigger] processed(h, l, id) {
+        let id = choose|id: u64| #[trigger] processed(h, l, id);
+        assert(0u64 <= h3::frame::VARINT_MAX) by (compute);
+        lemma_goaway_processed_rejects(h, cfg, l, 0, id);
+    } else {
+        assert forall|id: u64| id % 4 == 0 implies !#[trigger] l.out.contains_key(id) && !read_before_stop(h, l.acts, id) by {
+            assert(!processed(h, l, id));
+        }
+        lemma_goaway_zero_ok(h, l);
+    }
+}
+
 /// `accounts_proved` refuses both.
 pub proof fn lemma_goaway_not_past_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: u64, id: u64)
     requires

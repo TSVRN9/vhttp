@@ -1047,19 +1047,6 @@ pub open spec fn spec_varint(v: u64) -> Seq<u8> {
     QuicVarInt::<true>.spec_serialize(v)
 }
 
-/// A number that no varint holds has no encoding, and `spec_varint` gives it that of 0: so bytes name a value only among the varints.
-pub proof fn lemma_varint_past_max(v: u64)
-    requires
-        v > VARINT_MAX,
-    ensures
-        spec_varint(v) == spec_varint(0),
-{
-    lemma_serialize_bytes::<true>(0);
-    assert((0u8 >> 6) == 0) by (bit_vector);
-    assert(spec_varint(v) =~= seq![0u8]);
-    assert(0u64 as u8 == 0u8);
-}
-
 /// `spec_varint` is one to one on the varints.
 pub proof fn lemma_varint_one(a: u64, b: u64)
     requires
