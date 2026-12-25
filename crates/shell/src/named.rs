@@ -336,6 +336,21 @@ proof fn lemma_later_unit(n: int, a: Seq<Life>, old: SpecServer, new: SpecServer
 // Over the run
 // =====================================================================================================================
 
+/// ... from one view to the next (split from `lemma_drawn_for` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_drawn_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        drawn_for(run[k], led_of(run, units, k).0),
+    ensures
+        drawn_for(run[k + 1], led_of(run, units, k + 1).0),
+{
+    hide(server_ok_run);
+    lemma_led_step(h, cfg, run, units, k);
+    lemma_drawn_unit(run[k], units[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0, place_of(run, units, k));
+}
+
 /// The IDs that the lives gave are draws, at every view.
 #[verifier::spinoff_prover]
 pub proof fn lemma_drawn_for(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -351,8 +366,7 @@ pub proof fn lemma_drawn_for(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         reveal(drawn_for);
     } else {
         lemma_drawn_for(h, cfg, run, units, k - 1);
-        lemma_led_step(h, cfg, run, units, k - 1);
-        lemma_drawn_unit(run[k - 1], units[k - 1], run[k], led_of(run, units, k - 1).0, led_of(run, units, k).0, place_of(run, units, k - 1));
+        lemma_drawn_next(h, cfg, run, units, k - 1);
     }
 }
 
