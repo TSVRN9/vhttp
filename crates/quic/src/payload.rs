@@ -390,18 +390,6 @@ pub open spec fn allowed_payload_err(b: Seq<u8>, k: PacketKind, e: u64) -> bool 
     rfc_payload(b, k) == Err::<Seq<SpecFrame>, u64>(e)
 }
 
-/// Rule 5: the frames from offset `p` on are refused only with the code `rfc_frames` gives them (RFC 9000 §12.4).
-pub open spec fn allowed_frames_err(b: Seq<u8>, p: int, k: PacketKind, e: u64) -> bool {
-    rfc_frames(b, p, k) == Err::<Seq<SpecFrame>, u64>(e)
-}
-
-/// `allowed_frames_err` is not vacuous: where the payload ends, nothing is refused.
-pub proof fn lemma_allowed_frames_err_rejects(b: Seq<u8>, k: PacketKind, e: u64)
-    ensures
-        !allowed_frames_err(b, b.len() as int, k, e),
-{
-}
-
 /// `allowed_payload_err` is not vacuous: no payload is refused with another code.
 pub proof fn lemma_allowed_payload_err_rejects(b: Seq<u8>, k: PacketKind, e: u64)
     requires
@@ -672,6 +660,32 @@ proof fn lemma_frames_end(b: Seq<u8>, k: PacketKind)
 {
 }
 
+/// The frames from offset `p + q` on are those from `q` on of what follows `p`.
+proof fn lemma_frames_skip(b: Seq<u8>, p: int, q: int, k: PacketKind)
+    requires
+        0 <= p <= b.len(),
+        0 <= q,
+    ensures
+        rfc_frames(b.skip(p), q, k) == rfc_frames(b, p + q, k),
+    decreases (if p + q < b.len() {
+        b.len() - p - q
+    } else {
+        0
+    }),
+{
+    hide(rfc_frame_body);
+    if p + q < b.len() {
+        assert(b.skip(p).skip(q) =~= b.skip(p + q));
+        let c = b.skip(p + q);
+        if let Ok((ty, n)) = rfc_frame_type(c) {
+            lemma_decode_len_bounds(c);
+            if let Ok((_, m)) = rfc_frame_body(ty, c.skip(n as int)) {
+                lemma_frames_skip(b, p, q + n + m, k);
+            }
+        }
+    }
+}
+
 /// The whole frame at offset `p` of a payload of kind `k`, judged as `rfc_frames` does, with the bytes it took. Its cost: its
 /// type's and its body's.
 fn next_frame(b: &[u8], p: usize, k: PacketKind, Tracked(bud): Tracked<&mut Budget>) -> (r: (Result<(Frame, usize), u64>, Ghost<nat>))
@@ -697,12 +711,13 @@ fn next_frame(b: &[u8], p: usize, k: PacketKind, Tracked(bud): Tracked<&mut Budg
                 (b.len() - p) as nat,
             ),
         },
-        r.0 matches Err(e) ==> allowed_frames_err(b@, p as int, k, e),
+        r.0 matches Err(e) ==> allowed_payload_err(b@.skip(p as int), k, e),
 {
     hide(rfc_varint_decode);
     hide(rfc_frame_body);
     let c = slice_subrange(b, p, b.len());
     proof {
+        lemma_frames_skip(b@, p as int, 0, k);
         assert(c@ =~= b@.skip(p as int));
     }
     let (x, Ghost(wt)) = parse_frame_type(c);
