@@ -284,6 +284,7 @@ pub proof fn lemma_reset_reply_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq
 
 /// The other way: the last bytes excuse nothing unless a connection there was given them as a token. A client's Initial that opens is
 /// passed over by a server with room, its token none of an ended connection's or of an ID that was retired.
+#[verifier::spinoff_prover]
 pub proof fn lemma_other_tail_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         opens_conn(h, cfg, ls, at),
@@ -291,6 +292,8 @@ pub proof fn lemma_other_tail_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         forall|j: int| 0 <= j < ls.len() ==> born(#[trigger] ls[j]) != at,
         at + 1 < h.len() ==> !(h[at + 1] is Sent),
         !stopped(h, at),
+        // nor is it a late one of a client's that is there (`remembered`)
+        !remembered(h, ls, at),
         !(token_in(h, cfg, at) is Stale),
         alive(h, ls, at).len() < quic::route::MAX_CONNS,
         alive(h, ls, at).filter(|j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a))).len() < RETRY_THRESHOLD,

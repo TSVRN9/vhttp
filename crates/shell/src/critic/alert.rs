@@ -358,6 +358,7 @@ proof fn lemma_none_sealed(a: Seq<Act>, k: PacketKind, g: nat)
 }
 
 /// Nothing was sent before.
+#[verifier::spinoff_prover]
 pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     requires
         a.len() == 2,
@@ -372,7 +373,9 @@ pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     let b = a.drop_last();
     assert(b.last() == a[0]);
     assert(frames_out(h, b.drop_last()).len() == 0 && frames_out(h, b).len() == 0);
-    assert(pkts(h, b.drop_last()).len() == 0 && pkts(h, b).len() == 0);
+    assert(b.drop_last() =~= Seq::<Act>::empty());
+    assert(pkts(h, b.drop_last()) =~= Seq::empty());
+    assert(pkts(h, b) =~= Seq::empty());
     assert forall|k: PacketKind, g: nat| #[trigger] sealed(a, k, g) == 0 by {
         lemma_none_sealed(a, k, g);
     }
@@ -530,6 +533,7 @@ proof fn lemma_first_len(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket)
 }
 
 /// `packet_allowed` of a first Initial packet with one frame, from its parts.
+#[verifier::spinoff_prover]
 proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         ps.len() == 1 && gens.len() == 1 && gens[0] == 0,
@@ -835,6 +839,7 @@ proof fn lemma_alert_from(h: Seq<Ev>, a: Seq<Act>, from: Addr)
 }
 
 /// `sent_allowed` of a datagram `h[4]` that holds closes only, clause by clause.
+#[verifier::spinoff_prover]
 proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         h.len() >= 5 && h[4] is Sent && ev_now(h[4]) == time_of(h, a),
@@ -865,6 +870,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
 }
 
 /// `sent_allowed`, from its parts.
+#[verifier::spinoff_prover]
 proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, from: Addr, read: u64,
     w: Seq<u8>)
     requires
