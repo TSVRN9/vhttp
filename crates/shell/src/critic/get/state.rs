@@ -14,6 +14,8 @@ use quic::api::recovery::cc_init;
 #[cfg(verus_keep_ghost)]
 use quic::codes::PN_MAX;
 #[cfg(verus_keep_ghost)]
+use quic::datagram::SpecOutPacket;
+#[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quictls::keys::rfc_initial_keys;
@@ -315,6 +317,37 @@ pub proof fn lemma_window(r: Run, n: nat)
 // Not ending
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// The packet holds no close.
+spec fn mute(p: SpecOutPacket) -> bool {
+    forall|j: int| 0 <= j < p.frames.len() ==> !((#[trigger] p.frames[j]) is ConnectionClose)
+}
+
+proof fn lemma_mute(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> mute(#[trigger] ps[i]),
+    ensures
+        forall|i: int| 0 <= i < frames_of(now, to, ps).len() ==> !((#[trigger] frames_of(now, to, ps)[i]).f is ConnectionClose),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        assert forall|i: int| 0 <= i < ps.drop_last().len() implies mute(#[trigger] ps.drop_last()[i]) by {
+            assert(ps.drop_last()[i] == ps[i]);
+        }
+        lemma_mute(now, to, ps.drop_last());
+        assert(mute(ps[ps.len() - 1]));
+    }
+}
+
+/// Of the run's packets none does.
+proof fn lemma_all_mute(r: Run)
+    ensures
+        mute(o_hello(r)),
+        mute(o_flight(r)),
+        mute(o_done(r)),
+        mute(o_resp(r)),
+{
+}
+
 /// None of the datagrams it sends holds a close.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_no_close(r: Run, n: nat)
@@ -325,13 +358,21 @@ proof fn lemma_sent_no_close(r: Run, n: nat)
     ensures
         last_close(frames_of(0, arbitrary(), upto(r, n).last()->Sent_ps)) is None,
 {
+    hide(mute);
+    hide(frames_of);
+    hide(last_close);
+    hide(o_hello);
+    hide(o_flight);
+    hide(o_done);
+    hide(o_resp);
     let m = (n - 1) as nat;
+    let ps = upto(r, n).last()->Sent_ps;
     lemma_upto(r, m);
     lemma_each(m as int);
-    lemma_of_two(0, arbitrary(), o_hello(r), o_flight(r));
-    lemma_of_one(0, arbitrary(), o_done(r));
-    lemma_of_one(0, arbitrary(), o_resp(r));
-    lemma_no_close(frames_of(0, arbitrary(), upto(r, n).last()->Sent_ps));
+    lemma_all_mute(r);
+    assert(ps == two(o_hello(r), o_flight(r)) || ps == just(o_done(r)) || ps == just(o_resp(r)));
+    lemma_mute(0, arbitrary(), ps);
+    lemma_no_close(frames_of(0, arbitrary(), ps));
 }
 
 #[verifier::spinoff_prover]
