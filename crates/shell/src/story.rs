@@ -50,6 +50,8 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
         cfg,
         y.ls,
     ) && crate::h3_run::seen_told(y.run, y.units)
+    // clause E2 of what was received: at every wait, HTTP/3 and TLS had all of it that came in order
+    && crate::used::used_told(cfg, y.run, y.units)
 }
 
 /// `z` is `y` and what came after it: no step is another, and each life is the one it was, with more acts (`grows`), also of the whole ones.
@@ -297,6 +299,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     crate::flushed::lemma_flushed_polls(run, units, run.len() - 1);
     crate::home_end::lemma_recovery_proved(v.hist, v.cfg, run, units, r.0.ls);
     crate::h3_run::lemma_seen_told(v.hist, v.cfg, run, units);
+    crate::used::lemma_used_told(v.hist, v.cfg, run, units);
 }
 
 } // verus!
