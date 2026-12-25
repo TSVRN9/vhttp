@@ -40,8 +40,8 @@ pub open spec fn psum(ns: Seq<Node>, q: Rho, t: usize) -> int
 }
 
 /// What is known already: `nv`, terms whose sum does not wrap; `nm`, terms and their form.
-/// `sg` and `hb`, which nothing is claimed of: values of the terms, and the representatives by their hash.
-pub struct Mm { pub nv: Vec<(usize, bool)>, pub nm: Vec<(usize, usize)>, pub sg: Vec<[u64; LANES]>, pub hb: Vec<(u64, usize)> }
+/// `sg` with `ix`, and `hb`, which nothing is claimed of: values of the terms, and the representatives by their hash.
+pub struct Mm { pub nv: Vec<(usize, bool)>, pub nm: Vec<(usize, usize)>, pub sg: Vec<[u64; LANES]>, pub ix: Vec<usize>, pub hb: Vec<(u64, usize)> }
 
 pub open spec fn nv_ok(ns: Seq<Node>, c: Seq<(usize, bool)>) -> bool {
     &&& c.len() == CM
@@ -550,7 +550,7 @@ fn find(a: &mut Arena, m: &mut Mm, t: usize, fuel: u8) -> (r: usize)
     proof { lemma_mm_ext(a0, a1, *m); lemma_ext(a0, a1); }
     if let Some(r) = seen(a, m, x) { note(a, m, t, r); return r; }
     let ghost m0 = *m;
-    let h = hash_of(a, &mut m.sg, x);
+    let h = hash_of(a, &mut m.ix, &mut m.sg, x);
     proof { assert(mm_ok(a.ns@, *m)) by { reveal(mm_ok); assert(mm_ok(a.ns@, m0)); } }
     let mut k: usize = 0;
     let mut tries: u8 = 0;
@@ -636,34 +636,48 @@ fn mixed(x: u64, l: u64) -> u64 {
 
 fn cut_to(n: u8, x: u64) -> u64 { if n == 1 { x & 0xff } else if n == 2 { x & 0xffff } else if n == 4 { x & 0xffff_ffff } else { x } }
 
-/// A hash of the values of `x`; `sg` has those of the terms before it. A guide for `find`, with nothing to prove.
-fn hash_of(a: &Arena, sg: &mut Vec<[u64; LANES]>, x: usize) -> u64 {
-    while sg.len() <= x && sg.len() < a.ns.len()
-        decreases a.ns@.len() - sg@.len(),
+/// The values of the term `i` in each lane. `sg` has those worked out so far and `ix`, by the term, where in `sg` they are, plus 1: only what is asked for is worked out, for an arena may
+/// have far more terms than a comparison is of. Deeper than `fuel` a term counts as 0. A guide for `find`, with nothing to prove.
+fn lanes(a: &Arena, ix: &mut Vec<usize>, sg: &mut Vec<[u64; LANES]>, i: usize, fuel: u16) -> [u64; LANES]
+    decreases fuel,
+{
+    let mut v = [0u64; LANES];
+    if i >= a.ns.len() || fuel == 0 { return v; }
+    while ix.len() <= i
+        decreases i + 1 - ix@.len(),
+    { ix.push(0); }
+    let k = ix[i];
+    if k > 0 && k <= sg.len() { return sg[k - 1]; }
+    let (y, z) = match a.ns[i] {
+        Node::Bin(_, y, z) => (lanes(a, ix, sg, y, fuel - 1), lanes(a, ix, sg, z, fuel - 1)),
+        Node::Low(_, y) | Node::Load(_, y) | Node::Can(_, y, _) | Node::Live(y, _) => (lanes(a, ix, sg, y, fuel - 1), v),
+        _ => (v, v),
+    };
+    let mut l: usize = 0;
+    while l < LANES
+        invariant i < a.ns@.len(),
+        decreases LANES - l,
     {
-        let i = sg.len();
-        let mut v = [0u64; LANES];
-        let mut l: usize = 0;
-        while l < LANES
-            invariant i == sg@.len(), i < a.ns@.len(),
-            decreases LANES - l,
-        {
-            let w = match a.ns[i] {
-                Node::Var(k) => mixed(k as u64, l as u64),
-                Node::Const(c) => c,
-                Node::Bin(op, y, z) => if y < i && z < i { op_x(op, sg[y][l], sg[z][l]) } else { 0 },
-                Node::Low(n, y) => if y < i { cut_to(n, sg[y][l]) } else { 0 },
-                Node::Load(n, y) => if y < i { cut_to(n, mixed(sg[y][l] ^ 0x5555, l as u64)) } else { 0 },
-                Node::Can(_, y, _) => if y < i { mixed(sg[y][l] ^ 0x3333, l as u64) } else { 0 },
-                Node::Live(y, _) => if y < i { mixed(sg[y][l] ^ 0x7777, l as u64) } else { 0 },
-            };
-            v[l] = w;
-            l += 1;
-        }
-        sg.push(v);
+        let w = match a.ns[i] {
+            Node::Var(k) => mixed(k as u64, l as u64),
+            Node::Const(c) => c,
+            Node::Bin(op, _, _) => op_x(op, y[l], z[l]),
+            Node::Low(n, _) => cut_to(n, y[l]),
+            Node::Load(n, _) => cut_to(n, mixed(y[l] ^ 0x5555, l as u64)),
+            Node::Can(_, _, _) => mixed(y[l] ^ 0x3333, l as u64),
+            Node::Live(_, _) => mixed(y[l] ^ 0x7777, l as u64),
+        };
+        v[l] = w;
+        l += 1;
     }
-    if x >= sg.len() { return 0; }
-    let v = sg[x];
+    sg.push(v);
+    if i < ix.len() { let n = sg.len(); ix.set(i, n); }
+    v
+}
+
+/// A hash of the values of `x`.
+fn hash_of(a: &Arena, ix: &mut Vec<usize>, sg: &mut Vec<[u64; LANES]>, x: usize) -> u64 {
+    let v = lanes(a, ix, sg, x, 600);
     let mut h: u64 = 0;
     let mut l: usize = 0;
     while l < LANES
@@ -886,7 +900,7 @@ pub fn mm_new(a: &Arena) -> (m: Mm)
         nv.push((0, false));
         nm.push((usize::MAX, 0));
     }
-    Mm { nv, nm, sg: Vec::new(), hb: Vec::new() }
+    Mm { nv, nm, sg: Vec::new(), ix: Vec::new(), hb: Vec::new() }
 }
 
 /// A sum, a difference or a comparison with its carries in one order.

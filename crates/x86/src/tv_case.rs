@@ -65,6 +65,36 @@ fn chosen(a: &Arena, fs: &Vec<Fact>, t: usize, fuel: u8) -> (r: Option<usize>)
     }
 }
 
+/// What it says that `t` is `k`: of a comparison that was asked for as `(x == 0) = k`, what `x` is itself too.
+fn alone(a: &Arena, t: usize, k: u64) -> (one: Vec<Fact>)
+    requires a.wf(), a.has(t),
+    ensures facts_in(a.ns@, one@), forall|q: Rho| val(a.ns@, q, t) == k ==> #[trigger] facts_ok(a.ns@, q, one@),
+{
+    let mut one: Vec<Fact> = Vec::new();
+    one.push(Fact { t, v: k });
+    if let Node::Bin(Op::Eq, x, y) = a.ns[t] {
+        if let (Node::Const(0), Node::Bin(Op::Lt | Op::Slt | Op::Eq, ..)) = (a.ns[y], a.ns[x]) {
+            if k <= 1 { one.push(Fact { t: x, v: 1 - k }); }
+        }
+    }
+    proof {
+        assert forall|q: Rho| val(a.ns@, q, t) == k implies #[trigger] facts_ok(a.ns@, q, one@) by {
+            assert forall|i: int| 0 <= i < one@.len() implies val(a.ns@, q, (#[trigger] one@[i]).t) == one@[i].v by {
+                assert(one@[0].t == t);
+                if i == 1 {
+                    let (n, x) = (a.ns@, one@[1].t);
+                    assert(n[t as int] matches Node::Bin(Op::Eq, u, y) && u == x && n[y as int] == Node::Const(0) && x < t && y < t);
+                    let y = n[t as int]->Bin_2 as int;
+                    assert(val(n, q, y as usize) == 0);
+                    assert(val(n, q, t) == op_val(Op::Eq, val(n, q, x), 0));
+                    assert(n[x as int] matches Node::Bin(o, l, r) && val(n, q, x) == op_val(o, val(n, q, l), val(n, q, r)) && op_val(o, val(n, q, l), val(n, q, r)) <= 1);
+                }
+            }
+        }
+    }
+    one
+}
+
 /// The facts rule out that `t` is `k`.
 fn ruled_out(a: &mut Arena, fs: &Vec<Fact>, t: usize, k: u64) -> (r: bool)
     requires old(a).wf(), old(a).has(t), facts_in(old(a).ns@, fs@),
@@ -73,18 +103,17 @@ fn ruled_out(a: &mut Arena, fs: &Vec<Fact>, t: usize, k: u64) -> (r: bool)
         r ==> forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(old(a).ns@, q, t) != k,
 {
     let ghost a0 = *a;
-    let mut one: Vec<Fact> = Vec::new();
-    one.push(Fact { t, v: k });
+    let one = alone(a, t, k);
     let mut j: usize = 0;
     proof { lemma_ext(a0, *a); }
     while j < fs.len()
-        invariant a0 == *old(a), a.wf(), ext(a0, *a), a0.wf(), a0.has(t), facts_in(a0.ns@, fs@), one@ == seq![Fact { t, v: k }],
+        invariant a0 == *old(a), a.wf(), ext(a0, *a), a0.wf(), a0.has(t), facts_in(a0.ns@, fs@), facts_in(a0.ns@, one@), forall|q: Rho| val(a0.ns@, q, t) == k ==> #[trigger] facts_ok(a0.ns@, q, one@),
         decreases fs@.len() - j,
     {
         let f = fs[j];
         let ghost a1 = *a;
-        proof { assert(a0.has(fs@[j as int].t)); lemma_ext(a0, a1); }
-        let u = simp(a, &one, f.t, 32);
+        proof { assert(a0.has(fs@[j as int].t)); lemma_ext(a0, a1); lemma_facts_ext(a0, a1, one@); }
+        let u = settle(a, &one, f.t);
         proof { lemma_ext_trans(a0, a1, *a); }
         if let Some(c) = as_const(a, u) {
             if c != f.v {
@@ -95,6 +124,7 @@ fn ruled_out(a: &mut Arena, fs: &Vec<Fact>, t: usize, k: u64) -> (r: bool)
                         lemma_ext_val(a0, a1, q, f.t);
                         lemma_ext_val(a0, a1, q, t);
                         if val(a0.ns@, q, t) == k {
+                            assert(facts_ok(a0.ns@, q, one@));
                             assert(facts_ok(a1.ns@, q, one@));
                             assert(val(a.ns@, q, u) == val(a1.ns@, q, f.t));
                         }
@@ -204,6 +234,33 @@ pub fn back_to(a: &mut Arena, n: usize, Ghost(a0): Ghost<Arena>)
     }
 }
 
+/// The facts put into `x`, and into what comes of it: a selection that they decide leaves comparisons of what was selected.
+pub fn settle(a: &mut Arena, fs: &Vec<Fact>, x: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(x), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), final(a).has(r), ext(*old(a), *final(a)), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(final(a).ns@, q, r) == val(old(a).ns@, q, x),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let mut u = x;
+    let mut k: u8 = 0;
+    while k < 6
+        invariant a0 == *old(a), k <= 6, a.wf(), a.has(u), ext(a0, *a), facts_in(a0.ns@, fs@), forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) ==> val(a.ns@, q, u) == val(a0.ns@, q, x),
+        decreases 6 - k,
+    {
+        let ghost (a1, u1) = (*a, u);
+        proof { lemma_facts_ext(a0, a1, fs@); }
+        let w = simp(a, fs, u, 32);
+        proof {
+            lemma_ext_trans(a0, a1, *a);
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(a.ns@, q, w) == val(a0.ns@, q, x) by { assert(facts_ok(a1.ns@, q, fs@)); assert(val(a1.ns@, q, u1) == val(a0.ns@, q, x)); }
+        }
+        if w == u { return u; }
+        u = w;
+        k += 1;
+    }
+    u
+}
+
 /// The value the facts give `c`, once they are put into it.
 pub fn decide(a: &mut Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
     requires old(a).wf(), old(a).has(c), facts_in(old(a).ns@, fs@),
@@ -221,6 +278,21 @@ pub fn decide(a: &mut Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
     let r = match known(a, fs, u) { Some(v) => Some(v), None => crate::tv_ord::ord(a, fs, u) };
     proof {
         assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) && r is Some implies #[trigger] val(a0.ns@, q, c) == r->Some_0 by { assert(val(a.ns@, q, u) == val(a0.ns@, q, c)); }
+    }
+    let ghost a1 = *a;
+    let mut r = r;
+    if r.is_none() && u != c {
+        // once more, and what was selected is compared as it stands
+        let w = settle(a, fs, u);
+        proof { lemma_facts_ext(a1, *a, fs@); lemma_ext_trans(a0, a1, *a); }
+        if w != u { r = match known(a, fs, w) { Some(v) => Some(v), None => crate::tv_ord::ord(a, fs, w) }; }
+        proof {
+            assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) && r is Some implies #[trigger] val(a0.ns@, q, c) == r->Some_0 by {
+                assert(facts_ok(a1.ns@, q, fs@));
+                assert(val(a1.ns@, q, u) == val(a0.ns@, q, c));
+                assert(val(a.ns@, q, w) == val(a1.ns@, q, u));
+            }
+        }
     }
     back_to(a, n, Ghost(a0));
     if r.is_none() {
@@ -327,30 +399,8 @@ pub fn retold(a: &mut Arena, fs: &mut Vec<Fact>, t: usize, k: u64)
         forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, final(fs)@) <== facts_ok(final(a).ns@, q, old(fs)@) && val(final(a).ns@, q, t) == k,
 {
     let ghost (a0, f0) = (*a, fs@);
-    let mut one: Vec<Fact> = Vec::new();
-    one.push(Fact { t, v: k });
-    // of a comparison that was asked for as `(x == 0) = k`, what `x` is itself
-    if let Node::Bin(Op::Eq, x, y) = a.ns[t] {
-        if let (Node::Const(0), Node::Bin(Op::Lt | Op::Slt | Op::Eq, ..)) = (a.ns[y], a.ns[x]) {
-            if k <= 1 { one.push(Fact { t: x, v: 1 - k }); }
-        }
-    }
+    let one = alone(a, t, k);
     let ghost g1 = one@;
-    proof {
-        assert forall|q: Rho| val(a0.ns@, q, t) == k implies #[trigger] facts_ok(a0.ns@, q, g1) by {
-            assert forall|i: int| 0 <= i < g1.len() implies val(a0.ns@, q, (#[trigger] g1[i]).t) == g1[i].v by {
-                assert(g1[0].t == t);
-                if i == 1 {
-                    let (n, x) = (a0.ns@, g1[1].t);
-                    assert(n[t as int] matches Node::Bin(Op::Eq, u, y) && u == x && n[y as int] == Node::Const(0) && x < t && y < t);
-                    let y = n[t as int]->Bin_2 as int;
-                    assert(val(n, q, y as usize) == 0);
-                    assert(val(n, q, t) == op_val(Op::Eq, val(n, q, x), 0));
-                    assert(n[x as int] matches Node::Bin(o, l, r) && val(n, q, x) == op_val(o, val(n, q, l), val(n, q, r)) && op_val(o, val(n, q, l), val(n, q, r)) <= 1);
-                }
-            }
-        }
-    }
     let (mut j, n): (usize, usize) = (0, fs.len());
     proof { lemma_ext(a0, *a); }
     while j < n
@@ -362,9 +412,11 @@ pub fn retold(a: &mut Arena, fs: &mut Vec<Fact>, t: usize, k: u64)
         let f = fs[j];
         let ghost (a1, f1) = (*a, fs@);
         proof { assert(f0[j as int] == fs@.take(n as int)[j as int]); assert(a0.has(f0[j as int].t)); lemma_ext(a0, a1); }
-        let u = simp(a, &one, f.t, 32);
+        let u = settle(a, &one, f.t);
         proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a1, *a, f1); }
-        if u != f.t && as_const(a, u).is_none() { fs.push(Fact { t: u, v: f.v }); }
+        // a number says nothing new, unless it is another one: then this case is none
+        let new = match as_const(a, u) { Some(c) => c != f.v, None => u != f.t };
+        if new { fs.push(Fact { t: u, v: f.v }); }
         proof {
             assert(fs@.take(n as int) =~= f0);
             assert forall|q: Rho| facts_ok(a.ns@, q, f0) && val(a.ns@, q, t) == k implies #[trigger] facts_ok(a.ns@, q, fs@) by {

@@ -220,6 +220,10 @@ or because no value is left between the bounds they give (`tv_few`).
 | the same for an order: `u <= v` through a fact `p <= v` where an equation gives `u - p` | `tv_lin::off`, `tv_ord::le_apart` |
 | MIR's `p.add(n)` that is defined goes up: the sum of a pointer and a count of elements is not below the pointer | `ef_off::up`, `ef_rval::shown_off` |
 | the logs of the two sides may end with the same writes: where they are not the same as they stand, they are compared without those | `ef_logs::logs_same` |
+| a case is none if the new fact, put into an older one until nothing changes, denies it: the machine found a reduced index past the end before MIR told on which side of the length it was | `tv_case::{settle, retold, never}` |
+| the facts are put to each other, each to all the rest, where the walk would be refused, at the end of a run too | `ef_void`, `ef_end` |
+| of `u * c - w * c = k * c`, where `w <= u` and `u * c` does not wrap, `u - w = k`; of `!=` always | `ef_scale` |
+| a register that is a permitted place and a constant, written in another way (`(b + i * 16) - s * 16` for `b + (i - s) * 16`), is stated as that place | `ef_tidy::placed` |
 | 128-bit sums, products and shifts are pairs of words | `ef_u128`, `tv_mir_wide` |
 | a slot written in parts and read whole, and the reverse | `tv_slots` |
 
@@ -238,6 +242,10 @@ or because no value is left between the bounds they give (`tv_few`).
 - A loop's counter that ends at an argument is written as that argument, and MIR's running length as the machine's sum less 1 (`Tr::level`, the first rules of `J::term`): `Vec::extend_with` counts `len + 1` in each lap in MIR, and the machine
   makes `len + n - 1` of it after the last.
 - A count is no more than the address that goes up beside it, if both ways know so (the end of `J::facts`): this is what shows that MIR's overflow check of the count passes. LLVM dropped it because the count is at most a capacity.
+- An index into a ring is `x`, or `x - c` where it is not below the length `c`: where MIR has gone one of the two ways and the machine selects, the pair is the machine's selection (`J::wrapped`). The length must have a name on both sides.
+- What the machine counts down is the bound less MIR's counter, and that it is not 0 is told as `i < n` (the end of `J::facts`). A length in memory times a constant is written so (`Tr::term`), for the machine keeps an array's size in bytes.
+- A pair that is told by another that is told by it gets a name of its own (`J::term`).
+- Where one stop of the machine may stand for two loops of MIR the later one is tried first, and when the function is lost by that it is begun anew with the first (`Early` in `tests/walk.rs`): MIR may be past the first loop by a guess.
 - An argument that both ways know not to be 0, and the low bytes of one whose upper bytes one way has cleared, are facts of the join.
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 

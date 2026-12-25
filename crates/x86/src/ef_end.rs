@@ -300,7 +300,7 @@ pub open spec fn assert_ways(n: Seq<Node>, f1: Seq<Fact>, t: usize, expected: bo
     forall|q: Rho| #[trigger] facts_ok(n, q, f1) ==> if held(n, q, t, expected) { open_to(n, q, rs, to as nat) } else { die }
 }
 
-/// That the assertion does not hold is refuted by the facts: `ef_iv` carries intervals through them.
+/// That the assertion does not hold is refuted by the facts: `ef_iv` carries intervals through them, `ef_void` puts each to the others.
 fn holds_so(a: &mut Arena, fs: &Vec<Fact>, t: usize, expected: bool) -> (r: bool)
     requires old(a).wf(), old(a).has(t), facts_in(old(a).ns@, fs@),
     ensures final(a).wf(), ext(*old(a), *final(a)), r ==> forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> held(old(a).ns@, q, t, expected),
@@ -311,7 +311,7 @@ fn holds_so(a: &mut Arena, fs: &Vec<Fact>, t: usize, expected: bool) -> (r: bool
     proof { lemma_facts_ext(a0, *a, fs@); }
     let ghost g0 = g@;
     g.push(f);
-    let r = crate::ef_iv::refute(a, &g, 40);
+    let r = crate::ef_iv::refute(a, &g, 40) || crate::ef_void::void_x(a, &g);
     proof {
         if r {
             assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies held(a0.ns@, q, t, expected) by {

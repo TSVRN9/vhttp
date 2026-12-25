@@ -670,6 +670,12 @@ fn addends(a: &Arena, t: usize, v: &mut Vec<usize>, d: usize) -> bool {
     match a.ns[t] { Node::Bin(Op::Add, x, y) => addends(a, x, v, d) && addends(a, y, v, d), Node::Const(_) => false, _ => { v.push(t); v.len() <= d } }
 }
 
+/// `x o y` as it stands, but one constant for two where a term with a name is told as a sum already.
+pub fn fold(a: &mut Arena, o: Op, x: usize, y: usize) -> usize {
+    let k = |a: &Arena, t: usize| matches!(a.ns[t], Node::Const(_));
+    if o == Op::Add && k(a, y) && matches!(a.ns[x], Node::Bin(Op::Add, _, c) if k(a, c)) { x86::tv_term::bin(a, o, x, y, 8) } else { intern(a, Node::Bin(o, x, y)) }
+}
+
 impl Tr<'_> {
     /// `ts` are to be named. Of several loads at one address the widest gets a variable.
     fn new<'a>(a: &'a Arena, fs: &'a Vec<Fact>, ts: &[usize]) -> Tr<'a> {
@@ -735,7 +741,7 @@ impl Tr<'_> {
         let n = match self.a.ns[t] {
             Node::Var(j) if j < V_CUT => Node::Var(j),
             Node::Const(c) => Node::Const(c),
-            Node::Bin(o, x, y) => { let x = self.old(x)?; Node::Bin(o, x, self.old(y)?) }
+            Node::Bin(o, x, y) => { let x = self.old(x)?; let y = self.old(y)?; let r = fold(&mut self.b, o, x, y); self.to.insert(t, r); return Some(r); }
             Node::Low(n, x) => { let x = self.old(x)?; let r = x86::tv_term::low(&mut self.b, n, x); self.to.insert(t, r); return Some(r); }
             Node::Load(n, x) => { let &(k, w) = self.wide.get(&x)?; if n >= k { return None; } Node::Low(n, self.old(w)?) }
             _ => return None,
@@ -846,8 +852,14 @@ impl Tr<'_> {
         let x = self.old(w)?;
         Some(if k == 0 { x } else { x86::tv_term::low(&mut self.b, k, x) })
     }
-    /// `t` as `u + c`, for a sum `u` that has a name and shares an addend with `t`, where a fact gives the difference of the other two.
+    /// `t` as `u + c`, for a sum `u` that has a name: the two have the same parts, as where MIR takes one from a count before the index and the machine after it; or `u` shares an addend
+    /// with `t`, where a fact gives the difference of the other two.
     fn level(&self, t: usize) -> Option<(usize, u64)> {
+        let sum = |t: usize| matches!(self.a.ns[t], Node::Bin(Op::Add | Op::Sub, x, _) if !matches!(self.a.ns[x], Node::Const(_)));
+        if sum(t) {
+            let none = Vec::new();
+            for u in self.to.keys().copied().filter(|u| *u != t && sum(*u)) { if let Some(c) = x86::tv_lin::off(self.a, &none, t, u) { return Some((u, c)); } }
+        }
         let parts = |t: usize| match self.a.ns[t] { Node::Bin(Op::Add, x, y) if !matches!(self.a.ns[y], Node::Const(_)) => Some([(x, y), (y, x)]), _ => None };
         let ps = parts(t)?;
         for f in self.fs {
@@ -864,7 +876,9 @@ impl Tr<'_> {
         if let Some(w) = self.same.remove(&t) { let r = self.term(w); self.to.insert(t, r); return r; }
         if let Some(r) = self.old(t) { return r; }
         // `p + k` stays one, for what else is known of `p`
-        if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y); return intern(&mut self.b, Node::Bin(Op::Add, x, y)); } }
+        if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y);
+            // which may be told as one with a constant already
+            return fold(&mut self.b, Op::Add, x, y); } }
         if let Some((k, w)) = self.like(t) { let x = self.term(w); let r = if k == 0 { x } else { x86::tv_term::low(&mut self.b, k, x) }; self.to.insert(t, r); return r; }
         if let Some(&(k, x, c)) = self.plus.get(&t) {
             let x = self.term(x);
@@ -894,6 +908,15 @@ impl Tr<'_> {
                     let (x, y) = (self.term(x), self.old(y));
                     if let Some(y) = y { let r = intern(&mut self.b, Node::Bin(op, x, y)); self.to.insert(t, r); return r; }
                 }
+            }
+        }
+        // a multiple of one that has a name: how far into an array the machine will read, before it has added the array's address
+        if let Node::Bin(Op::Mul, i, z) = self.a.ns[t] {
+            // (or is a length in memory, which MIR asks for again on each lap)
+            let far = matches!(self.a.ns[i], Node::Var(_) | Node::Load(8, _)) && self.mem.is_some_and(|log| self.kept(i, log).is_some_and(|k| k.1 == 8));
+            if matches!(self.a.ns[z], Node::Const(_)) && (self.all.contains(&i) || far) {
+                self.term(i);
+                if let Some(r) = self.old(t) { return r; }
             }
         }
         // or a position in what an argument gives the start of

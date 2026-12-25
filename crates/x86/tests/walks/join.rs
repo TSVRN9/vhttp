@@ -5,7 +5,7 @@ use x86::tv_term::{bin_c, known, low};
 
 /// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
 /// `nums`: the arguments that one side knows as a number. `held`: the bytes that are in memory at places that have names. `plain`: the variables by what the facts of each side make of the two terms.
-struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
+struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, open: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
 
 /// `t` as a base, a counter with its stride, and a constant.
 fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
@@ -33,6 +33,16 @@ fn flat(a: &Arena, t: usize) -> (Vec<usize>, u64) {
     (v, c)
 }
 
+/// `x - (if x < c { 0 } else { c })`, as the machine's `cmovb` gives it.
+fn ring(a: &mut Arena, x: usize, c: usize) -> usize {
+    let zero = konst(a, 0);
+    let b = x86::tv_term::bin(a, Op::Lt, x, c, 8);
+    let m = x86::tv_term::bin(a, Op::Sub, zero, b, 8);
+    let y = x86::tv_term::bin(a, Op::And, c, m, 8);
+    let y = x86::tv_term::bin(a, Op::Xor, c, y, 8);
+    x86::tv_term::bin(a, Op::Sub, x, y, 8)
+}
+
 impl J<'_> {
     /// The term for the pair over the variables that there are.
     fn exact(&mut self, o: usize, n: usize) -> Option<usize> {
@@ -41,7 +51,7 @@ impl J<'_> {
             (Node::Var(i), Node::Var(j)) if i == j && i < V_CUT => Node::Var(i),
             (Node::Const(c), Node::Const(d)) if c == d => Node::Const(c),
             (Node::Low(k, x), Node::Low(j, y)) if k == j => Node::Low(k, self.exact(x, y)?),
-            (Node::Bin(p, x, y), Node::Bin(q, u, v)) if p == q => { let x = self.exact(x, u)?; Node::Bin(p, x, self.exact(y, v)?) }
+            (Node::Bin(p, x, y), Node::Bin(q, u, v)) if p == q => { let x = self.exact(x, u)?; let y = self.exact(y, v)?; let r = fold(&mut self.out, p, x, y); self.to.insert((o, n), r); return Some(r); }
             _ => return None,
         };
         let r = intern(&mut self.out, k);
@@ -50,8 +60,26 @@ impl J<'_> {
     }
     fn term(&mut self, o: usize, n: usize) -> usize {
         if let Some(x) = self.exact(o, n) { return x; }
+        // a pair that is told by others which are told by it gets a name
+        if self.open.contains(&(o, n)) { return self.name(o, n); }
+        self.open.push((o, n));
+        let r = self.told_by(o, n);
+        self.open.pop();
+        self.to.get(&(o, n)).copied().unwrap_or(r)
+    }
+    fn name(&mut self, o: usize, n: usize) -> usize {
+        let c = (x86::tv_mx::simp(&mut self.a[0], self.f[0], o, 16), x86::tv_mx::simp(&mut self.a[1], self.f[1], n, 16));
+        let r = intern(&mut self.out, Node::Var(V_CUT + self.ps.len()));
+        self.ps.push((o, n));
+        self.ids[0].push(o);
+        self.ids[1].push(n);
+        self.plain.insert(c, r);
+        self.to.insert((o, n), r);
+        r
+    }
+    fn told_by(&mut self, o: usize, n: usize) -> usize {
         if let (Node::Bin(Op::Add, x, y), Node::Bin(Op::Add, u, v)) = (self.a[0].ns[o], self.a[1].ns[n]) {
-            if let Some(c) = self.exact(y, v).filter(|c| matches!(self.out.ns[*c], Node::Const(_))) { let x = self.term(x, u); let r = intern(&mut self.out, Node::Bin(Op::Add, x, c)); self.to.insert((o, n), r); return r; }
+            if let Some(c) = self.exact(y, v).filter(|c| matches!(self.out.ns[*c], Node::Const(_))) { let x = self.term(x, u); let r = fold(&mut self.out, Op::Add, x, c); self.to.insert((o, n), r); return r; }
         }
         for i in 0..self.all.len() {
             let (p, q) = self.all[i];
@@ -98,10 +126,13 @@ impl J<'_> {
         for (k, c) in [sum(&self.a[0], o), sum(&self.a[1], n)].into_iter().flatten() {
             for i in 0..self.all.len() {
                 let (p, q) = self.all[i];
-                if (p, q) == (o, n) { continue; }
+                if (p, q) == (o, n) || self.busy.contains(&(p, q)) { continue; }
                 let mut same = |s: usize, u: usize, t: usize| { let y = bin_c(&mut self.a[s], Op::Add, u, c, 8); let y = low(&mut self.a[s], k, y); let d = deep(&self.a[s], u) | deep(&self.a[s], t); x86::ef_same::same_val(&mut self.a[s], self.f[s], y, t, d) };
                 if !same(0, p, o) || !same(1, q, n) { continue; }
+                self.busy.push((o, n));
                 let x = self.term(p, q);
+                self.busy.pop();
+                if let Some(x) = self.to.get(&(o, n)) { return *x; }
                 let r = bin_c(&mut self.out, Op::Add, x, c, 8);
                 let r = low(&mut self.out, k, r);
                 self.to.insert((o, n), r);
@@ -113,15 +144,19 @@ impl J<'_> {
         if let Some(k) = [(1, 0xff), (2, 0xffff), (4, 0xffff_ffffu64)].into_iter().find(|x| top <= x.1).map(|x| x.0) {
             for i in 0..self.all.len() {
                 let (p, q) = self.all[i];
-                if (p, q) == (o, n) || x86::tv_term::range(&self.a[0], self.f[0], p).1.max(x86::tv_term::range(&self.a[1], self.f[1], q).1) <= top { continue; }
+                if (p, q) == (o, n) || self.busy.contains(&(p, q)) || x86::tv_term::range(&self.a[0], self.f[0], p).1.max(x86::tv_term::range(&self.a[1], self.f[1], q).1) <= top { continue; }
                 let mut same = |s: usize, u: usize, t: usize| { let y = low(&mut self.a[s], k, u); let d = deep(&self.a[s], u) | deep(&self.a[s], t); x86::ef_same::same_val(&mut self.a[s], self.f[s], y, t, d) };
                 if !same(0, p, o) || !same(1, q, n) { continue; }
+                self.busy.push((o, n));
                 let x = self.term(p, q);
+                self.busy.pop();
+                if let Some(x) = self.to.get(&(o, n)) { return *x; }
                 let r = low(&mut self.out, k, x);
                 self.to.insert((o, n), r);
                 return r;
             }
         }
+        if let Some(r) = self.wrapped(o, n) { self.to.insert((o, n), r); return r; }
         if !self.busy.contains(&(o, n)) {
             self.busy.push((o, n));
             let r = self.strided(o, n);
@@ -131,13 +166,28 @@ impl J<'_> {
         // it may have been named on the way
         if let Some(x) = self.to.get(&(o, n)) { return *x; }
         if top <= 0xff { if let Some(r) = self.larger(o, n).or_else(|| self.next(o, n)) { self.to.insert((o, n), r); return r; } }
-        let r = intern(&mut self.out, Node::Var(V_CUT + self.ps.len()));
-        self.ps.push((o, n));
-        self.ids[0].push(o);
-        self.ids[1].push(n);
-        self.plain.insert(c, r);
-        self.to.insert((o, n), r);
-        r
+        self.name(o, n)
+    }
+    /// A place in a ring: `x`, or `x - c` where it is not below the length `c`. MIR has gone one of two ways, and the machine has `x` and a selection still.
+    fn wrapped(&mut self, o: usize, n: usize) -> Option<usize> {
+        for s in 0..2 {
+            let Node::Bin(Op::Sub, x, c) = self.a[s].ns[[o, n][s]] else { continue };
+            let e = 1 - s;
+            if !self.all.iter().any(|w| [w.0, w.1] == { let mut v = [x; 2]; v[e] = [o, n][e]; v }) { continue; }
+            for i in 0..self.all.len() {
+                let w = [self.all[i].0, self.all[i].1];
+                // a number is no length: `x | x - i` by `0 | i` is a countdown
+                if w[s] != c || (0..2).any(|s| matches!(self.a[s].ns[w[s]], Node::Const(_))) { continue; }
+                let pair = |s: usize, x: usize, y: usize| if s == 0 { (x, y) } else { (y, x) };
+                let (px, pc) = (pair(s, x, [o, n][e]), (w[0], w[1]));
+                if px == (o, n) || pc == (o, n) { continue; }
+                let mut is = |s: usize, x: usize, c: usize, t: usize| { let r = ring(&mut self.a[s], x, c); r == t || x86::ef_same::same_val(&mut self.a[s], self.f[s], r, t, x86::ef_same::NEST) };
+                if !is(0, px.0, pc.0, o) || !is(1, px.1, pc.1, n) { continue; }
+                let (x, c) = (self.term(px.0, px.1), self.term(pc.0, pc.1));
+                return Some(ring(&mut self.out, x, c));
+            }
+        }
+        None
     }
     /// The pair as `base + stride * counter + c`, the counter being a pair that there is: the address that the machine counts on beside MIR's index.
     fn strided(&mut self, o: usize, n: usize) -> Option<usize> {
@@ -166,10 +216,14 @@ impl J<'_> {
         let (v, z) = l[s].1?;
         for i in 0..self.all.len() {
             let w = [self.all[i].0, self.all[i].1];
-            if w[s] != v { continue; }
+            // the counter, or what it is after the lap
+            let k = match self.a[s].ns[w[s]] { _ if w[s] == v => 0, Node::Bin(Op::Add, x, k) if x == v => if let Node::Const(k) = self.a[s].ns[k] { k } else { continue }, _ => continue };
+            if w == [o, n] { continue; }
             let other = 1 - s;
+            // the sum with that pair in place of the counter
+            let c0 = l[s].2.wrapping_sub(z.wrapping_mul(k));
             // the same base on the other side, where the sum may be written otherwise
-            let c = l[s].2;
+            let c = c0;
             let u = bin_c(&mut self.a[other], Op::Mul, w[other], z, 8);
             let mut bs = vec![l[other].0];
             if let Some(Node::Bin(Op::Add, x, _)) = l[other].0.map(|b| self.a[other].ns[b]) { bs.push(Some(x)); }
@@ -183,7 +237,12 @@ impl J<'_> {
                 return Some(self.at(b, x, z, c));
             }
         }
-        None
+        // the same multiple of two numbers that nothing else holds yet
+        let ((x, y), (u, w)) = (l[0].1?, l[1].1?);
+        if y != w || y < 2 || y > 1 << 32 || l[0].2 != l[1].2 { return None; }
+        let b = match (l[0].0, l[1].0) { (Some(p), Some(q)) => Some(self.base(p, q)?), _ => None };
+        let t = self.term(x, u);
+        Some(self.at(b, t, y, l[0].2))
     }
     /// The pair as a sum of two that there are and a constant, whichever way each side has added them up.
     fn more(&mut self, o: usize, n: usize) -> Option<usize> {
@@ -234,7 +293,12 @@ impl J<'_> {
         // or what is read at one place
         match (self.a[0].ns[o], self.a[1].ns[n]) {
             (Node::Load(k, x), Node::Load(j, y)) => if k != j || self.exact(x, y).is_none() { return None; },
-            _ => if !self.told.contains(&(o, n)) { return None; },
+            // or told already, or there with one constant on both sides
+            _ => {
+                let less = |a: &Arena, t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) => if let Node::Const(c) = a.ns[c] { (x, c) } else { (t, 0) }, _ => (t, 0) };
+                let there = |w: &(usize, usize)| { let (x, y) = (less(&self.a[0], w.0), less(&self.a[1], w.1)); x.0 == o && y.0 == n && x.1 == y.1 };
+                if matches!(self.a[0].ns[o], Node::Const(_)) || matches!(self.a[1].ns[n], Node::Const(_)) || !self.told.contains(&(o, n)) && !self.all.iter().any(there) { return None; }
+            }
         }
         Some(self.term(o, n))
     }
@@ -411,6 +475,17 @@ impl J<'_> {
                         if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v))) { counted.push(f); break; }
                     }
                 }
+            }
+        }
+        // the machine counts down where MIR counts up: what is left is the bound less the counter, and is not 0
+        let down: Vec<(usize, usize, u64)> = self.to.values().filter_map(|&t| {
+            let (t, c) = match self.out.ns[t] { Node::Bin(Op::Add, x, c) => match self.out.ns[c] { Node::Const(c) => (x, c), _ => (t, 0) }, _ => (t, 0) };
+            match self.out.ns[t] { Node::Bin(Op::Sub, b, x) if matches!(self.out.ns[x], Node::Var(k) if k >= V_CUT) => Some((b, x, c)), _ => None }
+        }).collect::<std::collections::BTreeSet<_>>().into_iter().take(8).collect();
+        for (b, x, c) in down {
+            let y = bin_c(&mut self.out, Op::Add, b, c, 8);
+            for f in [Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8), v: 1 }, Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, y, x, 8), v: 0 }] {
+                if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v))) { counted.push(f); break; }
             }
         }
         // the order of two bytes: the weaker of what one side knows, and what the bytes themselves tell
@@ -630,7 +705,7 @@ fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: [&SSt; 2]) 
     let ids = [0, 1].map(|s| (0..V_CUT).map(|k| var(&mut a[s], k)).collect());
     let ids: [Vec<usize>; 2] = ids;
     let nums = (V_GPR..V_GPR + 16).filter(|&k| (0..2).any(|s| { let r = x86::tv_term::range(&a[s], f[s], ids[s][k]); r.0 == r.1 })).collect();
-    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), held: [vec![], vec![]], busy: vec![], told: vec![], nums }
+    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), held: [vec![], vec![]], busy: vec![], open: vec![], told: vec![], nums }
 }
 
 /// Whether two terms are made alike of pairs that there are; `true` if of one that memory tells or that is fixed: an address counted from there.

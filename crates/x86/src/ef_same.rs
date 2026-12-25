@@ -492,33 +492,6 @@ fn value(a: &mut Arena, fs: &Vec<Fact>, u: usize, w: usize) -> (r: bool)
     match known(a, fs, w) { Some(v) => match crate::tv_case::decide(a, fs, u) { Some(d) => d == v, None => false }, None => false }
 }
 
-/// The facts put into `x`, and into what comes of it: a selection that they decide leaves comparisons of what was selected.
-fn settle(a: &mut Arena, fs: &Vec<Fact>, x: usize) -> (r: usize)
-    requires old(a).wf(), old(a).has(x), facts_in(old(a).ns@, fs@),
-    ensures final(a).wf(), final(a).has(r), ext(*old(a), *final(a)), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(final(a).ns@, q, r) == val(old(a).ns@, q, x),
-{
-    let ghost a0 = *a;
-    proof { lemma_ext(a0, a0); }
-    let mut u = x;
-    let mut k: u8 = 0;
-    while k < 6
-        invariant a0 == *old(a), k <= 6, a.wf(), a.has(u), ext(a0, *a), facts_in(a0.ns@, fs@), forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) ==> val(a.ns@, q, u) == val(a0.ns@, q, x),
-        decreases 6 - k,
-    {
-        let ghost (a1, u1) = (*a, u);
-        proof { lemma_facts_ext(a0, a1, fs@); }
-        let w = simp(a, fs, u, 32);
-        proof {
-            lemma_ext_trans(a0, a1, *a);
-            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(a.ns@, q, w) == val(a0.ns@, q, x) by { assert(facts_ok(a1.ns@, q, fs@)); assert(val(a1.ns@, q, u1) == val(a0.ns@, q, x)); }
-        }
-        if w == u { return u; }
-        u = w;
-        k += 1;
-    }
-    u
-}
-
 /// The facts make `x` and `y` the same as sums: `n` is `k + 1` where `n - k` is 1.
 fn level(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
     requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
@@ -546,10 +519,10 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     back_to(a, n, Ghost(a0));
     if r || depth == 0 { return r; }
     if level(a, fs, x, y) { return true; }
-    let u = settle(a, fs, x);
+    let u = crate::tv_case::settle(a, fs, x);
     let ghost a1 = *a;
     proof { lemma_facts_ext(a0, a1, fs@); }
-    let w = settle(a, fs, y);
+    let w = crate::tv_case::settle(a, fs, y);
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, fs@); }
     // what the first rewriting brought to light the facts may tell more of
@@ -698,7 +671,7 @@ fn there(a: &mut Arena, fs: &Vec<Fact>, x: &Fact) -> (r: Option<Fact>)
     let ghost a0 = *a;
     proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[x.t as int], x.t as int)); }
     let (u, n, w) = match a.ns[x.t] { Node::Can(w, u, n) => (u, n, Some(w)), Node::Live(u, n) => (u, n, None), _ => return None };
-    let p = settle(a, fs, u);
+    let p = crate::tv_case::settle(a, fs, u);
     let ghost a1 = *a;
     if p == u { return None; }
     let t = intern(a, match w { Some(w) => Node::Can(w, p, n), None => Node::Live(p, n) });
@@ -734,7 +707,7 @@ fn more_of(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<Fact>)
         assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, fs@) implies val(a1.ns@, q, x.t) == x.v by { assert(val(a1.ns@, q, fs@[i as int].t) == fs@[i as int].v); }
     }
     let c = match a.ns[x.t] { Node::Can(..) | Node::Live(..) => true, _ => false };
-    let y = if c { there(a, fs, &x) } else { low_fact(a, fs, &x) };
+    let y = if c { there(a, fs, &x) } else if let Node::Bin(Op::Sub, _, _) = a.ns[x.t] { crate::ef_scale::scaled(a, fs, &x) } else if let Node::Bin(Op::Eq, _, _) = a.ns[x.t] { crate::ef_scale::unlike(a, fs, &x) } else { low_fact(a, fs, &x) };
     proof {
         lemma_ext_trans(a0, a1, *a);
         lemma_facts_ext(a1, *a, fs@);

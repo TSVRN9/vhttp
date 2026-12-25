@@ -26,6 +26,7 @@ use crate::tv_mt::lemma_ext_refl;
 use crate::ef_val::Vw;
 #[cfg(verus_keep_ghost)]
 use crate::ef_go::goal;
+use crate::tv_ret::x_off;
 use vstd::prelude::*;
 
 verus! {
@@ -34,6 +35,40 @@ verus! {
 pub open spec fn tidied(ns: Seq<Node>, facts: Seq<Fact>, m: MS, m2: MS) -> bool {
     &&& m2.pc == m.pc && m2.fl == m.fl && m2.stk@ == m.stk@ && m2.log@ == m.log@ && m2.x@ == m.x@ && m2.hs@ == m.hs@
     &&& m2.g@.len() == 16 && forall|i: int, q: Rho| 0 <= i < 16 && facts_ok(ns, q, facts) ==> #[trigger] val(ns, q, m2.g@[i]) == val(ns, q, m.g@[i])
+}
+
+/// `y` as a place that may be read, and a constant, where the two are the same sum written in two ways: the machine has `(b + i * 16) - s * 16` where MIR has `b + (i - s) * 16`.
+fn placed(a: &mut Arena, facts: &Vec<Fact>, y: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(y), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), final(a).has(r), ext(*old(a), *final(a)), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, facts@) ==> val(final(a).ns@, q, r) == val(old(a).ns@, q, y),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    if !matches!(a.ns[y], Node::Bin(Op::Add | Op::Sub, _, _)) { return y; }
+    let mut k: usize = 0;
+    while k < facts.len()
+        invariant *a == a0, a0.wf(), a0.has(y), facts_in(a0.ns@, facts@), a0 == *old(a),
+        decreases facts.len() - k,
+    {
+        proof { assert(facts@[k as int].t < a.ns@.len()); assert(node_ok(a.ns@[facts@[k as int].t as int], facts@[k as int].t as int)); }
+        if let Node::Can(_, x, _) = a.ns[facts[k].t] {
+            if x_off(a, y, x).is_some() { return y; }
+            if let Some(d) = crate::tv_lin::off(a, facts, y, x) {
+                if d < 0x1000 || d > u64::MAX - 0x1000 {
+                    let r = bin_c(a, Op::Add, x, d, 8);
+                    proof {
+                        assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, facts@) implies val(a.ns@, q, r) == val(a0.ns@, q, y) by {
+                            assert(val(a0.ns@, q, y) == wrap(val(a0.ns@, q, x) + d));
+                            assert(val(a.ns@, q, r) == op_val(Op::Add, val(a0.ns@, q, x), d));
+                        }
+                    }
+                    return r;
+                }
+            }
+        }
+        k += 1;
+    }
+    y
 }
 
 /// The register `r` with a term that has the same value.
@@ -57,7 +92,17 @@ pub fn tidy(stk: u64, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Option<MS
         let ghost a1 = *a;
         proof { assert(m.g@[i as int] < a0.ns@.len()); lemma_facts_ext(a0, a1, facts@); }
         // the stack pointer stays the sum that the slots are told by
-        let y = if i == 4 { x } else { simp(a, facts, x, 4) };
+        let y = if i == 4 { x } else {
+            let y = crate::tv_case::settle(a, facts, x);
+            let ghost a2 = *a;
+            proof { lemma_facts_ext(a1, a2, facts@); }
+            let z = placed(a, facts, y);
+            proof {
+                lemma_ext_trans(a1, a2, *a);
+                assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, facts@) implies val(a.ns@, q, z) == val(a1.ns@, q, x) by { assert(facts_ok(a2.ns@, q, facts@)); assert(val(a2.ns@, q, y) == val(a1.ns@, q, x)); }
+            }
+            z
+        };
         if y != x { new = true; }
         proof {
             if i == 4 { lemma_ext_refl(*a); }

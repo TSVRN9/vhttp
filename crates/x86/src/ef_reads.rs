@@ -472,7 +472,7 @@ proof fn lemma_oper_from(w: Side, bd: Body, x: Operand, a0: Arena, a1: Arena, fs
 }
 
 /// How deep `take` looks into a type.
-const FUEL: usize = 64;
+const FUEL: usize = 512;
 
 /// The dump's environment gives a constant what that of every run gives it.
 proof fn lemma_const_same(m: MirCrate, fx: Fx, d: EEnv, bd: Body, k: ConstOperand, z: EV)

@@ -67,3 +67,44 @@ fn a_length_told_in_two_ways() {
     assert_eq!(x86::tv_case::decide(&mut a, &f, now), Some(0));
     assert_eq!(x86::tv_case::decide(&mut a, &f[1..].to_vec(), now), None);
 }
+
+/// The machine reduced an index once before MIR told that the count is 0: `h + n`, less `c` if it is not below it, was not below `c`.
+#[test]
+fn an_index_reduced_before_the_count_was_known() {
+    let mut a = Arena { ns: vec![Node::Var(10), Node::Var(28), Node::Var(29)] };
+    let zero = konst(&mut a, 0);
+    let (n, h, c) = (0, 1, 2);
+    let s = bin(&mut a, Op::Add, n, h, 8);
+    let b = bin(&mut a, Op::Lt, s, c, 8);
+    let mask = bin(&mut a, Op::Sub, zero, b, 8);
+    let part = bin(&mut a, Op::And, c, mask, 8);
+    let sel = bin(&mut a, Op::Xor, c, part, 8);
+    let i = bin(&mut a, Op::Sub, s, sel, 8);
+    let out = bin(&mut a, Op::Lt, i, c, 8);
+    let none = bin(&mut a, Op::Eq, n, zero, 8);
+    let below = bin(&mut a, Op::Lt, h, c, 8);
+    let less = bin(&mut a, Op::Sub, h, c, 8);
+    let fits = bin(&mut a, Op::Lt, less, c, 8);
+    let f = vec![Fact { t: none, v: 1 }, Fact { t: n, v: 0 }, Fact { t: below, v: 0 }, Fact { t: fits, v: 1 }];
+    assert_eq!(x86::tv_case::decide(&mut a, &f, out), Some(1));
+}
+
+/// The machine found the reduced index past the end, and MIR learns only then on which side of `c` the index was.
+#[test]
+fn an_older_fact_that_a_new_one_denies() {
+    let mut a = Arena { ns: vec![Node::Var(28), Node::Var(29)] };
+    let zero = konst(&mut a, 0);
+    let (h, c) = (0, 1);
+    let b = bin(&mut a, Op::Lt, h, c, 8);
+    let mask = bin(&mut a, Op::Sub, zero, b, 8);
+    let part = bin(&mut a, Op::And, c, mask, 8);
+    let sel = bin(&mut a, Op::Xor, c, part, 8);
+    let i = bin(&mut a, Op::Sub, h, sel, 8);
+    let out = bin(&mut a, Op::Lt, i, c, 8);
+    let b0 = bin(&mut a, Op::Eq, b, zero, 8);
+    let mut f = vec![Fact { t: out, v: 0 }];
+    assert!(x86::tv_case::never(&mut a, &f, b0, 0));
+    assert!(x86::tv_case::never(&mut a, &f, b, 1));
+    x86::tv_case::retold(&mut a, &mut f, b0, 0);
+    assert!(x86::ef_same::clash(&a, &f));
+}

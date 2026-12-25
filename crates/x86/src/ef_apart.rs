@@ -287,38 +287,70 @@ proof fn lemma_far(p: u64, r: u64, z: u64, h: u64, y: u64, i: u64, n: u8, at: u6
     }
 }
 
-/// The facts say that the two places share no byte.
-pub fn far(a: &Arena, fs: &Vec<Fact>, y: usize, n: u8, at: usize, k: u8) -> (r: bool)
-    requires a.wf(), a.has(y), a.has(at), facts_in(a.ns@, fs@),
-    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> none_shared(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int),
+/// What `gap_of` gives, each once.
+pub open spec fn gaps_ok(ns: Seq<Node>, fs: Seq<Fact>, gs: Seq<(usize, usize, u64)>) -> bool {
+    forall|i: int| 0 <= i < gs.len() ==> (#[trigger] gs[i]).0 < ns.len() && gs[i].1 < ns.len() && past(ns, fs, gs[i].0, gs[i].1, gs[i].2)
+}
+
+/// All that the facts say of two terms: a reading of a place through a long log asks for it at each write.
+pub fn gaps(a: &Arena, fs: &Vec<Fact>) -> (r: Vec<(usize, usize, u64)>)
+    requires a.wf(), facts_in(a.ns@, fs@),
+    ensures gaps_ok(a.ns@, fs@, r@),
+{
+    let mut r: Vec<(usize, usize, u64)> = Vec::new();
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant k <= fs@.len(), a.wf(), facts_in(a.ns@, fs@), gaps_ok(a.ns@, fs@, r@),
+        decreases fs@.len() - k,
+    {
+        if let Some(g) = gap_of(a, fs, k) {
+            let mut had = false;
+            let mut i: usize = 0;
+            while i < r.len() && !had
+                decreases r@.len() - i,
+            {
+                had = r[i].0 == g.0 && r[i].1 == g.1 && r[i].2 == g.2;
+                i += 1;
+            }
+            if !had { r.push(g); }
+        }
+        k += 1;
+    }
+    r
+}
+
+/// The facts say that the two places share no byte; `gs` are their gaps.
+fn far(a: &Arena, Ghost(fs): Ghost<Seq<Fact>>, gs: &Vec<(usize, usize, u64)>, y: usize, n: u8, at: usize, k: u8) -> (r: bool)
+    requires a.wf(), a.has(y), a.has(at), gaps_ok(a.ns@, fs, gs@),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> none_shared(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int),
 {
     let mut e: usize = 0;
-    while e < fs.len()
-        invariant e <= fs@.len(), a.wf(), a.has(y), a.has(at), facts_in(a.ns@, fs@),
-        decreases fs@.len() - e,
+    while e < gs.len()
+        invariant e <= gs@.len(), a.wf(), a.has(y), a.has(at), gaps_ok(a.ns@, fs, gs@),
+        decreases gs@.len() - e,
     {
-        if let Some((p, r, z)) = gap_of(a, fs, e) {
-            if let (Some(i), Some(j)) = (x_off(a, y, p), x_off(a, at, r)) {
-                if k as u64 <= z && j <= z - k as u64 {
-                    let mut g: usize = 0;
-                    while g < fs.len()
-                        invariant
-                            g <= fs@.len(), a.wf(), a.has(y), a.has(at), facts_in(a.ns@, fs@), past(a.ns@, fs@, p, r, z), k as u64 <= z && j <= z - k as u64,
-                            forall|q: Rho| #[trigger] val(a.ns@, q, y) == wrap(val(a.ns@, q, p) + i), forall|q: Rho| #[trigger] val(a.ns@, q, at) == wrap(val(a.ns@, q, r) + j),
-                        decreases fs@.len() - g,
-                    {
-                        if let Some((r2, p2, h)) = gap_of(a, fs, g) {
-                            if r2 == r && p2 == p && n as u64 <= h && i <= h - n as u64 {
-                                proof {
-                                    assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies none_shared(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int) by {
-                                        lemma_far(val(a.ns@, q, p), val(a.ns@, q, r), z, h, val(a.ns@, q, y), i, n, val(a.ns@, q, at), j, k);
-                                    }
-                                }
-                                return true;
+        let (p, r, z) = gs[e];
+        proof { assert(gs@[e as int].0 < a.ns@.len()); }
+        if let (Some(i), Some(j)) = (x_off(a, y, p), x_off(a, at, r)) {
+            if k as u64 <= z && j <= z - k as u64 {
+                let mut g: usize = 0;
+                while g < gs.len()
+                    invariant
+                        g <= gs@.len(), a.wf(), a.has(y), a.has(at), gaps_ok(a.ns@, fs, gs@), past(a.ns@, fs, p, r, z), k as u64 <= z && j <= z - k as u64,
+                        forall|q: Rho| #[trigger] val(a.ns@, q, y) == wrap(val(a.ns@, q, p) + i), forall|q: Rho| #[trigger] val(a.ns@, q, at) == wrap(val(a.ns@, q, r) + j),
+                    decreases gs@.len() - g,
+                {
+                    let (r2, p2, h) = gs[g];
+                    if r2 == r && p2 == p && n as u64 <= h && i <= h - n as u64 {
+                        proof {
+                            assert(past(a.ns@, fs, gs@[g as int].0, gs@[g as int].1, gs@[g as int].2));
+                            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) implies none_shared(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int) by {
+                                lemma_far(val(a.ns@, q, p), val(a.ns@, q, r), z, h, val(a.ns@, q, y), i, n, val(a.ns@, q, at), j, k);
                             }
                         }
-                        g += 1;
+                        return true;
                     }
+                    g += 1;
                 }
             }
         }
@@ -354,26 +386,19 @@ pub fn far_log(a: &Arena, fs: &Vec<Fact>, log: &Vec<Wr>, y: usize, n: u8) -> (o:
 {
     hide(lmem);
     hide(facts_ok);
-    let mut any = false;
-    let mut k: usize = 0;
-    while k < fs.len() && !any
-        invariant k <= fs@.len(), a.wf(), facts_in(a.ns@, fs@),
-        decreases fs@.len() - k + (if any { 0int } else { 1int }),
-    {
-        if gap_of(a, fs, k).is_some() { any = true; } else { k += 1; }
-    }
+    let gs = gaps(a, fs);
     let mut r: Vec<Wr> = Vec::new();
     let mut cut = false;
     let mut i: usize = 0;
     assert(log@.take(0) =~= r@);
     while i < log.len()
-        invariant i <= log@.len(), a.wf(), a.has(y), facts_in(a.ns@, fs@), log_in(a.ns@, log@), log_in(a.ns@, r@), like_far(a.ns@, fs@, log@.take(i as int), r@, y, n),
+        invariant i <= log@.len(), a.wf(), a.has(y), facts_in(a.ns@, fs@), gaps_ok(a.ns@, fs@, gs@), log_in(a.ns@, log@), log_in(a.ns@, r@), like_far(a.ns@, fs@, log@.take(i as int), r@, y, n),
         decreases log@.len() - i,
     {
         let w = log[i];
         let ghost (l0, r0) = (log@.take(i as int), r@);
         proof { assert(wr_in(a.ns@, log@[i as int])); assert(log@.take(i + 1) =~= l0.push(w)); }
-        if (any && far(a, fs, y, n, w.at, w.n)) || (x_off(a, w.at, y).is_none() && crate::tv_gap::apart(a, fs, y, n, w.at, w.n)) {
+        if far(a, Ghost(fs@), &gs, y, n, w.at, w.n) || (x_off(a, w.at, y).is_none() && crate::tv_gap::apart(a, fs, y, n, w.at, w.n)) {
             cut = true;
             proof {
                 assert forall|q: Rho, b: int| #[trigger] facts_ok(a.ns@, q, fs@) && 0 <= b < n implies lmem(a.ns@, q, log@.take(i + 1))[#[trigger] wrap(val(a.ns@, q, y) + b)] == lmem(a.ns@, q, r@)[wrap(val(a.ns@, q, y) + b)] by {
