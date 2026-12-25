@@ -21,6 +21,8 @@ use h3::uni::{kind_of_bytes, rfc_uni_stream};
 use h3::uni::UniKind;
 #[allow(unused_imports)]
 use h3::message::SpecResponse;
+#[cfg(verus_keep_ghost)]
+use h3::request::{rfc_request_stream, ReqError};
 #[allow(unused_imports)]
 use quic::codes::*;
 use quic::frame::SpecFrame;
@@ -143,6 +145,15 @@ pub open spec fn over_their_limit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     let t = h3_seen(h, l, a);
     owed_reply(h, cfg, a, id) matches Some(r) && exists|y: u64| #[trigger] t.uni.contains_key(y) && kind_of_bytes(t.uni[y]) is Control
         && !fits_peer(events_fs(rfc_uni_stream(t.uni[y], false, rfc_seen(t, y)).0, None), fields_size(resp_fields(r)))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
+//# Malformed requests or responses that are
+//# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
+/// The bytes read of request `id` end in a stream error, behind a head that is whole or not: the stream is reset (`owes_reset`).
+#[verifier::opaque]
+pub open spec fn stream_error(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_))
 }
 
 /// A GOAWAY we sent says that request `id`, or a later one HTTP/3 has read of, is not processed (RFC 9114 §5.2).

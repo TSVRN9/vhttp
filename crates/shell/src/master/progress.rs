@@ -959,15 +959,17 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         ) is Some && !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)),
         // everything received is used: by TLS, by HTTP/3, by loss detection
         Duty::Tls(lv, n) => live && tls_fed(a, lv) <= n < in_order_of(crypto_chunks(g, kind_at(lv))).len() && tls(h, cfg, l, a).2 is None,
-        // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5)
-        Duty::Read(id, n) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && h3_read(a, id).0 <= n < bytes_in(g, id).len(),
+        // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5; and once the end was read, what
+        // comes past it: §4.5 leaves it to the server to close for that)
+        Duty::Read(id, n) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && !h3_read(a, id).1 && h3_read(a, id).0 <= n
+            < bytes_in(g, id).len(),
         Duty::Fin(id) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && ended_at(g, id, h3_read(a, id).0)
             && !h3_read(a, id).1,
         Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
         Duty::Persist(to, i, j) => live && persistent_seen(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
-        // every request that is here has its response, unless RFC 9114 has the stream aborted
+        // every request that is here has its response, unless RFC 9114 has the stream aborted (`Duty::Reset`)
         Duty::Reply(id) => live && owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) && !answered(h, cfg, l, a, id)
-            && !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),
+            && !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !stream_error(h, a, id),
         //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
         //# Each side MUST initiate a single control stream at the beginning of
         //# the connection and send its SETTINGS frame as the first frame on this

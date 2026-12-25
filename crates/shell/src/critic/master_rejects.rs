@@ -342,7 +342,7 @@ pub proof fn lemma_sleeps_on_request_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         !reset_by(frames_in(h, a), id),
         !answered(h, cfg, l, a, id),
         !clogged(h, l, a),
-        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),
+        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !stream_error(h, a, id),
         !no_path(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),

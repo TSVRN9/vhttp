@@ -61,7 +61,7 @@ proof fn lemma_reply_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
         owed_reply(h, cfg, a, id) is Some,
         !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
-        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),
+        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !stream_error(h, a, id),
     ensures
         debt(h, cfg, l, a, until, Duty::Reply(id)),
 {
@@ -74,7 +74,7 @@ proof fn lemma_reply_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id:
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
         owed_reply(h, cfg, a, id) is Some,
         !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
-        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),
+        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !stream_error(h, a, id),
     ensures
         able(h, cfg, l, a, Duty::Reply(id)),
 {
@@ -87,7 +87,7 @@ pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
         owed_reply(h, cfg, a, id) is Some,
         !stream_stopped(h, a, id) && !reset_by(frames_in(h, a), id) && !answered(h, cfg, l, a, id) && !clogged(h, l, a),
-        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id),
+        !over_their_limit(h, cfg, l, a, id) && !turned_away(h, l, a, id) && !stream_error(h, a, id),
     ensures
         owing(h, cfg, l, a, until, Duty::Reply(id)),
 {
