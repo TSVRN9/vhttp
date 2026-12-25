@@ -48,12 +48,34 @@ A cap too low is raised by a message to M7, who keeps `TURN_MEM`.
 | `accept`, 1,200 bytes | 283,531 | over 100 MB (the constants of the whole call) |
 | `transmit`, one datagram | 14,239 | 49,152 |
 | 60,000 PING frames | 98 a byte | 5,633 a byte |
-| 8,000 CRYPTO frames of one byte, apart | 392 a byte | the same |
+| 8,000 CRYPTO frames of one byte, apart | 392 a byte; 113 since the trees keep their boxes | the same |
 
 - **No clause is quadratic.** `remove_hp` and `unprotect_kp` cut a long header's packet to its own end first, and a short header's
   packet is the datagram's last. `gather_b` asks for the merged runs and one slot more.
 - **They need byteq's trees to keep their boxes, and they do now.** `split_b`, `join_b`, `pop_min_b`, `insert_b` and the rotations took a
   node out of its box and made a new box, for every node on the path. An ACK range is two bytes and does two splits, a pop and two joins
   on nodes of 104 bytes, so by its bound of 2,178 units a datagram of ranges could ask for about 7 GB. In `byteq::avl` an insert or a
-  join now ensures `asked <= old + node_bytes::<V>()`, and a split, a pop, a lookup or a free ensures `asked <= old`. The table's
+  join now ensures `asked <= old + node_bytes::<V>()`, and a split, a pop, a lookup or a free ensures `asked <= old`. The other
   measurements are from before.
+
+## How to ask for memory (`byteq::room`, for M1 to M7)
+
+| You want | Write | It ensures (exactly) |
+|---|---|---|
+| room for `n` entries | `vec_b::<T, _>(n, Tracked(bud))`, a `CapVec` | `asked + n * slot_bytes::<T>()`, `n + 1` units |
+| a list that grows | `vec_b` at its largest length, then `CapVec::push` | the push asks for nothing, and requires room |
+| a copy of `s` | `copy_b(s, Tracked(bud))`, a `Vec<u8>` | `asked + s.len()`, `2 * s.len() + 1` units |
+| `x` in a box | `box_b(x, Tracked(bud))` | `asked + size_of::<T>()`, one unit |
+
+There is no `push_b` on a bare `Vec`: vstd says nothing of a `Vec`'s capacity, so its proof would need a new premise on how std grows one.
+Nothing shipped calls `room` yet; the briefs that prove a crate's clause do.
+
+## The list of the other places
+
+`crates/textgate` (`asks.rs`, verified) writes an `ask FILE TOKEN` line into tools/textgate-pins.txt for each place in a shipped crate's
+src/, outside byteq, that asks the allocator some other way, and allows `MAX_ASKS` of them.
+
+- **When you take places out**: lower `MAX_ASKS` to the new number in the same commit, and `scripts/textgate.sh --pins`.
+- **When two branches meet**: take either side of the pins, run `--pins`, and set `MAX_ASKS` to `grep -c '^ask ' tools/textgate-pins.txt`.
+  Above both sides' numbers less what each took out, the merge brought a new place: look at it.
+- A line that is no allocation (ghost code, a push on a `CapVec` that shares its name with a bare `Vec` of the file) goes when the name does.
