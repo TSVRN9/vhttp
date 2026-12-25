@@ -212,6 +212,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 
 82. **Do not reveal an opaque bundle beside a big `match`.** `critic::debt::lemma_due_*` took `free` (opaque, four conjuncts), revealed it and unfolded `debt`: 8M to 11M each. With the conjuncts themselves as `requires` and an empty body: under 1M.
     The caller opens the bundle once, with the `match` hidden.
+83. **Glue without its context.** When: a caller only collects conjuncts that lemmas give it, and its own `requires` is a big bundle (`sat::lemma_sat_open_released`, 7.5M on one seed). Hiding each conjunct still cost 6.4M. Move: a lemma over
+    the two states alone that takes the conjuncts and gives the whole (`lemma_release_is`): the caller fell to 0.3M. To find the dear conjunct, prove each in a lemma of its own once and read dev.sh.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
