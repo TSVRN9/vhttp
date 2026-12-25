@@ -163,12 +163,12 @@ fn see_fr(a: &mut Arena, y: &Sp, f: &SFr) -> (r: Option<SFr>)
     while i < f.locs.len()
         invariant
             ext(a0, *a), a0.ns@.len() <= a.ns@.len(), a0.has(y.x), fr_in(a0.ns@, *f), i <= f.locs@.len(), locs@.len() == i,
-            forall|j: int| 0 <= j < i ==> lk_to(*y, f.locs@[j], #[trigger] locs@[j]) && (locs@[j] matches LK::Pub(t, _) ==> t < a.ns@.len()),
+            forall|j: int| 0 <= j < i ==> lk_to(*y, f.locs@[j], #[trigger] locs@[j]) && (locs@[j] matches LK::Pub(t, _, _) ==> t < a.ns@.len()),
         decreases f.locs.len() - i,
     {
         let k = f.locs[i];
-        assert(f.locs@[i as int] matches LK::Pub(t, _) ==> t < a0.ns@.len());
-        let k2 = match k { LK::Priv(j) => if j == y.o { LK::Pub(y.x, y.n) } else { LK::Priv(less_x(j, y.o)) }, k => k };
+        assert(f.locs@[i as int] matches LK::Pub(t, _, _) ==> t < a0.ns@.len());
+        let k2 = match k { LK::Priv(j) => if j == y.o { LK::Pub(y.x, y.n, true) } else { LK::Priv(less_x(j, y.o)) }, k => k };
         locs.push(k2);
         i += 1;
     }
@@ -347,16 +347,16 @@ pub fn alone(a: &Arena, fs: &Vec<Fact>, y: &Sp, stk: u64, st: &SSt) -> (r: bool)
     let mut i: usize = 0;
     while i < st.frs.len()
         invariant
-            y.n <= y.pos, a.wf(), facts_in(a.ns@, fs@), y.fs@ == fs@, i <= st.frs@.len(), forall|h: int, k: int| 0 <= h < i && 0 <= k < st.frs@[h].locs@.len() ==> ((#[trigger] st.frs@[h].locs@[k]) matches LK::Pub(t, m) ==> beside(a.ns@, *y, stk, t, m)),
+            y.n <= y.pos, a.wf(), facts_in(a.ns@, fs@), y.fs@ == fs@, i <= st.frs@.len(), forall|h: int, k: int| 0 <= h < i && 0 <= k < st.frs@[h].locs@.len() ==> ((#[trigger] st.frs@[h].locs@[k]) matches LK::Pub(t, m, _) ==> beside(a.ns@, *y, stk, t, m)),
         decreases st.frs.len() - i,
     {
         let f = &st.frs[i];
         let mut k: usize = 0;
         while k < f.locs.len()
-            invariant y.n <= y.pos, a.wf(), facts_in(a.ns@, fs@), y.fs@ == fs@, k <= f.locs@.len(), forall|h: int| 0 <= h < k ==> ((#[trigger] f.locs@[h]) matches LK::Pub(t, m) ==> beside(a.ns@, *y, stk, t, m)),
+            invariant y.n <= y.pos, a.wf(), facts_in(a.ns@, fs@), y.fs@ == fs@, k <= f.locs@.len(), forall|h: int| 0 <= h < k ==> ((#[trigger] f.locs@[h]) matches LK::Pub(t, m, _) ==> beside(a.ns@, *y, stk, t, m)),
             decreases f.locs.len() - k,
         {
-            if let LK::Pub(t, m) = f.locs[k] {
+            if let LK::Pub(t, m, _) = f.locs[k] {
                 let near = match down_x(a, t) { Some(c) => m as u64 <= c && c <= stk && (c - m as u64 >= y.pos || c <= y.pos - y.n as u64), None => false };
                 if !near && !clear_x(a, fs, stk, t, m) { return false; }
             }
@@ -531,8 +531,8 @@ proof fn lemma_place_ext(a: Arena, b: Arena, u: Fun, y: Sp, st: SSt)
 {
     reveal(place_ok);
     lemma_ext(a, b);
-    assert forall|i: int, k: int| 0 <= i < st.frs@.len() && 0 <= k < st.frs@[i].locs@.len() implies ((#[trigger] st.frs@[i].locs@[k]) matches LK::Pub(t, m) ==> beside(b.ns@, y, u.g.stk, t, m)) by {
-        if let LK::Pub(t, m) = st.frs@[i].locs@[k] { assert(fr_in(a.ns@, st.frs@[i])); assert(a.has(t)); lemma_beside_ext(a, b, y, u.g.stk, t, m); }
+    assert forall|i: int, k: int| 0 <= i < st.frs@.len() && 0 <= k < st.frs@[i].locs@.len() implies ((#[trigger] st.frs@[i].locs@[k]) matches LK::Pub(t, m, _) ==> beside(b.ns@, y, u.g.stk, t, m)) by {
+        if let LK::Pub(t, m, _) = st.frs@[i].locs@[k] { assert(fr_in(a.ns@, st.frs@[i])); assert(a.has(t)); lemma_beside_ext(a, b, y, u.g.stk, t, m); }
     }
     assert forall|q: Rho| q.vars.len() > V_RSP implies #[trigger] val(b.ns@, q, y.x) == wrap(q.vars[V_RSP as int] - y.pos) by { assert(val(a.ns@, q, y.x) == val(b.ns@, q, y.x)); }
 }

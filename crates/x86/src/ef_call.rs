@@ -1125,6 +1125,7 @@ proof fn lemma_calm_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st
     ensures calm(b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@)),
 {
     let (b2, v2, a) = (b_in(t, x, ns, m, st, b, v, p), v_next(v, x.ps2@), act_of(x, ns, st, b, v));
+    crate::ef_seg::lemma_lows_same(b2.low, v.mem, v.mem);
     let o = st.mark.1 as int;
     assert forall|i: int| 0 <= i < v2.ob.len() implies #[trigger] v2.ob[i] >= b2.since && v.ob.contains(v2.ob[i]) by { assert(v2.ob[i] == v.ob[x.ps2@[i] as int] && x.ps2@[i] >= o); }
     lemma_owned(v, v2);

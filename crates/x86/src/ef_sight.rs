@@ -84,7 +84,7 @@ pub open spec fn ck_to(ns: Seq<Node>, y: Sp, c: Ck, c2: Ck) -> bool {
 
 pub open spec fn cks_to(ns: Seq<Node>, y: Sp, cs: Seq<Ck>, cs2: Seq<Ck>) -> bool { cs2.len() == cs.len() && forall|i: int| 0 <= i < cs.len() ==> ck_to(ns, y, cs[i], #[trigger] cs2[i]) }
 
-pub open spec fn lk_to(y: Sp, k: LK, k2: LK) -> bool { match k { LK::Priv(j) => if j == y.o { k2 == LK::Pub(y.x, y.n) } else { k2 == LK::Priv(less(j, y.o)) }, LK::Pub(..) => k2 == k } }
+pub open spec fn lk_to(y: Sp, k: LK, k2: LK) -> bool { match k { LK::Priv(j) => if j == y.o { k2 == LK::Pub(y.x, y.n, true) } else { k2 == LK::Priv(less(j, y.o)) }, LK::Pub(..) => k2 == k } }
 
 pub open spec fn dest_to(ns: Seq<Node>, y: Sp, d: Option<SPl>, d2: Option<SPl>) -> bool {
     match (d, d2) {
@@ -130,7 +130,7 @@ pub open spec fn beside(ns: Seq<Node>, y: Sp, stk: u64, t: usize, m: usize) -> b
 
 /// Every local that others may reach lies beside the object's place.
 pub open spec fn pubs_off(ns: Seq<Node>, y: Sp, stk: u64, st: SSt) -> bool {
-    forall|i: int, k: int| 0 <= i < st.frs@.len() && 0 <= k < st.frs@[i].locs@.len() ==> ((#[trigger] st.frs@[i].locs@[k]) matches LK::Pub(t, m) ==> beside(ns, y, stk, t, m))
+    forall|i: int, k: int| 0 <= i < st.frs@.len() && 0 <= k < st.frs@[i].locs@.len() ==> ((#[trigger] st.frs@[i].locs@[k]) matches LK::Pub(t, m, _) ==> beside(ns, y, stk, t, m))
 }
 
 /// The place is in a hole of the frame, right for the object's alignment, and no other local has a byte there.
@@ -236,7 +236,7 @@ pub proof fn lemma_local_off(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: S
     assert(sf.locs@.len() == ef.locs.len() && loc_ok(v, ns, b.q, sf.locs@[k], ef.locs[k])) by { reveal(fr_ok); }
     match sf.locs@[k] {
         LK::Priv(o) => { assert(private(v.mem, v.l, v.ob[o as int])) by { reveal(obs_ok); } },
-        LK::Pub(u, m) => {
+        LK::Pub(u, m, _) => {
             assert(beside(ns, y, t.funs[f as int].g.stk, u, m));
             let g = t.funs[f as int].g.stk;
             if clear(ns, y.fs@, g, u, m) {
@@ -585,6 +585,33 @@ proof fn lemma_shown_see(ns: Seq<Node>, y: Sp, q: Rho, v: Vw, cs: Seq<Ck>, cs2: 
     }
 }
 
+/// One number told.
+proof fn lemma_told_one(ns: Seq<Node>, y: Sp, q: Rho, v: Vw, st: SSt, cs2: Seq<Ck>, pl2: Seq<u64>, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u64, u8>, x: PV)
+    requires
+        told(v, nu, mm), told_own(v, nu, ns, q, st.obs@), y.o < st.obs@.len() && st.obs@.len() == v.ob.len() && st.obs@[y.o as int].live, cks_to(ns, y, st.obs@[y.o as int].cs@, cs2),
+        cks_ok(v, ns, q, st.obs@[y.o as int].cs@, v.mem.objs[v.ob[y.o as int] as int].bytes), pls(ns, y, q, spots_of(q, st.obs@), pl2), holds(ns, q, cs2, mem_rd(mm, val(ns, q, y.x) as int), 0),
+        nu.contains_key((v.mem, x)),
+    ensures ({
+        let v2 = Vw { l: see(v.l, v.ob[y.o as int], val(ns, q, y.x) as nat), ob: v.ob.remove(y.o as int), ..v };
+        target(v.mem, x, 0) matches Some((id, d)) && shows_at(v2, id, d, nu[(v.mem, x)], mm)
+    }),
+{
+    hide(holds);
+    hide(cks_ok);
+    hide(tells);
+    hide(cks_to);
+    hide(shown);
+    hide(pls);
+    let (k, pl, o) = (v.ob[y.o as int], spots_of(q, st.obs@), st.obs@[y.o as int]);
+    let (id, d) = target(v.mem, x, 0)->Some_0;
+    let h = nu[(v.mem, x)];
+    assert(shows_at(v, id, d, h, mm));
+    if id == k {
+        assert(tells(ns, q, o.cs@, mask(v.mem.objs[id as int].bytes, h, d, pl), 0)) by { reveal(told_own); assert(v.ob[y.o as int] == id); }
+        lemma_shown_see(ns, y, q, v, o.cs@, cs2, v.mem.objs[id as int], d, h, pl, pl2, mm);
+    }
+}
+
 /// The numbers told are the machine's.
 proof fn lemma_told_see(ns: Seq<Node>, y: Sp, q: Rho, v: Vw, st: SSt, cs2: Seq<Ck>, pl2: Seq<u64>, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u64, u8>)
     requires
@@ -601,14 +628,7 @@ proof fn lemma_told_see(ns: Seq<Node>, y: Sp, q: Rho, v: Vw, st: SSt, cs2: Seq<C
     let (k, pl, o) = (v.ob[y.o as int], spots_of(q, st.obs@), st.obs@[y.o as int]);
     let v2 = Vw { l: see(v.l, k, val(ns, q, y.x) as nat), ob: v.ob.remove(y.o as int), ..v };
     assert forall|x: PV| #[trigger] nu.contains_key((v2.mem, x)) implies (target(v2.mem, x, 0) matches Some((id, d)) && shows_at(v2, id, d, nu[(v2.mem, x)], mm)) by {
-        assert(nu.contains_key((v.mem, x)));
-        let (id, d) = target(v.mem, x, 0)->Some_0;
-        let h = nu[(v.mem, x)];
-        assert(shows_at(v, id, d, h, mm));
-        if id == k {
-            assert(tells(ns, q, o.cs@, mask(v.mem.objs[id as int].bytes, h, d, pl), 0)) by { reveal(told_own); assert(v.ob[y.o as int] == id); }
-            lemma_shown_see(ns, y, q, v, o.cs@, cs2, v.mem.objs[id as int], d, h, pl, pl2, mm);
-        }
+        lemma_told_one(ns, y, q, v, st, cs2, pl2, nu, mm, x);
     }
 }
 
@@ -641,7 +661,7 @@ proof fn lemma_own_see(ns: Seq<Node>, y: Sp, q: Rho, v: Vw, v2: Vw, st: SSt, st2
 // ---- the rest ----
 
 proof fn lemma_fr_see(ns: Seq<Node>, y: Sp, q: Rho, v: Vw, v2: Vw, a: SFr, a2: SFr, f: EFr)
-    requires put_at(ns, y, q, v, v2), fr_ok(v, ns, q, a, f), fr_to(ns, y, a, a2), v.mem.objs[v.ob[y.o as int] as int].kind is Stack, v.mem.objs[v.ob[y.o as int] as int].size == y.n,
+    requires put_at(ns, y, q, v, v2), fr_ok(v, ns, q, a, f), fr_to(ns, y, a, a2), v.mem.objs[v.ob[y.o as int] as int].live, v.mem.objs[v.ob[y.o as int] as int].kind is Stack, v.mem.objs[v.ob[y.o as int] as int].size == y.n,
     ensures fr_ok(v2, ns, q, a2, f),
 {
     hide(ptr_rep);
@@ -691,6 +711,27 @@ proof fn lemma_mark_see(ns: Seq<Node>, y: Sp, v: Vw, v2: Vw, st: SSt, st2: SSt, 
     }
 }
 
+/// The new object seen is one that the piece may show.
+proof fn lemma_calm_aside(ns: Seq<Node>, y: Sp, b: Bk, v: Vw)
+    requires calm(b, v), y.o < v.ob.len(), put_at(ns, y, b.q, v, vw_see(ns, y, b, v)), v.mem.objs[v.ob[y.o as int] as int].wr,
+    ensures calm(b, vw_see(ns, y, b, v)),
+{
+    let (v2, k) = (vw_see(ns, y, b, v), v.ob[y.o as int]);
+    assert forall|j: nat| j < b.mem0.objs.len() implies same_place(#[trigger] b.mem0.objs[j as int], (b.l0.at)(j), v2.mem.objs[j as int], (v2.l.at)(j)) by {
+        assert(same_place(b.mem0.objs[j as int], (b.l0.at)(j), v.mem.objs[j as int], (v.l.at)(j)));
+    }
+    assert forall|j: nat| #[trigger] b.rest.contains(j) implies j < b.mem0.objs.len() && v2.mem.objs[j as int] == b.mem0.objs[j as int] && private(v2.mem, v2.l, j) && !v2.ob.contains(j) by {
+        assert(!v.ob.contains(j) && v.ob.contains(k));
+        if v2.ob.contains(j) { let i = choose|i: int| 0 <= i < v2.ob.len() && v2.ob[i] == j; assert(v.ob[up(i, y.o as int)] == j); }
+    }
+    assert forall|i: int| 0 <= i < v2.ob.len() implies #[trigger] v2.ob[i] >= b.since by { assert(v2.ob[i] == v.ob[up(i, y.o as int)]); }
+    assert(owned(v2)) by {
+        assert forall|i: int| 0 <= i < v2.ob.len() implies (#[trigger] v2.ob[i]) < v2.mem.objs.len() && v2.mem.objs[v2.ob[i] as int].kind is Stack by { crate::ef_place::lemma_owned_in(v, up(i, y.o as int)); }
+        crate::ef_place::lemma_owned(v, v2);
+    }
+    assert forall|j: nat| #[trigger] seen(v2.mem, v2.l, j) implies (j >= b.since && v2.mem.objs[j as int].wr) || seen(b.mem0, b.l0, j) by { if j != k { assert(seen(v.mem, v.l, j)); } }
+}
+
 /// What stays of the rest.
 proof fn lemma_calm_see(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>, st: SSt, st2: SSt, b: Bk, v: Vw, p: Pt)
     requires
@@ -705,21 +746,7 @@ proof fn lemma_calm_see(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck
     let (v2, k, a) = (vw_see(ns, y, b, v), v.ob[y.o as int], val(ns, b.q, y.x));
     lemma_aside(t, we, f, ns, y, cs, st, st2, b, v, p);
     assert(p.c.mem == v.mem) by { reveal(st_ok); }
-    assert(calm(b, v2)) by {
-        assert forall|j: nat| j < b.mem0.objs.len() implies same_place(#[trigger] b.mem0.objs[j as int], (b.l0.at)(j), v2.mem.objs[j as int], (v2.l.at)(j)) by {
-            assert(same_place(b.mem0.objs[j as int], (b.l0.at)(j), v.mem.objs[j as int], (v.l.at)(j)));
-        }
-        assert forall|j: nat| #[trigger] b.rest.contains(j) implies j < b.mem0.objs.len() && v2.mem.objs[j as int] == b.mem0.objs[j as int] && private(v2.mem, v2.l, j) && !v2.ob.contains(j) by {
-            assert(!v.ob.contains(j) && v.ob.contains(k));
-            if v2.ob.contains(j) { let i = choose|i: int| 0 <= i < v2.ob.len() && v2.ob[i] == j; assert(v.ob[up(i, y.o as int)] == j); }
-        }
-        assert forall|i: int| 0 <= i < v2.ob.len() implies #[trigger] v2.ob[i] >= b.since by { assert(v2.ob[i] == v.ob[up(i, y.o as int)]); }
-        assert(owned(v2)) by {
-            assert forall|i: int| 0 <= i < v2.ob.len() implies (#[trigger] v2.ob[i]) < v2.mem.objs.len() && v2.mem.objs[v2.ob[i] as int].kind is Stack by { crate::ef_place::lemma_owned_in(v, up(i, y.o as int)); }
-            crate::ef_place::lemma_owned(v, v2);
-        }
-        assert forall|j: nat| #[trigger] seen(v2.mem, v2.l, j) implies (j >= b.since && v2.mem.objs[j as int].wr) || seen(b.mem0, b.l0, j) by { if j != k { assert(seen(v.mem, v.l, j)); } }
-    }
+    lemma_calm_aside(ns, y, b, v);
     assert(reach(b, v2)) by {
         assert forall|j: nat, x: u64| #[trigger] on_obj(v2.mem, v2.l, j, x) implies b.q.may.contains((x, false)) && b.q.lv.contains(x) && (v2.mem.objs[j as int].wr ==> b.q.may.contains((x, true))) && (b.lent.contains(x) ==> j >= b.since && b.sees) by {
             if j != k { assert(on_obj(v.mem, v.l, j, x)); } else { assert(b.s0.mem.dom().contains(x)); }
@@ -738,7 +765,7 @@ proof fn lemma_put_at(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>,
     requires sight(t, we, f, ns, y, cs, st, st2, b, v, p),
     ensures
         y.o < v.ob.len() && v.ob.len() == st.obs@.len() && st.obs@[y.o as int].live && put_at(ns, y, b.q, v, vw_see(ns, y, b, v)), v.mem.objs[v.ob[y.o as int] as int].kind is Stack, hale(v.mem.objs[v.ob[y.o as int] as int]),
-        v.mem.objs[v.ob[y.o as int] as int].size == y.n,
+        v.mem.objs[v.ob[y.o as int] as int].size == y.n, v.mem.objs[v.ob[y.o as int] as int].live,
 {
     hide(mem_rep);
     hide(fr_ok);
@@ -760,7 +787,7 @@ proof fn lemma_put_at(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>,
 proof fn lemma_st_see(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>, st: SSt, st2: SSt, b: Bk, v: Vw, p: Pt)
     requires
         sight(t, we, f, ns, y, cs, st, st2, b, v, p), v.ob.len() == st.obs@.len(), y.o < v.ob.len(), put_at(ns, y, b.q, v, vw_see(ns, y, b, v)), v.mem.objs[v.ob[y.o as int] as int].kind is Stack,
-        v.mem.objs[v.ob[y.o as int] as int].size == y.n, mem_rep(v.kn, v.mem, vw_see(ns, y, b, v).l, vs(ns, b, v, st2)),
+        v.mem.objs[v.ob[y.o as int] as int].size == y.n, v.mem.objs[v.ob[y.o as int] as int].live, mem_rep(v.kn, v.mem, vw_see(ns, y, b, v).l, vs(ns, b, v, st2)),
     ensures st_ok(cx_of(b, vw_see(ns, y, b, v)), ns, b.q, st2, p.c),
 {
     hide(mem_rep);

@@ -178,7 +178,7 @@ fn acts(cs: &Arena, c: &Vec<SFr>, a: &mut Arena, k: &Vec<SFr>, lo: usize, t: &mu
         {
             let ghost a1 = *a;
             match (x.locs[j], y.locs[j]) {
-                (LK::Pub(u, _), LK::Pub(v, _)) => if v < a.ns.len() { term(cs, u, a, v, t, 16); proof { lemma_ext_trans(a0, a1, *a); } },
+                (LK::Pub(u, _, _), LK::Pub(v, _, _)) => if v < a.ns.len() { term(cs, u, a, v, t, 16); proof { lemma_ext_trans(a0, a1, *a); } },
                 (LK::Priv(u), LK::Priv(v)) => obj(u, v, t, Ghost(a.ns@)),
                 _ => {},
             }

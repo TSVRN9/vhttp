@@ -32,7 +32,7 @@ verus! {
 
 /// Where a local is: in private object `Priv`, or at the machine address `Pub` (a term).
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum LK { Priv(usize), Pub(usize, usize) }
+pub enum LK { Priv(usize), Pub(usize, usize, bool) }
 
 /// A private object: its bytes, and whether it lives. `pos`: it may get a place in the machine that many bytes below the return address (`ef_see`), 0: it gets none; MIR's address
 /// is chosen for that when it is made (`lies`).
@@ -108,7 +108,7 @@ pub open spec fn pk_in(ns: Seq<Node>, k: PK) -> bool { match k { PK::Word(t) => 
 pub open spec fn pl_in(ns: Seq<Node>, p: SPl) -> bool { pk_in(ns, p.p) && (p.meta matches Some(d) ==> pk_in(ns, d)) }
 
 pub open spec fn fr_in(ns: Seq<Node>, f: SFr) -> bool {
-    (forall|i: int| 0 <= i < f.locs@.len() ==> ((#[trigger] f.locs@[i]) matches LK::Pub(t, _) ==> t < ns.len())) && (f.dest matches Some(p) ==> pl_in(ns, p))
+    (forall|i: int| 0 <= i < f.locs@.len() ==> ((#[trigger] f.locs@[i]) matches LK::Pub(t, _, _) ==> t < ns.len())) && (f.dest matches Some(p) ==> pl_in(ns, p))
 }
 
 /// Every term is in the arena.
@@ -134,7 +134,7 @@ pub open spec fn to_in(ns: Seq<Node>, a: Option<SPl>) -> bool { a matches Some(d
 pub open spec fn loc_ok(v: Vw, ns: Seq<Node>, q: Rho, k: LK, id: nat) -> bool {
     id < v.mem.objs.len() && match k {
         LK::Priv(ob) => ob < v.ob.len() && v.ob[ob as int] == id,
-        LK::Pub(t, n) => v.mem.objs[id as int].kind is Stack && val(ns, q, t) > 0 && (v.mem.objs[id as int].live ==> v.mem.objs[id as int].size <= n && (v.l.at)(id) == Some(val(ns, q, t) as nat)),
+        LK::Pub(t, n, h) => v.mem.objs[id as int].kind is Stack && val(ns, q, t) > 0 && (h ==> v.mem.objs[id as int].live && v.mem.objs[id as int].size == n) && (v.mem.objs[id as int].live ==> v.mem.objs[id as int].size <= n && (v.l.at)(id) == Some(val(ns, q, t) as nat)),
     }
 }
 
@@ -209,14 +209,14 @@ pub fn local(a: &mut Arena, st: &SSt, f: usize, b: &Body, n: usize) -> (r: Optio
     let k = ls[n];
     let z = konst(a, 0);
     proof { lemma_ext(a0, *a); }
-    let p = match k { LK::Priv(ob) => PK::Own { ob, off: z }, LK::Pub(t, _) => PK::Word(t) };
+    let p = match k { LK::Priv(ob) => PK::Own { ob, off: z }, LK::Pub(t, _, _) => PK::Word(t) };
     let r = SPl { p, meta: None, ty: b.locals[n].ty, var: None };
     proof {
         assert forall|v: Vw, q: Rho, fr: EFr| #[trigger] fr_ok(v, a0.ns@, q, st.frs@[f as int], fr) && crate::ef_place::seats(v.kn, v.mem, v.l) implies (loc_pl(*b, v.mem, fr, n as nat) matches Ok(pl) && pl_ok(v, a.ns@, q, r, pl)) by {
             assert(loc_ok(v, a0.ns@, q, k, fr.locs[n as int]));
             reveal(crate::ef_place::seats);
             assert(v.mem.objs[fr.locs[n as int] as int].live && k is Pub ==> crate::eff_abi::seen(v.mem, v.l, fr.locs[n as int]));
-            if let LK::Pub(t, _) = k { vstd::arithmetic::div_mod::lemma_small_mod(val(a0.ns@, q, t) as nat, 0x1_0000_0000_0000_0000); }
+            if let LK::Pub(t, _, _) = k { vstd::arithmetic::div_mod::lemma_small_mod(val(a0.ns@, q, t) as nat, 0x1_0000_0000_0000_0000); }
         }
     }
     Some(r)

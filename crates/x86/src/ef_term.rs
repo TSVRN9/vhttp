@@ -77,9 +77,58 @@ pub proof fn lemma_pl_kept(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: SPl, p: Pl)
     hide(ptr_rep);
 }
 
+/// The locals that are known to live still do.
+#[verifier::opaque]
+pub open spec fn lasts(a: SFr, f: EFr, m2: Mem) -> bool { forall|i: int| 0 <= i < f.locs.len() && (#[trigger] a.locs@[i] matches LK::Pub(_, _, h) && h) ==> m2.objs[f.locs[i] as int].live }
+
+pub proof fn lemma_lasts(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr, m2: Mem)
+    requires fr_ok(v, ns, q, a, f), forall|i: int| 0 <= i < f.locs.len() && v.mem.objs[#[trigger] f.locs[i] as int].live ==> m2.objs[f.locs[i] as int].live,
+    ensures lasts(a, f, m2),
+{
+    hide(pl_ok);
+    reveal(lasts);
+    assert forall|i: int| 0 <= i < f.locs.len() && (#[trigger] a.locs@[i] matches LK::Pub(_, _, h) && h) implies m2.objs[f.locs[i] as int].live by { assert(loc_ok(v, ns, q, a.locs@[i], f.locs[i])); }
+}
+
+/// The frames of a stack where only locals of the last activation die: those before it.
+proof fn lemma_lasts_low(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, stk: Seq<EFr>, i: int, m2: Mem)
+    requires
+        crate::ef_frame::once(locs_of(stk)), 0 <= i < stk.len() - 1, fr_ok(v, ns, q, a, stk[i]),
+        forall|k: nat| k < v.mem.objs.len() && v.mem.objs[k as int].live && !stk.last().locs.contains(k) ==> (#[trigger] m2.objs[k as int]).live,
+    ensures lasts(a, stk[i], m2),
+{
+    hide(pl_ok);
+    let f = stk[i];
+    assert forall|n: int| 0 <= n < f.locs.len() && v.mem.objs[#[trigger] f.locs[n] as int].live implies m2.objs[f.locs[n] as int].live by {
+        assert(loc_ok(v, ns, q, a.locs@[n], f.locs[n]));
+        if stk.last().locs.contains(f.locs[n]) {
+            let k = choose|k: int| 0 <= k < stk.last().locs.len() && stk.last().locs[k] == f.locs[n];
+            crate::ef_frame::lemma_locals_two(stk, i, n, stk.len() - 1, k);
+        }
+    }
+    lemma_lasts(v, ns, q, a, f, m2);
+}
+
+/// Of the last one, all but the one that dies.
+proof fn lemma_lasts_top(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, stk: Seq<EFr>, n: int, m2: Mem)
+    requires
+        crate::ef_frame::once(locs_of(stk)), stk.len() > 0, fr_ok(v, ns, q, a, stk.last()), 0 <= n < stk.last().locs.len(), a.locs@[n] matches LK::Pub(_, _, h) ==> !h,
+        forall|k: nat| k < v.mem.objs.len() && v.mem.objs[k as int].live && k != stk.last().locs[n] ==> (#[trigger] m2.objs[k as int]).live,
+    ensures lasts(a, stk.last(), m2),
+{
+    hide(pl_ok);
+    reveal(lasts);
+    let f = stk.last();
+    assert forall|i: int| 0 <= i < f.locs.len() && (#[trigger] a.locs@[i] matches LK::Pub(_, _, h) && h) implies m2.objs[f.locs[i] as int].live by {
+        assert(loc_ok(v, ns, q, a.locs@[i], f.locs[i]));
+        let z = stk.len() - 1;
+        if i < n { crate::ef_frame::lemma_locals_two(stk, z, i, z, n); } else { assert(i != n); crate::ef_frame::lemma_locals_two(stk, z, n, z, i); }
+    }
+}
+
 /// And activations.
 pub proof fn lemma_fr_kept(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr)
-    requires kept(v, v2), fr_ok(v, ns, q, a, f),
+    requires kept(v, v2), fr_ok(v, ns, q, a, f), lasts(a, f, v2.mem),
     ensures fr_ok(v2, ns, q, a, f),
 {
     hide(ptr_rep);
@@ -88,17 +137,27 @@ pub proof fn lemma_fr_kept(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr)
     assert forall|i: int| 0 <= i < f.locs.len() implies loc_ok(v2, ns, q, #[trigger] a.locs@[i], f.locs[i]) by {
         assert(loc_ok(v, ns, q, a.locs@[i], f.locs[i]));
         assert(v2.mem.objs[f.locs[i] as int].live ==> v.mem.objs[f.locs[i] as int].live);
+        reveal(lasts);
     }
+}
+
+pub proof fn lemma_live_all(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr)
+    requires fr_ok(v, ns, q, a, f), forall|k: nat| k < v.mem.objs.len() && v.mem.objs[k as int].live ==> (#[trigger] v2.mem.objs[k as int]).live,
+    ensures lasts(a, f, v2.mem),
+{
+    hide(pl_ok);
+    assert forall|i: int| 0 <= i < f.locs.len() && v.mem.objs[#[trigger] f.locs[i] as int].live implies v2.mem.objs[f.locs[i] as int].live by { assert(loc_ok(v, ns, q, a.locs@[i], f.locs[i])); }
+    lemma_lasts(v, ns, q, a, f, v2.mem);
 }
 
 /// And all of them.
 pub proof fn lemma_frs_kept(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: Seq<SFr>, f: Seq<EFr>, w: int)
-    requires kept(v, v2), w >= 0, f.len() == w + a.len(), forall|i: int| 0 <= i < a.len() ==> fr_ok(v, ns, q, #[trigger] a[i], f[w + i]),
+    requires kept(v, v2), forall|k: nat| k < v.mem.objs.len() && v.mem.objs[k as int].live ==> (#[trigger] v2.mem.objs[k as int]).live, w >= 0, f.len() == w + a.len(), forall|i: int| 0 <= i < a.len() ==> fr_ok(v, ns, q, #[trigger] a[i], f[w + i]),
     ensures forall|i: int| 0 <= i < a.len() ==> fr_ok(v2, ns, q, #[trigger] a[i], f[w + i]),
 {
     hide(kept);
     hide(fr_ok);
-    assert forall|i: int| 0 <= i < a.len() implies fr_ok(v2, ns, q, #[trigger] a[i], f[w + i]) by { lemma_fr_kept(v, v2, ns, q, a[i], f[w + i]); }
+    assert forall|i: int| 0 <= i < a.len() implies fr_ok(v2, ns, q, #[trigger] a[i], f[w + i]) by { lemma_live_all(v, v2, ns, q, a[i], f[w + i]); lemma_fr_kept(v, v2, ns, q, a[i], f[w + i]); }
 }
 
 /// `mem2` is `mem` with the objects of `gone` dead.
@@ -346,6 +405,7 @@ proof fn lemma_called_st(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, c1: Cfg,
         st_ok(x, ns, q, st, c1), kept(x.v, more(x, c2.mem, n).v), c2.io == c1.io, c2.stk == c1.stk.push(c2.stk.last()), whole_objs(c2.mem),
         mem_rep(x.v.kn, c2.mem, x.v.l, virt(x, ns, q, st.log@)), obs_ok(more(x, c2.mem, n).v, ns, q, r.obs@),
         r.mark == (st.frs.len(), st.obs.len()), r.log == st.log, r.frs@.len() == st.frs@.len() + 1, r.frs@.drop_last() == st.frs@, fr_ok(more(x, c2.mem, n).v, ns, q, r.frs@.last(), c2.stk.last()),
+        forall|k: nat| k < x.v.mem.objs.len() && x.v.mem.objs[k as int].live ==> (#[trigger] c2.mem.objs[k as int]).live,
     ensures st_ok(more(x, c2.mem, n), ns, q, r, c2),
 {
     hide(mark_ok);
@@ -557,6 +617,29 @@ proof fn lemma_which(v: Vw, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, a: SFr, f: EFr,
     }
 }
 
+proof fn lemma_back_kept(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr)
+    requires kept(v, v2), fr_ok(v, ns, q, a, f),
+    ensures a.out || back_ok(v2, ns, q, a, f),
+{
+    hide(ptr_rep);
+    hide(pl_ok);
+    if !a.out { if let (Some(d), Some(p)) = (a.dest, f.dest) { lemma_pl_kept(v, v2, ns, q, d, p); } }
+}
+
+/// An activation below the one that is gone.
+proof fn lemma_popped_fr(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: SFr, stk: Seq<EFr>, i: int)
+    requires kept(v, v2), v2.mem == left(v.mem, stk.last()), 0 <= i < stk.len() - 1, crate::ef_frame::once(locs_of(stk)), fr_ok(v, ns, q, a, stk[i]),
+    ensures fr_ok(v2, ns, q, a, stk[i]),
+{
+    hide(kept);
+    hide(fr_ok);
+    let locs = stk.last().locs;
+    lemma_who_dies(v.mem, locs, locs.len());
+    assert(locs.take(locs.len() as int) =~= locs);
+    lemma_lasts_low(v, ns, q, a, stk, i, v2.mem);
+    lemma_fr_kept(v, v2, ns, q, a, stk[i]);
+}
+
 /// **A return on terms**, but for the write of the result: the last activation is gone, its locals are dead. The result, read before, and the place it goes to
 /// mean the same after (`kept`).
 pub proof fn thm_popped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c: Cfg, fr: EFr)
@@ -567,7 +650,7 @@ pub proof fn thm_popped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c
         let (mem2, below) = (left(x.v.mem, fr), c.stk.drop_last());
         let x2 = Cx { v: Vw { mem: mem2, ..x.v }, ..x };
         &&& st_ok(x2, ns, q, r, Cfg { mem: mem2, stk: below, io: c.io }) && laid(mem2, x.v.l, f, locs_of(below)) && kept(x.v, x2.v) && (sized(x.v) ==> sized(x2.v))
-        &&& fr_ok(x2.v, ns, q, st.frs@.last(), fr)
+        &&& st.frs@.last().out || back_ok(x2.v, ns, q, st.frs@.last(), fr)
     }),
 {
     hide(sized);
@@ -581,6 +664,7 @@ pub proof fn thm_popped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c
     let (v, mem2, below, w) = (x.v, left(x.v.mem, fr), c.stk.drop_last(), x.low.len() as int);
     let x2 = Cx { v: Vw { mem: mem2, ..v }, ..x };
     let c1 = mid(c, v.mem, fr);
+    assert(crate::ef_frame::once(locs_of(c1.stk))) by { reveal(laid); assert(c1.stk.drop_last() =~= c.stk.drop_last() && c1.stk.last() == fr); }
     let g = |k: nat| fr.locs.contains(k);
     thm_gone(v.kn, v.mem, v.l, virt(x, ns, q, st.log@), f, locs_of(below), fr.locs);
     lemma_who_dies(v.mem, fr.locs, fr.locs.len());
@@ -589,7 +673,7 @@ pub proof fn thm_popped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c
     assert(kept(v, x2.v));
     assert(c1.stk[w + st.frs@.len() - 1] == fr);
     assert(fr_ok(v, ns, q, st.frs@.last(), fr));
-    lemma_fr_kept(v, x2.v, ns, q, st.frs@.last(), fr);
+    lemma_back_kept(v, x2.v, ns, q, st.frs@.last(), fr);
     if sized(v) { lemma_sized_less(v, mem2); }
     assert(less_obs(v, st.obs@, r.obs@, g)) by {
         assert(v.ob.len() == st.obs@.len()) by { reveal(obs_ok); }
@@ -602,7 +686,8 @@ pub proof fn thm_popped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c
     lemma_mark_same(v, x2.v, st, r, c1.stk, below, x.low.len());
     assert forall|i: int| 0 <= i < r.frs@.len() implies fr_ok(x2.v, ns, q, #[trigger] r.frs@[i], below[w + i]) by {
         assert(fr_ok(v, ns, q, st.frs@[i], c1.stk[w + i]));
-        lemma_fr_kept(v, x2.v, ns, q, st.frs@[i], below[w + i]);
+        assert(below[w + i] == c1.stk[w + i]);
+        lemma_popped_fr(v, x2.v, ns, q, st.frs@[i], c1.stk, w + i);
     }
 }
 
@@ -644,16 +729,29 @@ pub open spec fn unloc(l: LK, obs: Seq<Ob>, obs2: Seq<Ob>) -> bool {
         && (obs2[i].cs@ == obs[i].cs@ || obs2[i].cs@.len() == 0)
 }
 
+/// `k`, not known to live.
+pub open spec fn hush(k: LK) -> LK { match k { LK::Pub(t, n, _) => LK::Pub(t, n, false), k => k } }
+
+/// Of local `n` of the last activation it is not known.
+pub open spec fn hushed(a: Seq<SFr>, n: int, z: Seq<SFr>) -> bool {
+    a.len() > 0 && z.len() == a.len() && z.drop_last() == a.drop_last() && hushed1(a.last(), n, z.last())
+}
+
+pub open spec fn hushed1(f: SFr, n: int, g: SFr) -> bool { 0 <= n < f.locs@.len() && g.inst == f.inst && g.bb == f.bb && g.out == f.out && g.dest == f.dest && g.next == f.next && g.locs@ == f.locs@.update(n, hush(f.locs@[n])) }
+
 /// `StorageDead` of local `n`.
 pub fn dead(st: SSt, n: usize) -> (r: Option<SSt>)
     requires st.obs@.len() <= usize::MAX,
-    ensures r matches Some(r) ==> st.frs@.len() > 0 && n < st.frs@.last().locs@.len() && r.frs == st.frs && r.log == st.log && r.mark == st.mark && unloc(st.frs@.last().locs@[n as int], st.obs@, r.obs@),
+    ensures r matches Some(r) ==> st.frs@.len() > 0 && n < st.frs@.last().locs@.len() && hushed(st.frs@, n as int, r.frs@) && r.log == st.log && r.mark == st.mark && unloc(st.frs@.last().locs@[n as int], st.obs@, r.obs@),
 {
-    let SSt { frs, mut obs, log, mark, hint } = st;
-    if frs.len() == 0 { return None; }
-    let f = &frs[frs.len() - 1];
-    if n >= f.locs.len() { return None; }
-    if let LK::Priv(ob) = f.locs[n] { if ob < obs.len() { bury(&mut obs, ob); } }
+    let SSt { mut frs, mut obs, log, mark, hint } = st;
+    let SFr { inst, bb, mut locs, out, dest, next } = match frs.pop() { Some(f) => f, None => return None };
+    if n >= locs.len() { return None; }
+    let k = locs[n];
+    if let LK::Priv(ob) = k { if ob < obs.len() { bury(&mut obs, ob); } }
+    locs.set(n, match k { LK::Pub(t, z, _) => LK::Pub(t, z, false), k => k });
+    frs.push(SFr { inst, bb, locs, out, dest, next });
+    proof { assert(frs@.drop_last() =~= st.frs@.drop_last()); }
     Some(SSt { frs, obs, log, mark, hint })
 }
 
@@ -675,11 +773,19 @@ proof fn lemma_unloc_less(v: Vw, ns: Seq<Node>, q: Rho, obs: Seq<Ob>, obs2: Seq<
     }
 }
 
+proof fn lemma_hushed(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, n: int, g: SFr, f: EFr)
+    requires fr_ok(v, ns, q, a, f), hushed1(a, n, g),
+    ensures fr_ok(v, ns, q, g, f),
+{
+    hide(pl_ok);
+    assert forall|i: int| 0 <= i < f.locs.len() implies loc_ok(v, ns, q, #[trigger] g.locs@[i], f.locs[i]) by { assert(loc_ok(v, ns, q, a.locs@[i], f.locs[i])); }
+}
+
 /// **`StorageDead` on terms.**
 pub proof fn thm_dead_st(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c: Cfg, n: nat)
     requires
         st_ok(x, ns, q, st, c), laid(c.mem, x.v.l, f, locs_of(c.stk)), st.frs@.len() > 0, st.obs@.len() <= usize::MAX, n < st.frs@.last().locs@.len(),
-        r.frs == st.frs, r.log == st.log, r.mark == st.mark, unloc(st.frs@.last().locs@[n as int], st.obs@, r.obs@),
+        hushed(st.frs@, n as int, r.frs@), r.log == st.log, r.mark == st.mark, unloc(st.frs@.last().locs@[n as int], st.obs@, r.obs@),
     ensures ({
         let mem2 = kill(c.mem, c.stk.last().locs[n as int]);
         let x2 = Cx { v: Vw { mem: mem2, ..x.v }, ..x };
@@ -709,9 +815,17 @@ pub proof fn thm_dead_st(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, 
     lemma_unloc_less(v, ns, q, st.obs@, r.obs@, a.locs@[n as int], id);
     lemma_obs_less(v, mem2, ns, q, st.obs@, r.obs@, g);
     lemma_mark_same(v, x2.v, st, r, c.stk, c.stk, x.low.len());
+    assert(crate::ef_frame::once(locs_of(c.stk))) by { reveal(laid); }
     assert forall|i: int| 0 <= i < r.frs@.len() implies fr_ok(x2.v, ns, q, #[trigger] r.frs@[i], c.stk[w + i]) by {
         assert(fr_ok(v, ns, q, st.frs@[i], c.stk[w + i]));
-        lemma_fr_kept(v, x2.v, ns, q, st.frs@[i], c.stk[w + i]);
+        if i < r.frs@.len() - 1 {
+            assert(r.frs@.drop_last()[i] == st.frs@.drop_last()[i]);
+            lemma_lasts_low(v, ns, q, st.frs@[i], c.stk, w + i, mem2);
+        } else {
+            lemma_hushed(v, ns, q, a, n as int, r.frs@[i], fr);
+            lemma_lasts_top(v, ns, q, r.frs@[i], c.stk, n as int, mem2);
+        }
+        lemma_fr_kept(v, x2.v, ns, q, r.frs@[i], c.stk[w + i]);
     }
 }
 
@@ -849,10 +963,21 @@ pub proof fn thm_alive(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, m:
     assert(c2.stk.take(w) =~= c.stk.take(w));
     assert(v.ob.len() == st.obs@.len()) by { reveal(obs_ok); }
     lemma_mark_none(x2.v, r, c2.stk, x.low.len());
+    assert(crate::ef_frame::once(locs_of(c.stk))) by { reveal(laid); }
     assert forall|i: int| 0 <= i < r.frs@.len() implies fr_ok(x2.v, ns, q, #[trigger] r.frs@[i], c2.stk[w + i]) by {
         assert(fr_ok(v, ns, q, st.frs@[i], c.stk[w + i]));
-        lemma_fr_kept(v, x2.v, ns, q, st.frs@[i], c.stk[w + i]);
-        if i < k { assert(r.frs@.drop_last()[i] == st.frs@.drop_last()[i]); } else {
+        if i < k {
+            assert(r.frs@.drop_last()[i] == st.frs@.drop_last()[i]);
+            lemma_lasts_low(v, ns, q, st.frs@[i], c.stk, w + i, mem2);
+            lemma_fr_kept(v, x2.v, ns, q, st.frs@[i], c.stk[w + i]);
+        } else {
+            // the last one, of whose local `n` nothing is asked
+            let a = st.frs@[k];
+            assert forall|y: int| 0 <= y < f2.locs.len() && y != n implies loc_ok(x2.v, ns, q, #[trigger] a.locs@[y], fr.locs[y]) by {
+                assert(loc_ok(v, ns, q, a.locs@[y], fr.locs[y]));
+                if y < n { crate::ef_frame::lemma_locals_two(c.stk, w + k, y, w + k, n as int); } else { crate::ef_frame::lemma_locals_two(c.stk, w + k, n as int, w + k, y); }
+            }
+            if !a.out { if let (Some(d), Some(p)) = (a.dest, fr.dest) { lemma_pl_kept(v, x2.v, ns, q, d, p); } }
             assert forall|y: int| 0 <= y < f2.locs.len() implies loc_ok(x2.v, ns, q, #[trigger] r.frs@[k].locs@[y], f2.locs[y]) by {
                 if y != n { assert(loc_ok(x2.v, ns, q, st.frs@[k].locs@[y], fr.locs[y])); } else { assert(x2.v.ob[v.ob.len() as int] == c.mem.objs.len()); }
             }

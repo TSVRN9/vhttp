@@ -450,6 +450,7 @@ proof fn lemma_quiet(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: B
         assert(aged(m0.objs[j as int], m1.objs[j as int], m0.log.len() == m1.log.len()));
         assert((l1.at)(j) == (b.l0.at)(j));
     }
+    crate::ef_seg::lemma_lows_same(b.low, m0, m1);
     assert(owned(v_left(v, l1, p1))) by {
         assert forall|i: int| 0 <= i < v.ob.len() implies (#[trigger] v.ob[i]) < m1.objs.len() && v.ob.contains(v.ob[i]) && v.mem.objs.len() <= m1.objs.len() && m1.objs[v.ob[i] as int].kind == v.mem.objs[v.ob[i] as int].kind by {
             lemma_owned_in(v, i);
@@ -482,7 +483,9 @@ proof fn lemma_reach_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64,
         lemma_obj_byte(t, we, c0, c1, k, need, b, v, p, l1, p1, j, x);
         if j < b.mem0.objs.len() { assert(on_obj(v.mem, v.l, j, x)); }
     }
-    assert(calm(b, v1)) by { reveal(shapes); lemma_quiet(t, we, c0, c1, k, need, b, v, p, l1, p1); }
+    lemma_quiet(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    crate::ef_seg::lemma_lows_same(b1.low, b1.mem0, v1.mem);
+    assert(calm(b1, v1));
 }
 
 /// The function's own stack, and what is lent to it.
@@ -665,7 +668,7 @@ pub open spec fn same_all(v: Vw, v1: Vw) -> bool {
     forall|k: nat| k < v.mem.objs.len() ==> #[trigger] (v1.l.at)(k) == (v.l.at)(k) && still(v.mem.objs[k as int], v1.mem.objs[k as int]) && ((v.l.at)(k) is None ==> v1.mem.objs[k as int] == v.mem.objs[k as int])
 }
 
-pub open spec fn still(o: ctmir::sem_eff::Obj, u: ctmir::sem_eff::Obj) -> bool { u.addr == o.addr && u.size == o.size && u.kind == o.kind && (u.live ==> o.live) }
+pub open spec fn still(o: ctmir::sem_eff::Obj, u: ctmir::sem_eff::Obj) -> bool { u.addr == o.addr && u.size == o.size && u.kind == o.kind && (u.live ==> o.live) && (o.kind is Stack && o.live ==> u.live) }
 
 proof fn lemma_all_same(v: Vw, v1: Vw)
     requires stays(v.mem, v.l, v1.mem, v1.l),

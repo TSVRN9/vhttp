@@ -181,13 +181,16 @@ fn load() -> Option<In> {
     Some(In { nm, img: x86::elf::read_elf(&std::fs::read(x).unwrap()).expect("read_elf"), m, ss })
 }
 
+/// The functions of the file that have a MIR: address, size and instance.
+fn placed(ss: &[Sym]) -> Vec<(u64, u64, usize)> { ss.iter().filter_map(|s| Some((s.at, s.size, s.inst?))).collect() }
+
 /// What the walk is asked for: the dump's tables, the constants of the file, its functions.
 struct Ready<'a> { z: ctmir::sem_eff_xt::Cx<'a>, r: Tables, ds: Vec<u64> }
 
 fn ready<'a>(m: &'a ctmir::mir::MirCrate, img: &Image, ss: &[Sym]) -> Ready<'a> {
     let tb = ctmir::eval_tab::tabs(m).expect("tabs");
     let rd = x86::ef_means::readable(m, &tb, &ctmir::sem_eff_search::largest(m, &tb).unwrap()).expect("readable");
-    let k = known::constants(m, img);
+    let k = known::constants(m, img, &placed(ss));
     let globs = (0..m.allocs.len()).map(|j| 0x200_0000_0000_0000 + ((j as u64) << 20) + k.copy.iter().find(|c| c.0 == j).map_or(0, |c| c.1 % 4096)).collect();
     let z = ctmir::sem_eff_xt::x_cx(m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, num: true }).expect("tables");
     assert!(ctmir::sem_eff_idem::x_fit(&z));
@@ -722,7 +725,7 @@ fn node(a: &x86::tv_term::Arena, fs: &[x86::tv_term::Fact], st: &x86::ef_state::
     for (k, o) in st.obs.iter().enumerate() { for c in &o.cs { if let (1, x86::ef_val::CK::Int(t)) = (c.n, c.k) { eprintln!("  byte of {k}: {}", term(a, t)); } } }
     eprintln!("  frames {:?}", st.frs.iter().map(|x| (x.inst, x.bb)).collect::<Vec<_>>());
     if let Some(f) = st.frs.last() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Priv(o) = l { eprintln!("  local {k} {}", chunks(a, &st.obs[*o].cs)); } } }
-    for (i, f) in st.frs.iter().enumerate() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Pub(t, n) = l { eprintln!("  seen {i}:{k} {n:#x} at {}", term(a, *t)); } } }
+    for (i, f) in st.frs.iter().enumerate() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Pub(t, n, h) = l { eprintln!("  seen {i}:{k} {n:#x} at {}{}", term(a, *t), if *h { ", alive" } else { "" }); } } }
 }
 
 fn chunks(a: &x86::tv_term::Arena, cs: &[x86::ef_val::Ck]) -> String {
@@ -792,7 +795,7 @@ fn steps() {
     std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
         let tb = ctmir::eval_tab::tabs(&m).expect("tabs");
         let rd = x86::ef_means::readable(&m, &tb, &ctmir::sem_eff_search::largest(&m, &tb).unwrap()).expect("readable");
-        let k = known::constants(&m, &img);
+        let k = known::constants(&m, &img, &placed(&ss));
         let globs = (0..m.allocs.len()).map(|j| 0x200_0000_0000_0000 + ((j as u64) << 20) + k.copy.iter().find(|c| c.0 == j).map_or(0, |c| c.1 % 4096)).collect();
         let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, num: true }).expect("tables");
         let r = Tables { rd, k, spots: vec![] };

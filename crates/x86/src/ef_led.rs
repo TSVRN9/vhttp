@@ -294,7 +294,7 @@ pub proof fn lemma_led_weaker(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: S
 
 /// Facts that hold because of where the piece began.
 pub proof fn lemma_led_begun(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: Seq<Fact>, m: MS, st: SSt, h: Went)
-    requires led(z, f, ns, f1, m, st, h), forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f, b) && b.lay.rsp % 16 == 8 && crate::ef_seg::pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, f0) ==> facts_ok(ns, b.q, f1),
+    requires led(z, f, ns, f1, m, st, h), forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f, b) && we.base == 0 && b.lay.rsp % 16 == 8 && crate::ef_seg::pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, f0) ==> facts_ok(ns, b.q, f1),
     ensures led(z, f, ns, f0, m, st, h),
 {
     reveal(led);

@@ -60,6 +60,14 @@ use crate::ef_bare::argc_x;
 use crate::ef_bare::all_fixed;
 #[cfg(verus_keep_ghost)]
 use crate::tv_case::left;
+#[cfg(verus_keep_ghost)]
+use crate::tv_glue::Gl;
+#[cfg(verus_keep_ghost)]
+use crate::mem_run::Fix;
+#[cfg(verus_keep_ghost)]
+use crate::state::MState;
+#[cfg(verus_keep_ghost)]
+use crate::mem_run::goes;
 use vstd::prelude::*;
 
 verus! {
@@ -367,8 +375,72 @@ fn all_back_x(t: &Tb, f: usize) -> (r: bool)
     true
 }
 
-/// The machine is at RET, which leads from `m0` in `a0` to `m1`; MIR returns with this block.
+/// The facts, with what a static file gives: it is loaded at 0. MIR has the address of a constant as a number, the machine from the file's own address. Only a result is compared so: the walk
+/// knows the places it calls by their distance from that address.
+fn based_x(a: &Arena, bs: &Vec<usize>, facts: &Vec<Fact>) -> (r: Vec<Fact>)
+    requires entry_ids(a.ns@, bs@), facts_in(a.ns@, facts@),
+    ensures r@ == facts@.push(Fact { t: bs@[V_BASE as int], v: 0 }), facts_in(a.ns@, r@),
+{
+    let mut r = crate::tv_seg::facts_clone(facts);
+    r.push(Fact { t: bs[V_BASE], v: 0 });
+    proof { assert forall|j: int| 0 <= j < r@.len() implies (#[trigger] r@[j]).t < a.ns@.len() by { if j < facts@.len() { assert(r@[j] == facts@[j]); } } }
+    r
+}
+
+proof fn lemma_less(ns: Seq<Node>, q: Rho, fs: Seq<Fact>, x: Fact)
+    requires facts_ok(ns, q, fs.push(x)),
+    ensures facts_ok(ns, q, fs),
+{
+    assert forall|j: int| 0 <= j < fs.len() implies val(ns, q, (#[trigger] fs[j]).t) == fs[j].v by { assert(fs.push(x)[j] == fs[j]); }
+}
+
+proof fn lemma_led_based(z: Wk, f: nat, bs: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, h: Went)
+    requires entry_ids(ns, bs), led(z, f, ns, fs.push(Fact { t: bs[V_BASE as int], v: 0 }), m, st, h),
+    ensures led(z, f, ns, fs, m, st, h),
+{
+    let x = Fact { t: bs[V_BASE as int], v: 0 };
+    assert forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f, b) && we.base == 0 && b.lay.rsp % 16 == 8 && crate::ef_seg::pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, fs) implies facts_ok(ns, b.q, fs.push(x)) by {
+        assert(b.lay.base == 0) by { reveal(begun); }
+        assert(ns[bs[V_BASE as int] as int] == Node::Var(V_BASE));
+        assert(b.q.vars[V_BASE as int] == 0) by { reveal(crate::ef_seg::pinned); }
+        assert(val(ns, b.q, x.t) == 0);
+        assert forall|j: int| 0 <= j < fs.len() + 1 implies val(ns, b.q, (#[trigger] fs.push(x)[j]).t) == fs.push(x)[j].v by { if j < fs.len() { assert(fs.push(x)[j] == fs[j]); } }
+    }
+    crate::ef_led::lemma_led_begun(z, f, ns, fs, fs.push(x), m, st, h);
+}
+
+/// `ret_known`, with the file at 0.
 fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, facts: &Vec<Fact>, Ghost(m0): Ghost<MS>, st: &SSt, m1: &MS, Ghost(ls): Ghost<Seq<SL>>, h: Went, lg: &mut Lg) -> (r: bool)
+    requires
+        m0.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, m0, *st), node(*z, f, bs@, *old(a), facts@, *m1, *st), ext(a0, *old(a)),
+        crate::tv_glue::steps(z.t.funs@[f as int].g, facts@, a0.ns@, m0, old(a).ns@, *m1, Go::Ret, ls),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, a0.ns@, facts@, m0, *st, h),
+{
+    let fs = based_x(a, bs, facts);
+    proof {
+        let x = Fact { t: bs@[V_BASE as int], v: 0 };
+        crate::tv_glue::lemma_steps_more(z.t.funs@[f as int].g, facts@, x, a0.ns@, m0, a.ns@, *m1, Go::Ret, ls);
+        assert forall|j: int| 0 <= j < fs@.len() implies (#[trigger] fs@[j]).t < a0.ns@.len() by { if j < facts@.len() { assert(fs@[j] == facts@[j]); } }
+    }
+    let r = ret_known(z, f, bs, Ghost(a0), a, &fs, Ghost(m0), st, m1, Ghost(ls), h, lg);
+    proof { if r { lemma_led_based(*z, f as nat, bs@, a0.ns@, facts@, m0, *st, h); } }
+    r
+}
+
+/// `out_known`, with the file at 0.
+fn out_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, lg: &mut Lg) -> (r: bool)
+    requires m.pc == OUT, h.mach, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
+{
+    let ghost a0 = *a;
+    let fs = based_x(a, bs, facts);
+    let r = out_known(z, f, bs, a, &fs, m, st, h, lg);
+    proof { if r { lemma_led_based(*z, f as nat, bs@, a0.ns@, facts@, *m, *st, h); } }
+    r
+}
+
+/// The machine is at RET, which leads from `m0` in `a0` to `m1`; MIR returns with this block.
+fn ret_known(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, facts: &Vec<Fact>, Ghost(m0): Ghost<MS>, st: &SSt, m1: &MS, Ghost(ls): Ghost<Seq<SL>>, h: Went, lg: &mut Lg) -> (r: bool)
     requires
         m0.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, m0, *st), node(*z, f, bs@, *old(a), facts@, *m1, *st), ext(a0, *old(a)),
         crate::tv_glue::steps(z.t.funs@[f as int].g, facts@, a0.ns@, m0, old(a).ns@, *m1, Go::Ret, ls),
@@ -403,7 +475,7 @@ fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Are
 }
 
 /// The machine has returned already, and MIR returns with this block.
-fn out_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, lg: &mut Lg) -> (r: bool)
+fn out_known(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, lg: &mut Lg) -> (r: bool)
     requires m.pc == OUT, h.mach, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
 {

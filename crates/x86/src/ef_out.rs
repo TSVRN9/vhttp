@@ -267,7 +267,7 @@ pub open spec fn some_out(outs: Seq<(nat, nat)>, k: nat) -> bool { exists|i: int
 
 /// What the first `k` buffers leave of MIR's memory: no object moves, none that MIR has alone changes, and it is another memory if one of them has room.
 pub open spec fn outs_left(mem: Mem, l: Lie, m1: Mem, outs: Seq<(nat, nat)>, k: nat) -> bool {
-    older(mem, m1) && m1.objs.len() == mem.objs.len() && (m1 == mem ==> !some_out(outs, k)) && forall|j: nat| j < mem.objs.len() && #[trigger] (l.at)(j) is None ==> m1.objs[j as int] == mem.objs[j as int]
+    older(mem, m1) && m1.objs.len() == mem.objs.len() && crate::ef_stir::locals_live(mem, m1) && (m1 == mem ==> !some_out(outs, k)) && forall|j: nat| j < mem.objs.len() && #[trigger] (l.at)(j) is None ==> m1.objs[j as int] == mem.objs[j as int]
 }
 
 /// The object that a buffer with room is found in, also after other writes, is one that the machine has.

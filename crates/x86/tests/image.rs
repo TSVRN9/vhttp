@@ -106,7 +106,7 @@ fn the_constants_are_in_the_image() {
     std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
         let m = ctmir::schema::decode(ctmir::json::parse(&std::fs::read(format!("{d}/mir/mir-os_static-bin.json")).unwrap()).expect("parse")).expect("decode");
         let sz = |k: usize| match &m.allocs[k].alloc { ctmir::mir::GlobalAlloc::Memory(a) => Some((a.bytes.len(), a.provenance.ptrs.len())), _ => None };
-        let KTab { copy, code } = constants(&m, &img);
+        let KTab { copy, code } = constants(&m, &img, &[]);
         let none: Vec<_> = (0..m.allocs.len()).filter(|&k| sz(k).is_some_and(|x| x.0 > 0) && !copy.iter().any(|c| c.0 == k)).collect();
         let globs = (0..m.allocs.len()).map(|k| 0x200_0000_0000_0000 + ((k as u64) << 20) + copy.iter().find(|c| c.0 == k).map_or(0, |c| c.1 % 4096)).collect();
         eprintln!("{} globals in the image, {} functions; not there: {none:?}", copy.len(), code.len());

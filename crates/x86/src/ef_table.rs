@@ -170,10 +170,10 @@ fn fr_x(n: usize, f: &SFr, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
 {
     let mut k: usize = 0;
     while k < f.locs.len()
-        invariant k <= f.locs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> ((#[trigger] f.locs@[i]) matches LK::Pub(t, _) ==> t < ns.len()),
+        invariant k <= f.locs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> ((#[trigger] f.locs@[i]) matches LK::Pub(t, _, _) ==> t < ns.len()),
         decreases f.locs.len() - k,
     {
-        if let LK::Pub(t, _) = f.locs[k] { if t >= n { return false; } }
+        if let LK::Pub(t, _, _) = f.locs[k] { if t >= n { return false; } }
         k += 1;
     }
     match &f.dest { Some(p) => pl_x(n, p, Ghost(ns)), None => true }
@@ -769,7 +769,7 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
         lemma_st_ext(a0, a2, arbitrary(), arbitrary(), c.st, arbitrary());
         lemma_like_in(a2.ns@, c.st, st);
     }
-    let ok = walk(z, c.f, &bs, &mut a, facts, m, st, h, fuel, lg);
+    let ok = walk_lives(z, c.f, &bs, &mut a, facts, m, st, h, fuel, lg);
     proof {
         if ok {
             lemma_led_like(*z, c.f as nat, a2.ns@, gf, gm, c.st, gm, gs, h);
@@ -782,6 +782,24 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
             }
             assert(opens(*z, *c, a2, f1@, gm));
         }
+    }
+    ok
+}
+
+/// The walk, with what is known of the locals that live (`ef_ahead::alive_x`).
+fn walk_lives(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
+    ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, m, st, h),
+{
+    let ghost (a0, m0, s0) = (*a, m, st);
+    proof { reveal(z_ok); }
+    let f1 = crate::ef_ahead::alive_x(a, &facts, &st);
+    let ghost (a1, g1) = (*a, f1@);
+    proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, m, st); }
+    let ok = walk(z, f, bs, a, f1, m, st, h, fuel, lg);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        if ok { crate::ef_ahead::thm_led_ahead(*z, f as nat, a0, a1, facts@, g1, m0, s0, h); }
     }
     ok
 }

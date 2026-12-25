@@ -86,10 +86,49 @@ pub open spec fn same_place(o: Obj, a: Option<nat>, u: Obj, c: Option<nat>) -> b
     u.addr == o.addr && u.size == o.size && u.align == o.align && u.kind == o.kind && u.wr == o.wr && (u.live ==> o.live && (a is Some ==> c == a))
 }
 
+/// The locals of the activations below live on.
+#[verifier::opaque]
+pub open spec fn lows_live(low: Seq<EFr>, m0: Mem, m: Mem) -> bool {
+    forall|i: int, n: int| 0 <= i < low.len() && 0 <= n < low[i].locs.len() && (#[trigger] low[i].locs[n]) < m0.objs.len() && m0.objs[low[i].locs[n] as int].kind is Stack && m0.objs[low[i].locs[n] as int].live ==> m.objs[low[i].locs[n] as int].live
+}
+
+/// So they do where nothing dies but locals of the last activation.
+pub proof fn lemma_lows(low: Seq<EFr>, stk: Seq<EFr>, m: Mem, m2: Mem)
+    requires
+        crate::ef_frame::once(crate::ef_frame::locs_of(stk)), low.len() < stk.len(), stk.take(low.len() as int) == low,
+        forall|k: nat| k < m.objs.len() && m.objs[k as int].live && !stk.last().locs.contains(k) ==> (#[trigger] m2.objs[k as int]).live,
+    ensures lows_live(low, m, m2),
+{
+    reveal(lows_live);
+    assert forall|i: int, n: int| 0 <= i < low.len() && 0 <= n < low[i].locs.len() && (#[trigger] low[i].locs[n]) < m.objs.len() && m.objs[low[i].locs[n] as int].kind is Stack && m.objs[low[i].locs[n] as int].live implies m2.objs[low[i].locs[n] as int].live by {
+        let (id, z) = (low[i].locs[n], stk.len() - 1);
+        assert(stk.take(low.len() as int)[i] == stk[i]);
+        if stk.last().locs.contains(id) {
+            let k = choose|k: int| 0 <= k < stk.last().locs.len() && stk.last().locs[k] == id;
+            crate::ef_frame::lemma_locals_two(stk, i, n, z, k);
+        }
+    }
+}
+
+/// Or where nothing dies.
+pub proof fn lemma_lows_same(low: Seq<EFr>, m: Mem, m2: Mem)
+    requires forall|k: nat| k < m.objs.len() && m.objs[k as int].kind is Stack && m.objs[k as int].live ==> (#[trigger] m2.objs[k as int]).live,
+    ensures lows_live(low, m, m2),
+{
+    reveal(lows_live);
+}
+
+pub proof fn lemma_lows_trans(low: Seq<EFr>, m0: Mem, m: Mem, m2: Mem)
+    requires lows_live(low, m0, m), lows_live(low, m, m2), m0.objs.len() <= m.objs.len(), forall|k: nat| k < m0.objs.len() ==> (#[trigger] m.objs[k as int]).kind == m0.objs[k as int].kind,
+    ensures lows_live(low, m0, m2),
+{
+    reveal(lows_live);
+}
+
 /// What the piece leaves to the activations below: every object of the cut is where it was, and theirs that are private are as they were. Objects that become seen, and
 /// the private ones of this activation, are its own; the latter are locals.
 pub open spec fn calm(b: Bk, v: Vw) -> bool {
-    &&& b.mem0.objs.len() <= v.mem.objs.len() && v.l.heap == b.l0.heap
+    &&& b.mem0.objs.len() <= v.mem.objs.len() && v.l.heap == b.l0.heap && lows_live(b.low, b.mem0, v.mem)
     &&& forall|k: nat| k < b.mem0.objs.len() ==> same_place(#[trigger] b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k))
     &&& forall|k: nat| #[trigger] b.rest.contains(k) ==> k < b.mem0.objs.len() && v.mem.objs[k as int] == b.mem0.objs[k as int] && private(v.mem, v.l, k) && !v.ob.contains(k)
     &&& owned(v) && b.since <= b.mem0.objs.len() && forall|i: int| 0 <= i < v.ob.len() ==> #[trigger] v.ob[i] >= b.since
@@ -213,11 +252,11 @@ pub proof fn lemma_fr_ext(a: Arena, b: Arena, v: Vw, q: Rho, s: SFr, f: EFr)
     requires ext(a, b), fr_in(a.ns@, s),
     ensures fr_in(b.ns@, s), fr_ok(v, b.ns@, q, s, f) == fr_ok(v, a.ns@, q, s, f),
 {
-    assert forall|i: int| 0 <= i < s.locs@.len() implies ((#[trigger] s.locs@[i]) matches LK::Pub(t, _) ==> t < b.ns@.len() && val(b.ns@, q, t) == val(a.ns@, q, t)) by {
-        if let LK::Pub(t, _) = s.locs@[i] { lemma_ext_val(a, b, q, t); }
+    assert forall|i: int| 0 <= i < s.locs@.len() implies ((#[trigger] s.locs@[i]) matches LK::Pub(t, _, _) ==> t < b.ns@.len() && val(b.ns@, q, t) == val(a.ns@, q, t)) by {
+        if let LK::Pub(t, _, _) = s.locs@[i] { lemma_ext_val(a, b, q, t); }
     }
     assert forall|i: int, id: nat| 0 <= i < s.locs@.len() implies loc_ok(v, b.ns@, q, #[trigger] s.locs@[i], id) == #[trigger] loc_ok(v, a.ns@, q, s.locs@[i], id) by {
-        if let LK::Pub(t, _) = s.locs@[i] { lemma_ext_val(a, b, q, t); }
+        if let LK::Pub(t, _, _) = s.locs@[i] { lemma_ext_val(a, b, q, t); }
     }
     if let Some(d) = s.dest {
         assert(pl_in(a.ns@, d));

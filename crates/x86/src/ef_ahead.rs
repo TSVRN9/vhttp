@@ -55,6 +55,117 @@ pub open spec fn ahead(w: Side, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<N
     forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) && knows(w, b) ==> facts_ok(n1, b.q, f1) || breaks(w, p)
 }
 
+pub proof fn lemma_ahead_trans(w: Side, a0: Arena, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, n2: Seq<Node>, f2: Seq<Fact>)
+    requires ahead(w, a0.ns@, f0, st, a1.ns@, f1), ahead(w, a1.ns@, f1, st, n2, f2), ext(a0, a1), st_in(a0.ns@, st),
+    ensures ahead(w, a0.ns@, f0, st, n2, f2),
+{
+    reveal(ahead);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && knows(w, b) implies facts_ok(n2, b.q, f2) || breaks(w, p) by { lemma_mir_ext(a0, a1, st, b, v, p); }
+}
+
+// ---- the locals that live ----
+
+/// The bytes of a living object that the machine has.
+proof fn lemma_alive_obj(b: Bk, v: Vw, s: crate::state::MState, id: nat, x: u64)
+    requires reach(b, v), crate::eff_abi::mem_rep(v.kn, v.mem, v.l, s), crate::eff_abi::seen(v.mem, v.l, id), (v.l.at)(id) == Some(x as nat), v.mem.objs[id as int].size <= u64::MAX,
+    ensures lv_at(b.q.lv, x, v.mem.objs[id as int].size as u64),
+{
+    let o = v.mem.objs[id as int];
+    assert(crate::eff_abi::obj_rep(v.kn, v.mem, v.l, o, x as nat, s));
+    assert forall|y: u64| x <= y < x + o.size implies #[trigger] b.q.lv.contains(y) by { assert(on_obj(v.mem, v.l, id, y)); }
+}
+
+/// The bytes of a local that others may reach, and that lives, are bytes of a living object.
+proof fn lemma_alive(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt, i: int, k: int, t: usize, n: usize)
+    requires mir_ok(ns, st, b, v, p), 0 <= i < st.frs@.len(), 0 <= k < st.frs@[i].locs@.len(), st.frs@[i].locs@[k] == LK::Pub(t, n, true),
+    ensures lv_at(b.q.lv, val(ns, b.q, t), n as u64),
+{
+    let f = p.c.stk[b.low.len() + i];
+    assert(st_ok(cx_of(b, v), ns, b.q, st, p.c));
+    crate::ef_store::lemma_st_facts(cx_of(b, v), ns, b.q, st, p.c);
+    assert(fr_ok(v, ns, b.q, st.frs@[i], f));
+    assert(loc_ok(v, ns, b.q, st.frs@[i].locs@[k], f.locs[k]));
+    lemma_alive_obj(b, v, virt(cx_of(b, v), ns, b.q, st.log@), f.locs[k], val(ns, b.q, t));
+}
+
+/// The facts, and that the bytes of local `k` of activation `i` are those of a living object.
+fn alive_one(a: &mut Arena, fs: Vec<Fact>, st: &SSt, i: usize, k: usize) -> (r: Vec<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), i < st.frs@.len(), k < st.frs@[i as int].locs@.len(),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|w: Side| #[trigger] ahead(w, old(a).ns@, fs@, *st, final(a).ns@, r@),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(a0); assert(fr_in(a0.ns@, st.frs@[i as int])); }
+    let (t, n) = match st.frs[i].locs[k] { LK::Pub(t, n, true) if n > 0 => (t, n), _ => {
+        proof { assert forall|w: Side| #[trigger] ahead(w, a0.ns@, fs@, *st, a0.ns@, fs@) by { reveal(ahead); } }
+        return fs;
+    } };
+    let c = konst(a, n as u64);
+    let ghost a1 = *a;
+    let l = intern(a, Node::Live(t, c));
+    proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a0, *a, fs@); }
+    let mut m = crate::tv_was::woken(a, &fs, t, n as u64);
+    let ghost (f0, m0) = (fs@, m@);
+    m.push(Fact { t: l, v: 1 });
+    proof { assert forall|j: int| 0 <= j < m@.len() implies (#[trigger] m@[j]).t < a.ns@.len() by { if j < m0.len() { assert(m@[j] == m0[j]); } } }
+    let r = crate::tv_was::with_facts(a, fs, &m);
+    proof {
+        let ns = a.ns@;
+        assert forall|w: Side| #[trigger] ahead(w, a0.ns@, f0, *st, ns, r@) by {
+            reveal(ahead);
+            assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(a0.ns@, *st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && knows(w, b) implies facts_ok(ns, b.q, r@) || breaks(w, p) by {
+                lemma_mir_ext(a0, *a, *st, b, v, p);
+                lemma_alive(ns, *st, b, v, p, i as int, k as int, t, n);
+                lemma_facts_ext(a0, *a, f0);
+                assert(facts_ok(ns, b.q, f0));
+                assert(lv_at(b.q.lv, val(ns, b.q, t), n as u64));
+                lemma_ext_val(a1, *a, b.q, c);
+                assert(val(ns, b.q, l) == 1);
+                assert(crate::tv_was::wakes(ns, f0, t, n as u64, m0));
+                assert(facts_ok(ns, b.q, m0));
+                assert forall|j: int| 0 <= j < m@.len() implies val(ns, b.q, (#[trigger] m@[j]).t) == m@[j].v by { if j < m0.len() { assert(m@[j] == m0[j]); } }
+                assert(facts_ok(ns, b.q, m@));
+            }
+        }
+    }
+    r
+}
+
+/// **That the locals of the piece live**, as far as it is known, and what follows of loads there (`tv_was::woken`): a machine reads a local before MIR does, or where MIR reads its own copy.
+#[verifier::loop_isolation(false)]
+pub fn alive_x(a: &mut Arena, fs: &Vec<Fact>, st: &SSt) -> (r: Vec<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|w: Side| #[trigger] ahead(w, old(a).ns@, fs@, *st, final(a).ns@, r@),
+{
+    let ghost a0 = *a;
+    let mut r = crate::tv_seg::facts_clone(fs);
+    proof { lemma_ext_refl(a0); assert forall|w: Side| #[trigger] ahead(w, a0.ns@, fs@, *st, a0.ns@, r@) by { reveal(ahead); } }
+    let mut i: usize = 0;
+    while i < st.frs.len()
+        invariant i <= st.frs@.len(), a0 == *old(a), a.wf(), ext(a0, *a), facts_in(a.ns@, r@), forall|w: Side| #[trigger] ahead(w, a0.ns@, fs@, *st, a.ns@, r@),
+        decreases st.frs.len() - i,
+    {
+        let mut k: usize = 0;
+        while k < st.frs[i].locs.len()
+            invariant i < st.frs@.len(), k <= st.frs@[i as int].locs@.len(), a0 == *old(a), a.wf(), ext(a0, *a), facts_in(a.ns@, r@), forall|w: Side| #[trigger] ahead(w, a0.ns@, fs@, *st, a.ns@, r@),
+            decreases st.frs@[i as int].locs@.len() - k,
+        {
+            let ghost (a1, f1) = (*a, r@);
+            proof { crate::ef_block::lemma_st_in(a0, a1, *st); }
+            r = alive_one(a, r, st, i, k);
+            proof {
+                lemma_ext_trans(a0, a1, *a);
+                assert forall|w: Side| #[trigger] ahead(w, a0.ns@, fs@, *st, a.ns@, r@) by {
+                    assert(ahead(w, a0.ns@, fs@, *st, a1.ns@, f1));
+                    lemma_ahead_trans(w, a0, fs@, *st, a1, f1, a.ns@, r@);
+                }
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    r
+}
+
 /// Statements that come to an end stop the block there.
 proof fn lemma_stopped(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, ss: Seq<Statement>, n: nat, k: nat)
     requires stmts(m, e, bd, mem, fr, ss, n) is Err, n <= k <= ss.len(),
@@ -146,8 +257,41 @@ fn from_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, k: &BasicBlock, 
     }
 }
 
-/// **The facts of the statements of the block that `st` is at**, or of the first of them.
+/// **What MIR's state says beside its terms**: that its locals live, and the facts of the statements of the block that it is at.
 pub fn ahead_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt) -> (r: Option<Vec<Fact>>)
+    requires old(a).wf(), cx_ok(*c), rd.ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(f1) ==> facts_in(final(a).ns@, f1@) && forall|w: Side| w.m == *c.m && rd.sees(*c, w) ==> #[trigger] ahead(w, old(a).ns@, fs@, *st, final(a).ns@, f1@),
+{
+    let ghost a0 = *a;
+    let g = alive_x(a, fs, st);
+    let ghost a1 = *a;
+    proof { crate::ef_block::lemma_st_in(a0, a1, *st); }
+    let r = block_ahead(rd, a, c, &g, st);
+    proof { lemma_ext_trans(a0, a1, *a); }
+    match r {
+        None => {
+            proof {
+                lemma_facts_ext(a1, *a, g@);
+                assert forall|w: Side| #[trigger] ahead(w, a0.ns@, fs@, *st, a.ns@, g@) by { assert(ahead(w, a0.ns@, fs@, *st, a1.ns@, g@)); reveal(ahead); }
+            }
+            Some(g)
+        },
+        Some(f) => {
+            proof {
+                assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] ahead(w, a0.ns@, fs@, *st, a.ns@, f@) by {
+                    assert(ahead(w, a0.ns@, fs@, *st, a1.ns@, g@) && ahead(w, a1.ns@, g@, *st, a.ns@, f@));
+                    lemma_ahead_trans(w, a0, fs@, *st, a1, g@, a.ns@, f@);
+                }
+            }
+            Some(f)
+        },
+    }
+}
+
+/// The facts of the statements of the block that `st` is at, or of the first of them.
+fn block_ahead<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt) -> (r: Option<Vec<Fact>>)
     requires old(a).wf(), cx_ok(*c), rd.ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),

@@ -176,6 +176,7 @@ pub proof fn lemma_grown_more(m: MirCrate, e: EEnv, bd: Body, args: Seq<Seq<AB>>
         assert forall|k: int| 0 <= k < v.mem.objs.len() implies aged(#[trigger] v.mem.objs[k], mem2.objs[k], v.mem.log.len() == mem2.log.len()) by { assert(mem2.objs[k] == v.mem.objs[k]); }
     }
     lemma_older_new(v.mem, mem2);
+    crate::ef_seg::lemma_lows_same(b.low, v.mem, mem2);
     assert forall|i: int| 0 <= i < v2.ob.len() implies v.ob.contains(#[trigger] v2.ob[i]) || v.mem.objs.len() <= v2.ob[i] < mem2.objs.len() by { if i < v.ob.len() { assert(v2.ob[i] == v.ob[i]); } }
     assert forall|k: int| 0 <= k < v.mem.objs.len() implies same_shape(v.mem.objs[k], #[trigger] v2.mem.objs[k]) && (b.rest.contains(k as nat) ==> v2.mem.objs[k] == v.mem.objs[k]) by { assert(mem2.objs[k] == v.mem.objs[k]); }
 }

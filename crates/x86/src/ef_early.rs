@@ -116,7 +116,7 @@ fn early1(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &Arena, fs: &V
         let ns = a.ns@;
         lemma_like_in(ns, *st, z);
         assert(bare_ok(ns, *u, y, z)) by {
-            assert forall|i: int, k: int| 0 <= i < z.frs@.len() && 0 <= k < z.frs@[i].locs@.len() implies ((#[trigger] z.frs@[i].locs@[k]) matches LK::Pub(t, m) ==> beside(ns, y, u.g.stk, t, m)) by { assert(fr_like(st.frs@[i], z.frs@[i])); assert(st.frs@[i].locs@[k] == z.frs@[i].locs@[k]); }
+            assert forall|i: int, k: int| 0 <= i < z.frs@.len() && 0 <= k < z.frs@[i].locs@.len() implies ((#[trigger] z.frs@[i].locs@[k]) matches LK::Pub(t, m, _) ==> beside(ns, y, u.g.stk, t, m)) by { assert(fr_like(st.frs@[i], z.frs@[i])); assert(st.frs@[i].locs@[k] == z.frs@[i].locs@[k]); }
             assert forall|q: Rho| q.vars.len() > V_RSP implies #[trigger] val(ns, q, y.x) == wrap(q.vars[V_RSP as int] - y.pos) by { lemma_down(ns, q, y.x); }
         }
         assert(more(z, w, r));

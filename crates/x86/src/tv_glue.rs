@@ -123,6 +123,18 @@ pub open spec fn steps(g: Gl, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node
         ==> exists|s2: MState| #[trigger] stepped(n1, q, lay, s0, m1, go, s2) && goes(z, s, s2, sl_vals(n1, q, ls), 1)
 }
 
+/// It holds with one fact more.
+pub proof fn lemma_steps_more(g: Gl, fs: Seq<Fact>, x: Fact, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, go: Go, ls: Seq<SL>)
+    requires steps(g, fs, n0, m0, n1, m1, go, ls),
+    ensures steps(g, fs.push(x), n0, m0, n1, m1, go, ls),
+{
+    reveal(steps);
+    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] put(g, q, z, lay, s0) && facts_ok(n0, q, fs.push(x)) && #[trigger] msim(n0, q, lay, s0, m0, s)
+        implies exists|s2: MState| #[trigger] stepped(n1, q, lay, s0, m1, go, s2) && goes(z, s, s2, sl_vals(n1, q, ls), 1) by {
+        assert forall|j: int| 0 <= j < fs.len() implies val(n0, q, (#[trigger] fs[j]).t) == fs[j].v by { assert(fs.push(x)[j] == fs[j]); }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_steps(g: Gl, fs: Seq<Fact>, a0: Arena, m0: MS, a1: Arena, m1: MS, p: u64, o: int, i: Instr, l: nat, go: Go, ls: Seq<SL>)
     requires

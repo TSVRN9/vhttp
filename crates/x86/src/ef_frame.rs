@@ -37,10 +37,68 @@ pub open spec fn in_slot(o: Obj, q: nat) -> bool { BASE + q * SLOT <= o.addr && 
 /// Object `k` is local `i` of `all`, in its stretch.
 pub open spec fn is_local(mem: Mem, f: nat, all: Seq<nat>, k: nat, i: int) -> bool { 0 <= i < all.len() && all[i] == k && in_slot(mem.objs[k as int], (f + i) as nat) }
 
+/// No object is that of two locals.
+#[verifier::opaque]
+pub open spec fn once(all: Seq<nat>) -> bool { forall|i: int, j: int| 0 <= i < j < all.len() ==> #[trigger] all[i] != #[trigger] all[j] }
+
+proof fn lemma_once_push(all: Seq<nat>, k: nat)
+    requires once(all), forall|i: int| 0 <= i < all.len() ==> #[trigger] all[i] < k,
+    ensures once(all.push(k)),
+{
+    reveal(once);
+}
+
+proof fn lemma_once_set(all: Seq<nat>, i: int, k: nat)
+    requires once(all), 0 <= i < all.len(), forall|i: int| 0 <= i < all.len() ==> #[trigger] all[i] < k,
+    ensures once(all.update(i, k)),
+{
+    reveal(once);
+}
+
+pub proof fn lemma_once_less(all: Seq<nat>, locs: Seq<nat>)
+    requires once(all + locs),
+    ensures once(all),
+{
+    reveal(once);
+    assert forall|i: int, j: int| 0 <= i < j < all.len() implies #[trigger] all[i] != #[trigger] all[j] by { assert((all + locs)[i] == all[i] && (all + locs)[j] == all[j]); }
+}
+
+/// Where a local is among them all.
+proof fn lemma_local_in(stk: Seq<EFr>, i: int, n: int) -> (j: int)
+    requires 0 <= i < stk.len(), 0 <= n < stk[i].locs.len(),
+    ensures 0 <= j < locs_of(stk).len(), locs_of(stk)[j] == stk[i].locs[n],
+    decreases stk.len(),
+{
+    if i == stk.len() - 1 { locs_of(stk.drop_last()).len() as int + n } else { lemma_local_in(stk.drop_last(), i, n) }
+}
+
+/// **A local of another activation is another object.**
+pub proof fn lemma_locals_two(stk: Seq<EFr>, i: int, n: int, k: int, m: int)
+    requires once(locs_of(stk)), 0 <= i <= k < stk.len(), 0 <= n < stk[i].locs.len(), 0 <= m < stk[k].locs.len(), i != k || n != m,
+    ensures stk[i].locs[n] != stk[k].locs[m],
+    decreases stk.len(),
+{
+    let (low, top) = (locs_of(stk.drop_last()), stk.last().locs);
+    if k == stk.len() - 1 {
+        assert((low + top)[low.len() + m] == top[m]);
+        if i < k {
+            let j = lemma_local_in(stk.drop_last(), i, n);
+            assert((low + top)[j] == low[j]);
+            assert(low[j] != top[m]) by { reveal(once); assert(j < low.len() + m); }
+        } else {
+            assert((low + top)[low.len() + n] == top[n]);
+            assert(top[n] != top[m]) by { reveal(once); if n < m { assert(low.len() + n < low.len() + m); } else { assert(low.len() + m < low.len() + n); } }
+        }
+    } else {
+        lemma_once_less(low, top);
+        lemma_locals_two(stk.drop_last(), i, n, k, m);
+    }
+}
+
 /// Where every live object that is no block of the allocator lies: one of the first `f`, in its own stretch or below all; any other is one of the locals
 /// `all`, in that local's stretch. The memory is `firm`.
 pub open spec fn laid(mem: Mem, l: Lie, f: nat, all: Seq<nat>) -> bool {
-    &&& f <= mem.objs.len() && f + all.len() <= MOST && forall|k: nat| #[trigger] is_block(mem, l, k) ==> l.heap
+    &&& once(all) && f <= mem.objs.len() && f + all.len() <= MOST && forall|k: nat| #[trigger] is_block(mem, l, k) ==> l.heap
     &&& forall|i: int| 0 <= i < all.len() ==> f <= (#[trigger] all[i]) < mem.objs.len() && mem.objs[all[i] as int].kind is Stack
     &&& forall|k: nat| k < mem.objs.len() && (#[trigger] mem.objs[k as int]).live && !is_block(mem, l, k) ==>
         if k < f { in_slot(mem.objs[k as int], k) || mem.objs[k as int].addr + mem.objs[k as int].size <= BASE } else { exists|i: int| #[trigger] is_local(mem, f, all, k, i) }
@@ -161,6 +219,7 @@ proof fn lemma_laid_push(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem, o: 
     requires laid(mem, l, f, all), mem2.objs == mem.objs.push(o), f + all.len() < MOST, o.kind is Stack, hale(o), in_slot(o, f + all.len()),
     ensures laid(mem2, l, f, all.push(mem.objs.len())),
 {
+    lemma_once_push(all, mem.objs.len());
     lemma_slot_end(f + all.len());
     assert(firm(mem2)) by { reveal(firm); assert forall|k: int| 0 <= k < mem2.objs.len() implies hale(#[trigger] mem2.objs[k]) by { if k < mem.objs.len() { assert(hale(mem.objs[k])); } } }
     let (z, all2) = (mem.objs.len(), all.push(mem.objs.len()));
@@ -297,6 +356,7 @@ proof fn lemma_laid_pop(mem: Mem, l: Lie, f: nat, all: Seq<nat>, locs: Seq<nat>)
     ensures laid(mem, l, f, all),
 {
     let both = all + locs;
+    lemma_once_less(all, locs);
     assert forall|i: int| 0 <= i < all.len() implies f <= (#[trigger] all[i]) < mem.objs.len() && mem.objs[all[i] as int].kind is Stack by { assert(both[i] == all[i]); }
     assert forall|k: nat| k < mem.objs.len() && (#[trigger] mem.objs[k as int]).live && !is_block(mem, l, k) && k >= f implies exists|i: int| #[trigger] is_local(mem, f, all, k, i) by {
         let i = choose|i: int| #[trigger] is_local(mem, f, both, k, i);
@@ -352,6 +412,7 @@ proof fn lemma_laid_again(mem: Mem, l: Lie, f: nat, all: Seq<nat>, mem2: Mem, o:
     requires laid(mem, l, f, all), 0 <= i < all.len(), !mem.objs[all[i] as int].live, mem2.objs == mem.objs.push(o), o.kind is Stack, hale(o), in_slot(o, (f + i) as nat),
     ensures laid(mem2, l, f, all.update(i, mem.objs.len())),
 {
+    lemma_once_set(all, i, mem.objs.len());
     lemma_slot_end((f + i) as nat);
     assert(firm(mem2)) by { reveal(firm); assert forall|k: int| 0 <= k < mem2.objs.len() implies hale(#[trigger] mem2.objs[k]) by { if k < mem.objs.len() { assert(hale(mem.objs[k])); } } }
     let (z, all2) = (mem.objs.len(), all.update(i, mem.objs.len()));

@@ -180,6 +180,12 @@ proof fn lemma_left(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
             assert(loc_ok(v, ns, b.q, st.frs@[0].locs@[i], fr.locs[i]));
         }
     }
+    assert(crate::ef_seg::lows_live(b.low, b.mem0, m1)) by {
+        assert(crate::ef_frame::once(locs_of(p.c.stk))) by { reveal(laid); }
+        crate::ef_seg::lemma_lows(b.low, p.c.stk, v.mem, m1);
+        assert forall|k: nat| k < b.mem0.objs.len() implies (#[trigger] v.mem.objs[k as int]).kind == b.mem0.objs[k as int].kind by { assert(same_place(b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k))); }
+        crate::ef_seg::lemma_lows_trans(b.low, b.mem0, v.mem, m1);
+    }
     assert(calm(b, v1)) by {
         lemma_owned(v, v1);
         assert forall|k: nat| k < b.mem0.objs.len() implies same_place(#[trigger] b.mem0.objs[k as int], (b.l0.at)(k), m1.objs[k as int], (v.l.at)(k)) by {
@@ -761,7 +767,7 @@ proof fn lemma_fr_vals(v: Vw, ns: Seq<Node>, q: Rho, q2: Rho, a: SFr, f: EFr)
 {
     assert forall|i: int| 0 <= i < f.locs.len() implies loc_ok(v, ns, q2, #[trigger] a.locs@[i], f.locs[i]) by {
         assert(loc_ok(v, ns, q, a.locs@[i], f.locs[i]));
-        if let LK::Pub(t, _) = a.locs@[i] { assert(val(ns, q2, t) == val(ns, q, t)); }
+        if let LK::Pub(t, _, _) = a.locs@[i] { assert(val(ns, q2, t) == val(ns, q, t)); }
     }
     if !a.out { if let (Some(d), Some(p)) = (a.dest, f.dest) { lemma_pl_vals(v, ns, q, q2, d, p); } }
 }
@@ -837,6 +843,7 @@ proof fn lemma_calm_to(t: Tab, we: We, f: nat, b: Bk, v1: Vw, acts: Seq<Act>, st
         if v2.ob.contains(k) { let z = choose|z: int| 0 <= z < a.ob.len() && a.ob[z] == k; assert(a.ob[z] >= a.from); }
     }
     assert(owned(v2)) by { reveal(act_mir); assert(vw(b.kn, v1.mem, v1.l, a) == v2); }
+    crate::ef_seg::lemma_lows_same(b2.low, v1.mem, v1.mem);
     assert(calm(b2, v2));
     crate::ef_ours::lemma_ours_objs(b.kn, v1.mem, v1.l, s);
     assert forall|k: nat, x: u64| #[trigger] on_obj(v2.mem, v2.l, k, x) && b2.lent.contains(x) implies k >= b2.since && b2.sees by {

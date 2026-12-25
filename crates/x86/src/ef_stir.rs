@@ -249,7 +249,11 @@ pub open spec fn stays(mem: Mem, l: Lie, mem2: Mem, l2: Lie) -> bool {
     &&& forall|k: nat| k < mem.objs.len() ==> #[trigger] (l2.at)(k) == (l.at)(k) && (l2.block)(k) == (l.block)(k) && ((l.at)(k) is None ==> mem2.objs[k as int] == mem.objs[k as int])
     &&& forall|k: nat| mem.objs.len() <= k < mem2.objs.len() && (#[trigger] mem2.objs[k as int]).live ==> is_block(mem2, l2, k) && mem2.objs[k as int].wr
     &&& forall|k: int| mem.objs.len() <= k < mem2.objs.len() ==> hale(#[trigger] mem2.objs[k])
+    &&& locals_live(mem, mem2)
 }
+
+/// What lives on a stack of MIR lives on.
+pub open spec fn locals_live(mem: Mem, mem2: Mem) -> bool { forall|k: int| 0 <= k < mem.objs.len() && mem.objs[k].kind is Stack && mem.objs[k].live ==> (#[trigger] mem2.objs[k]).live }
 
 pub proof fn lemma_stays_made(mem: Mem, l: Lie, x: nat, n: nat, al: nat, bs: Seq<AB>, a: u64)
     requires 0 < x, x + n <= u64::MAX,

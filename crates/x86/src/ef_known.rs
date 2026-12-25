@@ -277,6 +277,8 @@ fn rom_words_x(img: &Image, a: u64, n: u64) -> (r: bool)
     requires img.rels@.len() == 0, a + n <= 0xffff_ffff_ffff_0000,
     ensures r ==> rom_words(*img, a, n as nat),
 {
+    // no bytes are anywhere
+    if n == 0 { return true; }
     let (lo, hi) = (a - a % 8, a + n + 7 - (a + n + 7) % 8);
     let mut y = lo;
     while y < hi

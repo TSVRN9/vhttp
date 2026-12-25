@@ -57,6 +57,8 @@ use crate::ef_bare::*;
 use crate::ef_bare::all_fixed;
 #[cfg(verus_keep_ghost)]
 use crate::ef_cans::{now, rds_ok};
+#[cfg(verus_keep_ghost)]
+use crate::ef_place::owned;
 use vstd::prelude::*;
 
 verus! {
@@ -295,7 +297,7 @@ pub open spec fn to_same(cs: Seq<Node>, q2: Rho, c: Option<SPl>, ns: Seq<Node>, 
 }
 
 pub open spec fn lk_same(cs: Seq<Node>, q2: Rho, c: LK, ns: Seq<Node>, q: Rho, k: LK, ps: Seq<usize>) -> bool {
-    match (c, k) { (LK::Pub(x, n), LK::Pub(y, m)) => n == m && val(cs, q2, x) == val(ns, q, y), (LK::Priv(i), LK::Priv(j)) => ob_to(ps, i, j), _ => false }
+    match (c, k) { (LK::Pub(x, n, h), LK::Pub(y, m, j)) => n == m && (h ==> j) && val(cs, q2, x) == val(ns, q, y), (LK::Priv(i), LK::Priv(j)) => ob_to(ps, i, j), _ => false }
 }
 
 pub open spec fn fr_same(cs: Seq<Node>, q2: Rho, c: SFr, ns: Seq<Node>, q: Rho, k: SFr, ps: Seq<usize>) -> bool {
@@ -696,6 +698,24 @@ pub proof fn lemma_obs_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: R
     }
 }
 
+/// Nothing has happened yet since the cut.
+proof fn lemma_calm_next(t: Tab, c: Stop, ns: Seq<Node>, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
+    requires calm(b, v), owned(v_next(v, ps)), forall|i: int| 0 <= i < v_next(v, ps).ob.len() ==> #[trigger] v.ob.contains(v_next(v, ps).ob[i]),
+    ensures calm(next(t, c, ns, ids, b, v, p), v_next(v, ps)),
+{
+    let (b2, v2) = (next(t, c, ns, ids, b, v, p), v_next(v, ps));
+    crate::ef_seg::lemma_lows_same(b.low, v.mem, v.mem);
+    assert forall|i: int| 0 <= i < v2.ob.len() implies #[trigger] v2.ob[i] >= b2.since by {
+        assert(v.ob.contains(v2.ob[i]));
+        let j = choose|j: int| 0 <= j < v.ob.len() && v.ob[j] == v2.ob[i];
+        assert(v.ob[j] >= b.since);
+    }
+    assert forall|k: nat| #[trigger] b2.rest.contains(k) implies !v2.ob.contains(k) by {
+        assert(b.rest.contains(k));
+        if v2.ob.contains(k) { let i = choose|i: int| 0 <= i < v2.ob.len() && v2.ob[i] == k; assert(v.ob.contains(v2.ob[i])); }
+    }
+}
+
 /// MIR's half.
 proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
     requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p), pinned(next(t, c, ns, ids, b, v, p)),
@@ -714,7 +734,8 @@ proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
         lemma_fr_next(v, ps, cs, b2.q, q3, c.st.frs@[i], ns, b.q, st.frs@[i], p.c.stk[b.low.len() + i]);
     }
     assert(st_ok(cx_of(b2, v2), cs, b2.q, c.st, p.c));
-    assert(calm(b2, v2)) by { lemma_owned(v, v2); assert forall|i: int| 0 <= i < v2.ob.len() implies v2.ob[i] >= b2.since && v2.ob[i] == v.ob[ps[i] as int] by {} }
+    assert(owned(v2) && forall|i: int| 0 <= i < v2.ob.len() ==> #[trigger] v.ob.contains(v2.ob[i])) by { lemma_owned(v, v2); assert forall|i: int| 0 <= i < v2.ob.len() implies #[trigger] v.ob.contains(v2.ob[i]) by { assert(v2.ob[i] == v.ob[ps[i] as int]); } }
+    lemma_calm_next(t, c, ns, ids, ps, b, v, p);
     lemma_ours_objs(b.kn, v.mem, v.l, b2.s0);
     assert(reach(b2, v2));
 }

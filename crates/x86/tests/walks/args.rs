@@ -219,7 +219,7 @@ impl Fits {
             let g = x86::tv_term::low(&mut r.a, x.n, g);
             r.cans.push(Rd { t, n: x.n as u64, w: Some(x86::ef_act::Old { n: x.n, t: g }), h: 0 });
         }
-        for l in &c.st.frs[0].locs { if let LK::Pub(t, _) = l { if let Some(d) = c.cans.iter().find(|d| d.t == *t) { r.cans.push(Rd { t: d.t, n: d.n, w: None, h: 0 }); } } }
+        for l in &c.st.frs[0].locs { if let LK::Pub(t, ..) = l { if let Some(d) = c.cans.iter().find(|d| d.t == *t) { r.cans.push(Rd { t: d.t, n: d.n, w: None, h: 0 }); } } }
         // a fact on an argument that is elsewhere now says nothing
         fn has(a: &Arena, t: usize, v: &[usize]) -> bool { v.contains(&t) || match a.ns[t] { Node::Bin(_, x, y) => has(a, x, v) || has(a, y, v), Node::Low(_, x) => has(a, x, v), _ => false } }
         let mut n = 0;

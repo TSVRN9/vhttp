@@ -223,7 +223,48 @@ pub fn begins(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<u64>)
     None
 }
 
-/// What the facts say of the first bytes at `x`, once `n` bytes there are known to be of living objects.
+/// Term `t` is the first of these plus the number.
+fn based(a: &Arena, t: usize) -> (r: (usize, u64))
+    requires a.wf(), a.has(t),
+    ensures a.has(r.0), forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, r.0) + r.1),
+{
+    if let Node::Bin(Op::Add, x, k) = a.ns[t] {
+        proof { assert(node_ok(a.ns@[t as int], t as int)); }
+        if let Some(c) = as_const(a, k) {
+            proof {
+                lemma_node_const(*a, k, c);
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, x) + c) by { assert(val(a.ns@, q, k) == c); }
+            }
+            return (x, c);
+        }
+    }
+    proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, t) + 0u64) by { crate::tv_step_rg::lemma_wrap_id(val(a.ns@, q, t)); } }
+    (t, 0)
+}
+
+proof fn lemma_apart_by(x: u64, c: u64, d: u64)
+    requires c <= d,
+    ensures wrap(x + d) == wrap(wrap(x + c) + (d - c)),
+{
+}
+
+/// How far `p` is behind `x`, if the terms say it.
+fn behind(a: &Arena, x: usize, p: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(x), a.has(p),
+    ensures r matches Some(d) ==> forall|q: Rho| #[trigger] val(a.ns@, q, p) == wrap(val(a.ns@, q, x) + d),
+{
+    let ((b, c), (e, d)) = (based(a, x), based(a, p));
+    if b != e || d < c { return None; }
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, p) == wrap(val(a.ns@, q, x) + (d - c)) by {
+            assert(val(a.ns@, q, x) == wrap(val(a.ns@, q, b) + c));
+            lemma_apart_by(val(a.ns@, q, b), c, d);
+        }
+    }
+    Some(d - c)
+}
+
+/// What the facts say of the bytes in the `n` at `x`, once these are known to be of living objects.
 pub open spec fn wakes(ns: Seq<Node>, fs: Seq<Fact>, x: usize, n: u64, r: Seq<Fact>) -> bool {
     forall|q: Rho| #[trigger] facts_ok(ns, q, fs) && lv_at(q.lv, val(ns, q, x), n) ==> facts_ok(ns, q, r)
 }
@@ -245,8 +286,9 @@ pub fn woken(a: &Arena, fs: &Vec<Fact>, x: usize, n: u64) -> (r: Vec<Fact>)
                 proof { assert(node_ok(a.ns@[t as int], t as int)); }
                 if let Node::Live(p, m) = a.ns[l] {
                     proof { assert(node_ok(a.ns@[l as int], l as int)); }
-                    if let (true, Some(m1)) = (p == x, as_const(a, m)) {
-                        if m1 <= n {
+                    if let (true, Some(m1)) = (true, as_const(a, m)) {
+                        let far = match behind(a, x, p) { Some(d) => d, None => u64::MAX };
+                        if far < n && m1 <= n - far {
                             let ghost r0 = r@;
                             r.push(Fact { t: e, v: 0 });
                             proof {
@@ -254,6 +296,8 @@ pub fn woken(a: &Arena, fs: &Vec<Fact>, x: usize, n: u64) -> (r: Vec<Fact>)
                                 assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && lv_at(q.lv, val(a.ns@, q, x), n) implies facts_ok(a.ns@, q, r@) by {
                                     assert(val(a.ns@, q, fs@[k as int].t) == 0);
                                     assert(val(a.ns@, q, m) == m1);
+                                    assert(val(a.ns@, q, p) == wrap(val(a.ns@, q, x) + far));
+                                    crate::tv_step_rg::lemma_wrap_id((val(a.ns@, q, x) + far) as u64);
                                     assert(lv_at(q.lv, val(a.ns@, q, p), m1));
                                     assert(l < t && p < l && m < l);
                                     assert(val(a.ns@, q, l) == 1);

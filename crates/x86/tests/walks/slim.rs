@@ -19,7 +19,7 @@ fn each(facts: &mut [Fact], m: &mut MS, st: &mut SSt, f: &mut impl FnMut(&mut us
     for w in m.log.iter_mut().chain(&mut st.log) { f(&mut w.at); f(&mut w.t); }
     for (l, h) in m.x.iter_mut().flatten() { f(l); f(h); }
     for a in &mut st.frs {
-        for l in &mut a.locs { if let LK::Pub(t, _) = l { f(t); } }
+        for l in &mut a.locs { if let LK::Pub(t, ..) = l { f(t); } }
         if let Some(p) = &mut a.dest { pl(p, f); }
     }
     for o in &mut st.obs { cks(&mut o.cs, f); }

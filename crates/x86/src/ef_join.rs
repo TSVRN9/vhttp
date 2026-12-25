@@ -410,7 +410,7 @@ pub fn pl_join(cs: &Arena, c: &SPl, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a
 }
 
 pub open spec fn lk_is(cs: Seq<Node>, c: LK, ids: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, k: LK, ps: Seq<usize>) -> bool {
-    match (c, k) { (LK::Pub(x, n), LK::Pub(y, m)) => n == m && term_is(cs, x, ids, ns, fs, y), (LK::Priv(i), LK::Priv(j)) => ob_to(ps, i, j), _ => false }
+    match (c, k) { (LK::Pub(x, n, h), LK::Pub(y, m, j)) => n == m && (!h || j) && term_is(cs, x, ids, ns, fs, y), (LK::Priv(i), LK::Priv(j)) => ob_to(ps, i, j), _ => false }
 }
 
 /// `ef_cut::fr_same` where the facts hold.
@@ -436,7 +436,7 @@ pub fn fr_join(cs: &Arena, c: &SFr, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a
             forall|i: int| 0 <= i < j ==> lk_is(cs.ns@, #[trigger] c.locs@[i], ids@, a0.ns@, fs@, k.locs@[i], ps@),
         decreases c.locs@.len() - j,
     {
-        let ok = match (c.locs[j], k.locs[j]) { (LK::Pub(x, n), LK::Pub(y, m)) => n == m && term_same(cs, x, ids, Ghost(a0), a, fs, y), (LK::Priv(i), LK::Priv(o)) => ob_is(ps, i, o), _ => false };
+        let ok = match (c.locs[j], k.locs[j]) { (LK::Pub(x, n, h), LK::Pub(y, m, j)) => n == m && (!h || j) && term_same(cs, x, ids, Ghost(a0), a, fs, y), (LK::Priv(i), LK::Priv(o)) => ob_is(ps, i, o), _ => false };
         if !ok { return false; }
         j += 1;
     }

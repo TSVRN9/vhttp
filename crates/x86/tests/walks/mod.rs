@@ -76,7 +76,10 @@ pub fn travel(c: &Cx, t: Ty) -> Option<Option<Vec<Vec<Bit>>>> {
     let (z, _) = x_szal(c, t)?;
     if z == 0 { return Some(Some(vec![])); }
     let l = x_layout(c, t)?;
-    if let Some(s) = get(&l.abi, "Scalar") { let (n, k) = prim(s)?; return Some(Some(vec![vec![Bit { off: 0, n, k, s: 0 }]])); }
+    if let Some(s) = get(&l.abi, "Scalar") {
+        // a `u128` takes two registers
+        if z == 16 { return Some(Some([0, 8].map(|off| vec![Bit { off, n: 8, k: Rk::Int, s: 0 }]).to_vec())); }
+        let (n, k) = prim(s)?; return Some(Some(vec![vec![Bit { off: 0, n, k, s: 0 }]])); }
     if let Some(Json::Arr(p)) = get(&l.abi, "ScalarPair") {
         let ((n, k), (n2, k2)) = (prim(&p[0])?, prim(&p[1])?);
         return Some(Some(vec![vec![Bit { off: 0, n, k, s: 0 }], vec![Bit { off: n.next_multiple_of(n2), n: n2, k: k2, s: 0 }]]));
@@ -234,7 +237,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 used.push(t);
                 cans.push(Rd { t, n: z as u64, w: None, h: 0 });
                 if z > 0 { own.push((t, z as u64)); }
-                locs.push(LK::Pub(t, z));
+                locs.push(LK::Pub(t, z, true));
                 continue;
             };
             for bs in way {
@@ -309,7 +312,7 @@ pub fn places(h: &x86::ef_walk::Hit, u2: &Fun, c2: &Stop) -> Vec<(x86::ef_state:
     for (l, k) in st.frs[n].locs.iter().zip(&c2.st.frs[0].locs) {
         let LK::Priv(o) = l else { continue };
         match k {
-            LK::Pub(t, _) => if let Some(p) = reg(*t).and_then(below) { todo.push((*o, p)); },
+            LK::Pub(t, ..) => if let Some(p) = reg(*t).and_then(below) { todo.push((*o, p)); },
             LK::Priv(o2) => for (c, d) in st.obs[*o].cs.iter().zip(&c2.st.obs[*o2].cs) {
                 if let (CK::Own { ob, off }, CK::Word(t)) = (&c.k, &d.k) { if let (Some(p), Some(off)) = (reg(*t).and_then(below), fixed(*off)) { todo.push((*ob, p + off)); } }
             },
@@ -992,7 +995,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     if u2.area.is_some() { ts.push(m.g[7]); }
     for s in &slots { ts.push(s.t); }
     for s in &kept { ts.push(s.t); }
-    for f in &st.frs[..n] { for l in &f.locs { if let LK::Pub(t, _) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
+    for f in &st.frs[..n] { for l in &f.locs { if let LK::Pub(t, ..) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
     for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
     if let Some(d) = dest { pl_terms(d, &mut ts); }
     ts.sort();
@@ -1011,7 +1014,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let stk = slots.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
     let frs = st.frs[..n].iter().map(|f| SFr {
         inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
-        locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x, n) => LK::Pub(t.term(*x), *n) }).collect(),
+        locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x, n, h) => LK::Pub(t.term(*x), *n, *h) }).collect(),
     }).collect();
     let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, pos: st.obs[o].pos, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
         CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Nil(x) => CK::Nil(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,
@@ -1071,7 +1074,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     ts.extend(slots.iter().map(|s| s.t));
     let kept = in_area(&h.a, m, u, None);
     ts.extend(kept.iter().map(|s| s.t));
-    for f in &st.frs { for l in &f.locs { if let LK::Pub(t, _) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
+    for f in &st.frs { for l in &f.locs { if let LK::Pub(t, ..) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
     for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
     if let Some(d) = d { pl_terms(d, &mut ts); }
     ts.sort();
@@ -1092,7 +1095,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     let stk: Vec<Slot> = slots.iter().map(|s| Slot { off: s.off, n: s.n, t: t.term(s.t) }).collect();
     let frs: Vec<SFr> = st.frs.iter().map(|f| SFr {
         inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest: f.dest.as_ref().map(|p| pl(&mut t, p)),
-        locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x, n) => LK::Pub(t.term(*x), *n) }).collect(),
+        locs: f.locs.iter().map(|l| match l { LK::Priv(o) => LK::Priv(ob(*o)), LK::Pub(x, n, h) => LK::Pub(t.term(*x), *n, *h) }).collect(),
     }).collect();
     let obs: Vec<Ob> = keep.iter().map(|&o| Ob { live: st.obs[o].live, al: st.obs[o].al, pos: st.obs[o].pos, cs: st.obs[o].cs.iter().map(|c| Ck { n: c.n, k: match c.k {
         CK::Int(x) => CK::Int(t.term(x)), CK::Word(x) => CK::Word(t.term(x)), CK::Nil(x) => CK::Nil(t.term(x)), CK::Own { ob: o, off } => CK::Own { ob: ob(o), off: t.term(off) }, k => k,

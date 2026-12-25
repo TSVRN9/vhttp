@@ -68,6 +68,19 @@ pub open spec fn popped(st: SSt, r: SSt, f: SFr) -> bool { exists|z: SSt| #[trig
 
 pub open spec fn gone(st: SSt, r: SSt, f: SFr) -> bool { st.frs@.len() > 0 && f == st.frs@.last() && r.frs@ == st.frs@.drop_last() && r.log == st.log && r.mark == st.mark && without(f, st.obs@, r.obs@) }
 
+proof fn lemma_gone_lows(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires mir_ok(ns, st, b, v, p), st.frs@.len() > 0,
+    ensures crate::ef_seg::lows_live(b.low, v.mem, left(v.mem, p.c.stk.last())),
+{
+    hide(fr_ok);
+    hide(obs_ok);
+    hide(mark_ok);
+    let fr = p.c.stk.last();
+    lemma_who_dies(v.mem, fr.locs, fr.locs.len());
+    assert(fr.locs.take(fr.locs.len() as int) =~= fr.locs);
+    crate::ef_seg::lemma_lows(b.low, p.c.stk, v.mem, left(v.mem, fr));
+}
+
 /// The locals of the last activation, and no others, are dead: none is private to an activation below.
 proof fn lemma_gone_grown(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
     requires mir_ok(ns, st, b, v, p), st.frs@.len() > 0,
@@ -81,6 +94,7 @@ proof fn lemma_gone_grown(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
     lemma_who_dies(v.mem, fr.locs, fr.locs.len());
     assert(fr.locs.take(fr.locs.len() as int) =~= fr.locs);
     let g = |k: nat| fr.locs.take(fr.locs.len() as int).contains(k);
+    lemma_gone_lows(ns, st, b, v, p);
     assert(less(v.mem, m1, g));
     assert(fr.locs.len() == st.frs@.last().locs@.len()) by { lemma_last_frame(ns, st, b, v, p); }
     assert forall|k: int| 0 <= k < n implies same_shape(v.mem.objs[k], #[trigger] m1.objs[k]) && (b.rest.contains(k as nat) ==> m1.objs[k] == v.mem.objs[k]) by {
@@ -108,7 +122,7 @@ proof fn lemma_gone_st(ns: Seq<Node>, st: SSt, r: SSt, f: SFr, b: Bk, v: Vw, p: 
     requires mir_ok(ns, st, b, v, p), gone(st, r, f), st.frs@.len() > 1, st.obs@.len() <= usize::MAX,
     ensures
         st_ok(cx_of(b, v_gone(v, p)), ns, b.q, r, p_gone(p).c), laid(p_gone(p).c.mem, v.l, b.f, locs_of(p_gone(p).c.stk)), crate::ef_term::kept(v, v_gone(v, p)),
-        fr_ok(v_gone(v, p), ns, b.q, f, p.c.stk.last()), v.mem == p.c.mem, p.ch.ob.len() == v.mem.objs.len(), ends_so(b, p.c), p.c.stk.len() == b.low.len() + st.frs@.len(),
+        f.out || back_ok(v_gone(v, p), ns, b.q, f, p.c.stk.last()), v.mem == p.c.mem, p.ch.ob.len() == v.mem.objs.len(), ends_so(b, p.c), p.c.stk.len() == b.low.len() + st.frs@.len(),
 {
     hide(mir_ok);
     hide(st_ok);
@@ -138,7 +152,7 @@ proof fn lemma_locs_at(stk: Seq<EFr>)
 /// **The relation once the last activation is gone.**
 proof fn lemma_gone_ok(ns: Seq<Node>, st: SSt, r: SSt, f: SFr, b: Bk, v: Vw, p: Pt)
     requires mir_ok(ns, st, b, v, p), gone(st, r, f), st.frs@.len() > 1, st.obs@.len() <= usize::MAX,
-    ensures mir_ok(ns, r, b, v_gone(v, p), p_gone(p)), crate::ef_term::kept(v, v_gone(v, p)), fr_ok(v_gone(v, p), ns, b.q, f, p.c.stk.last()),
+    ensures mir_ok(ns, r, b, v_gone(v, p), p_gone(p)), crate::ef_term::kept(v, v_gone(v, p)), f.out || back_ok(v_gone(v, p), ns, b.q, f, p.c.stk.last()),
 {
     hide(mir_ok);
     hide(st_ok);
@@ -245,20 +259,6 @@ proof fn lemma_ret_from(w: Side, bd: Body, d: Operand, st: SSt, a1: Arena, f1: S
         p.c.stk.len() == b.low.len() + st.frs@.len(),
     ensures exists|c: Ch, t: St| #[trigger] leaves(w, bd, TerminatorKind::Return, a2.ns@, ws, false, b, p, c, t),
 {
-    hide(mir_ok);
-    hide(facts_ok);
-    hide(term);
-    hide(oper);
-    hide(under);
-    hide(hand);
-    hide(ret_ways);
-    hide(is_res);
-    hide(ch_le);
-    hide(crate::ef_callee::sv_ok);
-    hide(leaves);
-    hide(ends_at);
-    hide(ext);
-    hide(facts_in);
     assert(st.frs@.len() > 1) by { lemma_ret_ways(w.m, a1.ns@, f1, st, r, f, sv, a2.ns@, z, to, rs, ws); }
     lemma_ret_term(w, bd, d, p, ch1, o);
     match o { Ok(x) => { lemma_handed(w, st, a1, f1, sv, r, f, a2, z, to, rs, ws, b, v, p, ch1, x); }, Err(x) => { lemma_got_ub(w, a2.ns@, ws, b, p, ch1, x); } }
@@ -275,7 +275,7 @@ spec fn goes_back(v: Vw, ns: Seq<Node>, q: Rho, f: SFr, fr: EFr) -> bool {
 }
 
 proof fn lemma_goes_back(v: Vw, ns: Seq<Node>, q: Rho, f: SFr, fr: EFr)
-    requires fr_ok(v, ns, q, f, fr), !f.out,
+    requires back_ok(v, ns, q, f, fr), !f.out,
     ensures goes_back(v, ns, q, f, fr),
 {
     reveal(goes_back);
@@ -288,14 +288,6 @@ proof fn lemma_let_go(ns: Seq<Node>, st: SSt, r: SSt, f: SFr, b: Bk, v: Vw, p: P
         mir_ok(ns, r, b, v_gone(v, p), p_gone(p)), cks_ok(v_gone(v, p), ns, b.q, cs, bs), p.c.stk.len() > 1,
         goes_back(v_gone(v, p), ns, b.q, f, p.c.stk.last()),
 {
-    hide(mir_ok);
-    hide(cks_ok);
-    hide(pl_ok);
-    hide(crate::ef_term::kept);
-    hide(without);
-    hide(fr_ok);
-    hide(left);
-    hide(st_like);
     let s = choose|s: SSt| #[trigger] st_like(st, s) && gone(s, r, f);
     assert(s.frs@.len() == st.frs@.len() && s.obs@.len() == st.obs@.len()) by { reveal(st_like); }
     lemma_mir_like(ns, st, s, b, v, p);
@@ -319,19 +311,6 @@ proof fn lemma_handed(w: Side, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, r: SSt
     ensures
         got(w, a2.ns@, ws, b, p, ch1, hand(w.m, p.c, p.c.stk.last(), left(p.c.mem, p.c.stk.last()), x)),
 {
-    hide(mir_ok);
-    hide(set0);
-    hide(cks_ok);
-    hide(pl_ok);
-    hide(facts_ok);
-    hide(ways_are);
-    hide(popped);
-    hide(back);
-    hide(writes);
-    hide(left);
-    hide(open_to);
-    hide(ret_ways);
-    hide(hand);
     lemma_ret_ways(w.m, a1.ns@, f1, st, r, f, sv, a2.ns@, z, to, rs, ws);
     let (p1, fr) = (Pt { ch: ch1, ..p }, p.c.stk.last());
     let (v2, p2) = (v_gone(v, p1), p_gone(p1));
@@ -362,11 +341,6 @@ proof fn lemma_put_end(m: MirCrate, n1: Seq<Node>, r: SSt, d: SPl, cs: Seq<Ck>, 
     requires writes(m, n1, r, d, cs, n2, z), mir_ok(n1, r, b, v2, p), pl_ok(v2, n1, b.q, d, pl), cks_ok(v2, n1, b.q, cs, bs),
     ensures put_end(m, n2, z, b, p, pl, bs),
 {
-    hide(mir_ok);
-    hide(set0);
-    hide(cks_ok);
-    hide(pl_ok);
-    hide(set);
     reveal(writes);
     let e = plain_env();
     lemma_have(n1, r, b, v2, p);
@@ -388,15 +362,6 @@ proof fn lemma_put_on(w: Side, n1: Seq<Node>, r: SSt, d: SPl, cs: Seq<Ck>, n2: S
     ensures
         got(w, n2, ws, b, p, ch1, match set0(w.m, m1, pl, bs) { Ok(m2) => back(p.c, p.c.stk.last(), m2), Err(e) => stop(p.c, e) }),
 {
-    hide(mir_ok);
-    hide(set0);
-    hide(cks_ok);
-    hide(pl_ok);
-    hide(facts_ok);
-    hide(ways_are);
-    hide(back);
-    hide(open_to);
-    hide(writes);
     let p2 = Pt { ch: ch1, c: Cfg { mem: m1, stk: p.c.stk.drop_last(), io: p.c.io }, ..p };
     lemma_put_end(w.m, n1, r, d, cs, n2, z, b, v2, p2, pl, bs);
     if let Ok(m2) = set0(w.m, m1, pl, bs) {

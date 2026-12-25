@@ -702,6 +702,8 @@ proof fn lemma_seen_rest(n0: Seq<Node>, ns: Seq<Node>, st: SSt, r: SSt, b: Bk, v
     assert forall|k: nat| #[trigger] is_block(m2, v.l, k) == is_block(v.mem, v.l, k) by {}
     thm_laid(v.mem, v.l, b.f, locs_of(p.c.stk), m2, v.l);
     assert forall|k: nat| #[trigger] seen(m2, v.l, k) == seen(v.mem, v.l, k) by {}
+    crate::ef_seg::lemma_lows_same(b.low, v.mem, m2);
+    crate::ef_seg::lemma_lows_trans(b.low, b.mem0, v.mem, m2);
     assert(calm(b, v2)) by { crate::ef_place::lemma_owned_same(v, m2); assert forall|k: nat| #[trigger] b.rest.contains(k) implies k < b.mem0.objs.len() && m2.objs[k as int] == b.mem0.objs[k as int] && private(m2, v.l, k) && !v.ob.contains(k) by { assert(k != id); } }
     assert(reach(b, v2)) by {
         assert forall|k: nat, y: u64| #[trigger] on_obj(m2, v.l, k, y) implies b.q.may.contains((y, false)) && b.q.lv.contains(y) && (m2.objs[k as int].wr ==> b.q.may.contains((y, true))) && (b.lent.contains(y) ==> k >= b.since && b.sees) by { assert(on_obj(v.mem, v.l, k, y)); }

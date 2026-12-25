@@ -118,18 +118,17 @@ impl J<'_> {
             if let Some(r) = self.beside(o, n) { return Some(r); }
             // the first time round: the counter is a number on both sides
             let b = match (l[0].0, l[1].0) { (Some(x), Some(y)) => Some(self.base(x, y)?), _ => None };
-            // or it counts down
-            let up = l[1].2.wrapping_sub(l[0].2);
-            let down = up > 1 << 63 && b.is_some();
-            let d = if down { up.wrapping_neg() } else { up };
+            // it may count down, and either side may be the earlier one
+            let d = l[1].2.wrapping_sub(l[0].2) as i64 as i128;
             for i in 0..self.all.len() {
                 let (p, q) = self.all[i];
                 let (Node::Const(x), Node::Const(y)) = (self.a[0].ns[p], self.a[1].ns[q]) else { continue };
-                let e = y.wrapping_sub(x);
-                if (p, q) == (o, n) || x > y || e == 0 || d < e || d > 1 << 32 || d % e != 0 || !down && d / e < 8 && b.is_none() { continue; }
-                let z = if down { (d / e).wrapping_neg() } else { d / e };
+                let e = y as i128 - x as i128;
+                if (p, q) == (o, n) || e == 0 || d.abs() > 1 << 32 || d % e != 0 || d == 0 { continue; }
+                let z = d / e;
+                if b.is_none() && z < 8 { continue; }
                 let v = self.term(p, q);
-                return Some(self.at(b, v, z, l[0].2.wrapping_sub(x.wrapping_mul(z))));
+                return Some(self.at(b, v, z as u64, l[0].2.wrapping_sub(x.wrapping_mul(z as u64))));
             }
             return None;
         }
@@ -447,7 +446,7 @@ impl J<'_> {
             let dest = match (&f.dest, &g.dest) { (None, None) => None, (Some(p), Some(q)) => Some(self.pl(p, q).ok_or("join: a result's place")?), _ => return Err("join: a result's place") };
             let mut locs = vec![];
             for (l, k) in f.locs.iter().zip(&g.locs) {
-                locs.push(match (l, k) { (LK::Priv(o), LK::Priv(n)) if o == n => LK::Priv(*o), (LK::Pub(t, n), LK::Pub(u, k)) if n == k => LK::Pub(self.term(*t, *u), *n), (LK::Priv(_), LK::Priv(_)) => return Err("join: a local's object"), (LK::Pub(..), LK::Pub(..)) => return Err("join: a local's size"), _ => return Err("join: a local") });
+                locs.push(match (l, k) { (LK::Priv(o), LK::Priv(n)) if o == n => LK::Priv(*o), (LK::Pub(t, n, h), LK::Pub(u, k, j)) if n == k => LK::Pub(self.term(*t, *u), *n, *h && *j), (LK::Priv(_), LK::Priv(_)) => return Err("join: a local's object"), (LK::Pub(..), LK::Pub(..)) => return Err("join: a local's size"), _ => return Err("join: a local") });
             }
             frs.push(SFr { inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest, locs });
         }
@@ -685,7 +684,7 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
     let n = s.st.frs.len();
     for (i, f) in c.st.frs.iter().enumerate() { if !fr_join(&c.a, f, &s2, Ghost::assume_new(), &mut a, fs, &h.st.frs[n + i], &e.ps2) { 
         let g = &h.st.frs[n + i];
-        let lk = |a: &Arena, st: &SSt, l: &LK| match l { LK::Pub(t, z) => format!("{z} at {}", show(a, *t, 6)), LK::Priv(o) => format!("private, for {:x}: {}", st.obs[*o].pos, cks(a, &st.obs[*o].cs)) };
+        let lk = |a: &Arena, st: &SSt, l: &LK| match l { LK::Pub(t, z, h) => format!("{z} at {}{}", show(a, *t, 6), if *h { ", alive" } else { "" }), LK::Priv(o) => format!("private, for {:x}: {}", st.obs[*o].pos, cks(a, &st.obs[*o].cs)) };
         for (k, (x, y)) in f.locs.iter().zip(&g.locs).enumerate() { if matches!(x, LK::Pub(..)) || matches!(y, LK::Pub(..)) { if std::env::var("SHOW").is_ok() { eprintln!("  LOCAL {k}: {} | {}; {}", lk(&c.a, &c.st, x), lk(&h.a, &h.st, y), wrote(&h.a, &h.m.log)); } } }
         return "the callee's activation".into(); } }
     for (i, o) in c.st.obs.iter().enumerate() { if e.ps2[i] >= h.st.obs.len() || !ob_join(&c.a, o, &s2, Ghost::assume_new(), &mut a, fs, &h.st.obs[e.ps2[i]], &e.ps2) { return format!("argument {i}: {} is not {}; in {} at {:x}: rdi {} rsi {} rdx {} rcx {}", cks(&c.a, &o.cs), h.st.obs.get(e.ps2[i]).map(|o| cks(&a, &o.cs)).unwrap_or_default(), c.st.frs[0].inst, c.m.pc, show(&a, h.m.g[7], 6), show(&a, h.m.g[6], 6), show(&a, h.m.g[2], 6), show(&a, h.m.g[1], 6)); } }

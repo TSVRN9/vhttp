@@ -186,6 +186,7 @@ proof fn lemma_grown_put(b: Bk, v: Vw, id: nat, off: nat, bs: Seq<AB>)
 {
     let v2 = Vw { mem: put_bytes(v.mem, id, off, bs), ..v };
     crate::ef_older::lemma_older_put(v.mem, id, off, bs);
+    crate::ef_seg::lemma_lows_same(b.low, v.mem, v2.mem);
     assert forall|i: int| 0 <= i < v2.ob.len() implies v.ob.contains(#[trigger] v2.ob[i]) || v2.ob[i] >= v.mem.objs.len() by { assert(v.ob[i] == v2.ob[i]); }
 }
 
@@ -207,6 +208,7 @@ proof fn lemma_put_st(x: Cx, a: Arena, q: Rho, st: SSt, a2: Arena, r: SSt, ob: u
     lemma_mark_same(x.v, v2, st, r, c.stk, c.stk, x.low.len());
     assert forall|i: int| 0 <= i < r.frs@.len() implies fr_ok(v2, a2.ns@, q, #[trigger] r.frs@[i], c.stk[x.low.len() + i]) by {
         assert(fr_ok(x.v, a2.ns@, q, st.frs@[i], c.stk[x.low.len() + i]));
+        crate::ef_term::lemma_live_all(x.v, v2, a2.ns@, q, st.frs@[i], c.stk[x.low.len() + i]);
         lemma_fr_kept(x.v, v2, a2.ns@, q, st.frs@[i], c.stk[x.low.len() + i]);
     }
 }

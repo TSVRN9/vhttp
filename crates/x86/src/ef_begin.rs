@@ -348,6 +348,7 @@ pub proof fn thm_first_laid(m: MirCrate, i: nat, b: Body, fx: Fx, e: EEnv, at: s
     reveal_with_fuel(locs_of, 2);
     assert(c.stk.drop_last() =~= seq![]);
     assert(locs_of(c.stk) =~= all);
+    assert(crate::ef_frame::once(all)) by { reveal(crate::ef_frame::once); }
     assert(forall|k: nat| !#[trigger] is_block(c.mem, l, k));
     assert forall|k: nat| k < c.mem.objs.len() && (#[trigger] c.mem.objs[k as int]).live implies
         if k < first(m) { in_slot(c.mem.objs[k as int], k) || c.mem.objs[k as int].addr + c.mem.objs[k as int].size <= BASE } else { exists|j: int| #[trigger] is_local(c.mem, first(m), all, k, j) } by {

@@ -633,6 +633,8 @@ proof fn lemma_mir_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     assert forall|j: int| 0 <= j < c.st.frs@.len() implies a.lo + j < stk1.len() && fr_ok(v1, ns, q, #[trigger] c.st.frs@[j], stk1[a.lo + j]) by {
         let (s, f) = (c.st.frs@[j], stk[a.lo + j]);
         assert(fr_ok(v0, ns, q, s, f));
+        assert(b.low[a.lo + j] == f) by { assert(stk1.take(u.lo as int)[a.lo + j] == stk1[a.lo + j]); }
+        reveal(crate::ef_seg::lows_live);
         assert forall|n: int| 0 <= n < f.locs.len() implies loc_ok(v1, ns, q, #[trigger] s.locs@[n], f.locs[n]) by {
             assert(loc_ok(v0, ns, q, s.locs@[n], f.locs[n]));
             let id = f.locs[n];
