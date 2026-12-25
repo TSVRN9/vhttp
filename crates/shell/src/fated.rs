@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::master::*;
 use crate::theorem::*;
 use crate::home_wait::*;
+use crate::doomed::*;
 #[cfg(verus_keep_ghost)]
 use quic::ack::{ack_contains, ack_range};
 use quic::ack::SpecAck;
@@ -23,6 +24,8 @@ use quic::api_spec::ld_run::{clamped, ld_ok, lemma_grew_refl, lemma_grew_trans, 
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_told::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_verdict::lemma_ruled;
 use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -373,6 +376,8 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         b.now_state().clock == m.now_state().clock,
         mid(h, cfg, l, q, o, n, b.now_state(), z, to),
         lately(h, cfg, l, q, o, n, b.now_state()),
+        b.grew(m),
+        doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int),
 {
     hide(one_home);
     hide(tp_is);
@@ -398,6 +403,10 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         reveal(told);
     }
     lemma_lately_ack(h, cfg, l, q, o, n - 1, a, b, x, t, tp, w);
+    lemma_ruled(a, b, k, x, t, tp);
+    lemma_doomed_ack(h, cfg, l, q, o, n - 1, m, a, b, z, to, x);
+    lemma_idle_grew(m, a);
+    lemma_grew_trans(m, a, b);
 }
 
 /// Any other.
@@ -442,7 +451,7 @@ proof fn lemma_mid_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         ld_frame(a, b, (o->Opened_p.kind, o->Opened_p.frames[n - 1]), at, tp),
         lately(h, cfg, l, q, o, n - 1, m.now_state()),
     ensures
-        m2 == m || m2 == b,
+        m2 == m || m2 == b && b.grew(m) && doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int),
         ld_idle(m2, b),
         m2.now_state().clock == m.now_state().clock,
         mid(h, cfg, l, q, o, n, m2.now_state(), z, to),
@@ -482,6 +491,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
         ld_ok(m),
         m.grew(r) && e.grew(m),
         ld_idle(m, e),
+        doomed(h, cfg, l, q, o, n, m, r.steps.len() as int, m.steps.len() as int),
     decreases n,
 {
     let (k, fs) = (o->Opened_p.kind, o->Opened_p.frames);
@@ -490,6 +500,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
     if n == 0 {
         lemma_grew_refl(r);
         lemma_lately_none(h, cfg, l, q, o, r.now_state());
+        reveal(doomed);
         r
     } else {
         let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(r, a, xs.drop_last(), at, tp) && #[trigger] ld_frame(a, b, xs.last(), at, tp) && ld_idle(b, e);
@@ -504,6 +515,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
         let m = lemma_mid_upto(h, cfg, l, q, o, n - 1, r, a, z, to, at, tp);
         lemma_before(r, m, a);
         let m2 = lemma_mid_next(h, cfg, l, q, o, n, m, a, b, z, to, at, tp);
+        lemma_doomed_on(h, cfg, l, q, o, n - 1, r.steps.len() as int, m, m2);
         lemma_idle_cat(m2, b, e);
         lemma_idle_grew(m2, e);
         lemma_grew_trans(r, a, b);

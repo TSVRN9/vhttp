@@ -56,6 +56,8 @@ pub mod ld_told;
 /// What loss recovery's timers read, said of the packets in flight.
 #[cfg(verus_keep_ghost)]
 pub mod ld_last;
+#[cfg(verus_keep_ghost)]
+pub mod ld_verdict;
 /// Spaces given up and the PTO backoff over many steps.
 #[cfg(verus_keep_ghost)]
 pub mod ld_gone;
