@@ -2397,6 +2397,11 @@ impl Connection {
         Connection::lemma_one_after(o, b, c, e, cx, i);
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2
+    //# An
+    //# endpoint MUST generate a connection error if processing the contents
+    //# of these packets prior to discovering an error, or fully revert any
+    //# changes made during that processing.
     /// `on_gated_one_b`'s last step when a frame of the packet broke a rule: the close, from `o` over `b` (the packet's path added first) and
     /// the state the packet left (split from it for the rlimit).
     #[verifier::spinoff_prover]
