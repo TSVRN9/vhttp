@@ -145,9 +145,33 @@ proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: 
 // An open connection
 // =====================================================================================================================
 
+/// HTTP/3 of the open connection `q` heard on request stream `id` the bytes its life read there.
+#[verifier::spinoff_prover]
+pub proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+    requires
+        slot_told(h, cfg, l, q),
+        h3_at(l.acts, q),
+        held(q),
+        streams_took_log(q.h3s.conn, q.log),
+        q.h3s.conn.v_phase_spec() is Open,
+        id % 4 == 0,
+    ensures
+        q.h3s.v_heard(id) == read_bytes(h, l.acts, id),
+{
+    let fs = got_frames(q.log, 0);
+    lemma_told_frames(h, cfg.chains, l, q.log);
+    lemma_bare_chunks(frames_in(h, l.acts), id);
+    assert(says_of(l.acts, q, id)) by { reveal(h3_at) }
+    reveal(held);
+    lemma_log_read(q, id);
+    let m = rfc_received(chunks_in(fs, id));
+    let n = h3s_read(q.h3s, id).0;
+    assert(rfc_prefix(m, rfc_contiguous(m)).take(n as int) =~= rfc_prefix(m, n));
+}
+
 /// What the open connection `q` wrote on request stream `id` is what the bytes its life read there are owed.
 #[verifier::spinoff_prover]
-proof fn lemma_open_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+pub proof fn lemma_open_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         slot_told(h, cfg, l, q),
         h3_at(l.acts, q),
@@ -161,16 +185,8 @@ proof fn lemma_open_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
         was_replied(l.acts, id),
         owed_reply(h, cfg, l.acts, id) matches Some(r) && h3::conn::spec_responses::response_wire(out_of(q)[id], r),
 {
-    let fs = got_frames(q.log, 0);
-    lemma_told_frames(h, cfg.chains, l, q.log);
-    lemma_bare_chunks(frames_in(h, l.acts), id);
+    lemma_open_heard(h, cfg, l, q, id);
     assert(says_of(l.acts, q, id)) by { reveal(h3_at) }
-    reveal(held);
-    lemma_log_read(q, id);
-    let m = rfc_received(chunks_in(fs, id));
-    let n = h3s_read(q.h3s, id).0;
-    assert(rfc_prefix(m, rfc_contiguous(m)).take(n as int) =~= rfc_prefix(m, n));
-    assert(q.h3s.v_heard(id) == read_bytes(h, l.acts, id));
     lemma_out_of(q);
     assert(q.h3s.v_emitted(id) == (q.h3s.emitted)(id));
     assert(replied(cfg, q.h3s.v_heard(id), q.h3s.v_emitted(id))) by { reveal(conn_replied) }

@@ -1272,7 +1272,7 @@ pub open spec fn slots_answered(s: SpecServer) -> bool {
 
 /// The two sides of `lemma_replied`, over the first event and the error of a request stream's bytes.
 #[verifier::spinoff_prover]
-proof fn lemma_reply_cases(cfg: SpecConfig, hd: Seq<u8>)
+pub proof fn lemma_reply_cases(cfg: SpecConfig, hd: Seq<u8>)
     ensures
         reply_to(cfg, hd) == match rfc_own_status(hd) {
             Some(s) => Some(empty_response(s)),

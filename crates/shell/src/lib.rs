@@ -183,6 +183,9 @@ pub mod h3_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod used;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod no_reply_lost;
 pub mod owed;
 pub mod sourced;
 pub mod spoken;

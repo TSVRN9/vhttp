@@ -25,13 +25,15 @@ use h3::api::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use h3::api_spec::h3_glue::h3_send_step;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
-use h3::api_spec::h3_own::lemma_writes_other;
+use h3::api_spec::h3_own::{lemma_writes_other, rfc_own_status};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use h3::api_spec::h3_silent::*;
 use h3::api_spec::h3_step::*;
 use h3::api_spec::h3_view::SpecH3;
 use h3::api_spec::h3_vocab::*;
 use h3::conn::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::req_head::rfc_request_head;
 
 verus! {
 
@@ -904,42 +906,55 @@ pub proof fn lemma_quits_cancel(
     lemma_quits_done(c1, h1, es1, p, Seq::empty(), em, hd, Seq::empty(), Some(id), id);
 }
 
-/// What the shell reads: `quits_one` of every request stream between calls.
+/// The bytes `hd` of a request stream ask for no answer yet: neither a request nor a status h3 answers itself.
+pub open spec fn asks_none(hd: Seq<u8>) -> bool {
+    rfc_request_head(hd) is None && rfc_own_status(hd) is None
+}
+
+/// Of request stream `x`, which delivered something and holds nothing of ours: the application may answer it now, its
+/// bytes ask for no answer yet, or our sending part of it was reset.
+pub open spec fn not_left(v: SpecH3Server, s: Streams, x: u64) -> bool {
+    v.v_heard(x).len() > 0 && v.v_emitted(x).len() == 0 ==> v.h3.v_req_answerable(x) || asks_none(v.v_heard(x)) || s.send_reset(x)
+}
+
+/// What the shell reads, of every request stream between calls.
 #[verifier::opaque]
 pub open spec fn h3s_quits_ok(v: SpecH3Server) -> bool {
-    !v.h3.v_closed() ==> (v.conn.streams.streams matches Some(s) ==> forall|x: u64|
-        x % 4 == 0 ==> #[trigger] quits_one(s, v.h3, v.v_emitted(x), v.v_heard(x), x))
+    !v.h3.v_closed() ==> (v.conn.streams.streams matches Some(s) ==> forall|x: u64| x % 4 == 0 ==> #[trigger] not_left(v, s, x))
 }
 
 pub proof fn lemma_quits_view(v: SpecH3Server, es: Option<Streams>)
     requires
+        ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
         quits_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard, None),
     ensures
         h3s_quits_ok(v),
 {
     reveal(quits_ok);
+    reveal(ans_ok);
     reveal(h3s_quits_ok);
     if let Some(s) = v.conn.streams.streams {
         if !v.h3.v_closed() {
-            assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, v.h3, v.v_emitted(x), v.v_heard(x), x) by {
-                assert(quits_one(s, v.h3, (v.emitted)(x), (v.heard)(x), x));
+            assert forall|x: u64| x % 4 == 0 implies #[trigger] not_left(v, s, x) by {
+                let (em, hd) = ((v.emitted)(x), (v.heard)(x));
+                assert(quits_one(s, v.h3, em, hd, x));
+                assert(ans_one(v.conn, v.h3, es, Seq::empty(), em, hd, x));
             }
         }
     }
 }
 
-/// A view whose h3 took nothing.
+/// A view whose h3 heard nothing.
 pub proof fn lemma_quits_view_init(v: SpecH3Server)
     requires
-        forall|x: u64| !#[trigger] v.h3.v_req_known(x),
         forall|x: u64| (#[trigger] v.v_heard(x)).len() == 0,
     ensures
         h3s_quits_ok(v),
 {
     reveal(h3s_quits_ok);
     if let Some(s) = v.conn.streams.streams {
-        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, v.h3, v.v_emitted(x), v.v_heard(x), x) by {
-            assert(v.v_heard(x).len() == 0 && !v.h3.v_req_known(x));
+        assert forall|x: u64| x % 4 == 0 implies #[trigger] not_left(v, s, x) by {
+            assert(v.v_heard(x).len() == 0);
         }
     }
 }

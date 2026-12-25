@@ -226,7 +226,7 @@ pub open spec fn idle(q: SpecQuicServer) -> bool {
 }
 
 /// The server had nothing to do when it began the wait of unit `k`.
-proof fn lemma_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -304,7 +304,7 @@ proof fn lemma_used_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     reveal(used_at);
 }
 
-proof fn lemma_cfg_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_cfg_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
