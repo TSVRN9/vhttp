@@ -31,6 +31,9 @@ pub mod updates;
 pub mod qsg;
 pub mod glue;
 pub mod said;
+// the lemmas are erased in a plain build
+#[cfg(verus_keep_ghost)]
+pub mod shut;
 pub mod talked;
 pub mod told;
 /// Proof only.

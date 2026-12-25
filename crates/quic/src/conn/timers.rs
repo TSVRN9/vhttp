@@ -812,6 +812,45 @@ impl Connection {
         }
     }
 
+    /// A validated path stays so (RFC 9000 §8.1): its state is what its history says, and that only goes on.
+    pub(super) proof fn lemma_proved_on(o: Connection, c: Connection)
+        requires
+            o.wf() && c.wf(),
+            c.amp_grew(o),
+            c.hs_path == o.hs_path,
+        ensures
+            o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(c.hs_path) is Validated,
+    {
+        reveal(parts::wf_parts);
+        o.paths.lemma_wf();
+        c.paths.lemma_wf();
+        let q = o.hs_path;
+        assert(o.paths.has(q) && c.paths.has(q));
+        if o.paths.state_spec(q) is Validated {
+            crate::amp::lemma_valid_grew(o.paths.amp_trace(q), c.paths.amp_trace(q));
+        }
+    }
+
+    pub(super) proof fn lemma_proved_step(o: Connection, c: Connection)
+        requires
+            o.wf() && c.wf(),
+            crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), c.now, Seq::empty()),
+            c.paths.ids() == o.paths.ids(),
+            c.hs_path == o.hs_path,
+        ensures
+            o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(c.hs_path) is Validated,
+    {
+        reveal(crate::api_spec::path_heard::paths_step);
+        assert forall|q: PathId| #[trigger] o.paths.has(q) implies c.paths.has(q) && crate::api_spec::path_heard::tr_grew(
+            o.paths.amp_trace(q),
+            c.paths.amp_trace(q),
+        ) by {
+            assert(o.paths.ever(q) && c.paths.ever(q));
+            assert(crate::api_spec::path_heard::tr(c.paths, q) == c.paths.amp_trace(q));
+        }
+        Connection::lemma_proved_on(o, c);
+    }
+
     /// `amp_grew` composes.
     pub(super) proof fn lemma_grew_trans(&self, m: Connection, o: Connection)
         requires
@@ -971,6 +1010,8 @@ impl Connection {
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Closing && self.closes() == o.closes()
+        &&& self.lc.phase_spec() is Draining ==> o.lc.phase_spec() is Draining
+        &&& self.lc.phase_spec() is Open ==> self.closes() == o.closes()
         &&& self.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> o.deadline_passed(self.now) || (
             expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids.entries()))
@@ -2635,6 +2676,7 @@ impl Connection {
                 assert(self.pto_spec() == pto0);
                 self.lemma_timers_weaken(t, now);
             }
+            Connection::lemma_proved_step(o, *self);
         }
         (pto0, Ghost(s2))
     }
@@ -2650,6 +2692,7 @@ impl Connection {
             Connection::moved_timeout(o, c),
             Connection::streams_opened(o, c),
             c.streams == s5.streams,
+            c.paths == s5.paths && c.hs_path == s5.hs_path,
             c.timed_out(o, now),
     {
         reveal(Connection::moved_timeout);
@@ -2731,6 +2774,7 @@ impl Connection {
         ensures
             final(bud).asked() <= old(bud).asked() + 32,
             old(bud).n() - final(bud).n() <= c_issue_cids(),
+            Connection::ended_less(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),

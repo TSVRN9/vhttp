@@ -246,6 +246,7 @@ impl Connection {
         Ghost(r): Ghost<Result<(), u64>>, Ghost(p): Ghost<PlainPacket>, Ghost(path): Ghost<PathId>, Ghost(len): Ghost<usize>, Ghost(first): Ghost<Seq<u8>>, Ghost(e0): Ghost<Seq<RxRecEv>>, Ghost(e1): Ghost<Seq<RxRecEv>>,
         Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>)
         requires
+            Connection::shut_rx(m, *old(self)),
             old(self).wf(),
             old(self).settled(),
             Connection::shut_for(m, *old(self), r),

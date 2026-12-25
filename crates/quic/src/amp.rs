@@ -78,6 +78,23 @@ pub open spec fn amp_ok(t: Seq<AmpEv>) -> bool {
         )
 }
 
+/// A validation is never undone: what goes on from a history that has one has it.
+pub proof fn lemma_valid_grew(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        validated_in(a),
+        a.len() <= b.len(),
+        forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i],
+    ensures
+        validated_in(b),
+    decreases a.len(), b.len(),
+{
+    if b.len() > a.len() {
+        lemma_valid_grew(a, b.drop_last());
+    } else {
+        assert(a =~= b);
+    }
+}
+
 /// A send made before any receive is not excused by a later validation: `amp_ok` judges
 /// every prefix, not only the whole trace.
 pub proof fn lemma_amp_ok_prefixes()

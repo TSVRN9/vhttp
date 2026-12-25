@@ -428,6 +428,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             final(self).out_log() == old(self).out_log(),
             final(self).lc.phase_spec() is Closed,
+            final(self).closes() == old(self).closes(),
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
             final(self).paths == old(self).paths,
@@ -500,6 +501,7 @@ impl Connection {
             })
         &&& Connection::close_tx(a, r)
         &&& (r is None ==> m.close_out())
+        &&& (r is None ==> m.closes() == a.closes())
         &&& (m.lc.phase_spec() is Closed || (m.lc.phase_spec() is Closing
                 && m.lc.deadline_spec() == a.lc.deadline_spec()))
         &&& m.expiries_kept(a)

@@ -1312,6 +1312,8 @@ impl SpecConn {
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && self.v_closes() == o.v_closes()
+        &&& self.lc.lc.phase_spec() is Draining ==> o.lc.lc.phase_spec() is Draining
+        &&& self.lc.lc.phase_spec() is Open ==> self.v_closes() == o.v_closes()
         &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
             expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids.entries()))

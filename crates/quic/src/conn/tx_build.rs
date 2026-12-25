@@ -1067,7 +1067,7 @@ impl Connection {
             }
         }
         proof {
-            assert(self.complete == s0.complete) by {
+            assert(self.complete == s0.complete && self.settled()) by {
                 reveal(Connection::tx_frame);
             }
         }
@@ -3452,6 +3452,7 @@ impl Connection {
             r is None ==> final(self).paths_out(),
             // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
             r is None ==> final(self).close_out(),
+            r is None && old(self).phase_spec() is Closing ==> final(self).closes() == old(self).closes(),
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),

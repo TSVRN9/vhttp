@@ -476,6 +476,7 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
     &&& batch_installs(s.log, v.log, dv, i)
     &&& c.v_phase_spec() is Open
     &&& v_fed_kept(c, o)
+    &&& c.now == o.now
     &&& h3s_conn_only(s.h3s, v.h3s)
     &&& c.v_out_log() == o.v_out_log()
     // The events applied took no more than their bytes of the room TLS has.
@@ -532,6 +533,7 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
     &&& tls_only(s.log, v.log)
     &&& kp_step(s, v)
     &&& v_fed_kept(c, s.h3s.conn)
+    &&& c.now == s.h3s.conn.now
     &&& h3s_conn_only(s.h3s, v.h3s)
     &&& c.v_out_log() == s.h3s.conn.v_out_log()
     &&& c.v_phase_spec() is Closing
@@ -671,6 +673,7 @@ proof fn lemma_apply_done(s0: SpecQuicServer, s1: SpecQuicServer, v: SpecQuicSer
         }),
         v.h3s.conn.v_phase_spec() is Open,
         v_fed_kept(v.h3s.conn, s0.h3s.conn),
+        v.h3s.conn.now == s0.h3s.conn.now,
         h3s_conn_only(s0.h3s, v.h3s),
         v.h3s.conn.v_out_log() == s0.h3s.conn.v_out_log(),
         batch_sent(v.h3s.conn, s0.h3s.conn, dv),
@@ -836,6 +839,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 data,
             ),
             v_fed_kept(v1.h3s.conn, v0.h3s.conn),
+            v1.h3s.conn.now == v0.h3s.conn.now,
             h3s_conn_only(v0.h3s, v1.h3s),
             v1.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
             v1.h3s.conn.v_crypto_end_spec(PacketKind::Initial) == v0.h3s.conn.v_crypto_end_spec(
@@ -1002,6 +1006,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn ev_params(&mut self, tp: &Vec<u8>, now: u64, Ghost(s): Ghost<SpecQuicServer>,
         Ghost(dv): Ghost<Seq<SpecTlsEvent>>, Ghost(i): Ghost<int>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             0 <= i < dv.len(),
             dv[i] == SpecTlsEvent::PeerParams(tp@),
@@ -1088,6 +1094,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn ev_complete(&mut self, now: u64, r: &Rand, Ghost(s): Ghost<SpecQuicServer>,
         Ghost(dv): Ghost<Seq<SpecTlsEvent>>, Ghost(i): Ghost<int>, Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             0 <= i < dv.len(),
             dv[i] is Complete,
@@ -1155,6 +1163,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn apply_one(&mut self, ev: &CapVec<TlsEvent>, i: usize, now: u64, r: &Rand, Ghost(s): Ghost<SpecQuicServer>,
         Ghost(dv): Ghost<Seq<SpecTlsEvent>>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             ev.wf(),
             i < ev@.len(),
@@ -1206,6 +1216,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn apply_events(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Ghost(dv): Ghost<Seq<SpecTlsEvent>>,
         Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             ev.wf(),
             dv == tls_events(ev@),
@@ -1254,6 +1266,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 params_ok(s1, dv, i as int),
                 conn_cids_by(s1.h3s.conn, self.view().h3s.conn, qs_rand_cids(qs_rand(*r))),
                 s1 == old(self).view(),
+                now <= s1.h3s.conn.now,
                 b0 == old(b).n(),
                 b0 >= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
                 b0 - b.n() <= i * u_ev() + 0x10_0000 * tls_send_bytes(dv.take(i as int)),
@@ -1271,6 +1284,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     requires i + 1 <= ev@.len();
             }
             let ghost cp = self.view().h3s.conn;
+            assert(cp.now == s1.h3s.conn.now) by {
+                reveal(apply_inv);
+            }
             let ok1 = self.apply_one(ev, i, now, r, Ghost(s1), Ghost(dv), Tracked(b));
             proof {
                 lemma_cids_by_trans(s1.h3s.conn, cp, self.view().h3s.conn, qs_rand_cids(qs_rand(*r)));
@@ -1292,6 +1308,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn apply_checked(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Ghost(dv): Ghost<Seq<SpecTlsEvent>>,
         Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
@@ -1356,6 +1374,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn apply(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok:
         bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
@@ -1386,6 +1406,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             tls_only(old(self).view().log, final(self).view().log),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.now == old(self).view().h3s.conn.now,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),

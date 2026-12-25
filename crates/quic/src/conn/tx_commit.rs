@@ -268,6 +268,7 @@ impl Connection {
             // RFC 9001 §4.1.2.
             crate::api_spec::crypto_log::dgram_done(d@, old(self).complete),
         ensures
+            Connection::shut_on(*old(self), *final(self)),
             final(self).peer_cids == old(self).peer_cids,
             final(bud).asked() == old(bud).asked() + measure(),
             final(bud).n() == old(bud).n(),

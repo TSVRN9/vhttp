@@ -88,6 +88,9 @@ FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_t
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
 VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'rx_log', 'polled', 'tls_out', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g', 'tls_left'}  # Vec / Ghost: the view holds `@`
+
+# Ops that only set the clock, to `clamped` of the call's time (each caller's own ensures says so).
+CLOCKED = ('backlog_step',)
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -316,6 +319,9 @@ REC_STEP['on_timeout'] += ['conn_ld_timed(old, new)']
 ENDED_STEP = {_op: ['conn_rx_ended(old, new)'] for _op in REC_STEP if _op != 'on_timeout'}
 ENDED_STEP['poll_transmit'] = ['conn_tx_ended(old, new)']
 ENDED_STEP['on_timeout'] = ['conn_ended_less(old, new)']
+# RFC 9000 §10.2: of the ops a turn starts with, the closing or draining period they begin ends after the turn.
+for _op in ('close', 'on_datagram', 'on_reset_candidate'):
+    ENDED_STEP[_op] += ['conn_shut_now(old, new)']
 REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
@@ -519,7 +525,9 @@ def frame_of(op, w):
         doms.setdefault(d if d is not None else f, []).append(f)
     for d, fs in doms.items():
         if d in ('now',) or fs == [d] and DOMAIN[d] is None:
-            if d not in w:
+            if d == 'now' and op in CLOCKED:
+                cl.append('    &&& old.%s <= new.%s' % (d, d))
+            elif d not in w:
                 cl.append('    &&& new.%s == old.%s' % (d, d))
             continue
         if not any(f in w for f in fs):

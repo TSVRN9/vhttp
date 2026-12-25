@@ -1283,6 +1283,7 @@ proof fn lemma_logs_reset(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c1: SpecC
     requires
         logs(v, kp, c1, b, d),
         conn_step_on_reset_candidate(c1, c2, t, now),
+        now <= c1.v_now_spec(),
     ensures
         logs(v, kp, c2, b, d),
 {
