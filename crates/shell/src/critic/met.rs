@@ -1,0 +1,68 @@
+//! Critic of `met_run::packets_met`: a packet that opened and that the server does not own up to.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::exact::led_of;
+use crate::master::*;
+use crate::met_run::*;
+use crate::opens_here::opens_under;
+use crate::story::*;
+use crate::theorem::*;
+use quic::datagram::{PathId, SpecPlain};
+use quic::route::ConnId;
+use quictls::api_spec::qs_met::{error_out, left_out, past_limit, unmet};
+
+verus! {
+
+/// None of the reasons is there: the connection goes on, under the integrity limit, and neither the packet nor one in error at or before it was left
+/// out for one of `dropped_for`'s reasons.
+pub open spec fn no_excuse(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, off: nat, p: SpecPlain) -> bool {
+    let (q, n, d, now) = (old.slots[c].q, new.slots[c].q, u->Datagram_d, u->Datagram_now);
+    &&& n.h3s.conn.v_phase_spec() is Open
+    &&& !past_limit(q, d, now)
+    &&& forall|path: PathId, took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| !#[trigger] left_out(q, n, d, path, now, off, p, took, offs, stop, i)
+    &&& forall|path: PathId, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat|
+        #[trigger] error_out(q, n, d, path, now, h, took, offs, stop) ==> stop > off
+}
+
+/// Unit `k` gave slot `c` a datagram with a packet at `off` that opens as `p` under keys its life has, of a generation it tries; no later act of
+/// the life has it, and there is no reason. The server lost it without a word.
+pub proof fn lemma_lost_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int, c: ConnId, off: nat, g: nat, p: SpecPlain)
+    requires
+        0 <= k < y.units.len(),
+        gave_to(y.run[k], y.units[k], c),
+        ({
+            let w = led_of(y.run, y.units, k).0;
+            let (l, m) = (y.ls[w.who[c]], w.ls[w.who[c]].acts.len());
+            let (a, d) = (l.acts.take(m as int), y.units[k]->Datagram_d);
+            &&& opens_under(h, cfg, l, a, d, off, g, p, false)
+            &&& tries_it_here(h, cfg, y.run[k].slots[c].q, l, a, d, off, g, p.kind)
+            &&& !act_since(l, m, y.run[k].hist.len() as int, p)
+        }),
+        no_excuse(y.run[k], y.units[k], y.run[k + 1], c, off, p),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    hide(server_ok_run);
+    if accounted_by(h, cfg, y) {
+        reveal(accounted_by);
+        reveal(packets_met);
+        let w = led_of(y.run, y.units, k).0;
+        let (l, m) = (y.ls[w.who[c]], w.ls[w.who[c]].acts.len());
+        reveal(packets_ok);
+        assert(packet_ok(h, cfg, y.run[k], y.units[k], y.run[k + 1], c, l, m, off, g, p, false));
+        lemma_no_reason(y.run[k], y.units[k], y.run[k + 1], c, l, m, off, p);
+    }
+}
+
+proof fn lemma_no_reason(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: nat, off: nat, p: SpecPlain)
+    requires
+        no_excuse(old, u, new, c, off, p),
+        !act_since(l, m, old.hist.len() as int, p),
+    ensures
+        !act_or_why(old, u, new, c, l, m, off, p, false),
+{
+    reveal(unmet);
+}
+
+} // verus!

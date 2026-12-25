@@ -86,16 +86,21 @@ pub open spec fn error_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps.push(h), took.push(false), ps.len() as int)
 }
 
-/// The packet `p` at `off` of `d`, which opens, or is in error (`bad`; `p` is its header then): it was entered in the log, or the connection ended, or
+/// Why the packet `p` at `off` of `d`, which opens, or is in error (`bad`; `p` is its header then), is not in the log: the connection ended, or
 /// past the integrity limit nothing more was opened (RFC 9001 §6.6), or it was left out for a reason, or it is, or lies behind, one in error that was.
 #[verifier::opaque]
-pub open spec fn met(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool) -> bool {
-    ||| !bad && got_pkts(n.log).skip(got_pkts(o.log).len() as int).contains(p)
+pub open spec fn unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| !(n.h3s.conn.v_phase_spec() is Open)
     ||| past_limit(o, d, now)
     ||| !bad && exists|took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| #[trigger] left_out(o, n, d, path, now, off, p, took, offs, stop, i)
     ||| exists|h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat| #[trigger] error_out(o, n, d, path, now, h, took, offs, stop) && (stop < off || stop == off
         && h == SpecPlain { frames: h.frames, ..p })
+}
+
+/// The packet was entered in the log, or there is a reason why not.
+#[verifier::opaque]
+pub open spec fn met(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool) -> bool {
+    !bad && got_pkts(n.log).skip(got_pkts(o.log).len() as int).contains(p) || unmet(o, n, d, path, now, off, p, bad)
 }
 
 #[verifier::spinoff_prover]
@@ -243,6 +248,7 @@ proof fn lemma_met_here(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: 
         met(o, n, d, path, now, off, p, tries_at(o, d, off, k) is Err),
 {
     reveal(met);
+    reveal(unmet);
     let c = o.h3s.conn;
     let (ks, lg) = (rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), largest3(c));
     let (ps, e) = (opened_by(o, d, now), error_by(o, d, now));

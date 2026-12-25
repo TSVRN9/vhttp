@@ -137,6 +137,7 @@ proof fn lemma_not_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Se
 
 /// The packet at `off` of `d` opens as `p` under the keys of kind `p.kind` and generation `g` that life `l` has, and which are not discarded; or it is
 /// in error there, and `p` is its header.
+#[verifier::opaque]
 pub open spec fn opens_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, g: nat, p: SpecPlain, bad: bool) -> bool {
     &&& packet_at(d, off)
     &&& keys_of(h, cfg, l, a, p.kind, g) is Some
@@ -206,6 +207,7 @@ proof fn lemma_life_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
     hide(gone);
     hide(unprotected);
     hide(unprotected_at);
+    reveal(opens_under);
     let (k, a) = (p.kind, l.acts);
     let key = keys_of(h, cfg, l, a, k, g)->0;
     lemma_key_ready(h, cfg, l, q, k, g, key);
