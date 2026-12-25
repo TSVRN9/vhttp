@@ -625,9 +625,7 @@ pub proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         run[k + 1].slots == run[k].slots,
         at >= 2 && h[0] is Start && h[at - 1] is Recv,
 {
-    hide(server_ok_run);
     hide(run_ok);
-    hide(sent_by);
     let k = lemma_answered(h, cfg, run, units, ls, at);
     lemma_answer(run[k], units[k], run[k + 1], at);
     lemma_started(h, cfg, run, units);
