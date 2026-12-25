@@ -89,7 +89,7 @@ pub open spec fn owned(owner: Map<int, int>, n: int, m: int, j: int) -> Map<int,
     Map::new(owner.dom().union(vstd::set_lib::set_int_range(n, m)), |at: int| if owner.contains_key(at) { owner[at] } else { j })
 }
 
-proof fn lemma_sub<K, V>(a: Map<K, V>, b: Map<K, V>, k: K)
+pub proof fn lemma_sub<K, V>(a: Map<K, V>, b: Map<K, V>, k: K)
     requires
         a.submap_of(b),
         a.contains_key(k),

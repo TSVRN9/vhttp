@@ -5,6 +5,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::aead_worn::*;
 use crate::came::*;
 use crate::exact::*;
 use crate::heard::*;
@@ -79,7 +80,7 @@ pub open spec fn gens_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn slots_led(s: SpecServer, w: World) -> bool {
     forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> gens_told(s.hist, w.ls[w.who[c]].acts, s.slots[c].q) && early_told(s.hist, w.ls[w.who[c]].acts,
-        s.slots[c].q)
+        s.slots[c].q) && worn_told(s.hist, w.owner, w.who[c], w.ls[w.who[c]].acts, s.slots[c].q)
 }
 
 // =====================================================================================================================
@@ -875,10 +876,12 @@ proof fn lemma_quiet_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w
         logs_same(old, new),
         !(u is Transmit),
         w2.who.contains_key(c),
+        w2.who == acts_next(old, u, new, w).who && w2.owner == acts_next(old, u, new, w).owner,
         crate::phases::slots_installed(new),
     ensures
         gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q),
         early_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q),
+        worn_told(new.hist, w2.owner, w2.who[c], w2.ls[w2.who[c]].acts, new.slots[c].q),
 {
     let j = w2.who[c];
     assert(new.slots.dom().contains(c));
@@ -907,6 +910,10 @@ proof fn lemma_quiet_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             reveal(gens_told);
         }
         lemma_early_quiet(old.hist, new.hist, new.cfg, l, m, p, q, d);
+        assert(worn_told(old.hist, w.owner, w.who[c], l.acts, p)) by {
+            reveal(slots_led);
+        }
+        lemma_worn_unit(old, u, new, c, w, m.acts);
     } else {
         assert(!old.slots.contains_key(c)) by {
             assert(!w.who.dom().contains(c));
@@ -918,6 +925,7 @@ proof fn lemma_quiet_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             }
         }
         lemma_born_led(old, u, new, new.cfg, c, m);
+        lemma_worn_begun(old, u, new, c, w, w2);
     }
 }
 
@@ -945,6 +953,7 @@ proof fn lemma_sent_slots(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
         world_ok(old, w),
         slots_led(old, w),
         w2.who == w.who,
+        w.owner.submap_of(w2.owner),
         w2.ls.len() == w.ls.len(),
         w.who.contains_key(slot),
         forall|j: int| 0 <= j < w.ls.len() ==> (#[trigger] w2.ls[j]).acts == if j == w.who[slot] {
@@ -957,16 +966,18 @@ proof fn lemma_sent_slots(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
 {
     reveal(slots_led);
     assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) && early_told(new.hist,
-        w2.ls[w2.who[c]].acts, new.slots[c].q) by {
+        w2.ls[w2.who[c]].acts, new.slots[c].q) && worn_told(new.hist, w2.owner, w2.who[c], w2.ls[w2.who[c]].acts, new.slots[c].q) by {
         assert(w.who.contains_key(c));
         assert(gens_told(old.hist, w.ls[w.who[c]].acts, old.slots[c].q));
         if c == slot {
             lemma_unit_told(old, c, now, new, w.ls[w.who[c]].acts);
+            lemma_worn_transmit(old, c, now, new, w.owner, w2.owner, w.who[c], w.ls[w.who[c]].acts);
         } else {
             assert(old.slots.dom().contains(c));
             assert(new.slots[c] == old.slots[c]);
             lemma_hist_on(old.hist, new.hist, w.ls[w.who[c]].acts, old.slots[c].q);
             lemma_early_hist(old.hist, new.hist, w.ls[w.who[c]].acts, old.slots[c].q);
+            lemma_worn_later(old.hist, new.hist, w.owner, w2.owner, w.who[c], w.ls[w.who[c]].acts, old.slots[c].q);
         }
     }
 }
@@ -1017,8 +1028,12 @@ proof fn lemma_slots_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reveal(led_next);
         crate::h3_told::lemma_moved(old, u, new, w);
         reveal(moved_next);
+        crate::amps::lemma_owner_on(old, u, new, w);
         lemma_sent_slots(old, slot, now, new, w, w2);
     } else {
+        assert(w2.who == acts_next(old, u, new, w).who && w2.owner == acts_next(old, u, new, w).owner) by {
+            reveal(led_next);
+        }
         reveal(slots_led);
         assert(crate::phases::slots_installed(new)) by {
             assert(run.len() == units.len() + 1 && crate::phases::keys_ok(run)) by {
@@ -1027,7 +1042,7 @@ proof fn lemma_slots_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             crate::phases::lemma_rested_at(run, i + 1);
         }
         assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies gens_told(new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) && early_told(
-            new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) by {
+            new.hist, w2.ls[w2.who[c]].acts, new.slots[c].q) && worn_told(new.hist, w2.owner, w2.who[c], w2.ls[w2.who[c]].acts, new.slots[c].q) by {
             if old.slots.contains_key(c) {
                 assert(new.slots.dom().contains(c));
             }

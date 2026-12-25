@@ -939,4 +939,74 @@ proof fn lemma_early_log(old: SpecServer, c: quic::route::ConnId, now: u64, new:
     }
 }
 
+/// Datagram `k` of the life that a transmit served, if it closes for the AEAD's limits (`aead_worn`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_aead_sends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        0 <= i < units.len(),
+        units[i] is Transmit,
+        ({
+            let (r, r2, c) = (led_of(run, units, i), led_of(run, units, i + 1), units[i]->Transmit_slot);
+            r.0.ls[r.0.who[c]].acts.len() <= k < r2.0.ls[r.0.who[c]].acts.len()
+        }),
+    ensures
+        ({
+            let (r, r2, c) = (led_of(run, units, i), led_of(run, units, i + 1), units[i]->Transmit_slot);
+            let m = r2.0.ls[r.0.who[c]].acts;
+            crate::aead_worn::aead_so(h, r2.0.owner, r.0.who[c], m.take(k), m[k]->Sent_ps, run[i + 1].slots[c].q)
+        }),
+{
+    hide(server_ok_run);
+    let (u, w, w2) = (units[i], led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let (old, new) = (run[i], run[i + 1]);
+    let (c, now) = (u->Transmit_slot, u->Transmit_now);
+    let (l, m) = (w.ls[w.who[c]], w2.ls[w.who[c]]);
+    lemma_early_run(h, cfg, run, units, i);
+    lemma_early_heard(h, cfg, run, units, i);
+    lemma_early_acting(h, cfg, run, units, i, l, m);
+    crate::home_room::lemma_owner_up(h, cfg, run, units, i);
+    lemma_aead_served(h, old, c, now, new, w, w2.owner, m.acts, k);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_aead_served(h: Seq<Ev>, old: SpecServer, c: quic::route::ConnId, now: u64, new: SpecServer, w: World, o2: Map<int, int>, b: Seq<Act>, k: int)
+    requires
+        sent_ok(old, c, now, new),
+        old.hist.is_prefix_of(new.hist) && new.hist.is_prefix_of(h),
+        world_ok(old, w) && slots_led(old, w),
+        w.owner.submap_of(o2),
+        !over(w.ls[w.who[c]]),
+        b == w.ls[w.who[c]].acts + chain_acts(old, c, now, new),
+        w.ls[w.who[c]].acts.len() <= k < b.len(),
+    ensures
+        crate::aead_worn::aead_so(h, o2, w.who[c], b.take(k), b[k]->Sent_ps, new.slots[c].q),
+{
+    let l = w.ls[w.who[c]];
+    let (xs, m) = (chain_acts(old, c, now, new), k - l.acts.len());
+    lemma_take_more(l.acts, xs, k);
+    assert(b[k] == xs[m]);
+    assert(old.hist.is_prefix_of(h)) by {
+        let n = old.hist.len() as int;
+        assert(old.hist =~= h.take(n)) by {
+            assert forall|i: int| 0 <= i < n implies old.hist[i] == h[i] by {
+                assert(old.hist[i] == new.hist.take(n)[i]);
+                assert(new.hist[i] == h.take(new.hist.len() as int)[i]);
+            }
+        }
+    }
+    assert(w.who.contains_key(c)) by {
+        assert(old.slots.dom().contains(c));
+        assert(w.who.dom().contains(c));
+    }
+    assert(0 <= w.who[c] < w.ls.len());
+    crate::home_room::lemma_turn_on(h, old, w, w.who[c]);
+    assert(crate::aead_worn::worn_told(old.hist, w.owner, w.who[c], l.acts, old.slots[c].q)) by {
+        reveal(slots_led);
+    }
+    lemma_early_log(old, c, now, new);
+    crate::aead_worn::lemma_aead_unit(h, old, c, now, new, w.owner, o2, w.who[c], l.acts, m);
+}
+
 } // verus!
