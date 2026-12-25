@@ -39,10 +39,15 @@ pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k
         && (fated(h, cfg, l, a, x) is Some ==> outstanding(h, cfg, l, a, x))
 }
 
-/// Recovery's acts discard nothing.
-proof fn lemma_rec_keep(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, k: PacketKind)
+/// An act of recovery, a datagram sent, or what HTTP/3 read or answered.
+pub open spec fn tame(y: Act) -> bool {
+    is_rec(y) || y is Sent || y is Read || y is Reply
+}
+
+/// Such acts discard nothing.
+pub proof fn lemma_rec_keep(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, k: PacketKind)
     requires
-        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]) || (ys[i] matches Act::Opened { p, .. } && p.kind == k),
+        forall|i: int| 0 <= i < ys.len() ==> tame(#[trigger] ys[i]) || (ys[i] matches Act::Opened { p, .. } && p.kind == k),
         !discarded(h, cfg, l, a, k),
     ensures
         !discarded(h, cfg, l, a + ys, k),
@@ -54,14 +59,14 @@ proof fn lemma_rec_keep(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: S
         assert(c =~= a);
     } else {
         let zs = ys.drop_last();
-        assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) || (zs[i] matches Act::Opened { p, .. } && p.kind == k) by {
+        assert forall|i: int| 0 <= i < zs.len() implies tame(#[trigger] zs[i]) || (zs[i] matches Act::Opened { p, .. } && p.kind == k) by {
             assert(zs[i] == ys[i]);
         }
         lemma_rec_keep(h, cfg, l, a, zs, k);
         let y = ys[ys.len() - 1];
         let b = a + zs;
         assert(c.drop_last() =~= b && c.last() == y);
-        assert(is_rec(y) || y is Opened);
+        assert(tame(y) || y is Opened);
         assert(tls(h, cfg, l, c) == tls(h, cfg, l, b));
         if k is Initial && discarded(h, cfg, l, c, k) {
             let i = choose|i: int| 0 <= i < c.len() && ((#[trigger] c[i]) matches Act::Opened { p, .. } && p.kind is Handshake);

@@ -10,12 +10,15 @@ use crate::master::*;
 use crate::recs::{flights, recorded, tied, Flown};
 use crate::ruling::*;
 use crate::strip::is_rec;
+use crate::settling::{lemma_rec_keep, tame};
 use crate::theorem::*;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::{loss_delay_spec, sp};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_gone::{given_up, lemma_gone_range};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{first_lost, ld_ok, probe_owed, rfc_lost, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
@@ -93,15 +96,15 @@ pub proof fn lemma_owing_run(a: Seq<Act>, r: LdRun, i: int, j: int, addrs: Map<P
 // A loss of no packet's
 // =====================================================================================================================
 
-/// Packet `pn` of `k`, undecided by the last packet opened, may be declared lost after `a`, by the round trip to `at`.
+/// Packet `pn` of `k`, a space in use, undecided by the last packet opened, may be declared lost after `a`, by the round trip to `at`.
 #[verifier::opaque]
 pub open spec fn slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
-    had_pto(a) || forall|j: int| #[trigger] known(h, a, k, pn, j) ==> overtaken(
+    !discarded(h, cfg, l, a, k) && (had_pto(a) || forall|j: int| #[trigger] known(h, a, k, pn, j) ==> overtaken(
         pkts(h, a)[j],
         top_named(frames_in(h, a), k),
         time_of(h, a),
         loss_delay_spec(rtt(h, cfg, l, a, at)),
-    )
+    ))
 }
 
 /// What acts of recovery leave alone.
@@ -159,6 +162,7 @@ pub proof fn lemma_rulings_lose(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
         let (k, pn) = (y->Lost_k, y->Lost_pn);
         assert(slack(h, cfg, l, at, a + zs, k, pn)) by {
             reveal(slack);
+            lemma_rec_keep(h, cfg, l, a, zs, k);
             if had_pto(a) {
                 let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Pto;
                 assert((a + zs)[i] is Pto);
@@ -187,42 +191,89 @@ pub open spec fn aged(h: Seq<Ev>, a: Seq<Act>, s: LdState, k: PacketKind) -> boo
     forall|y: int, j: int| 0 <= y < s.fl[sp(k)].len() && #[trigger] known(h, a, k, s.fl[sp(k)][y].pn, j) ==> pkts(h, a)[j].time == s.fl[sp(k)][y].time
 }
 
-/// Steps `i` to `j` of `r`, after the acts `a`, declare nothing lost later than the acts' own time, and nothing they date otherwise.
+/// The spaces that `a` discarded, `s` gave up.
 #[verifier::opaque]
-pub open spec fn timely(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int) -> bool {
-    forall|v: int| i <= v < j ==> ((#[trigger] r.steps[v]).act matches LdAct::Lost { k, now, .. } ==> now <= time_of(h, a) && aged(h, a, r.at(v), k))
+pub open spec fn given_too(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState) -> bool {
+    forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) ==> given_up(s, k)
 }
 
-pub proof fn lemma_timely_none(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int)
+/// Neither recovery's acts, nor a datagram sent, nor what HTTP/3 reads and answers discards a space.
+pub proof fn lemma_given_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, s: LdState)
     requires
-        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Lost),
+        given_too(h, cfg, l, a, s),
+        forall|i: int| 0 <= i < ys.len() ==> tame(#[trigger] ys[i]),
     ensures
-        timely(h, a, r, i, j),
+        given_too(h, cfg, l, a + ys, s),
+{
+    reveal(given_too);
+    assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a + ys, k) implies given_up(s, k) by {
+        if !discarded(h, cfg, l, a, k) {
+            lemma_rec_keep(h, cfg, l, a, ys, k);
+        }
+    }
+}
+
+pub proof fn lemma_given_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        given_too(h, cfg, l, a, r.at(i)),
+    ensures
+        given_too(h, cfg, l, a, r.at(j)),
+{
+    reveal(given_too);
+    assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) implies given_up(r.at(j), k) by {
+        lemma_gone_range(r, i, j, k);
+    }
+}
+
+/// `act`, from `s`, may be what the acts `a` lose next: it is no later than their time, dates the packets as they do, and is of a space in use.
+pub open spec fn in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, act: LdAct) -> bool {
+    match act {
+        LdAct::Lost { k, now, .. } => now <= time_of(h, a) && aged(h, a, s, k) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
+        LdAct::Evicted { k } => s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k),
+        _ => true,
+    }
+}
+
+/// So are steps `i` to `j` of `r`.
+#[verifier::opaque]
+pub open spec fn timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int) -> bool {
+    forall|v: int| i <= v < j ==> in_time(h, cfg, l, a, r.at(v), (#[trigger] r.steps[v]).act)
+}
+
+pub proof fn lemma_timely_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int)
+    requires
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Lost) && !(r.steps[v].act is Evicted),
+    ensures
+        timely(h, cfg, l, a, r, i, j),
 {
     reveal(timely);
 }
 
-pub proof fn lemma_timely_part(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, i2: int, j2: int)
+pub proof fn lemma_timely_part(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, i2: int, j2: int)
     requires
-        timely(h, a, r, i, j),
+        timely(h, cfg, l, a, r, i, j),
         i <= i2 && j2 <= j,
         forall|m: int| 0 <= m < ys.len() ==> is_rec(#[trigger] ys[m]),
     ensures
-        timely(h, a + ys, r, i2, j2),
+        timely(h, cfg, l, a + ys, r, i2, j2),
 {
     reveal(timely);
     lemma_rec_idle(h, a, ys);
-    assert forall|v: int| i2 <= v < j2 implies ((#[trigger] r.steps[v]).act matches LdAct::Lost { k, now, .. } ==> now <= time_of(h, a + ys) && aged(
-        h,
-        a + ys,
-        r.at(v),
-        k,
-    )) by {
-        if let LdAct::Lost { k, .. } = r.steps[v].act {
-            assert(aged(h, a, r.at(v), k));
-            assert forall|y: int, z: int| 0 <= y < r.at(v).fl[sp(k)].len() && #[trigger] known(h, a + ys, k, r.at(v).fl[sp(k)][y].pn, z)
-                implies pkts(h, a + ys)[z].time == r.at(v).fl[sp(k)][y].time by {
-                assert(known(h, a, k, r.at(v).fl[sp(k)][y].pn, z));
+    assert forall|v: int| i2 <= v < j2 implies in_time(h, cfg, l, a + ys, r.at(v), (#[trigger] r.steps[v]).act) by {
+        let (s, act) = (r.at(v), r.steps[v].act);
+        assert(in_time(h, cfg, l, a, s, act));
+        if act is Lost || act is Evicted {
+            let k = if act is Lost { act->Lost_k } else { act->Evicted_k };
+            if s.fl[sp(k)].len() > 0 {
+                lemma_rec_keep(h, cfg, l, a, ys, k);
+            }
+            if act is Lost {
+                assert forall|y: int, z: int| 0 <= y < s.fl[sp(k)].len() && #[trigger] known(h, a + ys, k, s.fl[sp(k)][y].pn, z)
+                    implies pkts(h, a + ys)[z].time == s.fl[sp(k)][y].time by {
+                    assert(known(h, a, k, s.fl[sp(k)][y].pn, z));
+                }
             }
         }
     }
@@ -230,34 +281,39 @@ pub proof fn lemma_timely_part(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, 
 
 /// From what the connection's history has of the packets in flight `fs`, `a`'s the first of them.
 #[verifier::spinoff_prover]
-pub proof fn lemma_timely(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, fs: Seq<Flown>, addrs: Map<PathId, Addr>, t: u64)
+pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, fs: Seq<Flown>, addrs: Map<PathId, Addr>, t: u64)
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
         tied(sents(r.steps), fs, addrs),
         flights(h, a).is_prefix_of(fs),
         t <= time_of(h, a),
+        given_too(h, cfg, l, a, r.at(i)),
         forall|v: int| i <= v < j ==> ((#[trigger] r.steps[v]).act matches LdAct::Lost { now, .. } ==> now <= t),
     ensures
-        timely(h, a, r, i, j),
+        timely(h, cfg, l, a, r, i, j),
 {
     reveal(timely);
     let ss = sents(r.steps);
-    assert forall|v: int| i <= v < j implies ((#[trigger] r.steps[v]).act matches LdAct::Lost { k, now, .. } ==> now <= time_of(h, a) && aged(
-        h,
-        a,
-        r.at(v),
-        k,
-    )) by {
-        if let LdAct::Lost { k, .. } = r.steps[v].act {
+    assert forall|v: int| i <= v < j implies in_time(h, cfg, l, a, r.at(v), (#[trigger] r.steps[v]).act) by {
+        let act = r.steps[v].act;
+        if act is Lost || act is Evicted {
+            let k = if act is Lost { act->Lost_k } else { act->Evicted_k };
             let fl = r.at(v).fl[sp(k)];
-            assert forall|y: int, z: int| 0 <= y < fl.len() && #[trigger] known(h, a, k, fl[y].pn, z) implies pkts(h, a)[z].time == fl[y].time by {
-                let n = quic::api_spec::ld_rtt::lemma_aloft_sent(r, v, k, y);
-                let m = lemma_pkt_flown(h, a, z);
-                reveal(tied);
-                assert(flights(h, a)[m] == fs[m]);
-                assert(recorded(ss[m], fs[m], addrs));
-                lemma_sent_apart(r, n, m);
+            if fl.len() > 0 {
+                lemma_flight_live(r, v, k);
+                lemma_given_on(h, cfg, l, a, r, i, v);
+                reveal(given_too);
+            }
+            if act is Lost {
+                assert forall|y: int, z: int| 0 <= y < fl.len() && #[trigger] known(h, a, k, fl[y].pn, z) implies pkts(h, a)[z].time == fl[y].time by {
+                    let n = quic::api_spec::ld_rtt::lemma_aloft_sent(r, v, k, y);
+                    let m = lemma_pkt_flown(h, a, z);
+                    reveal(tied);
+                    assert(flights(h, a)[m] == fs[m]);
+                    assert(recorded(ss[m], fs[m], addrs));
+                    lemma_sent_apart(r, n, m);
+                }
             }
         }
     }
@@ -270,7 +326,7 @@ pub proof fn lemma_lost_slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         ld_ok(r),
         0 <= v < r.steps.len(),
         r.steps[v].act is Lost || r.steps[v].act is Evicted,
-        timely(h, a, r, v, v + 1),
+        timely(h, cfg, l, a, r, v, v + 1),
         owing(a, r.at(v)),
         r.at(v).v.rtt.dom() == set![z],
         r.at(v).v.rtt[z] == rtt(h, cfg, l, a, x),
@@ -285,10 +341,10 @@ pub proof fn lemma_lost_slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     let (s, act) = (r.at(v), r.steps[v].act);
     let ys = step_acts(s, act, r.steps[v].to, addrs);
     reveal(slack);
+    assert(in_time(h, cfg, l, a, s, act)) by {
+        reveal(timely);
+    }
     if let LdAct::Lost { k, now, q, n } = act {
-        assert(aged(h, a, s, k) && now <= time_of(h, a)) by {
-            reveal(timely);
-        }
         assert(s.v.rtt.dom().contains(q));
         assert(q == z);
         assert forall|m: int| 0 <= m < ys.len() implies slack_act(h, cfg, l, x, a, #[trigger] ys[m]) by {

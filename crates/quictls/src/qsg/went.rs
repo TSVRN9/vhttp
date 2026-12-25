@@ -84,7 +84,16 @@ pub open spec fn went(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
         &&& a.h3s.conn.v_phase_spec() is Open
         &&& log_ext(a.log, b.log)
         &&& exists|m: LdRun| #[trigger] calm(a.h3s.conn.ld, m) && log_ran(m, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
-            && lost_by(m, a.h3s.conn.ld.steps.len() as int, clamped(t, a.h3s.conn.now))
+    }
+}
+
+/// So by a call that hears, which declares nothing lost before the packets it enters.
+pub open spec fn heard_on(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
+    b.h3s.conn.v_phase_spec() is Open ==> {
+        &&& a.h3s.conn.v_phase_spec() is Open
+        &&& log_ext(a.log, b.log)
+        &&& exists|m: LdRun| #[trigger] calm(a.h3s.conn.ld, m) && log_ran(m, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
+            && lossless(m, a.h3s.conn.ld.steps.len() as int)
     }
 }
 
@@ -161,20 +170,17 @@ proof fn lemma_went_ran(a: SpecQuicServer, b: SpecQuicServer, t: u64)
         ran(a, b, t),
     ensures
         went(a, b, t),
+        heard_on(a, b, t),
 {
     lemma_calm_refl(a.h3s.conn.ld);
-    lemma_late_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, clamped(t, a.h3s.conn.now));
+    lemma_lossless_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
 }
 
 /// A call that enters nothing in the log.
 proof fn lemma_went_calm(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         b.log == a.log,
-        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && calm(a.h3s.conn.ld, b.h3s.conn.ld) && lost_by(
-            b.h3s.conn.ld,
-            a.h3s.conn.ld.steps.len() as int,
-            clamped(t, a.h3s.conn.now),
-        ),
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && calm(a.h3s.conn.ld, b.h3s.conn.ld),
     ensures
         went(a, b, t),
 {
@@ -194,7 +200,6 @@ proof fn lemma_went_same(a: SpecQuicServer, b: SpecQuicServer, t: u64)
 {
     lemma_calm_refl(a.h3s.conn.ld);
     if b.h3s.conn.v_phase_spec() is Open {
-        lemma_late_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, clamped(t, a.h3s.conn.now));
         lemma_late_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, b.h3s.conn.now);
     }
     lemma_went_calm(a, b, t);
@@ -298,6 +303,7 @@ pub proof fn lemma_went_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
         old.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.rs is Some,
     ensures
         went(old, new, now),
+        heard_on(old, new, now),
         reset_right(old, new),
         lone(old, path) ==> lone(new, path),
 {
@@ -376,6 +382,7 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
         old.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.rs is Some,
     ensures
         went(old, new, now),
+        heard_on(old, new, now),
         reset_right(old, new),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
@@ -395,12 +402,11 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
                     lemma_calm_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
                 }
             }
-            assert(lost_by(v1.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, clamped(now, old.h3s.conn.now))) by {
+            assert(lossless(v1.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int)) by {
                 reveal(quic::conn::conn_ld_pumped);
+                lemma_lossless_none(old.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int);
                 if v1.h3s.conn.ld != old.h3s.conn.ld {
-                    lemma_late_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec(), clamped(now, old.h3s.conn.now));
-                } else {
-                    lemma_late_none(v1.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, clamped(now, old.h3s.conn.now));
+                    lemma_lossless_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
                 }
             }
             if quic::api_spec::ld_run::ld_ok(new.h3s.conn.ld) {

@@ -531,8 +531,8 @@ pub proof fn lemma_tally_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         }
         lemma_tally_upto(h, cfg, ls, run, units, i);
         lemma_unit_at(h, cfg, run, units, i);
-        lemma_home_upto(h, cfg, ls, run, units, i, arbitrary());
-        lemma_home_upto(h, cfg, ls, run, units, k, arbitrary());
+        lemma_cfg_upto(h, cfg, run, units, i);
+        lemma_cfg_upto(h, cfg, run, units, k);
         lemma_seen_at(h, cfg, run, units, i);
         lemma_seen_at(h, cfg, run, units, k);
         let (old, u, new) = (run[i], units[i], run[k]);
@@ -581,7 +581,7 @@ pub proof fn lemma_home_tally(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     hide(server_ok_run);
     let (w, fs) = (led_of(run, units, k).0, whole_of(run, units, k));
     lemma_tally_upto(h, cfg, ls, run, units, k);
-    lemma_home_upto(h, cfg, ls, run, units, k, arbitrary());
+    lemma_cfg_upto(h, cfg, run, units, k);
     lemma_seen_at(h, cfg, run, units, k);
     lemma_led_heard(h, cfg, run, units, k);
     let j = w.who[c];

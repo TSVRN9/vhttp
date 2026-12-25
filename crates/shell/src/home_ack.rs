@@ -542,11 +542,11 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         }
     }
     assert forall|v: int| e0.steps.len() <= v < e1.steps.len() implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample)
-        && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Lost) by {
+        && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Evicted) by {
         reveal(ld_idle);
         assert(no_frames(e1.steps[v].act));
     }
-    lemma_timely_none(h, b, r, e0.steps.len() as int, e1.steps.len() as int);
+    lemma_timely_none(h, cfg, l, b, r, e0.steps.len() as int, e1.steps.len() as int);
     lemma_calm_range(h, cfg, l, b, r, e0.steps.len() as int, e1.steps.len() as int, addrs, z, x);
 }
 
@@ -647,10 +647,10 @@ proof fn lemma_idle_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r: L
         sync(h, cfg, l, c + run_acts(r, addrs, v, j), r.at(j), z, x),
 {
     assert forall|w: int| v <= w < j implies !((#[trigger] r.steps[w]).act is Named) && !(r.steps[w].act is Sample) && !(r.steps[w].act is Reset)
-        && !(r.steps[w].act is Acked) && !(r.steps[w].act is Lost) by {
+        && !(r.steps[w].act is Acked) && !(r.steps[w].act is Lost) && !(r.steps[w].act is Evicted) by {
         assert(no_frames(r.steps[w].act));
     }
-    lemma_timely_none(h, c, r, v, j);
+    lemma_timely_none(h, cfg, l, c, r, v, j);
     lemma_calm_range(h, cfg, l, c, r, v, j, addrs, z, x);
 }
 

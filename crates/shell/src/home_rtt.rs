@@ -18,6 +18,8 @@ use crate::home_ack::*;
 use crate::home_log::*;
 use crate::home_run::*;
 use crate::home_unit::*;
+use crate::home_tally::{lemma_spaces, lemma_tally_upto, spaces_told, tally_at, tally_slot};
+use crate::late::given_too;
 use crate::judged::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
@@ -41,6 +43,10 @@ use quic::api_spec::ld_frames::*;
 use quic::api_spec::ld_named::{acks, lemma_nameds_on, nameds};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_path::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_gone::given_up;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_gone::gone_told;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_rtt::*;
 #[cfg(verus_keep_ghost)]
@@ -229,7 +235,7 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(u is Transmit),
         home_slot(h, cfg, ls[w.who[c]], old.slots[c], fs[w.who[c]], old.last_now, x),
-        went(old.slots[c].q, new.slots[c].q, old.last_now),
+        heard_on(old.slots[c].q, new.slots[c].q, old.last_now),
         lone(new.slots[c].q, 0),
         one_addr(new.slots[c].addrs, 0, x),
         rx_stepped(old.slots[c].q, new.slots[c].q, d, rt),
@@ -283,6 +289,7 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
         seen_at(h, cfg, old, w, fs),
         tps_as(w2, ls) && w.ls.len() <= w2.ls.len(),
         home_at(h, cfg, ls, old, w, fs, x),
+        tally_at(h, cfg, ls, old, w, fs),
         acts_as(w2, acts_next(old, u, new, w)),
         old.hist.len() > 0 && old.hist[0] is Start,
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -308,8 +315,36 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
     if hears(old, u, new, c) {
         lemma_hears_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     } else {
+        assert(old.hist.is_prefix_of(h) && w.ls[j].tp == ls[j].tp) by {
+            assert(life_grows(w.ls[j], w2.ls[j]));
+        }
+        lemma_tally_use(h, cfg, ls, old, w, fs, c);
         lemma_quiets_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     }
+}
+
+/// At a view, loss recovery gave up the spaces the acts discarded.
+#[verifier::spinoff_prover]
+proof fn lemma_tally_use(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        seen_at(h, cfg, s, w, fs),
+        world_ok(s, w),
+        s.hist.is_prefix_of(h),
+        tally_at(h, cfg, ls, s, w, fs),
+        w.who.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ls[w.who[c]].tp == w.ls[w.who[c]].tp,
+    ensures
+        given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], s.slots[c].q.h3s.conn.ld.now_state()),
+{
+    let l = ls[w.who[c]];
+    assert(gone_told(s.slots[c].q) && !given_up(s.slots[c].q.h3s.conn.ld.now_state(), PacketKind::OneRtt)) by {
+        reveal(tally_at);
+        reveal(tally_slot);
+    }
+    lemma_spaces(h, cfg, l, s, w, fs, c);
+    reveal(spaces_told);
+    reveal(given_too);
 }
 
 #[verifier::spinoff_prover]
@@ -329,6 +364,7 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         home_slot(h, cfg, ls[w.who[c]], old.slots[c], fs[w.who[c]], old.last_now, x),
         lone(old.slots[c].q, 0) && one_addr(old.slots[c].addrs, 0, x),
+        given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state()),
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
 {
@@ -742,6 +778,7 @@ proof fn lemma_home_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         seen_at(h, cfg, old, w, fs),
         tps_as(w2, ls) && w.ls.len() <= w2.ls.len(),
         home_at(h, cfg, ls, old, w, fs, x),
+        tally_at(h, cfg, ls, old, w, fs),
         acts_as(w2, acts_next(old, u, new, w)),
         old.hist.len() > 0 && old.hist[0] is Start,
     ensures
@@ -813,6 +850,7 @@ pub proof fn lemma_home_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
             assert(life_grows(led_of(run, units, i).0.ls[j], led_of(run, units, k).0.ls[j]));
         }
         lemma_home_upto(h, cfg, ls, run, units, i, x);
+        lemma_tally_upto(h, cfg, ls, run, units, i);
         lemma_unit_at(h, cfg, run, units, i);
         lemma_seen_at(h, cfg, run, units, i);
         let (old, u, new) = (run[i], units[i], run[k]);
@@ -821,12 +859,7 @@ pub proof fn lemma_home_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
             reveal(led_next);
         }
         lemma_home_next(h, cfg, ls, old, u, new, w, w2, whole_of(run, units, i), x);
-        assert(new.cfg == old.cfg) by {
-            assert(unit_ok(old, u, new)) by {
-                reveal(unit_at);
-            }
-            lemma_cfg_kept(old, u, new);
-        }
+        lemma_cfg_upto(h, cfg, run, units, k);
     }
 }
 
@@ -873,6 +906,28 @@ pub proof fn lemma_home_rtt(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     reveal(sync);
     lemma_slot_zero();
     lemma_home_path(h, cfg, ls[j], fs[j], x);
+}
+
+/// No unit changes the configuration.
+pub proof fn lemma_cfg_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        run[k].cfg == cfg,
+    decreases k,
+{
+    hide(server_ok_run);
+    if k == 0 {
+        reveal(server_ok_run);
+    } else {
+        lemma_cfg_upto(h, cfg, run, units, k - 1);
+        lemma_unit_at(h, cfg, run, units, k - 1);
+        assert(unit_ok(run[k - 1], units[k - 1], run[k])) by {
+            reveal(unit_at);
+        }
+        lemma_cfg_kept(run[k - 1], units[k - 1], run[k]);
+    }
 }
 
 proof fn lemma_cfg_kept(old: SpecServer, u: Unit, new: SpecServer)

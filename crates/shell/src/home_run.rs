@@ -242,7 +242,7 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     requires
         home_slot(h, cfg, l, s, a, t, x),
         n.q.h3s.conn.v_phase_spec() is Open,
-        went(s.q, n.q, t),
+        heard_on(s.q, n.q, t),
         lone(n.q, 0),
         one_addr(n.addrs, 0, x),
         s.q.h3s.conn.now <= t && s.q.h3s.conn.ld.now_state().clock <= t,
@@ -266,7 +266,7 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     let (p, q) = (s.q, n.q);
     let (e, r) = (p.h3s.conn.ld, q.h3s.conn.ld);
     let now = clamped(t, p.h3s.conn.now);
-    let m = choose|m: LdRun| #[trigger] calm(e, m) && log_ran(m, r, q.log, p.log.len(), now) && lost_by(m, e.steps.len() as int, now);
+    let m = choose|m: LdRun| #[trigger] calm(e, m) && log_ran(m, r, q.log, p.log.len(), now) && lossless(m, e.steps.len() as int);
     let o = e.steps.len() as int;
     let g = Rx { h, cfg, l, r, addrs: n.addrs, p: 0, x, o, b: a, m, log: q.log, n0: p.log.len(), at, rd, cnt, now };
     assert(p.log.len() <= q.log.len() && q.log.take(p.log.len() as int) =~= p.log) by {
@@ -406,7 +406,7 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         assert(ld_ok(r)) by {
             reveal(starts_at);
         }
-        lemma_late_none(o, 0, t);
+        lemma_lossless_none(o, 0);
         reveal(Rx::runs);
     }
     assert(r.first == 0) by {
@@ -584,6 +584,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         tied(sents(r.steps), flights(h, b) + flights(h, xs), addrs),
         lost_by(r, o, t),
         t <= time_of(h, b),
+        given_too(h, cfg, l, b, r.at(o)),
     ensures
         ({
             let a = weave(r, addrs, tx, o, b, xs, n);
@@ -593,6 +594,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
             &&& time_of(h, a) == time_of(h, b)
             &&& frames_in(h, a) == frames_in(h, b)
             &&& flights(h, a) == flights(h, b) + flights(h, xs.take(n))
+            &&& given_too(h, cfg, l, a, r.at(o))
         }),
     decreases n,
 {
@@ -602,7 +604,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         lemma_nth_mono(s, tx, o, 0, 0);
         assert(xs.take(0) =~= Seq::<Act>::empty());
         assert(flights(h, b) + Seq::<Flown>::empty() =~= flights(h, b));
-        lemma_quiet_timely(h, r, addrs, o, j, b, flights(h, b) + flights(h, xs), t);
+        lemma_quiet_timely(h, cfg, l, r, addrs, o, o, j, b, flights(h, b) + flights(h, xs), t);
         lemma_quiet_steps(h, cfg, l, r, addrs, o, j, b, x);
     } else {
         lemma_weave_quiet(h, cfg, l, r, addrs, tx, o, b, xs, n - 1, x, t);
@@ -632,7 +634,8 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         assert(lost_by(r, i, t)) by {
             reveal(lost_by);
         }
-        lemma_quiet_timely(h, r, addrs, i, j, a + ys, flights(h, b) + flights(h, xs), t);
+        lemma_given_add(h, cfg, l, a, ys, r.at(o));
+        lemma_quiet_timely(h, cfg, l, r, addrs, o, i, j, a + ys, flights(h, b) + flights(h, xs), t);
         lemma_quiet_steps(h, cfg, l, r, addrs, i, j, a + ys, x);
     }
 }
@@ -655,19 +658,21 @@ proof fn lemma_flights_first(h: Seq<Ev>, b: Seq<Act>, xs: Seq<Act>, n: int)
 }
 
 /// A loss that a timeout found by `t`, no later than the last clock reading.
-proof fn lemma_quiet_timely(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, a: Seq<Act>, fs: Seq<Flown>, t: u64)
+proof fn lemma_quiet_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, o: int, i: int, j: int, a: Seq<Act>, fs: Seq<Flown>, t: u64)
     requires
         ld_ok(r),
-        0 <= i <= j <= r.steps.len(),
+        0 <= o <= i <= j <= r.steps.len(),
+        given_too(h, cfg, l, a, r.at(o)),
         tied(sents(r.steps), fs, addrs),
         flights(h, a).is_prefix_of(fs),
         lost_by(r, i, t),
         t <= time_of(h, a),
     ensures
-        timely(h, a, r, i, j),
+        timely(h, cfg, l, a, r, i, j),
 {
     reveal(lost_by);
-    lemma_timely(h, a, r, i, j, fs, addrs, t);
+    lemma_given_on(h, cfg, l, a, r, o, i);
+    lemma_timely(h, cfg, l, a, r, i, j, fs, addrs, t);
 }
 
 proof fn lemma_quiet_steps(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, a: Seq<Act>, x: Addr)
@@ -679,7 +684,7 @@ proof fn lemma_quiet_steps(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         slot_addr(addrs, 0) == x,
         sync(h, cfg, l, a, r.at(i), 0, x),
         a.len() > 0,
-        timely(h, a, r, i, j),
+        timely(h, cfg, l, a, r, i, j),
     ensures
         sync(h, cfg, l, join(a, run_acts(r, addrs, i, j)), r.at(j), 0, x),
         join(a, run_acts(r, addrs, i, j)).len() > 0,
@@ -687,12 +692,16 @@ proof fn lemma_quiet_steps(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         join(a, run_acts(r, addrs, i, j))[0] == a[0],
         time_of(h, join(a, run_acts(r, addrs, i, j))) == time_of(h, a),
         flights(h, join(a, run_acts(r, addrs, i, j))) == flights(h, a),
+        forall|s: LdState| given_too(h, cfg, l, a, s) ==> #[trigger] given_too(h, cfg, l, join(a, run_acts(r, addrs, i, j)), s),
 {
     reveal(hushed);
     lemma_calm_range(h, cfg, l, a, r, i, j, addrs, 0, x);
     lemma_steps_rec(r, addrs, i, j);
     lemma_time_rec(h, a, run_acts(r, addrs, i, j));
     lemma_rec_idle(h, a, run_acts(r, addrs, i, j));
+    assert forall|s: LdState| given_too(h, cfg, l, a, s) implies #[trigger] given_too(h, cfg, l, join(a, run_acts(r, addrs, i, j)), s) by {
+        lemma_given_add(h, cfg, l, a, run_acts(r, addrs, i, j), s);
+    }
 }
 
 proof fn lemma_time_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
@@ -733,6 +742,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         tied(sents(n.q.h3s.conn.ld.steps), flights(h, a) + flights(h, xs), n.addrs),
         lost_by(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.now),
         n.q.h3s.conn.now <= t,
+        given_too(h, cfg, l, a, s.q.h3s.conn.ld.now_state()),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
 {
@@ -757,7 +767,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     assert(lost_by(r, i, v)) by {
         reveal(lost_by);
     }
-    lemma_quiet_timely(h, r, n.addrs, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), flights(h, a) + flights(h, xs), v);
+    lemma_quiet_timely(h, cfg, l, r, n.addrs, o, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), flights(h, a) + flights(h, xs), v);
     assert(hushed(r, i)) by {
         reveal(hushed);
     }

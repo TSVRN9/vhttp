@@ -359,7 +359,7 @@ pub proof fn lemma_dgram_heard(old: SpecServer, c: ConnId, d: Seq<u8>, from: Add
         lone(old.slots[c].q, 0),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open ==> old.slots[c].q.h3s.conn.rs is Some,
     ensures
-        went(old.slots[c].q, new.slots[c].q, now),
+        heard_on(old.slots[c].q, new.slots[c].q, now),
         lone(new.slots[c].q, 0),
         one_addr(new.slots[c].addrs, 0, from),
         rx_stepped(old.slots[c].q, new.slots[c].q, Some(d), rnd.tls),

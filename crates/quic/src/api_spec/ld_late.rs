@@ -70,14 +70,51 @@ pub proof fn lemma_late_sent(o: LdRun, n: LdRun, mad: u64, t: u64)
     reveal(ld_sent);
 }
 
-pub proof fn lemma_late_pumped(o: LdRun, n: LdRun, mad: u64, t: u64)
+/// The steps of `n` from the `i`th on declare nothing lost and give nothing up.
+#[verifier::opaque]
+pub open spec fn lossless(n: LdRun, i: int) -> bool {
+    forall|v: int| i <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Lost) && !(n.steps[v].act is Evicted)
+}
+
+pub proof fn lemma_lossless_none(n: LdRun, i: int)
+    requires
+        n.steps.len() <= i,
+    ensures
+        lossless(n, i),
+{
+    reveal(lossless);
+}
+
+pub proof fn lemma_lossless_pumped(o: LdRun, n: LdRun, mad: u64)
     requires
         pumped(o, n, mad, false),
     ensures
-        lost_by(n, o.steps.len() as int, t),
+        lossless(n, o.steps.len() as int),
 {
-    reveal(lost_by);
+    reveal(lossless);
     super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { mad, now: o.now_state().clock });
+}
+
+/// A space with a packet in flight is not given up.
+pub proof fn lemma_flight_live(r: LdRun, i: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+        r.at(i).fl[sp(k)].len() > 0,
+    ensures
+        !super::ld_gone::given_up(r.at(i), k),
+{
+    let s = r.at(i);
+    assert(ld_fit(s)) by {
+        reveal(ld_ok);
+        if i > 0 {
+            assert(ld_fit(r.steps[i - 1].to));
+        } else {
+            lemma_ld_init_fit(r.first);
+        }
+    }
+    reveal(ld_fit);
+    assert(crate::rec_link::store_link(s.v, k, s.fl[sp(k)]));
 }
 
 /// The step that sent the `x`th packet in flight.
