@@ -125,11 +125,58 @@ pub open spec fn params_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
     t.wire.peer_tp == params_in(answers(log))
 }
 
+/// At each entry, not only the last, TLS had answered with what the calls up to there give.
+#[verifier::opaque]
+pub open spec fn answered(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>) -> bool {
+    forall|i: int| 0 <= i <= log.len() ==> tls_fold(cfg, tp, #[trigger] log.take(i)).1 == answers(log.take(i))
+}
+
 #[verifier::opaque]
 pub open spec fn ran_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
     &&& exists|r: TlsRun| #[trigger] ran_by(log, t, r)
     &&& fold_ok(log, t)
     &&& params_ok(log, t)
+    &&& answered(t.cfg, t.tp, log)
+}
+
+proof fn lemma_answered_none(cfg: Seq<SpecCertChain>, tp: Seq<u8>)
+    ensures
+        answered(cfg, tp, Seq::empty()),
+{
+    reveal(answered);
+    assert forall|i: int| 0 <= i <= 0 implies tls_fold(cfg, tp, #[trigger] Seq::<TlsCall>::empty().take(i)).1 == answers(Seq::<TlsCall>::empty().take(i)) by {
+        assert(Seq::<TlsCall>::empty().take(i).len() == 0);
+    }
+}
+
+proof fn lemma_answered_push(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, e: TlsCall)
+    requires
+        answered(cfg, tp, log),
+        tls_fold(cfg, tp, log.push(e)).1 == answers(log.push(e)),
+    ensures
+        answered(cfg, tp, log.push(e)),
+{
+    reveal(answered);
+    let b = log.push(e);
+    assert forall|i: int| 0 <= i <= b.len() implies tls_fold(cfg, tp, #[trigger] b.take(i)).1 == answers(b.take(i)) by {
+        if i <= log.len() {
+            assert(b.take(i) =~= log.take(i));
+        } else {
+            assert(b.take(i) =~= b);
+        }
+    }
+}
+
+/// What TLS had answered with after the first `i` entries.
+pub proof fn lemma_answered_at(log: Seq<TlsCall>, t: SpecTls, i: int)
+    requires
+        ran_ok(log, t),
+        0 <= i <= log.len(),
+    ensures
+        tls_fold(t.cfg, t.tp, log.take(i)).1 == answers(log.take(i)),
+{
+    reveal(ran_ok);
+    reveal(answered);
 }
 
 /// The bytes TLS was given are the client's CRYPTO streams, from their first byte: at their offsets in the CRYPTO frames that
@@ -317,6 +364,33 @@ pub proof fn lemma_sent_cat(a: Seq<SpecTlsEvent>, b: Seq<SpecTlsEvent>, k: Packe
     }
 }
 
+/// ... and the log still tells TLS's state.
+#[verifier::spinoff_prover]
+proof fn lemma_logged_ran(log: Seq<TlsCall>, e: TlsCall, t: SpecTls)
+    requires
+        !(e is Fed),
+        ran_ok(log, t),
+        answers(log.push(e)) == answers(log),
+        forall|l: Level| #[trigger] read_of(log.push(e), l) == read_of(log, l),
+    ensures
+        ran_ok(log.push(e), t),
+{
+    let b = log.push(e);
+    assert(b.drop_last() =~= log);
+    reveal(ran_ok);
+    assert(fold_ok(b, t));
+    lemma_answered_push(t.cfg, t.tp, log, e);
+    let r = choose|r: TlsRun| #[trigger] ran_by(log, t, r);
+    assert(b.take(r.n as int) =~= log.take(r.n as int));
+    if t.hs.phase is Failed {
+        assert(ran_by(b, t, r));
+    } else {
+        assert(b.take(b.len() as int) =~= b);
+        assert(log.take(log.len() as int) =~= log);
+        assert(ran_by(b, t, TlsRun { n: b.len(), ..r }));
+    }
+}
+
 /// An entry that is no call.
 pub proof fn lemma_told_logged(log: Seq<TlsCall>, e: TlsCall, t: SpecTls)
     requires
@@ -332,17 +406,8 @@ pub proof fn lemma_told_logged(log: Seq<TlsCall>, e: TlsCall, t: SpecTls)
         assert(read_of(log, l) + Seq::<u8>::empty() =~= read_of(log, l));
     }
     assert(answers(log) + Seq::<SpecTlsEvent>::empty() =~= answers(log));
-    reveal(ran_ok);
     if ran_ok(log, t) {
-        let r = choose|r: TlsRun| #[trigger] ran_by(log, t, r);
-        assert(b.take(r.n as int) =~= log.take(r.n as int));
-        if t.hs.phase is Failed {
-            assert(ran_by(b, t, r));
-        } else {
-            assert(b.take(b.len() as int) =~= b);
-            assert(log.take(log.len() as int) =~= log);
-            assert(ran_by(b, t, TlsRun { n: b.len(), ..r }));
-        }
+        lemma_logged_ran(log, e, t);
     }
 }
 
@@ -433,6 +498,7 @@ pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, 
     reveal(ran_ok);
     lemma_fold_fed(log, t, l, cur, data, rand);
     lemma_params_fed(log, t, l, cur, data, rand);
+    lemma_answered_push(t.cfg, t.tp, log, e);
     let r = choose|r: TlsRun| #[trigger] ran_by(log, t, r);
     match res {
         Ok(evs) => {
@@ -809,6 +875,7 @@ pub proof fn lemma_told_start(v: SpecQuicServer)
     assert(tls_fold(v.tls.cfg, v.tls.tp, v.log) == (hs_start(), e, None::<u64>));
     lemma_hs_whole_none(v.tls.cfg, v.tls.tp, Seq::empty());
     reveal(ran_ok);
+    lemma_answered_none(v.tls.cfg, v.tls.tp);
     assert(v.log.take(0) =~= v.log);
     assert(ran_by(v.log, v.tls, TlsRun { n: 0, s: hs_start(), rand: Seq::empty() }));
     reveal(arrived_ok);
@@ -831,6 +898,7 @@ pub proof fn lemma_ran_start(t: SpecTls)
     assert(tls_fold(t.cfg, t.tp, log) == (hs_start(), e, None::<u64>));
     lemma_hs_whole_none(t.cfg, t.tp, Seq::empty());
     reveal(ran_ok);
+    lemma_answered_none(t.cfg, t.tp);
     assert(log.take(0) =~= log);
     assert(ran_by(log, t, TlsRun { n: 0, s: hs_start(), rand: Seq::empty() }));
 }
