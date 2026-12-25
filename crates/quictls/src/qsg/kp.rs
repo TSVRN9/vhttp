@@ -143,7 +143,8 @@ pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
         n.h3s.conn.v_pns_keyed(o.h3s.conn),
         n.h3s.conn.rx_log == o.h3s.conn.rx_log,
         n.h3s.conn.v_out_log() == o.h3s.conn.v_out_log(),
-        !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open),
+        !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open) && n.v_conn_spec().v_close_spec()
+            == o.v_conn_spec().v_close_spec(),
         n.h3s.conn.v_live(PacketKind::Initial) ==> o.h3s.conn.v_live(PacketKind::Initial),
     ensures
         kp_step(o, n),

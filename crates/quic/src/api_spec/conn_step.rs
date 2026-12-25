@@ -745,8 +745,6 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
     &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing
-    // RFC 9000 §10.3.1: only for the token of an ID of the client's that we have used and that is not retired.
-    &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> crate::rfc_resets::reset_told(old, tail)
     &&& forall|q: PathId| #[trigger] new.v_amp_trace(q) == old.v_amp_trace(q)
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
@@ -761,6 +759,8 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
+    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
+    &&& crate::rfc_resets::reset_so(old, new, tail)
 }
 
 /// `on_timeout` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -1079,7 +1079,6 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_paths_sent(old, new, r)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)
-    // RFC 9000 §10.3.1: the reset token of the connection ID it went under counts from now on (conn/tx_went.rs).
     &&& crate::conn::sent_marked(new, r)
     &&& crate::api_spec::ld_sent::conn_sent_counted(old, new, r)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).

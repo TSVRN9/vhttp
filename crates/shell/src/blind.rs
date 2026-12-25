@@ -248,7 +248,7 @@ proof fn lemma_blind_numbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 /// The packets a life opened are the same.
-proof fn lemma_blind_opened(a: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64)
+pub proof fn lemma_blind_opened(a: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64)
     requires
         strip(a) == strip(b),
         was_opened(a, k, pn),

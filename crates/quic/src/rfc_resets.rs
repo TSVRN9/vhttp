@@ -55,6 +55,11 @@ pub open spec fn reset_told(v: SpecConn, t: Seq<u8>) -> bool {
     exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t)
 }
 
+/// A connection that the datagram ending in `t` ended was open, and `t` was such a token.
+pub open spec fn reset_so(old: SpecConn, new: SpecConn, t: Seq<u8>) -> bool {
+    old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> reset_told(old, t)
+}
+
 /// An open connection looks for no other token.
 pub proof fn lemma_reset_told(v: SpecConn, t: Seq<u8>)
     requires

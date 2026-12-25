@@ -58,9 +58,9 @@ proof fn lemma_ends_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
 proof fn lemma_closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int, i: int, c: u64)
     requires
         alike(l, m, a, b),
-        ended_for(h, cfg, l, a, n, i, c),
+        frame_closed(h, cfg, l, a, n, i, c),
     ensures
-        exists|k: int| #[trigger] ended_for(h, cfg, m, b, k, i, c),
+        exists|k: int| #[trigger] frame_closed(h, cfg, m, b, k, i, c),
 {
     hide(act_ends);
     let k = lemma_spot(h, a, b, n);
@@ -79,7 +79,7 @@ proof fn lemma_closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
             }
         }
     }
-    assert(ended_for(h, cfg, m, b, k, i, c));
+    assert(frame_closed(h, cfg, m, b, k, i, c));
 }
 
 #[verifier::spinoff_prover]
@@ -87,10 +87,18 @@ proof fn lemma_first_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     requires
         alike(l, m, a, b),
         first_ended(h, cfg, l, a, app, c),
+        refused_first(a, app, c),
     ensures
         first_ended(h, cfg, m, b, app, c),
+        refused_first(b, app, c),
 {
     hide(act_ends);
+    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Refused { code, .. } ==> !app && code == c) by {
+        if b[i] is Refused {
+            let n = lemma_act_in(b, a, i);
+            assert(a[n] is Refused);
+        }
+    }
     if forall|n: int| !#[trigger] act_ends(h, cfg, a, n) {
         assert forall|n: int| !#[trigger] act_ends(h, cfg, b, n) by {
             if act_ends(h, cfg, b, n) {
@@ -98,7 +106,7 @@ proof fn lemma_first_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
             }
         }
     } else {
-        let (n, i) = choose|n: int, i: int| #[trigger] ended_for(h, cfg, l, a, n, i, c);
+        let (n, i) = choose|n: int, i: int| #[trigger] frame_closed(h, cfg, l, a, n, i, c);
         lemma_closed_for(h, cfg, l, m, a, b, n, i, c);
     }
 }
@@ -112,6 +120,7 @@ pub proof fn lemma_rest_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         closes_first(h, cfg, m),
 {
     hide(first_ended);
+    hide(refused_first);
     assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> dgram_first(
         h, cfg, m, m.acts.take(i), ps)) by {
         if let Act::Sent { ps, .. } = m.acts[i] {
@@ -120,7 +129,7 @@ pub proof fn lemma_rest_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
             assert(l.acts[n] == m.acts[i]);
             assert(dgram_first(h, cfg, l, a, ps));
             assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies (#[trigger] ps[j].frames[x] matches
-                SpecFrame::ConnectionClose { app, error_code, .. } ==> first_ended(h, cfg, m, b, app, error_code)) by {
+                SpecFrame::ConnectionClose { app, error_code, .. } ==> first_ended(h, cfg, m, b, app, error_code) && refused_first(b, app, error_code)) by {
                 if let SpecFrame::ConnectionClose { app, error_code, .. } = ps[j].frames[x] {
                     lemma_first_same(h, cfg, l, m, a, b, app, error_code);
                 }
