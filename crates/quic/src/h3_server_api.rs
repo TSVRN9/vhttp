@@ -336,6 +336,11 @@ pub open spec fn h3s_can_start(c: SpecConn) -> bool {
     )))
 }
 
+/// No stream event waits for h3 that did not wait before: where none was held, none is.
+pub open spec fn events_drained(a: SpecConn, b: SpecConn) -> bool {
+    a.v_events_spec().len() == 0 ==> b.v_events_spec().len() == 0
+}
+
 /// `pump`'s start (ruling H34F6-R2), both ways: h3 starts once the connection can hold its streams (`h3s_can_start`) and
 /// the peer allows our three unidirectional streams; and a pump that leaves h3 unstarted moves the
 /// connection's lifecycle only by the start gate's close (`allowed_h3s_start_err`, an application close), of a client that by its
@@ -343,6 +348,8 @@ pub open spec fn h3s_can_start(c: SpecConn) -> bool {
 pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
     &&& (!old.started && old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l) && l
         >= MIN_PEER_UNI_STREAMS)) ==> new.started
+    // No open connection whose handshake completed waits with h3 unstarted: what it receives would be read by nobody.
+    &&& !new.started && new.conn.v_phase_spec() is Open && new.conn.v_live(PacketKind::OneRtt) ==> new.conn.streams.streams is None
     &&& !new.started ==> ((new.conn.v_phase_spec() == old.conn.v_phase_spec() && new.conn.v_close_spec()
         == old.conn.v_close_spec()) || (old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l)
         && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR)) && new.conn.v_phase_spec() is Closing
