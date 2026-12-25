@@ -18,6 +18,9 @@ use crate::critic::get::opens::lemma_gens;
 use crate::critic::get::run::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::sends::*;
+// not `master::wired`, a count
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::sends::wired;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::state::*;
 #[cfg(verus_keep_ghost)]
