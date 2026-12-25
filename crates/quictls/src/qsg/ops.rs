@@ -203,6 +203,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             crate::api_spec::qs_credit::log_credit(self.view().tls.cfg, self.view().tls.tp, self.view().log, self.view().h3s.conn.v_out_log()),
             crate::api_spec::qs_link::rx_pkts(self.view().h3s.conn) == crate::api_spec::qs_acts::got_pkts(self.view().log),
+            // RFC 9001 §4.9: which packet number spaces it gave up is told by its log.
+            crate::api_spec::qs_gone::gone_told(self.view()),
     {
         let v = self.view();
         self.lemma_wf();
@@ -210,6 +212,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         assert(crate::api_spec::qs_link::link_ok(v));
         assert(crate::api_spec::qs_tls::told(v));
         crate::api_spec::qs_credit::lemma_log_credit(v);
+        crate::api_spec::qs_gone::lemma_gone(v);
         reveal(crate::api_spec::qs_link::taken_same);
     }
 

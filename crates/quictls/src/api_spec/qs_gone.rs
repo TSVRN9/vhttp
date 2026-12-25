@@ -1,0 +1,86 @@
+//! Which packet number spaces an open connection gave up, by its log alone (RFC 9001 §4.9): the Handshake space once TLS's handshake was
+//! complete, the Initial space then or once a Handshake packet was processed. So the layers above, which know the log and loss
+//! recovery's history but not the keys, know which packets can still be acknowledged (RFC 9002 §6.4).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::qs_acts::*;
+use super::qs_link::*;
+use super::qs_view::*;
+use crate::glue::*;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_gone::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::LdRun;
+use quic::payload::PacketKind;
+use tls::flight::Level;
+use tls::server::*;
+
+verus! {
+
+/// The log took a Handshake packet.
+pub open spec fn hs_got(log: Seq<TlsCall>) -> bool {
+    exists|pn: u64| #[trigger] was_got(log, PacketKind::Handshake, pn)
+}
+
+/// Loss recovery's history gave up the Initial space (`0`) and the Handshake space (`1`) when the log says so, `done` being that the
+/// handshake is complete.
+pub open spec fn gone_by(r: LdRun, log: Seq<TlsCall>, done: bool) -> bool {
+    let s = r.now_state();
+    &&& quic::api_spec::ld_run::ld_ok(r)
+    &&& given_up(s, PacketKind::Initial) <==> done || hs_got(log)
+    &&& given_up(s, PacketKind::Handshake) <==> done
+}
+
+/// `gone_by` of an open connection, by its own log and its own TLS.
+#[verifier::opaque]
+pub open spec fn gone_told(q: SpecQuicServer) -> bool {
+    q.h3s.conn.v_phase_spec() is Open ==> gone_by(q.h3s.conn.ld, q.log, q.tls.hs.phase is Complete)
+}
+
+/// The invariants say it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_gone(q: SpecQuicServer)
+    requires
+        conn_inv(q.h3s.conn),
+        taken_same(q.h3s.conn, q.log),
+        qs_complete_ok(q),
+    ensures
+        gone_told(q),
+{
+    reveal(gone_told);
+    let c = q.h3s.conn;
+    if c.v_phase_spec() is Open {
+        lemma_unfold_v_phase_spec(c);
+        lemma_unfold_v_live(c, PacketKind::Initial);
+        lemma_unfold_v_live(c, PacketKind::Handshake);
+        lemma_unfold_v_live(c, PacketKind::OneRtt);
+        lemma_unfold_v_recv(c, PacketKind::Handshake);
+        assert(c.live.live_i == (c.ld.now_state().v.space_gen[0] == 0) && c.live.live_h == (c.ld.now_state().v.space_gen[1] == 0)) by {
+            reveal(quic::conn::conn_ld_ok);
+        }
+        assert(c.ld.now_state().v.space_gen.len() == 3 && quic::api_spec::ld_run::ld_ok(c.ld)) by {
+            reveal(quic::conn::conn_ld_ok);
+            quic::api_spec::ld_last::lemma_sized(c.ld, c.ld.steps.len() as int);
+        }
+        let s = c.v_recv(PacketKind::Handshake).received_pns();
+        assert(hs_got(q.log) == (s != Set::<u64>::empty())) by {
+            reveal(taken_same);
+            if s != Set::<u64>::empty() {
+                assert(!(s =~= Set::<u64>::empty()));
+                let pn = choose|pn: u64| #[trigger] s.contains(pn);
+                assert(was_got(q.log, PacketKind::Handshake, pn));
+            }
+            if hs_got(q.log) {
+                let pn = choose|pn: u64| #[trigger] was_got(q.log, PacketKind::Handshake, pn);
+                assert(s.contains(pn));
+            }
+        }
+    }
+}
+
+} // verus!

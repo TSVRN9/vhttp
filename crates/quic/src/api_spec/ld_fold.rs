@@ -447,7 +447,7 @@ pub proof fn theorem_backoff_rfc9002_6_2_1(r: LdRun, m: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_backoff_step(a: LdState, act: LdAct, b: LdState)
+pub proof fn lemma_backoff_step(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
     ensures

@@ -10,6 +10,8 @@ use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, 
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_acts::{is_tls, no_rx};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_gone::*;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_held::{lemma_ext_refl, log_ext};
 #[allow(unused_imports)]
 use crate::api_spec::qs_ensures::*;
@@ -43,6 +45,8 @@ use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_frames::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_gone::lemma_gone_range;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_path::*;
 #[cfg(verus_keep_ghost)]
@@ -81,6 +85,34 @@ pub open spec fn went(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
     }
 }
 
+/// `b` is where `a` went by steps that no frame received makes and that give up no space.
+pub open spec fn still(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && calm(a.h3s.conn.ld, b.h3s.conn.ld)
+}
+
+/// So the log still tells which spaces are gone.
+pub proof fn lemma_gone_still(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        still(a, b),
+        b.log == a.log,
+        b.tls == a.tls,
+        gone_told(a),
+    ensures
+        gone_told(b),
+{
+    reveal(gone_told);
+    if b.h3s.conn.v_phase_spec() is Open {
+        let (o, n) = (a.h3s.conn.ld, b.h3s.conn.ld);
+        reveal(calm);
+        quic::api_spec::ld_run::lemma_grew_refl(o);
+        quic::api_spec::ld_told::lemma_before(o, o, n);
+        let (i, j) = (o.steps.len() as int, n.steps.len() as int);
+        lemma_gone_range(n, i, j, PacketKind::Initial);
+        lemma_gone_range(n, i, j, PacketKind::Handshake);
+        quic::api_spec::ld_last::lemma_sized(n, j);
+    }
+}
+
 proof fn lemma_went_ran(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         ran(a, b, t),
@@ -110,6 +142,7 @@ proof fn lemma_went_same(a: SpecQuicServer, b: SpecQuicServer, t: u64)
         b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && b.h3s.conn.ld == a.h3s.conn.ld,
     ensures
         went(a, b, t),
+        still(a, b),
 {
     lemma_calm_refl(a.h3s.conn.ld);
     lemma_went_calm(a, b, t);
@@ -354,6 +387,7 @@ pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
     requires
         timeout_step(old, now, rand, new, ev),
     ensures
+        still(old, new),
         went(old, new, now),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
@@ -378,6 +412,7 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     requires
         transmit_step(old, now, new, p, out),
     ensures
+        still(old, new),
         new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open && calm(old.h3s.conn.ld, new.h3s.conn.ld),
         new.log == old.log,
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
@@ -396,6 +431,7 @@ pub proof fn lemma_went_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
     requires
         qs_reset_step(old, tail, now, new, ev),
     ensures
+        still(old, new),
         went(old, new, now),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
@@ -412,6 +448,7 @@ pub proof fn lemma_went_cids(old: SpecQuicServer, new: SpecQuicServer, out: Seq<
     requires
         qs_poll_cids_step(old, new, out),
     ensures
+        still(old, new),
         went(old, new, t),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
@@ -424,6 +461,7 @@ pub proof fn lemma_went_retire(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         qs_retire_step(old, new),
     ensures
+        still(old, new),
         went(old, new, t),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
@@ -440,6 +478,7 @@ pub proof fn lemma_went_respond(old: SpecQuicServer, id: u64, resp: SpecResponse
     requires
         respond_step(old, id, resp, fin, new, ev, r),
     ensures
+        still(old, new),
         went(old, new, t),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
@@ -452,6 +491,7 @@ pub proof fn lemma_went_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: Seq
     requires
         qs_goaway_step(old, new, ev),
     ensures
+        still(old, new),
         went(old, new, t),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
@@ -463,6 +503,7 @@ pub proof fn lemma_went_end(old: SpecQuicServer, new: SpecQuicServer, now: u64)
     requires
         qs_end_step(old, new, now),
     ensures
+        still(old, new),
         went(old, new, now),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {

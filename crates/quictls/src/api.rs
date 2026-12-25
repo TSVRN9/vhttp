@@ -840,6 +840,9 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     quic::api_spec::conn_on::lemma_on_refl(c);
     quic::api_spec::conn_fed::lemma_fed_kept(c, c, stash_path(q), 0);
     reveal(crate::api_spec::qs_link::taken_same);
+    assert(crate::api_spec::qs_gone::gone_told(q)) by {
+        reveal(crate::api_spec::qs_gone::gone_told);
+    }
     reveal(pump_step);
     lemma_ext_refl(q.log);
     crate::api_spec::qs_acts::lemma_no_rx_refl(q.log);
@@ -956,6 +959,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
         // it holds no ACK frame, so loss recovery took no step
         c1.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, c1.ld),
+        // ... and which spaces are gone is as `conn_inv(c1)` has it (`qs_gone::lemma_gone`)
+        c1.v_phase_spec() is Open ==> crate::api_spec::qs_gone::gone_by(c1.ld, sat_log(), t.hs.phase is Complete),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
@@ -995,6 +1000,9 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     sat_qs_tls_none(s1, now, r, feed_max(d));
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(crate::api_spec::qs_link::taken_same);
+    assert(crate::api_spec::qs_gone::gone_told(new)) by {
+        reveal(crate::api_spec::qs_gone::gone_told);
+    }
     reveal(receive_step);
     (old, new)
 }

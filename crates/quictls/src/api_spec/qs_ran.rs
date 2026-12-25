@@ -13,6 +13,10 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_frames::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_gone::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::ld_ok;
 use quic::api_spec::ld_run::LdRun;
 use quic::datagram::SpecPlain;
 use quic::frame::SpecFrame;
@@ -181,6 +185,41 @@ pub proof fn lemma_ran_gots(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall
         } else {
             lemma_ran_gots(cfg, tp, a, d, ps, t, o, n, now);
         }
+    }
+}
+
+/// Over the entries of a log no PTO expires, and the backoff is reset by ACKs just when they acknowledge a packet in flight.
+pub proof fn lemma_ran_paired(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+    requires
+        ld_ok(n),
+        log_ran(o, n, b, i, now),
+    ensures
+        paired(o, n),
+    decreases b.len(),
+{
+    reveal_with_fuel(log_ran, 1);
+    if b.len() <= i {
+        lemma_paired_idle(o, n);
+    } else {
+        let m = choose|m: LdRun| log_ran(o, m, b.drop_last(), i, now) && #[trigger] entry_ran(m, n, b.drop_last(), b.last(), now);
+        match b.last() {
+            TlsCall::Got { p, seen, .. } => {
+                let xs = of_kind(p.kind, p.frames);
+                let tp = ack_tp_in(b.drop_last().take(seen as int));
+                quic::api_spec::ld_told::lemma_frames_grew(m, n, xs, now, tp);
+                quic::api_spec::ld_run::lemma_grew_refl(m);
+                quic::api_spec::ld_told::lemma_before(m, m, n);
+                lemma_paired_frames(m, n, xs, now, tp);
+            },
+            _ => {
+                quic::api_spec::ld_told::lemma_idle_grew(m, n);
+                quic::api_spec::ld_run::lemma_grew_refl(m);
+                quic::api_spec::ld_told::lemma_before(m, m, n);
+                lemma_paired_idle(m, n);
+            },
+        }
+        lemma_ran_paired(o, m, b.drop_last(), i, now);
+        lemma_paired_trans(o, m, n);
     }
 }
 

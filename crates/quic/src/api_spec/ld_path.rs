@@ -182,11 +182,13 @@ pub proof fn lemma_homed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: u
     lemma_homed_evs(t, evs, evs.len() as int, path, packets, t0, tp);
 }
 
-/// The history went on from `o` to `n` by steps that no frame received makes.
+/// The history went on from `o` to `n` by steps that no frame received makes, and that give up no space.
 #[verifier::opaque]
 pub open spec fn calm(o: LdRun, n: LdRun) -> bool {
-    n.grew(o) && forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Named) && !super::ld_named::by_ack(n.steps[i].act)
-        && !(n.steps[i].act is Reset)
+    &&& n.grew(o)
+    &&& ok_kept(o, n)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Named) && !super::ld_named::by_ack(n.steps[i].act)
+        && !(n.steps[i].act is Reset) && !(n.steps[i].act is Discard)
 }
 
 pub proof fn lemma_calm_refl(o: LdRun)

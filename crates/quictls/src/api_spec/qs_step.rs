@@ -17,6 +17,8 @@ use super::qs_late::*;
 #[allow(unused_imports)]
 use super::qs_taken::*;
 #[cfg(verus_keep_ghost)]
+use super::qs_gone::gone_told;
+#[cfg(verus_keep_ghost)]
 use super::qs_tls::ran_ok;
 use super::qs_view::*;
 use h3::message::SpecResponse;
@@ -128,6 +130,8 @@ pub open spec fn receive_step(
     &&& log_by(old.log, new.log, Some(d), r.tls)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
+    // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
+    &&& gone_told(new)
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -310,6 +314,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> ran_ok(q.log, q.tls)
     // The packets the connection processed are those of its log.
     &&& res matches Some(q) ==> crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == got_pkts(q.log)
+    // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
+    &&& res matches Some(q) ==> gone_told(q)
     // The log is one the RFC allows, from the client's first Initial on (`born_by`).
     &&& res matches Some(q) ==> acts_ok(q.tls.cfg, q.tls.tp, q.log) && born_by(q.log, d, r.tls)
     // Refused only for a reason of `allowed_accept_err`.
@@ -468,6 +474,8 @@ pub open spec fn pump_step(
     &&& log_by(old.log, new.log, stashed(old), r.tls)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
+    // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
+    &&& gone_told(new)
     // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).
     &&& late(old.tls.cfg, old.tls.tp, old.log, new.log)
     // No datagram is kept but the one kept before.

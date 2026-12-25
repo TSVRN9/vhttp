@@ -365,4 +365,58 @@ pub proof fn lemma_past_told(s: LdState, n: LdState, k: PacketKind, a: SpecAck, 
     }
 }
 
+/// What the peer acknowledged was sent.
+pub open spec fn named_sent(s: LdState, k: PacketKind) -> bool {
+    s.la[sp(k)] matches Some(m) ==> m < s.next[sp(k)]
+}
+
+proof fn lemma_named_one(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        sized(a),
+        gives_up(act, k),
+    ensures
+        b.la == a.la && b.next == a.next,
+{
+}
+
+pub proof fn lemma_named_sent(r: LdRun, i: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+    ensures
+        named_sent(r.at(i), k),
+    decreases i,
+{
+    if i > 0 {
+        lemma_named_sent(r, i - 1, k);
+        lemma_on(r, i, k);
+        if gives_up(r.steps[i - 1].act, k) {
+            lemma_sized(r, i - 1);
+            lemma_at(r, i - 1);
+            lemma_named_one(r.at(i - 1), r.steps[i - 1].act, r.at(i), k);
+        }
+    }
+}
+
+/// `lemma_past_told` between two histories.
+pub proof fn lemma_past_ran(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId)
+    requires
+        ld_ok(o) && ld_ok(n),
+        told(o.now_state(), n.now_state(), k, a, t, tp, q),
+        acks_new(o.now_state(), k, a),
+    ensures
+        past(n.now_state(), k, top(o.now_state().la[sp(k)], a.largest)),
+{
+    let (i, j) = (o.steps.len() as int, n.steps.len() as int);
+    lemma_sized(o, i);
+    lemma_sized(n, j);
+    lemma_flight(n, j, k);
+    lemma_named_sent(n, j, k);
+    assert(n.now_state().la[sp(k)] == Some(top(o.now_state().la[sp(k)], a.largest))) by {
+        reveal(told);
+    }
+    lemma_past_told(o.now_state(), n.now_state(), k, a, t, tp, q);
+}
+
 } // verus!

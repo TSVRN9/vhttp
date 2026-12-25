@@ -275,6 +275,8 @@ proof fn lemma_on_ack_moved(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSp
     r1.lemma_did_one(o, LdAct::Named { k, largest: a.largest });
     assert(r.ld().grew(r2.ld())) by { reveal(ld_by); }
     lemma_only_ranges(o.ld(), r1.ld(), r2.ld(), r.ld(), LdAct::Named { k, largest: a.largest }, 3 + samples(sample, r2.view()));
+    lemma_none_left(r2, k, a);
+    assert(r.ld().at(r2.ld().steps.len() as int) == r2.ld().now_state()) by { reveal(crate::api_spec::ld_run::LdRun::grew); }
     lemma_ran(o, r2.view(), r, k, a, now, active, tp, sample);
     lemma_step_of(o.view(), r2.view(), r.view(), k, a, now, tp, cnt);
     lemma_on_ack_framed(o.view(), r2.view(), r.view(), o.store(k).ents(), a.largest, sample);
@@ -335,6 +337,7 @@ proof fn lemma_none_new(o: RecSpaces, r: RecSpaces, k: PacketKind, a: crate::ack
         ack_exact(o, r, k, a),
         r.view().backlog.len() == o.view().backlog.len(),
         only_ranges(r.ld().steps, (o.ld().steps.len() + 1) as int, r.ld().steps.len() as int),
+        none_acked(r.store(k).ents(), a),
     ensures
         crate::api_spec::ld_heard::ld_ran(o.ld(), r.ld(), k, a, now, tp),
 {
@@ -352,6 +355,23 @@ proof fn lemma_none_new(o: RecSpaces, r: RecSpaces, k: PacketKind, a: crate::ack
         let y = choose|y: int| 0 <= y < n.len() && crate::sent_store::rec_view((#[trigger] n[y]).1) == crate::sent_store::rec_view(e0[x].1);
         assert(!ack_contains(a, n[y].0));
         assert(false);
+    }
+    lemma_none_left(r, k, a);
+}
+
+/// The store holds none that the frame acknowledges, so none is in flight.
+proof fn lemma_none_left(r: RecSpaces, k: PacketKind, a: SpecAck)
+    requires
+        r.wf(),
+        none_acked(r.store(k).ents(), a),
+    ensures
+        crate::api_spec::ld_heard::none_left(r.ld().now_state(), k, a),
+{
+    r.lemma_fl(k);
+    let s = r.store(k).ents();
+    assert forall|x: int| 0 <= x < r.ld().now_state().fl[crate::api::recovery::sp(k)].len() implies !ack_contains(a,
+        (#[trigger] r.ld().now_state().fl[crate::api::recovery::sp(k)][x]).pn) by {
+        assert(!ack_contains(a, s[x].0));
     }
 }
 
@@ -394,6 +414,7 @@ proof fn lemma_ran(o: RecSpaces, m: SpecRecovery, r: RecSpaces, k: PacketKind, a
         sample matches Some((t, p, e)) ==> exists|i: int|
             0 <= i < o.store(k).ents().len() && #[trigger] o.store(k).ents()[i].0 == a.largest && o.store(k).ents()[i].1.time == t
                 && o.store(k).ents()[i].1.path == p && o.store(k).ents()[i].1.epoch == e,
+        crate::api_spec::ld_heard::none_left(r.ld().at(r.ld().steps.len() - 3 - samples(sample, m)), k, a),
     ensures
         crate::api_spec::ld_heard::ld_ran(o.ld(), r.ld(), k, a, now, tp),
 {

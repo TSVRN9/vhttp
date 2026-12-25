@@ -78,7 +78,8 @@ pub open spec fn sample_due(s: LdState, k: PacketKind, a: SpecAck) -> bool {
 //# except in the following case.
 /// What the frame `a` obliges: once it acknowledges a packet in flight, the RTT sample if one is due, the PTO backoff's
 /// reset, then the packets §6.1 names declared lost and the loss time set. Before these its ranges are taken, and nothing else
-/// is done: at most one sample, and one loss pass.
+/// is done: at most one sample, and one loss pass. The ranges take every packet in flight that the frame acknowledges, so the
+/// loss pass finds none of them.
 #[verifier::opaque]
 pub open spec fn ld_ran(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
     &&& acks_new(o.now_state(), k, a) ==> {
@@ -87,6 +88,12 @@ pub open spec fn ld_ran(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64,
             == a.largest ==> sampled(n.steps, n.steps.len() - 4, k, a, now, tp, sent_as(o.now_state().fl[sp(k)][x]))
     }
     &&& only_ranges(n.steps, (o.steps.len() + 1) as int, n.steps.len() - tail_len(o.now_state(), k, a))
+    &&& none_left(n.at(n.steps.len() - tail_len(o.now_state(), k, a)), k, a)
+}
+
+/// No packet in flight in space `k` is one the frame `a` acknowledges.
+pub open spec fn none_left(s: LdState, k: PacketKind, a: SpecAck) -> bool {
+    forall|x: int| 0 <= x < s.fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] s.fl[sp(k)][x]).pn)
 }
 
 /// When, on which path and in which of its epochs `r` was sent.
