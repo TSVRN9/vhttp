@@ -11,3 +11,4 @@
   HTTP/3 answers itself. `broken` keeps the rest, as a code the server may close with. `app_may` allows the second.
 - **Catch**: must and may are two predicates for HTTP/3 as they are for QUIC (`frame_ends` and `frame_broken`).
 - **Evidence**: `critic/lawful.rs`: `lemma_junk_after_reply_rejects`, `lemma_refused_unsent_rejects` (the histories, accepted now), `lemma_junk_before_reply_rejects`, `lemma_refused_unopened_rejects` (the breaches, refused).
+- **Narrowed at the landing**: a request first read after the stop was not needed even where the GOAWAY lets it in, and our server serves it. Now one of the GOAWAYs written has to turn it away (`kept_out_by`). Refused: `lemma_stop_needs_none_rejects`.
