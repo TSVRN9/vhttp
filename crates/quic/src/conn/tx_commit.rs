@@ -1423,11 +1423,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
         proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
-        proof {
             reveal(parts::wf_pn);
             reveal(parts::wf_parts);
             self.paths.lemma_wf();
@@ -1714,11 +1709,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof { reveal(ids_added); }
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;

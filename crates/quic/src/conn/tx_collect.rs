@@ -1281,11 +1281,6 @@ impl Connection {
             final(self).hs_done == old(self).hs_done,
             final(self).ctxs_same(*old(self)),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = self.streams->0;
@@ -1461,11 +1456,6 @@ impl Connection {
             Connection::others_added(*old(self), *final(self), PacketKind::OneRtt, left, old(fs)@, final(fs)@, room),
             old(bud).n() - final(bud).n() <= c_tx_fr(PacketKind::OneRtt),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof { reveal(Connection::tx_frame); }
         let n = fs.len();
         let ghost base = n as int;
@@ -1569,11 +1559,6 @@ impl Connection {
             Connection::others_added(*old(self), *final(self), k, left, old(fs)@, final(fs)@, room),
             old(bud).n() - final(bud).n() <= c_tx_fr(k),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof { reveal(Connection::tx_frame); }
         let n = fs.len();
         let ghost base = n as int;
@@ -1640,11 +1625,6 @@ impl Connection {
             !(k is OneRtt) && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
                 >= crate::streams::POLL_MIN ==> !final(self).crypto_due(k),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         match k {
             PacketKind::OneRtt => self.others_app_b(left, fs, Ghost(room), Tracked(bud)),
             _ => self.others_crypto_b(k, left, fs, Ghost(room), Tracked(bud)),
@@ -1813,11 +1793,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof {
             Connection::lemma_parts_facts(*old(self));
             Connection::lemma_streams_facts(*old(self));

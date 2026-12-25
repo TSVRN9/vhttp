@@ -872,11 +872,6 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         let q = d.path;
         let ghost s0 = *self;
         let ghost w = d@.packets[0];
@@ -1129,11 +1124,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
     {
         broadcast use crate::api_spec::ld_run::group_ld_grew;
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
 
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1435,11 +1425,6 @@ impl Connection {
             conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
 
         self.poll_ready(Tracked(bud));
         let ghost m = *self;
@@ -1542,11 +1527,6 @@ impl Connection {
             },
             old(bud).n() - final(bud).n() <= c_tx_one(),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         let r = self.poll_transmit_body_b(now, Tracked(bud));
         proof {
             Connection::lemma_unpolled_ended(*old(self), *self);
@@ -1647,11 +1627,6 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         broadcast use crate::api_spec::ld_run::group_ld_grew;
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof { reveal(ids_stepped); reveal(Connection::space_done); reveal(Connection::none_left); }
         // The streams' relation passes through unopened (rlimit).
         proof { reveal(Connection::tx_frame); }
@@ -2120,11 +2095,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof { Connection::lemma_tx_frame_refl(*old(self)); }
         let (p, eliciting, _) = match self.build_space_packet_b(k, room, can_pad, *n, now, Tracked(bud)) {
             Some(x) => x,
@@ -2227,11 +2197,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof {
             self.lemma_build_pre(d@, k, budget, left, room, can_pad, *n);
             assert(self.built_pre(o, d@, k, budget, left, room, can_pad, *pad, *n)) by {
@@ -2400,11 +2365,6 @@ impl Connection {
             },
             old(bud).n() - final(bud).n() <= c_tx_col(PacketKind::Initial) + c_tx_col(PacketKind::Handshake),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         let ghost (s00, d00) = (*self, d@.packets);
         proof {
             assert(self.tx_live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < pn_end(PacketKind::Initial));
@@ -2514,12 +2474,6 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
-        let ghost (s00, d00) = (*self, d@.packets);
-        proof {
             self.lemma_tx_refl(now);
             assert(has_eliciting_initial(d@.packets) == *pad);
             lemma_init_first_empty();
@@ -2533,6 +2487,7 @@ impl Connection {
             assert(self.tx_live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < pn_end(PacketKind::Handshake));
             assert(self.tx_live(PacketKind::OneRtt) ==> self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX);
         }
+        let ghost (s00, d00) = (*self, d@.packets);
         // A packet number that cannot be encoded closes silently (`collect_frames`). An earlier space's
         // packet is then recorded and unsent (`data_datagram_b`), harmless once Closed; OneRtt runs last, so no polled
         // frame is at risk.
@@ -2631,11 +2586,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 3 * c_tx_com(),
             Connection::streams_tx(s00, *final(self)),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         let mut d = d;
         //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
         //# Similarly, a server MUST expand the payload of all UDP
@@ -2752,11 +2702,6 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         hide(polled_placed);
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof { reveal(parts::wf_parts); }
         let ghost s00 = *self;
         proof { Connection::lemma_tx_frame_refl(s00); }
@@ -2905,11 +2850,6 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         hide(Connection::streams_tx);
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
         proof {
             reveal(Connection::path_rules);
             reveal(Connection::tx_frame);
@@ -3295,11 +3235,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
     {
-        proof {
-            if sized() {
-                lemma_sized();
-            }
-        }
 
         let ghost o = *old(self);
         let ghost n0 = now;
