@@ -217,6 +217,12 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     callee's `ensures` and no `hide` makes a difference. Move: the call and what follows go to an inner fn with the same `ensures`, whose `requires` are the callee's and one `#[verifier::opaque]`
     bundle of the outer fn's; each closing lemma gets a wrapper that reveals the bundle. The inner fn then needs no `hide`. `quic::Connection::add_built_b` 69% to 7%, wrappers 45% and 37% (dev, seed 0;
     103% on seed 3 before).
+84. **A lemma called for its numbers, where no number is needed.** `quic::Connection::collect_frames_b` ran out (150%) with `lemma_sized()` (16 sizes of types) at its top, and is under 64% without it: its
+    clause adds up constants and its callee's clause. Call such a lemma only in the fn that meets a `slot_bytes` or `node_bytes`, and in a loop's body again: a loop does not see what was proved before it
+    (dev, seed 0).
+85. **A cost per element of a list that the fn returns.** `asked <= old + K * (out.len() - old(out).len())` chains through calls and loops as linear arithmetic, and the cap on the list's length closes it once,
+    at the top. What a round asks though it adds nothing goes in a constant beside it: `invariant_except_break` without it, the loop's `ensures` with it (`streams::poll::poll_ctls_b`, `poll_lap_b`).
+86. **What a clause about bytes forgets first**: a scratch buffer made to measure something, asked even when nothing is sent; and a push, whose list doubles (`n` pushes ask for under `4 n` slots, not `n`).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
