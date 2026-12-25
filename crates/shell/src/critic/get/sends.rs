@@ -740,6 +740,8 @@ pub proof fn lemma_reply_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     reveal(frame_fine);
 }
 
+/// The preface's bytes stay hidden, for the rlimit.
+#[verifier::spinoff_prover]
 proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, data: Seq<u8>, all: nat)
     requires
         said(h, cfg, l, a, 3),
@@ -752,6 +754,7 @@ proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ensures
         frame_fine(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::Stream { stream_id: 3, offset: 0, data, fin: false }),
 {
+    hide(ctrl_preamble);
     assert(is_piece(data, data, 0)) by {
         assert(data =~= data.subrange(0, data.len() as int));
     }

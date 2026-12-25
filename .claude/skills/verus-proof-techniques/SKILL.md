@@ -212,6 +212,11 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 82. **New acts that no fold reads: a second list of lives, and one blindness lemma for each clause.** When: the lives need acts (recovery's) that no clause proved so far reads, and forty inductions go over the lives. Move: leave the lives;
     a second fold puts the acts in (`shell::woven::whole`), `strip` takes them out again, and `blind.rs` proves each conjunct from the stripped equality. No old induction changed; the dearest new lemma 31% (dev, seed 0).
 83. **A middle state chosen, then handed on.** When: a lemma opens a step with five middle states and goes on to use them. Move: choose them in one lemma, pass them to a second as arguments: 8.35M to 2.83M and 7.0M to 1.6M (`quictls::qsg::rans`, seed 0).
+84. **Hide the constant's bytes, and look at five seeds of each variant.** When: a lemma over `frame_ok` passes on most seeds and runs out on one or two. `shell::critic::get::sends::lemma_control_frame`: 0.7M on seed 0,
+    12M on seeds 2 and 4 in the whole crate. `spinoff_prover` alone left 11% on four seeds and 52% on one; `hide(ctrl_preamble)` with it 9.5% on all five; `hide` of `their_tp` or `all_through` made it 38% to 48% on all,
+    and a lemma of its own for the flow-control part 9% to 49% (dev, five seeds).
+85. **After you generate a quic spec again, check the crates above it.** `v_dgram_took` read the clock where it had called a view of it, quic stayed green, and `quictls::qsg::logrx` failed on all five seeds for one missing
+    `lemma_unfold_v_now_spec`. Run `scripts/dev.sh` on the users of every definition whose text the generator changed, in quictls and shell too.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
