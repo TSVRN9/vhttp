@@ -978,6 +978,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     let mut cans = cans(h, &mut t);
     if u2.still { olds(h, &mut t, &mut cans); }
     if u2.still { stays(h, &mut t, &mut cans); }
+    if u2.still { news(h, &mut t, &mut cans); }
     // the callee may give any block back
     if !u2.keeps { for e in &mut cans { e.h = 0; } }
     Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark, hint: vec![] }, nv: t.nv, area, dest, next, kept, cans })

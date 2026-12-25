@@ -84,7 +84,7 @@ pub open spec fn put_log(ns: Seq<Node>, q: Rho, cs: Seq<Ck>, m0: Map<u64, u8>, m
 pub open spec fn has_all(m: Map<u64, u8>, x: u64, o: nat, n: nat) -> bool { forall|y: u64| x + o <= y < x + o + n ==> #[trigger] m.dom().contains(y) }
 
 /// One write of `n` bytes of `t` at `y`.
-proof fn lemma_put1(m: Map<u64, u8>, y: u64, n: nat, w: u64)
+pub proof fn lemma_put1(m: Map<u64, u8>, y: u64, n: nat, w: u64)
     requires n <= 8, y + n <= u64::MAX, forall|z: u64| y <= z < y + n ==> #[trigger] m.dom().contains(z),
     ensures ({
         let m2 = crate::state::put_bytes(m, y, n, w as nat);

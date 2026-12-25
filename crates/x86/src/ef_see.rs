@@ -249,7 +249,7 @@ fn see_obs(a: &mut Arena, y: &Sp, os: &Vec<Ob>) -> (r: Option<Vec<Ob>>)
 
 // ---- the place ----
 
-fn down_x(a: &Arena, t: usize) -> (r: Option<u64>)
+pub fn down_x(a: &Arena, t: usize) -> (r: Option<u64>)
     ensures r is Some ==> r == down_of(a.ns@, t),
 {
     if t >= a.ns.len() { return None; }
@@ -260,7 +260,7 @@ fn down_x(a: &Arena, t: usize) -> (r: Option<u64>)
 }
 
 /// Whether some hole of the frame has all of the object's bytes.
-fn holed(u: &Fun, y: &Sp) -> (r: bool)
+pub fn holed(u: &Fun, y: &Sp) -> (r: bool)
     requires y.n <= y.pos,
     ensures r ==> exists|j: int| 0 <= j < u.hs@.len() && y.pos <= (#[trigger] u.hs@[j]).off && u.hs@[j].off - u.hs@[j].n <= y.pos - y.n,
 {

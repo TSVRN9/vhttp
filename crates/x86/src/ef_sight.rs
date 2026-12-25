@@ -127,7 +127,13 @@ pub open spec fn pubs_off(ns: Seq<Node>, y: Sp, stk: u64, st: SSt) -> bool {
 #[verifier::opaque]
 pub open spec fn place_ok(ns: Seq<Node>, u: Fun, y: Sp, st: SSt) -> bool {
     let o = st.obs@[y.o as int];
-    &&& y.o < st.obs@.len() && o.live && o.pos == y.pos && 0 < y.n <= y.pos <= u.g.stk && (o.al == 1 || o.al == 2 || o.al == 4 || o.al == 8 || o.al == 16) && (y.pos + 8) % o.al as int == 0
+    &&& y.o < st.obs@.len() && o.live && o.pos == y.pos && (o.al == 1 || o.al == 2 || o.al == 4 || o.al == 8 || o.al == 16) && (y.pos + 8) % o.al as int == 0
+    &&& bare_ok(ns, u, y, st)
+}
+
+/// The bytes are in a hole of the frame, and no local that others may reach has one of them. `y.o` is not looked at.
+pub open spec fn bare_ok(ns: Seq<Node>, u: Fun, y: Sp, st: SSt) -> bool {
+    &&& 0 < y.n <= y.pos <= u.g.stk
     &&& exists|j: int| 0 <= j < u.hs@.len() && y.pos <= (#[trigger] u.hs@[j]).off && u.hs@[j].off - u.hs@[j].n <= y.pos - y.n
     &&& pubs_off(ns, y, u.g.stk, st)
     &&& y.x < ns.len() && forall|q: Rho| q.vars.len() > V_RSP ==> #[trigger] val(ns, q, y.x) == wrap(q.vars[V_RSP as int] - y.pos)
@@ -158,11 +164,10 @@ pub open spec fn site(we: We, u: Fun, b: Bk, a: u64, n: nat) -> bool {
     &&& forall|z: u64| #![trigger free_at(u, b, z)] #![trigger b.s0.mem.dom().contains(z)] #![trigger b.s0.wr.contains(z)] a <= z < a + n ==> free_at(u, b, z)
 }
 
-proof fn lemma_site(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b: Bk)
-    requires pinned(b), begun(t, we, f, b), ample(we), place_ok(ns, t.funs[f as int], y, st),
+pub proof fn lemma_site(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b: Bk)
+    requires pinned(b), begun(t, we, f, b), ample(we), bare_ok(ns, t.funs[f as int], y, st),
     ensures val(ns, b.q, y.x) == b.lay.rsp - y.pos, sp0(b.q) == b.lay.rsp, down_by(sp0(b.q), y.pos) == val(ns, b.q, y.x), site(we, t.funs[f as int], b, val(ns, b.q, y.x), y.n as nat),
 {
-    reveal(place_ok);
     let u = t.funs[f as int];
     assert(b.q.vars.len() > V_RSP && b.q.vars[V_RSP as int] == b.lay.rsp) by { reveal(pinned); }
     assert(footing(t, we, f, b)) by { reveal(begun); }
@@ -223,7 +228,7 @@ pub proof fn lemma_local_off(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: S
     }
 }
 
-proof fn lemma_down(ns: Seq<Node>, q: Rho, t: usize)
+pub proof fn lemma_down(ns: Seq<Node>, q: Rho, t: usize)
     requires down_of(ns, t) is Some, q.vars.len() > V_RSP,
     ensures val(ns, q, t) == wrap(q.vars[V_RSP as int] - down_of(ns, t)->Some_0),
 {
@@ -243,9 +248,9 @@ proof fn lemma_neg(r: u64, w: u64)
 }
 
 /// No object that the machine has, has a byte there.
-proof fn lemma_off_all(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b: Bk, v: Vw, p: Pt, s: MState)
+pub proof fn lemma_off_all(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b: Bk, v: Vw, p: Pt, s: MState)
     requires
-        mir_ok(ns, st, b, v, p), begun(t, we, f, b), ample(we), place_ok(ns, t.funs[f as int], y, st), mem_rep(v.kn, v.mem, v.l, s), v.l.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !areas(s, v.kn.recs, x as int),
+        mir_ok(ns, st, b, v, p), begun(t, we, f, b), ample(we), bare_ok(ns, t.funs[f as int], y, st), mem_rep(v.kn, v.mem, v.l, s), v.l.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !areas(s, v.kn.recs, x as int),
     ensures forall|j: nat| #[trigger] seen(v.mem, v.l, j) ==> off(extent(v.mem, v.l, j), (val(ns, b.q, y.x) as int, y.n as int)),
 {
     hide(mem_rep);
@@ -261,10 +266,10 @@ proof fn lemma_off_all(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b:
             assert(on_stack(we, z)) by { reveal(begun); reveal(stands); }
             if v.mem.objs[j as int].kind is Heap { lemma_in_area(v.kn, v.mem, v.l, s, j, z as int); } else {
                 assert(b.q.vars.len() > V_RSP) by { reveal(pinned); }
-                assert(t.funs[f as int].g.stk <= b.lay.rsp && y.pos <= b.lay.rsp) by { reveal(begun); reveal(stands); reveal(place_ok); }
+                assert(t.funs[f as int].g.stk <= b.lay.rsp && y.pos <= b.lay.rsp) by { reveal(begun); reveal(stands); }
                 assert(on_obj(v.mem, v.l, j, z));
                 assert(footing(t, we, f, b)) by { reveal(begun); }
-                assert(pubs_off(ns, y, t.funs[f as int].g.stk, st) && y.n <= y.pos) by { reveal(place_ok); }
+                assert(pubs_off(ns, y, t.funs[f as int].g.stk, st) && y.n <= y.pos) by { }
                 lemma_local_off(t, we, f, ns, y, st, b, v, p, j, z);
             }
         }
@@ -400,7 +405,7 @@ proof fn lemma_told_holds(ns: Seq<Node>, y: Sp, q: Rho, v: Vw, cs: Seq<Ck>, cs2:
 pub open spec fn vs(ns: Seq<Node>, b: Bk, v: Vw, st: SSt) -> MState { virt(cx_of(b, v), ns, b.q, st.log@) }
 
 /// What the allocator has is as it was at the cut.
-proof fn lemma_heap_now(t: Tab, we: We, f: nat, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
+pub proof fn lemma_heap_now(t: Tab, we: We, f: nat, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
     requires mir_ok(ns, st, b, v, p), begun(t, we, f, b), v.l.heap,
     ensures forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(vs(ns, b, v, st), v.kn.recs, x as int) && !areas(vs(ns, b, v, st), v.kn.recs, x as int),
 {
@@ -422,6 +427,7 @@ proof fn lemma_aside(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>, 
     hide(holds);
     hide(lmem);
     let (s, t2, a) = (vs(ns, b, v, st), vs(ns, b, v, st2), val(ns, b.q, y.x));
+    assert(bare_ok(ns, t.funs[f as int], y, st)) by { reveal(place_ok); }
     lemma_site(t, we, f, ns, y, st, b);
     assert(has_all(s.mem, a, 0, y.n as nat));
     if v.l.heap { lemma_heap_now(t, we, f, ns, st, b, v, p); }
@@ -496,6 +502,7 @@ proof fn lemma_mem_see(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>
     let (o, v2) = (v.mem.objs[k as int], vw_see(ns, y, b, v));
     lemma_aside(t, we, f, ns, y, cs, st, st2, b, v, p);
     thm_frame(v.kn, v.mem, v.l, s, t2);
+    assert(bare_ok(ns, t.funs[f as int], y, st)) by { reveal(place_ok); }
     lemma_site(t, we, f, ns, y, st, b);
     assert(obs_ok(v, ns, b.q, st.obs@));
     let ob = st.obs@[y.o as int];
@@ -530,6 +537,7 @@ proof fn lemma_pls(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, st2: S
     ensures pls(ns, y, b.q, spots_of(b.q, st.obs@), spots_of(b.q, st2.obs@)),
 {
     let (pl, pl2) = (spots_of(b.q, st.obs@), spots_of(b.q, st2.obs@));
+    assert(bare_ok(ns, t.funs[f as int], y, st)) by { reveal(place_ok); }
     lemma_site(t, we, f, ns, y, st, b);
     reveal(place_ok);
     reveal(st_to);
@@ -721,6 +729,7 @@ proof fn lemma_put_at(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>,
     assert(hale(o)) by { reveal(crate::ef_frame::firm); }
     lemma_len_same(ns, y, st.obs@[y.o as int].cs@, cs);
     lemma_total(v, ns, q, st.obs@[y.o as int].cs@, o.bytes);
+    assert(bare_ok(ns, t.funs[f as int], y, st)) by { reveal(place_ok); }
     lemma_site(t, we, f, ns, y, st, b);
 }
 
