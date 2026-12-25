@@ -1,6 +1,6 @@
 # cl-m3: the bytes that the rest of quic asks for (brief M3 of cl-mplan)
 
-Rows: mem-turn-peak, mem-ask-sites, mem-with-cap. Base: `phase-srv-int`, with phase-cl-m1, m2, m6, m7 and m45 merged in (their heads of 2026-12-25; m2 up to 6a9dd78f9).
+Rows: mem-turn-peak, mem-ask-sites, mem-with-cap. Base: `phase-srv-int`, with phase-cl-m1, m2, m6, m7 and m45 merged in (their heads of 2026-12-25, about 04:50 UTC).
 
 ## Count (2026-12-25)
 
@@ -42,3 +42,12 @@ hold of the shipped types under the hypothesis `sized()` alone. `QuicServerG::ca
 
 The original DCID read from a Retry token is copied with `exact_copy` in place of `with_capacity` and `put_slice`: the same bytes, a buffer of
 the exact length. The rest is ghost: `Tracked<&mut Budget>` parameters and `ask`s, and allocations moved from a struct literal into `let`s before it.
+
+Also: `poll_transmit_body_b`'s closing arm stands in `poll_run`, its only caller; `on_frame_b`'s three equal arms are one; `goaway`, `pseudo_packet` and
+`store_crypto_b` call a small fn each (`joined`, `put_mac_input`, `crx_put_b`). The same calls in the same order, cut for the rlimit.
+
+## Left near the cap
+
+On five seeds two shell fns pass 7,000,000, which a handover aims at, and stay under the cap of 8,000,000: `compose::lemma_unit_preserves_tail`
+(7,167,045 on seed 0, 3,681,319 on seed 3) and `server::one_unit` (7,044,203). Both came with the merges; no fn of quic does (at most 6,721,609).
+For `pump_unit` cl-m7's lemmas on `finish`'s premises did it. Bounds in place of `lemma_wf` had made it dearer (99% in dev.sh, from 78%).
