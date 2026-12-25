@@ -1542,7 +1542,11 @@ impl Connection {
             },
             old(bud).n() - final(bud).n() <= c_tx_one(),
     {
-        let r = self.poll_transmit_body_b(now, Tracked(bud));
+        let r = if matches!(self.lc.phase(), Phase::Closing) {
+            self.poll_closing_b(now, Tracked(bud))
+        } else {
+            self.poll_transmit_body_b(now, Tracked(bud))
+        };
         proof {
             Connection::lemma_unpolled_ended(*old(self), *self);
             Connection::lemma_run_levels(*old(self), *self, r);
@@ -3181,6 +3185,8 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
+            // `poll_run` sends a Closing connection to `poll_closing_b`.
+            !(old(self).phase_spec() is Closing),
             old(bud).n() >= c_tx_one(),
         ensures
             r matches Some(d) ==> d@.packets.len() <= 3,
@@ -3259,9 +3265,6 @@ impl Connection {
 
         let ghost o = *old(self);
         let ghost n0 = now;
-        if matches!(self.lc.phase(), Phase::Closing) {
-            return self.poll_closing_b(now, Tracked(bud));
-        }
         if now > self.now {
             self.now = now;
         }
