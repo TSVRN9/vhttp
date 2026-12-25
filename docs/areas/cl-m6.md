@@ -38,3 +38,13 @@ bytes too: a constant (`A_INITIAL`, `MAX_DATAGRAM`), or the sum of what it calls
 - A datagram polled holds at most 3 packets (proved, up to `H3ServerApi::transmit`), so `m_seal(3, ..)` bounds its sealing.
 - `pump_crypto` went over the rlimit with the clause, and no `hide` made it steady. `pump_next` now chooses the level and
   `pump_crypto` only feeds it, at half of its old cost.
+
+## Count (2026-12-25, 02:05 UTC)
+
+| Crate | Fns with a `Budget` | Clause proved | Left |
+|---|---|---|---|
+| tls | 50 (3 of them methods of `recorded.rs` under the trait's clauses) | 50 | 0 |
+| quictls | 140 (20 of them the trait's methods in `api_impl.rs`) | 140 | 0 |
+
+Proved here means by `scripts/dev.sh`, module by module, on seed 0. Not run yet: 5 seeds on quictls, tls and quic, ct-check, prepush, and
+the rekey of the mutants (QSG-M10 is rewritten by hand for `pump_next`; whether it still fails as its row says was not run).

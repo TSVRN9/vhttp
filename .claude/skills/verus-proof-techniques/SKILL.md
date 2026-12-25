@@ -271,3 +271,11 @@ above 15% (dev, seed 0).
 **An induction over the run: the step in a lemma over two views, not over the run.** `shell::sourced::lemma_sourced_upto` passed on seeds 0, 1 and 4 (under 20% in dev) and ran out on seed 2 in the whole crate, with the step's two
 `forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
 the long run.
+
+**A body whose cost jumps at any edit: split the exec code, do not `hide`.** When: one more linear clause in a callee's ensures (a byte clause) takes a fn from 57% to over 150%, and each set of `hide`s gives another number, most of
+them worse. Move: first take the new clause out of the fn alone; if it still fails, the arithmetic is not the cause. Then move the exec choice into a fn of its own that returns the decision (`Option<Level>`), and each arm's proof
+into one lemma over views, so the fn is a `match` of a call and a lemma. `quictls::qsg::pump::pump_crypto` 57% before the clause, 133.5% with it, 51% to 150% under nine sets of hides, 27% as `pump_next` + `lemma_pump_idle` +
+`lemma_pump_fed`, the same with and without a `hide` (dev, seed 0). In `receive` the hides were the harm: 57% without them, 150% with.
+
+**A cap's number: let Verus compute it.** A script that evaluated the `mem_ask` files took another crate's `m_tail` and gave a `TURN_MEM` 29 MB too low, which went into a commit. Check that the script gives the old number on the old
+tree, and run `lemma_turn_mem` before the number is written anywhere.
