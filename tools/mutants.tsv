@@ -178,7 +178,7 @@ CLZ-M1	crypto	ecdsa	attempt	-	postcondition not satisfied.*final\(t\)@ == zeroed
 CLZ-M2	crypto	rsa	rsasp1	-	assertion failed.*d_be@ == zeroed\(k as nat\)	tr-43: RSASP1 leaves the last octet of d's padded copy
 CLZ-M3	tls	flight_s	flight_events_b	-	postcondition not satisfied.*final\(s_ap\)@ == zeroed\(32\)	tr-43 (RFC 8446 §6): the flight keeps its copy of the server's 1-RTT secret (cl-wipeerr: the contract of flight_events_b says it)
 CLZ-M4	quictls	qsg::kp	forget_pair	-	assertion failed.*p@\.rx\.key == zeroed\(16\)	tr-43 (RFC 8446 §6): a discarded key slot empties with its keys still in memory
-CLZ-M5	loader	load::pem	pem_in	-	not satisfied.*wiped\((final\()?text	tr-43: the key file's decoded PEM text is dropped unwiped (cl-wipeerr: the contract of pem_in says it)
+CLZ-M5	loader	load::pem	pem_block	-	not satisfied.*wiped\((final\()?text	tr-43: the key file's decoded PEM text is dropped unwiped (cl-wipeerr: the contract of pem_in says it)
 CLZ-M6	shell	server	Server::turn	-	assertion failed.*pool@ == zeroed\(RAND_POOL as nat\)	tr-43: the turn returns with its random pool (the ECDHE scalar) in memory
 DCR-M1	crypto	p256	p256_public_key	-	precondition not satisfied.*released\(x\)	cl-declassreq: the proof that the declassified key-validity bit is the return's `is Some` deleted; ct::declassify's requires fails (before, it was an assert nothing read)
 DCR-M2	crypto	gcm	open_in	-	precondition not satisfied.*released\(ct@	cl-declassreq: the proof that the tag verdict is the return's `is None` deleted; tag_ne's requires (the released verdict) fails

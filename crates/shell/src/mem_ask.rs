@@ -2,7 +2,8 @@
 //! moment of a turn the bytes held are at most those held at its start and those asked for since, so `MEM_TOTAL + TURN_MEM` bounds
 //! the peak (`crate::peak`), if every buffer is reported at its size (carryover mem-ask-sites: not proved). Every unit
 //! ensures its cap here if the calls below it keep theirs (`calls_capped`); the shipped connection, route table and Retry key do, under
-//! `sized()`, which the server asks for before it boots (`sizes_ok`). Boot has mints of its own and is not covered.
+//! `sized()`, which the server asks for before it boots (`sizes_ok`). A start is counted apart, on a
+//! meter of the bytes held (`byteq::live`): `BOOT_MEM`.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -21,6 +22,16 @@ use quictls::api::QuicServerApi;
 use quictls::api_spec::mem_ask::*;
 #[allow(unused_imports)]
 use crate::theorem::Ev;
+#[cfg(verus_keep_ghost)]
+use crate::host::MAX_FILE;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::MAX_RECV;
+#[cfg(verus_keep_ghost)]
+use crate::units_g::state::SLOT_BYTES;
+#[cfg(verus_keep_ghost)]
+use loader::load::boot_mem::m_load;
+#[cfg(verus_keep_ghost)]
+use quic::route::MAX_CONNS;
 
 verus! {
 
@@ -141,6 +152,30 @@ pub proof fn lemma_turn_mem(d: nat, k: nat)
     lemma_m_values();
     lemma_m_accept_line(d);
     lemma_m_accept_line(65_535);
+}
+
+/// What `Units::boot` may ask for on a certificate file of `f` octets and a key file of `k`: the loader's, the slot table at its
+/// full length, the timers' three buffers and two rings.
+pub open spec fn m_units_boot(f: nat, k: nat) -> nat {
+    m_load(f, k) + MAX_CONNS as nat * (SLOT_BYTES as nat + 26)
+}
+
+/// The most bytes a start holds at any moment, up to the first turn: the two files at the longest `host::read_file` takes, what
+/// `m_units_boot` gives for them, and `recv`'s buffer.
+#[allow(non_snake_case)]
+pub open spec fn BOOT_MEM() -> nat {
+    2 * MAX_FILE as nat + m_units_boot(MAX_FILE as nat, MAX_FILE as nat) + MAX_RECV as nat
+}
+
+/// `m_units_boot` rises in both lengths, so `BOOT_MEM` bounds every start; it is below what a turn may hold.
+pub proof fn lemma_boot_mem(f: nat, k: nat)
+    requires
+        f <= MAX_FILE,
+        k <= MAX_FILE,
+    ensures
+        2 * MAX_FILE + m_units_boot(f, k) + MAX_RECV <= BOOT_MEM(),
+        BOOT_MEM() <= 0x2700_0000,
+{
 }
 
 } // verus!

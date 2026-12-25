@@ -566,7 +566,7 @@ impl Rig {
         let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
         let mut io = MockIo::new();
-        let s = Server::boot(&args, cert, key, true, &mut io, cfg).ok()?;
+        let s = Server::boot(&args, cert, key, true, &mut io, cfg, vstd::prelude::Tracked::assume_new()).ok()?;
         Some(Rig { s: Some(s), io })
     }
 
@@ -1417,7 +1417,7 @@ impl Bare {
     fn new() -> Bare {
         let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
         let cfg = Box::leak(Box::new(None));
-        let u = ShippedUnits::boot(&args, &pem("cert.pem"), &pem("key.pem"), &[1; 16], &[2; 32], &[3; 16], cfg);
+        let u = ShippedUnits::boot(&args, &pem("cert.pem"), &pem("key.pem"), &[1; 16], &[2; 32], &[3; 16], cfg, vstd::prelude::Tracked::assume_new());
         Bare { u: u.ok().expect("boot"), io: MockIo::new() }
     }
 

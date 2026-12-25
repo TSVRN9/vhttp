@@ -42,7 +42,7 @@ pub use sent::*;
 #[allow(unused_imports)]
 use crate::io::{OPEN_LEN, RAND_POOL};
 #[cfg(verus_keep_ghost)]
-use crate::mem_ask::{m_turn, TURN_MEM};
+use crate::mem_ask::{m_turn, BOOT_MEM, TURN_MEM};
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -1197,12 +1197,14 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 // =====================================================================================================================
 
 /// What the server measures of itself after a turn: the bytes each connection holds, the bytes held in all, and the
-/// steps each turn so far took and the bytes it asked of the allocator (one entry per clock read each).
+/// steps each turn so far took and the bytes it asked of the allocator (one entry per clock read each); and the most
+/// bytes held at any moment before the first turn, the two files included.
 pub struct Res {
     pub conns: Seq<nat>,
     pub mem: nat,
     pub steps: Seq<nat>,
     pub asked: Seq<nat>,
+    pub boot: nat,
 }
 
 /// The most bytes one connection holds, and the server in all.
@@ -1318,6 +1320,7 @@ pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> b
     &&& mem_bounded(r)
     &&& cost_ok(h, r)
     &&& peak_ok(h, r.asked)
+    &&& r.boot <= BOOT_MEM()
 }
 
 /// A turn only adds to the account: `ls` becomes `ls2`.

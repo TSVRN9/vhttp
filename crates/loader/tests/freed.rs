@@ -82,7 +82,7 @@ fn run(cert: &[u8], key: &[u8]) -> (Result<Loaded, LoadErr>, [usize; 4]) {
     NEEDLES.with(|n| n.set([p256[0], d[0], pq[0], pq[1]]));
     HITS.with(|h| h.set([0; 4]));
     ARMED.with(|a| a.set(true));
-    let r = load(&argv, cert, key, Tracked::assume_new()).0;
+    let r = load(&argv, cert, key, Tracked::assume_new(), Tracked::assume_new()).0;
     ARMED.with(|a| a.set(false));
     (r, HITS.with(|h| h.get()))
 }

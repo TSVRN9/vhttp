@@ -269,13 +269,14 @@ pub proof fn lemma_peak_boot(h: Seq<Ev>)
         peak_ok(h, Seq::empty()),
 {
     reveal(peak_ok);
-    lemma_cost_boot(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty() });
+    lemma_cost_boot(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty(), boot: 0 });
 }
 
 /// The bytes held at any moment of any turn are at most 2,402,796,325 (2.23 GiB). `held` is what the server held when turn `i`
 /// began: `mem_bounded` of the measurements then (`before`), which `Server` ensures after boot and after every turn. `since` is what the
 /// turn had asked of the allocator by that moment: `Budget::asked` only rises, so it is at most the turn's whole. What the
-/// turn gives back is not taken off, so the bytes held are at most the sum. Boot, and what `Io`'s implementation allocates, are outside.
+/// turn gives back is not taken off, so the bytes held are at most the sum. Before the first turn the bytes held are at most `BOOT_MEM`, less than
+/// this (`lemma_boot_below`). What `Io`'s implementation allocates is outside.
 /// `asked` is what the code reports: that every buffer is reported, at its size, is not proved (carryover mem-ask-sites).
 pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since: nat)
     requires
@@ -291,6 +292,19 @@ pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since
     lemma_turn_mem(0, 0);
     lemma_mem_values();
     quictls::api::lemma_qs_cost_values();
+}
+
+/// No moment of a start holds more than a turn may: `MEM_TOTAL + TURN_MEM` bounds the server from its first file read on.
+pub proof fn lemma_boot_below(r: Res)
+    requires
+        r.boot <= BOOT_MEM(),
+    ensures
+        r.boot <= MEM_TOTAL() + TURN_MEM(),
+{
+    lemma_turn_mem(0, 0);
+    lemma_mem_values();
+    quictls::api::lemma_qs_cost_values();
+    crate::mem_ask::lemma_boot_mem(0, 0);
 }
 
 } // verus!
