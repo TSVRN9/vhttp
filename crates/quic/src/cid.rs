@@ -10,6 +10,8 @@ use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
 
 use crate::mem::exact_copy;
+#[cfg(verus_keep_ghost)]
+use crate::ask::m_cid;
 use crate::cid_evict::EvictedCids;
 use crate::codes::*;
 use crate::frame::*;
@@ -2168,6 +2170,7 @@ impl PeerCids {
             !old(self).evicted(seq),
             1 <= cid@.len() <= MAX_CID_LEN,
         ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= 2 * c_pc_walk(),
             final(self).wf_parts(),
             final(self).active@.len() == old(self).active@.len() + 1,
@@ -2194,6 +2197,7 @@ impl PeerCids {
         let mut pos: usize = 0;
         while pos < self.active.len() && self.active.get(pos).0 < seq
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.rings_ok(),
                 self.active.wf(),
                 e0 == self.active@,
@@ -2208,6 +2212,7 @@ impl PeerCids {
             proof { reveal(rings_of); }
             pos = pos + 1;
         }
+        proof { Budget::ask(bud, m_cid()); }
         let x: PeerEntry = (seq, exact_copy(cid), Some(token), false);
         let ghost xv = x;
         self.active.insert(pos, x, Tracked(bud));
@@ -2374,6 +2379,7 @@ impl PeerCids {
             forall|j: int| 0 <= j < k ==> (#[trigger] old(self).active@[j]).0 < rpt,
             forall|j: int| k <= j < old(self).active@.len() ==> (#[trigger] old(self).active@[j]).0 >= rpt,
         ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_new_unseen(),
             final(self).wf(),
             r is Err ==> *final(self) == *old(self),
@@ -2544,6 +2550,7 @@ impl PeerCids {
             1 <= cid@.len() <= MAX_CID_LEN,
             2 <= local_limit <= PEER_CID_CAP,
         ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_pc_new(),
             final(self).wf(),
             r is Err ==> *final(self) == *old(self),
@@ -2684,6 +2691,7 @@ impl PeerCids {
                 0
             }) <= 2 * PEER_CID_CAP,
         ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_pc_prefix() + 3 * c_pc_walk() + 1,
             final(self).wf(),
             entries_survive(old(self).entries(), final(self).entries()),
@@ -3661,6 +3669,7 @@ impl PeerCids {
             old(self).wf(),
             old(bud).n() >= c_pc_walk(),
         ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_pc_walk(),
             final(self).wf(),
             (r is None) == (forall|i: int|
@@ -3691,6 +3700,7 @@ impl PeerCids {
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.rings_ok(),
                 e0 == self.active@,
                 *self == *old(self),
@@ -3706,6 +3716,7 @@ impl PeerCids {
             proof { reveal(rings_of); }
             if !self.active.get(i).3 {
                 let e = self.active.replace(i, (0u64, Vec::new(), None, false));
+                proof { Budget::ask(bud, m_cid()); }
                 let c = slice_to_vec(e.1.as_slice());
                 self.active.set(i, (e.0, e.1, e.2, true));
                 proof {
