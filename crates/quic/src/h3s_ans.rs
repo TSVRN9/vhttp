@@ -14,6 +14,8 @@ use crate::api_spec::h3s_view::SpecH3Server;
 use crate::conn::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::h3_server_api::{h3s_asked, h3s_held_at, h3s_held_ok};
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::h3s_fed::*;
 use crate::h3s_g1::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::h3s_heard::*;
@@ -70,7 +72,7 @@ pub open spec fn ans_one(c: SpecConn, h: SpecH3, es: Option<Streams>, bt: Seq<Sp
 }
 
 /// `ans_one` of every request stream, what a GOAWAY promises of them (`tops_ok`), and that every peer stream's `hd` is the bytes it was
-/// fed (`heard_all`).
+/// fed (`heard_all`), by which h3 judges the unidirectional ones (`uni_said`).
 #[verifier::opaque]
 pub open spec fn ans_ok(
     c: SpecConn,
@@ -83,6 +85,7 @@ pub open spec fn ans_ok(
     &&& forall|x: u64| x % 4 == 0 ==> #[trigger] ans_one(c, h, es, bt, em(x), hd(x), x)
     &&& tops_ok(h, em, hd)
     &&& heard_all(c, es, bt, hd)
+    &&& uni_said(h, hd)
 }
 
 /// A connection step that hands over no event: every stream's count and end stay.
@@ -308,6 +311,10 @@ pub proof fn lemma_ans_init(c: SpecConn, h: SpecH3, em: spec_fn(u64) -> Seq<u8>,
     }
     lemma_tops_init(h, em, hd);
     lemma_heard_none(c, hd);
+    assert forall|y: u64| y % 4 == 2 implies !#[trigger] h.v_uni_known(y) by {
+        assert(!h3s_tracks(h, y));
+    }
+    lemma_uni_init(h, hd);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c, h, None, Seq::empty(), em(x), hd(x), x) by {
         assert(!h3s_tracks(h, x));
         assert(em(x).len() == 0 && hd(x).len() == 0);
@@ -362,12 +369,29 @@ pub proof fn lemma_ans_heard(v: SpecH3Server, es: Option<Streams>)
     lemma_heard_view(v, es);
 }
 
-/// What a GOAWAY promises, from the streams' invariant.
+pub proof fn lemma_ans_uni(
+    c: SpecConn,
+    h: SpecH3,
+    es: Option<Streams>,
+    bt: Seq<SpecStreamEvent>,
+    em: spec_fn(u64) -> Seq<u8>,
+    hd: spec_fn(u64) -> Seq<u8>,
+)
+    requires
+        ans_ok(c, h, es, bt, em, hd),
+    ensures
+        uni_said(h, hd),
+{
+    reveal(ans_ok);
+}
+
+/// What a GOAWAY promises, and that no unidirectional stream is in error, from the streams' invariant.
 pub proof fn lemma_ans_tops(v: SpecH3Server, es: Option<Streams>)
     requires
         ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
     ensures
         tops_ok(v.h3, v.emitted, v.heard),
+        uni_said(v.h3, v.heard),
 {
     reveal(ans_ok);
 }
@@ -393,6 +417,7 @@ pub proof fn lemma_ans_frame(
 {
     reveal(ans_ok);
     lemma_tops_step(h0, h1, em0, em1, hd, hd, None);
+    lemma_uni_frame(h0, h1, hd, hd, None);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c, h1, es, bt, em1(x), hd(x), x) by {
         assert(ans_one(c, h0, es, bt, em0(x), hd(x), x));
         assert(em1(x) == em0(x));
@@ -478,6 +503,7 @@ pub proof fn lemma_ans_skip(
 {
     reveal(ans_ok);
     lemma_tops_skip(h, em, hd, rest[0]);
+    lemma_uni_skip(h, hd, rest[0]);
     lemma_heard_batch(c, es, rest, hd);
     reveal(h3s_talked);
     let hd1 = heard_after(hd, rest[0]);
@@ -579,6 +605,7 @@ pub proof fn lemma_ans_data(
         h3_writes_only(outs_view(o1), id),
         h3_fed_kept(h0, h1, id, fin),
         h3s_batch_fin(h0, rest),
+        crate::h3s_rxall::h3s_rx_all(c, h0, es, rest, None),
         ans_ok(c, h0, es, rest, em, hd),
     ensures
         ans_ok(c, h1, es, rest.skip(1), emitted_after(em, outs_view(o1)), heard_after(hd, rest[0])),
@@ -607,10 +634,63 @@ pub proof fn lemma_ans_data(
         reveal(ans_ok);
     }
     lemma_tops_data(h0, h1, em, hd, id, data, fin, o1);
+    lemma_ans_begun(c, h0, es, rest, em, hd, id, data, fin);
+    assert(uni_said(h0, hd)) by {
+        reveal(ans_ok);
+    }
+    lemma_uni_data(h0, h1, hd, id, data, fin, o1);
     reveal(ans_ok);
     lemma_heard_batch(c, es, rest, hd);
     reveal(h3s_talked);
     lemma_emit_grows(em, o);
+}
+
+/// The stream of the batch's first event, not ended yet: what was heard of it is h3's copy, or nothing if h3 does not track it.
+pub proof fn lemma_ans_begun(
+    c: SpecConn,
+    h: SpecH3,
+    es: Option<Streams>,
+    rest: Seq<SpecStreamEvent>,
+    em: spec_fn(u64) -> Seq<u8>,
+    hd: spec_fn(u64) -> Seq<u8>,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+)
+    requires
+        es is Some,
+        es->0.wf(),
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::Data { id, data, fin }),
+        h3s_batch_ok(es, rest),
+        c.streams.events.len() == 0,
+        !h.v_closed(),
+        crate::h3s_rxall::h3s_rx_all(c, h, es, rest, None),
+        ans_ok(c, h, es, rest, em, hd),
+    ensures
+        id % 4 == 2 && !h.v_uni_known(id) ==> hd(id).len() == 0,
+        id % 4 == 0 ==> (if h.v_req_receiving(id) { h.v_req_hist(id).0 == hd(id) } else { !h.v_req_known(id) ==> hd(id).len() == 0 }),
+{
+    reveal(ans_ok);
+    let s = es->0;
+    if id % 4 == 0 {
+        assert(ans_one(c, h, es, rest, em(id), hd(id), id));
+        lemma_first_of(rest, id);
+    }
+    if id % 4 == 2 && !h.v_uni_known(id) {
+        assert(h3s_suf_one(s, rest, id));
+        crate::h3s_rxall::lemma_rx_next(c, s, rest, id);
+        assert(crate::h3s_rxall::rx_one(c, h, es, crate::h3s_rxall::rx_gone(c, rest), crate::h3s_rxall::rx_bt(rest, None, id), id)) by {
+            reveal(crate::h3s_rxall::h3s_rx_all);
+        }
+        assert(crate::h3s_rxall::rx_fed(c, s, rest, id).len() == 0);
+        assert(heard_on(c, es, rest, hd(id), id)) by {
+            reveal(heard_all);
+        }
+        assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
+        assert(rx_of(event_views(c.streams.events), id).len() == 0);
+        assert(hd(id).len() == 0);
+    }
 }
 
 /// `lemma_ans_data` on the stream fed.
@@ -782,6 +862,7 @@ pub proof fn lemma_ans_reset(
     h3::api_spec::h3_codes::lemma_added_empty(o1);
     reveal(ans_ok);
     lemma_tops_reset(h0, h1, em, hd, id, code, o1);
+    lemma_uni_reset(h0, h1, hd, id, code, o1);
     lemma_heard_batch(c, es, rest, hd);
     reveal(h3s_talked);
     lemma_emit_grows(em, o);
@@ -828,6 +909,7 @@ pub proof fn lemma_ans_stop(
         es is Some,
         rest.len() > 0,
         rest[0] == (SpecStreamEvent::StopSending { id, code }),
+        id % 4 != 2,
         c.streams.events.len() == 0,
         !h0.v_closed(),
         h3s_fin_ok(c, h0, es),
@@ -845,6 +927,8 @@ pub proof fn lemma_ans_stop(
     h3::api_spec::h3_codes::lemma_added_empty(o1);
     reveal(ans_ok);
     lemma_tops_stop(h0, h1, em, hd, id, code, o1);
+    lemma_uni_skip(h0, hd, rest[0]);
+    lemma_uni_frame(h0, h1, hd1, hd1, Some(id));
     lemma_heard_next(c, es, rest, hd);
     reveal(h3s_talked);
     lemma_emit_grows(em, o);
@@ -900,6 +984,7 @@ pub proof fn lemma_ans_send(
         assert(top_one(h0, em(id), hd(id), id));
     }
     lemma_tops_step(h0, h1, em, em1, hd, hd, Some(id));
+    lemma_uni_frame(h0, h1, hd, hd, Some(id));
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c, h1, es, Seq::empty(), em1(x), hd(x), x) by {
         assert(ans_one(c, h0, es, Seq::empty(), em(x), hd(x), x));
         if x != id {

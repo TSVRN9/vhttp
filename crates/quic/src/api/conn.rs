@@ -164,6 +164,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_burst_live()
     // RFC 9000 §10.2: an ended connection has nothing left to free exactly when no pump has work on it.
     &&& crate::conn::conn_left_ok(v)
+    // RFC 9000 §2.2, §3.5: the events held are the streams' own, each once: a STOP_SENDING's only where it reset the stream.
+    &&& v.streams.streams matches Some(s) ==> crate::streams::ev_match(s, crate::recv_stream::event_views(v.streams.events))
     // RFC 9000 §4, §13.1: the next frame is judged by the packets received and sent (rfc_conn.rs).
     &&& crate::rfc_conn::conn_tied(v)
 }

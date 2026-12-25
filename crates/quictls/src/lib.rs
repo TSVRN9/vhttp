@@ -11,6 +11,9 @@ pub mod cids;
 mod latch;
 pub mod closing;
 pub mod closing_h3;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod closing_read;
 pub mod closing_tls;
 pub mod closing_why;
 pub mod compose;

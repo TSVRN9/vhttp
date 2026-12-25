@@ -1136,6 +1136,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
 }
 
+/// The whole history is accounted for: its one connection is, and it sent the one datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires

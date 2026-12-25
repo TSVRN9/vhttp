@@ -850,22 +850,6 @@ proof fn lemma_key_kept(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig)
     lemma_tick_prefix(h, h2, q);
 }
 
-/// The clock read by a stopping server's step comes after the stop.
-proof fn lemma_part_clock(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, e1: Ev, e2: Ev)
-    requires
-        explained(v, run, units),
-        v.stop,
-        e1 is Clock,
-    ensures
-        stop_clocked(v.hist.push(e1).push(e2)),
-{
-    reveal(explained);
-    crate::early::lemma_stop_seen(v.hist, v.cfg, run, units, run.len() - 1);
-    let i = choose|i: int| 0 <= i < v.hist.len() && #[trigger] v.hist[i] is Stop;
-    let h = v.hist.push(e1).push(e2);
-    assert(h[i] is Stop && h[v.hist.len() as int] is Clock);
-}
-
 /// `Server::part` on a slot that holds a connection: the clock and the draw recorded, its unit, and the slot's transmit. `r.0`:
 /// its clock; `r.1` to `r.6`: the run after each; `r.7`: the backlog ring before the transmit; `r.8`: what it spent.
 #[verifier::spinoff_prover]
@@ -935,7 +919,8 @@ fn part_work<'a, U: Units<'a>, I: Io>(
     proof {
         u.lemma_wf();
         lemma_draw_seen(v2.hist, run2, units2, 0, pool@, more@);
-        lemma_part_clock(v0, run@, units@, e1, e2);
+        crate::compose::lemma_stop_asked(v0, run@, units@);
+        lemma_stop_first(v0.hist, e1, e2);
     }
     pool.wipe();
     more.wipe();
@@ -1030,6 +1015,20 @@ proof fn lemma_part_runs(
         reveal(others_kept);
     }
     lemma_part_flushed((v.0, v.2, v.3), run, units, run3, units3, run4, units4, t, now);
+}
+
+/// A turn that begins after the request to stop.
+proof fn lemma_stop_first(h: Seq<Ev>, e1: Ev, e2: Ev)
+    requires
+        exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Stop,
+        e1 is Clock,
+        e2 is Rand,
+    ensures
+        stop_read(h.push(e1).push(e2)),
+{
+    let h2 = h.push(e1).push(e2);
+    let i = choose|i: int| 0 <= i < h.len() && #[trigger] h[i] is Stop;
+    assert(h2[i] is Stop);
 }
 
 /// The history and the cost of `Server::part`'s step: a turn with no timer's half.
@@ -1607,7 +1606,7 @@ fn part_unit<'a, U: Units<'a>>(
         old(u).view().stop,
         old(u).view().slots.contains_key(c),
         clock_read(old(u).view().hist),
-        stop_clocked(old(u).view().hist),
+        stop_read(old(u).view().hist),
         old(b).n() == X_TURN(),
     ensures
         final(u).wf(),
@@ -1912,7 +1911,7 @@ proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c
         unit_ok(v, Unit::Part { c, end, now }, vs[0]),
         slot_tail(tc, vs),
         clock_read(v.hist),
-        stop_clocked(v.hist),
+        stop_read(v.hist),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(aside())),

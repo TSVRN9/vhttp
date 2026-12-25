@@ -123,6 +123,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::h3_started(self, Tracked(b))
     }
 
+    fn is_open(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::is_open(self, Tracked(b))
+    }
+
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         QuicServerG::<'a, C, T, H, S>::is_closed(self, Tracked(b))
     }

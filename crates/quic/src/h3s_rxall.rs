@@ -56,7 +56,7 @@ pub open spec fn rx_over(evs: Seq<SpecStreamEvent>) -> bool {
 /// - A request stream it reads: exactly their bytes. One it handed to the application, or stopped reading: a prefix of
 ///   them. Its FIN is seen only if they end the stream.
 /// - A stream it does not track: nothing was fed, or the stream ended (or it is rejected, after our GOAWAY).
-/// - A peer uni stream it tracks: exactly their bytes.
+/// - A peer uni stream it tracks: exactly their bytes, and they do not end it.
 pub open spec fn rx_h3(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
     &&& x % 4 == 0 ==> {
         &&& h.v_req_receiving(x) ==> h.v_req_hist(x).0 == data_of(f)
@@ -65,7 +65,7 @@ pub open spec fn rx_h3(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
         &&& !h.v_req_known(x) && f.len() > 0 ==> rx_over(f) || v_rejected_id(h, x)
     }
     &&& x % 4 == 2 ==> {
-        &&& h.v_uni_known(x) ==> h.v_uni_hist(x).0 == data_of(f)
+        &&& h.v_uni_known(x) ==> h.v_uni_hist(x).0 == data_of(f) && !rx_over(f)
         &&& !h.v_uni_known(x) && f.len() > 0 ==> rx_over(f)
     }
 }

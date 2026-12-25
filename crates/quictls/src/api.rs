@@ -122,6 +122,8 @@ pub open spec fn qs_reset_step(
     &&& qs_h3s_only(old, new)
     &&& exists|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev)
+    // The streams the client allows us are those its log says.
+    &&& crate::api_spec::qs_credit::few_told(new)
 }
 
 /// `retire()`: today's `retire_closed` ensures (a Closed connection's structures to its teardown slots, the backlog
@@ -554,6 +556,16 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
+    /// Whether the connection is open: neither closing, draining nor closed. In O(1).
+    fn is_open(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().v_conn_spec().v_phase_spec() is Open),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
     /// N1 (UNITS-C): the connection reached Closed (RFC 9000 §10.2), in O(1).
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
@@ -787,6 +799,7 @@ pub proof fn sat_qs_on_timeout(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64, 
         v_crypto_held_ok(c1),
         sat_tls_ok(c1, t),
         h3s_silent(c1),
+        crate::api_spec::qs_view::tp_told(c1, t),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         timeout_step(r.0, now, rand, r.1, Seq::empty()),
@@ -795,6 +808,9 @@ pub proof fn sat_qs_on_timeout(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64, 
     let q = sat_qs_inv(c, t);
     sat_qs_inv(c1, t);
     let q1 = SpecQuicServer { h3s: h1, ..q };
+    assert(crate::api_spec::qs_credit::few_told(q1)) by {
+        crate::api_spec::qs_credit::lemma_few_told(q1);
+    }
     reveal(timeout_step);
     (q, q1)
 }
@@ -846,6 +862,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         !(c.v_phase_spec() is Open),
         !c.v_td_pending(),
         !quic::conn::v_rec_backlog(c),
+        crate::api_spec::qs_view::tp_told(c, t),
     ensures
         q == qs_around(h3s_around(c), t),
         qs_inv(q),
@@ -853,6 +870,9 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 {
     reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
+    assert(crate::api_spec::qs_credit::few_told(q)) by {
+        crate::api_spec::qs_credit::lemma_few_told(q);
+    }
     quic::api_spec::conn_on::lemma_on_refl(c);
     reveal(pump_step);
     lemma_ext_refl(q.log);
@@ -994,8 +1014,11 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         new == (SpecQuicServer { stash: stash_after(s1, d, path), ..s1 }),
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh),
         h3s_step_pump(s1.h3s, s1.h3s, Seq::empty(), Seq::empty()),
-        crate::api_spec::qs_ensures::qs_ensures_tls_step(s1, s1, now, r, feed_max(d)),
         v_crypto_held_ok(s1.h3s.conn),
+        v_loads_ok(s1.h3s.conn),
+        h3s_conn_refl(s1.h3s.conn),
+        !(s1.h3s.conn.v_live(PacketKind::OneRtt) && s1.h3s.conn.v_phase_spec() is Open),
+        s1.h3s.conn.v_phase_spec() is Open ==> v_crypto_drained(s1.h3s.conn, PacketKind::Initial) && v_crypto_drained(s1.h3s.conn, PacketKind::Handshake),
         !h3s_can_start(s1.h3s.conn),
         c0.v_live(PacketKind::OneRtt) || !s1.h3s.conn.v_live(PacketKind::OneRtt),
         !(c0.v_phase_spec() is Open && s1.h3s.conn.v_phase_spec() is Closing),
@@ -1009,6 +1032,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1),
 {
     let c1 = s1.h3s.conn;
+    sat_qs_tls_none(s1, now, r, feed_max(d));
     assert(qs_aead_close(s1, s1, now));
     crate::qsg::inv::lemma_done_same(c1, c1);
     quic::api_spec::conn_rx::lemma_rx_run_refl(c1);
@@ -1032,6 +1056,7 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
         new.log == old.log,
         crate::api_spec::qs_tls::ran_ok(old.log, old.tls),
         crate::api_spec::tls_broke::unbroken(new),
+        crate::api_spec::qs_credit::few_told(new),
     ensures
         receive_step(old, d, path, now, r, new, Seq::empty()),
 {
@@ -1083,6 +1108,23 @@ proof fn sat_qs_receive_states(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8
     (old, s1, new)
 }
 
+/// What the client allows us in it is what the log says.
+#[verifier::spinoff_prover]
+proof fn sat_qs_receive_told(s1: SpecQuicServer, new: SpecQuicServer, t: SpecTls, c1: SpecConn)
+    requires
+        s1.h3s == h3s_around(c1),
+        s1.tls == t,
+        s1.log == qs_around(h3s_around(c1), t).log,
+        new == (SpecQuicServer { stash: new.stash, ..s1 }),
+        qs_inv(new),
+        sat_tls_ok(c1, t),
+        crate::api_spec::qs_view::tp_told(c1, t),
+    ensures
+        crate::api_spec::qs_credit::few_told(new),
+{
+    crate::api_spec::qs_credit::lemma_few_told(new);
+}
+
 /// `receive`, wherever the pipeline's relation is met under no key and the datagram does not complete the handshake.
 #[verifier::spinoff_prover]
 pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, path: PathId, now: u64, r: SpecRand) -> (res: (
@@ -1113,15 +1155,16 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         // TLS is handed every unread byte (S4, `feed_stop`), so a step at which nothing moves has none
         c1.v_phase_spec() is Open ==> v_crypto_drained(c1, PacketKind::Initial) && v_crypto_drained(c1, PacketKind::Handshake),
         crate::api_spec::tls_broke::unbroken(qs_around(h3s_around(c1), t)),
+        crate::api_spec::qs_view::tp_told(c1, t),
     ensures
         qs_inv(res.0) && qs_inv(res.1),
         receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
 {
     let (old, s1, new) = sat_qs_receive_states(c0, c1, t, d, path, now, r);
-    sat_qs_tls_none(s1, now, r, feed_max(d));
     crate::qsg::receive::lemma_pipe_phase(c0, seq![None, None, None], d, path, now, r.conn, c1);
     sat_qs_receive_mid(old, s1, new, c0, t, d, path, now, r);
     crate::unbroken::lemma_unbroken_same(qs_around(h3s_around(c1), t), new);
+    sat_qs_receive_told(s1, new, t, c1);
     sat_qs_receive_ends(old, s1, new, d, path, now, r);
     (old, new)
 }
@@ -1163,6 +1206,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         v_crypto_held_ok(c1),
         sat_tls_ok(c1, t),
         h3s_silent(c1),
+        crate::api_spec::qs_view::tp_told(c1, t),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         qs_ensures_on_reset_candidate(r.0, r.1, tail, now, Seq::empty(), Seq::empty()),
@@ -1179,6 +1223,9 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         Seq::empty(),
         Seq::empty(),
     ));
+    assert(crate::api_spec::qs_credit::few_told(q1)) by {
+        crate::api_spec::qs_credit::lemma_few_told(q1);
+    }
     reveal(qs_reset_step);
     crate::talked::lemma_quiet_pump(q.h3s, m, m, Seq::empty());
     (q, q1)
@@ -1196,6 +1243,7 @@ proof fn lemma_inv_by_conn(v: SpecQuicServer, w: SpecQuicServer)
     ensures
         qs_inv(w),
 {
+    reveal(crate::api_spec::qs_keyed::keyed);
 }
 
 /// The view around `c` with only its connection moved, to `c2`: `lemma_wf`'s invariant holds of it too.
@@ -1324,6 +1372,10 @@ pub proof fn sat_QuicServerApi(
         quic::api_spec::credit::credit_ok(cp),
         quic::rfc_conn::ids_logged(cp),
         crate::api_spec::qs_view::tp_told(cp, t),
+        crate::api_spec::qs_view::tp_told(c, t),
+        crate::api_spec::qs_view::tp_told(cr, t),
+        crate::api_spec::qs_view::tp_told(ct, t),
+        crate::api_spec::qs_view::tp_told(cx, t),
         quic::api_spec::crypto_log::log_crypto(cp.v_out_log(), tls_out_of(t.wire, cp.v_tls_out().key)),
         sat_tls_ok(cp, t),
         h3s_silent(cp),

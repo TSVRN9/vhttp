@@ -187,10 +187,10 @@ pub enum Unit {
 }
 
 /// The connection is told that the server is stopping (RFC 9114 §5.2), or ended (H3_NO_ERROR): with `end`, or when its h3
-/// has not started, so that no request of its was taken, it is ended.
+/// has not started, so that no request of its was taken, it is ended. One that is over already is only that: it gets no GOAWAY.
 pub open spec fn part_step(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicServer) -> bool {
-    ||| !end && a.h3s.started && exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
-    ||| (end || !a.h3s.started) && qs_end_step(a, b, now)
+    ||| !end && a.h3s.started && conn_open(a) && exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
+    ||| (end || !a.h3s.started || !conn_open(a)) && qs_end_step(a, b, now)
 }
 
 pub open spec fn conn_open(q: SpecQuicServer) -> bool {
@@ -904,7 +904,7 @@ pub open spec fn turn_events_ok(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool
 // The run, and T1-T6
 // =====================================================================================================================
 
-/// The view boot builds: no connection, no timer, no backlog, an empty table, the clock at 0.
+/// The view boot builds: no connection, no timer, no backlog, an empty table, the clock at 0, nobody asked it to stop.
 pub open spec fn first_view(s: SpecServer) -> bool {
     &&& s.slots == Map::<ConnId, SpecSlot>::empty()
     &&& s.timers == Map::<ConnId, u64>::empty()
@@ -922,7 +922,7 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
         // a client is told of the stop, or its connection ended, only in a turn that began after the stop was asked for
-        Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist) && stop_clocked(old.hist),
+        Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist) && stop_read(old.hist),
         Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool),
         Unit::Deferred { pool } => pool_drawn(old.hist, pool),
         Unit::Observe { .. } => true,
@@ -938,6 +938,13 @@ pub open spec fn stop_clocked(h: Seq<Ev>) -> bool {
 /// The clock was read in `h`.
 pub open spec fn clock_read(h: Seq<Ev>) -> bool {
     exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock
+}
+
+/// The operator asked the server to stop, and then came the turn that `h` ends in: its clock read and its draw.
+pub open spec fn stop_read(h: Seq<Ev>) -> bool {
+    let n = h.len() - 2;
+    &&& n >= 0 && h[n] is Clock && h[n + 1] is Rand
+    &&& exists|i: int| 0 <= i < n && #[trigger] h[i] is Stop
 }
 
 /// `h[q]` is the turn's draw: right after the turn's clock read, and since then neither another draw nor another turn.

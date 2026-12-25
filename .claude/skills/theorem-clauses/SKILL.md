@@ -61,3 +61,6 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **An invariant over a history beats a clause on each step.** "Every number acknowledged is one a packet processed names" went into `conn_inv` (`named_told`), and quictls and the shell needed no step lemma for it; the plan had been
   to say of each call of three crates how those numbers move. Look for the fact that holds of every state before lifting how one step changes it.
 - **Two layers that name one thing differently** (a key phase by its first packet number, a generation by its count) are joined by an invariant of the outer one, with the inner one's fields in it (`phase::in_phase`).
+- **An open arm needs its condition, all the more under an `exists`.** An arm "c is this code (open: why)" is honest for a fixed `c`, and a free witness where the clause says "some code is known" (docs/rca/2026-12-25-open-arm-as-witness.md).
+  Put in the arm what can be proved, and check that the critic's premise can be met.
+- **Say a limit or a parameter by the record at the end of the step** (`few_told`: the connection's own record implies the log's), not by a state in the middle of the call: a middle state under `exists` is tied to nothing.

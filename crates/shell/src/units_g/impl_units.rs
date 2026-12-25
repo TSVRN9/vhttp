@@ -761,7 +761,7 @@ fn part_call<'a, S: QsNeeds<'a>>(q: &mut S, end: bool, now: u64, Tracked(b): Tra
         q.lemma_wf();
         lemma_part_cost(q.mem_len());
     }
-    if end || !q.h3_started(Tracked(b)) {
+    if end || !q.h3_started(Tracked(b)) || !q.is_open(Tracked(b)) {
         q.end(now, Tracked(b));
         CapVec::new(0)
     } else {

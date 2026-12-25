@@ -71,7 +71,7 @@ proof fn lemma_clocked_on(a: Seq<Ev>, b: Seq<Ev>)
     assert(a[i] == b[i] && a[k] == b[k]);
 }
 
-/// One unit: a connection that has a GOAWAY after it was there before, and the clock was read since the stop.
+/// One unit: a connection that has a GOAWAY after it was there before, and the clock was read since the stop; it had one before or was open.
 #[verifier::spinoff_prover]
 proof fn lemma_goaway_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
@@ -83,6 +83,7 @@ proof fn lemma_goaway_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     ensures
         old.slots.contains_key(c),
         stop_clocked(old.hist),
+        old.slots[c].q.h3s.h3.v_goaways().len() > 0 || conn_open(old.slots[c].q),
 {
     if !old.slots.contains_key(c) {
         let (d, now, rnd, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
@@ -205,10 +206,11 @@ pub open spec fn took(v: SpecH3Server, id: u64) -> bool {
     v.started && h3s_accepted(v.h3, id)
 }
 
-/// Life `l` of connection `q`: until `q` sends a GOAWAY, each request read was taken; and after it, each read before the stop.
+/// Life `l` of connection `q`: until `q` sends a GOAWAY, while it is open, each request read was taken; and after it, each read before the
+/// stop. (One that ended first sends none, and what it read last, in the step that closed it, HTTP/3 need not have taken.)
 #[verifier::opaque]
 pub open spec fn taken_early(h: Seq<Ev>, l: Life, q: SpecQuicServer) -> bool {
-    forall|id: u64| id % 4 == 0 && (if q.h3s.h3.v_goaways().len() == 0 { h3_read(l.acts, id).0 > 0 } else { read_before_stop(h, l.acts, id) })
+    forall|id: u64| id % 4 == 0 && (if q.h3s.h3.v_goaways().len() == 0 { conn_open(q) && h3_read(l.acts, id).0 > 0 } else { read_before_stop(h, l.acts, id) })
         ==> #[trigger] took(q.h3s, id)
 }
 
@@ -253,8 +255,7 @@ proof fn lemma_taken_step(h: Seq<Ev>, h1: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life
         held(p) && held(q),
         h3s_told_kept(p.h3s, q.h3s),
         h3_at(m.acts, q),
-        !(q.h3s.conn.v_phase_spec() is Open) ==> forall|id: u64| #[trigger] h3_read(m.acts, id) == h3_read(l.acts, id),
-        q.h3s.h3.v_goaways().len() > 0 ==> stop_clocked(h1),
+        q.h3s.h3.v_goaways().len() > 0 ==> stop_clocked(h1) && (p.h3s.h3.v_goaways().len() > 0 || conn_open(p)),
     ensures
         taken_early(h, m, q),
 {
@@ -264,18 +265,14 @@ proof fn lemma_taken_step(h: Seq<Ev>, h1: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life
         lemma_open_taken(h, m, q);
     } else {
         assert(g.len() > 0 ==> g2.len() > 0);
-        assert forall|id: u64| id % 4 == 0 && (if g2.len() == 0 { h3_read(m.acts, id).0 > 0 } else { read_before_stop(h, m.acts, id) }) implies #[trigger]
+        assert forall|id: u64| id % 4 == 0 && (if g2.len() == 0 { conn_open(q) && h3_read(m.acts, id).0 > 0 } else { read_before_stop(h, m.acts, id) }) implies #[trigger]
             took(q.h3s, id) by {
-            if g2.len() == 0 {
-                assert(h3_read(m.acts, id) == h3_read(l.acts, id));
-            } else {
-                lemma_before_split(h, l.acts, m.acts, id);
-                if !read_before_stop(h, l.acts, id) {
-                    let n = choose|n: int| l.acts.len() < n <= m.acts.len() && (last_tick(#[trigger] m.acts.take(n)) matches Some(t) && !stopped(h, t));
-                    lemma_tick_late(h, h1, h2, l, m, n);
-                }
-                lemma_before_read(h, h1, l.acts, id);
+            lemma_before_split(h, l.acts, m.acts, id);
+            if !read_before_stop(h, l.acts, id) {
+                let n = choose|n: int| l.acts.len() < n <= m.acts.len() && (last_tick(#[trigger] m.acts.take(n)) matches Some(t) && !stopped(h, t));
+                lemma_tick_late(h, h1, h2, l, m, n);
             }
+            lemma_before_read(h, h1, l.acts, id);
             assert(took(p.h3s, id)) by {
                 reveal(taken_early);
             }
@@ -290,7 +287,6 @@ proof fn lemma_taken_new(h: Seq<Ev>, m: Life, q: SpecQuicServer)
     requires
         held(q),
         h3_at(m.acts, q),
-        !(q.h3s.conn.v_phase_spec() is Open) ==> forall|id: u64| #[trigger] h3_read(m.acts, id) == (0nat, false),
         q.h3s.h3.v_goaways().len() == 0,
     ensures
         taken_early(h, m, q),
@@ -299,9 +295,6 @@ proof fn lemma_taken_new(h: Seq<Ev>, m: Life, q: SpecQuicServer)
         lemma_open_taken(h, m, q);
     } else {
         reveal(taken_early);
-        assert forall|id: u64| id % 4 == 0 && h3_read(m.acts, id).0 > 0 implies #[trigger] took(q.h3s, id) by {
-            assert(h3_read(m.acts, id) == (0nat, false));
-        }
     }
 }
 
@@ -315,32 +308,6 @@ pub open spec fn all_early(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
     forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> taken_early(h, w.ls[w.who[c]], s.slots[c].q)
 }
 
-/// A connection that is not open read nothing in the unit.
-#[verifier::spinoff_prover]
-proof fn lemma_shut_reads(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, c: ConnId, j: int)
-    requires
-        step_known(old, u, new, w, g),
-        g.who.contains_key(c),
-        g.who[c] == j,
-        0 <= j < g.ls.len(),
-        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
-    ensures
-        forall|id: u64| #[trigger] h3_read(g.ls[j].acts, id) == h3_read(acts_before(w, j), id),
-{
-    reveal(step_known);
-    reveal(filled_from);
-    let w2 = acts_next(old, u, new, w);
-    lemma_world_facts(old, u, new, w, w2);
-    lemma_before_well(old, w, j);
-    let b = lemma_life_moved(old, u, new, w, w2, j);
-    lemma_life_said(old, u, new, w, w2, j);
-    assert(b + Seq::<Act>::empty() =~= b);
-    assert(g.ls[j].acts == b);
-    assert forall|id: u64| #[trigger] h3_read(g.ls[j].acts, id) == h3_read(acts_before(w, j), id) by {
-        lemma_unsaid_read(acts_before(w, j), b, id);
-    }
-}
-
 #[verifier::spinoff_prover]
 proof fn lemma_early_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, c: ConnId)
     requires
@@ -351,14 +318,12 @@ proof fn lemma_early_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         world_ok(new, g),
         g.who.contains_key(c),
         old.slots.contains_key(c) ==> h3s_told_kept(old.slots[c].q.h3s, new.slots[c].q.h3s),
-        new.slots[c].q.h3s.h3.v_goaways().len() > 0 ==> old.slots.contains_key(c) && stop_clocked(old.hist),
+        new.slots[c].q.h3s.h3.v_goaways().len() > 0 ==> old.slots.contains_key(c) && stop_clocked(old.hist) && (
+            old.slots[c].q.h3s.h3.v_goaways().len() > 0 || conn_open(old.slots[c].q)),
     ensures
         taken_early(h, g.ls[g.who[c]], new.slots[c].q),
 {
     let j = g.who[c];
-    if !(new.slots[c].q.h3s.conn.v_phase_spec() is Open) {
-        lemma_shut_reads(old, u, new, w, g, c, j);
-    }
     reveal(step_known);
     reveal(filled_from);
     let w2 = acts_next(old, u, new, w);
@@ -391,7 +356,8 @@ proof fn lemma_unit_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[k + 1].slots.contains_key(c),
     ensures
         run[k].slots.contains_key(c) ==> h3s_told_kept(run[k].slots[c].q.h3s, run[k + 1].slots[c].q.h3s),
-        run[k + 1].slots[c].q.h3s.h3.v_goaways().len() > 0 ==> run[k].slots.contains_key(c) && stop_clocked(run[k].hist),
+        run[k + 1].slots[c].q.h3s.h3.v_goaways().len() > 0 ==> run[k].slots.contains_key(c) && stop_clocked(run[k].hist) && (
+            run[k].slots[c].q.h3s.h3.v_goaways().len() > 0 || conn_open(run[k].slots[c].q)),
 {
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     assert(unit_ok(old, u, new) && unit_turn(old, u));

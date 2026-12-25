@@ -740,6 +740,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             assert(qs_kp_timeout(v0, self.view(), now));
+            self.lemma_few();
             lemma_timeout_composes(v0, now, rand@, self.view(), ev@);
         }
         ev
@@ -965,6 +966,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(qs_ensures_on_reset_candidate(v0, self.view(), tail@, now, Seq::empty(), ev@));
             assert(conn_step_on_reset_candidate(v0.h3s.conn, m.conn, tail@, now) && h3s_conn_only(v0.h3s, m)
                 && h3s_step_pump(m, self.view().h3s, Seq::empty(), ev@));
+            self.lemma_few();
             reveal(qs_reset_step);
         }
         ev
@@ -1051,6 +1053,23 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_ledger_getters(self.s.mem_len(), self.mem_len());
         }
         self.s.h3_started(Tracked(b))
+    }
+
+    /// The connection's phase is Open.
+    pub fn is_open(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().v_conn_spec().v_phase_spec() is Open),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        let ph = self.s.phase(Tracked(b));
+        matches!(ph, Phase::Open)
     }
 
     /// N1: the connection's phase is Closed.

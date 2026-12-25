@@ -919,6 +919,8 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.s0.tx_clear()
     &&& !p.s0.failed_spec()
     &&& p.s0.measure() == 0
+    &&& forall|x: u64| #[trigger] p.s0.rx_trace(x) == Seq::<SpecRecvIn>::empty()
+    &&& forall|x: u64| !#[trigger] p.s0.send_reset(x)
     &&& forall|x: u64| !#[trigger] p.s0.is_released(x)
     &&& crate::rfc_close::streams_tied(tp@, Seq::empty(), Seq::empty(), p.s0)
     &&& p.s0.peer_limit(true) == tp.initial_max_streams_bidi
@@ -1204,6 +1206,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
         z.streams.events.len() <= EV_CAP,
         crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat,
+        z.streams.streams matches Some(s) ==> ev_match(s, event_views(z.streams.events)),
         z.cids.cid_updates.len() <= crate::conn::CID_UPDATES_CAP,
         // QS-G (QSG-G1).
         z.live.complete ==> !z.live.live_i && !z.live.live_h,
@@ -1253,6 +1256,43 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     }
 }
 
+/// The events the trace's views hold are their streams' (`conn_inv`).
+spec fn sat_ev_queues(p: SatOpenParts) -> bool {
+    let (none, q1, qb) = (event_views(Seq::<StreamEvent>::empty()), event_views(p.ev1), event_views(p.evb));
+    &&& ev_match(p.s0, none)
+    &&& ev_match(p.s1, q1) && ev_match(p.s2, q1)
+    &&& ev_match(p.se, none)
+    &&& ev_match(p.s3, qb) && ev_match(p.s4, qb) && ev_match(p.s5, qb) && ev_match(p.s6, qb)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_ev_queues(tp: TransportParams, p: SatOpenParts)
+    requires
+        sat_open_streams_of(tp, p),
+    ensures
+        sat_ev_queues(p),
+{
+    let (q1, qb) = (event_views(p.ev1), event_views(p.evb));
+    let e = Seq::<SpecStreamEvent>::empty();
+    assert(event_views(Seq::<StreamEvent>::empty()) =~= e);
+    lemma_ev_match_fresh(p.s0);
+    let n1 = ev_pushed(Seq::<StreamEvent>::empty(), p.ev1);
+    assert(e + n1 =~= q1);
+    lemma_ev_match_peer(p.s0, p.s1, e, n1);
+    lemma_ev_match_release(p.s1, p.s2, q1, 0);
+    lemma_poll_steps_all(p.s2, p.se, q1);
+    let nb = ev_pushed(Seq::<StreamEvent>::empty(), p.evb);
+    assert(e + nb =~= qb);
+    lemma_ev_match_peer(p.se, p.s3, e, nb);
+    assert(qb + e =~= qb);
+    lemma_peer_quiet(p.s3, p.s4);
+    lemma_peer_app(p.s4, p.s5, None, Some(0), None);
+    lemma_peer_stopped(p.s5, p.s6, 0);
+    lemma_ev_match_peer(p.s3, p.s4, qb, e);
+    crate::streams::lemma_ev_match_step(p.s4, p.s5, qb, e, None, Some(0));
+    lemma_ev_match_peer(p.s5, p.s6, qb, e);
+}
+
 /// N4's data bytes for the trace's two event queues: each weighs at most the pump's budget plus one (`h3s_events_load`),
 /// which counts its payload bytes.
 proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
@@ -1262,7 +1302,9 @@ proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
         crate::streams::ev_bytes(p.ev1) <= crate::streams::EV_DATA_CAP as nat,
         crate::streams::ev_bytes(p.evb) <= crate::streams::EV_DATA_CAP as nat,
         crate::streams::ev_bytes(Seq::<StreamEvent>::empty()) == 0,
+        sat_ev_queues(p),
 {
+    lemma_sat_ev_queues(tp, p);
     let e = Seq::<SpecStreamEvent>::empty();
     assert(event_views(Seq::<StreamEvent>::empty()) =~= e);
     assert(e + ev_pushed(Seq::<StreamEvent>::empty(), p.ev1) =~= ev_pushed(Seq::<StreamEvent>::empty(), p.ev1));
@@ -2627,31 +2669,70 @@ proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
 }
 
-/// What the release leaves of loss recovery: all of it.
+/// What the release did to the streams and to loss recovery.
 #[verifier::spinoff_prover]
-proof fn lemma_sat_released_rec(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        crate::conn::conn_rec_kept(w.zs, w.zr),
-        conn_rec_same(w.zs, w.zr),
-{
-    crate::conn::lemma_rec_kept_same(w.zs, w.zr);
-}
-
-/// What the streams did in it.
-#[verifier::spinoff_prover]
-proof fn lemma_sat_released_streams(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_released_parts(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         crate::conn::conn_release_step(w.zs, w.zr, 0),
-        conn_judges_kept(w.zs, w.zr),
+        crate::conn::conn_rec_kept(w.zs, w.zr),
 {
     lemma_sat_open_limits(w, p);
+    crate::conn::lemma_rec_kept_same(w.zs, w.zr);
 }
 
-/// Nor does it bring a timer forward.
+/// Two connections with the same deadlines are as late.
+#[verifier::spinoff_prover]
+proof fn lemma_timers_same(a: SpecConn, b: SpecConn, t: u64)
+    requires
+        a.lc == b.lc,
+        a.paths == b.paths,
+        a.v_idle_term() == b.v_idle_term(),
+        a.v_hs_term() == b.v_hs_term(),
+        a.v_pto_spec() == b.v_pto_spec(),
+        forall|k: PacketKind| #[trigger] a.v_rs_term(k) == b.v_rs_term(k),
+        a.v_timers_later(t),
+    ensures
+        b.v_timers_later(t),
+{
+    assert forall|k: PacketKind| a.lc.lc.phase_spec() is Open implies later(#[trigger] b.v_rs_term(k), t) by {
+        assert(a.v_rs_term(k) == b.v_rs_term(k));
+    }
+}
+
+/// The release moves no deadline.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_released_terms(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        w.zs.lc == w.zr.lc,
+        w.zs.paths == w.zr.paths,
+        w.zs.v_idle_term() == w.zr.v_idle_term(),
+        w.zs.v_hs_term() == w.zr.v_hs_term(),
+        w.zs.v_pto_spec() == w.zr.v_pto_spec(),
+        forall|k: PacketKind| #[trigger] w.zs.v_rs_term(k) == w.zr.v_rs_term(k),
+{
+    lemma_sat_open_limits(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+}
+
+/// The release leaves the timers as late as they were.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_released_timers(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        forall|t: u64| #[trigger] w.zs.v_timers_later(t) ==> w.zr.v_timers_later(t),
+{
+    lemma_sat_released_terms(w, p);
+    assert forall|t: u64| #[trigger] w.zs.v_timers_later(t) implies w.zr.v_timers_later(t) by {
+        lemma_timers_same(w.zs, w.zr, t);
+    }
+}
+
+/// So nothing it had is lost.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_released_later(w: SatOpen, p: SatOpenParts)
     requires
@@ -2659,8 +2740,43 @@ proof fn lemma_sat_released_later(w: SatOpen, p: SatOpenParts)
     ensures
         w.zr.v_keeps_later(w.zs),
 {
-    reveal(crate::api::recovery::burst_ok);
+    hide(SpecConn::v_timers_later);
+    lemma_sat_released_timers(w, p);
+}
+
+/// Nor is anything else of the connection touched.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_released_rest(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        w.zr.v_out_log() == w.zs.v_out_log(),
+        w.zr.v_events_spec() == w.zs.v_events_spec(),
+        crate::api_spec::conn_step::frame_stream_release(w.zs, w.zr),
+        crate::conn::conn_judges_kept(w.zs, w.zr),
+        crate::conn::conn_rec_same(w.zs, w.zr),
+        crate::conn::conn_rx_ended(w.zs, w.zr),
+{
+    lemma_sat_open_limits(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
+}
+
+/// `conn_step_stream_release` from its parts.
+#[verifier::spinoff_prover]
+proof fn lemma_release_is(a: SpecConn, b: SpecConn)
+    requires
+        b.v_out_log() == a.v_out_log(),
+        b.v_events_spec() == a.v_events_spec(),
+        b.v_keeps_later(a),
+        crate::api_spec::conn_step::frame_stream_release(a, b),
+        crate::conn::conn_release_step(a, b, 0),
+        crate::conn::conn_judges_kept(a, b),
+        crate::conn::conn_rec_kept(a, b),
+        crate::conn::conn_rec_same(a, b),
+        crate::conn::conn_rx_ended(a, b),
+    ensures
+        conn_step_stream_release(a, b, 0),
+{
 }
 
 /// `lemma_sat_open_app_a`'s first step.
@@ -2671,10 +2787,10 @@ proof fn lemma_sat_open_released(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_stream_release(w.zs, w.zr, 0),
 {
-    lemma_sat_released_rec(w, p);
-    lemma_sat_released_streams(w, p);
     lemma_sat_released_later(w, p);
-    lemma_sat_crypto(w.zs);
+    lemma_sat_released_parts(w, p);
+    lemma_sat_released_rest(w, p);
+    lemma_release_is(w.zs, w.zr);
 }
 
 /// And its second.

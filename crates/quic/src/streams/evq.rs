@@ -394,7 +394,7 @@ proof fn lemma_rx_of_has(q: Seq<SpecStreamEvent>, k: int, x: u64)
 }
 
 /// A `StopSending` of `x` at `k` counts.
-proof fn lemma_stop_count_has(q: Seq<SpecStreamEvent>, k: int, x: u64)
+pub proof fn lemma_stop_count_has(q: Seq<SpecStreamEvent>, k: int, x: u64)
     requires
         0 <= k < q.len(),
         stop_id(q[k]) == Some(x),

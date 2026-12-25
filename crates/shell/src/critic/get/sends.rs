@@ -516,7 +516,27 @@ proof fn lemma_crypto_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, SpecFrame::Crypto { offset: 0, data }),
 {
+    hide(frame_ok);
+    lemma_whole_piece(data);
     reveal(frame_fine);
+    lemma_crypto_is(h, cfg, l, a, s, k, pn, to, data);
+}
+
+/// What `frame_ok` asks of a CRYPTO frame.
+#[verifier::spinoff_prover]
+proof fn lemma_crypto_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, data: Seq<u8>)
+    requires
+        is_piece(data, tls_messages(tls(h, cfg, l, a).1, level_of(k)), 0),
+    ensures
+        frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Crypto { offset: 0, data }),
+{
+}
+
+/// All of the bytes are a piece of them.
+proof fn lemma_whole_piece(data: Seq<u8>)
+    ensures
+        is_piece(data, data, 0),
+{
     assert(data =~= data.subrange(0, data.len() as int));
 }
 

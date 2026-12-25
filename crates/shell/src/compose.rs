@@ -823,6 +823,47 @@ pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Se
     lemma_run_push(v.cfg, run, units, u, new);
 }
 
+/// A server is stopping because it was asked to.
+#[verifier::spinoff_prover]
+pub proof fn lemma_stop_asked(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        explained(v, run, units),
+        v.stop,
+    ensures
+        exists|i: int| 0 <= i < v.hist.len() && #[trigger] v.hist[i] is Stop,
+{
+    reveal(explained);
+    lemma_stop_said(v.hist, v.cfg, run, units, units.len() as int);
+}
+
+proof fn lemma_stop_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].stop,
+    ensures
+        exists|i: int| 0 <= i < run[k].hist.len() && #[trigger] run[k].hist[i] is Stop,
+    decreases k,
+{
+    hide(unit_ok);
+    if k > 0 {
+        let (a, u, b) = (run[k - 1], units[k - 1], run[k - 1 + 1]);
+        assert(unit_ok(a, u, b));
+        lemma_units_frame(a, u, b);
+        assert(b.hist.take(a.hist.len() as int) == a.hist);
+        if a.stop {
+            lemma_stop_said(h, cfg, run, units, k - 1);
+            let i = choose|i: int| 0 <= i < a.hist.len() && #[trigger] a.hist[i] is Stop;
+            assert(b.hist.take(a.hist.len() as int)[i] == b.hist[i]);
+        } else {
+            assert(b.hist == a.hist.push(Ev::Stop)) by {
+                reveal(unit_ok);
+            }
+            assert(b.hist[a.hist.len() as int] is Stop);
+        }
+    }
+}
+
 /// A run explaining the view gives `server_ok` (the theorem's statement).
 pub proof fn lemma_explained_server_ok(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
@@ -1101,7 +1142,7 @@ pub proof fn lemma_unit_preserves_part(
         explained(v, run, units),
         unit_ok(v, Unit::Part { c, end, now }, new),
         clock_read(v.hist),
-        stop_clocked(v.hist),
+        stop_read(v.hist),
     ensures
         explained(new, run.push(new), units.push(Unit::Part { c, end, now })),
         told_kept(v, new),
