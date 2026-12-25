@@ -186,9 +186,11 @@ pub proof fn lemma_unbroken_same(o: SpecQuicServer, n: SpecQuicServer)
         n.tls == o.tls,
         n.log == o.log,
         n.h3s.conn == o.h3s.conn,
+        n.h3s.started == o.h3s.started,
     ensures
         unbroken(n),
 {
+    reveal(h3_on);
     reveal(clean);
 }
 
@@ -274,7 +276,25 @@ pub proof fn lemma_unbroken_step(old: SpecQuicServer, new: SpecQuicServer)
                 lemma_clean_kept(old, new);
             }
         }
+        lemma_on_step(old, new);
     }
+}
+
+/// `h3_on` is a conjunct of each of these calls.
+#[verifier::spinoff_prover]
+proof fn lemma_on_step(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        one_call(old, new),
+        !(exists|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, now, r, new, ev)),
+        !(exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, now, r, new, ev, p)),
+    ensures
+        h3_on(new),
+{
+    reveal(transmit_step);
+    reveal(timeout_step);
+    reveal(qs_reset_step);
+    reveal(respond_step);
+    reveal(send_body_step);
 }
 
 /// The calls that neither take a datagram, nor pump, nor send.

@@ -135,6 +135,7 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& crate::conn::conn_rec_same(c0, c1)
     // Master clause A1: no frame received, and what was read of each stream is still read.
     &&& conn_rx_run(c0, c1, Seq::empty())
+    &&& crate::api_spec::conn_rx::no_events(c0, c1)
     &&& crate::conn::sent_same(c0, c1)
 }
 
@@ -205,6 +206,7 @@ pub proof fn lemma_pump_on(c1: SpecConn, c0: SpecConn)
         crate::conn::conn_rec_same(c0, c1),
         crate::api_spec::conn_fed::conn_fed(c0, c1, None, 0),
         c1.now == c0.now,
+        crate::api_spec::conn_rx::no_events(c0, c1),
 {
     reveal(pump_tp_kept);
     lemma_on_kept(c0, c1);
@@ -222,6 +224,8 @@ pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u
         c1.lc == c0.lc,
 {
     reveal(conn_rec_kept);
+    lemma_unfold_v_events_spec(c0);
+    lemma_unfold_v_events_spec(c1);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, write_of(id, d, r), write_fin(id, d.len(), fin, r), None);
     lemma_unfold_v_phase_spec(c0);
@@ -239,6 +243,8 @@ pub proof fn lemma_pump_kept_reset(c0: SpecConn, c1: SpecConn, id: u64, code: u6
         c1.v_events_spec() == c0.v_events_spec(),
 {
     reveal(conn_rec_kept);
+    lemma_unfold_v_events_spec(c0);
+    lemma_unfold_v_events_spec(c1);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, Some(id));
     lemma_unfold_v_phase_spec(c0);
@@ -256,6 +262,8 @@ pub proof fn lemma_pump_kept_stop(c0: SpecConn, c1: SpecConn, id: u64, code: u64
         c1.v_events_spec() == c0.v_events_spec(),
 {
     reveal(conn_rec_kept);
+    lemma_unfold_v_events_spec(c0);
+    lemma_unfold_v_events_spec(c1);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, None);
     lemma_unfold_v_phase_spec(c0);
@@ -302,6 +310,8 @@ pub proof fn lemma_pump_kept_close(c0: SpecConn, c1: SpecConn, code: u64, app: b
     lemma_unfold_v_now_spec(c0);
     lemma_unfold_v_now_spec(c1);
     reveal(conn_rec_kept);
+    lemma_unfold_v_events_spec(c0);
+    lemma_unfold_v_events_spec(c1);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, None);
     assert(c1.v_keeps_later(c0));

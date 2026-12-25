@@ -71,6 +71,11 @@ pub open spec fn rx_run_one(o: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u64
     &&& conn_read_ok(o, x) ==> conn_read_ok(c, x) && conn_read(o, x).is_prefix_of(conn_read(c, x))
 }
 
+/// No event waits for HTTP/3 after a call that takes no frame, if none did before.
+pub open spec fn no_events(o: SpecConn, c: SpecConn) -> bool {
+    o.streams.events.len() == 0 ==> c.streams.events.len() == 0
+}
+
 /// Calls that took the frames `fs` moved `o` to `c`, if `c` is still open (module doc).
 #[verifier::opaque]
 pub open spec fn conn_rx_run(o: SpecConn, c: SpecConn, fs: Seq<SpecFrame>) -> bool {

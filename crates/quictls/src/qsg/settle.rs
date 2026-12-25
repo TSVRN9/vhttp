@@ -75,6 +75,7 @@ proof fn lemma_h3_on_settled(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQui
         h3_on(v2),
 {
     assert(v0.h3s.started ==> v1.h3s.started) by { crate::told::lemma_told_pump(v0.h3s, v1.h3s, Seq::empty(), ev) }
+    lemma_pump_kept(v0.h3s, v1.h3s, Seq::empty(), ev);
     lemma_h3_on_pumped(v0, v1);
     reveal(h3_on);
 }
@@ -198,6 +199,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_pre(v0, self.view());
             lemma_kp_inv_of(self.view());
             lemma_ended_same(self.view(), v1);
+            lemma_told_all(v1, self.view());
             lemma_h3_on_kept(v1, self.view());
         }
         ev

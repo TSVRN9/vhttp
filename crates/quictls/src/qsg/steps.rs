@@ -41,8 +41,10 @@ pub proof fn lemma_pump_kept(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>
         n.conn.v_rx_measure() <= o.conn.v_rx_measure(),
         n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open,
         n.conn.v_live(quic::payload::PacketKind::OneRtt) == o.conn.v_live(quic::payload::PacketKind::OneRtt),
+        n.started ==> n.conn.streams.events.len() == 0,
 {
     reveal(h3s_step_pump);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(n.conn);
     lemma_tp_kept_of(n.conn, o.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(n.conn, o.conn);
 }
@@ -54,6 +56,7 @@ pub proof fn lemma_timeout_kept(o: SpecH3Server, n: SpecH3Server, now: u64, rand
         kept(o, n),
         n.conn.v_out_log() == o.conn.v_out_log(),
         o.started ==> n.started,
+        n.started ==> n.conn.streams.events.len() == 0,
 {
     reveal(h3s_step_on_timeout);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(o.conn, m.conn, now, rand) && h3s_conn_only(o, m)
@@ -78,7 +81,8 @@ pub proof fn lemma_respond_kept(
     ensures
         kept(o, n),
         n.conn.v_out_log() == o.conn.v_out_log(),
-        o.started ==> n.started,
+        n.started == o.started,
+        quic::api_spec::conn_rx::no_events(o.conn, n.conn),
 {
     reveal(h3s_step_send_response);
     lemma_keeps_later_live_drained(n.conn, o.conn);
@@ -100,7 +104,8 @@ pub proof fn lemma_body_kept(
     ensures
         kept(o, n),
         n.conn.v_out_log() == o.conn.v_out_log(),
-        o.started ==> n.started,
+        n.started == o.started,
+        quic::api_spec::conn_rx::no_events(o.conn, n.conn),
 {
     reveal(h3s_step_send_body);
     lemma_tp_kept_of(n.conn, o.conn);
@@ -118,6 +123,7 @@ pub proof fn lemma_shutdown_kept(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEv
         n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open,
         n.started == o.started,
         o.started ==> quic::api_spec::h3s_ensures::h3s_h3_told(n.h3),
+        quic::api_spec::conn_rx::no_events(o.conn, n.conn),
 {
     reveal(h3s_step_shutdown);
     lemma_keeps_later_live_drained(n.conn, o.conn);

@@ -153,6 +153,8 @@ pub open spec fn transmit_step(
     &&& exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, r is Some), m, now) && qs_tx_kp(m, now, new, r, out)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held, every byte h3 emitted sent or queued.
     &&& h3s_held_ok(new.h3s)
+    // HTTP/3 of an open connection has started and been told all that the streams had for it.
+    &&& h3_on(new)
     // RFC 9000 §12.3, RFC 9001 §6.6: every packet logged so far has a number of its own, in order, under its level's cap.
     &&& quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec())
     // RFC 9001 §4: every CRYPTO frame logged so far carries what TLS's record has sent at its level, at its offset.
@@ -405,6 +407,8 @@ pub open spec fn timeout_step(
     &&& qs_kp_timeout(old, new, now)
     &&& h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev)
     &&& h3s_held_ok(new.h3s)
+    // HTTP/3 of an open connection has started and been told all that the streams had for it.
+    &&& h3_on(new)
     // The streams the client allows us are those its log says.
     &&& few_told(new)
     // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
@@ -567,6 +571,8 @@ pub open spec fn respond_step(
     &&& h3s_step_send_response(old.h3s, new.h3s, id, resp, fin, Seq::empty(), ev, r)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
+    // HTTP/3 of an open connection has started and been told all that the streams had for it.
+    &&& h3_on(new)
 }
 
 /// `send_body(id, data, fin) -> (r, ev)`: through `H3ServerApi::send_body`, the key slots synced.
@@ -585,6 +591,8 @@ pub open spec fn send_body_step(
     &&& h3s_step_send_body(old.h3s, new.h3s, id, data, fin, Seq::empty(), ev, r)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
+    // HTTP/3 of an open connection has started and been told all that the streams had for it.
+    &&& h3_on(new)
 }
 
 

@@ -527,11 +527,48 @@ pub proof fn lemma_h3_on_kept(o: SpecQuicServer, n: SpecQuicServer)
         n.tls == o.tls,
         o.h3s.started ==> n.h3s.started,
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
+        told_all(n),
     ensures
         h3_on(n),
 {
     reveal(h3_on);
     reveal(qsg_done_ok);
+}
+
+/// Once HTTP/3 of an open connection has started, no event waits for it.
+pub open spec fn told_all(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open && v.h3s.started ==> v.h3s.conn.streams.events.len() == 0
+}
+
+/// A call that takes no frame and leaves HTTP/3 started or not leaves it so.
+pub proof fn lemma_told_all(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        h3_on(o),
+        n.h3s.started == o.h3s.started,
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
+        quic::api_spec::conn_rx::no_events(o.h3s.conn, n.h3s.conn),
+    ensures
+        told_all(n),
+{
+    reveal(h3_on);
+}
+
+/// Both, of a call that leaves TLS alone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_h3_on_quiet(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        h3_on(o),
+        qsg_done_ok(o.h3s.conn, o.tls),
+        qsg_done_ok(n.h3s.conn, n.tls),
+        n.tls == o.tls,
+        n.h3s.started == o.h3s.started,
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
+        quic::api_spec::conn_rx::no_events(o.h3s.conn, n.h3s.conn),
+    ensures
+        h3_on(n),
+{
+    lemma_told_all(o, n);
+    lemma_h3_on_kept(o, n);
 }
 
 /// h3's pump starts it, or refuses the client.
@@ -544,6 +581,7 @@ pub proof fn lemma_h3_on_pumped(o: SpecQuicServer, n: SpecQuicServer)
         quic::h3_server_api::h3s_start_ok(o.h3s, n.h3s),
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         o.h3s.started ==> n.h3s.started,
+        told_all(n),
     ensures
         h3_on(n),
 {
