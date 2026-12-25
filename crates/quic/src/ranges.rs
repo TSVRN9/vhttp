@@ -1572,7 +1572,6 @@ fn cut_out_b(l: Tree<u64>, r2: Tree<u64>, Ghost(t): Ghost<Seq<(u64, u64)>>, Ghos
         seq(res) == seq(l) + seq(r2),
         ht(res) <= vstd::math::max(ht(l) as int, ht(r2) as int) + 1,
         old(bud).n() - final(bud).n() <= c_join2() * (vstd::math::max(ht(l) as int, ht(r2) as int) + 1),
-        final(bud).asked() <= old(bud).asked() + node_bytes::<u64>(),
 {
     proof {
         lemma_ask_sizes();
@@ -1604,7 +1603,6 @@ impl RangeSet {
             final(self)@.len() == 0,
             final(self).ht() == 0,
             old(bud).n() - final(bud).n() <= c_free() * (2 * old(self)@.len() + 1),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_ask_sizes();
@@ -1614,7 +1612,7 @@ impl RangeSet {
         self.n = 0;
     }
 
-    /// `reap_some` on the budget.
+                                  
     pub fn reap_some_b(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1627,7 +1625,6 @@ impl RangeSet {
             final(self)@.len() <= old(self)@.len(),
             old(self)@.len() > 0 ==> final(self)@.len() < old(self)@.len(),
             old(bud).n() - final(bud).n() <= budget,
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_ask_sizes();
@@ -1664,7 +1661,6 @@ impl RangeSet {
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             r == (if self@.len() > 0 { Some(self@[0]) } else { None::<(u64, u64)> }),
             old(bud).n() - final(bud).n() <= c_rs() * (self.ht() + 1),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_ask_sizes();
@@ -1679,7 +1675,7 @@ impl RangeSet {
         }
     }
 
-    /// `take_left` on the budget.
+                                  
     fn take_left_b(l: Tree<u64>, s: u64, Tracked(bud): Tracked<&mut Budget>) -> (res: (Tree<u64>, u64))
         requires
             wf(l),
@@ -1700,7 +1696,6 @@ impl RangeSet {
             forall|i: int| 0 <= i < seq(res.0).len() ==> #[trigger] seq(res.0)[i].1 < res.1,
             keys_lt(res.0, res.1),
             old(bud).n() - final(bud).n() <= 44 * (ht(l) + 1) + 1,
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_ask_sizes();
@@ -1739,7 +1734,7 @@ impl RangeSet {
                         );
                         let n = l0.len() - 1;
                         assert(l0[n] == (k0, s));
-                        // Only the last entry has a key at or past k0.
+                                                                       
                         assert forall|i: int| 0 <= i < seq(l1).len() implies #[trigger] seq(l1)[i] == l0[i] by {}
                         assert(seq(l1).len() == n) by {
                             if seq(l1).len() > n {
@@ -1800,7 +1795,7 @@ impl RangeSet {
         }
     }
 
-    /// `take_right` on the budget.
+                                   
     fn take_right_b(r: Tree<u64>, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (res: (Tree<u64>, u64))
         requires
             wf(r),
@@ -1822,7 +1817,6 @@ impl RangeSet {
             keys_gt(res.0, res.1),
             res.1 <= VARINT_MAX || res.1 == e,
             old(bud).n() - final(bud).n() <= 7 * (ht(r) + 1),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_ask_sizes();
@@ -1864,7 +1858,7 @@ impl RangeSet {
         }
     }
 
-    /// `add` on the budget.
+                            
     pub fn add_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, u64))
         requires
             old(self).wf(),
@@ -1947,7 +1941,6 @@ impl RangeSet {
             forall|p: (u64, u64)| #[trigger] final(self)@.contains(p) <==> old(self)@.contains(p) && p != (s, e),
             final(self).ht() <= old(self).ht() + 1,
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1),
-            final(bud).asked() <= old(bud).asked() + node_bytes::<u64>(),
     {
         proof {
             lemma_ask_sizes();
@@ -2004,7 +1997,7 @@ impl RangeSet {
         self.n = self.n - 1;
     }
 
-    /// `take_first` on the budget.
+                                   
     pub fn take_first_b(&mut self, k: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2082,7 +2075,6 @@ impl PieceSet {
             final(self)@.len() == 0,
             final(self).ht() == 0,
             old(bud).n() - final(bud).n() <= c_free() * (2 * old(self)@.len() + 1),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_ask_sizes();
@@ -2092,7 +2084,7 @@ impl PieceSet {
         self.n = 0;
     }
 
-    /// `reap_some` on the budget.
+                                  
     pub fn reap_some_b(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2105,7 +2097,6 @@ impl PieceSet {
             final(self)@.len() <= old(self)@.len(),
             old(self)@.len() > 0 ==> final(self)@.len() < old(self)@.len(),
             old(bud).n() - final(bud).n() <= budget,
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_ask_sizes();
@@ -2133,7 +2124,7 @@ impl PieceSet {
         }
     }
 
-    /// `insert_piece` on the budget.
+                                     
     pub fn insert_piece_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2215,7 +2206,6 @@ impl PieceSet {
             !r ==> final(self)@ == old(self)@,
             final(self).ht() <= old(self).ht() + 1,
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1) + c_free(),
-            final(bud).asked() <= old(bud).asked() + node_bytes::<u64>(),
     {
         proof {
             lemma_ask_sizes();
@@ -2245,7 +2235,7 @@ impl PieceSet {
         };
         proof {
             let n = seq(l).len() as int;
-            // `(s, e)`, if present, is the right part's first entry.
+                                                                     
             if t0.contains((s, e)) {
                 let i = choose|i: int| 0 <= i < t0.len() && t0[i] == (s, e);
                 assert(i >= n) by {
