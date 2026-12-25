@@ -223,6 +223,13 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 85. **A cost per element of a list that the fn returns.** `asked <= old + K * (out.len() - old(out).len())` chains through calls and loops as linear arithmetic, and the cap on the list's length closes it once,
     at the top. What a round asks though it adds nothing goes in a constant beside it: `invariant_except_break` without it, the loop's `ensures` with it (`streams::poll::poll_ctls_b`, `poll_lap_b`).
 86. **What a clause about bytes forgets first**: a scratch buffer made to measure something, asked even when nothing is sent; and a push, whose list doubles (`n` pushes ask for under `4 n` slots, not `n`).
+87. **A second sum beside a fn's cost: behind one opaque predicate, with a lemma for the step.** `h3::request::run_b` 135% to 53% and `RequestStream::on_data_b` 138% to 86% (dev, seed 0): the invariant
+    `asked + held + credit <= old + K * done` became an opaque `asks(a0, a1, have, got)`, `on_data_b`'s own form of it a second opaque fn, and each step one lemma that reveals both. The arguments are plain
+    numbers, so the lemma sees none of the machine. Write `K` as a literal: behind a `spec fn` (`m_line()`) the same products were nonlinear, and `advance_buf_b` failed with it.
+88. **A trait's clause that no implementation can prove yet.** `sized() && Self::capped() ==> ..` with `spec fn capped() -> bool` on the trait, `false` in the implementation: the generic callers are proved now, and
+    the day the implementation can, one line changes. Until then the clause says nothing of the shipped type: say so in an open row. (`ConnApi::capped`, `H3ServerApi::capped`.)
+89. **A machine that grows by what it is fed: `asked + old(self).bytes() <= old(asked) + final(self).bytes()`.** `bytes()` counts what the state has asked for so far. It chains through calls with no term for the
+    input, and the bound on `bytes()` closes it once, at the API (`h3::qpack::section_dec`, `h3::req_stream`).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
