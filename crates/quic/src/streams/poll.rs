@@ -1,6 +1,6 @@
 use super::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::mem_ask::{lemma_sized, sized};
+use crate::api_spec::mem_ask::{ctl_scratch, frame_push, lemma_sized, sized};
 #[allow(unused_imports)]
 use crate::avl;
 
@@ -1355,7 +1355,7 @@ fn poll_stream_b(
             == *old(room),
         old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= POLL_MIN && part_due(*old(p), *old(cs))
             ==> final(out)@.len() > old(out)@.len(),
-        sized() ==> final(bud).asked() <= old(bud).asked() + 80 * (final(out)@.len() - old(out)@.len()) + (*old(room) - *final(room)),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 432 * (final(out)@.len() - old(out)@.len()) + (*old(room) - *final(room)),
 {
     hide(out_ok);
     proof {
@@ -1407,7 +1407,7 @@ fn poll_stream_b(
             streamed(out@, o0.len() as int, id, p0.sent_end_spec(), p.sent_end_spec()),
             gained(p0.flight_spec(), p.flight_spec(), frames_view(out@.skip(o0.len() as int)), id),
             *room <= r0,
-            sized() ==> bud.asked() <= old(bud).asked() + 80 * (out@.len() - o0.len()) + (r0 - *room),
+            sized() ==> bud.asked() <= old(bud).asked() + 432 * (out@.len() - o0.len()) + (r0 - *room),
             cc == c_poll_it(),
             b0 == old(bud).n(),
             b0 >= cc + (cc + 1) * r0,
@@ -1524,7 +1524,7 @@ fn poll_chunk_b(
         !sent ==> *final(room) == *old(room),
         old(bud).n() - final(bud).n() <= c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + (*old(room)
             - *final(room)),
-        sized() ==> final(bud).asked() <= old(bud).asked() + (if sent { 80 + (*old(room) - *final(room)) } else { 0 }),
+        sized() ==> final(bud).asked() <= old(bud).asked() + (if sent { 432 + (*old(room) - *final(room)) } else { 0 }),
 {
     hide(out_ok);
     proof {
@@ -1565,6 +1565,7 @@ fn poll_chunk_b(
             }
             *room = *room - len;
             let ghost ob = out@;
+            proof { Budget::ask(bud, frame_push()); }
             out.push(f);
             proof {
                 assert(out@.drop_last() =~= ob);
@@ -1630,7 +1631,7 @@ impl Streams {
             // ruling POLLC-R1: nothing returned with a record slot and `POLL_MIN` bytes of room: nothing is owed.
             old(out)@.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && final(out)@.len() == old(out)@.len()
                 ==> final(self).tx_clear(),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 384 + budget + 272 * (final(out)@.len() - old(out)@.len()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 1824 + budget + 736 * (final(out)@.len() - old(out)@.len()),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1744,13 +1745,21 @@ impl Streams {
                 ==> old(self).conn_recv.pending_spec() is None && old(self).ids.pending_max_streams_spec(true) is None
                 && old(self).ids.pending_max_streams_spec(false) is None && forall|x: u64|
                 !(#[trigger] avl::has_key(old(self).entries.ix_set_of(0), x)),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 192 * (final(out)@.len() - old(out)@.len()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 1440 + 736 * (final(out)@.len() - old(out)@.len()),
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         tick(Tracked(bud), 1);
+        proof { Budget::ask(bud, ctl_scratch() + frame_push()); }
         self.poll_max_data(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
         tick(Tracked(bud), 1);
+        proof { Budget::ask(bud, ctl_scratch() + frame_push()); }
         self.poll_max_streams(true, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
         tick(Tracked(bud), 1);
+        proof { Budget::ask(bud, ctl_scratch() + frame_push()); }
         self.poll_max_streams(false, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
         self.poll_ctls_b(c, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
     }
@@ -1788,7 +1797,7 @@ impl Streams {
             final(out)@.len() == old(out)@.len() ==> *final(self) == *old(self) && *final(room) == *old(room),
             final(out)@.len() == old(out)@.len() && old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= CTL_MIN
                 ==> forall|x: u64| !(#[trigger] avl::has_key(old(self).entries.ix_set_of(0), x)),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 192 * (final(out)@.len() - old(out)@.len()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 192 + 736 * (final(out)@.len() - old(out)@.len()),
     {
         let ghost sa = *self;
         let ghost o0 = out@;
@@ -1799,7 +1808,7 @@ impl Streams {
         loop
             invariant_except_break
                 b0 - bud.n() <= n * c_cround(),
-                sized() ==> bud.asked() <= old(bud).asked() + 192 * (out@.len() - o0.len()),
+                sized() ==> bud.asked() <= old(bud).asked() + 736 * (out@.len() - o0.len()),
             invariant
                 kept(s0, *self),
                 sends_same(s0, *self),
@@ -1822,7 +1831,7 @@ impl Streams {
                 credit_tx(s0, *self, pre.len() as int, out@),
                 no_piece(out@, pre.len() as int),
                 b0 - bud.n() <= n_rounds() * c_cround(),
-                sized() ==> bud.asked() <= old(bud).asked() + 192 * (out@.len() - o0.len()),
+                sized() ==> bud.asked() <= old(bud).asked() + 192 + 736 * (out@.len() - o0.len()),
                 out@.len() >= o0.len(),
                 out@.len() == o0.len() ==> *self == sa && *room == r0,
                 out@.len() == o0.len() && o0.len() < crate::sent::MAX_REC_FRAMES && r0 >= CTL_MIN ==> forall|x: u64|
@@ -1932,7 +1941,7 @@ impl Streams {
             final(out)@.len() == old(out)@.len() && old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= POLL_MIN
                 && !a.0 && (kind == 1 || old(self).conn_send.available_spec() >= crate::ranges::FLOOR) ==> forall|x: u64|
                 !(#[trigger] avl::has_key(old(self).entries.ix_set_of(kind as int), x)),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 192 + 272 * (final(out)@.len() - old(out)@.len()) + (*old(room) - *final(room)),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 192 + 624 * (final(out)@.len() - old(out)@.len()) + (*old(room) - *final(room)),
     {
         hide(out_ok);
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -1955,7 +1964,7 @@ impl Streams {
             invariant_except_break
                 b0 - bud.n() <= n * c_sround() + (w0 - (c_poll_it() + 1) * *room),
                 out@.len() == o0.len() ==> !wr && cur == c && *self == sa,
-                sized() ==> bud.asked() <= old(bud).asked() + 272 * (out@.len() - o0.len()) + (r0 - *room),
+                sized() ==> bud.asked() <= old(bud).asked() + 624 * (out@.len() - o0.len()) + (r0 - *room),
             invariant
                 kind == 1 || kind == 2,
                 kept(s0, *self),
@@ -1992,7 +2001,7 @@ impl Streams {
                 out@.subrange(0, o0.len() as int) == o0,
                 *room <= r0,
                 b0 - bud.n() <= n_rounds() * c_sround() + (w0 - (c_poll_it() + 1) * *room),
-                sized() ==> bud.asked() <= old(bud).asked() + 192 + 272 * (out@.len() - o0.len()) + (r0 - *room),
+                sized() ==> bud.asked() <= old(bud).asked() + 192 + 624 * (out@.len() - o0.len()) + (r0 - *room),
                 forall|j: int|
                     0 <= j < self.entries@.len() && !(a.0 && lap_passed(c, a.1, a.2, (#[trigger] self.entries@[j]).id))
                         && !(any && lap_passed(c, wr, cur, self.entries@[j].id)) ==> sstate(self.entries@[j]) == sstate(
@@ -2157,7 +2166,7 @@ impl Streams {
             final(out)@.len() == old(out)@.len() ==> *final(self) == *old(self) && *final(room) == *old(room),
             old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= CTL_MIN && ent_ctl(old(self).entries@[i as int])
                 ==> final(out)@.len() > old(out)@.len(),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 192 * (final(out)@.len() - old(out)@.len()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 192 + 544 * (final(out)@.len() - old(out)@.len()),
     {
         let ghost e = self.entries@[i as int];
         self.ctl_at_b(0, k, Ghost(i), room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
@@ -2206,7 +2215,7 @@ impl Streams {
                 old(self).entries@[i as int],
                 kind as int,
             ) ==> final(out)@.len() > old(out)@.len(),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 192 * (final(out)@.len() - old(out)@.len()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 64 + 544 * (final(out)@.len() - old(out)@.len()),
     {
         if kind == 0 {
             self.ctl_reset_b(k, Ghost(i), room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
@@ -2256,7 +2265,7 @@ impl Streams {
                 old(self).entries@[i as int],
                 0,
             ) ==> final(out)@.len() > old(out)@.len(),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 192 * (final(out)@.len() - old(out)@.len()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 64 + 544 * (final(out)@.len() - old(out)@.len()),
     {
         proof {
             if sized() {
@@ -2286,6 +2295,7 @@ impl Streams {
                 lemma_ctl_frame_len((Frame::ResetStream { stream_id: id, error_code: code, final_size: fs })@);
             }
             let ghost oo = out@;
+            proof { Budget::ask(bud, ctl_scratch()); }
             if emit(
                 Frame::ResetStream { stream_id: id, error_code: code, final_size: fs },
                 room,
@@ -2296,6 +2306,7 @@ impl Streams {
                 Ghost(*self),
             ) {
                 proof {
+                    Budget::ask(bud, frame_push());
                     lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
                 }
                 self.commit_reset_at_b(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
@@ -2342,7 +2353,7 @@ impl Streams {
                 old(self).entries@[i as int],
                 1,
             ) ==> final(out)@.len() > old(out)@.len(),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 192 * (final(out)@.len() - old(out)@.len()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 64 + 544 * (final(out)@.len() - old(out)@.len()),
     {
         proof {
             if sized() {
@@ -2371,6 +2382,7 @@ impl Streams {
                 lemma_ctl_frame_len((Frame::StopSending { stream_id: id, error_code: code })@);
             }
             let ghost oo = out@;
+            proof { Budget::ask(bud, ctl_scratch()); }
             if emit(
                 Frame::StopSending { stream_id: id, error_code: code },
                 room,
@@ -2381,6 +2393,7 @@ impl Streams {
                 Ghost(*self),
             ) {
                 proof {
+                    Budget::ask(bud, frame_push());
                     lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
                 }
                 self.recv_op_at_b(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
@@ -2427,7 +2440,7 @@ impl Streams {
                 old(self).entries@[i as int],
                 2,
             ) ==> final(out)@.len() > old(out)@.len(),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 192 * (final(out)@.len() - old(out)@.len()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 64 + 544 * (final(out)@.len() - old(out)@.len()),
     {
         proof {
             if sized() {
@@ -2455,6 +2468,7 @@ impl Streams {
                 lemma_ctl_frame_len((Frame::MaxStreamData { stream_id: id, max: v })@);
             }
             let ghost oo = out@;
+            proof { Budget::ask(bud, ctl_scratch()); }
             if emit(
                 Frame::MaxStreamData { stream_id: id, max: v },
                 room,
@@ -2465,6 +2479,7 @@ impl Streams {
                 Ghost(*self),
             ) {
                 proof {
+                    Budget::ask(bud, frame_push());
                     assert(out@.drop_last() =~= oo);
                 }
                 self.recv_op_at_b(k, Ghost(i), 1, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
@@ -2570,7 +2585,7 @@ impl Streams {
                 == old(self).conn_send && *final(room) == *old(room),
             old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= POLL_MIN && (old(self).entries@[i as int].send
                 matches Some(p) && part_due(p, old(self).conn_send)) ==> final(out)@.len() > old(out)@.len(),
-            sized() ==> final(bud).asked() <= old(bud).asked() + 192 + 80 * (final(out)@.len() - old(out)@.len()) + (*old(room) - *final(room)),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 192 + 432 * (final(out)@.len() - old(out)@.len()) + (*old(room) - *final(room)),
     {
         hide(out_ok);
         proof {

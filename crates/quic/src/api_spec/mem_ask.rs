@@ -57,6 +57,16 @@ pub proof fn lemma_sized()
     byteq::capvec::lemma_slot_bytes();
 }
 
+/// What one push asks at most on a list of frames grown by doubling from 4 slots: `n` pushes ask for 4 + 8 + .. slots, under 4 `n`.
+pub open spec fn frame_push() -> nat {
+    slot_bytes::<crate::frame::Frame>() * 4
+}
+
+/// The scratch buffer that a control frame of at most 25 bytes is measured in, grown by doubling: 8 + 16 + 32.
+pub open spec fn ctl_scratch() -> nat {
+    64
+}
+
 // ---- opening a datagram ----
 
 /// Opening a datagram of `d` bytes: the copies of its bytes, one packet slot for 21 bytes, one frame slot for a byte (twice
