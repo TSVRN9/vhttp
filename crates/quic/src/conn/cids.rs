@@ -961,6 +961,7 @@ impl Connection {
             self.peer_cids.wf(),
             self.paths.has(q),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             r == !self.not_stale(q),
     {
@@ -1049,6 +1050,7 @@ impl Connection {
             self.paths.wf(),
             self.paths.has(a),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_path_walk(),
             !r ==> forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@)
@@ -1059,6 +1061,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.paths.wf(),
                 self.paths.has(a),
                 n == self.paths.ids().len(),
@@ -1230,6 +1233,7 @@ impl Connection {
             self.paths.wf(),
             self.peer_cids.wf(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_home(),
             r matches Some(v) ==> self.paths.has(v) && v != a && self.is_home(v),
             r is None ==> forall|q: PathId| #[trigger] self.paths.has(q) && q != a ==> !self.is_home(q),
@@ -1239,6 +1243,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.paths.wf(),
                 self.peer_cids.wf(),
                 n == self.paths.ids().len(),
@@ -2992,6 +2997,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3271,6 +3277,7 @@ impl Connection {
             !is_stream_layer_frame(frame_of_desc(*d)) && !(frame_of_desc(*d) is Crypto),
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
