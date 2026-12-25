@@ -99,6 +99,8 @@ pub mod credit;
 pub mod id_nums;
 pub mod numbers;
 pub mod once;
+#[cfg(verus_keep_ghost)]
+pub mod opens_here;
 pub mod shut;
 pub mod slot_paths;
 pub mod token_table;

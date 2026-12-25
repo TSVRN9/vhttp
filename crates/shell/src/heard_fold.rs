@@ -287,7 +287,7 @@ proof fn lemma_fold_more(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>, 
 }
 
 /// No secrets, or TLS has left the ClientHello and each level's came once.
-spec fn once(s: SpecServerHs, evs: Seq<SpecTlsEvent>) -> bool {
+pub(crate) open spec fn once(s: SpecServerHs, evs: Seq<SpecTlsEvent>) -> bool {
     &&& forall|i: int| 0 <= i < evs.len() && #[trigger] spec_secrets_of(evs[i]) is Some ==> spec_rank(s.phase) <= 1
     &&& forall|i: int, j: int|
         0 <= i < evs.len() && 0 <= j < evs.len() && #[trigger] spec_secrets_of(evs[i]) is Some && spec_secrets_of(evs[i])
@@ -340,7 +340,7 @@ proof fn lemma_once_step(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, 
     }
 }
 
-proof fn lemma_once(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>)
+pub(crate) proof fn lemma_once(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>)
     ensures
         once(tls_fold(cfg, tp, x).0, tls_fold(cfg, tp, x).1),
     decreases x.len(),
@@ -433,7 +433,7 @@ pub proof fn lemma_tls_raw(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     }
 }
 
-proof fn lemma_largest_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
+pub(crate) proof fn lemma_largest_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
     ensures
         largest_opened(a, k) == largest_got(raw(h, a), k),
     decreases a.len(),
@@ -465,7 +465,7 @@ pub proof fn lemma_opened_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64)
 
 // ---- the clauses of `taken_ok` -------------------------------------------------------------------------------------------
 
-proof fn lemma_nth_off(d: Seq<u8>, n: nat)
+pub(crate) proof fn lemma_nth_off(d: Seq<u8>, n: nat)
     ensures
         nth_off(d, n) == quic::api_spec::opened::nth_off(d, n),
     decreases n,
@@ -680,7 +680,7 @@ proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq
     lemma_unprotect_same(h, cfg, l, a, d, off, k, gen, lg, key);
 }
 
-proof fn lemma_unprotect_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, k: PacketKind, g: nat, lg: Option<u64>,
+pub(crate) proof fn lemma_unprotect_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, k: PacketKind, g: nat, lg: Option<u64>,
     key: SpecKeyPair)
     requires
         keys_of(h, cfg, l, a, k, g) == Some(key),

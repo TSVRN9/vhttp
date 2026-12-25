@@ -301,4 +301,29 @@ pub proof fn lemma_packet_met(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, 
     lemma_met_here(o, n, d, path, now, off, k, p, took, offs, stop);
 }
 
+/// `lemma_packet_met`, of any key the connection tries.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tried_met(q: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool)
+    requires
+        tries_it(q, d, off, p, bad),
+        q.keys.len() == 3,
+        q.h3s.conn.v_phase_spec() is Open,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        drops_told(q, n, d, path, now),
+    ensures
+        met(q, n, d, path, now, off, p, bad),
+{
+    hide(unprotected_at);
+    reveal(tries_it);
+    let key = choose|key: SpecKeyPair| #[trigger] tried_at(q, d, off, p.kind, key) && packet_at(d, off)
+        && largest3(q.h3s.conn)[space_idx(p.kind)] == largest_got(q.log, p.kind) && match unprotected_at(d, off, p.kind, key,
+        largest_got(q.log, p.kind)) {
+        Ok((Some(x), _)) => x == p && !bad,
+        Ok((None, _)) => false,
+        Err((_, x)) => x == p && bad,
+    };
+    lemma_packet_met(q, n, d, path, now, off, p.kind, key, p);
+}
+
+
 } // verus!
