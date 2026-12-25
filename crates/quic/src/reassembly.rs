@@ -795,6 +795,7 @@ impl Reassembly {
             self.base() <= lo <= end <= self.base() + self.window(),
             old(bud).n() >= end - lo,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r as nat == Set::<nat>::range(lo as nat, end as nat).filter(
                 |q: nat| !rfc_received(self.inserted()).contains_key(q),
             ).len(),
@@ -811,6 +812,7 @@ impl Reassembly {
         }
         while p < end
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.wf(),
                 m == rfc_received(self.ins@),
                 nf == (|q: nat| !m.contains_key(q)),
@@ -853,6 +855,7 @@ impl Reassembly {
             off + data@.len() <= old(self).base() + old(self).window(),
             old(bud).n() >= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
         ensures
+            final(bud).asked() <= old(bud).asked() + m_ring(data@.len(), true),
             final(self).wf(),
             final(self).inserted() == old(self).inserted().push((off as nat, data@)),
             final(self).base() == old(self).base(),
@@ -930,6 +933,7 @@ impl Reassembly {
             old(self).wf(),
             old(bud).n() >= c_rd() * (max + max as nat / (PAGE as nat) + 2),
         ensures
+            final(bud).asked() <= old(bud).asked() + r@.len(),
             final(self).wf(),
             final(self).inserted() == old(self).inserted(),
             final(self).window() == old(self).window(),
