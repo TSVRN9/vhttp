@@ -66,6 +66,8 @@ pub mod tally;
 pub mod home_tally;
 #[cfg(verus_keep_ghost)]
 pub mod home_pto;
+#[cfg(verus_keep_ghost)]
+pub mod settling;
 pub mod firsts;
 pub mod lifted;
 pub mod named;

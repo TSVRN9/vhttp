@@ -1,0 +1,206 @@
+//! Everything a packet decided is done before anything else happens (`master::settled`; RFC 9002 A.7), and what the acts acknowledge and lose
+//! is a packet that left, was undecided, and that the last packet opened acknowledged, or did not (`lemma_home_settled`; master clause B7).
+//! At every view, of a life whose client stays at one address.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::exact::*;
+use crate::home::*;
+use crate::home_ack::*;
+use crate::home_pto::*;
+use crate::home_rtt::*;
+use crate::home_run::*;
+use crate::judged::*;
+use crate::judged_run::*;
+use crate::master::*;
+use crate::ruling::*;
+use crate::theorem::*;
+use crate::woven::*;
+use quic::payload::PacketKind;
+use quic::route::ConnId;
+
+verus! {
+
+/// Before each clock's reading, packet and datagram of `a`, the last packet's verdicts are all out.
+#[verifier::opaque]
+pub open spec fn all_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    forall|m: int| 0 <= m < a.len() && ((#[trigger] a[m]) is Tick || a[m] is Opened || a[m] is Sent) ==> settled(h, cfg, l, a.take(m))
+}
+
+/// `pn` of `k` left, counts and is undecided after `a`; the last packet opened acknowledged it iff `acked`.
+pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, acked: bool) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts && !is_acked(a, k, pn) && !is_lost(a, k, pn) && (fated(h, cfg, l, a, x) == Some(false)) == acked
+}
+
+/// ... of each packet that `a` acknowledges or loses.
+#[verifier::opaque]
+pub open spec fn all_verdicts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    forall|m: int| 0 <= m < a.len() ==> match #[trigger] a[m] {
+        Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, true),
+        Act::Lost { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, false),
+        _ => true,
+    }
+}
+
+proof fn lemma_over_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        over(h, cfg, l, a),
+    ensures
+        settled(h, cfg, l, a),
+{
+    reveal(over);
+    assert forall|i: int| 0 <= i < pkts(h, a).len() && #[trigger] pkts(h, a)[i].counts && outstanding(h, cfg, l, a, pkts(h, a)[i]) implies fated(
+        h,
+        cfg,
+        l,
+        a,
+        pkts(h, a)[i],
+    ) is None by {
+        let x = pkts(h, a)[i];
+        assert(!decided(a, x.k, x.pn));
+    }
+}
+
+proof fn lemma_found(xs: Seq<Pkt>, i: int)
+    requires
+        0 <= i < xs.len(),
+        apart_all(xs),
+    ensures
+        find_pkt(xs, xs[i].k, xs[i].pn) == Some(xs[i]),
+    decreases xs.len(),
+{
+    let ys = xs.drop_last();
+    if i < ys.len() {
+        assert(ys[i] == xs[i]);
+        assert(apart_all(ys)) by {
+            assert forall|m: int, n: int| 0 <= m < n < ys.len() implies !((#[trigger] ys[m]).k == (#[trigger] ys[n]).k && ys[m].pn == ys[n].pn) by {
+                assert(ys[m] == xs[m] && ys[n] == xs[n]);
+            }
+        }
+        assert(!(xs[i].k == xs[xs.len() - 1].k && xs[i].pn == xs[xs.len() - 1].pn));
+        lemma_found(ys, i);
+    }
+}
+
+proof fn lemma_apart_take(h: Seq<Ev>, a: Seq<Act>, m: int)
+    requires
+        apart_all(pkts(h, a)),
+        0 <= m <= a.len(),
+    ensures
+        apart_all(pkts(h, a.take(m))),
+    decreases a.len(),
+{
+    if m == a.len() {
+        assert(a.take(m) =~= a);
+    } else {
+        let b = a.drop_last();
+        assert(apart_all(pkts(h, b))) by {
+            let (xs, ys) = (pkts(h, a), pkts(h, b));
+            assert forall|i: int, j: int| 0 <= i < j < ys.len() implies !((#[trigger] ys[i]).k == (#[trigger] ys[j]).k && ys[i].pn == ys[j].pn) by {
+                assert(ys[i] == xs[i] && ys[j] == xs[j]);
+            }
+        }
+        lemma_apart_take(h, b, m);
+        assert(b.take(m) =~= a.take(m));
+    }
+}
+
+proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Act)
+    requires
+        y == (Act::Acked { k, pn }) || y == (Act::Lost { k, pn }),
+        judged(h, a, y),
+        ruled_as(h, cfg, l, a, y),
+        apart_all(pkts(h, a)),
+    ensures
+        verdict_ok(h, cfg, l, a, k, pn, y is Acked),
+{
+    let f = choose|f: int| 0 <= f < crate::recs::flights(h, a).len() && (#[trigger] crate::recs::flights(h, a)[f]).p.kind == k && crate::recs::flights(h, a)[f].p.pn == pn
+        && quic::api_spec::ld_sent::elic(crate::recs::flights(h, a)[f].p);
+    let i = lemma_flown_pkt(h, a, f);
+    lemma_found(pkts(h, a), i);
+    assert(known(h, a, k, pn, i));
+    assert(!decided(a, k, pn));
+}
+
+/// What `rulings` says, in the model's words.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        rulings(h, cfg, l, a),
+        all_judged(h, a),
+        apart_all(pkts(h, a)),
+    ensures
+        all_settled(h, cfg, l, a),
+        settled(h, cfg, l, a),
+        all_verdicts(h, cfg, l, a),
+{
+    reveal(all_ruled);
+    lemma_over_settled(h, cfg, l, a);
+    assert(all_settled(h, cfg, l, a)) by {
+        reveal(all_settled);
+        assert forall|m: int| 0 <= m < a.len() && ((#[trigger] a[m]) is Tick || a[m] is Opened || a[m] is Sent) implies settled(h, cfg, l, a.take(m)) by {
+            assert(ruled_as(h, cfg, l, a.take(m), a[m]));
+            lemma_over_settled(h, cfg, l, a.take(m));
+        }
+    }
+    reveal(all_verdicts);
+    reveal(all_judged);
+    assert forall|m: int| 0 <= m < a.len() implies match #[trigger] a[m] {
+        Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, true),
+        Act::Lost { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, false),
+        _ => true,
+    } by {
+        assert(ruled_as(h, cfg, l, a.take(m), a[m]) && judged(h, a.take(m), a[m]));
+        lemma_apart_take(h, a, m);
+        match a[m] {
+            Act::Acked { k, pn } => lemma_verdict(h, cfg, l, a.take(m), k, pn, a[m]),
+            Act::Lost { k, pn } => lemma_verdict(h, cfg, l, a.take(m), k, pn, a[m]),
+            _ => {},
+        }
+    }
+}
+
+/// Of the life that slot `c` leads at view `k`, its client at `x`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_home_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let a = whole_of(run, units, k)[j];
+            all_settled(h, cfg, ls[j], a) && settled(h, cfg, ls[j], a) && all_verdicts(h, cfg, ls[j], a)
+        }),
+{
+    hide(server_ok_run);
+    let (w, fs) = (led_of(run, units, k).0, whole_of(run, units, k));
+    let j = w.who[c];
+    let (a, l) = (fs[j], ls[j]);
+    lemma_home_upto(h, cfg, ls, run, units, k, x);
+    lemma_judged_upto(h, cfg, run, units, k);
+    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+    assert(rulings(h, cfg, l, a)) by {
+        reveal(home_at);
+        reveal(home_slot);
+        reveal(sync);
+    }
+    assert(apart_all(pkts(h, a))) by {
+        reveal(seen_all);
+    }
+    assert(0 <= j < fs.len()) by {
+        lemma_view_in(h, cfg, run, units, k);
+        lemma_wholes_upto(h, cfg, run, units, k, k);
+        reveal(wholes);
+    }
+    assert(all_judged(h, a)) by {
+        reveal(judged_at);
+    }
+    lemma_rulings_say(h, cfg, l, a);
+}
+
+} // verus!
