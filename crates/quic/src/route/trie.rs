@@ -266,6 +266,24 @@ pub fn get2_b<'a, V>(t: &'a T2<V>, a: u64, b: u64, Tracked(bud): Tracked<&mut Bu
     }
 }
 
+/// The nodes an insertion makes: one on each level it goes down.
+pub open spec fn z_ins2<V>() -> nat {
+    node_bytes::<V>() + node_bytes::<Tree<V>>()
+}
+
+pub open spec fn z_ins3<V>() -> nat {
+    z_ins2::<V>() + node_bytes::<T2<V>>()
+}
+
+/// The nodes a removal makes: each outer level's entry, put back.
+pub open spec fn z_rem2<V>() -> nat {
+    node_bytes::<Tree<V>>()
+}
+
+pub open spec fn z_rem3<V>() -> nat {
+    z_rem2::<V>() + node_bytes::<T2<V>>()
+}
+
 /// Adds `(a, b) -> v` at an absent key.
 pub fn ins2_b<V>(t: T2<V>, a: u64, b: u64, v: V, Tracked(bud): Tracked<&mut Budget>) -> (r: T2<V>)
     requires
@@ -274,6 +292,7 @@ pub fn ins2_b<V>(t: T2<V>, a: u64, b: u64, v: V, Tracked(bud): Tracked<&mut Budg
         g2(t, a, b) is None,
         old(bud).n() >= c_ins2(),
     ensures
+        final(bud).asked() <= old(bud).asked() + z_ins2::<V>(),
         ok2(r),
         cnt2(r) == cnt2(t) + 1,
         forall|x: u64, y: u64| #[trigger] g2(r, x, y) == if x == a && y == b { Some(v) } else { g2(t, x, y) },
@@ -323,6 +342,7 @@ pub fn rem2_b<V>(t: T2<V>, a: u64, b: u64, Tracked(bud): Tracked<&mut Budget>) -
         ok2(t),
         old(bud).n() >= c_rem2(),
     ensures
+        final(bud).asked() <= old(bud).asked() + z_rem2::<V>(),
         ok2(r.0),
         r.1 == g2(t, a, b),
         cnt2(r.0) + (if r.1 is Some { 1int } else { 0 }) == cnt2(t),
@@ -390,6 +410,7 @@ pub fn pop2_b<V>(t: T2<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (T2<V>, u6
         cnt2(t) > 0,
         old(bud).n() >= c_pop2(),
     ensures
+        final(bud).asked() <= old(bud).asked() + z_rem2::<V>(),
         ok2(r.0),
         g2(t, r.1, r.2) == Some(r.3),
         cnt2(r.0) + 1 == cnt2(t),
@@ -800,6 +821,7 @@ pub fn ins3_b<V>(t: T3<V>, a: u64, b: u64, c: u64, v: V, Tracked(bud): Tracked<&
         g3(t, a, b, c) is None,
         old(bud).n() >= c_ins3(),
     ensures
+        final(bud).asked() <= old(bud).asked() + z_ins3::<V>(),
         ok3(r),
         cnt3(r) == cnt3(t) + 1,
         forall|x: u64, y: u64, z: u64| #[trigger] g3(r, x, y, z) == if x == a && y == b && z == c {
@@ -851,6 +873,7 @@ pub fn rem3_b<V>(t: T3<V>, a: u64, b: u64, c: u64, Tracked(bud): Tracked<&mut Bu
         ok3(t),
         old(bud).n() >= c_rem3(),
     ensures
+        final(bud).asked() <= old(bud).asked() + z_rem3::<V>(),
         ok3(r.0),
         r.1 == g3(t, a, b, c),
         cnt3(r.0) + (if r.1 is Some { 1int } else { 0 }) == cnt3(t),
@@ -929,6 +952,7 @@ pub fn pop3_b<V>(t: T3<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (T3<V>, u6
         cnt3(t) > 0,
         old(bud).n() >= c_pop3(),
     ensures
+        final(bud).asked() <= old(bud).asked() + z_rem3::<V>(),
         ok3(r.0),
         g3(t, r.1, r.2, r.3) == Some(r.4),
         cnt3(r.0) + 1 == cnt3(t),
