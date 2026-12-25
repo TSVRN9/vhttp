@@ -364,6 +364,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
             old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            r matches Some(d) ==> d@.packets.len() <= 3,
     {
         proof {
             lemma_conn_le_glue(MAX_DATAGRAM as nat, old(self).mem_len());

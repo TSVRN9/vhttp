@@ -402,6 +402,7 @@ pub trait ConnApi: Sized {
                 },
             ),
             old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            r matches Some(d) ==> d@.packets.len() <= 3,
     ;
 
     /// When `on_timeout` next has work: no later than every deadline it and `poll_transmit` act on (RFC 9000 §10.1,

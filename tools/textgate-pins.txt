@@ -872,6 +872,7 @@ mod crates/tls/src/lib.rs pub sign ;
 mod crates/tls/src/lib.rs pub transcript ;
 mod crates/tls/src/lib.rs pub whole ;
 mod crates/tls/src/lib.rs pub label_block ;
+mod crates/tls/src/lib.rs pub ask ;
 attr crates/tls/src/negotiate.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/negotiate.rs enum Choice
 mod crates/wire/src/lib.rs pub rfcq ;

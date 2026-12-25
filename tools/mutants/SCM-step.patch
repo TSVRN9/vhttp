@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/hs_exec.rs b/crates/tls/src/hs_exec.rs
-index 94c6207f0..ec60e56cd 100644
+index 0ab4a4fcd..bf36eb8d3 100644
 --- a/crates/tls/src/hs_exec.rs
 +++ b/crates/tls/src/hs_exec.rs
-@@ -263,6 +263,7 @@ pub open spec fn allowed_step_err(
+@@ -267,6 +267,7 @@ pub open spec fn allowed_step_err(
      e: u64,
  ) -> bool {
      spec_step(cfg, tp, s, m, rand) == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e)

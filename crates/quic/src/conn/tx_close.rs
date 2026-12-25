@@ -449,6 +449,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).hs_done == old(self).hs_done,
             crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),

@@ -24,6 +24,10 @@ use crate::handshake::*;
 use crate::schedule::*;
 #[allow(unused_imports)]
 use crate::server_msgs::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{m_tls_on_crypto, sized};
+#[allow(unused_imports)]
+use crate::ask::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use vstd::prelude::*;
@@ -1293,6 +1297,7 @@ fn hrr_msgs_b(hash: &Sha256Stream, Ghost(m): Ghost<Seq<u8>>, Tracked(b): Tracked
         r.1@ == spec_message_hash(m) + r.0@,
         spec_message_hash(m).len() == 36,
         old(b).n() - final(b).n() <= 0x1000,
+        final(b).asked() <= old(b).asked() + 0x100,
 {
     proof {
         lemma_hrr_bytes_len();
@@ -1326,9 +1331,13 @@ impl<'a> ServerHandshake<'a> {
             r.cfg_view() == cfg@,
             r.tp_view() == local_tp@,
             old(b).n() - final(b).n() <= 0x3_1000,
+            final(b).asked() <= old(b).asked() + local_tp@.len() + A_PARSERS,
     {
         // our transport parameters into an exact buffer: made and zero-filled (`len + 1`), the caller's `Vec` freed
         // (1), then copied (`len`)
+        proof {
+            lemma_octets(local_tp@.len());
+        }
         tick(Tracked(b), 1);
         let mut tp: CapVec<u8> = CapVec::with_slots_b(local_tp.len(), Tracked(b));
         tp.push_slice_b(local_tp.as_slice(), Tracked(b));
@@ -1337,8 +1346,14 @@ impl<'a> ServerHandshake<'a> {
         // each parser's buffers, zero-filled at creation (`mem_len` bytes plus one), then the small machines
         tick(Tracked(b), 0x1_8001);
         let p1 = ChParser::new(true);
+        proof {
+            Budget::ask(b, (A_BITMAP + crate::ch_parser::kept::KEPT_CAP) as nat);
+        }
         tick(Tracked(b), 0x1_8001);
         let p2 = ChParser::new(false);
+        proof {
+            Budget::ask(b, A_BITMAP as nat);
+        }
         tick(Tracked(b), 0x200);
         let r = ServerHandshake {
             cfg,
@@ -1418,6 +1433,7 @@ impl<'a> ServerHandshake<'a> {
             ),
             j < data@.len() ==> hs_decided(final(self).fr@, ty),
             old(b).n() - final(b).n() == C_STEP * (j - start),
+            final(b).asked() <= old(b).asked(),
     {
         let mut j = start;
         proof {
@@ -1450,6 +1466,7 @@ impl<'a> ServerHandshake<'a> {
                 ),
                 old(b).n() >= (C_STEP + 4) * (data@.len() - start) + 64,
                 old(b).n() - b.n() == C_STEP * (j - start),
+                b.asked() <= old(b).asked(),
             ensures
                 start < j <= data@.len(),
                 j < data@.len() ==> hs_decided(self.fr@, ty),
@@ -1466,6 +1483,10 @@ impl<'a> ServerHandshake<'a> {
             }
             let ghost fr0 = self.fr@;
             self.step_byte(level, ty, x, Ghost(r));
+            proof {
+                // the parser writes into the buffers `new_b` made
+                Budget::ask(b, 0);
+            }
             j += 1;
             proof {
                 assert(r0 + data@.subrange(start as int, j as int) =~= r.push(x));
@@ -1507,6 +1528,7 @@ impl<'a> ServerHandshake<'a> {
             }),
             !hs_decided(final(self).fr@, ty) ==> j == data@.len(),
             old(b).n() - final(b).n() <= (C_STEP + 4) * (j - i) + 64,
+            final(b).asked() <= old(b).asked(),
     {
         let ghost r0 = spec_reader(self@, level);
         let ghost o = *self;
@@ -1596,6 +1618,7 @@ impl<'a> ServerHandshake<'a> {
                 Ok((s2, es)) => r is Ok && final(self)@ == s2 && evs_view(final(evs)@) == evs_view(old(evs)@) + es,
             },
             old(b).n() - final(b).n() <= 64,
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             theorem_finished(m.skip(4));
@@ -1685,6 +1708,7 @@ impl<'a> ServerHandshake<'a> {
                 } && evs_view(final(evs)@) == evs_view(old(evs)@) + f.events && final(self).new_msg_ok(),
             },
             old(b).n() - final(b).n() <= x_flight(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_flight(),
     {
         proof {
             self.cfg.lemma_caps();
@@ -1752,6 +1776,7 @@ impl<'a> ServerHandshake<'a> {
                 } && evs_view(final(evs)@) == evs_view(old(evs)@) + f.events && final(self).new_msg_ok(),
             },
             old(b).n() - final(b).n() <= x_flight(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_flight(),
     {
         let none: [u8; 0] = [];
         let peer: &[u8] = if o.share_ok {
@@ -1849,6 +1874,7 @@ impl<'a> ServerHandshake<'a> {
             final(self).p2.count() == 0,
             final(self).new_msg_ok(),
             old(b).n() - final(b).n() <= 0x1000,
+            final(b).asked() <= old(b).asked() + 0x100,
     {
         proof {
             lemma_ch_sid(m.skip(4));
@@ -1903,6 +1929,7 @@ impl<'a> ServerHandshake<'a> {
             ch.key_shares is None ==> ch_ks_cnt(pv) == 0,
             ch1 is None ==> ch_kept(pv).transport_params == ch.transport_params,
             old(b).n() - final(b).n() <= 16 + 4 * MAX_CHAINS,
+            final(b).asked() <= old(b).asked(),
     {
         proof {
             self.lemma_ch_sums(pv, ch1, body, ch, o);
@@ -1952,6 +1979,7 @@ impl<'a> ServerHandshake<'a> {
                     && final(self).new_msg_ok(),
             },
             old(b).n() - final(b).n() <= x_step(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_msg(),
     {
         let ghost tab = self.tab();
         let ghost body = m.skip(4);
@@ -2015,6 +2043,7 @@ impl<'a> ServerHandshake<'a> {
                     && final(self).new_msg_ok(),
             },
             old(b).n() - final(b).n() <= x_step(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_msg(),
     {
         proof {
             lemma_step_ch1(self.cfg@, self.local_tp@, self@, m, rand@);
@@ -2085,6 +2114,7 @@ impl<'a> ServerHandshake<'a> {
                     && final(self).new_msg_ok(),
             },
             old(b).n() - final(b).n() <= x_step(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_msg(),
     {
         let ghost tab = self.tab();
         let ghost body = m.skip(4);
@@ -2157,6 +2187,7 @@ impl<'a> ServerHandshake<'a> {
                     && final(self).new_msg_ok(),
             },
             old(b).n() - final(b).n() <= x_step(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_msg(),
     {
         reveal(ch2_out);
         proof {
@@ -2229,6 +2260,7 @@ impl<'a> ServerHandshake<'a> {
                     && final(self).new_msg_ok() && (final(self).phase is HrrSent ==> final(evs)@.len() <= 1),
             },
             old(b).n() - final(b).n() <= x_step(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_msg(),
     {
         reveal(ServerHandshake::phase_ok);
         reveal(mach_f);
@@ -2286,6 +2318,7 @@ impl<'a> ServerHandshake<'a> {
             }),
             r.0 matches Err(e) ==> crate::api::allowed_tls_err(old(self).cfg_view(), old(self).tp_view(), old(self)@, level, data@, rand@, e),
             old(b).n() - final(b).n() <= crate::api::x_tls_on_crypto(data@.len() as nat),
+            sized() ==> final(b).asked() <= old(b).asked() + m_tls_on_crypto(data@.len() as nat),
     {
         hide(spec_step);
         reveal(ServerHandshake::phase_ok);
@@ -2298,6 +2331,13 @@ impl<'a> ServerHandshake<'a> {
         }
         tick(Tracked(b), (EV_CAP + 1) as u64);
         let mut evs: CapVec<TlsEvent> = CapVec::new(EV_CAP);
+        let ghost a0 = b.asked();
+        proof {
+            Budget::ask(b, EV_CAP as nat * byteq::capvec::slot_bytes::<TlsEvent>());
+            if sized() {
+                lemma_event_sizes();
+            }
+        }
         if let SpecPhase::Failed = self.phase {
             return (Err(self.err), evs);
         }
@@ -2370,10 +2410,13 @@ impl<'a> ServerHandshake<'a> {
                 level is Handshake ==> rank0 == 1 && done == 0,
                 old(b).n() >= crate::api::x_tls_on_crypto(data@.len() as nat),
                 old(b).n() - b.n() <= 0x80 + (C_STEP + 4) * i + done * (x_step() + 0x100),
+                sized() ==> b.asked() <= a0 + EV_CAP * 32 + done * m_msg(),
+                a0 <= old(b).asked(),
             decreases data@.len() - i,
         {
             proof {
                 lemma_msg_room(old(b).n() - b.n(), i as int, data@.len() as int, done);
+                lemma_msgs(done);
             }
             let ghost spent0 = old(b).n() - b.n();
             match self.msg_b(level, ty, data, i, rand, &mut evs, Tracked(b)) {
@@ -2472,6 +2515,7 @@ impl<'a> ServerHandshake<'a> {
             }),
             r matches MsgOut::Next(j) ==> old(b).n() - final(b).n() <= (C_STEP + 4) * (j - i) + x_step() + 0x100,
             old(b).n() - final(b).n() <= (C_STEP + 4) * (data@.len() - i) + x_step() + 0x100,
+            sized() ==> final(b).asked() <= old(b).asked() + m_msg(),
     {
         hide(spec_step);
         let ghost cfg = self.cfg@;
@@ -2590,6 +2634,7 @@ impl<'a> ServerHandshake<'a> {
                 }
             }),
             old(b).n() - final(b).n() <= x_step(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_msg(),
     {
         proof {
             self.lemma_dec_msg(level, ty, r1);
@@ -2749,6 +2794,7 @@ impl<'a> ServerHandshake<'a> {
                 }
             }),
             old(b).n() - final(b).n() <= x_step(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_msg(),
     {
         hide(spec_step);
         let ghost cfg = self.cfg@;
