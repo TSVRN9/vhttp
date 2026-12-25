@@ -256,3 +256,13 @@ above 15% (dev, seed 0).
 **An induction over the run: the step in a lemma over two views, not over the run.** `shell::sourced::lemma_sourced_upto` passed on seeds 0, 1 and 4 (under 20% in dev) and ran out on seed 2 in the whole crate, with the step's two
 `forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
 the long run.
+
+**A long exec fn over the limit: find the costly stretch first, then move a callee's whole premise into a lemma.** When: a fn of calls and
+glue lemmas is near the cap on some seeds. Find the stretch by putting `assume(false);` at one point after another in a dev.sh run (take it
+out again: textgate refuses it); the step between two points is what the stretch costs. If it is the premises of the next call, state that premise as the lemma's ensures over
+`self` before and after, with each changed field as an equation. `UnitsG::pump_unit` (`finish`'s `holed`): 90% to 55%, all five seeds;
+`UnitsG::reset`: 89% to 65%. Wrapping the same proof in `assert(..) by` made `pump_unit` worse (94%), and so did moving only the end's lemmas into one (90%).
+
+**`hide` of what a fn only passes on, tried in groups.** `shell::server::halves` ranged from 72% to 124% over the seeds; with cost and history
+definitions hidden (`x_turn`, `m_timer`, `units_inv`, `turn_events_ok`, ..) 61% to 63% on all five. One group alone made it worse (145%), so
+measure each on seeds 0, 2 and 4. In `part_work` every such hide ran out.
