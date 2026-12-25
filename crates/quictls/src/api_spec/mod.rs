@@ -20,3 +20,5 @@ pub mod qs_tls;
 pub mod qs_tp;
 pub mod qs_view;
 pub mod tls_stop;
+/// The bytes a call may ask of the allocator.
+pub mod mem_ask;

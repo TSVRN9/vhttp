@@ -37,6 +37,7 @@ pub mod sealed;
 pub mod shut;
 pub mod outgoing;
 pub mod paths;
+pub mod peak;
 pub mod random;
 pub mod reads;
 pub mod owed;

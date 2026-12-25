@@ -44,7 +44,7 @@ fn feed(s: &mut Streams, f: Frame) -> Result<(), u64> {
 
 fn poll(s: &mut Streams, budget: usize) -> Vec<Frame> {
     let mut out = Vec::new();
-    s.poll_frames(budget, &mut out);
+    s.poll_frames(budget, &mut out, Tracked::assume_new());
     out
 }
 

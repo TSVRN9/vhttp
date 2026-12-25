@@ -1,10 +1,10 @@
 diff --git a/crates/tls/src/flight_s.rs b/crates/tls/src/flight_s.rs
-index 2a00c333e..6f575f16e 100644
+index e0e647a7a..db98e8104 100644
 --- a/crates/tls/src/flight_s.rs
 +++ b/crates/tls/src/flight_s.rs
-@@ -1222,7 +1222,6 @@ fn flight_events_b(
-     // whole flight went out (quic conn/half_rtt.rs).
-     let e4 = TlsEvent::Secrets { level: Level::OneRtt, keys: Box::new(Traffic { client: *c_ap, server: *s_ap }) };
+@@ -1275,7 +1275,6 @@ fn flight_events_b(
+     }
+     let e4 = TlsEvent::Secrets { level: Level::OneRtt, keys: k4 };
      wipe32(c_ap);
 -    wipe32(s_ap);
      let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());

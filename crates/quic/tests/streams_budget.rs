@@ -45,8 +45,8 @@ fn streams_twins_agree_with_the_old_fns() {
     a.reset(3, 7);
     b.reset_b(3, 7, Tracked::assume_new());
     let (mut oa, mut ob) = (Vec::new(), Vec::new());
-    a.poll_frames(1200, &mut oa);
-    b.poll_frames(1200, &mut ob);
+    a.poll_frames(1200, &mut oa, Tracked::assume_new());
+    b.poll_frames(1200, &mut ob, Tracked::assume_new());
     assert_eq!(oa, ob);
     for f in &oa {
         a.on_frame_acked(f);

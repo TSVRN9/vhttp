@@ -29,6 +29,9 @@ use quic::h3_server_api::h3s_start_ok;
 use quic::api::conn::conn_step_crypto_drop;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
 
 verus! {
 
@@ -88,6 +91,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 && h3s_start_ok(old(self).view().h3s, m) && (final(self).view().h3s == m || !(m.conn.v_phase_spec() is Open)
                 && conn_step_crypto_drop(m.conn, final(self).view().h3s.conn) && h3s_conn_only(m, final(self).view().h3s)),
             old(b).n() - final(b).n() <= x_settle(qs_events(old(self).view())) - 4 * k_h3s(),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_pump() + m_h3s_small(),
     {
         let ghost v0 = self.view();
         proof {
@@ -154,6 +158,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_settle(qs_events(old(self).view())),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_pump() + m_h3s_small(),
     {
         let ghost v0 = self.view();
         let ev = self.settle_conn(Tracked(b));
