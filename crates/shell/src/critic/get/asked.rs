@@ -101,6 +101,7 @@ proof fn lemma_answered_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 proof fn lemma_received_is_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         received_ok(h, cfg, ls, at),
+        answered_ok(h, cfg, ls, at),
     ensures
         received_fine(h, cfg, ls, at),
 {
@@ -135,19 +136,29 @@ proof fn lemma_retry_is_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
     lemma_is_ok(h, cfg, ls, at);
 }
 
+proof fn lemma_fine_is_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        retry_fine(h, cfg, ls, at),
+    ensures
+        retry_ok(h, cfg, ls, at),
+{
+    reveal(retry_fine);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_taken_by_retry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         0 <= at && at + 1 < h.len() && h[at + 1] is Sent,
         retry_fine(h, cfg, ls, at + 1),
         forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None && born(ls[j]) != at,
-        !names_none(h, cfg, ls, at),
+        crate::critic::answers::version_ours(ev_data(h[at])),
         quic::stateless::rfc_reset_dcid(ev_data(h[at])) is None,
     ensures
         received_fine(h, cfg, ls, at),
 {
-    reveal(retry_fine);
-    lemma_received_by_retry(h, cfg, ls, at);
+    lemma_fine_is_ok(h, cfg, ls, at + 1);
+    crate::critic::answers::lemma_no_answer(h, cfg, ls, at);
+    crate::critic::answers::lemma_version_ours(h, cfg, ls, at);
     lemma_received_is_fine(h, cfg, ls, at);
 }
 
