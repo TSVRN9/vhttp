@@ -424,6 +424,23 @@ proof fn lemma_none_behind(r: Run, n: nat)
     reveal(events_good);
 }
 
+/// No rule of QUIC or TLS is broken where none of the ways of `broken` is there (split from `lemma_quic_calm` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_unbroken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused),
+        forall|i: int| !#[trigger] act_broken(h, cfg, a, i, c),
+        tls(h, cfg, l, a).2 is None,
+        !left_behind(h, cfg, l, a),
+        peer_params(tls(h, cfg, l, a).1) matches Some(b) ==> (quic::tp::rfc_transport_params(b, true) matches Ok(t) && t.initial_source_connection_id == Some(
+            first_scid(a),
+        )),
+    ensures
+        !broken(h, cfg, l, a, false, c),
+{
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_quic_calm(r: Run, n: nat, c: u64)
     requires
         within(r, n),
@@ -441,6 +458,7 @@ proof fn lemma_quic_calm(r: Run, n: nat, c: u64)
     if n >= 1 {
         assert(upto(r, n)[0] == act(r, 0));
     }
+    lemma_unbroken(hist(r), r.cfg, life(r), upto(r, n), c);
 }
 
 /// The connection is not ending until the client's close is opened.

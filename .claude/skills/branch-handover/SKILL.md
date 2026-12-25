@@ -34,6 +34,17 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
 ## Merge several branches into one batch
 - Merge one branch at a time and get it through `scripts/dev.sh` on the modules that conflicted before the next. git's clean merges break too:
   two branches that each add a lemma of the same name in different places merge into a duplicate, and an import one side made private goes.
+- After a merge, check each crate whole (`scripts/quick.sh CRATE`) before you say that it passes, not the modules whose files changed: a lemma in a
+  file that no side touched breaks when a definition it reads has moved (quic's `ld_from`, shell's `critic::get::asked`, `sealed`), and dev.sh on
+  the changed modules is green meanwhile.
+- A merge can drop a conjunct or a line that both sides have. After you resolve, list each line that is in HEAD and in MERGE_HEAD more often
+  than in the result, and account for each.
+- A lemma that goes over the cap after a merge may be false now: a lost fact shows as `rlimit exceeded` as often as a failed assert. Compare its
+  requires with the clause its callee has today before you split it. If they agree, take out its `hide`s first, then split.
+- A fn that your side split off has the ensures of the day it was split. When the other side adds a clause to every fn (bytes asked), the pieces
+  need it too, and what now runs after the call that had it charged (an Initial space dropped at the end) must fit the same sum.
+- A background command stops after two hours: run `scripts/prepush.sh -k` for one crate at a time; the last run over all of them takes the passes
+  from the cache.
 - Two branches that each add a parameter to the same log spec (`got_run`: one the exact generation, the other a bound on it): keep both parameters.
   Each side's lemmas then still say what they said; do not derive one from the other.
 - Two exact clauses can contradict where they meet (which refused packets a log leaves out, `qsg::logrx::lemma_enters_bad`): make the layer

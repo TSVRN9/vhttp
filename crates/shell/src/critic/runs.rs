@@ -179,6 +179,9 @@ proof fn lemma_vn_explained(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8
         assert(h.take(3) == g);
     }
     super::silent::lemma_as_drawn(g, run, units, d, from, read, new);
+    assert(crate::dropped::slots_sound(v)) by {
+        reveal(crate::dropped::slots_sound);
+    }
     lemma_unit_preserves_datagram(v, run, units, d, from, read, rnd, new);
     lemma_explained_server_ok(new, run.push(new), units.push(Unit::Datagram { d, from, now: read, rnd }));
 }
@@ -370,7 +373,28 @@ proof fn lemma_clean_events(h: Seq<Ev>, s: SpecServer, t: SpecServer)
     }
 }
 
+/// What a unit adds, by its kind.
+proof fn lemma_unit_adds_clean(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        s.slots == Map::<ConnId, SpecSlot>::empty(),
+        s.route == route_empty(),
+        unit_ok(s, u, t),
+        t.hist.take(s.hist.len() as int) == s.hist,
+        s.hist.len() <= t.hist.len(),
+    ensures
+        s.hist.len() < t.hist.len() ==> adds_clean(s, t),
+        u matches Unit::Datagram { d, from, now, .. } ==> s.hist.len() < t.hist.len() && t.hist[s.hist.len() as int] == (Ev::Recv { now, from, bytes: d }),
+{
+    if let Unit::Datagram { d, from, now, rnd } = u {
+        lemma_heard(s, d, from, now, rnd, t);
+        lemma_adds_datagram(s, d, from, now, rnd, t);
+    } else if t.hist.len() > s.hist.len() {
+        lemma_adds_other(s, u, t);
+    }
+}
+
 /// One unit keeps `clean`.
+#[verifier::spinoff_prover]
 proof fn lemma_clean_step(h: Seq<Ev>, s: SpecServer, u: Unit, t: SpecServer)
     requires
         clean(h, s),
@@ -382,14 +406,13 @@ proof fn lemma_clean_step(h: Seq<Ev>, s: SpecServer, u: Unit, t: SpecServer)
     ensures
         clean(h, t),
 {
+    hide(unit_ok);
+    hide(adds_clean);
     let n = s.hist.len() as int;
     if no_client(h, n) {
-        if let Unit::Datagram { d, from, now, rnd } = u {
-            lemma_heard(s, d, from, now, rnd, t);
+        lemma_unit_adds_clean(s, u, t);
+        if t.hist.len() > n {
             assert(t.hist[n] == h[n]);
-            lemma_adds_datagram(s, d, from, now, rnd, t);
-        } else if t.hist.len() > n {
-            lemma_adds_other(s, u, t);
         }
         if no_client(h, t.hist.len() as int) {
             lemma_clean_slots(s, u, t);

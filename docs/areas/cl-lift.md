@@ -42,7 +42,7 @@ Twenty-six are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_
 ## What each open one needs
 
 - **D3**, what is left of it in `sent_allowed`: after the client's close, no close of ours that was not out before (`closed_by_them ==> closed_by_us is None`). `close_last` has the rest.
-- **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have all but HTTP/3's errors and the causes that the acts do not show (rows mm-close-app, -aead, -early, -ids, -milder, mm-end-h3).
+- **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have all but the causes that the acts do not show (rows mm-close-aead, -early, -ids, -milder, -refused, -hsdone, -goaway) and some errors of HTTP/3's (rows mm-end-request, mm-end-reset).
 - **B2** (`wire`): proved of every datagram (`dgrams_sealed`, cl-tlsens2 and cl-owes2).
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.

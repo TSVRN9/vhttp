@@ -265,6 +265,8 @@ impl Connection {
             super::hist::dgram_held(old(self).paths, d@),
             // RFC 9001 §4.9.
             dgram_crypto(d@, old(self).tls_out@),
+            // RFC 9001 §4.1.2.
+            crate::api_spec::crypto_log::dgram_done(d@, old(self).complete),
         ensures
             final(self).peer_cids == old(self).peer_cids,
             final(bud).asked() == old(bud).asked() + measure(),
@@ -293,6 +295,7 @@ impl Connection {
             self.lemma_committed(s0, q, d@);
             reveal(parts::wf_written);
             lemma_log_push(s0.out_log@, s0.tls_out@, d@);
+            crate::api_spec::crypto_log::lemma_done_push(s0.out_log@, s0.complete, d@);
             // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.
             assert(self.paths.amp_trace(q).drop_last() =~= s0.paths.amp_trace(q));
             Connection::lemma_validated_grew(s0.paths, self.paths, q);
@@ -867,13 +870,19 @@ impl Connection {
         }
     }
 
-    /// A built datagram's CRYPTO frames are its levels' bytes.
+    /// A built datagram's CRYPTO frames are its levels' bytes, and it has no early HANDSHAKE_DONE.
     pub(super) proof fn lemma_built_crypto(&self, o: Connection, d: SpecOutDatagram)
         requires
             self.built_ok(o, d.packets),
         ensures
             dgram_crypto(d, self.tls_out@),
+            crate::api_spec::crypto_log::dgram_done(d, self.complete),
     {
+        reveal(crate::api_spec::crypto_log::dgram_done);
+        assert forall|a: int, j: int| 0 <= a < d.packets.len() && 0 <= j < d.packets[a].frames.len() && #[trigger] d.packets[a].frames[j]
+            is HandshakeDone implies self.complete by {
+            assert(o.packet_built(d.packets[a]));
+        }
         assert forall|i: int| 0 <= i < d.packets.len() implies crypto_of((#[trigger] d.packets[i]).frames, d.packets[i].kind, self.tls_out@) by {
             assert(o.packet_built(d.packets[i]));
         }

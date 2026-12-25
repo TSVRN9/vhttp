@@ -344,6 +344,45 @@ proof fn lemma_credit_now(v: SpecConn)
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
+//# Therefore, the transport parameters sent by both clients
+//# and servers MUST allow the peer to create at least three
+//# unidirectional streams.
+/// The client's transport parameters and the MAX_STREAMS frames received allow us fewer unidirectional streams than HTTP/3 needs.
+pub open spec fn few_uni(v: SpecConn) -> bool {
+    v.hs.peer_tp matches Some(p) && rfc_max_streams(frames_of(rx_of(v.rx_log)), false, p@.initial_max_streams_uni) < h3::limits::MIN_PEER_UNI_STREAMS
+}
+
+/// The limit that an open connection's streams hold is the one that the client gave.
+#[verifier::spinoff_prover]
+pub proof fn lemma_few_uni(v: SpecConn)
+    requires
+        crate::rfc_conn::conn_tied(v),
+        conn_peer_inv(v),
+        v.v_phase_spec() is Open,
+        v.streams.streams matches Some(t) && t.ids_spec().local_uni_limit_spec() < h3::limits::MIN_PEER_UNI_STREAMS,
+    ensures
+        few_uni(v),
+{
+    reveal(q_tied);
+    reveal(streams_tied);
+    let (g, t, p) = (frames_of(rx_of(v.rx_log)), v.streams.streams->0, v.hs.peer_tp->0@);
+    t.lemma_send_limits();
+    lemma_credits_limits(g, 0, false, p.initial_max_streams_uni);
+}
+
+/// A client that allows three is not one of those.
+pub proof fn lemma_few_uni_rejects(v: SpecConn, p: crate::tp::TransportParams)
+    requires
+        v.hs.peer_tp == Some(p),
+        p@.initial_max_streams_uni >= h3::limits::MIN_PEER_UNI_STREAMS,
+    ensures
+        !few_uni(v),
+{
+    lemma_limits_more(Seq::empty(), frames_of(rx_of(v.rx_log)), 0, false, p@.initial_max_streams_uni);
+    assert(Seq::<SpecFrame>::empty() + frames_of(rx_of(v.rx_log)) =~= frames_of(rx_of(v.rx_log)));
+}
+
 proof fn lemma_close_frames(ps: Seq<SpecOutPacket>, c: (bool, u64, Seq<u8>))
     requires
         forall|i: int, j: int|

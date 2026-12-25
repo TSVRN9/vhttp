@@ -22,7 +22,7 @@ The merge with cl-fed gave the lives their `Act::Read`s, so this half of `goaway
 - **Until a connection sends a GOAWAY, each request read of it was accepted** (`taken_early`, from quic's `tops_ok` and `heard_read`), and the highest one
   accepted is kept whatever the phase: `quictls::told::h3s_told_kept` said so only of a connection still Open, and now of all.
 - **A GOAWAY is sent only in a turn that read the clock after the stop**: `theorem::unit_turn` asks `stop_clocked` of a `Part`. The server's `part`
-  reads the clock first, and `early::lemma_stop_seen` finds the stop in the history of a server that is stopping.
+  reads the clock first, and `compose::lemma_stop_asked` finds the stop in the history of a server that is stopping.
 - So what a life reads after a GOAWAY is read after a clock read after the stop (`lemma_tick_late`), and is not "before the stop".
 
 ## `taken_rest`

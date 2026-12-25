@@ -108,6 +108,27 @@ proof fn lemma_left_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Se
     }
 }
 
+/// The level whose CRYPTO bytes were left behind.
+#[verifier::spinoff_prover]
+proof fn lemma_left_level(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (lv: Level)
+    requires
+        left_behind(h, cfg, l, a),
+    ensures
+        lv is Initial || lv is Handshake,
+        level_over(h, cfg, l, a, lv),
+        spec_reader(tls(h, cfg, l, a).0, lv).len() > 0 || crypto_past(h, a, kind_at(lv), tls_fed(a, lv)),
+{
+    hide(tls);
+    hide(level_over);
+    hide(crypto_past);
+    let s = tls(h, cfg, l, a).0;
+    if level_over(h, cfg, l, a, Level::Initial) && (s.initial.len() > 0 || crypto_past(h, a, PacketKind::Initial, tls_fed(a, Level::Initial))) {
+        Level::Initial
+    } else {
+        Level::Handshake
+    }
+}
+
 /// What must end the life is not in a clean record.
 #[verifier::spinoff_prover]
 proof fn lemma_end_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>) -> (e: u64)
@@ -115,40 +136,56 @@ proof fn lemma_end_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq
         norm(raw(h, a)) == norm(y),
         a.len() > 0 ==> first_scid(a) == scid_of(y),
         must_end(h, cfg, l, a),
+        !uni_ends(h, l, a),
         forall|n: int| !#[trigger] act_ends(h, cfg, a, n),
         forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR),
         a.len() > 0,
     ensures
         !none_refused(y) || tls_broke(cfg.chains, l.tp, y, scid_of(y), e),
 {
-    hide(spec_on_crypto);
-    hide(act_ends);
-    let (s, ev, stop) = tls(h, cfg, l, a);
     if exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused {
         let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused;
         lemma_refused_log(h, a, y, i);
         0
-    } else {
-        lemma_tls_raw(h, cfg, l, a);
-        lemma_fold_same(cfg.chains, l.tp, raw(h, a), y);
+    } else if left_behind(h, cfg, l, a) {
+        let lv = lemma_left_level(h, cfg, l, a);
+        lemma_left_log(h, cfg, l, a, y, lv);
         reveal(tls_broke);
-        if let Some(c) = stop {
-            v_report_code(c)
-        } else if left_behind(h, cfg, l, a) {
-            let lv = if level_over(h, cfg, l, a, Level::Initial) && (s.initial.len() > 0 || crypto_past(h, a, PacketKind::Initial, tls_fed(
-                a, Level::Initial))) {
-                Level::Initial
-            } else {
-                Level::Handshake
-            };
-            lemma_left_log(h, cfg, l, a, y, lv);
-            PROTOCOL_VIOLATION
-        } else {
-            lemma_params_are(ev);
-            match rfc_transport_params(peer_params(ev)->0, true) {
-                Err(c) => c,
-                Ok(_) => TRANSPORT_PARAMETER_ERROR,
-            }
+        PROTOCOL_VIOLATION
+    } else {
+        lemma_end_tls(h, cfg, l, a, y)
+    }
+}
+
+/// What TLS said, or the client's transport parameters.
+#[verifier::spinoff_prover]
+proof fn lemma_end_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>) -> (e: u64)
+    requires
+        norm(raw(h, a)) == norm(y),
+        first_scid(a) == scid_of(y),
+        ({
+            let (_, ev, stop) = tls(h, cfg, l, a);
+            stop is Some || (peer_params(ev) matches Some(b) && match rfc_transport_params(b, true) {
+                Err(_) => true,
+                Ok(t) => t.initial_source_connection_id != Some(first_scid(a)),
+            })
+        }),
+    ensures
+        tls_broke(cfg.chains, l.tp, y, scid_of(y), e),
+{
+    hide(spec_on_crypto);
+    hide(rfc_transport_params);
+    let (_, ev, stop) = tls(h, cfg, l, a);
+    lemma_tls_raw(h, cfg, l, a);
+    lemma_fold_same(cfg.chains, l.tp, raw(h, a), y);
+    reveal(tls_broke);
+    if let Some(c) = stop {
+        v_report_code(c)
+    } else {
+        lemma_params_are(ev);
+        match rfc_transport_params(peer_params(ev)->0, true) {
+            Err(c) => c,
+            Ok(_) => TRANSPORT_PARAMETER_ERROR,
         }
     }
 }
@@ -222,6 +259,7 @@ proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         assert forall|k: int| !#[trigger] act_ends(h, cfg, a, k) by {
             lemma_no_frame(h, cfg, l, a, ps, q, k);
         }
+        crate::quiet_h3::lemma_quiet_judged(h, l, a, q.log);
         let e = lemma_end_log(h, cfg, l, a, q.log);
         assert(q.h3s.conn.v_client_scid_spec() == scid_of(q.log)) by {
             reveal(ends_told);

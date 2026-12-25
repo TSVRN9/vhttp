@@ -149,6 +149,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()
     // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
     &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
+    // RFC 9001 §4.1.2: no HANDSHAKE_DONE before the handshake is complete.
+    &&& crate::api_spec::crypto_log::log_done(v.out_log, v.live.complete)
     // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers only rise.
     &&& forall|k: PacketKind| #[trigger] crate::conn::pns_ok(crate::conn::log_pns(v.out_log, k), v.v_sent(k).next_pn_spec())
     // RFC 9001 §5.3, §6.6: over every datagram ever sent, each key below 1-RTT within the AEAD's confidentiality limit.
@@ -168,8 +170,25 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_burst_live()
     // RFC 9000 §10.2: an ended connection has nothing left to free exactly when no pump has work on it.
     &&& crate::conn::conn_left_ok(v)
+    // RFC 9000 §2.2, §3.5: the events held are the streams' own, each once: a STOP_SENDING's only where it reset the stream.
+    &&& v.streams.streams matches Some(s) ==> crate::streams::ev_match(s, crate::recv_stream::event_views(v.streams.events))
     // RFC 9000 §4, §13.1: the next frame is judged by the packets received and sent (rfc_conn.rs).
     &&& crate::rfc_conn::conn_tied(v)
+}
+
+/// A connection that sent a HANDSHAKE_DONE frame is past its handshake (RFC 9001 §4.1.2).
+pub proof fn lemma_done_live(v: SpecConn, i: int, a: int, j: int)
+    requires
+        conn_inv(v),
+        0 <= i < v.v_out_log().len(),
+        0 <= a < v.v_out_log()[i].packets.len(),
+        0 <= j < v.v_out_log()[i].packets[a].frames.len(),
+        v.v_out_log()[i].packets[a].frames[j] is HandshakeDone,
+    ensures
+        v.v_live(PacketKind::OneRtt),
+{
+    crate::api_spec::refusals::lemma_done_fields(v);
+    crate::api_spec::crypto_log::lemma_done_said(v.out_log, v.live.complete, i, a, j);
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
