@@ -37,6 +37,8 @@ use ctmir::sem_eff_xt::{x_pointee, x_prim, x_rigid, x_szal, x_wide, Cx as Dump};
 use ctmir::sem_eff_xt::cx_ok;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::{lemma2_to64, lemma2_to64_rest, pow2};
+#[cfg(verus_keep_ghost)]
+use crate::tv_mt::lemma_ext_refl;
 use vstd::prelude::*;
 
 verus! {
@@ -159,6 +161,64 @@ pub fn offset_rv(a: &mut Arena, c: &Dump, x: &SV, y: &SV, dt: Ty) -> (r: Option<
         }
     }
     Some(o)
+}
+
+// ---- what a moved pointer shows of the count ----
+
+proof fn lemma_fits(m: MirCrate, mem: Mem, x: SV, y: SV, dt: Ty, z: nat, top: u64, t: u64, u: EV, w: EV)
+    requires
+        rbin(m, mem, BinOp::Offset, u, w, dt) is Ok, u.ty == x.ty, w.ty == y.ty, prim(m, y.ty) == Some(CTy::Usize), pointee(m, x.ty) matches Some(e) && szal(m, e) matches Some((a, _)) && a == z,
+        0 < z, top == 0x7fff_ffff_ffff_ffffint / z as int, num_ok(int_val(w.bs), t),
+    ensures t <= top,
+{
+    hide(shift);
+    hide(szal);
+    hide(int_val);
+    lemma2_to64();
+    lemma2_to64_rest();
+    let i = int_val(w.bs)->Ok_0;
+    assert(ctcore::sem::uval(CTy::Usize, i) == i) by { vstd::arithmetic::div_mod::lemma_small_mod(i as nat, 0x1_0000_0000_0000_0000); }
+    assert(ival(CTy::Usize, i) * z <= 0x7fff_ffff_ffff_ffff);
+    vstd::arithmetic::div_mod::lemma_div_is_ordered(i as int * z, 0x7fff_ffff_ffff_ffff, z as int);
+    vstd::arithmetic::div_mod::lemma_div_multiples_vanish(i as int, z as int);
+    assert(i as int * z == z as int * i as int) by (nonlinear_arith);
+}
+
+/// **What `Offset` shows**: `y` elements of `x`'s type are no more bytes than an `isize` counts, for a pointer moved further has no value. Of a signed count it says nothing here.
+pub fn fits(a: &mut Arena, c: &Dump, x: &SV, y: &SV, Ghost(dt): Ghost<Ty>) -> (r: Vec<Fact>)
+    requires old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, x.cs@), cks_in(old(a).ns@, y.cs@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@),
+        forall|v: Vw, q: Rho, mem: Mem, u: EV, w: EV| #[trigger] sv_ok(v, old(a).ns@, q, *x, u) && #[trigger] sv_ok(v, old(a).ns@, q, *y, w) && (#[trigger] rbin(*c.m, mem, BinOp::Offset, u, w, dt)) is Ok
+            ==> facts_ok(final(a).ns@, q, r@),
+{
+    hide(cks_ok);
+    hide(rbin);
+    hide(int_val);
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(a0); }
+    let mut r: Vec<Fact> = Vec::new();
+    if !matches!(x_prim(c, y.ty), Some(CTy::Usize)) { return r; }
+    let e = match x_pointee(c, x.ty) { Some(e) => e, None => return r };
+    let z = match x_szal(c, e) { Some((z, _)) => z as u64, None => return r };
+    if z == 0 { return r; }
+    let t = match int_of(a, &y.cs) { Some(t) => t, None => return r };
+    let ghost a1 = *a;
+    let top = 0x7fff_ffff_ffff_ffff / z;
+    let k = konst(a, top + 1);
+    let ghost a2 = *a;
+    let l = bin(a, Op::Lt, t, k, 8);
+    proof { lemma_ext(a1, a2); lemma_ext(a2, *a); lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, *a); }
+    r.push(Fact { t: l, v: 1 });
+    proof {
+        assert forall|v: Vw, q: Rho, mem: Mem, u: EV, w: EV| #[trigger] sv_ok(v, a0.ns@, q, *x, u) && #[trigger] sv_ok(v, a0.ns@, q, *y, w) && (#[trigger] rbin(*c.m, mem, BinOp::Offset, u, w, dt)) is Ok
+            implies facts_ok(a.ns@, q, r@) by {
+            lemma_fits(*c.m, mem, *x, *y, dt, z as nat, top, val(a1.ns@, q, t), u, w);
+            assert(val(a2.ns@, q, t) == val(a1.ns@, q, t));
+            assert(val(a2.ns@, q, k) == top + 1);
+        }
+    }
+    r
 }
 
 } // verus!

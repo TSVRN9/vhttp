@@ -4,6 +4,7 @@
 //! none: every flag that shapes what is compiled or analysed is in `.cargo/shipped.toml`) and is dumped to
 //! `$CT_OUT/mir-<crate>.json` (`dump.rs`; `CT_OUT` is created if missing); every other invocation
 //! passes through to rustc unchanged. Every check, verdict and report is `ctmir::pipeline`'s, run by `tools/ct-front`.
+//! With `--cfg ct_refs_may_alias` among rustc's arguments (`.cargo/static.toml`), every crate compiles in-process with one change (`alias.rs`).
 //! With `CT_VARGS` set (the Verus-configuration record, scripts/ct-lib.sh `vrun`), nothing is dumped: each invocation
 //! with a `--crate-name` first writes its arguments as one line `verus-args <crate>` + `\t<arg>`.. to a new file in that
 //! directory (`ctmir::e9_feat` reads them), then passes through to rustc.
@@ -16,6 +17,8 @@ extern crate rustc_metadata;
 extern crate rustc_ast_pretty;
 extern crate rustc_hir;
 extern crate rustc_middle;
+extern crate rustc_session;
+extern crate rustc_target;
 extern crate rustc_span;
 extern crate rustc_symbol_mangling;
 #[macro_use]
@@ -23,6 +26,7 @@ extern crate rustc_public;
 extern crate rustc_public_bridge;
 extern crate serde_json;
 
+mod alias;
 mod dump;
 mod raw;
 
@@ -107,6 +111,30 @@ fn vargs(dir: &str, krate: &str, args: &[String]) {
     }
 }
 
+/// A compile in which a `&T` may have an alias, and what to do after its analysis.
+struct May<'a> {
+    then: Option<Box<dyn FnOnce(rustc_middle::ty::TyCtxt<'_>) -> Result<(), String> + Send + 'a>>,
+    res: Option<Result<(), String>>,
+}
+
+impl rustc_driver::Callbacks for May<'_> {
+    fn config(&mut self, c: &mut rustc_interface::interface::Config) {
+        c.override_queries = Some(alias::queries);
+    }
+
+    fn after_analysis<'t>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'t>) -> rustc_driver::Compilation {
+        if let Some(f) = self.then.take() {
+            let mut r = None;
+            let run = rustc_public::rustc_internal::run(tcx, || r = Some(f(tcx)));
+            self.res = Some(run.map_err(|e| format!("{e:?}")).and(r.unwrap_or(Ok(()))));
+            if !matches!(self.res, Some(Ok(()))) {
+                return rustc_driver::Compilation::Stop;
+            }
+        }
+        rustc_driver::Compilation::Continue
+    }
+}
+
 fn main() {
     // argv[1] is the real rustc (RUSTC_WORKSPACE_WRAPPER protocol), the rest its arguments.
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -121,7 +149,14 @@ fn main() {
         let st = Command::new(&args[0]).args(&args[1..]).status().unwrap_or_else(|e| die(&format!("{}: {e}", args[0])));
         exit(st.code().unwrap_or(1));
     }
+    let alias = alias::asked(&args);
+    let named = krate.as_ref().is_some_and(|k| k != "___");
     let Some(krate) = krate.filter(|k| env_list("CT_CRATES").contains(k)) else {
+        if alias && named {
+            let mut cb = May { then: None, res: None };
+            let code = rustc_driver::catch_with_exit_code(|| rustc_driver::run_compiler(&args, &mut cb));
+            exit(if code == std::process::ExitCode::SUCCESS { 0 } else { 1 });
+        }
         let st = Command::new(&args[0]).args(&args[1..]).status().unwrap_or_else(|e| die(&format!("{}: {e}", args[0])));
         exit(st.code().unwrap_or(1));
     };
@@ -140,6 +175,15 @@ fn main() {
     }
     let file = if bin { format!("{krate}-bin") } else { krate.clone() };
     let rargs = args[1..].to_vec();
+    if alias {
+        let mut cb = May { then: Some(Box::new(|tcx| dump::dump(tcx, &krate, &file, &out, &rargs))), res: None };
+        let code = rustc_driver::catch_with_exit_code(|| rustc_driver::run_compiler(&args, &mut cb));
+        match cb.res.take() {
+            Some(Err(e)) => die(&e),
+            None if code == std::process::ExitCode::SUCCESS => die(&format!("rustc ran no analysis for crate {krate}")),
+            _ => exit(if code == std::process::ExitCode::SUCCESS { 0 } else { 1 }),
+        }
+    }
     let res = run_with_tcx!(&args, |tcx| match dump::dump(tcx, &krate, &file, &out, &rargs) {
         Ok(()) => ControlFlow::Continue(()),
         Err(e) => ControlFlow::Break(e),

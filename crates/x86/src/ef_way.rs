@@ -161,7 +161,7 @@ pub proof fn lemma_more(w: Side, bd: Body, ss: Seq<Statement>, n: nat, n0: Seq<N
 // ---- the block ----
 
 /// The terminator reads the activation and the memory it is given, not those that the block began with.
-proof fn lemma_term_mid(m: ctmir::mir::MirCrate, e: EEnv, c: Cfg, bd: Body, mem: Mem, fr: EFr, t: TerminatorKind)
+pub proof fn lemma_term_mid(m: ctmir::mir::MirCrate, e: EEnv, c: Cfg, bd: Body, mem: Mem, fr: EFr, t: TerminatorKind)
     requires c.stk.len() > 0,
     ensures term(m, e, mid(c, mem, fr), bd, mem, fr, t) == term(m, e, c, bd, mem, fr, t),
 {

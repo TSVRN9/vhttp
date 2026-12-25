@@ -6,7 +6,8 @@
 # where the dump of the executable's MIR reads it; no code changes. The one before keeps LLVM from giving a function the code of another
 # with an equal body, so each symbol is one MIR function's (docs/x86/mir.md §9); it adds 4% of text.
 # The two `noalias` flags keep rustc from telling LLVM that a `&mut` or a `Box` has no alias: the MIR semantics has no aliasing rule (docs/x86/mir.md §2),
-# so code that rests on one could not be shown to refine it. They add 1% of text.
+# so code that rests on one could not be shown to refine it. They add 1% of text. rustc has no such flag for `&T`: `--cfg ct_refs_may_alias` is read by
+# ct-driver, which compiles every crate of the workspace and takes the attribute off there (tools/ct-driver/src/alias.rs).
 [unstable]
 build-std = ["core", "alloc"]
 
@@ -18,5 +19,6 @@ rustflags = [
     "-Crelocation-model=pie", "-Ctarget-feature=+crt-static", "-Cforce-unwind-tables=no",
     "-Clink-arg=-nostartfiles", "-Clink-arg=-nostdlib", "-Clink-arg=-static", "-Clink-arg=-no-pie", "-Clink-arg=-Wl,-z,noexecstack",
     "-Clink-arg=-Wl,-z,norelro", "-Clink-arg=-Wl,-T,crates/rt/static.ld", "-Clink-arg=-Wl,--orphan-handling=error",
-    "-Zmerge-functions=disabled", "-Zmutable-noalias=no", "-Zbox-noalias=no", "-Zalways-encode-mir",
+    "-Zmerge-functions=disabled", "-Zmutable-noalias=no", "-Zbox-noalias=no", "--cfg", "ct_refs_may_alias",
+    "-Zalways-encode-mir",
 ]

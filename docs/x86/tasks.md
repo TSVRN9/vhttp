@@ -184,7 +184,8 @@ model's allocator, never null, and a check that nothing of the block is left at 
 
 **Aliasing.** `CapVec::push` stores an element and reads its own length back; the machine kept the length in a register over the store, for rustc tells LLVM `noalias` of a `&mut` parameter. The MIR semantics
 has no aliasing rule (`mir.md` §2), so nothing showed that the element does not lie over the length: about 20 stops, now gone. `-Zmutable-noalias=no -Zbox-noalias=no` in `.cargo/static.toml` trust nothing
-and add 1% of text.
+and add 1% of text. The same of `&T` arguments, for which rustc has no flag: `tools/ct-driver/src/alias.rs` takes it off (32 bytes of text). With it and with the bound of a pointer's
+offset as a fact (`ef_off::fits`) the walk accepts 384 functions, 278 with all they call; before, 377 and 273.
 
 Not run at this head: the crate as a whole since `ef_copy` (its last run: 5483 verified, 0 errors; modules touched since were verified one by one, seed 0), five seeds, `tests.sh` in full, `quick.sh`.
 The crate does not verify as a whole beside anything else on 16 GB.

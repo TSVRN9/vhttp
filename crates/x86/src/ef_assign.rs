@@ -192,25 +192,6 @@ proof fn lemma_rval_ref(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: R
 {
     hide(place);
     hide(rref);
-    hide(rdiscr);
-    hide(oper);
-    hide(opers);
-    hide(rbin);
-    hide(rchecked);
-    hide(runary);
-    hide(rcast);
-    hide(ragg);
-    hide(get);
-    hide(szal);
-    hide(ctmir::sem_eff_ty::gd_ok);
-    hide(pl_len);
-    hide(pointee);
-    hide(prim);
-    hide(same);
-    hide(ctmir::sem_eff_ty::elem);
-    hide(ctmir::sem_eff_ty::arr_len);
-    hide(ctmir::sem::const_usize);
-    hide(enc_pv);
 }
 
 proof fn lemma_rval_reborrow(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)
@@ -219,25 +200,6 @@ proof fn lemma_rval_reborrow(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, 
 {
     hide(place);
     hide(rref);
-    hide(rdiscr);
-    hide(oper);
-    hide(opers);
-    hide(rbin);
-    hide(rchecked);
-    hide(runary);
-    hide(rcast);
-    hide(ragg);
-    hide(get);
-    hide(szal);
-    hide(ctmir::sem_eff_ty::gd_ok);
-    hide(pl_len);
-    hide(pointee);
-    hide(prim);
-    hide(same);
-    hide(ctmir::sem_eff_ty::elem);
-    hide(ctmir::sem_eff_ty::arr_len);
-    hide(ctmir::sem::const_usize);
-    hide(enc_pv);
 }
 
 proof fn lemma_rval_addressof(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, rv: Rvalue, dt: Ty)

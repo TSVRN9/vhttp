@@ -998,6 +998,23 @@ proof fn lemma_did_store(fs: u64, i: Instr, m: Mem, s: MState, t: MState) -> (r:
 }
 
 /// Any other instruction that goes on and does not store: what it writes is not known.
+/// The registers of `a`, those that `i` writes with nothing known.
+fn tops(a: &Ab, i: &Instr) -> (r: [Av; 16])
+    ensures forall|h: int| 0 <= h < 16 ==> #[trigger] r@[h] == if writes(*i, h) { Av::Top } else { a.r@[h] },
+{
+    hide(writes);
+    let mut r = a.r;
+    let mut j: usize = 0;
+    while j < 16
+        invariant j <= 16, forall|h: int| 0 <= h < 16 ==> #[trigger] r@[h] == if h < j && writes(*i, h) { Av::Top } else { a.r@[h] },
+        decreases 16 - j,
+    {
+        if writes_x(i, j) { r[j] = Av::Top; }
+        j += 1;
+    }
+    r
+}
+
 fn do_plain(img: &Image, a: &Ab, i: &Instr, next: u64) -> (b: Ab)
     requires plain(*i), !stores(*i),
     ensures one_ok(*img, *a, *i, next, b),
@@ -1008,18 +1025,7 @@ fn do_plain(img: &Image, a: &Ab, i: &Instr, next: u64) -> (b: Ab)
     hide(writes);
     hide(plain);
     hide(stores);
-    hide(ab_in);
-    hide(ab_at);
-    hide(av_ok);
-    let mut r = a.r;
-    let mut j: usize = 0;
-    while j < 16
-        invariant j <= 16, forall|h: int| 0 <= h < 16 ==> #[trigger] r@[h] == if h < j && writes(*i, h) { Av::Top } else { a.r@[h] },
-        decreases 16 - j,
-    {
-        if writes_x(i, j) { r[j] = Av::Top; }
-        j += 1;
-    }
+    let r = tops(a, i);
     let b = Ab { at: next, r, m: copy_m(&a.m), cf: None, zf: None };
     proof {
         reveal(one_ok);

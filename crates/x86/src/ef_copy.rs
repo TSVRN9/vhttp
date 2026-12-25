@@ -237,7 +237,7 @@ proof fn lemma_args_in(stk: u64, gs: Seq<Rg>, facts: Seq<Fact>, m: MS, b: MB, q:
 // ---- the routine's run ----
 
 #[verifier::spinoff_prover]
-proof fn lemma_go(img: Image, z: Fix, s: MState, f: MemFn) -> (r: (nat, MState, Seq<Leak>))
+pub proof fn lemma_go(img: Image, z: Fix, s: MState, f: MemFn) -> (r: (nat, MState, Seq<Leak>))
     requires
         holds(img, s.rip, mem_code(f)), !(f is Bcmp), loaded(img, 0, s), z.ctx.code == code_of(img, 0), mem_pre(f, s), s.gpr[4] <= z.rsp0, z.rsp0 + 8 <= u64::MAX,
     ensures goes(z, s, r.1, r.2, r.0), r.0 >= 1, state_ok(r.1), mem_post(f, s, r.1),

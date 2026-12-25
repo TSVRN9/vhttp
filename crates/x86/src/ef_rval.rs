@@ -293,7 +293,7 @@ proof fn lemma_oper_was(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, d: Op
     }
 }
 
-/// What a value of the rvalue shows of its operands (`ef_rv::no_over`).
+/// What a value of the rvalue shows of its operands (`ef_rv::no_over`, `ef_off::fits`).
 pub open spec fn shows(m: MirCrate, rv: Rvalue, dt: Ty, n1: Seq<Node>, svs: Seq<SV>, n2: Seq<Node>, fs: Seq<Fact>, more: Seq<Fact>) -> bool {
     forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, n1, q, svs, xs) && (#[trigger] rval_of(m, e, mem, rv, xs, dt)) is Ok && facts_ok(n2, q, fs) ==> facts_ok(n2, q, more)
 }
@@ -309,7 +309,7 @@ pub fn shown(a: &mut Arena, c: &Dump, fs: Vec<Fact>, rv: &Rvalue, vs: &Vec<SV>, 
     proof { lemma_ext_refl(a0); }
     if let Rvalue::BinaryOp(op, _, _) = rv {
         proof { assert(cks_in(a0.ns@, vs@[0].cs@) && cks_in(a0.ns@, vs@[1].cs@)); }
-        let more = no_over(a, c, op, &vs[0], &vs[1], Ghost(dt));
+        let more = if matches!(op, BinOp::Offset) { crate::ef_off::fits(a, c, &vs[0], &vs[1], Ghost(dt)) } else { no_over(a, c, op, &vs[0], &vs[1], Ghost(dt)) };
         proof { crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
         let r = crate::tv_was::with_facts(a, fs, &more);
         proof {

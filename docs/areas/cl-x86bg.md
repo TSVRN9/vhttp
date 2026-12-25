@@ -8,10 +8,10 @@ The work follows the table in `calls.md` §4, one row after the other:
 
 | Row | State |
 |---|---|
-| E6, the walk over MIR and machine together | the walk and its table are proved (`ef_walk`, `ef_led`, `ef_table`); of the 878 functions 377 are accepted with the cuts that the producer proposes, 273 of them with all that they call (`tests/walk.rs`). Open: the rest of the functions, and the first pair of a run (`ef_known::taken_up`) |
+| E6, the walk over MIR and machine together | the walk and its table are proved (`ef_walk`, `ef_led`, `ef_table`); of the 878 functions 384 are accepted with the cuts that the producer proposes, 278 of them with all that they call (`tests/walk.rs`). Open: the rest of the functions, and the first pair of a run (`ef_known::taken_up`) |
 | The length of a slice drops provenance (`sem_eff_ty::norm_ptr`, a ruling of the owner) | done |
 | Tail jumps | done, but where the caller's result is in a hole of its frame |
-| `memcpy` of a length that is not constant | open |
+| `memcpy` of a length that is not constant | the segment is proved (`ef_bulk_seg::thm_seg_haul`, `calls.md` §3); open: its check, its place in the table and in the walk |
 | `&mut [T]` callees | open |
 | Arguments on the stack (42 functions) | done in the walk (`calls.md` §2.4a), for words that are only read; 5-seed runs to come |
 | Cuts for the 49 loops left, and for the eff side | the eff side has a producer (`tests/walks`), which joins what the walk finds at a place; loops with memory of changing length are refused |
