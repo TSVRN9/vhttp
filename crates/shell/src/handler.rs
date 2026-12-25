@@ -498,9 +498,13 @@ fn reply(status: u16, name: &[u8], value: &[u8], body: Vec<u8>, Tracked(b): Trac
         if sized() {
             lemma_line_size();
         }
-        b.ask(slot_bytes::<FieldLine>() + name@.len() + value@.len());
+        b.ask(slot_bytes::<FieldLine>());
+        b.ask(name@.len());
+        b.ask(value@.len());
     }
-    headers.push(FieldLine { name: slice_to_vec(name), value: slice_to_vec(value) });
+    let name = slice_to_vec(name);
+    let value = slice_to_vec(value);
+    headers.push(FieldLine { name, value });
     let r = Response { status, headers, body };
     proof {
         assert(r@.headers =~= seq![(name@, value@)]);

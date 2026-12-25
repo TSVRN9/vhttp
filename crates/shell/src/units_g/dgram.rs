@@ -1282,7 +1282,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             );
             lemma_m_receive_most(d@.len());
         }
-        let ev = g.q.on_reset_candidate(&tail, now, Tracked(b));
+        let ev = QuicServerApi::on_reset_candidate(&mut g.q, &tail, now, Tracked(b));
         let ghost s0 = v0.slots[cc];
         let ghost base0 = SpecServer {
             slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..s0 }),

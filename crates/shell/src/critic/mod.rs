@@ -36,6 +36,7 @@ pub mod numbers;
 pub mod sealed;
 pub mod outgoing;
 pub mod paths;
+pub mod peak;
 pub mod random;
 pub mod retry;
 pub mod retry_run;
