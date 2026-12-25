@@ -882,7 +882,7 @@ proof fn lemma_nobody_answers(h: Seq<Ev>, cfg: SpecConfig, at: int)
     let none = Seq::<Life>::empty();
     let x = alive(h, none, at);
     assert(x =~= Set::empty());
-    assert(x.filter(|j: int| !(until_tick(none[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, none[j], a))) =~= Set::empty());
+    assert(unfinished(h, none, at) =~= Set::empty());
 }
 
 #[verifier::spinoff_prover]

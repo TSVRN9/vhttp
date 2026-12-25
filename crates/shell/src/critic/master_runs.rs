@@ -36,6 +36,7 @@ pub proof fn lemma_master_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, fro
     assert(received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3)) by {
         lemma_probe_received(h, cfg);
     }
+    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
     assert forall|at: int| 0 <= at < h.len() implies (#[trigger] h[at] is Recv ==> at == 3) && (h[at] is Sent ==> at == 4) by {
         assert(at == 0 || at == 1 || at == 2 || at == 3 || at == 4);
     }

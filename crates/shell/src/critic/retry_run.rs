@@ -241,6 +241,7 @@ proof fn lemma_no_life(h: Seq<Ev>, cfg: SpecConfig)
 {
     let ls = Seq::<Life>::empty();
     lemma_only_retry(h);
+    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
     assert(sent_for(h, cfg, ls, 4) && retry_first(h, cfg, ls, 4));
     assert forall|at: int| 0 <= at < h.len() implies (#[trigger] h[at] is Recv ==> at == 3) && (h[at] is Sent ==> at == 4) by {
         assert(at == 0 || at == 1 || at == 2 || at == 3 || at == 4);
