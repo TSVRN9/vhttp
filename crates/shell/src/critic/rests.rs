@@ -95,6 +95,35 @@ pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Probe(k, ptos(a, k)));
 }
 
+/// What was sent with an ID to retire, each packet of it lost: owed.
+#[verifier::spinoff_prover]
+proof fn lemma_owes_unretired(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, seq: u64, n: int, m: int)
+    requires
+        !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a),
+        hs_complete(g, cfg, l, a),
+        unretired(g, a, seq, n, m),
+    ensures
+        owes(g, cfg, l, a, until, Duty::Retire(seq)),
+{
+    let (fi, fo) = (frames_in(g, a), frames_out(g, a));
+    assert(owes_retire(g, a, seq)) by {
+        assert(fi[n].f is NewConnectionId && fi[m].f is NewConnectionId);
+    }
+}
+
+/// The client gave the ID `seq` in its frame `n` and told us in `m` to retire it, and each packet with a RETIRE_CONNECTION_ID for it is lost.
+pub open spec fn unretired(g: Seq<Ev>, a: Seq<Act>, seq: u64, n: int, m: int) -> bool {
+    &&& 0 <= n < frames_in(g, a).len() && (frames_in(g, a)[n].f matches SpecFrame::NewConnectionId { seq: q, .. } && q == seq)
+    &&& 0 <= m < frames_in(g, a).len() && (frames_in(g, a)[m].f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && seq
+        < retire_prior_to)
+    &&& forall|e: int| 0 <= e < frames_out(g, a).len() && (#[trigger] frames_out(g, a)[e]).f == SpecFrame::RetireConnectionId(seq) ==> missing(
+        g,
+        a,
+        frames_out(g, a)[e].k,
+        frames_out(g, a)[e].pn,
+    )
+}
+
 /// And one that the client told to retire its ID `seq`, and that sent no RETIRE_CONNECTION_ID for it or lost each packet that had one.
 pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, seq: u64, n: int, m: int)
     requires
@@ -104,19 +133,12 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
             &&& hs_complete(g, cfg, l, a)
-            &&& 0 <= n < frames_in(g, a).len() && (frames_in(g, a)[n].f matches SpecFrame::NewConnectionId { seq: q, .. } && q == seq)
-            &&& 0 <= m < frames_in(g, a).len() && (frames_in(g, a)[m].f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && seq
-                < retire_prior_to)
-            &&& forall|e: int| 0 <= e < frames_out(g, a).len() && (#[trigger] frames_out(g, a)[e]).f == SpecFrame::RetireConnectionId(seq) ==> missing(
-                g,
-                a,
-                frames_out(g, a)[e].k,
-                frames_out(g, a)[e].pn,
-            )
+            &&& unretired(g, a, seq, n, m)
         }),
     ensures
         !rests(h, cfg, l),
 {
+    lemma_owes_unretired(h.take(at), cfg, l, l.acts.take(i), until, seq, n, m);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Retire(seq));
 }
 
