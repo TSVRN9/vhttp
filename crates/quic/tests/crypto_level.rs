@@ -67,7 +67,7 @@ fn sent_again_at_its_own_level() {
     let f = Frame::Ack(AckFrame { largest: sent - 1, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
     c.on_datagram_b(0, 1200, vec![pkt(PacketKind::Initial, &rnd(1)[..8], 1, vec![f])], None, t + 10_000, &rnd(3), Tracked::assume_new());
     for _ in 0..16 {
-        c.backlog_step_b(Tracked::assume_new());
+        c.backlog_step_b(0, Tracked::assume_new());
     }
     again.extend(drain(&mut c, t + 10_000).0);
     assert!(again.contains(&(PacketKind::Initial, 90)), "{again:?}");

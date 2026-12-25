@@ -1067,7 +1067,7 @@ impl Connection {
             }
         }
         proof {
-            assert(self.complete == s0.complete) by {
+            assert(self.complete == s0.complete && self.settled()) by {
                 reveal(Connection::tx_frame);
             }
         }
@@ -2967,6 +2967,7 @@ impl Connection {
                 assert(self.polled@ =~= s0.polled@);
                 Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_trans(s0, o, now);
+                self.lemma_tx_idle(s0, now, Some(d), path_slot(d@.path), clamped(now, s0.rs.clock()));
                 self.lemma_tx_crypto(o, now);
                 self.lemma_tx_burst(o, now);
                 if n0 < u64::MAX && o.timers_later(n0) {
@@ -3017,6 +3018,9 @@ impl Connection {
             Connection::lemma_stx_cut(s0, s1);
             Connection::lemma_stx_trans(s0, s1, *self);
             self.lemma_tx_trans(s1, o, now);
+            if r is Some || self.lc.phase_spec() is Open {
+                self.lemma_tx_idle(s1, now, r, path_slot(s0.paths.active_spec()), clamped(now, s0.rs.clock()));
+            }
             self.lemma_tx_crypto(o, now);
             self.lemma_tx_burst(o, now);
             if n0 < u64::MAX && o.timers_later(n0) {
@@ -3482,6 +3486,10 @@ impl Connection {
             r is None ==> final(self).paths_out(),
             // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
             r is None ==> final(self).close_out(),
+            r is None && old(self).phase_spec() is Closing ==> final(self).closes() == old(self).closes(),
+            r is None && !(old(self).phase_spec() is Open) ==> final(self).tx_pns_same(*old(self)),
+            r is Some ==> !(final(self).phase_spec() is Closed),
+            final(self).phase_spec() is Draining ==> old(self).phase_spec() is Draining,
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),

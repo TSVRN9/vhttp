@@ -47,7 +47,7 @@ fn eliciting(v: &[(PacketKind, u64, bool)]) -> Vec<PacketKind> {
 /// The lost and acknowledged records' work, a constant number of steps for this test's few records.
 fn pump(c: &mut Connection) {
     for _ in 0..16 {
-        c.backlog_step_b(Tracked::assume_new());
+        c.backlog_step_b(0, Tracked::assume_new());
     }
 }
 

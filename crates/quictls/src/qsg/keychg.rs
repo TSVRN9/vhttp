@@ -213,6 +213,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     fn close_unread(&mut self, code: u64, done: bool, Ghost(dv): Ghost<Seq<SpecTlsEvent>>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             crate::api_spec::qs_tls::told_at(old(self).view(), dv, 0),
@@ -236,6 +238,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.now == old(self).view().h3s.conn.now,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_phase_spec() is Closing,
@@ -286,6 +289,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn key_changes(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok:
         bool)
         requires
+            // The call brought the clock to `now` already.
+            now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
@@ -327,6 +332,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ),
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.now == old(self).view().h3s.conn.now,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             !ok ==> !(final(self).view().h3s.conn.v_phase_spec() is Open),

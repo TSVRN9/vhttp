@@ -31,6 +31,8 @@ use quic::route::SpecTable;
 use quictls::api_spec::qs_ensures::{qs_left_kept, qs_swept};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_step::pump_step;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::{tp_told, v_tls_going};
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]  // the lemmas are erased in a plain build
 use quictls::ended::{lemma_left, lemma_left_idle, lemma_left_measure, lemma_left_trans};
@@ -46,10 +48,14 @@ pub open spec fn left_rank(q: SpecQuicServer) -> nat {
     }
 }
 
-/// The connection's own invariants (`QuicServerApi::lemma_wf`).
+/// The connection's own invariants (`QuicServerApi::lemma_wf`): with them, that it goes by the handshake's transport parameters.
 #[verifier::opaque]
 pub open spec fn slot_sound(q: SpecQuicServer) -> bool {
-    qs_inv(q) && conn_inv(q.v_conn_spec()) && quictls::api_spec::qs_opens::keys_given(q) && quic::rfc_resets::tokens_held(q.v_conn_spec())
+    &&& qs_inv(q) && conn_inv(q.v_conn_spec())
+    &&& quictls::api_spec::qs_opens::keys_given(q) && quic::rfc_resets::tokens_held(q.v_conn_spec())
+    &&& tp_told(q.v_conn_spec(), q.tls)
+    &&& tls::rfc8446::rfc8446_server(q.tls.cfg, q.tls.tp, q.tls.wire)
+    &&& q.v_conn_spec().v_phase_spec() is Open ==> v_tls_going(q)
 }
 
 /// Each slot's connection keeps its own invariants, and the backlog ring is no longer than the slot table.

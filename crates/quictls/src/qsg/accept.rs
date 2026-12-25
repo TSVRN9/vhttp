@@ -957,6 +957,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn first_tls(cfg: &'a ServerConfig, s: S, keys: [Option<KeyPair>; 3], failed: u64, d: &[u8], now: u64, r: &Rand,
         Ghost(x): Ghost<Accepting>, Tracked(b): Tracked<&mut Budget>) -> (res: (Self, Ghost<SpecQuicServer>))
         requires
+            // The call brought the clock to `now` already.
+            now <= s.view().conn.now,
             cfg.wf(),
             s.wf(),
             keys.deep_view().len() == 3 && keys.deep_view()[0] is Some && keys.deep_view()[1] is None && keys.deep_view()[2] is None,
@@ -1029,6 +1031,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost c = s.view().conn;
         let ghost k = keys.deep_view();
+        proof {
+            reveal(conn_from);
+            super::rans::lemma_accept_clock(d@, path, now, r.conn@, tp, k, c);
+        }
         let (mut q, s1) = Self::first_tls(cfg, s, keys, failed, d, now, r,
             Ghost(Accepting { d: d@, path, now, rand: r.conn@, tp }), Tracked(b));
         let ghost s2 = q.view();

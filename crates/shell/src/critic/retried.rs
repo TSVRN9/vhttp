@@ -514,6 +514,7 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
         one_clock(h),
         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3) && received_ok(h, cfg, ls, 7) && answered_ok(h, cfg, ls, 7),
         sent_for(h, cfg, ls, 4) && retry_first(h, cfg, ls, 4),
+        woken_by(h, cfg, l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -522,6 +523,7 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at) by {
         crate::critic::begun::lemma_received_begun(h, cfg, ls, at);
     }
+    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l));
     crate::critic::get::whole::lemma_recovery_is(h, cfg, l, ls);
     crate::critic::shut::lemma_one_datagram(l, 0);
     crate::critic::first::lemma_open_first(h, cfg, l, 0);
@@ -576,6 +578,7 @@ pub proof fn lemma_good_retried(cfg: SpecConfig, read: u64, pool: Seq<u8>, from:
     lemma_birth_act(h, cfg, l, l.acts.take(0), 7, p, d2, d2.len());
     lemma_life_good(h, cfg, l, p);
     lemma_second_received(h, cfg, l, ls, p, d2);
+    crate::critic::slept::lemma_no_wait(h, cfg, l);
     lemma_all(h, cfg, l, ls, p);
     lemma_token_back(h, cfg, 7, read, from, d);
 }

@@ -909,7 +909,7 @@ pub trait H3ServerApi: Sized {
     ;
 
     /// One bounded step of the connection's backlog (9b2 D13).
-    fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
+    fn backlog_step(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
@@ -917,6 +917,7 @@ pub trait H3ServerApi: Sized {
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_backlog(),
             final(self).wf(),
             conn_step_backlog_step(old(self).view().conn, final(self).view().conn),
+            final(self).view().conn.now == crate::api_spec::ld_run::clamped(now, old(self).view().conn.now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
     ;

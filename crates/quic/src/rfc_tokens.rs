@@ -110,6 +110,25 @@ proof fn lemma_registered(o: SpecConn, n: SpecConn, a: Seq<RxPkt>)
     }
 }
 
+/// The client gave each token the connection looks for, open or not.
+pub proof fn lemma_matched_told(v: SpecConn, t: Seq<u8>)
+    requires
+        tokens_given(v),
+        v.cids.peer_cids.wf(),
+        v.v_reset_matches(t),
+    ensures
+        token_told(v.rx_log, t),
+{
+    let q = v.cids.peer_cids;
+    let e = q.entries();
+    unfold::lemma_unfold_v_reset_matches(v, t);
+    let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 && crate::cid::tok_is(e[i].2, t);
+    q.lemma_wf();
+    reveal(recorded_told);
+    assert(q.received_cids().dom().contains(e[i].0));
+    assert(q.received_cids()[e[i].0] == (e[i].1@, e[i].2));
+}
+
 /// A step that processes no packet.
 pub proof fn lemma_tokens_kept(o: SpecConn, n: SpecConn)
     requires

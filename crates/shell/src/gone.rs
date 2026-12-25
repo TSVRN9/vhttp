@@ -1,0 +1,579 @@
+//! Why a connection was forgotten (docs/master-theorem.md E5), over the server's run and in its connections' own state: at every view a
+//! connection that is Closed sent a CONNECTION_CLOSE, or took the client's, or a datagram that ends in the client's reset token, or a
+//! packet that has us retire connection IDs, or ran out of packet numbers, or its timer said so, or its close was held back by the
+//! limit on what an address not validated is sent (`over_ok`). master/gone.rs says the same in the life's acts.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::settled::{clocked_ok, owes_none};
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::route_spec;
+use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_out, lemma_unfold_v_deadline_passed};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::clamped;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::numbered::spent_all;
+use quic::datagram::PathId;
+use quic::h3s_event::AppEvent;
+#[cfg(verus_keep_ghost)]
+use quic::path::expired;
+#[cfg(verus_keep_ghost)]
+use quic::rfc_conn::{pkt_closes, pkt_retires};
+#[cfg(verus_keep_ghost)]
+use quic::rfc_tokens::token_told;
+use quic::route::{CidUpdate, ConnId, SpecRoute};
+#[cfg(verus_keep_ghost)]
+use quictls::api::{qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use quictls::api_spec::qs_step::*;
+use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
+#[cfg(verus_keep_ghost)]
+use quictls::ends::*;
+#[cfg(verus_keep_ghost)]
+use quictls::resets::{last_retires, peer_closed, tail_of};
+#[cfg(verus_keep_ghost)]
+use quictls::shut::{call_at, close_logged, closes_it, conn_shut, lemma_shut, still_call};
+
+verus! {
+
+// =====================================================================================================================
+// One connection's state
+// =====================================================================================================================
+
+/// It sent a CONNECTION_CLOSE.
+pub open spec fn closed_sent(c: SpecConn) -> bool {
+    exists|n: int| 0 <= n < c.v_out_log().len() && closes_it(#[trigger] c.v_out_log()[n])
+}
+
+/// It took a packet with the client's CONNECTION_CLOSE.
+pub open spec fn peer_end(c: SpecConn) -> bool {
+    exists|n: int| 0 <= n < c.rx_log.len() && pkt_closes(#[trigger] c.rx_log[n])
+}
+
+/// It took a packet that has us retire connection IDs of the client's.
+pub open spec fn retire_end(c: SpecConn) -> bool {
+    exists|n: int| 0 <= n < c.rx_log.len() && pkt_retires(#[trigger] c.rx_log[n])
+}
+
+/// Event `e` is a datagram that ends in `x`.
+pub open spec fn ends_with(e: Ev, x: Seq<u8>) -> bool {
+    e matches Ev::Recv { bytes, .. } && bytes.len() >= 16 && bytes.subrange(bytes.len() - 16, bytes.len() as int) == x
+}
+
+/// A datagram of `h` ends in a reset token that the client gave it.
+pub open spec fn token_end(h: Seq<Ev>, c: SpecConn) -> bool {
+    exists|n: int, x: Seq<u8>| 0 <= n < h.len() && #[trigger] ends_with(h[n], x) && #[trigger] token_told(c.rx_log, x)
+}
+
+/// What closes a connection for good though none of the packets and datagrams say so: `held`, its close was held back by the
+/// limit of RFC 9000 §8.1; `timed`, its idle timeout, its handshake's deadline or a failed path; or the clock is at its end.
+pub struct Else {
+    pub held: bool,
+    pub timed: bool,
+}
+
+/// The connection's state is one that `h` and `x` tell the reasons for, at the time `now`.
+#[verifier::opaque]
+pub open spec fn state_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool {
+    let ph = c.v_phase_spec();
+    &&& close_logged(c)
+    &&& !(ph is Closed) ==> c.now <= now
+    &&& ph is Closing && !closed_sent(c) ==> x.held || (c.lc.lc.deadline_spec() matches Some(t) && (now < t || t == u64::MAX))
+    &&& ph is Draining ==> peer_end(c) || token_end(h, c)
+    &&& ph is Closed ==> over_told(h, now, x, c)
+}
+
+/// The reasons a Closed connection has.
+pub open spec fn over_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool {
+    ||| closed_sent(c)
+    ||| peer_end(c)
+    ||| token_end(h, c)
+    ||| retire_end(c)
+    ||| spent_all(c.out_log)
+    ||| x.held
+    ||| x.timed
+    ||| now == u64::MAX
+}
+
+/// A timer at `now` that closes `a` for good by itself: the idle timeout or the handshake's deadline, or the path it sends on failed.
+pub open spec fn timer_alone(a: SpecConn, now: u64) -> bool {
+    ||| a.v_phase_spec() is Open && a.v_deadline_passed(clamped(now, a.now))
+    ||| expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now), a.v_pto_spec())
+}
+
+/// Over one call.
+#[verifier::spinoff_prover]
+pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, at: int, timer: bool)
+    requires
+        state_told(h, now, x, a),
+        call_over(a, b, t, timer),
+        conn_shut(a, b, now),
+        t matches Some(y) ==> 0 <= at < h.len() && ends_with(h[at], y),
+        timer && b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> timer_over(a, now),
+    ensures
+        state_told(h, now, Else { timed: x.timed || timer && timer_alone(a, now) && b.v_phase_spec() is Closed, ..x }, b),
+{
+    reveal(state_told);
+    reveal(call_over);
+    reveal(conn_shut);
+    quic::api_spec::numbered::lemma_spent_grown(a.out_log, b.out_log);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(a);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(b);
+    lemma_unfold_v_deadline_passed(a, clamped(now, a.now));
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(a);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(b);
+    if closed_sent(a) {
+        let n = choose|n: int| 0 <= n < a.v_out_log().len() && closes_it(#[trigger] a.v_out_log()[n]);
+        assert(closes_it(b.v_out_log()[n]));
+    }
+    if peer_closed(a, b) {
+        assert(pkt_closes(b.rx_log[b.rx_log.len() - 1]));
+    }
+    if last_retires(a, b) {
+        assert(pkt_retires(b.rx_log[b.rx_log.len() - 1]));
+    }
+    if let Some(y) = t {
+        if token_told(b.rx_log, y) {
+            assert(ends_with(h[at], y));
+            assert(token_end(h, b));
+        }
+    }
+}
+
+/// The history grows, the clock goes on, and what `x` says is said still; a closing period that ends in between has its close held back.
+pub proof fn lemma_state_later(h: Seq<Ev>, now: u64, x: Else, h2: Seq<Ev>, now2: u64, x2: Else, c: SpecConn)
+    requires
+        state_told(h, now, x, c),
+        h.is_prefix_of(h2),
+        now <= now2,
+        x.held ==> x2.held,
+        x.timed ==> x2.timed,
+        now < now2 && c.v_phase_spec() is Closing && !closed_sent(c) ==> x2.held,
+    ensures
+        state_told(h2, now2, x2, c),
+{
+    reveal(state_told);
+    if token_end(h, c) {
+        let (n, y) = choose|n: int, y: Seq<u8>| 0 <= n < h.len() && #[trigger] ends_with(h[n], y) && #[trigger] token_told(c.rx_log, y);
+        assert(h2[n] == h2.take(h.len() as int)[n]);
+        assert(ends_with(h2[n], y));
+    }
+}
+
+/// `accept`: `c0`, open and new, tells its state.
+proof fn lemma_state_new(h: Seq<Ev>, now: u64, x: Else, c0: SpecConn)
+    requires
+        c0.v_phase_spec() is Open,
+        c0.v_closes() == 0,
+        c0.now <= now,
+    ensures
+        state_told(h, now, x, c0),
+{
+    reveal(state_told);
+}
+
+// =====================================================================================================================
+// One unit
+// =====================================================================================================================
+
+/// The timer of slot `c` at unit `u` closed its connection by itself.
+pub open spec fn times_out(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    &&& u matches Unit::Timer { now, .. } && old.slots.contains_key(c) && timer_alone(old.slots[c].q.h3s.conn, now)
+    &&& new.slots.contains_key(c) && new.slots[c].q.h3s.conn.v_phase_spec() is Closed
+}
+
+/// At the clock read `u` slot `c` has a CONNECTION_CLOSE to send, and none sent: what the path may be sent is too little for one.
+pub open spec fn holds_back(old: SpecServer, u: Unit, c: ConnId) -> bool {
+    let q = old.slots[c].q.h3s.conn;
+    &&& u matches Unit::Observe { e } && e is Clock
+    &&& old.slots.contains_key(c)
+    &&& q.v_phase_spec() is Closing && q.v_closes() == 0
+    &&& q.v_budget_at(q.paths.paths.active_spec()) < quic::conn::CLOSE_DATAGRAM_MAX
+}
+
+/// The clock read finds a closing connection with no close sent only where it is held back (`owes_none`).
+proof fn lemma_clock_holds(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        u matches Unit::Observe { e } && e is Clock,
+        old.slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        old.slots[c].q.h3s.conn.v_closes() == 0,
+    ensures
+        holds_back(old, u, c),
+{
+    reveal(clocked_ok);
+    reveal(owes_none);
+    let q = old.slots[c].q;
+    assert(owes_none(q));
+    lemma_unfold_v_close_out(q.h3s.conn);
+}
+
+/// The slot's chain of transmits, `i` of them done.
+#[verifier::spinoff_prover]
+proof fn lemma_state_chain(h: Seq<Ev>, x: Else, old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        old.hist.len() <= new.hist.len(),
+        state_told(h, now, x, chain[0].h3s.conn),
+        0 <= i < chain.len(),
+    ensures
+        state_told(h, now, x, chain[i].h3s.conn),
+    decreases i,
+{
+    if i > 0 {
+        lemma_state_chain(h, x, old, c, now, new, chain, paths, i - 1);
+        let (p, q) = (chain[i - 1], chain[i]);
+        let k = new.hist.len() - old.hist.len();
+        if i <= k {
+            assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i - 1));
+            let b = new.hist[old.hist.len() + i - 1]->Sent_bytes;
+            assert(transmit_step(p, now, q, Some(paths[i - 1]), b));
+            lemma_state_send(h, x, p, now, q, Some(paths[i - 1]), b);
+        } else if !(k > 0 && chain[k + 1] == chain[k]) {
+            lemma_state_send(h, x, p, now, q, None, Seq::empty());
+        }
+    }
+}
+
+proof fn lemma_state_send(h: Seq<Ev>, x: Else, p: SpecQuicServer, now: u64, q: SpecQuicServer, to: Option<PathId>, b: Seq<u8>)
+    requires
+        state_told(h, now, x, p.h3s.conn),
+        transmit_step(p, now, q, to, b),
+    ensures
+        state_told(h, now, x, q.h3s.conn),
+{
+    lemma_over_transmit(p, now, q, to, b);
+    assert(call_at(p, q, now));
+    lemma_shut(p, q, now);
+    lemma_state_call(h, now, x, p.h3s.conn, q.h3s.conn, None, 0, false);
+}
+
+/// The calls the shell makes for the application and on its own account.
+proof fn lemma_state_still(h: Seq<Ev>, now: u64, x: Else, p: SpecQuicServer, q: SpecQuicServer)
+    requires
+        state_told(h, now, x, p.h3s.conn),
+        shell_moved(p, q) || exists|end: bool| #[trigger] part_step(p, end, now, q),
+    ensures
+        state_told(h, now, x, q.h3s.conn),
+{
+    assert(quictls::api::qs_end_step(p, q, now) || still_call(p, q));
+    assert(call_at(p, q, now));
+    lemma_over_still(p, q, now);
+    lemma_shut(p, q, now);
+    lemma_state_call(h, now, x, p.h3s.conn, q.h3s.conn, None, 0, false);
+}
+
+/// A datagram for slot `c`.
+#[verifier::spinoff_prover]
+proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId, x: Else)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        now == old.last_now,
+        old.slots.contains_key(c),
+        state_told(old.hist, now, x, old.slots[c].q.h3s.conn),
+        old.hist.is_prefix_of(new.hist),
+    ensures
+        new.slots.contains_key(c),
+        state_told(new.hist, now, x, new.slots[c].q.h3s.conn),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    lemma_state_later(old.hist, now, x, new.hist, now, x, p.h3s.conn);
+    let n = old.hist.len() as int;
+    match route_spec(old.route, d) {
+        SpecRoute::Existing(e) => {
+            assert(new.hist[n] == Ev::Recv { now, from, bytes: d });
+            if e == c && delivered(old, c, d, from, now, rnd, new) {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+                lemma_over_receive(p, d, path, now, rnd, q, ev);
+                assert(call_at(p, q, now));
+                lemma_shut(p, q, now);
+                if let Some(y) = tail_of(d) {
+                    assert(ends_with(new.hist[n], y));
+                }
+                lemma_state_call(new.hist, now, x, p.h3s.conn, q.h3s.conn, tail_of(d), n, false);
+            }
+        },
+        SpecRoute::Reset(e) => {
+            assert(new.hist[n] == Ev::Recv { now, from, bytes: d });
+            if e == c {
+                let t = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+                lemma_over_reset(p, t, now, q, ev);
+                assert(call_at(p, q, now));
+                lemma_shut(p, q, now);
+                assert(d.len() >= 16);
+                assert(ends_with(new.hist[n], t));
+                lemma_state_call(new.hist, now, x, p.h3s.conn, q.h3s.conn, Some(t), n, false);
+            }
+        },
+        SpecRoute::NewInitial => {
+            assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
+        },
+        _ => {},
+    }
+}
+
+/// A slot that this unit made.
+#[verifier::spinoff_prover]
+proof fn lemma_state_born(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        !old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        new.last_now == old.last_now,
+    ensures
+        state_told(new.hist, new.last_now, x, new.slots[c].q.h3s.conn),
+{
+    let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
+    lemma_state_accepted(new.hist, d, now, r, tp, new.slots[c].q, ev, x);
+}
+
+/// An accepted connection.
+proof fn lemma_state_accepted(h: Seq<Ev>, d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>, x: Else)
+    requires
+        accepted_ok(d, 0, now, r, tp, Some(q), ev),
+    ensures
+        state_told(h, now, x, q.h3s.conn),
+{
+    let c0 = lemma_over_accept(d, 0, now, r, tp, q, ev);
+    lemma_state_new(h, now, x, c0);
+    lemma_state_call(h, now, x, c0, q.h3s.conn, None, 0, false);
+}
+
+/// Any unit, of a slot there before and after.
+#[verifier::spinoff_prover]
+pub proof fn lemma_state_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.hist.is_prefix_of(new.hist),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
+    ensures
+        state_told(new.hist, new.last_now, Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c) }, new.slots[c].q.h3s.conn),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let y = Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c) };
+    let now = old.last_now;
+    match u {
+        Unit::Observe { e } => {
+            if e is Clock && p.h3s.conn.v_phase_spec() is Closing && !closed_sent(p.h3s.conn) {
+                reveal(state_told);
+                lemma_clock_holds(old, u, new, c);
+            }
+            lemma_state_later(old.hist, now, x, new.hist, new.last_now, y, p.h3s.conn);
+        },
+        _ => {
+            lemma_state_later(old.hist, now, x, old.hist, now, y, p.h3s.conn);
+            lemma_state_other(old, u, new, c, x, y);
+        },
+    }
+}
+
+/// The unit of a timer.
+#[verifier::spinoff_prover]
+proof fn lemma_state_timer(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else, y: Else)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        u is Timer,
+        old.hist.is_prefix_of(new.hist),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
+        state_told(new.hist, old.last_now, y, old.slots[c].q.h3s.conn),
+        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c) }),
+    ensures
+        state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (now, rnd) = (u->Timer_now, u->Timer_rnd);
+    lemma_state_later(old.hist, old.last_now, x, new.hist, old.last_now, x, p.h3s.conn);
+    let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
+        old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]
+        timeout_step(old.slots[e].q, now, rnd.conn, new.slots[e].q, ev) && units_frame(old, new, Some(e));
+    if e == c {
+        lemma_over_timeout(p, now, rnd.conn, q, ev);
+        assert(call_at(p, q, now));
+        lemma_shut(p, q, now);
+        lemma_state_call(new.hist, now, x, p.h3s.conn, q.h3s.conn, None, 0, true);
+    }
+}
+
+/// A backlog step.
+#[verifier::spinoff_prover]
+proof fn lemma_state_pump(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, y: Else)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        u is Pump,
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        state_told(new.hist, old.last_now, y, old.slots[c].q.h3s.conn),
+    ensures
+        state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (now, rnd) = (u->Pump_now, u->Pump_rnd);
+    let (e, ev, prog) = choose|e: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
+        old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]
+        pump_step(old.slots[e].q, now, rnd, new.slots[e].q, ev, prog) && units_frame(old, new, Some(e));
+    if e == c {
+        lemma_over_pump(p, now, rnd, q, ev, prog);
+        assert(call_at(p, q, now));
+        lemma_shut(p, q, now);
+        lemma_state_call(new.hist, now, y, p.h3s.conn, q.h3s.conn, None, 0, false);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else, y: Else)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        !(u is Observe),
+        old.hist.is_prefix_of(new.hist),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
+        state_told(old.hist, old.last_now, y, old.slots[c].q.h3s.conn),
+        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c) }),
+    ensures
+        state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    lemma_state_later(old.hist, old.last_now, y, new.hist, old.last_now, y, p.h3s.conn);
+    match u {
+        Unit::Datagram { d, from, now, rnd } => lemma_state_datagram(old, d, from, now, rnd, new, c, y),
+        Unit::Timer { now, rnd } => {
+            lemma_state_timer(old, u, new, c, x, y);
+        },
+        Unit::Pump { now, rnd } => {
+            lemma_state_pump(old, u, new, c, y);
+        },
+        Unit::Transmit { slot, now } => {
+            if slot == c {
+                let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
+                    sends_chain(old, slot, now, new, chain, paths);
+                lemma_state_chain(new.hist, y, old, c, now, new, chain, paths, chain.len() - 1);
+            }
+        },
+        Unit::Slot { c: e } => {
+            if e == c {
+                lemma_state_still(new.hist, old.last_now, y, p, q);
+            }
+        },
+        Unit::Part { c: e, end, now } => {
+            if e == c {
+                assert(part_step(p, end, now, q));
+                lemma_state_still(new.hist, now, y, p, q);
+            }
+        },
+        _ => {},
+    }
+}
+
+// =====================================================================================================================
+// The run
+// =====================================================================================================================
+
+/// Slot `c` is there from view `i` to view `k`.
+pub open spec fn stays(run: Seq<SpecServer>, c: ConnId, i: int, k: int) -> bool {
+    forall|m: int| i <= m <= k ==> (#[trigger] run[m]).slots.contains_key(c)
+}
+
+/// Since slot `c` was given to the connection it has at view `k`, a clock read found its close held back.
+pub open spec fn held_since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    exists|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] holds_back(run[i], units[i], c)
+}
+
+/// Or a timer ran out that closes it by itself.
+pub open spec fn timed_since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    exists|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] times_out(run[i], units[i], run[i + 1], c)
+}
+
+pub open spec fn since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> Else {
+    Else { held: held_since(run, units, k, c), timed: timed_since(run, units, k, c) }
+}
+
+/// At view `k` slot `c`'s connection has the reasons for its state.
+pub open spec fn over_ok(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    run[k].slots.contains_key(c) ==> state_told(run[k].hist, run[k].last_now, since(run, units, k, c), run[k].slots[c].q.h3s.conn)
+}
+
+/// One more view keeps what was found.
+proof fn lemma_since_next(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c),
+        run[k + 1].slots.contains_key(c),
+    ensures
+        held_since(run, units, k, c) || holds_back(run[k], units[k], c) ==> held_since(run, units, k + 1, c),
+        timed_since(run, units, k, c) || times_out(run[k], units[k], run[k + 1], c) ==> timed_since(run, units, k + 1, c),
+{
+    if held_since(run, units, k, c) {
+        let i = choose|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] holds_back(run[i], units[i], c);
+        assert(stays(run, c, i, k + 1));
+    }
+    if timed_since(run, units, k, c) {
+        let i = choose|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] times_out(run[i], units[i], run[i + 1], c);
+        assert(stays(run, c, i, k + 1));
+    }
+    assert(stays(run, c, k, k + 1));
+}
+
+/// At every view.
+#[verifier::spinoff_prover]
+pub proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k < run.len(),
+    ensures
+        over_ok(run, units, k, c),
+    decreases k,
+{
+    if k > 0 && run[k].slots.contains_key(c) {
+        let i = k - 1;
+        let (old, u, new) = (run[i], units[i], run[i + 1]);
+        lemma_over(h, cfg, run, units, i, c);
+        assert(unit_ok(old, u, new) && unit_turn(old, u));
+        assert(new.hist.take(old.hist.len() as int) == old.hist && old.hist.len() <= new.hist.len());
+        assert(old.hist.is_prefix_of(new.hist));
+        let x = since(run, units, k, c);
+        if old.slots.contains_key(c) {
+            let y = since(run, units, i, c);
+            lemma_state_unit(old, u, new, c, y);
+            lemma_since_next(run, units, i, c);
+            lemma_state_later(new.hist, new.last_now, Else { held: y.held || holds_back(old, u, c), timed: y.timed || times_out(old, u, new, c) },
+                new.hist, new.last_now, x, new.slots[c].q.h3s.conn);
+        } else {
+            assert(new.last_now == old.last_now);
+            lemma_state_born(old, u, new, c, x);
+        }
+    }
+}
+
+// ---- What the statement refuses.
+
+/// A connection that was forgotten for no reason.
+pub proof fn lemma_over_untold_rejects(h: Seq<Ev>, now: u64, c: SpecConn)
+    requires
+        c.v_phase_spec() is Closed,
+        c.v_out_log().len() == 0,
+        c.out_log.len() == 0,
+        c.rx_log.len() == 0,
+        h.len() == 0,
+        now < u64::MAX,
+    ensures
+        !state_told(h, now, Else { held: false, timed: false }, c),
+{
+    reveal(state_told);
+}
+
+} // verus!

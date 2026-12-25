@@ -88,6 +88,9 @@ FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_t
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
 VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'rx_log', 'polled', 'tls_out', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g', 'tls_left'}  # Vec / Ghost: the view holds `@`
+
+# Ops that only set the clock, to `clamped` of the call's time (each caller's own ensures says so).
+CLOCKED = ('backlog_step',)
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -316,6 +319,10 @@ REC_STEP['on_timeout'] += ['conn_ld_timed(old, new)']
 ENDED_STEP = {_op: ['conn_rx_ended(old, new)'] for _op in REC_STEP if _op != 'on_timeout'}
 ENDED_STEP['poll_transmit'] = ['conn_tx_ended(old, new)']
 ENDED_STEP['on_timeout'] = ['conn_ended_less(old, new)']
+ENDED_STEP['on_reset_candidate'] = ['conn_tail_ended(old, new)']
+# RFC 9000 §10.2: of the ops a turn starts with, the closing or draining period they begin ends after the turn.
+for _op in ('close', 'on_datagram', 'on_reset_candidate'):
+    ENDED_STEP[_op] += ['conn_shut_now(old, new)']
 REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
@@ -340,7 +347,8 @@ HS_STEP = {
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
 # `on_datagram`: why a datagram closes the connection, that an error handed over with it does (conn/rfcq.rs),
 # each frame judged in the state the frames before it left (conn/frame_stop.rs), and the packets logged (rfc_conn.rs).
-# `poll_transmit`: what it acknowledges and retires is in that log (api_spec/acks.rs).
+# `poll_transmit`: what it acknowledges and retires is in that log (api_spec/acks.rs), and the ID a datagram went under is
+# marked as used (conn/tx_went.rs); `on_reset_candidate`: only the token of such an ID ends the connection (rfc_resets.rs).
 CLOSE_STEP = {
     'on_datagram': ['crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))',
                     'crate::conn::conn_error_ends(new, path, datagram_len, packets, error)',
@@ -349,7 +357,9 @@ CLOSE_STEP = {
                     'crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))',
                     'crate::rfc_conn::conn_ends_last(old, new)',
                     'crate::rfc_conn::conn_closed_why(old, new, path, datagram_len, now, packets, error)'],
-    'poll_transmit': ['close_tx_ok(old, r)', 'crate::api_spec::acks::conn_acks_told(old, new, r)'],
+    'poll_transmit': ['close_tx_ok(old, r)', 'crate::api_spec::acks::conn_acks_told(old, new, r)',
+                      'crate::conn::sent_marked(new, r)'],
+    'on_reset_candidate': ['crate::rfc_resets::reset_closes(old, new, tail)'],
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],
 }
@@ -519,7 +529,9 @@ def frame_of(op, w):
         doms.setdefault(d if d is not None else f, []).append(f)
     for d, fs in doms.items():
         if d in ('now',) or fs == [d] and DOMAIN[d] is None:
-            if d not in w:
+            if d == 'now' and op in CLOCKED:
+                cl.append('    &&& old.%s <= new.%s' % (d, d))
+            elif d not in w:
                 cl.append('    &&& new.%s == old.%s' % (d, d))
             continue
         if not any(f in w for f in fs):

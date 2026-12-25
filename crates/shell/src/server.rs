@@ -50,6 +50,8 @@ use crate::flushed::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::cost::mem_shipped;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::settled::{clocked_ok, lemma_clocked};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::requests::{lemma_rested, rested};
@@ -403,6 +405,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
         let (held, slept, Ghost(ask)) = wait_turn(&u, last_now, held, dgrams_next, &mut rx, io);
+        proof {
+            lemma_clocked(v0, run@, units@, slept@);
+        }
         let (now, mut pool, mut more, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, slept, run, units);
         let ghost v2 = u.view();
         proof {
@@ -891,6 +896,7 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
         old(u).wf(),
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
+        flushed(run@, units@, run@.len() - 1),
         old(u).view().stop,
     ensures
         kept(*old(io), *final(io)),
@@ -917,6 +923,10 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
         }),
 {
     let ghost v0 = u.view();
+    proof {
+        u.lemma_wf();
+        lemma_clocked(v0, run@, units@, None);
+    }
     let (now, mut pool, mut more, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(u, last_now, io, Ghost(None), run, units);
     proof {
         lemma_draw_seen(u.view().hist, run2, units2, 0, pool@, more@);
@@ -1763,6 +1773,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
+        clocked_ok(old(u).view(), slept@),
     ensures
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
@@ -1903,6 +1914,7 @@ proof fn lemma_timer_run(
     requires
         now == v.last_now,
         explained(v, run, units),
+        slots_sound(v),
         at_draw(v.hist, run, units, if again { 2int } else { 0 }, p0, m),
         if again {
             p == p0 && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0])
