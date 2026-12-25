@@ -160,10 +160,10 @@ pub proof fn lemma_haul_step(w: Side, h: Haul, p: Pt, e: EEnv, o1: Result<(Mem, 
 }
 
 /// **The copy may cut a pointer in two.**
-pub open spec fn torn_by(w: Side, h: Haul, p: Pt, e: EEnv, mem: Mem, fr: EFr, xs: Seq<EV>) -> bool {
+pub open spec fn torn_by(m: MirCrate, h: Haul, c: Cfg, e: EEnv, mem: Mem, fr: EFr, xs: Seq<EV>) -> bool {
     let ss = h.k.statements@;
-    &&& at_haul(w.m, p.c, h) && stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), ss, (ss.len() - 1) as nat) == Ok::<(Mem, EFr), Er>((mem, fr))
-    &&& opers(w.m, e, h.bd, mem, fr, three(h.cp), 3) == Ok::<Seq<EV>, Er>(xs) && pointed(w.m, h, xs[0].ty)
+    &&& at_haul(m, c, h) && stmts(m, e, h.bd, c.mem, c.stk.last(), ss, (ss.len() - 1) as nat) == Ok::<(Mem, EFr), Er>((mem, fr))
+    &&& opers(m, e, h.bd, mem, fr, three(h.cp), 3) == Ok::<Seq<EV>, Er>(xs) && pointed(m, h, xs[0].ty)
     &&& (ptr_arg(xs[0]), ptr_arg(xs[1]), num_arg(xs[2])) matches (Ok(a), Ok(b), Ok(k)) && (load(false, mem, a, k * h.z, h.al) matches Ok(bs) && torn(bs, a, b))
 }
 
@@ -173,7 +173,7 @@ pub open spec fn torn_at(w: Side, p: Pt) -> bool {
     exists|ch1: Ch, h: Haul, mem: Mem, fr: EFr, xs: Seq<EV>| ch_le(p.ch, ch1) && #[trigger] torn_all(w, h, p, ch1, mem, fr, xs)
 }
 
-pub open spec fn torn_all(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, xs: Seq<EV>) -> bool { forall|e: EEnv| #[trigger] under(w, e, ch1) ==> torn_by(w, h, p, e, mem, fr, xs) }
+pub open spec fn torn_all(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, xs: Seq<EV>) -> bool { forall|e: EEnv| #[trigger] under(w, e, ch1) ==> torn_by(w.m, h, p.c, e, mem, fr, xs) }
 
 // ---- the step from a pair ----
 

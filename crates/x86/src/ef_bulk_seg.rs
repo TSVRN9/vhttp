@@ -341,7 +341,7 @@ proof fn lemma_over(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, 
         },
         Ok(m2) => {
             if load(false, mem, r.0, r.2 * h.z, h.al) matches Ok(bs) && torn(bs, r.0, r.1) {
-                assert forall|e: EEnv| #[trigger] under(w, e, ch) implies torn_by(w, h, p, e, mem, fr, xs) by { lemma_under(w, e, ch1, ch); }
+                assert forall|e: EEnv| #[trigger] under(w, e, ch) implies torn_by(w.m, h, p.c, e, mem, fr, xs) by { lemma_under(w, e, ch1, ch); }
                 assert(torn_all(w, h, p, ch, mem, fr, xs));
                 assert(torn_at(w, p)) by { reveal(torn_at); }
                 lemma_arrive(w, inv, p);

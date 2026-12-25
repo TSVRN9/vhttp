@@ -43,6 +43,17 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 18. **An or-pattern in a spec `match` must not bind the variables of a trigger.** When: `forall|..| #[trigger] f(..)` over `match x { A(u, v) | B(u, v) => .. }` is never instantiated. Move: one arm per variant (`ef_was::is_told`).
     The same with `A(x) || #[trigger] B(x)`: split the cases.
 
+15. **A big recursive exec fn that dispatches: each new arm in a fn of its own.** When: every new arm of a `match` makes the whole dearer. Move: mutually recursive fns, one per arm, `decreases fuel, 2nat` in the dispatcher and
+    `decreases fuel, 1nat` in the arms. Example `tv_term::bin` (crates/x86): two arms more took it from 1.07M to 6.3M; with `bin_cy` and `bin_km` apart it is 3.78M. Seed 0 only.
+16. **A pass that only adds, in front of a proved function.** When: a proved walk or checker needs one more fact, rewrite or case. Move: a fn whose `ensures` is "whoever satisfies the old input satisfies the new one", called before; the proved
+    function stays closed. Examples `ef_same::parted`, `ef_inner::within_x`, `ef_ahead`. The new proof is one lemma of monotony, and the old costs do not move.
+17. **One element in a lemma, not in `assert forall`.** When: `assert forall|j| .. by { big case split }` runs out. Why: every hypothesis of the function is in the context of each case. Move: a lemma about one `j` with only what that needs;
+    the `forall` calls it.
+18. **Say what `old` was in the loop.** An exec loop over `a: &mut Arena` forgets everything that is not in its invariant: `let ghost a0 = *a;` before, and `a0 == *old(a)`, `a.wf()`, `ext(a0, *a)` in it. An `ensures` about `old(a)` fails after the loop
+    otherwise, with a message that points at the `ensures`.
+19. **A cost that depends on what else is verified.** `ef_cut::lemma_mac_next` took 1.25M alone and 11.47M in a batch of 20 modules, same seed. So a number from one module alone is no evidence for the crate: measure at the end in one run of the
+    whole crate, and split what is over the limit there.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

@@ -8,6 +8,8 @@
 # The two `noalias` flags keep rustc from telling LLVM that a `&mut` or a `Box` has no alias: the MIR semantics has no aliasing rule (docs/x86/mir.md §2),
 # so code that rests on one could not be shown to refine it. They add 1% of text. rustc has no such flag for `&T`: `--cfg ct_refs_may_alias` is read by
 # ct-driver, which compiles every crate of the workspace and takes the attribute off there (tools/ct-driver/src/alias.rs).
+# `-unroll-runtime=false`: a loop whose count is not constant keeps one lap of the machine for one lap of MIR. Unrolled, it has a second loop for the rest, and no place in the machine's code
+# corresponds to the head of MIR's. A loop of a constant count may still be unrolled away.
 [unstable]
 build-std = ["core", "alloc"]
 
@@ -20,5 +22,6 @@ rustflags = [
     "-Clink-arg=-nostartfiles", "-Clink-arg=-nostdlib", "-Clink-arg=-static", "-Clink-arg=-no-pie", "-Clink-arg=-Wl,-z,noexecstack",
     "-Clink-arg=-Wl,-z,norelro", "-Clink-arg=-Wl,-T,crates/rt/static.ld", "-Clink-arg=-Wl,--orphan-handling=error",
     "-Zmerge-functions=disabled", "-Zmutable-noalias=no", "-Zbox-noalias=no", "--cfg", "ct_refs_may_alias",
+    "-Cllvm-args=-unroll-runtime=false",
     "-Zalways-encode-mir",
 ]

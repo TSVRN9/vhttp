@@ -292,6 +292,8 @@ fn all_functions() {
     let mut missed = BTreeMap::<usize, String>::new();
     let mut round = 0;
     let mut tries = vec![0; us.len()];
+    // the time that a function has taken, of the walk and of its cuts; past `most` it is given up. A function asked for by name has all there is
+    let (mut spent, most) = (vec![std::time::Duration::ZERO; us.len()], std::time::Duration::from_secs(if std::env::var("ROOT").is_ok() { 600 } else { 20 }));
     // the entries by rustc's convention, and what of the arguments fits all calls seen
     for k in 0..n { if us[k].rec > 0 { unframed(&mut cuts[k]); } }
     let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
@@ -353,12 +355,16 @@ fn all_functions() {
             if dim { for h in hs.iter_mut().chain(&mut lg.pins) { lives.dim(&mut h.st); } }
             if hs.is_empty() { vec![(i, None, lg, took)] } else { hs.into_iter().map(|h| (i, Some(h), log(), took)).collect() }
         });
-        let (mut t2, mut prev) = (std::time::Instant::now(), None);
+        let (mut t2, mut prev, mut on) = (std::time::Instant::now(), None, None::<(At, usize)>);
         for (i, mut hit, mut lg, took) in bads {
             if t2.elapsed().as_secs() >= 1 { eprintln!("slow step: {:?} for {prev:?}", t2.elapsed()); }
+            if let Some((_, f)) = on { spent[f] += t2.elapsed(); }
             (t2, prev) = (std::time::Instant::now(), Some((ss[at[match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.sites[k].f }]].name.clone(), hit.as_ref().map(|h: &x86::ef_walk::Hit| (format!("{:x}", h.m.pc), h.leaf.is_some())))));
             let f = match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.sites[k].f };
+            if on.is_none_or(|o| o.0 != i) { spent[f] += took; }
+            on = Some((i, f));
             if lost[f] { continue; }
+            if spent[f] > most { lost[f] = true; why.entry("takes too long".into()).or_default().push(ss[at[f]].name.clone()); continue; }
             let s = &ss[at[f]];
             if let Some(h) = hit.as_ref().filter(|h| h.leaf.is_some()) {
                 let first = |l: &x86::ef_led::Lc, n: usize| if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) {

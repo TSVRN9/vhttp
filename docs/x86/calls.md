@@ -229,11 +229,18 @@ or because no value is left between the bounds they give (`tv_few`).
 - An entry says between which bounds an argument is at every call (`args::Fits::hi`): LLVM carries the range into an internal function, and drops what it rules out (`grow_one` for elements of no size).
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 
+**The two states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), and one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`).
+From a pair at a cut the runs go on to another, or end, or come to one of these (`ef_led::inv_of`). `ef_tame::theorem_tame` makes a simulation of it under `main_tame`, which speaks of MIR alone: no run of `rt_start`'s
+body comes to such a state. For the depth, `byteq::avl::wf` bounds the height of a tree by 126.
+
 **Open:**
 
 - The functions that are refused, by class: the ledger (`tasks.md`).
-- The first pair, (b) of `ef_known::taken_up`: no activation of MIR lies below the first (`rooted`), and the heap is not set up until `rt::alloc::init` ends, while `ef_led::run_of` asks for `we.heap`.
-- `ef_sim`'s `closed` does not know yet that a run may recurse deeper than the frame of the stack allows (`sunk`): the theorem needs as a hypothesis that no run of MIR does. `byteq::avl::wf` bounds the height by 126.
+- The first pair, (b) of `ef_known::taken_up`: no activation of MIR lies below the first (`rooted`).
+- **The set-up of the heap.** `ef_led::run_of` asks for `we.heap`, and the run begins without. The plan: the relation is `rel_of` of one of two `We`, that differ in `heap`; a function that reaches a routine of the
+  allocator has a mark, and a pair at a cut of one asks for `we.heap`. The two change places at one cut, in `rt_start` after its call of `rt::alloc::init`, where no local of it has a place and the records are no longer seen
+  (`tight` keeps every seen object off them). What makes the records a heap there is `rt_call::makes_heap`, the contract of `init`: a hypothesis on MIR, as `ef_tame::main_tame` is. To show besides: while the heap is
+  not set up, the regions of `mem.maps` are writable, apart, and off the stack and the records.
 - A wide *load* over permissions of single bytes: a permission to read does not exclude address 0, so two side by side may wrap and are not one. Three functions at least (`expand_16`, `hkdf_expand_label_32_w`; `get_le_b` probably).
 - `sends_plain` for the system calls that send, and `twins` at the first relation (all copies of a read-only constant have the same bytes).
 

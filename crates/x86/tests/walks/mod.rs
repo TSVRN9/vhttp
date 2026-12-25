@@ -680,7 +680,7 @@ impl Tr<'_> {
                 if x86::ef_same::same_val(&mut a2, fs, l, w, x86::ef_same::NEST) { let c = x86::tv_mx::simp(&mut a2, fs, w, 16); part.insert(c, (k, t)); }
             }
         }
-        // and all of it: the machine picks the larger of two where MIR has gone one of two ways
+        // and all of it: the machine picks the larger of two where MIR has gone one of two ways. Used once each, for `w` may be made of `t`
         let (mut firm, mut same) = (vec![], BTreeMap::new());
         for &(t, _) in tops.iter().filter(|x| choice(a, x.0)) {
             let mut is = |w: usize| w != t && !choice(a, w) && x86::ef_same::same_val(&mut a2, fs, t, w, x86::ef_same::NEST);
@@ -837,7 +837,7 @@ impl Tr<'_> {
     }
     fn term(&mut self, t: usize) -> usize {
         if let Node::Load(n, x) = self.a.ns[t] { if let Some(&(k, w)) = self.wide.get(&x) { if n < k { self.term(w); } } }
-        if let Some(&w) = self.same.get(&t) { let r = self.term(w); self.to.insert(t, r); return r; }
+        if let Some(w) = self.same.remove(&t) { let r = self.term(w); self.to.insert(t, r); return r; }
         if let Some(r) = self.old(t) { return r; }
         // `p + k` stays one, for what else is known of `p`
         if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y); return intern(&mut self.b, Node::Bin(Op::Add, x, y)); } }

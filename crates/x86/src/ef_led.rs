@@ -24,8 +24,6 @@ use crate::ef_end::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_few::*;
 use crate::ef_go::Went;
-#[cfg(verus_keep_ghost)]
-use crate::ef_haul::torn_at;
 use crate::ef_haul_x::Hc;
 #[cfg(verus_keep_ghost)]
 use crate::ef_go::*;
@@ -113,7 +111,7 @@ pub open spec fn rel_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt|
 
 /// **The relation of the simulation**: a pair at a cut, or one whose MIR side is `ef_act::sunk` or about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), of which nothing is said:
 /// that no run of MIR comes to one is a hypothesis of the simulation.
-pub open spec fn inv_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { |p: Pt| rel_of(t, we, w)(p) || sunk(p.c.stk) || torn_at(w, p) }
+pub open spec fn inv_of(t: Tb, we: We, w: Side) -> spec_fn(Pt) -> bool { crate::ef_tame::or_wild(w, rel_of(t, we, w)) }
 
 /// How the piece began, with what the machine's state then says of its place.
 pub open spec fn hy_of(t: Tb, we: We, f: nat) -> spec_fn(Bk) -> bool { |b: Bk| begun(tab(t), we, f, b) && b.lay.rsp % 16 == 8 }

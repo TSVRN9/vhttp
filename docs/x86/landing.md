@@ -99,7 +99,7 @@ New and self-contained: `crates/{x86,rt,heap,nostd}`, `docs/x86/`, `scripts/{sta
 No source file of a verified crate that the server's branch has changes, but for two items of `ctmir::eval_tab` made `pub`. The rest of the
 difference to `main` came with the server's own branch.
 
-**The switch of the shipped binary**, one commit of its own: `scripts/ct-lib.sh` (`shipped`) builds `-p rt` with `.cargo/static.toml` instead of `-p os`; its flags differ from `shipped.toml`'s (`runtime.md` §1), among them no `noalias`, so the timing gates run on the new code;
+**The switch of the shipped binary**, one commit of its own: `scripts/ct-lib.sh` (`shipped`) builds `-p rt` with `.cargo/static.toml` instead of `-p os`; its flags differ from `shipped.toml`'s (`runtime.md` §1), among them no `noalias` and no unrolling at run time (measure the byte loops of `crypto` and `wire` before the switch), so the timing gates run on the new code;
 `scripts/{interop,ct-binary,verify}.sh` read that file; `crates/os` and `libc` go, and with them E9's exception and its escape-gate lines.
 The duvet exceptions in `crates/os/src/lib.rs` move to `crates/rt/src/sys.rs`, whose socket options are contracts.
 

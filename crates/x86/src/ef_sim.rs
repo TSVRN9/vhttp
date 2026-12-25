@@ -331,7 +331,7 @@ pub open spec fn come(w: Side, p0: Pt, p: Pt, h: How) -> bool {
     &&& forall|e: EEnv| #[trigger] follows(w.fx, e, p.ch, p.c.io) ==> adv(w.m, e, p0.c, h.a) == St::Go(p.c)
 }
 
-proof fn lemma_come_step(w: Side, p0: Pt, p: Pt, p1: Pt, h: How, g: How)
+pub proof fn lemma_come_step(w: Side, p0: Pt, p: Pt, p1: Pt, h: How, g: How)
     requires come(w, p0, p, h), piece(w, p, p1, g),
     ensures come(w, p0, p1, How { a: h.a + g.a, b: h.b + g.b, tr: h.tr + g.tr, cs: h.cs + g.cs }),
 {
@@ -347,6 +347,19 @@ proof fn lemma_come_step(w: Side, p0: Pt, p: Pt, p1: Pt, h: How, g: How)
     }
 }
 
+/// No piece.
+pub proof fn lemma_come_none(w: Side, p0: Pt)
+    requires p0.c.io.len() == 0,
+    ensures come(w, p0, p0, How { a: 0, b: 0, tr: seq![], cs: seq![] }),
+{
+    reveal(come);
+    crate::mem_run::lemma_goes_refl(w.z, p0.s);
+    lemma_leads_goes(w.z, w.z, p0.s, p0.k, p0.s, seq![], 0);
+    lemma_ch_refl(p0.ch);
+    reveal(adv);
+    assert(io_in(p0.c.io) =~= io_of(seq![]));
+}
+
 /// The first `n` pieces are pieces.
 pub open spec fn going(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, n: nat) -> bool { forall|i: nat| i < n ==> has_piece(w, inv, #[trigger] nth(w, inv, p0, i)) }
 
@@ -355,13 +368,8 @@ proof fn lemma_come(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, n: nat) -> (h: Ho
     ensures come(w, p0, nth(w, inv, p0, n), h), h.a >= n, h.b >= n,
     decreases n,
 {
-    reveal(come);
     if n == 0 {
-        crate::mem_run::lemma_goes_refl(w.z, p0.s);
-        lemma_leads_goes(w.z, w.z, p0.s, p0.k, p0.s, seq![], 0);
-        lemma_ch_refl(p0.ch);
-        reveal(adv);
-        assert(io_in(p0.c.io) =~= io_of(seq![]));
+        lemma_come_none(w, p0);
         How { a: 0, b: 0, tr: seq![], cs: seq![] }
     } else {
         let k = (n - 1) as nat;

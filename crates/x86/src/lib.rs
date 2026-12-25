@@ -158,6 +158,7 @@ pub mod ef_room;
 pub mod ef_ret;
 pub mod ef_run;
 pub mod ef_led;
+pub mod ef_tame;
 pub mod ef_led_haul;
 pub mod ef_alike;
 pub mod ef_copy;

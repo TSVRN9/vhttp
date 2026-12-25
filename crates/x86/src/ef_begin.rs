@@ -295,7 +295,7 @@ proof fn lemma_args(m: MirCrate, i: nat, b: Body, recs: nat, mode: u64)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_enter(m: MirCrate, i: nat, b: Body, fx: Fx, e: EEnv, at: spec_fn(nat) -> nat, recs: nat, mode: u64)
+pub proof fn lemma_enter(m: MirCrate, i: nat, b: Body, fx: Fx, e: EEnv, at: spec_fn(nat) -> nat, recs: nat, mode: u64)
     requires takes_two(m, i, b), at_ok(m, b, at), fx_at(m, fx, at), follows(fx, e, ch0(m, b, at), seq![]), recs + 4096 <= BASE,
     ensures ({
         let n = b.locals@.len();
