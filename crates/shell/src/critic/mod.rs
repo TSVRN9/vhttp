@@ -32,6 +32,8 @@ pub mod http;
 pub mod idlimit;
 pub mod keys;
 pub mod lawful;
+#[cfg(verus_keep_ghost)]
+pub mod left;
 pub mod master_rejects;
 pub mod received;
 pub mod master_runs;

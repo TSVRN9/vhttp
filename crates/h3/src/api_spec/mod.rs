@@ -5,6 +5,7 @@ pub mod h3_glue;
 pub mod h3_heads;
 pub mod h3_must;
 pub mod h3_own;
+pub mod h3_silent;
 pub mod h3_refused;
 pub mod h3_spoken;
 pub mod h3_wlen;

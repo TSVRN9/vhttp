@@ -3,6 +3,10 @@
 //! `QuicServerApi`'s step relations (qs_step.rs). Spec only: no exec fn lives here.
 pub mod qs_ensures;
 pub mod qs_acts;
+#[cfg(verus_keep_ghost)]
+pub mod qs_undone;
+#[cfg(verus_keep_ghost)]
+pub mod qs_ate;
 pub mod qs_link;
 pub mod qs_early;
 pub mod qs_gone;

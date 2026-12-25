@@ -54,7 +54,7 @@ proof fn lemma_no_byte(v: SpecQuicServer, l: Level, p: nat)
 }
 
 /// Nothing arrived past what TLS was handed, in the log's packets as in the connection's record.
-proof fn lemma_none_past(v: SpecQuicServer, l: Level)
+pub proof fn lemma_none_past(v: SpecQuicServer, l: Level)
     requires
         !(l is OneRtt),
         link_ok(v),
