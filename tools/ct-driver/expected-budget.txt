@@ -6,6 +6,7 @@ cost-rel byteq::capvec::CapVec::push_slice_b
 cost-rel byteq::queue::ByteQueue::drop_front_b
 cost-rel byteq::queue::ByteQueue::push_slice_b
 cost-rel byteq::queue::ByteQueue::take_front_b
+cost-rel byteq::room::copy_b
 cost-rel h3::conn::feed::answer_frame_b
 cost-rel h3::conn::helpers::frame_wire_c
 cost-rel h3::conn::helpers::new_goaway_c
@@ -502,6 +503,9 @@ none quic::conn::tx_build::<impl quic::conn::Connection>::add_spaces_b Unsupport
 none quic::conn::tx_build::<impl quic::conn::Connection>::build_path_datagram Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::choose_path Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::data_datagram_b Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::pad_built Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::path_packet Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::poll_closing_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_open_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_ready Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_run Unsupported
@@ -510,25 +514,40 @@ none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_body_b U
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_built_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_datagram Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_packet Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::take_path_frames Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::take_responses Unsupported
+none quic::conn::tx_close::<impl quic::conn::Connection>::build_close Unsupported
+none quic::conn::tx_close::<impl quic::conn::Connection>::close_packet Unsupported
+none quic::conn::tx_close::<impl quic::conn::Connection>::close_packets Unsupported
+none quic::conn::tx_close::<impl quic::conn::Connection>::send_close Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_frames_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_others_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::control_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_frame_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_poll_b Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::handshake_done_frame Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::make_packet Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::new_cid_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::others_app_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::others_crypto_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::rec_room Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::retire_cid_frames Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::start_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::stream_frames_b Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::build_space_packet_b Unsupported
+none quic::conn::tx_commit::<impl quic::conn::Connection>::commit_datagram Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::commit_record_b Unsupported
+none quic::conn::tx_commit::<impl quic::conn::Connection>::pad_initial Unsupported
 none quic::conn::tx_commit::rs_record_b Unsupported
 none quic::conn::tx_limited::<impl quic::conn::Connection>::mark_limited_b Unsupported
 none quic::conn::tx_probe::<impl quic::conn::Connection>::frames_b Unsupported
 none quic::conn::tx_probe::<impl quic::conn::Connection>::may_elicit_b Unsupported
+none quic::conn::tx_probe::<impl quic::conn::Connection>::ping_start Unsupported
+none quic::conn::tx_probe::place_ping Unsupported
 none quic::conn::tx_record::<impl quic::conn::Connection>::record_at_b Unsupported
 none quic::conn::tx_record::<impl quic::conn::Connection>::record_built_b Unsupported
+none quic::conn::tx_spec::frame_len Unresolved
+none quic::conn::tx_spec::try_place Unsupported
 none quic::crypto_stream::CryptoStream::free_some_b Unsupported
 none quic::crypto_stream::CryptoStream::on_crypto_c_b Unsupported
 none quic::crypto_stream::CryptoStream::on_fill_b Unsupported
@@ -776,10 +795,14 @@ none quic::streams::poll::<impl quic::streams::Streams>::ctl_credit_b Unsupporte
 none quic::streams::poll::<impl quic::streams::Streams>::ctl_reset_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::ctl_round_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::ctl_stop_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::poll_control Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_ctls_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_ctrl_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::poll_frames Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_frames_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_lap_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::poll_max_data Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::poll_max_streams Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_stream_at_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::recv_op_at_b Unsupported
 none quic::streams::poll::poll_chunk_b Unsupported

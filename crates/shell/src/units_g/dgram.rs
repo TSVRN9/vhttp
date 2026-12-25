@@ -278,6 +278,25 @@ proof fn lemma_delivered(
     assert(m.slots.dom() =~= v.slots.dom());
 }
 
+/// `tail_pre` for a slot whose connection was handed a reset candidate: it issues no ID and keeps the ones it routes.
+proof fn lemma_reset_pre<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, q: SpecQuicServer, tail: Seq<u8>, now: u64, ev: Seq<AppEvent>)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        v.slots.dom().finite(),
+        v.slots.dom().len() <= MAX_CONNS,
+        v.slots.contains_key(c),
+        quictls::api::qs_reset_step(v.slots[c].q, tail, now, q, ev),
+    ensures
+        tail_pre::<S>(v.route, c, q, Seq::empty()),
+{
+    let q0 = v.slots[c].q;
+    let ks = Seq::<Seq<u8>>::empty();
+    S::lemma_routed(q0, q, arbitrary(), tail, arbitrary(), now, arbitrary(), arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(), arbitrary());
+    S::lemma_issues(q0, q, tail, arbitrary(), now, arbitrary(), arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(), arbitrary());
+    assert(ks_fresh(v.route, ks));
+    lemma_pre_slot::<S>(v, c, q, ks);
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// `Units::on_datagram`.
     #[verifier::spinoff_prover]
@@ -1196,6 +1215,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// A reset candidate for existing slot `c` (RFC 9000 §10.3.1): its last 16 bytes to the connection.
+    #[verifier::spinoff_prover]
     fn reset(&mut self, c: usize, d: &[u8], from: Addr, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).inv(),
@@ -1269,14 +1289,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let ghost ks = Seq::<Seq<u8>>::empty();
         proof {
-            assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
-                S::lemma_routed(q0, g.q.view(), arbitrary(), tail@, arbitrary(), now, arbitrary(), arbitrary(), ev@,
-                    arbitrary(), arbitrary(), arbitrary(), arbitrary());
-                S::lemma_issues(q0, g.q.view(), tail@, arbitrary(), now, arbitrary(), arbitrary(), ev@, arbitrary(),
-                    arbitrary(), arbitrary(), arbitrary());
-                assert(ks_fresh(v0.route, ks));
-                lemma_pre_slot::<S>(v0, cc, g.q.view(), ks);
-            }
+            lemma_reset_pre::<S>(v0, cc, g.q.view(), tail@, now, ev@);
         }
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
