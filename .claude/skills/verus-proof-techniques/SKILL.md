@@ -431,3 +431,13 @@ return may leave a copy. Cut where the secret stays with one owner. A lone `hide
   taking it out of a group, run `quick.sh CRATE` whole; better, call it by name where it is needed and keep it out of the group.
 - **A cut that shows on seed 0 can raise the dearest seed.** `QuicServerG::accept` without one `hide`: 65.6% to 59.1% in dev.sh, and 7.03M to 7.15M over the seeds. A split (`open_first`) took it off the list. For a fn
   near 7M judge only by `rlimit-seeds.sh`. When the part split off makes keys, let the caller own the slots and pass `&mut`: a key returned by value is one more copy nobody wipes.
+
+## From cl-r8
+- **Out of rlimit at a call: first ask whether each premise is there.** `H3ServerG::cancel` went from 3.0M to over 12M with a lemma call that asked for a fact true only with an exemption (`h3s_tx_all` at `None`) and
+  one nobody had yet (`conn_peer_inv` at the entry). dev.sh prints ✘ beside the premise that fails; when it prints none, assert the premises one by one. A lemma that asks for a whole step relation where it reads one
+  clause (`conn_reset_queued`) makes the caller prove the rest: 35% of the cap after.
+- **Hides again, the plain case.** Glue lemmas of three calls over `server_ok_run` (`shell::waited_lives::lemma_rests_then`, `lemma_life_rests`) ran out at 150% with two to six `hide`s, even for an assert of what stood in the
+  `requires`; `hide(server_ok_run)` alone, and a small opaque predicate with a lemma that opens it: 5% (dev, seed 0). Splitting and more hides had not moved them.
+- **A new conjunct of a `wf` or `inv`: look first at the states between two steps.** One held at every exit and broke between `discard_b` and `complete`; `settled()` names such a state. Check the whole crate before the push:
+  dev.sh takes the other fns' contracts as met. Then the `sat_*` witnesses, which need the conjunct of the empty state.
+- **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
