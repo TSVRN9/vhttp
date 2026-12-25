@@ -261,6 +261,7 @@ proof fn lemma_due_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         debt(h, cfg, l, a, until, Duty::Reset(id)),
 {
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
@@ -271,6 +272,7 @@ proof fn lemma_due_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     ensures
         debt(h, cfg, l, a, until, Duty::Stop(id)),
 {
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
@@ -281,6 +283,7 @@ proof fn lemma_due_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
     ensures
         debt(h, cfg, l, a, until, Duty::NewId(n)),
 {
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
@@ -291,6 +294,7 @@ proof fn lemma_due_echo(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     ensures
         debt(h, cfg, l, a, until, Duty::Echo(n, x)),
 {
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
