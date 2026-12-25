@@ -38,4 +38,4 @@
 ## To look at
 
 - Not confirmed: `in_order_at`, which `full_record` asks for in `passed_over`, has no packet in front opened after the drop. The second pass over the datagram that completed the handshake opens a 1-RTT packet that may stand
-  in front of one the first pass dropped. If a full record can meet that, the clause refuses a lawful drop. Next: phase-cl-recv, with the second pass.
+  in front of one the first pass dropped. If a full record can meet that, the clause refuses a lawful drop. Settled: it cannot, a 1-RTT packet is the last of its datagram (row mm-second-pass, `shell::second_pass`).

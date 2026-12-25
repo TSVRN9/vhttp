@@ -220,6 +220,9 @@ pub mod heard_out;
 pub mod first_out;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod second_pass;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod tokens_here;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
