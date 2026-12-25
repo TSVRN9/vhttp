@@ -9,3 +9,5 @@
   be too small. `left_by` does not count a path that the connection stayed on as left.
 - **Catch**: the act carries its ground, so a server that stays behind for no reason is refused. That our runs write the act is row mm-path-act.
 - **Evidence**: `critic/lawful.rs`: `lemma_moves_without_id_rejects`, `lemma_moves_to_small_rejects` (the histories, accepted now), `lemma_stays_behind_rejects`, `lemma_path_unasked_rejects` (the breach, refused).
+- **Narrowed at the landing**: the first form let the connection go to any address validated once, though its own path was in use, and took a challenge that found nobody on a path the client had left for proof that the path is too small. Now it goes
+  elsewhere only if its own path is `unusable` too, and a path that carried 1200 bytes before (`carried_full`) is none too small. Refused: `lemma_goes_astray_rejects`, `lemma_left_is_small_rejects`.
