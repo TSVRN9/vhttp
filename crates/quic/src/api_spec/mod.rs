@@ -41,6 +41,8 @@ pub mod acks;
 pub mod owed;
 /// Proof only: why a packet number is refused, by the logs (RFC 9000 §12.3).
 pub mod refusals;
+#[cfg(verus_keep_ghost)]
+pub mod turn_why;
 /// Round-robin vocabulary (ruling H34F6-R1).
 pub mod h3s_rr;
 pub mod h3s_view;

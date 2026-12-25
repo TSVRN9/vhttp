@@ -380,6 +380,27 @@ pub proof fn lemma_given_active(v: SpecConn, s: u64, c: Seq<u8>)
     l.lemma_held(s);
 }
 
+/// The entry in use that has the ID is that number's.
+pub proof fn lemma_given_number(v: SpecConn, s: u64, c: Seq<u8>, e: crate::cid::LocalEntry)
+    requires
+        conn_tied(v),
+        v.v_phase_spec() is Open,
+        id_given(v, s, c),
+        v.cids.local_cids.active_spec().contains(e),
+        e.1@ == c,
+    ensures
+        e.0 == s,
+{
+    reveal(q_tied);
+    reveal(local_tied);
+    let l = v.cids.local_cids;
+    l.lemma_wf();
+    if ids_of(log_frames(v.out_log)).contains((s, c)) {
+        l.lemma_sent_issued(s, c);
+    }
+    l.lemma_active_number(e, s);
+}
+
 /// What it refuses: such an ID out of use.
 pub proof fn lemma_given_dropped_rejects(v: SpecConn, s: u64, c: Seq<u8>)
     requires

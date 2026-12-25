@@ -684,6 +684,22 @@ impl LocalCids {
         assert(self.active_spec()[i].1@ == self.issued()[s as int]);
     }
 
+    /// An active entry with the CID of number `s` is that number's: no CID was issued twice.
+    pub proof fn lemma_active_number(&self, e: LocalEntry, s: u64)
+        requires
+            self.wf(),
+            self.active_spec().contains(e),
+            s < self.issued().len(),
+            e.1@ == self.issued()[s as int],
+        ensures
+            e.0 == s,
+    {
+        let i = choose|i: int| 0 <= i < self.active@.len() && self.active@[i] == e;
+        let n = self.active@[i].0;
+        assert(self.ever@[n as int] == (e.1, e.2));
+        assert(self.ever@[s as int].0@ == e.1@);
+    }
+
     /// An active entry holds the CID issued under its sequence number.
     pub proof fn lemma_active_drawn(&self)
         requires
