@@ -105,6 +105,8 @@ pub mod left;
 #[cfg(verus_keep_ghost)]
 pub mod whys;
 #[cfg(verus_keep_ghost)]
+pub mod reason_ids;
+#[cfg(verus_keep_ghost)]
 pub mod over;
 pub mod lifted;
 pub mod named;
