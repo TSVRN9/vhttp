@@ -28,13 +28,7 @@ Clauses C1, C3, C4, A1, A3, E2 of `master::accounts`, and `h3_seen` of the acts.
 
 ## Left, exactly
 
-- **Nothing left out (E2).** The clauses above say that each act is right. That none is missing is `asleep_ok`'s, by `Duty`: `Reply` (a request that is here is answered), `Read` and `Fin` (what came is read),
-  `Tls` (what came is given to TLS), `Crypto` (what TLS said is sent). An `Opened` act with CRYPTO bytes and no `Tls` act after it is refused by `accounts`, not yet by `accounts_proved`.
-  What there is: `conns_told` leaves out no call the connection logged; `v_tls_going` and `v_tls_fed` (quictls, `lemma_wf`) say of an open connection that what arrived in order was given;
-  `fair::sleep_ok` gives `requests::at_rest` (`none_owed(q)`, or `!work_due`) before the server waits.
-  What is needed: `asleep_ok` is of the acts up to a wait, so a run lemma that gives `sleep_ok` at each wait as facts of the view there (`known`, owed.rs, ties a view to its life); then, for `Reply`: `owed_reply` of the acts is Some
-  exactly if `none_owed` counts the stream (`lemma_seen_run` has the state), the cases the duty excepts (`stream_stopped`, `turned_away`, `over_their_limit`) as h3's own, and `clogged` of the acts against the glue's
-  bound on what waits to be sent.
+- **Nothing left out (E2).** Proved at every wait of a connection that is open (`waited_lives::lives_rest`): docs/areas/cl-r8.md, which also says what is left (row `cl-fed-duties`).
 
 - **The closing step.** Done, but for `Reply`: `closing_read.rs` and `exact::said_acts` give the step its `Read` acts (docs/areas/cl-closes.md). What was missing: `h3s_read` is said of open connections: the step that closes takes the streams, so what HTTP/3 read in that very
   step has no `Read` act, and a response written in it no `Reply` act, though it is in `l.out`. D1 and D2 judge a close by what was read
