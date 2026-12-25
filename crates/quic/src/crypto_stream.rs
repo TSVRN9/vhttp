@@ -1626,6 +1626,7 @@ impl CryptoStream {
             old(self).td_nodes() > 0 ==> old(self).held_spec() == 0,
             old(bud).n() >= crate::avl::c_join2() * 127 + 1,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).base_spec() == old(self).end_spec(),
             final(self).buf_len_spec() == 0,
@@ -1987,6 +1988,7 @@ impl CryptoStream {
             old(self).wf(),
             old(bud).n() >= B_PUMP,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             old(self).td_nodes() > 0 ==> final(self).td_nodes() < old(self).td_nodes(),
             final(self).td_nodes() <= old(self).td_nodes(),
