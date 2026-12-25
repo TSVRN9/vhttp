@@ -303,6 +303,7 @@ proof fn lemma_opens_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let (s, w) = (run[k], led_of(run, units, k).0);
     crate::h3_run::lemma_h3_upto(h, cfg, run, units, k);
     lemma_led_heard(h, cfg, run, units, k);
+    crate::why_run::lemma_led_known(h, cfg, run, units, k);
     assert(slots_held(s)) by { reveal(requests_ok) }
     assert forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Open implies quiet(
         s.slots[c].q.log, w.ls[w.who[c]].acts) by {
@@ -360,6 +361,26 @@ proof fn lemma_lives_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     reveal(lives_out);
 }
 
+/// Which life that is.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_slot(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    requires
+        u is Transmit,
+        old.slots.contains_key(u->Transmit_slot),
+        r.0.who.dom() == old.slots.dom(),
+    ensures
+        ({
+            let (w2, c) = (led_next(old, u, new, p, r).0, u->Transmit_slot);
+            &&& w2.who.contains_key(c) && w2.who[c] == r.0.who[c]
+            &&& forall|j: int| 0 <= j < w2.ls.len() && j != r.0.who[c] ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts
+        }),
+{
+    reveal(led_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
+    assert(old.slots.dom().contains(u->Transmit_slot));
+}
+
 /// The life of the slot a transmit served; the others stay.
 #[verifier::spinoff_prover]
 proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led) -> (i: int)
@@ -387,13 +408,7 @@ proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     lemma_slot_credit(old, c, u->Transmit_now, new);
     crate::lifted::lemma_sent_step(old, u, new, p, r);
     let i = r.0.who[c];
-    assert(w2.who.contains_key(c) && w2.who[c] == i && forall|j: int| 0 <= j < w2.ls.len() && j != i ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts) by {
-        reveal(led_next);
-        crate::h3_told::lemma_moved(old, u, new, r.0);
-        reveal(moved_next);
-        assert(old.slots.dom().contains(c));
-        assert(r.0.who.dom().contains(c));
-    }
+    lemma_transmit_slot(old, u, new, p, r);
     let q = new.slots[c].q;
     let m = w2.ls[i];
     assert(slot_told(new.hist, cfg, m, q)) by {

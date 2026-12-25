@@ -301,6 +301,10 @@ pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         (true, c)
     } else if uni_ends(h, l, a) {
         (true, lemma_uni_broken(h, cfg, l, a))
+    } else if critical_ends(h, a) {
+        crate::critic::cut::lemma_ends_closed(h, a);
+        lemma_closed_broken(h, cfg, l, a);
+        (true, h3::codes::H3_CLOSED_CRITICAL_STREAM)
     } else {
         lemma_end_broken(h, cfg, l, a)
     }
@@ -318,6 +322,14 @@ proof fn lemma_app_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: 
     if c == h3::codes::H3_CLOSED_CRITICAL_STREAM && critical_ends(h, a) {
         crate::critic::cut::lemma_ends_closed(h, a);
     }
+}
+
+proof fn lemma_closed_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        critical_closed(h, a, h3::codes::H3_CLOSED_CRITICAL_STREAM),
+    ensures
+        broken(h, cfg, l, a, true, h3::codes::H3_CLOSED_CRITICAL_STREAM),
+{
 }
 
 /// A unidirectional stream in error.
@@ -339,6 +351,7 @@ proof fn lemma_end_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
     requires
         must_end(h, cfg, l, a),
         !uni_ends(h, l, a),
+        !critical_ends(h, a),
     ensures
         broken(h, cfg, l, a, r.0, r.1),
 {

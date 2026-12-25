@@ -137,6 +137,7 @@ proof fn lemma_end_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq
         a.len() > 0 ==> first_scid(a) == scid_of(y),
         must_end(h, cfg, l, a),
         !uni_ends(h, l, a),
+        !critical_ends(h, a),
         forall|n: int| !#[trigger] act_ends(h, cfg, a, n),
         forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR),
         a.len() > 0,

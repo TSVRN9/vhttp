@@ -382,6 +382,8 @@ pub proof fn lemma_stop_without_goaway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         l.out.contains_key(3) ==> l.out[3].len() <= h3::conn::spec_control::ctrl_preamble().len(),
         hs_complete(h, cfg, l, a),
         !broken(h, cfg, l, a, true, h3::codes::H3_NO_ERROR),
+        // and a client may still open request streams
+        !last_used(a),
     ensures
         !close_ok(h, cfg, l, a, PacketKind::OneRtt, true, h3::codes::H3_NO_ERROR),
 {

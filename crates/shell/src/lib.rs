@@ -139,6 +139,8 @@ pub mod closed_h3;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod quiet_h3;
+#[cfg(verus_keep_ghost)]
+pub mod uncut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod closing_frame;

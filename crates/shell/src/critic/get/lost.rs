@@ -231,6 +231,23 @@ proof fn lemma_quiet_heeded(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_quiet_critical(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        quieted(a, b),
+        critical_ends(h, a),
+    ensures
+        critical_ends(h, b),
+{
+    lemma_quiet_wire(h, cfg, l, a, b);
+    lemma_quiet_counts(h, a, b);
+    if exists|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id))) {
+        let id = choose|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)));
+        assert(h3_read(a, id) == h3_read(b, id));
+        assert(cut_short(frames_in(h, b), id));
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_quiet_h3_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires
         quieted(a, b),
@@ -245,15 +262,7 @@ proof fn lemma_quiet_h3_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         assert(h3_read(a, id) == h3_read(b, id));
     }
     if c == h3::codes::H3_CLOSED_CRITICAL_STREAM && critical_ends(h, a) {
-        assert(critical_ends(h, b)) by {
-            assert(frames_in(h, a) == frames_in(h, b));
-            assert(frames_out(h, a) == frames_out(h, b));
-            if exists|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id))) {
-                let id = choose|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)));
-                assert(read_bytes(h, a, id) == read_bytes(h, b, id));
-                assert(cut_short(frames_in(h, b), id));
-            }
-        }
+        lemma_quiet_critical(h, cfg, l, a, b);
     } else {
         assert(h3_seen(h, l, a).req =~= h3_seen(h, l, b).req);
         assert(h3_seen(h, l, a).uni =~= h3_seen(h, l, b).uni);
@@ -322,7 +331,6 @@ proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         must_end(h, cfg, l, b),
 {
-    hide(uni_ends);
     lemma_quieted_acts(a, b);
     lemma_quiet_wire(h, cfg, l, a, b);
     lemma_quiet_counts(h, a, b);
@@ -332,6 +340,9 @@ proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
     if uni_ends(h, l, a) {
         lemma_quiet_uni_ends(h, cfg, l, a, b);
+    }
+    if critical_ends(h, a) {
+        lemma_quiet_critical(h, cfg, l, a, b);
     }
 }
 

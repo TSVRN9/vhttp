@@ -423,6 +423,11 @@ proof fn lemma_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, 
         let (id, c) = choose|id: u64, c: u64| id % 4 == 2 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c);
         assert(h3_read(a, id) == h3_read(b, id));
         assert(rfc_h3_close(h3_seen(h, m, b), id, h3_read(b, id).1, c));
+    } else if critical_ends(h, a) {
+        assert forall|id: u64| #[trigger] read_bytes(h, a, id) == read_bytes(h, b, id) by {
+            assert(h3_read(a, id) == h3_read(b, id));
+        }
+        assert(critical_ends(h, b));
     }
 }
 
