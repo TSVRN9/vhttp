@@ -174,7 +174,8 @@ pub open spec fn clamped(now: u64, clock: u64) -> u64 {
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
 //# All probe packets sent on a PTO MUST be ack-eliciting.
 /// `r` sent: above every number in flight, no earlier than the last, in its path's current epoch. A packet in flight is
-/// ack-eliciting here (no packet of only PADDING is ever built), a probe among them.
+/// ack-eliciting here (no packet of only PADDING is ever built), a probe among them. While a PTO owes a probe of the space, `r` is
+/// that probe, unless it only validates a path.
 pub open spec fn sent_step(a: LdState, b: LdState, k: PacketKind, r: SpecRecord, probe: bool) -> bool {
     let i = sp(k);
     &&& r.pn + 1 == a.next[i]
@@ -186,6 +187,8 @@ pub open spec fn sent_step(a: LdState, b: LdState, k: PacketKind, r: SpecRecord,
     &&& r.acked_before == a.mark[i]
     &&& r.ack_eliciting
     &&& may_send(a.v, k, r, probe)
+    &&& !probe ==> r.path_datagram || a.v.probes_owed[i] == 0
+    &&& probe ==> !r.path_datagram
     &&& rec_step_sent(a.v, b.v, k, r.pn, r.time, r.path, r.size, true, probe)
     &&& b == (LdState { v: b.v, fl: a.fl.update(i, a.fl[i].push(r)), mark: a.mark.update(i, false), clock: r.time, ..a })
 }
@@ -559,9 +562,14 @@ pub open spec fn send_act(act: LdAct, mad: u64) -> bool {
     act is Number || act is Sent || act is Evicted || (act matches LdAct::Pump { mad: m, .. } && m == mad)
 }
 
-/// Those of them that are no pump's.
+/// Those of the packets themselves.
 pub open spec fn dry_act(act: LdAct) -> bool {
-    act is Number || act is Sent || act is Evicted
+    act is Number || act is Sent
+}
+
+/// Those that make room for a probe.
+pub open spec fn room_act(act: LdAct, mad: u64) -> bool {
+    act is Evicted || (act matches LdAct::Pump { mad: m, .. } && m == mad)
 }
 
 /// Every other call's: it numbers, sends and gives up no packet.
@@ -577,13 +585,28 @@ pub open spec fn ld_sent(o: LdRun, n: LdRun, mad: u64) -> bool {
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act, mad)
 }
 
-/// The run went on from `o` to `n` by a poll's steps, and, if it sent nothing (`none`), last the mark of the window's use (RFC 9002 §7.8).
+/// ... by the steps that make room.
+#[verifier::opaque]
+pub open spec fn ld_room(o: LdRun, n: LdRun, mad: u64) -> bool {
+    &&& n.grew(o)
+    &&& ok_kept(o, n)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> room_act((#[trigger] n.steps[i]).act, mad)
+}
+
+/// From step `i` of `n` on, no packet is given up once one was sent.
+pub open spec fn room_first(n: LdRun, i: int) -> bool {
+    forall|u: int, v: int| i <= u < v < n.steps.len() && (#[trigger] n.steps[u]).act is Sent ==> !((#[trigger] n.steps[v]).act is Evicted)
+}
+
+/// The run went on from `o` to `n` by a poll's steps, room for a probe made first, and, if it sent nothing (`none`), last the mark of the
+/// window's use (RFC 9002 §7.8).
 #[verifier::opaque]
 pub open spec fn ld_polled(o: LdRun, n: LdRun, mad: u64, none: bool) -> bool {
     &&& n.grew(o)
     &&& ok_kept(o, n)
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act, mad) || none && n.steps[i].act is Limited && i
         == n.steps.len() - 1
+    &&& room_first(n, o.steps.len() as int)
 }
 
 /// The mark alone, if anything.
@@ -603,24 +626,47 @@ pub proof fn lemma_marked_refl(o: LdRun)
 }
 
 /// A poll that sent a datagram marks nothing.
-pub proof fn lemma_polled_some(o: LdRun, n: LdRun, mad: u64, none: bool)
+pub proof fn lemma_polled_some(o: LdRun, m: LdRun, n: LdRun, mad: u64, none: bool)
     requires
-        ld_sent(o, n, mad),
+        ld_room(o, m, mad),
+        ld_dry(m, n),
     ensures
         ld_polled(o, n, mad, none),
 {
+    lemma_room_dry(o, m, n, mad);
     reveal(ld_sent);
     reveal(ld_polled);
 }
 
-/// ... and one that did not marks last.
-pub proof fn lemma_polled_none(o: LdRun, m: LdRun, n: LdRun, mad: u64)
+/// Room made, then packets built.
+proof fn lemma_room_dry(o: LdRun, m: LdRun, n: LdRun, mad: u64)
     requires
-        ld_sent(o, m, mad),
+        ld_room(o, m, mad),
+        ld_dry(m, n),
+    ensures
+        ld_sent(o, n, mad),
+        room_first(n, o.steps.len() as int),
+{
+    reveal(ld_room);
+    reveal(ld_dry);
+    reveal(ld_sent);
+    lemma_grew_trans(o, m, n);
+    reveal(LdRun::grew);
+    assert forall|i: int| o.steps.len() <= i < m.steps.len() implies (#[trigger] n.steps[i]) == m.steps[i] by {
+        assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+    }
+}
+
+/// ... and one that did not marks last.
+pub proof fn lemma_polled_none(o: LdRun, b: LdRun, m: LdRun, n: LdRun, mad: u64)
+    requires
+        ld_room(o, b, mad),
+        ld_dry(b, m),
         ld_marked(m, n),
     ensures
         ld_polled(o, n, mad, true),
 {
+    lemma_room_dry(o, b, m, mad);
     reveal(ld_sent);
     reveal(ld_marked);
     reveal(ld_polled);
@@ -632,9 +678,12 @@ pub proof fn lemma_polled_none(o: LdRun, m: LdRun, n: LdRun, mad: u64)
             assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
         }
     }
+    assert forall|i: int| 0 <= i < m.steps.len() implies (#[trigger] n.steps[i]) == m.steps[i] by {
+        assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+    }
 }
 
-/// `ld_sent` with no pump step among them.
+/// `ld_sent` with no room made among them.
 #[verifier::opaque]
 pub open spec fn ld_dry(o: LdRun, n: LdRun) -> bool {
     &&& n.grew(o)
@@ -656,11 +705,13 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
         ok_kept(o, o.then(act, to)),
     ensures
         forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o, o.then(act, to), mad),
+        forall|mad: u64| room_act(act, mad) ==> #[trigger] ld_room(o, o.then(act, to), mad),
         dry_act(act) ==> ld_dry(o, o.then(act, to)),
         quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
         act is Limited ==> ld_marked(o, o.then(act, to)),
 {
     reveal(ld_sent);
+    reveal(ld_room);
     reveal(ld_marked);
     reveal(ld_dry);
     reveal(ld_quiet);
@@ -674,6 +725,41 @@ pub broadcast proof fn lemma_sent_refl(o: LdRun, mad: u64)
 {
     reveal(ld_sent);
     lemma_grew_refl(o);
+}
+
+pub broadcast proof fn lemma_room_refl(o: LdRun, mad: u64)
+    ensures
+        #[trigger] ld_room(o, o, mad),
+{
+    reveal(ld_room);
+    lemma_grew_refl(o);
+}
+
+pub broadcast proof fn lemma_room_sent(o: LdRun, n: LdRun, mad: u64)
+    requires
+        #[trigger] ld_room(o, n, mad),
+    ensures
+        ld_sent(o, n, mad),
+{
+    reveal(ld_room);
+    reveal(ld_sent);
+}
+
+pub broadcast proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
+    requires
+        #[trigger] ld_room(o, m, mad),
+        #[trigger] ld_room(m, n, mad),
+    ensures
+        ld_room(o, n, mad),
+{
+    reveal(ld_room);
+    reveal(LdRun::grew);
+    lemma_grew_trans(o, m, n);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies room_act((#[trigger] n.steps[i]).act, mad) by {
+        if i < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
 }
 
 pub broadcast proof fn lemma_dry_refl(o: LdRun)
@@ -804,6 +890,9 @@ pub broadcast group group_ld_grew {
     lemma_by_quiet,
     lemma_sent_refl,
     lemma_sent_chain,
+    lemma_room_refl,
+    lemma_room_chain,
+    lemma_room_sent,
     lemma_dry_refl,
     lemma_dry_chain,
     lemma_dry_sent,
@@ -1033,7 +1122,8 @@ pub proof fn lemma_sat_ld()
     lemma_kind_then(m, LdAct::Sent { k, r: sat_rec(), probe: false }, s1);
     lemma_dry_chain(sat_ld0(), m, sat_ld1());
     lemma_dry_sent(sat_ld0(), sat_ld1());
-    lemma_polled_some(sat_ld0(), sat_ld1(), 25_000, false);
+    lemma_room_refl(sat_ld0(), 25_000);
+    lemma_polled_some(sat_ld0(), sat_ld0(), sat_ld1(), 25_000, false);
     let h = PacketKind::Handshake;
     assert(sat_v1().space_gen =~= seq![0u32, 0, 0]);
     assert(sat_d2().space_gen =~= seq![1u32, 1, 0]);

@@ -65,13 +65,12 @@ impl Connection {
         let mad = o.peer_mad_spec();
         let m2 = Connection { now: n.now, polled: Ghost(Seq::empty()), ..m };
         assert(m2.peer_mad_spec() == mad);
-        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), m.rs.ld(), mad));
-        assert(crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld(), mad));
-        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), n.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_room(o.rs.ld(), m.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()));
         if r is None {
-            crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), n.rs.ld(), f.rs.ld(), mad);
+            crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), m.rs.ld(), n.rs.ld(), f.rs.ld(), mad);
         } else {
-            crate::api_spec::ld_run::lemma_polled_some(o.rs.ld(), n.rs.ld(), mad, false);
+            crate::api_spec::ld_run::lemma_polled_some(o.rs.ld(), m.rs.ld(), n.rs.ld(), mad, false);
         }
         assert(o.rs.ld().now_state().clock == o.rs.clock());
         assert(f.now == n.now);

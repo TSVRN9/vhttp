@@ -1678,6 +1678,7 @@ impl RecSpaces {
             r.epoch == o.view().cc[r.path].epoch,
             r.acked_before == o.store(k).mark_next_spec(),
             may_send(o.view(), k, rec_view(r), probe),
+            probe == (!r.path_datagram && o.view().probes_owed[sp(k)] > 0),
             r.ack_eliciting,
             rec_step_sent(o.view(), self.view(), k, r.pn, r.time, r.path, r.size, true, probe),
             self.store(k).ents() == o.store(k).ents().push((r.pn, r)),
@@ -1903,6 +1904,7 @@ impl RecSpaces {
             #[trigger] self.ld_did(o, act),
         ensures
             forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
+            forall|mad: u64| room_act(act, mad) ==> #[trigger] ld_room(o.ld(), self.ld(), mad),
             dry_act(act) ==> ld_dry(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
             act is Limited ==> ld_marked(o.ld(), self.ld()),
@@ -2353,7 +2355,8 @@ impl RecSpaces {
             // The number was given to this packet and no other (RFC 9000 §12.3).
             numbered(old(self).ld().steps, k),
             old(self).view().records_total < MAX_RECORDS,
-            probe ==> old(self).view().probes_owed[sp(k)] > 0,
+            // A probe owed of the space goes first, but for a packet that only validates a path (RFC 9002 §6.2.4).
+            probe == (!p.path_datagram && old(self).view().probes_owed[sp(k)] > 0),
             p.ack_eliciting,
             !probe ==> p.size <= send_room_spec(old(self).view(), p.path),
             old(bud).n() >= c_st_sent() + x_rec(0),
