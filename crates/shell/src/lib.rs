@@ -12,6 +12,12 @@
 #[cfg(verus_keep_ghost)]
 pub mod act_ok;
 pub mod amps;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod placed;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod whole_heard;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;

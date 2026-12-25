@@ -40,7 +40,7 @@ pub open spec fn alike(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>) -> bool {
 
 /// The place in `b` that the first `s` acts of `a` have.
 #[verifier::spinoff_prover]
-proof fn lemma_cut(a: Seq<Act>, b: Seq<Act>, s: int) -> (n: int)
+pub proof fn lemma_cut(a: Seq<Act>, b: Seq<Act>, s: int) -> (n: int)
     requires
         strip(a) == strip(b),
         0 <= s <= a.len(),
@@ -74,7 +74,7 @@ proof fn lemma_cut(a: Seq<Act>, b: Seq<Act>, s: int) -> (n: int)
 }
 
 /// Act `i` of `m`, in `l`: what came before both is alike.
-proof fn lemma_at(l: Life, m: Life, i: int) -> (n: int)
+pub proof fn lemma_at(l: Life, m: Life, i: int) -> (n: int)
     requires
         same_life(l, m),
         0 <= i < m.acts.len(),
@@ -88,7 +88,7 @@ proof fn lemma_at(l: Life, m: Life, i: int) -> (n: int)
     lemma_place(l.acts, m.acts, i)
 }
 
-proof fn lemma_turn(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_turn(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
     ensures
@@ -98,7 +98,7 @@ proof fn lemma_turn(l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
 
 /// The folds that read none of recovery's acts.
 #[verifier::spinoff_prover]
-proof fn lemma_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
     ensures
@@ -224,7 +224,7 @@ proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
 }
 
 /// Act `i` of `a`, in `b`.
-proof fn lemma_act_in(a: Seq<Act>, b: Seq<Act>, i: int) -> (n: int)
+pub proof fn lemma_act_in(a: Seq<Act>, b: Seq<Act>, i: int) -> (n: int)
     requires
         strip(a) == strip(b),
         0 <= i < a.len(),
@@ -444,7 +444,7 @@ proof fn lemma_rest_errors(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 // Which keys were in use
 // =====================================================================================================================
 
-proof fn lemma_strip_gens(a: Seq<Act>, k: PacketKind)
+pub proof fn lemma_strip_gens(a: Seq<Act>, k: PacketKind)
     ensures
         gen_got(a) == gen_got(strip(a)),
         gen_sent(a) == gen_sent(strip(a)),
@@ -521,7 +521,7 @@ proof fn lemma_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b
     }
 }
 
-proof fn lemma_discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
+pub proof fn lemma_discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
     requires
         alike(l, m, a, b),
         discarded(h, cfg, l, a, k),

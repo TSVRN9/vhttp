@@ -1,0 +1,417 @@
+//! Where the acts of a life stand in its whole life (`woven::whole`): `strip` forgets how many acts a packet's datagram was taken up after
+//! (`Opened`'s `seen`), and `woven::moved` says it anew. `fits` keeps that, so what `heard::acts_heard` and `came::all_came` say of the
+//! lives without loss recovery's acts holds of the whole ones too (docs/areas/cl-actok.md).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::blind::lemma_blind_ends;
+#[cfg(verus_keep_ghost)]
+use crate::blind_rest::*;
+use crate::came::*;
+use crate::exact::*;
+use crate::heard::*;
+use crate::lives::*;
+use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::plain::{all_plain, lemma_plain_upto};
+use crate::strip::*;
+use crate::theorem::*;
+use crate::woven::*;
+#[cfg(verus_keep_ghost)]
+use crate::wrote::{leader, lemma_led_step};
+#[cfg(verus_keep_ghost)]
+use quic::conn::space_idx;
+use quic::api_spec::ld_run::LdRun;
+use quic::datagram::{PathId, SpecPlain};
+use quic::payload::PacketKind;
+use quic::route::ConnId;
+
+verus! {
+
+/// Act `i` of `b` is the act of `a` at its place, moved there.
+pub open spec fn fit_at(a: Seq<Act>, b: Seq<Act>, i: int) -> bool {
+    let n = strip(b.take(i)).len();
+    n < a.len() && b[i] == moved(b.take(i), a[n as int])
+}
+
+/// `b` is `a` with loss recovery's acts put in.
+#[verifier::opaque]
+pub open spec fn fits(a: Seq<Act>, b: Seq<Act>) -> bool {
+    &&& plain_acts(a) && strip(a) == strip(b)
+    &&& forall|i: int| 0 <= i < b.len() && !is_rec(#[trigger] b[i]) ==> fit_at(a, b, i)
+}
+
+/// Without recovery's acts, `strip` leaves out none.
+pub proof fn lemma_strip_plain(a: Seq<Act>, n: int)
+    requires
+        plain_acts(a),
+        0 <= n <= a.len(),
+    ensures
+        strip(a).len() == a.len(),
+        strip(a.take(n)) == strip(a).take(n),
+        plain_acts(a.take(n)),
+    decreases a.len(),
+{
+    reveal(plain_acts);
+    if n == a.len() {
+        assert(a.take(n) =~= a);
+    }
+    if a.len() > 0 {
+        let b = a.drop_last();
+        assert(!is_rec(a[a.len() - 1]));
+        assert forall|i: int| 0 <= i < b.len() implies !is_rec(#[trigger] b[i]) by {
+            assert(b[i] == a[i]);
+        }
+        lemma_strip_plain(b, if n < a.len() { n } else { b.len() as int });
+        if n < a.len() {
+            assert(b.take(n) =~= a.take(n));
+            assert(strip(a).take(n) =~= strip(b).take(n));
+        } else {
+            assert(strip(a).take(n) =~= strip(a));
+        }
+    } else {
+        assert(strip(a).take(n) =~= strip(a));
+    }
+}
+
+/// One act more, where it stands.
+#[verifier::spinoff_prover]
+proof fn lemma_fits_put(a: Seq<Act>, b: Seq<Act>, x: Act)
+    requires
+        fits(a, b),
+        !is_rec(x),
+    ensures
+        fits(a.push(x), put(b, x)),
+{
+    reveal(fits);
+    reveal(plain_acts);
+    let (c, d) = (a.push(x), put(b, x));
+    lemma_strip_plain(a, 0);
+    assert(d == b.push(moved(b, x)));
+    assert(d.drop_last() =~= b && c.drop_last() =~= a);
+    assert(blank(moved(b, x)) == blank(x));
+    assert(!is_rec(moved(b, x)));
+    assert(strip(c) == strip(a).push(blank(x)));
+    assert(strip(d) == strip(b).push(blank(x)));
+    assert forall|i: int| 0 <= i < d.len() && !is_rec(#[trigger] d[i]) implies fit_at(c, d, i) by {
+        assert(d.take(i) =~= b.take(i));
+        if i < b.len() {
+            assert(d[i] == b[i]);
+            assert(fit_at(a, b, i));
+        } else {
+            assert(b.take(i) =~= b);
+        }
+    }
+}
+
+/// Recovery's acts behind.
+#[verifier::spinoff_prover]
+proof fn lemma_fits_join(a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>)
+    requires
+        fits(a, b),
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
+    ensures
+        fits(a, join(b, ys)),
+{
+    reveal(fits);
+    let d = join(b, ys);
+    lemma_strip_add(b, ys);
+    assert forall|i: int| 0 <= i < d.len() && !is_rec(#[trigger] d[i]) implies fit_at(a, d, i) by {
+        if i < b.len() {
+            assert(d[i] == b[i]);
+            assert(d.take(i) =~= b.take(i));
+            assert(fit_at(a, b, i));
+        } else {
+            assert(d[i] == ys[i - b.len()]);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_fits_weave(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        fits(a, b),
+        plain_acts(xs),
+        0 <= n <= xs.len(),
+    ensures
+        fits(a + xs.take(n), weave(r, addrs, tx, o, b, xs, n)),
+    decreases n,
+{
+    if n == 0 {
+        lemma_steps_rec(r, addrs, o, stop(r, tx, o, xs, 0));
+        lemma_fits_join(a, b, run_acts(r, addrs, o, stop(r, tx, o, xs, 0)));
+        assert(a + xs.take(0) =~= a);
+    } else {
+        let c = weave(r, addrs, tx, o, b, xs, n - 1);
+        let (i, j) = (stop(r, tx, o, xs, n - 1), stop(r, tx, o, xs, n));
+        assert(!is_rec(xs[n - 1])) by {
+            reveal(plain_acts);
+        }
+        lemma_fits_weave(r, addrs, tx, o, a, b, xs, n - 1);
+        lemma_fits_put(a + xs.take(n - 1), c, xs[n - 1]);
+        assert((a + xs.take(n - 1)).push(xs[n - 1]) =~= a + xs.take(n));
+        lemma_steps_rec(r, addrs, i, j);
+        lemma_fits_join(a + xs.take(n), put(c, xs[n - 1]), run_acts(r, addrs, i, j));
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_fits_all(a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        fits(a, b),
+        plain_acts(xs),
+    ensures
+        fits(a + xs, put_all(b, xs)),
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        assert(a + xs =~= a);
+    } else {
+        let ys = xs.drop_last();
+        assert(plain_acts(ys) && !is_rec(xs.last())) by {
+            reveal(plain_acts);
+            assert forall|i: int| 0 <= i < ys.len() implies !is_rec(#[trigger] ys[i]) by {
+                assert(ys[i] == xs[i]);
+            }
+            assert(!is_rec(xs[xs.len() - 1]));
+        }
+        lemma_fits_all(a, b, ys);
+        lemma_fits_put(a + ys, put_all(b, ys), xs.last());
+        assert((a + ys).push(xs.last()) =~= a + xs);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_fits_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        fits(a, b),
+        plain_acts(xs),
+    ensures
+        fits(a + xs, whole_one(old, u, new, c, b, xs)),
+{
+    let q = new.slots[c].q.h3s.conn;
+    if !(q.v_phase_spec() is Open) {
+        lemma_fits_all(a, b, xs);
+    } else {
+        let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+        let (r, addrs, tx, n) = (q.ld, new.slots[c].addrs, u is Transmit, xs.len() as int);
+        lemma_fits_weave(r, addrs, tx, o, a, b, xs, n);
+        assert(xs.take(n) =~= xs);
+        lemma_steps_rec(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int);
+        lemma_fits_join(a + xs, weave(r, addrs, tx, o, b, xs, n), run_acts(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int));
+    }
+}
+
+/// The whole lives `fs` of the lives `ls`.
+#[verifier::opaque]
+pub open spec fn all_fit(ls: Seq<Life>, fs: Seq<Seq<Act>>) -> bool {
+    ls.len() == fs.len() && forall|j: int| 0 <= j < ls.len() ==> fits(#[trigger] ls[j].acts, fs[j])
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_fits_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+    requires
+        grows(w.ls, w2.ls),
+        all_plain(w2.ls),
+        all_fit(w.ls, fs),
+        0 <= j < w2.ls.len(),
+    ensures
+        fits(w2.ls[j].acts, whole_next(old, u, new, w, w2, fs)[j]),
+{
+    reveal(whole_next);
+    let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
+    let a = if j < w.ls.len() { w.ls[j].acts } else { Seq::empty() };
+    let xs = w2.ls[j].acts.skip(n);
+    assert(w2.ls[j].acts =~= a + xs) by {
+        if j < w.ls.len() {
+            assert(life_grows(w.ls[j], w2.ls[j]));
+            assert(w2.ls[j].acts.take(n) =~= a);
+        }
+    }
+    assert(fits(a, b)) by {
+        reveal(all_fit);
+        if j >= w.ls.len() {
+            reveal(fits);
+            reveal(plain_acts);
+        } else {
+            assert(fits(w.ls[j].acts, fs[j]));
+        }
+    }
+    assert(plain_acts(xs)) by {
+        reveal(all_plain);
+        assert(plain_acts(w2.ls[j].acts));
+        reveal(plain_acts);
+        assert forall|i: int| 0 <= i < xs.len() implies !is_rec(#[trigger] xs[i]) by {
+            assert(xs[i] == w2.ls[j].acts[n + i]);
+        }
+    }
+    if led(w2, j) {
+        lemma_fits_one(old, u, new, leader(w2, j), a, b, xs);
+    } else {
+        lemma_fits_all(a, b, xs);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_fits_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        all_fit(led_of(run, units, k).0.ls, whole_of(run, units, k)),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k == 0 {
+        reveal(all_fit);
+    } else {
+        lemma_fits_upto(h, cfg, run, units, k - 1);
+        lemma_led_step(h, cfg, run, units, k - 1);
+        lemma_plain_upto(h, cfg, run, units, k);
+        lemma_wholes_upto(h, cfg, run, units, k, k);
+        let (w, w2, fs) = (led_of(run, units, k - 1).0, led_of(run, units, k).0, whole_of(run, units, k - 1));
+        assert forall|j: int| 0 <= j < w2.ls.len() implies fits(#[trigger] w2.ls[j].acts, whole_of(run, units, k)[j]) by {
+            lemma_fits_next(run[k - 1], units[k - 1], run[k], w, w2, fs, j);
+        }
+        assert(whole_of(run, units, k).len() == w2.ls.len()) by {
+            reveal(wholes);
+        }
+        reveal(all_fit);
+    }
+}
+
+/// Each whole life is its life with recovery's acts put in.
+#[verifier::spinoff_prover]
+pub proof fn lemma_whole_fits(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        fits(ls[j].acts, whole(run, units, ls)[j].acts),
+{
+    hide(server_ok_run);
+    lemma_fits_upto(h, cfg, run, units, units.len() as int);
+    reveal(all_fit);
+    reveal(lives_are);
+}
+
+// =====================================================================================================================
+// What was seen
+// =====================================================================================================================
+
+/// `upto(b, s)`: what is before it is, stripped, the first `s` acts.
+#[verifier::spinoff_prover]
+proof fn lemma_seen_place(b: Seq<Act>, s: nat)
+    requires
+        s <= strip(b).len(),
+    ensures
+        upto(b, s) <= b.len(),
+        strip(b.take(upto(b, s) as int)) == strip(b).take(s as int),
+    decreases b.len(),
+{
+    if b.len() == 0 || strip(b).len() <= s {
+        assert(b.take(b.len() as int) =~= b);
+        assert(strip(b).take(s as int) =~= strip(b));
+    } else {
+        let c = b.drop_last();
+        lemma_seen_place(c, s);
+        assert(c.take(upto(c, s) as int) =~= b.take(upto(c, s) as int));
+        assert(strip(b).take(s as int) =~= strip(c).take(s as int));
+    }
+}
+
+/// Act `i` of `m`, in `l`: its place, and that of what it had seen, `s` acts there and `t` here.
+#[verifier::opaque]
+pub open spec fn seen_as(l: Life, m: Life, n: int, i: int, s: nat, t: nat) -> bool {
+    &&& alike(l, m, l.acts.take(n), m.acts.take(i))
+    &&& s <= n ==> t <= i && alike(l, m, l.acts.take(s as int), m.acts.take(t as int))
+}
+
+pub open spec fn seen_of(x: Act) -> nat {
+    match x {
+        Act::Opened { seen, .. } | Act::Refused { seen, .. } => seen,
+        _ => 0,
+    }
+}
+
+proof fn lemma_starts_take(a: Seq<Act>, n: int)
+    requires
+        starts(a),
+        0 <= n <= a.len(),
+    ensures
+        starts(a.take(n)),
+{
+    if n > 0 {
+        assert(a.take(n)[0] == a[0]);
+    }
+}
+
+/// Act `i` of the whole life.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fit_place(l: Life, m: Life, i: int) -> (n: int)
+    requires
+        same_life(l, m),
+        fits(l.acts, m.acts),
+        0 <= i < m.acts.len(),
+        !is_rec(m.acts[i]),
+    ensures
+        0 <= n < l.acts.len(),
+        n == strip(m.acts.take(i)).len(),
+        m.acts[i] == moved(m.acts.take(i), l.acts[n]),
+        alike(l, m, l.acts.take(n), m.acts.take(i)),
+        seen_as(l, m, n, i, seen_of(l.acts[n]), seen_of(m.acts[i])),
+{
+    reveal(seen_as);
+    let (a, b) = (l.acts, m.acts);
+    let n = strip(b.take(i)).len() as int;
+    let s = seen_of(a[n]);
+    assert(m == (Life { acts: m.acts, ..l }) && starts(a) && starts(b)) by {
+        reveal(same_life);
+    }
+    assert(fit_at(a, b, i) && plain_acts(a) && strip(a) == strip(b)) by {
+        reveal(fits);
+        assert(!is_rec(b[i]));
+    }
+    lemma_strip_take_is(b, i);
+    lemma_strip_plain(a, n);
+    lemma_starts_take(a, n);
+    lemma_starts_take(b, i);
+    if !(a[n] is Opened || a[n] is Refused) {
+        assert(s == 0 && m.acts[i] == a[n]);
+        assert(b.take(0) =~= Seq::<Act>::empty() && a.take(0) =~= Seq::<Act>::empty());
+    } else if s <= n {
+        let t = upto(b.take(i), s);
+        lemma_seen_place(b.take(i), s);
+        lemma_strip_plain(a, s as int);
+        lemma_starts_take(a, s as int);
+        lemma_starts_take(b, t as int);
+        assert(b.take(i).take(t as int) =~= b.take(t as int));
+        assert(strip(b).take(n).take(s as int) =~= strip(b).take(s as int));
+    }
+    n
+}
+
+/// What is stripped of a beginning begins what is stripped of the whole.
+proof fn lemma_strip_take_is(b: Seq<Act>, i: int)
+    requires
+        0 <= i <= b.len(),
+    ensures
+        strip(b.take(i)).len() <= strip(b).len(),
+        strip(b.take(i)) == strip(b).take(strip(b.take(i)).len() as int),
+    decreases b.len(),
+{
+    if i == b.len() {
+        assert(b.take(i) =~= b);
+        assert(strip(b).take(strip(b).len() as int) =~= strip(b));
+    } else {
+        let c = b.drop_last();
+        lemma_strip_take_is(c, i);
+        assert(c.take(i) =~= b.take(i));
+        let k = strip(b.take(i)).len() as int;
+        assert(strip(b).take(k) =~= strip(c).take(k));
+    }
+}
+
+} // verus!
