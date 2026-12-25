@@ -347,8 +347,11 @@ proof fn lemma_burst_of(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
         reveal(fired_right);
         if !unfired(q.h3s.conn.ld, n) {
             let e = choose|e: LdEnv| #[trigger] timed_by(p, q, e);
-            if q.h3s.conn.ld == p.h3s.conn.ld {
-                lemma_unfired_none(q.h3s.conn.ld, n);
+            assert(quic::api_spec::ld_out::ran_out(q.h3s.conn.ld, n)) by {
+                reveal(unfired);
+                reveal(quic::api_spec::ld_out::ran_out);
+                let v = choose|v: int| n <= v < q.h3s.conn.ld.steps.len() && (#[trigger] q.h3s.conn.ld.steps[v]).act is Pto;
+                assert(quic::api_spec::ld_out::runs_out(q.h3s.conn.ld.steps[v].act));
             }
         }
     }
