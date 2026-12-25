@@ -13,6 +13,8 @@ use crate::recv_stream::SpecStreamEvent;
 use crate::streams::Streams;
 use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use h3::api_spec::h3_req_ends::{lemma_empty_fine, lemma_fed_fine, lemma_settled_on, req_bad, req_settled};
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::conn::{conn_peer_inv, conn_poll_step, conn_release_step, streams_fresh};
 #[cfg(verus_keep_ghost)]
 use crate::h3s_g1::*;
@@ -57,11 +59,26 @@ pub open spec fn rx_unread(f: Seq<SpecStreamEvent>) -> bool {
     data_of(f).len() == 0 && !(rx_over(f) && f.last() is Data)
 }
 
+/// The bytes of the events `f` are read to the stream's end.
+pub open spec fn rx_fin(f: Seq<SpecStreamEvent>) -> bool {
+    rx_over(f) && f.last() is Data
+}
+
+/// h3, open, let no connection error in the bytes of request stream `x` pass: they are none (RFC 9114 §4.1), and h3 lets go of the stream
+/// only where it ends or its bytes settle what it is (`req_settled`). A stream it rejects, after our GOAWAY, it does not judge.
+pub open spec fn rx_judged(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
+    v_rejected_id(h, x) || {
+        &&& !req_bad(data_of(f), rx_fin(f))
+        &&& h.v_req_known(x) && !h.v_req_receiving(x) ==> rx_over(f) || req_settled(data_of(f))
+    }
+}
+
 /// h3 on stream `x`, fed the events `f`.
 /// - A request stream it reads: exactly their bytes. One it handed to the application, or stopped reading: a prefix of
 ///   them. Its FIN is seen only if they end the stream.
 /// - A stream it does not track: nothing was fed, or the stream ended (or it is rejected, after our GOAWAY).
 /// - The last request it accepted: it read something of it.
+/// - Its bytes are no connection error (`rx_judged`).
 /// - A peer uni stream it tracks: exactly their bytes, and they do not end it.
 pub open spec fn rx_h3(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
     &&& x % 4 == 0 ==> {
@@ -70,6 +87,7 @@ pub open spec fn rx_h3(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
         &&& h.v_req_known(x) && h.v_req_state(x)->0.fin_seen ==> rx_over(f)
         &&& !h.v_req_known(x) && f.len() > 0 ==> rx_over(f) || v_rejected_id(h, x)
         &&& rx_unread(f) ==> h.v_highest_accepted() != Some(x)
+        &&& rx_judged(h, f, x)
     }
     &&& x % 4 == 2 ==> {
         &&& h.v_uni_known(x) ==> h.v_uni_hist(x).0 == data_of(f) && !rx_over(f)
@@ -253,6 +271,8 @@ pub proof fn lemma_rx_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
                         assert(rx_left(c1, b, x) == s1.rx_spec(x).events.len());
                         assert(rx_fed(c1, s1, b, x).len() == 0);
                         assert(!h3s_tracks(h, x));
+                        lemma_empty_fine(false);
+                        assert(data_of(rx_fed(c1, s1, b, x)) =~= Seq::<u8>::empty());
                     }
                 },
             }
@@ -544,6 +564,38 @@ proof fn lemma_rx_feed(c: SpecConn, h0: SpecH3, h1: SpecH3, s: Streams, bt: Seq<
     }
 }
 
+/// What `on_stream_data` judged of request stream `id`, fed the events `f0` before and `f1` with it.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_data(h0: SpecH3, h1: SpecH3, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
+    requires
+        !h0.v_closed() && !h1.v_closed(),
+        id % 4 == 0,
+        rx_h3(h0, f0, id),
+        !rx_over(f0),
+        h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
+        data_of(f1) == data_of(f0) + data,
+        rx_fin(f1) == fin,
+        fin ==> rx_over(f1),
+        f0.len() == 0 ==> data_of(f0) == Seq::<u8>::empty(),
+    ensures
+        rx_judged(h1, f1, id),
+{
+    let o = h3::conn::added(Seq::<Output>::empty(), o1);
+    let b = data_of(f0);
+    if !v_rejected_id(h0, id) {
+        if h0.v_req_known(id) && !h0.v_req_receiving(id) {
+            lemma_settled_on(b, data, fin);
+        } else {
+            if !h0.v_req_known(id) {
+                assert(b + data =~= data);
+            }
+            assert(v_req_fed(h0, h1, id, data, fin, o));
+            assert(h1.v_req_hist(id).0 =~= b + data);
+            lemma_fed_fine(h0, h1, id, data, fin, o);
+        }
+    }
+}
+
 /// `on_stream_data` on the batch's first event.
 pub proof fn lemma_rx_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
     requires
@@ -577,6 +629,7 @@ pub proof fn lemma_rx_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Strea
                 assert(f0.len() == 0);
                 assert(h1.v_req_hist(id).0 == data_of(f1));
             }
+            lemma_judged_data(h0, h1, f0, f1, id, data, fin, o1);
         }
         if id % 4 == 2 && !h0.v_uni_known(id) {
             assert(f0.len() == 0);
@@ -612,6 +665,7 @@ pub proof fn lemma_rx_reset(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
             assert(h0.v_uni_known(id));
             assert(h3::conn::added(Seq::<Output>::empty(), o1)[0] is CloseConnection);
         }
+        assert(data_of(f1) =~= data_of(rx_fed(c, s, bt, id)));
     }
     lemma_rx_feed(c, h0, h1, s, bt, id);
 }
@@ -629,7 +683,7 @@ pub open spec fn h3s_read(v: SpecH3Server, x: u64) -> (nat, bool) {
     match v.conn.streams.streams {
         Some(s) => {
             let f = rx_fed(v.conn, s, Seq::empty(), x);
-            (data_of(f).len(), rx_over(f) && f.last() is Data)
+            (data_of(f).len(), rx_fin(f))
         },
         None => (0, false),
     }
@@ -686,8 +740,26 @@ pub proof fn lemma_rx_unread(v: SpecH3Server)
             assert(s.rx_spec(x).events.len() == rx_left(v.conn, Seq::empty(), x));
             assert(!h3s_tracks(v.h3, x));
             assert(s.rx_spec(x).events.take(0).len() == 0);
+            lemma_empty_fine(false);
+            assert(data_of(s.rx_spec(x).events.take(0)) =~= Seq::<u8>::empty());
         }
     }
+}
+
+/// What an open h3 read of request stream `x` is no error that ends the connection, unless it rejects the stream (`rx_judged`).
+pub proof fn lemma_req_read(v: SpecH3Server, x: u64)
+    requires
+        h3s_rx_ok(v),
+        !v.h3.v_closed(),
+        v.conn.streams.streams is Some,
+        x % 4 == 0,
+    ensures
+        !v_rejected_id(v.h3, x) ==> !req_bad(data_of(rx_fed(v.conn, v.conn.streams.streams->0, Seq::empty(), x)), h3s_read(v, x).1),
+{
+    reveal(h3s_rx_ok);
+    let s = v.conn.streams.streams->0;
+    assert(h3s_read_on(v, s, x));
+    assert(rx_h3(v.h3, rx_fed(v.conn, s, Seq::empty(), x), x));
 }
 
 /// h3 read something of the last request it accepted.
