@@ -2077,6 +2077,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         new.hs.peer_tp == old.hs.peer_tp,
         !(new.v_phase_spec() is Open) ==> close_carries(old, d),
         new.v_phase_spec() is Open ==> crate::api_spec::acks::conn_acks_told(old, new, Some(d)),
+        new.v_phase_spec() is Open ==> crate::api_spec::acks::frames_retire(sent_frames(d.packets), old.cids.peer_cids),
         new.v_phase_spec() is Open ==> forall|k: PacketKind| #[trigger] crate::conn::acks_told(old.v_recv(k), new.v_recv(k), k, d.packets),
     ensures
         conn_tied(new),
@@ -2109,6 +2110,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         }
         lemma_peer_kept(p.cs, rxq_of(old).cid_limit, frames_of(rx_of(old.rx_log)), old.cids.peer_cids, new.cids.peer_cids);
         unfold::lemma_unfold_v_phase_spec(new);
+        assert(none_evicted(old.cids.peer_cids)) by { reveal(peer_tied); }
         lemma_rets_sent(log_frames(l0), old.cids.peer_cids, sent_frames(d.packets), new.cids.peer_cids);
         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
         lemma_local_sent(p.us.initial_source_connection_id, log_frames(l0), old.cids.local_cids, sent_frames(d.packets), new.cids.local_cids);
