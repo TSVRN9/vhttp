@@ -57,13 +57,21 @@ It sees what the two older checks miss by their own account: a derived `Clone`, 
 the token rule of textgate, which stays because it needs no build, and scripts/ask-sites.sh, which stays because it asks for a report beside
 each step.
 
+## Constructors that a report must stand before
+
+`Budget::room(k)` counts `k` bytes and gives a tracked `Room` of them; nothing else makes one, and it cannot be copied. `byteq::room::copy_in`,
+`box_in` and `quic::mem::exact_copy_in` take a `Room` of at least their buffer's size. So a copy or a box made by them with no report, or
+with one too small, does not verify. The 16 places of the token rule's list that were a copy or a box in a fn with the Budget at hand use them now
+(quic's connection ids and close reason, the handler's header and body, the Retry's id, the handshake's traffic keys).
+A constructor holds one step that may allocate (scripts/ask-sites.sh, unproved, and the `ask` lines).
+
 ## What stays unproved
 
 `master` says: the bytes **reported** in each turn are at most `m_turn`, and those reported held during start-up at most `BOOT_MEM`. From
 there to what the process has from the allocator, these steps are not proved:
 
-1. **That a site has its report, and of the right size** (row mem-ask-sites). The check says who asks. Outside byteq's constructors the report is
-   an `ask` that a person puts beside the step.
+1. **That a site has its report, and of the right size** (row mem-ask-sites). The check says who asks. For the constructors that take a `Room` the report
+   and its size are proved. At every other site (the `ask` lines) the report is an `ask` that a person puts beside the step.
 2. **The tables** for crypto and the fns whose signatures ct-check pins (rows mem-crypto-sizes, mem-crypto-table): read off the code, counted
    by tests under an allocator that adds up.
 3. **The capacity std gives**: that `Vec::with_capacity(n)` and `from_elem` ask for `n` entries, and that a push below the capacity asks for nothing

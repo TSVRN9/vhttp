@@ -32,6 +32,8 @@ quiet std::option::unwrap_failed
 quiet std::process::exit
 quiet std::rt::panic_fmt
 quiet std::vec::Vec::remove::assert_failed
+ask 1 byteq::room::copy_in -> vstd::slice::slice_to_vec
+ask 1 byteq::room::box_in -> std::boxed::Box::new
 ask 2 <h3::qpack::field_section::FieldLine as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
 ask 1 <os::Os as shell::sys::Sys>::args -> <std::iter::Map<std::iter::Skip<std::env::ArgsOs>, {closure@crates/os/src/lib.rs:45:41: 45:44}> as std::iter::Iterator>::collect
 ask 1 <os::Os as shell::sys::Sys>::args -> std::env::args_os
@@ -40,7 +42,6 @@ ask 1 <os::Os as shell::sys::Sys>::open -> std::slice::<impl [&[u8]]>::concat
 ask 1 <quic::datagram::PlainPacket as std::clone::Clone>::clone -> <std::vec::Vec<quic::frame::Frame> as std::clone::Clone>::clone
 ask 3 <quic::datagram::PlainPacket as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
 ask 4 <quic::frame::Frame as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
-ask 1 <shell::handler::StaticHandler as shell::handler::Handler>::respond -> vstd::slice::slice_to_vec
 ask 15 <wire::varint::QuicVarInt<true> as vest_lib::core::exec::serializer::Serializer<std::vec::Vec<u8>, u64>>::serialize_into -> <std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte
 ask 15 <wire::varint::QuicVarInt<true> as vest_lib::prelude::Serializer<std::vec::Vec<u8>, u64>>::serialize_into -> <std::vec::Vec<u8> as vest_lib::prelude::OutputBuf>::write_byte
 ask 1 byteq::avl::join_b -> std::boxed::Box::new
@@ -118,16 +119,13 @@ ask 1 quic::admission::pseudo_packet -> std::vec::Vec::with_capacity
 ask 1 quic::admission::put_lv -> std::vec::Vec::push
 ask 1 quic::api::conn::sat_open_streams_run -> std::vec::Vec::push
 ask 1 quic::api::recovery::sat_rec_tree -> std::boxed::Box::new
-ask 1 quic::cid::LocalCids::pending_frame -> vstd::slice::slice_to_vec
 ask 2 quic::cid::PeerCids::matches_reset -> std::vec::Vec::extend_from_slice
 ask 2 quic::cid::PeerCids::matches_reset -> std::vec::Vec::push
 ask 2 quic::cid::PeerCids::matches_reset -> std::vec::Vec::with_capacity
-ask 1 quic::cid::PeerCids::use_next -> vstd::slice::slice_to_vec
 ask 3 quic::cid::sat_peer_cids -> vstd::slice::slice_to_vec
 ask 2 quic::conn::accept::<impl quic::conn::Connection>::accept_body -> std::vec::Vec::push
 ask 2 quic::conn::accept::<impl quic::conn::Connection>::accept_body -> std::vec::Vec::with_capacity
 ask 1 quic::conn::cids::<impl quic::conn::Connection>::active_dcid -> vstd::slice::slice_to_vec
-ask 1 quic::conn::cids::<impl quic::conn::Connection>::rewrite_active -> vstd::slice::slice_to_vec
 ask 1 quic::conn::cids::<impl quic::conn::Connection>::validated_paths -> std::vec::Vec::push
 ask 1 quic::conn::getters::<impl quic::conn::Connection>::path_dcid -> vstd::slice::slice_to_vec
 ask 1 quic::conn::helpers::push_adds -> std::vec::Vec::push
@@ -136,20 +134,16 @@ ask 1 quic::conn::poll::<impl quic::conn::Connection>::poll_cid_updates_b -> std
 ask 1 quic::conn::poll::<impl quic::conn::Connection>::poll_cid_updates_body -> std::vec::Vec::append
 ask 1 quic::conn::poll::<impl quic::conn::Connection>::poll_stream_events_b -> std::vec::Vec::with_capacity
 ask 1 quic::conn::poll::<impl quic::conn::Connection>::poll_stream_events_body -> std::vec::Vec::append
-ask 2 quic::conn::rx::<impl quic::conn::Connection>::on_counted_b -> vstd::slice::slice_to_vec
 ask 1 quic::conn::rx::<impl quic::conn::Connection>::record_packet -> std::vec::Vec::push
 ask 1 quic::conn::tls::<impl quic::conn::Connection>::issue_cids -> std::vec::Vec::push
-ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::path_packet -> vstd::slice::slice_to_vec
 ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::push_built -> std::vec::Vec::push
 ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::send_path_datagram -> std::vec::Vec::push
 ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::send_path_datagram -> std::vec::Vec::with_capacity
 ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::take_path_frames -> std::vec::Vec::push
 ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::take_responses -> std::vec::Vec::push
 ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::take_responses -> std::vec::Vec::with_capacity
-ask 1 quic::conn::tx_close::<impl quic::conn::Connection>::build_close -> vstd::slice::slice_to_vec
 ask 1 quic::conn::tx_close::<impl quic::conn::Connection>::close_packet -> std::vec::Vec::push
 ask 1 quic::conn::tx_close::<impl quic::conn::Connection>::close_packets -> std::vec::Vec::push
-ask 3 quic::conn::tx_collect::<impl quic::conn::Connection>::make_packet -> vstd::slice::slice_to_vec
 ask 1 quic::conn::tx_collect::<impl quic::conn::Connection>::start_frames -> std::vec::Vec::push
 ask 1 quic::conn::tx_spec::push_crypto -> std::vec::Vec::push
 ask 1 quic::conn::tx_spec::try_place -> std::vec::Vec::push
@@ -200,13 +194,11 @@ ask 1 shell::handler::authority_covered -> std::vec::Vec::push
 ask 1 shell::handler::authority_covered -> std::vec::Vec::with_capacity
 ask 1 shell::handler::reply -> std::vec::Vec::push
 ask 1 shell::handler::reply -> std::vec::Vec::with_capacity
-ask 2 shell::handler::reply -> vstd::slice::slice_to_vec
 ask 1 shell::host::put_errno -> std::vec::Vec::push
 ask 1 shell::host::read_chunks -> std::vec::Vec::push
 ask 10 shell::host::refusal_line -> std::vec::Vec::extend_from_slice
 ask 1 shell::host::refusal_line -> std::vec::Vec::push
 ask 1 shell::server::Server::boot -> std::boxed::Box::new
-ask 1 shell::units_g::dgram::<impl shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::recorded::TlsServer<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>::retry -> vstd::slice::slice_to_vec
 ask 1 shell::units_g::impl_units::<impl shell::units::Units<'_> for shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::recorded::TlsServer<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>::boot -> std::vec::Vec::push
 ask 1 tls::ch_ext::parse_key_share_list -> std::vec::Vec::push
 ask 1 tls::ch_ext::parse_key_share_list -> vstd::slice::slice_to_vec
@@ -223,7 +215,6 @@ ask 1 tls::config::build_table -> std::vec::Vec::push
 ask 1 tls::ext::check_ch_exts -> std::vec::Vec::push
 ask 1 tls::ext::parse_ext_list -> std::vec::Vec::push
 ask 1 tls::ext::parse_ext_list -> vstd::slice::slice_to_vec
-ask 2 tls::flight_s::flight_events_b -> std::boxed::Box::new
 ask 1 tls::hkdf_label::hkdf_label_w -> std::vec::from_elem
 ask 1 tls::pl::parse_u16_list -> std::vec::Vec::push
 ask 1 tls::pl::parse_u16_list -> std::vec::Vec::with_capacity

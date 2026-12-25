@@ -2249,65 +2249,6 @@ proof fn lemma_first_len(chain: Seq<Seq<u8>>)
     }
 }
 
-/// The end-entity certificate's names, and the tables of the one chain, which goes beside its key in `v`.
-fn tables_x(chain: Vec<Vec<u8>>, cs: Vec<u16>, v: &mut Vec<CertChain>, Tracked(bu): Tracked<&mut Budget>, Tracked(lv): Tracked<&mut Live>) -> (r: (Option<ConfigTables>, Option<Names>, Ghost<nat>))
-    requires
-        sized(),
-        chain@.len() >= 1,
-        chain@[0]@.len() <= 0x100_0000,
-        cs@.len() <= chain@.len(),
-        old(v)@.len() == 1,
-        old(v)@[0].key.parts_small(),
-        key_wf(old(v)@[0].key@),
-        old(bu).n() >= 19 * chain@[0]@.len() + 1,
-    ensures
-        final(v)@.len() == 1,
-        final(v)@[0].key == old(v)@[0].key,
-        final(v)@[0].small(),
-        final(v).deep_view() == seq![SpecCertChain { der: chain.deep_view(), chain_schemes: cs@, key: old(v)@[0].key@ }],
-        r.0 is Some <==> cert_chain_ok(chain.deep_view()) && chain_capped(chain.deep_view()) && n_schemes(final(v).deep_view())
-            <= MAX_SCHEMES,
-        r.0 matches Some(t) ==> t.serves(final(v).deep_view()),
-        match r.1 {
-            None => spec_names(chain@[0]@).len() == 0,
-            Some(n) => n.wf() && n@ == spec_names(chain@[0]@) && n@.len() > 0 && n.mem() <= 12 + 96 * chain@[0]@.len(),
-        },
-        0 <= old(bu).n() - final(bu).n() <= 19 * chain@[0]@.len() + 1,
-        r.2@ <= c_build_config(final(v).deep_view()),
-        within(*old(lv), *final(lv), 97 * chain@[0]@.len() + 12 + CFG_ASK, 97 * chain@[0]@.len() + 12 + CFG_ASK),
-{
-    let nm = names_on(chain[0].as_slice(), Tracked(bu), Tracked(lv));
-    let ghost cv = chain.deep_view();
-    let ghost key = v@[0].key;
-    v[0].der = chain;
-    v[0].chain_schemes = cs;
-    proof {
-        assert(v@[0]@ == SpecCertChain { der: cv, chain_schemes: cs@, key: key@ });
-        assert(v.deep_view() =~= seq![v@[0]@]);
-        assert(v@.len() == 1 && v@[0].small());
-        assert(v@[0].der.deep_view() == cv);
-    }
-    let (bc, w6) = build_config(&*v, Tracked(lv));
-    (bc, nm, w6)
-}
-
-/// A refused key's secret parts zeroed (tr-43); one unit an octet.
-fn forget_key(key: &mut SigningKey) -> (w: Ghost<nat>)
-    ensures
-        key_wiped(*final(key)),
-        w@ == old(key).octets(),
-{
-    match key {
-        SigningKey::EcdsaP256(d) => forget(d),
-        SigningKey::Rsa(k) => {
-            let Ghost(z0) = forget(&mut k.0.d);
-            let Ghost(z1) = forget(&mut k.0.p);
-            let Ghost(z2) = forget(&mut k.0.q);
-            Ghost(z0 + z1 + z2)
-        },
-    }
-}
-
 /// `load`'s last part, from the checked key on: the chain's checks and the configuration's tables. The
 /// key is in `v`, the caller's, with no chain yet, and never leaves it: on `Ok` its chain is beside it, else it is zeroed.
 /// `wp` is the work spent.
@@ -2354,6 +2295,7 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
         within(*old(lv), *final(lv), m_end(sf[a.cert as int].len()), m_end(sf[a.cert as int].len())),
 {
     hide(spec_load);
+    hide(c_build_config);
     hide(cfg_cand);
     hide(c_load);
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
@@ -2386,8 +2328,18 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
                 lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + 19 * chain.deep_view()[0].len() + 1, 0);
             }
             let ghost ccv = SpecCertChain { der: chain.deep_view(), chain_schemes: cs@, key: key@ };
-            let (bc, nm, Ghost(w6)) = tables_x(chain, cs, v, Tracked(bu), Tracked(lv));
+            let nm = names_on(chain[0].as_slice(), Tracked(bu), Tracked(lv));
             let ghost w7 = (old(bu).n() - bu.n()) as nat;
+            let ghost cv = chain.deep_view();
+            v[0].der = chain;
+            v[0].chain_schemes = cs;
+            proof {
+                assert(v@[0]@ == SpecCertChain { der: cv, chain_schemes: cs@, key: key@ });
+                assert(v.deep_view() =~= seq![v@[0]@]);
+                assert(v@.len() == 1 && v@[0].small());
+                assert(v@[0].der.deep_view() == cv);
+            }
+            let (bc, Ghost(w6)) = build_config(&*v, Tracked(lv));
             let ghost vd = v.deep_view();
             proof {
                 work = work + w7 + w6;
@@ -2414,7 +2366,15 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
     assert(r matches Err(e) ==> allowed_load_err(sa, sf, e));
     if r.is_err() {
         // a refused key is not used: its secret parts are zeroed (tr-43)
-        let Ghost(wz) = forget_key(&mut v[0].key);
+        let Ghost(wz) = match &mut v[0].key {
+            SigningKey::EcdsaP256(d) => forget(d),
+            SigningKey::Rsa(k) => {
+                let Ghost(z0) = forget(&mut k.0.d);
+                let Ghost(z1) = forget(&mut k.0.p);
+                let Ghost(z2) = forget(&mut k.0.q);
+                Ghost(z0 + z1 + z2)
+            },
+        };
         proof {
             assert(key_wiped(v@[0].key));
             assert(chains_wiped(v@));

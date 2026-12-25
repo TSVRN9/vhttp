@@ -597,8 +597,7 @@ impl Connection {
             let ghost lc0 = self.local_cids;
             proof { self.local_cids.lemma_wf(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
-                proof { Budget::ask(bud, 8); }
-                self.cid_updates.push(CidUpdate::Add(exact_copy(slice_subrange(s, 0, 8))));
+                self.cid_updates.push(CidUpdate::Add(crate::mem::exact_copy_in(slice_subrange(s, 0, 8), Tracked(bud.room(8)))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {

@@ -15,8 +15,8 @@ use vstd::slice::slice_subrange;
 
 verus! {
 
-/// Lower this in the commit that takes a line out. It never goes up: a new buffer is made by `byteq::room` or `CapVec::with_slots_b`.
-pub const MAX_ASKS: usize = 581;
+/// Lower this in the commit that takes a line out. It never goes up: a new buffer is made by `byteq::room` (`copy_in`, `box_in` beside `room`) or `CapVec::with_slots_b`.
+pub const MAX_ASKS: usize = 565;
 
 /// A crate whose src/ is held to the rule: every one but byteq, which has the constructors, and the checkers, which no server runs.
 pub open spec fn asking(name: Seq<u8>) -> bool {

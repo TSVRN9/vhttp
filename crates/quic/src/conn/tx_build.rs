@@ -547,10 +547,7 @@ impl Connection {
             assert(path_ok(self.paths.path(q)));
         }
         let dcid = match self.paths.dcid(q) {
-            Some(d) => {
-                proof { Budget::ask(bud, crate::ask::m_cid()); }
-                slice_to_vec(d)
-            },
+            Some(d) => byteq::room::copy_in(d, Tracked(bud.room(crate::ask::m_cid()))),
             None => {
                 proof {
                     assert(false);

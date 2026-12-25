@@ -21,6 +21,19 @@ pub tracked struct Budget {
     ghost asked: nat,
 }
 
+/// Bytes that a Budget counted and that no buffer was made of yet: only `Budget::room` makes one, and a constructor of `room` takes it.
+pub tracked struct Room {
+    /// Only spec and proof code reads it.
+    #[allow(dead_code)]
+    ghost bytes: nat,
+}
+
+impl Room {
+    pub closed spec fn bytes(&self) -> nat {
+        self.bytes
+    }
+}
+
 impl Budget {
     /// The units left.
     pub closed spec fn n(&self) -> nat {
@@ -39,6 +52,17 @@ impl Budget {
             final(self).asked() == old(self).asked() + k,
     {
         self.asked = self.asked + k;
+    }
+
+    /// Counts `k` bytes asked of the allocator, and gives the leave to ask for them once.
+    pub proof fn room(tracked &mut self, k: nat) -> (tracked r: Room)
+        ensures
+            final(self).n() == old(self).n(),
+            final(self).asked() == old(self).asked() + k,
+            r.bytes() == k,
+    {
+        self.asked = self.asked + k;
+        Room { bytes: k }
     }
 
     /// Counts a buffer of `c` slots of `s` bytes, made after `a` and paid by at least `c` units since.

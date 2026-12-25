@@ -15,6 +15,7 @@
   and `CapVec`, whose push requires room.
 - **What the token rule misses** (listed at the head of `asks.rs`) is caught since cl-peak by `ctmir::asks`, proved, on the MIR of the shipped build:
   every fn that reaches the allocator is a line of tools/ct-driver/expected-asks.txt.
-- **Still open** (row mem-ask-sites): that each of those places has its report, and of the right size.
+- **Still open** (row mem-ask-sites): that each of those places has its report, and of the right size. For a buffer made by `copy_in` or
+  `box_in` it is proved: they take the Budget's `Room` for its bytes.
 - **Evidence**: demos "textgate: memory asked for past byteq" and "one place more than MAX_ASKS" in gate-demos.sh.
   On this branch's first merge of phase-srv-int the cap refused a `slice_to_vec` that had come into quic's `conn/rx.rs`.

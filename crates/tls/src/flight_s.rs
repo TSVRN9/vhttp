@@ -1255,10 +1255,7 @@ fn flight_events_b(
     tick(Tracked(b), 5);
     let e0 = TlsEvent::PeerParams(tpv);
     let e1 = TlsEvent::Send { level: Level::Initial, data: sh.into_vec() };
-    let k2 = Box::new(Traffic { client: hs.client, server: hs.server });
-    proof {
-        Budget::ask(b, vstd::layout::size_of::<Traffic>());
-    }
+    let k2 = byteq::room::box_in(Traffic { client: hs.client, server: hs.server }, Tracked(b.room(vstd::layout::size_of::<Traffic>())));
     let e2 = TlsEvent::Secrets { level: Level::Handshake, keys: k2 };
     let e3 = TlsEvent::Send { level: Level::Handshake, data: data.into_vec() };
     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
@@ -1266,9 +1263,8 @@ fn flight_events_b(
     //# message, except as specified in Section 2.3.
     // The 1-RTT secrets are the last event, after the Finished; QUIC sends no 1-RTT packet before the
     // whole flight went out (quic conn/half_rtt.rs).
-    let k4 = Box::new(Traffic { client: *c_ap, server: *s_ap });
+    let k4 = byteq::room::box_in(Traffic { client: *c_ap, server: *s_ap }, Tracked(b.room(vstd::layout::size_of::<Traffic>())));
     proof {
-        Budget::ask(b, vstd::layout::size_of::<Traffic>());
         if sized() {
             lemma_event_sizes();
         }

@@ -540,10 +540,7 @@ impl Connection {
         proof { crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now); }
         let q = self.paths.active();
         let (app, code, reason) = match self.lc.close_info() {
-            Some((a, c, r)) => {
-                proof { Budget::ask(bud, 64); }
-                (*a, *c, slice_to_vec(r.as_slice()))
-            },
+            Some((a, c, r)) => (*a, *c, byteq::room::copy_in(r.as_slice(), Tracked(bud.room(64)))),
             None => {
                 proof { self.lc.lemma_close_owed(); }
                 return None;
