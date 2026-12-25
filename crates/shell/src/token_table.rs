@@ -82,7 +82,7 @@ proof fn lemma_keys(s: Seq<(Seq<u8>, ConnId)>)
 }
 
 /// An entry with a new key.
-proof fn lemma_unique_push(s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>, c: ConnId)
+pub proof fn lemma_unique_push(s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>, c: ConnId)
     requires
         keys_unique(s),
         find_key(s, k) is None,
@@ -99,7 +99,7 @@ proof fn lemma_unique_push(s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>, c: ConnId)
 }
 
 /// One key taken out, with one entry (`list_update`).
-proof fn lemma_unique_less(s: Seq<(Seq<u8>, ConnId)>, u: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>)
+pub proof fn lemma_unique_less(s: Seq<(Seq<u8>, ConnId)>, u: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>)
     requires
         keys_unique(s),
         find_key(s, k) is Some,
@@ -118,7 +118,7 @@ proof fn lemma_unique_less(s: Seq<(Seq<u8>, ConnId)>, u: Seq<(Seq<u8>, ConnId)>,
 }
 
 /// A connection's entries taken out.
-proof fn lemma_unique_drop(s: Seq<(Seq<u8>, ConnId)>, c: ConnId)
+pub proof fn lemma_unique_drop(s: Seq<(Seq<u8>, ConnId)>, c: ConnId)
     requires
         keys_unique(s),
     ensures
@@ -314,7 +314,7 @@ proof fn lemma_tied_same(old: SpecServer, new: SpecServer)
 }
 
 /// Every call of the connection but the CID poll.
-proof fn lemma_table_same(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, rand: Seq<u8>, ev: Seq<AppEvent>,
+pub proof fn lemma_table_same(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, rand: Seq<u8>, ev: Seq<AppEvent>,
     prog: (nat, nat, nat), p: Option<PathId>, o: Seq<u8>)
     ensures
         receive_step(a, d, path, now, r, b, ev) ==> table_same(a, b),
@@ -389,6 +389,9 @@ proof fn lemma_kept_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServ
 {
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
     let k = new.hist.len() - old.hist.len();
+    assert(table_same(chain[k], chain[k])) by {
+        reveal(ids_on);
+    }
     assert forall|i: int| 0 <= i < k + 1 implies #[trigger] table_same(chain[i], chain[i + 1]) by {
         let (p, o) = if i < k {
             assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i));
