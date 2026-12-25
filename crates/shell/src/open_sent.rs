@@ -97,6 +97,9 @@ pub proof fn lemma_transmit_clean(old: SpecServer, slot: ConnId, now: u64, new: 
         unbroken(old.slots[slot].q),
     ensures
         clean_since(new.slots[slot].q, sent_log(old.slots[slot].q).len() as int),
+        forall|i: int| sent_log(old.slots[slot].q).len() <= i < sent_log(new.slots[slot].q).len() && !only_closes(
+            #[trigger] sent_log(new.slots[slot].q)[i],
+        ) ==> old.slots[slot].q.v_conn_spec().v_phase_spec() is Open,
 {
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths);
     let k = paths.len() as int;

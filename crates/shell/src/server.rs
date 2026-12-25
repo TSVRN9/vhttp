@@ -293,6 +293,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
                     lemma_explained_server_ok(s2, run0, units0);
                     led0 = lemma_story_boot(s2, run0, units0);
+                    lemma_flushed_new(run0, units0, 2);
                     lemma_story_told(s2, run0, units0, led0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty() });
@@ -304,7 +305,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_slot_new(s2, false);
                     lemma_placed_new(s2, false);
                     lemma_rested(s2);
-                    lemma_flushed_new(run0, units0, 2);
                     lemma_woven_new(s2, false, run0, units0);
                     lemma_key_boot(s2.hist, s2.cfg);
                     lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);
@@ -883,22 +883,6 @@ proof fn lemma_key_kept(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig)
     lemma_tick_prefix(h, h2, q);
 }
 
-/// The clock read by a stopping server's step comes after the stop.
-proof fn lemma_part_clock(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, e1: Ev, e2: Ev)
-    requires
-        explained(v, run, units),
-        v.stop,
-        e1 is Clock,
-    ensures
-        stop_clocked(v.hist.push(e1).push(e2)),
-{
-    reveal(explained);
-    crate::early::lemma_stop_seen(v.hist, v.cfg, run, units, run.len() - 1);
-    let i = choose|i: int| 0 <= i < v.hist.len() && #[trigger] v.hist[i] is Stop;
-    let h = v.hist.push(e1).push(e2);
-    assert(h[i] is Stop && h[v.hist.len() as int] is Clock);
-}
-
 /// `part_work`'s clock and draw (split off for the rlimit). No unit of this step draws, so both pools are wiped here.
 #[verifier::spinoff_prover]
 fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run: Ghost<Seq<SpecServer>>, units: Ghost<Seq<Unit>>)
@@ -924,7 +908,7 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
         },
         r.4@ is Rand,
         clock_read(final(u).view().hist),
-        stop_clocked(final(u).view().hist),
+        stop_read(final(u).view().hist),
         told_kept(old(u).view(), final(u).view()),
         final(u).view() == (SpecServer {
             hist: old(u).view().hist.push(r.3@).push(r.4@),
@@ -936,7 +920,8 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
     let (now, mut pool, mut more, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(u, last_now, io, Ghost(None), run, units);
     proof {
         lemma_draw_seen(u.view().hist, run2, units2, 0, pool@, more@);
-        lemma_part_clock(v0, run@, units@, e1, e2);
+        crate::compose::lemma_stop_asked(v0, run@, units@);
+        lemma_stop_first(v0.hist, e1, e2);
     }
     pool.wipe();
     more.wipe();
@@ -1106,6 +1091,20 @@ proof fn lemma_part_runs(
         reveal(others_kept);
     }
     lemma_part_flushed((v.0, v.2, v.3), run, units, run3, units3, run4, units4, t, now);
+}
+
+/// A turn that begins after the request to stop.
+proof fn lemma_stop_first(h: Seq<Ev>, e1: Ev, e2: Ev)
+    requires
+        exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Stop,
+        e1 is Clock,
+        e2 is Rand,
+    ensures
+        stop_read(h.push(e1).push(e2)),
+{
+    let h2 = h.push(e1).push(e2);
+    let i = choose|i: int| 0 <= i < h.len() && #[trigger] h[i] is Stop;
+    assert(h2[i] is Stop);
 }
 
 /// The history and the cost of `Server::part`'s step: a turn with no timer's half.
@@ -1704,7 +1703,7 @@ fn part_unit<'a, U: Units<'a>>(
         old(u).view().stop,
         old(u).view().slots.contains_key(c),
         clock_read(old(u).view().hist),
-        stop_clocked(old(u).view().hist),
+        stop_read(old(u).view().hist),
         old(b).n() == X_TURN(),
     ensures
         final(u).wf(),
@@ -1983,6 +1982,7 @@ proof fn lemma_work_drew(
         vs.last().hist == vs[0].hist,
         match u {
             Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => drawn_pool(m2, m) && rnd == rand_of(m2),
+            Unit::Dropped { pool, .. } => pool == m,
             _ => !draws(u),
         },
         none_drew(run.push(vs[0]), units.push(u), r.0, r.1),
@@ -2010,7 +2010,7 @@ proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c
         unit_ok(v, Unit::Part { c, end, now }, vs[0]),
         slot_tail(tc, vs),
         clock_read(v.hist),
-        stop_clocked(v.hist),
+        stop_read(v.hist),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(aside())),
@@ -2090,6 +2090,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         t.src is Datagram && t.pumped is None,
         d.len() <= MAX_RECV,
         admitted_ok(v, vs[0]),
+        slots_sound(v),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(t)),
@@ -2107,9 +2108,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_draw_seen(v.hist, run, units, 1, p, p0);
     lemma_explained_len(v, run, units);
     lemma_dgram_quiet(v, d, from, now, rnd, p0, vs[0]);
-    if dispatch_ok(v, d, from, now, rnd, vs[0]) {
-        lemma_draw_unit(v.hist, run, units, 1, p, p0, u, 1, p, m2, vs[0]);
-    }
+    lemma_draw_unit(v.hist, run, units, 1, p, p0, u, 1, p, m2, vs[0]);
     let r = if dispatch_ok(v, d, from, now, rnd, vs[0]) {
         lemma_unit_preserves_datagram(v, run, units, d, from, now, rnd, vs[0]);
         lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Datagram { d, from, now, rnd }), c, vs)
@@ -2300,6 +2299,9 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     let d = slice_subrange(array_as_slice(rx), 0, len);
     proof {
         lemma_step_room(u, len as nat);
+        assert(slots_sound(v2)) by {
+            u.lemma_wf();
+        }
     }
     let ghost p0 = pool@;
     let (t, Ghost(tc), Ghost(vs)) = u.on_datagram(d, from, now, pool, io, Tracked(b));

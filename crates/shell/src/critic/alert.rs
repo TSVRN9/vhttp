@@ -1112,11 +1112,11 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
+        recovery_proved(h, cfg, ls),
         forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
         ls.len() == 1,
         forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
     ensures
         accounts(h, cfg, ls),
@@ -1130,13 +1130,15 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         l.acts.len() == 3 && takes(l.acts[2], 4),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
+        recovery_proved(h, cfg, ls),
 {
     hide(life_ok);
     reveal(life_fine);
@@ -1150,10 +1152,11 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         l.acts.len() == 3 && takes(l.acts[2], 4),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         clocks(h).len() == 1,
-        received_ok(h, cfg, ls, 3),
+        received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
@@ -1163,6 +1166,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     hide(life_ok);
     reveal(life_fine);
     lemma_alone(h, cfg, ls);
+    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
     lemma_alert_proved(h, cfg, l, ls);
     assert(sent_by_life(ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
@@ -1204,13 +1208,14 @@ proof fn lemma_alert_lives(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
 pub proof fn lemma_alert_taken_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, d: Seq<u8>, p: SpecPlain)
     requires
         ls.len() == 1 && ls[0] == l,
+        l.acts.len() > 0,
         born(l) == 3,
         forall|at: int| #[trigger] until_tick(l, at) is None,
         ev_data(h[3]) == d,
         plain_header(d, p),
         crate::critic::hello::first_whole(h, cfg, ls[0], 3),
     ensures
-        received_ok(h, cfg, ls, 3),
+        received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
 {
     lemma_no_name(h, cfg, ls, 3);
     assert(born(ls[0]) == 3);
@@ -1236,6 +1241,11 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
         assert(l.acts == b_acts(p, ch, pool));
         assert(l.acts[0] is Opened && l.acts[1] is Tls);
         crate::critic::shut::lemma_one_datagram(l, 2);
+    }
+    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
+        assert(l.acts == b_acts(p, ch, pool));
+        assert(i == 0 || i == 1 || i == 2);
+        assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent);
     }
     lemma_alert_accounts(h, cfg, l, ls);
 }

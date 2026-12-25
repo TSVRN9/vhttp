@@ -13,13 +13,18 @@ use crate::api_spec::qs_link::taken_same;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 use crate::cids::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::api_spec::qs_credit::plain_frames;
+use crate::glue::TlsCall;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::rfc_tokens::has_token;
 use h3::message::SpecResponse;
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_draws_spec, lemma_unfold_v_transmit_ok};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{packet_drawn, rand_cids};
-use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
+use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
@@ -138,6 +143,48 @@ pub proof fn lemma_first_held(q: SpecQuicServer, x: Seq<u8>)
         }
     }
     assert(r =~= Set::<u64>::empty());
+}
+
+/// A packet of the log had a NEW_CONNECTION_ID frame with the stateless reset token `t`.
+pub open spec fn token_given(log: Seq<TlsCall>, t: Seq<u8>) -> bool {
+    exists|i: int| 0 <= i < plain_frames(got_pkts(log)).len() && has_token(#[trigger] plain_frames(got_pkts(log))[i], t)
+}
+
+/// Frame `j` of packet `i` is one of the frames.
+proof fn lemma_frame_in(ps: Seq<SpecPlain>, i: int, j: int) -> (m: int)
+    requires
+        0 <= i < ps.len(),
+        0 <= j < ps[i].frames.len(),
+    ensures
+        0 <= m < plain_frames(ps).len(),
+        plain_frames(ps)[m] == ps[i].frames[j],
+    decreases ps.len(),
+{
+    if i == ps.len() - 1 {
+        plain_frames(ps.drop_last()).len() + j
+    } else {
+        lemma_frame_in(ps.drop_last(), i, j)
+    }
+}
+
+/// The client gave each token that the connection has registered with the table (RFC 9000 §10.3.1).
+pub proof fn lemma_token_given(q: SpecQuicServer, t: [u8; 16])
+    requires
+        crate::api::qs_inv(q),
+        quic::api::conn::conn_inv(q.h3s.conn),
+        q.h3s.conn.cids.tokens_registered.contains(t),
+    ensures
+        token_given(q.log, t@),
+{
+    let l = q.h3s.conn.rx_log;
+    reveal(taken_same);
+    assert(quic::rfc_tokens::token_told(l, t@)) by {
+        reveal(quic::rfc_tokens::registered_told);
+    }
+    let (i, j) = choose|i: int, j: int| #[trigger] quic::rfc_tokens::token_at(l, i, j, t@);
+    let ps = crate::api_spec::qs_link::rx_pkts(q.h3s.conn);
+    assert(ps[i] == l[i].p);
+    let m = lemma_frame_in(ps, i, j);
 }
 
 /// `transmit`'s datagram carries only connection IDs drawn before the call, which draws none.

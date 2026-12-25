@@ -1856,6 +1856,7 @@ impl Connection {
         }
         self.complete = true;
         proof { reveal(parts::wf_solo); reveal(parts::wf_pn); }
+        proof { reveal(parts::wf_written); assert(crate::api_spec::crypto_log::log_done(self.out_log@, true)) by { reveal(crate::api_spec::crypto_log::log_done); } }
         self.hs_done = HsDone::Pending;
         self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand, Tracked(bud));

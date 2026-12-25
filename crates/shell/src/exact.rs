@@ -33,7 +33,13 @@ use quictls::api_spec::qs_heard::stashed;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::glue::TlsCall;
 #[cfg(verus_keep_ghost)]
+use quic::h3s_cut::h3_ended;
+#[cfg(verus_keep_ghost)]
 use quic::h3s_rxall::h3s_read;
+#[cfg(verus_keep_ghost)]
+use quictls::closing_read::read_before;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_taken::got_frames;
 #[cfg(verus_keep_ghost)]
 use crate::master::http::{h3_read, was_replied};
 
@@ -297,17 +303,38 @@ pub open spec fn dgram_next(old: SpecServer, u: Unit, new: SpecServer, w: World)
 
 // ---- what HTTP/3 read and answered -----------------------------------------------------------------------------------
 
-/// The reads that bring a life with the acts `a` to where HTTP/3 of its connection `q` is, on the streams of the client's with an ID
+/// How far HTTP/3 of a connection has read each stream, and whether to its end.
+pub type ReadTo = spec_fn(u64) -> (nat, bool);
+
+/// How far HTTP/3 of the connection `q` has.
+pub open spec fn read_now(q: SpecQuicServer) -> ReadTo {
+    |id: u64| h3s_read(q.h3s, id)
+}
+
+/// The unit that made `q` of `p`, or began it, closed it for an error in what HTTP/3 had read: the bytes up to `r`, read on from where it
+/// was in `p`, and with them the code it closed with is the error's (`quic::h3s_cut::h3_ended`).
+pub open spec fn read_ended(p: Option<SpecQuicServer>, q: SpecQuicServer, r: ReadTo) -> bool {
+    &&& p matches Some(o) ==> o.h3s.conn.v_phase_spec() is Open
+    &&& q.h3s.conn.v_phase_spec() is Closing
+    &&& q.h3s.conn.v_close_spec() matches Some((app, c, _)) && app && h3_ended(read_before(p), got_frames(q.log, 0), r, c)
+}
+
+/// How far HTTP/3 had read when it closed `q`. The close takes the streams, so no field of `q` says it: it is one that gives the reason.
+pub open spec fn read_last(p: Option<SpecQuicServer>, q: SpecQuicServer) -> ReadTo {
+    choose|r: ReadTo| #[trigger] read_ended(p, q, r)
+}
+
+/// The reads that bring a life with the acts `a` to where HTTP/3 of its connection is, `at`, on the streams of the client's with an ID
 /// below `x`, in the order of their IDs: one for each stream it has read further of, or to its end.
-pub open spec fn reads_to(q: SpecQuicServer, a: Seq<Act>, x: int) -> Seq<Act>
+pub open spec fn reads_to(at: ReadTo, a: Seq<Act>, x: int) -> Seq<Act>
     decreases x,
 {
     if x <= 0 {
         Seq::empty()
     } else {
-        let (r, id) = (reads_to(q, a, x - 1), (x - 1) as u64);
-        if id % 2 == 0 && h3_read(a, id) != h3s_read(q.h3s, id) {
-            r.push(Act::Read { id, n: h3s_read(q.h3s, id).0, fin: h3s_read(q.h3s, id).1 })
+        let (r, id) = (reads_to(at, a, x - 1), (x - 1) as u64);
+        if id % 2 == 0 && h3_read(a, id) != at(id) {
+            r.push(Act::Read { id, n: at(id).0, fin: at(id).1 })
         } else {
             r
         }
@@ -335,18 +362,32 @@ pub open spec fn all_ids() -> int {
     u64::MAX + 1
 }
 
-/// What the life of the open connection `q` read and answered since its acts `a`.
-pub open spec fn said_acts(q: SpecQuicServer, a: Seq<Act>) -> Seq<Act> {
+/// What the life of the connection `q`, which was `p` before the unit, read and answered since its acts `a`: all it did, while it is
+/// open, and what it read last, if the unit closed it for that. (What it then wrote went with its streams: it is never sent.)
+pub open spec fn said_acts(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>) -> Seq<Act> {
     if q.h3s.conn.v_phase_spec() is Open {
-        reads_to(q, a, all_ids()) + replies_to(q, a, all_ids())
+        reads_to(read_now(q), a, all_ids()) + replies_to(q, a, all_ids())
+    } else if exists|r: ReadTo| #[trigger] read_ended(p, q, r) {
+        reads_to(read_last(p, q), a, all_ids())
     } else {
         Seq::empty()
     }
 }
 
+/// The connection of slot `c` in `s`, if there is one.
+pub open spec fn conn_in(s: SpecServer, c: ConnId) -> Option<SpecQuicServer> {
+    if s.slots.contains_key(c) { Some(s.slots[c].q) } else { None }
+}
+
 /// Every life that a slot leads, with what its connection read and answered in the unit.
-pub open spec fn said_next(new: SpecServer, w: World) -> World {
-    World { ls: Seq::new(w.ls.len(), |j: int| if led(w, j) { more(w.ls[j], said_acts(new.slots[leader(w, j)].q, w.ls[j].acts)) } else { w.ls[j] }), ..w }
+pub open spec fn said_next(old: SpecServer, new: SpecServer, w: World) -> World {
+    World {
+        ls: Seq::new(
+            w.ls.len(),
+            |j: int| if led(w, j) { more(w.ls[j], said_acts(conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts)) } else { w.ls[j] },
+        ),
+        ..w
+    }
 }
 
 /// The acts of one unit: what it did to the connections, then what HTTP/3 read and answered (it runs last in every call that may give
@@ -356,7 +397,7 @@ pub open spec fn acts_next(old: SpecServer, u: Unit, new: SpecServer, w: World) 
     if u is Transmit || u is Observe {
         moved_next(old, u, new, w)
     } else {
-        said_next(new, moved_next(old, u, new, w))
+        said_next(old, new, moved_next(old, u, new, w))
     }
 }
 

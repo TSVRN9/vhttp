@@ -164,7 +164,8 @@ pub proof fn lemma_told_kept(o: SpecConn, n: SpecConn)
             ||| conn_ld_closed(o, n)
             ||| conn_ld_pumped(o, n)
             ||| conn_ld_timed(o, n)
-            ||| conn_ld_sent(o, n)
+            ||| conn_ld_sent(o, n, true)
+            ||| conn_ld_sent(o, n, false)
         }),
     ensures
         named_told(n),
@@ -179,7 +180,7 @@ pub proof fn lemma_told_kept(o: SpecConn, n: SpecConn)
     } else if conn_ld_timed(o, n) {
         reveal(ld_by);
     } else {
-        reveal(ld_sent);
+        reveal(ld_polled);
     }
     lemma_told_on(o, n);
 }

@@ -264,7 +264,9 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         h3s_held_ok(v.h3s),
         crate::api_spec::qs_tls::ran_ok(v.log, v.tls),
         crate::api_spec::tls_broke::unbroken(v),
+        crate::api_spec::qs_credit::few_told(v),
         crate::api_spec::qs_link::rx_pkts(v.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v.log),
+        crate::api_spec::qs_gone::gone_told(v),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
 {

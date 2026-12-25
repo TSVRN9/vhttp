@@ -262,11 +262,12 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
 
 /// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO
 /// frame logged is its level's bytes; every NEW_CONNECTION_ID frame logged has the token of its ID under the static
-/// `key` (api_spec/crypto_log.rs).
+/// `key`; and none has a HANDSHAKE_DONE frame before the handshake is complete, `done` (api_spec/crypto_log.rs).
 #[verifier::opaque]
-pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>, key: Seq<u8>) -> bool {
+pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>, key: Seq<u8>, done: bool) -> bool {
     &&& w == SpecTlsOut { i, h, key }
     &&& log_crypto(log, w)
+    &&& crate::api_spec::crypto_log::log_done(log, done)
 }
 
 /// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.

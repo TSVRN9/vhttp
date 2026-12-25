@@ -36,7 +36,7 @@ use crate::api::recovery::{
 use crate::api::recovery::AckTp;
 use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::ld_heard::{did_one, ld_acked};
+use crate::api_spec::ld_heard::{did_one, ld_acked, space_kept};
 use crate::api_spec::ld_run::{LdAct, LdRun};
 use crate::datagram::SpecPlain;
 use crate::frame::SpecFrame;
@@ -262,7 +262,7 @@ pub open spec fn rx_rec_ev_ok(
             && did_one(o.ld, n.ld, LdAct::Discard { k: PacketKind::Initial }),
         RxRecEv::Ack(i, j) => match rx_frame(packets, i, j) {
             Some(SpecFrame::Ack(a)) => rec_ack_step(o.v, n.v, packets[i as int].kind, a, now, tp)
-                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp),
+                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp) && space_kept(o.ld, packets[i as int].kind),
             _ => false,
         },
         RxRecEv::Challenge(i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathChallenge(_)) && n == o,

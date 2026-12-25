@@ -7,7 +7,9 @@ pub mod account;
 pub mod acks;
 pub mod acts;
 pub mod alert;
+pub mod answers;
 pub mod amp;
+pub mod begun;
 pub mod busy;
 pub mod caused;
 pub mod clauses;
@@ -152,7 +154,7 @@ pub proof fn lemma_open_findings(
             silent::lemma_silent_turn(h, cfg, now, g[0]->Rand_bytes, d, from);
         }
     }
-    if explained(v, run, units) && v.slots.dom().len() <= MAX_CONNS && forall|i: int|
+    if explained(v, run, units) && v.slots.dom().len() <= MAX_CONNS && crate::dropped::slots_sound(v) && forall|i: int|
         0 <= i < g.len() ==> #[trigger] silent::unheard(v, g, i) {
         let _ = silent::lemma_stop_dead(v, run, units, g);
     }

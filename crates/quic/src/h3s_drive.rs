@@ -46,6 +46,8 @@ use crate::h3_server_api::*;
 use crate::h3s_event::*;
 use wire::varint::VARINT_MAX;
 use crate::h3s_ans::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::h3s_fed::*;
 use crate::h3s_g1::*;
 use crate::h3s_glue::*;
 use crate::h3s_pend::*;
@@ -54,6 +56,8 @@ use crate::h3s_queue::*;
 use crate::h3s_rr::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_relall::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::credit::few_uni;
 use crate::lifecycle::Phase;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
@@ -186,6 +190,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         sized() && C::capped() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_start() + m_c_close(0),
         final(g).wf(),
         h3s_talked(old(g).emitted@, old(g).heard@, final(g).emitted@, final(g).heard@),
+        final(g).heard@ == old(g).heard@,
         pump_kept(final(g).conn.view(), old(g).conn.view()),
         final(g).conn.view().v_events_spec() == old(g).conn.view().v_events_spec(),
         final(g).started ==> h3s_can_start(old(g).conn.view()) && final(g).h3.view().v_ctrl_bytes() == ctrl_preamble(),
@@ -194,7 +199,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
             && h3s_em_step(old(g).emitted@, outs_view(o), final(g).emitted@),
         // Ruling H34F6-R2, both ways: the close only when the peer's limit is short, the start whenever it is not.
         closed ==> !final(g).started && old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(old(g).conn.view())
-            matches Some(l) && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR))
+            matches Some(l) && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR)) && few_uni(old(g).conn.view())
             && final(g).conn.view().v_phase_spec() is Closing
             && final(g).conn.view().v_close_spec() == Some((true, H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty())),
         !closed ==> final(g).conn.view() == old(g).conn.view(),
@@ -241,6 +246,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
                 assert(none@ =~= Seq::<u8>::empty());
                 assert(reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
                 assert(h3s_peer_uni(c0) == Some(limit));
+                crate::api_spec::credit::lemma_few_uni(c0);
             }
             g.es = Ghost(h3s_es_next(c0, g.conn.view(), g.es@));
             return true;
@@ -389,6 +395,7 @@ proof fn lemma_pump_stepped(
         pump_kept(v4.conn, v0.conn),
         h3s_talked(v0.emitted, v0.heard, v4.emitted, v4.heard),
         v4.reset_ids == v0.reset_ids,
+        h3s_held_on(v0),
         app_grew(Seq::empty(), app),
         v0.started ==> v4.started && h1 == v0.h3 && m1 == v0.emitted,
         !v0.started && v4.started ==> h3s_can_start(v0.conn) && h1.v_ctrl_bytes() == ctrl_preamble()
@@ -401,7 +408,7 @@ proof fn lemma_pump_stepped(
             &&& v4.conn.v_events_spec() == v0.conn.v_events_spec()
             &&& v4.conn.lc == c1.lc
             &&& cl ==> v0.conn.v_phase_spec() is Open && (h3s_peer_uni(v0.conn) matches Some(l) && allowed_h3s_start_err(l,
-                H3_GENERAL_PROTOCOL_ERROR)) && c1.v_phase_spec() is Closing && c1.v_close_spec() == Some((true,
+                H3_GENERAL_PROTOCOL_ERROR)) && few_uni(v0.conn) && c1.v_phase_spec() is Closing && c1.v_close_spec() == Some((true,
                 H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty()))
             &&& !cl ==> c1 == v0.conn
         },
@@ -410,6 +417,7 @@ proof fn lemma_pump_stepped(
             &&& v_fed(h1, event_views(v0.conn.v_events_spec()), v4.h3)
             &&& h3s_fed_em(h1, m1, event_views(v0.conn.v_events_spec()), v4.h3, v4.emitted)
             &&& h3s_run(h1, event_views(v0.conn.v_events_spec()), v4.h3, cp, c3)
+            &&& h3s_cut(h1, v0.heard, event_views(v0.conn.v_events_spec()), v4.h3, cp, c3)
             &&& cp.lc == v0.conn.lc
             &&& c3.lc == v4.conn.lc
         },
@@ -434,6 +442,8 @@ proof fn lemma_pump_stepped(
             lemma_unfold_v_phase_spec(c1);
             lemma_unfold_v_close_spec(c4);
             lemma_unfold_v_close_spec(c1);
+            // The client's limit is that of the connection before the close.
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(c4, c0);
         }
     }
     lemma_pump_closes(v0, v4, h1, event_views(c0.v_events_spec()), cp, c3);
@@ -472,6 +482,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 final(self).emitted@,
             ),
             h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
+            h3s_cut(old(self).h3.view(), old(self).heard@, event_views(old(self).conn.view().streams.events), final(self).h3.view(), r.1@,
+                final(self).conn.view()),
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= x_held(event_views(old(self).conn.view().streams.events)),
     {
@@ -554,6 +566,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_refl(c0);
             lemma_talked_refl(v0.emitted, v0.heard);
             lemma_path_refl(v0.pending);
+            crate::h3s_fed::lemma_held_on(v0, self.es@);
         }
         let mut cl = false;
         if !self.started {

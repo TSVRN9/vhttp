@@ -107,7 +107,7 @@ proof fn lemma_poll_parts(a: SpecConn, b: SpecConn, t: u64, r: Option<SpecOutDat
     ensures
         b.now == clamped(t, a.now),
         conn_sent_counted(a, b, r),
-        crate::conn::conn_ld_sent(a, b),
+        crate::conn::conn_ld_sent(a, b, r is None),
 {
     lemma_unfold_v_now_spec(a);
     lemma_unfold_v_now_spec(b);
@@ -131,7 +131,7 @@ pub proof fn lemma_at_poll(a: SpecConn, b: SpecConn, t: u64, r: Option<SpecOutDa
     lemma_poll_parts(a, b, t, r);
     lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
-    reveal(ld_sent);
+    reveal(ld_polled);
     reveal(LdRun::grew);
     lemma_grew_clock(a.ld, b.ld, b.ld.steps.len() as int);
     assert(b.ld.steps.take(b.ld.steps.len() as int) =~= b.ld.steps);
