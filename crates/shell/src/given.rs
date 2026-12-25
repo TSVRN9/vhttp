@@ -504,6 +504,7 @@ proof fn lemma_added_led(old: SpecServer, u: Unit, new: SpecServer, at: (int, in
 {
     reveal(led_next);
     reveal(acts_next);
+    reveal(moved_next);
     let w2 = led_next(old, u, new, at, r).0;
     assert forall|j: int| r.0.ls.len() <= j < w2.ls.len() implies #[trigger] led(w2, j) by {
         let c = new_slot(old, new);
