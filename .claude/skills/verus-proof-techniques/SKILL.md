@@ -232,6 +232,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     input, and the bound on `bytes()` closes it once, at the API (`h3::qpack::section_dec`, `h3::req_stream`).
 90. **Reports stand in the block of the step** (`Budget::ask`). A struct literal's braces are a block: move the fields that allocate into `let`s before it (`accept_body`). One `ask` a step, or scripts/ask-sites.sh names it.
 91. **Find what costs before hiding.** `on_gated_one_b` was at 100% and up; seven sets of `hide` made it fail or run to 150% and more. Cutting the body at one point after another (`assume(false)` in a scratch copy, 8 s each, never committed) showed that the branch that closes was 60% of it; three lemma calls of that branch went into one lemma (`lemma_one_shut`): 105% to 73% (dev, seed 0; other seeds not measured).
+92. **`lemma_wf` for one bound brings every invariant.** When: a fn that only adds up costs runs out as soon as one more sum is stated. Its `q.lemma_wf()` was there for `mem_len() <= mem_qs()` and gave some
+    fifteen invariants of the connection besides. Move: a lemma that ensures the one fact and calls `lemma_wf` in its own body (`shell::units_g::tail::lemma_qs_mem`): `tail_reply` 150% to 12%, `tail` 150% to
+    20%, no `hide` left (dev, seed 0). Nine sets of `hide`, an early assert (24% alone, 150% in the module) and a lemma for the chain did not help.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
