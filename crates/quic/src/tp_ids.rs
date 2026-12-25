@@ -4,6 +4,8 @@
 //! call pays for more than one chunk, and the drop is one free per chunk: a constant, however many IDs are held.
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+#[cfg(verus_keep_ghost)]
+use byteq::capvec::slot_bytes;
 use vstd::prelude::*;
 
 verus! {
@@ -84,6 +86,7 @@ impl Words {
             self.wf(),
         ensures
             self.heap_bytes() <= mem_ids(),
+            self.heap_bytes() == CHUNK_SLOT_BYTES as nat * W_CHUNKS + 0x1000 * self.outer@.len(),
     {
         let s = self.outer@;
         assert forall|j: int| 0 <= j < s.len() implies (#[trigger] s[j]).cap() == W_CHUNK by {
@@ -111,11 +114,13 @@ impl Words {
         requires
             old(bud).n() >= 1 + W_CHUNKS,
         ensures
+            final(bud).asked() <= old(bud).asked() + W_CHUNKS as nat * slot_bytes::<CapVec<u64>>(),
             r.wf(),
             r@ == Seq::<u64>::empty(),
             old(bud).n() - final(bud).n() <= 1 + W_CHUNKS,
     {
         tick(Tracked(bud), 1 + W_CHUNKS as u64);
+        proof { Budget::ask(bud, W_CHUNKS as nat * slot_bytes::<CapVec<u64>>()); }
         let r = Words { outer: CapVec::new(W_CHUNKS), len: 0 };
         assert(r@ =~= Seq::<u64>::empty());
         r
@@ -143,6 +148,7 @@ impl Words {
             final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self)@ == old(self)@.update(i as int, x),
+            final(self).heap_bytes() == old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= 3,
     {
         let ghost o = self.outer@;
@@ -166,6 +172,8 @@ impl Words {
                 old(self).lemma_at(m);
             }
             assert(self@ =~= old(self)@.update(i as int, x));
+            old(self).lemma_heap();
+            self.lemma_heap();
         }
     }
 
@@ -222,6 +230,7 @@ impl Words {
             old(self)@.len() < W_MAX,
             old(bud).n() >= 4 + W_CHUNK,
         ensures
+            final(bud).asked() + old(self).heap_bytes() <= old(bud).asked() + final(self).heap_bytes(),
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
             old(bud).n() - final(bud).n() <= 4 + W_CHUNK,
@@ -230,17 +239,21 @@ impl Words {
         if self.len % W_CHUNK == 0 {
             // the new chunk's allocation and zero-fill (ruling R8), then the push
             tick(Tracked(bud), 4 + W_CHUNK as u64);
+            proof { Budget::ask(bud, 8 * W_CHUNK as nat); }
             let mut c = CapVec::new(W_CHUNK);
             c.push(x);
             self.outer.push(c);
+            assert(self.outer@.drop_last() =~= o);
         } else {
             tick(Tracked(bud), 3);
             let mut c = self.outer.pop().unwrap();
+            let ghost cap = c.cap();
             proof {
                 assert(old(self).chunk_ok(o.len() - 1));
             }
             c.push(x);
             self.outer.push(c);
+            assert(self.outer@.drop_last() =~= o.drop_last());
         }
         self.len = self.len + 1;
         proof {
@@ -623,6 +636,7 @@ impl IdSet {
         requires
             old(bud).n() >= c_ids_new(),
         ensures
+            final(bud).asked() <= old(bud).asked() + W_CHUNKS as nat * slot_bytes::<CapVec<u64>>(),
             r.wf(),
             r@ == Seq::<u64>::empty(),
             old(bud).n() - final(bud).n() <= c_ids_new(),
@@ -651,6 +665,7 @@ impl IdSet {
             link == old(self).w@[2 * cur + 1],
             old(bud).n() >= 11 + 2 * W_CHUNK,
         ensures
+            final(bud).asked() + old(self).mem_len() <= old(bud).asked() + final(self).mem_len(),
             final(self).wf(),
             final(self)@ == old(self)@.push(k),
             old(bud).n() - final(bud).n() <= 11 + 2 * W_CHUNK,
@@ -688,6 +703,7 @@ impl IdSet {
             old(self)@.len() < IDS_MAX,
             old(bud).n() >= c_ids_ins(),
         ensures
+            final(bud).asked() + old(self).mem_len() <= old(bud).asked() + final(self).mem_len(),
             final(self).wf(),
             fresh == !old(self)@.contains(k),
             final(self)@ == if fresh {
@@ -716,6 +732,7 @@ impl IdSet {
         let mut t: u64 = 0;
         loop
             invariant
+                bud.asked() <= old(bud).asked(),
                 self == old(self),
                 self.wf(),
                 s == nodes(self.w@),
