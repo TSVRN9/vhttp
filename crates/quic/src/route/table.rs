@@ -19,6 +19,8 @@ use super::trie::*;
 use crate::api::cost::*;
 use crate::api::route::*;
 #[cfg(verus_keep_ghost)]
+use crate::ask::m_vn;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::route_spec;
 use crate::cid::LOCAL_CID_LEN;
 use crate::codes::*;
@@ -426,6 +428,7 @@ impl RouteTable {
             n <= MAX_CID_LEN,
             old(bud).n() >= c_get3(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == find_key(self.v@.cids, d@.subrange(o as int, o + n)),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
@@ -445,6 +448,7 @@ impl RouteTable {
             self.inv(),
             old(bud).n() >= c_get3(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == find_key(self.v@.tokens, t@),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
@@ -467,6 +471,7 @@ impl RouteTable {
             classified(d@, *h),
             old(bud).n() >= c_get3(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == header_owner(rfc_header(d@, LOCAL_CID_LEN as nat), self.v@),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
@@ -483,6 +488,7 @@ impl RouteTable {
             self.inv(),
             old(bud).n() >= c_get3(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == reset_of(d@, self.v@),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
@@ -868,7 +874,7 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
         classified(d@, *h),
         old(bud).n() >= c_vn(),
     ensures
-        final(bud).asked() <= old(bud).asked(),
+        final(bud).asked() <= old(bud).asked() + m_vn(),
         r is Some <==> (rfc_header(d@, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })
             && rfc_version_negotiation(d@) is Some),
         r matches Some(v) ==> rfc_version_negotiation(d@) == Some(v@),
@@ -877,6 +883,7 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
     match h {
         Some((Kind::Unsupported, _, _)) => {
             tick(Tracked(bud), 2048);
+            proof { Budget::ask(bud, m_vn()); }
             let (r, Ghost(w)) = version_negotiation(d);
             assert(w <= 2048);
             r
