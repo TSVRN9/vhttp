@@ -14,7 +14,7 @@ fn getsockopt(fd: i32, level: i32, name: i32) -> i32 {
 fn started(at: &str) -> Option<i32> {
     let d = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
     let argv = ["--cert", &format!("{d}cert.pem"), "--key", &format!("{d}key.pem"), at].map(|s| s.as_bytes().to_vec());
-    shell::host::start(&mut Rec::new(Os), &argv.to_vec(), &mut Vec::new()).ok().map(|x| x.1)
+    shell::host::start(&mut Rec::new(Os), &argv.to_vec(), &mut Vec::new(), vstd::prelude::Tracked::assume_new()).ok().map(|x| x.1)
 }
 
 #[test]

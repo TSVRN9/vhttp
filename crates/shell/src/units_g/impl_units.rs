@@ -60,6 +60,9 @@ use quictls::api_spec::qs_step::{pump_step, qs_ev_cap, timeout_step};
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use crate::units::*;
 use byteq::budget::{mint, tick, Budget};
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{room, Live};
 use byteq::capvec::CapVec;
 use quic::admission::RetryKey;
 use quic::stateless::ResetKey;
@@ -1871,6 +1874,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         calls_capped::<S, R>()
     }
 
+    proof fn lemma_capped() {
+        S::lemma_capped();
+        R::lemma_capped();
+        <RetryKey as quic::api::p10a::AdmissionApi>::lemma_capped();
+    }
+
     proof fn lemma_wf(&self) {
         self.route.lemma_wf();
         self.tp.lemma_mem();
@@ -1890,6 +1899,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         super::routes::lemma_ids_own::<S>(self.v@);
     }
 
+    open spec fn laid() -> bool {
+        vstd::layout::size_of::<Option<SlotG<S>>>() <= SLOT_BYTES && loader::load::boot_mem::sized()
+    }
+
+    fn lays() -> (r: bool) {
+        core::mem::size_of::<Option<SlotG<S>>>() <= SLOT_BYTES && loader::load::boot_mem::sizes_ok()
+    }
+
     fn boot(
         args: &[Vec<u8>],
         cert: &[u8],
@@ -1898,9 +1915,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         rkey: &[u8; 32],
         skey: &[u8; 16],
         cfg: &'a mut Option<ServerConfig>,
+        Tracked(lv): Tracked<&mut Live>,
     ) -> (r: Result<Self, LoadErr>) {
         let Tracked(mut lb) = mint(Ghost(c_load(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@))));
-        let (res, _) = load(args, cert, key, Tracked(&mut lb));
+        let (res, _) = load(args, cert, key, Tracked(&mut lb), Tracked(lv));
         let l = match res {
             Ok(l) => l,
             Err(e) => {
@@ -1923,11 +1941,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         let Tracked(mut bb) = mint(Ghost(quic::api::cost::x_route_op(0) + MAX_CONNS as nat));
         let route = R::new(sip, Tracked(&mut bb));
         // at its full length from the start: no push moves the table
-        let mut slots: Vec<Option<SlotG<S>>> = Vec::with_capacity(MAX_CONNS);
-        let mut free = IdRing::new(MAX_CONNS);
+        let mut slots: Vec<Option<SlotG<S>>> = room(MAX_CONNS, Ghost(SLOT_BYTES as nat), Tracked(lv));
+        let mut free = IdRing::new(MAX_CONNS, Tracked(lv));
         let mut i: usize = 0;
+        let ghost lv1 = *lv;
         while i < MAX_CONNS
             invariant
+                *lv == lv1,
                 i <= MAX_CONNS,
                 slots@.len() == i,
                 bb.n() >= MAX_CONNS - i,
@@ -1965,8 +1985,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             slots,
             free,
             route,
-            timers: TimerIndex::new(MAX_CONNS),
-            backlog: IdRing::new(MAX_CONNS),
+            timers: TimerIndex::new(MAX_CONNS, Tracked(lv)),
+            backlog: IdRing::new(MAX_CONNS, Tracked(lv)),
             hs: 0,
             handler: StaticHandler,
             adm: RetryKey::new(rkey),

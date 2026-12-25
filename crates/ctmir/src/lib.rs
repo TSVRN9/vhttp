@@ -90,3 +90,5 @@ pub mod guard;
 pub mod guard_x;
 pub mod fmain;
 pub mod budget_cover;
+// which fns ask the allocator, last for the same reason
+pub mod asks;

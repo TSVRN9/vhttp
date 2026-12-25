@@ -29,6 +29,9 @@ use crate::theorem::*;
 use crate::compose::slot_tail;
 use tls::config::ServerConfig;
 use byteq::budget::Budget;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::Live;
 #[allow(unused_imports)]
 use quic::conn::MAX_POLL_DGRAMS;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -330,9 +333,15 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// T7: the memory of the server's own tables (route, timer index, backlog ring, `recv`'s buffer).
     spec fn tables_mem(&self) -> nat;
 
-    /// Whether each unit keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak): it does when the
+    /// Whether each unit keeps its cap of `mem_ask` in the bytes it asks the allocator for: it does when the
     /// calls below do.
     spec fn capped() -> bool;
+
+    /// The sizes rustc gives the types are all that the caps rest on (`mem_ask::sizes_ok` checks them before start-up).
+    proof fn lemma_capped()
+        ensures
+            quictls::api_spec::mem_ask::sized() ==> Self::capped(),
+    ;
 
     /// What callers may use of `wf`.
     proof fn lemma_wf(&self)
@@ -364,6 +373,15 @@ pub trait Units<'a>: Sized + private::Sealed {
             crate::tp_ids::params_plain(self.view().cfg),
     ;
 
+    /// The sizes the bytes of `boot` are counted with.
+    spec fn laid() -> bool;
+
+    /// `laid()` holds, by the compiler's answer: asked before `boot`.
+    fn lays() -> (r: bool)
+        ensures
+            r ==> Self::laid(),
+    ;
+
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
     /// `sip` is the route table's SipHash key (`RouteApi::new`), `rkey` the Retry token key (`AdmissionApi`) and `skey`
@@ -377,8 +395,12 @@ pub trait Units<'a>: Sized + private::Sealed {
         rkey: &[u8; 32],
         skey: &[u8; 16],
         cfg: &'a mut Option<ServerConfig>,
+        Tracked(lv): Tracked<&mut Live>,
     ) -> (r: Result<Self, LoadErr>)
+        requires
+            Self::laid(),
         ensures
+            within(*old(lv), *final(lv), m_units_boot(cert@.len(), key@.len()), m_units_boot(cert@.len(), key@.len())),
             r matches Ok(u) ==> u.view().cfg.retry_key == rkey@ && u.view().cfg.reset_key == skey@,
             r matches Ok(u) ==> u.wf() && booted(u.view()),
             r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@)) is Some,

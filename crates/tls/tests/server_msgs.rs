@@ -1,5 +1,6 @@
 mod common;
 
+use vstd::prelude::Tracked;
 use common::*;
 use tls::server_msgs::*;
 
@@ -81,7 +82,7 @@ fn rfc8448_s5_certificate() {
     assert_eq!(der.len(), 432);
     assert_eq!(&der[..4], &hex("308201ac")[..]);
     let mut out = Vec::new();
-    serialize_certificate(&vec![der], &mut out);
+    serialize_certificate(&vec![der], &mut out, Tracked::assume_new());
     assert_eq!(out, R5_CERT);
 }
 
@@ -89,7 +90,7 @@ fn rfc8448_s5_certificate() {
 fn two_cert_chain() {
     let der = R5_CERT[11..443].to_vec();
     let mut out = Vec::new();
-    serialize_certificate(&vec![der, vec![0x30, 0x00]], &mut out);
+    serialize_certificate(&vec![der, vec![0x30, 0x00]], &mut out, Tracked::assume_new());
     assert_eq!(&out[..15], &hex(&"0b0001c0 00 0001bc 0001b0 308201ac".replace(' ', ""))[..]);
     assert_eq!(&out[out.len() - 10..], &hex(&"e1 0000 000002 3000 0000".replace(' ', ""))[..]);
     assert_eq!(out.len(), 4 + 0x1c0);
@@ -123,7 +124,7 @@ fn finished_parse() {
 #[test]
 fn appends_cert_cv_fin() {
     let mut out = vec![0xee];
-    serialize_certificate(&vec![vec![1]], &mut out);
+    serialize_certificate(&vec![vec![1]], &mut out, Tracked::assume_new());
     serialize_certificate_verify(0x0804, &[], &mut out);
     serialize_finished(&[0; 32], &mut out);
     assert_eq!(out[0], 0xee);

@@ -165,6 +165,10 @@ quic checked quic::route::ct_eq_token secret=a,b ret=s
 quic checked quic::stateless::ResetKey::answer secret=self,rand ret=s
 quic checked quic::stateless::reset_token secret=key ret=s
 quictls checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
+loader checked byteq::live::copy secret=s ret=s
+loader checked byteq::live::free secret=v ret=p
+loader checked byteq::live::octets secret= ret=p
+loader checked byteq::live::zeros secret= ret=p
 loader checked byteq::wipe::wipe_prefix secret=v ret=p
 loader checked crypto::bignum::addmul secret=t,a,b ret=p
 loader checked crypto::bignum::cond_sub secret=t,m ret=s
@@ -239,3 +243,4 @@ loader checked loader::load::pratt::prod_eq secret=fs,t ret=s
 loader checked loader::load::rsakey::congruent secret=x,y,k,m ret=s
 loader checked loader::load::rsakey::rsa_arith_ok secret=d,p,q,kp,kq ret=s
 loader checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+loader checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p

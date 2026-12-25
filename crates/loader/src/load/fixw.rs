@@ -4,6 +4,9 @@
 //! CT root, reaches it): the work depends only on the lengths, and an exponent is read bit by bit over all 16 bits,
 //! each step masked.
 use crate::load::big::*;
+#[cfg(verus_keep_ghost)]
+use byteq::live::within;
+use byteq::live::{copy, free, Live};
 #[allow(unused_imports)]
 use crypto::bytes::*;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
@@ -55,7 +58,7 @@ pub proof fn lemma_c_pow_w(lr: nat, w: nat)
 
 /// `x * y` in `x.len()` octets, and whether it reached 256^w (then the octets are not the product).
 #[ct::secret(x, y)]
-pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
+pub fn mul_w(x: &[u8], y: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, bool, Ghost<nat>))
     requires
         1 <= x@.len() <= 512,
         y@.len() <= 512,
@@ -64,15 +67,16 @@ pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
         r.1 == (os2ip(x@) * os2ip(y@) >= p256(x@.len())),
         !r.1 ==> os2ip(r.0@) == os2ip(x@) * os2ip(y@),
         r.2@ == c_mul_w(x@.len(), y@.len()),
+        within(*old(lv), *final(lv), x@.len(), 5 * (x@.len() + y@.len()) + 4),
 {
     let w = x.len();
     let ly = y.len();
-    let (m, Ghost(w1)) = crate::load::big::mul(x, y);
+    let (m, Ghost(w1)) = crate::load::big::mul(x, y, Tracked(lv));
     let hi = vstd::slice::slice_subrange(m.as_slice(), 0, ly);
     let lo = vstd::slice::slice_subrange(m.as_slice(), ly, ly + w);
     let (hz, Ghost(w2)) = is_zero(hi);
     // a copy of w octets: w units
-    let out = vstd::slice::slice_to_vec(lo);
+    let out = copy(lo, Tracked(lv));
     proof {
         assert(m@ =~= hi@ + lo@);
         lemma_os2ip_append(hi@, lo@);
@@ -90,6 +94,7 @@ pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
             assert(h * p == 0);
         }
     }
+    free(m, Tracked(lv));
     (out, !hz, Ghost(w1 + w2 + w as nat))
 }
 
@@ -233,7 +238,7 @@ proof fn lemma_shr16(v: u32)
 /// r^e in `w` octets, and whether it reached 256^w (then the octets are not it): square-and-multiply over all 16
 /// exponent bits, the multiply kept or dropped by a mask.
 #[ct::secret(r, e)] #[ct::public(w)]
-pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
+pub fn pow_w(r: &[u8], e: u16, w: usize, Tracked(lv): Tracked<&mut Live>) -> (o: (Vec<u8>, bool, Ghost<nat>))
     requires
         1 <= w <= 512,
         r@.len() <= 512,
@@ -242,6 +247,7 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
         o.1 ==> npow(os2ip(r@), e as nat) >= p256(w as nat),
         !o.1 ==> os2ip(o.0@) == npow(os2ip(r@), e as nat),
         o.2@ == c_pow_w(r@.len(), w as nat),
+        within(*old(lv), *final(lv), w as nat, 2 * w + 5 * (w + w + r@.len()) + 4),
 {
     let ghost mut work: nat = 0;
     let ghost kb = c_pow_bit(r@.len(), w as nat);
@@ -258,7 +264,7 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
         }
         assert(p >= 256);
     }
-    let (acc0, Ghost(w0)) = pad(&one, w);
+    let (acc0, Ghost(w0)) = pad(&one, w, Tracked(lv));
     let mut acc = acc0;
     proof { work = work + w0; }
     let mut ov = false;
@@ -271,6 +277,7 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
     }
     while b > 0
         invariant
+            within(*old(lv), *lv, w as nat, 2 * w + 5 * (w + w + r@.len()) + 4),
             1 <= w <= 512,
             r@.len() <= 512,
             rv == os2ip(r@),
@@ -286,8 +293,8 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
         decreases b,
     {
         b = b - 1;
-        let (sq, o1, Ghost(w1)) = mul_w(acc.as_slice(), acc.as_slice());
-        let (m, o2, Ghost(w2)) = mul_w(sq.as_slice(), r);
+        let (sq, o1, Ghost(w1)) = mul_w(acc.as_slice(), acc.as_slice(), Tracked(lv));
+        let (m, o2, Ghost(w2)) = mul_w(sq.as_slice(), r, Tracked(lv));
         let bit = ((ev >> b) & 1) == 1;
         proof {
             lemma_shr_step(ev, b);
@@ -306,7 +313,10 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
             );
             assert((ev >> b) as nat == 2 * ((ev >> ((b + 1) as u32)) as nat) + (if bit { 1nat } else { 0nat }));
         }
-        let (acc2, Ghost(w3)) = sel(bit, m.as_slice(), sq.as_slice());
+        let (acc2, Ghost(w3)) = sel(bit, m.as_slice(), sq.as_slice(), Tracked(lv));
+        free(sq, Tracked(lv));
+        free(m, Tracked(lv));
+        free(acc, Tracked(lv));
         acc = acc2;
         ov = ov | o1 | (bit & o2);
         proof {

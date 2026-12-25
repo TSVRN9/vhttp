@@ -1075,10 +1075,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.route.lemma_wf();
             lemma_od_fresh(d, v0.route);
         }
-        proof {
-            b.ask(p.dcid@.len());
-        }
-        let od = Some(slice_to_vec(p.dcid.as_slice()));
+        let od = Some(byteq::room::copy_in(p.dcid.as_slice(), Tracked(Budget::room(b, p.dcid@.len()))));
         if !draw(rnd, &self.route, &od, Tracked(b)) {
             let r = self.no_slot(Ghost(recv));
             proof {

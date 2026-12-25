@@ -331,9 +331,15 @@ pub trait ConnApi: Sized {
 
     spec fn mem_len(&self) -> nat;
 
-    /// Whether the implementation has proved the caps `m_c_*` of the bytes its calls ask for (row mem-turn-peak). The clauses
+    /// Whether the implementation has proved the caps `m_c_*` of the bytes its calls ask for. The clauses
     /// below hold under it, so they say nothing of an implementation where it is false.
     spec fn capped() -> bool;
+
+    /// The sizes rustc gives the types are all that the caps rest on (`mem_ask::sizes_ok` checks them before start-up).
+    proof fn lemma_capped()
+        ensures
+            crate::api_spec::mem_ask::sized() ==> Self::capped(),
+    ;
 
     /// What callers may use of `wf` (§9.1): the view's invariants and the memory bound (T7).
     proof fn lemma_wf(&self)

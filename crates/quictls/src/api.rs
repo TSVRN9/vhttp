@@ -307,9 +307,15 @@ pub trait QuicServerApi<'a>: Sized {
 
     spec fn mem_len(&self) -> nat;
 
-    /// Whether each call keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak). An implementation
+    /// Whether each call keeps its cap of `mem_ask` in the bytes it asks the allocator for. An implementation
     /// whose calls are proved to says `mem_ask::sized()`; `false` claims nothing.
     spec fn capped() -> bool;
+
+    /// The sizes rustc gives the types are all that the caps rest on (`mem_ask::sizes_ok` checks them before start-up).
+    proof fn lemma_capped()
+        ensures
+            crate::api_spec::mem_ask::sized() ==> Self::capped(),
+    ;
 
     /// What callers may use of `wf`.
     proof fn lemma_wf(&self)
