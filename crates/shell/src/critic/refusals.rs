@@ -242,7 +242,7 @@ pub proof fn lemma_goaway_has_room_rejects(h: Seq<Ev>, l: Life, a: Seq<Act>, s: 
 //# not need to receive the remainder of the request, it MAY abort
 //# reading the request stream, send a complete response, and cleanly
 //# close the sending part of the stream.
-/// The fifth finding of docs/areas/cl-r8.md: a request that is the application's to answer, which RFC 9114 lets us abort with any code at all, is owed
+/// A request that is the application's to answer, which RFC 9114 lets us abort with any code at all, is owed
 /// no response. (The one ground of `quic::h3s_why::stop_why` beside `rfc_h3_abort`, a response the client's SETTINGS do not allow, is
 /// `over_their_limit`, an exception too: `debt::lemma_owed_whatever_rejects`.)
 pub proof fn lemma_aborted_is_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, c: u64)
