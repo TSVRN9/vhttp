@@ -46,6 +46,17 @@ fn loops(is: &[(u64, x86::isa::Instr)]) -> Vec<u64> {
     }).into_iter().map(|k| is[k].0).collect()
 }
 
+/// `p`, or the comparison before it whose flags are read after it: a cut keeps no flags.
+fn whole(is: &[(u64, x86::isa::Instr)], p: u64) -> u64 {
+    use x86::isa::{Alu, Instr};
+    let Some(i) = is.iter().position(|x| x.0 == p) else { return p };
+    let reads = |x: &Instr| matches!(x, Instr::Jcc { .. } | Instr::Setcc { .. } | Instr::Cmov { .. } | Instr::Alu { op: Alu::Adc | Alu::Sbb, .. });
+    let plain = |x: &Instr| matches!(x, Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } | Instr::Push { .. } | Instr::Pop { .. } | Instr::Nop | Instr::Sse { .. } | Instr::Conv { .. } | Instr::Cwd { .. } | Instr::Setcc { .. } | Instr::Cmov { .. });
+    let next = is[i..].iter().find(|x| reads(&x.1) || !plain(&x.1));
+    if !next.is_some_and(|x| reads(&x.1)) { return p; }
+    is[..i].iter().rev().find(|x| !plain(&x.1)).map_or(p, |x| if matches!(x.1, Instr::Alu { .. } | Instr::Un { .. } | Instr::Sh { .. } | Instr::Bit { .. } | Instr::Scan { .. }) { x.0 } else { p })
+}
+
 /// The blocks of a body that a loop begins at.
 fn rounds(b: &ctmir::mir::Body) -> Vec<usize> {
     use ctmir::mir::TerminatorKind::*;
@@ -383,11 +394,12 @@ fn all_functions() {
                 let here = || lg.at.iter().filter_map(|(a, _, _, m)| if own(&l.pc) { Some(l.pc) } else {
                     let to = x86::ef_match::called_from(a, m)?.1;
                     dis(&bytes(&img, s.at, s.size), s.at).windows(2).find(|w| w[1].0 == to).map(|w| w[0].0)
-                }).filter(|p| own(p) && !stops.contains(p)).collect::<Vec<u64>>();
+                }).map(|p| whole(&dis(&bytes(&img, s.at, s.size), s.at), p)).filter(|p| own(p) && !stops.contains(p)).collect::<Vec<u64>>();
                 if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { for w in &lg.why { eprintln!("  WHY {:x} {} {} {}", w.pc, w.inst, w.bb, sort(w.sort)); } }
                 if std::env::var("SHOW").is_ok() { eprintln!("  LAST {:x} {:?} left {} of {} took {:?} {}", l.pc, matches!(l.sort, Sort::Fuel), lg.left, nodes[f], took, s.name); }
-                let bare = |f: usize| loops(&dis(&bytes(&img, s.at, s.size), s.at)).is_empty() && f < nodes.len();
-                if matches!(l.sort, Sort::Fuel) && lg.left == 0 && bare(f) && nodes[f] < MOST && took.as_millis() < 400 { nodes[f] *= 2; again.push(i); continue; }
+                let bare = |f: usize| loops(&dis(&bytes(&img, s.at, s.size), s.at)).iter().all(|p| stops.contains(p)) && f < nodes.len();
+                // every loop has its cut, and one lap is longer than that
+                if lg.left == 0 && bare(f) && nodes[f] < MOST && took.as_millis() < if loops(&dis(&bytes(&img, s.at, s.size), s.at)).is_empty() { 2000 } else { 400 } { nodes[f] *= 2; again.push(i); continue; }
                 let ps: Vec<u64> = match l.sort {
                     Sort::Fuel => { let v: Vec<u64> = loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(); if v.is_empty() { here() } else { v } }
                     // the last refusal is only where the fuel ran out: a loop without a cut has been followed round and round
@@ -414,6 +426,11 @@ fn all_functions() {
                 _ => sort(l.sort).into() };
             let holes = if t.t.funs[f].hs.is_empty() { "" } else { "+ " };
             why.entry(format!("{mach} / {w}")).or_default().push(format!("{holes}{:x} {} {} {}{}", l.pc, l.inst, l.bb, if let At::Cut(..) = i { "" } else { "(after a call) " }, s.name));
+        }
+        if std::env::var("SHOW").is_ok() {
+            let kb = std::fs::read_to_string("/proc/self/status").unwrap_or_default().lines().find(|l| l.starts_with("VmRSS")).map(|l| l.to_string()).unwrap_or_default();
+            let sizes = |v: Vec<(usize, usize)>| { let mut v = v; v.sort(); let s: usize = v.iter().map(|x| x.0).sum(); format!("{s} nodes, most {:?}", v.last()) };
+            eprintln!("  SIZE {kb}; cuts {}; sites {}", sizes(t.t.cuts.iter().map(|c| (c.a.ns.len(), c.f)).collect()), sizes(t.t.sites.iter().map(|c| (c.a.ns.len(), c.f)).collect()));
         }
         eprintln!("round {round}: {:?} (walk {walked:?} of {:?}), {} looked at, {} sites, {} leaf calls, {} new, {} functions lost", t0.elapsed(), t1.elapsed(), todo.len(), t.t.sites.len(), t.t.leafs.len(), new.len() + calls.len(), lost.iter().filter(|x| **x).count());
         let merged: Vec<(usize, (x86::ef_led::Lc, x86::ef_cut::Stop))> = merged.into_iter().map(|(k, _, x)| (k, x)).collect();

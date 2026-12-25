@@ -296,7 +296,8 @@ fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &
     decreases fuel, 0nat,
 {
     hide(val);
-    let mut t: usize = 0;
+    // a difference comes after what it is made of
+    let mut t: usize = if u < v { v } else { u };
     while t < a.ns.len()
         invariant a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), t <= a.ns@.len(), fuel > 0, -FAR <= k <= FAR,
         decreases a.ns@.len() - t,

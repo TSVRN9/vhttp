@@ -217,28 +217,60 @@ pub fn restated(a: &mut Arena, facts: Vec<Fact>, k: usize, few: &Vec<Fact>) -> (
     requires old(a).wf(), facts_in(old(a).ns@, facts@), facts_in(old(a).ns@, few@), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, facts@) ==> facts_ok(old(a).ns@, q, few@),
     ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
 {
-    let ghost (a0, f0) = (*a, facts@);
     let n = facts.len();
+    restate(a, facts, k, n, 0, few)
+}
+
+/// Those from the `k`th on, once more under what they say themselves, for the comparisons before the `k`th that may be made of them: a term's parts come before it in the arena.
+/// So a choice that the machine has compared, `x - (y & -(x < y))`, is written without the choice as soon as MIR has compared `x` with `y`.
+pub fn settled(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
+{
+    let mut few: Vec<Fact> = Vec::new();
+    let mut low = usize::MAX;
+    let mut i = k;
+    while i < facts.len()
+        invariant a.wf(), facts_in(a.ns@, facts@), forall|j: int| 0 <= j < few@.len() ==> exists|l: int| 0 <= l < facts@.len() && facts@[l] == #[trigger] few@[j],
+        decreases facts.len() - i,
+    {
+        let x = facts[i];
+        proof { assert(a.has(facts@[i as int].t)); }
+        if cmp_node(a, x.t) { if x.t < low { low = x.t; } few.push(x); }
+        i += 1;
+    }
+    proof { lemma_ext(*a, *a); }
+    if few.len() == 0 { return facts; }
+    let n = if k < facts.len() { k } else { facts.len() };
+    restate(a, facts, 0, n, low, &few)
+}
+
+/// `restated` from the `k`th to the `n`th, for those that come after `low` in the arena.
+fn restate(a: &mut Arena, facts: Vec<Fact>, k: usize, n: usize, low: usize, few: &Vec<Fact>) -> (r: Vec<Fact>)
+    requires n <= facts@.len(), old(a).wf(), facts_in(old(a).ns@, facts@), facts_in(old(a).ns@, few@), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, facts@) ==> facts_ok(old(a).ns@, q, few@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
+{
+    let ghost (a0, f0) = (*a, facts@);
     let mut r = facts;
     let mut i = k;
     proof { lemma_ext(a0, a0); }
     while i < n
         invariant
-            a0.wf(), a.wf(), ext(a0, *a), facts_in(a0.ns@, f0), facts_in(a0.ns@, few@), n == f0.len(), n <= r@.len(), r@.take(n as int) == f0, facts_in(a.ns@, r@),
+            a0.wf(), a.wf(), ext(a0, *a), facts_in(a0.ns@, f0), facts_in(a0.ns@, few@), n <= f0.len() <= r@.len(), r@.take(f0.len() as int) == f0, facts_in(a.ns@, r@),
             forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, f0) ==> facts_ok(a0.ns@, q, few@),
             forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) ==> facts_ok(a.ns@, q, r@),
-        decreases n - i,
+        decreases (if i < n { n - i } else { 0 }),
     {
         let x = r[i];
-        proof { assert(r@.take(n as int)[i as int] == f0[i as int]); assert(facts_in(a.ns@, r@)); assert(a.has(r@[i as int].t)); }
-        if !cmp_node(a, x.t) { i += 1; continue; }
+        proof { assert(r@.take(f0.len() as int)[i as int] == f0[i as int]); assert(facts_in(a.ns@, r@)); assert(a.has(r@[i as int].t)); }
+        if x.t < low || !cmp_node(a, x.t) { i += 1; continue; }
         let ghost (a1, r1) = (*a, r@);
         proof { lemma_facts_ext(a0, a1, few@); }
         let d = simp(a, few, x.t, 16);
         proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a1, *a, r1); }
         if d != x.t { r.push(Fact { t: d, v: x.v }); }
         proof {
-            assert(r@.take(n as int) =~= f0);
+            assert(r@.take(f0.len() as int) =~= f0);
             assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r@) by {
                 lemma_facts_ext(a0, a1, f0);
                 lemma_facts_ext(a1, *a, f0);

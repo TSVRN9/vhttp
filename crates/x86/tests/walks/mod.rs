@@ -519,7 +519,7 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 
 /// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable. `part`: what the facts make of a term, for the terms to be
 /// named (0 bytes) and the low bytes of those; terms of one value get one variable.
-struct Tr<'a> { a: &'a Arena, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
+struct Tr<'a> { a: &'a Arena, all: std::collections::BTreeSet<usize>, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
 
 /// The low `n` bytes of `x`, if the facts fix them: of a choice by a condition, that both cases are the one constant, too.
 pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
@@ -592,7 +592,9 @@ impl Tr<'_> {
                 if l == y || x86::tv_mx::simp(&mut a2, fs, l, 16) == cy || choice(a, t) && x86::ef_same::same_val(&mut a2, fs, l, y, x86::ef_same::NEST) { plus.insert(w, (k, t, c)); break; }
             }
         }
-        Tr { a, a2, fs, part, plus, mem: None, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
+        let bare = |t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) if matches!(a.ns[c], Node::Const(_)) => x, _ => t };
+        let all = ts.iter().map(|t| bare(*t)).collect();
+        Tr { a, all, a2, fs, part, plus, mem: None, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
     }
     /// From the terms that are there already.
     fn old(&mut self, t: usize) -> Option<usize> {
@@ -727,6 +729,17 @@ impl Tr<'_> {
         }
         // the larger of two bytes that have names stays what it is
         if let Node::Low(1, s) = self.a.ns[t] { if let Node::Bin(Op::Add, x, c) = self.a.ns[s] { if choice(self.a, x) && matches!(self.a.ns[c], Node::Const(_)) { if let Some(r) = self.told(t) { self.to.insert(t, r); return r; } } } }
+        // where a counter that has a name leads to in what has one: a loop's address, or how many rounds are left
+        if let Node::Bin(op, x, y) = self.a.ns[t] {
+            let i = match (op, self.a.ns[y]) { (Op::Add, Node::Bin(Op::Mul, i, z)) if matches!(self.a.ns[z], Node::Const(_)) => Some(i), (Op::Sub, _) => Some(y), _ => None };
+            if let Some(i) = i {
+                if [i, x].iter().all(|u| self.all.contains(u) && !matches!(self.a.ns[*u], Node::Const(_))) {
+                    self.term(i);
+                    let (x, y) = (self.term(x), self.old(y));
+                    if let Some(y) = y { let r = intern(&mut self.b, Node::Bin(op, x, y)); self.to.insert(t, r); return r; }
+                }
+            }
+        }
         // or of what the cut says is in memory, which the machine is yet to read
         if let Some((k, l, c)) = self.unread(t) {
             let x = intern(&mut self.b, Node::Var(V_CUT + self.nv));

@@ -863,6 +863,41 @@ fn split_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
     true
 }
 
+/// A fact says of a constant that it is another, or two facts say different things of one term.
+fn clash(a: &Arena, fs: &Vec<Fact>) -> (r: bool)
+    requires a.wf(), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| !#[trigger] facts_ok(a.ns@, q, fs@),
+{
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant a.wf(), facts_in(a.ns@, fs@),
+        decreases fs.len() - i,
+    {
+        let x = fs[i];
+        proof { assert(a.has(fs@[i as int].t)); }
+        if let Node::Const(c) = a.ns[x.t] {
+            if c != x.v {
+                proof { assert forall|q: Rho| !#[trigger] facts_ok(a.ns@, q, fs@) by { if facts_ok(a.ns@, q, fs@) { assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v); } } }
+                return true;
+            }
+        }
+        // or of one term two things
+        let mut j: usize = 0;
+        while j < i
+            invariant i < fs@.len(), x == fs@[i as int],
+            decreases i - j,
+        {
+            if fs[j].t == x.t && fs[j].v != x.v {
+                proof { assert forall|q: Rho| !#[trigger] facts_ok(a.ns@, q, fs@) by { if facts_ok(a.ns@, q, fs@) { assert(val(a.ns@, q, fs@[i as int].t) == x.v); assert(val(a.ns@, q, fs@[j as int].t) == fs@[j as int].v); } } }
+                return true;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The walk where the facts from the `k`th on have just come.
 fn side_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, k: usize, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
@@ -872,9 +907,30 @@ fn side_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, k:
     let ghost (a0, f0) = (*a, facts@);
     // in the form that `simp` gives them, which is how the terms to come are written
     let none: Vec<Fact> = Vec::new();
-    let fs = crate::ef_same::restated(a, facts, k, &none);
+    let fs = crate::ef_same::settled(a, facts, k);
+    let ghost (b1, g1) = (*a, fs@);
+    let fs = crate::ef_same::restated(a, fs, k, &none);
+    proof {
+        lemma_ext_trans(a0, b1, *a);
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, fs@) by {
+            lemma_facts_ext(a0, b1, f0);
+            lemma_facts_ext(b1, *a, f0);
+            lemma_facts_ext(b1, *a, g1);
+            assert(facts_ok(b1.ns@, q, f0));
+            assert(facts_ok(b1.ns@, q, g1));
+            assert(facts_ok(a.ns@, q, g1));
+        }
+    }
     let ghost (a1, f1) = (*a, fs@);
     proof { lemma_node_ext(*z, f, bs@, a0, a1, f0, m, st); }
+    if clash(a, &fs) {
+        proof {
+            assert forall|q: Rho| !#[trigger] facts_ok(a1.ns@, q, f0) by { if facts_ok(a1.ns@, q, f0) { assert(facts_ok(a1.ns@, q, f1)); } }
+            lemma_led_none(*z, f as nat, a1.ns@, f0, m, st, h);
+            lemma_led_back(*z, f as nat, a0, a1, f0, m, st, h);
+        }
+        return true;
+    }
     let ok = walk(z, f, bs, a, fs, m, st, h, fuel, lg);
     proof {
         if ok {

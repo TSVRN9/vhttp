@@ -5,7 +5,7 @@ use x86::tv_term::{bin_c, known, low};
 
 /// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
 /// `held`: the bytes that are in memory at places that have names. `plain`: the variables by what the facts of each side make of the two terms.
-struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)> }
+struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, told: Vec<(usize, usize)> }
 
 /// `t` as a base, a counter with its stride, and a constant.
 fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
@@ -16,6 +16,11 @@ fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
             (Some(t), None, 0)
         }
         Node::Const(c) => (None, None, c),
+        Node::Bin(Op::Sub, x, y) if !matches!(a.ns[x], Node::Const(_)) => {
+            let l = line(a, x);
+            let (v, z) = match a.ns[y] { Node::Bin(Op::Mul, v, z) => match a.ns[z] { Node::Const(z) => (v, z), _ => (y, 1) }, _ => (y, 1) };
+            if l.1.is_none() { (l.0, Some((v, z.wrapping_neg())), l.2) } else { (Some(t), None, 0) }
+        }
         Node::Bin(Op::Mul, v, z) => if let Node::Const(z) = a.ns[z] { (None, Some((v, z)), 0) } else { (Some(t), None, 0) },
         _ => (Some(t), None, 0),
     }
@@ -94,6 +99,8 @@ impl J<'_> {
             self.busy.pop();
             if let Some(r) = r { self.to.insert((o, n), r); return r; }
         }
+        // it may have been named on the way
+        if let Some(x) = self.to.get(&(o, n)) { return *x; }
         if top <= 0xff { if let Some(r) = self.larger(o, n) { self.to.insert((o, n), r); return r; } }
         let r = intern(&mut self.out, Node::Var(V_CUT + self.ps.len()));
         self.ps.push((o, n));
@@ -109,14 +116,17 @@ impl J<'_> {
         if l[0].0.is_some() != l[1].0.is_some() { return None; }
         if l[0].1.is_none() && l[1].1.is_none() {
             // the first time round: the counter is a number on both sides
-            let b = match (l[0].0, l[1].0) { (Some(x), Some(y)) => Some(self.exact(x, y)?), _ => None };
-            let d = l[1].2.wrapping_sub(l[0].2);
+            let b = match (l[0].0, l[1].0) { (Some(x), Some(y)) => Some(self.base(x, y)?), _ => None };
+            // or it counts down
+            let up = l[1].2.wrapping_sub(l[0].2);
+            let down = up > 1 << 63 && b.is_some();
+            let d = if down { up.wrapping_neg() } else { up };
             for i in 0..self.all.len() {
                 let (p, q) = self.all[i];
                 let (Node::Const(x), Node::Const(y)) = (self.a[0].ns[p], self.a[1].ns[q]) else { continue };
                 let e = y.wrapping_sub(x);
-                if (p, q) == (o, n) || x > y || e == 0 || d < e || d > 1 << 32 || d % e != 0 || d / e < 8 { continue; }
-                let z = d / e;
+                if (p, q) == (o, n) || x > y || e == 0 || d < e || d > 1 << 32 || d % e != 0 || !down && d / e < 8 { continue; }
+                let z = if down { (d / e).wrapping_neg() } else { d / e };
                 let v = self.term(p, q);
                 return Some(self.at(b, v, z, l[0].2.wrapping_sub(x.wrapping_mul(z))));
             }
@@ -139,12 +149,22 @@ impl J<'_> {
                 let t = bin_c(&mut self.a[other], Op::Add, t, c, 8);
                 let to = [o, n][other];
                 if !x86::ef_same::same_val(&mut self.a[other], self.f[other], t, to, 1) { continue; }
-                let b = match (l[s].0, b) { (Some(x), Some(b)) => match if s == 0 { self.exact(x, b) } else { self.exact(b, x) } { Some(b) => Some(b), None => continue }, _ => None };
+                let b = match (l[s].0, b) { (Some(x), Some(b)) => match if s == 0 { self.base(x, b) } else { self.base(b, x) } { Some(b) => Some(b), None => continue }, _ => None };
                 let x = self.term(w[0], w[1]);
                 return Some(self.at(b, x, z, c));
             }
         }
         None
+    }
+    /// The term for the pair as a base: over the variables that there are.
+    fn base(&mut self, o: usize, n: usize) -> Option<usize> {
+        if let Some(x) = self.exact(o, n) { return Some(x); }
+        // or what is read at one place
+        match (self.a[0].ns[o], self.a[1].ns[n]) {
+            (Node::Load(k, x), Node::Load(j, y)) => if k != j || self.exact(x, y).is_none() { return None; },
+            _ => if !self.told.contains(&(o, n)) { return None; },
+        }
+        Some(self.term(o, n))
     }
     fn at(&mut self, b: Option<usize>, x: usize, z: u64, c: u64) -> usize {
         let t = bin_c(&mut self.out, Op::Mul, x, z, 8);
@@ -430,7 +450,7 @@ fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
 fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: [&SSt; 2]) -> J<'a> {
     let mut a = a.map(|a| Arena { ns: a.ns.clone() });
     let ids = [0, 1].map(|s| (0..V_CUT).map(|k| var(&mut a[s], k)).collect());
-    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), held: [vec![], vec![]], busy: vec![] }
+    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), held: [vec![], vec![]], busy: vec![], told: vec![] }
 }
 
 /// To the pairs what the two know to be in memory at the places that are a pair.
@@ -444,10 +464,11 @@ fn beside(j: &mut J, c: [&Vec<Rd>; 2]) {
             let ((p, k), (q, l)) = (at(&j.a[0], x.t), at(&j.a[1], y.t));
             if v.n != w.n || k != l { continue; }
             let one = matches!((j.a[0].ns[p], j.a[1].ns[q]), (Node::Var(i), Node::Var(k)) if i == k && i < V_CUT);
+            if (one || j.told.contains(&(p, q))) && !j.told.contains(&(v.t, w.t)) { j.told.push((v.t, w.t)); new.push((v.t, w.t)); continue; }
             if (one || j.all.contains(&(p, q))) && !j.all.contains(&(v.t, w.t)) && !new.contains(&(v.t, w.t)) { new.push((v.t, w.t)); }
         } }
         if new.is_empty() { return; }
-        j.all.extend(new);
+        for p in new { if !j.all.contains(&p) { j.all.push(p); } }
     }
 }
 

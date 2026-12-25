@@ -18,9 +18,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The proposal so far. `base`: the number of the first variable asked for. `got`: 2 for a variable that is found, 1 for one of which only low bytes were asked for, so that what is found later is
-/// better. `part`: this is such a place. `gop`: which objects are found.
-pub struct Mt { pub base: usize, pub ids: Vec<usize>, pub got: Vec<u8>, pub part: bool, pub ps: Vec<usize>, pub gop: Vec<bool> }
+/// The proposal so far. `base`: the number of the first variable asked for. `got`: 3 for a variable that is found where it stands alone or with a constant, 2 for one found within another operation, whose
+/// parts may be others by now, 1 for one of which only low bytes were asked for: what is found better later counts. `part`: which of these this place is. `gop`: which objects are found.
+pub struct Mt { pub base: usize, pub ids: Vec<usize>, pub got: Vec<u8>, pub part: u8, pub ps: Vec<usize>, pub gop: Vec<bool> }
 
 pub open spec fn mt_ok(ns: Seq<Node>, t: Mt) -> bool { t.got@.len() == t.ids@.len() && t.gop@.len() == t.ps@.len() && ids_in(ns, t.ids@) }
 
@@ -33,7 +33,7 @@ fn none_yet(a: &mut Arena, base: usize, nv: usize, np: usize) -> (r: Mt)
     ensures went_on(*old(a), *final(a), r),
 {
     let z = konst(a, 0);
-    let mut t = Mt { base, ids: Vec::new(), got: Vec::new(), part: false, ps: Vec::new(), gop: Vec::new() };
+    let mut t = Mt { base, ids: Vec::new(), got: Vec::new(), part: 3, ps: Vec::new(), gop: Vec::new() };
     let mut i: usize = 0;
     while i < nv
         invariant mt_ok(a.ns@, t), z < a.ns@.len(),
@@ -72,10 +72,10 @@ fn term(cs: &Arena, i: usize, a: &mut Arena, x: usize, t: &mut Mt, fuel: u8)
     if fuel == 0 || i >= cs.ns.len() { return; }
     match cs.ns[i] {
         Node::Var(v) => {
-            if v >= t.base && v - t.base < t.ids.len() && t.got[v - t.base] < if t.part { 1 } else { 2 } {
+            if v >= t.base && v - t.base < t.ids.len() && t.got[v - t.base] < t.part {
                 let k = v - t.base;
                 t.ids.set(k, x);
-                t.got.set(k, if t.part { 1 } else { 2 });
+                t.got.set(k, t.part);
             }
         },
         Node::Bin(o, p, q) => {
@@ -90,9 +90,12 @@ fn term(cs: &Arena, i: usize, a: &mut Arena, x: usize, t: &mut Mt, fuel: u8)
             }
             if let Node::Bin(o2, y, z) = a.ns[x] {
                 if op_eq(o, o2) && y < a.ns.len() && z < a.ns.len() {
+                    let was = t.part;
+                    if t.part > 2 { t.part = 2; }
                     term(cs, p, a, y, t, fuel - 1);
                     let ghost a1 = *a;
                     term(cs, q, a, z, t, fuel - 1);
+                    t.part = was;
                     proof { lemma_ext_trans(a0, a1, *a); }
                 }
             }
@@ -100,7 +103,7 @@ fn term(cs: &Arena, i: usize, a: &mut Arena, x: usize, t: &mut Mt, fuel: u8)
         Node::Low(n, p) => {
             if let Node::Low(n2, y) = a.ns[x] { if n == n2 && y < a.ns.len() { term(cs, p, a, y, t, fuel - 1); return; } }
             let was = t.part;
-            t.part = true;
+            t.part = 1;
             term(cs, p, a, x, t, fuel - 1);
             t.part = was;
         },

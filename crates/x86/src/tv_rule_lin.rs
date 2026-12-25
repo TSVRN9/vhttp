@@ -89,6 +89,32 @@ pub fn r_lin(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     None
 }
 
+/// `x - (p + c)` is `(x - p) - c`: a constant goes to the outside, as it does from the left.
+pub fn r_less(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Sub) { return None; }
+    let (p, w) = match a.ns[y] { Node::Bin(Op::Add, p, w) => (p, w), _ => return None };
+    proof { lemma_node_bin(*a, y, Op::Add, p, w); }
+    if as_const(a, w).is_none() { return None; }
+    proof {
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Tri(Op::Sub, x, p, w)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            lemma_less(val(a.ns@, q, x), val(a.ns@, q, p), val(a.ns@, q, w));
+        }
+    }
+    Some(Rw::Tri(Op::Sub, x, p, w))
+}
+
+proof fn lemma_less(x: u64, p: u64, c: u64)
+    ensures op_val(Op::Sub, op_val(Op::Sub, x, p), c) == op_val(Op::Sub, x, op_val(Op::Add, p, c)),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop(x - p, c as int, m);
+    vstd::arithmetic::div_mod::lemma_small_mod(c as nat, m as nat);
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop_right(x as int, p + c, m);
+}
+
 /// 0 shifted.
 pub fn r_zero(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),

@@ -906,6 +906,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_zero(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_less(a, op, x, y);
+    if r.is_some() { return r; }
     let r = r_assoc(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_eq_add(a, op, x, y);
