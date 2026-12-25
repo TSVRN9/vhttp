@@ -27,7 +27,7 @@ verus! {
 //# The data at a given offset MUST NOT change if it is sent
 //# multiple times;
 /// Frame `f`, if a STREAM frame, carries what h3 emitted on its stream (`em`) at its offset, and says something: bytes, or
-/// the end. Its stream is a request's or our control stream; only a request stream ends, after all h3 emitted there.
+/// the end. Its stream is a request's or our control stream; only a request stream ends, after all h3 emitted there, which is not nothing.
 pub open spec fn frame_said(em: spec_fn(u64) -> Seq<u8>, f: SpecFrame) -> bool {
     f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> {
         let m = em(stream_id);
@@ -35,7 +35,7 @@ pub open spec fn frame_said(em: spec_fn(u64) -> Seq<u8>, f: SpecFrame) -> bool {
         &&& data.len() > 0 || fin
         &&& offset + data.len() <= m.len()
         &&& data == m.subrange(offset as int, offset + data.len())
-        &&& fin ==> stream_id % 4 == 0 && offset + data.len() == m.len()
+        &&& fin ==> stream_id % 4 == 0 && offset + data.len() == m.len() && m.len() > 0
     }
 }
 

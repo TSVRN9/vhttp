@@ -15,3 +15,4 @@
   and `CapVec`, whose push requires room.
 - **Still open** (row mem-ask-sites, reopened): the 634 places, and what the token rule misses, listed at the head of `asks.rs`.
 - **Evidence**: demos "textgate: memory asked for past byteq" and "one place more than MAX_ASKS" in gate-demos.sh.
+  On this branch's first merge of phase-srv-int the cap refused a `slice_to_vec` that had come into quic's `conn/rx.rs`.

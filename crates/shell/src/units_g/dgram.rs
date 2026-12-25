@@ -391,6 +391,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(rand_of(rnd@).tls == bits@ + rest);
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             lemma_slots_at(v0);
+            self.lemma_slots_inv();
             lemma_unissued::<S>(v0, d@);
         }
         match a {
@@ -914,6 +915,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
             self.route.lemma_wf();
             lemma_slots_at(v0);
+            self.lemma_slots_inv();
             lemma_unissued::<S>(v0, d);
         }
         let scid = slice_subrange(array_as_slice(&rnd.open), 0, 8);
@@ -921,6 +923,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(scid@ =~= retry_scid(rs));
             assert(scid@ =~= cand(rnd@, 0));
+            lemma_unrouted::<S>(v0, retry_scid(rs));
         }
         let n = 65 + p.scid.len() + 8 + p.dcid.len() + 19;
         tick(Tracked(b), (n + 1) as u64);

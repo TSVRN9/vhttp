@@ -24,12 +24,9 @@ use tls::server::*;
 
 verus! {
 
-/// `act_ok`'s clause on a call of TLS, but that bytes at 1-RTT, any of which TLS refuses (RFC 9001 §8.3), are the next of their
-/// stream (docs/areas/cl-received.md).
+/// `act_ok`'s clause on a call of TLS.
 pub open spec fn tls_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lv: Level, data: Seq<u8>, r: int) -> bool {
-    &&& 0 <= r < h.len() && h[r] is Rand && tick_of(h, r) > 0
-    &&& data.len() > 0
-    &&& !(lv is OneRtt) ==> tls_ok(h, a, lv, data, r)
+    &&& tls_ok(h, a, lv, data, r)
     &&& !level_over(h, cfg, l, a, lv)
 }
 
@@ -229,9 +226,7 @@ pub proof fn lemma_tls_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 {
     let (lv, data) = (e->Fed_level, e->Fed_data);
     lemma_not_over(h, cfg, l, a, y, lv);
-    if !(lv is OneRtt) {
-        lemma_next_bytes(h, a, y, lv, data, r);
-    }
+    lemma_next_bytes(h, a, y, lv, data, r);
 }
 
 } // verus!

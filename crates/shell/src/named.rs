@@ -290,7 +290,8 @@ proof fn lemma_new_born(old: SpecServer, u: Unit, new: SpecServer, at: (int, int
         begun_as(old, led_next(old, u, new, at, r).0.ls[j]),
 {
     reveal(led_next);
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
     let w = r.0;
     let w2 = led_next(old, u, new, at, r).0;
     if let Unit::Datagram { .. } = u {
@@ -385,7 +386,7 @@ pub proof fn lemma_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// Life `l` of the end, there and not gone when the history had `n` events, was one of view `s`'s, led by a connection of its.
 #[verifier::spinoff_prover]
-proof fn lemma_there(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int)
+pub proof fn lemma_there(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int)
     requires
         world_ok(s, w),
         later(s.hist.len() as int, w.ls, ls),
@@ -522,7 +523,7 @@ proof fn lemma_tick_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, 
 }
 
 /// The last clock read before an event that is none is earlier.
-proof fn lemma_tick_before(h: Seq<Ev>, at: int)
+pub proof fn lemma_tick_before(h: Seq<Ev>, at: int)
     requires
         at > 0,
     ensures

@@ -611,7 +611,7 @@ impl Connection {
                     assert(self.issued_g@.subrange(self.add_mark@ as int, self.issued_g@.len() as int)
                         =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
                     // N11: the new CID put in use.
-                    super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
+                    super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.od_used(),
                         self.ids@.odcid, g0, self.issued_g@, self.cid_updates@.last());
                 }
             }

@@ -253,6 +253,9 @@ impl<'a> QsNeeds<'a> for Shipped<'a> {
         }
         quic::conn::lemma_fresh_intro(c.routed_g, c.cid_updates);
         assert(c.issued_g == c.local_cids.issued());
+        if quictls::drawn::first_held(v, x) {
+            quictls::drawn::lemma_first_held(v, x);
+        }
         quictls::api::lemma_issued_routed(v, key, x);
     }
 }
