@@ -269,4 +269,128 @@ pub proof fn lemma_deaf_server_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at
     lemma_silent_loss_rejects(h, cfg, y, at, j, off, g, p);
 }
 
+/// A server that completes the handshake with `h[at]` and loses the 1-RTT packet behind the client's Finished: nothing had ended the connection, and at each
+/// act of the datagram from which it might have been taken up (`x`), it opens, is to the datagram's own connection ID, is no act from then on, and has no excuse.
+pub open spec fn second_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain) -> bool {
+    &&& no_end(h, cfg, l, l.acts.take(m), at) && no_end(h, cfg, l, l.acts.take(e), at + 1)
+    &&& crate::master::progress::takes_from(h, l.acts.take(m), ev_peer(h[at]))
+    &&& !crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(m)) && crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(e))
+    &&& p.kind is OneRtt && !crate::second_out::to_another(ev_data(h[at]), p.dcid)
+    &&& forall|x: int|
+        m <= x <= e && crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(x)) ==> #[trigger] lost_from(h, cfg, l, l.acts.take(x), at, e, off, g, p)
+}
+
+/// The packet might have been taken up after the acts `a` of `l`, and is neither an act up to `e` nor excused.
+pub open spec fn lost_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, e: int, off: nat, g: nat, p: SpecPlain) -> bool {
+    &&& opens_under(h, cfg, l, a, ev_data(h[at]), off, g, p, false)
+    &&& crate::heard_out::must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
+    &&& !act_since(l, a.len(), e as nat, at, p)
+    &&& no_words(h, cfg, l, a, e as nat, ev_data(h[at]), ev_peer(h[at]), off, p)
+}
+
+/// Its history and its lives refuse it: before `second_out` they did not, as no key opens that packet when its datagram comes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_second_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < y.ls.len(),
+        !crate::master::unlucky_turn(h, y.ls, at),
+        crate::master::until_tick(y.ls[j], crate::master::tick_of(h, at)) is Some,
+        crate::master::dcid_of(ev_data(h[at])) matches Some(x) && crate::master::opened::names(h, cfg, y.ls[j], at, x),
+        forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, y.ls[j], at, m, e) ==> second_lost(h, cfg, y.ls[j], at, m, e, off, g, p),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    let l = y.ls[j];
+    if accounted_by(h, cfg, y) {
+        assert(crate::second_out::second_heard(h, cfg, l, at)) by {
+            assert(crate::second_out::all_second_heard(h, cfg, y.ls)) by {
+                reveal(accounted_by);
+            }
+            reveal(crate::second_out::all_second_heard);
+        }
+        lemma_second_unheard(h, cfg, l, at, off, g, p);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_second_unheard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        crate::master::until_tick(l, crate::master::tick_of(h, at)) is Some,
+        crate::master::dcid_of(ev_data(h[at])) matches Some(x) && crate::master::opened::names(h, cfg, l, at, x),
+        forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, l, at, m, e) ==> second_lost(h, cfg, l, at, m, e, off, g, p),
+        crate::second_out::second_heard(h, cfg, l, at),
+    ensures
+        false,
+{
+    reveal(crate::second_out::second_heard);
+    let (m, e) = choose|m: int, e: int| #[trigger]
+        crate::heard_out::brought(h, l, at, m, e) && {
+            ||| crate::master::was_over(h, cfg, l, m, at) || !crate::master::progress::takes_from(h, l.acts.take(m), ev_peer(h[at]))
+            ||| crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(m)) || !crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(e))
+            ||| crate::master::was_over(h, cfg, l, e, at + 1)
+            ||| exists|x: int| #[trigger] crate::second_out::pass_from(h, cfg, l, at, m, x, e)
+        };
+    assert(second_lost(h, cfg, l, at, m, e, off, g, p));
+    lemma_deaf_is_not_over(h, cfg, l, m, at);
+    lemma_deaf_is_not_over(h, cfg, l, e, at + 1);
+    let x = choose|x: int| #[trigger] crate::second_out::pass_from(h, cfg, l, at, m, x, e);
+    lemma_no_pass(h, cfg, l, at, m, x, e, off, g, p);
+}
+
+/// No act of it is one from which it was taken up.
+#[verifier::spinoff_prover]
+proof fn lemma_no_pass(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        second_lost(h, cfg, l, at, m, e, off, g, p),
+        crate::second_out::pass_from(h, cfg, l, at, m, x, e),
+        0 <= m && e <= l.acts.len(),
+    ensures
+        false,
+{
+    let a = l.acts.take(x);
+    lemma_pass_answers(h, cfg, l, at, m, x, e, off, g, p);
+    lemma_lost_there(h, cfg, l, at, m, x, e, off, g, p);
+    lemma_deaf_is_not_over(h, cfg, l, e, at + 1);
+    lemma_not_answered(h, cfg, l, a, at, e, off, g, p);
+}
+
+/// What such an act says of the packet.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_answers(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        crate::second_out::pass_from(h, cfg, l, at, m, x, e),
+    ensures
+        m <= x <= e,
+        crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(x)),
+        p.kind is OneRtt && !crate::second_out::to_another(ev_data(h[at]), p.dcid) && lost_from(h, cfg, l, l.acts.take(x), at, e, off, g, p)
+            ==> crate::excused_run::packet_answered(h, cfg, l, l.acts.take(x), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false),
+{
+}
+
+/// And what the loss says of it.
+#[verifier::spinoff_prover]
+proof fn lemma_lost_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        second_lost(h, cfg, l, at, m, e, off, g, p),
+        m <= x <= e,
+        crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(x)),
+    ensures
+        lost_from(h, cfg, l, l.acts.take(x), at, e, off, g, p),
+        p.kind is OneRtt && !crate::second_out::to_another(ev_data(h[at]), p.dcid),
+        no_end(h, cfg, l, l.acts.take(e), at + 1),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_not_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, e: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        lost_from(h, cfg, l, a, at, e, off, g, p),
+        !crate::master::was_over(h, cfg, l, e, at + 1),
+        e >= 0,
+    ensures
+        !crate::excused_run::packet_answered(h, cfg, l, a, e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false),
+{
+}
+
 } // verus!

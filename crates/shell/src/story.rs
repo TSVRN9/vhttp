@@ -55,6 +55,8 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
         cfg,
         y.ls,
     ) && crate::h3_run::seen_told(y.run, y.units) && crate::met_run::packets_met(y.run, y.units, h, cfg, y.ls) && crate::excused_run::packets_answered(y.run, y.units, h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::first_out::all_first_heard(h, cfg, y.ls)
+    // and so of the 1-RTT packets in the datagram that completes the handshake: taken up on a second pass, once it is complete
+    && crate::second_out::all_second_heard(h, cfg, y.ls)
     // clause E2 of what was received: at every wait, HTTP/3 and TLS had all of it that came in order
     && crate::used::used_told(cfg, y.run, y.units)
     // and TLS's messages are all in the CRYPTO streams `settled` speaks of
@@ -317,6 +319,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     crate::excused_run::lemma_packets_answered(v.hist, v.cfg, run, units, r.0.ls);
     crate::heard_out::lemma_all_heard_out(v.hist, v.cfg, run, units, r.0.ls);
     crate::first_out::lemma_all_first_heard(v.hist, v.cfg, run, units, r.0.ls);
+    crate::second_out::lemma_all_second_heard(v.hist, v.cfg, run, units, r.0.ls);
     crate::used::lemma_used_told(v.hist, v.cfg, run, units);
     crate::used::lemma_queued_told(v.hist, v.cfg, run, units);
     crate::no_reply_lost::lemma_replies_told(v.hist, v.cfg, run, units);

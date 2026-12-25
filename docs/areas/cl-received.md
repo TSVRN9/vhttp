@@ -42,6 +42,7 @@ All of it is in `story::accounted_by`, of the history and its lives alone.
 |---|---|---|
 | One that names a life (`names`) | `heard_out::all_heard_out`: each packet of it that opens under keys of the life, of a generation a server has to try (`must_try`) | `excused`, `was_over`, no room for its address (`takes_from`), an unlucky turn |
 | One a life begins with | `first_out::all_first_heard`: each Initial of it that opens under the first Initial keys | `first_reason` (another ID, behind one in error, number opened or no room for it), `was_over` |
+| One that completes a life's handshake | `second_out::all_second_heard`: from some act of it on, with the handshake complete and no 1-RTT packet opened yet, each 1-RTT packet of it that opens and has to be tried | `excused`, `was_over`, no room for its address, an unlucky turn, or another connection ID than the datagram's first packet (RFC 9000 §12.2, `to_another`) |
 
 - `was_over` has why the connection ended (`end_known`, `over_why.rs`). Without a reason it is true of any life at the end of the history, and a server that goes deaf passed.
 - The connection's half for the first datagram is `quictls::api_spec::qs_first`: it follows from `accepted_ok` alone, no exec fn ensures more. `conn_step_accept` gained
@@ -49,7 +50,7 @@ All of it is in `story::accounted_by`, of the history and its lives alone.
 
 What these do not say:
 
-- Packets of a 1-RTT kind in the datagram that completes the handshake, and those of a datagram kept until then: they open after the acts `m` that `heard_out` cuts at, so no key of the life opens them there (row e4-second-pass). That they are read late breaks no order `in_order_at` asks for: a 1-RTT packet is the last of its datagram (`second_pass.rs`; row mm-second-pass, closed).
+- Packets of a datagram kept until the handshake completes (the stash): they open after the acts `m` that `heard_out` cuts at, and in another unit than the one that received them (row e4-second-pass). That any 1-RTT packet is read late breaks no order `in_order_at` asks for: it is the last of its datagram (`second_pass.rs`; row mm-second-pass, closed).
 - `excused_run::came_to` says that what was opened when a packet's turn came lies in front of it, not that what came later lies behind; the offset logged in `Opened` is a witness.
 - `master::passed_over` reads for a handshake packet the address in use, the server the address of its first datagram (`homes`).
 - Open rows: e4-end-wide, e4-gen-tried, e4-echo-by-address, e4-second-pass, gate-walk-ends.

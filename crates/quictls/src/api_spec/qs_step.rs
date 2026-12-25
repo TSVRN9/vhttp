@@ -156,6 +156,8 @@ pub open spec fn receive_step(
     &&& h3s_held_ok(new.h3s)
     // While it is open and TLS gave the 1-RTT keys, it holds them (so the integrity limit is counted: `qsg/limit.rs`).
     &&& super::qs_keyed::keyed(new)
+    // Once TLS's handshake is complete, it reads 1-RTT packets (RFC 9001 §5.7).
+    &&& new.h3s.conn.v_phase_spec() is Open && new.tls.hs.phase is Complete ==> new.h3s.conn.v_live(PacketKind::OneRtt)
 }
 
 /// `transmit(now, out) -> r`: the connection's `poll_transmit` through `H3ServerApi`, protected under the keys held

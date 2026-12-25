@@ -91,7 +91,8 @@ pub open spec fn none_app(a: Seq<Act>) -> bool {
 /// one there that a server has to try (`must_try`) is an act of the datagram from then on, or is excused, or the life was over (`packet_answered`), or it
 /// is to another connection ID than the first packet of the datagram.
 pub open spec fn pass_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x: int, e: int) -> bool {
-    let (a, d) = (l.acts.take(x), ev_data(h[at]));
+    let a = l.acts.take(x);
+    let d = ev_data(h[at]);
     &&& m <= x <= e
     &&& hs_complete(h, cfg, l, a) && none_app(a)
     &&& forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] opens_under(h, cfg, l, a, d, off, g, p, bad) && p.kind is OneRtt && must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
@@ -638,6 +639,541 @@ proof fn lemma_other(h: Seq<Ev>, cfg: SpecConfig, l1: Life, v: SpecQuicServer, d
     lemma_opens_short(h, cfg, l1, l1.acts, d, off, g, p, bad);
     lemma_opens_short(h, cfg, l1, l1.acts, d, x, g2, q, b);
     lemma_one_short(d, x, off);
+}
+
+// ---- the second pass -----------------------------------------------------------------------------------------------------
+
+/// The handshake was complete by the acts when TLS says so.
+#[verifier::spinoff_prover]
+proof fn lemma_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+    requires
+        slot_told(h, cfg, l, q),
+    ensures
+        hs_complete(h, cfg, l, l.acts) == (q.tls.hs.phase is Complete),
+{
+    assert(norm(raw(h, l.acts)) == norm(q.log)) by {
+        reveal(told_by);
+    }
+    lemma_tls_raw(h, cfg, l, l.acts);
+    lemma_fold_same(cfg.chains, l.tp, raw(h, l.acts), q.log);
+    lemma_ran_done(q);
+}
+
+/// An open connection reads 1-RTT packets once TLS is done, and not before.
+#[verifier::spinoff_prover]
+proof fn lemma_live(q: SpecQuicServer)
+    requires
+        opens_ready(q),
+    ensures
+        q.h3s.conn.v_live(PacketKind::OneRtt) == (q.tls.hs.phase is Complete),
+{
+    reveal(opens_ready);
+    reveal(rx_ready);
+}
+
+/// Each 1-RTT packet to be tried is answered, or is to another ID than the datagram's first.
+#[verifier::spinoff_prover]
+proof fn lemma_each_mid(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Life, q: SpecQuicServer, v: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rt: Seq<u8>,
+    from: Addr, at: int, r: int)
+    requires
+        turn_known(h, cfg, l1, v, n, m.acts, path, from),
+        second_told(q, v, n, d, path, now, rt),
+        !past_limit(v, d, now),
+        slot_fit(v) && opens_ready(v) && qs_keys_discarded(v),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        0 <= at < h.len() && ev_data(h[at]) == d && ev_peer(h[at]) == from,
+        v.log.is_prefix_of(n.log),
+        (l1.acts + heard_more(l1, v.log, n.log, at, r)).is_prefix_of(m.acts),
+        m.acts.is_prefix_of(z.acts),
+        l1.odcid == z.odcid && l1.tp == z.tp,
+        l1.acts.len() > 0,
+        z.acts.take(l1.acts.len() as int) == l1.acts,
+        hs_complete(h, cfg, l1, l1.acts) && none_app(l1.acts),
+        opened_rx(l1.acts, v.kp),
+        v.kp matches Some(x) ==> gen_used(l1.acts) <= x.gen <= gen_used(l1.acts) + 1 && (x.gen == gen_used(l1.acts) + 1 ==> shown_before(h, cfg, l1, l1.acts, at, x.gen)),
+    ensures
+        forall|w: int| w <= l1.acts.len() ==> #[trigger] pass_from(h, cfg, z, at, w, l1.acts.len() as int, m.acts.len() as int),
+{
+    let a = l1.acts;
+    crate::sealed::lemma_tls_life(h, cfg, l1, z, a);
+    assert forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] opens_under(h, cfg, z, a, d, off, g, p, bad) && p.kind is OneRtt && must_try(h, cfg, z, a, at, off, g, p.kind, p.pn)
+        implies packet_answered(h, cfg, z, a, m.acts.len(), at, d, from, off, p, bad) || to_another(d, p.dcid) by {
+        lemma_must_tries(h, cfg, l1, z, v, at, off, g, p, bad);
+        lemma_life_same(h, cfg, l1, z, a, d, off, g, p, bad);
+        assert(tries_it_here(h, cfg, v, l1, a, d, off, g, p.kind)) by {
+            crate::sealed::lemma_keys_life(h, cfg, l1, z, a);
+            reveal(tries_it_here);
+        }
+        if other_dcid(v, d) {
+            assert(stands(h, cfg, l1, v)) by {
+                reveal(turn_known);
+            }
+            lemma_other(h, cfg, l1, v, d, off, g, p, bad);
+        } else {
+            assert(drops_told(v, n, d, path, now)) by {
+                reveal(second_told);
+            }
+            lemma_mid_packet(h, cfg, l1, m, z, v, n, d, path, now, from, at, r, off, g, p, bad);
+        }
+    }
+    let b = m.acts + heard_more(l1, v.log, n.log, at, r);
+    assert(a.len() <= m.acts.len()) by {
+        assert((a + heard_more(l1, v.log, n.log, at, r)).len() <= m.acts.len());
+    }
+}
+
+/// The unit that took the datagram in which the handshake completed.
+#[verifier::opaque]
+pub open spec fn done_here(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life, r: int) -> bool {
+    let (s, t) = (old.slots[c], new.slots[c]);
+    &&& turn_said(h, cfg, old, u, new, c, l, m, z)
+    &&& t.q.h3s.conn.v_phase_spec() is Open
+    &&& !hs_complete(h, cfg, l, l.acts) && hs_complete(h, cfg, m, m.acts)
+    &&& (l.acts + heard_more(l, s.q.log, t.q.log, old.hist.len() as int, r)).is_prefix_of(m.acts)
+    &&& gens_told(old.hist, l.acts, s.q)
+    &&& old.hist.is_prefix_of(h) && old.hist.len() < h.len()
+    &&& h[old.hist.len() as int] is Recv && ev_data(h[old.hist.len() as int]) == u->Datagram_d && ev_peer(h[old.hist.len() as int]) == u->Datagram_from
+    &&& drew_tls(h, r, u->Datagram_rnd.tls)
+}
+
+/// The connection between the passes, of that unit.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_there(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life, r: int) -> (res: (SpecQuicServer, PathId))
+    requires
+        done_here(h, cfg, old, u, new, c, l, m, z, r),
+        u->Datagram_d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+    ensures
+        second_told(old.slots[c].q, res.0, new.slots[c].q, u->Datagram_d, res.1, u->Datagram_now, u->Datagram_rnd.tls),
+        second_had(old.slots[c].q, res.0, u->Datagram_d, u->Datagram_now),
+        path_of(old.slots[c], u->Datagram_from, res.1, new.slots[c]),
+        acts_ok(new.slots[c].q.tls.cfg, new.slots[c].q.tls.tp, new.slots[c].q.log),
+{
+    reveal(done_here);
+    reveal(turn_said);
+    let (s, t) = (old.slots[c], new.slots[c]);
+    let (q, n) = (s.q, t.q);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let (path, ev) = choose|path: PathId, ev: Seq<quic::h3s_event::AppEvent>| path_of(s, from, path, t) && #[trigger] receive_step(q, d, path, now, rnd, n, ev);
+    lemma_view_open(h, cfg, l, s);
+    assert(slot_told(h, cfg, m, n)) by {
+        reveal(view_known);
+    }
+    lemma_done(h, cfg, l, q);
+    lemma_done(h, cfg, m, n);
+    lemma_live(q);
+    lemma_received_live(q, d, path, now, rnd, n, ev);
+    let v = lemma_second(q, d, path, now, rnd, n, ev);
+    (v, path)
+}
+
+/// What a step that took a datagram says of where it ends.
+#[verifier::spinoff_prover]
+proof fn lemma_received_live(q: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: quictls::api_spec::qs_view::SpecRand, n: SpecQuicServer, ev: Seq<quic::h3s_event::AppEvent>)
+    requires
+        receive_step(q, d, path, now, r, n, ev),
+    ensures
+        quictls::api_spec::qs_keyed::keyed(n),
+        acts_ok(n.tls.cfg, n.tls.tp, n.log),
+        n.h3s.conn.v_phase_spec() is Open && n.tls.hs.phase is Complete ==> n.h3s.conn.v_live(PacketKind::OneRtt),
+{
+    reveal(receive_step);
+}
+
+/// An open slot's connection.
+#[verifier::spinoff_prover]
+proof fn lemma_view_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot)
+    requires
+        view_known(h, cfg, l, s),
+        slot_ready(h, l, s),
+    ensures
+        slot_told(h, cfg, l, s.q),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        opens_ready(s.q) && pkts_told(s.q) && ends_told(s.q) && quictls::qsg::worn::kept_of(s.q),
+        s.q.h3s.conn.rs is Some,
+        !(s.q.tls.hs.phase is Failed),
+        first_rx(s.q.log),
+        l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused),
+{
+    reveal(view_known);
+    reveal(slot_ready);
+    assert(ends_told(s.q)) by {
+        reveal(quictls::why_known::why_told);
+    }
+    assert(opens_ready(s.q) && !(s.q.tls.hs.phase is Failed)) by {
+        reveal(slot_sound);
+        reveal(keys_given);
+        lemma_opens_ready(s.q);
+    }
+    assert(s.q.h3s.conn.rs is Some) by {
+        reveal(slot_sound);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(s.q.h3s.conn);
+        reveal(quic::conn::conn_ld_ok);
+    }
+}
+
+/// The life and the connection between the passes, with what `lemma_each_mid` asks of them.
+#[verifier::opaque]
+pub open spec fn mid_ready(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Life, v: SpecQuicServer, n: SpecQuicServer, path: PathId, from: Addr, at: int, r: int) -> bool {
+    &&& turn_known(h, cfg, l1, v, n, m.acts, path, from)
+    &&& slot_told(h, cfg, l1, v) && slot_fit(v) && opens_ready(v) && qs_keys_discarded(v)
+    &&& v.log.is_prefix_of(n.log)
+    &&& (l1.acts + heard_more(l1, v.log, n.log, at, r)).is_prefix_of(m.acts)
+    &&& m.acts.is_prefix_of(z.acts)
+    &&& l1.odcid == z.odcid && l1.tp == z.tp
+    &&& l1.acts.len() > 0 && z.acts.take(l1.acts.len() as int) == l1.acts
+}
+
+/// Where the acts are cut.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, z: Life, q: SpecQuicServer, v: SpecQuicServer, n: SpecQuicServer, at: int, r: int)
+    requires
+        acts_ok(cfg.chains, l.tp, n.log),
+        q.log.is_prefix_of(v.log) && v.log.is_prefix_of(n.log),
+        (l.acts + heard_more(l, q.log, n.log, at, r)).is_prefix_of(m.acts),
+        life_grows(l, m) && life_grows(m, z),
+        l.acts.len() > 0,
+    ensures
+        ({
+            let l1 = mid_life(l, q.log, v.log, at, r);
+            &&& (l1.acts + heard_more(l1, v.log, n.log, at, r)).is_prefix_of(m.acts)
+            &&& l1.acts.is_prefix_of(m.acts) && l.acts.is_prefix_of(m.acts) && m.acts.is_prefix_of(z.acts)
+            &&& l.acts.is_prefix_of(l1.acts)
+            &&& l1.odcid == z.odcid && l1.tp == z.tp && l.tp == m.tp
+            &&& l1.acts.len() > 0 && z.acts.take(l1.acts.len() as int) == l1.acts
+        }),
+{
+    let l1 = mid_life(l, q.log, v.log, at, r);
+    lemma_split_acts(cfg.chains, l.tp, l, q.log, v.log, n.log, at, r);
+    lemma_first_acts(l1.acts, heard_more(l1, v.log, n.log, at, r), m.acts, m.acts);
+    lemma_first_acts(l1.acts, heard_more(l1, v.log, n.log, at, r), m.acts, z.acts);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_mid_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, z: Life, s: SpecSlot, t: SpecSlot, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rt: Seq<u8>, at: int,
+    r: int, from: Addr)
+    requires
+        view_known(h, cfg, l, s) && view_known(h, cfg, m, t) && slot_ready(h, l, s),
+        life_grows(l, m) && life_grows(m, z),
+        sent_log(s.q) == sent_log(t.q),
+        t.q.h3s.conn.v_phase_spec() is Open,
+        path_of(s, from, path, t),
+        acts_ok(cfg.chains, l.tp, t.q.log),
+        (l.acts + heard_more(l, s.q.log, t.q.log, at, r)).is_prefix_of(m.acts),
+        second_told(s.q, v, t.q, d, path, now, rt),
+        0 <= at < h.len() && h[at] is Recv && ev_data(h[at]) == d,
+        drew_tls(h, r, rt),
+    ensures
+        mid_ready(h, cfg, mid_life(l, s.q.log, v.log, at, r), m, z, v, t.q, path, from, at, r),
+        l.acts.is_prefix_of(mid_life(l, s.q.log, v.log, at, r).acts),
+        s.q.log.is_prefix_of(v.log),
+        gen_sent(mid_life(l, s.q.log, v.log, at, r).acts) == gen_sent(l.acts),
+{
+    let (q, n) = (s.q, t.q);
+    let l1 = mid_life(l, q.log, v.log, at, r);
+    lemma_view_open(h, cfg, l, s);
+    lemma_mid_told(h, cfg, l, q, v, n, d, path, now, rt, at, r);
+    lemma_mid_sent(h, l, heard_more(l, q.log, v.log, at, r), at);
+    lemma_mid_cut(h, cfg, l, m, z, q, v, n, at, r);
+    lemma_turn_known(h, cfg, l, m, s, t, from, path);
+    lemma_mid_known(h, cfg, l, l1, s, v, n, m.acts, d, path, now, rt, at, r, from);
+    reveal(mid_ready);
+}
+
+/// What is known of the life there.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_done(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Life, q: SpecQuicServer, v: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rt: Seq<u8>,
+    from: Addr, at: int, r: int)
+    requires
+        mid_ready(h, cfg, l1, m, z, v, n, path, from, at, r),
+        second_told(q, v, n, d, path, now, rt),
+    ensures
+        slot_told(h, cfg, l1, v),
+        hs_complete(h, cfg, l1, l1.acts),
+{
+    reveal(mid_ready);
+    lemma_done(h, cfg, l1, v);
+    lemma_live(v);
+    assert(v.h3s.conn.v_live(PacketKind::OneRtt)) by {
+        reveal(second_told);
+    }
+}
+
+/// The unit's second pass is in the acts.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_there(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life, r: int) -> (x: int)
+    requires
+        done_here(h, cfg, old, u, new, c, l, m, z, r),
+        u->Datagram_d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+    ensures
+        pass_from(h, cfg, z, old.hist.len() as int, l.acts.len() as int, x, m.acts.len() as int),
+{
+    let (v, path) = lemma_mid_there(h, cfg, old, u, new, c, l, m, z, r);
+    let (s, t) = (old.slots[c], new.slots[c]);
+    let (q, n) = (s.q, t.q);
+    let (d, from, now, rt, at) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd.tls, old.hist.len() as int);
+    let l1 = mid_life(l, q.log, v.log, at, r);
+    lemma_done_parts(h, cfg, old, u, new, c, l, m, z, r);
+    lemma_mid_ready(h, cfg, l, m, z, s, t, v, d, path, now, rt, at, r, from);
+    lemma_mid_done(h, cfg, l1, m, z, q, v, n, d, path, now, rt, from, at, r);
+    lemma_mid_gen(old.hist, h, cfg, l, l1, q, v, d, now);
+    lemma_had_gen(q, v, d, now);
+    assert(ev_data(h[at]) == d && ev_peer(h[at]) == from);
+    lemma_mid_pass(h, cfg, l1, m, z, q, v, n, d, path, now, rt, from, at, r);
+    assert(l.acts.len() <= l1.acts.len());
+    l1.acts.len() as int
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_mid_pass(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Life, q: SpecQuicServer, v: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rt: Seq<u8>,
+    from: Addr, at: int, r: int)
+    requires
+        mid_ready(h, cfg, l1, m, z, v, n, path, from, at, r),
+        second_told(q, v, n, d, path, now, rt),
+        !past_limit(v, d, now),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        0 <= at < h.len() && ev_data(h[at]) == d && ev_peer(h[at]) == from,
+        hs_complete(h, cfg, l1, l1.acts) && none_app(l1.acts),
+        opened_rx(l1.acts, v.kp),
+        v.kp matches Some(x) ==> gen_used(l1.acts) <= x.gen <= gen_used(l1.acts) + 1 && (x.gen == gen_used(l1.acts) + 1 ==> shown_before(h, cfg, l1, l1.acts, at, x.gen)),
+    ensures
+        forall|w: int| w <= l1.acts.len() ==> #[trigger] pass_from(h, cfg, z, at, w, l1.acts.len() as int, m.acts.len() as int),
+{
+    reveal(mid_ready);
+    lemma_each_mid(h, cfg, l1, m, z, q, v, n, d, path, now, rt, from, at, r);
+}
+
+/// `done_here`, in parts.
+#[verifier::spinoff_prover]
+proof fn lemma_done_parts(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life, r: int)
+    requires
+        done_here(h, cfg, old, u, new, c, l, m, z, r),
+    ensures
+        ({
+            let (s, t, at) = (old.slots[c], new.slots[c], old.hist.len() as int);
+            &&& view_known(h, cfg, l, s) && view_known(h, cfg, m, t) && slot_ready(h, l, s)
+            &&& life_grows(l, m) && life_grows(m, z) && sent_log(s.q) == sent_log(t.q)
+            &&& t.q.h3s.conn.v_phase_spec() is Open
+            &&& t.q.tls.cfg == cfg.chains && t.q.tls.tp == l.tp && s.q.log.len() > 0
+            &&& (l.acts + heard_more(l, s.q.log, t.q.log, at, r)).is_prefix_of(m.acts)
+            &&& gens_told(old.hist, l.acts, s.q) && old.hist.is_prefix_of(h)
+            &&& at < h.len() && h[at] is Recv && ev_data(h[at]) == u->Datagram_d && ev_peer(h[at]) == u->Datagram_from
+            &&& drew_tls(h, r, u->Datagram_rnd.tls)
+        }),
+{
+    reveal(done_here);
+    reveal(turn_said);
+    lemma_view_open(h, cfg, l, old.slots[c]);
+    assert(new.slots[c].q.tls.cfg == cfg.chains && new.slots[c].q.tls.tp == l.tp) by {
+        reveal(view_known);
+    }
+    assert(old.slots[c].q.log.len() > 0) by {
+        reveal(first_rx);
+    }
+}
+
+// ---- the run -------------------------------------------------------------------------------------------------------------
+
+/// What the unit is, from the run.
+#[verifier::spinoff_prover]
+proof fn lemma_done_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        gave_to(run[k], units[k], c),
+        led_of(run, units, k).0.who[c] == j,
+        at == run[k].hist.len(),
+        at < h.len(),
+        h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
+        run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !hs_complete(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts),
+        hs_complete(h, cfg, led_of(run, units, k + 1).0.ls[j], led_of(run, units, k + 1).0.ls[j].acts),
+    ensures
+        done_here(h, cfg, run[k], units[k], run[k + 1], c, led_of(run, units, k).0.ls[j], led_of(run, units, k + 1).0.ls[j], ls[j], draw_ix(run[k].hist)),
+        units[k]->Datagram_d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+{
+    hide(server_ok_run);
+    let (s, w, w2) = (run[k], led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    lemma_given_unit(h, cfg, run, units, k, c);
+    lemma_view_there(h, cfg, run, units, k);
+    lemma_view_there(h, cfg, run, units, k + 1);
+    lemma_turn_said(h, cfg, run, units, ls, k, c);
+    lemma_given_known(h, cfg, run, units, ls, k, c);
+    assert((w.ls[j].acts + heard_more(w.ls[j], s.slots[c].q.log, run[k + 1].slots[c].q.log, at, draw_ix(s.hist))).is_prefix_of(w2.ls[j].acts)) by {
+        reveal(given_known);
+    }
+    lemma_view_known(h, cfg, run, units, k, c);
+    lemma_slots_upto(h, cfg, run, units, k);
+    assert(gens_told(s.hist, w.ls[j].acts, s.slots[c].q)) by {
+        reveal(slots_led);
+    }
+    lemma_unit_drew(h, cfg, run, units, k);
+    assert(drew_tls(h, draw_ix(s.hist), units[k]->Datagram_rnd.tls)) by {
+        assert(h[draw_ix(s.hist)] == s.hist[draw_ix(s.hist)]);
+    }
+    reveal(done_here);
+}
+
+/// The draw of its turn is where TLS's random bytes came from.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_drew(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+    ensures
+        drew_tls(run[k].hist, draw_ix(run[k].hist), units[k]->Datagram_rnd.tls),
+{
+    let (s, u) = (run[k], units[k]);
+    assert(unit_turn(s, u));
+    let at = choose|at: (int, int)| #[trigger] drew_at(s.hist, u, at);
+    crate::calm::lemma_begun(h, cfg, run, units, k);
+    lemma_drew_tls(s.hist, u, at, u->Datagram_rnd);
+    crate::came::lemma_turn_at(s.hist, u, at);
+    lemma_draw_ix(s.hist, at.0);
+}
+
+/// The datagram that unit `k` gave slot `c`.
+#[verifier::spinoff_prover]
+proof fn lemma_second_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        at == run[k].hist.len(),
+        at < h.len(),
+        h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
+        run[k].hist.is_prefix_of(h),
+        run[k].cfg == cfg,
+        run[k + 1].hist.len() == at + 1,
+        slots_sound(run[k]),
+        reached(run[k], led_of(run, units, k).0, units[k]->Datagram_d, c, j),
+        0 <= j < ls.len(),
+        ticks_ok(h, ls[j]),
+        until_tick(ls[j], tick_of(h, at)) is Some,
+    ensures
+        ({
+            let (m, e) = (led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int);
+            let z = ls[j];
+            &&& brought(h, z, at, m, e)
+            &&& {
+                ||| was_over(h, cfg, z, m, at) || !takes_from(h, z.acts.take(m), ev_peer(h[at]))
+                ||| hs_complete(h, cfg, z, z.acts.take(m)) || !hs_complete(h, cfg, z, z.acts.take(e))
+                ||| was_over(h, cfg, z, e, at + 1)
+                ||| exists|x: int| #[trigger] pass_from(h, cfg, z, at, m, x, e)
+            }
+        }),
+{
+    hide(server_ok_run);
+    let (s, w, w2) = (run[k], led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let (l, m, z, q) = (w.ls[j], w2.ls[j], ls[j], s.slots[c].q);
+    let from = units[k]->Datagram_from;
+    lemma_led_here(h, cfg, run, units, ls, k, c, j, at);
+    lemma_brought(h, cfg, s, c, l, m, z, at);
+    if !(q.h3s.conn.v_phase_spec() is Open) {
+        crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
+        return;
+    }
+    lemma_view_known(h, cfg, run, units, k, c);
+    if paths_full(s.slots[c], from) {
+        lemma_amps_upto(h, cfg, run, units, k);
+        lemma_homes(h, cfg, run, units, k);
+        lemma_paths_there(h, cfg, run, units, k);
+        assert(!takes_from(h, l.acts, from)) by {
+            reveal(view_known);
+            lemma_shut_out(h, cfg, s, w, c, from);
+        }
+        return;
+    }
+    assert(gave_to(s, units[k], c));
+    lemma_view_there(h, cfg, run, units, k + 1);
+    lemma_turn_said(h, cfg, run, units, ls, k, c);
+    lemma_lives_done(h, cfg, s, units[k], run[k + 1], c, l, m, z);
+    if run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open && !hs_complete(h, cfg, l, l.acts) && hs_complete(h, cfg, m, m.acts) {
+        lemma_done_there(h, cfg, run, units, ls, k, c, j, at);
+        let x = lemma_pass_there(h, cfg, s, units[k], run[k + 1], c, l, m, z, draw_ix(s.hist));
+        assert(pass_from(h, cfg, z, at, l.acts.len() as int, x, m.acts.len() as int));
+    }
+}
+
+/// The handshake of the life in the end, at the unit's two views.
+#[verifier::spinoff_prover]
+proof fn lemma_lives_done(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life)
+    requires
+        turn_said(h, cfg, old, u, new, c, l, m, z),
+    ensures
+        hs_complete(h, cfg, z, z.acts.take(l.acts.len() as int)) == hs_complete(h, cfg, l, l.acts),
+        hs_complete(h, cfg, z, z.acts.take(m.acts.len() as int)) == hs_complete(h, cfg, m, m.acts),
+        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open) ==> was_over(h, cfg, z, m.acts.len() as int, old.hist.len() as int + 1),
+{
+    reveal(turn_said);
+    assert(z.acts.take(l.acts.len() as int) =~= l.acts && z.acts.take(m.acts.len() as int) =~= m.acts);
+    crate::sealed::lemma_tls_life(h, cfg, l, z, l.acts);
+    crate::sealed::lemma_tls_life(h, cfg, m, z, m.acts);
+}
+
+/// Each datagram, by each life.
+#[verifier::spinoff_prover]
+proof fn lemma_one_second(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, j: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        1 <= at < h.len(),
+        h[at] is Recv,
+        0 <= j < ls.len(),
+    ensures
+        unlucky_turn(h, ls, at) || second_heard(h, cfg, ls[j], at),
+{
+    hide(server_ok_run);
+    let k = lemma_added(h, cfg, run, units, at);
+    let (s, u) = (run[k], units[k]);
+    let d = ev_data(h[at]);
+    assert(s.hist.is_prefix_of(h));
+    if u is Dropped {
+        let r = crate::unlucky::lemma_dropped_unlucky(h, cfg, run, units, ls, k, at);
+        assert(unlucky(h, ls, r));
+        return;
+    }
+    if until_tick(ls[j], tick_of(h, at)) is Some && dcid_of(d) is Some && names(h, cfg, ls[j], at, dcid_of(d)->0) {
+        crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+        lemma_unit_took(h, cfg, run, units, k, at);
+        let c = lemma_reaches(h, cfg, run, units, ls, k, j, dcid_of(d)->0);
+        lemma_second_given(h, cfg, run, units, ls, k, c, j, at);
+        let (m, e) = (led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int);
+        assert(brought(h, ls[j], at, m, e));
+    }
+    reveal(second_heard);
+}
+
+/// Every one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_all_second_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+    ensures
+        all_second_heard(h, cfg, ls),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    reveal(all_second_heard);
+    assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() implies unlucky_turn(h, ls, at) || second_heard(h, cfg, ls[j], at) by {
+        lemma_one_second(h, cfg, run, units, ls, at, j);
+    }
 }
 
 } // verus!
