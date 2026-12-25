@@ -1386,7 +1386,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.lc.lc.phase_spec() is Closed ==> z.live.live_i || z.streams.streams is Some,
         crate::rfc_conn::conn_tied(z),
         sat_unsent(z.lc.lc),
-        !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked),
+        !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
     ensures
         conn_inv(z),
 {

@@ -19,9 +19,14 @@ use crate::rfc_conn::conn_took_logged;
 
 verus! {
 
-/// `told_held`, of a connection that is open.
+/// HANDSHAKE_DONE is owed, sent or acknowledged.
+pub open spec fn begun(d: HsDone) -> bool {
+    d is Pending || d is Sent || d is Acked
+}
+
+/// `told_held`, of a connection that is open; and once its handshake is complete it began to send the frame (RFC 9001 §4.1.2).
 pub open spec fn held(v: SpecConn) -> bool {
-    v.v_phase_spec() is Open ==> told_held(v.ld, v.hs.hs_done)
+    v.v_phase_spec() is Open ==> told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done))
 }
 
 /// No step yet.
@@ -29,6 +34,7 @@ pub proof fn lemma_held_new(v: SpecConn)
     requires
         v.ld.steps.len() == 0,
         v.hs.hs_done is No,
+        !v.live.complete,
         conn_ld_ok(v),
     ensures
         held(v),
@@ -43,6 +49,7 @@ pub proof fn lemma_sat_held(v: SpecConn)
         super::ld_told::sat_run(v.ld),
         conn_ld_ok(v),
         !(v.hs.hs_done is Sent) && !(v.hs.hs_done is Acked),
+        v.live.complete ==> v.hs.hs_done is Pending,
     ensures
         held(v),
 {
@@ -118,6 +125,7 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
         n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         n.hs.hs_done is Sent ==> o.hs.hs_done is Sent,
         n.hs.hs_done is Acked ==> o.hs.hs_done is Acked,
+        n.hs.hs_done is Pending || n.hs.hs_done == o.hs.hs_done && n.live.complete == o.live.complete,
         ({
             ||| n.ld == o.ld
             ||| conn_rec_same(o, n)
@@ -149,6 +157,7 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
         conn_ld_ok(o),
         conn_ld_pumped(o, n),
         n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        n.live.complete == o.live.complete,
         o.rs matches Some(v) ==> n.hs.hs_done == done_report(o.hs.hs_done, crate::api::recovery::pump_report(v)),
     ensures
         held(n),
@@ -171,6 +180,7 @@ pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
         conn_ld_ok(n),
         n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         n.hs == o.hs,
+        n.live.complete == o.live.complete,
         conn_took_logged(o, n, path, len, now, ps, err, took),
     ensures
         held(n),

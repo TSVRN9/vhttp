@@ -94,6 +94,10 @@ pub mod home_road;
 #[cfg(verus_keep_ghost)]
 pub mod home_fits;
 #[cfg(verus_keep_ghost)]
+pub mod home_held;
+#[cfg(verus_keep_ghost)]
+pub mod rest_held;
+#[cfg(verus_keep_ghost)]
 pub mod home_pto;
 #[cfg(verus_keep_ghost)]
 pub mod idled;

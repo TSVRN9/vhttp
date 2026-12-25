@@ -236,6 +236,7 @@ pub proof fn lemma_slot_inv(q: SpecQuicServer)
             quic::conn::rxq_of(q.h3s.conn),
         ),
         q.h3s.conn.v_live(PacketKind::OneRtt) == (q.tls.hs.phase is Complete),
+        quic::api_spec::conn_held::held(q.h3s.conn),
 {
     reveal(crate::dropped::slot_sound);
     crate::slept::lemma_sound_told(q);

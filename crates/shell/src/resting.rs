@@ -125,7 +125,7 @@ proof fn lemma_none_uncounted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 
 /// A slot as a wait finds it has nothing in recovery's queue.
 #[verifier::spinoff_prover]
-proof fn lemma_queue_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, until: Option<u64>)
+pub proof fn lemma_queue_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -134,6 +134,7 @@ proof fn lemma_queue_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         run[k].slots[c].q.h3s.conn.ld.now_state().v.backlog.len() == 0,
+        !quic::api::recovery::rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
 {
     let s = run[k];
     lemma_waited(h, cfg, run, units, k);
@@ -178,7 +179,7 @@ pub proof fn lemma_cut_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_stayed_then(h, run[k].hist, run[k], w, w.who[c], x);
 }
 
-proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+pub proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
     ensures
@@ -290,6 +291,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         all_taken(h, a),
         none_unsettled(h, cfg, l, a),
         owes_probe(a, PacketKind::OneRtt) ==> spent(h, cfg, l, a),
+        crate::rest_held::none_owed(h, cfg, l, a),
     ensures
         rested_ok(h, cfg, l, a, until),
 {
@@ -306,6 +308,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             Duty::Read(id, n) => assert(!owes(h, cfg, l, a, until, Duty::Read(id, n))),
             Duty::Probe(k, n) => lemma_probe_debt(h, cfg, l, a, until, n),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
+            Duty::Done => lemma_owed_debt(h, cfg, l, a, until, d),
             _ => {},
         }
     }
@@ -318,6 +321,16 @@ proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
         !owes(h, cfg, l, a, until, Duty::Probe(PacketKind::OneRtt, n)),
 {
     hide(spent);
+}
+
+proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        crate::rest_held::none_owed(h, cfg, l, a),
+        d is Done,
+    ensures
+        !owes(h, cfg, l, a, until, d),
+{
+    reveal(crate::rest_held::none_owed);
 }
 
 proof fn lemma_settle_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
@@ -333,6 +346,7 @@ proof fn lemma_settle_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
         0 <= k < units.len(),
         units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
         tps_as(led_of(run, units, k).0, ls),
@@ -347,6 +361,7 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_settled_at(h, cfg, run, units, ls, k, c, x, until);
     lemma_taken_at(h, cfg, run, units, k, c);
     lemma_probed_at(h, cfg, run, units, ls, k, c, x, until);
+    crate::rest_held::lemma_held_at(h, cfg, run, units, ls, k, c, x, until);
     lemma_duties(run[k].hist, cfg, ls[j], whole_of(run, units, k)[j], until);
 }
 
@@ -354,6 +369,7 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
         0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
         tps_as(led_of(run, units, units.len() as int).0, ls),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],

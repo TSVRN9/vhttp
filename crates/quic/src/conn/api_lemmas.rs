@@ -45,6 +45,7 @@ pub(super) proof fn lemma_held_op(o: Connection, c: Connection)
         c.view_spec().v_phase_spec() is Open ==> o.view_spec().v_phase_spec() is Open,
         c.hs_done is Sent ==> o.hs_done is Sent,
         c.hs_done is Acked ==> o.hs_done is Acked,
+        c.hs_done is Pending || c.hs_done == o.hs_done && c.complete == o.complete,
         ({
             let (a, b) = (o.view_spec(), c.view_spec());
             ||| b.ld == a.ld

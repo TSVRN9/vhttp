@@ -175,7 +175,7 @@ pub open spec fn stays_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
 
 /// The `y`th packet in flight of space `k` is one of them.
 #[verifier::spinoff_prover]
-proof fn lemma_held_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, y: int) -> (j: int)
+pub proof fn lemma_held_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, y: int) -> (j: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
         !given_up(r.now_state(), k),

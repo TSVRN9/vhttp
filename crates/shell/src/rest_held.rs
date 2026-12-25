@@ -1,0 +1,123 @@
+//! E, of a wait that the connection outlived: of what RFC 9000 §13.3 has sent until it is acknowledged, nothing is owed (`none_owed`).
+//! The poll before the wait found nothing to send, so while the acts have room for a full datagram quic has nothing pending
+//! (`home_fits::lemma_home_owed`), and what is not pending is in a packet in flight or was acknowledged (`home_held`).
+use vstd::prelude::*;
+
+use crate::cut_run::*;
+use crate::decided::*;
+use crate::exact::*;
+use crate::heard::*;
+use crate::heard_step::*;
+use crate::home::*;
+use crate::home_ack::*;
+use crate::home_pto::*;
+use crate::home_rtt::*;
+use crate::judged_run::*;
+use crate::lives::*;
+use crate::master::*;
+use crate::slept::*;
+use crate::strip::*;
+use crate::theorem::*;
+use crate::used::*;
+use crate::woven::*;
+use crate::wrote::*;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::sp;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fold::waiting;
+use quic::api_spec::ld_run::LdRun;
+use quic::datagram::PathId;
+use quic::payload::PacketKind;
+use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::SpecQuicServer;
+#[allow(unused_imports)]
+use tls::flight::Level;
+
+#[cfg(verus_keep_ghost)]
+use crate::flushed::{poll_goes_on, polls_end, spent_at};
+use crate::home_fits::*;
+use crate::home_held::*;
+use crate::resting::*;
+
+verus! {
+
+/// While the handshake is complete and a full datagram may go: no HANDSHAKE_DONE is owed.
+#[verifier::opaque]
+pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
+        &&& !owes_done(h, cfg, l, a)
+    }
+}
+
+/// The polls before unit `k`, itself no transmit, ended before it.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run.len() == units.len() + 1,
+        0 <= k < units.len(),
+        !(units[k] is Transmit),
+        polls_end(run, units, 0, units.len() as int),
+    ensures
+        polls_end(cut(run, units, k).0, cut(run, units, k).1, 0, k),
+{
+    reveal(polls_end);
+    let (r2, u2) = cut(run, units, k);
+    assert forall|i: int| 0 <= i < k implies #[trigger] poll_goes_on(r2, u2, i, k) by {
+        assert(poll_goes_on(run, units, i, units.len() as int));
+        if let Unit::Transmit { slot: c, .. } = units[i] {
+            if spent_at(run, units, i, c) {
+                assert(spent_at(r2, u2, i, c));
+            }
+        }
+    }
+}
+
+/// By the history as it was at the wait of unit `k`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        polls_end(run, units, 0, units.len() as int),
+        0 <= k < units.len(),
+        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+    ensures
+        none_owed(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+{
+    hide(server_ok_run);
+    let (g, j) = (run[k].hist, led_of(run, units, k).0.who[c]);
+    let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+    let (r2, u2) = cut(run, units, k);
+    lemma_cut_home(h, cfg, run, units, k, c, x);
+    lemma_run_len(h, cfg, run, units);
+    lemma_cut_polls(run, units, k);
+    lemma_read_state(h, cfg, run, units, k, c, until);
+    lemma_queue_empty(h, cfg, run, units, k, c, until);
+    lemma_done_at(q, run[k], c, until);
+    reveal(none_owed);
+    if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
+        lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
+        lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
+    requires
+        crate::settled::clocked_ok(s, Some(until)),
+        s.slots.contains_key(c) && s.slots[c].q == q,
+        q.h3s.conn.v_phase_spec() is Open,
+        !quic::api::recovery::rec_has_backlog(q.h3s.conn.ld.now_state().v),
+    ensures
+        slot_done(q),
+{
+    reveal(crate::settled::clocked_ok);
+    reveal(crate::settled::owes_none);
+    assert(crate::settled::owes_none(q));
+}
+
+} // verus!

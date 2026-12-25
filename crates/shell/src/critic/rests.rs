@@ -93,6 +93,28 @@ pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Probe(k, ptos(a, k)));
 }
 
+/// And one whose handshake is complete, with room to send, and that sent no HANDSHAKE_DONE or lost each packet that had one.
+pub proof fn lemma_waited_undone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
+            &&& hs_complete(g, cfg, l, a)
+            &&& forall|n: int| 0 <= n < frames_out(g, a).len() && (#[trigger] frames_out(g, a)[n]).f is HandshakeDone ==> missing(
+                g,
+                a,
+                frames_out(g, a)[n].k,
+                frames_out(g, a)[n].pn,
+            )
+        }),
+    ensures
+        !rests(h, cfg, l),
+{
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Done);
+}
+
 /// So the master statement refuses the history, if the client stayed at one address.
 pub proof fn lemma_restless_refused(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: Addr)
     requires
