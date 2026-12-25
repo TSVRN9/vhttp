@@ -61,7 +61,7 @@ pub open spec fn heard(h: Seq<Ev>, i: int) -> bool {
         Ev::Recv { now, bytes, .. } => bytes.len() <= MAX_RECV && now == clock_after(h.take(i)) && drew(h, i - 1)
             && turn_drew(h.take(i)),
         // with no connection there is no timer to wait for
-        Ev::Clock { read, now, slept } => now == (if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) }) && (slept matches Some(
+        Ev::Clock { read, now, slept } => read < crate::io::CLOCK_END && now == (if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) }) && (slept matches Some(
             until,
         ) ==> until is None),
         Ev::Rand { .. } => true,
@@ -286,6 +286,7 @@ pub proof fn lemma_silent_deaf(h: Seq<Ev>, cfg: SpecConfig)
 /// every clause (its memory and its ticks are 0).
 pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, d: Seq<u8>, from: Addr)
     requires
+        read < crate::io::CLOCK_END,
         mute(h, cfg),
         asks_nothing(h, route_empty()),
         pool.len() == crate::io::RAND_DRAW,
@@ -381,7 +382,7 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
             from,
             now,
         ) is Retry),
-        Ev::Clock { read, now, slept } => now == (if read > later_clock(v.last_now, g.take(i)) {
+        Ev::Clock { read, now, slept } => read < crate::io::CLOCK_END && now == (if read > later_clock(v.last_now, g.take(i)) {
             read
         } else {
             later_clock(v.last_now, g.take(i))

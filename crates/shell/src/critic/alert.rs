@@ -1312,6 +1312,7 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
 /// with the alert.
 pub proof fn lemma_good_alert(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ch: Seq<u8>)
     requires
+        read < crate::io::CLOCK_END,
         ch.len() == 241,
         ch[0] != tls::codes::HT_CLIENT_HELLO,
         pool.len() == crate::io::RAND_POOL,
@@ -1348,6 +1349,7 @@ pub proof fn lemma_b_sealed(pool: Seq<u8>, p: SpecPlain)
 
 proof fn lemma_b_alerted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>, w: Seq<u8>)
     requires
+        read < crate::io::CLOCK_END,
         ch.len() == 241,
         ch[0] != tls::codes::HT_CLIENT_HELLO,
         pool.len() == crate::io::RAND_POOL,
@@ -1363,6 +1365,7 @@ proof fn lemma_b_alerted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, 
 #[verifier::spinoff_prover]
 proof fn lemma_good_alert_to(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>, n: nat)
     requires
+        read < crate::io::CLOCK_END,
         ch.len() == 241,
         ch[0] != tls::codes::HT_CLIENT_HELLO,
         pool.len() == crate::io::RAND_POOL,

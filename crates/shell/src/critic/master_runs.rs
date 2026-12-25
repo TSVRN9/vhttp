@@ -21,6 +21,8 @@ verus! {
 
 /// The Version Negotiation run is accounted for by no connection at all.
 pub proof fn lemma_master_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool)
+    requires
+        read < crate::io::CLOCK_END,
     ensures
         accounts(vn_run(cfg, read, pool, from, ok), cfg, Seq::empty()),
 {

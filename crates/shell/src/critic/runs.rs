@@ -90,6 +90,7 @@ pub open spec fn vn_hist(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, 
 /// The statement accepts it, from the table `boot` builds, and the turn's events are the ones `turn` promises.
 pub proof fn lemma_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool)
     requires
+        read < crate::io::CLOCK_END,
         pool.len() == crate::io::RAND_DRAW,
     ensures
         server_ok(vn_run(cfg, read, pool, from, ok), cfg),
@@ -102,6 +103,7 @@ pub proof fn lemma_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr
 /// Of the datagram, only what the server makes of it counts.
 proof fn lemma_vn_accepted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>, x: Seq<u8>)
     requires
+        read < crate::io::CLOCK_END,
         pool.len() == crate::io::RAND_DRAW,
         d.len() == 1200,
         !opener(d),
@@ -128,6 +130,7 @@ proof fn lemma_vn_events(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, 
 /// Up to its datagram the history is a mute one.
 proof fn lemma_vn_mute(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>, x: Seq<u8>)
     requires
+        read < crate::io::CLOCK_END,
         h == vn_hist(cfg, read, pool, from, ok, d, x),
         pool.len() == crate::io::RAND_DRAW,
     ensures
@@ -153,6 +156,7 @@ proof fn lemma_vn_mute(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, fr
 
 proof fn lemma_vn_explained(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool, d: Seq<u8>, x: Seq<u8>)
     requires
+        read < crate::io::CLOCK_END,
         h == vn_hist(cfg, read, pool, from, ok, d, x),
         pool.len() == crate::io::RAND_DRAW,
         d.len() == 1200,

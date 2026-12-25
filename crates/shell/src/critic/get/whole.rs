@@ -851,7 +851,6 @@ pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
-        probes_let(h, cfg, l),
         woken_by(h, cfg, l),
     ensures
         recovery_proved(h, cfg, ls),

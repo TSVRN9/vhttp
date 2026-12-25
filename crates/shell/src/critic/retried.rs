@@ -46,7 +46,7 @@ pub open spec fn comes_back(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Add
     &&& p.kind is Initial && p.dcid == pool.subrange(0, 8)
     &&& opens_to(d2, p.dcid, p, d2.len())
     &&& initial_of(d2) matches Some((_, _, tok)) && tok == retry_token(cfg.retry_key, ends_at(read), from.b@, first_id(d))
-    &&& read <= read2 < ends_at(read)
+    &&& read <= read2 < ends_at(read) && read2 < crate::io::CLOCK_END
 }
 
 /// The two turns.
@@ -113,6 +113,7 @@ proof fn lemma_which(h: Seq<Ev>)
 #[verifier::spinoff_prover]
 proof fn lemma_timed(h: Seq<Ev>, read: u64, read2: u64)
     requires
+        read2 < crate::io::CLOCK_END,
         two_turns(h),
         read <= read2,
         h[1] == (Ev::Clock { read, now: read, slept: None }),

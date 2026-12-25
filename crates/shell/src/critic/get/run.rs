@@ -534,7 +534,7 @@ pub open spec fn ours_wf(r: Run) -> bool {
 
 /// The numbers that must have room: the client's limits for us, and ours for the client.
 pub open spec fn roomy_run(r: Run) -> bool {
-    &&& r.t1 <= r.t2 <= r.t3 <= r.t4 && r.t3 + 1000 <= u64::MAX
+    &&& r.t1 <= r.t2 <= r.t3 <= r.t4 && r.t3 + 1000 <= u64::MAX && r.t4 < crate::io::CLOCK_END
     // two draws are not the same
     &&& r.pool1.len() == crate::io::RAND_POOL && r.pool2.len() == crate::io::RAND_POOL && spare_cid(r) != our_cid(r)
     &&& r.p.kind is Initial && r.p.pn < 10 && r.p.dcid.len() == 8 && r.p.scid.len() == 0
