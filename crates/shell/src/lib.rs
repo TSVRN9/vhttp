@@ -97,6 +97,8 @@ pub mod home_unit;
 #[cfg(verus_keep_ghost)]
 pub mod home_rtt;
 #[cfg(verus_keep_ghost)]
+pub mod when_came;
+#[cfg(verus_keep_ghost)]
 pub mod tally;
 #[cfg(verus_keep_ghost)]
 pub mod home_tally;

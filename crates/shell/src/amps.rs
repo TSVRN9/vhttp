@@ -599,7 +599,7 @@ proof fn lemma_in_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 // =====================================================================================================================
 
 /// Packet `k` of a log that went on from `a` is of an entry after `a`.
-proof fn lemma_got_new(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> (e: int)
+pub proof fn lemma_got_new(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> (e: int)
     requires
         a.is_prefix_of(b),
         got_pkts(a).len() <= k < got_pkts(b).len(),
@@ -627,7 +627,7 @@ proof fn lemma_got_new(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> (e: int)
 }
 
 /// A packet taken is an act of the datagram `h[at]`.
-proof fn lemma_got_act(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, e: int) -> (i: int)
+pub proof fn lemma_got_act(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, e: int) -> (i: int)
     requires
         0 <= n <= e < k <= log.len(),
         log[e] is Got,
@@ -645,7 +645,7 @@ proof fn lemma_got_act(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: na
 }
 
 /// What a log's entries are as acts: nothing sent, no path dropped.
-proof fn lemma_log_kinds(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+pub proof fn lemma_log_kinds(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
     requires
         0 <= k <= log.len(),
     ensures
@@ -768,7 +768,7 @@ pub open spec fn slot_still(old: SpecServer, new: SpecServer, c: ConnId) -> bool
     &&& new.slots[c].addrs == old.slots[c].addrs
 }
 
-proof fn lemma_same_still(old: SpecServer, new: SpecServer, c: ConnId)
+pub proof fn lemma_same_still(old: SpecServer, new: SpecServer, c: ConnId)
     requires
         new.slots[c] == old.slots[c],
     ensures
@@ -803,7 +803,7 @@ proof fn lemma_rest(h: Seq<Ev>, old: SpecServer, new: SpecServer, w: World, w2: 
 
 /// The lives of `w2` after `touched` on slot `c`.
 #[verifier::spinoff_prover]
-proof fn lemma_touched_rest(old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, xs: Seq<Act>)
+pub proof fn lemma_touched_rest(old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, xs: Seq<Act>)
     requires
         world_ok(old, w),
         w.who.contains_key(c),
@@ -837,7 +837,7 @@ proof fn lemma_touched_rest(old: SpecServer, new: SpecServer, w: World, w2: Worl
 
 // ---- A transmit.
 
-proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
+pub proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
     requires
         transmit_step(q, now, q2, None, Seq::empty()),
         q.h3s.conn.rs is Some,
@@ -1109,7 +1109,7 @@ proof fn lemma_delivered_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
 }
 
 /// The path a datagram takes leaves each path an address of its own.
-proof fn lemma_path_apart(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot)
+pub proof fn lemma_path_apart(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot)
     requires
         path_of(old, from, path, new),
         addrs_apart(old.addrs),
@@ -1124,7 +1124,7 @@ proof fn lemma_path_apart(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot
     }
 }
 
-proof fn lemma_by_prefix(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>>, rt: Seq<u8>)
+pub proof fn lemma_by_prefix(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>>, rt: Seq<u8>)
     requires
         quictls::api_spec::qs_heard::log_by(a, b, d, rt),
     ensures
@@ -1291,7 +1291,7 @@ proof fn lemma_born_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 
 /// A slot that is there before and after a unit that took no packets and sent nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_still(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_unit_still(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         !(u is Transmit) && !(u is Pump),
@@ -1555,7 +1555,7 @@ proof fn lemma_said_amp(h: Seq<Ev>, s: SpecServer, v: World, w: World)
     lemma_rest(h, s, s, v, w, None);
 }
 
-proof fn lemma_said_idle(l: Life, m: Life)
+pub proof fn lemma_said_idle(l: Life, m: Life)
     requires
         said_on(l, m),
     ensures
@@ -1604,7 +1604,7 @@ proof fn lemma_amps_as(h: Seq<Ev>, s: SpecServer, v: World, w: World)
 
 /// The lives of view `i` and what unit `i` did, before what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
-proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (v: World)
+pub proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (v: World)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -1627,6 +1627,20 @@ proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     reveal(step_of);
     reveal(unit_at);
     v
+}
+
+/// The paths' histories after what the unit did.
+pub proof fn lemma_amps_moved(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
+    requires
+        unit_at(h, cfg, old, u, new, w, w2),
+    ensures
+        amps_told(h, new, w2),
+{
+    if u is Transmit {
+        lemma_transmit_amp(h, cfg, old, u, new, w, w2);
+    } else {
+        lemma_unit_amp(h, cfg, old, u, new, w, w2);
+    }
 }
 
 /// One unit, over what is told of the sends: `v` is `w` and what the unit did, `w2` the lives of the next view.
