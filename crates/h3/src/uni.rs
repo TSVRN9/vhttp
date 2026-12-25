@@ -3572,6 +3572,7 @@ impl UniStream {
             j < seg@.len(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             same_id(*old(self), *final(self)),
             final(self).emitted@ == old(self).emitted@,
             final(self).buf == old(self).buf,

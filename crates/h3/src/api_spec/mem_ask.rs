@@ -12,7 +12,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use byteq::avl::node_bytes;
 #[cfg(verus_keep_ghost)]
-use byteq::capvec::slot_bytes;
+use byteq::capvec::{slot_bytes, CapVec};
 
 verus! {
 
@@ -22,6 +22,12 @@ pub closed spec fn sized() -> bool {
     &&& slot_bytes::<crate::qpack::field_section::FieldLine>() <= 48
     &&& slot_bytes::<crate::uni_tok::UniTokEvent>() <= 16
     &&& node_bytes::<()>() <= 32
+    &&& slot_bytes::<CapVec<u8>>() <= 32
+    &&& slot_bytes::<crate::qpack::section::LineRec>() <= 20
+    &&& slot_bytes::<CapVec<crate::qpack::section::LineRec>>() <= 32
+    &&& slot_bytes::<crate::head::Ix>() <= 2
+    &&& slot_bytes::<CapVec<crate::head::Ix>>() <= 32
+    &&& crate::conn::tbl_bytes() <= 40
 }
 
 pub proof fn lemma_sized()
@@ -32,6 +38,12 @@ pub proof fn lemma_sized()
         slot_bytes::<crate::qpack::field_section::FieldLine>() <= 48,
         slot_bytes::<crate::uni_tok::UniTokEvent>() <= 16,
         node_bytes::<()>() <= 32,
+        slot_bytes::<CapVec<u8>>() <= 32,
+        slot_bytes::<crate::qpack::section::LineRec>() <= 20,
+        slot_bytes::<CapVec<crate::qpack::section::LineRec>>() <= 32,
+        slot_bytes::<crate::head::Ix>() <= 2,
+        slot_bytes::<CapVec<crate::head::Ix>>() <= 32,
+        crate::conn::tbl_bytes() <= 40,
         slot_bytes::<u8>() == 1,
         slot_bytes::<u64>() == 8,
 {
@@ -80,3 +92,9 @@ const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::conn::Outp
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::qpack::field_section::FieldLine>>() <= 48);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::uni_tok::UniTokEvent>>() <= 16);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<()>>() <= 32);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<u8>>>() <= 32);
+const _: () = assert!(core::mem::size_of::<crate::qpack::section::LineRec>() <= 20);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<crate::qpack::section::LineRec>>>() <= 32);
+const _: () = assert!(core::mem::size_of::<crate::head::Ix>() <= 2);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<crate::head::Ix>>>() <= 32);
+// `tbl_bytes()`'s two nodes: at the end of conn/mod.rs, where their types are named.

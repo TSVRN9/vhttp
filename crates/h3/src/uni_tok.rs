@@ -324,6 +324,7 @@ impl UniTok {
             old(bud).n() >= c_uni_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == c_uni_drop(),
     {
         tick(Tracked(bud), 2 + 512);
@@ -2377,6 +2378,7 @@ impl UniTok {
             old(events)@.len() < old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             byte_ok(s0, *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
@@ -2673,6 +2675,7 @@ impl UniTok {
             j < seg@.len(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             same_id(*old(self), *final(self)),
             final(self).emitted@ == old(self).emitted@,
             final(self).buf == old(self).buf,

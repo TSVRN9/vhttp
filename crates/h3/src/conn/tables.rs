@@ -517,6 +517,7 @@ pub(super) fn tbl_get_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mu
         old(bud).n() >= c_get() * (ht(*t) + 1) + 1,
     ensures
         forall|z: nat| z >= byteq::avl::node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
+        final(bud).asked() <= old(bud).asked(),
         (r is Some) == tv(*t).contains_key(k),
         r matches Some(v) ==> *v == tv(*t)[k],
         old(bud).n() - final(bud).n() <= c_get() * (ht(*t) + 1) + 1,

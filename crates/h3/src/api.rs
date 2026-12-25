@@ -530,6 +530,7 @@ pub trait H3Api: Sized {
             old(b).n() >= x_h3_call(self.mem_len()),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r == h3_droppable(self.view()),
             old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
@@ -542,6 +543,7 @@ pub trait H3Api: Sized {
             old(b).n() >= x_h3_call(self.mem_len()),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
 
@@ -550,6 +552,7 @@ pub trait H3Api: Sized {
             old(b).n() >= x_h3_call(0),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r.wf(),
             h3_fresh(r.view()),
             old(b).n() - final(b).n() <= x_h3_call(0),
@@ -704,6 +707,7 @@ pub trait H3Api: Sized {
             old(b).n() >= x_h3_call(self.mem_len()),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r == (self.view().v_req_known(stream_id) || self.view().v_uni_known(stream_id)),
             old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
@@ -716,6 +720,7 @@ pub trait H3Api: Sized {
             old(b).n() >= x_h3_call(self.mem_len()),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_req_answerable(stream_id),
             old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
