@@ -340,7 +340,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
 }
 
 /// Acts that send nothing add no frame sent.
-proof fn lemma_out_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_out_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         unsent_from(b, a.len() as int),

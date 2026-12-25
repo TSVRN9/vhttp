@@ -204,29 +204,29 @@ proof fn lemma_few(s: Seq<PathId>, path: PathId)
 
 /// A slot whose paths are its connection's has room for a path it does not hold.
 #[verifier::spinoff_prover]
-pub proof fn lemma_room(s: SpecSlot, path: PathId)
+pub proof fn lemma_room_for(q: quictls::api_spec::qs_view::SpecQuicServer, addrs: Map<PathId, Addr>, path: PathId)
     requires
-        slot_on_paths(s),
-        addrs_apart(s.addrs),
-        slot_sound(s.q),
-        forall|p: PathId| #[trigger] s.q.h3s.conn.paths.paths.ever(p) ==> s.addrs.contains_key(p),
+        addrs.dom() == conn_paths(q.v_conn_spec()),
+        addrs_apart(addrs),
+        slot_fit(q),
+        forall|p: PathId| #[trigger] q.h3s.conn.paths.paths.ever(p) ==> addrs.contains_key(p),
         path < MAX_PATHS,
     ensures
-        !quic::conn::no_room(s.q.h3s.conn, path),
+        !quic::conn::no_room(q.h3s.conn, path),
 {
-    let c = s.q.h3s.conn;
+    let c = q.h3s.conn;
     let ps = c.paths.paths;
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c, path);
     lemma_conn_paths(c);
     if !ps.has(path) {
         assert(ps.wf()) by {
-            reveal(slot_sound);
+            reveal(slot_fit);
             reveal(trs_lawful);
         }
         assert forall|p: PathId| #[trigger] ps.has(p) implies p < MAX_PATHS && p != path by {
             assert(conn_paths(c).contains(p));
-            assert(s.addrs.dom().contains(p));
-            assert(s.addrs.contains_key(p));
+            assert(addrs.dom().contains(p));
+            assert(addrs.contains_key(p));
         }
         assert forall|p: PathId| #[trigger] ps.ids().contains(p) implies p < MAX_PATHS && p != path by {
             assert(ps.has(p));
@@ -250,13 +250,27 @@ pub proof fn lemma_room(s: SpecSlot, path: PathId)
             ps.lemma_next_used(path);
             let n = (ps.next_id(path) - 1) as u64;
             if ps.ever(u64::MAX) {
-                assert(s.addrs.contains_key(u64::MAX));
+                assert(addrs.contains_key(u64::MAX));
             }
-            assert(s.addrs.contains_key(n));
+            assert(addrs.contains_key(n));
             assert(n == path);
             assert(conn_paths(c).contains(n));
         }
     }
+}
+
+pub proof fn lemma_room(s: SpecSlot, path: PathId)
+    requires
+        slot_on_paths(s),
+        addrs_apart(s.addrs),
+        slot_sound(s.q),
+        forall|p: PathId| #[trigger] s.q.h3s.conn.paths.paths.ever(p) ==> s.addrs.contains_key(p),
+        path < MAX_PATHS,
+    ensures
+        !quic::conn::no_room(s.q.h3s.conn, path),
+{
+    lemma_sound_fit(s.q);
+    lemma_room_for(s.q, s.addrs, path);
 }
 
 } // verus!

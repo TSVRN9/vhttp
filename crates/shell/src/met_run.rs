@@ -271,7 +271,7 @@ proof fn lemma_packet_or(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     }
 }
 
-proof fn lemma_first_acts(a: Seq<Act>, xs: Seq<Act>, m: Seq<Act>, z: Seq<Act>)
+pub proof fn lemma_first_acts(a: Seq<Act>, xs: Seq<Act>, m: Seq<Act>, z: Seq<Act>)
     requires
         (a + xs).is_prefix_of(m),
         m.is_prefix_of(z),
@@ -316,7 +316,7 @@ proof fn lemma_packet_ok(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 // ---- the run ---------------------------------------------------------------------------------------------------------------
 
 #[verifier::spinoff_prover]
-proof fn lemma_given_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+pub proof fn lemma_given_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),

@@ -144,7 +144,7 @@ proof fn lemma_shows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq
 
 /// A packet that showed a generation, by the log, showed it by the acts.
 #[verifier::spinoff_prover]
-proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, d: Seq<u8>, g: nat) -> (r: (nat, Option<u64>))
+pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, d: Seq<u8>, g: nat) -> (r: (nat, Option<u64>))
     requires
         told_by(h, cfg.chains, l, log),
         log.len() > 0,
@@ -256,7 +256,7 @@ proof fn lemma_open_number(b: Seq<u8>, o: nat, k: quic::aead::SpecKeys, lg: Opti
 
 /// So a generation to be tried is one that the connection tries.
 #[verifier::spinoff_prover]
-proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: SpecQuicServer, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+pub proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: SpecQuicServer, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         opens_ready(q),
         opened_rx(l.acts, q.kp),
@@ -323,7 +323,7 @@ pub open spec fn led_here(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, c: ConnId,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_brought(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, c: ConnId, l: Life, m: Life, z: Life, at: int)
+pub proof fn lemma_brought(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, c: ConnId, l: Life, m: Life, z: Life, at: int)
     requires
         led_here(h, cfg, s, c, l, m, z, at),
     ensures
@@ -367,7 +367,7 @@ proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: 
 
 /// The slot's addresses and the acts.
 #[verifier::spinoff_prover]
-proof fn lemma_shut_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, from: Addr)
+pub proof fn lemma_shut_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, from: Addr)
     requires
         amps_told(h, s, w),
         homes(h, s, w),
@@ -409,7 +409,7 @@ proof fn lemma_shut_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
 
 /// The life there.
 #[verifier::spinoff_prover]
-proof fn lemma_led_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+pub proof fn lemma_led_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -613,7 +613,7 @@ proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
     lemma_each(h, cfg, q, l, m, z, at, d, from);
 }
 
-proof fn lemma_paths_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_paths_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
@@ -625,7 +625,7 @@ proof fn lemma_paths_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// What a unit that took a datagram up leaves of the history.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int)
+pub proof fn lemma_unit_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),

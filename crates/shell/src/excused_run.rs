@@ -57,7 +57,8 @@ pub proof fn lemma_slot_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicS
         slot_told(h, cfg, l, q),
         slot_fit(q),
         opens_ready(q),
-        led_ok(l, q),
+        first_rx(q.log),
+        ends_told(q),
         l.acts.len() > 0,
         l.acts[0] is Opened || l.acts[0] is Refused,
     ensures
@@ -247,7 +248,7 @@ proof fn lemma_slot_ready(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
 
 /// One datagram: the premises of `excused.rs`.
 #[verifier::spinoff_prover]
-proof fn lemma_turn_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, s: SpecSlot, t: SpecSlot, from: Addr, path: PathId)
+pub proof fn lemma_turn_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, s: SpecSlot, t: SpecSlot, from: Addr, path: PathId)
     requires
         view_known(h, cfg, l, s),
         view_known(h, cfg, m, t),
