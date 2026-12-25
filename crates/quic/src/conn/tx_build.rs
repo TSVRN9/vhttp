@@ -1074,6 +1074,7 @@ impl Connection {
             old(self).tx_kept(o),
             old(bud).n() >= c_tx_one(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             r is None ==> final(self).now == old(self).now,
@@ -1383,6 +1384,8 @@ impl Connection {
             // Rule 6 (RFC 9000 §10.2.3): a closing connection's datagram carries its close.
             close_tx_ok(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             old(bud).n() - final(bud).n() <= c_tx(),
+            // At most one packet a number space.
+            r matches Some(d) ==> d@.packets.len() <= 3,
             Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             // The frames the streams gave (`polled_placed` puts them in the datagram) are what moved their most sent.
@@ -1483,6 +1486,7 @@ impl Connection {
             old(self).phase_spec() is Open && old(self).flight_sent() ==> old(self).tx_open(),
             old(bud).n() >= c_tx_one(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).wf(),
             final(self).settled(),
             Connection::tx_frame(Connection { now: final(self).now, polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
@@ -2529,6 +2533,7 @@ impl Connection {
             old(self).tx_timers(s00, now),
             old(bud).n() >= 3 * c_tx_com(),
         ensures
+            r@.packets.len() <= 3,
             // The padding issues no connection ID, nor does the record.
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             sent_frames(r@.packets) == sent_frames(d@.packets),
@@ -2623,6 +2628,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] old(self).tx_live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
             old(bud).n() >= c_tx_pkts(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
@@ -2765,6 +2771,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] o.tx_live(k) ==> o.sent(k).next_pn_spec() < pn_end(k),
             old(bud).n() >= c_tx_one(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
@@ -2916,6 +2923,7 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Closing,
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),
@@ -3123,6 +3131,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_one(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             // `polled` starts empty.
             Connection::tx_frame(Connection { now: final(self).now, polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
             final(self).now == clamped(now, old(self).now),
