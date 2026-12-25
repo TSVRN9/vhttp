@@ -1284,6 +1284,7 @@ proof fn lemma_sat_trs(z: SpecConn)
     requires
         z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
         crate::conn::conn_ld_ok(z),
+        crate::api_spec::ld_told::sat_run(z.ld),
         z.paths.paths.ids() == seq![0u64],
         z.paths.paths.active_spec() == 0,
         z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
@@ -1331,6 +1332,7 @@ proof fn lemma_sat_trs(z: SpecConn)
     }
     assert(z.paths.paths.ids()[0] == 0);
     assert(z.paths.paths.has(0));
+    crate::api_spec::ld_told::lemma_sat_exact(z.ld);
     crate::api_spec::road::lemma_road_none(z);
 }
 

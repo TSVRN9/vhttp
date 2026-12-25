@@ -176,7 +176,7 @@ pub open spec fn stands(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId
 }
 
 /// The packet sent `n`th.
-proof fn lemma_nth_flown(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, n: int) -> (j: int)
+pub proof fn lemma_nth_flown(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, n: int) -> (j: int)
     requires
         stands(h, a, r, i, m, p, x),
         0 <= n < sents(r.steps).len(),

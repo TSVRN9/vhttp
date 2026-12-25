@@ -20,6 +20,11 @@ impl Connection {
             road_ok(self.view_spec()),
     {
         reveal(road_ok);
+        assert(self.rs.wf()) by {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+        }
+        self.rs.lemma_wf();
         let (ps, a, x) = (self.paths, self.paths.active_spec(), self.hs_path);
         assert(ps.wf() && ps.has(x)) by {
             reveal(parts::wf_parts);

@@ -16,6 +16,15 @@ use super::conn_vocab::unfold::*;
 use crate::codes::{MAX_CID_LEN, PN_MAX};
 use crate::datagram::PathId;
 use crate::path::{PathState, SpecPath};
+#[cfg(verus_keep_ghost)]
+use crate::api::recovery::{rec_has_backlog, stale_left, BURST, N_DATA};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::{SpecRecBatch, SpecRecovery};
+use crate::datagram::MAX_DATAGRAM;
+#[cfg(verus_keep_ghost)]
+use crate::recovery::spaces::rec_exact;
 use crate::payload::PacketKind;
 
 verus! {
@@ -32,7 +41,7 @@ pub open spec fn free_path(p: SpecPath) -> bool {
 //# Handshake keys confirms that the peer successfully processed an
 //# Initial packet.
 /// A Handshake packet processed validated the address of the handshake's path; a validated path has no amplification limit left; the
-/// active path is held, and if validated has a connection ID to send under.
+/// active path is held, and if validated has a connection ID to send under; and the record table counts what it holds, no more.
 #[verifier::opaque]
 pub open spec fn road_ok(v: SpecConn) -> bool {
     let ps = v.paths.paths;
@@ -40,6 +49,7 @@ pub open spec fn road_ok(v: SpecConn) -> bool {
     &&& forall|q: PathId| #[trigger] ps.has(q) && validated_in(tr(ps, q)) ==> free_path(ps.path(q))
     &&& ps.has(ps.active_spec())
     &&& validated_in(tr(ps, ps.active_spec())) ==> (ps.path(ps.active_spec()).dcid matches Some(c) && c.len() <= MAX_CID_LEN)
+    &&& v.rs matches Some(r) ==> rec_exact(r)
 }
 
 /// `road_ok` refuses a limit on what goes to a validated address.
@@ -78,6 +88,7 @@ pub proof fn lemma_road_none(v: SpecConn)
     requires
         v.spaces.recv_h.received_pns() == Set::<u64>::empty(),
         v.paths.paths.has(v.paths.paths.active_spec()),
+        v.rs matches Some(r) ==> rec_exact(r),
         forall|q: PathId| !validated_in(#[trigger] tr(v.paths.paths, q)),
     ensures
         road_ok(v),
@@ -136,6 +147,65 @@ pub proof fn lemma_probe_gone(v: SpecConn)
     lemma_unfold_v_phase_spec(v);
     lemma_unfold_v_probes_out(v);
     lemma_unfold_v_probe_owed_spec(v, PacketKind::OneRtt);
+}
+
+/// Loss recovery holds back no full datagram: its queue is empty, and the window, the burst limit and the record table have room.
+pub open spec fn unheld(r: SpecRecovery, q: PathId) -> bool {
+    &&& !rec_has_backlog(r)
+    &&& r.space_gen[2] == 0
+    &&& r.space_count[0] + r.space_count[1] + r.space_count[2] < N_DATA
+    &&& r.cc[q].bytes_in_flight + MAX_DATAGRAM <= r.cc[q].cwnd
+    &&& r.burst_sent + MAX_DATAGRAM <= BURST
+}
+
+/// On an open road a full 1-RTT datagram goes, unless loss recovery holds it back or no packet number is left.
+#[verifier::spinoff_prover]
+pub proof fn lemma_full_fits(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        v.v_live(PacketKind::OneRtt),
+        v.spaces.sent_1.next_pn < PN_MAX,
+        v.rs matches Some(r) && unheld(r, path_slot(v.paths.paths.active_spec())),
+    ensures
+        v.v_stream_fits(),
+{
+    reveal(road_ok);
+    let (ps, k, r) = (v.paths.paths, PacketKind::OneRtt, v.rs->0);
+    let p = ps.path(ps.active_spec());
+    assert(free_path(p));
+    assert(ps.ever(ps.active_spec()) ==> tr(ps, ps.active_spec()) == p.amp_trace);
+    lemma_never_small(p.amp_trace);
+    assert(val_of(p).mtu_failed == p.mtu_failed);
+    assert(r.backlog =~= Seq::<SpecRecBatch>::empty());
+    assert(stale_left(r) == 0);
+    lemma_unfold_v_left_for_ack(v);
+    lemma_unfold_v_active_dcid_spec(v);
+    lemma_unfold_v_header_bytes_spec(v, k);
+    lemma_unfold_v_room_spec(v, k, v.v_left_for_ack() as nat);
+    lemma_unfold_v_sent(v, k);
+    lemma_unfold_v_live(v, k);
+    lemma_unfold_v_tx_open(v);
+    lemma_unfold_v_rec_room_ok(v, k);
+    lemma_unfold_v_stream_fits(v);
+}
+
+/// So a poll that found nothing more to send left no frame owed that may go in a 1-RTT packet.
+pub proof fn lemma_owed_gone(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        v.v_live(PacketKind::OneRtt),
+        v.v_phase_spec() is Open,
+        v.v_streams_out(),
+        v.spaces.sent_1.next_pn < PN_MAX,
+        v.rs matches Some(r) && unheld(r, path_slot(v.paths.paths.active_spec())),
+    ensures
+        v.v_owed_clear(),
+{
+    lemma_full_fits(v);
+    lemma_unfold_v_phase_spec(v);
+    lemma_unfold_v_streams_out(v);
 }
 
 } // verus!

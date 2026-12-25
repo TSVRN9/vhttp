@@ -318,6 +318,19 @@ pub proof fn lemma_sat_told(v: SpecConn)
     lemma_told_none(v);
 }
 
+/// Their record tables count what they hold.
+pub proof fn lemma_sat_exact(r: LdRun)
+    requires
+        sat_run(r),
+    ensures
+        crate::recovery::spaces::rec_exact(r.now_state().v),
+{
+    reveal(sat_d1);
+    reveal(sat_d2);
+    reveal(sat_d3);
+    reveal_with_fuel(crate::api::recovery::stale_left_s, 2);
+}
+
 /// What the invariant refuses: a Largest Acknowledged in the history that no packet of the log names.
 pub proof fn lemma_untold_rejects(v: SpecConn, i: int, k: PacketKind, n: u64)
     requires

@@ -177,6 +177,7 @@ proof fn lemma_slot_road(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     ensures
         road_ok(s.q.h3s.conn),
         on_open_road(s.q.h3s.conn),
+        s.q.h3s.conn.paths.paths.active_spec() == 0,
 {
     let c = s.q.h3s.conn;
     let ps = c.paths.paths;
@@ -221,7 +222,7 @@ proof fn lemma_slot_road(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     }
 }
 
-proof fn lemma_slot_inv(q: SpecQuicServer)
+pub proof fn lemma_slot_inv(q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
         q.h3s.conn.v_phase_spec() is Open,
@@ -242,7 +243,7 @@ proof fn lemma_slot_inv(q: SpecQuicServer)
 
 /// While a packet number is left by the count of the packets sent, quic has one.
 #[verifier::spinoff_prover]
-proof fn lemma_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
+pub proof fn lemma_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
         q.h3s.conn.v_phase_spec() is Open,
@@ -337,7 +338,7 @@ pub open spec fn slot_waits(q: SpecQuicServer) -> bool {
 
 /// The whole acts of slot `c`'s life: TLS is where the slot's is, and stopped at no error; 1-RTT is not discarded.
 #[verifier::spinoff_prover]
-proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -373,7 +374,7 @@ proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 
 /// A slot whose handshake is complete is on an open road.
 #[verifier::spinoff_prover]
-proof fn lemma_view_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_view_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -387,6 +388,7 @@ proof fn lemma_view_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     ensures
         road_ok(run[k].slots[c].q.h3s.conn),
         on_open_road(run[k].slots[c].q.h3s.conn),
+        run[k].slots[c].q.h3s.conn.paths.paths.active_spec() == 0,
 {
     hide(server_ok_run);
     let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k].slots[c]);
@@ -477,7 +479,7 @@ pub proof fn lemma_probe_spent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 
 /// The life's acts sent what the connection has, and the whole ones the same packets.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_count(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_sent_count(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
