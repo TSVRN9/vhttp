@@ -459,8 +459,10 @@ use h3::qpack::field_section::{decode_field_section, encode_field_section, Field
 use shell::io::{Io, Pool};
 use shell::server::Server;
 use shell::theorem::{Addr, MAX_RECV};
+use shell::units::Units;
 use shell::units_g::qsg_needs::ShippedUnits;
 use std::collections::VecDeque;
+use vstd::prelude::Tracked;
 
 
 fn addr(port: u16) -> Addr {
@@ -492,6 +494,12 @@ struct MockIo {
     stop: bool,
     /// `wake_by`'s bound.
     until: Option<u64>,
+}
+
+impl MockIo {
+    fn new() -> MockIo {
+        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
+    }
 }
 
 impl Io for MockIo {
@@ -558,7 +566,7 @@ impl Rig {
     fn with(cert: &[u8], key: &[u8]) -> Option<Rig> {
         let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
-        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None };
+        let mut io = MockIo::new();
         let s = Server::boot(&args, cert, key, true, &mut io, cfg).ok()?;
         Some(Rig { s: Some(s), io })
     }
@@ -1398,4 +1406,79 @@ fn rsa_key_boots_and_signs() {
     let ds = c.datagrams(Some(vec![Frame::Ping]));
     step(&mut r, &mut c, from, ds, &mut got);
     check_response(&got.iter().find(|(id, _)| *id == 0).expect("a response").1);
+}
+
+/// The shipped units without the loop around them, so that a test sees the slots.
+struct Bare {
+    u: ShippedUnits<'static>,
+    io: MockIo,
+}
+
+impl Bare {
+    fn new() -> Bare {
+        let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
+        let cfg = Box::leak(Box::new(None));
+        let u = ShippedUnits::boot(&args, &pem("cert.pem"), &pem("key.pem"), &[1; 16], &[2; 32], &[3; 16], cfg);
+        Bare { u: u.ok().expect("boot"), io: MockIo::new() }
+    }
+
+    /// One datagram delivered and what its connection then sends.
+    fn feed(&mut self, d: &[u8], from: &Addr) -> Vec<(Vec<u8>, Addr)> {
+        let (now, mut pool) = (self.io.clock(), Pool::zero());
+        self.io.random(&mut pool, &mut Pool::zero());
+        let (slot, _, _) = self.u.on_datagram(d, from.clone(), now, &mut pool, &mut self.io, Tracked::assume_new());
+        if let Some(c) = slot {
+            self.u.transmit(c, now, &mut self.io, Tracked::assume_new());
+        }
+        std::mem::take(&mut self.io.out)
+    }
+
+    /// The ports of the addresses the one connection holds.
+    fn held(&self) -> Vec<u16> {
+        let conns: Vec<_> = self.u.slots.iter().flatten().collect();
+        assert_eq!(conns.len(), 1);
+        conns[0].addrs.iter().flatten().map(|a| u16::from_be_bytes([a.b[17], a.b[18]])).collect()
+    }
+}
+
+/// docs/rca/2026-12-24-slot-before-open.md: datagrams with the connection's ID and nothing else right, from made-up addresses, take none
+/// of its address slots, neither while unread CRYPTO would have one kept for its keys nor later; so a client whose address changes is
+/// still followed (RFC 9000 §9). Before the fix each such datagram took one.
+#[test]
+fn unopened_datagrams_take_no_address() {
+    // A ClientHello longer than one backlog step, its first byte last: its CRYPTO waits unread.
+    let (mut b, mut c) = (Bare::new(), Client::with_alpn_pad(200));
+    let ch = c.take_ch();
+    let mut a = 1;
+    while a < ch.len() {
+        let e = (a + 1100).min(ch.len());
+        b.feed(&c.ch_dgram(&ch, a, e), &addr(1));
+        a = e;
+    }
+    b.feed(&c.ch_dgram(&ch, 0, 1), &addr(1));
+    for p in 2..6 {
+        b.feed(&short(&c.odcid, 40), &addr(p));
+        assert_eq!(b.held(), [1]);
+    }
+
+    let (mut b, mut c) = (Bare::new(), Client::new());
+    for _ in 0..4 {
+        for d in c.datagrams(None) {
+            for (r, _) in b.feed(&d, &addr(1)) {
+                c.absorb(&r);
+            }
+        }
+    }
+    assert!(!c.handshaking());
+    for p in 2..6 {
+        b.feed(&short(&c.dcid, 40), &addr(p));
+        assert_eq!(b.held(), [1]);
+    }
+    let ping = c.datagrams(Some(vec![Frame::Ping])).remove(0);
+    let out = b.feed(&ping, &addr(9));
+    assert_eq!(b.held(), [1, 9]);
+    assert!(out.iter().any(|(_, to)| to.b == addr(9).b));
+    // A copy of a packet processed opens and is not processed again.
+    b.feed(&ping, &addr(10));
+    assert_eq!(b.held(), [1, 9]);
 }

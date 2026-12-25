@@ -1317,6 +1317,7 @@ mod crates/shell/src/lib.rs pub credit ;
 mod crates/shell/src/lib.rs pub id_nums ;
 mod crates/shell/src/lib.rs pub numbers ;
 mod crates/shell/src/lib.rs pub shut ;
+mod crates/shell/src/lib.rs pub slot_paths ;
 mod crates/shell/src/lib.rs pub master_proof ;
 mod crates/shell/src/lib.rs pub peak ;
 mod crates/shell/src/lib.rs pub phases ;
