@@ -1,6 +1,6 @@
 # 161 open and closed rows, and six clauses, lost in a merge (2026-12-25, cl-m3)
 
-- **Defect**: the merge 886ac7f30 on phase-cl-m3 kept 195 of 356 rows of docs/carryovers.tsv. A script that keeps both sides of a conflict
+- **Defect**: the merge 886ac7f30 on phase-cl-m3 kept 194 of 355 rows of docs/carryovers.tsv. A script that keeps both sides of a conflict
   looked for `=======` anywhere in a line, not at its start, and cut what lay between two false hits. In the merge of phase-cl-m2 six
   `ensures` of streams/emap and streams/pend went too: both sides had moved the same clause, and removing the duplicate removed both.
 - **Escape**: it was pushed without scripts/carryovers.sh, which finds a lost row. That gate would have stopped earlier, too: it takes a merge whose
