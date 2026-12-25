@@ -113,7 +113,7 @@ pub fn apply_all<R: RouteApi>(
     }
     while j < n
         invariant
-            R::capped() ==> b.asked() <= old(b).asked() + 0x4000 * j,
+            R::capped() ==> b.asked() <= old(b).asked() + m_route_op() * j,
             route.wf(),
             out.wf(),
             n == out@.len(),
@@ -413,6 +413,8 @@ fn tail_reply<'a, S: QsNeeds<'a>>(
         old(b).n() - final(b).n() <= x_q(RESP_MAX as nat + B_PUMP as nat) + 1 + x_q(0) - SHELL_OPS,
         S::capped() ==> final(b).asked() <= old(b).asked() + m_respond(0x400) + m_small(),
 {
+    hide(m_respond);
+    hide(m_small);
     let ghost q1 = q.view();
     let ghost t = ts.last();
     proof {
@@ -527,6 +529,10 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         old(b).n() - final(b).n() <= x_tail(),
         calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_tail_calls(),
 {
+    hide(m_respond);
+    hide(m_cids);
+    hide(m_small);
+    hide(m_route_op);
     let ghost b0 = b.n();
     let ghost q0 = q.view();
     let ghost t0 = route.view();
