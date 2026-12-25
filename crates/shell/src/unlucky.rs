@@ -73,6 +73,48 @@ proof fn lemma_made_early(s: Seq<Ev>, h: Seq<Ev>, r: int, x: Seq<u8>, y: (int, i
     }
 }
 
+/// An id the server drew for a connection that lives was drawn before the turn began, or in this very draw.
+#[verifier::spinoff_prover]
+proof fn lemma_held_drawn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, r: int, x: Seq<u8>, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Dropped,
+        run[k].hist.is_prefix_of(h),
+        half_at(run[k].hist, r, false, units[k]->Dropped_pool),
+        drawn_to(run, units, k) <= rank((r, 1)),
+        tick_of(h, r) == r - 1,
+        run[k].slots.contains_key(c),
+        draws_of(run[k].slots[c].q).contains(x),
+    ensures
+        id_known(h, ls, r, x) || (exists|b: int| 0 <= b < n_cands() && #[trigger] cand(first_of(h[r]->Rand_bytes), b) == x),
+{
+    hide(server_ok_run);
+    let (s, w, tk) = (run[k], led_of(run, units, k).0, led_of(run, units, k).2);
+    lemma_slot_alive(h, cfg, run, units, ls, k, c);
+    let j = w.who[c];
+    let g = draws_of(s.slots[c].q);
+    assert(g.contains(x));
+    let i = choose|i: int| 0 <= i < g.len() && g[i] == x;
+    lemma_wrote_upto(h, cfg, run, units, k);
+    assert(id_places_told(s, w, tk, drawn_to(run, units, k))) by {
+        reveal(led_at);
+    }
+    assert(w.ls[j].ids == given_of(tk, j));
+    lemma_draw_place(s.hist, tk, j, g, w.ls[j], i);
+    let y = w.ls[j].ids[i as u64];
+    assert(w.ls[j].ids.dom().contains(i as u64));
+    assert(issued(tk, j, i));
+    assert(rank_of(y) < rank((r, 1)));
+    lemma_made_early(s.hist, h, r, x, y);
+    if !was_drawn(h, r - 1, Use::Id, x) {
+        let b = choose|b: int| 0 <= b < n_cands() && #[trigger] cand(first_of(s.hist[r]->Rand_bytes), b) == x;
+        assert(h[r] == s.hist[r]);
+        assert(cand(first_of(h[r]->Rand_bytes), b) == x);
+    }
+}
+
 /// What the table holds when the datagram is dropped was known when the turn began, or the two pools clash.
 #[verifier::spinoff_prover]
 proof fn lemma_held_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, r: int, a: int)
@@ -110,25 +152,7 @@ proof fn lemma_held_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lemma_there_at(h, s.hist, w.ls[j], ls[j], r);
         assert(ls[j].odcid == x);
     } else {
-        let g = draws_of(s.slots[c].q);
-        assert(g.contains(x));
-        let i = choose|i: int| 0 <= i < g.len() && g[i] == x;
-        lemma_wrote_upto(h, cfg, run, units, k);
-        assert(id_places_told(s, w, tk, drawn_to(run, units, k))) by {
-            reveal(led_at);
-        }
-        assert(w.ls[j].ids == given_of(tk, j));
-        lemma_draw_place(s.hist, tk, j, g, w.ls[j], i);
-        let y = w.ls[j].ids[i as u64];
-        assert(w.ls[j].ids.dom().contains(i as u64));
-        assert(issued(tk, j, i));
-        assert(rank_of(y) < rank((r, 1)));
-        lemma_made_early(s.hist, h, r, x, y);
-        if !was_drawn(h, r - 1, Use::Id, x) {
-            let b = choose|b: int| 0 <= b < n_cands() && #[trigger] cand(first_of(s.hist[r]->Rand_bytes), b) == x;
-            assert(h[r] == s.hist[r]);
-            assert(cand(first_of(h[r]->Rand_bytes), b) == cand(p, a));
-        }
+        lemma_held_drawn(h, cfg, run, units, ls, k, r, x, c);
     }
 }
 
