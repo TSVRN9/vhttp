@@ -1026,14 +1026,34 @@ proof fn lemma_again_packet(r: Run)
     ensures
         pkt_fine(hist(r), r.cfg, life(r), upto(r, 19), r.t4, r.from, just(o_again(r)), Seq::empty().push(late_gen(r)), 0),
 {
-    hide(packet_allowed);
     lemma_again_frame(r);
     lemma_tail_id(r);
     lemma_again_numbered(r);
     lemma_again_gen(r);
     lemma_again_key(r);
-    let gens = Seq::empty().push(late_gen(r));
-    lemma_packet_is(hist(r), r.cfg, life(r), upto(r, 19), r.t4, r.from, just(o_again(r)), gens, 0);
+    lemma_one_packet_is(hist(r), r.cfg, life(r), upto(r, 19), r.t4, r.from, o_again(r), late_gen(r));
+}
+
+/// `lemma_packet_is` of a 1-RTT packet alone in its datagram, for a client that has no connection ID.
+#[verifier::spinoff_prover]
+proof fn lemma_one_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, q: SpecOutPacket, g: nat)
+    requires
+        protect_ok(q),
+        q.kind is OneRtt && q.dcid == Seq::<u8>::empty(),
+        quic::pn::pn_len_ok(q.pn, top_named(frames_in(h, a), PacketKind::OneRtt), q.pn_len as nat),
+        forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is RetireConnectionId),
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some && !discarded(h, cfg, l, a, PacketKind::OneRtt),
+        gen_ok(h, cfg, l, a, q, g),
+        sealed(a, PacketKind::OneRtt, g) < quic::api_spec::p4d::conf_limit(),
+        forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k is OneRtt ==> pkts(h, a)[i].pn < q.pn,
+        cid_for(h, a, Seq::empty(), to),
+        frames_fine(h, cfg, l, a, now, to, just(q), 0),
+    ensures
+        pkt_fine(h, cfg, l, a, now, to, just(q), Seq::empty().push(g), 0),
+{
+    let gens = Seq::empty().push(g);
+    assert(just(q)[0] == q && gens[0] == g);
+    lemma_packet_is(h, cfg, l, a, now, to, just(q), gens, 0);
     reveal(pkt_fine);
 }
 
