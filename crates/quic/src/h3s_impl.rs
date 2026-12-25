@@ -36,6 +36,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::mem_len(self)
     }
 
+    open spec fn capped() -> bool {
+        C::capped()
+    }
+
     proof fn lemma_wf(&self) {
         H3ServerG::<C, H>::lemma_wf(self)
     }

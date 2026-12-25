@@ -91,34 +91,42 @@ pub open spec fn m_small() -> nat {
 /// The caps' values.
 pub proof fn lemma_m_values()
     ensures
-        m_h3s_pump() == 91_041_664,
-        m_feed() == 8_314_880,
-        m_pump() == 300_917_888,
-        m_timeout() == 91_060_096,
+        m_h3s_pump() == 103_513_984,
+        m_feed() == 8_388_608,
+        m_pump() == 313_537_664,
+        m_timeout() == 103_532_416,
         m_transmit() == 163_840,
-        m_respond(0x400) == 8_675_328,
+        m_respond(0x400) == 9_420_800,
 {
-    assert(m_h3s_pump() == 91_041_664) by (compute_only);
-    assert(m_feed() == 8_314_880) by (compute_only);
-    assert(m_pump() == 300_917_888) by (compute_only);
-    assert(m_timeout() == 91_060_096) by (compute_only);
+    assert(m_h3s_pump() == 103_513_984) by (compute_only);
+    assert(m_feed() == 8_388_608) by (compute_only);
+    assert(m_pump() == 313_537_664) by (compute_only);
+    assert(m_timeout() == 103_532_416) by (compute_only);
     assert(m_transmit() == 163_840) by (compute_only);
-    assert(m_respond(0x400) == 8_675_328) by (compute_only);
+    assert(m_respond(0x400) == 9_420_800) by (compute_only);
 }
 
-/// `m_receive` as a line: 5,633 for each byte, 141,651,840 apart from them.
+/// `m_receive` as a line: 5,633 for each byte, 154,419,072 apart from them.
 pub proof fn lemma_m_receive_line(d: nat)
     ensures
-        m_receive(d) == 141_651_840 + 5_633 * d,
+        m_receive(d) == 154_419_072 + 5_633 * d,
 {
     lemma_m_values();
 }
 
-/// `receive` is the dearest of the calls a datagram leads to.
-pub proof fn lemma_m_receive_most(d: nat)
+/// `m_accept` as a line: 5,637 for each byte, 155,062,928 apart from them.
+pub proof fn lemma_m_accept_line(d: nat)
     ensures
-        m_accept(d) <= m_receive(d),
-        m_reset() <= m_receive(d),
+        m_accept(d) == 155_062_928 + 5_637 * d,
+{
+    lemma_m_values();
+}
+
+/// `accept` is the dearest of the calls a datagram leads to: it makes the connection, then processes the datagram as `receive`.
+pub proof fn lemma_m_accept_most(d: nat)
+    ensures
+        m_receive(d) <= m_accept(d),
+        m_reset() <= m_accept(d),
 {
 }
 

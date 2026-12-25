@@ -73,10 +73,10 @@ pub open spec fn m_tail() -> nat {
     m_cids() + 34 * m_route_op() + m_route_remove() + m_respond(0x400) + 0x1_0000 + 3 * m_small()
 }
 
-/// A unit on a datagram of `d` bytes: the header's copies or a reply of the shell's own, and `receive`, the dearest
-/// call (`lemma_m_receive_most`).
+/// A unit on a datagram of `d` bytes: the header's copies or a reply of the shell's own, and `accept`, the dearest
+/// call (`lemma_m_accept_most`).
 pub open spec fn m_datagram(d: nat) -> nat {
-    0x1_0000 + 4 * d + m_receive(d) + m_tail()
+    0x1_0000 + 4 * d + m_accept(d) + m_tail()
 }
 
 /// A timer's unit.
@@ -128,18 +128,18 @@ pub open spec fn TURN_MEM() -> nat {
     m_turn(65_535, 1346)
 }
 
-/// `m_turn` rises in both arguments, so `TURN_MEM` bounds every turn: 898 MiB, within the 1 GiB the plan allows.
+/// `m_turn` rises in both arguments, so `TURN_MEM` bounds every turn: 937 MiB, within the 1 GiB the plan allows.
 pub proof fn lemma_turn_mem(d: nat, k: nat)
     requires
         d <= 65_535,
         k <= 1346,
     ensures
         m_turn(d, k) <= TURN_MEM(),
-        TURN_MEM() == 941_197_435,
+        TURN_MEM() == 982_051_719,
 {
     lemma_m_values();
-    lemma_m_receive_line(d);
-    lemma_m_receive_line(65_535);
+    lemma_m_accept_line(d);
+    lemma_m_accept_line(65_535);
 }
 
 } // verus!
