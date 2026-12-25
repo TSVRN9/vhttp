@@ -105,6 +105,7 @@ pub open spec fn v_cids_inv(v: SpecConn) -> bool {
         v.cids.issued_g.len() as int,
     )
     &&& v.cids.issued_g.no_duplicates()
+    &&& v.cids.issued_g.len() <= crate::cid::ISSUE_CAP_LIFETIME
     &&& reset_inv(v)
 }
 
@@ -151,6 +152,8 @@ pub open spec fn peer_tp_stands(o: SpecConn, n: SpecConn) -> bool {
 pub open spec fn tokens_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.local_cids.reset_key_spec() == o.cids.local_cids.reset_key_spec()
     &&& n.hs.local_tp == o.hs.local_tp
+    // the client's first connection IDs, source and destination, are the ones it began with (RFC 9000 §7.2)
+    &&& n.hs.ids == o.hs.ids
     &&& peer_tp_stands(o, n)
     &&& n.tls_out.key == o.tls_out.key
     &&& log_crypto(o.out_log, o.tls_out) ==> log_crypto(n.out_log, n.tls_out)
@@ -162,6 +165,7 @@ pub open spec fn sent_same(o: SpecConn, n: SpecConn) -> bool {
     &&& n.out_log == o.out_log
     &&& n.tls_out == o.tls_out
     &&& n.hs.local_tp == o.hs.local_tp
+    &&& n.hs.ids == o.hs.ids
 }
 
 /// A connection call keeps `reset_inv` and `tokens_kept`.
@@ -184,6 +188,7 @@ pub proof fn lemma_poll_reset(o: SpecConn, n: SpecConn)
     requires
         n.cids.local_cids == o.cids.local_cids,
         n.hs.local_tp == o.hs.local_tp,
+        n.hs.ids == o.hs.ids,
         peer_tp_stands(o, n),
         first_same(o, n),
         n.tls_out == o.tls_out,
@@ -662,6 +667,7 @@ pub proof fn lemma_cids_by_log(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
     ensures
         log_issues(a.cids.cid_updates, b.cids.cid_updates, ks),
 {
+    hide(tokens_kept);
     let l0 = a.cids.cid_updates;
     let l1 = b.cids.cid_updates;
     if forall|i: int| 0 <= i < l0.len() ==> !((#[trigger] l0[i]) is Add) {
@@ -689,7 +695,14 @@ impl Connection {
     /// `conn_ids_kept` of the connection.
     pub(super) open(super) spec fn ids_kept(o: Connection, c: Connection) -> bool {
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
-        &&& peer_ids_same(o.peer_cids, c.peer_cids)
+        &&& peer_ids_held(o.peer_cids, c.peer_cids)
+    }
+
+    /// `conn_ids_left` of the connection.
+    pub(super) open(super) spec fn ids_left(o: Connection, c: Connection) -> bool {
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+        &&& peer_ids_left(o.peer_cids, c.peer_cids)
+        &&& rets_kept(o.peer_cids, c.peer_cids)
     }
 
     /// N9: the CIDs issued, in order.
@@ -710,6 +723,7 @@ impl Connection {
     /// N9's ghost fields kept: no CID issued, none polled; and the handshake deadline.
     pub(super) open(super) spec fn n9_kept(o: Connection, c: Connection) -> bool {
         &&& Connection::n9_tx(o, c)
+        &&& rets_kept(o.peer_cids, c.peer_cids)
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
     }
 
@@ -798,6 +812,7 @@ impl Connection {
             c1.out_log() == c0.out_log(),
             c1.written_same(c0),
             c1.local_tp == c0.local_tp,
+            c1.ids == c0.ids,
             peer_tp_stands(c0.view_spec(), c1.view_spec()),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
@@ -830,6 +845,7 @@ impl Connection {
             c1.out_log() == c0.out_log(),
             c1.written_same(c0),
             c1.local_tp == c0.local_tp,
+            c1.ids == c0.ids,
             peer_tp_stands(c0.view_spec(), c1.view_spec()),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
@@ -853,7 +869,7 @@ impl Connection {
             c1.wf(),
             issued_from(c0.issued_g@, c1.issued_g@, ks),
             c1.local_cids.sent_spec() == c0.local_cids.sent_spec(),
-            peer_ids_same(c0.peer_cids, c1.peer_cids),
+            peer_ids_held(c0.peer_cids, c1.peer_cids),
         ensures
             conn_ids_kept(c0.view_spec(), c1.view_spec()),
     {

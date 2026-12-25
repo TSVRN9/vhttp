@@ -42,7 +42,7 @@ pub open spec fn kp_grown(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>) -> b
 
 /// A key phase is there once the 1-RTT keys were installed (`held_ok`), from the first install on: keys forgotten do not
 /// come back.
-spec fn kp_later(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>) -> bool {
+pub open spec fn kp_later(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>) -> bool {
     &&& log_ext(la, lb)
     &&& kp_grown(a, b)
     &&& a is None && b is Some ==> !installed(la, Level::OneRtt) && installed(lb, Level::OneRtt)
@@ -146,13 +146,13 @@ proof fn lemma_glue_later(a: SpecQuicServer, b: SpecQuicServer)
 }
 
 /// The datagram's packets opened.
-proof fn lemma_open_later(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair,
+pub proof fn lemma_open_later(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair,
     d: Seq<u8>, now: u64, l: Seq<TlsCall>)
     ensures
         kp_later(kp, l, rx_of_kp(c, keys, kp, f, nn, d, now).1, l),
 {
     lemma_ext_refl(l);
-    crate::qsg::kp::lemma_rx_moved(d, rx_keys(keys, c.v_live(PacketKind::OneRtt)), kp, f, largest3(c), nn, now, c.v_pto_spec());
+    crate::qsg::kp::lemma_rx_moved(d, rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c)), kp, f, largest3(c), nn, now, c.v_pto_spec());
 }
 
 /// After what came before, a step that opens and seals nothing.
@@ -169,7 +169,7 @@ proof fn lemma_glue_next(kp: Option<SpecKeyPhase>, l: Seq<TlsCall>, a: SpecQuicS
 }
 
 /// From TLS's step on (`s2`): the refeed of `d` when it completed (`refed`), AEAD_LIMIT_REACHED's close, `settle`.
-spec fn tail_mid(refed: bool, d: Seq<u8>, path: PathId, now: u64, rr: Seq<u8>, s2: SpecQuicServer, s2b: SpecQuicServer,
+pub open spec fn tail_mid(refed: bool, d: Seq<u8>, path: PathId, now: u64, rr: Seq<u8>, s2: SpecQuicServer, s2b: SpecQuicServer,
     s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& if refed {
         &&& h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, rr, s2b.h3s, s2b.kp,
@@ -185,7 +185,7 @@ spec fn tail_mid(refed: bool, d: Seq<u8>, path: PathId, now: u64, rr: Seq<u8>, s
 
 /// The refeed's packet opened.
 #[verifier::spinoff_prover]
-proof fn lemma_refeed_later(s2: SpecQuicServer, s2b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rr: Seq<u8>)
+pub proof fn lemma_refeed_later(s2: SpecQuicServer, s2b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rr: Seq<u8>)
     requires
         h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, rr, s2b.h3s, s2b.kp, s2b.failed_lh),
     ensures
@@ -245,7 +245,7 @@ proof fn lemma_tail_refeed(kp: Option<SpecKeyPhase>, l: Seq<TlsCall>, refed: boo
 }
 
 /// The open's and TLS's halves of `receive_mid_kp`.
-proof fn lemma_receive_front(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+pub proof fn lemma_receive_front(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
     ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
@@ -259,7 +259,7 @@ proof fn lemma_receive_front(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
 }
 
 /// The refeed's and `settle`'s.
-proof fn lemma_receive_back(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+pub proof fn lemma_receive_back(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
     ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
@@ -294,7 +294,7 @@ proof fn lemma_receive_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
 }
 
 /// `pump_mid_kp`'s refeed and `settle`.
-proof fn lemma_pump_tail(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, s2: SpecQuicServer,
+pub proof fn lemma_pump_tail(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, s2: SpecQuicServer,
     s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c),
@@ -478,7 +478,7 @@ proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Opt
 
 /// The key phase and the TLS log over `transmit`.
 #[verifier::spinoff_prover]
-proof fn lemma_tx_kept(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+pub proof fn lemma_tx_kept(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         transmit_step(old, now, new, p, o),
     ensures

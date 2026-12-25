@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, only_acks, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
 #[allow(unused_imports)]
 use crate::mem::exact_copy;
 #[allow(unused_imports)]
@@ -183,12 +183,21 @@ impl SpecConn {
         self.hs.ids@.client_scid
     }
 
+    /// A Closing connection's `poll_transmit` that sends nothing: it had no close to send, or the path's limit (§8.1) holds
+    /// it back. The first close is owed from the start, so it is not sent only for that limit.
+    pub closed spec fn v_close_out(&self) -> bool {
+        self.v_phase_spec() is Closing ==> {
+            &&& self.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+            &&& self.v_closes() == 0 ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+        }
+    }
+
     /// `self` is `o` after a close of `n` bytes, sent as `o`'s closing state allowed: the first
     /// without a closing budget (the path's holds it), any later one charged to it.
     pub closed spec fn v_close_sent(&self, o: SpecConn, n: nat) -> bool {
         &&& n <= u64::MAX
         &&& o.lc.lc.may_send_spec(n as u64)
-        &&& self.lc.lc.first_sent_spec()
+        &&& self.v_closes() == o.v_closes() + 1
         &&& !self.lc.lc.owed_spec()
         &&& o.lc.lc.first_sent_spec() ==> self.lc.lc.budget_trace() == o.lc.lc.budget_trace().push(AmpEv::Sent(n))
     }
@@ -216,6 +225,11 @@ impl SpecConn {
         &&& self.crypto.ctx_h.ranges_held() == 0
         &&& self.spaces.recv_1.range_count() == 0
         &&& self.streams.events.len() == 0
+    }
+
+    /// The closes sent (RFC 9000 §10.2.1): none while open, at most `CLOSES_MAX`.
+    pub closed spec fn v_closes(&self) -> nat {
+        self.lc.lc.closes_spec()
     }
 
     /// Level `k`'s CRYPTO stream.
@@ -310,7 +324,7 @@ impl SpecConn {
     /// handshake's completion been undone. Nor have the peer's transport parameters appeared:
     /// only `on_peer_params` sets them (it ensures `crypto_kept_base`).
     pub closed spec fn v_crypto_kept(&self, o: SpecConn) -> bool {
-        self.v_crypto_kept_g(o, 0) && self.v_pns_same(o) && self.rx_log == o.rx_log
+        self.v_crypto_kept_g(o, 0) && self.v_pns_keyed(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept` without the transport-parameters frame.
@@ -333,7 +347,7 @@ impl SpecConn {
     /// not undone, the connection does not reopen, no space comes back, and while open the read
     /// offset of a live Initial or Handshake space other than `skip` stays where it was.
     pub closed spec fn v_crypto_kept_but(&self, o: SpecConn, skip: Option<PacketKind>) -> bool {
-        self.v_crypto_kept_bg(o, skip, 0) && self.v_pns_same(o) && self.rx_log == o.rx_log
+        self.v_crypto_kept_bg(o, skip, 0) && self.v_pns_keyed(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
@@ -346,7 +360,7 @@ impl SpecConn {
 
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn v_crypto_kept_sent(&self, o: SpecConn) -> bool {
-        &&& self.v_pns_same(o)
+        &&& self.v_pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.v_crypto_recv_kept(o, None, 0)
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
@@ -409,6 +423,7 @@ impl SpecConn {
         &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_i) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_i, self.crypto.crx_i)
         &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_h) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_h, self.crypto.crx_h)
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+        &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing
         &&& self.live.live_i ==> o.live.live_i
         &&& self.live.live_h ==> o.live.live_h
         &&& skip != Some(PacketKind::Initial) && self.lc.lc.phase_spec() is Open && self.live.live_i ==> self.crypto.crx_i.base_spec()
@@ -434,6 +449,7 @@ impl SpecConn {
         &&& self.live.live_i == o.live.live_i
         &&& self.live.live_h == o.live.live_h
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+        &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing
     }
 
     /// The nodes in the three teardown slots.
@@ -521,6 +537,8 @@ impl SpecConn {
         &&& self.v_odcid_spec() == o.v_odcid_spec() && self.v_client_scid_spec() == o.v_client_scid_spec()
         &&& forall|k: PacketKind, pn: u64| #[trigger] self.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
             || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
+        // The Initial space ends with the first Handshake packet processed, whatever became of the connection, and with nothing else.
+        &&& self.v_live(PacketKind::Initial) == (o.v_live(PacketKind::Initial) && !took_hs(ps, took))
         // one recorded stays so, and of the packets processed only the last may be missing: the one that ended the connection
         &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] self.v_recv(k).received_pns().contains(pn)
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> self.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
@@ -643,6 +661,14 @@ impl SpecConn {
         self.hs.hs_dl
     }
 
+    /// A Handshake packet may be sealed: the space is live, and TLS has given its keys. That it has is seen from here by
+    /// either thing that needs them: TLS wrote bytes at the level (RFC 9001 §4.1.4), or a Handshake packet was opened, which
+    /// alone discards the Initial space (§4.9.1).
+    #[verifier::opaque]
+    pub closed spec fn v_hs_keyed(&self) -> bool {
+        self.live.live_h && (self.tls_out.h.len() > 0 || !self.live.live_i)
+    }
+
     /// The client's Source Connection ID, both sides' transport parameters and whether the stream table exists
     /// are as in `o`.
     pub closed spec fn v_hs_known_same(&self, o: SpecConn) -> bool {
@@ -687,11 +713,24 @@ impl SpecConn {
         &&& o.now <= self.now
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.v_timers_later(t) ==> self.v_timers_later(t)
         &&& self.v_crypto_same(o)
-        &&& self.v_pns_same(o)
+        &&& self.v_pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.v_rx_measure() <= o.v_rx_measure()
+    }
+
+    /// While open or closing, nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
+    /// processed, so none took the Initial space, a closing connection did not complete the handshake, and the closes sent were counted on (RFC 9001 §4.9, §6.6).
+    pub closed spec fn v_keyed_same(&self, o: SpecConn) -> bool {
+        self.lc.lc.phase_spec() is Open || self.lc.lc.phase_spec() is Closing ==> {
+            &&& o.lc.lc.phase_spec() is Open || o.lc.lc.phase_spec() is Closing && self.lc.lc.phase_spec() is Closing
+            &&& self.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+            &&& self.live.live_i ==> o.live.live_i
+            &&& self.live.live_h ==> o.live.live_h
+            &&& self.live.live_h && !self.live.live_i ==> !o.live.live_i
+            &&& self.lc.lc.phase_spec() is Closing && o.lc.lc.phase_spec() is Closing ==> (self.live.complete ==> o.live.complete) && o.v_closes() <= self.v_closes()
+        }
     }
 
     /// The other half: of the recovery, an Open connection's `r` reads the one loss detection timer only. `r` is later than
@@ -754,6 +793,11 @@ impl SpecConn {
             PacketKind::Handshake => self.live.live_h,
             PacketKind::OneRtt => self.live.complete,
         }
+    }
+
+    /// Our connection IDs, and those owed to the client.
+    pub closed spec fn v_local_ids(&self) -> LocalCids {
+        self.cids.local_cids
     }
 
     /// Whether `paths.mtu_failed` holds for `q`.
@@ -886,6 +930,11 @@ impl SpecConn {
         }
     }
 
+    /// The client's connection IDs, and the retirements owed for them.
+    pub closed spec fn v_peer_ids(&self) -> PeerCids {
+        self.cids.peer_cids
+    }
+
     /// The peer's max_ack_delay in microseconds; its default until TLS delivers its parameters.
     pub closed spec fn v_peer_mad_spec(&self) -> u64 {
         spec_ms_to_us(
@@ -903,6 +952,11 @@ impl SpecConn {
 
     pub closed spec fn v_phase_spec(&self) -> Phase {
         self.lc.lc.phase_spec()
+    }
+
+    /// `pns_same`, and what keys a connection open or closing needs did not grow either.
+    pub open spec fn v_pns_keyed(&self, o: SpecConn) -> bool {
+        self.v_pns_same(o) && self.v_keyed_same(o)
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
@@ -930,9 +984,10 @@ impl SpecConn {
 
     /// QC6CUT5-R1: an owed probe of space `k` fits the datagram the next `poll_transmit` builds: the space is live with
     /// a packet number left (§12.3), the active path's MTU did not fail, its amplification budget leaves a byte of
-    /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
+    /// frames after the packet's overhead, TLS gave the keys to seal it with (`hs_keyed`), and an Initial can be padded to 1200 bytes (§14.1).
     pub closed spec fn v_probe_fits(&self, k: PacketKind) -> bool {
         &&& self.v_live(k)
+        &&& k is Handshake ==> self.v_hs_keyed()
         &&& self.v_sent(k).next_pn_spec() < pn_end(k)
         &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
         &&& self.v_room_spec(k, self.v_left_for_ack() as nat) matches Some(r) && r >= 1
@@ -1135,6 +1190,7 @@ impl SpecConn {
             recorded: |x: (PacketKind, u64)| self.v_recv(x.0).received_pns().contains(x.1) && !old.v_recv(x.0).received_pns().contains(x.1),
             new_path: !old.v_has_path(path) && self.v_has_path(path),
             discarded: old.v_live(PacketKind::Initial) && !self.v_live(PacketKind::Initial),
+            shut: !(self.v_phase_spec() is Open),
             validated: |q: PathId|
                 q != old.hs.hs_path && old.v_has_path(q) && !(old.paths.paths.state_spec(q) is Validated)
                     && self.paths.paths.state_spec(q) is Validated,
@@ -1251,7 +1307,7 @@ impl SpecConn {
             && crate::api_spec::p10a::fallback_target(self.paths.paths.hist_spec(), self.paths.paths) == Some(self.paths.paths.active_spec())
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
-        &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing
+        &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && self.v_closes() == o.v_closes()
         &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
             expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
             && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids.entries()))
@@ -1347,6 +1403,12 @@ impl SpecConn {
         &&& self.hs.peer_tp == o.hs.peer_tp
     }
 
+    /// A packet of space `k` may be built and sealed: `tx_live`, and at the Handshake level TLS has given its keys.
+    #[verifier::opaque]
+    pub closed spec fn v_tx_keyed(&self, k: PacketKind) -> bool {
+        self.v_tx_live(k) && (k is Handshake ==> self.v_hs_keyed())
+    }
+
     /// A packet of space `k` may be built: the space is live, or it is the 1-RTT one and `tx_open`.
     pub closed spec fn v_tx_live(&self, k: PacketKind) -> bool {
         match k {
@@ -1356,9 +1418,9 @@ impl SpecConn {
     }
 
     /// 1-RTT packets may be sent: the handshake is complete, or the send-only level is open (`HsDone` left `No`, which it
-    /// never returns to).
+    /// never returns to), which the client's transport parameters come before: TLS gives them with its 1-RTT secrets.
     pub closed spec fn v_tx_open(&self) -> bool {
-        self.live.complete || !(self.hs.hs_done is No)
+        self.live.complete || !(self.hs.hs_done is No) && self.hs.peer_tp is Some
     }
 
     /// The spaces took no packet number since `o`.
@@ -1472,6 +1534,10 @@ pub open spec fn v_same_dcid(d: SpecOutDatagram) -> bool {
 pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> bool {
     // P16.
     &&& out_datagram_len(d) <= MAX_DATAGRAM
+    // One packet a level at most, and one at least: an empty datagram says nothing to anyone.
+    &&& 1 <= d.packets.len() <= 3
+    // RFC 9000 §12.2: nothing can follow a short header.
+    &&& one_rtt_last(d.packets)
     // P7.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> out_packet_wf(
@@ -1501,10 +1567,11 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
     // Master clause B: our connection IDs and their reset tokens are the ones drawn (conn/cid_log.rs).
     &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.v_draws_spec(), #[trigger] d.packets[i])
-    // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing). The 1-RTT
+    // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing, nor one TLS
+    // has not given yet). The 1-RTT
     // level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
     &&& forall|i: int|
-        0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
+        0 <= i < d.packets.len() ==> o.v_tx_keyed((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.v_tls_out())
     // RFC 9000 §13.2.1: no owed ACK is forgotten, and a lone ACK answers an ack-eliciting packet.

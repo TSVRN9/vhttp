@@ -1047,6 +1047,19 @@ pub open spec fn spec_varint(v: u64) -> Seq<u8> {
     QuicVarInt::<true>.spec_serialize(v)
 }
 
+/// `spec_varint` is one to one on the varints.
+pub proof fn lemma_varint_one(a: u64, b: u64)
+    requires
+        a <= VARINT_MAX,
+        b <= VARINT_MAX,
+        spec_varint(a) == spec_varint(b),
+    ensures
+        a == b,
+{
+    theorem_serialize_matches_rfc(a);
+    theorem_serialize_matches_rfc(b);
+}
+
 /// Every RFC decoding consumes 1 to 8 bytes, all present in `b`.
 pub proof fn lemma_decode_len_bounds(b: Seq<u8>)
     ensures

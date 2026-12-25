@@ -923,6 +923,7 @@ pub open spec fn first_view(s: SpecServer) -> bool {
     &&& s.backlog == Seq::<ConnId>::empty()
     &&& s.route == quic::api::route::route_empty()
     &&& s.last_now == 0
+    &&& !s.stop
 }
 
 /// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
@@ -932,12 +933,18 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } | Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
-        Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist),
+        // a client is told of the stop, or its connection ended, only in a turn that began after the stop was asked for
+        Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist) && stop_clocked(old.hist),
         Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool),
         Unit::Deferred { pool } => pool_drawn(old.hist, pool),
         Unit::Observe { .. } => true,
         Unit::Slot { .. } => true,
     }
+}
+
+/// The operator asked the server to stop, and the clock was read since.
+pub open spec fn stop_clocked(h: Seq<Ev>) -> bool {
+    exists|i: int, k: int| 0 <= i < k < h.len() && #[trigger] h[i] is Stop && #[trigger] h[k] is Clock
 }
 
 /// The clock was read in `h`.

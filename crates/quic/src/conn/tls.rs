@@ -219,7 +219,7 @@ impl Connection {
             c1.crypto_td_total() == c0.crypto_td_total(),
             c1.out_log() == c0.out_log(),
             c1.phase_spec() == c0.phase_spec(),
-            c1.close_spec() == c0.close_spec(),
+            c1.close_spec() == c0.close_spec() && c1.closes() == c0.closes(),
             forall|k: PacketKind| #[trigger] c1.crypto_end_spec(k) == c0.crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] c1.crypto_held(k) == c0.crypto_held(k),
             forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k),
@@ -253,7 +253,7 @@ impl Connection {
             c1.crypto_td_total() == c0.crypto_td_total(),
             c1.out_log() == c0.out_log(),
             c1.phase_spec() == c0.phase_spec(),
-            c1.close_spec() == c0.close_spec(),
+            c1.close_spec() == c0.close_spec() && c1.closes() == c0.closes(),
             forall|k: PacketKind| #[trigger] c1.crypto_end_spec(k) == c0.crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] c1.crypto_held(k) == c0.crypto_held(k),
             forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k),
@@ -331,7 +331,7 @@ impl Connection {
             c1.crypto_td_total() == c0.crypto_td_total(),
             c1.out_log() == c0.out_log(),
             c1.phase_spec() == c0.phase_spec(),
-            c1.close_spec() == c0.close_spec(),
+            c1.close_spec() == c0.close_spec() && c1.closes() == c0.closes(),
             forall|k: PacketKind| #[trigger] c1.crypto_end_spec(k) == c0.crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] c1.crypto_held(k) == c0.crypto_held(k),
             forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k),
@@ -428,7 +428,7 @@ impl Connection {
             old(self).phase_spec() is Open && !old(self).peer_tp_known_spec() && final(self).phase_spec() is Open
                 ==> final(self).peer_tp_known_spec() && final(self).streams_known_spec(),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).tp_by(*old(self), tp@),
             final(self).crypto_kept_base(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
@@ -457,6 +457,7 @@ impl Connection {
         proof {
             crate::streams::lemma_wf_tops(self.streams->0);
             crate::streams::lemma_wf_recv(self.streams->0);
+            reveal(parts::wf_pn);
             Connection::lemma_new_conn(*old(self), *self);
             Connection::lemma_ev_fresh(c0, *self);
             crate::rfc_close::lemma_tied_new(self.local_tp@, self.streams->0);
@@ -515,7 +516,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty())),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec(),
+                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).crypto_kept(*old(self)),
             final(self).streams is None,
     {
@@ -554,7 +555,7 @@ impl Connection {
             final(self).crx_i == old(self).crx_i && final(self).crx_h == old(self).crx_h && final(self).crx_1 == old(self).crx_1,
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             local_adds(old(self).local_cids, final(self).local_cids),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); }
@@ -682,6 +683,7 @@ impl Connection {
             lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
             super::bridge::lemma_bridge_phase_spec();
             super::bridge::lemma_bridge_close_spec();
+            super::bridge::lemma_bridge_closes();
         }
         r_rk
     }
@@ -713,7 +715,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_ld_pumped(old(self).view_spec(), final(self).view_spec()),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
-            conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_ids_left(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -838,7 +840,7 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt) == old(self).live(PacketKind::OneRtt),
@@ -905,7 +907,7 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
             forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
@@ -1140,6 +1142,7 @@ impl Connection {
             done_kept(old(self).hs_done, final(self).hs_done),
             final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, crate::api::recovery::pump_report(old(self).rs.view())),
+            ids_report(old(self).peer_cids, old(self).local_cids, crate::api::recovery::pump_report(old(self).rs.view()), final(self).peer_cids, final(self).local_cids),
             final(self).wf(),
             final(self).settled(),
             old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
@@ -1149,7 +1152,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
@@ -1172,7 +1175,7 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
             Connection::pns_kept(*final(self), *old(self)),
-            Connection::ids_kept(*old(self), *final(self)),
+            Connection::ids_left(*old(self), *final(self)),
     {
         let ghost c0 = *self;
         self.deliver_streams_b(Tracked(bud));
@@ -1283,7 +1286,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
@@ -1339,7 +1342,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() == old(self).phase_spec(),
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
             forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
@@ -1662,7 +1665,7 @@ impl Connection {
             if final(self).complete && !old(self).complete { ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h) } else { final(self).rs == old(self).rs },
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_op(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -1760,7 +1763,7 @@ impl Connection {
             Connection::pns_kept(*final(self), *old(self)),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
@@ -1838,7 +1841,7 @@ impl Connection {
             ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -1937,6 +1940,7 @@ impl Connection {
             lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
             super::bridge::lemma_bridge_phase_spec();
             super::bridge::lemma_bridge_close_spec();
+            super::bridge::lemma_bridge_closes();
         }
         r_rk
     }

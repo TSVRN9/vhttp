@@ -199,6 +199,15 @@ pub open spec fn key_sel(v: SpecKeyPhase, bit: bool, pn: u64) -> KeySel {
     }
 }
 
+/// The number of the receive keys that `sel` names while those in use have number `g`.
+pub open spec fn gen_sel(g: nat, sel: KeySel) -> nat {
+    match sel {
+        KeySel::Cur => g,
+        KeySel::Next => g + 1,
+        KeySel::Prev => (g - 1) as nat,
+    }
+}
+
 /// The receive keys `sel` names (the header protection key is the current one in every case).
 pub open spec fn sel_keys(v: SpecKeyPhase, sel: KeySel) -> SpecKeys {
     let k = match sel {

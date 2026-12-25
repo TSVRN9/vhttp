@@ -82,6 +82,7 @@ impl Connection {
             old(self).wf(),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec(),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -265,6 +266,7 @@ impl Connection {
             // RFC 9001 §4.9.
             dgram_crypto(d@, old(self).tls_out@),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             final(bud).asked() == old(bud).asked() + measure(),
             final(bud).n() == old(bud).n(),
             final(self).hs_done == old(self).hs_done,
@@ -466,6 +468,7 @@ impl Connection {
                 #[trigger] ack_contains(a, pn) ==> self.recv(p.kind).seen().contains(pn))
         &&& forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone ==> self.complete
         &&& self.tx_live(p.kind)
+        &&& self.tx_keyed(p.kind)
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
         &&& frames_written(self.streams, p.frames)
         &&& packet_drawn(self.issued_g@, p)
@@ -499,6 +502,7 @@ impl Connection {
         &&& forall|i: int| 0 <= i < s.len() ==> o.packet_built(#[trigger] s[i])
         &&& forall|i: int| 0 <= i < s.len() ==> self.packet_timed(#[trigger] s[i])
         &&& lone_early(o.complete, s)
+        &&& one_rtt_last(s)
         &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s)
         &&& forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec())
@@ -642,9 +646,11 @@ impl Connection {
         requires
             c.wf(),
             c.built_ok(o, s),
+            // §12.2: it can only be the last.
+            forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
             c.tx_live(p.kind),
+            c.tx_keyed(p.kind),
             // Before the handshake completes a 1-RTT packet goes alone.
-            c.complete || forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
             p.kind is OneRtt ==> c.complete || s.len() == 0,
             hd_ok(p.frames, c.complete),
             self.written_same(c),
@@ -707,6 +713,9 @@ impl Connection {
                 }
             }
         }
+        assert forall|i: int| 0 <= i < s2.len() - 1 implies !((#[trigger] s2[i]).kind is OneRtt) by {
+            assert(s2[i] == s[i]);
+        }
         assert forall|j: int| 0 <= j < p.frames.len() implies (#[trigger] p.frames[j] matches SpecFrame::Ack(a)
             ==> forall|pn: u64| #[trigger] ack_contains(a, pn) ==> o.recv(k).seen().contains(pn)) by {
             if let SpecFrame::Ack(a) = p.frames[j] {
@@ -719,6 +728,7 @@ impl Connection {
         lemma_written_kept(o.streams, c.streams, p.frames);
         assert(frames_retire(p.frames, o.peer_cids)) by { reveal(frames_retire); }
         assert(retires_other(p, o.peer_cids)) by { c.lemma_goes_active(p, o.peer_cids); }
+        assert(o.tx_keyed(k)) by { reveal(Connection::tx_keyed); reveal(Connection::hs_keyed); }
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -783,6 +793,9 @@ impl Connection {
             assert(out_packet_wf(s2[m], o.sent(s[m].kind).largest_acked_spec()));
         }
         assert forall|m: int| 0 <= m < s2.len() implies (#[trigger] s2[m].kind is OneRtt ==> o.complete || s2.len() == 1) by {
+            assert(s2[m].kind == s[m].kind);
+        }
+        assert forall|m: int| 0 <= m < s2.len() - 1 implies !((#[trigger] s2[m]).kind is OneRtt) by {
             assert(s2[m].kind == s[m].kind);
         }
         assert forall|k: PacketKind|
@@ -884,6 +897,7 @@ impl Connection {
         requires
             c.built_ok(o, d.packets),
             out_datagram_len(d) <= MAX_DATAGRAM,
+            1 <= d.packets.len() <= 3,
             forall|j: PacketKind| #[trigger] self.sent(j) == c.sent(j),
             forall|j: PacketKind| #[trigger] self.recv(j) == c.recv(j),
             self.complete == c.complete,
@@ -945,7 +959,7 @@ impl Connection {
         ) by {
             assert(o.packet_built(d.packets[i]));
         }
-        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_live((#[trigger] d.packets[i]).kind) by {
+        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_keyed((#[trigger] d.packets[i]).kind) by {
             assert(o.packet_built(d.packets[i]));
         }
         assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, d.packets) by {
@@ -1215,7 +1229,7 @@ impl Connection {
     pub open(super) spec fn close_sent(&self, o: Connection, n: nat) -> bool {
         &&& n <= u64::MAX
         &&& o.lc.may_send_spec(n as u64)
-        &&& self.lc.first_sent_spec()
+        &&& self.closes() == o.closes() + 1
         &&& !self.lc.owed_spec()
         &&& o.lc.first_sent_spec() ==> self.lc.budget_trace() == o.lc.budget_trace().push(AmpEv::Sent(n))
     }
@@ -1532,6 +1546,7 @@ impl Connection {
             ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
             !ack_only ==> !only_acks(p@),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).pend == old(self).pend,
@@ -1744,6 +1759,10 @@ impl Connection {
             final(self).tx_timers(*old(self), now),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             ids_added(k, old(self).local_cids.sent_spec(), match r { Some((p, _, _)) => Some(p@), None => None }, final(self).local_cids.sent_spec()),
+            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), Seq::empty(), final(self).peer_cids.retire_pending_spec(), match r {
+                Some((p, _, _)) => p@.frames,
+                None => Seq::empty(),
+            }),
             r is None && final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
                 now,
                 old(self).local_tp.ack_delay_exponent,

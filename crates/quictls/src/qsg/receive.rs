@@ -414,16 +414,12 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
 #[verifier::opaque]
 pub open spec fn rx_step_post(v0: SpecQuicServer, s1: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId,
     now: u64, r: SpecRand) -> bool {
-    &&& h3s_step_receive_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.conn, s1.h3s, s1.kp,
-        s1.failed_lh)
-    &&& s1.sec == sec_after(v0.kp, s1.kp, v0.sec)
-    &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 })
-    &&& rx_logged(v0, s1, d)
+    &&& rx_half(v0, s1, v, d, path, now, r)
+    &&& v.stash == v0.stash
     &&& kp_ok(s1)
     &&& kp_step(s1, v)
-    &&& crate::api_spec::tls_broke::tls_told(s1, v)
     &&& ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
-    &&& qs_ensures_tls_step(s1, v, now, r, feed_max(d))
+    &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
     &&& qsg_keys_ok(v)
     &&& v == (SpecQuicServer {
         h3s: v.h3s,
@@ -472,7 +468,6 @@ proof fn lemma_rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServe
         ev_load(s2.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
 {
     reveal(rx_step_post);
-    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
 }
 
 /// `refed_half` of the refeed, and what `rx_post` says of `v` alone.
@@ -607,7 +602,6 @@ proof fn lemma_rx_post_not(
     reveal(rx_post);
     reveal(rx_step_post);
     reveal(refeed_maybe);
-    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
 }
 
 /// `rx_post` from its parts: the pipeline (`v0` to `s1`), TLS's step (`s1` to `s2`), and the refeed (`s2` to `v`
@@ -1163,6 +1157,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.tls_step(now, r, max, Tracked(b));
         proof {
             lemma_kp_step_glue(s1, self.view());
+            lemma_ev_fed(self.view().h3s.conn, s1.h3s.conn);
             reveal(rx_step_post);
         }
         (max, Ghost(s1))

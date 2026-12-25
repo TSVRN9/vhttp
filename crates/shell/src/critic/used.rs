@@ -55,13 +55,14 @@ pub open spec fn astray(r: Run) -> SpecPlain {
 /// The run's last datagram names the connection.
 proof fn lemma_named_last(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
     ensures
         addressed(hist(r), r.cfg, life(r), 15, plain(c_close(r))),
         dcid_of(ev_data(hist(r)[15])) == Some(our_cid(r)),
 {
     lemma_turns(r);
-    lemma_until_one(r, 13, 15);
+    lemma_until_one(r, 13 + z(r), 15);
     lemma_named(r, 15);
     lemma_not_gone(r, 15);
     lemma_heading(r, 16);
@@ -72,7 +73,8 @@ proof fn lemma_named_last(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_not_passed(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
     ensures
         !passed_over(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, plain(c_close(r))),
 {
@@ -100,7 +102,8 @@ proof fn lemma_not_passed(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_placed(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
     ensures
         !misplaced(hist(r), r.cfg, life(r), upto(r, 16), 15, plain(c_close(r))),
 {
@@ -136,7 +139,8 @@ proof fn lemma_filter_none<A>(s: Seq<A>, f: spec_fn(A) -> bool)
 #[verifier::spinoff_prover]
 proof fn lemma_unforgotten(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
     ensures
         !forgotten(upto(r, 16), PacketKind::OneRtt, 1),
         !full_record(hist(r), upto(r, 16), PacketKind::OneRtt, 1),
@@ -161,12 +165,70 @@ proof fn lemma_unforgotten(r: Run)
     }
 }
 
+/// The run's last packet opens under keys to be tried.
+#[verifier::spinoff_prover]
+proof fn lemma_close_opens(r: Run)
+    requires
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
+    ensures
+        unprotected(hist(r), r.cfg, life(r), upto(r, 16), ev_data(hist(r)[15]), 0, PacketKind::OneRtt, late_gen(r), largest_opened(
+            upto(r, 16),
+            PacketKind::OneRtt,
+        )) matches Ok((Some(q), _)) && q == plain(c_close(r)),
+{
+    lemma_opening(r, 16);
+    lemma_first_small(r, 16);
+    lemma_opens_or_not(
+        hist(r),
+        r.cfg,
+        life(r),
+        upto(r, 16),
+        ev_data(hist(r)[15]),
+        PacketKind::OneRtt,
+        late_gen(r),
+        largest_opened(upto(r, 16), PacketKind::OneRtt),
+        late_keys(r),
+        late_gen(r) % 2 == 1,
+        plain(c_close(r)),
+    );
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_close_tried(r: Run)
+    ensures
+        tries_gen(hist(r), r.cfg, life(r), upto(r, 16), PacketKind::OneRtt, late_gen(r)),
+{
+    lemma_gens(r, 16);
+}
+
+/// Were it left, it is missed.
+#[verifier::spinoff_prover]
+proof fn lemma_close_missed(r: Run)
+    requires
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
+    ensures
+        missed(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, late_gen(r), plain(c_close(r))),
+{
+    lemma_close_opens(r);
+    lemma_close_tried(r);
+    lemma_named_last(r);
+    lemma_take_new(r, 16);
+    lemma_may_take(r, 16);
+    lemma_unforgotten(r);
+    lemma_calm(r, 16);
+    lemma_not_passed(r);
+    lemma_missed_is(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, late_gen(r), plain(c_close(r)));
+}
+
 /// MM-110's first half. A packet for our other ID in that datagram is owed nothing; the one that is there, to the ID the datagram begins
 /// with, has to be opened: a server that leaves it is refused.
 #[verifier::spinoff_prover]
 pub proof fn lemma_addressed_dropped_rejects(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
     ensures
         !addressed(hist(r), r.cfg, life(r), 15, astray(r)),
         !all_opened(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15),
@@ -175,18 +237,8 @@ pub proof fn lemma_addressed_dropped_rejects(r: Run)
     lemma_named_last(r);
     assert(spare_cid(r) != our_cid(r));
     lemma_misaddressed_unowed(h, r.cfg, l, 15, astray(r));
-    lemma_gens(r, 16);
-    lemma_opening(r, 16);
-    lemma_take_new(r, 16);
-    lemma_may_take(r, 16);
-    lemma_first_small(r, 16);
-    lemma_opens_or_not(h, r.cfg, l, a, ev_data(h[15]), p.kind, 0, largest_opened(a, p.kind), r.ak, p);
-    lemma_unforgotten(r);
-    lemma_calm(r, 16);
-    lemma_not_passed(r);
-    reveal(missed);
-    assert(from_client(r, 16) == p);
-    lemma_packet_missed(h, r.cfg, l, a, a, 15, 0, p);
+    lemma_close_missed(r);
+    lemma_packet_missed(h, r.cfg, l, a, a, 15, 0, late_gen(r), p);
 }
 
 /// The client retires our spare ID in place of asking for its page.
@@ -206,6 +258,7 @@ pub open spec fn retired_life(r: Run) -> Life {
 proof fn lemma_retired_frames(r: Run)
     requires
         good_run(r),
+        r.asked is None,
     ensures
         frames_out(hist(r), retired_acts(r)) == sent(r, 8),
         times_in(frames_in(hist(r), retired_acts(r)), SpecFrame::RetireConnectionId(1)) > 0,
@@ -231,6 +284,7 @@ proof fn lemma_retired_frames(r: Run)
 proof fn lemma_retired_until(r: Run)
     requires
         good_run(r),
+        r.asked is None,
     ensures
         until_tick(retired_life(r), 13) == Some(retired_acts(r)),
         born(retired_life(r)) == 3,
@@ -253,6 +307,7 @@ proof fn lemma_retired_until(r: Run)
 proof fn lemma_spare_once(r: Run)
     requires
         good_run(r),
+        r.asked is None,
     ensures
         forall|n: u64| #[trigger] our_id(hist(r), retired_acts(r), n, spare_cid(r)) ==> n == 1,
         given_in_use(hist(r), retired_acts(r), our_cid(r)),
@@ -278,7 +333,8 @@ proof fn lemma_spare_once(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_kept_named(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
     ensures
         addressed(hist(r), r.cfg, retired_life(r), 15, plain(c_close(r))),
 {
@@ -293,7 +349,8 @@ proof fn lemma_kept_named(r: Run)
 #[verifier::spinoff_prover]
 pub proof fn lemma_kept_id_forgotten_rejects(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
     ensures
         !addressed(hist(r), r.cfg, retired_life(r), 15, astray(r)),
         addressed(hist(r), r.cfg, retired_life(r), 15, plain(c_close(r))),
@@ -426,11 +483,14 @@ proof fn lemma_token_calm(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>, n
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_token_going(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
+proof fn lemma_token_unspent(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
     requires
         cfg.params@.active_connection_id_limit >= 2,
     ensures
-        !ending(h, cfg, token_life(c, t), token_life(c, t).acts),
+        ({
+            let (l, b) = (token_life(c, t), token_life(c, t).acts);
+            &&& closed_by_us(h, b) is None && !closed_by_them(h, b) && !spent(h, cfg, l, b)
+        }),
 {
     let l = token_life(c, t);
     let b = l.acts;
@@ -440,16 +500,12 @@ proof fn lemma_token_going(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
     assert(a.drop_last() =~= b.take(1));
     assert(b.take(1).drop_last() =~= b.take(0));
     assert(b.take(0) =~= Seq::empty());
-    reveal_with_fuel(tls, 4);
-    reveal_with_fuel(tls_fed, 4);
     reveal_with_fuel(closed_by_us, 4);
-    reveal_with_fuel(h3_read, 4);
     reveal_with_fuel(sealed, 4);
     let q = packet(PacketKind::OneRtt, c, Seq::empty(), 0, Seq::empty(), 0);
     lemma_of_one(ev_now(h[4]), ev_peer(h[4]), q);
     lemma_no_close(frames_in(h, b));
     reveal_with_fuel(count_of, 3);
-    reveal_with_fuel(crypto_chunks, 3);
     assert(vstd::arithmetic::power2::pow2(31) > 1000) by {
         vstd::arithmetic::power2::lemma2_to64();
     }
@@ -461,15 +517,78 @@ proof fn lemma_token_going(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
     assert(closed_by_us(h, b) is None);
     assert(!closed_by_them(h, b));
     assert(!spent(h, cfg, l, b));
-    assert(!left_behind(h, cfg, l, b));
-    assert forall|app: bool, x: u64| !#[trigger] broken(h, cfg, l, b, app, x) by {
-        assert forall|n: int| !#[trigger] act_broken(h, cfg, b, n, x) by {
-            lemma_token_calm(h, cfg, c, t, n, x);
-        }
-        assert forall|id: u64| #[trigger] h3_read(b, id) == (0nat, false) by {}
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_token_tls(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
+    ensures
+        tls(h, cfg, token_life(c, t), token_life(c, t).acts).1 == Seq::<tls::flight::SpecTlsEvent>::empty(),
+        tls(h, cfg, token_life(c, t), token_life(c, t).acts).2 is None,
+        !left_behind(h, cfg, token_life(c, t), token_life(c, t).acts),
+{
+    let l = token_life(c, t);
+    let b = l.acts;
+    let a = token_acts(c, t);
+    lemma_token_frames(h, c, t, b);
+    assert(b.drop_last() =~= a);
+    assert(a.drop_last() =~= b.take(1));
+    assert(b.take(1).drop_last() =~= b.take(0));
+    assert(b.take(0) =~= Seq::empty());
+    reveal_with_fuel(tls, 4);
+    reveal_with_fuel(tls_fed, 4);
+    reveal_with_fuel(count_of, 3);
+    reveal_with_fuel(crypto_chunks, 3);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_token_unbroken(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>, x: u64)
+    requires
+        cfg.params@.active_connection_id_limit >= 2,
+    ensures
+        !broken(h, cfg, token_life(c, t), token_life(c, t).acts, false, x),
+{
+    let l = token_life(c, t);
+    let b = l.acts;
+    lemma_token_tls(h, cfg, c, t);
+    assert(!(b[0] is Refused) && !(b[1] is Refused) && !(b[2] is Refused));
+    if exists|n: int| #[trigger] act_broken(h, cfg, b, n, x) {
+        let n = choose|n: int| #[trigger] act_broken(h, cfg, b, n, x);
+        lemma_token_calm(h, cfg, c, t, n, x);
     }
-    if must_close(h, cfg, l, b) {
-        let _ = crate::critic::closes::lemma_must_broken(h, cfg, l, b);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_token_unread(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>, x: u64)
+    ensures
+        !broken(h, cfg, token_life(c, t), token_life(c, t).acts, true, x),
+{
+    let b = token_life(c, t).acts;
+    let a = token_acts(c, t);
+    lemma_token_frames(h, c, t, b);
+    assert(b.drop_last() =~= a);
+    assert(a.drop_last() =~= b.take(1));
+    assert(b.take(1).drop_last() =~= b.take(0));
+    assert(b.take(0) =~= Seq::empty());
+    reveal_with_fuel(h3_read, 4);
+    assert forall|id: u64| #[trigger] h3_read(b, id) == (0nat, false) by {}
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_token_going(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
+    requires
+        cfg.params@.active_connection_id_limit >= 2,
+    ensures
+        !ending(h, cfg, token_life(c, t), token_life(c, t).acts),
+{
+    let l = token_life(c, t);
+    lemma_token_unspent(h, cfg, c, t);
+    if must_close(h, cfg, l, l.acts) {
+        let (app, x) = super::closes::lemma_must_broken(h, cfg, l, l.acts);
+        if app {
+            lemma_token_unread(h, cfg, c, t, x);
+        } else {
+            lemma_token_unbroken(h, cfg, c, t, x);
+        }
     }
 }
 
@@ -594,6 +713,27 @@ proof fn lemma_no_max(fs: Seq<Fr>, m: u64)
     }
 }
 
+/// The frames in and out of either.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_wire(h: Seq<Ev>, m: u64, b: Seq<Act>)
+    requires
+        b == ended_acts(m) || b == told_acts(m),
+    ensures
+        frames_in(h, b).len() == m && forall|k: int| 0 <= k < m ==> (#[trigger] frames_in(h, b)[k]).f == all_given_up(m).frames[k],
+        frames_out(h, b).len() == m && forall|k: int|
+            0 <= k < m ==> (#[trigger] frames_out(h, b)[k]).f == all_ended(m).frames[k] && frames_out(h, b)[k].k is OneRtt && frames_out(h, b)[k].pn == 0,
+{
+    let a = ended_acts(m);
+    let e = Seq::<Act>::empty();
+    let o = e.push(a[0]);
+    assert(told_acts(m).drop_last() =~= a);
+    assert(a.drop_last() =~= o);
+    assert(o.drop_last() =~= e);
+    lemma_of_one(ev_now(h[4]), ev_peer(h[4]), all_ended(m));
+    reveal_with_fuel(frames_in, 4);
+    reveal_with_fuel(frames_out, 4);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_ended_frames(h: Seq<Ev>, m: u64, b: Seq<Act>)
     requires
@@ -605,22 +745,33 @@ proof fn lemma_ended_frames(h: Seq<Ev>, m: u64, b: Seq<Act>)
             0 <= k < m ==> (#[trigger] frames_out(h, b)[k]).f == all_ended(m).frames[k] && frames_out(h, b)[k].k is OneRtt && frames_out(h, b)[k].pn == 0,
         max_streams(kept_out(h, b), true, m) == m,
 {
-    let a = ended_acts(m);
-    let e = Seq::<Act>::empty();
-    let o = e.push(a[0]);
-    assert(told_acts(m).drop_last() =~= a);
-    assert(a.drop_last() =~= o);
-    assert(o.drop_last() =~= e);
-    lemma_of_one(ev_now(h[4]), ev_peer(h[4]), all_ended(m));
-    reveal_with_fuel(frames_in, 4);
-    reveal_with_fuel(frames_out, 4);
+    lemma_ended_wire(h, m, b);
+    lemma_ended_unlost(m, b);
+    lemma_all_kept(h, b);
+    lemma_no_max(frames_out(h, b), m);
+}
+
+proof fn lemma_ended_unlost(m: u64, b: Seq<Act>)
+    requires
+        b == ended_acts(m) || b == told_acts(m),
+    ensures
+        forall|i: int| 0 <= i < b.len() ==> !((#[trigger] b[i]) is Lost),
+{
+}
+
+/// Where nothing was declared lost, every frame sent is kept.
+proof fn lemma_all_kept(h: Seq<Ev>, b: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < b.len() ==> !((#[trigger] b[i]) is Lost),
+    ensures
+        kept_out(h, b) == frames_out(h, b),
+{
     let s = frames_out(h, b);
     let f = |x: Fr| !missing(h, b, x.k, x.pn);
     assert forall|i: int| 0 <= i < s.len() implies f(#[trigger] s[i]) by {
         assert(!is_lost(b, s[i].k, s[i].pn));
     }
     lemma_filter_all(s, f);
-    lemma_no_max(s, m);
 }
 
 proof fn lemma_filter_all<A>(s: Seq<A>, f: spec_fn(A) -> bool)
@@ -813,6 +964,7 @@ pub open spec fn late_life(r: Run) -> Life {
 proof fn lemma_late_opens(r: Run)
     requires
         good_run(r) && bytes_good(r),
+        r.asked is None,
     ensures
         opens_conn(late_run(r), r.cfg, Seq::empty(), 15),
         dcid_of(ev_data(late_run(r)[15])) == Some(r.p.dcid),
@@ -828,10 +980,12 @@ proof fn lemma_late_opens(r: Run)
 proof fn lemma_late_token(r: Run)
     requires
         good_run(r) && bytes_good(r),
+        r.asked is None,
     ensures
         !(token_in(late_run(r), r.cfg, 15) is Stale),
 {
     reveal(bytes_good);
+    reveal(led);
     let h = late_run(r);
     assert(ev_data(h[15]) == r.d1 && ev_peer(h[15]) == r.from && ev_now(h[15]) == r.t4);
     if quic::api_spec::p10a::initial_of(r.d1) is Some {
@@ -868,6 +1022,18 @@ proof fn lemma_opens_any(d: Seq<u8>, c: Seq<u8>, p: SpecPlain, n: nat, ks: Seq<O
     reveal(crate::critic::hello::opens_to);
 }
 
+/// One draw stands between the clock read and the datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_one_draw(h: Seq<Ev>, ls: Seq<Life>, at: int, t: int)
+    requires
+        t == at - 2,
+        !unlucky(h, ls, at - 1),
+    ensures
+        forall|q: int| t < q < at ==> !#[trigger] unlucky(h, ls, q),
+{
+    hide(unlucky);
+}
+
 /// With no connection there, nor another reason, the client's first datagram may not be left.
 #[verifier::spinoff_prover]
 proof fn lemma_nobody_answers(h: Seq<Ev>, cfg: SpecConfig, at: int)
@@ -890,7 +1056,9 @@ proof fn lemma_nobody_answers(h: Seq<Ev>, cfg: SpecConfig, at: int)
 proof fn lemma_late_turn(r: Run)
     requires
         !r.short,
+        r.asked is None,
     ensures
+        late_run(r).len() == 16,
         tick_of(late_run(r), 15) == 13,
         !stopped(late_run(r), 15),
 {
@@ -909,6 +1077,8 @@ proof fn lemma_late_turn(r: Run)
 
 #[verifier::spinoff_prover]
 proof fn lemma_late_acts(r: Run)
+    requires
+        r.asked is None,
     ensures
         born(late_life(r)) == 3,
         !gone_by(late_life(r), 15),
@@ -928,24 +1098,37 @@ proof fn lemma_known_alone(h: Seq<Ev>, l: Life, at: int)
     lemma_late_first_initial_unowed(h, seq![l], at, 0);
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_late_remembered(r: Run)
+    requires
+        good_run(r) && bytes_good(r),
+        r.asked is None,
+    ensures
+        remembered(late_run(r), seq![late_life(r)], 15),
+{
+    lemma_late_opens(r);
+    lemma_late_acts(r);
+    lemma_known_alone(late_run(r), late_life(r), 15);
+}
+
 /// MM-119: a late copy of a client's first Initial is owed nothing while the server knows whose it is. The same datagram with no such
 /// connection there is a client's first, and a server that does nothing with it is refused.
 #[verifier::spinoff_prover]
 pub proof fn lemma_first_initial_forgotten_rejects(r: Run)
     requires
         good_run(r) && bytes_good(r),
+        r.asked is None,
         !unlucky(late_run(r), Seq::empty(), 14),
     ensures
         remembered(late_run(r), seq![late_life(r)], 15),
         !received_ok(late_run(r), r.cfg, Seq::empty(), 15),
 {
-    let h = late_run(r);
+    lemma_late_remembered(r);
     lemma_late_opens(r);
-    lemma_late_acts(r);
-    lemma_known_alone(h, late_life(r), 15);
     lemma_late_turn(r);
     lemma_late_token(r);
-    lemma_nobody_answers(h, r.cfg, 15);
+    lemma_one_draw(late_run(r), Seq::empty(), 15, 13);
+    lemma_nobody_answers(late_run(r), r.cfg, 15);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

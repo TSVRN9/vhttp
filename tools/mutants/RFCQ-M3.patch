@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 4a5a6796b..77fcd8289 100644
+index 422d92dd8..608702127 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2753,7 +2753,7 @@ impl Connection {
-             let ghost b3 = *self;
+@@ -2928,7 +2928,7 @@ impl Connection {
              let ghost a3 = bud.asked();
-             proof { bud.ask(0); }  // no reason phrase, so no byte
--            self.close_internal(c);
-+            self.close_internal(crate::codes::INTERNAL_ERROR);
-             proof {
-                 Connection::lemma_asks_kept(b3, a3, *self, bud.asked(), 0);
-                 Connection::lemma_asks_then(*old(self), old(bud).asked(), b3, a3, *self, bud.asked(), crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plain_load(p0@), 0);
+             if let Err(c) = r {
+                 proof { bud.ask(0); }  // no reason phrase, so no byte
+-                self.close_internal(c);
++                self.close_internal(crate::codes::INTERNAL_ERROR);
+             }
+             self.end_gated_b(hs, Tracked(bud), Ghost(*old(self)), Ghost(b2), Ghost(b3), Ghost(r), Ghost(p0), Ghost(path), Ghost(datagram_len), Ghost(first), Ghost(e_add), Ghost(e1), Ghost(cx), Ghost(i));
+             proof { Connection::lemma_asks_ended(*old(self), old(bud).asked(), b2, a2, b3, a3, *self, bud.asked(), p0@); }

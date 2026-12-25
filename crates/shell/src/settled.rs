@@ -7,6 +7,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::dropped::{slot_sound, slots_sound};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::fair::{run_fair, sleep_ok, step_fair, view_sound, woven, woven_at, Run};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::flushed::{flushed, spent_at};
@@ -21,7 +23,11 @@ use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::h3s_compose::h3s_step_transmit;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::owed::{acks_tied, lemma_answer_timed, answer_by, unanswered};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::later;
 use quic::datagram::{PathId, SpecOutDatagram};
@@ -40,8 +46,8 @@ verus! {
 
 /// E1, quic's half: connection `q` holds nothing it may send. No probe that fits is owed (RFC 9002 §6.2.4); where a 1-RTT
 /// packet fits, no HANDSHAKE_DONE, connection ID, retirement, reset, stop, credit, or stream bytes the client's credit lets go; no
-/// CRYPTO byte that fits; no challenge or answer to one that fits. Its acknowledgements go by time: `wakes`. All of it is of an Open
-/// connection: that a Closing one has sent its CONNECTION_CLOSE is not said (dq-close-sent).
+/// CRYPTO byte that fits; no challenge or answer to one that fits. Its acknowledgements go by time: `wakes`. All of that is of an Open
+/// connection; one that is Closing holds no CONNECTION_CLOSE back but for the limits on it (RFC 9000 §8.1, §10.2.1).
 #[verifier::opaque]
 pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     let c = q.v_conn_spec();
@@ -49,11 +55,18 @@ pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     &&& c.v_streams_out()
     &&& c.v_crypto_out()
     &&& c.v_paths_out()
+    &&& c.v_close_out()
 }
 
 /// The wait `a` ends by the deadline `t`, if there is one.
 pub open spec fn in_time(a: Ask, t: Option<u64>) -> bool {
     t matches Some(t) ==> a.by_time(t)
+}
+
+/// The wait `a` ends in time to answer each packet that connection `c` processed and has not acknowledged, by when that packet came and
+/// not by what the connection noted of it (RFC 9000 §13.2.1, quoted at `answer_by`).
+pub open spec fn answers(c: SpecConn, a: Ask) -> bool {
+    forall|j: int| 0 <= j < c.rx_log.len() && unanswered(c, #[trigger] c.rx_log[j]) ==> a.by_time(answer_by(c, c.rx_log[j]))
 }
 
 /// E3: the wait `a` ends by every deadline of connection `q`: while Open the idle timeout (RFC 9000 §10.1), the handshake's end,
@@ -67,6 +80,7 @@ pub open spec fn wakes(q: SpecQuicServer, a: Ask) -> bool {
         &&& in_time(a, c.v_idle_term())
         &&& in_time(a, c.v_hs_term())
         &&& forall|k: PacketKind| in_time(a, #[trigger] c.v_ack_term(k))
+        &&& answers(c, a)
         &&& forall|k: PacketKind| in_time(a, #[trigger] c.v_rs_term(k))
     }
     &&& ph is Closing || ph is Draining ==> in_time(a, c.lc.lc.deadline_spec())
@@ -127,8 +141,34 @@ proof fn lemma_in_time(a: Ask, r: Option<u64>, t: Option<u64>)
 {
 }
 
+/// Each packet not answered has the ACK timer run for it.
+proof fn lemma_answers(c: SpecConn, a: Ask)
+    requires
+        acks_tied(c),
+        forall|k: PacketKind| in_time(a, #[trigger] c.v_ack_term(k)),
+    ensures
+        answers(c, a),
+{
+    assert forall|j: int| 0 <= j < c.rx_log.len() && unanswered(c, #[trigger] c.rx_log[j]) implies a.by_time(answer_by(c, c.rx_log[j])) by {
+        lemma_answer_timed(c, j);
+        assert(in_time(a, c.v_ack_term(c.rx_log[j].p.kind)));
+    }
+}
+
+/// An open connection has forgotten no packet that asks for an acknowledgement.
+proof fn lemma_sound_acks(q: SpecQuicServer)
+    requires
+        slot_sound(q),
+        q.v_conn_spec().v_phase_spec() is Open,
+    ensures
+        acks_tied(q.v_conn_spec()),
+{
+    reveal(slot_sound);
+}
+
 proof fn lemma_wakes(q: SpecQuicServer, r: Option<u64>, a: Ask)
     requires
+        slot_sound(q),
         qs_next_timeout_kp(q, r),
         in_time(a, r),
     ensures
@@ -144,6 +184,8 @@ proof fn lemma_wakes(q: SpecQuicServer, r: Option<u64>, a: Ask)
         assert forall|k: PacketKind| in_time(a, #[trigger] c.v_ack_term(k)) by {
             lemma_in_time(a, r, c.v_ack_term(k));
         }
+        lemma_sound_acks(q);
+        lemma_answers(c, a);
         assert forall|k: PacketKind| in_time(a, #[trigger] c.v_rs_term(k)) by {
             lemma_in_time(a, r, c.v_rs_term(k));
         }
@@ -166,6 +208,7 @@ proof fn lemma_acks_not_due(q: SpecQuicServer, r: Option<u64>, now: u64)
 proof fn lemma_view_wakes(v: SpecServer, a: Ask, c: ConnId)
     requires
         timers_armed(v),
+        slots_sound(v),
         sleep_ok(v, Some(a)),
         v.slots.contains_key(c),
     ensures
@@ -174,6 +217,9 @@ proof fn lemma_view_wakes(v: SpecServer, a: Ask, c: ConnId)
 {
     reveal(sleep_ok);
     assert(armed(v, c));
+    assert(slot_sound(v.slots[c].q)) by {
+        reveal(slots_sound);
+    }
     lemma_wakes(v.slots[c].q, timer_of(v, c), a);
     if a.sleeps() {
         assert(at_rest(v));

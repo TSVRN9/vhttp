@@ -187,22 +187,6 @@ pub open spec fn discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
     }
 }
 
-/// The Handshake packets opened are all of the last datagram taken up: each packet after one was seen no later than it.
-pub open spec fn hs_last(a: Seq<Act>) -> bool {
-    forall|i: int, j: int| #![trigger a[i], a[j]] 0 <= i < j < a.len() && (a[i] matches Act::Opened { p, .. } && p.kind is Handshake) ==> {
-        &&& a[j] matches Act::Opened { seen, .. } ==> seen <= i
-        &&& a[j] matches Act::Refused { seen, .. } ==> seen <= i
-    }
-}
-
-/// The keys of `k` protect the packets `ps`: they are not discarded. Or, which the RFC does not allow: `ps` is a close under Initial keys,
-/// and the Handshake packet that discards them came in the last datagram taken up (row mm-initial-close, `packet_allowed` refuses it).
-pub open spec fn keys_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, ps: Seq<SpecOutPacket>) -> bool {
-    ||| !discarded(h, cfg, l, a, k)
-    ||| k is Initial && hs_last(a) && forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j]
-        is ConnectionClose
-}
-
 /// TLS has left level `lv`: it gave the keys of a higher one, and waits for no more bytes there.
 pub open spec fn level_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lv: Level) -> bool {
     match lv {

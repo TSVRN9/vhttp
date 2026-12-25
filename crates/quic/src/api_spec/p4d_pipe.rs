@@ -335,7 +335,7 @@ pub open spec fn rfc_open_datagram_kp(
     }
 }
 
-/// `rx_of` with the key phase: the connection's gate (RFC 9001 §5.7), largest packet numbers and PTO (the previous
+/// `rx_of` with the key phase: the connection's gate (`opens_1rtt`), largest packet numbers and PTO (the previous
 /// keys' 3 PTO, §6.5).
 pub open spec fn rx_of_kp(
     c: SpecConn,
@@ -346,7 +346,7 @@ pub open spec fn rx_of_kp(
     d: Seq<u8>,
     now: u64,
 ) -> (SpecRx, Option<SpecKeyPhase>, nat) {
-    rfc_open_datagram_kp(d, rx_keys(keys, c.v_live(PacketKind::OneRtt)), kp, f, largest3(c), nn, now, c.v_pto_spec())
+    rfc_open_datagram_kp(d, rx_keys(keys, opens_1rtt(c)), kp, f, largest3(c), nn, now, c.v_pto_spec())
 }
 
 /// The accepting datagram's authentication failures (Initial keys only, nothing received before; RFC 9001 §6.6
@@ -1071,7 +1071,7 @@ pub proof fn lemma_rx_kp_none(
 {
     lemma_open_datagram_kp_none(
         d,
-        rx_keys(keys, c.v_live(PacketKind::OneRtt)),
+        rx_keys(keys, opens_1rtt(c)),
         f,
         largest3(c),
         nn,
@@ -1221,7 +1221,7 @@ pub proof fn lemma_at_kp_err(
 }
 
 /// The number `rfc_open` gives is `kp_pn`'s.
-proof fn lemma_open_pn(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+pub(super) proof fn lemma_open_pn(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     ensures
         rfc_open(pkt, kind, o, k, largest) matches Some((pn, _)) ==> pn == kp_pn(pkt, o, k.hp, largest),
 {

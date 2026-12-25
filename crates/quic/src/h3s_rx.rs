@@ -166,14 +166,14 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
 fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
     requires
         conn.wf(),
-        // four conn reads, and the datagram's opening (AEAD-COST)
-        old(b).n() >= 4 * x_conn(0) + x_open_datagram(d@.len()),
+        // five conn reads, and the datagram's opening (AEAD-COST)
+        old(b).n() >= 5 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
         sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
         rx@ == rx_of(conn.view(), seq![None, None, keys.deep_view()[2]], d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
-        old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
+        old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
 {
     let k1 = one_rtt_only(keys);
     open_gen(conn, d, &k1, Tracked(b))
@@ -183,14 +183,14 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
 fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
     requires
         conn.wf(),
-        // four conn reads, and the datagram's opening (AEAD-COST)
-        old(b).n() >= 4 * x_conn(0) + x_open_datagram(d@.len()),
+        // five conn reads, and the datagram's opening (AEAD-COST)
+        old(b).n() >= 5 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
         sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
         rx@ == rx_of(conn.view(), keys.deep_view(), d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
-        old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
+        old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram);
     let largest = [
@@ -199,7 +199,9 @@ fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracke
         conn.largest_pn(PacketKind::OneRtt, Tracked(b)),
     ];
     let complete = conn.handshake_complete(Tracked(b));
-    let gk = gate_keys(keys, complete);
+    let ph = conn.phase(Tracked(b));
+    let open = matches!(ph, Phase::Open);
+    let gk = gate_keys(keys, complete && open);
     let rx = open_datagram_b(d, &gk, &largest, Tracked(b));
     proof {
         assert(largest@ =~= largest3(conn.view()));
@@ -355,7 +357,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let rx = open_gen(&self.conn, d, &lend_keys(keys), Tracked(b));
         let ghost c0 = self.conn.view();
         proof {
-            let ks = rx_keys(keys.deep_view(), c0.v_live(PacketKind::OneRtt));
+            let ks = rx_keys(keys.deep_view(), opens_1rtt(c0));
             lemma_open_datagram_load(d@, ks, largest3(c0));
             lemma_open_datagram_crypto(d@, ks, largest3(c0));
             reveal(rx_of);
@@ -456,7 +458,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         let ghost rxv = rx@;
         proof {
-            let ks = rx_keys(seq![None, None, keys.deep_view()[2]], c0.v_live(PacketKind::OneRtt));
+            let ks = rx_keys(seq![None, None, keys.deep_view()[2]], opens_1rtt(c0));
             lemma_open_datagram_load(d@, ks, largest3(c0));
             lemma_open_datagram_crypto(d@, ks, largest3(c0));
             reveal(rx_of);

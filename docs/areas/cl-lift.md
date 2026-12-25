@@ -10,7 +10,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `begins_with` | | proved | `lifted::lemma_begins` |
 | `life_timed` of each life: every clock read of its life, once, in order (was inside `life_ok`) | B1, E1 | proved | `lifted::lemma_lift_timed` |
 | `numbers_rise` of each life: no packet number twice (was only inside `packet_allowed`) | B3 | proved | `numbers.rs` |
-| `dgrams_sealed` of each life: a datagram as long as its packets is those, under the keys and generations its act names (was only inside `sent_allowed`) | B2 | proved | `sealed.rs` |
+| `dgrams_sealed` of each life: a datagram is its packets, under the keys and generations its act names (was only inside `sent_allowed`) | B2 | proved | `sealed.rs` |
 | `room_kept` of each life: no key seals more than its limit (a 1-RTT key: by the datagrams as long as their packets), and no more 1-RTT packets go than there are packet numbers (was only inside `sent_allowed`) | D4, in part | proved | `numbers.rs`, `worn.rs` |
 | `credit_kept` of each life: no STREAM frame past the client's limits (named out of `frame_ok`) | B9 | proved | `credit.rs` |
 | `causes_kept` of each life: what an ACK or RETIRE_CONNECTION_ID names came (named out of `frame_ok`) | B10, in part | proved | `causes.rs` |
@@ -25,6 +25,9 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `reads_heard`, `replies_owed` of each life: what HTTP/3 read, and the response owed to it (were only in `act_ok`) | A1, A3 | proved | `h3_run.rs`, `owed.rs` |
 | `crypto_given`, `crypto_said` of each life: TLS's calls and the CRYPTO frames sent (were only in `act_ok`) | C1, C3 | proved | `fed.rs`, `spoken.rs` |
 | `params_told` of each life: the transport parameters | C4 | proved | `sourced.rs` |
+| `ids_drawn_for`, `tokens_ok` of each life: each ID and token is a draw of the call that made it, and no ID is given twice | T2, B11 | proved | `given.rs` (cl-parts.md) |
+| `goaways_ok` of each life: past every request answered, or read before the stop | A3 | proved | `parted.rs`, `early.rs` (cl-parts.md) |
+| `acts_rested` of each life: `taken_rest` of each packet taken | B1 | proved | `rested.rs` (cl-parts.md) |
 | `closes_known` of each life: a close has a code an RFC gives, but for the kinds it names (was only in `close_ok`) | D1, in part | proved | `reasons.rs` (cl-tlsens3.md) |
 | `errors_end` of each life: after a violation of QUIC's or TLS's only closes (was only in `sent_allowed`) | D2, in part | proved | `ends_on.rs`, `frame_ends.rs` (cl-tlsens3.md) |
 | `life_ok` of each life | A to E | **open** | below |
@@ -34,19 +37,17 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `retry_first` | B11 | proved | `lifted::lemma_lift_first`, `firsts.rs` (cl-quicens2.md), `once.rs` (cl-witness.md) |
 | `close_last` of each life: after a close only that close (was only inside `sent_allowed`) | D3 | proved | `lifted::lemma_lift_close`, `shut.rs` (cl-quicens2.md) |
 
-Twenty-three are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
+Twenty-six are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` is the large one: its `act_ok` holds B1, B2, B4 to B10, C, D and E5.
 
 ## What each open one needs
 
 - **D3**, what is left of it in `sent_allowed`: after the client's close, no close of ours that was not out before (`closed_by_them ==> closed_by_us is None`). `close_last` has the rest.
 - **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have all but HTTP/3's errors and the causes that the acts do not show (rows mm-close-app, -aead, -early, -ids, -milder, mm-end-h3).
-- **B2** (`wire`): proved of every datagram that is as long as its packets (`dgrams_sealed`, cl-tlsens2). Needs of quic: that it logs no packet there are no keys for (docs/areas/cl-tlsens2.md).
+- **B2** (`wire`): proved of every datagram (`dgrams_sealed`, cl-tlsens2 and cl-owes2).
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.
 - **E6** (`moves`): row moves-lift; docs/areas/cl-tlsens3.md, E6, says what each duty needs.
 - **E4** (`received_ok`): `all_came` gives that each act was in time. The reason of every drop is proved over the run (cl-quicens3.md); what the lives still need is there.
-- **`tokens_ok`**: provable now. Its second half (two IDs, two tokens) is gone, as no spec of a truncated MAC has it; "no ID is given twice" stands there. Needs of the run: the IDs and tokens a life gave
-  are its connection's draws (`drawn.rs` has the frames'), and no two of those are equal (quic's `cid::LocalCids`).
 
 ## Decisions
 

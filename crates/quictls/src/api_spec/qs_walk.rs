@@ -5,7 +5,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::qs_link::gen_sel;
+use quic::api_spec::p4d::gen_sel;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
 use quic::api_spec::opened::*;
 use quic::api_spec::p4d::*;

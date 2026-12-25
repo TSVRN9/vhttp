@@ -53,10 +53,10 @@ use quic::api_spec::p10a::Token;
 use quic::api_spec::p4d::conf_limit;
 #[allow(unused_imports)]
 use quic::codes::*;
-#[cfg(verus_keep_ghost)]
-use quic::datagram::packets_len;
 #[allow(unused_imports)]
 use quic::datagram::{SpecOutPacket, SpecPlain};
+#[cfg(verus_keep_ghost)]
+use quic::datagram::packets_len;
 #[allow(unused_imports)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -891,26 +891,22 @@ pub open spec fn close_last(l: Life) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
 //# The key and IV for the packet are computed as described in
 //# Section 5.1.
-/// B2, of a datagram as long as its packets: its bytes are `ps`, each protected under the keys that the acts before it, `a`, give for its
-/// level and generation, and they give them all; B5: none is of a level whose keys are discarded (`keys_in_use`);
-/// and B4: what `gen_ok` asks of the generation, but that an update of ours waits for an acknowledgement (`gens_led`). `sent_allowed` asks it of every datagram (`critic::sealed`).
+/// B2: a datagram's bytes are its packets `ps`, none left out, each protected under the keys that the acts before it, `a`, give for its
+/// level and generation, and they give them all; B5: none is of a level whose keys are discarded;
+/// and B4: what `gen_ok` asks of the generation, that an update of ours waits for an acknowledgement too (`gens_led`). `sent_allowed` asks it of every datagram (`critic::sealed`).
 pub open spec fn sealed_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     &&& wired_ok(h, cfg, l, a, at, ps, gens)
-    &&& ev_data(h[at]).len() == packets_len(ps) ==> {
-        // B5
-        &&& forall|j: int| 0 <= j < ps.len() ==> keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps)
-        // B4
-        &&& gens_led(h, cfg, l, a, ps, gens)
-    }
+    // B5
+    &&& forall|j: int| 0 <= j < ps.len() ==> !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind)
+    // B4
+    &&& gens_led(h, cfg, l, a, ps, gens)
 }
 
 /// The part of `sealed_ok` on the bytes alone: they are the packets `ps` under the keys of `gens`.
 pub open spec fn wired_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     &&& gens.len() == ps.len()
-    &&& ev_data(h[at]).len() == packets_len(ps) ==> {
-        &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
-        &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
-    }
+    &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
+    &&& forall|j: int| 0 <= j < ps.len() ==> keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some
 }
 
 pub open spec fn dgrams_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
@@ -933,7 +929,7 @@ pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 //# it receives.
 /// D4, in part: when datagram `at`, of the packets `ps`, goes out, an Initial or Handshake key it uses, which has no update, may seal one
 /// packet more, and a 1-RTT packet in it has a packet number left; and so may the 1-RTT key, by the datagrams that are as long as their
-/// packets (`wired`; carryover mm-logged-unsent: the log may name a packet that was never sent). Packets are counted, not numbers.
+/// packets (`wired`), as every one is (`wired_ok`). Packets are counted, not numbers.
 /// `sent_allowed` asks it of every datagram (`critic::room`).
 pub open spec fn room_for(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     forall|j: int| 0 <= j < ps.len() ==> if (#[trigger] ps[j]).kind is OneRtt {
@@ -1002,6 +998,9 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& accounts_woven(h, cfg, ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> closes_known(h, cfg, #[trigger] ls[j]) && errors_end(h, cfg, ls[j]) && dgrams_sealed(h, cfg, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> goaways_ok(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
 }
 
 pub proof fn lemma_proved_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
@@ -1014,7 +1013,7 @@ pub proof fn lemma_proved_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 }
 
 /// Those of them that are proved of the server's whole lives too, with loss recovery's acts (`blind::lemma_blind_accounts`): why it
-/// closed, that an error ended it, and which keys were in use are proved only of the same lives without these acts (row mm-woven-rest).
+/// closed, that an error ended it, which keys were in use, whose its tokens and IDs are, its GOAWAYs and what it did as it ended are proved only of the same lives without these acts (row mm-woven-rest).
 pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])

@@ -48,6 +48,11 @@ pub open spec fn gives_keys(evs: Seq<SpecTlsEvent>, a: int) -> bool {
     exists|i: int| a <= i < evs.len() && #[trigger] spec_secrets_level(evs[i], Level::Handshake)
 }
 
+/// `evs` from index `a` on gives the 1-RTT keys.
+pub open spec fn gives_app(evs: Seq<SpecTlsEvent>, a: int) -> bool {
+    exists|i: int| a <= i < evs.len() && #[trigger] spec_secrets_level(evs[i], Level::OneRtt)
+}
+
 /// `evs` from index `a` on does not complete the handshake.
 pub open spec fn no_complete(evs: Seq<SpecTlsEvent>, a: int) -> bool {
     forall|i: int| a <= i < evs.len() ==> !(#[trigger] evs[i] is Complete)
@@ -67,7 +72,7 @@ proof fn lemma_flight_hello(
 )
     ensures
         spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand) matches Ok(f) ==> f.events.len() == 5
-            && f.events[0] is PeerParams && spec_secrets_level(f.events[2], Level::Handshake) && no_complete(f.events, 0),
+            && f.events[0] is PeerParams && spec_secrets_level(f.events[2], Level::Handshake) && spec_secrets_level(f.events[4], Level::OneRtt) && no_complete(f.events, 0),
 {
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
@@ -93,7 +98,7 @@ proof fn lemma_step_hello(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
         s.phase is Start || s.phase is HrrSent,
     ensures
         spec_step(cfg, tp, s, m, rand) matches Ok((s2, evs)) ==> no_complete(evs, 0) && (past_hello(s2.phase)
-            ==> gives_params(evs, 0) && gives_keys(evs, 0)),
+            ==> gives_params(evs, 0) && gives_keys(evs, 0) && gives_app(evs, 0)),
 {
     if let Ok((s2, evs)) = spec_step(cfg, tp, s, m, rand) {
         let ch = rfc_client_hello(m.skip(4))->Ok_0;
@@ -107,6 +112,7 @@ proof fn lemma_step_hello(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
             lemma_flight_hello(cfg, tp, t0, ch, chain as nat, scheme, share as nat, rand);
             assert(evs[0] is PeerParams);
             assert(spec_secrets_level(evs[2], Level::Handshake));
+            assert(spec_secrets_level(evs[4], Level::OneRtt));
         }
     }
 }
@@ -128,7 +134,7 @@ proof fn lemma_drain_hello(
             &&& acc.len() <= evs.len()
             &&& !(s2.phase is Complete)
             &&& no_complete(evs, acc.len() as int)
-            &&& past_hello(s2.phase) ==> gives_params(evs, acc.len() as int) && gives_keys(evs, acc.len() as int)
+            &&& past_hello(s2.phase) ==> gives_params(evs, acc.len() as int) && gives_keys(evs, acc.len() as int) && gives_app(evs, acc.len() as int)
         },
     decreases tls::server::spec_rank(s.phase),
 {
@@ -153,6 +159,8 @@ proof fn lemma_drain_hello(
                         assert(acc2[acc.len() + i] is PeerParams);
                         let j = choose|j: int| 0 <= j < evs.len() && #[trigger] spec_secrets_level(evs[j], Level::Handshake);
                         assert(spec_secrets_level(acc2[acc.len() + j], Level::Handshake));
+                        let k = choose|k: int| 0 <= k < evs.len() && #[trigger] spec_secrets_level(evs[k], Level::OneRtt);
+                        assert(spec_secrets_level(acc2[acc.len() + k], Level::OneRtt));
                     } else {
                         lemma_drain_acc(cfg, tp, s2, level, rand, acc2);
                         lemma_drain_hello(cfg, tp, s2, level, rand, acc2);
@@ -310,7 +318,7 @@ pub proof fn lemma_hello_order(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServ
             let (s2, res) = spec_on_crypto(cfg, tp, s, l, data, rand);
             res matches Ok(evs) ==> {
                 &&& !past_hello(s.phase) ==> no_complete(evs, 0)
-                &&& !past_hello(s.phase) && past_hello(s2.phase) ==> gives_params(evs, 0) && gives_keys(evs, 0)
+                &&& !past_hello(s.phase) && past_hello(s2.phase) ==> gives_params(evs, 0) && gives_keys(evs, 0) && gives_app(evs, 0)
                 &&& past_hello(s.phase) ==> s2.initial == s.initial
                 &&& s.phase is WaitFinished && s2.phase is Complete ==> exists|i: int| #![trigger evs[i]]
                     0 <= i < evs.len() && evs[i] is Complete

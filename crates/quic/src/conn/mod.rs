@@ -180,6 +180,7 @@ mod rx_rec;
 pub use rx_rec::*;
 /// The threading of `on_datagram`'s recovery events through rx.rs (QC6-LIFT, CONN-ACK).
 mod rx_ev;
+mod rx_gone;
 mod rx_paths;
 pub use rx_paths::*;
 #[allow(unused_imports)]
@@ -745,7 +746,20 @@ impl Connection {
     /// handshake's completion been undone. Nor have the peer's transport parameters appeared:
     /// only `on_peer_params` sets them (it ensures `crypto_kept_base`).
     pub closed spec fn crypto_kept(&self, o: Connection) -> bool {
-        self.crypto_kept_g(o, 0) && self.pns_same(o) && self.rx_log == o.rx_log
+        self.crypto_kept_g(o, 0) && self.pns_keyed(o) && self.rx_log == o.rx_log
+    }
+
+    /// While open or closing, nothing that needs a level's keys began since `o`, itself open or closing: no space came back, no Handshake packet was
+    /// processed, so none took the Initial space, a closing connection did not complete the handshake, and the closes sent were counted on (RFC 9001 §4.9, §6.6).
+    pub closed spec fn keyed_same(&self, o: Connection) -> bool {
+        self.lc.phase_spec() is Open || self.lc.phase_spec() is Closing ==> {
+            &&& o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing && self.lc.phase_spec() is Closing
+            &&& self.recv_h.received_pns() == o.recv_h.received_pns()
+            &&& self.live_i ==> o.live_i
+            &&& self.live_h ==> o.live_h
+            &&& self.live_h && !self.live_i ==> !o.live_i
+            &&& self.lc.phase_spec() is Closing && o.lc.phase_spec() is Closing ==> (self.complete ==> o.complete) && o.closes() <= self.closes()
+        }
     }
 
     /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
@@ -758,6 +772,11 @@ impl Connection {
         &&& self.recv_1.received_pns() == o.recv_1.received_pns()
         &&& self.lc.phase_spec() is Open ==> self.recv_1.top() == o.recv_1.top()
         &&& self.lc.phase_spec() is Open ==> self.recv_i.holds_as(o.recv_i) && self.recv_h.holds_as(o.recv_h) && self.recv_1.holds_as(o.recv_1)
+    }
+
+    /// `pns_same`, and what keys a connection open or closing needs did not grow either.
+    pub open spec fn pns_keyed(&self, o: Connection) -> bool {
+        self.pns_same(o) && self.keyed_same(o)
     }
 
     /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
@@ -835,7 +854,7 @@ impl Connection {
     /// not undone, the connection does not reopen, no space comes back, and while open the read
     /// offset of a live Initial or Handshake space other than `skip` stays where it was.
     pub closed spec fn crypto_kept_but(&self, o: Connection, skip: Option<PacketKind>) -> bool {
-        self.crypto_kept_bg(o, skip, 0) && self.pns_same(o) && self.rx_log == o.rx_log
+        self.crypto_kept_bg(o, skip, 0) && self.pns_keyed(o) && self.rx_log == o.rx_log
     }
 
     /// `crypto_kept_but`, the positions held growing by at most `g` at each level, and the positions held plus
@@ -879,7 +898,7 @@ impl Connection {
 
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn crypto_kept_sent(&self, o: Connection) -> bool {
-        &&& self.pns_same(o)
+        &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.crypto_recv_kept(o, None, 0)
         &&& self.peer_tp is Some ==> o.peer_tp is Some
@@ -921,6 +940,7 @@ impl Connection {
         &&& !(g > 0 && o.lc.phase_spec() is Open && o.live_i) ==> crate::crypto_stream::arrived_kept(o.crx_i, self.crx_i)
         &&& !(g > 0 && o.lc.phase_spec() is Open && o.live_h) ==> crate::crypto_stream::arrived_kept(o.crx_h, self.crx_h)
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
+        &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing
         &&& self.live_i ==> o.live_i
         &&& self.live_h ==> o.live_h
         &&& skip != Some(PacketKind::Initial) && self.lc.phase_spec() is Open && self.live_i ==> self.crx_i.base_spec()
@@ -946,6 +966,7 @@ impl Connection {
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
+        &&& self.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing
     }
 
     /// A level whose space is discarded or not yet live holds no unread in-order byte: its packets
@@ -993,7 +1014,7 @@ impl Connection {
             c.rx_measure() == o.rx_measure(),
             c.out_log() == o.out_log(),
             c.phase_spec() == o.phase_spec(),
-            c.close_spec() == o.close_spec(),
+            c.close_spec() == o.close_spec() && c.closes() == o.closes(),
             c.td_pending() == o.td_pending(),
             Connection::rs_kept(o, c),
             forall|k: PacketKind| #[trigger] c.live(k) == o.live(k),
@@ -1209,6 +1230,28 @@ impl Connection {
     /// The close being sent: application or transport, code, reason.
     pub closed spec fn close_spec(&self) -> Option<(bool, u64, Seq<u8>)> {
         self.lc.close_spec()
+    }
+
+    /// The closes sent (RFC 9000 §10.2.1): none while open, at most `CLOSES_MAX`.
+    pub closed spec fn closes(&self) -> nat {
+        self.lc.closes_spec()
+    }
+
+    /// A Handshake packet may be sealed: the space is live, and TLS has given its keys. That it has is seen from here by
+    /// either thing that needs them: TLS wrote bytes at the level (RFC 9001 §4.1.4), or a Handshake packet was opened, which
+    /// alone discards the Initial space (§4.9.1).
+    #[verifier::opaque]
+    pub closed spec fn hs_keyed(&self) -> bool {
+        self.live_h && (self.tls_out@.h.len() > 0 || !self.live_i)
+    }
+
+    /// A Closing connection's `poll_transmit` that sends nothing: it had no close to send, or the path's limit (§8.1) holds
+    /// it back. The first close is owed from the start, so it is not sent only for that limit.
+    pub closed spec fn close_out(&self) -> bool {
+        self.phase_spec() is Closing ==> {
+            &&& self.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+            &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+        }
     }
 
     /// The Source Connection ID of the client's first Initial.
@@ -2083,11 +2126,12 @@ impl Connection {
         &&& self.spaces_kept()
     }
 
-    /// An open connection whose handshake is not complete has its Handshake space, and its Initial space until a
-    /// Handshake packet was processed (RFC 9001 §4.9.1, §4.9.2).
+    /// An open or closing connection whose handshake is not complete has its Handshake space, and, open, its Initial space until a
+    /// Handshake packet was processed (RFC 9001 §4.9.1, §4.9.2). One closing may have lost it to a Handshake packet that is not
+    /// recorded: the one that closed it (`dgram_in` says so).
     closed spec fn spaces_kept(&self) -> bool {
-        self.lc.phase_spec() is Open && !self.complete ==> self.live_h && (self.live_i || self.recv_h.received_pns()
-            != Set::<u64>::empty())
+        (self.lc.phase_spec() is Open || self.lc.phase_spec() is Closing) && !self.complete ==> self.live_h && (self.lc.phase_spec() is Open
+            ==> self.live_i || self.recv_h.received_pns() != Set::<u64>::empty())
     }
 
     // -------------------------------------------------------------------------
@@ -2336,11 +2380,15 @@ impl Connection {
         &&& r is None ==> new.crypto_out()
         // RFC 9000 §8.2, §9.3.3: nothing more to send, so no PATH_CHALLENGE or PATH_RESPONSE owed fits.
         &&& r is None ==> new.paths_out()
+        // RFC 9000 §10.2, §10.3: nothing more to send, so no CONNECTION_CLOSE owed fits.
+        &&& r is None ==> new.close_out()
         // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
         &&& r matches Some(d) ==> done_sent(old.done_state(), new.done_state(), d@)
         &&& r is None ==> done_kept(old.done_state(), new.done_state())
         &&& r matches Some(d) ==> done_polled(old.rs_view(), old.done_state(), new.done_state(), d@)
         &&& r is None ==> done_moved(old.rs_view(), old.done_state(), new.done_state())
+        // §13.3: a RETIRE_CONNECTION_ID counts as acknowledged only by an acknowledged packet that carried it.
+        &&& rets_acked(old.rs_view(), old.peer_ids(), new.peer_ids())
         // Every datagram lowers `poll_left`, so polling until None ends.
         &&& r is Some ==> new.poll_left() < old.poll_left()
         // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
@@ -2384,7 +2432,7 @@ impl Connection {
         &&& old.phase_spec() is Open ==> new.phase_spec() is Closing
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
         &&& old.phase_spec() is Open ==> new.close_spec() == Some((app, code, reason_cap(reason@)))
-        &&& !(old.phase_spec() is Open) ==> new.close_spec() == old.close_spec()
+        &&& !(old.phase_spec() is Open) ==> new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& new.events_spec() == old.events_spec()
         &&& new.keeps_later(old)
         // No timer moves to `now` or before, whatever the clock before: the closing period starts at the later of the two.
@@ -2401,7 +2449,7 @@ impl Connection {
         &&& new.settled()
         &&& new.out_log() == old.out_log()
         &&& new.phase_spec() == old.phase_spec()
-        &&& new.close_spec() == old.close_spec()
+        &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& new.crypto_kept(old)
         &&& drained_kept(new, old)
         &&& new.live(PacketKind::OneRtt) == old.live(PacketKind::OneRtt)
@@ -2431,7 +2479,7 @@ impl Connection {
         &&& drained_kept(new, old)
         &&& new.out_log() == old.out_log()
         &&& new.phase_spec() == old.phase_spec()
-        &&& new.close_spec() == old.close_spec()
+        &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
         &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
         &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)
@@ -2448,6 +2496,8 @@ impl Connection {
         &&& done_kept(old.done_state(), new.done_state())
         // Exactly: the record this step reports, if it carried the frame, owes it again when lost, ends it when acknowledged.
         &&& old.rs_view() matches Some(v) ==> new.done_state() == done_report(old.done_state(), crate::api::recovery::pump_report(v))
+        // The same of the connection IDs either side gives and retires (§13.3).
+        &&& old.rs_view() matches Some(v) ==> ids_report(old.peer_ids(), old.local_ids(), crate::api::recovery::pump_report(v), new.peer_ids(), new.local_ids())
     }
 
     /// `free_teardown`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2464,7 +2514,7 @@ impl Connection {
         &&& drained_kept(new, old)
         &&& new.out_log() == old.out_log()
         &&& new.phase_spec() == old.phase_spec()
-        &&& new.close_spec() == old.close_spec()
+        &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
         &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
         &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)
@@ -2572,7 +2622,7 @@ impl Connection {
         &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && new.phase_spec() is Open ==> new.peer_tp_known_spec()
             && new.streams_known_spec()
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
-            && new.close_spec() == old.close_spec()
+            && new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& new.tp_by(old, tp@)
         &&& new.crypto_kept_base(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
@@ -2630,7 +2680,7 @@ impl Connection {
         &&& old.phase_spec() is Open ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty()))
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
-            && new.close_spec() == old.close_spec()
+            && new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& new.crypto_kept(old)
     }
 
@@ -2691,7 +2741,7 @@ impl Connection {
         &&& old.reset_matches(tail@) && old.phase_spec() is Open ==> new.phase_spec() is Draining
         &&& old.reset_matches(tail@) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
-        &&& new.close_spec() == old.close_spec()
+        &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& new.phase_spec() is Closing ==> old.phase_spec() is Closing
         &&& forall|q: PathId| #[trigger] new.amp_trace(q) == old.amp_trace(q)
         &&& new.crypto_kept(old)
@@ -2777,7 +2827,7 @@ impl Connection {
         &&& new.settled()
         &&& new.out_log() == old.out_log()
         &&& new.phase_spec() == old.phase_spec()
-        &&& new.close_spec() == old.close_spec()
+        &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& new.crypto_kept(old)
         &&& drained_kept(new, old)
         &&& new.live(PacketKind::OneRtt) == old.live(PacketKind::OneRtt)
@@ -2807,7 +2857,7 @@ impl Connection {
         &&& drained_kept(new, old)
         &&& new.out_log() == old.out_log()
         &&& new.phase_spec() == old.phase_spec()
-        &&& new.close_spec() == old.close_spec()
+        &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
         &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
         &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)
@@ -2823,6 +2873,8 @@ impl Connection {
         &&& done_kept(old.done_state(), new.done_state())
         // Exactly: the record this step reports, if it carried the frame, owes it again when lost, ends it when acknowledged.
         &&& old.rs_view() matches Some(v) ==> new.done_state() == done_report(old.done_state(), crate::api::recovery::pump_report(v))
+        // The same of the connection IDs either side gives and retires (§13.3).
+        &&& old.rs_view() matches Some(v) ==> ids_report(old.peer_ids(), old.local_ids(), crate::api::recovery::pump_report(v), new.peer_ids(), new.local_ids())
     }
 
     /// `free_teardown_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
@@ -2838,7 +2890,7 @@ impl Connection {
         &&& drained_kept(new, old)
         &&& new.out_log() == old.out_log()
         &&& new.phase_spec() == old.phase_spec()
-        &&& new.close_spec() == old.close_spec()
+        &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
         &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
         &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
         &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)

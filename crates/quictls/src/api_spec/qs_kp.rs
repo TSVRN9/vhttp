@@ -217,6 +217,8 @@ pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
     )
     // the packets protected are the log's
     &&& kp_logged(v.h3s.conn.v_out_log(), v.kp)
+    // each level a packet may be built at has its keys, below their limits
+    &&& super::qs_keyed::keyed(v)
     // once complete, only the 1-RTT keys are held (Initial and Handshake discarded, RFC 9001 §4.9), so a datagram's
     // KEY_UPDATE_ERROR packet is its only opened packet (9c's `error_closes` premise `n_packets == 0`)
     &&& v.h3s.conn.v_live(PacketKind::OneRtt) ==> v.keys[0] is None && v.keys[1] is None
@@ -246,7 +248,7 @@ pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& acts_ok(new.tls.cfg, new.tls.tp, new.log)
     // Nothing opened, so no CRYPTO frame arrived.
     &&& new.h3s.conn.v_frames_same(old.h3s.conn)
-    &&& new.h3s.conn.v_pns_same(old.h3s.conn)
+    &&& new.h3s.conn.v_pns_keyed(old.h3s.conn)
     // A connection that ended does not open again.
     &&& new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open
     &&& new.h3s.conn.rx_log == old.h3s.conn.rx_log
@@ -586,6 +588,7 @@ pub open spec fn pump_refeed_kp(
         })
         &&& rx_logged(s2, s2b, stash->Some_0.0)
         &&& qs_kp_glue(s2b, s3)
+        &&& quic::conn::conn_cids_by(s2b.h3s.conn, s3c.h3s.conn, qs_rand_cids(r))
         &&& super::tls_broke::tls_told(s2b, s3)
         &&& qs_aead_close(s3, s3c, now)
     } else {
@@ -610,6 +613,7 @@ pub open spec fn pump_mid_kp(
     &&& super::tls_broke::tls_told(old, s2)
     &&& pump_refeed_kp(pump_refeeds(old, s2), old.stash, s2, now, r, s2b, s3, s3c)
     &&& qs_kp_glue(s3c, new)
+    &&& quic::conn::conn_cids_by(s3c.h3s.conn, new.h3s.conn, qs_rand_cids(r))
     // h3's pump closes for h3's reasons alone
     &&& super::tls_broke::aside_told(s3c, new)
     // no refeed: the key phase and its secrets kept, forgotten only with the 1-RTT keys (`kp_synced`, `sec_synced`), or

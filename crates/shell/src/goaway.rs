@@ -83,7 +83,7 @@ pub open spec fn goaways_ok(run: Seq<SpecServer>) -> bool {
 }
 
 /// A GOAWAY names a request past every one h3 accepted.
-proof fn lemma_accepted_past(v: SpecH3Server, x: u64)
+pub proof fn lemma_accepted_past(v: SpecH3Server, x: u64)
     requires
         h3s_held_ok(v),
         h3s_accepted(v.h3, x),
@@ -153,7 +153,7 @@ proof fn lemma_chain_quiet(old: SpecServer, slot: ConnId, now: u64, new: SpecSer
 
 /// No unit but `Part` sends a GOAWAY.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         !(u is Part),

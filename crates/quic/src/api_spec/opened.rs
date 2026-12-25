@@ -151,7 +151,7 @@ proof fn lemma_at_wf(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: O
 
 /// One packet's removal, and where the next begins; only a 1-RTT packet, which ends the datagram, moves the key phase.
 #[verifier::spinoff_prover]
-proof fn lemma_unprotect_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+pub(super) proof fn lemma_unprotect_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
     nn: SpecKeyPair, now: u64, pto: u64)
     requires
         packet_at(d, off),

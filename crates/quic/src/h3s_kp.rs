@@ -28,6 +28,7 @@ use crate::h3s_rx::lemma_rx_fits;
 use crate::h3s_rx::refeed_gate;
 use crate::header::*;
 use crate::key_phase::KeyPhase;
+use crate::lifecycle::Phase;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::*;
@@ -59,8 +60,8 @@ fn open_gen_kp<C: ConnKpApi>(
         conn.wf(),
         opt_kp_wf(*old(kp)),
         opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
-        // five conn reads, and the datagram's opening (AEAD-COST)
-        old(b).n() >= 5 * x_conn(0) + x_open_datagram(d@.len()),
+        // six conn reads, and the datagram's opening (AEAD-COST)
+        old(b).n() >= 6 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
         sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
         opt_kp_wf(*final(kp)),
@@ -78,7 +79,7 @@ fn open_gen_kp<C: ConnKpApi>(
         d@.len() > crate::aead::MAX_UDP_PAYLOAD ==> plains_crypto(rx@.packets) == 0,
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
-        old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
+        old(b).n() - final(b).n() <= 6 * x_conn(0) + x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram_kp);
     let ghost kp0 = opt_kp_view(*kp);
@@ -89,8 +90,10 @@ fn open_gen_kp<C: ConnKpApi>(
         conn.largest_pn(PacketKind::OneRtt, Tracked(b)),
     ];
     let complete = conn.handshake_complete(Tracked(b));
+    let ph = conn.phase(Tracked(b));
+    let open = matches!(ph, Phase::Open);
     let pto = conn.pto(Tracked(b));
-    let gk = gate_keys(keys, complete);
+    let gk = gate_keys(keys, complete && open);
     let rx = open_datagram_kp_b(d, &gk, kp, f, &largest, nn, now, pto, Tracked(b));
     proof {
         assert(largest@ =~= largest3(conn.view()));

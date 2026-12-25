@@ -156,8 +156,12 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // RFC 9001 §4.9.1: the first Handshake packet processed ended the Initial space.
     &&& crate::api_spec::crypto_log::initial_ended(v)
     &&& crate::api_spec::crypto_log::spaces_kept(v)
+    // RFC 9000 §10.2: a closing connection that has not sent its close owes it; RFC 9001 §6.6: and it sends a bounded number.
+    &&& crate::api_spec::p9c::closes_ok(v)
     // RFC 9002 §6, §7: every step loss recovery ever took is one the RFC allows, and they led to the state it is in.
     &&& crate::conn::conn_ld_ok(v)
+    // RFC 9001 §6.1: every number an ACK frame named is by a packet processed (api_spec/ld_told.rs).
+    &&& crate::api_spec::ld_told::named_told(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -223,6 +227,7 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_phase_spec() == old.v_phase_spec()
     &&& new.v_close_spec() == old.v_close_spec()
+    &&& new.v_closes() == old.v_closes()
     &&& forall|k: PacketKind| #[trigger] new.v_live(k) == old.v_live(k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_end_spec(k) == old.v_crypto_end_spec(k)
     &&& forall|k: PacketKind, p: nat| #[trigger] new.v_crypto_received(k, p) == old.v_crypto_received(k, p)

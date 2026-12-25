@@ -110,11 +110,21 @@ pub open spec fn stream_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 //# frame contains an identifier that indicates to the receiver the range
 //# of requests or pushes that were or might be processed in this
 //# connection.
-/// Every GOAWAY names a request stream past the ones answered and past the ones read before the server was asked to stop.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# This
+//# identifier MAY be zero if no requests or pushes were processed.
+/// Every GOAWAY names a request stream past the ones answered and past the ones read before the server was asked to stop: 0 when there
+/// was none of either, and only then. The identifiers are varints (`varints`): `spec_varint` writes a number past `VARINT_MAX` as it does 0,
+/// so without the bound a GOAWAY of 0 would be read as one of a number that no GOAWAY can carry.
 pub open spec fn goaways_ok(h: Seq<Ev>, l: Life) -> bool {
     l.out.contains_key(3) ==> forall|gs: Seq<u64>, i: int, id: u64| #![trigger goaway_frames(gs), gs[i], l.out.contains_key(id)]
-        l.out[3] == ctrl_preamble() + goaway_frames(gs) && 0 <= i < gs.len() ==> gs[i] % 4 == 0 && (id % 4 == 0 && (l.out.contains_key(id)
-            || read_before_stop(h, l.acts, id)) ==> id < gs[i])
+        l.out[3] == ctrl_preamble() + goaway_frames(gs) && varints(gs) && 0 <= i < gs.len() ==> gs[i] % 4 == 0 && (id % 4 == 0
+            && (l.out.contains_key(id) || read_before_stop(h, l.acts, id)) ==> id < gs[i])
+}
+
+/// Each of `gs` is a number a varint holds (RFC 9000 §16).
+pub open spec fn varints(gs: Seq<u64>) -> bool {
+    forall|i: int| 0 <= i < gs.len() ==> #[trigger] gs[i] <= h3::frame::VARINT_MAX
 }
 
 /// HTTP/3 had read request stream `id` at a clock read before which nobody had asked the server to stop.
