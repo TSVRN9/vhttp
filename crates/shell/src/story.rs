@@ -38,7 +38,7 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
         h,
         cfg,
         y.ls,
-    )
+    ) && crate::h3_run::seen_told(y.run, y.units)
 }
 
 /// `z` is `y` and what came after it: no step is another, and each life is the one it was, with more acts (`grows`).
@@ -277,6 +277,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     lemma_accounted(v, run, units, r);
     crate::master_proof::lemma_one_clock(v, run, units);
     crate::lifted::lemma_accounts_proved(v.hist, v.cfg, run, units, r.0.ls);
+    crate::h3_run::lemma_seen_told(v.hist, v.cfg, run, units);
 }
 
 } // verus!

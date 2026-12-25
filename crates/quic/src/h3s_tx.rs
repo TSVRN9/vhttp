@@ -75,10 +75,10 @@ pub open spec fn tx_entry(s: Streams, m: Seq<u8>, e: SpecPending) -> bool {
     s.send_reset(e.id) || m == s.wrote(e.id) + e.data.skip(e.off as int)
 }
 
-/// A FIN queued or written ends the response: h3 writes nothing after it, and it goes last.
-pub open spec fn tx_fin(s: Streams, h: SpecH3, p: Seq<SpecPending>, x: u64) -> bool {
-    &&& forall|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == x && p[i].fin ==> h.v_closed() || h3_over(h, x)
-    &&& s.fin_sent(x) ==> !pq_has(p, x) && (h.v_closed() || h3_over(h, x))
+/// A FIN queued or written ends the response, of which there is some (`m`): h3 writes nothing after it, and it goes last.
+pub open spec fn tx_fin(s: Streams, h: SpecH3, p: Seq<SpecPending>, m: Seq<u8>, x: u64) -> bool {
+    &&& forall|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == x && p[i].fin ==> m.len() > 0 && (h.v_closed() || h3_over(h, x))
+    &&& s.fin_sent(x) ==> m.len() > 0 && !pq_has(p, x) && (h.v_closed() || h3_over(h, x))
 }
 
 /// Request stream `x`: what was written, what is queued and what h3 emitted (`m`). Stated while `m` fits a stream
@@ -121,7 +121,7 @@ pub open spec fn tx_one(
         // A stream h3 tracks or answered has a receive history (so the transport holds its sending part).
         &&& tx_spoke(c, p, em, x) || (h.v_req_known(x) && !h.v_closed()) ==> es is Some && es->0.rx_spec(x).events.len() > 0
         &&& tx_spoke(c, p, em, x) ==> tx_settled(c, h, es->0, bt, ex, x)
-        &&& c.streams.streams matches Some(s) ==> tx_match(s, p, em(x), x) && tx_fin(s, h, p, x)
+        &&& c.streams.streams matches Some(s) ==> tx_match(s, p, em(x), x) && tx_fin(s, h, p, em(x), x)
     }
 }
 
@@ -283,7 +283,7 @@ proof fn lemma_tx_match_kept(s0: Streams, s1: Streams, h: SpecH3, p: Seq<SpecPen
         tx_match(s0, p, m, x),
     ensures
         tx_match(s1, p, m, x),
-        tx_fin(s0, h, p, x) ==> tx_fin(s1, h, p, x),
+        tx_fin(s0, h, p, m, x) ==> tx_fin(s1, h, p, m, x),
         own_unended(s0, p, x) ==> own_unended(s1, p, x),
 {
     if m.len() <= VARINT_MAX {
@@ -892,6 +892,8 @@ pub proof fn lemma_tx_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
     requires
         h3s_tx_all(c, h, es, p, em, bt, ex),
         o is StreamWrite,
+        // it ends no stream nothing was said on
+        o->StreamWrite_fin ==> em(o->StreamWrite_stream_id).len() + o->StreamWrite_data.len() > 0,
         !pq_has(p, o->StreamWrite_stream_id),
         o->StreamWrite_stream_id % 4 == 0 ==> tx_write_ok(h, ex, o) && tx_ready(c, es, o->StreamWrite_stream_id),
         o->StreamWrite_stream_id % 4 != 0 ==> o->StreamWrite_stream_id == 3 && !o->StreamWrite_fin && ctrl_ready(es),
@@ -909,7 +911,7 @@ pub proof fn lemma_tx_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
         {
             if let Some(s) = c.streams.streams {
                 let m1 = em1(x);
-                assert forall|i: int| 0 <= i < q.len() && (#[trigger] q[i]).id == x && q[i].fin implies x % 4 == 0 && (h.v_closed() || h3_over(h, x)) by {
+                assert forall|i: int| 0 <= i < q.len() && (#[trigger] q[i]).id == x && q[i].fin implies x % 4 == 0 && m1.len() > 0 && (h.v_closed() || h3_over(h, x)) by {
                     if i < p.len() {
                         assert(p[i] == q[i]);
                     }
@@ -1177,7 +1179,7 @@ proof fn lemma_tx_flush_one(
         }),
     ensures
         tx_spoke(c1, p1, em, x) ==> tx_spoke(c0, p0, em, x),
-        c1.streams.streams matches Some(s1) ==> tx_match(s1, p1, em(x), x) && (x % 4 == 0 ==> tx_fin(s1, h, p1, x)) && (x % 4
+        c1.streams.streams matches Some(s1) ==> tx_match(s1, p1, em(x), x) && (x % 4 == 0 ==> tx_fin(s1, h, p1, em(x), x)) && (x % 4
             != 0 ==> own_unended(s1, p1, x)),
 {
     let e = p0[0];
@@ -1197,7 +1199,7 @@ proof fn lemma_tx_flush_one(
             assert(s0.fin_sent(x) ==> s1.fin_sent(x));
             assert(s1.wrote(x) == s0.wrote(x) + write_on(w, x));
             if x % 4 == 0 {
-                lemma_flush_fin(s0, s1, h, p0, p1, f, x);
+                lemma_flush_fin(s0, s1, h, p0, p1, em(x), f, x);
             } else {
                 lemma_flush_unended(s0, s1, p0, p1, f, x);
             }
@@ -1248,22 +1250,22 @@ proof fn lemma_flush_unended(s0: Streams, s1: Streams, p0: Seq<SpecPending>, p1:
 }
 
 /// The FIN of stream `x` after one try of the front entry.
-proof fn lemma_flush_fin(s0: Streams, s1: Streams, h: SpecH3, p0: Seq<SpecPending>, p1: Seq<SpecPending>, f: Option<u64>, x: u64)
+proof fn lemma_flush_fin(s0: Streams, s1: Streams, h: SpecH3, p0: Seq<SpecPending>, p1: Seq<SpecPending>, m: Seq<u8>, f: Option<u64>, x: u64)
     requires
         p0.len() > 0,
         pq_ids_distinct(p0),
-        tx_fin(s0, h, p0, x),
+        tx_fin(s0, h, p0, m, x),
         s1.fin_sent(x) ==> s0.fin_sent(x) || f == Some(x),
         f matches Some(y) ==> y == p0[0].id && p0[0].fin && p1 == p0.skip(1),
         p1 == p0.skip(1) || exists|off: nat| p1 == #[trigger] pq_rotated(p0, off),
         x != p0[0].id ==> pq_has(p1, x) == pq_has(p0, x),
     ensures
-        tx_fin(s1, h, p1, x),
+        tx_fin(s1, h, p1, m, x),
 {
     if x == p0[0].id {
         assert(pq_has(p0, x));
     }
-    assert forall|i: int| 0 <= i < p1.len() && (#[trigger] p1[i]).id == x && p1[i].fin implies h.v_closed() || h3_over(h, x) by {
+    assert forall|i: int| 0 <= i < p1.len() && (#[trigger] p1[i]).id == x && p1[i].fin implies m.len() > 0 && (h.v_closed() || h3_over(h, x)) by {
         if i + 1 < p0.len() {
             assert(p1[i] == p0[i + 1]);
         } else {

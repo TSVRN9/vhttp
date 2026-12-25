@@ -106,6 +106,39 @@ pub proof fn lemma_run_read(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x
     }
 }
 
+/// Over calls that read nothing, what HTTP/3 has read of a stream is the same.
+pub proof fn lemma_read_same(o: SpecH3Server, v: SpecH3Server, x: u64)
+    requires
+        conn_rx_run(o.conn, v.conn, Seq::empty()),
+        conn_read_still(o.conn, v.conn),
+        v.conn.v_phase_spec() is Open,
+        h3s_rx_ok(o),
+        h3s_rx_ok(v),
+        !o.h3.v_closed(),
+        !v.h3.v_closed(),
+    ensures
+        h3s_read(v, x) == h3s_read(o, x),
+{
+    reveal(conn_rx_run);
+    reveal(conn_read_still);
+    reveal(h3s_rx_ok);
+    let e = Seq::<SpecStreamEvent>::empty();
+    assert(rx_of(e, x) =~= e);
+    assert(still_one(o.conn, v.conn, x));
+    assert(rx_run_one(o.conn, v.conn, Seq::empty(), x));
+    if let Some(s1) = v.conn.streams.streams {
+        assert(conn_read(v.conn, x) == rx_fed(v.conn, s1, e, x));
+        assert(h3s_read_on(v, s1, x));
+        if let Some(s0) = o.conn.streams.streams {
+            assert(h3s_read_on(o, s0, x));
+            assert(conn_read(o.conn, x) == rx_fed(o.conn, s0, e, x));
+        } else {
+            lemma_fresh_part(x);
+            assert(conn_read(o.conn, x).len() == 0);
+        }
+    }
+}
+
 /// What HTTP/3 has read of a stream, it has still read after more calls; of a stream read to its end, no more is read.
 pub proof fn lemma_read_on(o: SpecH3Server, v: SpecH3Server, fs: Seq<SpecFrame>, x: u64)
     requires
