@@ -165,14 +165,6 @@ pub proof fn lemma_m_values()
     assert(m_respond(0x400) == 9_420_800) by (compute_only);
 }
 
-/// `m_receive` as a line: 5,635 for each byte, 147,570,464 apart from them.
-pub proof fn lemma_m_receive_line(d: nat)
-    ensures
-        m_receive(d) == 147_570_464 + 5_635 * d,
-{
-    lemma_m_values();
-}
-
 /// `m_accept` as a line: 5,639 for each byte, 148,212,272 apart from them.
 pub proof fn lemma_m_accept_line(d: nat)
     ensures

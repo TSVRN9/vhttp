@@ -5,7 +5,7 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::mem_ask::{lemma_sized, m_c_load, m_frags, sized};
+use crate::api_spec::mem_ask::{lemma_sized, m_c_accept, m_c_load, m_frags, sized};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::streams::{c_open, c_sframe};
 
@@ -196,6 +196,17 @@ impl Connection {
         match self.streams {
             Some(s) => s.open_debt(),
             None => 0,
+        }
+    }
+
+    /// Making a connection asks for no more than `m_c_accept(0)`, and one just made has no stream to charge its first datagram for.
+    pub proof fn lemma_accept_ask()
+        ensures
+            forall|c: Connection| (#[trigger] c.streams_view()) is None ==> c.open_ask() == 0,
+            sized() ==> m_conn_new() + crate::api::recovery::rec_new_ask() <= m_c_accept(0),
+    {
+        if sized() {
+            super::asks::lemma_conn_asks();
         }
     }
 
