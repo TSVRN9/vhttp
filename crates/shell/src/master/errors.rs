@@ -754,8 +754,8 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
         // open: how many packets a key sealed or failed to open
         ||| c == AEAD_LIMIT_REACHED
-        // open: that a key update came too early
-        ||| c == KEY_UPDATE_ERROR
+        // what was wrong with the client's keys; `may_close` asks more of the packet (row mm-close-early)
+        ||| c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
         // the frame it closed for is the last that `ids_over` counts; how it counts is open (row mm-close-ids)
         ||| c == CONNECTION_ID_LIMIT_ERROR && exists|n: int| 0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && #[trigger] ids_over(
             cfg, frames_in(h, a).take(n))

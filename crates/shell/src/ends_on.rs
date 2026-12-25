@@ -235,7 +235,7 @@ proof fn lemma_no_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: S
 #[verifier::spinoff_prover]
 proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
-        grounded(h, cfg.chains, l, n),
+        grounded(h, cfg, l, n),
         0 < n < l.acts.len(),
         l.acts[0] is Opened || l.acts[0] is Refused,
         l.acts[n] is Sent,
@@ -275,6 +275,7 @@ proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 pub proof fn lemma_lift_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
+        one_clock(h),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
@@ -285,7 +286,7 @@ pub proof fn lemma_lift_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     hide(server_ok_run);
     let l = ls[j];
     lemma_grounds_upto(h, cfg, run, units, units.len() as int);
-    assert(life_grounded(h, cfg.chains, l)) by {
+    assert(life_grounded(h, cfg, l)) by {
         reveal(lives_are);
     }
     crate::reasons::lemma_began(h, cfg, ls, j);
@@ -296,7 +297,7 @@ pub proof fn lemma_lift_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 #[verifier::spinoff_prover]
 proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
-        life_grounded(h, cfg.chains, l),
+        life_grounded(h, cfg, l),
         l.acts.len() > 0,
         l.acts[0] is Opened || l.acts[0] is Refused,
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
@@ -306,7 +307,7 @@ proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     hide(must_end);
     assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (must_end(h, cfg, l, l.acts.take(n))
         ==> only_closes(ps))) by {
-        assert(grounded(h, cfg.chains, l, n));
+        assert(grounded(h, cfg, l, n));
         if l.acts[n] is Sent && must_end(h, cfg, l, l.acts.take(n)) {
             lemma_sent_end(h, cfg, l, n);
         }

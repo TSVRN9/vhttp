@@ -15,6 +15,9 @@ use crate::wrote::*;
 use crate::master::*;
 use crate::outs::*;
 use crate::theorem::*;
+use crate::exact::*;
+use crate::numbers::*;
+use crate::recovered::chain_of;
 use quic::ack::{ack_contains, ack_range, spec_ack_smallest, SpecAck};
 use quic::api_spec::p4d::{acks_from, SpecKeyPhase};
 use quic::codes::KEY_UPDATE_ERROR;
@@ -615,7 +618,7 @@ pub proof fn lemma_early_acts(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life,
 /// A transmit unit: why the connection had refused a packet with KEY_UPDATE_ERROR, by the acts before the `m`th datagram, over a history `h`
 /// that goes on from the unit's.
 #[verifier::spinoff_prover]
-pub proof fn lemma_early_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: quic::route::ConnId, now: u64, new: SpecServer, l: Life, m: int)
+pub proof fn lemma_early_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: quic::route::ConnId, now: u64, new: SpecServer, l: Life, a: Seq<Act>, m: int)
     requires
         sent_ok(old, c, now, new),
         one_clock(h),
@@ -627,16 +630,16 @@ pub proof fn lemma_early_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: q
         crate::came::all_came(old.hist, cfg, l),
         early_told(old.hist, l.acts, old.slots[c].q),
         0 <= m <= new.hist.len() - old.hist.len(),
-        refused_in(old.slots[c].q.log, KEY_UPDATE_ERROR),
+        refused_in(new.slots[c].q.log, KEY_UPDATE_ERROR),
+        a == l.acts + chain_acts(old, c, now, new).take(m),
     ensures
-        ({
-            let a = l.acts + chain_acts(old, c, now, new).take(m);
-            update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a)
-        }),
+        update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a),
 {
     let n = old.hist.len() as int;
     let xs = chain_acts(old, c, now, new);
-    let a = l.acts + xs.take(m);
+    assert(refused_in(old.slots[c].q.log, KEY_UPDATE_ERROR)) by {
+        lemma_early_log(old, c, now, new);
+    }
     let (chain, paths) = lemma_chain_is(old, c, now, new);
     lemma_chain_early(old, c, now, new, chain, paths, l.acts, m);
     lemma_chain_log(new.hist, n, old.slots[c], now, paths, chain, new.hist.len() - n, m);
@@ -657,6 +660,283 @@ pub proof fn lemma_early_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: q
         reveal(early_told);
     }
     lemma_early_acts(old.hist, h, cfg, l, a, old.slots[c].q.log);
+}
+
+/// The same of two lives that differ in their acts alone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_early_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+    requires
+        l.tp == m.tp && l.odcid == m.odcid,
+    ensures
+        update_early(h, cfg, l, a) ==> update_early(h, cfg, m, a),
+        keys_crossed(h, cfg, l, a) ==> keys_crossed(h, cfg, m, a),
+{
+    hide(tls);
+    hide(quic::protect::rfc_unprotect);
+    hide(largest_opened);
+    lemma_tls_life(h, cfg, m, l, a);
+    assert forall|d: Seq<u8>, off: nat, k: PacketKind, g: nat, lg: Option<u64>| #[trigger] unprotected(h, cfg, l, a, d, off, k, g, lg) == unprotected(
+        h, cfg, m, a, d, off, k, g, lg) by {
+        assert(keys_of(h, cfg, l, a, k, g) == keys_of(h, cfg, m, a, k, g));
+    }
+    assert forall|at: int, off: nat, seen: nat, g: nat| authentic(h, cfg, l, a, at, off, seen, g) implies #[trigger] authentic(h, cfg, m, a, at, off, seen, g) by {}
+    assert forall|at: int, g: nat, pn: u64| came_under(h, cfg, l, a, at, g, pn) implies #[trigger] came_under(h, cfg, m, a, at, g, pn) by {
+        let (off, seen) = choose|off: nat, seen: nat| #[trigger] came_there(h, cfg, l, a, at, off, seen, g, pn);
+        assert(came_there(h, cfg, m, a, at, off, seen, g, pn));
+    }
+    lemma_early_same(h, cfg, l, m, a);
+}
+
+/// So the clauses, which are over those two alone.
+#[verifier::spinoff_prover]
+proof fn lemma_early_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+    requires
+        forall|at: int, off: nat, seen: nat, g: nat| authentic(h, cfg, l, a, at, off, seen, g) ==> #[trigger] authentic(h, cfg, m, a, at, off, seen, g),
+        forall|at: int, g: nat, pn: u64| came_under(h, cfg, l, a, at, g, pn) ==> #[trigger] came_under(h, cfg, m, a, at, g, pn),
+    ensures
+        update_early(h, cfg, l, a) ==> update_early(h, cfg, m, a),
+        keys_crossed(h, cfg, l, a) ==> keys_crossed(h, cfg, m, a),
+{
+    hide(came_under);
+    hide(authentic);
+    if update_early(h, cfg, l, a) {
+        let (at, g, pn) = choose|at: int, g: nat, pn: u64| #[trigger] came_under(h, cfg, l, a, at, g, pn) && g > 1 && !acked_before(a, (g - 1) as nat, at)
+            && exists|x: int, off: nat, seen: nat| #[trigger] authentic(h, cfg, l, a, x, off, seen, (g - 1) as nat);
+        let (x, off, seen) = choose|x: int, off: nat, seen: nat| #[trigger] authentic(h, cfg, l, a, x, off, seen, (g - 1) as nat);
+        assert(came_under(h, cfg, m, a, at, g, pn) && authentic(h, cfg, m, a, x, off, seen, (g - 1) as nat));
+    }
+    if keys_crossed(h, cfg, l, a) {
+        let (at, g, pn, x, f, n) = choose|at: int, g: nat, pn: u64, x: int, f: nat, n: u64| #[trigger] came_under(h, cfg, l, a, at, g, pn) && #[trigger]
+            came_under(h, cfg, l, a, x, f, n) && f < g && n > pn;
+        assert(came_under(h, cfg, m, a, at, g, pn) && came_under(h, cfg, m, a, x, f, n));
+    }
+}
+
+/// A step of a run that is a transmit: the life it served did `chain_acts`, and what was so before.
+#[verifier::spinoff_prover]
+proof fn lemma_early_ready(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, l: Life)
+    requires
+        u is Transmit,
+        unit_ok(old, u, new),
+        heard_ok(old, w),
+        world_ok(old, w),
+        slots_led(old, w),
+        old.cfg == cfg,
+        l == w.ls[w.who[u->Transmit_slot]],
+    ensures
+        sent_ok(old, u->Transmit_slot, u->Transmit_now, new),
+        slot_told(old.hist, cfg, l, old.slots[u->Transmit_slot].q),
+        life_told(old.hist, cfg, l),
+        ticks_ok(old.hist, l) && !over(l),
+        ticks_ok(old.hist, l) && !over(l),
+        early_told(old.hist, l.acts, old.slots[u->Transmit_slot].q),
+        w.who.contains_key(u->Transmit_slot),
+{
+    let c = u->Transmit_slot;
+    assert(w.who.contains_key(c)) by {
+        assert(old.slots.dom().contains(c));
+        assert(w.who.dom().contains(c));
+    }
+    reveal(heard_ok);
+    reveal(slots_led);
+}
+
+/// Unit `i` of a run, a transmit: why the connection it served had refused a packet with KEY_UPDATE_ERROR, by the first `k` acts of its life.
+#[verifier::spinoff_prover]
+pub proof fn lemma_early_sends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        0 <= i < units.len(),
+        units[i] is Transmit,
+        refused_in(run[i + 1].slots[units[i]->Transmit_slot].q.log, KEY_UPDATE_ERROR),
+        ({
+            let (r, r2, c) = (led_of(run, units, i), led_of(run, units, i + 1), units[i]->Transmit_slot);
+            r.0.ls[r.0.who[c]].acts.len() <= k <= r2.0.ls[r.0.who[c]].acts.len()
+        }),
+    ensures
+        ({
+            let l = led_of(run, units, i + 1).0.ls[led_of(run, units, i).0.who[units[i]->Transmit_slot]];
+            update_early(h, cfg, l, l.acts.take(k)) || keys_crossed(h, cfg, l, l.acts.take(k))
+        }),
+{
+    hide(server_ok_run);
+    let (u, w) = (units[i], led_of(run, units, i).0);
+    let c = u->Transmit_slot;
+    let (l, m) = (w.ls[w.who[c]], led_of(run, units, i + 1).0.ls[w.who[c]]);
+    lemma_early_run(h, cfg, run, units, i);
+    lemma_early_heard(h, cfg, run, units, i);
+    lemma_early_acting(h, cfg, run, units, i, l, m);
+    lemma_early_served(h, cfg, run[i], c, u->Transmit_now, run[i + 1], l, m.acts, k);
+    lemma_early_life(h, cfg, l, m, m.acts.take(k));
+}
+
+/// What the unit needs of the life.
+#[verifier::spinoff_prover]
+proof fn lemma_early_acting(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, l: Life, m: Life)
+    requires
+        0 <= i,
+        units[i] is Transmit,
+        unit_ok(run[i], units[i], run[i + 1]),
+        run[i].cfg == cfg,
+        ({
+            let (old, w, c) = (run[i], led_of(run, units, i).0, units[i]->Transmit_slot);
+            &&& world_ok(old, w) && heard_ok(old, w) && slots_led(old, w)
+            &&& l == w.ls[w.who[c]] && m == led_of(run, units, i + 1).0.ls[w.who[c]]
+        }),
+    ensures
+        ({
+            let (old, new, c, now) = (run[i], run[i + 1], units[i]->Transmit_slot, units[i]->Transmit_now);
+            &&& sent_ok(old, c, now, new)
+            &&& slot_told(old.hist, cfg, l, old.slots[c].q) && life_told(old.hist, cfg, l)
+            &&& ticks_ok(old.hist, l) && !over(l)
+            &&& early_told(old.hist, l.acts, old.slots[c].q)
+            &&& m.acts == l.acts + chain_acts(old, c, now, new) && m.tp == l.tp && m.odcid == l.odcid
+        }),
+{
+    let (old, u, new, w) = (run[i], units[i], run[i + 1], led_of(run, units, i).0);
+    lemma_early_ready(h, cfg, old, u, new, w, l);
+    lemma_early_acted(run, units, i, l, m, chain_acts(old, u->Transmit_slot, u->Transmit_now, new));
+}
+
+/// What the run says of the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_early_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        0 <= i < units.len(),
+    ensures
+        ({
+            let (old, new, w) = (run[i], run[i + 1], led_of(run, units, i).0);
+            &&& unit_ok(old, units[i], new) && world_ok(old, w)
+            &&& old.cfg == cfg && one_clock(h)
+            &&& old.hist.is_prefix_of(new.hist) && new.hist.is_prefix_of(h)
+        }),
+{
+    lemma_early_stepped(h, cfg, run, units, i);
+    lemma_early_open(h, cfg, run, units);
+    crate::taken::lemma_prefix(h, cfg, run, units, i + 1);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, i);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_early_stepped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        unit_ok(run[i], units[i], run[i + 1]),
+        world_ok(run[i], led_of(run, units, i).0),
+        run[i].hist.is_prefix_of(run[i + 1].hist),
+{
+    hide(server_ok_run);
+    hide(unit_ok);
+    hide(world_ok);
+    hide(grows);
+    hide(sends_new);
+    hide(drew_at);
+    lemma_led_step(h, cfg, run, units, i);
+}
+
+proof fn lemma_early_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        server_ok_run(h, cfg, run, units),
+    ensures
+        run_ok(h, cfg, run, units) && run.len() == units.len() + 1,
+{
+}
+
+/// And of the lives.
+#[verifier::spinoff_prover]
+proof fn lemma_early_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        heard_ok(run[i], led_of(run, units, i).0) && slots_led(run[i], led_of(run, units, i).0),
+{
+    hide(server_ok_run);
+    lemma_wrote_upto(h, cfg, run, units, i);
+    assert(heard_ok(run[i], led_of(run, units, i).0)) by {
+        reveal(led_at);
+    }
+    lemma_slots_upto(h, cfg, run, units, i);
+}
+
+/// The unit, the run out of sight.
+#[verifier::spinoff_prover]
+proof fn lemma_early_served(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: quic::route::ConnId, now: u64, new: SpecServer, l: Life, b: Seq<Act>, k: int)
+    requires
+        sent_ok(old, c, now, new),
+        one_clock(h),
+        old.hist.is_prefix_of(new.hist) && new.hist.is_prefix_of(h),
+        slot_told(old.hist, cfg, l, old.slots[c].q) && life_told(old.hist, cfg, l),
+        ticks_ok(old.hist, l) && !over(l),
+        early_told(old.hist, l.acts, old.slots[c].q),
+        refused_in(new.slots[c].q.log, KEY_UPDATE_ERROR),
+        b == l.acts + chain_acts(old, c, now, new),
+        l.acts.len() <= k <= b.len(),
+    ensures
+        update_early(h, cfg, l, b.take(k)) || keys_crossed(h, cfg, l, b.take(k)),
+{
+    let n = k - l.acts.len();
+    assert(b.take(k) == l.acts + chain_acts(old, c, now, new).take(n) && n <= new.hist.len() - old.hist.len()) by {
+        lemma_early_log(old, c, now, new);
+        lemma_take_more(l.acts, chain_acts(old, c, now, new), k);
+    }
+    lemma_early_unit(h, cfg, old, c, now, new, l, b.take(k), n);
+}
+
+proof fn lemma_take_more(a: Seq<Act>, xs: Seq<Act>, k: int)
+    requires
+        a.len() <= k <= a.len() + xs.len(),
+    ensures
+        (a + xs).take(k) == a + xs.take(k - a.len()),
+{
+    assert((a + xs).take(k) =~= a + xs.take(k - a.len()));
+}
+
+/// The life after the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_early_acted(run: Seq<SpecServer>, units: Seq<Unit>, i: int, l: Life, m: Life, xs: Seq<Act>)
+    requires
+        0 <= i,
+        units[i] is Transmit,
+        unit_ok(run[i], units[i], run[i + 1]),
+        world_ok(run[i], led_of(run, units, i).0),
+        ({
+            let (w, c) = (led_of(run, units, i).0, units[i]->Transmit_slot);
+            &&& w.who.contains_key(c)
+            &&& l == w.ls[w.who[c]] && m == led_of(run, units, i + 1).0.ls[w.who[c]]
+            &&& xs == chain_acts(run[i], c, units[i]->Transmit_now, run[i + 1])
+        }),
+    ensures
+        m.acts == l.acts + xs && m.tp == l.tp && m.odcid == l.odcid,
+{
+    hide(unit_ok);
+    let (old, u, new, w) = (run[i], units[i], run[i + 1], led_of(run, units, i).0);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    reveal(moved_next);
+    reveal(led_next);
+    assert(acts_next(old, u, new, w).ls == w.ls.update(w.who[units[i]->Transmit_slot], more(l, xs)));
+}
+
+/// A transmit takes no packet.
+#[verifier::spinoff_prover]
+proof fn lemma_early_log(old: SpecServer, c: quic::route::ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, c, now, new),
+    ensures
+        new.slots[c].q.log == old.slots[c].q.log,
+        chain_acts(old, c, now, new).len() == new.hist.len() - old.hist.len(),
+{
+    let (chain, paths) = lemma_chain_is(old, c, now, new);
+    let k = new.hist.len() - old.hist.len();
+    lemma_chain_log(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, k, k);
+    if chain[k + 1] != chain[k] {
+        lemma_transmit_went(chain[k], now, chain[k + 1], None, Seq::empty());
+    }
 }
 
 } // verus!

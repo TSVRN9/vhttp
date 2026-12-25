@@ -49,7 +49,7 @@ proof fn lemma_reason_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         !(q.h3s.conn.v_phase_spec() is Open),
         q.h3s.conn.v_close_spec() matches Some((app, x, _)) && !app && x == c,
         reason_known(q, c),
-        c != KEY_UPDATE_ERROR,
+        c == KEY_UPDATE_ERROR ==> !refused_in(q.log, c),
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
     ensures
         acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED,
@@ -92,7 +92,11 @@ pub open spec fn known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 
 proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
     requires
-        if app { app_known(h, cfg, l, a, c) } else { acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR },
+        if app {
+            app_known(h, cfg, l, a, c)
+        } else {
+            acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
+        },
     ensures
         known_so(h, cfg, l, a, k, close_frame_spec(app, c, why, k)),
 {
@@ -147,7 +151,7 @@ proof fn lemma_ground_why(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a
 #[verifier::spinoff_prover]
 proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int, x: int)
     requires
-        grounded(h, cfg.chains, l, i),
+        grounded(h, cfg, l, i),
         0 < i < l.acts.len(),
         l.acts[0] is Opened || l.acts[0] is Refused,
         ticks_rise(l.acts),
@@ -157,13 +161,15 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: i
         known_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]),
 {
     let (a, ps) = (l.acts.take(i), l.acts[i]->Sent_ps);
-    assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q)) by {
+    assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q)) by {
         reveal(grounded);
     }
-    let q = choose|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q);
+    let q = choose|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q);
     lemma_ground_why(h, cfg.chains, l.tp, a, ps, q, m, x);
     let (app, c, why) = q.h3s.conn.v_close_spec()->0;
-    if !app && c != KEY_UPDATE_ERROR {
+    if !app && c == KEY_UPDATE_ERROR && refused_in(q.log, c) {
+        reveal(early_so);
+    } else if !app {
         lemma_reason_judged(h, cfg, l, a, ps, q, c);
     }
     if app {
@@ -223,6 +229,7 @@ proof fn lemma_known_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
+        one_clock(h),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
@@ -233,7 +240,7 @@ pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     hide(server_ok_run);
     let l = ls[j];
     lemma_grounds_upto(h, cfg, run, units, units.len() as int);
-    assert(life_grounded(h, cfg.chains, l)) by {
+    assert(life_grounded(h, cfg, l)) by {
         reveal(lives_are);
     }
     lemma_began(h, cfg, ls, j);
@@ -243,7 +250,7 @@ pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies known_so(
         h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]) by {
         if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
-            assert(grounded(h, cfg.chains, l, i));
+            assert(grounded(h, cfg, l, i));
             lemma_close_reasoned(h, cfg, l, i, m, x);
         } else {
             reveal(known_so);
