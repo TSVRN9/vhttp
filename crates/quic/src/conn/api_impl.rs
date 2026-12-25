@@ -20,6 +20,11 @@ use crate::rfc_conn::{conn_tied, lemma_same_pns_tied, lemma_dgram_tied, lemma_la
 verus! {
 
 impl ConnApi for Connection {
+    /// Not yet: the caps are proved with the bytes that receiving and sending ask for (row mem-turn-peak).
+    open spec fn capped() -> bool {
+        false
+    }
+
     closed spec fn view(&self) -> SpecConn {
         self.view_spec()
     }

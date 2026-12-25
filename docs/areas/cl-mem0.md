@@ -19,7 +19,7 @@ Rows: mem-turn-peak, mem-ask-sites. Base: `phase-cl-memturn` 2548fe34d. The caps
 | `m_pump` | 297,620,608 (the kept datagram at 65,535 bytes) |
 | `m_timeout` | 96,903,040 |
 | `m_transmit` | 49,152 a datagram |
-| `TURN_MEM` | 785,512,571 = 749 MiB (`lemma_turn_mem`) |
+| `TURN_MEM` | 821,431,175 = 783 MiB (`lemma_turn_mem`) |
 
 It is above the plan's target of 256 MiB and within the 1 GiB it allows. 275 MiB are left for caps that turn out too low.
 Two terms make most of it: the datagram read twice, and three pumps, each charged as if all 336 events ended a head and its trailers.

@@ -91,34 +91,42 @@ pub open spec fn m_small() -> nat {
 /// The caps' values.
 pub proof fn lemma_m_values()
     ensures
-        m_h3s_pump() == 88_235_904,
+        m_h3s_pump() == 99_934_080,
         m_feed() == 7_553_024,
-        m_pump() == 297_620_608,
-        m_timeout() == 96_903_040,
+        m_pump() == 309_318_784,
+        m_timeout() == 108_601_216,
         m_transmit() == 49_152,
         m_respond(0x400) == 6_012_928,
 {
-    assert(m_h3s_pump() == 88_235_904) by (compute_only);
+    assert(m_h3s_pump() == 99_934_080) by (compute_only);
     assert(m_feed() == 7_553_024) by (compute_only);
-    assert(m_pump() == 297_620_608) by (compute_only);
-    assert(m_timeout() == 96_903_040) by (compute_only);
+    assert(m_pump() == 309_318_784) by (compute_only);
+    assert(m_timeout() == 108_601_216) by (compute_only);
     assert(m_transmit() == 49_152) by (compute_only);
     assert(m_respond(0x400) == 6_012_928) by (compute_only);
 }
 
-/// `m_receive` as a line: 5,633 for each byte, 135,798,656 apart from them.
+/// `m_receive` as a line: 5,633 for each byte, 147,496,832 apart from them.
 pub proof fn lemma_m_receive_line(d: nat)
     ensures
-        m_receive(d) == 135_798_656 + 5_633 * d,
+        m_receive(d) == 147_496_832 + 5_633 * d,
 {
     lemma_m_values();
 }
 
-/// `receive` is the dearest of the calls a datagram leads to.
-pub proof fn lemma_m_receive_most(d: nat)
+/// `m_accept` as a line: 5,637 for each byte, 148,058,768 apart from them.
+pub proof fn lemma_m_accept_line(d: nat)
     ensures
-        m_accept(d) <= m_receive(d),
-        m_reset() <= m_receive(d),
+        m_accept(d) == 148_058_768 + 5_637 * d,
+{
+    lemma_m_values();
+}
+
+/// `accept` is the dearest of the calls a datagram leads to: it makes the connection, then processes the datagram as `receive`.
+pub proof fn lemma_m_accept_most(d: nat)
+    ensures
+        m_receive(d) <= m_accept(d),
+        m_reset() <= m_accept(d),
 {
 }
 
