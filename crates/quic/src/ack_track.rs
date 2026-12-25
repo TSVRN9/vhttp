@@ -1383,6 +1383,7 @@ proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64, now: u64)
 }
 
 /// Adds `pn` to the ranges in place: extend a neighbour, bridge two, or insert a new one.
+#[verifier::spinoff_prover]
 fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
     requires
         insert_pre(old(v)@, pn, m),

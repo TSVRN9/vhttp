@@ -189,7 +189,7 @@ pub proof fn lemma_room_again_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 }
 
 /// Nor is a full record a reason to drop a number next to one opened, whatever waits for its ACK: it lengthens a run or joins two, and
-/// takes no room (row gate-acks-full).
+/// takes no room (docs/rca/ full-record-drop-refused).
 pub proof fn lemma_joining_number_drops_rejects(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64, q: u64)
     requires
         was_opened(a, k, q),

@@ -2339,6 +2339,20 @@ proof fn lemma_sat_open_load(w: SatOpen, p: SatOpenParts)
     assert(h3s_events_load(ev_pushed(zo.streams.events, zs.streams.events)) <= crate::crypto_count::plains_load(seq![w.pkt]));
 }
 
+/// The recovery's side of the datagram that opened stream 0: what was sent, and the rest of its state, are kept.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_dgram_kept(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::conn::conn_rec_kept(w.zo, w.zs),
+{
+    reveal(crate::api::recovery::burst_ok);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::ld_run::lemma_sat_ld();
+}
+
 /// The datagram that opened stream 0: counted on path 0 (RFC 9000 §8.1), the connection still open.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
@@ -2348,19 +2362,15 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
         plain_wf(w.pkt),
         conn_step_on_datagram(w.zo, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand()),
 {
-    reveal(crate::api::recovery::burst_ok);
     crate::conn::lemma_cids_inv_polled(w.zo);
     let (zo, zs) = (w.zo, w.zs);
-    crate::api::recovery::lemma_sat_rec_chain();
     assert(zo.paths.paths.ids()[0] == 0u64 && zs.paths.paths.ids()[0] == 0u64);
     assert forall|q: u64| #[trigger] zs.paths.paths.chals(q) == zo.paths.paths.chals(q) by {
         lemma_sat_only_path0(zo);
         lemma_sat_only_path0(zs);
     }
     crate::conn::lemma_chals_kept(zo.paths.paths, zs.paths.paths, sat_rand(), 0);
-    reveal(crate::conn::conn_rec_kept);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    assert(crate::conn::conn_rec_kept(w.zo, w.zs));
+    lemma_sat_dgram_kept(w, p);
     assert forall|q: u64| #[trigger] w.zo.v_has_path(q) && q != w.zo.hs.hs_path implies w.zs.paths.paths.state_spec(q)
         == w.zo.paths.paths.state_spec(q) by {
         crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(w.zo, q);
