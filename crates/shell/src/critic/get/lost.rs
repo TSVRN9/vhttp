@@ -209,22 +209,59 @@ proof fn lemma_quiet_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: 
     }
 }
 
+/// Nor what HTTP/3 had read of a request when it needed no more of it.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_h3_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
+proof fn lemma_quiet_heeded(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         quieted(a, b),
-        broken(h, cfg, l, a, true, c),
     ensures
-        broken(h, cfg, l, b, true, c),
+        heeded(h, a, id) == heeded(h, b, id),
+    decreases a.len(),
 {
+    if a.len() == b.len() {
+        lemma_quieted_whole(a, b);
+    } else {
+        lemma_quieted_step(a, b);
+        lemma_quiet_heeded(h, a.drop_last(), b, id);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_h3_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
+    requires
+        quieted(a, b),
+        app_ends(h, cfg, l, a, c),
+    ensures
+        app_ends(h, cfg, l, b, c),
+{
+    hide(rfc_h3_close);
     lemma_quiet_wire(h, cfg, l, a, b);
     lemma_quiet_counts(h, a, b);
     assert forall|id: u64| #[trigger] read_bytes(h, a, id) == read_bytes(h, b, id) by {
         assert(h3_read(a, id) == h3_read(b, id));
     }
-    assert(h3_seen(h, l, a).req =~= h3_seen(h, l, b).req);
-    assert(h3_seen(h, l, a).uni =~= h3_seen(h, l, b).uni);
-    assert(h3_seen(h, l, a) == h3_seen(h, l, b));
+    if critical_closed(h, a, c) {
+        assert(critical_closed(h, b, c));
+    } else {
+        assert(h3_seen(h, l, a).req =~= h3_seen(h, l, b).req);
+        assert(h3_seen(h, l, a).uni =~= h3_seen(h, l, b).uni);
+        assert(h3_seen(h, l, a) == h3_seen(h, l, b));
+        let id = choose|id: u64| h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c) && (id % 4 == 0
+            ==> request_ends(h, a, id));
+        assert(h3_read(a, id) == h3_read(b, id));
+        lemma_quiet_heeded(h, a, b, id);
+        lemma_quiet_request(h, a, b, id);
+        assert(rfc_h3_close(h3_seen(h, l, b), id, h3_read(b, id).1, c));
+    }
+}
+
+proof fn lemma_quiet_request(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
+    requires
+        heeded(h, a, id) == heeded(h, b, id),
+        frames_in(h, a) == frames_in(h, b),
+    ensures
+        request_ends(h, a, id) == request_ends(h, b, id),
+{
 }
 
 #[verifier::spinoff_prover]
@@ -297,8 +334,8 @@ proof fn lemma_quiet_must_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     if must_end(h, cfg, l, a) {
         lemma_quiet_must_end(h, cfg, l, a, b);
     } else {
-        let c = choose|c: u64| #[trigger] broken(h, cfg, l, a, true, c);
-        lemma_quiet_h3_broken(h, cfg, l, a, b, c);
+        let c = choose|c: u64| #[trigger] app_ends(h, cfg, l, a, c);
+        lemma_quiet_h3_ends(h, cfg, l, a, b, c);
     }
 }
 

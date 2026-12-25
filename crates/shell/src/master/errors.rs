@@ -12,6 +12,10 @@ use h3::conn::critical;
 #[cfg(verus_keep_ghost)]
 use h3::conn::ctrl_preamble;
 #[cfg(verus_keep_ghost)]
+use h3::conn::spec_requests::no_internal;
+#[cfg(verus_keep_ghost)]
+use h3::request::rfc_request_stream;
+#[cfg(verus_keep_ghost)]
 use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
@@ -241,19 +245,23 @@ pub open spec fn act_ends(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: int) -> b
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+//# If either control
+//# stream is closed at any point, this MUST be treated as a connection
+//# error of type H3_CLOSED_CRITICAL_STREAM.
+/// The client reset its control stream or a QPACK stream (RFC 9204 §4.2), or refuses ours, of which something was sent.
+pub open spec fn critical_closed(h: Seq<Ev>, a: Seq<Act>, c: u64) -> bool {
+    c == h3::codes::H3_CLOSED_CRITICAL_STREAM && {
+        ||| exists|id: u64| id % 4 == 2 && #[trigger] reset_by(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)))
+        ||| stopped_by(frames_in(h, a), 3) && !never_opened(frames_out(h, a), 3)
+    }
+}
+
 /// D: a violation that ends the connection, with the code it ends with; `app`: an HTTP/3 or QPACK error.
 pub open spec fn broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
     if app {
         ||| exists|id: u64| h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
-        //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
-        //# If either control
-        //# stream is closed at any point, this MUST be treated as a connection
-        //# error of type H3_CLOSED_CRITICAL_STREAM.
-        // the client reset its control stream or a QPACK stream (RFC 9204 §4.2), or refuses ours
-        ||| c == h3::codes::H3_CLOSED_CRITICAL_STREAM && {
-            ||| exists|id: u64| id % 4 == 2 && #[trigger] reset_by(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)))
-            ||| stopped_by(frames_in(h, a), 3) && !never_opened(frames_out(h, a), 3)
-        }
+        ||| critical_closed(h, a, c)
     } else {
         let (_, ev, stop) = tls(h, cfg, l, a);
         ||| exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Refused { code, .. } && code == c)
@@ -373,11 +381,23 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
         0 <= i < r < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt && a[r] is Opened
             && a[r]->Opened_p.kind is OneRtt && a[r]->Opened_gen < a[i]->Sent_gens[j] && 0 <= m < a[r]->Opened_p.frames.len() && (
         a[r]->Opened_p.frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[i]->Sent_ps[j].pn))
+    ||| app && app_may(h, cfg, l, a, c)
+}
+
+/// Such an error of HTTP/3's.
+pub open spec fn app_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+    //# The
+    //# sender MUST NOT close the control stream, and the receiver MUST NOT
+    //# request that the sender close the control stream.
+    // the client asks that of ours, which is open though nothing of it was sent yet: what is sent does not show it. Once something was,
+    // `broken` has it, and it must end the connection
+    ||| c == h3::codes::H3_CLOSED_CRITICAL_STREAM && stopped_by(frames_in(h, a), 3) && l.out.contains_key(3)
     //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
     //# Therefore, the transport parameters sent by both clients
     //# and servers MUST allow the peer to create at least three
     //# unidirectional streams.
-    ||| app && c == h3::codes::H3_GENERAL_PROTOCOL_ERROR && hs_complete(h, cfg, l, a) && {
+    ||| c == h3::codes::H3_GENERAL_PROTOCOL_ERROR && hs_complete(h, cfg, l, a) && {
         let ev = tls(h, cfg, l, a).1;
         max_streams(frames_in(h, a), false, their_tp(ev).initial_max_streams_uni) < 3
     }
@@ -389,7 +409,7 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# Endpoints initiate the graceful shutdown of an HTTP/3 connection by
     //# sending a GOAWAY frame.
     // the operator asked the server to stop, and the GOAWAY is written (if the client's credit let nothing more out, it waits)
-    ||| app && c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t)) && (!hs_complete(h, cfg, l, a)
+    ||| c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t)) && (!hs_complete(h, cfg, l, a)
         || l.out.contains_key(3) && l.out[3].len() > ctrl_preamble().len())
 }
 
@@ -630,9 +650,56 @@ pub open spec fn sent_since_ack(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> nat {
     pkts(h, a).filter(|x: Pkt| x.k == k && !(top_named(frames_in(h, a), k) matches Some(n) && n >= x.pn)).len()
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# STREAM frames received after sending a STOP_SENDING frame are still
+//# counted toward connection and stream flow control, even though these
+//# frames can be discarded upon receipt.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# When the server does
+//# not need to receive the remainder of the request, it MAY abort
+//# reading the request stream, send a complete response, and cleanly
+//# close the sending part of the stream.
+/// The server needs no more of request stream `id`: it answered, gave the stream up, or was asked to stop before anything of it was read
+/// (RFC 9114 §5.2).
+pub open spec fn unneeded(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    ||| was_replied(a, id)
+    ||| reset_by(frames_out(h, a), id) || stopped_by(frames_out(h, a), id)
+    ||| exists|n: int| 0 <= n <= a.len() && (last_tick(#[trigger] a.take(n)) matches Some(t) && stopped(h, t)) && h3_read(a.take(n), id).0 == 0
+}
+
+/// The bytes of request stream `id` that HTTP/3 had read, and whether to its end, when it needed no more of it.
+pub open spec fn heeded(h: Seq<Ev>, a: Seq<Act>, id: u64) -> (nat, bool)
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        (0, false)
+    } else {
+        match a.last() {
+            Act::Read { id: i, n, fin } if i == id && !unneeded(h, a.drop_last(), id) => (n, fin),
+            _ => heeded(h, a.drop_last(), id),
+        }
+    }
+}
+
+/// Those bytes hold a connection error, and no head of a request that HTTP/3 answers itself (a CONNECT, or a scheme that is not served): behind
+/// such a head it needs nothing.
+pub open spec fn request_ends(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    let r = heeded(h, a, id);
+    let s = rfc_request_stream(bytes_in(frames_in(h, a), id).take(r.0 as int), r.1);
+    s.1 is Some && s.1->0 is Connection && no_internal(s.0)
+}
+
+/// What the client sent HTTP/3 must end the connection, with `c`. Of what `broken` allows, an error in the bytes of a request stream only if it is
+/// in those that the server still needed.
+pub open spec fn app_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
+    ||| exists|id: u64| h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c) && (id % 4 == 0
+        ==> request_ends(h, a, id))
+    ||| critical_closed(h, a, c)
+}
+
 /// Something received must end the connection. (`broken` has also what the RFC says SHOULD end it: a code to end it with, and no more.)
 pub open spec fn must_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    must_end(h, cfg, l, a) || exists|c: u64| #[trigger] broken(h, cfg, l, a, true, c)
+    must_end(h, cfg, l, a) || exists|c: u64| #[trigger] app_ends(h, cfg, l, a, c)
 }
 
 pub open spec fn ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {

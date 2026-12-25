@@ -333,6 +333,8 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-142 a second lot of losses of one datagram could not show persistent congestion | the `Persist` arm: `lasts_anew`, by the packets the controller took (RFC 9002 §7.6.2, B.8) |
 | MM-143 an ACK frame that newly acknowledges nothing moved the loss timer, so a lawful probe timeout was refused | `loss_wait`: `waited`, frame by frame (RFC 9002 A.7), proved |
 | MM-144 a client that moved and left us no connection ID, or to a path too small, had our timers go by the new path | `Act::Path` with `path_ok` (RFC 9000 §9.5, §14.2) |
+| MM-145 bytes in error on a request stream that the server had answered had to end the connection | `app_ends`: `request_ends`, by the bytes read while the request was needed (RFC 9114 §4.1, RFC 9000 §3.5) |
+| MM-146 a STOP_SENDING for our control stream could not be answered with its code while nothing of the stream was sent | `app_may`: `l.out.contains_key(3)` (RFC 9114 §6.2.1) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |

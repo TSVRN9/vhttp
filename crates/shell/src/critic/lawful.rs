@@ -6,6 +6,13 @@ use vstd::prelude::*;
 
 use crate::master::*;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_refused::rfc_h3_close;
+#[cfg(verus_keep_ghost)]
+use h3::conn::spec_requests::no_internal;
+use h3::request::ReqError;
+#[cfg(verus_keep_ghost)]
+use h3::request::rfc_request_stream;
 use quic::ack::SpecAck;
 use quic::api::recovery::BURST;
 use quic::datagram::{SpecOutPacket, MAX_DATAGRAM};
@@ -293,6 +300,150 @@ pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
 {
     reveal(path_ok);
     lemma_path_must(h, cfg, l, a, to);
+}
+
+// =====================================================================================================================
+// Errors of HTTP/3
+// =====================================================================================================================
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# When the server does
+//# not need to receive the remainder of the request, it MAY abort
+//# reading the request stream, send a complete response, and cleanly
+//# close the sending part of the stream.
+/// MM-145 (fixed), which was too strict: the server answered the request on stream `id`, and then came bytes that break a rule of HTTP/3, say a
+/// SETTINGS frame. It need not look at them; it may, and close with their code.
+pub proof fn lemma_junk_after_reply_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, fin: bool, c: u64)
+    requires
+        a.len() > 0 && a.last() == (Act::Read { id, n, fin }),
+        id % 4 == 0 && n > 0 && was_replied(a.drop_last(), id),
+        rfc_h3_close(h3_seen(h, l, a), id, fin, c),
+        !request_ends(h, a.drop_last(), id),
+        forall|y: u64, d: u64| y != id ==> !#[trigger] rfc_h3_close(h3_seen(h, l, a), y, h3_read(a, y).1, d),
+        !must_end(h, cfg, l, a) && forall|d: u64| !#[trigger] critical_closed(h, a, d),
+    ensures
+        !must_close(h, cfg, l, a),
+        broken(h, cfg, l, a, true, c),
+{
+    lemma_heeded_after(h, a, id);
+    lemma_one_in_error(h, cfg, l, a, id);
+    lemma_may_name(h, cfg, l, a, id, c);
+}
+
+/// What came once the request was not needed changes nothing of it.
+proof fn lemma_heeded_after(h: Seq<Ev>, a: Seq<Act>, id: u64)
+    requires
+        a.len() > 0 && a.last() is Read && a.last()->Read_id == id,
+        was_replied(a.drop_last(), id),
+    ensures
+        request_ends(h, a, id) == request_ends(h, a.drop_last(), id),
+        h3_read(a, id) == (a.last()->Read_n, a.last()->Read_fin),
+{
+    assert(unneeded(h, a.drop_last(), id));
+    assert(frames_in(h, a) =~= frames_in(h, a.drop_last()));
+}
+
+proof fn lemma_one_in_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        id % 4 == 0 && !request_ends(h, a, id),
+        forall|y: u64, d: u64| y != id ==> !#[trigger] rfc_h3_close(h3_seen(h, l, a), y, h3_read(a, y).1, d),
+        !must_end(h, cfg, l, a) && forall|d: u64| !#[trigger] critical_closed(h, a, d),
+    ensures
+        !must_close(h, cfg, l, a),
+{
+    assert forall|d: u64| !#[trigger] app_ends(h, cfg, l, a, d) by {
+        assert(!critical_closed(h, a, d));
+    }
+}
+
+proof fn lemma_may_name(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, c: u64)
+    requires
+        h3_read(a, id).0 > 0 && rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c),
+    ensures
+        broken(h, cfg, l, a, true, c),
+{
+}
+
+/// The breach: the bytes in error came while the server still needed the request. The connection ends, and with no other code.
+pub proof fn lemma_junk_before_reply_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, fin: bool, c: u64, d: u64)
+    requires
+        a.len() > 0 && a.last() == (Act::Read { id, n, fin }),
+        id % 4 == 0 && n > 0 && !unneeded(h, a.drop_last(), id),
+        rfc_request_stream(read_bytes(h, a, id), fin).1 == Some(ReqError::Connection(c)),
+        no_internal(rfc_request_stream(read_bytes(h, a, id), fin).0),
+        !closed_by_them(h, a) && !broken(h, cfg, l, a, true, d),
+    ensures
+        must_close(h, cfg, l, a),
+        !reason_ok(h, cfg, l, a, true, d),
+{
+    lemma_junk_heeded(h, l, a, id, c);
+    lemma_app_must(h, cfg, l, a, id, c);
+    lemma_no_reason(h, cfg, l, a, d);
+}
+
+proof fn lemma_junk_heeded(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64, c: u64)
+    requires
+        a.len() > 0 && a.last() is Read && a.last()->Read_id == id && id % 4 == 0 && !unneeded(h, a.drop_last(), id),
+        rfc_request_stream(read_bytes(h, a, id), a.last()->Read_fin).1 == Some(ReqError::Connection(c)),
+        no_internal(rfc_request_stream(read_bytes(h, a, id), a.last()->Read_fin).0),
+    ensures
+        request_ends(h, a, id),
+        h3_read(a, id) == (a.last()->Read_n, a.last()->Read_fin),
+        rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c),
+{
+    assert(heeded(h, a, id) == h3_read(a, id));
+    assert(read_ids(a).contains(id));
+    assert(h3_seen(h, l, a).req[id] == read_bytes(h, a, id));
+}
+
+proof fn lemma_app_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, c: u64)
+    requires
+        request_ends(h, a, id) && h3_read(a, id).0 > 0 && rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c),
+    ensures
+        must_close(h, cfg, l, a),
+{
+    assert(app_ends(h, cfg, l, a, c));
+}
+
+proof fn lemma_no_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: u64)
+    requires
+        must_close(h, cfg, l, a) && !closed_by_them(h, a) && !broken(h, cfg, l, a, true, d),
+    ensures
+        !reason_ok(h, cfg, l, a, true, d),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+//# If either control
+//# stream is closed at any point, this MUST be treated as a connection
+//# error of type H3_CLOSED_CRITICAL_STREAM.
+/// MM-146 (fixed), which was too strict: the client's STOP_SENDING for our control stream came when SETTINGS was written there and nothing of it
+/// was sent.
+pub proof fn lemma_refused_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        stopped_by(frames_in(h, a), 3) && l.out.contains_key(3),
+        closed_by_us(h, a) is None && !must_close(h, cfg, l, a),
+    ensures
+        reason_ok(h, cfg, l, a, true, h3::codes::H3_CLOSED_CRITICAL_STREAM),
+{
+    lemma_unsent_may(h, cfg, l, a);
+}
+
+proof fn lemma_unsent_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    ensures
+        may_close(h, cfg, l, a, true, h3::codes::H3_CLOSED_CRITICAL_STREAM) == (stopped_by(frames_in(h, a), 3) && l.out.contains_key(3)),
+{
+    assert(app_may(h, cfg, l, a, h3::codes::H3_CLOSED_CRITICAL_STREAM) == (stopped_by(frames_in(h, a), 3) && l.out.contains_key(3)));
+}
+
+/// The breach: that code for a control stream that was never opened, which is not HTTP/3's error (RFC 9000 §19.5).
+pub proof fn lemma_refused_unopened_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !l.out.contains_key(3) && !broken(h, cfg, l, a, true, h3::codes::H3_CLOSED_CRITICAL_STREAM),
+    ensures
+        !reason_ok(h, cfg, l, a, true, h3::codes::H3_CLOSED_CRITICAL_STREAM),
+{
+    lemma_unsent_may(h, cfg, l, a);
 }
 
 } // verus!
