@@ -10,10 +10,11 @@ window". This server limits; it has no pacer. RCA: docs/rca/2026-12-22-burst-nev
 - A new allowance opens, `burst_sent` to 0, in exactly these steps:
   - `on_datagram` recorded a packet: it authenticated, passed the gate, was no duplicate, and its frames were processed.
     `rx_burst_step` states it both ways: 0 if a packet number was recorded, else unchanged.
-  - `on_timeout` left the connection Open and a timer was due at the call's time (`burst_timed`): 0, else unchanged. The
-    ACK delay is not one of these timers; `poll_transmit` serves it.
+  - `on_timeout` left the connection Open and declared a loss or a PTO (`burst_timed`, `ld_out::ran_out`): 0, else unchanged.
+    A loss time gone stale is only armed again and opens nothing (docs/rca/2026-12-25-burst-for-nothing-lost.md).
   - a key discard (§6.4, `rec_step_discard`), which removes records from flight without an ACK. A server discards in the
-    call that processed the packet confirming it, or on completing the handshake.
+    call that processed the packet confirming it, or on completing the handshake, which may be a call that brought no
+    packet: TLS read the last of bytes that waited (row mm-burst-pump).
 - A datagram that was dropped, a duplicate or forged packet, and an early `on_timeout` open nothing. Anyone can send the
   first three, and the shell chooses when to make the fourth.
 
@@ -45,7 +46,7 @@ packet, and with something in flight an event is to come. The states that could 
 | key discard | opens a new allowance |
 | record evicted for a probe (`free_room_b`) | the table is full (more than one record), so another stays in flight |
 | an ACK of the last record | its packet is recorded in the same call; if a later frame fails, the connection closes |
-| loss declared (`on_timeout`) | the due timer opens the allowance first |
+| loss declared (`on_timeout`) | the call that declares a loss opens an allowance; a stale loss time takes no record from flight |
 | path added, path validated, active path changed | the stores and `burst_sent` are per connection and unchanged |
 | amplification limit | the first exception |
 

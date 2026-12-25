@@ -682,6 +682,21 @@ pub proof fn lemma_tls_act(r: Run, n: nat)
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
 {
+    lemma_tls_given(r, n);
+    assert(upto(r, n).last() == act(r, n - 1));
+    lemma_let_act(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int));
+}
+
+/// What TLS is given is the bytes that came next, and its level is not over.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_given(r: Run, n: nat)
+    requires
+        n == 1 || n == 5,
+        good_run(r),
+    ensures
+        act(r, n as int) matches Act::Tls { level, data, rand } && tls_ok(hist(r), upto(r, n), level, data, rand) && !level_over(
+            hist(r), r.cfg, life(r), upto(r, n), level),
+{
     lemma_fed(r, n);
     lemma_event(r);
     lemma_turns(r);
@@ -689,8 +704,6 @@ pub proof fn lemma_tls_act(r: Run, n: nat)
     lemma_tls(r, n);
     assert(r.ch =~= r.ch.subrange(0, r.ch.len() as int));
     assert(r.fin =~= r.fin.subrange(0, r.fin.len() as int));
-    assert(upto(r, n).last() == act(r, n - 1));
-    lemma_let_act(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int));
 }
 
 /// The rest of `act_ok` for what TLS is given and a request answered.

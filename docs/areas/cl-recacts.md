@@ -42,7 +42,7 @@ Open: lives of several paths; what the step that closed a connection did to its 
 
 ## For R10 and R11
 
-- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; that none came for the two before is row `mm-persist-anew`.
+- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; that none came for the two before is `home_lasting.rs` (cl-actok).
 - `Counted` arm: `to_count` and `grows_met`, as the clause asks.
 - `Pto` arm: `pto_due` and `probes_let`, as the clause asks.
 - `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok`.
@@ -64,7 +64,7 @@ and in the midst of a poll one before which all that is acknowledged left (`met`
 ## What does not agree
 
 No row is left with a history that shows a clause too strict (docs/areas/cl-stmt.md put right `mm-evict-probes`, `mm-active-path`, `mm-loss-frames`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
-`mm-dropped-act`, `mm-rec-paths` and `mm-loss-sat` say what is missing.
+`mm-dropped-act`, `mm-rec-paths`, `mm-burst-pump` and `mm-persist-all` say what is missing.
 
 ## Handed over
 
