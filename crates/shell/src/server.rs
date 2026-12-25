@@ -3344,6 +3344,79 @@ proof fn lemma_rest_quiet(
     lemma_others_sent(vt, v3, vm, v4, touched, now);
 }
 
+/// The end of `work_rest`, of its views alone: `v3` before the timer's second turn (`again`), `vm` after it, `v4` after the transmit.
+#[verifier::spinoff_prover]
+proof fn lemma_rest_end(
+    vt: SpecServer,
+    v3: SpecServer,
+    vm: SpecServer,
+    v4: SpecServer,
+    now: u64,
+    q0: Seq<u8>,
+    tn: Turn,
+    touched: Option<ConnId>,
+    served: Option<ConnId>,
+    due: bool,
+    again: bool,
+    din: nat,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    runm: Seq<SpecServer>,
+    unitsm: Seq<Unit>,
+    run4: Seq<SpecServer>,
+    units4: Seq<Unit>,
+)
+    requires
+        touched matches Some(c) ==> v3.slots.contains_key(c),
+        unit_tied(vt, now, q0, tn, touched, v3),
+        unit_hist(vt.hist, v3.hist, din),
+        timer_kept(vt, now, touched, v3),
+        told_kept(v3, vm) && told_kept(vm, v4),
+        ran(run, units, runm, unitsm, None) && ran(runm, unitsm, run4, units4, None),
+        ring_kept(v3.backlog, vm.backlog) && ring_grew(vm.backlog, v4.backlog),
+        vm.hist == v3.hist,
+        again ==> due && served is Some && touched == served && units_frame(v3, vm, touched),
+        !again ==> vm == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
+        again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now),
+        v4.hist.len() >= vm.hist.len(),
+        v4.hist.take(vm.hist.len() as int) == vm.hist,
+        all_sent(v4.hist, vm.hist.len() as int, v4.hist.len() as int),
+        match touched {
+            Some(c) => sent_polled(vm, c, now, v4) && sent_later(vm, c, now, v4),
+            None => v4 == vm,
+        },
+        sent_quiet(vm, touched, now, v4),
+        slots_sound(v4),
+    ensures
+        told_kept(v3, v4),
+        ran(run, units, run4, units4, None),
+        ring_kept(v3.backlog, v4.backlog),
+        none_new(v3, v4),
+        work_tied(vt, v4, now, q0, tn, due),
+        half_hist(vt.hist, v4.hist, din),
+        v3.hist.len() >= vt.hist.len(),
+        sent_bytes(v4.hist.subrange(vt.hist.len() as int, v4.hist.len() as int)) >= sent_bytes(
+            v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int),
+        ),
+        now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(v4, c, now))),
+        others_kept(vt, touched, v4),
+        grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS,
+        grown(v3.hist, v4.hist) <= turn_sends(vt.hist, v4.hist),
+{
+    if let Some(c) = touched {
+        lemma_sent_polled(vm, c, now, v4);
+    }
+    assert(none_new(vm, v4) && none_new(v3, v4));
+    lemma_steps_kept(v3, vm, v4, run, units, runm, unitsm, run4, units4);
+    assert(left_kept(v3, v4)) by {
+        reveal(told_kept);
+    }
+    lemma_work_tied(vt, v3, vm, v4, now, q0, tn, touched, due, again);
+    lemma_half_hist(vt.hist, v3.hist, v4.hist, din);
+    lemma_rest_quiet(vt, v3, vm, v4, now, touched, served, again);
+    lemma_sends_among(vt.hist, v3.hist, v4.hist);
+}
+
 /// The work after its unit (from `vt`, with labels `tn`): its connection's timer once more if the first half served it and it is
 /// due again, then the transmit.
 #[verifier::spinoff_prover]
@@ -3429,18 +3502,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     let ghost v4 = u.view();
     proof {
         u.lemma_wf();
-        if let Some(c) = touched {
-            lemma_sent_polled(vm, c, now, v4);
-        }
-        assert(none_new(vm, v4) && none_new(v3, v4));
-        lemma_steps_kept(v3, vm, v4, run@, units@, runm, unitsm, run4, units4);
-        assert(left_kept(v3, v4)) by {
-            reveal(told_kept);
-        }
-        lemma_work_tied(vt, v3, vm, v4, now, q0, tn, touched, timer_due(v2, now), again);
-        lemma_half_hist(vt.hist, v3.hist, v4.hist, din);
-        lemma_rest_quiet(vt, v3, vm, v4, now, touched, served, again);
-        lemma_sends_among(vt.hist, v3.hist, v4.hist);
+        lemma_rest_end(vt, v3, vm, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm, unitsm, run4, units4);
         lemma_work_cost(timer_due(v2, now), again, vt.size, v3.size, vm.size, din, out, sent_since(vt, v4));
     }
     (Ghost(run4), Ghost(units4), Ghost(grown(v3.hist, v4.hist)))
