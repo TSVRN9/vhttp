@@ -22,7 +22,7 @@ verus! {
 pub open spec fn well_alive(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& a.len() > 0 && live_act(a.last()) && !times_up(h, cfg, l, a)
     &&& closed_by_us(h, a) is None && last_close(frames_in(h, a)) is None
-    &&& !token_came(h, a, at) && !told_retire(h, a) && !asked_path(h, a)
+    &&& !token_came(h, a, at) && !told_retire(a) && !asked_path(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& !unproved(a) && !moved_about(h, l)
 }
@@ -91,6 +91,29 @@ proof fn lemma_count_len(xs: Seq<Pkt>, k: PacketKind)
     }
 }
 
+/// Its client was where it was, and had shown that it is there.
+#[verifier::spinoff_prover]
+proof fn lemma_hasty_place(r: Run)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        !unproved(upto(r, 14)),
+        !moved_about(hist(r), hasty(r)),
+{
+    let (h, l, a) = (hist(r), hasty(r), upto(r, 14));
+    lemma_event(r);
+    assert(!unproved(a)) by {
+        assert(a[4] == act(r, 4) && a[8] == act(r, 8));
+        assert(a[4] is Opened && a[8] is Opened);
+    }
+    assert(!moved_about(h, l)) by {
+        assert forall|m: int| 0 <= m < h.len() && #[trigger] h[m] is Recv implies ev_peer(h[m]) == r.from by {
+            assert(h[m] == event(r, m));
+        }
+    }
+}
+
 /// Such a server is refused: `lemma_dropped_alive_rejects` is about a history there is.
 #[verifier::spinoff_prover]
 pub proof fn lemma_hasty_rejects(r: Run)
@@ -114,15 +137,7 @@ pub proof fn lemma_hasty_rejects(r: Run)
     lemma_when(r, 14);
     lemma_hasty_time(r);
     lemma_hasty_frames(r);
-    assert(!unproved(a)) by {
-        assert(a[4] == act(r, 4) && a[8] == act(r, 8));
-        assert(a[4] is Opened && a[8] is Opened);
-    }
-    assert(!moved_about(h, l)) by {
-        assert forall|m: int| 0 <= m < h.len() && #[trigger] h[m] is Recv implies ev_peer(h[m]) == r.from by {
-            assert(h[m] == event(r, m));
-        }
-    }
+    lemma_hasty_place(r);
     let ls = Seq::<Life>::empty().push(l);
     assert(ls[0] == l && l.acts.drop_last() =~= a);
     lemma_dropped_alive_rejects(h, r.cfg, ls, 0, at);
@@ -160,7 +175,7 @@ proof fn lemma_hasty_frames(r: Run)
         ({
             let (h, a, at) = (hist(r), upto(r, 14), hist(r).len() as int);
             &&& closed_by_us(h, a) is None && last_close(frames_in(h, a)) is None
-            &&& !token_came(h, a, at) && !told_retire(h, a) && !asked_path(h, a)
+            &&& !token_came(h, a, at) && !told_retire(a) && !asked_path(h, a)
             &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
         }),
 {
@@ -182,11 +197,53 @@ proof fn lemma_hasty_logs(r: Run)
     ensures
         ({
             let (h, a, at) = (hist(r), upto(r, 14), hist(r).len() as int);
-            !token_came(h, a, at) && !told_retire(h, a) && !asked_path(h, a)
+            !token_came(h, a, at) && !told_retire(a) && !asked_path(h, a)
         }),
 {
     lemma_got(r, 14);
     lemma_sent(r, 14);
+    let (h, a) = (hist(r), upto(r, 14));
+    if told_retire(a) {
+        let n = choose|n: int| #[trigger] retires_at(a, n);
+        lemma_retire_frame(h, a, n);
+    }
+}
+
+/// What a packet opened said is among the frames received.
+proof fn lemma_retire_frame(h: Seq<Ev>, a: Seq<Act>, n: int)
+    requires
+        retires_at(a, n),
+    ensures
+        exists|i: int| 0 <= i < frames_in(h, a).len() && (#[trigger] frames_in(h, a)[i]).f is NewConnectionId,
+    decreases a.len(),
+{
+    let (f0, f1) = (frames_in(h, a.drop_last()), frames_in(h, a));
+    if n == a.len() - 1 {
+        let p = a[n]->Opened_p;
+        let i = choose|i: int| 0 <= i < p.frames.len() && ((#[trigger] p.frames[i]) matches SpecFrame::NewConnectionId { retire_prior_to, .. } && retire_prior_to > 0);
+        assert(f1[f0.len() as int + i].f == p.frames[i]);
+    } else {
+        assert(a.drop_last()[n] == a[n]);
+        lemma_retire_frame(h, a.drop_last(), n);
+        let i = choose|i: int| 0 <= i < f0.len() && (#[trigger] f0[i]).f is NewConnectionId;
+        assert(f1[i] == f0[i]);
+    }
+}
+
+/// A server that goes on opening packets after the client had it retire connection IDs has not lost the last of them: that is no excuse any more
+/// (docs/areas/cl-received.md, e4-end-wide).
+pub proof fn lemma_retired_long_ago_rejects(a: Seq<Act>, m: int)
+    requires
+        0 <= m < a.len() && a[m] is Opened,
+        !retires_at(a, m),
+        forall|k: int| m < k < a.len() ==> !((#[trigger] a[k]) is Opened),
+    ensures
+        !told_retire(a),
+{
+    assert forall|n: int| #[trigger] retires_at(a, n) implies exists|k: int| n < k < a.len() && (#[trigger] a[k]) is Opened by {
+        assert(a[n] is Opened);
+        assert(a[m] is Opened);
+    }
 }
 
 /// Of a connection to one address the server may not say less than the whole idle timeout, three probe timeouts with their backoff at least:

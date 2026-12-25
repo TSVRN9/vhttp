@@ -93,6 +93,40 @@ proof fn lemma_frame_came(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, n: int, i: in
     }
 }
 
+/// The last packet that the connection took is the last act that opened one.
+proof fn lemma_last_took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int)
+    requires
+        took(h, a, rx),
+        rx.len() > 0,
+    ensures
+        0 <= n < a.len(),
+        a[n] matches Act::Opened { p, .. } && p == rx.last().p,
+        forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(rx.map_values(|x: RxPkt| x.p).len() == rx.len());
+        assert(raw(h, a) =~= Seq::<quictls::glue::TlsCall>::empty());
+        assert(false);
+        0
+    } else {
+        lemma_took_last(h, a, rx);
+        if a.last() is Opened {
+            a.len() - 1
+        } else {
+            let q = a.drop_last();
+            let n = lemma_last_took(h, q, rx);
+            assert(q[n] == a[n]);
+            assert forall|m: int| n < m < a.len() implies !((#[trigger] a[m]) is Opened) by {
+                if m < q.len() {
+                    assert(q[m] == a[m]);
+                }
+            }
+            n
+        }
+    }
+}
+
 proof fn lemma_close_there(fs: Seq<Fr>, m: int)
     requires
         0 <= m < fs.len(),
@@ -254,10 +288,11 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         assert(frames_in(h, a)[m].f is NewConnectionId);
         assert(token_came(h, a, at));
     } else if retire_end(c) {
-        let n = choose|n: int| 0 <= n < rx.len() && pkt_retires(#[trigger] rx[n]);
-        let i = choose|i: int| 0 <= i < rx[n].p.frames.len() && quic::conn::retires(#[trigger] rx[n].p.frames[i]);
-        let m = lemma_frame_came(h, a, rx, n, i);
-        assert(told_retire(h, a));
+        let n = lemma_last_took(h, a, rx);
+        let i = choose|i: int| 0 <= i < rx.last().p.frames.len() && quic::conn::retires(#[trigger] rx.last().p.frames[i]);
+        assert(a[n]->Opened_p.frames[i] is NewConnectionId);
+        assert(retires_at(a, n));
+        assert(told_retire(a));
     } else {
         lemma_unfold_v_out_log(c);
         lemma_spent_acts(h, a, c.out_log);

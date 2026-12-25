@@ -52,9 +52,9 @@ pub open spec fn peer_end(c: SpecConn) -> bool {
     exists|n: int| 0 <= n < c.rx_log.len() && pkt_closes(#[trigger] c.rx_log[n])
 }
 
-/// It took a packet that has us retire connection IDs of the client's.
+/// The last packet it took has us retire connection IDs of the client's.
 pub open spec fn retire_end(c: SpecConn) -> bool {
-    exists|n: int| 0 <= n < c.rx_log.len() && pkt_retires(#[trigger] c.rx_log[n])
+    c.rx_log.len() > 0 && pkt_retires(c.rx_log.last())
 }
 
 /// Event `e` is a datagram that ends in `x`.

@@ -53,12 +53,17 @@ pub open spec fn token_came(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
         } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
 }
 
-/// The client told us to retire connection IDs it had given: it may have left us none to send with (RFC 9000 §5.1.2).
-pub open spec fn told_retire(h: Seq<Ev>, a: Seq<Act>) -> bool {
-    exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId {
+/// Act `n` opened a packet that has us retire connection IDs the client had given.
+pub open spec fn retires_at(a: Seq<Act>, n: int) -> bool {
+    0 <= n < a.len() && (a[n] matches Act::Opened { p, .. } && exists|i: int| 0 <= i < p.frames.len() && ((#[trigger] p.frames[i]) matches SpecFrame::NewConnectionId {
         retire_prior_to,
         ..
-    } && retire_prior_to > 0)
+    } && retire_prior_to > 0))
+}
+
+/// The last packet opened told us to retire connection IDs the client had given: it may have left us none to send with (RFC 9000 §5.1.2).
+pub open spec fn told_retire(a: Seq<Act>) -> bool {
+    exists|n: int| #[trigger] retires_at(a, n) && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened)
 }
 
 /// We asked whether the client is at an address: the path in use may have failed that (RFC 9000 §8.2.4, §9.3.2).
@@ -90,7 +95,7 @@ pub open spec fn end_told(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     ||| closed_by_us(h, a) is Some
     ||| last_close(frames_in(h, a)) is Some
     ||| token_came(h, a, at)
-    ||| told_retire(h, a)
+    ||| told_retire(a)
     // the numbers of a space, or what its key may seal, are used up
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
     ||| asked_path(h, a)

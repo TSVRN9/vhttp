@@ -123,6 +123,27 @@ pub proof fn lemma_moved(h: Seq<Ev>, l: Life, m: Life)
     assert(h[i] is Recv && h[n] is Recv);
 }
 
+proof fn lemma_retire_blind(a: Seq<Act>, b: Seq<Act>)
+    requires
+        strip(a) == strip(b),
+        told_retire(a),
+    ensures
+        told_retire(b),
+{
+    let n = choose|n: int| #[trigger] retires_at(a, n) && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened);
+    let k = lemma_place(b, a, n);
+    assert(blank(b[k]) == blank(a[n]));
+    assert(b[k]->Opened_p == a[n]->Opened_p);
+    assert(retires_at(b, k));
+    assert forall|m: int| k < m < b.len() implies !((#[trigger] b[m]) is Opened) by {
+        if b[m] is Opened {
+            let j = lemma_place(a, b, m);
+            lemma_place_order(a, b, k, m, n, j);
+            assert(a[j] is Opened);
+        }
+    }
+}
+
 /// What the acts say of the end is blind to loss recovery's acts.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
@@ -138,6 +159,9 @@ pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     lemma_blind_closed(h, a);
     lemma_blind_closed(h, b);
     reveal(end_told);
+    if told_retire(a) {
+        lemma_retire_blind(a, b);
+    }
 }
 
 /// Why a connection was over, of two lives that are one.
