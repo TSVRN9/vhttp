@@ -506,7 +506,7 @@ pub proof fn lemma_step_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 
 /// Life `j` over a unit: the acts there were, and the responses written.
 #[verifier::spinoff_prover]
-proof fn lemma_life_on(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int)
+pub proof fn lemma_life_on(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int)
     requires
         step_known(old, u, new, w, g),
         0 <= j < w.ls.len(),

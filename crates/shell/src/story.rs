@@ -56,6 +56,8 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
     && crate::used::queued_told(cfg, y.run, y.units)
     // and of the answers: no request that was here was left without its response, unless its stream was reset or output waits
     && crate::no_reply_lost::replies_told(cfg, y.run, y.units)
+    // the same of the lives, in the words of `asleep_ok`: at the wait `h[at]`, by the acts `until_tick(ls[j], at)`
+    && crate::waited_lives::lives_rest(h, cfg, y.run, y.units, y.ls)
 }
 
 /// `z` is `y` and what came after it: no step is another, and each life is the one it was, with more acts (`grows`), also of the whole ones.
@@ -306,6 +308,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     crate::used::lemma_used_told(v.hist, v.cfg, run, units);
     crate::used::lemma_queued_told(v.hist, v.cfg, run, units);
     crate::no_reply_lost::lemma_replies_told(v.hist, v.cfg, run, units);
+    crate::waited_lives::lemma_lives_rest(v.hist, v.cfg, run, units, r.0.ls);
 }
 
 } // verus!

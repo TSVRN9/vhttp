@@ -154,7 +154,7 @@ proof fn lemma_replies_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_replies_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_replies_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),

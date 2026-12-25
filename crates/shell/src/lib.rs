@@ -186,6 +186,9 @@ pub mod used;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod no_reply_lost;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod waited_lives;
 pub mod owed;
 pub mod sourced;
 pub mod spoken;

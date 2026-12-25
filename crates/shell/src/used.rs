@@ -102,6 +102,33 @@ pub open spec fn none_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     &&& forall|id: u64| !#[trigger] owes(h, cfg, l, a, until, Duty::Fin(id))
 }
 
+/// Of the CRYPTO streams, and of the streams the client sends on, nothing that came in order by the acts `a` is left: it says this of the
+/// history and the acts alone, whichever life has them.
+#[verifier::opaque]
+pub open spec fn all_taken(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    let g = frames_in(h, a);
+    &&& forall|lv: Level| #[trigger] tls_fed(a, lv) >= in_order_of(crypto_chunks(g, kind_at(lv))).len()
+    &&& forall|id: u64| id % 2 == 0 && !(#[trigger] h3_read(a, id)).1 ==> reset_by(g, id) || h3_read(a, id).0 >= bytes_in(g, id).len() && !ended_at(
+        g, id, h3_read(a, id).0)
+}
+
+/// So no life with these acts owes any of the three duties.
+#[verifier::spinoff_prover]
+pub proof fn lemma_taken_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        all_taken(h, a),
+    ensures
+        none_unused(h, cfg, l, a, until),
+{
+    reveal(all_taken);
+    reveal(none_unused);
+    assert forall|lv: Level, n: nat| !#[trigger] owes(h, cfg, l, a, until, Duty::Tls(lv, n)) by {
+        assert(tls_fed(a, lv) >= 0);
+    }
+    assert forall|id: u64, n: nat| !(#[trigger] owes(h, cfg, l, a, until, Duty::Read(id, n)) && !h3_read(a, id).1) by {}
+    assert forall|id: u64| !#[trigger] owes(h, cfg, l, a, until, Duty::Fin(id)) by {}
+}
+
 /// The bytes there in order are as many as the contiguous ones.
 proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
     ensures
@@ -109,12 +136,12 @@ proof fn lemma_order_len(ins: Seq<(nat, Seq<u8>)>)
 {
 }
 
-proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, until: Option<u64>, lv: Level, n: nat)
+proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, lv: Level)
     requires
         slot_told(h, cfg, l, q),
         ate(q.log, lv),
     ensures
-        !owes(h, cfg, l, l.acts, until, Duty::Tls(lv, n)),
+        tls_fed(l.acts, lv) >= in_order_of(crypto_chunks(frames_in(h, l.acts), kind_at(lv))).len(),
 {
     reveal(told_by);
     let (x, k) = (raw(h, l.acts), kind_at(lv));
@@ -141,15 +168,17 @@ proof fn lemma_bare_reset(g: Seq<Fr>, id: u64)
     }
 }
 
-proof fn lemma_no_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, until: Option<u64>, id: u64, n: nat)
+proof fn lemma_no_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         slot_told(h, cfg, l, q),
         h3_at(l.acts, q),
         q.h3s.conn.v_phase_spec() is Open,
         read_all(q, id),
     ensures
-        !h3_read(l.acts, id).1 ==> !owes(h, cfg, l, l.acts, until, Duty::Read(id, n)),
-        !owes(h, cfg, l, l.acts, until, Duty::Fin(id)),
+        ({
+            let (g, r) = (frames_in(h, l.acts), h3_read(l.acts, id));
+            id % 2 == 0 && !r.1 ==> reset_by(g, id) || r.0 >= bytes_in(g, id).len() && !ended_at(g, id, r.0)
+        }),
 {
     let g = frames_in(h, l.acts);
     lemma_told_frames(h, cfg.chains, l, q.log);
@@ -163,7 +192,7 @@ proof fn lemma_no_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, 
 }
 
 #[verifier::spinoff_prover]
-pub proof fn lemma_none_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, until: Option<u64>)
+pub proof fn lemma_all_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
         h3_at(l.acts, q),
@@ -171,21 +200,18 @@ pub proof fn lemma_none_unused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuic
         !q.v_has_backlog_spec(),
         all_used(q),
     ensures
-        none_unused(h, cfg, l, l.acts, until),
+        all_taken(h, l.acts),
 {
-    hide(owes);
-    reveal(none_unused);
-    assert forall|lv: Level, n: nat| !#[trigger] owes(h, cfg, l, l.acts, until, Duty::Tls(lv, n)) by {
+    reveal(all_taken);
+    let (g, a) = (frames_in(h, l.acts), l.acts);
+    assert forall|lv: Level| #[trigger] tls_fed(a, lv) >= in_order_of(crypto_chunks(g, kind_at(lv))).len() by {
         assert(ate(q.log, lv));
-        lemma_no_tls(h, cfg, l, q, until, lv, n);
+        lemma_no_tls(h, cfg, l, q, lv);
     }
-    assert forall|id: u64, n: nat| !(#[trigger] owes(h, cfg, l, l.acts, until, Duty::Read(id, n)) && !h3_read(l.acts, id).1) by {
+    assert forall|id: u64| id % 2 == 0 && !(#[trigger] h3_read(a, id)).1 implies reset_by(g, id) || h3_read(a, id).0 >= bytes_in(g, id).len() && !ended_at(
+        g, id, h3_read(a, id).0) by {
         assert(read_all(q, id));
-        lemma_no_read(h, cfg, l, q, until, id, n);
-    }
-    assert forall|id: u64| !#[trigger] owes(h, cfg, l, l.acts, until, Duty::Fin(id)) by {
-        assert(read_all(q, id));
-        lemma_no_read(h, cfg, l, q, until, id, 0);
+        lemma_no_read(h, cfg, l, q, id);
     }
 }
 
@@ -264,13 +290,13 @@ proof fn lemma_idle(s: SpecServer, w: World, c: ConnId)
 
 /// Of one idle connection and its life.
 #[verifier::spinoff_prover]
-proof fn lemma_idle_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, until: Option<u64>)
+pub proof fn lemma_idle_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         known(h, cfg, l, q),
         idle(q),
         q.h3s.conn.v_phase_spec() is Open,
     ensures
-        none_unused(h, cfg, l, l.acts, until),
+        all_taken(h, l.acts),
 {
     hide(all_used);
     hide(pumped);
@@ -278,11 +304,11 @@ proof fn lemma_idle_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
     assert(slot_told(h, cfg, l, q) && h3_at(l.acts, q) && streams_took_log(q.h3s.conn, q.log)) by { reveal(known) }
     assert(quictls::api::qs_inv(q) && quic::api::conn::conn_inv(q.h3s.conn)) by { reveal(slot_sound) }
     lemma_all_used(q);
-    lemma_none_unused(h, cfg, l, q, until);
+    lemma_all_taken(h, cfg, l, q);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_used_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_used_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -291,6 +317,10 @@ proof fn lemma_used_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         used_at(cfg, run, units, k, c, slept_at(units, k)->0),
+        ({
+            let w = led_of(run, units, k).0;
+            all_taken(run[k].hist, w.ls[w.who[c]].acts)
+        }),
 {
     hide(server_ok_run);
     hide(led_of);
@@ -302,7 +332,9 @@ proof fn lemma_used_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_led_known(h, cfg, run, units, k);
     lemma_waited(h, cfg, run, units, k);
     lemma_idle(s, w, c);
-    lemma_idle_used(s.hist, cfg, w.ls[w.who[c]], s.slots[c].q, slept_at(units, k)->0);
+    let l = w.ls[w.who[c]];
+    lemma_idle_used(s.hist, cfg, l, s.slots[c].q);
+    lemma_taken_unused(s.hist, cfg, l, l.acts, slept_at(units, k)->0);
     reveal(used_at);
 }
 
@@ -381,7 +413,7 @@ proof fn lemma_tls_queued(s: SpecServer, l: Life, q: SpecQuicServer)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_queued_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_queued_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
