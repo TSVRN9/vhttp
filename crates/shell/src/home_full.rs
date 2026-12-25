@@ -625,7 +625,7 @@ pub open spec fn flown_len(fs: Seq<Flown>) -> nat
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_len_cat(s: Seq<Flown>, t: Seq<Flown>)
+pub proof fn lemma_len_cat(s: Seq<Flown>, t: Seq<Flown>)
     ensures
         flown_len(s + t) == flown_len(s) + flown_len(t),
     decreases t.len(),
@@ -651,7 +651,7 @@ proof fn lemma_len_one(a: Seq<Flown>)
 {
 }
 
-proof fn lemma_ps_len(e: Ev, ps: Seq<SpecOutPacket>)
+pub proof fn lemma_ps_len(e: Ev, ps: Seq<SpecOutPacket>)
     requires
         forall|m: int| 0 <= m < flying(ps).len() ==> elic(#[trigger] flying(ps)[m]),
     ensures
@@ -718,7 +718,7 @@ pub proof fn lemma_burst_on(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>)
 }
 
 /// Loss recovery's packets weigh what the acts' do.
-proof fn lemma_tied_len(xs: Seq<(PacketKind, SpecRecord)>, fs: Seq<Flown>, m: Map<PathId, Addr>)
+pub proof fn lemma_tied_len(xs: Seq<(PacketKind, SpecRecord)>, fs: Seq<Flown>, m: Map<PathId, Addr>)
     requires
         tied(xs, fs, m),
     ensures

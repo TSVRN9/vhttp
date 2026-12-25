@@ -251,7 +251,7 @@ proof fn lemma_verdicts_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, 
     }
 }
 
-proof fn lemma_put_all_sent(b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_put_all_sent(b: Seq<Act>, xs: Seq<Act>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
     ensures

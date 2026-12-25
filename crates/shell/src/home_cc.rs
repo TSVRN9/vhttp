@@ -1008,7 +1008,7 @@ proof fn lemma_window_join(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, fs
 
 /// What a unit's steps and acts bring.
 #[verifier::spinoff_prover]
-proof fn lemma_window_weave(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, x: Addr)
+pub proof fn lemma_window_weave(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, x: Addr)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         even(h, r, o, b),
