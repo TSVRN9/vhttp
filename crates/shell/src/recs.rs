@@ -637,7 +637,7 @@ pub proof fn lemma_ld_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a
     }
 }
 
-proof fn lemma_chain_grew(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+pub proof fn lemma_chain_grew(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open ==> rec_at(old.slots[c].q.h3s.conn, now),

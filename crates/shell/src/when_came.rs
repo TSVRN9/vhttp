@@ -181,7 +181,7 @@ proof fn lemma_stash_still(h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>, o1: Map<i
 
 /// A step that takes up no packet.
 #[verifier::spinoff_prover]
-proof fn lemma_come_quiet(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>, o1: Map<int, int>, j: int, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer,
+pub proof fn lemma_come_quiet(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>, o1: Map<int, int>, j: int, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer,
     q2: SpecQuicServer, m: Map<PathId, Addr>)
     requires
         came_told(h, h0, o, j, a, q, m),
@@ -773,7 +773,7 @@ proof fn lemma_born_come(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 
 /// `i` transmits of a chain: nothing taken up.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_come(h: Seq<Ev>, h0: Seq<Ev>, o: Map<int, int>, j: int, h1: Seq<Ev>, n: int, s0: SpecSlot, now: u64, paths: Seq<PathId>,
+pub proof fn lemma_chain_come(h: Seq<Ev>, h0: Seq<Ev>, o: Map<int, int>, j: int, h1: Seq<Ev>, n: int, s0: SpecSlot, now: u64, paths: Seq<PathId>,
     chain: Seq<SpecQuicServer>, k: int, a: Seq<Act>, i: int)
     requires
         0 <= i <= k,
@@ -796,7 +796,7 @@ proof fn lemma_chain_come(h: Seq<Ev>, h0: Seq<Ev>, o: Map<int, int>, j: int, h1:
 
 /// A poll processes nothing and takes up no path.
 #[verifier::spinoff_prover]
-proof fn lemma_poll_same(q: SpecQuicServer, now: u64, q2: SpecQuicServer, p: PathId, out: Seq<u8>) -> (z: SpecConn)
+pub proof fn lemma_poll_same(q: SpecQuicServer, now: u64, q2: SpecQuicServer, p: PathId, out: Seq<u8>) -> (z: SpecConn)
     requires
         transmit_step(q, now, q2, Some(p), out),
         q.h3s.conn.rs is Some,
@@ -805,6 +805,7 @@ proof fn lemma_poll_same(q: SpecQuicServer, now: u64, q2: SpecQuicServer, p: Pat
         q2.h3s.conn.rs is Some,
         q2.h3s.conn.rx_log == z.rx_log,
         forall|i: PathId| #[trigger] q2.h3s.conn.paths.paths.ever(i) == z.paths.paths.ever(i),
+        q2.h3s.conn.paths.paths.ever(p),
 {
     let (z, dg) = lemma_feds_transmit(q, now, q2, Some(p), out);
     lemma_fed_some(q.h3s.conn, z, None, 0);

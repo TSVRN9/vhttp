@@ -1,0 +1,509 @@
+//! Of each datagram a life sent, two clauses of `master::sent_allowed` that ask when and from where the packets before it came
+//! (`when_came`): the client has used the address it goes to, and the delay a 1-RTT ACK names is the time since the largest packet it
+//! acknowledges was opened, in the units our transport parameters gave (RFC 9000 §13.2.5). docs/areas/cl-actok.md.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::amps::*;
+use crate::blind_rest::*;
+use crate::came::*;
+use crate::exact::*;
+use crate::gens::{chain_acts, lemma_chain_is};
+use crate::heard::*;
+use crate::heard_step::*;
+use crate::lives::*;
+use crate::master::*;
+use crate::outs::*;
+use crate::recovered::chain_of;
+use crate::recs::{conn_rec, lemma_chain_grew, recs_told};
+use crate::sent_known::frame_known;
+use crate::stand::*;
+use crate::strip::*;
+use crate::theorem::*;
+use crate::when_came::*;
+use crate::wrote::lemma_led_recs;
+use quic::ack::SpecAck;
+use quic::ack_track::ack_delay_field;
+use quic::api_spec::acks::*;
+use quic::api_spec::conn_paths::tp_rest;
+use quic::api_spec::conn_step::*;
+use quic::api_spec::conn_view::{RxPkt, SpecConn};
+use quic::api_spec::conn_vocab::unfold::*;
+use quic::api_spec::rec_at::rec_at;
+use quic::conn::only_close;
+use quic::datagram::*;
+use quic::frame::SpecFrame;
+use quic::payload::PacketKind;
+use quic::route::ConnId;
+use quictls::api_spec::qs_gone::timer_told;
+use quictls::api_spec::qs_step::transmit_step;
+use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::polled::*;
+use quictls::qsg::recs::last_dgram;
+
+verus! {
+
+// =====================================================================================================================
+// The clauses
+// =====================================================================================================================
+
+/// A 1-RTT ACK names the time since its largest packet was opened.
+pub open spec fn frame_timed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, k: PacketKind, f: SpecFrame) -> bool {
+    f matches SpecFrame::Ack(x) ==> k is OneRtt ==> x.delay == ack_delay_field(
+        time_of(h, a),
+        opened_time(h, a, k, x.largest),
+        cfg.params@.ack_delay_exponent,
+    )
+}
+
+/// The datagram `h[at]` holding `ps`, sent after the acts `a`.
+#[verifier::opaque]
+pub open spec fn dgram_from(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+    &&& used(h, a, ev_peer(h[at]))
+    &&& forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() ==> frame_timed(h, cfg, a, ps[j].kind, #[trigger] ps[j].frames[x])
+}
+
+/// Of every datagram of the life.
+#[verifier::opaque]
+pub open spec fn dgrams_from(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { at, ps, .. } ==> dgram_from(h, cfg, l.acts.take(n), at, ps))
+}
+
+// =====================================================================================================================
+// When a packet was opened
+// =====================================================================================================================
+
+/// No number of a space was opened twice.
+#[verifier::opaque]
+pub open spec fn opened_once(a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> !was_opened(a.take(i), p.kind, p.pn))
+}
+
+proof fn lemma_heard_once(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        acts_heard(h, cfg, l),
+    ensures
+        opened_once(l.acts),
+{
+    reveal(acts_heard);
+    reveal(opened_once);
+}
+
+/// So the last act that opened it is the one that did.
+#[verifier::spinoff_prover]
+proof fn lemma_when_opened(h: Seq<Ev>, a: Seq<Act>, i: int, k: PacketKind, pn: u64)
+    requires
+        opened_once(a),
+        0 <= i < a.len(),
+        a[i] matches Act::Opened { p, .. } && p.kind == k && p.pn == pn,
+    ensures
+        opened_time(h, a, k, pn) == time_of(h, a.take(i + 1)),
+    decreases a.len(),
+{
+    let b = a.drop_last();
+    if i == a.len() - 1 {
+        assert(a.take(i + 1) =~= a);
+    } else {
+        assert(b[i] == a[i]);
+        if let Act::Opened { p, .. } = a[a.len() - 1] {
+            if p.kind == k && p.pn == pn {
+                assert(a.take(a.len() - 1) =~= b);
+                assert(was_opened(b, k, pn));
+                reveal(opened_once);
+                assert(false);
+            }
+        }
+        assert(opened_once(b)) by {
+            reveal(opened_once);
+            assert forall|m: int| 0 <= m < b.len() implies ((#[trigger] b[m]) matches Act::Opened { p, .. } ==> !was_opened(b.take(m), p.kind, p.pn)) by {
+                assert(b[m] == a[m]);
+                assert(b.take(m) =~= a.take(m));
+            }
+        }
+        lemma_when_opened(h, b, i, k, pn);
+        assert(b.take(i + 1) =~= a.take(i + 1));
+    }
+}
+
+// =====================================================================================================================
+// From the poll
+// =====================================================================================================================
+
+/// Each 1-RTT ACK of the datagram `d` that `o` gave at `now`.
+#[verifier::opaque]
+spec fn delays_told(o: SpecConn, now: u64, d: SpecOutDatagram) -> bool {
+    forall|j: int, x: int| 0 <= j < d.packets.len() && 0 <= x < d.packets[j].frames.len() ==> ((#[trigger] d.packets[j].frames[x]) matches SpecFrame::Ack(a)
+        ==> !(o.v_phase_spec() is Closing) && (d.packets[j].kind is OneRtt ==> delay_from(
+        o.rx_log,
+        a.largest,
+        if now > o.now { now } else { o.now },
+        o.hs.local_tp@.ack_delay_exponent,
+        a.delay,
+    )))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_delays_told(o: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        poll_gave(o, c, now, d),
+    ensures
+        delays_told(o, now, d),
+        o.v_phase_spec() is Open || o.v_phase_spec() is Closing,
+{
+    reveal(poll_gave);
+    lemma_told_parts(o, c, now, d);
+    lemma_unfold_v_now_spec(o);
+    reveal(conn_acks_told);
+    reveal(delays_told);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_told_parts(o: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(o, c, now, Some(d)),
+    ensures
+        conn_acks_told(o, c, Some(d)),
+        o.v_phase_spec() is Closing ==> only_close(d),
+        o.v_phase_spec() is Open || o.v_phase_spec() is Closing,
+        c.v_now_spec() == quic::api_spec::ld_run::clamped(now, o.v_now_spec()),
+{
+    hide(quic::api_spec::conn_vocab::v_transmit_ok);
+    hide(only_close);
+}
+
+/// The connection that polled is the slot's own while it is open, and names our transport parameters.
+#[verifier::spinoff_prover]
+proof fn lemma_own_tp(q: SpecQuicServer, now: u64, q2: SpecQuicServer, p: PathId, out: Seq<u8>, o: SpecConn)
+    requires
+        transmit_step(q, now, q2, Some(p), out),
+        poll_from(q.h3s.conn, o, now),
+        o.v_phase_spec() is Open,
+    ensures
+        o == q.h3s.conn,
+        quic::tp::rfc_transport_params(q.tls.tp, false) == Ok::<quic::tp::SpecTp, u64>(o.hs.local_tp@),
+{
+    assert(timer_told(q)) by {
+        reveal(transmit_step);
+    }
+    reveal(poll_from);
+    assert(o == q.h3s.conn) by {
+        if o != q.h3s.conn {
+            assert(conn_step_close(q.h3s.conn, o, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now));
+        }
+    }
+    reveal(timer_told);
+}
+
+// =====================================================================================================================
+// One datagram of a life
+// =====================================================================================================================
+
+/// The configuration's exponent is the one the life's transport parameters name.
+proof fn lemma_exponent(h: Seq<Ev>, cfg: SpecConfig, l: Life, t: quic::tp::SpecTp)
+    requires
+        all_came(h, cfg, l),
+        quic::tp::rfc_transport_params(l.tp, false) == Ok::<quic::tp::SpecTp, u64>(t),
+    ensures
+        t.ack_delay_exponent == cfg.params@.ack_delay_exponent,
+{
+    reveal(all_came);
+    assert(came(h, cfg, l, l.acts.take(0), l.acts[0]));
+    reveal(crate::tp_ids::ids_told);
+}
+
+/// The packets that `q` processed by the acts `a`, and where its paths are; its clock is no later than `now`.
+#[verifier::opaque]
+pub open spec fn come_by(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, now: u64) -> bool {
+    let c = q.h3s.conn;
+    &&& forall|k: int| 0 <= k < c.rx_log.len() ==> has_come(h, a, #[trigger] c.rx_log[k], m)
+    &&& forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> m.contains_key(p) && used(h, a, m[p])
+    &&& c.rs is Some
+    &&& c.v_phase_spec() is Open ==> c.now <= now
+}
+
+/// Frame `x` of packet `j`, when it is an ACK.
+#[verifier::spinoff_prover]
+proof fn lemma_ack_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, now: u64, c: SpecConn, d: SpecOutDatagram, j: int,
+    x: int)
+    requires
+        come_by(h, a, q, m, now),
+        time_of(h, a) == now,
+        opened_once(a),
+        all_came(h, cfg, l),
+        delays_told(c, now, d),
+        c.v_phase_spec() is Open || c.v_phase_spec() is Closing,
+        c.v_phase_spec() is Open ==> c == q.h3s.conn && quic::tp::rfc_transport_params(l.tp, false) == Ok::<quic::tp::SpecTp, u64>(c.hs.local_tp@),
+        0 <= j < d.packets.len(),
+        0 <= x < d.packets[j].frames.len(),
+    ensures
+        frame_timed(h, cfg, a, d.packets[j].kind, d.packets[j].frames[x]),
+{
+    reveal(delays_told);
+    if let SpecFrame::Ack(y) = d.packets[j].frames[x] {
+        if d.packets[j].kind is OneRtt {
+            reveal(come_by);
+            lemma_exponent(h, cfg, l, c.hs.local_tp@);
+            let e = c.hs.local_tp@.ack_delay_exponent;
+            assert(delay_from(c.rx_log, y.largest, now, e, y.delay));
+            let v = choose|v: int| 0 <= v < c.rx_log.len() && (#[trigger] c.rx_log[v]).p.kind is OneRtt && c.rx_log[v].p.pn == y.largest && y.delay
+                == ack_delay_field(now, c.rx_log[v].now, e);
+            assert(has_come(h, a, c.rx_log[v], m));
+            let i = choose|i: int| #[trigger] came_as(h, a, c.rx_log[v], m, i);
+            lemma_when_opened(h, a, i, PacketKind::OneRtt, y.largest);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: SpecSlot, o: SpecQuicServer, q: SpecQuicServer, p: PathId)
+    requires
+        stood(h, cfg, l, n, s, o, q, p),
+        l.acts[n] is Sent,
+        come_by(h, l.acts.take(n), o, s.addrs, ev_now(h[l.acts[n]->Sent_at])),
+        all_came(h, cfg, l),
+        acts_heard(h, cfg, l),
+        0 <= n < l.acts.len(),
+    ensures
+        dgram_from(h, cfg, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps),
+{
+    let (a, at, ps) = (l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps);
+    reveal(stood);
+    let (now, d) = (ev_now(h[at]), last_dgram(q));
+    let c = lemma_step_poll(o, now, q, p, ev_data(h[at]));
+    lemma_delays_told(c, q.h3s.conn, now, d);
+    if c.v_phase_spec() is Open {
+        lemma_own_tp(o, now, q, p, ev_data(h[at]), c);
+    }
+    assert(opened_once(a)) by {
+        lemma_heard_once(h, cfg, l);
+        reveal(opened_once);
+        assert forall|m: int| 0 <= m < a.len() implies ((#[trigger] a[m]) matches Act::Opened { p, .. } ==> !was_opened(a.take(m), p.kind, p.pn)) by {
+            assert(a[m] == l.acts[m]);
+            assert(a.take(m) =~= l.acts.take(m));
+        }
+    }
+    assert(used(h, a, ev_peer(h[at]))) by {
+        reveal(come_by);
+        let z = lemma_poll_same(o, now, q, p, ev_data(h[at]));
+        assert(o.h3s.conn.paths.paths.ever(p)) by {
+            assert(z.paths.paths.ever(p));
+            reveal(quic::api_spec::conn_fed::conn_fed);
+        }
+    }
+    assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies frame_timed(h, cfg, a, ps[j].kind, #[trigger] ps[j].frames[x]) by {
+        lemma_ack_timed(h, cfg, l, a, o, s.addrs, now, c, d, j, x);
+    }
+    reveal(dgram_from);
+}
+
+// =====================================================================================================================
+// In the run
+// =====================================================================================================================
+
+/// The slot `c` at the view `old`, of the life `j` of `w`.
+#[verifier::spinoff_prover]
+proof fn lemma_come_unit(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, i: int, b: Seq<Act>)
+    requires
+        sent_ok(old, c, now, new),
+        w.who.contains_key(c),
+        all_come(h, old, w),
+        amps_told(h, old, w),
+        recs_told(old, w),
+        now == old.last_now,
+        0 <= i < new.hist.len() - old.hist.len(),
+        w.ls[w.who[c]].acts.is_prefix_of(b),
+    ensures
+        come_by(h, b, chain_of(old, c, now, new).0[i], old.slots[c].addrs, now),
+{
+    let (chain, paths) = lemma_chain_is(old, c, now, new);
+    let (s0, j) = (old.slots[c], w.who[c]);
+    let a = w.ls[j].acts;
+    assert(slot_came(h, old, w, c)) by {
+        reveal(all_come);
+    }
+    assert(s0.q.h3s.conn.rs is Some) by {
+        reveal(amps_told);
+        assert(slot_amp(h, old, w, c));
+        reveal(amp_told);
+    }
+    lemma_chain_come(h, old.hist, w.owner, j, new.hist, old.hist.len() as int, s0, now, paths, chain, new.hist.len() - old.hist.len(), a, i);
+    assert(conn_rec(old.hist, a, s0.q.h3s.conn, s0.addrs, old.last_now));
+    assert(s0.q.h3s.conn.v_phase_spec() is Open ==> rec_at(s0.q.h3s.conn, now)) by {
+        reveal(conn_rec);
+    }
+    lemma_chain_grew(old, c, now, new, chain, paths, i);
+    reveal(came_told);
+    reveal(come_by);
+    let q = chain[i].h3s.conn;
+    assert forall|k: int| 0 <= k < q.rx_log.len() implies has_come(h, b, #[trigger] q.rx_log[k], s0.addrs) by {
+        lemma_come_on(h, a, b, q.rx_log[k], s0.addrs, s0.addrs);
+    }
+    assert forall|p: PathId| #[trigger] q.paths.paths.ever(p) implies s0.addrs.contains_key(p) && used(h, b, s0.addrs[p]) by {
+        lemma_used_on(h, a, b, s0.addrs[p]);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_from_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        one_clock(h),
+        0 <= j < ls.len(),
+        0 <= n < ls[j].acts.len(),
+        ls[j].acts[n] is Sent,
+        all_came(h, cfg, ls[j]),
+        acts_heard(h, cfg, ls[j]),
+    ensures
+        dgram_from(h, cfg, ls[j].acts.take(n), ls[j].acts[n]->Sent_at, ls[j].acts[n]->Sent_ps),
+{
+    hide(server_ok_run);
+    let l = ls[j];
+    let (k, i) = lemma_sent_in(h, cfg, run, units, ls, j, n);
+    let (s, o, q, p) = lemma_stood_at(h, cfg, run, units, ls, j, n, k, i);
+    reveal(sent_in);
+    let (c, now) = (units[k]->Transmit_slot, units[k]->Transmit_now);
+    let w = led_of(run, units, k).0;
+    lemma_come_upto(h, cfg, run, units, k);
+    lemma_amps_upto(h, cfg, run, units, k);
+    lemma_led_recs(h, cfg, run, units, k);
+    let a = l.acts.take(n);
+    assert(w.ls[j].acts.is_prefix_of(a)) by {
+        assert(a.take(w.ls[j].acts.len() as int) =~= w.ls[j].acts);
+    }
+    assert(unit_ok(run[k], units[k], run[k + 1]));
+    lemma_come_unit(h, run[k], c, now, run[k + 1], w, i, a);
+    assert(ev_now(h[l.acts[n]->Sent_at]) == now) by {
+        lemma_sent_now(h, cfg, run, units, k, l, j, n, i);
+    }
+    lemma_dgram_from(h, cfg, l, n, s, o, q, p);
+}
+
+/// A datagram of a transmit unit is of the unit's time.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, l: Life, j: int, n: int, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        sent_in(run, units, l, j, n, k, i),
+    ensures
+        ev_now(h[l.acts[n]->Sent_at]) == units[k]->Transmit_now,
+{
+    hide(server_ok_run);
+    reveal(sent_in);
+    let (old, new) = (run[k], run[k + 1]);
+    let (c, now) = (units[k]->Transmit_slot, units[k]->Transmit_now);
+    assert(unit_ok(old, units[k], new));
+    let (chain, paths) = lemma_chain_is(old, c, now, new);
+    crate::taken::lemma_prefix(h, cfg, run, units, k + 1);
+    let at = old.hist.len() + i;
+    assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i));
+    assert(new.hist[at] == h[at]);
+}
+
+/// Of the lives of a run, each datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_dgrams_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        one_clock(h),
+        0 <= j < ls.len(),
+        all_came(h, cfg, ls[j]),
+        acts_heard(h, cfg, ls[j]),
+    ensures
+        dgrams_from(h, cfg, ls[j]),
+{
+    hide(server_ok_run);
+    let l = ls[j];
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { at, ps, .. } ==> dgram_from(h, cfg, l.acts.take(n), at, ps)) by {
+        if l.acts[n] is Sent {
+            lemma_from_at(h, cfg, run, units, ls, j, n);
+        }
+    }
+    reveal(dgrams_from);
+}
+
+// =====================================================================================================================
+// With loss recovery's acts
+// =====================================================================================================================
+
+/// `opened_time` reads none of them.
+#[verifier::spinoff_prover]
+proof fn lemma_opened_blind(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        starts(a),
+    ensures
+        opened_time(h, a, k, pn) == opened_time(h, strip(a), k, pn),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = a.drop_last();
+        lemma_opened_blind(h, b, k, pn);
+        lemma_blind(h, a);
+        lemma_strip_len(b);
+        if !is_rec(a.last()) {
+            assert(strip(a).drop_last() =~= strip(b));
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_from_blind(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, ps: Seq<SpecOutPacket>)
+    requires
+        alike(l, m, a, b),
+        dgram_from(h, cfg, a, at, ps),
+    ensures
+        dgram_from(h, cfg, b, at, ps),
+{
+    reveal(dgram_from);
+    lemma_folds(h, cfg, l, m, a, b);
+    let to = ev_peer(h[at]);
+    let i = choose|i: int| 0 <= i < a.len() && from_there(h, #[trigger] a[i], to);
+    let y = lemma_act_in(a, b, i);
+    assert(from_there(h, b[y], to));
+    assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies frame_timed(h, cfg, b, ps[j].kind, #[trigger] ps[j].frames[x]) by {
+        assert(frame_timed(h, cfg, a, ps[j].kind, ps[j].frames[x]));
+        if let SpecFrame::Ack(y) = ps[j].frames[x] {
+            lemma_opened_blind(h, a, ps[j].kind, y.largest);
+            lemma_opened_blind(h, b, ps[j].kind, y.largest);
+        }
+    }
+}
+
+/// And of the same life with loss recovery's acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_from_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        dgrams_from(h, cfg, l),
+    ensures
+        dgrams_from(h, cfg, m),
+{
+    reveal(dgrams_from);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, .. } ==> dgram_from(h, cfg, m.acts.take(i), at, ps)) by {
+        if let Act::Sent { at, ps, .. } = m.acts[i] {
+            let n = lemma_at(l, m, i);
+            assert(l.acts[n] == m.acts[i]);
+            lemma_from_blind(h, cfg, l, m, l.acts.take(n), m.acts.take(i), at, ps);
+        }
+    }
+}
+
+/// Frame `x` of packet `j`.
+pub proof fn lemma_from_frame(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, j: int, x: int)
+    requires
+        dgram_from(h, cfg, a, at, ps),
+        0 <= j < ps.len(),
+        0 <= x < ps[j].frames.len(),
+    ensures
+        frame_timed(h, cfg, a, ps[j].kind, ps[j].frames[x]),
+{
+    reveal(dgram_from);
+}
+
+} // verus!

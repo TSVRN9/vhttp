@@ -24,6 +24,9 @@ pub mod stand;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod sent_known;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod sent_from;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
