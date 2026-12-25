@@ -421,6 +421,17 @@ fn renamed(b: &mut Arena, facts: &mut Vec<Fact>) {
 /// How large a value that was read may be, which its variable no longer tells.
 fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     let vs: Vec<(usize, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT)).map(|(x, y)| (*x, *y)).collect();
+    // a value that only facts about terms without a name here fix
+    let whole: Vec<(usize, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(h.a.ns[**x], Node::Var(_)) && matches!(t.b.ns[**y], Node::Var(_))).map(|(x, y)| (*x, *y)).collect();
+    for (x, y) in whole {
+        let (lo, hi) = x86::tv_term::range(&h.a, &h.facts, x);
+        if lo == hi && x86::tv_term::known(&t.b, facts, y).is_none() { facts.push(Fact { t: y, v: lo }); }
+        // or keep from 0
+        if 0 < lo && lo < hi && matches!(h.a.ns[x], Node::Var(k) if k >= V_GPR) && x86::tv_term::range(&t.b, facts, y).0 == 0 {
+            let z = konst(&mut t.b, 0);
+            facts.push(Fact { t: x86::tv_term::bin(&mut t.b, Op::Eq, y, z, 8), v: 0 });
+        }
+    }
     let mut a = Arena { ns: h.a.ns.clone() };
     // the byte of a choice by a condition that is the byte of another word
     let wide: Vec<(usize, usize)> = vs.iter().copied().filter(|e| x86::tv_term::range(&h.a, &h.facts, e.0).1 > 0xff).collect();
@@ -835,6 +846,19 @@ impl Tr<'_> {
         let x = self.old(w)?;
         Some(if k == 0 { x } else { x86::tv_term::low(&mut self.b, k, x) })
     }
+    /// `t` as `u + c`, for a sum `u` that has a name and shares an addend with `t`, where a fact gives the difference of the other two.
+    fn level(&self, t: usize) -> Option<(usize, u64)> {
+        let parts = |t: usize| match self.a.ns[t] { Node::Bin(Op::Add, x, y) if !matches!(self.a.ns[y], Node::Const(_)) => Some([(x, y), (y, x)]), _ => None };
+        let ps = parts(t)?;
+        for f in self.fs {
+            let Node::Bin(Op::Sub, p, q) = self.a.ns[f.t] else { continue };
+            for (x, z) in ps {
+                let (other, c) = if x == q { (p, f.v.wrapping_neg()) } else if x == p { (q, f.v) } else { continue };
+                if let Some(u) = self.to.keys().copied().filter(|u| parts(*u).is_some_and(|w| w.contains(&(other, z)))).min() { return Some((u, c)); }
+            }
+        }
+        None
+    }
     fn term(&mut self, t: usize) -> usize {
         if let Node::Load(n, x) = self.a.ns[t] { if let Some(&(k, w)) = self.wide.get(&x) { if n < k { self.term(w); } } }
         if let Some(w) = self.same.remove(&t) { let r = self.term(w); self.to.insert(t, r); return r; }
@@ -882,6 +906,23 @@ impl Tr<'_> {
                 self.to.insert(t, r);
                 return r;
             }
+        }
+        // or a sum of two that have names: MIR counts a length on beside the index, of which the machine makes it at the end
+        if let Node::Bin(Op::Add, x, y) = self.a.ns[t] {
+            if [x, y].iter().all(|u| self.all.contains(u) && matches!(self.a.ns[*u], Node::Var(k) if k >= V_CUT)) {
+                let (x, y) = (self.term(x), self.term(y));
+                let r = x86::tv_term::bin(&mut self.b, Op::Add, x, y, 8);
+                self.to.insert(t, r);
+                return r;
+            }
+        }
+        // or a sum as far from one that has a name as the facts say that their parts are: MIR's length and the machine's after the last lap
+        if let Some((u, c)) = self.level(t) {
+            let u = self.to[&u];
+            let c = konst(&mut self.b, c);
+            let r = x86::tv_term::bin(&mut self.b, Op::Add, u, c, 8);
+            self.to.insert(t, r);
+            return r;
         }
         // or of what the cut says is in memory, which the machine is yet to read
         if let Some((k, l, c)) = self.unread(t) {

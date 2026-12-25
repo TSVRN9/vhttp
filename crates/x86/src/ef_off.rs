@@ -221,4 +221,89 @@ pub fn fits(a: &mut Arena, c: &Dump, x: &SV, y: &SV, Ghost(dt): Ghost<Ty>) -> (r
     r
 }
 
+// ---- and of where it goes ----
+
+proof fn lemma_up(m: MirCrate, v: Vw, ns: Seq<Node>, q: Rho, x: SV, y: SV, dt: Ty, p: usize, t: u64, z: nat, u: EV, w: EV)
+    requires
+        rbin(m, v.mem, BinOp::Offset, u, w, dt) is Ok, sv_ok(v, ns, q, x, u), was(m, u), was(m, w), w.ty == y.ty, sized(v), x.cs@.len() == 1, x.cs@[0].n == 8,
+        rigid_ptr(m, x.ty), wide(m, x.ty) == Some(false), pointee(m, x.ty) matches Some(e) && szal(m, e) matches Some((a, _)) && a == z, z <= u64::MAX,
+        prim(m, y.ty) == Some(CTy::Usize), num_ok(int_val(w.bs), t),
+        crate::ef_val::one_prov(u.bs) ==> (dec_pv(u.bs) matches Some(k) ==> pk_ok(v, ns, q, PK::Word(p), k)),
+    ensures wrap(val(ns, q, p) + op_val(Op::Mul, t, z as u64)) >= val(ns, q, p),
+{
+    hide(shift);
+    hide(szal);
+    hide(cks_ok);
+    lemma_num_there(m, w);
+    let i = int_val(w.bs)->Ok_0;
+    lemma_disp(CTy::Usize, t, z, z as u64, op_val(Op::Mul, t, z as u64));
+    assert(u.bs.len() == 8) by { reveal_with_fuel(cks_ok, 2); assert(x.cs@.drop_first().len() == 0); }
+    let b = choose|b: Seq<AB>| #[trigger] tnorm(m, u.ty, b) == Ok::<Seq<AB>, Er>(u.bs);
+    crate::ef_path::lemma_ptr_norm(m, u.ty, b);
+    let (k, j) = ctmir::sem_eff_ev::split_ptr(u.bs)->Ok_0;
+    assert(u.bs == ptr_bs(k, None));
+    crate::ef_path::lemma_enc_one(k);
+    let e = ival(CTy::Usize, i) * z;
+    assert(ctcore::sem::uval(CTy::Usize, i) == i) by { lemma2_to64(); lemma2_to64_rest(); vstd::arithmetic::div_mod::lemma_small_mod(i as nat, 0x1_0000_0000_0000_0000); }
+    assert(e >= 0) by (nonlinear_arith) requires e == i as int * z;
+    let a = val(ns, q, p);
+    crate::ef_place::lemma_shift_up(v, k, e, a, wrap(a + wrap(e)));
+}
+
+/// **Nor does it go round the end of the addresses**: `x` moved up by `y` elements is no lower than `x`. Said of pointers that the machine has.
+pub fn up(a: &mut Arena, c: &Dump, x: &SV, y: &SV, Ghost(dt): Ghost<Ty>) -> (r: Vec<Fact>)
+    requires old(a).wf(), cx_ok(*c), cks_in(old(a).ns@, x.cs@), cks_in(old(a).ns@, y.cs@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@),
+        forall|v: Vw, q: Rho, u: EV, w: EV| #[trigger] sv_ok(v, old(a).ns@, q, *x, u) && #[trigger] sv_ok(v, old(a).ns@, q, *y, w) && was(*c.m, u) && was(*c.m, w) && sized(v) && rbin(*c.m, v.mem, BinOp::Offset, u, w, dt) is Ok
+            ==> facts_ok(final(a).ns@, q, r@),
+{
+    hide(cks_ok);
+    hide(rbin);
+    hide(int_val);
+    hide(pk_ok);
+    hide(was);
+    hide(one_prov);
+    hide(sized);
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(a0); }
+    let mut r: Vec<Fact> = Vec::new();
+    if !matches!(x_rigid(c, x.ty), Some(RigidTy::RawPtr(_, _))) || !matches!(x_wide(c, x.ty), Some(false)) || !matches!(x_prim(c, y.ty), Some(CTy::Usize)) { return r; }
+    let e = match x_pointee(c, x.ty) { Some(e) => e, None => return r };
+    let z = match x_szal(c, e) { Some((z, _)) => z, None => return r };
+    if x.cs.len() != 1 || x.cs[0].n != 8 { return r; }
+    let p = match pointer(a, &x.cs) { Some(PK::Word(p)) => p, _ => return r };
+    let t = match int_of(a, &y.cs) { Some(t) => t, None => return r };
+    let ghost a1 = *a;
+    let s = konst(a, z as u64);
+    let ghost a2 = *a;
+    let d = bin(a, Op::Mul, t, s, 8);
+    let ghost a3 = *a;
+    let n = bin(a, Op::Add, p, d, 8);
+    let ghost a4 = *a;
+    let l = bin(a, Op::Lt, n, p, 8);
+    proof {
+        lemma_ext(a1, a2);
+        lemma_ext(a2, a3);
+        lemma_ext(a3, a4);
+        lemma_ext(a4, *a);
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, a3);
+        lemma_ext_trans(a0, a3, a4);
+        lemma_ext_trans(a0, a4, *a);
+    }
+    r.push(Fact { t: l, v: 0 });
+    proof {
+        assert forall|v: Vw, q: Rho, u: EV, w: EV| #[trigger] sv_ok(v, a0.ns@, q, *x, u) && #[trigger] sv_ok(v, a0.ns@, q, *y, w) && was(*c.m, u) && was(*c.m, w) && sized(v) && rbin(*c.m, v.mem, BinOp::Offset, u, w, dt) is Ok
+            implies facts_ok(a.ns@, q, r@) by {
+            assert(val(a2.ns@, q, t) == val(a1.ns@, q, t));
+            assert(val(a2.ns@, q, s) == z);
+            lemma_ext_val(a0, a3, q, p);
+            lemma_ext_val(a3, a4, q, p);
+            lemma_up(*c.m, v, a0.ns@, q, *x, *y, dt, p, val(a1.ns@, q, t), z as nat, u, w);
+        }
+    }
+    r
+}
+
 } // verus!

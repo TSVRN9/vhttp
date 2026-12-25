@@ -4,8 +4,8 @@ use super::*;
 use x86::tv_term::{bin_c, known, low};
 
 /// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
-/// `held`: the bytes that are in memory at places that have names. `plain`: the variables by what the facts of each side make of the two terms.
-struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, told: Vec<(usize, usize)> }
+/// `nums`: the arguments that one side knows as a number. `held`: the bytes that are in memory at places that have names. `plain`: the variables by what the facts of each side make of the two terms.
+struct J<'a> { a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
 
 /// `t` as a base, a counter with its stride, and a constant.
 fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
@@ -24,6 +24,13 @@ fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
         Node::Bin(Op::Mul, v, z) => if let Node::Const(z) = a.ns[z] { (None, Some((v, z)), 0) } else { (Some(t), None, 0) },
         _ => (Some(t), None, 0),
     }
+}
+
+/// What `t` is the sum of, and a constant.
+fn flat(a: &Arena, t: usize) -> (Vec<usize>, u64) {
+    let (mut todo, mut v, mut c) = (vec![t], vec![], 0u64);
+    while let Some(x) = todo.pop() { match a.ns[x] { Node::Bin(Op::Add, y, z) if v.len() + todo.len() < 8 => todo.extend([z, y]), Node::Const(k) => c = c.wrapping_add(k), _ => v.push(x) } }
+    (v, c)
 }
 
 impl J<'_> {
@@ -64,6 +71,28 @@ impl J<'_> {
             if x == y { let r = intern(&mut self.out, Node::Const(x)); self.to.insert((o, n), r); return r; }
         }
         if let Some(r) = self.plain.get(&c).copied().or_else(|| (c != (o, n)).then(|| self.to.get(&c).copied()).flatten()) { self.to.insert((o, n), r); return r; }
+        // or an argument, which each side knows as another number, or which one side has itself: a loop's counter where it ends
+        let args: Vec<usize> = (V_GPR..V_GPR + 16).filter(|k| self.nums.contains(k) || self.ids[0][*k] == o || self.ids[1][*k] == n).collect();
+        for k in args {
+            let mut same = |s: usize, t: usize| { let v = self.ids[s][k]; if t == v { return true; } let q = if let Node::Const(_) = self.a[s].ns[t] { (v, t) } else { (t, v) }; let q = x86::tv_term::bin(&mut self.a[s], Op::Eq, q.0, q.1, 8); x86::tv_case::decide(&mut self.a[s], self.f[s], q) == Some(1) };
+            if same(0, o) && same(1, n) { let r = var(&mut self.out, k); self.to.insert((o, n), r); return r; }
+        }
+        // or another pair, one side of which is written with such an argument
+        if !self.nums.is_empty() && !self.busy.contains(&(o, n)) {
+            let of = |a: &Arena, t: usize, ns: &[usize], ids: &[usize]| flat(a, t).0.iter().any(|x| ns.iter().any(|k| ids[*k] == *x));
+            for i in 0..self.all.len() {
+                let w = self.all[i];
+                if w == (o, n) || !of(&self.a[0], w.0, &self.nums, &self.ids[0]) && !of(&self.a[1], w.1, &self.nums, &self.ids[1]) { continue; }
+                let mut same = |s: usize, t: usize, u: usize| { if t == u { return true; } let q = x86::tv_term::bin(&mut self.a[s], Op::Sub, t, u, 8); let q = x86::tv_mx::simp(&mut self.a[s], self.f[s], q, 16); self.a[s].ns[q] == Node::Const(0) };
+                if !same(0, o, w.0) || !same(1, n, w.1) { continue; }
+                self.busy.push((o, n));
+                let r = self.term(w.0, w.1);
+                self.busy.pop();
+                if let Some(x) = self.to.get(&(o, n)) { return *x; }
+                self.to.insert((o, n), r);
+                return r;
+            }
+        }
         // one is a sum with a constant: the same sum of a pair that there is, though on the other side it may be written otherwise, or be a constant itself
         let sum = |a: &Arena, t: usize| { let (k, x) = match a.ns[t] { Node::Low(k, x) => (k, x), _ => (8, t) }; match a.ns[x] { Node::Bin(Op::Add, _, c) => if let Node::Const(c) = a.ns[c] { Some((k, c)) } else { None }, _ => None } };
         for (k, c) in [sum(&self.a[0], o), sum(&self.a[1], n)].into_iter().flatten() {
@@ -115,7 +144,7 @@ impl J<'_> {
         let l = [line(&self.a[0], o), line(&self.a[1], n)];
         if l[0].0.is_some() != l[1].0.is_some() { return None; }
         if l[0].1.is_none() && l[1].1.is_none() {
-            if let Some(r) = self.beside(o, n) { return Some(r); }
+            if let Some(r) = self.beside(o, n).or_else(|| self.more(o, n)) { return Some(r); }
             // the first time round: the counter is a number on both sides
             let b = match (l[0].0, l[1].0) { (Some(x), Some(y)) => Some(self.base(x, y)?), _ => None };
             // it may count down, and either side may be the earlier one
@@ -153,6 +182,26 @@ impl J<'_> {
                 let x = self.term(w[0], w[1]);
                 return Some(self.at(b, x, z, c));
             }
+        }
+        None
+    }
+    /// The pair as a sum of two that there are and a constant, whichever way each side has added them up.
+    fn more(&mut self, o: usize, n: usize) -> Option<usize> {
+        let of = [flat(&self.a[0], o), flat(&self.a[1], n)];
+        if of.iter().all(|f| f.0.len() < 2) { return None; }
+        for i in 0..self.all.len() {
+            let w = [self.all[i].0, self.all[i].1];
+            if w == [o, n] { continue; }
+            let Some(l) = (0..2).map(|s| {
+                let u = flat(&self.a[s], w[s]);
+                let mut v = of[s].0.clone();
+                for x in u.0 { let k = v.iter().position(|y| *y == x)?; v.remove(k); }
+                (v.len() == 1).then(|| (v[0], of[s].1.wrapping_sub(u.1)))
+            }).collect::<Option<Vec<_>>>() else { continue };
+            if l[0].1 != l[1].1 { continue; }
+            let Some(b) = self.base(l[0].0, l[1].0) else { continue };
+            let x = self.term(w[0], w[1]);
+            return Some(self.at(Some(b), x, 1, l[0].1));
         }
         None
     }
@@ -348,8 +397,10 @@ impl J<'_> {
         // the same after the first lap, where both counts are numbers still: what differs from the old one is a bound
         for k in 0..self.ps.len() {
             let (Node::Const(p), Node::Const(q)) = (self.a[0].ns[self.ps[k].0], self.a[1].ns[self.ps[k].1]) else { continue };
-            for (s, c) in [(0, q), (1, p)] {
-                if [p, q][s] != c.wrapping_add(1) { continue; }
+            // the later of the two may be some laps on
+            for (s, c) in [(0, p), (1, q)] {
+                if c == 0 || [q, p][s] >= c || c - [q, p][s] > 16 { continue; }
+                let c = c - 1;
                 let ys: Vec<usize> = self.f[s].iter().filter(|f| f.v == 0).filter_map(|f| match self.a[s].ns[f.t] { Node::Bin(Op::Eq, y, z) if self.a[s].ns[z] == Node::Const(c) && matches!(self.a[s].ns[y], Node::Var(_)) => Some(y), _ => None }).collect();
                 // or a length that both have, which the loop may be bounded by without the facts naming it
                 let same: Vec<usize> = self.all.iter().filter(|e| matches!(self.a[0].ns[e.0], Node::Bin(Op::Sub, ..)) && matches!(self.a[1].ns[e.1], Node::Bin(Op::Sub, ..))).map(|e| [e.0, e.1][s]).collect();
@@ -398,6 +449,51 @@ impl J<'_> {
             let f = Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8), v: 1 };
             if r.iter().any(|g| g.t == f.t) { break; }
             if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 1))) { r.push(f); break; }
+        } }
+        // the low bytes of an argument, whose upper ones one side has cleared
+        for i in 0..self.all.len() {
+            let (o, n) = self.all[i];
+            let narrow = |a: &Arena, t: usize| match a.ns[t] { Node::Low(k, x) => match a.ns[x] { Node::Var(v) if v < V_CUT => Some((k, v)), _ => None }, _ => None };
+            let (k, v) = match (narrow(&self.a[0], o), narrow(&self.a[1], n), self.a[0].ns[o], self.a[1].ns[n]) { (Some(e), None, _, Node::Var(v)) | (None, Some(e), Node::Var(v), _) if e.1 == v => e, _ => continue };
+            let Some(&x) = self.to.get(&(o, n)) else { continue };
+            let y = var(&mut self.out, v);
+            for w in [1, 2, 4] {
+                if w > k { break; }
+                let (p, q) = (low(&mut self.out, w, x), low(&mut self.out, w, y));
+                if p == q { break; }
+                let f = Fact { t: x86::tv_term::bin(&mut self.out, Op::Eq, p, q, 8), v: 1 };
+                if !r.iter().any(|g| g.t == f.t) { r.push(f); }
+            }
+        }
+        // an argument that both know not to be 0
+        for k in (V_GPR..V_CUT).filter(|k| *k != 7 && *k != 9) {
+            let at = [0, 1].map(|s| self.a[s].ns.iter().position(|n| *n == Node::Var(k)));
+            let [Some(x), Some(y)] = at else { continue };
+            if x86::tv_term::range(&self.a[0], self.f[0], x).0 == 0 || x86::tv_term::range(&self.a[1], self.f[1], y).0 == 0 { continue; }
+            let v = var(&mut self.out, k);
+            if x86::tv_term::range(&self.out, &r, v).0 > 0 { continue; }
+            let z = konst(&mut self.out, 0);
+            r.push(Fact { t: x86::tv_term::bin(&mut self.out, Op::Eq, v, z, 8), v: 0 });
+        }
+        // a count is no more than the address that goes up beside it, which no object lets go round the end: so the count does not either
+        let moved = |a: &Arena, t: usize| matches!(a.ns[t], Node::Bin(Op::Add, x, c) if matches!(a.ns[c], Node::Const(c) if 1 < c && c >> 32 == 0) && !matches!(a.ns[x], Node::Var(k) if k < V_CUT));
+        let far = |a: &Arena, f: &Vec<Fact>, t: usize, w: u32| x86::tv_term::range(a, f, t).1 >> w != 0 && match a.ns[t] { Node::Bin(Op::Add, ..) | Node::Load(8, _) => true, Node::Var(k) => k >= V_CUT, _ => false };
+        let ps: Vec<(usize, usize)> = self.all.iter().copied().filter(|w| w.0 != w.1 && (moved(&self.a[0], w.0) || moved(&self.a[1], w.1)) && far(&self.a[0], self.f[0], w.0, 56) && far(&self.a[1], self.f[1], w.1, 56)).collect();
+        let ns: Vec<(usize, usize)> = self.all.iter().copied().filter(|w| far(&self.a[0], self.f[0], w.0, 32) && far(&self.a[1], self.f[1], w.1, 32)).collect();
+        for p in ps.into_iter().take(4) { let mut left = 12; for &n in ns.iter().filter(|n| **n != p) {
+            let (Some(&x), Some(&y)) = (self.to.get(&p), self.to.get(&n)) else { continue };
+            // one of the two sides must have it counted on
+            let counted = match self.out.ns[y] {
+                Node::Bin(Op::Add, u, v) => ![u, v].iter().any(|t| matches!(self.out.ns[*t], Node::Var(k) if k < V_CUT)),
+                Node::Var(k) => k >= V_CUT && [n.0, n.1].iter().enumerate().any(|(s, t)| matches!(self.a[s].ns[*t], Node::Bin(Op::Add, ..))),
+                _ => false,
+            };
+            if !counted { continue; }
+            let f = Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8), v: 0 };
+            if r.iter().any(|g| g.t == f.t) { continue; }
+            if left == 0 { break; }
+            left -= 1;
+            if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 0))) { r.push(f); }
         } }
         r
     }
@@ -532,7 +628,9 @@ fn pairs(m: [&MS; 2], st: [&SSt; 2]) -> Vec<(usize, usize)> {
 fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: [&SSt; 2]) -> J<'a> {
     let mut a = a.map(|a| Arena { ns: a.ns.clone() });
     let ids = [0, 1].map(|s| (0..V_CUT).map(|k| var(&mut a[s], k)).collect());
-    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), held: [vec![], vec![]], busy: vec![], told: vec![] }
+    let ids: [Vec<usize>; 2] = ids;
+    let nums = (V_GPR..V_GPR + 16).filter(|&k| (0..2).any(|s| { let r = x86::tv_term::range(&a[s], f[s], ids[s][k]); r.0 == r.1 })).collect();
+    J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), held: [vec![], vec![]], busy: vec![], told: vec![], nums }
 }
 
 /// Whether two terms are made alike of pairs that there are; `true` if of one that memory tells or that is fixed: an address counted from there.

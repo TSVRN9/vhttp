@@ -293,9 +293,51 @@ proof fn lemma_oper_was(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, d: Op
     }
 }
 
-/// What a value of the rvalue shows of its operands (`ef_rv::no_over`, `ef_off::fits`).
+/// What a value of the rvalue shows of its operands (`ef_rv::no_over`, `ef_off::fits`, `ef_off::up`).
 pub open spec fn shows(m: MirCrate, rv: Rvalue, dt: Ty, n1: Seq<Node>, svs: Seq<SV>, n2: Seq<Node>, fs: Seq<Fact>, more: Seq<Fact>) -> bool {
-    forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, n1, q, svs, xs) && (#[trigger] rval_of(m, e, mem, rv, xs, dt)) is Ok && facts_ok(n2, q, fs) ==> facts_ok(n2, q, more)
+    forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, n1, q, svs, xs) && (#[trigger] rval_of(m, e, mem, rv, xs, dt)) is Ok && read_ok(m, rv, xs) && looks(v, mem, rv) && facts_ok(n2, q, fs) ==> facts_ok(n2, q, more)
+}
+
+/// `shown` for a pointer that is moved.
+fn shown_off(a: &mut Arena, c: &Dump, fs: Vec<Fact>, rv: &Rvalue, vs: &Vec<SV>, Ghost(dt): Ghost<Ty>) -> (r: Vec<Fact>)
+    requires
+        old(a).wf(), cx_ok(*c), facts_in(old(a).ns@, fs@), vs@.len() == 2, forall|i: int| 0 <= i < vs@.len() ==> cks_in(old(a).ns@, (#[trigger] vs@[i]).cs@),
+        *rv matches Rvalue::BinaryOp(BinOp::Offset, x, y) && reads(x) && reads(y),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), shows(*c.m, *rv, dt, old(a).ns@, vs@, final(a).ns@, fs@, r@),
+{
+    hide(cks_ok);
+    hide(rbin);
+    hide(crate::ef_off::was);
+    hide(crate::ef_place::sized);
+    let ghost a0 = *a;
+    proof { assert(cks_in(a0.ns@, vs@[0].cs@) && cks_in(a0.ns@, vs@[1].cs@)); }
+    let m1 = crate::ef_off::fits(a, c, &vs[0], &vs[1], Ghost(dt));
+    let ghost a1 = *a;
+    proof {
+        assert forall|i: int| 0 <= i < vs@[0].cs@.len() implies ck_in(a1.ns@, #[trigger] vs@[0].cs@[i]) by { assert(ck_in(a0.ns@, vs@[0].cs@[i])); }
+        assert forall|i: int| 0 <= i < vs@[1].cs@.len() implies ck_in(a1.ns@, #[trigger] vs@[1].cs@[i]) by { assert(ck_in(a0.ns@, vs@[1].cs@[i])); }
+    }
+    let m2 = crate::ef_off::up(a, c, &vs[0], &vs[1], Ghost(dt));
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        crate::tv_cut::lemma_facts_ext(a0, *a, fs@);
+        crate::tv_cut::lemma_facts_ext(a1, *a, m1@);
+    }
+    let r1 = crate::tv_was::with_facts(a, fs, &m1);
+    let r = crate::tv_was::with_facts(a, r1, &m2);
+    proof {
+        assert forall|v: Vw, q: Rho, e: EEnv, mem: Mem, xs: Seq<EV>| #[trigger] svs_ok(v, a0.ns@, q, vs@, xs) && (#[trigger] rval_of(*c.m, e, mem, *rv, xs, dt)) is Ok && read_ok(*c.m, *rv, xs) && looks(v, mem, *rv) && facts_ok(a.ns@, q, fs@)
+            implies facts_ok(a.ns@, q, r@) by {
+            assert(sv_ok(v, a0.ns@, q, vs@[0], xs[0]) && sv_ok(v, a0.ns@, q, vs@[1], xs[1]));
+            assert(rbin(*c.m, mem, BinOp::Offset, xs[0], xs[1], dt) is Ok);
+            assert(facts_ok(a1.ns@, q, m1@));
+            crate::ef_val::lemma_cks_ext(a0, a1, v, q, vs@[0].cs@, xs[0].bs);
+            crate::ef_val::lemma_cks_ext(a0, a1, v, q, vs@[1].cs@, xs[1].bs);
+            assert(sv_ok(v, a1.ns@, q, vs@[0], xs[0]) && sv_ok(v, a1.ns@, q, vs@[1], xs[1]));
+            assert(facts_ok(a.ns@, q, m2@));
+        }
+    }
+    r
 }
 
 /// `fs` with what a value of the rvalue shows.
@@ -307,6 +349,9 @@ pub fn shown(a: &mut Arena, c: &Dump, fs: Vec<Fact>, rv: &Rvalue, vs: &Vec<SV>, 
     hide(rbin);
     let ghost a0 = *a;
     proof { lemma_ext_refl(a0); }
+    if let Rvalue::BinaryOp(BinOp::Offset, x, y) = rv {
+        if is_read(x) && is_read(y) { return shown_off(a, c, fs, rv, vs, Ghost(dt)); }
+    }
     if let Rvalue::BinaryOp(op, _, _) = rv {
         proof { assert(cks_in(a0.ns@, vs@[0].cs@) && cks_in(a0.ns@, vs@[1].cs@)); }
         let more = if matches!(op, BinOp::Offset) { crate::ef_off::fits(a, c, &vs[0], &vs[1], Ghost(dt)) } else { no_over(a, c, op, &vs[0], &vs[1], Ghost(dt)) };

@@ -523,6 +523,70 @@ fn eq_by(a: &Arena, Ghost(fs): Ghost<Seq<Fact>>, x: usize, y: usize, d: &Lin, u:
     r
 }
 
+/// From the sums `ld` of `x - y` and `le` of `u - w`, which is 0: how far `x` is from `y`.
+proof fn lemma_off(x: u64, y: u64, ld: int, le: int, dk: u64, ek: u64, p: bool, c: u64)
+    requires
+        cg(ld, x - y), cg(le, 0), p ==> ld - dk == le - ek, !p ==> cg(ld - dk, -(le - ek)),
+        c == if p { dk.wrapping_sub(ek) } else { dk.wrapping_add(ek) },
+    ensures x == wrap(y + c),
+{
+    let g = if p { dk - ek } else { dk + ek };
+    lemma_cg_wrap(g);
+    assert(c == wrap(g)) by { vstd::arithmetic::div_mod::lemma_small_mod(c as nat, md() as nat); vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(g, md());
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(g - md(), md()); }
+    assert(cg(ld, g)) by {
+        if p { lemma_cg_add(le, 0, g, g); } else {
+            lemma_cg_add(ld - dk, -(le - ek), dk as int, dk as int);
+            lemma_cg_add(g, g, le, 0);
+        }
+    }
+    vstd::arithmetic::div_mod::lemma_small_mod(c as nat, md() as nat);
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, md() as nat);
+    lemma_cg_add(x - y, c as int, y as int, y as int);
+}
+
+/// `x` is `y + d` wherever the facts hold: as sums, or by an equation that they give.
+#[verifier::spinoff_prover]
+pub fn off(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
+    ensures r matches Some(d) ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, x) == wrap(val(a.ns@, q, y) + d),
+{
+    hide(val);
+    let d = diff(a, x, y);
+    if d.ts.len() == 0 {
+        proof {
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) == wrap(val(a.ns@, q, y) + d.k) by {
+                assert(lval(a.ns@, q, d) == d.k);
+                lemma_off(val(a.ns@, q, x), val(a.ns@, q, y), d.k as int, 0, d.k, 0, true, d.k);
+            }
+        }
+        return Some(d.k);
+    }
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@), i <= fs@.len(), forall|q: Rho| cg(#[trigger] lval(a.ns@, q, d), val(a.ns@, q, x) - val(a.ns@, q, y)),
+        decreases fs@.len() - i,
+    {
+        if let Some((u, w, true)) = says_eq(a, fs, i) {
+            let e = diff(a, u, w);
+            let p = sums_same(a, &d, &e, false);
+            if p || sums_same(a, &d, &e, true) {
+                let c = if p { d.k.wrapping_sub(e.k) } else { d.k.wrapping_add(e.k) };
+                proof {
+                    assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) == wrap(val(a.ns@, q, y) + c) by {
+                        assert((val(a.ns@, q, u) == val(a.ns@, q, w)) == true);
+                        let _ = lsum(a.ns@, q, e.ts@);
+                        lemma_off(val(a.ns@, q, x), val(a.ns@, q, y), lval(a.ns@, q, d), lval(a.ns@, q, e), d.k, e.k, p, c);
+                    }
+                }
+                return Some(c);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 /// Whether `x == y`, if the facts decide it as sums.
 #[verifier::spinoff_prover]
 pub fn lin_eq(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<u64>)

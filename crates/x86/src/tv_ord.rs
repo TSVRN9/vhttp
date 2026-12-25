@@ -29,7 +29,7 @@ pub fn le(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
 {
     let mut w = Tried { left: WORK, no: Vec::new() };
-    le_in(a, fs, u, v, k, fuel, &mut w)
+    le_in(a, fs, u, v, k, fuel, &mut w) || le_apart(a, fs, u, v, k)
 }
 
 /// What is left of the search, and the questions `u <= v + k` that it found no answer to, with the depth it had: the ways from one term to another are many, and most meet again.
@@ -310,7 +310,89 @@ fn le_new(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, w: &
             return true;
         }
     }
-    le_sub(a, fs, u, v, k, fuel, w) || le_facts(a, fs, u, v, k, fuel, w)
+    le_part(a, fs, u, v, k, fuel, w) || le_sub(a, fs, u, v, k, fuel, w) || le_facts(a, fs, u, v, k, fuel, w) || le_top(a, fs, u, v, k)
+}
+
+/// The facts say that the sum `t` of `x` and `y` is no less than one of them: it does not wrap.
+fn no_wrap(a: &Arena, fs: &Vec<Fact>, t: usize, x: usize, y: usize) -> (r: bool)
+    requires a.wf(), a.has(t), a.has(x), a.has(y), a.ns@[t as int] == Node::Bin(Op::Add, x, y), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, t) == val(a.ns@, q, x) + val(a.ns@, q, y),
+{
+    hide(val);
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant a.wf(), a.has(t), a.has(x), a.has(y), a.ns@[t as int] == Node::Bin(Op::Add, x, y), facts_in(a.ns@, fs@), i <= fs@.len(),
+        decreases fs@.len() - i,
+    {
+        proof { assert(fs@[i as int].t < a.ns@.len()); }
+        if let Some((p, w, j)) = says(a, fs[i], true) {
+            if w == t && (p == x || p == y) {
+                proof {
+                    lemma_node_bin(*a, t, Op::Add, x, y);
+                    assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == val(a.ns@, q, x) + val(a.ns@, q, y) by {
+                        assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v);
+                        assert(le_at(a.ns@, q, p, w, j as int));
+                        lemma_sum(val(a.ns@, q, x), val(a.ns@, q, y));
+                    }
+                }
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `wrap(x + y)` against `x + y`.
+proof fn lemma_sum(x: u64, y: u64)
+    ensures wrap(x + y) == x + y || wrap(x + y) < x && wrap(x + y) < y,
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    if x + y < m { vstd::arithmetic::div_mod::lemma_small_mod((x + y) as nat, m as nat); }
+    else { vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(x + y, m, 1, x + y - m); }
+}
+
+/// `u <= v + k` for `v` a sum or a product that does not wrap: it is no less than what it is made of.
+fn le_part(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut Tried) -> (r: bool)
+    requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, fuel > 0,
+    ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
+    decreases fuel, 0nat,
+{
+    hide(val);
+    hide(facts_ok);
+    proof { assert(node_ok(a.ns@[v as int], v as int)); }
+    match a.ns[v] {
+        Node::Bin(Op::Add, x, y) => {
+            if !no_wrap(a, fs, v, x, y) { return false; }
+            if le_in(a, fs, u, x, k, fuel - 1, z) {
+                proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by { assert(le_at(a.ns@, q, u, x, k as int)); assert(val(a.ns@, q, v) == val(a.ns@, q, x) + val(a.ns@, q, y)); } }
+                return true;
+            }
+            if le_in(a, fs, u, y, k, fuel - 1, z) {
+                proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by { assert(le_at(a.ns@, q, u, y, k as int)); assert(val(a.ns@, q, v) == val(a.ns@, q, x) + val(a.ns@, q, y)); } }
+                return true;
+            }
+            false
+        },
+        Node::Bin(Op::Mul, x, y) => {
+            let c = match as_const(a, y) { Some(c) => c, None => return false };
+            if c == 0 || range(a, fs, x).1 > u64::MAX / c || !le_in(a, fs, u, x, k, fuel - 1, z) { return false; }
+            proof {
+                lemma_node_bin(*a, v, Op::Mul, x, y);
+                lemma_node_const(*a, y, c);
+                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
+                    assert(le_at(a.ns@, q, u, x, k as int));
+                    let w = val(a.ns@, q, x);
+                    assert(w <= u64::MAX / c);
+                    assert(val(a.ns@, q, y) == c);
+                    assert(w <= w * c <= u64::MAX) by (nonlinear_arith) requires c > 0, w <= u64::MAX / c;
+                    vstd::arithmetic::div_mod::lemma_small_mod((w * c) as nat, 0x1_0000_0000_0000_0000);
+                }
+            }
+            true
+        },
+        _ => false,
+    }
 }
 
 /// `wrap(x - y)` against `x - y`.
@@ -433,6 +515,101 @@ fn le_facts(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z:
                             }
                         }
                         return true;
+                    }
+                }
+            }
+            n += 1;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `u <= v + k` for a constant `v`, through a fact `u <= w + j` and the interval of `w`: a count that is no more than an address.
+fn le_top(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128) -> (r: bool)
+    requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR,
+    ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
+{
+    let c = match as_const(a, v) { Some(c) => c, None => return false };
+    proof { lemma_node_const(*a, v, c); }
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, forall|q: Rho| #[trigger] val(a.ns@, q, v) == c,
+        decreases fs@.len() - i,
+    {
+        proof { assert(fs@[i as int].t < a.ns@.len()); }
+        let mut n: u8 = 0;
+        while n < 2
+            invariant a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), i < fs@.len(), n <= 2, fs@[i as int].t < a.ns@.len(), -FAR <= k <= FAR, forall|q: Rho| #[trigger] val(a.ns@, q, v) == c,
+            decreases 2 - n,
+        {
+            if let Some((p, w, j)) = says(a, fs[i], n == 0) {
+                if p == u && range(a, fs, w).1 as i128 + j <= c as i128 + k {
+                    proof {
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
+                            assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v);
+                            assert(le_at(a.ns@, q, p, w, j as int));
+                            assert(val(a.ns@, q, v) == c);
+                        }
+                    }
+                    return true;
+                }
+            }
+            n += 1;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `u <= v + k` through a fact `p <= w + j` where the facts say how far `u` is from `p`, and `v` is `w` or goes up from it: MIR's length `k + len` and the machine's `(n + len) - 1`, where
+/// `n - k` is 1, against an address.
+#[verifier::spinoff_prover]
+fn le_apart(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128) -> (r: bool)
+    requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@),
+    ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
+{
+    hide(val);
+    if k > FAR || k < -FAR || !matches!(a.ns[u], Node::Bin(Op::Add, _, _)) { return false; }
+    let (x, c) = match plus(a, v) { Some((x, c)) => if c >= 0 && at_most(a, fs, x, u64::MAX - c as u64, 3) { (x, c) } else { (v, 0) }, None => (v, 0) };
+    let (_, top) = range(a, fs, x);
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, v) == val(a.ns@, q, x) + c by {
+            if x != v { lemma_plus(val(a.ns@, q, x), c as int); assert(val(a.ns@, q, v) == wrap(val(a.ns@, q, x) + c)); assert(val(a.ns@, q, x) <= (u64::MAX - c) as u64); }
+        }
+    }
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant
+            a.wf(), a.has(u), a.has(v), a.has(x), facts_in(a.ns@, fs@), -FAR <= k <= FAR, 0 <= c < 0x8000_0000_0000_0000,
+            forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, v) == val(a.ns@, q, x) + c,
+            forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) <= top,
+        decreases fs@.len() - i,
+    {
+        proof { assert(fs@[i as int].t < a.ns@.len()); }
+        let mut n: u8 = 0;
+        while n < 2
+            invariant
+                a.wf(), a.has(u), a.has(v), a.has(x), facts_in(a.ns@, fs@), i < fs@.len(), n <= 2, fs@[i as int].t < a.ns@.len(), -FAR <= k <= FAR, 0 <= c < 0x8000_0000_0000_0000,
+                forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, v) == val(a.ns@, q, x) + c,
+                forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) <= top,
+            decreases 2 - n,
+        {
+            if let Some((p, w, j)) = says(a, fs[i], n == 0) {
+                if w == x && p != u {
+                    if let Some(d) = crate::tv_lin::off(a, fs, u, p) {
+                        // no way round the end: `p + d` is no more than `top + j + d`
+                        if d < 0x8000_0000_0000_0000 && top as i128 + j + d as i128 <= u64::MAX as i128 && j + d as i128 <= c + k {
+                            proof {
+                                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
+                                    assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v);
+                                    assert(le_at(a.ns@, q, p, w, j as int));
+                                    assert(val(a.ns@, q, x) <= top);
+                                    lemma_plus(val(a.ns@, q, p), d as int);
+                                }
+                            }
+                            return true;
+                        }
                     }
                 }
             }

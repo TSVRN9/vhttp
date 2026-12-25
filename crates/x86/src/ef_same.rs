@@ -519,6 +519,20 @@ fn settle(a: &mut Arena, fs: &Vec<Fact>, x: usize) -> (r: usize)
     u
 }
 
+/// The facts make `x` and `y` the same as sums: `n` is `k + 1` where `n - k` is 1.
+fn level(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
+    requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
+    ensures r ==> same(a.ns@, fs@, x, y),
+{
+    let r = match crate::tv_lin::lin_eq(a, fs, x, y) { Some(v) => v == 1, None => false };
+    proof {
+        if r {
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) == val(a.ns@, q, y) by { assert(op_val(Op::Eq, val(a.ns@, q, x), val(a.ns@, q, y)) == 1); }
+        }
+    }
+    r
+}
+
 /// **`x` and `y` have one value where the facts hold.** The arena is left as it was.
 pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) -> (r: bool)
     requires old(a).wf(), old(a).has(x), old(a).has(y), facts_in(old(a).ns@, fs@),
@@ -531,6 +545,7 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     let r = eq_under(a, fs, x, y);
     back_to(a, n, Ghost(a0));
     if r || depth == 0 { return r; }
+    if level(a, fs, x, y) { return true; }
     let u = settle(a, fs, x);
     let ghost a1 = *a;
     proof { lemma_facts_ext(a0, a1, fs@); }

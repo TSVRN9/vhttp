@@ -450,7 +450,7 @@ proof fn lemma_logs_list(a0: Arena, a1: Arena, fs: Seq<Fact>, m: Seq<Wr>, l1: Se
 }
 
 /// **The machine's writes leave what MIR's leave**, but in the area.
-pub fn logs_same(a: &mut Arena, fs: &Vec<Fact>, m: &Vec<Wr>, st: &Vec<Wr>, but: Option<u64>) -> (r: bool)
+fn by_place(a: &mut Arena, fs: &Vec<Fact>, m: &Vec<Wr>, st: &Vec<Wr>, but: Option<u64>) -> (r: bool)
     requires old(a).wf(), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, m@), log_in(old(a).ns@, st@),
     ensures final(a).wf(), ext(*old(a), *final(a)), r ==> forall|q: Rho| lit(q, but) && #[trigger] facts_ok(old(a).ns@, q, fs@) ==> logs(old(a).ns@, q, m@, st@, but),
 {
@@ -470,6 +470,114 @@ pub fn logs_same(a: &mut Arena, fs: &Vec<Fact>, m: &Vec<Wr>, st: &Vec<Wr>, but: 
     proof {
         lemma_ext_trans(a0, a2, *a);
         if r { lemma_logs(a0, a1, a2, fs@, m@, l1@, st@, but); }
+    }
+    r
+}
+
+// ---- the writes that both end with ----
+
+proof fn lemma_put_val(m: Map<u64, u8>, m2: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
+    requires m[x] == m2[x],
+    ensures put_bytes(m, a, n, v)[x] == put_bytes(m2, a, n, v)[x],
+    decreases n,
+{
+    if n > 0 { lemma_put_val(m.insert(a, (v % 0x100) as u8), m2.insert(a, (v % 0x100) as u8), wrap(a + 1), (n - 1) as nat, v / 0x100, x); }
+}
+
+/// The last `k` writes of the one are those of the other.
+pub open spec fn ends_as(ns: Seq<Node>, q: Rho, m: Seq<Wr>, st: Seq<Wr>, k: int) -> bool {
+    k <= m.len() && k <= st.len() && forall|i: int| 0 <= i < k ==> same_wr(ns, q, #[trigger] m[m.len() - 1 - i], st[st.len() - 1 - i])
+}
+
+proof fn lemma_ends(ns: Seq<Node>, q: Rho, m: Seq<Wr>, st: Seq<Wr>, k: int, x: u64)
+    requires ends_as(ns, q, m, st, k), k >= 0, lmem(ns, q, m.take(m.len() - k))[x] == lmem(ns, q, st.take(st.len() - k))[x],
+    ensures lmem(ns, q, m)[x] == lmem(ns, q, st)[x],
+    decreases k,
+{
+    if k == 0 {
+        assert(m.take(m.len() as int) =~= m);
+        assert(st.take(st.len() as int) =~= st);
+    } else {
+        let (m1, s1) = (m.drop_last(), st.drop_last());
+        assert(same_wr(ns, q, m[m.len() - 1 - 0], st[st.len() - 1 - 0]));
+        assert forall|i: int| 0 <= i < k - 1 implies same_wr(ns, q, #[trigger] m1[m1.len() - 1 - i], s1[s1.len() - 1 - i]) by { assert(same_wr(ns, q, m[m.len() - 1 - (i + 1)], st[st.len() - 1 - (i + 1)])); }
+        assert(m1.take(m1.len() - (k - 1)) =~= m.take(m.len() - k));
+        assert(s1.take(s1.len() - (k - 1)) =~= st.take(st.len() - k));
+        lemma_ends(ns, q, m1, s1, k - 1, x);
+        lemma_put_val(lmem(ns, q, m1), lmem(ns, q, s1), val(ns, q, m.last().at), m.last().n as nat, val(ns, q, m.last().t) as nat, x);
+    }
+}
+
+/// How many writes both end with.
+fn ends(a: &mut Arena, fs: &Vec<Fact>, m: &Vec<Wr>, st: &Vec<Wr>) -> (k: usize)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, m@), log_in(old(a).ns@, st@),
+    ensures final(a).wf(), final(a).ns@ == old(a).ns@, k <= m@.len(), k <= st@.len(), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> ends_as(old(a).ns@, q, m@, st@, k as int),
+{
+    let mut k: usize = 0;
+    while k < m.len() && k < st.len()
+        invariant
+            k <= m@.len(), k <= st@.len(), a.wf(), a.ns@ == old(a).ns@, facts_in(a.ns@, fs@), log_in(a.ns@, m@), log_in(a.ns@, st@),
+            forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> ends_as(a.ns@, q, m@, st@, k as int),
+        decreases m@.len() - k,
+    {
+        let (x, y) = (m[m.len() - 1 - k], st[st.len() - 1 - k]);
+        proof { assert(wr_in(a.ns@, x) && wr_in(a.ns@, y)); }
+        if x.n != y.n || !one_val(a, fs, x.at, y.at) || !same_val(a, fs, x.t, y.t, NEST) { return k; }
+        proof {
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies ends_as(a.ns@, q, m@, st@, k + 1) by {
+                assert(ends_as(a.ns@, q, m@, st@, k as int));
+                assert(same_wr(a.ns@, q, x, y));
+            }
+        }
+        k += 1;
+    }
+    k
+}
+
+fn head(l: &Vec<Wr>, n: usize) -> (r: Vec<Wr>)
+    requires n <= l@.len(),
+    ensures r@ == l@.take(n as int),
+{
+    let mut r: Vec<Wr> = Vec::new();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n <= l@.len(), r@ == l@.take(i as int),
+        decreases n - i,
+    {
+        r.push(l[i]);
+        i += 1;
+        proof { assert(r@ =~= l@.take(i as int)); }
+    }
+    r
+}
+
+/// `by_place`, or that without the writes that both end with: where the last of them may lie on others, a reading back does not get past it.
+pub fn logs_same(a: &mut Arena, fs: &Vec<Fact>, m: &Vec<Wr>, st: &Vec<Wr>, but: Option<u64>) -> (r: bool)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, m@), log_in(old(a).ns@, st@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> forall|q: Rho| lit(q, but) && #[trigger] facts_ok(old(a).ns@, q, fs@) ==> logs(old(a).ns@, q, m@, st@, but),
+{
+    let ghost a0 = *a;
+    let n = a.ns.len();
+    if by_place(a, fs, m, st, but) { return true; }
+    crate::tv_case::back_to(a, n, Ghost(a0));
+    let k = ends(a, fs, m, st);
+    if k == 0 { proof { lemma_ext(a0, *a); } return false; }
+    let (m1, s1) = (head(m, m.len() - k), head(st, st.len() - k));
+    proof {
+        assert forall|i: int| 0 <= i < m1@.len() implies wr_in(a.ns@, #[trigger] m1@[i]) by { assert(wr_in(a.ns@, m@[i])); }
+        assert forall|i: int| 0 <= i < s1@.len() implies wr_in(a.ns@, #[trigger] s1@[i]) by { assert(wr_in(a.ns@, st@[i])); }
+    }
+    let r = by_place(a, fs, &m1, &s1, but);
+    proof {
+        if r {
+            assert forall|q: Rho| lit(q, but) && #[trigger] facts_ok(a0.ns@, q, fs@) implies logs(a0.ns@, q, m@, st@, but) by {
+                assert(logs(a0.ns@, q, m1@, s1@, but));
+                assert forall|x: u64| (but matches Some(n) ==> !(q.vars[V_GPR + 7] <= x < q.vars[V_GPR + 7] + n)) implies #[trigger] lmem(a0.ns@, q, m@)[x] == lmem(a0.ns@, q, st@)[x] by {
+                    assert(lmem(a0.ns@, q, m1@)[x] == lmem(a0.ns@, q, s1@)[x]);
+                    lemma_ends(a0.ns@, q, m@, st@, k as int, x);
+                }
+            }
+        }
     }
     r
 }

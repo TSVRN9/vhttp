@@ -125,6 +125,27 @@ proof fn lemma_shift_word(v: Vw, p: PV, d: int, x: u64, y: u64)
     }
 }
 
+/// A pointer that `shift` moves up is no lower in the machine: no object goes round the end of the addresses.
+pub proof fn lemma_shift_up(v: Vw, p: PV, d: int, x: u64, y: u64)
+    requires seats(v.kn, v.mem, v.l), ptr_rep(v.kn, v.mem, v.l, p, x as nat), shift(v.mem, p, d) is Ok, y == wrap(x + wrap(d)), d >= 0,
+    ensures y >= x,
+{
+    hide(wrap);
+    reveal(seats);
+    assert(y == wrap(x + d)) by { lemma_wrap_id(x); lemma_wraps(x as int, d); }
+    if d == 0 { lemma_wrap_id(x); } else {
+        let id = p.prov->Some_0->id;
+        let o = v.mem.objs[id as int];
+        assert(target(v.mem, p, 0) is Some);
+        let a: nat = if frozen(v.mem, id) { choose|a: nat| #[trigger] v.kn.copy.contains((id, a)) && x == wrap(a + p.addr - o.addr) } else { (v.l.at)(id)->Some_0 };
+        if !frozen(v.mem, id) { assert(seen(v.mem, v.l, id)); }
+        assert(a + o.size <= u64::MAX);
+        lemma_wrap_id((a + p.addr - o.addr) as u64);
+        assert(x == a + p.addr - o.addr);
+        lemma_wrap_id((x + d) as u64);
+    }
+}
+
 /// `shift` on both kinds of pointer, `w` being the displacement as a machine word.
 proof fn lemma_shift(v: Vw, ns0: Seq<Node>, ns: Seq<Node>, q: Rho, k: PK, r: PK, p: PV, d: int, w: u64)
     requires

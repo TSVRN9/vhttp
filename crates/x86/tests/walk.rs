@@ -515,6 +515,8 @@ fn all_functions() {
                 let rounds = loops(&dis(&bytes(&img, s.at, s.size), s.at)).contains(&pc);
                 let to: Vec<usize> = if rounds { vec![] } else { calls_of[f].iter().map(|&k| t.t.funs[k].inst).collect() };
                 let lap = on.is_empty() && !v.iter().any(own) && counted(&dis(&bytes(&img, s.at, s.size), s.at), pc, |r| v.iter().all(|h| matches!(h.a.ns[h.m.g[r]], x86::tv_term::Node::Const(_))));
+                // why each cut that is there does not take it
+                if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { for (k, c) in &on { for h in &v { if way(&h.st) == way(&c.st) { eprintln!("  NOT {pc:x} by cut {k}: {:?}", join::missed(c, &h.a, &h.facts, &h.m, &h.st, &vec![])); } } } }
                 match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to) } {
                     Ok((_, c)) if !x86::ef_table::stop_x(&t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                     Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} h{} {}", term(&x.1.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }

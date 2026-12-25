@@ -214,6 +214,12 @@ or because no value is left between the bounds they give (`tv_few`).
 | a permission is told once more at the address as the other facts have it (`p + 8 * n` where `n` is 1) | `ef_same::there` |
 | a mask by `2^k - 1` goes through an OR and a difference; a shift compared with a constant is the number compared; `!u < y` is the carry of `u + y` | `tv_rule_lin` |
 | `(p + w) - p` is `w` | `tv_rule_lin::r_undo` |
+| what may be read or written ends where the addresses do: `x` is at most `2^64 - n` where `n` bytes at `x` may be; what is above something is not 0 | `tv_term::range0` |
+| `u <= v + w` where `u <= v` and the sum does not wrap; `u < c` through `u <= w` and the bounds of `w` | `tv_ord::{le_part, le_top}` |
+| two are equal if a fact says that their parts are as far apart as the constants in them (`n` is `k + 1` where `n - k` is 1) | `ef_same::level` |
+| the same for an order: `u <= v` through a fact `p <= v` where an equation gives `u - p` | `tv_lin::off`, `tv_ord::le_apart` |
+| MIR's `p.add(n)` that is defined goes up: the sum of a pointer and a count of elements is not below the pointer | `ef_off::up`, `ef_rval::shown_off` |
+| the logs of the two sides may end with the same writes: where they are not the same as they stand, they are compared without those | `ef_logs::logs_same` |
 | 128-bit sums, products and shifts are pairs of words | `ef_u128`, `tv_mir_wide` |
 | a slot written in parts and read whole, and the reverse | `tv_slots` |
 
@@ -229,6 +235,10 @@ or because no value is left between the bounds they give (`tv_few`).
 - An argument that is the same place of the image at every call is that in the entry (`args::In::At`), as a constant is: LLVM writes it into the callee.
 - A register that holds the larger of two, where MIR has gone one of two ways, gets the name of what MIR has (`Tr::same`): both ways are in one cut then, and the cut knows that the two sides agree.
 - An entry says between which bounds an argument is at every call (`args::Fits::hi`): LLVM carries the range into an internal function, and drops what it rules out (`grow_one` for elements of no size).
+- A loop's counter that ends at an argument is written as that argument, and MIR's running length as the machine's sum less 1 (`Tr::level`, the first rules of `J::term`): `Vec::extend_with` counts `len + 1` in each lap in MIR, and the machine
+  makes `len + n - 1` of it after the last.
+- A count is no more than the address that goes up beside it, if both ways know so (the end of `J::facts`): this is what shows that MIR's overflow check of the count passes. LLVM dropped it because the count is at most a capacity.
+- An argument that both ways know not to be 0, and the low bytes of one whose upper bytes one way has cleared, are facts of the join.
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and

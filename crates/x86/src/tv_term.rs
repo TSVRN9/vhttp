@@ -1497,6 +1497,14 @@ fn low_range(a: &Arena, fs: &Vec<Fact>, x: usize, z: usize, lo: u64, hi: u64) ->
     (lo, hi)
 }
 
+/// The bytes that may be read lie below the end of the addresses.
+proof fn lemma_can_end(a: Arena, i: usize, q: Rho)
+    requires a.wf(), a.has(i), a.ns@[i as int] is Can, val(a.ns@, q, i) == 1,
+    ensures val(a.ns@, q, a.ns@[i as int]->Can_1) + val(a.ns@, q, a.ns@[i as int]->Can_2) <= 0x1_0000_0000_0000_0000,
+{
+    assert(node_ok(a.ns@[i as int], i as int));
+}
+
 /// An interval for `x`: from its shape, from a fact about it, and from the facts `x < c` and `!(x < c)`.
 pub fn range0(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
     requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
@@ -1545,6 +1553,28 @@ pub fn range0(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
                         if c - 1 < hi { hi = c - 1; }
                     } else if f.v == 0 && c > lo {
                         lo = c;
+                    }
+                }
+            } else if w == x && f.v == 1 && lo == 0 && hi > 0 {
+                // something is below it
+                proof {
+                    lemma_node_bin(*a, f.t, Op::Lt, u, w);
+                    assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, x) >= 1 by { assert(val(a.ns@, q, f.t) == f.v); }
+                }
+                lo = 1;
+            }
+        }
+        // what may be read ends where the addresses do
+        if let Node::Can(_, u, n) = a.ns[f.t] {
+            if u == x && f.v == 1 {
+                proof { assert(node_ok(a.ns@[f.t as int], f.t as int)); }
+                if let Some(c) = as_const(a, n) {
+                    if c > 0 && u64::MAX - c < hi && lo <= u64::MAX - c {
+                        proof {
+                            lemma_node_const(*a, n, c);
+                            assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, x) <= u64::MAX - c + 1 by { assert(val(a.ns@, q, f.t) == f.v); lemma_can_end(*a, f.t, q); }
+                        }
+                        hi = u64::MAX - c + 1;
                     }
                 }
             }
