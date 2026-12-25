@@ -740,6 +740,7 @@ impl EntryMap {
             self@.len() <= max_entries(),
             old(bud).n() >= emap_ht1(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r is None ==> forall|x: u64| #[trigger] avl::has_key(self.ix_set_of(kind as int), x) ==> x < c,
             r matches Some(k) ==> avl::has_key(self.ix_set_of(kind as int), k) && c <= k && forall|x: u64|
                 #[trigger] avl::has_key(self.ix_set_of(kind as int), x) && c <= x ==> k <= x,
@@ -1564,6 +1565,7 @@ impl EntryMap {
             self@.len() <= max_entries(),
             old(bud).n() >= c_find(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r.0 == has_id(self@, k),
             r.0 ==> r.1@ < self@.len() && self@[r.1@ as int].id == k,
             old(bud).n() - final(bud).n() <= c_find(),
@@ -1622,6 +1624,7 @@ impl EntryMap {
             self@[i as int].id == k,
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             *r == self@[i as int],
             old(bud).n() - final(bud).n() <= c_swap(),
             final(bud).asked() <= old(bud).asked(),
@@ -1660,6 +1663,7 @@ impl EntryMap {
             ent_ok(*old(e)),
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * node_bytes::<()>(),
             final(self).wf(),
             final(self)@ == old(self)@.update(i as int, *old(e)),
             *final(e) == old(self)@[i as int],
@@ -1718,6 +1722,7 @@ impl EntryMap {
             ent_idle(e),
             old(bud).n() >= c_ins(),
         ensures
+            final(bud).asked() <= old(bud).asked() + node_bytes::<Entry>(),
             final(self).wf(),
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
@@ -1743,6 +1748,7 @@ impl EntryMap {
             ent_ok(e),
             old(bud).n() >= c_ins() + 3 * c_ixu(),
         ensures
+            final(bud).asked() <= old(bud).asked() + node_bytes::<Entry>() + 3 * node_bytes::<()>(),
             final(self).wf(),
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
@@ -1784,6 +1790,7 @@ impl EntryMap {
             ent_ok(e),
             old(bud).n() >= c_ins(),
         ensures
+            final(bud).asked() <= old(bud).asked() + node_bytes::<Entry>(),
             final(self).wf_core(),
             final(self).ctl_set() == old(self).ctl_set(),
             final(self).own_set() == old(self).own_set(),
@@ -1855,6 +1862,7 @@ impl EntryMap {
             ent_idle(old(self)@[i as int]),
             old(bud).n() >= c_rm(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self)@ == old(self)@.remove(i as int),
             r == old(self)@[i as int],
@@ -1935,6 +1943,7 @@ impl EntryMap {
             self@.len() <= max_entries(),
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == if self@.len() > 0 {
                 Some(self@[0].id)
             } else {
@@ -2007,6 +2016,7 @@ impl EntryMap {
             self@.len() <= max_entries(),
             old(bud).n() >= c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r.0 matches Some(k) ==> r.1@ < self@.len() && self@[r.1@ as int].id == k,
             old(bud).n() - final(bud).n() <= c_swap(),
             final(bud).asked() <= old(bud).asked(),
@@ -2038,6 +2048,7 @@ impl EntryMap {
             old(self)@.len() <= max_entries(),
             old(bud).n() >= c_rm_root(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf_dead(),
             final(self)@ == old(self)@.remove(old(self).root_rank()),
             r == old(self)@[old(self).root_rank()],

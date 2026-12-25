@@ -30,6 +30,8 @@ use crate::mem::exact_copy;
 use vstd::multiset::Multiset;
 
 use crate::ack::*;
+#[cfg(verus_keep_ghost)]
+use crate::ask::{m_cid, node_bytes, slot_bytes};
 use crate::ack_track::*;
 use crate::cid::*;
 use crate::codes::*;

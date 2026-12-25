@@ -529,6 +529,7 @@ impl Connection {
             old(self).wf(),
             old(bud).n() >= c_issue_cids(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 32,
             old(bud).n() - final(bud).n() <= c_issue_cids(),
             // The frame (G2).
             Connection::moved_cids(*old(self), *final(self)),
@@ -569,6 +570,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < 4
             invariant
+                bud.asked() <= old(bud).asked() + 8 * i,
                 *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
                 i <= 4,
                 issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
@@ -594,6 +596,7 @@ impl Connection {
             let ghost lc0 = self.local_cids;
             proof { self.local_cids.lemma_wf(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
+                proof { Budget::ask(bud, 8); }
                 self.cid_updates.push(CidUpdate::Add(exact_copy(slice_subrange(s, 0, 8))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));

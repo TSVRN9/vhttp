@@ -29,6 +29,7 @@ pub closed spec fn sized() -> bool {
     &&& slot_bytes::<crate::sent::RecFrame>() <= 32
     &&& slot_bytes::<crate::recovery::state::Batch>() <= 24
     &&& node_bytes::<crate::sent::SentRecord>() <= 104
+    &&& crate::route::table::nodes_sized()
 }
 
 pub proof fn lemma_sized()
@@ -51,6 +52,7 @@ pub proof fn lemma_sized()
         slot_bytes::<crate::sent::RecFrame>() <= 32,
         slot_bytes::<crate::recovery::state::Batch>() <= 24,
         node_bytes::<crate::sent::SentRecord>() <= 104,
+        crate::route::table::nodes_sized(),
         slot_bytes::<u8>() == 1,
         slot_bytes::<u64>() == 8,
 {
@@ -151,6 +153,18 @@ pub open spec fn m_c_backlog() -> nat {
 /// `stream_reset`, `stream_release`, `stream_stop_sending`, `crypto_drop`, `on_reset_candidate`, `retire`.
 pub open spec fn m_c_small() -> nat {
     0x800
+}
+
+// ---- RouteApi ----
+
+/// `lookup` and `apply`: a Version Negotiation answer (`m_vn`), or seven nodes of 64.
+pub open spec fn m_route_op() -> nat {
+    0x800
+}
+
+/// `remove_conn`: three nodes for each of at most `MAX_TOKENS` = 816 tokens and four for each of `PER_CONN` = 17 CIDs.
+pub open spec fn m_route_remove() -> nat {
+    0x2_8000
 }
 
 // ---- H3ServerApi ----

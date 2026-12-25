@@ -1040,6 +1040,7 @@ fn feed_bit_b(
         state_ok(bits, t, out, *old(acc), *old(len), *old(all_ones)),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r.0 ==> state_ok(bits, t + 1, stepped_out(out, r.1), *final(acc), *final(len), *final(all_ones)),
         !r.0 ==> !decodable(Seq::empty(), bits),
         r.1 is Some ==> out.len() + 1 <= bits.len() / 5,
@@ -1756,6 +1757,7 @@ pub fn huf_feed_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Tracked(bud
         old(bud).n() >= c_huf_byte(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r.0 <= 2,
         huf_of(*final(d), out + huf_emitted(r)) == huf_byte(huf_of(*old(d), out), b),
         old(bud).n() - final(bud).n() <= c_huf_byte(),
@@ -1774,6 +1776,7 @@ pub fn huf_feed_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Tracked(bud
     while j < 8
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             j <= 8,
             n <= 2,
             huf_wf(huf_of(*d, out)),
