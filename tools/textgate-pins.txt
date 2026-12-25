@@ -609,8 +609,6 @@ ask crates/quic/src/admission.rs Vec
 ask crates/quic/src/admission.rs with_capacity
 ask crates/quic/src/admission.rs Vec
 ask crates/quic/src/admission.rs with_capacity
-ask crates/quic/src/admission.rs Vec
-ask crates/quic/src/admission.rs with_capacity
 attr crates/quic/src/admission.rs # [ cfg ( test ) ]
 mod crates/quic/src/admission.rs mac_eq_test {
 attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
@@ -1258,9 +1256,11 @@ mod crates/shell/src/critic/mod.rs pub silent ;
 mod crates/shell/src/critic/mod.rs pub stuck ;
 mod crates/shell/src/critic/mod.rs pub timers ;
 ask crates/shell/src/handler.rs slice_to_vec
+ask crates/shell/src/handler.rs Vec
+ask crates/shell/src/handler.rs with_capacity
+ask crates/shell/src/handler.rs slice_to_vec
+ask crates/shell/src/handler.rs slice_to_vec
 ask crates/shell/src/handler.rs push
-ask crates/shell/src/handler.rs slice_to_vec
-ask crates/shell/src/handler.rs slice_to_vec
 ask crates/shell/src/handler.rs slice_to_vec
 ask crates/shell/src/handler.rs Vec
 ask crates/shell/src/handler.rs with_capacity
