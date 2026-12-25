@@ -265,7 +265,7 @@ fn drop_over(v: &Vec<Slot>, off: u64, n: u8, Ghost(ns): Ghost<Seq<Node>>, Ghost(
 pub open spec fn in_stk(stk: u64, off: u64, n: u8) -> bool { n <= off <= stk }
 
 /// The stack bytes of `n` at `rsp0 - off` are mapped and writable.
-proof fn lemma_stk_ok(lay: Layout, s0: MState, s: MState, off: u64, n: u8)
+pub proof fn lemma_stk_ok(lay: Layout, s0: MState, s: MState, off: u64, n: u8)
     requires mem_rel(lay, s0, s), n <= off <= lay.stk, n_ok(n),
     ensures
         mapped(s, (lay.rsp - off) as u64, n as nat), writable(s, (lay.rsp - off) as u64, n as nat),
@@ -360,7 +360,17 @@ pub fn sym_load(a: &mut Arena, stk: u64, m: &MS, c: u64, n: u8) -> (r: Option<us
         }
         i += 1;
     }
-    None
+    let t = crate::tv_slots::glued(a, stk, m, off, n)?;
+    proof {
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, *m, stk, s) implies ({
+            let ad = wrap(lay.rsp + c);
+            mapped(s, ad, n as nat) && le_bytes(s.mem, ad, n as nat) == val(a.ns@, q, t)
+        }) by {
+            lemma_stk_ok(lay, s0, s, off, n);
+            lemma_neg(lay.rsp, c, off);
+        }
+    }
+    Some(t)
 }
 
 /// Whether the byte at `rsp0 + c` is in a hole: which rule reads or writes it.
@@ -417,6 +427,10 @@ pub fn sym_store(a: &mut Arena, stk: u64, m: &mut MS, c: u64, n: u8, v: usize) -
         proof { lemma_rel_ext(a0, *a, stk, *m); }
         return false;
     }
+    let ghost (a9, m9) = (a0, m0);
+    crate::tv_slots::spare(a, stk, m, off, n);
+    let ghost (a0, m0) = (*a, *m);
+    proof { lemma_ext(a9, a0); }
     let t = low(a, n, v);
     let mut s2 = drop_over(&m.stk, off, n, Ghost(a0.ns@), Ghost(stk));
     let ghost kept = s2@;
@@ -424,16 +438,18 @@ pub fn sym_store(a: &mut Arena, stk: u64, m: &mut MS, c: u64, n: u8, v: usize) -
     m.stk = s2;
     proof {
         lemma_ext(a0, *a);
+        lemma_ext_trans(a9, a0, *a);
         assert forall|i: int| 0 <= i < 16 implies #[trigger] m.g@[i] < a.ns@.len() by { assert(m0.g@[i] < a0.ns@.len()); }
         assert forall|j: int| 0 <= j < m.stk@.len() implies slot_in(a.ns@, stk, #[trigger] m.stk@[j]) by {
             if j < kept.len() { assert(slot_in(a0.ns@, stk, kept[j])); }
         }
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState, x: nat|
-            #![trigger rel(a0.ns@, q, lay, s0, m0, stk, s), put_bytes(s.mem, wrap(lay.rsp + c), n as nat, x)]
-            rel(a0.ns@, q, lay, s0, m0, stk, s) && x % bmod(n) == val(a0.ns@, q, v) as nat % bmod(n) implies ({
+            #![trigger rel(a9.ns@, q, lay, s0, m9, stk, s), put_bytes(s.mem, wrap(lay.rsp + c), n as nat, x)]
+            rel(a9.ns@, q, lay, s0, m9, stk, s) && x % bmod(n) == val(a9.ns@, q, v) as nat % bmod(n) implies ({
                 let ad = wrap(lay.rsp + c);
                 writable(s, ad, n as nat) && rel(a.ns@, q, lay, s0, *m, stk, MState { mem: put_bytes(s.mem, ad, n as nat, x), ..s })
             }) by {
+            assert(rel(a0.ns@, q, lay, s0, m0, stk, s));
             lemma_rel_ext(a0, *a, stk, m0);
             assert(rel(a.ns@, q, lay, s0, m0, stk, s));
             assert(val(a.ns@, q, t) == val(a0.ns@, q, v) as nat % bmod(n));

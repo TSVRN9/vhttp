@@ -14,9 +14,10 @@ pub enum In { Reg(usize, u8), Is(u64), Some, Any }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Via { o: usize, i: usize, off: usize, n: u8, r: usize }
 
-/// For each argument, each of its chunks, what fits; best first. And the facts of the entry, by number, that a call does not know.
+/// For each argument, each of its chunks, what fits; best first. And the facts of the entry, by number, that a call does not know. `hi`: for each chunk that is a number the power of two that it is
+/// below at every call, 0 for none: LLVM carries the range of an argument into an internal function.
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Fits { of: Vec<Vec<Vec<In>>>, not: Vec<usize>, via: Vec<Via> }
+pub struct Fits { of: Vec<Vec<Vec<In>>>, not: Vec<usize>, via: Vec<Via>, hi: Vec<Vec<u64>> }
 
 /// The registers of arguments.
 const PASS: [usize; 6] = [7, 6, 2, 1, 8, 9];
@@ -78,13 +79,22 @@ fn pairs(h: &x86::ef_walk::Hit, c: &Stop) -> Vec<(usize, usize)> {
     c.st.frs[0].locs.iter().zip(&f.locs).filter_map(|(x, y)| match (x, y) { (LK::Priv(o), LK::Priv(p)) => Some((*o, *p)), _ => None }).collect()
 }
 
+/// The least power of two that the number is below, 0 if none is found.
+fn top(a: &mut Arena, fs: &Vec<Fact>, t: usize, n: usize) -> u64 {
+    let below = |a: &mut Arena, k: u32| { let z = konst(a, 1 << k); let l = x86::tv_term::bin(a, Op::Lt, t, z, 8); x86::ef_same::is_val(a, fs, l, 1) };
+    let mut k = (8 * n as u32).min(64) - 1;
+    if !below(a, k) { return 0; }
+    while k > 0 && below(a, k - 1) { k -= 1; }
+    1 << k
+}
+
 /// What fits at the call `h`, by the entry `c` that rustc's convention gives.
 pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
     let mut a = Arena { ns: h.a.ns.clone() };
     let fs = &h.facts;
     let ids = entry_ids(&mut a, h);
     let below = |a: &Arena, t: usize| x86::ef_match::past(a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).is_some_and(|p| p > 0 && p < 1 << 28);
-    let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![], via: vec![] };
+    let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![], via: vec![], hi: vec![vec![]; c.st.obs.len()] };
     let mut ca = Arena { ns: c.a.ns.clone() };
     for (o, p) in pairs(h, c) {
         let (x, y) = (&c.st.obs[o], &h.st.obs[p]);
@@ -107,7 +117,7 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
                     };
                     if ok { w.push(e); }
                 }
-                if let (true, true, CK::Int(t) | CK::Word(t)) = (!w.contains(&home), std::env::var("SHOW").is_ok(), y.cs[i].k) { if true { eprintln!("  AWAY {} {}: {} in {:?}", c.st.frs[0].inst, h.st.frs[0].inst, show(&a, t, 9), [home].into_iter().map(|e| if let In::Reg(r, _) = e { show(&a, h.m.g[r], 9) } else { String::new() }).collect::<Vec<_>>()); } }
+                if let (true, true, CK::Int(t) | CK::Word(t)) = (!w.contains(&home), std::env::var("SHOW").is_ok(), y.cs[i].k) { if true { eprintln!("  AWAY {} {}: {} in {:?}", c.st.frs[0].inst, h.st.frs[0].inst, show(&a, t, 9), [home].into_iter().map(|e| if let In::Reg(r @ 0..16, _) = e { show(&a, h.m.g[r], 9) } else { String::new() }).collect::<Vec<_>>()); } }
                 if let CK::Int(t) | CK::Word(t) = y.cs[i].k { if let Some(k) = known(&a, fs, t) { w.push(In::Is(k)); } }
                 if let (CK::Word(_), CK::Word(p), false) = (x.cs[i].k, y.cs[i].k, w.contains(&home)) {
                     let e = via(z, h, c, o, i, p);
@@ -120,6 +130,7 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
                 w.push(In::Any);
             }
             v.of[o].push(w);
+            v.hi[o].push(if let CK::Int(t) = y.cs[i].k { top(&mut a, fs, t, x.cs[i].n) } else { 0 });
         }
     }
     for (i, f) in c.facts.iter().enumerate() { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs) { v.not.push(i); } }
@@ -132,6 +143,7 @@ impl Fits {
         let Some(o) = o else { return self.apiece() };
         let mut r = self;
         for (x, y) in r.of.iter_mut().zip(&o.of) { for (x, y) in x.iter_mut().zip(y) { x.retain(|e| y.contains(e)); } }
+        for (x, y) in r.hi.iter_mut().flatten().zip(o.hi.iter().flatten()) { *x = if *x == 0 || *y == 0 { 0 } else { (*x).max(*y) }; }
         r.via.retain(|e| o.via.contains(e));
         r.not.extend(&o.not);
         r.not.sort();
@@ -156,6 +168,8 @@ impl Fits {
         let mut r = v[0].1.clone();
         r.not.clear();
         for (_, w) in v { r.via.retain(|e| w.via.contains(e)); }
+        for x in r.hi.iter_mut().flatten() { if plain > 0 { *x = 0; } }
+        for (_, w) in v { for (x, y) in r.hi.iter_mut().flatten().zip(w.hi.iter().flatten()) { *x = if *x == 0 || *y == 0 { 0 } else { (*x).max(*y) }; } }
         for o in 0..r.of.len() {
             for i in 0..r.of[o].len() {
                 let mut n: Vec<(usize, In)> = base(c, &c.st.obs[o].cs[i]).into_iter().map(|h| (plain, h)).collect();
@@ -169,7 +183,14 @@ impl Fits {
         r
     }
     /// Whether the entry `e` has what fits here.
-    pub fn has(&self, e: &Fits) -> bool { e.via.iter().filter(|x| e.apart(x)).all(|x| self.via.contains(x)) && self.of.iter().zip(&e.of).all(|(x, y)| x.iter().zip(y).all(|(x, y)| y.first().is_none_or(|b| x.contains(b)))) }
+    pub fn has(&self, e: &Fits) -> bool { e.via.iter().filter(|x| e.apart(x)).all(|x| self.via.contains(x)) && self.of.iter().zip(&e.of).all(|(x, y)| x.iter().zip(y).all(|(x, y)| y.first().is_none_or(|b| x.contains(b))))
+        && self.hi.iter().flatten().zip(e.hi.iter().flatten()).all(|(x, y)| *y == 0 || *x != 0 && x <= y) }
+    /// The same without ranges.
+    pub fn wide(&self) -> Fits { let mut r = self.clone(); for x in r.hi.iter_mut().flatten() { *x = 0; } r }
+    /// The ranges that `e` has not are gone.
+    pub fn widen(&mut self, e: &Fits) { for (x, y) in self.hi.iter_mut().flatten().zip(e.hi.iter().flatten()) { if *y == 0 || y > x { *x = 0; } } }
+    /// Whether a range of an argument is known.
+    pub fn ranged(&self) -> bool { self.hi.iter().flatten().any(|h| *h != 0) }
     /// Whether the pointer itself is not in a register.
     fn apart(&self, x: &Via) -> bool { matches!(self.of[x.o][x.i].first(), Some(In::Some)) }
     /// The chunks of which the entry says nothing.
@@ -203,6 +224,15 @@ impl Fits {
         fn has(a: &Arena, t: usize, v: &[usize]) -> bool { v.contains(&t) || match a.ns[t] { Node::Bin(_, x, y) => has(a, x, v) || has(a, y, v), Node::Low(_, x) => has(a, x, v), _ => false } }
         let mut n = 0;
         r.facts.retain(|f| { n += 1; !self.not.contains(&(n - 1)) && !has(&c.a, f.t, &moved) });
+        for (o, ws) in self.hi.iter().enumerate() {
+            for (i, h) in ws.iter().enumerate() {
+                let CK::Int(t) = r.st.obs[o].cs[i].k else { continue };
+                if *h == 0 || matches!(r.a.ns[t], Node::Const(_)) { continue; }
+                let z = konst(&mut r.a, *h);
+                let l = x86::tv_term::bin(&mut r.a, Op::Lt, t, z, 8);
+                if !matches!(r.a.ns[l], Node::Const(_)) && !r.facts.iter().any(|f| f.t == l) { r.facts.push(Fact { t: l, v: 1 }); }
+            }
+        }
         r
     }
 }

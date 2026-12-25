@@ -61,6 +61,13 @@ proof fn lemma_mt_ext(a: Arena, b: Arena, t: Mt)
 {
 }
 
+/// The node's `x` can be the cut's `i` by its first operation: `b + n * 72` beside `(b + m * 72) + 72` would name `b` wrongly, which the memory may tell (`mems`).
+fn shaped(cs: &Arena, i: usize, a: &Arena, x: usize) -> bool
+    requires i < cs.ns@.len(), x < a.ns@.len(),
+{
+    match (cs.ns[i], a.ns[x]) { (Node::Bin(o, _, _), Node::Bin(p, _, _)) => op_eq(o, p), (Node::Bin(_, _, _), _) => false, _ => true }
+}
+
 /// The cut's term `i` beside the node's `x`.
 fn term(cs: &Arena, i: usize, a: &mut Arena, x: usize, t: &mut Mt, fuel: u8)
     requires old(a).wf(), x < old(a).ns@.len(), mt_ok(old(a).ns@, *old(t)),
@@ -79,7 +86,7 @@ fn term(cs: &Arena, i: usize, a: &mut Arena, x: usize, t: &mut Mt, fuel: u8)
             }
         },
         Node::Bin(o, p, q) => {
-            if q >= cs.ns.len() { return; }
+            if p >= cs.ns.len() || q >= cs.ns.len() { return; }
             if let (Op::Add, Node::Const(c)) = (o, cs.ns[q]) {
                 let y = bin_c(a, Op::Sub, x, c, 8);
                 proof { lemma_mt_ext(a0, *a, *t); }
@@ -89,7 +96,7 @@ fn term(cs: &Arena, i: usize, a: &mut Arena, x: usize, t: &mut Mt, fuel: u8)
                 return;
             }
             if let Node::Bin(o2, y, z) = a.ns[x] {
-                if op_eq(o, o2) && y < a.ns.len() && z < a.ns.len() {
+                if op_eq(o, o2) && y < a.ns.len() && z < a.ns.len() && shaped(cs, p, a, y) && shaped(cs, q, a, z) {
                     let was = t.part;
                     if t.part > 2 { t.part = 2; }
                     term(cs, p, a, y, t, fuel - 1);
@@ -365,6 +372,23 @@ fn mems(cs: &Arena, es: &Vec<Rd>, a: &mut Arena, fs: &Vec<Fact>, m: &MS, t: &mut
     }
 }
 
+/// A variable that is a load gets the name that the facts have for what was read: what may be read through it is said of that name.
+fn called(a: &Arena, fs: &Vec<Fact>, t: &mut Mt)
+    requires a.wf(), mt_ok(a.ns@, *old(t)),
+    ensures mt_ok(a.ns@, *final(t)),
+{
+    let mut k: usize = 0;
+    while k < t.ids.len()
+        invariant a.wf(), mt_ok(a.ns@, *t),
+        decreases t.ids.len() - k,
+    {
+        let x = t.ids[k];
+        proof { assert(t.ids@[k as int] < a.ns@.len()); }
+        if let Node::Load(_, _) = a.ns[x] { let y = known_as(a, fs, x); t.ids.set(k, y); }
+        k += 1;
+    }
+}
+
 /// The variables and private objects of the cut `c` at the node. The variables below `V_CUT` are the entry's, which the check knows.
 pub fn at_cut(c: &Stop, a: &mut Arena, fs: &Vec<Fact>, m: &MS, st: &SSt) -> (r: (Vec<usize>, Vec<usize>))
     requires old(a).wf(),
@@ -380,8 +404,10 @@ pub fn at_cut(c: &Stop, a: &mut Arena, fs: &Vec<Fact>, m: &MS, st: &SSt) -> (r: 
     objs(&c.a, &c.st.obs, a, &st.obs, &mut t, 4);
     let ghost a4 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a0, a3, a4); }
+    called(a, fs, &mut t);
     mems(&c.a, &c.cans, a, fs, m, &mut t);
     proof { lemma_ext_trans(a0, a4, *a); }
+    called(a, fs, &mut t);
     (t.ids, t.ps)
 }
 

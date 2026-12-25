@@ -523,6 +523,38 @@ fn eq_by(a: &Arena, Ghost(fs): Ghost<Seq<Fact>>, x: usize, y: usize, d: &Lin, u:
     r
 }
 
+/// Whether `x == y`, if the facts decide it as sums.
+#[verifier::spinoff_prover]
+pub fn lin_eq(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
+    ensures r matches Some(v) ==> cmp_is(*a, fs@, Op::Eq, x, y, v),
+{
+    hide(val);
+    let d = diff(a, x, y);
+    if d.ts.len() == 0 {
+        proof {
+            assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies op_val(Op::Eq, #[trigger] val(a.ns@, q, x), val(a.ns@, q, y)) == (if d.k == 0 { 1u64 } else { 0 }) by {
+                assert(lval(a.ns@, q, d) == d.k);
+                vstd::arithmetic::div_mod::lemma_small_mod(d.k as nat, md() as nat);
+                vstd::arithmetic::div_mod::lemma_small_mod(0, md() as nat);
+                if d.k == 0 { lemma_zero(val(a.ns@, q, x), val(a.ns@, q, y)); }
+            }
+        }
+        return Some(if d.k == 0 { 1 } else { 0 });
+    }
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@), i <= fs@.len(), forall|q: Rho| cg(#[trigger] lval(a.ns@, q, d), val(a.ns@, q, x) - val(a.ns@, q, y)),
+        decreases fs@.len() - i,
+    {
+        if let Some((u, w, b)) = says_eq(a, fs, i) {
+            if let Some(v) = eq_by(a, Ghost(fs@), x, y, &d, u, w, b) { return Some(v); }
+        }
+        i += 1;
+    }
+    None
+}
+
 /// The comparison `t`, if the facts decide it as sums.
 #[verifier::spinoff_prover]
 pub fn lin(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
@@ -534,34 +566,9 @@ pub fn lin(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
     let (op, x, y) = match a.ns[t] { Node::Bin(op, x, y) => (op, x, y), _ => return None };
     proof { lemma_node_bin(*a, t, op, x, y); }
     if let Op::Eq = op {
-        let d = diff(a, x, y);
-        if d.ts.len() == 0 {
-            proof {
-                assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == (if d.k == 0 { 1u64 } else { 0 }) by {
-                    assert(lval(a.ns@, q, d) == d.k);
-                    vstd::arithmetic::div_mod::lemma_small_mod(d.k as nat, md() as nat);
-                    vstd::arithmetic::div_mod::lemma_small_mod(0, md() as nat);
-                    if d.k == 0 { lemma_zero(val(a.ns@, q, x), val(a.ns@, q, y)); }
-                }
-            }
-            return Some(if d.k == 0 { 1 } else { 0 });
-        }
-        let mut i: usize = 0;
-        while i < fs.len()
-            invariant
-                a.wf(), a.has(t), a.has(x), a.has(y), facts_in(a.ns@, fs@), i <= fs@.len(), forall|q: Rho| cg(#[trigger] lval(a.ns@, q, d), val(a.ns@, q, x) - val(a.ns@, q, y)),
-                forall|q: Rho| #[trigger] val(a.ns@, q, t) == op_val(Op::Eq, val(a.ns@, q, x), val(a.ns@, q, y)),
-            decreases fs@.len() - i,
-        {
-            if let Some((u, w, b)) = says_eq(a, fs, i) {
-                if let Some(v) = eq_by(a, Ghost(fs@), x, y, &d, u, w, b) {
-                    proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == v by { assert(op_val(Op::Eq, val(a.ns@, q, x), val(a.ns@, q, y)) == v); } }
-                    return Some(v);
-                }
-            }
-            i += 1;
-        }
-        return None;
+        let r = lin_eq(a, fs, x, y);
+        proof { if let Some(v) = r { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == v by { assert(op_val(Op::Eq, val(a.ns@, q, x), val(a.ns@, q, y)) == v); } } }
+        return r;
     }
     if let Op::Lt = op {
         let mut i: usize = 0;

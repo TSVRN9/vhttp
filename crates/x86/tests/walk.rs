@@ -57,6 +57,31 @@ fn whole(is: &[(u64, x86::isa::Instr)], p: u64) -> u64 {
     is[..i].iter().rev().find(|x| !plain(&x.1)).map_or(p, |x| if matches!(x.1, Instr::Alu { .. } | Instr::Un { .. } | Instr::Sh { .. } | Instr::Bit { .. } | Instr::Scan { .. }) { x.0 } else { p })
 }
 
+/// Whether the loop of the machine at `head` goes round a constant number of times from where the registers hold `g`: no call, and each way out compares a register that is a constant there, and
+/// that the loop only steps by constants, with another. LLVM makes such a loop of one large assignment or swap.
+fn counted(is: &[(u64, x86::isa::Instr)], head: u64, g: impl Fn(usize) -> bool) -> bool {
+    use x86::isa::{Alu, Instr, Opnd, Target};
+    let at = |r: &x86::isa::Gpr| *r as usize;
+    let Some(i) = is.iter().position(|x| x.0 == head) else { return false };
+    let Some(j) = is.iter().rposition(|x| matches!(x.1, Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } if t == head)).filter(|j| *j >= i) else { return false };
+    let body = &is[i..=j];
+    let steps = |x: &Instr, r: usize| match x { Instr::Alu { op: Alu::Add | Alu::Sub, dst: Opnd::Reg(d), src: Opnd::Imm(_), .. } | Instr::Un { op: x86::isa::Unary::Inc | x86::isa::Unary::Dec, dst: Opnd::Reg(d), .. } => at(d) == r, _ => false };
+    let sets = |x: &Instr, r: usize| match x {
+        Instr::Alu { op: Alu::Cmp | Alu::Test, .. } => false,
+        Instr::Alu { dst: Opnd::Reg(d), .. } | Instr::Mov { dst: Opnd::Reg(d), .. } | Instr::Movx { dst: d, .. } | Instr::Lea { dst: d, .. } | Instr::Sh { dst: Opnd::Reg(d), .. } | Instr::Un { dst: Opnd::Reg(d), .. }
+        | Instr::Imul { dst: d, .. } | Instr::Setcc { dst: Opnd::Reg(d), .. } | Instr::Cmov { dst: d, .. } | Instr::Pop { dst: Opnd::Reg(d) } | Instr::Sse { dst: Opnd::Reg(d), .. } => at(d) == r,
+        _ => false,
+    };
+    body.iter().enumerate().all(|(k, x)| match x.1 {
+        Instr::Alu { .. } | Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } | Instr::Un { .. } | Instr::Sse { .. } | Instr::Nop | Instr::Jmp { t: Target::Direct(_) } => true,
+        Instr::Jcc { .. } => body[..k].iter().rev().map(|x| x.1).find(|x| matches!(x, Instr::Alu { .. } | Instr::Un { .. })).is_some_and(|x| match x {
+            Instr::Alu { op: Alu::Cmp | Alu::Add | Alu::Sub, dst: Opnd::Reg(d), src: Opnd::Imm(_), .. } | Instr::Un { dst: Opnd::Reg(d), .. } => g(at(&d)) && body.iter().all(|y| steps(&y.1, at(&d)) || !sets(&y.1, at(&d))),
+            _ => false,
+        }),
+        _ => false,
+    })
+}
+
 /// The blocks of a body that a loop begins at.
 fn rounds(b: &ctmir::mir::Body) -> Vec<usize> {
     use ctmir::mir::TerminatorKind::*;
@@ -95,9 +120,14 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         }
     }
     if let Some(y) = apart { return Ok((None, y)); }
-    let h = same.iter().find(|h| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) }).or(same.last()).ok_or("a pin: the writes differ")?;
+    let h = same.iter().find(|h| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) }).or(same.last()).ok_or(WRITES)?;
     Ok((None, make(h)?))
 }
+/// Why no cut was made: at no node there have both written the same.
+const WRITES: &str = "a pin: the writes differ";
+
+fn us_has(u: &x86::ef_act::Fun, pc: u64) -> bool { u.g.stops.contains(&pc) }
+
 /// How many ways to one call are told apart.
 /// How often a call may be refused by the join that it is in.
 const REFUSED: usize = 3;
@@ -225,7 +255,11 @@ fn all_functions() {
     let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
     // an entry that says nothing of an argument is an attempt: if the function is lost from it, the calls that asked for it are at fault, and it is not tried again
     let (mut forgot, mut dead) = (vec![0; n], vec![false; n]);
+    // loop heads of the machine that MIR has no place for: LLVM's loop for one large assignment or swap. Its count is a constant, so the walk goes through it lap by lap
+    let mut through = vec![Vec::<u64>::new(); n];
     let (mut firm, mut seen) = (vec![false; n], vec![Vec::<(usize, args::Fits)>::new(); n]);
+    // the entries whose ranges were in the way
+    let mut flat = vec![false; n];
     let (lives, dim) = (walks::live::Lives::new(z.m), std::env::var("FULL").is_err());
     loop {
         round += 1;
@@ -264,6 +298,14 @@ fn all_functions() {
         // each call that the walk met by itself
         let bads = bads.into_iter().flat_map(|(i, mut lg, took)| {
             let mut hs: Vec<_> = lg.hits.drain(..).collect();
+            // MIR before it reads what the machine may just have written elsewhere: after a cut there both sides know what is read, and MIR that is past it holds words of which nothing is
+            // known. Of the nodes at the last stop those come last that hold fewest (a local that is not read again will be such a word too, so before that is said)
+            if let Some(pc) = lg.pins.last().map(|h| h.m.pc) {
+                let (mut v, w): (Vec<_>, Vec<_>) = lg.pins.drain(..).partition(|h| h.m.pc == pc);
+                v.sort_by_key(|h| std::cmp::Reverse(h.st.obs.iter().flat_map(|o| &o.cs).filter(|c| matches!(c.k, x86::ef_val::CK::Any)).count()));
+                lg.pins = w;
+                lg.pins.extend(v);
+            }
             if dim { for h in hs.iter_mut().chain(&mut lg.pins) { lives.dim(&mut h.st); } }
             if hs.is_empty() { vec![(i, None, lg, took)] } else { hs.into_iter().map(|h| (i, Some(h), log(), took)).collect() }
         });
@@ -330,9 +372,20 @@ fn all_functions() {
             }
             if let Some(h) = hit.take() {
                 // the arguments are not where the callee's cut has them
-                if !refit.contains(&h.to) && !args::right(&h, &t.t.cuts[h.to]) {
-                    if let Some(v) = args::fits(&t.c, &h, &home[h.to]) {
+                let first = fit[h.to].is_none() && !firm[h.to];
+                let right = refit.contains(&h.to) || args::right(&h, &t.t.cuts[h.to]);
+                if !right || first && !refit.contains(&h.to) {
+                    if let Some(v) = args::fits(&t.c, &h, &home[h.to]).filter(|v| !right || v.ranged()) {
                         if firm[h.to] {
+                            // a range that this call does not keep goes, once for each argument
+                            let e = fit[h.to].as_mut().unwrap();
+                            if !v.has(e) && v.has(&e.wide()) {
+                                e.widen(&v);
+                                if std::env::var("SHOW").is_ok() { eprintln!("WIDE {} {e:?}", ss[at[h.to]].name); }
+                                refit.insert(h.to);
+                                again.push(i);
+                                continue;
+                            }
                             if !v.has(fit[h.to].as_ref().unwrap()) { lost[f] = true; why.entry("an argument elsewhere".into()).or_default().push(format!("{:x} {}", h.m.pc, s.name)); continue; }
                         } else {
                             if !seen[h.to].iter().any(|x| x.0 == f && x.1 == v) { seen[h.to].push((f, v.clone())); }
@@ -383,16 +436,25 @@ fn all_functions() {
                 let v: Vec<x86::ef_walk::Hit> = lg.pins.drain(..).filter(|h| h.m.pc == pc).collect();
                 if pinned.iter().any(|p: &(Option<usize>, x86::ef_cut::Stop)| p.1.f == f && p.1.m.pc == pc) { again.push(i); continue; }
                 let on: Vec<(usize, &x86::ef_cut::Stop)> = (n..t.t.cuts.len()).filter(|k| t.t.cuts[*k].f == f && t.t.cuts[*k].m.pc == pc && !t.t.leafs.iter().any(|l| l.to == *k)).map(|k| (k, &t.t.cuts[k])).collect();
-                match pin(&m, &t.t.funs[f], &v, &on) {
+                let own = |h: &x86::ef_walk::Hit| { let f = h.st.frs.last().unwrap(); m.insts[f.inst].body.as_ref().is_some_and(|b| rounds(b).contains(&f.bb)) };
+                let lap = on.is_empty() && !v.iter().any(own) && counted(&dis(&bytes(&img, s.at, s.size), s.at), pc, |r| v.iter().all(|h| matches!(h.a.ns[h.m.g[r]], x86::tv_term::Node::Const(_))));
+                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on) } {
                     Ok((_, c)) if !x86::ef_table::stop_x(&t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                     Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} h{} {}", term(&x.1.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
                         if std::env::var("SHOW").is_ok() { eprintln!("  PIN {pc:x} {:?} {} {}", way(&x.1.st).last().unwrap(), x.0.is_some(), s.name); } pinned.push(x); again.push(i); continue }
+                    Err(WRITES) if on.is_empty() && !through[f].contains(&pc) && us_has(&t.t.funs[f], pc) => {
+                        if std::env::var("SHOW").is_ok() { eprintln!("  THROUGH {pc:x} {}", s.name); }
+                        through[f].push(pc);
+                        nodes[f] = MOST;
+                        fresh.insert(f);
+                        continue
+                    }
                     Err(e) => if on.is_empty() { lost[f] = true; if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { for h in &v { eprintln!("==== pin {:?}", way(&h.st)); node(&h.a, &h.facts, &h.st, &h.m); } } why.entry(e.into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                 }
             }
             else if let Some(l) = last(&lg).filter(|_| tries[f] <= 40) {
                 let own = |p: &u64| *p >= s.at && *p - s.at < s.size;
-                let stops = &t.t.funs[f].g.stops;
+                let stops: Vec<u64> = t.t.funs[f].g.stops.iter().chain(&through[f]).copied().collect();
                 // where the machine is, or the call it has made
                 let here = || lg.at.iter().filter_map(|(a, _, _, m)| if own(&l.pc) { Some(l.pc) } else {
                     let to = x86::ef_match::called_from(a, m)?.1;
@@ -441,9 +503,20 @@ fn all_functions() {
         (z, r) = (t.c, t.rd);
         let old = sites.len();
         for k in 0..n {
-            if !lost[k] || firm[k] || refit.contains(&k) || fit[k].as_ref().is_none_or(|x| x.loose() == 0) { continue; }
+            if !lost[k] || refit.contains(&k) || fit[k].is_none() { continue; }
+            let e = fit[k].as_ref().unwrap();
+            if e.ranged() && !flat[k] {
+                // a number that LLVM's range fixes is written another way than MIR has it: the entry without ranges, which every call that fitted fits
+                flat[k] = true;
+                fit[k] = Some(e.wide());
+                lost[k] = false;
+                refit.insert(k);
+                continue;
+            }
+            if firm[k] || e.loose() == 0 { continue; }
             firm[k] = true;
             let v = args::Fits::most(&seen[k], &home[k], sites.iter().filter(|s| s.to == k && !seen[k].iter().any(|x| x.0 == s.f)).count());
+            let v = if flat[k] { v.wide() } else { v };
             for (f, w) in &seen[k] { if *f != k && !lost[*f] && !w.has(&v) { lost[*f] = true; why.entry("an argument elsewhere".into()).or_default().push(format!("{} of {}", ss[at[*f]].name, ss[at[k]].name)); } }
             fit[k] = Some(v);
             lost[k] = false;
@@ -456,7 +529,7 @@ fn all_functions() {
             for j in 0..n {
                 if j == f || forgot[j] > 7 || !seen[j].iter().any(|x| x.0 == f) { continue; }
                 seen[j].retain(|x| x.0 != f);
-                let v = seen[j].iter().fold(None::<args::Fits>, |a, x| Some(x.1.clone().and(a.as_ref())));
+                let v = seen[j].iter().fold(None::<args::Fits>, |a, x| Some(x.1.clone().and(a.as_ref()))).map(|v| if flat[j] { v.wide() } else { v });
                 if v == fit[j] { continue; }
                 forgot[j] += 1;
                 firm[j] = false;
@@ -489,7 +562,8 @@ fn all_functions() {
             if size(&sites[k]) == size(&y) && missed.contains_key(&y.f) { tries[y.f] += 6; }
             anew.insert(y.f); if !us[y.to].never { again.push(At::Ret(k)); } sites[k] = y;
         }
-        for (f, p) in stop { if !us[f].g.stops.contains(&p) { us[f].g.stops.push(p); anew.insert(f); } }
+        for (f, v) in through.iter().enumerate() { us[f].g.stops.retain(|p| !v.contains(p)); }
+        for (f, p) in stop { if !us[f].g.stops.contains(&p) && !through[f].contains(&p) { us[f].g.stops.push(p); anew.insert(f); } }
         for (k, c) in pinned {
             if lost[c.f] { continue; }
             match k { Some(k) => { anew.insert(c.f); again.push(At::Cut(k)); cuts[k] = c; } None => { again.push(At::Cut(cuts.len())); cuts.push(c); } }
@@ -546,6 +620,10 @@ fn all_functions() {
     // accepted: with all that they call
     if std::env::var("ROOT").is_ok() { for f in (0..n).filter(|&f| !lost[f]) { eprintln!("WALKED {}", ss[at[f]].name); } }
     let walked = lost.iter().filter(|x| !**x).count();
+    // of a function that was refused more than once, or refused and then walked, what holds at the end
+    let gone: std::collections::HashSet<&str> = at.iter().map(|k| ss[*k].name.as_str()).zip(&lost).filter(|(_, l)| !**l).map(|(n, _)| n).collect();
+    for v in why.values_mut() { v.retain(|x| !x.split_whitespace().any(|w| gone.contains(w))); v.sort(); v.dedup(); }
+    why.retain(|_, v| !v.is_empty());
     loop {
         let bad: Vec<usize> = (0..n).filter(|&f| !lost[f] && sites.iter().any(|s| s.f == f && lost[s.to])).collect();
         if bad.is_empty() { break; }

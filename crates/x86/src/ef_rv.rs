@@ -296,6 +296,7 @@ pub fn bin_rv(a: &mut Arena, c: &Dump, op: &BinOp, x: &SV, y: &SV, dt: Ty) -> (r
     hide(int_val);
     let ghost a0 = *a;
     if let Some(s) = nil_of(&x.cs) { return null_eq(a, c, op, x, s, y, dt); }
+    if matches!(x_cmp_prim(c, x.ty), Some(CTy::U128)) { return crate::ef_u128::bin_wide(a, c, op, x, y, dt); }
     let cop = match x_core_bin(op) { Some(o) => o, None => return None };
     if matches!(op, BinOp::Offset) { return None; }
     let (it, rt) = match (x_cmp_prim(c, x.ty), x_cmp_prim(c, y.ty)) { (Some(i), Some(j)) => (i, j), _ => return None };
@@ -678,6 +679,7 @@ fn cast_num(a: &mut Arena, c: &Dump, x: &SV, to: Ty) -> (r: Option<Vec<Ck>>)
     hide(int_val);
     let ghost a0 = *a;
     let (f, t) = match (x_prim(c, x.ty), x_prim(c, to)) { (Some(i), Some(j)) => (i, j), _ => return None };
+    if matches!(f, CTy::U128) || matches!(t, CTy::U128) { return crate::ef_u128::cast_wide(a, c, x, to); }
     let (wf, wt) = match (width(&f), width(&t)) { (Some(i), Some(j)) => (i, j), _ => return None };
     let n = x_pbytes(&t);
     if n > 8 { return None; }

@@ -162,7 +162,7 @@ proof fn lemma_can_src(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, log: Vec<
 
 /// The `n` bytes at `at` after the writes, if they lie in a region or a permission of the path covers them.
 #[verifier::spinoff_prover]
-pub fn log_read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
+fn near_read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(at), facts_in(old(a).ns@, fs@), n_ok(n), log_in(old(a).ns@, log@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -186,7 +186,7 @@ pub fn log_read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: 
         // all writes that a permission's bytes do not surely miss
         let d = can_at(a, fs, at, n, false)?;
         if d.c > 0xffff_ffff { return None; }
-        let t = x_log(a, d.p, d.z, log, d.c as usize, n)?;
+        let t = crate::tv_slots::from_log(a, d.p, d.z, log, d.c as usize, n)?;
         proof {
             assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a0.ns@, q, at)]
                 pin(q, lay, s0) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
@@ -223,7 +223,7 @@ pub fn log_read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: 
     let c = x_off(a, at, p)?;
     if c > 0xffff_ffff { return None; }
     proof { lemma_ext(a0, a1); lemma_lmem_ext(a0, a1, rho0(), l2@); }
-    let t = x_log(a, p, c + n as u64, &l2, c as usize, n)?;
+    let t = crate::tv_slots::from_log(a, p, c + n as u64, &l2, c as usize, n)?;
     proof {
         lemma_ext_trans(a0, a1, *a);
         assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a0.ns@, q, at)]
@@ -240,6 +240,34 @@ pub fn log_read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: 
         }
     }
     Some(t)
+}
+
+/// The same without the writes that the path knows to be to other places (`ef_apart::far_log`).
+pub fn log_read(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(at), facts_in(old(a).ns@, fs@), n_ok(n), log_in(old(a).ns@, log@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> final(a).has(t) && forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(old(a).ns@, q, at)]
+            pin(q, lay, s0) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@)
+                ==> le_bytes(lmem(old(a).ns@, q, log@), val(old(a).ns@, q, at), n as nat) == val(final(a).ns@, q, t),
+{
+    hide(facts_ok);
+    hide(lmem);
+    if log.len() == 0 { return near_read(a, gs, fs, log, at, n); }
+    if let Some(l2) = crate::ef_apart::far_log(a, fs, log, at, n) {
+        let ghost ns = a.ns@;
+        let r = near_read(a, gs, fs, &l2, at, n);
+        proof {
+            if let Some(t) = r {
+                assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(ns, q, at)] pin(q, lay, s0) && q.gs == gs@ && facts_ok(ns, q, fs@)
+                    implies le_bytes(lmem(ns, q, log@), val(ns, q, at), n as nat) == val(a.ns@, q, t) by {
+                    crate::ef_apart::lemma_like_far(ns, fs@, log@, l2@, at, n, q);
+                }
+            }
+        }
+        return r;
+    }
+    near_read(a, gs, fs, log, at, n)
 }
 
 } // verus!

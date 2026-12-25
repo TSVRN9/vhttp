@@ -10,6 +10,8 @@ use crate::tv_mem::Rg;
 use vstd::arithmetic::power2::pow2;
 use crate::state::Leak;
 use ctcore::sem::{Event, Val};
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::lemma_pow2_pos;
 use vstd::prelude::*;
 
 verus! {
@@ -1162,9 +1164,26 @@ pub fn low(a: &mut Arena, n: u8, x: usize) -> (r: usize)
         grew(*old(a), *final(a), r),
         forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, x) as nat % bmod(n),
 {
+    let ghost a0 = *a;
+    let x = crate::tv_simp::strip(a, n, x, 12);
+    if n == 1 || n == 2 || n == 4 {
+        // the bytes may be those of a part
+        let y = crate::tv_dig::shifted(a, n, x);
+        if y != x { let ghost a1 = *a; let r = low_of(a, n, crate::tv_simp::strip(a, n, y, 12)); proof { lemma_ext_trans(a0, a1, *a); } return r; }
+        proof { lemma_ext(a0, *a); }
+    }
+    low_of(a, n, x)
+}
+
+/// The low `n` bytes of `x`, taken as it stands.
+fn low_of(a: &mut Arena, n: u8, x: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(x),
+    ensures
+        grew(*old(a), *final(a), r),
+        forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, x) as nat % bmod(n),
+{
     let m = mask_of(n);
     let ghost a0 = *a;
-    let x = crate::tv_simp::strip(a, n, x, 4);
     if ub(a, x, 8) <= m {
         proof {
             assert forall|q: Rho| #[trigger] val(a.ns@, q, x) == val(a.ns@, q, x) as nat % bmod(n) by {
@@ -1248,9 +1267,26 @@ pub fn known(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
             match op {
                 Op::Lt => if hi < c { Some(1) } else if lo >= c { Some(0) } else { None },
                 Op::Eq => if hi < c || lo > c { Some(0) } else if lo == hi { Some(1) } else { None },
+                Op::Shr if c < 64 => {
+                    let (l, h) = (crate::tv_bits::shr_x(lo, c), crate::tv_bits::shr_x(hi, c));
+                    proof {
+                        lemma_pow2_pos(c as nat);
+                        let p = pow2(c as nat) as int;
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies l <= #[trigger] val(a.ns@, q, t) <= h by {
+                            let v = val(a.ns@, q, x);
+                            assert(lo <= v <= hi);
+                            vstd::arithmetic::div_mod::lemma_div_is_ordered(lo as int, v as int, p);
+                            vstd::arithmetic::div_mod::lemma_div_is_ordered(v as int, hi as int, p);
+                            vstd::arithmetic::div_mod::lemma_div_is_ordered_by_denominator(hi as int, 1, p);
+                        }
+                    }
+                    if l == h { Some(l) } else { None }
+                },
                 _ => None,
             }
         },
+        // a range of one value
+        Node::Var(_) | Node::Load(_, _) | Node::Low(_, _) => { let (lo, hi) = range0(a, fs, t); if lo == hi { Some(lo) } else { None } },
         _ => None,
     }
 }
@@ -1262,6 +1298,51 @@ pub fn moved(l: u64, h: u64, c: u64) -> (r: Option<(u64, u64)>)
     if l <= h && (l > u64::MAX - c) == (h > u64::MAX - c) { Some((l.wrapping_add(c), h.wrapping_add(c))) } else { None }
 }
 
+/// All ones up to the highest bit of `x`.
+fn ones(x: u64) -> (r: u64)
+    ensures x <= r, r & add(r, 1) == 0,
+{
+    let mut m: u64 = 0;
+    assert(0u64 & add(0, 1) == 0) by (bit_vector);
+    while m < x
+        invariant m & add(m, 1) == 0,
+        decreases u64::MAX - m,
+    {
+        let n = (m << 1) | 1;
+        proof {
+            assert(m & add(m, 1) == 0 ==> ((m << 1) | 1) & add((m << 1) | 1, 1) == 0) by (bit_vector);
+            assert(m & add(m, 1) == 0 && m < x ==> ((m << 1) | 1) > m) by (bit_vector);
+        }
+        m = n;
+    }
+    m
+}
+
+/// A bound for `x` where it is put together by OR: that of the parts, with all the bits below set.
+fn top(a: &Arena, fs: &Vec<Fact>, x: usize, fuel: u8) -> (r: u64)
+    requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
+    ensures forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) <= r,
+    decreases fuel,
+{
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    if fuel > 0 {
+        if let Node::Bin(Op::Or, y, z) = a.ns[x] {
+            let (u, v) = (top(a, fs, y, fuel - 1), top(a, fs, z, fuel - 1));
+            let m = ones(if u < v { v } else { u });
+            proof {
+                lemma_node_bin(*a, x, Op::Or, y, z);
+                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, x) <= m by {
+                    let (c, d) = (val(a.ns@, q, y), val(a.ns@, q, z));
+                    assert(c <= m && d <= m);
+                    assert(c <= m && d <= m && m & add(m, 1) == 0 ==> c | d <= m) by (bit_vector);
+                }
+            }
+            return m;
+        }
+    }
+    range0(a, fs, x).1
+}
+
 /// An interval for `x`: `range0`, and where `x` is `z + c` and `c` moves the interval of `z` in one piece, that.
 pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
     requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
@@ -1269,6 +1350,10 @@ pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
 {
     let (lo, hi) = range0(a, fs, x);
     proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    if let Node::Bin(Op::Or, _, _) = a.ns[x] {
+        let h = top(a, fs, x, 12);
+        return (lo, if h < hi { h } else { hi });
+    }
     if let Node::Bin(Op::Add, z, w) = a.ns[x] {
         if let Some(c) = as_const(a, w) {
             let (l, h) = range0(a, fs, z);
@@ -1306,6 +1391,18 @@ pub fn range0(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
         }
         if f.t == x {
             return (f.v, f.v);
+        }
+        if let Node::Bin(Op::Eq, u, w) = a.ns[f.t] {
+            if u == x && f.v == 0 {
+                if let Some(c) = as_const(a, w) {
+                    proof {
+                        lemma_node_bin(*a, f.t, Op::Eq, u, w);
+                        lemma_node_const(*a, w, c);
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, x) != c by { assert(val(a.ns@, q, f.t) == f.v); }
+                    }
+                    if c == lo && c < hi { lo = c + 1; } else if c == hi && lo < c { hi = c - 1; }
+                }
+            }
         }
         if let Node::Bin(Op::Lt, u, w) = a.ns[f.t] {
             if u == x {

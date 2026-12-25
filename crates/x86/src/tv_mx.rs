@@ -289,18 +289,21 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     let r = simp2(a, facts, i, fuel, c);
     let n = c.len();
     let ghost (a2, r2) = (*a, r);
+    let r = crate::tv_rule_bit::bits(a, r);
+    proof { lemma_ext_trans(a0, a2, *a); lemma_ext(a2, *a); }
+    let ghost (ab, rb) = (*a, r);
     let r = crate::tv_rule_part::part(a, r);
     let ghost (a3, r3) = (*a, r);
     let r = crate::tv_rule_brw::borrow(a, r);
     proof {
-        lemma_ext(a2, a3);
+        lemma_ext(ab, a3); lemma_ext_trans(a2, ab, a3); lemma_ext(a2, a3);
         lemma_ext_trans(a2, a3, *a);
         lemma_ext(a2, *a);
         lemma_ext_trans(a0, a2, *a);
         lemma_facts_ext(a0, *a, facts@);
         lemma_facts_ext(a0, a2, facts@);
         lemma_memo_ext(a2, *a, facts@, c@);
-        assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by { assert(val(a3.ns@, q, r3) == val(a2.ns@, q, r2)); assert(val(a2.ns@, q, r2) == val(a0.ns@, q, i)); }
+        assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by { assert(val(ab.ns@, q, rb) == val(a2.ns@, q, r2)); assert(val(a3.ns@, q, r3) == val(ab.ns@, q, rb)); assert(val(a2.ns@, q, r2) == val(a0.ns@, q, i)); }
     }
     let ghost c1 = c@;
     c.set(i % n, (i, r));

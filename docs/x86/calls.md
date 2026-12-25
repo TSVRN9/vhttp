@@ -179,11 +179,27 @@ the allocator. `ef_iv::refute` knows that a product whose high half is 0 is exac
 *held*: alive, in a block the allocator has given out). A call keeps the first where the callee is `still` (`ef_olds`), the second where it `keeps`, that is gives no block back. A new block is apart from all that is held
 (`ef_apart`).
 
+**A way that no run takes.** The machine may take a branch before MIR has told what decides it. So where the walk would be refused it asks of every fact whether the others refute it (`ef_walk::void_x`): by what they decide of the comparison,
+or because no value is left between the bounds they give (`tv_few`).
+
+**One form for one value.** The two sides come to a value by different ways, and a fact is found by its term. The rules that this took:
+
+| Rule | Module |
+|---|---|
+| the bytes of a word put together from bytes, by sums or by OR, are those bytes | `tv_dig`, `tv_simp::strip` |
+| `((y & 2^k) == 0) == 0` is `(y >> k) & 1`; a mask of a load is a mask of the narrower load | `tv_rule_bit` |
+| an OR is below the bound of its parts with all lower bits set; a shift of a range that has one value has it; a range of one value is that value | `tv_term::range`, `known` |
+| two sums are equal if their difference is 0 as a linear form | `tv_lin::lin_eq` |
+| a write is not at a place if a fact says that the two are further apart than its size | `ef_far`, `ef_swap` |
+| 128-bit sums, products and shifts are pairs of words | `ef_u128`, `tv_mir_wide` |
+| a slot written in parts and read whole, and the reverse | `tv_slots` |
+
 **How the producer joins two ways that meet.** It runs in rounds: walk, take the nodes where the walk stopped, make cuts of them, join those of one place. Three rules decide how much survives:
 
 - MIR's dead locals are forgotten first (`tests/walks/live.rs`): what differs between two ways is often a local that nobody reads again.
 - A byte that is a choice between two that have names is written as that choice (`J::larger` in `tests/walks/join.rs`). The balancing of the AVL tree needed it: a height is `max(l, r) + 1`, the two ways know which is larger,
   and what they have in common does not.
+- A flag, and a sum with a byte that MIR has still to load, are written over the values they come from (`Tr::asks`, `Tr::sum` in `tests/walks/mod.rs`), for the other side computes them later.
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 
 **Open:**

@@ -17,6 +17,9 @@ use crate::ef_go::*;
 use ctmir::sem_eff_ty::szal;
 use ctmir::sem_eff_xt::x_szal;
 use crate::ef_leafs::scalars_x;
+use crate::ef_far::part;
+#[cfg(verus_keep_ghost)]
+use crate::ef_far::parted;
 use crate::ef_may::permit;
 #[cfg(verus_keep_ghost)]
 use crate::ef_may::{granted, has};
@@ -130,7 +133,7 @@ proof fn lemma_swap_is(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, t: Ty, p: PV, q:
 }
 
 /// The terms of the swap: the reads `cp` and `cq` of the places `dp` and `dq`, and the writes, and what the writes say of the places: `n` bytes that MIR may write.
-pub ghost struct Two { pub dp: SPl, pub dq: SPl, pub cp: Seq<Ck>, pub cq: Seq<Ck>, pub a1: Arena, pub a2: Arena, pub a3: Arena, pub a4: Arena, pub a5: Arena, pub z: SSt, pub s1: SSt, pub n: nat, pub g: Seq<Fact>, pub a6: Arena }
+pub ghost struct Two { pub dp: SPl, pub dq: SPl, pub cp: Seq<Ck>, pub cq: Seq<Ck>, pub a1: Arena, pub a2: Arena, pub a3: Arena, pub a4: Arena, pub a5: Arena, pub z: SSt, pub s1: SSt, pub n: nat, pub g: Seq<Fact>, pub a6: Arena, pub h: Seq<Fact> }
 
 pub open spec fn swaps(w: Side, f1: Seq<Fact>, st: SSt, y: Two, s2: SSt, t: Ty, f2: Seq<Fact>) -> bool {
     &&& ext(y.a1, y.a2) && ext(y.a2, y.a3) && ext(y.a3, y.a4) && ext(y.a4, y.a5) && st_like(st, y.z)
@@ -138,7 +141,7 @@ pub open spec fn swaps(w: Side, f1: Seq<Fact>, st: SSt, y: Two, s2: SSt, t: Ty, 
     &&& get_goes(w, y.a1.ns@, f1, st, y.dp, y.a2.ns@, y.cp) && get_goes(w, y.a2.ns@, f1, st, y.dq, y.a3.ns@, y.cq)
     &&& writes(w.m, y.a3.ns@, y.z, y.dp, y.cq, y.a4.ns@, y.s1) && writes(w.m, y.a4.ns@, y.s1, y.dq, y.cp, y.a5.ns@, s2)
     &&& ext(y.a5, y.a6) && st_in(y.a4.ns@, y.s1) && st_in(y.a5.ns@, s2) && (szal(w.m, t) matches Some((n, _)) && n == y.n)
-    &&& granted(y.a6.ns@, st, y.dp, y.n, true, f1, y.g) && granted(y.a6.ns@, y.s1, y.dq, y.n, true, y.g, f2)
+    &&& granted(y.a6.ns@, st, y.dp, y.n, true, f1, y.g) && granted(y.a6.ns@, y.s1, y.dq, y.n, true, y.g, y.h) && parted(y.a6.ns@, st, y.dp, y.dq, y.n, y.h, f2)
 }
 
 /// What the swap of the values at `p` and `q` comes to, under `ch2`.
@@ -147,6 +150,36 @@ pub open spec fn swap_at(w: Side, n2: Seq<Node>, f2: Seq<Fact>, z: SSt, t: Ty, b
     &&& match o {
         Ok(m2) => kept(v, Vw { mem: m2, ..v }) && facts_ok(n2, b.q, f2) && mir_ok(n2, z, b, Vw { mem: m2, ..v }, p_mem(Pt { ch: ch2, ..p }, m2)),
         Err(r) => r is Ub,
+    }
+}
+
+/// The second write, after the first.
+proof fn lemma_put_two(w: Side, f1: Seq<Fact>, st: SSt, y: Two, s2: SSt, t: Ty, f2: Seq<Fact>, b: Bk, v: Vw, p1: Pt, pp: PV, qq: PV, u: EEnv, bp: Seq<AB>, bq: Seq<AB>, m1: Mem)
+    requires
+        !u.strict, swaps(w, f1, st, y, s2, t, f2), mir_ok(y.a3.ns@, st, b, v, p1), facts_ok(y.a3.ns@, b.q, f1), p1.c.mem == v.mem,
+        pl_ok(v, y.a1.ns@, b.q, y.dp, at_ty(pp, t)), pl_ok(v, y.a1.ns@, b.q, y.dq, at_ty(qq, t)), cks_ok(v, y.a2.ns@, b.q, y.cp, bp),
+        get(w.m, u, v.mem, at_ty(qq, t)) is Ok, bp.len() > 0 ==> ctmir::sem_heap::apart(pp.addr, bp.len(), qq.addr, bp.len()),
+        set(w.m, u, v.mem, at_ty(pp, t), bq) == Ok::<Mem, Er>(m1),
+        mir_ok(y.a4.ns@, y.s1, b, Vw { mem: m1, ..v }, p_mem(p1, m1)), kept(v, Vw { mem: m1, ..v }),
+    ensures match set(w.m, u, m1, at_ty(qq, t), bp) {
+        Ok(m2) => kept(v, Vw { mem: m2, ..v }) && mir_ok(y.a6.ns@, s2, b, Vw { mem: m2, ..v }, p_mem(p1, m2)) && facts_ok(y.a6.ns@, b.q, f2),
+        Err(r) => r is Ub,
+    },
+{
+    hide(get);
+    hide(set);
+    lemma_ext_trans(y.a1, y.a2, y.a3);
+    lemma_ext_trans(y.a1, y.a3, y.a4);
+    lemma_ext_trans(y.a2, y.a3, y.a4);
+    let v1 = Vw { mem: m1, ..v };
+    lemma_pl_same(y.a1, y.a4, v, b.q, y.dq, at_ty(qq, t));
+    lemma_pl_kept(v, v1, y.a4.ns@, b.q, y.dq, at_ty(qq, t));
+    lemma_cks_ext(y.a2, y.a4, v, b.q, y.cp, bp);
+    lemma_cks_kept(v, v1, y.a4.ns@, b.q, y.cp, bp);
+    lemma_write(w.m, u, y.a4, y.a5, y.s1, y.dq, y.cp, s2, b, v1, p_mem(p1, m1), at_ty(qq, t), bp);
+    if let Ok(m2) = set(w.m, u, m1, at_ty(qq, t), bp) {
+        lemma_kept_two(v, v1, Vw { mem: m2, ..v });
+        lemma_told(w, f1, st, y, s2, t, f2, b, v, p1, pp, qq, u, bp, bq, m1, m2);
     }
 }
 
@@ -159,6 +192,8 @@ proof fn lemma_puts(w: Side, f1: Seq<Fact>, st: SSt, y: Two, s2: SSt, t: Ty, f2:
         forall|e: EEnv| #[trigger] under(w, e, cb) ==> get(w.m, e, v.mem, at_ty(pp, t)) == Ok::<EV, Er>(x1) && get(w.m, e, v.mem, at_ty(qq, t)) == Ok::<EV, Er>(x2),
     ensures exists|ch2: Ch, o: Result<Mem, Er>| #[trigger] swap_at(w, y.a6.ns@, f2, s2, t, b, v, p, pp, qq, ch2, o),
 {
+    hide(get);
+    hide(set);
     let u = spot(w.fx, cb, nums_of(cb));
     crate::ef_take::lemma_under_env(w, cb);
     let p1 = Pt { ch: cb, ..p };
@@ -174,18 +209,9 @@ proof fn lemma_puts(w: Side, f1: Seq<Fact>, st: SSt, y: Two, s2: SSt, t: Ty, f2:
     lemma_mir_like(y.a3.ns@, st, y.z, b, v, p1);
     lemma_pl_same(y.a1, y.a3, v, b.q, y.dp, at_ty(pp, t));
     lemma_write(w.m, u, y.a3, y.a4, y.z, y.dp, y.cq, y.s1, b, v, p1, at_ty(pp, t), x2.bs);
-    if let Ok(m1) = r1 {
-        let v1 = Vw { mem: m1, ..v };
-        lemma_pl_same(y.a1, y.a4, v, b.q, y.dq, at_ty(qq, t));
-        lemma_pl_kept(v, v1, y.a4.ns@, b.q, y.dq, at_ty(qq, t));
-        lemma_cks_ext(y.a2, y.a4, v, b.q, y.cp, x1.bs);
-        lemma_cks_kept(v, v1, y.a4.ns@, b.q, y.cp, x1.bs);
-        lemma_write(w.m, u, y.a4, y.a5, y.s1, y.dq, y.cp, s2, b, v1, p_mem(p1, m1), at_ty(qq, t), x1.bs);
-        if let Ok(m2) = set(w.m, u, m1, at_ty(qq, t), x1.bs) {
-            lemma_kept_two(v, v1, Vw { mem: m2, ..v });
-            lemma_told(w, f1, st, y, s2, t, f2, b, v, p1, pp, qq, u, x1.bs, x2.bs, m1, m2);
-        }
-    }
+    assert(under(w, u, cb));
+    assert(get(w.m, u, v.mem, at_ty(qq, t)) is Ok);
+    if !(o == Err::<Mem, Er>(Er::Ub(Uk::Alias))) { if let Ok(m1) = r1 { lemma_put_two(w, f1, st, y, s2, t, f2, b, v, p1, pp, qq, u, x1.bs, x2.bs, m1); } }
     assert(swap_at(w, y.a6.ns@, f2, s2, t, b, v, p, pp, qq, cb, o));
 }
 
@@ -196,6 +222,7 @@ proof fn lemma_told(w: Side, f1: Seq<Fact>, st: SSt, y: Two, s2: SSt, t: Ty, f2:
         pl_ok(v, y.a1.ns@, b.q, y.dp, at_ty(pp, t)), pl_ok(v, y.a1.ns@, b.q, y.dq, at_ty(qq, t)), kept(v, Vw { mem: m1, ..v }),
         set(w.m, u, v.mem, at_ty(pp, t), bq) == Ok::<Mem, Er>(m1), set(w.m, u, m1, at_ty(qq, t), bp) == Ok::<Mem, Er>(m2),
         mir_ok(y.a4.ns@, y.s1, b, Vw { mem: m1, ..v }, p_mem(p1, m1)), mir_ok(y.a5.ns@, s2, b, Vw { mem: m2, ..v }, p_mem(p1, m2)),
+        get(w.m, u, v.mem, at_ty(qq, t)) is Ok, bp.len() > 0 ==> ctmir::sem_heap::apart(pp.addr, bp.len(), qq.addr, bp.len()),
     ensures mir_ok(y.a6.ns@, s2, b, Vw { mem: m2, ..v }, p_mem(p1, m2)), facts_ok(y.a6.ns@, b.q, f2),
 {
     let (v1, a6) = (Vw { mem: m1, ..v }, y.a6);
@@ -214,8 +241,11 @@ proof fn lemma_told(w: Side, f1: Seq<Fact>, st: SSt, y: Two, s2: SSt, t: Ty, f2:
     lemma_pl_kept(v, v1, a6.ns@, b.q, y.dq, at_ty(qq, t));
     crate::ef_may::lemma_has_set(w.m, u, v.mem, at_ty(pp, t), bq);
     crate::ef_may::lemma_has_set(w.m, u, m1, at_ty(qq, t), bp);
+    crate::ef_may::lemma_has_get(w.m, u, v.mem, at_ty(qq, t));
     reveal(granted);
     assert(facts_ok(a6.ns@, b.q, y.g));
+    assert(facts_ok(a6.ns@, b.q, y.h));
+    reveal(parted);
 }
 
 /// **The swap from one pair.**
@@ -373,12 +403,24 @@ fn swap_x(a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: &SSt, svs: &Vec<SV>, t: T
         lemma_pl_same(a5, ab, arbitrary(), arbitrary(), dq, arbitrary());
     }
     let f2 = permit(a, f1, Ghost(g1), &dq, n, true);
+    let ghost (ac, h2) = (*a, f2@);
     proof {
+        lemma_ext_trans(a5, ab, ac);
+        lemma_ext_trans(a1, a5, ac);
+        crate::ef_block::lemma_st_in(a1, ac, *st);
+        lemma_pl_same(a1, ac, arbitrary(), arbitrary(), dp, arbitrary());
+        lemma_pl_same(a1, ac, arbitrary(), arbitrary(), dq, arbitrary());
+    }
+    // the two places are apart, or there is no run
+    let f2 = part(a, f2, Ghost(*st), &dp, &dq, n);
+    proof {
+        lemma_ext_trans(ab, ac, *a);
         lemma_ext_trans(a5, ab, *a);
         lemma_ext_trans(a1, a5, *a);
         crate::ef_block::lemma_st_in(a5, *a, s2);
-        let y = Two { dp, dq, cp: cp@, cq: cq@, a1, a2, a3, a4, a5, z: z0, s1: g1, n: n as nat, g: h1, a6: *a };
+        let y = Two { dp, dq, cp: cp@, cq: cq@, a1, a2, a3, a4, a5, z: z0, s1: g1, n: n as nat, g: h1, a6: *a, h: h2 };
         lemma_granted_ext(ab, *a, *st, dp, n as nat, fs@, h1);
+        lemma_granted_ext(ac, *a, g1, dq, n as nat, h1, h2);
         assert forall|w: Side| w.m == *c.m implies #[trigger] acts(w, Leaf::Swap, g, a1.ns@, fs@, *st, svs@, a.ns@, f2@, s2) by {
             assert(swaps(w, fs@, *st, y, s2, t, f2@));
             lemma_swap_acts(w, g, fs@, *st, svs@, y, s2, t, f2@);

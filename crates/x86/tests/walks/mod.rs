@@ -149,7 +149,7 @@ pub fn var(a: &mut Arena, k: usize) -> usize { intern(a, Node::Var(k)) }
 
 const ARGS: [usize; 6] = [7, 6, 2, 1, 8, 9];
 
-/// The bytes of stack that the function itself takes, by its `push`es, `sub rsp`s and calls.
+/// The bytes of stack that the function itself takes, by its `push`es, `sub rsp`s and calls; one that calls nothing may use 128 bytes below `rsp` as well (psABI §3.2.2, the red zone).
 fn frame(is: &[(u64, Instr)]) -> u64 {
     let mut n = 8;
     for (_, i) in is {
@@ -159,7 +159,7 @@ fn frame(is: &[(u64, Instr)]) -> u64 {
             _ => {}
         }
     }
-    n
+    if is.iter().any(|(_, i)| matches!(i, Instr::Call { .. })) { n } else { n + 128 }
 }
 
 /// Argument `r` at the entry: in its register, or from the seventh on in the words above the return address, which the code may read from now on.
@@ -218,6 +218,9 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     // a caller extends a `bool` to 32 bits (rustc's `arg_attrs_for_rust_scalar`: no other type)
     let (mut locs, mut obs, mut facts, mut cans) = (vec![], vec![], vec![], vec![]);
     let mut used = vec![];
+    // the caller's copies of arguments, and what else the function has the address of
+    let (mut own, mut else_, mut shared) = (vec![], vec![], vec![]);
+    if let Some(n) = u.area { if n > 0 { else_.push((g[7], n)); } }
     for (k, l) in b.locals.iter().enumerate() {
         let (z, al) = x_szal(c, l.ty).ok_or("a local's size")?;
         let mut cs = vec![Ck { n: z, k: CK::Un }];
@@ -229,6 +232,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 r += 1;
                 used.push(t);
                 cans.push(Rd { t, n: z as u64, w: None, h: 0 });
+                if z > 0 { own.push((t, z as u64)); }
                 locs.push(LK::Pub(t, z));
                 continue;
             };
@@ -238,7 +242,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
                 assert!(!used.contains(&t), "two arguments in one register");
                 used.push(t);
                 // what a reference is of is there (rustc's `dereferenceable`); the calls whose caller does not know it take it off again
-                if let Some(n) = referent(c, l.ty) { cans.push(Rd { t, n, w: None, h: 0 }); }
+                if let Some(n) = referent(c, l.ty) { cans.push(Rd { t, n, w: None, h: 0 }); if n > 0 { if c.m.tys.iter().any(|x| x.id == l.ty && matches!(x.kind, TyKind::RigidTy(RigidTy::Ref(_, _, ctmir::mir::Mutability::Mut)))) { else_.push((t, n)); } else { shared.push((t, n)); } } }
                 if matches!(x_prim(c, l.ty), Some(ctcore::syntax::IntTy::Bool)) {
                     let (l, z) = (intern(&mut a, Node::Low(4, t)), konst(&mut a, 2));
                     facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, l, z)), v: 1 });
@@ -258,6 +262,17 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
         }
         locs.push(LK::Priv(obs.len()));
         obs.push(Ob { cs, live: true, al, pos: 0 });
+    }
+    // nothing else is at such a copy (rustc's `noalias` of them and of the result's area): LLVM reads them after it has written elsewhere
+    // and what a shared reference is of is written by nobody (`noalias` and `readonly`)
+    for (i, &(p, n)) in own.iter().chain(&shared).enumerate() {
+        for &(q, m) in else_.iter().chain(&own[..i.min(own.len())]) {
+            for (x, y, n) in [(p, q, m), (q, p, n)] {
+                let d = x86::tv_term::bin(&mut a, Op::Sub, x, y, 8);
+                let n = konst(&mut a, n);
+                facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, d, n)), v: 0 });
+            }
+        }
     }
     let n = obs.len();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.at, log: vec![], x: vec![], hs: vec![] };
@@ -778,11 +793,25 @@ impl Tr<'_> {
         if let Node::Bin(op, x, y) = self.a.ns[t] {
             let i = match (op, self.a.ns[y]) { (Op::Add, Node::Bin(Op::Mul, i, z)) if matches!(self.a.ns[z], Node::Const(_)) => Some(i), (Op::Sub, _) => Some(y), _ => None };
             if let Some(i) = i {
-                if [i, x].iter().all(|u| self.all.contains(u) && !matches!(self.a.ns[*u], Node::Const(_))) {
+                let made = |t: &Self, u: usize| t.all.contains(&u) && !matches!(t.a.ns[u], Node::Const(_));
+                // the base may be in memory only, where the next lap of MIR reads it
+                let far = matches!(op, Op::Add) && !made(self, x) && matches!(self.a.ns[x], Node::Var(_) | Node::Load(8, _)) && self.mem.is_some_and(|log| self.kept(x, log).is_some_and(|k| k.1 == 8));
+                if made(self, i) && (made(self, x) || far) {
                     self.term(i);
                     let (x, y) = (self.term(x), self.old(y));
                     if let Some(y) = y { let r = intern(&mut self.b, Node::Bin(op, x, y)); self.to.insert(t, r); return r; }
                 }
+            }
+        }
+        // or a position in what an argument gives the start of
+        if let Node::Bin(Op::Add, x, y) = self.a.ns[t] {
+            for (b, i) in [(x, y), (y, x)] {
+                if !matches!(self.a.ns[b], Node::Var(k) if k < V_CUT) || matches!(self.a.ns[i], Node::Const(_)) || !self.all.contains(&i) { continue; }
+                self.term(i);
+                let (Some(x), Some(y)) = (self.old(x), self.old(y)) else { continue };
+                let r = intern(&mut self.b, Node::Bin(Op::Add, x, y));
+                self.to.insert(t, r);
+                return r;
             }
         }
         // or of what the cut says is in memory, which the machine is yet to read
@@ -796,10 +825,55 @@ impl Tr<'_> {
             self.to.insert(t, r);
             return r;
         }
+        // or a condition of what the machine holds, which it is yet to find
+        if x86::tv_term::ub(self.a, t, 8) <= 1 { if let Some(r) = self.asks(t, 5) { self.to.insert(t, r); return r; } }
+        // or a sum of such with what is in memory, which MIR is yet to read
+        if let Some(r) = self.sum(t) { self.to.insert(t, r); return r; }
         let r = intern(&mut self.b, Node::Var(V_CUT + self.nv));
         self.nv += 1;
         self.to.insert(t, r);
         r
+    }
+    /// A sum of up to four, of which one at least is still at its place in memory, and the others get names of their own.
+    fn sum(&mut self, t: usize) -> Option<usize> {
+        let log = self.mem?;
+        let (mut todo, mut of) = (vec![t], vec![]);
+        while let Some(x) = todo.pop() { if let Node::Bin(Op::Add, y, z) = self.a.ns[x] { todo.extend([z, y]); } else { of.push(x); } }
+        if of.len() < 2 || of.len() > 4 { return None; }
+        let there: Vec<bool> = of.iter().map(|&x| matches!(self.a.ns[x], Node::Load(..)) && self.kept(x, log).is_some_and(|k| k.0 == x)).collect();
+        if !there.iter().any(|x| *x) { return None; }
+        let named = |s: &Self, x: usize| matches!(s.a.ns[x], Node::Const(_)) || s.to.contains_key(&x) || s.all.contains(&x);
+        if (0..of.len()).any(|i| !there[i] && !named(self, of[i])) { return None; }
+        for (i, &x) in of.iter().enumerate() {
+            if self.old(x).is_some() { continue; }
+            if there[i] {
+                let v = intern(&mut self.b, Node::Var(V_CUT + self.nv));
+                self.nv += 1;
+                self.to.insert(x, v);
+            } else { self.term(x); }
+        }
+        self.old(t)
+    }
+    /// A condition of values that get names of their own.
+    fn asks(&mut self, t: usize, d: usize) -> Option<usize> {
+        if d == 0 { return None; }
+        let Node::Bin(op, x, y) = self.a.ns[t] else { return self.held(0, t) };
+        let byte = matches!(self.a.ns[y], Node::Const(c) if c <= 0xff);
+        let r = if matches!(op, Op::And) && byte { self.held(1, x).or_else(|| self.asks(x, d - 1))? } else { self.asks(x, d - 1)? };
+        let y = self.asks(y, d - 1)?;
+        Some(intern(&mut self.b, Node::Bin(op, r, y)))
+    }
+    /// The low `n` bytes of `t`, or all of it, as part of what gets a name.
+    fn held(&mut self, n: u8, t: usize) -> Option<usize> {
+        if let Node::Const(c) = self.a.ns[t] { return Some(konst(&mut self.b, c)); }
+        let plain = |s: &Self, w: usize| s.all.contains(&w) && matches!(s.a.ns[w], Node::Var(_) | Node::Low(..) | Node::Load(..));
+        if n == 0 && plain(self, t) { return Some(self.term(t)); }
+        let l = if n == 0 { t } else { x86::tv_term::low(&mut self.a2, n, t) };
+        let c = x86::tv_mx::simp(&mut self.a2, self.fs, l, 16);
+        let (k, w) = self.part.get(&c).copied()?;
+        if !plain(self, w) { return None; }
+        let x = self.term(w);
+        Some(if k == 0 { x } else { x86::tv_term::low(&mut self.b, k, x) })
     }
 }
 

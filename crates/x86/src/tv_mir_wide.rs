@@ -180,7 +180,7 @@ proof fn lemma_w_binop(op: BinOp, u: u128, v: u128)
 
 /// A comparison of pairs, as a truth term.
 #[verifier::spinoff_prover]
-fn w_cmp(a: &mut Arena, op: &BinOp, x: (usize, usize), y: (usize, usize)) -> (r: Option<SV>)
+pub fn w_cmp(a: &mut Arena, op: &BinOp, x: (usize, usize), y: (usize, usize)) -> (r: Option<SV>)
     requires old(a).wf(), has2(*old(a), x), has2(*old(a), y),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(v) ==> sv_in(final(a).ns@, v) && w_bin_is(*op, old(a).ns@, x, y, final(a).ns@, v),
 {
@@ -214,7 +214,7 @@ fn w_cmp(a: &mut Arena, op: &BinOp, x: (usize, usize), y: (usize, usize)) -> (r:
 
 /// A binary operator that is no comparison.
 #[verifier::spinoff_prover]
-fn w_arith(a: &mut Arena, op: &BinOp, x: (usize, usize), y: (usize, usize)) -> (r: Option<(usize, usize)>)
+pub fn w_arith(a: &mut Arena, op: &BinOp, x: (usize, usize), y: (usize, usize)) -> (r: Option<(usize, usize)>)
     requires old(a).wf(), has2(*old(a), x), has2(*old(a), y),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -515,7 +515,7 @@ fn w_cast(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): G
     Some((SV::Wide(o.low, h), None))
 }
 
-proof fn lemma_w_down(t: IntTy, lo: u64, hi: u64)
+pub proof fn lemma_w_down(t: IntTy, lo: u64, hi: u64)
     ensures
         t is U128 ==> cast(IntTy::U128, t, wide(lo, hi)) == wide(lo, hi),
         !(t is U128 || t is I128) ==> cast(IntTy::U128, t, wide(lo, hi)) == lo as nat % md(bits(t) as u8),
@@ -535,7 +535,7 @@ proof fn lemma_w_down(t: IntTy, lo: u64, hi: u64)
     }
 }
 
-proof fn lemma_w_up(f: IntTy, w: u8, u: u64)
+pub proof fn lemma_w_up(f: IntTy, w: u8, u: u64)
     requires w_ok(w), bits(f) == w, !signed(f),
     ensures cast(f, IntTy::U128, u as u128) == wide((u as nat % md(w)) as u64, 0),
 {

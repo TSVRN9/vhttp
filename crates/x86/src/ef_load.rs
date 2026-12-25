@@ -107,7 +107,7 @@ pub open spec fn src(v: Vw, ns: Seq<Node>, q: Rho, log: Seq<Wr>, x: usize, bs: S
 }
 
 /// The bytes of the number that `k` bytes of memory hold are those bytes.
-proof fn lemma_le_rd(m: Map<u64, u8>, a: u64, off: nat, k: nat, w: u64, i: int)
+pub proof fn lemma_le_rd(m: Map<u64, u8>, a: u64, off: nat, k: nat, w: u64, i: int)
     requires 0 <= i < k <= 8, w == le_bytes(m, wrap(a + off), k),
     ensures byte_of(w, i) == mem_rd(m, a as int)(off + i),
 {
@@ -167,7 +167,7 @@ fn width(left: usize) -> (r: u8)
     if left >= 8 { 8 } else if left >= 4 { 4 } else if left >= 2 { 2 } else { 1 }
 }
 
-/// **The bytes `off .. n` of what is at `x`** as chunks, if a permission of the path or a region covers them. Refused: more than `fuel` chunks; and, not `plain`, what is no
+/// **The bytes `off .. n` of what is at `x`** as chunks, of which one has no value (`CK::Any`) where no permission of the path and no region covers it, or a write may have been to it. Refused: more than `fuel` chunks; and, not `plain`, what is no
 /// whole word.
 pub fn loaded(a: &mut Arena, fs: &Vec<Fact>, log: &Vec<Wr>, x: usize, off: usize, n: usize, plain: bool, fuel: usize) -> (r: Option<Vec<Ck>>)
     requires old(a).wf(), old(a).has(x), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, log@), off <= n,
@@ -193,12 +193,12 @@ pub fn loaded(a: &mut Arena, fs: &Vec<Fact>, log: &Vec<Wr>, x: usize, off: usize
     let at = bin_c(a, Op::Add, x, off as u64, 8);
     let ghost a1 = *a;
     proof { lemma_ext(a0, a1); lemma_facts(a0, a1, fs@); lemma_lmem_ext(a0, a1, rho0(), log@); }
-    let t = crate::ef_bare::log_bare(a, fs, log, at, k)?;
+    let o = crate::ef_bare::log_bare(a, fs, log, at, k);
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_ext(a1, a2); lemma_ext(a0, a2); lemma_facts(a0, a2, fs@); lemma_lmem_ext(a0, a2, rho0(), log@); }
     let mut cs = loaded(a, fs, log, x, off + k as usize, n, plain, fuel - 1)?;
     let ghost l = cs@;
-    let c = Ck { n: k as usize, k: if plain { CK::Int(t) } else { CK::Word(t) } };
+    let c = Ck { n: k as usize, k: match o { Some(t) => if plain { CK::Int(t) } else { CK::Word(t) }, None => CK::Any } };
     cs.insert(0, c);
     proof {
         lemma_ext_trans(a0, a2, *a);
@@ -213,8 +213,8 @@ pub fn loaded(a: &mut Arena, fs: &Vec<Fact>, log: &Vec<Wr>, x: usize, off: usize
             assert(val(a1.ns@, q, at) == wrap(val(a0.ns@, q, x) + off)) by { reveal(op_val); }
             assert(src(v, a2.ns@, q, log@, x, bs, ph, plain));
             let e = bs.skip(off as int);
-            lemma_chunk(v, a2.ns@, q, log@, x, bs, ph, plain, off as nat, k as nat, t);
             assert(e.take(k as int) =~= bs.subrange(off as int, off + k));
+            if let Some(t) = o { lemma_chunk(v, a2.ns@, q, log@, x, bs, ph, plain, off as nat, k as nat, t); } else { assert(ck_ok(v, a2.ns@, q, c, e.take(k as int))) by { reveal(ck_ok); } }
             assert(e.skip(k as int) =~= bs.skip(off + k));
             assert(ck_ok(v, a.ns@, q, c, e.take(k as int)));
         }

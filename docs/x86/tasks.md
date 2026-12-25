@@ -159,23 +159,28 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 
 ## Where the work stands (2026-12-25)
 
-276 of the 878 functions are walked, 193 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 15 minutes, 3.3 GB, nothing left to look at when it ended). This is the first count of a whole run. The numbers given here before (265 and 186; 240 of 852 and 164 before `noalias` was switched off, below) are of runs with a limit of 10 minutes; the one with 265 was cut off by it with 654 cuts and returns still to look at, so it was a lower bound and is not to be compared with this one. I did not check whether the one with 240 was cut off too. What a run does not reach is listed as `out of time` from now on. The rest by what stops them, counted in stops, of which a function may have several:
+355 of the 878 functions are walked, 256 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 20 minutes, 3.3 GB, nothing left to look at when it ended). The count goes both ways between
+runs: a function is lost where a cut that one more caller proposed says less than before. Runs that can be compared: 276 and 193, 277 and 190, 326 and 225, 331 and 199, 355 and 256.
 
 Open, one function: `RawVecInner::finish_grow` of the executable's own crate (2084b0) has `GlobalAlloc::realloc`'s default body inlined, so the machine calls alloc, memcpy and dealloc where MIR has one step, `realloc`. It is the only
 one: the crate that defines the allocator is the only one that sees its body. Either the leaf `Realloc` gets this second form (the three calls together do what `__rust_realloc` does, `ef_realloc`), or the allocator moves out of the crate whose code is instantiated there.
 
-| Class | Stops | What it takes |
+A second one: `ptr::offset_from_unsigned` (three functions) is a difference divided by a size, defined only for two places of one object. As a term it would have a value where MIR has none, so it needs a step with a fact of its own.
+
+A third: `packet_len` builds a `Vec` to ask for its length, and LLVM removed the allocation, the writes and the release. The walk pairs each `__rust_alloc` of MIR with one of the machine. It takes a step of MIR alone that gets a block from the
+model's allocator, never null, and a check that nothing of the block is left at the next cut.
+
+| Class | Functions | What it takes |
 |---|---|---|
 | The two sides are at different calls, or one calls and the other does not (`T Call`) | 90 | drop glue that LLVM inlined or merged; recursion |
-| One side panics and the other does not, yet (`a panic`) | 101 | facts that rule the way out |
-| MIR waits at a read it cannot do (`Use(Copy`, `Use(Move`) | 97 | the next section |
-| The machine has no step that MIR's block helps with (`nothing`) | 91 | ways to refute; addresses chosen by a `cmov` |
-| MIR has returned and the machine has not (`T Return`) | 99 | `memcpy` of a length that varies; constants known but not used in addresses |
-| The two results differ | 88 | term rules; writes to the callee's result area |
-| An argument elsewhere: LLVM changed the convention of an internal function | 47 | entry cuts from what all callers pass, more of them |
-| Where both wait, the writes differ (`a pin`) | 43 | term rules |
-| An argument on the stack | 42 | done since that count: `calls.md` §2.4a |
-| No fuel, or joins that do not come to rest | 105 | recursion; facts that grow from round to round |
+| MIR has returned and the machine has not (`T Return`) | 70 | `memcpy` of a length that varies; constants known but not used in addresses |
+| The two results differ | 57 | term rules; writes to the callee's result area |
+| One side panics and the other does not, yet (`a panic`) | 54 | facts that rule the way out |
+| No fuel, or joins that do not come to rest | 80 | a function whose ways double at every test needs joins |
+| MIR waits at a read it cannot do (`Use(Copy`, `Use(Move`) | 25 | permissions |
+| The machine has no step that MIR's block helps with (`nothing`) | 24 | ways to refute; addresses chosen by a `cmov`; an index into the own stack |
+| MIR copies a range (`CopyNonOverlapping`) | 19 | the routine `memcpy` for a length that varies |
+| An argument elsewhere: LLVM changed the convention of an internal function | 33 | entry cuts from what all callers pass, more of them |
 
 **Aliasing.** `CapVec::push` stores an element and reads its own length back; the machine kept the length in a register over the store, for rustc tells LLVM `noalias` of a `&mut` parameter. The MIR semantics
 has no aliasing rule (`mir.md` §2), so nothing showed that the element does not lie over the length: about 20 stops, now gone. `-Zmutable-noalias=no -Zbox-noalias=no` in `.cargo/static.toml` trust nothing

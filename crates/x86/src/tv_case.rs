@@ -223,6 +223,17 @@ pub fn decide(a: &mut Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
         assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) && r is Some implies #[trigger] val(a0.ns@, q, c) == r->Some_0 by { assert(val(a.ns@, q, u) == val(a0.ns@, q, c)); }
     }
     back_to(a, n, Ghost(a0));
+    if r.is_none() {
+        if let Node::Bin(Op::Lt, x, y) = a.ns[c] {
+            proof { lemma_node_bin(a0, c, Op::Lt, x, y); }
+            if let Some(k) = as_const(a, y) {
+                if crate::tv_few::no_less(a, fs, x, k) {
+                    proof { lemma_node_const(a0, y, k); assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) implies #[trigger] val(a0.ns@, q, c) == 0 by { assert(val(a0.ns@, q, x) >= k); } }
+                    return Some(0);
+                }
+            }
+        }
+    }
     r
 }
 

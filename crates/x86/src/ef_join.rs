@@ -34,7 +34,39 @@ pub open spec fn term_is(cs: Seq<Node>, i: usize, ids: Seq<usize>, ns: Seq<Node>
 /// What the checks here are given: the arena `a0` of the node, which `a` extends.
 pub open spec fn jn_ok(cs: Arena, ids: Seq<usize>, a0: Arena, a: Arena, fs: Seq<Fact>) -> bool { a0.wf() && a.wf() && ext(a0, a) && ids_in(a0.ns@, ids) && facts_in(a0.ns@, fs) && plain(cs.ns@) }
 
-/// Two terms have one value: the same term, or a difference of 0, or both known.
+/// A fact says that the two terms are equal: their exclusive or is 0, as a load that MIR has told is stated (`ef_cans`).
+pub fn told_one(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
+    requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, x) == val(a.ns@, q, y),
+{
+    let mut i = 0;
+    while i < fs.len()
+        invariant a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
+        decreases fs.len() - i,
+    {
+        let f = fs[i];
+        proof { assert(a.has(fs@[i as int].t)); }
+        if f.v == 0 {
+            if let Node::Bin(Op::Xor, u, v) = a.ns[f.t] {
+                if (u == x && v == y) || (u == y && v == x) {
+                    proof {
+                        lemma_node_bin(*a, f.t, Op::Xor, u, v);
+                        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) == val(a.ns@, q, y) by {
+                            assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v);
+                            let (s, t) = (val(a.ns@, q, u), val(a.ns@, q, v));
+                            assert(s ^ t == 0 ==> s == t) by (bit_vector);
+                        }
+                    }
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Two terms have one value: the same term, or a difference of 0, or both known, or a fact says it.
 pub fn one_val(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
     requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
     ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, x) == val(a.ns@, q, y),
@@ -44,7 +76,8 @@ pub fn one_val(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
         proof { assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) == val(a.ns@, q, y) by { crate::tv_step_rg::lemma_wrap_id(val(a.ns@, q, y)); assert(val(a.ns@, q, x) == crate::state::wrap(val(a.ns@, q, y) + 0u64)); } }
         return true;
     }
-    match (known(a, fs, x), known(a, fs, y)) { (Some(u), Some(v)) => u == v, _ => false }
+    if let (Some(u), Some(v)) = (known(a, fs, x), known(a, fs, y)) { return u == v; }
+    told_one(a, fs, x, y)
 }
 
 /// `y` is the cut's term `i` over `ids`.

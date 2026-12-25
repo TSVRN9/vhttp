@@ -121,7 +121,7 @@ pub open spec fn sr_is(ns: Seq<Node>, q: Rho, s: Sr, rd: spec_fn(int) -> u8) -> 
     }
 }
 
-proof fn lemma_sr_ext(a: Arena, b: Arena, s: Sr)
+pub proof fn lemma_sr_ext(a: Arena, b: Arena, s: Sr)
     requires ext(a, b), sr_in(a.ns@, s),
     ensures sr_in(b.ns@, s), forall|q: Rho, rd: spec_fn(int) -> u8| #[trigger] sr_is(b.ns@, q, s, rd) == sr_is(a.ns@, q, s, rd),
 {
@@ -409,7 +409,7 @@ pub fn x_bytes(a: &mut Arena, s: &Sr, off: usize, n: u8) -> (r: Option<usize>)
     let (w, i) = match s {
         Sr::Reg { n: m, w } => if off + n as usize <= *m { (*w, off) } else { return None },
         Sr::Regs { n0, w0, o1, w1 } => if off + n as usize <= *n0 { (*w0, off) } else if off >= *o1 && off - *o1 + n as usize <= 8 { (*w1, off - *o1) } else { return None },
-        Sr::Mem { p, z, log } => return x_log(a, *p, *z, log, off, n),
+        Sr::Mem { p, z, log } => return crate::tv_slots::from_log(a, *p, *z, log, off, n),
     };
     let t = x_sub(a, w, i, n);
     proof {

@@ -115,6 +115,7 @@ impl J<'_> {
         let l = [line(&self.a[0], o), line(&self.a[1], n)];
         if l[0].0.is_some() != l[1].0.is_some() { return None; }
         if l[0].1.is_none() && l[1].1.is_none() {
+            if let Some(r) = self.beside(o, n) { return Some(r); }
             // the first time round: the counter is a number on both sides
             let b = match (l[0].0, l[1].0) { (Some(x), Some(y)) => Some(self.base(x, y)?), _ => None };
             // or it counts down
@@ -125,7 +126,7 @@ impl J<'_> {
                 let (p, q) = self.all[i];
                 let (Node::Const(x), Node::Const(y)) = (self.a[0].ns[p], self.a[1].ns[q]) else { continue };
                 let e = y.wrapping_sub(x);
-                if (p, q) == (o, n) || x > y || e == 0 || d < e || d > 1 << 32 || d % e != 0 || !down && d / e < 8 { continue; }
+                if (p, q) == (o, n) || x > y || e == 0 || d < e || d > 1 << 32 || d % e != 0 || !down && d / e < 8 && b.is_none() { continue; }
                 let z = if down { (d / e).wrapping_neg() } else { d / e };
                 let v = self.term(p, q);
                 return Some(self.at(b, v, z, l[0].2.wrapping_sub(x.wrapping_mul(z))));
@@ -152,6 +153,29 @@ impl J<'_> {
                 let b = match (l[s].0, b) { (Some(x), Some(b)) => match if s == 0 { self.base(x, b) } else { self.base(b, x) } { Some(b) => Some(b), None => continue }, _ => None };
                 let x = self.term(w[0], w[1]);
                 return Some(self.at(b, x, z, c));
+            }
+        }
+        None
+    }
+    /// The pair as a base of the entry and a counter that there is, and a constant: `base + i` on both sides.
+    fn beside(&mut self, o: usize, n: usize) -> Option<usize> {
+        for s in 0..2 {
+            let (t, c) = match self.a[s].ns[[o, n][s]] { Node::Bin(Op::Add, x, c) => match self.a[s].ns[c] { Node::Const(c) => (x, c), _ => ([o, n][s], 0) }, _ => continue };
+            let Node::Bin(Op::Add, x, y) = self.a[s].ns[t] else { continue };
+            for (b, v) in [(x, y), (y, x)] {
+                if !matches!(self.a[s].ns[b], Node::Var(k) if k < V_CUT) { continue; }
+                let e = 1 - s;
+                for i in 0..self.all.len() {
+                    let w = [self.all[i].0, self.all[i].1];
+                    if w[s] != v || w == [o, n] { continue; }
+                    let Some(b) = self.over(s, b) else { continue };
+                    let Some(u) = self.back(e, b) else { continue };
+                    let u = x86::tv_term::bin(&mut self.a[e], Op::Add, u, w[e], 8);
+                    let u = bin_c(&mut self.a[e], Op::Add, u, c, 8);
+                    if !x86::ef_same::same_val(&mut self.a[e], self.f[e], u, [o, n][e], 1) { continue; }
+                    let x = self.term(w[0], w[1]);
+                    return Some(self.at(Some(b), x, 1, c));
+                }
             }
         }
         None
@@ -302,6 +326,23 @@ impl J<'_> {
                 }
             } }
         } }
+        // the same after the first lap, where both counts are numbers still: what differs from the old one is a bound
+        for k in 0..self.ps.len() {
+            let (Node::Const(p), Node::Const(q)) = (self.a[0].ns[self.ps[k].0], self.a[1].ns[self.ps[k].1]) else { continue };
+            for (s, c) in [(0, q), (1, p)] {
+                if [p, q][s] != c.wrapping_add(1) { continue; }
+                let ys: Vec<usize> = self.f[s].iter().filter(|f| f.v == 0).filter_map(|f| match self.a[s].ns[f.t] { Node::Bin(Op::Eq, y, z) if self.a[s].ns[z] == Node::Const(c) && matches!(self.a[s].ns[y], Node::Var(_)) => Some(y), _ => None }).collect();
+                // or a length that both have, which the loop may be bounded by without the facts naming it
+                let same: Vec<usize> = self.all.iter().filter(|e| matches!(self.a[0].ns[e.0], Node::Bin(Op::Sub, ..)) && matches!(self.a[1].ns[e.1], Node::Bin(Op::Sub, ..))).map(|e| [e.0, e.1][s]).collect();
+                for y in ys.into_iter().take(16).chain(same.into_iter().take(8)) {
+                    let Some(y) = self.over(s, y) else { continue };
+                    let x = var(&mut self.out, V_CUT + k);
+                    for f in [Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8), v: 1 }, Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, y, x, 8), v: 0 }] {
+                        if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, f.v))) { counted.push(f); break; }
+                    }
+                }
+            }
+        }
         // the order of two bytes: the weaker of what one side knows, and what the bytes themselves tell
         for k in 0..v.len() {
             let Node::Bin(Op::Lt, x, y) = self.out.ns[v[k].t] else { continue };
@@ -332,6 +373,13 @@ impl J<'_> {
         let mut r: Vec<Fact> = vec![];
         for f in v { if !matches!(self.out.ns[f.t], Node::Const(_)) && !r.iter().any(|g| (g.t, g.v) == (f.t, f.v)) && self.holds(&f) { r.push(f); } }
         for f in counted { if !r.iter().any(|g| g.t == f.t) { r.push(f); } }
+        // two that differ on both sides may have one order on both: a loop that begins below its bound and ends where it is met (LLVM's `!=` for MIR's `<`)
+        let differ: Vec<(usize, usize)> = r.iter().filter(|f| f.v == 0).filter_map(|f| match self.out.ns[f.t] { Node::Bin(Op::Eq, x, y) if ![x, y].iter().any(|t| matches!(self.out.ns[*t], Node::Const(_))) => Some((x, y)), _ => None }).collect();
+        for (x, y) in differ.into_iter().take(16) { for (x, y) in [(x, y), (y, x)] {
+            let f = Fact { t: x86::tv_term::bin(&mut self.out, Op::Lt, x, y, 8), v: 1 };
+            if r.iter().any(|g| g.t == f.t) { break; }
+            if (0..2).all(|s| self.back(s, f.t).is_some_and(|t| x86::ef_same::is_val(&mut self.a[s], self.f[s], t, 1))) { r.push(f); break; }
+        } }
         r
     }
     fn cans(&mut self, c: [&Vec<Rd>; 2]) -> Vec<Rd> {
@@ -577,7 +625,13 @@ pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<
         } } }
         return Some("a fact");
     }
-    if !x86::ef_cans::rds_join(&c.a, &c.cans, &ids, Ghost::assume_new(), &mut a, &fs, &m.log) { return Some("what may be read"); }
+    if !x86::ef_cans::rds_join(&c.a, &c.cans, &ids, Ghost::assume_new(), &mut a, &fs, &m.log) {
+        if std::env::var("MERGE").is_ok() { for e in &c.cans { if !x86::ef_cans::rds_join(&c.a, &vec![Rd { ..*e }], &ids, Ghost::assume_new(), &mut a, &fs, &m.log) {
+            let y = x86::ef_join::build(&c.a, e.t, &ids, &mut a, 40);
+            eprintln!("  CAN [{}]{} h{} is {}: {}", show(&c.a, e.t, 7), e.n, e.h, e.w.map_or("?".into(), |o| show(&c.a, o.t, 7)), y.map_or("nothing".into(), |y| show(&a, y, 9)));
+        } } }
+        return Some("what may be read");
+    }
     None
 }
 

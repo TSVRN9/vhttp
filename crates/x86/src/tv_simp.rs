@@ -74,7 +74,7 @@ pub fn strip(a: &Arena, n: u8, x: usize, fuel: u8) -> (r: usize)
         },
         Node::Bin(Op::Or, u, z) => {
             proof { lemma_node_bin(*a, x, Op::Or, u, z); }
-            if above(a, m, u) {
+            if above(a, n, m, u) {
                 proof {
                     assert forall|q: Rho| #[trigger] val(a.ns@, q, x) as nat % bmod(n) == val(a.ns@, q, z) as nat % bmod(n) by {
                         lemma_low_or(val(a.ns@, q, u), val(a.ns@, q, u), val(a.ns@, q, z), n);
@@ -83,7 +83,7 @@ pub fn strip(a: &Arena, n: u8, x: usize, fuel: u8) -> (r: usize)
                     }
                 }
                 strip(a, n, z, fuel - 1)
-            } else if above(a, m, z) {
+            } else if above(a, n, m, z) {
                 proof {
                     assert forall|q: Rho| #[trigger] val(a.ns@, q, x) as nat % bmod(n) == val(a.ns@, q, u) as nat % bmod(n) by {
                         lemma_low_or(val(a.ns@, q, z), val(a.ns@, q, z), val(a.ns@, q, u), n);
@@ -94,15 +94,68 @@ pub fn strip(a: &Arena, n: u8, x: usize, fuel: u8) -> (r: usize)
                 strip(a, n, u, fuel - 1)
             } else { x }
         },
+        // what is added is a multiple: the bytes beside it
+        Node::Bin(Op::Add, u, z) => {
+            if !matches!(a.ns[z], Node::Bin(Op::Mul, _, _)) || !above(a, n, m, z) { return x; }
+            proof {
+                lemma_node_bin(*a, x, Op::Add, u, z);
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, x) as nat % bmod(n) == val(a.ns@, q, u) as nat % bmod(n) by { lemma_low_plus(val(a.ns@, q, u), val(a.ns@, q, z), n); }
+            }
+            strip(a, n, u, fuel - 1)
+        },
         _ => x,
     }
 }
 
-/// The bits of `m` are 0 in `u`, a masked term.
-fn above(a: &Arena, m: u64, u: usize) -> (r: bool)
-    requires a.wf(), a.has(u),
+/// Arithmetic of 64 bits is arithmetic of the low ones.
+proof fn lemma_mod64(x: int, m: int)
+    requires m == 0x100 || m == 0x1_0000 || m == 0x1_0000_0000,
+    ensures wrap(x) as int % m == x % m,
+{
+    let c = 0x1_0000_0000_0000_0000int / m;
+    assert(c * m == 0x1_0000_0000_0000_0000int);
+    vstd::arithmetic::div_mod::lemma_mod_mod(x, m, c);
+    assert(m * c == 0x1_0000_0000_0000_0000int) by (nonlinear_arith) requires c * m == 0x1_0000_0000_0000_0000int;
+}
+
+proof fn lemma_masked(z: u64, n: u8)
+    requires n == 1 || n == 2 || n == 4,
+    ensures (z & mask_of_spec(n) == 0) == (z as nat % bmod(n) == 0),
+{
+    if n == 1 { assert((z & 0xff == 0) == (z % 0x100 == 0)) by (bit_vector); }
+    else if n == 2 { assert((z & 0xffff == 0) == (z % 0x1_0000 == 0)) by (bit_vector); }
+    else { assert((z & 0xffff_ffff == 0) == (z % 0x1_0000_0000 == 0)) by (bit_vector); }
+}
+
+proof fn lemma_low_plus(u: u64, z: u64, n: u8)
+    requires n == 1 || n == 2 || n == 4, z & mask_of_spec(n) == 0,
+    ensures op_val(Op::Add, u, z) as nat % bmod(n) == u as nat % bmod(n),
+{
+    lemma_masked(z, n);
+    let m = bmod(n) as int;
+    lemma_mod64(u + z, m);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(u as int, z as int, m);
+    vstd::arithmetic::div_mod::lemma_mod_twice(u as int, m);
+}
+
+proof fn lemma_times(y: u64, k: u64, n: u8)
+    requires n == 1 || n == 2 || n == 4, k & mask_of_spec(n) == 0,
+    ensures op_val(Op::Mul, y, k) & mask_of_spec(n) == 0,
+{
+    lemma_masked(k, n);
+    let m = bmod(n) as int;
+    lemma_mod64(y * k, m);
+    vstd::arithmetic::div_mod::lemma_mul_mod_noop_right(y as int, k as int, m);
+    assert(y * 0 == 0);
+    lemma_masked(op_val(Op::Mul, y, k), n);
+}
+
+/// The low `n` bytes, those of `m`, are 0 in `u`: a masked term, or a multiple.
+fn above(a: &Arena, n: u8, m: u64, u: usize) -> (r: bool)
+    requires a.wf(), a.has(u), n == 1 || n == 2 || n == 4, m == mask_of_spec(n),
     ensures r ==> forall|q: Rho| #[trigger] val(a.ns@, q, u) & m == 0,
 {
+    if let Some(k) = cst(a, u) { return k & m == 0; }
     if let Node::Bin(Op::And, y, z) = a.ns[u] {
         proof { lemma_node_bin(*a, u, Op::And, y, z); assert(node_ok(a.ns@[u as int], u as int)); }
         let k = match cst(a, z) { Some(k) => k, None => return false };
@@ -113,6 +166,14 @@ fn above(a: &Arena, m: u64, u: usize) -> (r: bool)
                     assert(k & m == 0 ==> (v & k) & m == 0) by (bit_vector);
                 }
             }
+            return true;
+        }
+    }
+    if let Node::Bin(Op::Mul, y, z) = a.ns[u] {
+        proof { lemma_node_bin(*a, u, Op::Mul, y, z); assert(node_ok(a.ns@[u as int], u as int)); }
+        let k = match cst(a, z) { Some(k) => k, None => return false };
+        if k & m == 0 {
+            proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, u) & m == 0 by { lemma_times(val(a.ns@, q, y), k, n); } }
             return true;
         }
     }

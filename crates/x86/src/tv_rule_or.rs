@@ -112,7 +112,7 @@ fn tz(a: &Arena, i: usize, fuel: u8) -> (k: u32)
     }
 }
 
-proof fn lemma_or_add(x: u64, y: u64, k: nat)
+pub proof fn lemma_or_add(x: u64, y: u64, k: nat)
     requires k <= 63, x < pow2(k), y as nat % pow2(k) == 0,
     ensures x | y == wrap(x + y), y | x == wrap(x + y), y | x == wrap(y + x),
 {

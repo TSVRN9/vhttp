@@ -76,7 +76,7 @@ fn body(b: &Body) -> Vec<[Set; 2]> {
 impl Lives {
     pub fn new(m: &MirCrate) -> Lives { Lives(m.insts.iter().map(|i| i.body.as_ref().map(body)).collect()) }
 
-    /// Of the locals that are not read again nothing is said.
+    /// Of the locals that are not read again nothing is said, but that one has not been written: a callee that has just been entered has such.
     pub fn dim(&self, st: &mut SSt) {
         for i in 0..st.frs.len() {
             let f = &st.frs[i];
@@ -86,7 +86,7 @@ impl Lives {
             on.insert(0);
             for l in 0..f.locs.len() {
                 if on.contains(&l) { continue; }
-                if let LK::Priv(o) = st.frs[i].locs[l] { for c in &mut st.obs[o].cs { if c.n > 0 { *c = Ck { n: c.n, k: CK::Any }; } } }
+                if let LK::Priv(o) = st.frs[i].locs[l] { for c in &mut st.obs[o].cs { if c.n > 0 && !matches!(c.k, CK::Un) { *c = Ck { n: c.n, k: CK::Any }; } } }
             }
         }
     }
