@@ -426,12 +426,31 @@ pub proof fn lemma_lift_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 {
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
-    let (old, u, new) = (run[k], units[k], run[k + 1]);
-    let d = ev_data(h[at]);
+    lemma_begun_at(h, cfg, run, units, ls, k, at);
+}
+
+/// The same, the unit in hand.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        1 <= at < h.len(),
+        h[at] is Recv,
+        0 <= k < units.len(),
+        run[k].hist == h.take(run[k].hist.len() as int),
+        at == run[k].hist.len(),
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+    ensures
+        begun_ok(h, cfg, ls, at),
+{
+    hide(server_ok_run);
     lemma_prefix(h, cfg, run, units, k + 1);
-    assert(old.hist.is_prefix_of(h));
+    assert(run[k].hist.is_prefix_of(h));
     if opens_conn(h, cfg, ls, at) && !ends_in_given(h, ls, at) {
-        if u is Dropped {
+        if units[k] is Dropped {
             let r = crate::unlucky::lemma_dropped_unlucky(h, cfg, run, units, ls, k, at);
         } else {
             lemma_begun_taken(h, cfg, run, units, ls, k, at);

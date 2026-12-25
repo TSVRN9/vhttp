@@ -31,6 +31,16 @@ use tls::server::*;
 
 verus! {
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.4
+//# As keys at a given encryption level become available to TLS, TLS
+//# indicates to QUIC that reading or writing keys at that encryption
+//# level are available.
+/// An open connection has installed the keys of both levels that TLS gave with its flight.
+#[verifier::opaque]
+pub open spec fn keys_given(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open && super::tls_broke::past_hellos(v.tls.hs) ==> installed(v.log, Level::Handshake) && installed(v.log, Level::OneRtt)
+}
+
 /// What this module reads of an open connection.
 #[verifier::opaque]
 pub open spec fn opens_ready(v: SpecQuicServer) -> bool {
