@@ -469,7 +469,7 @@ pub open spec fn all_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) 
 }
 
 /// The acts `ys` count no persistent congestion.
-proof fn lemma_lasting_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_lasting_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
     requires
         all_lasting(h, cfg, l, a),
         forall|n: int| 0 <= n < ys.len() ==> !((#[trigger] ys[n]) is Persist),

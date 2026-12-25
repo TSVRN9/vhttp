@@ -8,6 +8,7 @@ use crate::exact::*;
 use crate::home::*;
 use crate::home_ack::*;
 use crate::home_fired::*;
+use crate::home_lasting::*;
 use crate::home_rtt::*;
 use crate::home_run::*;
 use crate::home_unit::*;
@@ -61,10 +62,12 @@ proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         all_settled(h, cfg, l, a),
         all_verdicts(h, cfg, l, a),
         all_due(h, cfg, l, a),
+        all_lasting(h, cfg, l, a),
     ensures
         all_right(h, cfg, l, a),
 {
     reveal(all_due);
+    reveal(all_lasting);
     reveal(all_settled);
     reveal(all_verdicts);
     reveal(all_right);
@@ -474,6 +477,7 @@ proof fn lemma_right_transmit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         let n = y.n - m;
         lemma_home_settled(h, cfg, ls, run, units, i, c, x);
         lemma_due_upto(h, cfg, ls, run, units, i, w.who[c], x);
+        lemma_lasting_upto(h, cfg, ls, run, units, i, w.who[c], x);
         lemma_ends_risen(h, cfg, ls, run, units, i, c, x, y);
         lemma_right_mixed(h, cfg, l, x, b, xs, n);
     }
@@ -486,6 +490,7 @@ proof fn lemma_right_mixed(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq
         all_settled(h, cfg, l, b),
         all_verdicts(h, cfg, l, b),
         all_due(h, cfg, l, b),
+        all_lasting(h, cfg, l, b),
         rulings(h, cfg, l, x, b),
         0 <= n <= xs.len(),
         risen(h, b, xs.take(n)),
@@ -506,6 +511,7 @@ proof fn lemma_right_mixed(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq
         assert(g.take(b.len() as int) =~= b);
     }
     lemma_due_on(h, cfg, l, b, g);
+    lemma_lasting_more(h, cfg, l, b, zs);
     lemma_right_settled(h, cfg, l, g);
     let us = xs.skip(n);
     assert forall|v: int| 0 <= v < us.len() implies quit_act(#[trigger] us[v]) && us[v] is Sent by {
@@ -624,6 +630,7 @@ proof fn lemma_right_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     if led(w2, j) && run[k].slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open {
         lemma_home_settled(h, cfg, ls, run, units, k, leader(w2, j), x);
         lemma_due_upto(h, cfg, ls, run, units, k, j, x);
+        lemma_lasting_upto(h, cfg, ls, run, units, k, j, x);
         lemma_right_settled(h, cfg, ls[j], whole_of(run, units, k)[j]);
     } else {
         let i = k - 1;

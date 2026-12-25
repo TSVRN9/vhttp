@@ -116,6 +116,9 @@ pub proof fn lemma_life_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         if l.acts[i] is Pto {
             reveal(pto_due);
         }
+        if l.acts[i] is Persist {
+            reveal(lasts);
+        }
     }
 }
 
@@ -150,6 +153,25 @@ pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         !recovery_proved(h, cfg, ls),
 {
     reveal(pto_due);
+    assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
+    assert(!rulings_kept(h, cfg, ls[j])) by {
+        reveal(rulings_kept);
+    }
+}
+
+/// Persistent congestion that no two packets show is refused: with each packet lost, or each pair of them, that is too close, or with a packet
+/// acknowledged between.
+pub proof fn lemma_persist_unshown_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, to: Addr, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Persist { to }),
+        forall|i: int, n: int| !#[trigger] persistent_loss(h, cfg, ls[j], ls[j].acts.take(m), to, i, n),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    reveal(lasts);
     assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
     assert(!rulings_kept(h, cfg, ls[j])) by {
         reveal(rulings_kept);

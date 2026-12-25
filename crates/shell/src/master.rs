@@ -957,9 +957,9 @@ pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 }
 
 /// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
-/// expired before and the last packet opened did not acknowledge it; if a probe timeout expires, it was due (`pto_due`); and before a clock is read, a packet opened or a datagram sent all that
-/// the last packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows mm-evict-probes and
-/// mm-rec-acts say what is between.
+/// expired before and the last packet opened did not acknowledge it; if a probe timeout expires, it was due (`pto_due`); if it counts
+/// persistent congestion, two packets show it (`lasts`); and before a clock is read, a packet opened or a datagram sent all that the last packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows
+/// mm-evict-probes, mm-persist-once and mm-rec-acts say what is between.
 pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
     let b = a.take(i);
     match a[i] {
@@ -972,6 +972,7 @@ pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y) != Some(false)),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
         Act::Pto { k } => pto_due(h, cfg, l, b, k),
+        Act::Persist { to } => lasts(h, cfg, l, b, to),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => settled(h, cfg, l, b) || ending(h, cfg, l, b) || quits(a, i),
         _ => true,
     }
