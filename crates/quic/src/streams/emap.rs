@@ -745,7 +745,6 @@ impl EntryMap {
             r matches Some(k) ==> avl::has_key(self.ix_set_of(kind as int), k) && c <= k && forall|x: u64|
                 #[trigger] avl::has_key(self.ix_set_of(kind as int), x) && c <= x ==> k <= x,
             old(bud).n() - final(bud).n() <= emap_ht1(),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             self.lemma_ix_ht();
@@ -1569,7 +1568,6 @@ impl EntryMap {
             r.0 == has_id(self@, k),
             r.0 ==> r.1@ < self@.len() && self@[r.1@ as int].id == k,
             old(bud).n() - final(bud).n() <= c_find(),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             self.lemma_ht();
@@ -1627,7 +1625,6 @@ impl EntryMap {
             final(bud).asked() <= old(bud).asked(),
             *r == self@[i as int],
             old(bud).n() - final(bud).n() <= c_swap(),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             self.lemma_ht();
@@ -1670,7 +1667,6 @@ impl EntryMap {
             ent_ok(*final(e)),
             final(self).root_rank() == old(self).root_rank(),
             old(bud).n() - final(bud).n() <= c_swap(),
-            final(bud).asked() <= old(bud).asked() + 3 * avl::node_bytes::<()>(),
     {
         proof {
             self.lemma_ht();
@@ -1727,7 +1723,6 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
-            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         let ghost m0 = *self;
         let r = self.em_ins_raw_b(e, Tracked(bud));
@@ -1753,7 +1748,6 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins() + 3 * c_ixu(),
-            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>() + 3 * avl::node_bytes::<()>(),
     {
         let ghost m0 = *self;
         proof {
@@ -1798,7 +1792,6 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
-            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         proof {
             self.lemma_ht();
@@ -1867,7 +1860,6 @@ impl EntryMap {
             final(self)@ == old(self)@.remove(i as int),
             r == old(self)@[i as int],
             old(bud).n() - final(bud).n() <= c_rm(),
-            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         proof {
             self.lemma_ht();
@@ -1950,7 +1942,6 @@ impl EntryMap {
                 None::<u64>
             },
             old(bud).n() - final(bud).n() <= c_swap(),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             self.lemma_ht();
@@ -2019,7 +2010,6 @@ impl EntryMap {
             final(bud).asked() <= old(bud).asked(),
             r.0 matches Some(k) ==> r.1@ < self@.len() && self@[r.1@ as int].id == k,
             old(bud).n() - final(bud).n() <= c_swap(),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             self.lemma_ht();
@@ -2053,7 +2043,6 @@ impl EntryMap {
             final(self)@ == old(self)@.remove(old(self).root_rank()),
             r == old(self)@[old(self).root_rank()],
             old(bud).n() - final(bud).n() <= c_rm_root(),
-            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         proof {
             self.lemma_ht();

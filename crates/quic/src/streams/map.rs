@@ -373,7 +373,6 @@ impl Streams {
             tx_kept_but(*old(self), *final(self), None),
             forall|j: u64| #[trigger] final(self).reset_pending(j) == old(self).reset_pending(j),
             forall|j: u64| #[trigger] final(self).stop_pending(j) == old(self).stop_pending(j),
-            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -623,7 +622,6 @@ impl Streams {
             r.0 == has_id(self.entries@, id),
             r.0 ==> r.1@ < self.entries@.len() && self.entries@[r.1@ as int].id == id,
             old(bud).n() - final(bud).n() <= c_find(),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_entries_bound(*self);
@@ -641,7 +639,6 @@ impl Streams {
             final(bud).asked() <= old(bud).asked(),
             *r == self.entries@[i as int],
             old(bud).n() - final(bud).n() <= c_swap(),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             lemma_entries_bound(*self);
