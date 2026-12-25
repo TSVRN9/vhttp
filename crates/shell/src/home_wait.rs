@@ -1,7 +1,7 @@
 //! No overdue packet goes unnoticed (RFC 9002 §6.1.2, A.8; master clause B7): an ACK that is news sets recovery's loss time by the
 //! largest number acknowledged, so while none is set no packet in flight is below that number. `master::loss_wait` keeps the number,
 //! `ld_last::past` says it of recovery (`waits`). Of acts whose packets hold one ACK frame each: of a packet with more, the model takes
-//! the largest number of all its frames, and the code that of the last frame that was news (row cl-loss-frames).
+//! the largest number of all its frames, and the code that of the last frame that was news (row mm-loss-frames).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
