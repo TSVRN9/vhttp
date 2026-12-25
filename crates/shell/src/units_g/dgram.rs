@@ -318,6 +318,7 @@ fn record<'a, S: QsNeeds<'a>>(g: &mut SlotG<S>, p: usize, from: Addr, Ghost(s0):
         path_of(s0, from, p as u64, r@),
         slot_on_paths(r@),
         old(b).n() - final(b).n() <= x_q(0),
+        final(b).asked() <= old(b).asked(),
 {
     proof {
         g.q.lemma_wf();
@@ -464,6 +465,64 @@ proof fn lemma_reset_pre<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, q: SpecQu
     S::lemma_issues(q0, q, tail, arbitrary(), now, arbitrary(), arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(), arbitrary());
     assert(ks_fresh(v.route, ks));
     lemma_pre_slot::<S>(v, c, q, ks);
+}
+
+/// What `UnitsG::reset` tells `finish` of its slot, out of the tables `z` and stepped to `g`.
+proof fn lemma_reset_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
+    a: UnitsG<'a, S, R>, z: UnitsG<'a, S, R>, c: usize, g0: SlotG<S>, g: SlotG<S>, base0: SpecServer, recv: Seq<Ev>, tail: Seq<u8>, now: u64,
+    ev: Seq<AppEvent>,
+)
+    requires
+        a.inv(),
+        c < MAX_CONNS,
+        a.v@.slots.contains_key(c as u64),
+        a.slots@[c as int] == Some(g0),
+        z.slots@ == a.slots@.update(c as int, None),
+        z == (UnitsG { slots: z.slots, ..a }),
+        g.hshake == g0.hshake && g.addrs == g0.addrs,
+        g.q.wf(),
+        quictls::api::qs_reset_step(g0.q.view(), tail, now, g.q.view(), ev),
+        recv.len() == a.v@.hist.len() + 1,
+        recv.take(a.v@.hist.len() as int) == a.v@.hist,
+        base0 == (SpecServer { hist: recv, ..slot_left(a.v@, c as u64, g.q.view(), g.q.mem_len()) }),
+    ensures
+        holed(a, z, c as u64, g, false, base0),
+        tail_pre::<S>(a.v@.route, c as u64, g.q.view(), Seq::empty()),
+{
+    let v0 = a.v@;
+    let cc = c as u64;
+    let q1 = g.q.view();
+    let sl = SpecSlot { q: q1, mem: g.q.mem_len(), ..v0.slots[cc] };
+    assert(slot_ok(a.slots@[c as int]->Some_0, v0.slots[cc]));
+    lemma_qsg_paths(v0.slots[cc].q, q1, 0);
+    lemma_slot_kept(v0.slots[cc], sl);
+    quictls::api::lemma_accept_kept(v0.slots[cc].q, q1);
+    lemma_slot_at(v0, cc, q1);
+    lemma_dgram_holed(a, z, c, g, sl, base0, recv);
+    lemma_reset_pre::<S>(v0, cc, q1, tail, now, ev);
+}
+
+/// The end of `UnitsG::reset`, as `lemma_delivered` is `deliver`'s.
+proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, ev: Seq<AppEvent>)
+    requires
+        v.slots.contains_key(c),
+        route_spec(v.route, d) == quic::route::SpecRoute::Reset(c),
+        quictls::api::qs_reset_step(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev),
+        quic::h3_server_api::h3s_held_ok(m.slots[c].q.h3s),
+        m.slots.dom() == v.slots.dom().insert(c),
+        m.slots[c].addrs == v.slots[c].addrs,
+        m.slots[c].started == v.slots[c].started,
+        m.route == v.route,
+        m.hist == v.hist.push(Ev::Recv { now, from, bytes: d }),
+        units_frame(v, m, Some(c)),
+        v.slots.dom().len() <= MAX_CONNS,
+    ensures
+        forall|rnd: SpecRand| dispatch_ok(v, d, from, now, rnd, m),
+        admitted_ok(v, m),
+{
+    quictls::api::lemma_accept_kept(v.slots[c].q, m.slots[c].q);
+    quictls::api::lemma_key_step(v.slots[c].q, m.slots[c].q);
+    assert(m.slots.dom() =~= v.slots.dom());
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
@@ -1421,7 +1480,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
     {
-        hide(timer_left);
         hide(slot_on_paths);
         let ghost a = *self;
         let ghost v0 = self.v@;
@@ -1444,9 +1502,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             },
         };
         let tail = last16(d);
+        let ghost g0 = g;
         let ghost q0 = g.q.view();
         proof {
-            g.q.lemma_wf();
             g.q.lemma_wf();
             lemma_q_le(
                 quictls::api::qs_events(q0) + quic::conn::B_PUMP as nat,
@@ -1456,47 +1514,22 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_m_accept_most(d@.len());
         }
         let ev = QuicServerApi::on_reset_candidate(&mut g.q, &tail, now, Tracked(b));
-        let ghost s0 = v0.slots[cc];
-        let ghost base0 = SpecServer {
-            slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..s0 }),
-            hist: recv,
-            ..v0
-        };
+        let ghost base0 = SpecServer { hist: recv, ..slot_left(v0, cc, g.q.view(), g.q.mem_len()) };
+        let ghost ks = Seq::<Seq<u8>>::empty();
         proof {
             assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q0, g.q.view(), tail@, now, Seq::empty(), ev@));
             assert(quictls::api::qs_reset_step(q0, tail@, now, g.q.view(), ev@));
-            lemma_qsg_paths(q0, g.q.view(), 0);
-            lemma_slot_kept(s0, base0.slots[cc]);
             g.q.lemma_wf();
-            assert(quic::h3_server_api::h3s_held_ok(g.q.view().h3s));
-            quictls::api::lemma_accept_kept(q0, g.q.view());
-            quictls::api::lemma_key_step(q0, g.q.view());
-            lemma_slot_at(v0, cc, g.q.view());
-            assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
-            assert(slot_ok(a.slots@[c as int]->Some_0, s0));
-            assert(handshakes(v0).contains(cc) == g.hshake);
-        }
-        let ghost ks = Seq::<Seq<u8>>::empty();
-        proof {
-            lemma_reset_pre::<S>(v0, cc, g.q.view(), tail@, now, ev@);
+            lemma_reset_holed(a, *self, c, g0, g, base0, recv, tail@, now, ev@);
         }
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
-            let s1 = r.2@[0];
             assert(timer_left(v0, now, r, self.v@));
             assert forall|p: Seq<u8>| #[trigger] dgram_end(v0, now, r, self.v@, p) by {
                 assert(cids_in(v0.route, self.v@.route, ks));
             }
-            assert(quictls::api::qs_reset_step(
-                s0.q,
-                d@.subrange(d@.len() - 16, d@.len() as int),
-                now,
-                s1.slots[cc].q,
-                ev@,
-            ));
-            assert(s1.slots.dom() =~= v0.slots.dom());
-            assert(admitted_ok(v0, s1));
+            lemma_reset_end(v0, r.2@[0], cc, d@, from, now, ev@);
         }
         r
     }

@@ -1041,6 +1041,7 @@ pub trait H3ServerApi: Sized {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_has_path(q),
     ;

@@ -598,10 +598,7 @@ proof fn lemma_pump_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
         z.backlog.wf() && z.backlog.cap() == a.backlog.cap(),
         a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32,
         z.backlog.items() == a.backlog.items().drop_first(),
-        base0 == (SpecServer {
-            slots: a.v@.slots.insert(c, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..a.v@.slots[c] }),
-            ..a.v@
-        }),
+        base0 == slot_left(a.v@, c, g.q.view(), g.q.mem_len()),
     ensures
         holed(a, z, c, g, true, base0),
         tail_pre::<S>(a.v@.route, c, g.q.view(), rand_ranges(rand_of(rnd))),
