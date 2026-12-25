@@ -500,7 +500,7 @@ fn lends_x(a: &Arena, u: &Fun, u2: &Fun, x: &Ent, st: &SSt) -> (r: bool)
     ensures r ==> lends(a.ns@, *u, *u2, *x, *st),
 {
     match (u2.area, &x.ar) {
-        (Some(k), Place::Frame(o)) => inside_x(u, x.d, *o, k) || (k <= *o && k as usize as u64 == k && crate::ef_see::alone(a, &crate::ef_sight::Sp { o: 0, n: k as usize, pos: *o, x: 0 }, u.g.stk, st)),
+        (Some(k), Place::Frame(o)) => inside_x(u, x.d, *o, k) || (k <= *o && k as usize as u64 == k && crate::ef_see::alone(a, &Vec::new(), &crate::ef_sight::Sp { o: 0, n: k as usize, pos: *o, x: 0, fs: Ghost(Seq::empty()) }, u.g.stk, st)),
         _ => true,
     }
 }

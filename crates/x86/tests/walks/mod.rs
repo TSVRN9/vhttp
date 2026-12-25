@@ -266,11 +266,26 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     }
     // nothing else is at such a copy (rustc's `noalias` of them and of the result's area): LLVM reads them after it has written elsewhere
     // and what a shared reference is of is written by nobody (`noalias` and `readonly`)
-    for (i, &(p, n)) in own.iter().chain(&shared).enumerate() {
-        for &(q, m) in else_.iter().chain(&own[..i.min(own.len())]) {
-            for (x, y, n) in [(p, q, m), (q, p, n)] {
-                let d = x86::tv_term::bin(&mut a, Op::Sub, x, y, 8);
-                let n = konst(&mut a, n);
+    let mut pairs: Vec<[(usize, u64); 2]> = vec![];
+    for (i, &p) in own.iter().chain(&shared).enumerate() { pairs.extend(else_.iter().chain(&own[..i.min(own.len())]).map(|q| [p, *q])); }
+    // the area is also apart from what a `&mut` is of, though two of those are not from each other (`-Zmutable-noalias=no`)
+    if u.area.is_some_and(|n| n > 0) { pairs.extend(else_[1..].iter().map(|q| [else_[0], *q])); }
+    for [(p, n), (q, m)] in pairs {
+        for (x, y, n) in [(p, q, m), (q, p, n)] {
+            let d = x86::tv_term::bin(&mut a, Op::Sub, x, y, 8);
+            let n = konst(&mut a, n);
+            facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, d, n)), v: 0 });
+        }
+    }
+    // what comes by its address is off the function's own frame and its return address (`ef_beneath`)
+    if u.rec == 0 && u.g.stk > 0 {
+        let sp = var(&mut a, V_RSP);
+        let k = konst(&mut a, 0u64.wrapping_sub(u.g.stk));
+        let low = intern(&mut a, Node::Bin(Op::Add, sp, k));
+        for e in cans.iter().filter(|e| e.n > 0) {
+            for (x, y, n) in [(low, e.t, e.n), (e.t, low, u.g.stk + 8)] {
+                // as `ef_apart::far` reads them: the difference of the two as it stands
+                let (d, n) = (intern(&mut a, Node::Bin(Op::Sub, x, y)), konst(&mut a, n));
                 facts.push(Fact { t: intern(&mut a, Node::Bin(Op::Lt, d, n)), v: 0 });
             }
         }
@@ -320,6 +335,23 @@ pub fn places(h: &x86::ef_walk::Hit, u2: &Fun, c2: &Stop) -> Vec<(x86::ef_state:
         v.push((x86::ef_state::Spot { root: st.frs[0].inst, up, inst: st.frs[f].inst, loc, pos: p }, d));
     }
     v
+}
+
+/// The cut without what it says of the places `gone`.
+pub fn forget(c: &mut Stop, gone: &[usize]) {
+    c.cans.retain(|e| !gone.contains(&e.t));
+    let has = |t: usize| gone.iter().any(|g| reaches(&c.a, t, *g, 6));
+    let keep: Vec<bool> = c.facts.iter().map(|f| !(f.v == 0 && matches!(c.a.ns[f.t], Node::Bin(Op::Lt, d, _) if matches!(c.a.ns[d], Node::Bin(..))) && has(f.t))).collect();
+    let mut i = 0;
+    c.facts.retain(|_| { i += 1; keep[i - 1] });
+}
+
+/// What the entry `c` says of the function's own frame, which a function that calls itself cannot say: its calls of itself are below what `need` counts.
+pub fn unframed(c: &mut Stop) {
+    let has = |t: usize| (0..c.a.ns.len()).any(|s| matches!(c.a.ns[s], Node::Var(V_RSP)) && reaches(&c.a, t, s, 6));
+    let keep: Vec<bool> = c.facts.iter().map(|f| !has(f.t)).collect();
+    let mut i = 0;
+    c.facts.retain(|_| { i += 1; keep[i - 1] });
 }
 
 /// The bytes that a reference to a sized type is of.
@@ -580,7 +612,7 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 
 /// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable. `part`: what the facts make of a term, for the terms to be
 /// named (0 bytes) and the low bytes of those; terms of one value get one variable.
-struct Tr<'a> { a: &'a Arena, all: std::collections::BTreeSet<usize>, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
+struct Tr<'a> { a: &'a Arena, all: std::collections::BTreeSet<usize>, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, both: BTreeMap<usize, (usize, usize)>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
 
 /// The low `n` bytes of `x`, if the facts fix them: of a choice by a condition, that both cases are the one constant, too.
 pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
@@ -619,6 +651,11 @@ pub fn choice(a: &Arena, t: usize) -> bool {
     matches!(a.ns[t], Node::Bin(Op::Xor, x, y) if [x, y].iter().any(|t| matches!(a.ns[*t], Node::Bin(Op::And, u, w) if mask(u) || mask(w))))
 }
 
+/// What `t` is the sum of, none of them a constant, at most `d`.
+fn addends(a: &Arena, t: usize, v: &mut Vec<usize>, d: usize) -> bool {
+    match a.ns[t] { Node::Bin(Op::Add, x, y) => addends(a, x, v, d) && addends(a, y, v, d), Node::Const(_) => false, _ => { v.push(t); v.len() <= d } }
+}
+
 impl Tr<'_> {
     /// `ts` are to be named. Of several loads at one address the widest gets a variable.
     fn new<'a>(a: &'a Arena, fs: &'a Vec<Fact>, ts: &[usize]) -> Tr<'a> {
@@ -653,9 +690,21 @@ impl Tr<'_> {
                 if l == y || x86::tv_mx::simp(&mut a2, fs, l, 16) == cy || choice(a, t) && x86::ef_same::same_val(&mut a2, fs, l, y, x86::ef_same::NEST) { plus.insert(w, (k, t, c)); break; }
             }
         }
+        // and a sum of two of these: MIR has `(p + i) + n`, the machine `p` and `i + n`
+        let mut sums: Vec<(usize, Vec<usize>)> = vec![];
+        for &t in ts { let mut v = vec![]; if addends(a, t, &mut v, 6) && !v.is_empty() && !sums.iter().any(|x| x.0 == t) { v.sort(); sums.push((t, v)); } }
+        let mut both = BTreeMap::new();
+        for (w, v) in sums.iter().filter(|x| x.1.len() > 2) {
+            let two = sums.iter().filter(|x| x.1.len() < v.len()).find_map(|(x, u)| {
+                let mut rest = v.clone();
+                for i in u { let k = rest.iter().position(|j| j == i)?; rest.remove(k); }
+                sums.iter().find(|y| y.1 == rest).map(|y| (*x, y.0))
+            });
+            if let Some(two) = two { both.insert(*w, two); }
+        }
         let bare = |t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) if matches!(a.ns[c], Node::Const(_)) => x, _ => t };
         let all = ts.iter().map(|t| bare(*t)).collect();
-        Tr { a, all, a2, fs, part, plus, mem: None, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
+        Tr { a, all, a2, fs, part, plus, both, mem: None, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
     }
     /// From the terms that are there already.
     fn old(&mut self, t: usize) -> Option<usize> {
@@ -785,6 +834,12 @@ impl Tr<'_> {
             let c = konst(&mut self.b, c);
             let r = intern(&mut self.b, Node::Bin(Op::Add, x, c));
             let r = intern(&mut self.b, Node::Low(k, r));
+            self.to.insert(t, r);
+            return r;
+        }
+        if let Some(&(x, y)) = self.both.get(&t) {
+            let (x, y) = (self.term(x), self.term(y));
+            let r = x86::tv_term::bin(&mut self.b, Op::Add, x, y, 8);
             self.to.insert(t, r);
             return r;
         }

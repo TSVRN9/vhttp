@@ -456,9 +456,9 @@ proof fn lemma_can_is(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, at: usize,
     assert forall|b: u64| p <= b < p + d.z implies #[trigger] q.may.contains((b, false)) by { assert(q.may.contains((b, w2))); }
 }
 
-/// A fact of the path lets the run read the `n` bytes at `at`, and if `w` write them.
+/// One fact of the path lets the run read the `n` bytes at `at`, and if `w` write them.
 #[verifier::spinoff_prover]
-pub fn can_at(a: &Arena, fs: &Vec<Fact>, at: usize, n: u8, w: bool) -> (r: Option<Per>)
+fn can_one(a: &Arena, fs: &Vec<Fact>, at: usize, n: u8, w: bool) -> (r: Option<Per>)
     requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
     ensures r matches Some(d) ==> a.has(d.p) && forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), can_is(a.ns@, q, at, n, w, d)]
         pin(q, lay, s0) && facts_ok(a.ns@, q, fs@) ==> can_is(a.ns@, q, at, n, w, d),
@@ -499,6 +499,118 @@ pub fn can_at(a: &Arena, fs: &Vec<Fact>, at: usize, n: u8, w: bool) -> (r: Optio
         k += 1;
     }
     None
+}
+
+/// `may` lets the run write the first `o` bytes from `x` on, counted round.
+spec fn puts(may: ISet<(u64, bool)>, x: u64, o: int) -> bool { forall|j: int| 0 <= j < o ==> may.contains((#[trigger] wrap(x + j), true)) }
+
+/// The bytes from `e` on of the `z` at `p` that may be written are those from `o` on at `x`.
+proof fn lemma_puts(may: ISet<(u64, bool)>, x: u64, o: u64, p: u64, z: u64, c: u64, e: u64)
+    requires puts(may, x, o as int), may_at(may, p, z, true), x == wrap(p + c), e == wrap(c + o), e < z,
+    ensures puts(may, x, o + z - e),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    assert forall|j: int| 0 <= j < o + z - e implies may.contains((#[trigger] wrap(x + j), true)) by {
+        if j >= o {
+            let b = p + e + (j - o);
+            let (h, i): (int, int) = (if p + c >= m { 1 } else { 0 }, if c + o >= m { 1 } else { 0 });
+            assert(x == p + c - h * m) by (nonlinear_arith) requires x == wrap(p + c), h == (if p + c >= m { 1int } else { 0int }), m == 0x1_0000_0000_0000_0000int;
+            assert(e == c + o - i * m) by (nonlinear_arith) requires e == wrap(c + o), i == (if c + o >= m { 1int } else { 0int }), m == 0x1_0000_0000_0000_0000int;
+            assert(x + j == b + (i - h) * m) by (nonlinear_arith) requires x == p + c - h * m, e == c + o - i * m, b == p + e + (j - o);
+            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(i - h, b, m);
+            assert(m * (i - h) + b == x + j) by (nonlinear_arith) requires x + j == b + (i - h) * m;
+            lemma_wrap_id(b as u64);
+            assert(wrap(x + j) == b as u64);
+            assert(may.contains((b as u64, true)));
+        }
+    }
+}
+
+/// How many bytes from `o` on at `at` one fact lets the run write.
+fn part_w(a: &Arena, fs: &Vec<Fact>, at: usize, o: u64) -> (r: u64)
+    requires a.wf(), a.has(at), facts_in(a.ns@, fs@),
+    ensures forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && puts(q.may, val(a.ns@, q, at), o as int) ==> puts(q.may, val(a.ns@, q, at), o + r),
+{
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), a.has(at), facts_in(a.ns@, fs@), k <= fs@.len(),
+        decreases fs.len() - k,
+    {
+        let (t, v) = (fs[k].t, fs[k].v);
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        if v == 1 {
+            if let Node::Can(true, p, l) = a.ns[t] {
+                proof { assert(node_ok(a.ns@[t as int], t as int)); }
+                if let (Some(z), Some(c)) = (as_const(a, l), crate::tv_ret::x_off(a, at, p)) {
+                    let e = c.wrapping_add(o);
+                    if e < z {
+                        proof {
+                            lemma_node_const(*a, l, z);
+                            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && puts(q.may, val(a.ns@, q, at), o as int) implies puts(q.may, val(a.ns@, q, at), o + (z - e)) by {
+                                assert(val(a.ns@, q, fs@[k as int].t) == 1);
+                                assert(val(a.ns@, q, l) == z);
+                                assert(may_at(q.may, val(a.ns@, q, p), z, true));
+                                lemma_puts(q.may, val(a.ns@, q, at), o, val(a.ns@, q, p), z, c, e);
+                            }
+                        }
+                        return z - e;
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    0
+}
+
+/// Facts of the path let the run write the `n` bytes at `at`, one some of them and another the next: LLVM makes one store of two to neighbouring fields.
+fn parts_w(a: &Arena, fs: &Vec<Fact>, at: usize, n: u8) -> (r: bool)
+    requires a.wf(), a.has(at), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> puts(q.may, val(a.ns@, q, at), n as int),
+{
+    let mut o: u64 = 0;
+    while o < n as u64
+        invariant a.wf(), a.has(at), facts_in(a.ns@, fs@), o <= n, forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> puts(q.may, val(a.ns@, q, at), o as int),
+        decreases n - o,
+    {
+        let d = part_w(a, fs, at, o);
+        if d == 0 { return false; }
+        if d >= n as u64 - o {
+            proof { assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies puts(q.may, val(a.ns@, q, at), n as int) by { assert(puts(q.may, val(a.ns@, q, at), o + d)); } }
+            return true;
+        }
+        o = o + d;
+    }
+    true
+}
+
+proof fn lemma_can_parts(ns: Seq<Node>, q: Rho, at: usize, n: u8, d: Per)
+    requires can_is(ns, q, at, n, false, d), puts(q.may, val(ns, q, at), n as int),
+    ensures can_is(ns, q, at, n, true, Per { p: at, z: n as u64, c: 0 }),
+{
+    let x = val(ns, q, at);
+    assert forall|b: u64| x <= b < x + n implies #[trigger] q.may.contains((b, true)) by { lemma_wrap_id(b); assert(wrap(x + (b - x)) == b); }
+}
+
+/// The path lets the run read the `n` bytes at `at`, and if `w` write them.
+pub fn can_at(a: &Arena, fs: &Vec<Fact>, at: usize, n: u8, w: bool) -> (r: Option<Per>)
+    requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
+    ensures r matches Some(d) ==> a.has(d.p) && forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), can_is(a.ns@, q, at, n, w, d)]
+        pin(q, lay, s0) && facts_ok(a.ns@, q, fs@) ==> can_is(a.ns@, q, at, n, w, d),
+{
+    if let Some(d) = can_one(a, fs, at, n, w) { return Some(d); }
+    if !w || n == 1 { return None; }
+    // one fact says that the bytes do not go round
+    let e = can_one(a, fs, at, n, false)?;
+    if !parts_w(a, fs, at, n) { return None; }
+    let d = Per { p: at, z: n as u64, c: 0 };
+    proof {
+        assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), can_is(a.ns@, q, at, n, w, d)] pin(q, lay, s0) && facts_ok(a.ns@, q, fs@) implies can_is(a.ns@, q, at, n, w, d) by {
+            assert(can_is(a.ns@, q, at, n, false, e));
+            lemma_can_parts(a.ns@, q, at, n, e);
+        }
+    }
+    Some(d)
 }
 
 /// Bytes that `may` allows are mapped, not private, and writable if they may be written.

@@ -453,4 +453,77 @@ pub fn is_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, v: u64) -> (r: bool)
     r
 }
 
+/// The same said of the load of the bytes, where a fact is about bytes that are shifted out of a wider load, or about how these compare with a constant.
+fn part_fact(a: &mut Arena, x: &Fact) -> (r: Option<Fact>)
+    requires old(a).wf(), old(a).has(x.t),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(y) ==> final(a).has(y.t) && forall|q: Rho| #[trigger] val(final(a).ns@, q, x.t) == x.v ==> val(final(a).ns@, q, y.t) == y.v,
+{
+    let ghost a0 = *a;
+    let (op, t, c) = match a.ns[x.t] {
+        Node::Bin(op, t, k) => if op == Op::Eq || op == Op::Lt {
+            proof { lemma_node_bin(*a, x.t, op, t, k); assert(node_ok(a.ns@[x.t as int], x.t as int)); }
+            match crate::tv_simp::cst(a, k) { Some(c) => (op, t, Some(c)), None => { proof { lemma_ext(a0, a0); } return None } }
+        } else { (op, x.t, None) },
+        _ => (Op::Eq, x.t, None),
+    };
+    let p = crate::tv_rule_part::part(a, t);
+    let ghost a1 = *a;
+    if p == t { return None; }
+    let y = match c { Some(c) => bin_c(a, op, p, c, 8), None => { proof { lemma_ext(a1, a1); } p } };
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, x.t) == x.v implies val(a.ns@, q, y) == x.v by {
+            lemma_ext_val(a0, *a, q, x.t);
+            assert(val(a1.ns@, q, p) == val(a0.ns@, q, t));
+            if c is None { lemma_ext_val(a1, *a, q, p); }
+        }
+    }
+    Some(Fact { t: y, v: x.v })
+}
+
+/// The facts, and those from the `k`th on once more of the parts that they are about: the machine reads a word and shifts where MIR reads a byte, or the other way round, and what one has found must
+/// be known of the other's term.
+pub fn parted(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
+{
+    let ghost (a0, f0) = (*a, facts@);
+    let n = facts.len();
+    let mut r = facts;
+    let mut i = k;
+    proof { lemma_ext(a0, a0); }
+    while i < n
+        invariant n <= r@.len(), a.wf(), ext(a0, *a), facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) ==> facts_ok(a.ns@, q, r@), facts_in(a0.ns@, f0),
+        decreases (if i < n { n - i } else { 0 }),
+    {
+        let x = r[i];
+        let ghost (a1, r1) = (*a, r@);
+        proof { assert(a.has(r@[i as int].t)); }
+        let y = part_fact(a, &x);
+        proof {
+            lemma_ext_trans(a0, a1, *a);
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r1) by {
+                lemma_facts_ext(a0, *a, f0);
+                lemma_facts_ext(a0, a1, f0);
+                lemma_facts_ext(a1, *a, r1);
+                assert(facts_ok(a0.ns@, q, f0));
+                assert(facts_ok(a1.ns@, q, f0));
+            }
+            lemma_facts_ext(a1, *a, r1);
+        }
+        if let Some(y) = y {
+            r.push(y);
+            proof {
+                assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r@) by {
+                    assert(facts_ok(a.ns@, q, r1));
+                    assert(val(a.ns@, q, r1[i as int].t) == r1[i as int].v);
+                    assert forall|j: int| 0 <= j < r@.len() implies val(a.ns@, q, (#[trigger] r@[j]).t) == r@[j].v by { if j < r1.len() { assert(r@[j] == r1[j]); } }
+                }
+            }
+        }
+        i += 1;
+    }
+    r
+}
+
 } // verus!

@@ -285,7 +285,7 @@ proof fn lemma_oper_among(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, x: 
     if let Ok(pl) = place(m, e, bd, mem, fr, y) { if pl.ty == ty { lemma_got_among(m, e, mem, pl, g); } else { lemma_got_ty(m, e, mem, pl); } }
 }
 
-proof fn lemma_got_ty(m: MirCrate, e: EEnv, mem: Mem, pl: Pl)
+pub proof fn lemma_got_ty(m: MirCrate, e: EEnv, mem: Mem, pl: Pl)
     ensures get(m, e, mem, pl) matches Ok(r) ==> r.ty == pl.ty,
 {
 }
@@ -388,7 +388,7 @@ pub fn range_x(a: &mut Arena, c: &Dump, fs: Vec<Fact>, sv: &SV, Ghost(st): Ghost
 }
 
 /// The claim over more terms.
-proof fn lemma_oper_ext(w: Side, bd: Body, x: Operand, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, a2: Arena, f1: Seq<Fact>, sv: SV)
+pub proof fn lemma_oper_ext(w: Side, bd: Body, x: Operand, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, a2: Arena, f1: Seq<Fact>, sv: SV)
     requires ext(a1, a2), st_in(a1.ns@, st), facts_in(a1.ns@, f1), cks_in(a1.ns@, sv.cs@), oper_goes(w, bd, x, n0, f0, st, a1.ns@, f1, sv),
     ensures oper_goes(w, bd, x, n0, f0, st, a2.ns@, f1, sv),
 {

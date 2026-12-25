@@ -78,7 +78,7 @@ pub open spec fn lends(ns: Seq<Node>, u: Fun, u2: Fun, x: Ent, st: SSt) -> bool 
     u2.area matches Some(k) ==> (x.ar matches Place::Frame(o) ==> inside(u, x.d, o, k) || (k as usize as u64 == k && crate::ef_sight::pubs_off(ns, spot(o, k), u.g.stk, st)))
 }
 
-pub open spec fn spot(o: u64, k: u64) -> crate::ef_sight::Sp { crate::ef_sight::Sp { o: 0, n: k as usize, pos: o, x: 0 } }
+pub open spec fn spot(o: u64, k: u64) -> crate::ef_sight::Sp { crate::ef_sight::Sp { o: 0, n: k as usize, pos: o, x: 0, fs: Ghost(Seq::empty()) } }
 
 /// The two states are those of the node, the caller's over `r1`, the callee's over `r2`.
 pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st: SSt) -> bool {
@@ -541,23 +541,60 @@ proof fn lemma_arg_link(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
     requires enters_x(t, we, c, x, ns, m, st, b, v, p), 0 <= k < x.args@.len(),
     ensures arg_kept(t, act_of(x, ns, st, b, v), lay_in(t, x, ns, b).args, k),
 {
+    let (s, r1) = (t.sites[x.t as int], vars_at(ns, b.q, x.ids@));
+    lemma_arg_open(t, we, c, x, ns, m, st, b, v, p, k);
+    assert(held(ns, b.q, m, b.lay.rsp, p.s.mem)) by { lemma_held(ns, b.q, b.lay, b.s0, m, p.s); }
+    lemma_arg_slot(s, x, ns, b.q, r1, m, b.lay.rsp, p.s.mem, k);
+    lemma_arg_at(t, x, ns, m, st, b, v, k);
+}
+
+proof fn lemma_arg_open(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, k: int)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p), 0 <= k < x.args@.len(),
+    ensures ({
+        let (s, r1) = (t.sites[x.t as int], vars_at(ns, b.q, x.ids@));
+        &&& arg_there(s, x, m, k) && val(s.a.ns@, r1, s.m.g@[4]) == b.lay.rsp - x.d + 8 && msim(ns, b.q, b.lay, b.s0, m, p.s)
+        &&& forall|j: int| 0 <= j < s.m.stk@.len() ==> #[trigger] slot_same(s.a.ns@, r1, s.m.stk@[j], ns, b.q, m.stk@)
+    }),
+{
     hide(footing);
     hide(mir_ok);
     hide(deeper);
+    hide(msim);
+}
+
+proof fn lemma_held(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, s: MState)
+    requires msim(ns, q, lay, s0, m, s),
+    ensures held(ns, q, m, lay.rsp, s.mem),
+{
+}
+
+proof fn lemma_arg_at(t: Tab, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, k: int)
+    requires
+        0 <= k < x.args@.len(), val(t.sites[x.t as int].a.ns@, vars_at(ns, b.q, x.ids@), t.sites[x.t as int].m.g@[4]) == b.lay.rsp - x.d + 8,
+        exists|j: int| #[trigger] arg_slot(t.sites[x.t as int].m.stk@, x.d as int, k, j) && val(t.sites[x.t as int].a.ns@, vars_at(ns, b.q, x.ids@), t.sites[x.t as int].m.stk@[j].t) == val(ns, b.q, x.args@[k]),
+    ensures arg_kept(t, act_of(x, ns, st, b, v), lay_in(t, x, ns, b).args, k),
+{
     let (a, s, r1) = (act_of(x, ns, st, b, v), t.sites[x.t as int], vars_at(ns, b.q, x.ids@));
-    let args = lay_in(t, x, ns, b).args;
-    assert(arg_there(s, x, m, k));
+    let j = choose|j: int| #[trigger] arg_slot(s.m.stk@, x.d as int, k, j) && val(s.a.ns@, r1, s.m.stk@[j].t) == val(ns, b.q, x.args@[k]);
+    assert(tv(t, a, s.m.stk@[j].t) == lay_in(t, x, ns, b).args[k]);
+    assert(arg_slot(site(t, a).m.stk@, a.lay.rsp - sp_of(t, a) + 8, k, j));
+}
+
+/// The slots of the node are what the memory has.
+spec fn held(ns: Seq<Node>, q: Rho, m: MS, rsp: u64, mem: Map<u64, u8>) -> bool {
+    forall|i: int| 0 <= i < m.stk@.len() ==> le_bytes(mem, (rsp - (#[trigger] m.stk@[i]).off) as u64, m.stk@[i].n as nat) == val(ns, q, m.stk@[i].t)
+}
+
+proof fn lemma_arg_slot(s: Site, x: Ent, ns: Seq<Node>, q: Rho, r1: Rho, m: MS, rsp: u64, mem: Map<u64, u8>, k: int)
+    requires arg_there(s, x, m, k), held(ns, q, m, rsp, mem), forall|j: int| 0 <= j < s.m.stk@.len() ==> #[trigger] slot_same(s.a.ns@, r1, s.m.stk@[j], ns, q, m.stk@),
+    ensures exists|j: int| #[trigger] arg_slot(s.m.stk@, x.d as int, k, j) && val(s.a.ns@, r1, s.m.stk@[j].t) == val(ns, q, x.args@[k]),
+{
     let j = choose|j: int| #[trigger] arg_slot(s.m.stk@, x.d as int, k, j);
     let i = choose|i: int| #[trigger] arg_slot(m.stk@, x.d as int, k, i) && m.stk@[i].t == x.args@[k];
-    let (kj, ki) = (s.m.stk@[j], m.stk@[i]);
-    assert(slot_same(s.a.ns@, r1, kj, ns, b.q, m.stk@));
-    assert(le_bytes(p.s.mem, (b.lay.rsp - ki.off) as u64, ki.n as nat) == val(ns, b.q, ki.t));
-    let h = choose|h: int| 0 <= h < m.stk@.len() && (#[trigger] m.stk@[h]).off == kj.off && m.stk@[h].n == kj.n && val(ns, b.q, m.stk@[h].t) == val(s.a.ns@, r1, kj.t);
-    assert(le_bytes(p.s.mem, (b.lay.rsp - m.stk@[h].off) as u64, m.stk@[h].n as nat) == val(ns, b.q, m.stk@[h].t));
-    assert(args[k] == val(ns, b.q, x.args@[k]));
-    assert(tv(t, a, kj.t) == args[k]);
-    assert(sp_of(t, a) == b.lay.rsp - x.d + 8);
-    assert(arg_slot(site(t, a).m.stk@, a.lay.rsp - sp_of(t, a) + 8, k, j));
+    let kj = s.m.stk@[j];
+    assert(slot_same(s.a.ns@, r1, kj, ns, q, m.stk@));
+    let h = choose|h: int| 0 <= h < m.stk@.len() && (#[trigger] m.stk@[h]).off == kj.off && m.stk@[h].n == kj.n && val(ns, q, m.stk@[h].t) == val(s.a.ns@, r1, kj.t);
+    assert(m.stk@[i].off == m.stk@[h].off);
 }
 
 /// They are what the site has in its slots.

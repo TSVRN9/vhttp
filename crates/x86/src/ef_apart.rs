@@ -191,7 +191,7 @@ proof fn lemma_two(a4: Arena, b0: Arena, b1: Arena, b2: Arena, b3: Arena, q: Rho
 pub open spec fn past(ns: Seq<Node>, fs: Seq<Fact>, p: usize, r: usize, z: u64) -> bool { forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> wrap(val(ns, q, p) - val(ns, q, r)) >= z }
 
 /// The fact `k` says that of two terms.
-fn gap_of(a: &Arena, fs: &Vec<Fact>, k: usize) -> (o: Option<(usize, usize, u64)>)
+pub fn gap_of(a: &Arena, fs: &Vec<Fact>, k: usize) -> (o: Option<(usize, usize, u64)>)
     requires a.wf(), facts_in(a.ns@, fs@), k < fs@.len(),
     ensures o matches Some((p, r, z)) ==> a.has(p) && a.has(r) && past(a.ns@, fs@, p, r, z),
 {

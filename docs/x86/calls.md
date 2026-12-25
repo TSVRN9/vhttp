@@ -172,6 +172,8 @@ the machine lacks a fact, MIR goes ahead for it (`ef_ahead`). A way on which the
 **What a read says of the number read** (`ef_range`). A typed copy of a value that its type does not have is undefined, and LLVM relies on it (`!range`). So a read of a pattern type, a `bool`, an enum that is all tag, or a
 struct around one, gives the facts `t < hi + 1` and `t >= lo`. `core::ptr::Alignment` is an enum of the 64 powers of two: its read also gives `t & (t - 1) = 0`, which `ef_pow::pow_x` looks for where `finish_grow` calls
 the allocator. `ef_iv::refute` knows that a product whose high half is 0 is exact: two factors that are not 0 do not give 0.
+A move of a whole struct says the same of the numbers within it (`ef_inner`), for the copy goes field by field. The walk takes only the numbers that leave out most values of their size, for there
+an enum around the struct keeps its variant: without them the walk follows variants that no value has. Not covered: what lies within one variant of an enum, and arguments at a function's entry.
 
 **What is proposed and not trusted**: the cuts (`tests/walks`, `tests/walk.rs`), and at each arrival what the cut's variables are (`ef_match`). The checks decide.
 
@@ -188,6 +190,9 @@ the allocator. `ef_iv::refute` knows that a product whose high half is 0 is exac
 | stores a value where a local will lie before MIR has the local, with a call in between | MIR's log takes the write too: no object that others may reach has those bytes | `ef_early` |
 | keeps values in the frame over a call that gives blocks back | what is in a hole is held: the frame is no block | `ef_outright` |
 | reads a field after a store through an index | the two places are apart if the facts bound their distance | `tv_gap` |
+| has a callee write through a pointer while the callee's own frame is in use | what the caller hands over with a permission is off the callee's frame and return address, as facts at the callee's beginning | `ef_beneath` |
+| passes a pointer to a by-value argument that the callee sees as any other object | a place that the facts put off the frame may be where such an object lies | `ef_sight::clear` |
+| writes a word over bytes that MIR may write one after the other | write permissions side by side are one, if one read permission covers them (which rules out that they wrap) | `tv_step_rg::parts_w` |
 | reads the frame after a store to the area lent for the result | the area lies above the frame, as two facts from the function's entry on | `ef_table::off_frame` |
 
 **A way that no run takes.** The machine may take a branch before MIR has told what decides it. So where the walk would be refused it asks of every fact whether the others refute it (`ef_walk::void_x`): by what they decide of the comparison,
@@ -202,6 +207,8 @@ or because no value is left between the bounds they give (`tv_few`).
 | an OR is below the bound of its parts with all lower bits set; a shift of a range that has one value has it; a range of one value is that value | `tv_term::range`, `known` |
 | two sums are equal if their difference is 0 as a linear form | `tv_lin::lin_eq` |
 | a write is not at a place if a fact says that the two are further apart than its size | `ef_far`, `ef_swap` |
+| a fact about bytes shifted out of a wider load is told of the load of those bytes too | `ef_same::parted` |
+| `(p + w) - p` is `w` | `tv_rule_lin::r_undo` |
 | 128-bit sums, products and shifts are pairs of words | `ef_u128`, `tv_mir_wide` |
 | a slot written in parts and read whole, and the reverse | `tv_slots` |
 
@@ -211,6 +218,8 @@ or because no value is left between the bounds they give (`tv_few`).
 - A byte that is a choice between two that have names is written as that choice (`J::larger` in `tests/walks/join.rs`). The balancing of the AVL tree needed it: a height is `max(l, r) + 1`, the two ways know which is larger,
   and what they have in common does not.
 - A flag, and a sum with a byte that MIR has still to load, are written over the values they come from (`Tr::asks`, `Tr::sum` in `tests/walks/mod.rs`), for the other side computes them later.
+- A sum of three parts or more that is the sum of two terms with names is written as that sum (`Tr::both`).
+- MIR waits at a call that the machine is yet to make, and a state in which MIR has left a loop is no cut at that loop's head (`pin` in `tests/walk.rs`).
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 
 **Open:**
@@ -218,6 +227,7 @@ or because no value is left between the bounds they give (`tv_few`).
 - The functions that are refused, by class: the ledger (`tasks.md`).
 - The first pair, (b) of `ef_known::taken_up`: no activation of MIR lies below the first (`rooted`), and the heap is not set up until `rt::alloc::init` ends, while `ef_led::run_of` asks for `we.heap`.
 - `ef_sim`'s `closed` does not know yet that a run may recurse deeper than the frame of the stack allows (`sunk`): the theorem needs as a hypothesis that no run of MIR does. `byteq::avl::wf` bounds the height by 126.
+- A wide *load* over permissions of single bytes: a permission to read does not exclude address 0, so two side by side may wrap and are not one. Three functions at least (`expand_16`, `hkdf_expand_label_32_w`; `get_le_b` probably).
 - `sends_plain` for the system calls that send, and `twins` at the first relation (all copies of a read-only constant have the same bytes).
 
 ### 2.5 The leaves

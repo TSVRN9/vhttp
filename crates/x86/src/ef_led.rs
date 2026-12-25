@@ -209,7 +209,7 @@ pub proof fn lemma_led_back(z: Wk, f: nat, a0: Arena, a1: Arena, facts: Seq<Fact
 
 /// A private object got its place.
 pub proof fn lemma_led_see(z: Wk, f: nat, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, st: SSt, st2: SSt, h: Went)
-    requires ext(a0, a1), facts_in(a0.ns@, facts), ms_in(a0.ns@, gl(z, f).stk, m), st_in(a0.ns@, st), sees(tab(z.t), f, a0.ns@, st, a1.ns@, st2), led(z, f, a1.ns@, facts, m, st2, h),
+    requires ext(a0, a1), facts_in(a0.ns@, facts), ms_in(a0.ns@, gl(z, f).stk, m), st_in(a0.ns@, st), sees(tab(z.t), f, facts, a0.ns@, st, a1.ns@, st2), led(z, f, a1.ns@, facts, m, st2, h),
     ensures led(z, f, a0.ns@, facts, m, st, h),
 {
     reveal(led);

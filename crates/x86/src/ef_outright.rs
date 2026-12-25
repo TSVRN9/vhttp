@@ -63,7 +63,7 @@ fn unguarded(u: &Fun, a: &Arena, x: &Fact) -> (r: Option<(usize, usize, u64, u64
             let n = as_const(a, k)?;
             let c = down_x(a, p)?;
             if n == 0 || n > c || c > u.g.stk { return None; }
-            let y = Sp { o: 0, n: n as usize, pos: c, x: p };
+            let y = Sp { o: 0, n: n as usize, pos: c, x: p, fs: Ghost(Seq::empty()) };
             if y.n as u64 != n || !holed(u, &y) { return None; }
             proof {
                 assert(hole_has(*u, c, n));
@@ -124,7 +124,7 @@ fn live1(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, Gho
     let (p, n) = (w.at, w.n as u64);
     let c = match down_x(a, p) { Some(c) => c, None => return };
     if n == 0 || n > c || c > u.g.stk { return; }
-    let y = Sp { o: 0, n: w.n as usize, pos: c, x: p };
+    let y = Sp { o: 0, n: w.n as usize, pos: c, x: p, fs: Ghost(Seq::empty()) };
     if !holed(u, &y) || crate::ef_cans::has_live(a, r, p, n) { return; }
     let k = konst(a, n);
     let ghost a1 = *a;

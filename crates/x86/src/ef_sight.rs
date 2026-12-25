@@ -48,9 +48,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Private object `o`, of `n` bytes, gets the place `pos` bytes below the return address, which is the term `x`.
+/// Private object `o`, of `n` bytes, gets the place `pos` bytes below the return address, which is the term `x`. `fs`: what is known there.
 #[derive(Clone, Copy)]
-pub struct Sp { pub o: usize, pub n: usize, pub pos: u64, pub x: usize }
+pub struct Sp { pub o: usize, pub n: usize, pub pos: u64, pub x: usize, pub fs: Ghost<Seq<Fact>> }
 
 // ---- the two descriptions ----
 
@@ -115,8 +115,18 @@ pub open spec fn down_of(ns: Seq<Node>, t: usize) -> Option<u64> {
     if t < ns.len() { match ns[t as int] { Node::Bin(Op::Add, r, k) => if r < t && k < t && ns[r as int] == Node::Var(V_RSP) { match ns[k as int] { Node::Const(w) => Some(wrap(0 - w)), _ => None } } else { None }, _ => None } } else { None }
 }
 
-/// The `m` bytes at `t` are bytes of the frame, and none of the object's.
-pub open spec fn beside(ns: Seq<Node>, y: Sp, stk: u64, t: usize, m: usize) -> bool { down_of(ns, t) matches Some(c) && m <= c <= stk && (c - m >= y.pos || c <= y.pos - y.n) }
+/// The facts put the `m` bytes at `t` off the frame: an argument that comes by its address (`ef_beneath`).
+pub open spec fn clear(ns: Seq<Node>, fs: Seq<Fact>, stk: u64, t: usize, m: usize) -> bool {
+    forall|q: Rho| #[trigger] facts_ok(ns, q, fs) && q.vars.len() > V_RSP ==> gap(wrap(q.vars[V_RSP as int] - stk), stk, val(ns, q, t), m as int)
+}
+
+/// Neither place reaches the other.
+pub open spec fn gap(low: u64, g: u64, x: u64, m: int) -> bool { wrap(low - x) >= m && wrap(x - low) >= g }
+
+/// The `m` bytes at `t` are bytes of the frame, and none of the object's; or none of the frame's.
+pub open spec fn beside(ns: Seq<Node>, y: Sp, stk: u64, t: usize, m: usize) -> bool {
+    (down_of(ns, t) matches Some(c) && m <= c <= stk && (c - m >= y.pos || c <= y.pos - y.n)) || clear(ns, y.fs@, stk, t, m)
+}
 
 /// Every local that others may reach lies beside the object's place.
 pub open spec fn pubs_off(ns: Seq<Node>, y: Sp, stk: u64, st: SSt) -> bool {
@@ -142,7 +152,7 @@ pub open spec fn bare_ok(ns: Seq<Node>, u: Fun, y: Sp, st: SSt) -> bool {
 /// What is known of the pair and of the two descriptions. `cs`: the object's chunks in the second.
 pub open spec fn sight(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, cs: Seq<Ck>, st: SSt, st2: SSt, b: Bk, v: Vw, p: Pt) -> bool {
     let (m0, m1, a) = (lmem(ns, b.q, st.log@), lmem(ns, b.q, st2.log@), val(ns, b.q, y.x));
-    &&& mir_ok(ns, st, b, v, p) && begun(t, we, f, b) && b.lay.rsp % 16 == 8 && ample(we)
+    &&& mir_ok(ns, st, b, v, p) && begun(t, we, f, b) && b.lay.rsp % 16 == 8 && ample(we) && facts_ok(ns, b.q, y.fs@)
     &&& st_to(ns, y, st, st2) && place_ok(ns, t.funs[f as int], y, st) && cks_to(ns, y, st.obs@[y.o as int].cs@, cs)
     &&& total(cs) == y.n && even(cs, 0) && (st.obs@[y.o as int].al % 8 == 0 || forall|k: int| 0 <= k < cs.len() ==> !((#[trigger] cs[k]).k is Word))
     &&& a + total(cs) <= u64::MAX && has_all(m0, a, 0, total(cs)) ==> put_log(ns, b.q, cs, m0, m1, a, 0)
@@ -189,11 +199,18 @@ pub proof fn lemma_site(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b
     assert(b.lay.rsp + 8 <= u64::MAX);
 }
 
+/// No byte is in both.
+proof fn lemma_gap_off(low: u64, g: u64, x: u64, m: int, z: u64)
+    requires gap(low, g, x, m), low <= z < low + g, x <= z < x + m,
+    ensures false,
+{
+}
+
 /// A seen object of the frame is one of its locals, and lies elsewhere.
 pub proof fn lemma_local_off(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b: Bk, v: Vw, p: Pt, j: nat, z: u64)
     requires
         mir_ok(ns, st, b, v, p), footing(t, we, f, b), pubs_off(ns, y, t.funs[f as int].g.stk, st), y.n <= y.pos, on_obj(v.mem, v.l, j, z), !is_block(v.mem, v.l, j), sp0(b.q) == b.lay.rsp, b.q.vars.len() > V_RSP,
-        b.lay.rsp - y.pos <= z < b.lay.rsp - y.pos + y.n, y.pos <= b.lay.rsp, we.floor <= z, t.funs[f as int].g.stk <= b.lay.rsp,
+        b.lay.rsp - y.pos <= z < b.lay.rsp - y.pos + y.n, y.pos <= b.lay.rsp, we.floor <= z, t.funs[f as int].g.stk <= b.lay.rsp, y.pos <= t.funs[f as int].g.stk, facts_ok(ns, b.q, y.fs@),
     ensures false,
 {
     hide(fr_ok);
@@ -221,9 +238,15 @@ pub proof fn lemma_local_off(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: S
         LK::Priv(o) => { assert(private(v.mem, v.l, v.ob[o as int])) by { reveal(obs_ok); } },
         LK::Pub(u, m) => {
             assert(beside(ns, y, t.funs[f as int].g.stk, u, m));
-            lemma_down(ns, b.q, u);
-            let c = down_of(ns, u)->Some_0;
-            crate::ef_place::lemma_wrap_id((b.lay.rsp - c) as u64);
+            let g = t.funs[f as int].g.stk;
+            if clear(ns, y.fs@, g, u, m) {
+                crate::ef_place::lemma_wrap_id((b.lay.rsp - g) as u64);
+                lemma_gap_off((b.lay.rsp - g) as u64, g, val(ns, b.q, u), m as int, z);
+            } else {
+                lemma_down(ns, b.q, u);
+                let c = down_of(ns, u)->Some_0;
+                crate::ef_place::lemma_wrap_id((b.lay.rsp - c) as u64);
+            }
         },
     }
 }
@@ -250,7 +273,7 @@ proof fn lemma_neg(r: u64, w: u64)
 /// No object that the machine has, has a byte there.
 pub proof fn lemma_off_all(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: SSt, b: Bk, v: Vw, p: Pt, s: MState)
     requires
-        mir_ok(ns, st, b, v, p), begun(t, we, f, b), ample(we), bare_ok(ns, t.funs[f as int], y, st), mem_rep(v.kn, v.mem, v.l, s), v.l.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !areas(s, v.kn.recs, x as int),
+        facts_ok(ns, b.q, y.fs@), mir_ok(ns, st, b, v, p), begun(t, we, f, b), ample(we), bare_ok(ns, t.funs[f as int], y, st), mem_rep(v.kn, v.mem, v.l, s), v.l.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !areas(s, v.kn.recs, x as int),
     ensures forall|j: nat| #[trigger] seen(v.mem, v.l, j) ==> off(extent(v.mem, v.l, j), (val(ns, b.q, y.x) as int, y.n as int)),
 {
     hide(mem_rep);

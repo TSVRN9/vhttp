@@ -683,7 +683,11 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
     s2.extend(e.ids2.iter());
     for r in 0..16 { if !term_same(&c.a, c.m.g[r], &s2, Ghost::assume_new(), &mut a, fs, h.m.g[r]) { return format!("the callee's register {r}"); } }
     let n = s.st.frs.len();
-    for (i, f) in c.st.frs.iter().enumerate() { if !fr_join(&c.a, f, &s2, Ghost::assume_new(), &mut a, fs, &h.st.frs[n + i], &e.ps2) { return "the callee's activation".into(); } }
+    for (i, f) in c.st.frs.iter().enumerate() { if !fr_join(&c.a, f, &s2, Ghost::assume_new(), &mut a, fs, &h.st.frs[n + i], &e.ps2) { 
+        let g = &h.st.frs[n + i];
+        let lk = |a: &Arena, st: &SSt, l: &LK| match l { LK::Pub(t, z) => format!("{z} at {}", show(a, *t, 6)), LK::Priv(o) => format!("private, for {:x}: {}", st.obs[*o].pos, cks(a, &st.obs[*o].cs)) };
+        for (k, (x, y)) in f.locs.iter().zip(&g.locs).enumerate() { if matches!(x, LK::Pub(..)) || matches!(y, LK::Pub(..)) { if std::env::var("SHOW").is_ok() { eprintln!("  LOCAL {k}: {} | {}; {}", lk(&c.a, &c.st, x), lk(&h.a, &h.st, y), wrote(&h.a, &h.m.log)); } } }
+        return "the callee's activation".into(); } }
     for (i, o) in c.st.obs.iter().enumerate() { if e.ps2[i] >= h.st.obs.len() || !ob_join(&c.a, o, &s2, Ghost::assume_new(), &mut a, fs, &h.st.obs[e.ps2[i]], &e.ps2) { return format!("argument {i}: {} is not {}; in {} at {:x}: rdi {} rsi {} rdx {} rcx {}", cks(&c.a, &o.cs), h.st.obs.get(e.ps2[i]).map(|o| cks(&a, &o.cs)).unwrap_or_default(), c.st.frs[0].inst, c.m.pc, show(&a, h.m.g[7], 6), show(&a, h.m.g[6], 6), show(&a, h.m.g[2], 6), show(&a, h.m.g[1], 6)); } }
     for f in &c.facts { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &s2, Ghost::assume_new(), &mut a, fs) { return format!("the callee's fact {} = {:x}", show(&c.a, f.t, 8), f.v); } }
     if !x86::ef_cans::rds_join(&c.a, &c.cans, &s2, Ghost::assume_new(), &mut a, fs, &h.m.log) { return "what the callee may read".into(); }

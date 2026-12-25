@@ -81,7 +81,7 @@ pub const LONG: usize = 1024;
 pub const MANY: usize = 1500;
 
 /// How many nodes at stops wait: those after them are of the same loop.
-pub const PINS: usize = 100;
+pub const PINS: usize = 400;
 
 fn deep(st: &SSt) -> bool {
     let n = st.frs.len();
@@ -258,20 +258,28 @@ fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
         let c = &z.t.cuts[i];
         if c.f == s.to && c.m.pc == m.pc {
             let ghost a1 = *a;
-            let e = at_call(s, k, c, d, lent, argc_x(&u2.g.gs), a, facts, m, st);
+            let more = crate::ef_beneath::beneath_x(Ghost(tab(z.t)), Ghost(f as nat), u, a, facts, m, c, d, u2.g.stk);
+            let ghost a3 = *a;
+            proof {
+                lemma_ext_trans(a0, a1, a3);
+                lemma_node_ext(*z, f, bs@, a0, a3, facts@, *m, *st);
+            }
+            let e = at_call(s, k, c, d, lent, argc_x(&u2.g.gs), a, &more, m, st);
             let ghost a2 = *a;
             proof {
-                lemma_ext_trans(a0, a1, a2);
-                lemma_node_ext(*z, f, bs@, a0, a2, facts@, *m, *st);
+                lemma_ext_trans(a0, a3, a2);
+                lemma_node_ext(*z, f, bs@, a3, a2, more@, *m, *st);
                 assert(stop_ok(z.t, z.t.cuts@[i as int])) by { reveal(z_ok); }
             }
             if let Some(x) = e {
-                let ok = calls_x(Ghost(tab(z.t)), u, u2, s, c, &x, bs, a, facts, Ghost(u.g.stk), m, st);
+                let ok = calls_x(Ghost(tab(z.t)), u, u2, s, c, &x, bs, a, &more, Ghost(u.g.stk), m, st);
                 proof { lemma_ext_trans(a0, a2, *a); }
                 if ok {
                     proof {
-                        thm_led_enter(*z, i as int, x, a2.ns@, facts@, *m, *st);
-                        lemma_led_back(*z, f as nat, a0, a2, facts@, *m, *st, Went { mir: true, mach: true });
+                        thm_led_enter(*z, i as int, x, a2.ns@, more@, *m, *st);
+                        lemma_led_back(*z, f as nat, a3, a2, more@, *m, *st, Went { mir: true, mach: true });
+                        crate::ef_led::lemma_led_begun(*z, f as nat, a3.ns@, facts@, more@, *m, *st, Went { mir: true, mach: true });
+                        lemma_led_back(*z, f as nat, a0, a3, facts@, *m, *st, Went { mir: true, mach: true });
                     }
                     return true;
                 }
@@ -704,7 +712,7 @@ fn seen_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     decreases fuel, 0nat, 0nat,
 {
     let ghost (a0, s0) = (*a, *st);
-    let st1 = crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, st, 0, hint)?;
+    let st1 = crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, facts, st, 0, hint)?;
     let ghost (a1, gs) = (*a, st1);
     let m2 = ms_clone(m, m.pc);
     let ghost gm = m2;
@@ -727,7 +735,7 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     decreases fuel, 3nat, st.obs@.len(),
 {
     let ghost (a0, f0) = (*a, facts@);
-    let met = if meets(z, f, &m, h) { crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &st, 0, &m.log) } else { proof { lemma_ext_refl(a0); } None };
+    let met = if meets(z, f, &m, h) { crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &facts, &st, 0, &m.log) } else { proof { lemma_ext_refl(a0); } None };
     if let Some(st1) = met {
         let ghost (a1, gs) = (*a, st1);
         proof { lemma_node_ext(*z, f, bs@, a0, a1, f0, m, st); }
@@ -737,7 +745,7 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     }
     if fuel > 0 && meets(z, f, &m, h) {
         // what the machine wrote where a local is yet to lie
-        if let Some(st1) = crate::ef_early::early_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &m.log, &st) {
+        if let Some(st1) = crate::ef_early::early_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &facts, &m.log, &st) {
             let ghost gs = st1;
             let ok = walk(z, f, bs, a, facts, m, st1, h, fuel - 1, lg);
             proof { if ok { lemma_ext_refl(a0); crate::ef_led::lemma_led_see(*z, f as nat, a0, a0, f0, m, st, gs, h); } }
@@ -1066,7 +1074,19 @@ fn side_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, k:
     let fs = crate::ef_same::settled(a, facts, k);
     let ghost (b1, g1) = (*a, fs@);
     let fs = crate::ef_same::restated(a, fs, k, &none);
+    let ghost (b2, g2) = (*a, fs@);
+    let fs = crate::ef_same::parted(a, fs, k);
     proof {
+        lemma_ext_trans(b1, b2, *a);
+        lemma_facts_ext(b1, b2, g1);
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, g1) implies facts_ok(a.ns@, q, fs@) by {
+            lemma_facts_ext(b1, *a, g1);
+            lemma_facts_ext(b2, *a, g2);
+            assert(facts_ok(b1.ns@, q, g1));
+            assert(facts_ok(b2.ns@, q, g1));
+            assert(facts_ok(b2.ns@, q, g2));
+            assert(facts_ok(a.ns@, q, g2));
+        }
         lemma_ext_trans(a0, b1, *a);
         assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, fs@) by {
             lemma_facts_ext(a0, b1, f0);

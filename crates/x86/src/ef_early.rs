@@ -46,7 +46,7 @@ pub open spec fn more(st: SSt, w: Wr, st2: SSt) -> bool { st2.frs@ == st.frs@ &&
 
 /// The memories with the write and without.
 proof fn lemma_put(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, w: Wr, st: SSt, st2: SSt, b: Bk, v: Vw, p: Pt)
-    requires mir_ok(ns, st, b, v, p), begun(t, we, f, b), ample(we), bare_ok(ns, t.funs[f as int], y, st), y.x == w.at, y.n == w.n, w.n <= 8, more(st, w, st2),
+    requires facts_ok(ns, b.q, y.fs@), mir_ok(ns, st, b, v, p), begun(t, we, f, b), ample(we), bare_ok(ns, t.funs[f as int], y, st), y.x == w.at, y.n == w.n, w.n <= 8, more(st, w, st2),
     ensures
         aside(v.kn, v.mem, v.l, vs(ns, b, v, st), vs(ns, b, v, st2)), lmem(ns, b.q, st2.log@).dom() == b.s0.mem.dom(),
         b.l0.heap ==> forall|x: u64| #[trigger] crate::alloc_rep::own(b.s0, b.kn.recs, x as int) ==> lmem(ns, b.q, st2.log@)[x] == b.s0.mem[x],
@@ -72,7 +72,7 @@ proof fn lemma_put(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, w: Wr, st: SSt,
 
 /// **The pair is the second description's too**, with the same objects in the same places.
 proof fn thm_more(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, w: Wr, st: SSt, st2: SSt, b: Bk, v: Vw, p: Pt)
-    requires mir_ok(ns, st, b, v, p), begun(t, we, f, b), ample(we), bare_ok(ns, t.funs[f as int], y, st), y.x == w.at, y.n == w.n, w.n <= 8, more(st, w, st2),
+    requires facts_ok(ns, b.q, y.fs@), mir_ok(ns, st, b, v, p), begun(t, we, f, b), ample(we), bare_ok(ns, t.funs[f as int], y, st), y.x == w.at, y.n == w.n, w.n <= 8, more(st, w, st2),
     ensures mir_ok(ns, st2, b, v, p),
 {
     hide(mem_rep);
@@ -89,26 +89,26 @@ proof fn thm_more(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, w: Wr, st: SSt, 
 
 proof fn lemma_sees(t: Tab, f: nat, ns: Seq<Node>, y: Sp, w: Wr, st: SSt, z: SSt, st2: SSt)
     requires bare_ok(ns, t.funs[f as int], y, z), y.x == w.at, y.n == w.n, w.n <= 8, st_like(st, z), more(z, w, st2),
-    ensures sees(t, f, ns, st, ns, st2),
+    ensures sees(t, f, y.fs@, ns, st, ns, st2),
 {
     hide(mir_ok);
     reveal(sees);
     assert forall|we: We, b: Bk, v: Vw, p: Pt| #![trigger begun(t, we, f, b), mir_ok(ns, st, b, v, p)]
-        mir_ok(ns, st, b, v, p) && begun(t, we, f, b) && b.lay.rsp % 16 == 8 && ample(we) implies exists|v2: Vw| mir_ok(ns, st2, b, v2, p) by {
+        mir_ok(ns, st, b, v, p) && begun(t, we, f, b) && b.lay.rsp % 16 == 8 && ample(we) && facts_ok(ns, b.q, y.fs@) implies exists|v2: Vw| mir_ok(ns, st2, b, v2, p) by {
         lemma_mir_like(ns, st, z, b, v, p);
         thm_more(t, we, f, ns, y, w, z, st2, b, v, p);
     }
 }
 
 /// The write `w` in MIR's log, if its bytes are free.
-fn early1(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &Arena, st: &SSt, w: Wr) -> (r: Option<SSt>)
-    requires a.wf(), st_in(a.ns@, *st), wr_in(a.ns@, w), f < t.funs.len(), t.funs[f as int] == *u,
-    ensures r matches Some(st2) ==> st_in(a.ns@, st2) && sees(t, f, a.ns@, *st, a.ns@, st2),
+fn early1(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &Arena, fs: &Vec<Fact>, st: &SSt, w: Wr) -> (r: Option<SSt>)
+    requires a.wf(), facts_in(a.ns@, fs@), st_in(a.ns@, *st), wr_in(a.ns@, w), f < t.funs.len(), t.funs[f as int] == *u,
+    ensures r matches Some(st2) ==> st_in(a.ns@, st2) && sees(t, f, fs@, a.ns@, *st, a.ns@, st2),
 {
     let pos = down_x(a, w.at)?;
     if w.n == 0 || w.n > 8 || w.n as u64 > pos || pos > u.g.stk { return None; }
-    let y = Sp { o: 0, n: w.n as usize, pos, x: w.at };
-    if !holed(u, &y) || !alone(a, &y, u.g.stk, st) { return None; }
+    let y = Sp { o: 0, n: w.n as usize, pos, x: w.at, fs: Ghost(fs@) };
+    if !holed(u, &y) || !alone(a, fs, &y, u.g.stk, st) { return None; }
     let mut r = st_copy(st);
     let ghost z = r;
     r.log.push(w);
@@ -140,20 +140,20 @@ fn has(log: &Vec<Wr>, w: &Wr) -> bool {
 }
 
 /// The first write of the machine's log that MIR's does not have and may have.
-pub fn early_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &Arena, log: &Vec<Wr>, st: &SSt) -> (r: Option<SSt>)
-    requires a.wf(), st_in(a.ns@, *st), log_in(a.ns@, log@), f < t.funs.len(), t.funs[f as int] == *u,
-    ensures r matches Some(st2) ==> st_in(a.ns@, st2) && sees(t, f, a.ns@, *st, a.ns@, st2),
+pub fn early_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &Arena, fs: &Vec<Fact>, log: &Vec<Wr>, st: &SSt) -> (r: Option<SSt>)
+    requires a.wf(), facts_in(a.ns@, fs@), st_in(a.ns@, *st), log_in(a.ns@, log@), f < t.funs.len(), t.funs[f as int] == *u,
+    ensures r matches Some(st2) ==> st_in(a.ns@, st2) && sees(t, f, fs@, a.ns@, *st, a.ns@, st2),
 {
     let mut i: usize = 0;
     while i < log.len()
-        invariant a.wf(), st_in(a.ns@, *st), log_in(a.ns@, log@), f < t.funs.len(), t.funs[f as int] == *u,
+        invariant a.wf(), facts_in(a.ns@, fs@), st_in(a.ns@, *st), log_in(a.ns@, log@), f < t.funs.len(), t.funs[f as int] == *u,
         decreases log.len() - i,
     {
         let w = log[i];
         i += 1;
         assert(wr_in(a.ns@, log@[i - 1]));
         if has(&st.log, &w) || has_later(log, i, &w) { continue; }
-        if let Some(r) = early1(Ghost(t), Ghost(f), u, a, st, w) { return Some(r); }
+        if let Some(r) = early1(Ghost(t), Ghost(f), u, a, fs, st, w) { return Some(r); }
     }
     None
 }

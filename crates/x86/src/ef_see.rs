@@ -276,26 +276,55 @@ pub fn holed(u: &Fun, y: &Sp) -> (r: bool)
     false
 }
 
+/// `clear`, by a pair of facts about the distance of the two places.
+fn clear_x(a: &Arena, fs: &Vec<Fact>, stk: u64, t: usize, m: usize) -> (r: bool)
+    requires a.wf(), facts_in(a.ns@, fs@),
+    ensures r ==> clear(a.ns@, fs@, stk, t, m),
+{
+    let (mut one, mut two) = (false, false);
+    let mut k: usize = 0;
+    while k < fs.len() && !(one && two)
+        invariant
+            k <= fs@.len(), a.wf(), facts_in(a.ns@, fs@),
+            one ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && q.vars.len() > V_RSP ==> wrap(wrap(q.vars[V_RSP as int] - stk) - val(a.ns@, q, t)) >= m,
+            two ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && q.vars.len() > V_RSP ==> wrap(val(a.ns@, q, t) - wrap(q.vars[V_RSP as int] - stk)) >= stk,
+        decreases fs@.len() - k,
+    {
+        if let Some((p, r, z)) = crate::ef_apart::gap_of(a, fs, k) {
+            if !one && r == t && z >= m as u64 && down_x(a, p) == Some(stk) {
+                proof { assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && q.vars.len() > V_RSP implies wrap(wrap(q.vars[V_RSP as int] - stk) - val(a.ns@, q, t)) >= m by { lemma_down(a.ns@, q, p); } }
+                one = true;
+            }
+            if !two && p == t && z >= stk && down_x(a, r) == Some(stk) {
+                proof { assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && q.vars.len() > V_RSP implies wrap(val(a.ns@, q, t) - wrap(q.vars[V_RSP as int] - stk)) >= stk by { lemma_down(a.ns@, q, r); } }
+                two = true;
+            }
+        }
+        k += 1;
+    }
+    one && two
+}
+
 /// Whether every other seen local of the state lies beside it.
-pub fn alone(a: &Arena, y: &Sp, stk: u64, st: &SSt) -> (r: bool)
-    requires y.n <= y.pos,
+pub fn alone(a: &Arena, fs: &Vec<Fact>, y: &Sp, stk: u64, st: &SSt) -> (r: bool)
+    requires y.n <= y.pos, a.wf(), facts_in(a.ns@, fs@), y.fs@ == fs@,
     ensures r ==> pubs_off(a.ns@, *y, stk, *st),
 {
     let mut i: usize = 0;
     while i < st.frs.len()
         invariant
-            y.n <= y.pos, i <= st.frs@.len(), forall|h: int, k: int| 0 <= h < i && 0 <= k < st.frs@[h].locs@.len() ==> ((#[trigger] st.frs@[h].locs@[k]) matches LK::Pub(t, m) ==> beside(a.ns@, *y, stk, t, m)),
+            y.n <= y.pos, a.wf(), facts_in(a.ns@, fs@), y.fs@ == fs@, i <= st.frs@.len(), forall|h: int, k: int| 0 <= h < i && 0 <= k < st.frs@[h].locs@.len() ==> ((#[trigger] st.frs@[h].locs@[k]) matches LK::Pub(t, m) ==> beside(a.ns@, *y, stk, t, m)),
         decreases st.frs.len() - i,
     {
         let f = &st.frs[i];
         let mut k: usize = 0;
         while k < f.locs.len()
-            invariant y.n <= y.pos, k <= f.locs@.len(), forall|h: int| 0 <= h < k ==> ((#[trigger] f.locs@[h]) matches LK::Pub(t, m) ==> beside(a.ns@, *y, stk, t, m)),
+            invariant y.n <= y.pos, a.wf(), facts_in(a.ns@, fs@), y.fs@ == fs@, k <= f.locs@.len(), forall|h: int| 0 <= h < k ==> ((#[trigger] f.locs@[h]) matches LK::Pub(t, m) ==> beside(a.ns@, *y, stk, t, m)),
             decreases f.locs.len() - k,
         {
             if let LK::Pub(t, m) = f.locs[k] {
-                let c = match down_x(a, t) { Some(c) => c, None => return false };
-                if !(m as u64 <= c && c <= stk && (c - m as u64 >= y.pos || c <= y.pos - y.n as u64)) { return false; }
+                let near = match down_x(a, t) { Some(c) => m as u64 <= c && c <= stk && (c - m as u64 >= y.pos || c <= y.pos - y.n as u64), None => false };
+                if !near && !clear_x(a, fs, stk, t, m) { return false; }
             }
             k += 1;
         }
@@ -306,19 +335,19 @@ pub fn alone(a: &Arena, y: &Sp, stk: u64, st: &SSt) -> (r: bool)
 
 // ---- the step ----
 
-/// `st2` describes every pair that `st` does.
+/// `st2` describes every pair that `st` does, where the facts `fs` hold.
 #[verifier::opaque]
-pub open spec fn sees(t: Tab, f: nat, n0: Seq<Node>, st: SSt, n1: Seq<Node>, st2: SSt) -> bool {
+pub open spec fn sees(t: Tab, f: nat, fs: Seq<Fact>, n0: Seq<Node>, st: SSt, n1: Seq<Node>, st2: SSt) -> bool {
     forall|we: We, b: Bk, v: Vw, p: Pt| #![trigger begun(t, we, f, b), mir_ok(n0, st, b, v, p)]
-        mir_ok(n0, st, b, v, p) && begun(t, we, f, b) && b.lay.rsp % 16 == 8 && ample(we) ==> exists|v2: Vw| mir_ok(n1, st2, b, v2, p)
+        mir_ok(n0, st, b, v, p) && begun(t, we, f, b) && b.lay.rsp % 16 == 8 && ample(we) && facts_ok(n0, b.q, fs) ==> exists|v2: Vw| mir_ok(n1, st2, b, v2, p)
 }
 
 /// The place of object `o`, if it can have it. Refused: a place that is in no hole of the frame, or not certainly off the other seen locals; an object under the mark, whose number others know.
-fn spot_x(u: &Fun, a: &mut Arena, st: &SSt, o: usize) -> (r: Option<Sp>)
-    requires old(a).wf(), st_in(old(a).ns@, *st), o < st.obs@.len(),
+fn spot_x(u: &Fun, a: &mut Arena, fs: &Vec<Fact>, st: &SSt, o: usize) -> (r: Option<Sp>)
+    requires old(a).wf(), st_in(old(a).ns@, *st), facts_in(old(a).ns@, fs@), o < st.obs@.len(),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some(y) ==> y.o == o && final(a).has(y.x) && place_ok(final(a).ns@, *u, y, *st) && y.n == total(st.obs@[o as int].cs@) && (o != st.mark.1 || st.obs@.len() == o + 1),
+        r matches Some(y) ==> y.o == o && y.fs@ == fs@ && final(a).has(y.x) && place_ok(final(a).ns@, *u, y, *st) && y.n == total(st.obs@[o as int].cs@) && (o != st.mark.1 || st.obs@.len() == o + 1),
 {
     let ghost a0 = *a;
     proof { lemma_ext_refl(a0); }
@@ -332,8 +361,9 @@ fn spot_x(u: &Fun, a: &mut Arena, st: &SSt, o: usize) -> (r: Option<Sp>)
     let ghost a1 = *a;
     let x = bin_c(a, Op::Add, rsp, 0u64.wrapping_sub(pos), 8);
     proof { lemma_ext_trans(a0, a1, *a); lemma_x(a1, *a, rsp, x, pos); assert(ob.cs@.skip(0) =~= ob.cs@); }
-    let y = Sp { o, n, pos, x };
-    if !holed(u, &y) || !alone(a, &y, u.g.stk, st) { return None; }
+    let y = Sp { o, n, pos, x, fs: Ghost(fs@) };
+    proof { crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
+    if !holed(u, &y) || !alone(a, fs, &y, u.g.stk, st) { return None; }
     assert(place_ok(a.ns@, *u, y, *st)) by { reveal(place_ok); }
     Some(y)
 }
@@ -369,12 +399,12 @@ fn parts_x(a: &mut Arena, y: &Sp, st: &SSt) -> (r: Option<(Vec<Ck>, Vec<SFr>, Ve
 }
 
 /// **Object `o` gets its place.** Refused also: a pointer to another private object in it, or one far from its start.
-pub fn see_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, st: &SSt, o: usize, hint: &Vec<Wr>) -> (r: Option<SSt>)
-    requires old(a).wf(), st_in(old(a).ns@, *st), o < st.obs@.len(), f < t.funs.len(), t.funs[f as int] == *u,
-    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(st2) ==> st_in(final(a).ns@, st2) && st2.obs@.len() < st.obs@.len() && sees(t, f, old(a).ns@, *st, final(a).ns@, st2),
+pub fn see_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, fs: &Vec<Fact>, st: &SSt, o: usize, hint: &Vec<Wr>) -> (r: Option<SSt>)
+    requires old(a).wf(), st_in(old(a).ns@, *st), facts_in(old(a).ns@, fs@), o < st.obs@.len(), f < t.funs.len(), t.funs[f as int] == *u,
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(st2) ==> st_in(final(a).ns@, st2) && st2.obs@.len() < st.obs@.len() && sees(t, f, fs@, old(a).ns@, *st, final(a).ns@, st2),
 {
     let ghost a0 = *a;
-    let y = spot_x(u, a, st, o)?;
+    let y = spot_x(u, a, fs, st, o)?;
     let ghost a1 = *a;
     proof { lemma_ext(a0, a1); crate::ef_seg::lemma_st_ext(a0, a1, arbitrary(), arbitrary(), *st, arbitrary()); }
     let ps = parts_x(a, &y, st);
@@ -393,6 +423,7 @@ pub fn see_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena,
         assert(cs@.skip(0) =~= cs@);
         lemma_ext_trans(a1, a2, *a);
         lemma_to(a2, *a, y, cs@, *st, r);
+        crate::tv_cut::lemma_facts_ext(a0, a1, fs@);
         lemma_place_ext(a1, *a, *u, y, *st);
         lemma_len_same(a.ns@, y, st.obs@[o as int].cs@, cs@);
         lemma_sees(t, f, a0, a2, *a, y, cs@, *st, r);
@@ -447,37 +478,45 @@ proof fn lemma_add_neg(r: u64, pos: u64)
 }
 
 proof fn lemma_beside_ext(a: Arena, b: Arena, y: Sp, stk: u64, t: usize, m: usize)
-    requires ext(a, b), beside(a.ns@, y, stk, t, m),
+    requires ext(a, b), beside(a.ns@, y, stk, t, m), facts_in(a.ns@, y.fs@), a.has(t),
     ensures beside(b.ns@, y, stk, t, m),
 {
     lemma_ext(a, b);
+    if clear(a.ns@, y.fs@, stk, t, m) {
+        assert forall|q: Rho| #[trigger] facts_ok(b.ns@, q, y.fs@) && q.vars.len() > V_RSP implies gap(wrap(q.vars[V_RSP as int] - stk), stk, val(b.ns@, q, t), m as int) by {
+            crate::tv_cut::lemma_facts_ext(a, b, y.fs@);
+            assert(facts_ok(a.ns@, q, y.fs@));
+            lemma_ext_val(a, b, q, t);
+        }
+    }
 }
 
 proof fn lemma_place_ext(a: Arena, b: Arena, u: Fun, y: Sp, st: SSt)
-    requires ext(a, b), a.has(y.x), place_ok(a.ns@, u, y, st),
+    requires ext(a, b), a.has(y.x), place_ok(a.ns@, u, y, st), facts_in(a.ns@, y.fs@), st_in(a.ns@, st),
     ensures place_ok(b.ns@, u, y, st),
 {
     reveal(place_ok);
     lemma_ext(a, b);
     assert forall|i: int, k: int| 0 <= i < st.frs@.len() && 0 <= k < st.frs@[i].locs@.len() implies ((#[trigger] st.frs@[i].locs@[k]) matches LK::Pub(t, m) ==> beside(b.ns@, y, u.g.stk, t, m)) by {
-        if let LK::Pub(t, m) = st.frs@[i].locs@[k] { lemma_beside_ext(a, b, y, u.g.stk, t, m); }
+        if let LK::Pub(t, m) = st.frs@[i].locs@[k] { assert(fr_in(a.ns@, st.frs@[i])); assert(a.has(t)); lemma_beside_ext(a, b, y, u.g.stk, t, m); }
     }
     assert forall|q: Rho| q.vars.len() > V_RSP implies #[trigger] val(b.ns@, q, y.x) == wrap(q.vars[V_RSP as int] - y.pos) by { assert(val(a.ns@, q, y.x) == val(b.ns@, q, y.x)); }
 }
 
 proof fn lemma_sees(t: Tab, f: nat, a0: Arena, a5: Arena, a: Arena, y: Sp, cs: Seq<Ck>, st: SSt, st2: SSt)
     requires
-        ext(a0, a), ext(a0, a5), ext(a5, a), st_in(a0.ns@, st), a5.has(y.x), st_to(a.ns@, y, st, st2), place_ok(a.ns@, t.funs[f as int], y, st), cks_to(a.ns@, y, st.obs@[y.o as int].cs@, cs),
+        facts_in(a0.ns@, y.fs@), ext(a0, a), ext(a0, a5), ext(a5, a), st_in(a0.ns@, st), a5.has(y.x), st_to(a.ns@, y, st, st2), place_ok(a.ns@, t.funs[f as int], y, st), cks_to(a.ns@, y, st.obs@[y.o as int].cs@, cs),
         total(cs) == y.n, even(cs, 0), st.obs@[y.o as int].al % 8 == 0 || forall|k: int| 0 <= k < cs.len() ==> !((#[trigger] cs[k]).k is Word),
         logged(a5.ns@, a.ns@, cs, st.log@, st2.log@, y.x, 0),
-    ensures sees(t, f, a0.ns@, st, a.ns@, st2),
+    ensures sees(t, f, y.fs@, a0.ns@, st, a.ns@, st2),
 {
     hide(mir_ok);
     hide(lmem);
     reveal(sees);
     assert forall|we: We, b: Bk, v: Vw, p: Pt| #![trigger begun(t, we, f, b), mir_ok(a0.ns@, st, b, v, p)]
-        mir_ok(a0.ns@, st, b, v, p) && begun(t, we, f, b) && b.lay.rsp % 16 == 8 && ample(we) implies exists|v2: Vw| mir_ok(a.ns@, st2, b, v2, p) by {
+        mir_ok(a0.ns@, st, b, v, p) && begun(t, we, f, b) && b.lay.rsp % 16 == 8 && ample(we) && facts_ok(a0.ns@, b.q, y.fs@) implies exists|v2: Vw| mir_ok(a.ns@, st2, b, v2, p) by {
         lemma_mir_ext(a0, a, st, b, v, p);
+        crate::tv_cut::lemma_facts_ext(a0, a, y.fs@);
         assert(log_in(a0.ns@, st.log@));
         lemma_lmem_ext(a0, a5, b.q, st.log@);
         lemma_lmem_ext(a0, a, b.q, st.log@);
@@ -489,9 +528,9 @@ proof fn lemma_sees(t: Tab, f: nat, a0: Arena, a5: Arena, a: Arena, y: Sp, cs: S
 }
 
 /// The first object from `o` on that can get its place now, with it there.
-pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, st: &SSt, o: usize, hint: &Vec<Wr>) -> (r: Option<SSt>)
-    requires old(a).wf(), st_in(old(a).ns@, *st), f < t.funs.len(), t.funs[f as int] == *u,
-    ensures final(a).wf(), ext(*old(a), *final(a)), r is None ==> *final(a) == *old(a), r matches Some(st2) ==> st_in(final(a).ns@, st2) && st2.obs@.len() < st.obs@.len() && sees(t, f, old(a).ns@, *st, final(a).ns@, st2),
+pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, fs: &Vec<Fact>, st: &SSt, o: usize, hint: &Vec<Wr>) -> (r: Option<SSt>)
+    requires old(a).wf(), st_in(old(a).ns@, *st), facts_in(old(a).ns@, fs@), f < t.funs.len(), t.funs[f as int] == *u,
+    ensures final(a).wf(), ext(*old(a), *final(a)), r is None ==> *final(a) == *old(a), r matches Some(st2) ==> st_in(final(a).ns@, st2) && st2.obs@.len() < st.obs@.len() && sees(t, f, fs@, old(a).ns@, *st, final(a).ns@, st2),
     decreases st.obs@.len() - o,
 {
     proof { lemma_ext_refl(*a); }
@@ -500,9 +539,9 @@ pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Are
         // a refusal leaves no terms behind
         let mut b = arena_clone(a);
         assert(b.ns@ == a.ns@);
-        if let Some(r) = see_x(Ghost(t), Ghost(f), u, &mut b, st, o, hint) { *a = b; return Some(r); }
+        if let Some(r) = see_x(Ghost(t), Ghost(f), u, &mut b, fs, st, o, hint) { *a = b; return Some(r); }
     }
-    see_next(Ghost(t), Ghost(f), u, a, st, o + 1, hint)
+    see_next(Ghost(t), Ghost(f), u, a, fs, st, o + 1, hint)
 }
 
 } // verus!
