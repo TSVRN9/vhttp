@@ -40,6 +40,10 @@ use super::got::*;
 #[cfg(verus_keep_ghost)]
 use super::reads::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::{lemma_ext_trans, log_ext};
+#[allow(unused_imports)]
+use crate::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
 use crate::closing::lemma_after_pipe;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_fed::lemma_fed_trans;
@@ -57,9 +61,28 @@ pub open spec fn path_new(a: SpecConn, b: SpecConn, path: PathId) -> bool {
     b.paths.paths.ever(path) && !a.paths.paths.ever(path)
 }
 
-/// If `path` is new, the log has an entry more; or the connection is silent.
+/// The log `b` goes on from `a`, with a packet taken or refused.
+pub open spec fn rx_more(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    exists|i: int| a.len() <= i < b.len() && ((#[trigger] b[i]) is Got || b[i] is Bad)
+}
+
+proof fn lemma_more_on(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, d: Seq<TlsCall>)
+    requires
+        rx_more(b, c),
+        a.len() <= b.len(),
+        log_ext(c, d),
+    ensures
+        rx_more(a, d),
+{
+    reveal(log_ext);
+    let i = choose|i: int| b.len() <= i < c.len() && ((#[trigger] c[i]) is Got || c[i] is Bad);
+    assert(d.take(c.len() as int)[i] == d[i]);
+    assert(d[i] is Got || d[i] is Bad);
+}
+
+/// If `path` is new, the log has a packet more; or the connection is silent.
 pub open spec fn new_logged(a: SpecQuicServer, b: SpecQuicServer, path: PathId) -> bool {
-    path_new(a.h3s.conn, b.h3s.conn, path) ==> b.log.len() > a.log.len() || silent(b.h3s.conn)
+    path_new(a.h3s.conn, b.h3s.conn, path) ==> rx_more(a.log, b.log) || silent(b.h3s.conn)
 }
 
 /// The connection's own step on a datagram.
@@ -92,8 +115,10 @@ proof fn lemma_new_rx(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: Pa
     reveal(rx_logged);
     reveal(rx_ext);
     reveal(recs_told);
-    reveal(crate::api_spec::qs_held::log_ext);
-    if n.log.len() <= o.log.len() {
+    reveal(log_ext);
+    if n.log.len() > o.log.len() {
+        assert(rx_from(n.log[o.log.len() as int], d));
+    } else {
         assert(n.log =~= o.log);
         assert(crate::api_spec::qs_link::rx_pkts(n.h3s.conn).len() == crate::api_spec::qs_link::rx_pkts(o.h3s.conn).len());
     }
@@ -105,11 +130,14 @@ proof fn lemma_new_then(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer,
         new_logged(a, b, path),
         feds_on(b, c, None, 0),
         conn_close_kept(b.h3s.conn, c.h3s.conn),
-        b.log.len() <= c.log.len(),
+        log_ext(b.log, c.log),
     ensures
         new_logged(a, c, path),
 {
     reveal(quic::api_spec::conn_fed::conn_fed);
+    if rx_more(a.log, b.log) {
+        lemma_more_on(a.log, a.log, b.log, c.log);
+    }
 }
 
 proof fn lemma_new_twice(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer, path: PathId)
@@ -117,10 +145,18 @@ proof fn lemma_new_twice(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer
         new_logged(a, b, path),
         new_logged(b, c, path),
         conn_close_kept(b.h3s.conn, c.h3s.conn),
-        a.log.len() <= b.log.len() <= c.log.len(),
+        a.log.len() <= b.log.len(),
+        log_ext(b.log, c.log),
     ensures
         new_logged(a, c, path),
 {
+    if rx_more(a.log, b.log) {
+        lemma_more_on(a.log, a.log, b.log, c.log);
+    }
+    if rx_more(b.log, c.log) {
+        let i = choose|i: int| b.log.len() <= i < c.log.len() && ((#[trigger] c.log[i]) is Got || c.log[i] is Bad);
+        assert(a.log.len() <= i && (c.log[i] is Got || c.log[i] is Bad));
+    }
 }
 
 /// The pipeline on a datagram.
@@ -208,6 +244,8 @@ proof fn lemma_new_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         lemma_feds_feed(s2b, s3, Level::OneRtt, true, now, r, feed_max(d));
         lemma_fed_trans(s2b.h3s.conn, s3.h3s.conn, new.h3s.conn, None, 0, 0);
         assert(conn_close_kept(s2b.h3s.conn, new.h3s.conn));
+        lemma_ext_trans(s2b.log, s3.log, new.log);
+        lemma_ext_trans(s2.log, s2b.log, new.log);
         lemma_new_then(s2, s2b, new, path);
         assert(new_logged(s2, new, path));
     } else {
@@ -223,9 +261,10 @@ proof fn lemma_logged_len(o: SpecQuicServer, n: SpecQuicServer)
         took_logged(o, n),
     ensures
         o.log.len() <= n.log.len(),
+        log_ext(o.log, n.log),
 {
     reveal(took_logged);
-    reveal(crate::api_spec::qs_held::log_ext);
+    reveal(log_ext);
 }
 
 /// The datagram kept came on a path the connection has.
