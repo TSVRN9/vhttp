@@ -1440,6 +1440,77 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     }
 }
 
+/// The first half of what `lemma_sat_open_inv1` takes: the CRYPTO state, the streams and the events.
+#[verifier::opaque]
+spec fn sat_half_a(z: SpecConn, tp: TransportParams) -> bool {
+    &&& sat_crx(z.crypto.crx_i)
+    &&& sat_crx(z.crypto.crx_h)
+    &&& sat_crx(z.crypto.crx_1)
+    &&& z.hs.ids@.client_scid.len() == 0
+    &&& z.hs.local_tp == tp
+    &&& server_tp_wf(tp@)
+    &&& local_tp_ok(tp@)
+    &&& z.streams.streams matches Some(s) ==> s.wf() && s.peer_limit(true) == tp.initial_max_streams_bidi
+        && s.peer_limit(false) == tp.initial_max_streams_uni
+    &&& z.streams.streams matches Some(s) ==> (z.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@))
+    &&& z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some
+    &&& z.streams.events.len() <= EV_CAP
+    &&& crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat
+    &&& z.streams.streams matches Some(s) ==> ev_match(s, event_views(z.streams.events))
+    &&& z.cids.cid_updates.len() <= crate::conn::CID_UPDATES_CAP
+    // QS-G (QSG-G1).
+    &&& z.live.complete ==> !z.live.live_i && !z.live.live_h
+    &&& z.live.complete && z.lc.lc.phase_spec() is Open ==> z.hs.peer_tp is Some
+    &&& z.live.live_i ==> z.spaces.recv_h.received_pns() == Set::<u64>::empty()
+    &&& sat_tops(z)
+}
+
+/// ... and the rest: the logs, the packet numbers, the paths and recovery.
+#[verifier::opaque]
+spec fn sat_half_b(z: SpecConn) -> bool {
+    // QS-G (G10).
+    &&& z.streams.dead is None
+    &&& sat_ctx(z.crypto.ctx_i)
+    &&& sat_ctx(z.crypto.ctx_h)
+    &&& z.cids.cid_updates.len() == 0
+    &&& crate::conn::n9_polled(z)
+    &&& z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_ping()] && z.spaces.sent_i.next_pn_spec() == 1
+    &&& z.spaces.sent_h.next_pn_spec() == 0
+    &&& z.spaces.sent_1.next_pn_spec() == 0
+    &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
+    // RFC 9001 §4.9: open or closing and not complete, both handshake spaces are live.
+    &&& (z.lc.lc.phase_spec() is Open || z.lc.lc.phase_spec() is Closing) && !z.live.complete ==> z.live.live_i && z.live.live_h
+    &&& z.paths.paths.ids() == seq![0u64]
+    &&& z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty()
+    &&& sat_trace(z.paths.paths.path(0).amp_trace)
+    // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
+    &&& z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v)
+    &&& crate::conn::conn_ld_ok(z)
+    &&& crate::api_spec::ld_told::sat_run(z.ld)
+    // A Closed witness still has a space or its streams (RFC 9000 §10.2, `conn_left_ok`).
+    &&& z.lc.lc.phase_spec() is Closed ==> z.live.live_i || z.streams.streams is Some
+    &&& crate::rfc_conn::conn_tied(z)
+    &&& z.paths.paths.wf()
+    &&& z.hs.hs_path == 0
+    &&& z.rx_log.len() <= 1
+    &&& z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4
+    &&& sat_unsent(z.lc.lc)
+}
+
+/// `lemma_sat_open_inv1` from the two halves (split: 12M on seed 3 with all of it in one query).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_halves(z: SpecConn, tp: TransportParams)
+    requires
+        sat_half_a(z, tp),
+        sat_half_b(z),
+    ensures
+        conn_inv(z),
+{
+    reveal(sat_half_a);
+    reveal(sat_half_b);
+    lemma_sat_open_inv1(z, tp);
+}
+
 /// The events the trace's views hold are their streams' (`conn_inv`).
 spec fn sat_ev_queues(p: SatOpenParts) -> bool {
     let (none, q1, qb) = (event_views(Seq::<StreamEvent>::empty()), event_views(p.ev1), event_views(p.evb));
@@ -1709,33 +1780,75 @@ proof fn lemma_sat_open_inv_zu(w: SatOpen, p: SatOpenParts)
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_sat_open_zc_a(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_a(w.zc, w.tp),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    reveal(sat_half_a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_zc_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_b(w.zc),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_tied(w, p);
+    reveal(sat_half_b);
+}
+
 proof fn lemma_sat_open_inv_zc(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zc),
 {
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.zc, w.tp);
+    lemma_sat_open_zc_a(w, p);
+    lemma_sat_open_zc_b(w, p);
+    lemma_sat_halves(w.zc, w.tp);
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_sat_open_za_a(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_a(w.za, w.tp),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    reveal(sat_half_a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_za_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_b(w.za),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_tied(w, p);
+    reveal(sat_half_b);
+}
+
 proof fn lemma_sat_open_inv_za(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.za),
 {
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.za, w.tp);
+    lemma_sat_open_za_a(w, p);
+    lemma_sat_open_za_b(w, p);
+    lemma_sat_halves(w.za, w.tp);
 }
 
 /// `lemma_sat_open_inv`'s views before the send (split for the rlimit).
