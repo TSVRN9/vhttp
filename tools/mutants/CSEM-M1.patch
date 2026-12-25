@@ -1,8 +1,8 @@
 diff --git a/crates/byteq/src/avl.rs b/crates/byteq/src/avl.rs
-index bc4dd9b80..65897ad89 100644
+index 9fc74e9e7..327129965 100644
 --- a/crates/byteq/src/avl.rs
 +++ b/crates/byteq/src/avl.rs
-@@ -2282,8 +2282,6 @@ pub fn pop_some_b<V>(t: &mut Tree<V>, budget: u64, Tracked(bud): Tracked<&mut Bu
+@@ -2371,8 +2371,6 @@ pub fn pop_some_b<V>(t: &mut Tree<V>, budget: u64, Tracked(bud): Tracked<&mut Bu
              vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(u as int, i as int, 1);
              vstd::arithmetic::mul::lemma_mul_inequality(i + 1, n as int, u as int);
          }
