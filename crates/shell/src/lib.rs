@@ -216,6 +216,8 @@ pub mod birthplace;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod heard_out;
+#[cfg(verus_keep_ghost)]
+pub mod first_out;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod tokens_here;

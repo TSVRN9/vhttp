@@ -151,7 +151,7 @@ proof fn lemma_unit_acts(old: SpecServer, u: Unit, new: SpecServer, at: (int, in
 
 /// So a packet entered is an act of the life.
 #[verifier::spinoff_prover]
-proof fn lemma_entered_act(l: Life, a: Seq<TlsCall>, b: Seq<TlsCall>, m: Life, z: Life, at: int, r: int, p: SpecPlain)
+pub proof fn lemma_entered_act(l: Life, a: Seq<TlsCall>, b: Seq<TlsCall>, m: Life, z: Life, at: int, r: int, p: SpecPlain)
     requires
         a.is_prefix_of(b),
         got_pkts(b).skip(got_pkts(a).len() as int).contains(p),

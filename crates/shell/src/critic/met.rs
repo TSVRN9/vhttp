@@ -201,6 +201,43 @@ pub proof fn lemma_deaf_is_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int
     }
 }
 
+/// A server that takes the first packet of the datagram a connection begins with, and loses another one of it, that opens under the client's first Initial
+/// keys: the acts of that datagram (`birth_acts`) do not have it, nothing had ended the connection, and neither the acts nor the datagram says why.
+pub open spec fn first_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, e: int, off: nat, p: SpecPlain) -> bool {
+    &&& no_end(h, cfg, l, l.acts.take(e), at + 1)
+    &&& !act_since(l, 0, e as nat, at, p)
+    &&& !crate::first_out::first_reason(h, l, ev_data(h[at]), e, off, p)
+}
+
+/// Its history and its lives refuse it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_first_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int, off: nat, p: SpecPlain)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < y.ls.len(),
+        y.ls[j].acts.len() > 0 && crate::master::born(y.ls[j]) == at,
+        quictls::api_spec::qs_first::first_shows(ev_data(h[at]), off, p, false),
+        forall|e: int| #[trigger] crate::first_out::birth_acts(y.ls[j], at, e) ==> first_lost(h, cfg, y.ls[j], at, e, off, p),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    let l = y.ls[j];
+    if accounted_by(h, cfg, y) {
+        assert(crate::first_out::first_heard(h, cfg, l, at)) by {
+            assert(crate::first_out::all_first_heard(h, cfg, y.ls)) by {
+                reveal(accounted_by);
+            }
+            reveal(crate::first_out::all_first_heard);
+        }
+        reveal(crate::first_out::first_heard);
+        let d = ev_data(h[at]);
+        let e = choose|e: int| #[trigger] crate::first_out::birth_acts(l, at, e) && (crate::master::was_over(h, cfg, l, e, at + 1) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
+            quictls::api_spec::qs_first::first_shows(d, off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || crate::first_out::first_reason(h, l, d, e, off, p));
+        assert(first_lost(h, cfg, l, at, e, off, p));
+        lemma_deaf_is_not_over(h, cfg, l, e, at + 1);
+    }
+}
+
 /// A server that goes deaf: from `h[at]` on it takes nothing in for a connection that nothing had ended, and says nothing.
 pub open spec fn gone_deaf(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain) -> bool {
     let (a, d, from) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));

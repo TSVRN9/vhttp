@@ -182,7 +182,7 @@ pub proof fn lemma_errs_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicS
 // ---- what the life had opened then ----------------------------------------------------------------------------------------
 
 /// Act `i`, a packet opened, is the packet of its place.
-proof fn lemma_act_got(h: Seq<Ev>, b: Seq<Act>, i: int, y: int)
+pub proof fn lemma_act_got(h: Seq<Ev>, b: Seq<Act>, i: int, y: int)
     requires
         0 <= i < y <= b.len(),
         b[i] is Opened,

@@ -91,7 +91,7 @@ proof fn lemma_slot_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
 }
 
 /// The packets that the connection processed are those that the acts opened.
-proof fn lemma_took_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+pub proof fn lemma_took_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
         pkts_told(q),
