@@ -413,10 +413,12 @@ pub proof fn lemma_pump_spent(old: SpecQuicServer, now: u64, r: SpecRand, new: S
     lemma_pump_mid_spent(old, now, r, new, s2, s2b, s3, s3c);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_accept_fails(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
     ensures
         accept_failed(d, k) <= pkts_from(d, 0),
 {
+    hide(rfc_open_datagram_kp);
     reveal(accept_failed);
     lemma_dgram_fails(d, rx_keys(k, false), None, 0, seq![None, None, None], k[0]->Some_0, 0, 0);
 }
@@ -493,13 +495,6 @@ proof fn lemma_sent_one(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, 
     }
     crate::updates::lemma_sealed_sum(q, keys, k);
     assert(ps.last() == ps[ps.len() - 1]);
-}
-
-/// The limits' check of a transmit, on `i`.
-pub proof fn lemma_transmit_due(old: SpecQuicServer, now: u64, sends: bool)
-    ensures
-        qs_close_due(qs_updated(old, now, sends), now) ==> near_limit(old, 0),
-{
 }
 
 /// The calls that take no datagram, and do not send or pump.

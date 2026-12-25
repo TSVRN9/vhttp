@@ -1297,6 +1297,7 @@ pub proof fn sat_qs_poll_cid_updates(c: SpecConn, c2: SpecConn, t: SpecTls, out:
 }
 
 /// `on_reset_candidate`, wherever the connection's is and its result cannot carry h3 yet.
+#[verifier::spinoff_prover]
 pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, tail: Seq<u8>, now: u64) -> (r: (
     SpecQuicServer,
     SpecQuicServer,
@@ -1317,6 +1318,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         qs_ensures_on_reset_candidate(r.0, r.1, tail, now, Seq::empty(), Seq::empty()),
         qs_reset_step(r.0, tail, now, r.1, Seq::empty()),
 {
+    hide(sat_tls_ok);
     reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
     let q1 = sat_qs_inv(c1, t);
@@ -1329,6 +1331,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         Seq::empty(),
     ));
     assert(crate::api_spec::qs_credit::few_told(q1)) by {
+        reveal(sat_tls_ok);
         crate::api_spec::qs_credit::lemma_few_told(q1);
     }
     reveal(qs_reset_step);

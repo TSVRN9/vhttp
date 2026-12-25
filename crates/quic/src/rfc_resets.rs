@@ -55,6 +55,12 @@ pub open spec fn reset_told(v: SpecConn, t: Seq<u8>) -> bool {
     exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t)
 }
 
+/// `on_reset_candidate`'s clause: only such a token ends an open connection, and one that was closing drains only for a token the client gave.
+pub open spec fn reset_so(old: SpecConn, new: SpecConn, t: Seq<u8>) -> bool {
+    &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> reset_told(old, t)
+    &&& new.v_phase_spec() is Draining && !(old.v_phase_spec() is Draining) ==> crate::rfc_tokens::token_told(old.rx_log, t)
+}
+
 /// An open connection looks for no other token.
 pub proof fn lemma_reset_told(v: SpecConn, t: Seq<u8>)
     requires
@@ -82,12 +88,6 @@ pub proof fn lemma_reset_told(v: SpecConn, t: Seq<u8>)
     assert(gave(cs, g, s, c, crate::rfc_cids::tok_view(e[k].2)));
     let i = choose|i: int| 0 <= i < g.len() && gives(#[trigger] g[i], s, c, t);
     assert(reset_by(g, v.out_log, i, s, c, t));
-}
-
-/// `on_reset_candidate`'s clause: only such a token ends an open connection, and one that was closing drains only for a token the client gave.
-pub open spec fn reset_closes(old: SpecConn, new: SpecConn, t: Seq<u8>) -> bool {
-    &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> reset_told(old, t)
-    &&& new.v_phase_spec() is Draining && !(old.v_phase_spec() is Draining) ==> crate::rfc_tokens::token_told(old.rx_log, t)
 }
 
 /// The RETIRE_CONNECTION_IDs of the packets `ps` are ones `q` may send if each packet's are.

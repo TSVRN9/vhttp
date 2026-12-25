@@ -89,19 +89,6 @@ pub proof fn lemma_went_skip(o: Seq<PeerEntry>, k: int)
     lemma_went_fewer(o, n);
 }
 
-pub proof fn lemma_went_remove(o: Seq<PeerEntry>, i: int)
-    requires
-        0 <= i < o.len(),
-    ensures
-        went_kept(o, o.remove(i)),
-{
-    let n = o.remove(i);
-    assert forall|j: int| 0 <= j < n.len() implies o.contains(#[trigger] n[j]) by {
-        assert(n[j] == o[if j < i { j } else { j + 1 }]);
-    }
-    lemma_went_fewer(o, n);
-}
-
 pub proof fn lemma_went_insert(o: Seq<PeerEntry>, pos: int, x: PeerEntry)
     requires
         0 <= pos <= o.len(),
