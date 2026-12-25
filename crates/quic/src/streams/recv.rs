@@ -1016,6 +1016,7 @@ impl Streams {
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
             old(bud).n() >= c_feed(f@) + 2 * c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
             final(self).grants == old(self).grants,
@@ -1142,6 +1143,7 @@ impl Streams {
             old(self).q@[0] == old(self).entries@[i as int].id,
             old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + budget,
             final(self).wf(),
             !final(self).failed_spec(),
             final(self).entries@.len() == old(self).entries@.len(),
@@ -1254,6 +1256,7 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>(),
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
             final(self).grants@ == grants_after(old(self).grants@, f@),
@@ -1380,6 +1383,7 @@ impl Streams {
             frame_stream_id(f@) == Some(id),
             old(bud).n() >= c_srx(f@),
         ensures
+            final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).wf(),
             r is Err ==> final(self).failed_spec(),
             r is Ok ==> final(self).failed_spec() == old(self).failed_spec(),
@@ -1470,6 +1474,7 @@ impl Streams {
             id % 4 == 0 || id % 4 == 2 ==> old(self).ids.peer_created_spec(id),
             old(bud).n() >= c_find() + c_srx_at(f@),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -1532,6 +1537,7 @@ impl Streams {
             rfc_stream_frame_check(old(self).ids_spec(), f@) is None,
             old(bud).n() >= c_srx_at(f@),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + feed_ask(f@),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -1668,6 +1674,7 @@ impl Streams {
             old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + c_dmap()
                 + c_rempty() + c_sfree(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<()>() + budget,
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
@@ -1734,6 +1741,7 @@ impl Streams {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + 6 * node_bytes::<()>() + feed_ask(f@),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // T4: the peer opens no stream of ours.
@@ -1836,6 +1844,7 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): 
             0
         }),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         entry_ok(*final(e), bidi, uni),
         final(e).id == old(e).id,
         final(e).queued == old(e).queued,
