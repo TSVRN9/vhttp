@@ -437,6 +437,16 @@ impl Tr<'_> {
             let top = x86::tv_term::range(&a2, fs, t).1;
             for (k, m) in [(4, 0xffff_ffff), (2, 0xffff), (1, 0xffu64)] { if top > m { let l = x86::tv_term::low(&mut a2, k, t); let c = x86::tv_mx::simp(&mut a2, fs, l, 16); part.entry(c).or_insert((k, t)); } }
         }
+        // the low bytes of a choice by a condition are found by its cases
+        let tops: Vec<(usize, u64)> = ts.iter().map(|&t| (t, x86::tv_term::range(&a2, fs, t).1)).collect();
+        for &(t, top) in tops.iter().filter(|x| matches!(a.ns[x.0], Node::Bin(Op::Xor, ..))) {
+            for &(w, m) in &tops {
+                let Some(k) = [(1, 0xff), (2, 0xffff), (4, 0xffff_ffffu64)].into_iter().find(|x| m <= x.1).map(|x| x.0) else { continue };
+                if w == t || m >= top || matches!(a.ns[w], Node::Const(_)) { continue; }
+                let l = x86::tv_term::low(&mut a2, k, t);
+                if x86::ef_same::same_val(&mut a2, fs, l, w, 2) { let c = x86::tv_mx::simp(&mut a2, fs, w, 16); part.insert(c, (k, t)); }
+            }
+        }
         Tr { a, a2, fs, part, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
     }
     /// From the terms that are there already.

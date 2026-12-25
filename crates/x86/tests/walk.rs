@@ -233,6 +233,7 @@ fn all_functions() {
                                 if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) {
                                     let ms: Vec<String> = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)).map(|y| join::missed_leaf(&t.c, &t.t.funs, y, &t.t.cuts[y.to], h)).collect();
                                     eprintln!("MERGE {:x} {ms:?}", l.y.c1.m.pc);
+                                    eprintln!("HIT {} {:x} -> {:x}, round {round}", s.name, l.c0.m.pc, l.y.c1.m.pc); node(&h.a, &h.facts, &h.st, &h.m);
                                     for (w, c) in [("OLD", &y.c0), ("NEW", &l.c0), ("JOIN", &n.c0)] { eprintln!("{w} {} {:x} -> {:x}, round {round}", s.name, l.c0.m.pc, l.y.c1.m.pc); node(&c.a, &c.facts, &c.st, &c.m); }
                                 }
                                 merged.push((k, y, (n, c))); again.push(i); continue

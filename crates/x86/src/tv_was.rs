@@ -14,7 +14,35 @@ proof fn lemma_xor_zero(x: u64, y: u64)
     assert(x ^ y == 0u64 ==> x == y) by (bit_vector);
 }
 
-/// The term that the facts say `i` is, or `i`: what a load is, and of two terms known to be equal the older one.
+/// The facts say that `x` is not less than `y`.
+fn not_less(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
+    requires a.wf(), facts_in(a.ns@, fs@),
+    ensures r ==> x < a.ns@.len() && y < a.ns@.len() && forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, x) >= val(a.ns@, q, y),
+{
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), facts_in(a.ns@, fs@), k <= fs@.len(),
+        decreases fs.len() - k,
+    {
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        let t = fs[k].t;
+        if fs[k].v == 0 {
+            if let Node::Bin(Op::Lt, u, w) = a.ns[t] {
+                if u == x && w == y {
+                    proof {
+                        assert(node_ok(a.ns@[t as int], t as int));
+                        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) >= val(a.ns@, q, y) by { assert(val(a.ns@, q, fs@[k as int].t) == 0); }
+                    }
+                    return true;
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+/// The term that the facts say `i` is, or `i`: what a load is, and of two terms known to be equal, or neither less than the other, the older one.
 pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
     requires a.wf(), a.has(i), facts_in(a.ns@, fs@),
     ensures a.has(r), forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, r) == val(a.ns@, q, i),
@@ -38,6 +66,18 @@ pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
                         }
                     }
                     return y;
+                }
+            }
+        }
+        if fs[k].v == 0 {
+            if let Node::Bin(Op::Lt, x, y) = a.ns[t] {
+                proof { assert(node_ok(a.ns@[t as int], t as int)); }
+                if ((x == i && y < x) || (y == i && x < y)) && not_less(a, fs, y, x) {
+                    proof {
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, y) == val(a.ns@, q, x) by { assert(val(a.ns@, q, fs@[k as int].t) == 0); }
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, x) == val(a.ns@, q, y) by { assert(val(a.ns@, q, fs@[k as int].t) == 0); }
+                    }
+                    return if x == i { y } else { x };
                 }
             }
         }
