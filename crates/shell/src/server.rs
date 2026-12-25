@@ -952,21 +952,84 @@ fn part_work<'a, U: Units<'a>, I: Io>(
     };
     proof {
         u.lemma_wf();
-        lemma_told_trans(v0, v2, v3);
-        lemma_told_slot(v0, v3, c);
-        lemma_told_slot(v3, v4, c);
-        lemma_part_kept(v0, v3, v4, now, t);
-        lemma_ran_trans(run@, units@, run2, units2, r3, u3, None, Some(aside()));
-        lemma_clocked_on(units@, run2, units2, r3, u3, Some(aside()));
-        lemma_clocked_on(units@, r3, u3, run4, units4, None);
-        assert(others_kept(v0, t, v3)) by {
-            reveal(others_kept);
-        }
-        lemma_part_flushed((v0, v3, v4), run@, units@, r3, u3, run4, units4, t, now);
+        lemma_part_told(v0, v2, v3, v4, now, t, c);
+        lemma_part_runs((v0, v2, v3, v4), run@, units@, run2, units2, r3, u3, run4, units4, t, now);
         lemma_part_events(v0, v2, v3, v4, e1, e2);
         lemma_part_done((v0, v2, v3, v4), run4, units4, now, tout, e1, e2, b3, b.n(), used);
     }
     (now, Ghost(run2), Ghost(units2), Ghost(r3), Ghost(u3), Ghost(run4), Ghost(units4), Ghost(v3.backlog), Ghost(used))
+}
+
+/// What is told of the connections over `Server::part`'s step.
+#[verifier::spinoff_prover]
+proof fn lemma_part_told(v0: SpecServer, v2: SpecServer, v3: SpecServer, v4: SpecServer, now: u64, t: Option<ConnId>, c: ConnId)
+    requires
+        v2.slots == v0.slots,
+        told_kept(v0, v2),
+        told_kept(v2, v3),
+        told_kept(v3, v4),
+        v0.stop,
+        match t {
+            Some(c) => sent_ok(v3, c, now, v4),
+            None => v4 == v3,
+        },
+        units_inv(v4),
+        slots_sound(v4),
+    ensures
+        told_kept(v0, v4),
+        ended_ok(v0, v4),
+        v4.stop,
+        v4.slots.contains_key(c) ==> v3.slots.contains_key(c) && (qs_told(v3.slots[c].q) ==> qs_told(v4.slots[c].q)) && (!conn_open(
+            v3.slots[c].q,
+        ) ==> !conn_open(v4.slots[c].q)),
+{
+    lemma_told_trans(v0, v2, v3);
+    lemma_told_slot(v0, v3, c);
+    lemma_told_slot(v3, v4, c);
+    lemma_part_kept(v0, v3, v4, now, t);
+}
+
+/// The run over `Server::part`'s step: after the clock and the draw, after its unit and after its transmit.
+#[verifier::spinoff_prover]
+proof fn lemma_part_runs(
+    v: (SpecServer, SpecServer, SpecServer, SpecServer),
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    run2: Seq<SpecServer>,
+    units2: Seq<Unit>,
+    run3: Seq<SpecServer>,
+    units3: Seq<Unit>,
+    run4: Seq<SpecServer>,
+    units4: Seq<Unit>,
+    t: Option<ConnId>,
+    now: u64,
+)
+    requires
+        flushed(run, units, run.len() - 1),
+        explained(v.0, run, units),
+        explained(v.3, run4, units4),
+        clocked_first(units, units2),
+        ran(run, units, run2, units2, None),
+        ran(run2, units2, run3, units3, Some(aside())),
+        ran(run3, units3, run4, units4, None),
+        v.1.slots == v.0.slots,
+        others_kept(v.1, t, v.2),
+        match t {
+            Some(c) => sent_ok(v.2, c, now, v.3) && units4.len() > 0 && spent_at(run4, units4, units4.len() - 1, c),
+            None => v.3 == v.2,
+        },
+    ensures
+        ran(run, units, run3, units3, Some(aside())),
+        clocked_first(units, units4),
+        flushed(run4, units4, run4.len() - 1),
+{
+    lemma_ran_trans(run, units, run2, units2, run3, units3, None, Some(aside()));
+    lemma_clocked_on(units, run2, units2, run3, units3, Some(aside()));
+    lemma_clocked_on(units, run3, units3, run4, units4, None);
+    assert(others_kept(v.0, t, v.2)) by {
+        reveal(others_kept);
+    }
+    lemma_part_flushed((v.0, v.2, v.3), run, units, run3, units3, run4, units4, t, now);
 }
 
 /// The history and the cost of `Server::part`'s step: a turn with no timer's half.
