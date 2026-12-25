@@ -57,6 +57,28 @@ pub open spec fn m_open(d: nat) -> nat {
     0x4000 + 0x100 * d
 }
 
+// ---- the route table and the admission ----
+
+/// `RouteApi::apply` or `remove_conn`: the nodes of one key's path in three tries and of its connection's.
+pub open spec fn m_route_op() -> nat {
+    0x4000
+}
+
+/// The Version Negotiation packet of `RouteApi::lookup`; a lookup with another result asks for nothing.
+pub open spec fn m_vn() -> nat {
+    0x1000
+}
+
+/// `AdmissionApi::decide`: the token's copy of the original DCID and the MAC's input.
+pub open spec fn m_decide() -> nat {
+    0x1000
+}
+
+/// `AdmissionApi::retry`: the MAC's input, the pseudo-packet and its tag; the packet's own buffer is the caller's.
+pub open spec fn m_retry() -> nat {
+    0x4000
+}
+
 // ---- ConnApi ----
 
 /// What processing one unit of `plains_load` asks at most. The dearest frame is a STREAM or CRYPTO frame of one byte apart from

@@ -1137,6 +1137,11 @@ impl RouteApi for RouteTable {
         NODE_BYTES * (nod3(cidx) + nod3(tidx) + nod3(tbc) + conn_nodes(seq(conns))) + TABLE_BYTES
     }
 
+    /// Not proved yet (row mem-turn-peak).
+    open spec fn capped() -> bool {
+        false
+    }
+
     proof fn lemma_wf(&self) {
         lemma_conn_cost_values();
         let v = self.v@;

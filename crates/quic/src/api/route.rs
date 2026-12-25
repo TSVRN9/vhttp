@@ -9,6 +9,8 @@ use vstd::prelude::*;
 use super::cost::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::route_spec;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use crate::codes::MAX_CID_LEN;
 use crate::route::*;
 use byteq::budget::Budget;
@@ -90,6 +92,10 @@ pub trait RouteApi: Sized {
 
     spec fn mem_len(&self) -> nat;
 
+    /// Whether each call keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak). An implementation
+    /// whose calls are proved to says `mem_ask::sized()`; `false` claims nothing.
+    spec fn capped() -> bool;
+
     /// What callers may use of `wf` (§9.1).
     proof fn lemma_wf(&self)
         requires
@@ -118,6 +124,7 @@ pub trait RouteApi: Sized {
         ensures
             r@ == route_spec(self.view(), d@),
             old(b).n() - final(b).n() <= x_route_op(route_size(self.view())),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + (if r is VersionNegotiation { m_vn() } else { 0 }),
     ;
 
     /// Applies connection `id`'s update.
@@ -129,6 +136,7 @@ pub trait RouteApi: Sized {
             final(self).wf(),
             route_step_apply(old(self).view(), final(self).view(), id, *u, ok),
             old(b).n() - final(b).n() <= x_route_op(route_size(old(self).view())),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_route_op(),
     ;
 
     /// Drops connection `id` and every entry it owns.
@@ -140,6 +148,7 @@ pub trait RouteApi: Sized {
             final(self).wf(),
             route_step_remove_conn(old(self).view(), final(self).view(), id),
             old(b).n() - final(b).n() <= x_route_remove(route_size(old(self).view())),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_route_op(),
     ;
 
     /// The connection whose peer reset token is `tail` (through its SipHash under the boot key, a CT root; fill QR-2).
@@ -150,6 +159,7 @@ pub trait RouteApi: Sized {
         ensures
             r == find_key(self.view().tokens, tail@),
             old(b).n() - final(b).n() <= x_route_op(route_size(self.view())),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// Room for one more connection.
@@ -160,6 +170,7 @@ pub trait RouteApi: Sized {
         ensures
             r == table_room(self.view()),
             old(b).n() - final(b).n() <= x_route_op(0),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 }
 
