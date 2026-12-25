@@ -5,7 +5,8 @@ Rows: mem-turn-peak, mem-ask-sites. Base: `phase-cl-mem0`, with `phase-cl-m3` (a
 
 ## Count (2026-12-25)
 
-**397 fns of 397 done, none left.** h3: 240 fns that take a `Budget`. quic: 157 in h3s_*.rs and h3_server_api.rs. A fn counts when its own
+**399 fns of 399 done, none left.** h3: 240 fns that take a `Budget`. quic: 159 in h3s_*.rs and h3_server_api.rs, two of them `has_path`, which
+`phase-srv-int` brought on 2026-12-25 (so did `quictls`, two, and the shell's `record`; each asks for nothing, by ensures). A fn counts when its own
 `ensures` names `asked()`, or when it is a trait's method whose clause stands on the trait (`H3Api`, `H3ServerApi`, `H3sKpApi`). The old
 `owed` clauses stay.
 
@@ -27,8 +28,8 @@ Rows: mem-turn-peak, mem-ask-sites. Base: `phase-cl-mem0`, with `phase-cl-m3` (a
 | `m_h3s_accept(d)` | no processing | `m_c_datagram(d) + d` more | `accept_conn` processes the first datagram; its header's IDs are copied |
 | `m_h3s_receive(d)` | `m_open + m_c_datagram` | `d + m_c_small()` more | a refeed reads the header first; the reset tail goes to `on_reset_candidate` |
 
-`accept` is now the dearest call of a datagram (`lemma_m_accept_most`, in place of `lemma_m_receive_most`), and `UnitsG::open_conn` says so. `TURN_MEM` is 982,184,837
-(937 MiB) with M2's and M3's raises. 87 MiB are left under the 1 GiB of the plan.
+`accept` is now the dearest call of a datagram (`lemma_m_accept_most`, in place of `lemma_m_receive_most`), and `UnitsG::open_conn` says so. `TURN_MEM` is 986,555,173
+(941 MiB) with the raises of M2, M3 and M6. 83 MiB are left under the 1 GiB of the plan.
 
 Cheapest way to win some back: a proof that at most one output of a pump closes takes 336 * 5 * 0x2000 (13 MiB) off each of a turn's three pumps.
 

@@ -8,7 +8,7 @@ description: Use when a branch of this repo is about to be handed over for revie
 Stop at a head that can land: three clauses proved and landed beat six half done. What is left goes in an open row of docs/carryovers.tsv.
 
 1. Merge origin/phase-srv-int. Write the subject `Merge phase-X into phase-YOURS`: without `into`, carryovers.sh takes it for a merge into main and stops
-   before its check of the rows. After any merge, and before the push: `comm -23` of the ids of docs/carryovers.tsv on each side against yours is empty.
+   before its check of the rows. A pushed subject cannot be mended, and every branch that merges yours inherits it. After any merge, and before the push: `comm -23` of the ids of docs/carryovers.tsv on each side against yours is empty.
    A script that keeps both sides of a conflict matches the markers at the start of a line (`^=======$`): one that did not cut 161 rows, and
    was pushed. Two equal clauses that each side moved can both go: count the `ensures` of the fns in conflict on each side and in the result.
 2. `scripts/prepush.sh -k CRATE..` over the crates you changed. Only rfc-quantity's digests may be red: say for each what changed.
