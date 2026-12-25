@@ -33,6 +33,7 @@ impl Connection {
             final(self).pend == old(self).pend,
             final(self).local_cids == old(self).local_cids,
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
             crate::api_spec::ld_run::ld_dry(old(self).rs.ld(), final(self).rs.ld()),
             forall|j: PacketKind| #[trigger] numbered(final(self).rs.ld().steps, j) == (numbered(old(self).rs.ld().steps, j) || sp(j) == sp(k)),
@@ -83,6 +84,7 @@ impl Connection {
             ack_only ==> old(self).recv(k).ack_only_allowed_spec(),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -269,6 +271,7 @@ impl Connection {
             crate::api_spec::crypto_log::dgram_done(d@, old(self).complete),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             final(bud).asked() == old(bud).asked() + measure(),
             final(bud).n() == old(bud).n(),
             final(self).hs_done == old(self).hs_done,
@@ -408,6 +411,7 @@ impl Connection {
             self.ids == o.ids,
             self.out_log@ == o.out_log@.push(d),
             self.peer_cids == o.peer_cids,
+            self.dues() == o.dues(),
             self.paths.path(q).responses == o.paths.path(q).responses,
             crate::api_spec::p6::has_response(d) ==> o.paths.path(q).responses.len() == 0 && o.slack(q),
         ensures
@@ -1504,6 +1508,7 @@ impl Connection {
             final(self).pend@ == pend_with(old(self).pend@, p@.kind, Multiset::empty()),
             final(self).sends_kept(*old(self)),
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             final(self).seen_kept(*old(self)),
             forall|j: PacketKind| #[trigger] final(self).recv(j) == old(self).recv(j),
             final(self).tx_timers(*old(self), now),
@@ -1558,6 +1563,7 @@ impl Connection {
             !ack_only ==> !only_acks(p@),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).pend == old(self).pend,
@@ -1770,7 +1776,7 @@ impl Connection {
             final(self).tx_timers(*old(self), now),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             ids_added(k, old(self).local_cids.sent_spec(), match r { Some((p, _, _)) => Some(p@), None => None }, final(self).local_cids.sent_spec()),
-            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), Seq::empty(), final(self).peer_cids.retire_pending_spec(), match r {
+            final(self).phase_spec() is Open ==> dues_out(old(self).dues(), Seq::empty(), final(self).dues(), match r {
                 Some((p, _, _)) => p@.frames,
                 None => Seq::empty(),
             }),

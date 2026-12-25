@@ -74,19 +74,9 @@ proof fn lemma_quiet_ids(fs: Seq<Frame>, n: int)
         forall|i: int| 0 <= i < n ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(fs)[i])),
     ensures
         ids_of(frames_view(fs)) == Seq::<(u64, Seq<u8>)>::empty(),
-        forall|p0: Seq<u64>, p1: Seq<u64>| #[trigger] rets_out(p0, Seq::empty(), p1, frames_view(fs)) ==> rets_out(p0, Seq::empty(), p1, Seq::empty()),
+        forall|p0: Dues, p1: Dues| #[trigger] dues_out(p0, Seq::empty(), p1, frames_view(fs)) ==> dues_out(p0, Seq::empty(), p1, Seq::empty()),
 {
-    assert forall|p0: Seq<u64>, p1: Seq<u64>| #[trigger] rets_out(p0, Seq::empty(), p1, frames_view(fs)) implies rets_out(p0, Seq::empty(), p1, Seq::empty()) by {
-        reveal(rets_out);
-        let v = frames_view(fs);
-        assert forall|s: u64| #[trigger] retire_due(p0, Seq::empty(), s) implies retire_due(p1, Seq::empty(), s) by {
-            assert(retire_due(p1, v, s));
-            if v.contains(SpecFrame::RetireConnectionId(s)) {
-                let i = choose|i: int| 0 <= i < v.len() && v[i] == SpecFrame::RetireConnectionId(s);
-                assert(!ack_eliciting(spec_frame_type(v[i])));
-            }
-        }
-    }
+    super::dues::lemma_dues_quiet(frames_view(fs));
     assert(no_new_id(frames_view(fs))) by {
         assert forall|i: int| 0 <= i < fs.len() implies !(#[trigger] frames_view(fs)[i] is NewConnectionId) by {
             assert(!ack_eliciting(spec_frame_type(frames_view(fs)[i])));
@@ -508,7 +498,7 @@ impl Connection {
             final(self).pend == old(self).pend,
             old(self).hs_done is Pending && final(self).hs_done is Sent ==> final(fs)@.len() > old(fs)@.len(),
             ids_out(old(self).local_cids.sent_spec(), frames_view(old(fs)@), final(self).local_cids.sent_spec(), frames_view(final(fs)@)),
-            rets_out(old(self).peer_cids.retire_pending_spec(), frames_view(old(fs)@), final(self).peer_cids.retire_pending_spec(), frames_view(final(fs)@)),
+            dues_out(old(self).dues(), frames_view(old(fs)@), final(self).dues(), frames_view(final(fs)@)),
             final(self).hs_done == old(self).hs_done || (old(self).hs_done is Pending && final(self).hs_done is Sent),
             old(self).hs_done is Pending && final(self).hs_done is Sent ==> frames_view(
                 final(fs)@,
@@ -558,9 +548,9 @@ impl Connection {
         let ghost n2 = fs@.len();
         self.retire_cid_frames(left, fs, Ghost(base), Ghost(room), Tracked(bud));
         proof {
-            assert(rets_out(s0.peer_cids.retire_pending_spec(), v0, self.peer_cids.retire_pending_spec(), frames_view(fs@))) by {
-                lemma_rets_more(s0.peer_cids.retire_pending_spec(), v0, s2.peer_cids.retire_pending_spec(), v2);
-                lemma_rets_trans(s0.peer_cids.retire_pending_spec(), v0, s2.peer_cids.retire_pending_spec(), v2, self.peer_cids.retire_pending_spec(), frames_view(fs@));
+            assert(dues_out(s0.dues(), v0, self.dues(), frames_view(fs@))) by {
+                lemma_dues_more(s0.dues(), v0, s2.dues(), v2);
+                lemma_dues_trans(s0.dues(), v0, s2.dues(), v2, self.dues(), frames_view(fs@));
             }
             assert(n0 < crate::sent::MAX_REC_FRAMES && *old(left) >= crate::streams::POLL_MIN && fs@.len() == n0 ==> crate::cid::cids_clear(
                 self.local_cids, self.peer_cids)) by {
@@ -851,7 +841,7 @@ impl Connection {
             ).peer_cids.retires_owed() + old(fs)@.len(),
             final(self).local_cids == old(self).local_cids,
             ids_of(frames_view(final(fs)@)) == ids_of(frames_view(old(fs)@)),
-            rets_out(old(self).peer_cids.retire_pending_spec(), frames_view(old(fs)@), final(self).peer_cids.retire_pending_spec(), frames_view(final(fs)@)),
+            dues_out(old(self).dues(), frames_view(old(fs)@), final(self).dues(), frames_view(final(fs)@)),
             // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
             // One fits a slot and `POLL_MIN` bytes of room.
@@ -869,7 +859,7 @@ impl Connection {
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.peer_cids.retires_owed() + fs@.len();
         proof { self.peer_cids.lemma_wf(); }
-        proof { lemma_rets_more(s0.peer_cids.retire_pending_spec(), sf0, s0.peer_cids.retire_pending_spec(), sf0); }
+        proof { lemma_dues_more(s0.dues(), sf0, s0.dues(), sf0); }
         proof { reveal(cid_frames_on); }
         loop
             invariant_except_break
@@ -890,7 +880,7 @@ impl Connection {
                 self.peer_cids.retires_owed() + fs@.len() == total,
                 self.local_cids == s0.local_cids,
                 ids_of(frames_view(fs@)) == ids_of(sf0),
-                rets_out(s0.peer_cids.retire_pending_spec(), sf0, self.peer_cids.retire_pending_spec(), frames_view(fs@)),
+                dues_out(s0.dues(), sf0, self.dues(), frames_view(fs@)),
                 fs@.len() >= old(fs)@.len(),
                 fs@.len() == old(fs)@.len() ==> *left == *old(left),
                 total - old(fs)@.len() < (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1),
@@ -920,13 +910,13 @@ impl Connection {
                 break;
             }
             proof { lemma_cid_frame_on(sf0, sf1, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids); }
-            let ghost p1 = self.peer_cids.retire_pending_spec();
+            let ghost p1 = self.dues();
             self.peer_cids.commit_retire();
             proof {
                 assert(frames_view(fs@) =~= sf1.push(g));
-                let p2 = self.peer_cids.retire_pending_spec();
-                lemma_rets_push(p1, sf1, p2, g);
-                lemma_rets_trans(s0.peer_cids.retire_pending_spec(), sf0, p1, sf1, p2, sf1.push(g));
+                let p2 = self.dues();
+                lemma_dues_push(p1, sf1, p2, g);
+                lemma_dues_trans(s0.dues(), sf0, p1, sf1, p2, sf1.push(g));
                 assert(sf1.push(g).drop_last() =~= sf1);
             }
         }
@@ -1458,7 +1448,7 @@ impl Connection {
         &&& in_tail(c.polled@, frames_view(f1), f0.len() as int)
         &&& (!(k is OneRtt) ==> c.polled == o.polled)
         &&& ids_out(o.local_cids.sent_spec(), frames_view(f0), c.local_cids.sent_spec(), frames_view(f1))
-        &&& rets_out(o.peer_cids.retire_pending_spec(), frames_view(f0), c.peer_cids.retire_pending_spec(), frames_view(f1))
+        &&& dues_out(o.dues(), frames_view(f0), c.dues(), frames_view(f1))
         &&& (!(k is OneRtt) ==> c.local_cids.sent_spec() == o.local_cids.sent_spec())
         &&& pend_kept_but(o.pend@, c.pend@, k)
         &&& tracks(frames_view(f0), frames_view(f1), pend_of(o.pend@, k), pend_of(c.pend@, k))
@@ -1505,7 +1495,7 @@ impl Connection {
         } else {
             proof {
                 lemma_ids_out_same(self.local_cids.sent_spec(), f0);
-                lemma_rets_more(self.peer_cids.retire_pending_spec(), f0, self.peer_cids.retire_pending_spec(), f0);
+                lemma_dues_more(self.dues(), f0, self.dues(), f0);
             }
         }
         let ghost mid = fs@;
@@ -1563,18 +1553,17 @@ impl Connection {
             tracks(mid, f1, c1.pend@.o, c.pend@.o),
             ids_out(o.local_cids.sent_spec(), f0, c1.local_cids.sent_spec(), mid),
             c.local_cids == c1.local_cids,
-            rets_out(o.peer_cids.retire_pending_spec(), f0, c1.peer_cids.retire_pending_spec(), mid),
+            dues_out(o.dues(), f0, c1.dues(), mid),
             c.peer_cids == c1.peer_cids,
             ids_of(f1) == ids_of(mid),
         ensures
             in_tail(c.polled@, f1, base),
             tracks(f0, f1, o.pend@.o, c.pend@.o),
             ids_out(o.local_cids.sent_spec(), f0, c.local_cids.sent_spec(), f1),
-            rets_out(o.peer_cids.retire_pending_spec(), f0, c.peer_cids.retire_pending_spec(), f1),
+            dues_out(o.dues(), f0, c.dues(), f1),
     {
-        let r = c.peer_cids.retire_pending_spec();
-        lemma_rets_more(r, mid, r, f1);
-        lemma_rets_trans(o.peer_cids.retire_pending_spec(), f0, r, mid, r, f1);
+        lemma_dues_more(c1.dues(), mid, c.dues(), f1);
+        lemma_dues_trans(o.dues(), f0, c1.dues(), mid, c.dues(), f1);
         assert(o.polled@ =~= Seq::<SpecFrame>::empty());
         lemma_in_tail(c1.polled@, mid, f1, base);
         lemma_tracks_trans(f0, mid, f1, o.pend@.o, o.pend@.o, c.pend@.o);
@@ -1616,7 +1605,7 @@ impl Connection {
             let b = frames_view(fs@);
             lemma_ids_out_same(self.local_cids.sent_spec(), f0);
             assert(ids_out(old(self).local_cids.sent_spec(), f0, self.local_cids.sent_spec(), b)) by { reveal(ids_out); }
-            lemma_rets_more(old(self).peer_cids.retire_pending_spec(), f0, self.peer_cids.retire_pending_spec(), b);
+            lemma_dues_more(old(self).dues(), f0, self.dues(), b);
             assert forall|i: int| 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
                 assert(frame_permitted(spec_frame_type(b[i]), k));
             }
@@ -1659,7 +1648,7 @@ impl Connection {
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             frames_retire(frames_view(old(fs)@), old(self).peer_cids) ==> frames_retire(frames_view(final(fs)@), old(self).peer_cids),
             ids_out(old(self).local_cids.sent_spec(), frames_view(old(fs)@), final(self).local_cids.sent_spec(), frames_view(final(fs)@)),
-            rets_out(old(self).peer_cids.retire_pending_spec(), frames_view(old(fs)@), final(self).peer_cids.retire_pending_spec(), frames_view(final(fs)@)),
+            dues_out(old(self).dues(), frames_view(old(fs)@), final(self).dues(), frames_view(final(fs)@)),
             !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
@@ -1799,7 +1788,7 @@ impl Connection {
                 Some((p, _, _)) => ids_of(p@.frames),
                 None => Seq::empty(),
             },
-            final(self).phase_spec() is Open ==> rets_out(old(self).peer_cids.retire_pending_spec(), Seq::empty(), final(self).peer_cids.retire_pending_spec(), match r {
+            final(self).phase_spec() is Open ==> dues_out(old(self).dues(), Seq::empty(), final(self).dues(), match r {
                 Some((p, _, _)) => p@.frames,
                 None => Seq::empty(),
             }),

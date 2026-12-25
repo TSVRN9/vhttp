@@ -776,7 +776,7 @@ pub proof fn lemma_told_unsent(o: LdRun, n: LdRun, done: HsDone)
     lemma_told_sent(o, n, Seq::empty(), 0, 0, done, done);
 }
 
-pub(super) proof fn lemma_descs_has(fs: Seq<SpecFrame>, z: int)
+pub proof fn lemma_descs_has(fs: Seq<SpecFrame>, z: int)
     requires
         0 <= z < fs.len(),
         desc_spec(fs[z]) is Some,

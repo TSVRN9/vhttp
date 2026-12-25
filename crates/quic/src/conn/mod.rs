@@ -110,6 +110,10 @@ pub use took::*;
 pub use crypto_out::{crypto_carried, crypto_step};
 #[cfg(verus_keep_ghost)]
 use half_rtt::{hd_ok, lone_early};
+#[cfg(verus_keep_ghost)]
+mod dues;
+#[cfg(verus_keep_ghost)]
+pub use dues::*;
 mod tx_spec;
 pub use tx_spec::*;
 mod tx_collect;

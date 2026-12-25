@@ -881,6 +881,7 @@ impl Connection {
         &&& c.recv_h == o.recv_h
         &&& c.recv_1 == o.recv_1
         &&& c.peer_cids == o.peer_cids
+        &&& c.dues() == o.dues()
         &&& c.tx_timers(o, now)
         &&& Connection::streams_tx_in(o, c)
     }
@@ -980,6 +981,7 @@ impl Connection {
             old(bud).n() >= 3 * c_tx_com(),
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            final(self).dues() == old(self).dues(),
             sized() ==> final(bud).asked() <= old(bud).asked() + 3 * m_record(),
             final(self).wf(),
             final(self).settled(),

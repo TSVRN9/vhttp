@@ -110,51 +110,6 @@ pub proof fn lemma_marks_reported(r: Option<(bool, SpecRecord)>, st: Option<Stre
     }
 }
 
-/// What the packets `ps` do to them.
-pub proof fn lemma_marks_sent(st: Option<Streams>, l: LocalCids, p: PeerCids, ps: Seq<SpecOutPacket>, st2: Option<Streams>, l2: LocalCids, p2: PeerCids)
-    requires
-        peer_ids_same(p, p2),
-        rets_out(p.retire_pending_spec(), Seq::empty(), p2.retire_pending_spec(), sent_frames(ps)),
-    ensures
-        forall|q: Claim| #[trigger] marks_out(st2, l2, p2)(q) ==> marks_out(st, l, p)(q) || app(q) && packs(ps, q),
-        forall|q: Claim| #[trigger] marks_got(st2, l2, p2)(q) ==> marks_got(st, l, p)(q),
-{
-    reveal(rets_out);
-    assert forall|q: Claim| #[trigger] marks_out(st2, l2, p2)(q) implies marks_out(st, l, p)(q) || app(q) && packs(ps, q) by {
-        let s = q->Is_0->RetireConnectionId_0;
-        assert(retire_out(p2, s));
-        if p.retire_pending_spec().contains(s) {
-            assert(retire_due(p.retire_pending_spec(), Seq::empty(), s));
-            assert(retire_due(p2.retire_pending_spec(), sent_frames(ps), s));
-            lemma_sent_packs(ps, SpecFrame::RetireConnectionId(s), q->Is_0);
-        }
-    }
-}
-
-/// A frame of descriptor `g` among those of the packets.
-pub proof fn lemma_sent_packs(ps: Seq<SpecOutPacket>, f: SpecFrame, g: RecFrame)
-    requires
-        sent_frames(ps).contains(f),
-        desc_spec(f) == Some(g),
-    ensures
-        packs(ps, Claim::Is(g)),
-    decreases ps.len(),
-{
-    let (a, b) = (sent_frames(ps.drop_last()), sent_frames(ps));
-    let i = choose|i: int| 0 <= i < b.len() && b[i] == f;
-    if i < a.len() {
-        assert(a[i] == f);
-        lemma_sent_packs(ps.drop_last(), f, g);
-        let j = choose|j: int| 0 <= j < ps.drop_last().len() && bears(descs((#[trigger] ps.drop_last()[j]).frames), Claim::Is(g));
-        assert(ps[j] == ps.drop_last()[j]);
-    } else {
-        let fs = ps[ps.len() - 1].frames;
-        assert(fs[i - a.len()] == f);
-        lemma_descs_has(fs, i - a.len());
-        assert(bears(descs(ps[ps.len() - 1].frames), Claim::Is(g)));
-    }
-}
-
 proof fn lemma_rec_retires(fs: Seq<RecFrame>, s: u64)
     ensures
         rec_retires(fs, s) == bears(fs, Claim::Is(RecFrame::RetireConnectionId(s))),

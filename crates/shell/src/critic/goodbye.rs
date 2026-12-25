@@ -109,7 +109,42 @@ pub proof fn lemma_kept_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     lemma_no_backoff(h, cfg, l, a);
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_period_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
+    requires
+        1 <= a.len() <= 2,
+        a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+        a.len() == 2 ==> a[1] is Tls,
+        p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
+        tls(h, cfg, l, a).1.len() == 0,
+        rtt(h, cfg, l, a, ev_peer(h[3])) == rtt_init(),
+    ensures
+        longest_ptos(h, cfg, l, a, a.len()) == first_closing(),
+{
+    hide(rtt);
+    hide(tls);
+    lemma_first_period();
+    assert(peer_params(tls(h, cfg, l, a).1) is None);
+    assert(their_mad(tls(h, cfg, l, a).1) == 25_000);
+    assert(longest_ptos(h, cfg, l, a, 0) == 0);
+    assert(longest_ptos(h, cfg, l, a, 1) == first_closing());
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_period_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        tls(h, cfg, l, a).1.len() == 0,
+        rtt(h, cfg, l, a, current_path(h, cfg, l, a)) == rtt_init(),
+    ensures
+        three_ptos(h, cfg, l, a) == first_closing(),
+{
+    lemma_first_period();
+    assert(peer_params(tls(h, cfg, l, a).1) is None);
+    assert(their_mad(tls(h, cfg, l, a).1) == 25_000);
+}
+
 /// The closing period runs from the first act: every act of the turn has its time.
+#[verifier::spinoff_prover]
 proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, long: bool)
     requires
         1 <= a.len() <= 2,
@@ -121,14 +156,15 @@ proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spec
     ensures
         time_of(h, a) + kept_for(h, cfg, l, a, long) == read + first_closing(),
 {
+    hide(rtt);
+    hide(tls);
+    hide(current_path);
+    hide(longest_ptos);
+    hide(three_ptos);
     lemma_unmeasured(h, cfg, l, a, current_path(h, cfg, l, a), p, ch);
     lemma_unmeasured(h, cfg, l, a, ev_peer(h[3]), p, ch);
-    lemma_first_period();
-    assert(peer_params(tls(h, cfg, l, a).1) is None);
-    assert(their_mad(tls(h, cfg, l, a).1) == 25_000);
-    assert(longest_ptos(h, cfg, l, a, 0) == 0);
-    assert(longest_ptos(h, cfg, l, a, 1) == first_closing());
-    assert(longest_ptos(h, cfg, l, a, a.len()) == first_closing());
+    lemma_period_long(h, cfg, l, a, p, ch);
+    lemma_period_short(h, cfg, l, a);
     lemma_kept_long(h, cfg, l, a);
     if a.len() == 2 {
         assert(a.drop_last().last() == a[0]);
@@ -364,19 +400,31 @@ proof fn lemma_parted_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_gone_at_end(h, l.acts.take(4));
 }
 
-proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+#[verifier::spinoff_prover]
+proof fn lemma_last_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         h.len() == 6 && h[5] is Clock,
-        l.acts.len() == 5 && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] == (Act::Gone { at: 6 }),
+        l.acts.len() == 5 && l.acts[2] is Sent && l.acts[3] == (Act::Tick { at: 5 }),
         ending(h, cfg, l, l.acts.take(3)),
+    ensures
+        act_fine(h, cfg, l, l.acts.take(3), l.acts[3]),
+{
+    hide(ending);
+    reveal(act_fine);
+    assert(l.acts.take(3).last() == l.acts[2]);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_last_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        h.len() == 6,
+        l.acts.len() == 5 && l.acts[3] == (Act::Tick { at: 5 }) && l.acts[4] == (Act::Gone { at: 6 }),
         gone_ok(h, cfg, l, l.acts.take(4)),
         gone_in(h, l.acts.take(4), 6),
     ensures
-        act_fine(h, cfg, l, l.acts.take(3), l.acts[3]),
         act_fine(h, cfg, l, l.acts.take(4), l.acts[4]),
 {
     reveal(act_fine);
-    assert(l.acts.take(3).last() == l.acts[2]);
     assert(l.acts.take(4).last() == l.acts[3]);
 }
 
@@ -395,7 +443,8 @@ proof fn lemma_parted_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c
     lemma_alert_act_2(h, cfg, l, p, ch, read, pool, from, d, w, n);
     lemma_dropped(h, cfg, l, p, ch, read, later, pool, from, d, w);
     lemma_parted_gone(h, cfg, l, p, ch, read, later, pool, from, d, w);
-    lemma_last_acts(h, cfg, l);
+    lemma_last_tick(h, cfg, l);
+    lemma_last_gone(h, cfg, l);
     reveal(acts_fine);
     assert forall|i: int| 0 <= i < l.acts.len() implies act_fine(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
         assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
