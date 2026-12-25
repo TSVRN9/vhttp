@@ -12,6 +12,18 @@ use crate::api_spec::qs_view::*;
 use crate::why_known::*;
 use h3::message::SpecResponse;
 use quic::api::conn::{conn_inv, conn_step_crypto_drop};
+use crate::api_spec::qs_acts::*;
+use crate::api_spec::qs_ate::*;
+use crate::api_spec::qs_link::lemma_ran_done;
+use crate::api_spec::qs_taken::*;
+use crate::api_spec::qs_tls::*;
+use crate::api_spec::qs_undone::*;
+use crate::api_spec::tls_broke::*;
+use quic::api_spec::conn_rx::conn_rx_run;
+use quic::h3s_rxall::h3s_read;
+use quic::reassembly::{lemma_contiguous_le, rfc_contiguous, rfc_received};
+use quic::streams::{chunks_in, fin_in, rst_in};
+use tls::flight::Level;
 use quic::api_spec::conn_step::*;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::unfold::*;
@@ -220,6 +232,96 @@ pub proof fn lemma_pumped_step(old: SpecQuicServer, new: SpecQuicServer)
         lemma_pumped_transmit(old, now, new, p, o);
     } else {
         lemma_pumped_app(old, new);
+    }
+}
+
+/// HTTP/3 read of stream `x` every byte that came in order, and its end once a FIN is there: said of a stream not reset by the client,
+/// and not read to its end.
+pub open spec fn read_all(v: SpecQuicServer, x: u64) -> bool {
+    let fs = got_frames(v.log, 0);
+    !rst_in(fs, x) && !h3s_read(v.h3s, x).1 ==> rfc_contiguous(rfc_received(chunks_in(fs, x))) <= h3s_read(v.h3s, x).0 && !fin_in(
+        fs,
+        x,
+        h3s_read(v.h3s, x).0,
+    )
+}
+
+/// An open connection with no work left has used all it received: TLS every CRYPTO byte, HTTP/3 every byte and end of a stream.
+pub open spec fn all_used(v: SpecQuicServer) -> bool {
+    v.h3s.conn.v_phase_spec() is Open && !v.v_has_backlog_spec() ==> {
+        &&& forall|l: Level| #[trigger] ate(v.log, l)
+        &&& forall|x: u64| #[trigger] read_all(v, x)
+    }
+}
+
+/// HTTP/3 has not started: the handshake is not complete, so no packet carried a stream's bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_read_none(v: SpecQuicServer, x: u64)
+    requires
+        qs_inv(v),
+        conn_inv(v.h3s.conn),
+        pumped(v.h3s),
+        unbroken(v),
+        ran_ok(v.log, v.tls),
+        v.h3s.conn.v_phase_spec() is Open,
+        !v.h3s.started,
+    ensures
+        read_all(v, x),
+{
+    hide(tls_fold);
+    let c = v.h3s.conn;
+    let fs = got_frames(v.log, 0);
+    let (cfg, tp) = (v.tls.cfg, v.tls.tp);
+    lemma_unfold_v_streams_known_spec(c);
+    assert(!c.v_live(PacketKind::OneRtt));
+    lemma_ran_done(v);
+    assert(!done_at(cfg, tp, v.log));
+    assert(acts_ok(cfg, tp, v.log)) by {
+        reveal(qs_kp_inv);
+    }
+    assert(tls_fold(cfg, tp, v.log).2 is None) by {
+        reveal(clean);
+        reveal(tls_broke);
+        if let Some(e) = tls_fold(cfg, tp, v.log).2 {
+            assert(tls_broke(cfg, tp, v.log, c.v_client_scid_spec(), v_report_code(e)));
+        }
+    }
+    lemma_undone_frames(cfg, tp, v.log, v.log.len() as int);
+    assert(v.log.take(v.log.len() as int) =~= v.log);
+    lemma_no_chunks(fs, x);
+    let m = rfc_received(chunks_in(fs, x));
+    assert(!m.contains_key(0));
+    lemma_contiguous_le(m, 0);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_all_used(v: SpecQuicServer)
+    requires
+        qs_inv(v),
+        conn_inv(v.h3s.conn),
+        pumped(v.h3s),
+        unbroken(v),
+        ran_ok(v.log, v.tls),
+        streams_took_log(v.h3s.conn, v.log),
+    ensures
+        all_used(v),
+{
+    if v.h3s.conn.v_phase_spec() is Open && !v.v_has_backlog_spec() {
+        assert forall|l: Level| #[trigger] ate(v.log, l) by {
+            reveal(all_ate);
+        }
+        let fs = got_frames(v.log, 0);
+        let c0 = choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, v.h3s.conn, fs);
+        assert(c0.streams.streams is None && conn_rx_run(c0, v.h3s.conn, fs)) by {
+            reveal(streams_took_log);
+        }
+        assert forall|x: u64| #[trigger] read_all(v, x) by {
+            if !v.h3s.started {
+                lemma_read_none(v, x);
+            } else if !rst_in(fs, x) && !h3s_read(v.h3s, x).1 {
+                quic::h3s_rest::lemma_all_read(c0, v.h3s, fs, x);
+            }
+        }
     }
 }
 

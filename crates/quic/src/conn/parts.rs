@@ -58,6 +58,8 @@ pub(crate) open spec fn wf_parts(
     &&& peer_tp matches Some(t) ==> peer_tp_wf(t@)
     &&& complete ==> (peer_tp is Some && streams is Some) || !(lc.phase_spec() is Open)
     &&& complete ==> !live_i && !live_h
+    // RFC 9001 §4.9.2: while it is open only the handshake's completion discards the Handshake space.
+    &&& lc.phase_spec() is Open && !live_h ==> complete
     &&& chal_used <= 4
     &&& paths.has(hs_path)
     &&& cids_only(cid_updates)

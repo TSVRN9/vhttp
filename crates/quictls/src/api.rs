@@ -96,6 +96,8 @@ pub open spec fn qs_inv(v: SpecQuicServer) -> bool {
     &&& qs_kp_inv(v)
     &&& qs_complete_ok(v)
     &&& qs_keys_discarded(v)
+    // What arrived for TLS and can be handed to it was (`v_crypto_pending_spec` says whether some is left).
+    &&& crate::api_spec::qs_ate::all_ate(v)
 }
 
 /// `poll_cid_updates() -> out`: today's ensures; the connection's step through `H3ServerApi`; only the glue and the
@@ -774,9 +776,13 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         // whatever else a view around `c` holds
         forall|v: SpecQuicServer|
             v.h3s.conn == c && v.keys == r.keys && v.kp == r.kp && v.log == r.log ==> #[trigger] crate::api_spec::qs_keyed::keyed(v),
+        forall|v: SpecQuicServer| v.log == sat_log() ==> #[trigger] crate::api_spec::qs_ate::all_ate(v),
 {
     sat_h3s_fresh(c);
     let r = qs_around(h3s_around(c), t);
+    assert forall|v: SpecQuicServer| v.log == sat_log() implies #[trigger] crate::api_spec::qs_ate::all_ate(v) by {
+        crate::api_spec::qs_ate::lemma_ate_born(v, Seq::empty());
+    }
     lemma_sat_held(r.keys, r.tls.cfg, r.tls.tp);
     lemma_sat_unfinished(r);
     crate::api_spec::qs_acts::lemma_acts_born(r.tls.cfg, r.tls.tp, Seq::empty());
@@ -1085,6 +1091,10 @@ proof fn sat_qs_inv_after(c: SpecConn, t: SpecTls, f: nat, stash: Option<(Seq<u8
         qs_inv(SpecQuicServer { failed_lh: f, stash, init_rx, ..qs_around(h3s_around(c), t) }),
 {
     let v = sat_qs_inv(c, t);
+    crate::api_spec::qs_ate::lemma_ate_born(
+        SpecQuicServer { failed_lh: f, stash, init_rx, ..qs_around(h3s_around(c), t) },
+        Seq::empty(),
+    );
 }
 
 /// `sat_qs_receive`'s composition: the pipeline's step, and nothing after it (split from it for the rlimit).
@@ -1345,6 +1355,7 @@ proof fn lemma_inv_by_conn(v: SpecQuicServer, w: SpecQuicServer)
     ensures
         qs_inv(w),
 {
+    reveal(crate::api_spec::qs_ate::all_ate);
     reveal(crate::api_spec::qs_keyed::keyed);
 }
 
