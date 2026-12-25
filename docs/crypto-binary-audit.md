@@ -906,6 +906,7 @@ F crypto::sha256::sha256_cat insns=245 jcc=9
   - `X byteq ... byteq::wipe::wipe_prefix`: the counter in the name of its panic's anonymous constant alone (65 to 67); every instruction equal.
 
   Not updated here: on this machine the base commit too gives another digest than the tracked one for `hkdf_expand_work`, `rsasp1` and `rsa_pss_sha256_sign` and for two imported anonymous constants (`.177`, `.6`), the same as this commit gives. Their cause was not established beyond that no source of theirs changed; they stay as tracked, and so does the `objdump` line, for the machine that recorded them to confirm.
+- **2026-12-25, main candidate with cl-memturn (byteq gained constants), rustc 1.98.1, GNU objdump 2.47.20260726.** No source of `wipe.rs` changed. One digest line moved: `X byteq ... byteq::wipe::wipe_prefix`, by the counter in the name of its panic's anonymous constant alone (67 to 79): the new normalised text with 67 put back hashes to the previously tracked digest. No instruction changed, so no further read is due. **Clean.**
 
 ```
 F crypto::ecdsa::attempt insns=410 jcc=3
