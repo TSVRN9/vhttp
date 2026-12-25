@@ -1410,6 +1410,36 @@ impl SendStream {
         }
     }
 
+    pub proof fn lemma_none_flying(&self)
+        requires
+            self.ranges_held() == 0,
+        ensures
+            self.flight_spec() == Set::<(u64, u64)>::empty(),
+    {
+        assert(self.flight@ =~= Seq::empty());
+        self.flight@.to_set_ensures();
+        assert(self.flight_spec() =~= Set::empty());
+    }
+
+    /// A piece in flight has bytes, all sent.
+    pub proof fn lemma_flight_low(&self, q: (u64, u64))
+        requires
+            self.wf(),
+            self.flight_spec().contains(q),
+        ensures
+            q.0 < q.1 <= self.sent_end_spec(),
+    {
+        reveal(parts);
+        self.flight@.to_set_ensures();
+        if self.ranges_held() == 0 {
+            self.lemma_none_flying();
+        } else if is_reset(self.state()) || self.state() is DataRecvd {
+            self.lemma_sets_idle();
+        }
+        let i = choose|i: int| 0 <= i < self.flight@.len() && self.flight@[i] == q;
+        assert(self.flight@[i].0 < self.flight@[i].1);
+    }
+
     /// A part not reset with no lost range: every byte sent is acknowledged or in a piece in flight.
     pub proof fn lemma_byte_at(&self, o: nat)
         requires

@@ -199,6 +199,9 @@ pub(crate) use helpers::covers;  // crate-visible: api_spec names it (S19), and 
 #[cfg(feature = "test-support")]
 mod test_support;
 
+#[cfg(verus_keep_ghost)]
+use crate::recovery::riding::rides;
+
 verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
@@ -1572,6 +1575,58 @@ impl Connection {
         }
         assert(c1.rs_pend() == c0.rs_pend());
         assert(c0.pieces_with(c0.pend@));
+    }
+
+    /// Nothing polled waits for its record: each piece in flight is in one (`conn_flown::flown`).
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_flown(&self)
+        requires
+            self.wf(),
+            self.settled(),
+        ensures
+            crate::api_spec::conn_flown::flown(self.view_spec()),
+    {
+        broadcast use vstd::multiset::group_multiset_axioms;
+        reveal(crate::api_spec::conn_flown::flown);
+        reveal(parts::wf_pn);
+        reveal(parts::wf_pieces);
+        reveal(pieces_ok);
+        reveal(rec_pieces);
+        reveal(rs_pend_of);
+        assert(self.wf_pn());
+        assert(self.pieces_with(self.pend@));
+        let x = self.rs_pend();
+        let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+        lemma_padd(x, pend_empty(), i, Multiset::empty());
+        assert(padd(pend_empty(), x) == x) by {
+            reveal(padd);
+            assert(msum(Multiset::empty(), x.i) =~= x.i);
+            assert(msum(Multiset::empty(), x.h) =~= x.h);
+            assert(msum(Multiset::empty(), x.o) =~= x.o);
+        }
+        let v = self.view_spec();
+        if let Some(s) = self.streams {
+            assert forall|id: u64, p: (u64, u64)| !s.send_reset(id) && #[trigger] s.tx_flight(id).contains(p) && p.0 < p.1 implies rides(
+                v.ld.now_state(), 2, (Some(id), p)) by {
+                assert(s.tx_view()(id) == (s.send_reset(id), s.tx_flight(id)));
+                assert(rec_pieces(Seq::<SentPacket>::empty()).add(x.o).count((Some(id), p)) == 1);
+            assert(rec_pieces(Seq::<SentPacket>::empty()).count((Some(id), p)) == 0);
+            assert(self.rs.pieces(o).count((Some(id), p)) == 1);
+                self.rs.lemma_rides(o, (Some(id), p));
+            }
+        }
+        assert forall|p: (u64, u64)| #[trigger] self.ctx_i.flight_spec().contains(p) && p.0 < p.1 implies rides(v.ld.now_state(), 0, (None, p)) by {
+            assert(rec_pieces(Seq::<SentPacket>::empty()).add(x.i).count((None, p)) == 1);
+            assert(rec_pieces(Seq::<SentPacket>::empty()).count((None, p)) == 0);
+            assert(self.rs.pieces(i).count((None, p)) == 1);
+            self.rs.lemma_rides(i, (None, p));
+        }
+        assert forall|p: (u64, u64)| #[trigger] self.ctx_h.flight_spec().contains(p) && p.0 < p.1 implies rides(v.ld.now_state(), 1, (None, p)) by {
+            assert(rec_pieces(Seq::<SentPacket>::empty()).add(x.h).count((None, p)) == 1);
+            assert(rec_pieces(Seq::<SentPacket>::empty()).count((None, p)) == 0);
+            assert(self.rs.pieces(h).count((None, p)) == 1);
+            self.rs.lemma_rides(h, (None, p));
+        }
     }
 
     /// QC6CUT6-R7: `rs` reset validated path `q`'s slot (RFC 9000 §9.4, `rec_step_validated`) and nothing else: `wf`

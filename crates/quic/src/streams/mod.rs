@@ -3008,6 +3008,29 @@ impl Streams {
         self.ends@
     }
 
+    /// Before the client gives any credit nothing is in flight.
+    pub proof fn lemma_grounded(&self)
+        requires
+            self.wf(),
+            self.grants_spec().data == 0,
+            self.grants_spec().fs.len() == 0,
+        ensures
+            crate::api_spec::conn_flown::grounded(*self),
+    {
+        self.lemma_send_limits();
+        reveal(crate::api_spec::conn_flown::grounded);
+        assert forall|id: u64, q: (u64, u64)| #[trigger] self.tx_flight(id).contains(q) implies q.0 >= q.1 by {
+            let p = self.tx_part(id)->0;
+            crate::api_spec::grants::lemma_ends_remove(self.ends_spec(), id);
+            assert(p.wf()) by {
+                reveal(wf_entries);
+                let k = choose|k: int| 0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == id && self.entries@[k].send == Some(p);
+                assert(entry_ok(self.entries@[k], self.rx_bidi, self.rx_uni));
+            }
+            p.lemma_flight_low(q);
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
     //# Senders MUST NOT send data in excess of either limit.
     /// Every limit on what we send is the largest value the peer gave (api_spec/grants.rs), and we are within it: each

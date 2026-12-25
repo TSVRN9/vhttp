@@ -55,6 +55,7 @@ pub mod ld_told;
 pub mod ld_held;
 pub mod ld_set;
 pub mod conn_held;
+pub mod conn_flown;
 pub mod conn_marks;
 pub mod marks_run;
 #[cfg(verus_keep_ghost)]

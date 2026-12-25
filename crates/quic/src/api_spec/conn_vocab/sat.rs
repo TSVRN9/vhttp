@@ -775,6 +775,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         conn_sat(z, zc, tp, tp_peer),
 {
     assert(conn_inv(z) && conn_inv(zc)) by {
+        crate::api_spec::conn_flown::lemma_flown_none(z);
+        crate::api_spec::conn_flown::lemma_flown_none(zc);
         crate::conn::lemma_cids_inv_polled(zc);
         crate::conn::lemma_cids_inv_polled(z);
         lemma_sat_quiet(z);
@@ -897,6 +899,8 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& server_tp_wf(w.tp@)
     &&& local_tp_ok(w.tp@)
     &&& peer_tp_wf(w.tp_peer@)
+    // The client gives no credit: nothing is sent on a stream.
+    &&& w.tp_peer@.initial_max_data == 0
     &&& w.tp.max_idle_timeout == 0
     &&& w.tp_peer.max_idle_timeout == 0
     &&& w.tp_peer.max_ack_delay == 25
@@ -1187,15 +1191,18 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
         judges_kept(p.s4, p.s5),
         judges_kept(p.s5, p.s6),
         sat_untold(p),
-        grants_from(p.s0.grants_spec(), w.tp_peer@),
-        grants_from(p.s1.grants_spec(), w.tp_peer@),
-        grants_from(p.s2.grants_spec(), w.tp_peer@),
-        grants_from(p.se.grants_spec(), w.tp_peer@),
-        grants_from(p.s3.grants_spec(), w.tp_peer@),
-        grants_from(p.s4.grants_spec(), w.tp_peer@),
-        grants_from(p.s5.grants_spec(), w.tp_peer@),
-        grants_from(p.s6.grants_spec(), w.tp_peer@),
+        grants_from(p.s0.grants_spec(), w.tp_peer@) && p.s0.grants_spec().fs.len() == 0,
+        grants_from(p.s1.grants_spec(), w.tp_peer@) && p.s1.grants_spec().fs.len() == 0,
+        grants_from(p.s2.grants_spec(), w.tp_peer@) && p.s2.grants_spec().fs.len() == 0,
+        grants_from(p.se.grants_spec(), w.tp_peer@) && p.se.grants_spec().fs.len() == 0,
+        grants_from(p.s3.grants_spec(), w.tp_peer@) && p.s3.grants_spec().fs.len() == 0,
+        grants_from(p.s4.grants_spec(), w.tp_peer@) && p.s4.grants_spec().fs.len() == 0,
+        grants_from(p.s5.grants_spec(), w.tp_peer@) && p.s5.grants_spec().fs.len() == 0,
+        grants_from(p.s6.grants_spec(), w.tp_peer@) && p.s6.grants_spec().fs.len() == 0,
 {
+    assert(p.s0.grants_spec().fs.len() == 0) by {
+        reveal(crate::rfc_close::streams_tied);
+    }
     assert(grants_after(p.s0.grants_spec(), sat_frame()) == p.s0.grants_spec());
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0), None);
@@ -1363,7 +1370,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         local_tp_ok(tp@),
         z.streams.streams matches Some(s) ==> s.wf() && s.peer_limit(true) == tp.initial_max_streams_bidi
             && s.peer_limit(false) == tp.initial_max_streams_uni,
-        z.streams.streams matches Some(s) ==> (z.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@)),
+        z.streams.streams matches Some(s) ==> (z.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@) && s.grants_spec().fs.len() == 0),
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
         z.streams.events.len() <= EV_CAP,
         crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat,
@@ -1400,9 +1407,14 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         sat_unsent(z.lc.lc),
         !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
         z.lc.lc.phase_spec() is Open ==> crate::api_spec::conn_held::none_marked(z),
+        z.hs.peer_tp matches Some(q) ==> q@.initial_max_data == 0,
     ensures
         conn_inv(z),
 {
+    if let Some(s) = z.streams.streams {
+        s.lemma_grounded();
+    }
+    crate::api_spec::conn_flown::lemma_flown_none(z);
     lemma_sat_quiet(z);
     super::unfold::lemma_unfold_v_closes(z);
     lemma_sat_trs(z);
@@ -1776,7 +1788,7 @@ proof fn lemma_sat_zy_streams(w: SatOpen, p: SatOpenParts)
         w.zy.streams.streams matches Some(s) ==> {
             &&& s.wf()
             &&& s.peer_limit(true) == w.tp.initial_max_streams_bidi && s.peer_limit(false) == w.tp.initial_max_streams_uni
-            &&& (w.zy.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@))
+            &&& (w.zy.hs.peer_tp matches Some(q) && grants_from(s.grants_spec(), q@)) && s.grants_spec().fs.len() == 0
             &&& ev_match(s, event_views(w.zy.streams.events))
         },
         crate::streams::ev_bytes(w.zy.streams.events) <= crate::streams::EV_DATA_CAP as nat,

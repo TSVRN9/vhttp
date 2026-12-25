@@ -82,6 +82,7 @@ pub proof fn lemma_conn_inv(c: Connection)
         reveal(super::parts::wf_pn);
     }
     lemma_conn_ld_ok(c);
+    c.lemma_flown();
     lemma_bridge_burst_live();
     lemma_bridge_crypto_base_spec();
     lemma_bridge_crypto_contiguous_spec();
