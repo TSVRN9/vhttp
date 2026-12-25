@@ -97,9 +97,9 @@ proof fn lemma_once_same(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
 proof fn lemma_timely_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
-        timely(h, cfg, l, a),
+        closed_promptly(h, cfg, l, a),
     ensures
-        timely(h, cfg, m, b),
+        closed_promptly(h, cfg, m, b),
 {
     hide(must_close);
     let n = choose|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) && at_once(a, n);
@@ -179,7 +179,7 @@ proof fn lemma_milder_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
         lemma_open_wrong(h, cfg, l, m, a, b);
         if broken(h, cfg, l, a, app, c) {
             lemma_broken(h, cfg, l, m, a, b, app, c);
-        } else if timely(h, cfg, l, a) {
+        } else if closed_promptly(h, cfg, l, a) {
             lemma_timely_same(h, cfg, l, m, a, b);
         }
     }

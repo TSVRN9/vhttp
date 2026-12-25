@@ -633,7 +633,7 @@ pub proof fn lemma_close_misnamed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     requires
         k is OneRtt && must_close(h, cfg, l, a) && !closed_by_them(h, a),
         !broken(h, cfg, l, a, false, c),
-        !timely(h, cfg, l, a) && closed_by_us(h, a) is None,
+        !closed_promptly(h, cfg, l, a) && closed_by_us(h, a) is None,
     ensures
         !close_ok(h, cfg, l, a, k, false, c),
 {

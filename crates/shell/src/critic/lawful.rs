@@ -519,7 +519,7 @@ pub proof fn lemma_junk_before_reply_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         no_internal(rfc_request_stream(read_bytes(h, a, id), fin).0),
         !closed_by_them(h, a) && !broken(h, cfg, l, a, true, d),
         // it is no error found first in the same datagram (`critic/timely.rs`)
-        !timely(h, cfg, l, a) && closed_by_us(h, a) is None,
+        !closed_promptly(h, cfg, l, a) && closed_by_us(h, a) is None,
     ensures
         must_close(h, cfg, l, a),
         !reason_ok(h, cfg, l, a, true, d),
@@ -556,7 +556,7 @@ proof fn lemma_app_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u
 proof fn lemma_no_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: u64)
     requires
         must_close(h, cfg, l, a) && !closed_by_them(h, a) && !broken(h, cfg, l, a, true, d),
-        !timely(h, cfg, l, a) && closed_by_us(h, a) is None,
+        !closed_promptly(h, cfg, l, a) && closed_by_us(h, a) is None,
     ensures
         !reason_ok(h, cfg, l, a, true, d),
 {

@@ -57,6 +57,8 @@ pub mod feds;
 #[cfg(verus_keep_ghost)]
 pub mod recs;
 pub mod acked;
+#[cfg(verus_keep_ghost)]
+pub mod gen_why;
 pub mod worn;
 pub mod rans;
 #[cfg(verus_keep_ghost)]

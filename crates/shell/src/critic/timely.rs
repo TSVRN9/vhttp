@@ -37,7 +37,7 @@ proof fn lemma_timely_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: i
     requires
         0 <= n < a.len() && !must_close(h, cfg, l, a.take(n)) && at_once(a, n),
     ensures
-        timely(h, cfg, l, a),
+        closed_promptly(h, cfg, l, a),
 {
     hide(must_close);
 }
@@ -45,7 +45,7 @@ proof fn lemma_timely_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: i
 #[verifier::spinoff_prover]
 proof fn lemma_milder_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
     requires
-        timely(h, cfg, l, a),
+        closed_promptly(h, cfg, l, a),
         may_close(h, cfg, l, a, false, c) && closed_by_us(h, a) is None,
     ensures
         reason_ok(h, cfg, l, a, false, c),
@@ -71,7 +71,7 @@ proof fn lemma_late(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, t
         0 <= i < t < m < a.len(),
         a[i] is Refused && a[t] is Tick && takes_in(a[m]),
     ensures
-        !timely(h, cfg, l, a),
+        !closed_promptly(h, cfg, l, a),
         must_close(h, cfg, l, a),
 {
     assert forall|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) implies !at_once(a, n) by {

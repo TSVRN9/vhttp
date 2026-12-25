@@ -77,7 +77,7 @@ proof fn lemma_not_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int
     requires
         passed_over(h, cfg, l, a, k, i0, c),
     ensures
-        !closed_for(h, cfg, l, a, y, i, c),
+        !ended_for(h, cfg, l, a, y, i, c),
 {
     hide(frame_ends);
     hide(frame_why);
@@ -85,7 +85,7 @@ proof fn lemma_not_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int
     hide(frames_in);
     hide(frames_out);
     reveal(passed_over);
-    if closed_for(h, cfg, l, a, y, i, c) {
+    if ended_for(h, cfg, l, a, y, i, c) {
         assert(y == k);
         let (all, s) = (frames_in(h, a), frames_out(h, a.take(k)));
         assert(frame_why(cfg, l.tp, first_scid(a), a[k]->Opened_p.dcid, all.take(i), s, all[i], c));
@@ -101,12 +101,12 @@ proof fn lemma_not_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: i
     ensures
         !first_ended(h, cfg, l, a, false, c),
 {
-    hide(closed_for);
+    hide(ended_for);
     hide(act_ends);
     assert(act_ends(h, cfg, a, k)) by {
         reveal(passed_over);
     }
-    assert forall|y: int, i: int| !#[trigger] closed_for(h, cfg, l, a, y, i, c) by {
+    assert forall|y: int, i: int| !#[trigger] ended_for(h, cfg, l, a, y, i, c) by {
         lemma_not_for(h, cfg, l, a, k, i0, c, y, i);
     }
 }

@@ -72,6 +72,10 @@ pub proof fn lemma_close_then_update(v: SpecQuicServer, m: SpecQuicServer, now: 
         assert(with_kp(m, i) =~= i);
     } else {
         assert(with_kp(m, i) =~= SpecQuicServer { h3s: m.h3s, ..i });
+        // a phase just begun has sealed nothing
+        assert(gen_told(i, now)) by {
+            reveal(gen_told);
+        }
     }
 }
 

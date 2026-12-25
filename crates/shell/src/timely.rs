@@ -926,7 +926,7 @@ proof fn lemma_due_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         wrote_on(l, l),
         tp_known(h, cfg, l.tp),
     ensures
-        timely(h, cfg, l, a),
+        closed_promptly(h, cfg, l, a),
 {
     hide(must_close);
     reveal(due);
@@ -945,7 +945,7 @@ proof fn lemma_life_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         closes_timely(h, cfg, l),
 {
-    hide(timely);
+    hide(closed_promptly);
     assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_timely(h, cfg, l, l.acts.take(n), ps)) by {
         if l.acts[n] is Sent {
             assert(sent_due(h, cfg, l, n));

@@ -213,7 +213,7 @@ proof fn lemma_first_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v:
         assert forall|m: int| g.len() <= m < i implies !frame_ends(cfg, first_scid(a).len() == 0, all.take(m), s, #[trigger] all[m]) by {
             lemma_none_sooner(cfg, p, rx_of(l0), out, rx_of(l0) + add.drop_last(), all, s, i, m);
         }
-        assert(closed_for(h, cfg, l, a, n, i, c));
+        assert(ended_for(h, cfg, l, a, n, i, c));
     }
 }
 

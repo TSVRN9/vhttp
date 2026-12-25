@@ -58,9 +58,9 @@ proof fn lemma_ends_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
 proof fn lemma_closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int, i: int, c: u64)
     requires
         alike(l, m, a, b),
-        closed_for(h, cfg, l, a, n, i, c),
+        ended_for(h, cfg, l, a, n, i, c),
     ensures
-        exists|k: int| #[trigger] closed_for(h, cfg, m, b, k, i, c),
+        exists|k: int| #[trigger] ended_for(h, cfg, m, b, k, i, c),
 {
     hide(act_ends);
     let k = lemma_spot(h, a, b, n);
@@ -79,7 +79,7 @@ proof fn lemma_closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
             }
         }
     }
-    assert(closed_for(h, cfg, m, b, k, i, c));
+    assert(ended_for(h, cfg, m, b, k, i, c));
 }
 
 #[verifier::spinoff_prover]
@@ -98,7 +98,7 @@ proof fn lemma_first_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
             }
         }
     } else {
-        let (n, i) = choose|n: int, i: int| #[trigger] closed_for(h, cfg, l, a, n, i, c);
+        let (n, i) = choose|n: int, i: int| #[trigger] ended_for(h, cfg, l, a, n, i, c);
         lemma_closed_for(h, cfg, l, m, a, b, n, i, c);
     }
 }

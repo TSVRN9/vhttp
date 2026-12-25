@@ -276,7 +276,7 @@ pub open spec fn frame_why(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<
 
 /// Frame `i` of those received by the acts `a`, one of act `n`'s packet, the last to be opened, ended the connection with `c`, and no frame
 /// before it had to end it. The rest of the packet was not processed.
-pub open spec fn closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, i: int, c: u64) -> bool {
+pub open spec fn ended_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, i: int, c: u64) -> bool {
     let (g, all, s) = (frames_in(h, a.take(n)), frames_in(h, a), frames_out(h, a.take(n)));
     &&& 0 <= n < a.len() && a[n] is Opened && g.len() <= i < all.len()
     &&& frame_why(cfg, l.tp, first_scid(a), a[n]->Opened_p.dcid, all.take(i), s, all[i], c)
@@ -291,7 +291,7 @@ pub open spec fn closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
 /// that had to end the connection or for one before it, or no frame received had to.
 pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
     ||| forall|n: int| !#[trigger] act_ends(h, cfg, a, n)
-    ||| !app && exists|n: int, i: int| #[trigger] closed_for(h, cfg, l, a, n, i, c)
+    ||| !app && exists|n: int, i: int| #[trigger] ended_for(h, cfg, l, a, n, i, c)
 }
 
 /// One of the frames opened by act `n` must end the connection.
@@ -890,7 +890,7 @@ pub open spec fn at_once(a: Seq<Act>, n: int) -> bool {
 }
 
 /// Nothing received before the last datagram had to end the connection.
-pub open spec fn timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+pub open spec fn closed_promptly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     exists|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) && at_once(a, n)
 }
 
@@ -898,7 +898,7 @@ pub open spec fn timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
 /// Of what one datagram brings, no RFC says which error a server finds first, and it need not read on behind the one that it closes for:
 /// the violation may lie there. Once it sent a close, that is the one to repeat (RFC 9000 §10.2.1).
 pub open spec fn not_milder(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: bool, y: u64) -> bool {
-    must_close(h, cfg, l, a) && !closed_by_them(h, a) ==> broken(h, cfg, l, a, x, y) || timely(h, cfg, l, a) || closed_by_us(h, a) == Some((x, y))
+    must_close(h, cfg, l, a) && !closed_by_them(h, a) ==> broken(h, cfg, l, a, x, y) || closed_promptly(h, cfg, l, a) || closed_by_us(h, a) == Some((x, y))
 }
 
 /// D: a CONNECTION_CLOSE carries a reason an RFC gives, and the same one each time.
