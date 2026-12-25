@@ -131,10 +131,11 @@ pub fn version_negotiation(datagram: &[u8], Tracked(bud): Tracked<&mut Budget>) 
     ensures
         final(bud).n() == old(bud).n(),
         final(bud).asked() <= old(bud).asked() + datagram@.len() + 521,
+        datagram@.len() < MIN_INITIAL_DATAGRAM ==> final(bud).asked() <= old(bud).asked(),
         r.0.deep_view() == rfc_version_negotiation(datagram@),
         r.0 matches Some(v) ==> v@.len() <= 521,
         rfc_long_header(datagram@) matches Some(SpecHeader::UnsupportedVersion { .. }) ==> r.1@ <= 1552
-            && final(bud).asked() <= old(bud).asked() + crate::ask::m_vn(),
+            && final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_vn(),
         r.1@ <= c_header(datagram@.len()) + 1040,
 {
     if datagram.len() < MIN_INITIAL_DATAGRAM {

@@ -41,6 +41,8 @@ pub use recovery::*;
 pub use sent::*;
 #[allow(unused_imports)]
 use crate::io::{OPEN_LEN, RAND_POOL};
+#[cfg(verus_keep_ghost)]
+use crate::mem_ask::{m_turn, TURN_MEM};
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -763,11 +765,12 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 // =====================================================================================================================
 
 /// What the server measures of itself after a turn: the bytes each connection holds, the bytes held in all, and the
-/// steps each turn so far took (one entry per clock read).
+/// steps each turn so far took and the bytes it asked of the allocator (one entry per clock read each).
 pub struct Res {
     pub conns: Seq<nat>,
     pub mem: nat,
     pub steps: Seq<nat>,
+    pub asked: Seq<nat>,
 }
 
 /// The most bytes one connection holds, and the server in all.
@@ -808,6 +811,33 @@ pub open spec fn cost_ok(h: Seq<Ev>, r: Res) -> bool {
         sent_bytes(turn_of(h, i)),
         n_max(),
     )
+}
+
+/// The datagrams `h` sends.
+pub open spec fn dgrams_out(h: Seq<Ev>) -> nat
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        0
+    } else {
+        dgrams_out(h.drop_last()) + if h.last() is Sent {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// Every turn's requests to the allocator, in bytes, are bounded by the bytes it received and the datagrams it sent, and by
+/// `TURN_MEM`; so at any moment the server holds at most `MEM_TOTAL + TURN_MEM` (`crate::peak::theorem_peak_shipped`). Not a
+/// conjunct of `master` yet: `Server` ensures it under `Units::capped()` (row mem-turn-peak).
+#[verifier::opaque]
+pub open spec fn peak_ok(h: Seq<Ev>, asked: Seq<nat>) -> bool {
+    &&& asked.len() == clocks(h).len()
+    &&& forall|i: int| 0 <= i < asked.len() ==> #[trigger] asked[i] <= m_turn(
+        recv_bytes(turn_of(h, i)),
+        dgrams_out(turn_of(h, i)),
+    ) && asked[i] <= TURN_MEM()
 }
 
 // =====================================================================================================================

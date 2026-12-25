@@ -77,6 +77,10 @@ use quictls::api::{mem_qs, qs_rand, x_qs_bytes, x_qs_call};
 use quictls::glue::Rand;
 use tls::codes::TlsRand;
 use tls::config::ServerConfig;
+#[cfg(verus_keep_ghost)]
+use crate::mem_ask::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::mem_ask::*;
 
 verus! {
 
@@ -164,12 +168,14 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
         old(b).n() - final(b).n() <= PATH_SCAN,
         r matches Some(p) ==> p < MAX_PATHS && (a@[p as int] == Some(*from) || a@[p as int] is None),
         r is None ==> forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] a@[p] is Some && a@[p] != Some(*from),
+        final(b).asked() <= old(b).asked(),
 {
     let ghost b0 = b.n();
     let mut free: Option<usize> = None;
     let mut i: usize = 0;
     while i < MAX_PATHS
         invariant
+            b.asked() <= old(b).asked(),
             i <= MAX_PATHS,
             b0 == old(b).n(),
             b0 >= PATH_SCAN,
@@ -638,6 +644,7 @@ fn part_call<'a, S: QsNeeds<'a>>(q: &mut S, end: bool, now: u64, Tracked(b): Tra
         ev.wf(),
         ev.cap() == 0,
         old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat),
+        S::capped() ==> final(b).asked() <= old(b).asked() + m_goaway() + m_small(),
 {
     proof {
         q.lemma_wf();
@@ -660,6 +667,7 @@ fn droppable<'a, S: QsNeeds<'a>>(q: &S, Tracked(b): Tracked<&mut Budget>) -> (r:
         r == slot_droppable(q.view()),
         drained(q.view()) ==> r,
         old(b).n() - final(b).n() <= x_q(0),
+        S::capped() ==> final(b).asked() <= old(b).asked(),
 {
     proof {
         q.lemma_wf();
@@ -686,6 +694,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
             old(b).n() - final(b).n() == 1,
+            final(b).asked() <= old(b).asked(),
     {
         tick(Tracked(b), 1);
         let mut tmp: Option<SlotG<S>> = None;
@@ -705,6 +714,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
             old(b).n() - final(b).n() == 1,
+            final(b).asked() <= old(b).asked(),
     {
         tick(Tracked(b), 1);
         self.slots.set(c, x);
@@ -766,6 +776,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 &&& units_frame(a.v@, v0, Some(c as u64))
             }),
             old(b).n() - final(b).n() <= x_finish(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_tail(),
     {
         let ghost b0 = b.n();
         let ghost cc = c as u64;
@@ -870,6 +881,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             first_view(a.v@, base0, r.2@[0], c as u64),
             tail_shows(c as u64, qs, r.2@),
             old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+            S::capped() ==> final(b).asked() <= old(b).asked(),
     {
         let ghost cc = c as u64;
         let ghost i1 = self.backlog.items();
@@ -914,6 +926,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             first_view(a.v@, base0, r.2@[0], c as u64),
             tail_shows(c as u64, qs, r.2@),
             old(b).n() - final(b).n() <= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0) + 1,
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_route_remove(),
     {
         let ghost cc = c as u64;
         let ghost i1 = self.backlog.items();
@@ -964,6 +977,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).v == old(self).v,
             final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).rst == old(self).rst && final(self).tp == old(self).tp && final(self).adm == old(self).adm,
             old(b).n() - final(b).n() <= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_route_remove(),
     {
         proof {
             self.route.lemma_wf();
@@ -1110,6 +1124,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             first_view(a.v@, base0, r.2@[0], c as u64),
             tail_shows(c as u64, qs, r.2@),
             old(b).n() - final(b).n() == 1,
+            final(b).asked() <= old(b).asked(),
     {
         let ghost cc = c as u64;
         let ghost vs = tail_views(base, cc, qs, ts, !kept, td);
@@ -1467,6 +1482,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
             old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_timer(),
     {
         let ghost v0 = self.v@;
         let ghost a = *self;
@@ -1534,6 +1550,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
             old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_unit_part(),
     {
         let ghost v0 = self.v@;
         let ghost a = *self;
@@ -1594,6 +1611,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_frame(old(self).v@, final(self).v@, r.0),
             old(b).n() - final(b).n() <= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat)
                 + 2 * x_tm() + x_finish(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_unit_pump(),
     {
         let ghost v0 = self.v@;
         let ghost a = *self;
@@ -1687,6 +1705,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
 
     open spec fn tables_mem(&self) -> nat {
         self.tables_mem_spec()
+    }
+
+    open spec fn capped() -> bool {
+        calls_capped::<S, R>()
     }
 
     proof fn lemma_wf(&self) {

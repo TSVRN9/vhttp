@@ -128,6 +128,24 @@ pub proof fn lemma_packet_slots(c: nat)
     }
 }
 
+// ---- the route table and the admission ----
+
+/// The Version Negotiation packet of `RouteApi::lookup`, 11 bytes and its two IDs, and the copies of the IDs, each of at most
+/// 255; a lookup with another result asks for nothing.
+pub open spec fn m_vn() -> nat {
+    0x1000
+}
+
+/// `AdmissionApi::decide`: the token's copy of the original DCID and the MAC's input.
+pub open spec fn m_decide() -> nat {
+    0x1000
+}
+
+/// `AdmissionApi::retry`: the MAC's input, the pseudo-packet and its tag; the packet's own buffer is the caller's.
+pub open spec fn m_retry() -> nat {
+    0x4000
+}
+
 // ---- ConnApi ----
 
 /// What processing one unit of `plains_load` asks at most. The dearest frame is a STREAM or CRYPTO frame of one byte apart from
@@ -208,7 +226,7 @@ pub open spec fn m_c_small() -> nat {
 
 // ---- RouteApi ----
 
-/// `lookup` and `apply`: a Version Negotiation answer (`m_vn`), or seven nodes of 64.
+/// `apply`: seven nodes of 64.
 pub open spec fn m_route_op() -> nat {
     0x800
 }

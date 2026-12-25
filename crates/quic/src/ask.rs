@@ -25,12 +25,6 @@ pub open spec fn m_cid() -> nat {
     20
 }
 
-/// A Version Negotiation answer: the two IDs copied from the header, each of at most 255 bytes, and the packet of 11 bytes
-/// and both.
-pub open spec fn m_vn() -> nat {
-    11 + 4 * 255
-}
-
 spec fn or(a: nat, b: nat) -> nat {
     if a > b {
         a

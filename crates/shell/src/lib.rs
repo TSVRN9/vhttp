@@ -41,6 +41,7 @@ pub mod credit;
 pub mod id_nums;
 pub mod numbers;
 pub mod master_proof;
+pub mod peak;
 pub mod phases;
 pub mod sealed;
 mod rfc9110;

@@ -533,6 +533,11 @@ impl AdmissionApi for RetryKey {
         true
     }
 
+    /// Not proved yet (row mem-turn-peak).
+    open spec fn capped() -> bool {
+        false
+    }
+
     proof fn lemma_wf(&self) {
     }
 
