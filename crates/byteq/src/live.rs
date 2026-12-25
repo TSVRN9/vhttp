@@ -1,4 +1,4 @@
-//! `Live` (row mem-turn-peak): a ghost meter of the bytes held, for work that makes and drops many buffers, where the sum of all it
+//! `Live`: a ghost meter of the bytes held, for work that makes and drops many buffers, where the sum of all it
 //! asks for (`Budget::asked`) says nothing: start-up, whose check of an RSA key makes a few buffers for each octet of each product.
 //!
 //! `live()` counts the bytes asked for and not given back, `peak()` the most it has been. The fns here are the ways to ask: each raises

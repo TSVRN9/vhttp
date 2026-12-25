@@ -1503,7 +1503,7 @@ impl Connection {
             self.peer_cids.lemma_wf();
         }
         let cur = self.peer_cids.current(Tracked(bud));
-        let cur = byteq::room::copy_in(cur, Tracked(bud.room(m_cid())));
+        let cur = byteq::room::copy_in(cur, Tracked(byteq::budget::Budget::room(bud, m_cid())));
         let taken = self.cur_taken(a, cur.as_slice(), Tracked(bud));
         if taken && self.fresh_dcid(a, Tracked(bud)) {
             return a;

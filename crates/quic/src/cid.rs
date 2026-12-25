@@ -971,7 +971,7 @@ impl LocalCids {
                     Frame::NewConnectionId {
                         seq: e.0,
                         retire_prior_to: 0,
-                        cid: byteq::room::copy_in(e.1.as_slice(), Tracked(bud.room(m_cid()))),
+                        cid: byteq::room::copy_in(e.1.as_slice(), Tracked(Budget::room(bud, m_cid()))),
                         reset_token: e.2,
                     },
                 )
@@ -2231,7 +2231,7 @@ impl PeerCids {
             proof { reveal(rings_of); }
             pos = pos + 1;
         }
-        let x: PeerEntry = (seq, crate::mem::exact_copy_in(cid, Tracked(bud.room(m_cid()))), Some(token), false);
+        let x: PeerEntry = (seq, crate::mem::exact_copy_in(cid, Tracked(Budget::room(bud, m_cid()))), Some(token), false);
         let ghost xv = x;
         self.active.insert(pos, x, Tracked(bud));
         self.received = Ghost(self.received@.insert(seq, (cid@, Some(token))));
@@ -3744,7 +3744,7 @@ impl PeerCids {
             proof { reveal(rings_of); }
             if !self.active.get(i).3 {
                 let e = self.active.replace(i, (0u64, Vec::new(), None, false));
-                let c = byteq::room::copy_in(e.1.as_slice(), Tracked(bud.room(m_cid())));
+                let c = byteq::room::copy_in(e.1.as_slice(), Tracked(Budget::room(bud, m_cid())));
                 self.active.set(i, (e.0, e.1, e.2, true));
                 proof {
                     assert(self.rings_ok());

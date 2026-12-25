@@ -1,4 +1,4 @@
-//! What `load` may ask of the allocator, in bytes (row mem-turn-peak): it is counted on a meter of the bytes held (`byteq::live`), and at
+//! What `load` may ask of the allocator, in bytes: it is counted on a meter of the bytes held (`byteq::live`), and at
 //! no moment does it hold more than `m_load` of the two files' lengths. Each fn below it states its own part.
 #[cfg(verus_keep_ghost)]
 use crate::load::trie::node_sized;

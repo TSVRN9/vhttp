@@ -303,7 +303,7 @@ pub trait QuicServerApi<'a>: Sized {
 
     spec fn mem_len(&self) -> nat;
 
-    /// Whether each call keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak). An implementation
+    /// Whether each call keeps its cap of `mem_ask` in the bytes it asks the allocator for. An implementation
     /// whose calls are proved to says `mem_ask::sized()`; `false` claims nothing.
     spec fn capped() -> bool;
 

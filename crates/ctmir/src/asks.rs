@@ -1,4 +1,4 @@
-//! Which fns of the shipped build ask the allocator for memory (row mem-ask-sites, docs/areas/cl-peak.md). A call or a drop in a
+//! Which fns of the shipped build ask the allocator for memory (row mem-ask-sites). A call or a drop in a
 //! workspace fn is a **site** when what it runs may reach the allocator through code of other crates (std, vstd, vest). Each site is
 //! a line of tools/ct-driver/expected-asks.txt, `ask <blocks> <fn> -> <callee>`, and each such line is a site: `asks_sound`.
 //!
@@ -176,12 +176,20 @@ pub open spec fn may_ask(m: MirCrate, pin: Seq<Seq<u8>>, t: To) -> bool {
     match t { To::Free => false, To::Open => true, To::At(g) => exists|n: nat| reaches(m, pin, g as int, n) }
 }
 
-/// What it gives a reader: a workspace fn whose block runs something that reaches the allocator has a line.
-pub proof fn theorem_asks(dumps: Seq<Seq<u8>>, file: Seq<u8>) -> (r: (Seq<MirCrate>, Seq<Seq<bool>>))
+pub open spec fn told_wit(dumps: Seq<Seq<u8>>, pin: Seq<Seq<u8>>, ms: Seq<MirCrate>, aa: Seq<Seq<bool>>) -> bool {
+    &&& dumps_are(dumps, ms) && ms.len() == aa.len()
+    &&& forall|y: int, i: int, k: int| 0 <= y < ms.len() && #[trigger] has_block(ms[y], i, k) && ours(ms[y].insts@[i].krate@)
+        && may_ask(ms[y], pin, to_at(ms[y], i, k)) ==> pin.contains(ask_line(ms[y], aa[y], i, k))
+}
+
+/// What the claim gives a reader: a workspace fn whose block runs something that reaches the allocator has a line.
+pub open spec fn asks_told(dumps: Seq<Seq<u8>>, file: Seq<u8>) -> bool {
+    exists|ms: Seq<MirCrate>, aa: Seq<Seq<bool>>| #[trigger] told_wit(dumps, lines_of(file), ms, aa)
+}
+
+pub proof fn theorem_asks(dumps: Seq<Seq<u8>>, file: Seq<u8>)
     requires asks_sound(dumps, file),
-    ensures dumps_are(dumps, r.0), r.0.len() == r.1.len(),
-        forall|y: int, i: int, k: int| 0 <= y < r.0.len() && #[trigger] has_block(r.0[y], i, k) && ours(r.0[y].insts@[i].krate@)
-            && may_ask(r.0[y], lines_of(file), to_at(r.0[y], i, k)) ==> lines_of(file).contains(ask_line(r.0[y], r.1[y], i, k)),
+    ensures asks_told(dumps, file),
 {
     let pin = lines_of(file);
     let (ms, aa) = choose|ms: Seq<MirCrate>, aa: Seq<Seq<bool>>| #[trigger] asks_wit(dumps, pin, ms, aa);
@@ -194,7 +202,7 @@ pub proof fn theorem_asks(dumps: Seq<Seq<u8>>, file: Seq<u8>) -> (r: (Seq<MirCra
         }
         assert(site(ms[y], aa[y], i, k));
     }
-    (ms, aa)
+    assert(told_wit(dumps, pin, ms, aa));
 }
 
 // ------------------------------------------------------------------ exec
@@ -618,7 +626,7 @@ fn same_x(pin: &Vec<Vec<u8>>, ls: &Vec<Vec<u8>>) -> (r: Result<(), Vec<u8>>)
 
 /// **The check.** `Ok` with the number of lines when the file has every site, and nothing else.
 pub fn asks_pipeline(dumps: &Vec<Vec<u8>>, file: &Vec<u8>) -> (r: Result<usize, Vec<u8>>)
-    ensures r is Ok ==> asks_sound(views(dumps@), file@),
+    ensures r is Ok ==> asks_sound(views(dumps@), file@) && asks_told(views(dumps@), file@),
 {
     let pin = split_exec(file.as_slice(), 10u8);
     let ghost pv = views(pin@);
@@ -674,6 +682,7 @@ pub fn asks_pipeline(dumps: &Vec<Vec<u8>>, file: &Vec<u8>) -> (r: Result<usize, 
             assert(ls@[w]@ == pv[z]);
         }
         assert(asks_wit(views(dumps@), lines_of(file@), ms@, av));
+        theorem_asks(views(dumps@), file@);
     }
     Ok(ls.len())
 }

@@ -551,7 +551,7 @@ impl RetryKey {
             return Token::NotOurs;
         }
         let e = get_be64(token);
-        let o = crate::mem::exact_copy_in(vstd::slice::slice_subrange(token, 9, 9 + ol), Tracked(b.room(ol as nat)));
+        let o = crate::mem::exact_copy_in(vstd::slice::slice_subrange(token, 9, 9 + ol), Tracked(Budget::room(b, ol as nat)));
         let a = vstd::slice::slice_subrange(token, 10 + ol, 10 + ol + al);
         let h = vstd::slice::slice_subrange(token, 10 + ol + al, n);
         proof {

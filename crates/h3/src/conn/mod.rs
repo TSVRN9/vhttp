@@ -605,7 +605,7 @@ impl H3Conn {
 
 } // verus!
 
-// The box sizes the Budget's byte meter counts (row mem-turn-peak).
+// The box sizes the Budget's byte meter counts.
 const _: () = assert!(core::mem::size_of::<ReqEntry>() <= REQ_BOX_BYTES);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Box<ReqEntry>>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Box<UniEntry>>>() <= 40);

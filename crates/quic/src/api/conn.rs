@@ -320,7 +320,7 @@ pub trait ConnApi: Sized {
 
     spec fn mem_len(&self) -> nat;
 
-    /// Whether the implementation has proved the caps `m_c_*` of the bytes its calls ask for (row mem-turn-peak). The clauses
+    /// Whether the implementation has proved the caps `m_c_*` of the bytes its calls ask for. The clauses
     /// below hold under it, so they say nothing of an implementation where it is false.
     spec fn capped() -> bool;
 

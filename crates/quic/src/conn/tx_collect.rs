@@ -1009,7 +1009,7 @@ impl Connection {
         let (dcid, scid, spin) = match k {
             PacketKind::OneRtt => {
                 let d = match self.paths.dcid(self.paths.active()) {
-                    Some(d) => byteq::room::copy_in(d, Tracked(bud.room(crate::ask::m_cid()))),
+                    Some(d) => byteq::room::copy_in(d, Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid()))),
                     None => {
                         proof {
                             assert(false);
@@ -1021,8 +1021,8 @@ impl Connection {
             },
             _ => {
                 let l = self.ids.local_scid();
-                let dcid = byteq::room::copy_in(self.ids.client_scid(), Tracked(bud.room(crate::ask::m_cid())));
-                (dcid, byteq::room::copy_in(l.as_slice(), Tracked(bud.room(crate::ask::m_cid()))), false)
+                let dcid = byteq::room::copy_in(self.ids.client_scid(), Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid())));
+                (dcid, byteq::room::copy_in(l.as_slice(), Tracked(byteq::budget::Budget::room(bud, crate::ask::m_cid()))), false)
             },
         };
         let mut p = OutPacket {

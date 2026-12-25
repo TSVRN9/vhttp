@@ -1084,7 +1084,7 @@ impl Connection {
                 self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud));
                 if first {
                     let ghost l0 = self.cid_updates@;
-                    self.cid_updates.push(CidUpdate::Remove(crate::mem::exact_copy_in(self.ids.odcid(), Tracked(bud.room(self.ids@.odcid.len())))));
+                    self.cid_updates.push(CidUpdate::Remove(crate::mem::exact_copy_in(self.ids.odcid(), Tracked(byteq::budget::Budget::room(bud, self.ids@.odcid.len())))));
                     proof {
                         lemma_adds_push(l0, self.cid_updates@.last());
                         assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
@@ -1916,11 +1916,11 @@ impl Connection {
         let ghost np = packets@.len();
         // §12.2: the first packet's DCID, even if the gate drops that packet.
         let first = if packets.len() > 0 {
-            byteq::room::copy_in(packets[0].dcid.as_slice(), Tracked(bud.room(packets@[0].dcid@.len())))
+            byteq::room::copy_in(packets[0].dcid.as_slice(), Tracked(byteq::budget::Budget::room(bud, packets@[0].dcid@.len())))
         } else {
             match &error {
                 Some((_, h)) => {
-                    byteq::room::copy_in(h.dcid.as_slice(), Tracked(bud.room(h.dcid@.len())))
+                    byteq::room::copy_in(h.dcid.as_slice(), Tracked(byteq::budget::Budget::room(bud, h.dcid@.len())))
                 },
                 None => {
                     proof {

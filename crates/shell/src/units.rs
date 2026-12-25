@@ -259,7 +259,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// T7: the memory of the server's own tables (route, timer index, backlog ring, `recv`'s buffer).
     spec fn tables_mem(&self) -> nat;
 
-    /// Whether each unit keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak): it does when the
+    /// Whether each unit keeps its cap of `mem_ask` in the bytes it asks the allocator for: it does when the
     /// calls below do.
     spec fn capped() -> bool;
 

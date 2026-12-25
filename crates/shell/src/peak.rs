@@ -1,4 +1,4 @@
-//! The peak of a turn (carryover mem-turn-peak): what each turn asks of the allocator, from its units' caps (`mem_ask`) to
+//! The peak of a turn: what each turn asks of the allocator, from its units' caps (`mem_ask`) to
 //! `master::peak_ok` of every turn so far, and from there to the bytes held at any moment (`theorem_peak_shipped`).
 //!
 //! `peak_ok` is a conjunct of `master`, and `Server` ensures it with no premise. The caps rest on `mem_ask::sized()`, the sizes of
@@ -287,8 +287,12 @@ pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since
     ensures
         before.mem + since <= MEM_TOTAL() + TURN_MEM(),
         MEM_TOTAL() + TURN_MEM() == 2_402_796_325,
+        r.boot <= BOOT_MEM() ==> r.boot <= MEM_TOTAL() + TURN_MEM(),
 {
     reveal(peak_ok);
+    if r.boot <= BOOT_MEM() {
+        lemma_boot_below(r);
+    }
     lemma_turn_mem(0, 0);
     lemma_mem_values();
     quictls::api::lemma_qs_cost_values();

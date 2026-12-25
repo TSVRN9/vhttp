@@ -3,7 +3,7 @@
 //! equals what it took from the budget; every loop and recursion in it decreases `n()`. The field is private and the
 //! struct is neither `Copy` nor `Clone`, so outside this module a budget is only ever lowered by the exec `tick`.
 //!
-//! The budget also counts the bytes asked of the allocator (mem-turn-peak), upwards from 0: `asked()` grows by `ask`,
+//! The budget also counts the bytes asked of the allocator, upwards from 0: `asked()` grows by `ask`,
 //! which a fn that allocates calls with its buffer's size. Nothing lowers it, so it bounds the bytes held at any moment
 //! beyond those held when the budget was made. A fn that says nothing about it leaves it unknown to its caller.
 //!
