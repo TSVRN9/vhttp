@@ -162,6 +162,17 @@ pub open spec fn turned_away(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool 
     gs.len() > 0 && id >= gs.last()
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# When the server cancels a request without performing any application
+//# processing, the request is considered "rejected".  The server SHOULD
+//# abort its response stream with the error code H3_REQUEST_REJECTED.
+/// The operator asked us to stop, and a GOAWAY we wrote, sent or not, says that request `id` is not processed. (`goaways_ok` has none for a request
+/// that was answered, or read before the stop.) Its stream is reset (`owes_reset`), and that may go out before the GOAWAY, or with it.
+#[verifier::opaque]
+pub open spec fn turns_away(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+    (last_tick(a) matches Some(t) && stopped(h, t)) && kept_out_by(l, id)
+}
+
 /// The GOAWAY identifiers our control stream has carried up to `n` bytes.
 pub open spec fn goaways_in(l: Life, n: nat) -> Seq<u64> {
     choose|gs: Seq<u64>| (ctrl_preamble() + goaway_frames(gs)).is_prefix_of(l.out[3]) && (ctrl_preamble() + goaway_frames(gs)).len() <= n

@@ -33,7 +33,7 @@ nothing, or was reset), `h3::h3_silent`.
 ## Findings for brief W
 
 Each is a history that our server can have, and which the clause as it stands refuses or may refuse. None is a bug of the server. The
-histories are argued from the code, not proved as critic lemmas.
+histories are argued from the code, not proved as critic lemmas. (Ruled on phase-cl-refusals, all five: docs/areas/cl-refusals.md.)
 
 1. **`Duty::Read(id, n)` is owed on a stream that is over.** The client sends a request of 10 bytes with FIN; it is read; the response is
    sent and acknowledged, and the stream is removed. Then comes STREAM id, offset 10, 5 bytes. quic drops it (`streams::rx_outcome`:
@@ -46,6 +46,7 @@ histories are argued from the code, not proved as critic lemmas.
 3. **`turned_away` counts the GOAWAYs in the bytes sent**, HTTP/3 goes by those it wrote. A request turned away under a GOAWAY that waits
    to be sent is owed a reply until it is.
 4. **`clogged` asks for a response with bytes unsent**; `pending` may hold bytes of the control stream alone (SETTINGS, a GOAWAY, for
-   lack of the client's credit), and HTTP/3 then answers no request.
+   lack of the client's credit), and HTTP/3 then answers no request. (Not credit: a write needs none. Memory for what we send, and so a
+   GOAWAY alone: docs/areas/cl-refusals.md.)
 5. **H3_REQUEST_CANCELLED** (a request that HTTP/3 gives up for its own limits) against `over_their_limit`, which knows the client's
    field section limit: whether every `reset_why` of a complete request is one of the clause's exceptions is not shown.
