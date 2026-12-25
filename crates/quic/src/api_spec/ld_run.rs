@@ -942,6 +942,7 @@ pub proof fn lemma_sat_ld()
         sat_d3().probes_owed == rec_init(0).probes_owed,
         sat_d3().loss_time == rec_init(0).loss_time,
         rec_limited(sat_d3(), 0),
+        sat_d2().rtt.contains_key(0) && sat_d3().rtt.contains_key(0),
 {
     reveal(sat_d1);
     reveal(sat_d2);

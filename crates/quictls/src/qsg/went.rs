@@ -34,7 +34,9 @@ use quic::api::conn::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_now_spec, lemma_unfold_v_phase_spec};
+use quic::api_spec::conn_vocab::unfold::{
+    lemma_unfold_v_ld_env, lemma_unfold_v_live, lemma_unfold_v_now_spec, lemma_unfold_v_peer_mad_spec, lemma_unfold_v_phase_spec,
+};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
 #[allow(unused_imports)]
@@ -52,7 +54,8 @@ use quic::api_spec::ld_path::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{clamped, LdRun};
+use quic::api_spec::ld_run::{clamped, ld_by, LdCause, LdRun};
+use quic::api::ld_timer::LdEnv;
 #[allow(unused_imports)]
 use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
@@ -97,13 +100,31 @@ pub open spec fn heard_on(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool 
     }
 }
 
+/// The loss detection timer's steps from `a` to `b` were by the environment `e`: the spaces in use, the client's max_ack_delay and the active
+/// path, all as `b` tells them.
+pub open spec fn timed_by(a: SpecQuicServer, b: SpecQuicServer, e: LdEnv) -> bool {
+    &&& ld_by(a.h3s.conn.ld, b.h3s.conn.ld, LdCause::Timer { e, t: b.h3s.conn.now })
+    &&& e.live.len() == 3
+    &&& e.live[0] == !given_up(a.h3s.conn.ld.now_state(), PacketKind::Initial)
+    &&& e.live[1] == !given_up(a.h3s.conn.ld.now_state(), PacketKind::Handshake)
+    &&& e.live[2] == (b.tls.hs.phase is Complete)
+    &&& e.mad == ack_tp_in(b.log).mad
+    &&& b.h3s.conn.ld.now_state().v.rtt.contains_key(e.active)
+}
+
+/// From `a` to `b`, still open, a PTO expired only by the timer.
+#[verifier::opaque]
+pub open spec fn fired_right(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    b.h3s.conn.v_phase_spec() is Open ==> unfired(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) || exists|e: LdEnv| #[trigger] timed_by(a, b, e)
+}
+
 /// `b` is where `a` went by steps that no frame received makes and that give up no space, and a loss among them was found by `b`'s time.
 pub open spec fn still(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && calm(a.h3s.conn.ld, b.h3s.conn.ld) && lost_by(
         b.h3s.conn.ld,
         a.h3s.conn.ld.steps.len() as int,
         b.h3s.conn.now,
-    )
+    ) && fired_right(a, b)
 }
 
 /// From `a` to `b`, still open, no PTO expired, and the backoff was reset by ACKs just when they acknowledged a packet in flight.
@@ -201,7 +222,9 @@ proof fn lemma_went_same(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     lemma_calm_refl(a.h3s.conn.ld);
     if b.h3s.conn.v_phase_spec() is Open {
         lemma_late_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, b.h3s.conn.now);
+        lemma_unfired_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
     }
+    reveal(fired_right);
     lemma_went_calm(a, b, t);
 }
 
@@ -465,6 +488,36 @@ proof fn lemma_one_born(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: T
     lemma_homed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
 }
 
+/// What the timer goes by.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_env(old: SpecQuicServer, c: SpecConn, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_timeout(old.h3s.conn, c, now, rand),
+        old.h3s.conn.v_phase_spec() is Open,
+        timer_told(old),
+    ensures
+        ({
+            let (e, s) = (c.v_ld_env(), old.h3s.conn.ld.now_state());
+            &&& e.live.len() == 3
+            &&& e.live[0] == !given_up(s, PacketKind::Initial)
+            &&& e.live[1] == !given_up(s, PacketKind::Handshake)
+            &&& e.live[2] == (old.tls.hs.phase is Complete)
+            &&& e.mad == ack_tp_in(old.log).mad
+        }),
+{
+    let o = old.h3s.conn;
+    reveal(timer_told);
+    lemma_unfold_v_ld_env(c);
+    lemma_unfold_v_peer_mad_spec(o);
+    lemma_unfold_v_peer_mad_spec(c);
+    lemma_unfold_v_live(o, PacketKind::Initial);
+    lemma_unfold_v_live(c, PacketKind::Initial);
+    lemma_unfold_v_live(o, PacketKind::Handshake);
+    lemma_unfold_v_live(c, PacketKind::Handshake);
+    lemma_unfold_v_live(o, PacketKind::OneRtt);
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
+}
+
 pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -490,6 +543,12 @@ pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
         assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
             lemma_homed_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec(), path_slot(p));
         }
+        assert(timed_by(old, new, m.conn.v_ld_env())) by {
+            lemma_timer_env(old, m.conn, now, rand);
+        }
+    }
+    assert(fired_right(old, new)) by {
+        reveal(fired_right);
     }
     lemma_went_calm(old, new, now);
 }
@@ -501,13 +560,16 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         still(old, new),
         new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open && calm(old.h3s.conn.ld, new.h3s.conn.ld),
         new.h3s.conn.v_phase_spec() is Open ==> forall|t: u64| #[trigger] lost_by(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t),
+        new.h3s.conn.v_phase_spec() is Open ==> unfired(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
         new.log == old.log,
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
+    reveal(fired_right);
     let m = super::acked::lemma_tx_mid(old, now, new, p, out);
     if new.h3s.conn.v_phase_spec() is Open {
         let mad = m.h3s.conn.v_peer_mad_spec();
         lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad);
+        lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad);
         assert forall|t: u64| #[trigger] lost_by(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t) by {
             lemma_late_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, t);
         }

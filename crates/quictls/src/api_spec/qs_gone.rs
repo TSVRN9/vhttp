@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 use super::qs_acts::*;
 use super::qs_link::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_ran::{ack_tp_in, tp_logged};
 use super::qs_view::*;
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
@@ -86,6 +88,42 @@ pub proof fn lemma_gone(q: SpecQuicServer)
                 let pn = choose|pn: u64| #[trigger] was_got(q.log, PacketKind::Handshake, pn);
                 assert(s.contains(pn));
             }
+        }
+    }
+}
+
+/// What the loss detection timer reads of an open connection, by its log and its TLS (RFC 9002 §6.2.1): the spaces still in use, the 1-RTT
+/// space once the handshake is complete, and the client's max_ack_delay.
+#[verifier::opaque]
+pub open spec fn timer_told(q: SpecQuicServer) -> bool {
+    let c = q.h3s.conn;
+    c.v_phase_spec() is Open ==> {
+        &&& c.v_live(PacketKind::Initial) == !given_up(c.ld.now_state(), PacketKind::Initial)
+        &&& c.v_live(PacketKind::Handshake) == !given_up(c.ld.now_state(), PacketKind::Handshake)
+        &&& c.v_live(PacketKind::OneRtt) == (q.tls.hs.phase is Complete)
+        &&& c.v_peer_mad_spec() == ack_tp_in(q.log).mad
+    }
+}
+
+/// The invariants say it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_timer_told(q: SpecQuicServer)
+    requires
+        q.h3s.conn.v_phase_spec() is Open ==> conn_inv(q.h3s.conn),
+        qs_complete_ok(q),
+        tp_logged(q.h3s.conn, q.log),
+    ensures
+        timer_told(q),
+{
+    reveal(timer_told);
+    let c = q.h3s.conn;
+    if c.v_phase_spec() is Open {
+        lemma_unfold_v_phase_spec(c);
+        lemma_unfold_v_live(c, PacketKind::Initial);
+        lemma_unfold_v_live(c, PacketKind::Handshake);
+        lemma_unfold_v_peer_ack_tp_spec(c);
+        assert(c.live.live_i == (c.ld.now_state().v.space_gen[0] == 0) && c.live.live_h == (c.ld.now_state().v.space_gen[1] == 0)) by {
+            reveal(quic::conn::conn_ld_ok);
         }
     }
 }

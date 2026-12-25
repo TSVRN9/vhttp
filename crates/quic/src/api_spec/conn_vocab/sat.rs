@@ -1725,6 +1725,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0 && v.probes_owed == rec_init(0).probes_owed
         && v.loss_time == rec_init(0).loss_time && !crate::api::recovery::burst_spent(v)
         && crate::api::recovery::rec_limited(v, 0)
+    &&& z.ld.now_state().v.rtt.contains_key(0)
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0 || sat_owed(z.spaces.recv_1) && z.hs.local_tp.max_ack_delay == 25
@@ -1942,6 +1943,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
         super::unfold::lemma_unfold_v_probe_owed_spec(z, k);
     }
     reveal(SpecConn::v_read_same);
+    super::unfold::lemma_unfold_v_ld_env(z);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), 0);
     assert(!z.paths.paths.has(1));
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());

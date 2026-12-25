@@ -95,6 +95,50 @@ pub proof fn lemma_lossless_pumped(o: LdRun, n: LdRun, mad: u64)
     super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { mad, now: o.now_state().clock });
 }
 
+/// No PTO expired among the steps of `n` from the `i`th on.
+#[verifier::opaque]
+pub open spec fn unfired(n: LdRun, i: int) -> bool {
+    forall|v: int| i <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Pto)
+}
+
+pub proof fn lemma_unfired_none(n: LdRun, i: int)
+    requires
+        n.steps.len() <= i,
+    ensures
+        unfired(n, i),
+{
+    reveal(unfired);
+}
+
+pub proof fn lemma_unfired_trans(a: LdRun, b: LdRun, c: LdRun)
+    requires
+        b.grew(a),
+        c.grew(b),
+        unfired(b, a.steps.len() as int),
+        unfired(c, b.steps.len() as int),
+    ensures
+        unfired(c, a.steps.len() as int),
+{
+    reveal(unfired);
+    lemma_steps_kept(a, b, c);
+    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies !((#[trigger] c.steps[v]).act is Pto) by {
+        if v < b.steps.len() {
+            assert(c.steps[v] == b.steps[v]);
+        }
+    }
+}
+
+/// A poll's steps let none expire.
+pub proof fn lemma_unfired_sent(o: LdRun, n: LdRun, mad: u64)
+    requires
+        ld_sent(o, n, mad),
+    ensures
+        unfired(n, o.steps.len() as int),
+{
+    reveal(unfired);
+    reveal(ld_sent);
+}
+
 /// A space with a packet in flight is not given up.
 pub proof fn lemma_flight_live(r: LdRun, i: int, k: PacketKind)
     requires

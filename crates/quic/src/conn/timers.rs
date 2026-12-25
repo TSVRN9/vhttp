@@ -2308,6 +2308,23 @@ impl Connection {
 }
 
 impl Connection {
+    /// The active path has an estimator.
+    #[verifier::spinoff_prover]
+    proof fn lemma_active_rtt(&self)
+        requires
+            self.wf(),
+        ensures
+            self.rs.ld().now_state().v.rtt.contains_key(self.ld_env().active),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        self.paths.lemma_wf();
+        self.rs.lemma_wf();
+        crate::api_spec::evict::lemma_slots(self.paths.ids());
+        self.rs.lemma_ld_state();
+        assert(self.paths.ids().contains(self.paths.active_spec()));
+        assert(self.rs.view().cc.contains_key(path_slot(self.paths.active_spec())));
+    }
 
     /// `on_timeout` on the budget: the timers on `rs` at a constant cost (QC6-CUT5).
     pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
@@ -2340,7 +2357,7 @@ impl Connection {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); }
+        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); self.lemma_active_rtt(); }
         r_rk
     }
 

@@ -145,9 +145,10 @@ pub open spec fn conn_ld_sent(old: SpecConn, new: SpecConn) -> bool {
 //# A PTO timer expiration event does not indicate packet loss and MUST
 //# NOT cause prior unacknowledged packets to be marked as lost.
 /// A timeout takes the steps of A.9 and no other (`caused`): it declares lost what §6.1 does at its time, by the active
-/// path's time threshold, and a PTO marks nothing.
+/// path's time threshold, and a PTO marks nothing. The active path has an estimator.
 pub open spec fn conn_ld_timed(old: SpecConn, new: SpecConn) -> bool {
-    ld_by(old.ld, new.ld, LdCause::Timer { e: new.v_ld_env(), t: new.v_now_spec() })
+    &&& ld_by(old.ld, new.ld, LdCause::Timer { e: new.v_ld_env(), t: new.v_now_spec() })
+    &&& new.v_phase_spec() is Open ==> new.ld.now_state().v.rtt.contains_key(new.v_ld_env().active)
 }
 
 /// A backlog step declares the oldest packet waiting, by the peer's `max_ack_delay` (RFC 9002 B.4 to B.8): no step skips it.

@@ -775,6 +775,9 @@ pub proof fn sat_qs_on_timeout(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64, 
         v_crypto_held_ok(c1),
         sat_tls_ok(c1, t),
         h3s_silent(c1),
+        // ... and the loss detection timer reads what `conn_inv(c)` has (`qs_gone::lemma_timer_told`)
+        c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
+        crate::api_spec::qs_ran::tp_logged(c, sat_log()),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         timeout_step(r.0, now, rand, r.1, Seq::empty()),
@@ -783,6 +786,7 @@ pub proof fn sat_qs_on_timeout(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64, 
     let q = sat_qs_inv(c, t);
     sat_qs_inv(c1, t);
     let q1 = SpecQuicServer { h3s: h1, ..q };
+    crate::api_spec::qs_gone::lemma_timer_told(q);
     reveal(timeout_step);
     (q, q1)
 }

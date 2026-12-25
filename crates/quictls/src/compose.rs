@@ -118,6 +118,7 @@ pub proof fn lemma_timeout_composes(
         qs_kp_timeout(old, new, now),
         keys_synced(new),
         h3s_held_ok(new.h3s),
+        crate::api_spec::qs_gone::timer_told(old),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
     ensures
         timeout_step(old, now, rand, new, ev),

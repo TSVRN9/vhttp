@@ -17,7 +17,7 @@ use super::qs_late::*;
 #[allow(unused_imports)]
 use super::qs_taken::*;
 #[cfg(verus_keep_ghost)]
-use super::qs_gone::gone_told;
+use super::qs_gone::{gone_told, timer_told};
 #[cfg(verus_keep_ghost)]
 use super::qs_tls::ran_ok;
 use super::qs_view::*;
@@ -375,6 +375,8 @@ pub open spec fn timeout_step(
     &&& qs_kp_timeout(old, new, now)
     &&& h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev)
     &&& h3s_held_ok(new.h3s)
+    // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
+    &&& timer_told(old)
 }
 
 /// `pump_backlog`'s CRYPTO feed: nothing, or one level's `feed` of at most `B_PUMP` bytes (`qs_ensures_feed`, whose

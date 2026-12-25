@@ -220,6 +220,23 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         reveal(crate::api_spec::qs_link::taken_same);
     }
 
+    /// What the loss detection timer reads is told by its log.
+    #[verifier::spinoff_prover]
+    proof fn lemma_timer(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::qs_gone::timer_told(self.view()),
+    {
+        let v = self.view();
+        self.lemma_wf();
+        assert(crate::api_spec::qs_ran::tp_logged(v.h3s.conn, v.log)) by {
+            self.tls.lemma_wf();
+            super::logrx::lemma_tp_logged(v);
+        }
+        crate::api_spec::qs_gone::lemma_timer_told(v);
+    }
+
     /// After an `H3ServerApi` call that kept the CRYPTO state: the glue's invariant back, the key slots synced.
     #[verifier::spinoff_prover]
     fn settle_keys(&mut self, Ghost(v0): Ghost<SpecQuicServer>, Tracked(b): Tracked<&mut Budget>)
@@ -682,6 +699,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_timer();
             self.s.lemma_wf();
             lemma_ledger_timeout(qs_events(v0), self.s.mem_len(), self.mem_len());
         }
