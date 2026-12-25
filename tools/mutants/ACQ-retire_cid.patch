@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/cid.rs b/crates/quic/src/cid.rs
-index 9e98627a2..149ef0f6f 100644
+index 0f20d1610..ab3ee47c3 100644
 --- a/crates/quic/src/cid.rs
 +++ b/crates/quic/src/cid.rs
-@@ -141,7 +141,7 @@ pub open spec fn rfc_retire_cid_bad(max_sent: u64, active: Seq<LocalEntry>, seq:
+@@ -143,7 +143,7 @@ pub open spec fn rfc_retire_cid_bad(max_sent: u64, active: Seq<LocalEntry>, seq:
  //# connection error of type PROTOCOL_VIOLATION.
  /// Rule 5: the error of a RETIRE_CONNECTION_ID frame.
  pub open spec fn allowed_retire_cid_err(max_sent: u64, active: Seq<LocalEntry>, seq: u64, dcid: Seq<u8>, e: u64) -> bool {

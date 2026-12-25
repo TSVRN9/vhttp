@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/key_phase.rs b/crates/quic/src/key_phase.rs
-index 3ca5d3875..9efe50dd7 100644
+index b28de9b18..22409b868 100644
 --- a/crates/quic/src/key_phase.rs
 +++ b/crates/quic/src/key_phase.rs
-@@ -620,7 +620,7 @@ impl KeyPhaseApi for KeyPhase {
+@@ -623,7 +623,7 @@ impl KeyPhaseApi for KeyPhase {
      }
  
      fn close_due(&self, confirmed: bool, acked: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
