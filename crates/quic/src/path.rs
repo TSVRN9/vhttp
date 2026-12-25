@@ -2447,11 +2447,11 @@ impl crate::api::p10a::PathEvictApi for Paths {
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
+                b.asked() <= old(b).asked(),
                 self.wf(),
                 *self == *old(self),
                 i <= self.paths@.len(),
                 self.ids().len() == self.paths@.len(),
-                b.asked() <= old(b).asked(),
                 // The scan's charge; `evict_at` takes its own.
                 old(b).n() - b.n() == 1 + MAX_PATHS,
                 b.n() >= c_evict_at(),
