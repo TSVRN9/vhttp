@@ -211,7 +211,7 @@ pub proof fn lemma_stands_pkts(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map
 
 /// What is in flight in a space not given up is what the acts say is.
 #[verifier::spinoff_prover]
-proof fn lemma_aloft_is(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, k: PacketKind, j: int)
+pub proof fn lemma_aloft_is(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, k: PacketKind, j: int)
     requires
         stands(h, a, r, i, m, p, x),
         r.at(i).v.space_gen[sp(k)] == 0,
@@ -252,7 +252,7 @@ proof fn lemma_aloft_is(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_aloft_from(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, k: PacketKind, w: int)
+pub proof fn lemma_aloft_from(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, p: PathId, x: Addr, k: PacketKind, w: int)
     requires
         stands(h, a, r, i, m, p, x),
         0 <= w < r.at(i).fl[sp(k)].len(),

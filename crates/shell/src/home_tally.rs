@@ -85,6 +85,8 @@ use crate::tally::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_gone::{given_up, lemma_calm_count, lemma_paired_count, paired, ptos, some_early, some_taken};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_last::timed;
+#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_acts::was_got;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_gone::{gone_by, gone_told, hs_got};
@@ -103,6 +105,7 @@ pub open spec fn spaces_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 pub open spec fn tally_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer) -> bool {
     &&& gone_told(q)
     &&& !given_up(q.h3s.conn.ld.now_state(), PacketKind::OneRtt)
+    &&& timed(q.h3s.conn.ld.now_state())
     &&& pto_count(h, cfg, l, a) == q.h3s.conn.ld.now_state().v.pto_count
     &&& pto_count(h, cfg, l, a) <= 64
 }
@@ -572,6 +575,7 @@ pub proof fn lemma_home_tally(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             &&& r.now_state().v.pto_count == pto_count(h, cfg, ls[j], a)
             &&& forall|kd: PacketKind| #[trigger] discarded(h, cfg, ls[j], a, kd) == given_up(r.now_state(), kd)
             &&& !(tls(h, cfg, ls[j], a).0.phase is Failed)
+            &&& timed(r.now_state())
         }),
 {
     hide(server_ok_run);
@@ -593,7 +597,7 @@ pub proof fn lemma_home_tally(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     reveal(spaces_told);
 }
 
-proof fn lemma_hist_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_hist_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
