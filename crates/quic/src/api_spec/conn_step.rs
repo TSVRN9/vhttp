@@ -762,8 +762,10 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& conn_rec_kept(old, new)
     &&& conn_rec_same(old, new)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
-    &&& conn_rx_ended(old, new)
+    &&& conn_tail_ended(old, new)
     &&& conn_shut_now(old, new)
+    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
+    &&& crate::rfc_resets::reset_closes(old, new, tail)
 }
 
 /// `on_timeout` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -1023,6 +1025,10 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r matches Some(d) ==> new.v_dcid_unshared(d)
     // MC-18: a connection with nothing to send stays open, but for want of a packet number.
     &&& old.v_phase_spec() is Open ==> new.v_send_ends(old, r is Some)
+    // Nor does an ended one take a packet number but for a datagram, and it closes for good only when it sends none.
+    &&& r is None && !(old.v_phase_spec() is Open) ==> new.v_tx_pns_same(old)
+    &&& r is Some ==> !(new.v_phase_spec() is Closed)
+    &&& new.v_phase_spec() is Draining ==> old.v_phase_spec() is Draining
     // §12.3; below 1-RTT the end is the AEAD's confidentiality limit (RFC 9001 §6.6, `pn_end`).
     &&& old.v_phase_spec() is Open ==> forall|k: PacketKind|
         #[trigger] old.v_live(k) && old.v_sent(k).next_pn_spec() == pn_end(k) ==> r is None
@@ -1090,6 +1096,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& close_tx_ok(old, r)
     &&& crate::api_spec::acks::conn_acks_told(old, new, r)
+    &&& crate::conn::sent_marked(new, r)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& crypto_step(old, new)
 }

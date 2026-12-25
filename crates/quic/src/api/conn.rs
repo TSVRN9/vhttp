@@ -166,6 +166,11 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::conn::conn_ld_ok(v)
     // RFC 9001 §6.1: every number an ACK frame named is by a packet processed (api_spec/ld_told.rs).
     &&& crate::api_spec::ld_told::named_told(v)
+    // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers from 0 on, without a gap.
+    &&& crate::api_spec::numbered::numbered(v)
+    // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.
+    &&& crate::api_spec::held::hs_logged(v)
+    &&& v.paths.paths.wf() && v.paths.paths.has(v.hs.hs_path)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.

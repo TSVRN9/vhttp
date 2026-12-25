@@ -2292,8 +2292,9 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         conn_judges_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
-        conn_rx_ended(old.view_spec(), new.view_spec()),
+        conn_tail_ended(old.view_spec(), new.view_spec()),
         conn_shut_now(old.view_spec(), new.view_spec()),
+        crate::rfc_resets::reset_closes(old.view_spec(), new.view_spec(), tail@),
     ensures
         conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
 {
@@ -2423,6 +2424,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         crate::api_spec::crypto_log::hs_same(old.view_spec(), new.view_spec()),
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::acks::conn_acks_told(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        crate::conn::sent_marked(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crypto_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
@@ -2439,6 +2441,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_budget_at();
     lemma_bridge_dcid_unshared();
     lemma_bridge_send_ends();
+    lemma_bridge_tx_pns_same();
     lemma_bridge_live();
     lemma_bridge_sent();
     lemma_bridge_timers_later();

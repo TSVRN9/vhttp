@@ -3486,6 +3486,9 @@ impl Connection {
             // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
             r is None ==> final(self).close_out(),
             r is None && old(self).phase_spec() is Closing ==> final(self).closes() == old(self).closes(),
+            r is None && !(old(self).phase_spec() is Open) ==> final(self).tx_pns_same(*old(self)),
+            r is Some ==> !(final(self).phase_spec() is Closed),
+            final(self).phase_spec() is Draining ==> old(self).phase_spec() is Draining,
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),

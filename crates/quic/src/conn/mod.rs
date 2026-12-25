@@ -2371,6 +2371,10 @@ impl Connection {
         &&& r matches Some(d) ==> new.dcid_unshared(d@)
         // MC-18: a connection with nothing to send stays open, but for want of a packet number.
         &&& old.phase_spec() is Open ==> new.send_ends(old, r is Some)
+        // Nor does an ended one take a packet number but for a datagram, and it closes for good only when it sends none.
+        &&& r is None && !(old.phase_spec() is Open) ==> new.tx_pns_same(old)
+        &&& r is Some ==> !(new.phase_spec() is Closed)
+        &&& new.phase_spec() is Draining ==> old.phase_spec() is Draining
         // §12.3; below 1-RTT the end is the AEAD's confidentiality limit (RFC 9001 §6.6, `pn_end`).
         &&& old.phase_spec() is Open ==> forall|k: PacketKind|
             #[trigger] old.live(k) && old.sent(k).next_pn_spec() == pn_end(k) ==> r is None

@@ -975,6 +975,40 @@ pub proof fn lemma_drained_closed(old: SpecConn, new: SpecConn, path: PathId, le
     assert(p.frames[j] is ConnectionClose);
 }
 
+/// The peer has us retire connection IDs with this packet.
+pub open spec fn pkt_retires(x: RxPkt) -> bool {
+    exists|i: int| 0 <= i < x.p.frames.len() && crate::conn::retires(#[trigger] x.p.frames[i])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
+//# Upon receipt of an increased Retire Prior To field, the peer MUST
+//# stop using the corresponding connection IDs and retire them with
+//# RETIRE_CONNECTION_ID frames before adding the newly provided
+//# connection ID to the set of active connection IDs.
+/// They end an open connection without a word only by having us retire the last connection ID to send to, in the last one processed.
+pub proof fn lemma_closed_retires(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+    requires
+        conn_rx_logged(old, new, path, len, now, ps, err),
+        conn_frames_judged(old, new, path, len, ps, err),
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Closed,
+    ensures
+        new.rx_log.len() > old.rx_log.len(),
+        pkt_retires(new.rx_log.last()),
+{
+    reveal(conn_frames_judged);
+    assert(ps.len() > 0);
+    reveal(conn_rx_logged);
+    let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a);
+    assert(n < ps.len());
+    reveal(packet_stops);
+    reveal(frames_end);
+    let p = ps[n];
+    let (j, m) = choose|j: int, m: RxQ| #[trigger] crate::conn::frame_ends(rxq_of(v), p.kind, p.dcid, p.frames, j, m, None, false);
+    assert(new.rx_log.last().p == p);
+    assert(crate::conn::retires(p.frames[j]));
+}
+
 /// The packets of `ps` that `took` marks, in order, as `rx_log` keeps them.
 pub open spec fn marked_pkts(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<RxPkt>
     decreases took.len(),

@@ -84,6 +84,12 @@ pub proof fn lemma_reset_told(v: SpecConn, t: Seq<u8>)
     assert(reset_by(g, v.out_log, i, s, c, t));
 }
 
+/// `on_reset_candidate`'s clause: only such a token ends an open connection, and one that was closing drains only for a token the client gave.
+pub open spec fn reset_closes(old: SpecConn, new: SpecConn, t: Seq<u8>) -> bool {
+    &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> reset_told(old, t)
+    &&& new.v_phase_spec() is Draining && !(old.v_phase_spec() is Draining) ==> crate::rfc_tokens::token_told(old.rx_log, t)
+}
+
 /// The RETIRE_CONNECTION_IDs of the packets `ps` are ones `q` may send if each packet's are.
 proof fn lemma_retires_in(ps: Seq<SpecOutPacket>, q: PeerCids)
     requires

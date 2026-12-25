@@ -1914,6 +1914,7 @@ proof fn lemma_timer_run(
     requires
         now == v.last_now,
         explained(v, run, units),
+        slots_sound(v),
         at_draw(v.hist, run, units, if again { 2int } else { 0 }, p0, m),
         if again {
             p == p0 && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0])

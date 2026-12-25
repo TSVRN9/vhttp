@@ -298,6 +298,14 @@ impl Connection {
                     }
                 }
                 let ghost n0 = *self;
+                proof {
+                    if *retire_prior_to == 0 {
+                        s0.lemma_weak_of_wf();
+                        s0.paths.lemma_wf();
+                        assert(s0.not_stale(s0.paths.active_spec()));
+                        assert(n0.not_stale(n0.paths.active_spec()));
+                    }
+                }
                 self.rewrite_stale(rand, Tracked(bud));
                 let ghost s1 = *self;
                 if !self.is_closed() {

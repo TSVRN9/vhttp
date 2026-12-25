@@ -288,10 +288,19 @@ pub open spec fn conn_shut_now(old: SpecConn, new: SpecConn) -> bool {
 /// The ground of a silent end off the timers, for every op but `poll_transmit` and `on_timeout` (`v_timed_out`): a
 /// connection it Closed is `conn_stranded`. It composes, as a Closed connection keeps its paths and the peer's IDs.
 pub open spec fn conn_rx_ended(old: SpecConn, new: SpecConn) -> bool {
+    &&& conn_tail_ended(old, new)
+    // §10.2.2: a closing connection hears no packet's CONNECTION_CLOSE; only a reset token still drains it.
+    &&& new.v_phase_spec() is Draining ==> old.v_phase_spec() is Draining || old.v_phase_spec() is Open
+}
+
+/// `conn_rx_ended` less its last part: what a call that takes a reset token (§10.3.1) keeps too.
+pub open spec fn conn_tail_ended(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_ended_less(old, new)
     // §10.2: only `poll_transmit` sends a close.
     &&& new.v_phase_spec() is Open || new.v_phase_spec() is Closing ==> new.v_closes() == old.v_closes()
     &&& new.v_phase_spec() is Closed && (old.v_phase_spec() is Closed ==> conn_stranded(old)) ==> conn_stranded(new)
+    // §10.2: the closing and the draining period end by the timers, or when no packet number is left.
+    &&& new.v_phase_spec() is Closed ==> old.v_phase_spec() is Closed || old.v_phase_spec() is Open
 }
 
 /// The same for `poll_transmit`: a connection it Closed had a live space that can number no packet.
@@ -1108,6 +1117,7 @@ impl Connection {
     pub(super) proof fn lemma_conn_rx_ended(o: Connection, c: Connection)
         ensures
             Connection::rx_ended(o, c) <==> conn_rx_ended(o.view_spec(), c.view_spec()),
+            Connection::tail_ended(o, c) <==> conn_tail_ended(o.view_spec(), c.view_spec()),
     {
         super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_phase_spec();
@@ -1178,7 +1188,8 @@ impl Connection {
             c.phase_spec() is Open || c.phase_spec() is Closing ==> c.closes() == o.closes(),
             Connection::ended_less(o, c),
         ensures
-            conn_rx_ended(o.view_spec(), c.view_spec()),
+            conn_tail_ended(o.view_spec(), c.view_spec()),
+            (c.phase_spec() is Draining ==> o.phase_spec() is Draining || o.phase_spec() is Open) ==> conn_rx_ended(o.view_spec(), c.view_spec()),
     {
         assert(c.phase_spec() is Closed ==> forall|q: PathId| #[trigger] c.is_home(q) == o.is_home(q));
         Connection::lemma_conn_rx_ended(o, c);

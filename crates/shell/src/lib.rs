@@ -90,6 +90,8 @@ pub mod home_pto;
 #[cfg(verus_keep_ghost)]
 pub mod idled;
 #[cfg(verus_keep_ghost)]
+pub mod gone;
+#[cfg(verus_keep_ghost)]
 pub mod slept;
 #[cfg(verus_keep_ghost)]
 pub mod live_rx;

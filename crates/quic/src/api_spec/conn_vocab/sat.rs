@@ -82,6 +82,8 @@ pub open spec fn sat_unsent(l: crate::lifecycle::Lifecycle) -> bool {
 /// of `zc` (`z`, Closed by `close_silently`, its keys gone).
 pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams) -> bool {
     &&& z.now == 0
+    &&& z.hs.hs_path == 0
+    &&& z.paths.paths.wf()
     &&& z.hs.hs_dl == hs_deadline(0)
     &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == tp
@@ -251,6 +253,41 @@ proof fn lemma_sat_pns(z: SpecConn)
     }
 }
 
+/// Of one packet received none is before the last, and the handshake's path is held.
+proof fn lemma_sat_held(z: SpecConn)
+    requires
+        z.rx_log.len() <= 1,
+        z.paths.paths.ids() == seq![0u64],
+        z.hs.hs_path == 0,
+    ensures
+        crate::api_spec::held::hs_logged(z),
+        z.paths.paths.has(z.hs.hs_path),
+{
+    reveal(crate::api_spec::held::hs_logged);
+    assert(z.paths.paths.ids()[0] == 0u64);
+}
+
+/// Nor is a number passed over.
+proof fn lemma_sat_numbered(z: SpecConn)
+    requires
+        z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_ping()] && z.spaces.sent_i.next_pn_spec() == 1,
+        z.spaces.sent_h.next_pn_spec() == 0,
+        z.spaces.sent_1.next_pn_spec() == 0,
+    ensures
+        crate::api_spec::numbered::numbered(z),
+{
+    reveal(crate::api_spec::numbered::numbered);
+    assert forall|k: PacketKind| crate::conn::pns_built(#[trigger] crate::conn::log_pns(z.out_log, k), 0, z.v_sent(k).next_pn_spec()) by {
+        super::unfold::lemma_unfold_v_sent(z, k);
+        reveal_with_fuel(crate::conn::log_pns, 2);
+        reveal_with_fuel(crate::conn::packets_pns, 2);
+        if z.out_log.len() > 0 {
+            assert(z.out_log.drop_last() =~= Seq::<SpecOutDatagram>::empty());
+            assert(sat_ping().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
+        }
+    }
+}
+
 /// `conn_inv`'s conjuncts over the packets sent and received, of a view that sent nothing, or `sat_ping`.
 proof fn lemma_sat_quiet(z: SpecConn)
     requires
@@ -264,11 +301,13 @@ proof fn lemma_sat_quiet(z: SpecConn)
         crate::api_spec::crypto_log::log_done(z.out_log, z.live.complete),
         crate::conn::hs_sealed_ok(z.out_log),
         crate::api_spec::p4d_pipe::pn_inv(z),
+        crate::api_spec::numbered::numbered(z),
         crate::api_spec::p6::resp_ratio_ok(z),
         crate::api_spec::cid_hist::cid_reuse_ok(z),
         forall|k: PacketKind| #[trigger] crate::conn::pns_ok(crate::conn::log_pns(z.out_log, k), z.v_sent(k).next_pn_spec()),
 {
     lemma_sat_pns(z);
+    lemma_sat_numbered(z);
     assert(largest_ok(z)) by {
         reveal(largest_ok);
         assert forall|k: PacketKind| #[trigger] z.v_live(k) implies is_top(z.v_recv(k).received_pns(), z.v_recv(k).largest_spec()) by {
@@ -775,6 +814,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
 {
     assert(conn_inv(z) && conn_inv(zc)) by {
         reveal(crate::rfc_resets::used_sent);
+        lemma_sat_held(z);
+        lemma_sat_held(zc);
         crate::conn::lemma_cids_inv_polled(zc);
         crate::conn::lemma_cids_inv_polled(z);
         lemma_sat_quiet(z);
@@ -844,6 +885,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     let z = w.zp;
     &&& z.now == 0
     &&& z.hs.hs_path == 0
+    &&& z.paths.paths.wf()
     &&& z.hs.hs_dl == hs_deadline(0)
     &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == w.tp
@@ -1025,6 +1067,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
 /// pump's step (`sat_RecoveryApi`).
 /// The trace's path table: path 0 alone, with history `t` and `b` bytes it may still send, else as it started.
 pub open spec fn sat_open_path(ps: crate::path::Paths, t: Seq<AmpEv>, b: u64) -> bool {
+    &&& ps.wf()
     &&& ps.ids() == seq![0u64]
     &&& ps.active_spec() == 0
     &&& ps.retired_spec() == Map::<u64, SpecPath>::empty()
@@ -1367,12 +1410,16 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         // A Closed witness still has a space or its streams (RFC 9000 §10.2, `conn_left_ok`).
         z.lc.lc.phase_spec() is Closed ==> z.live.live_i || z.streams.streams is Some,
         crate::rfc_conn::conn_tied(z),
+        z.paths.paths.wf(),
+        z.hs.hs_path == 0,
+        z.rx_log.len() <= 1,
         z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4,
         sat_unsent(z.lc.lc),
     ensures
         conn_inv(z),
 {
     reveal(crate::rfc_resets::used_sent);
+    lemma_sat_held(z);
     lemma_sat_quiet(z);
     super::unfold::lemma_unfold_v_closes(z);
     lemma_sat_trs(z);
