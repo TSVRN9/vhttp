@@ -6,14 +6,14 @@
 //! the existing code. Outputs that today append to a `&mut Vec` are returned by move in an exact `CapVec` (§9.1).
 // A plain build erases spec code, so imports only the specs use go unused there.
 #![allow(unused_imports)]
-#[cfg(verus_keep_ghost)]
-use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 use super::cost::*;
 use crate::mem::exact_copy;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
@@ -407,6 +407,7 @@ pub trait ConnApi: Sized {
                 },
             ),
             old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            r matches Some(d) ==> d@.packets.len() <= 3,
     ;
 
     /// When `on_timeout` next has work: no later than every deadline it and `poll_transmit` act on (RFC 9000 §10.1,
@@ -459,7 +460,7 @@ pub trait ConnApi: Sized {
             data@.len() <= old(self).view().v_tls_left_spec(),
             old(b).n() >= x_conn(data@.len()),
         ensures
-            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_write(data@.len()),
+            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_crypto_write(data@.len()),
             final(self).wf(),
             conn_step_crypto_write(old(self).view(), final(self).view(), level, data@),
             old(b).n() - final(b).n() <= x_conn(data@.len()),
@@ -1529,6 +1530,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         assert(pkt.dcid =~= zo.hs.ids@.odcid);
         assert(local_cids.issued()[0] =~= pkt.dcid);
         assert(local_cids.issued()[0] =~= sat_ping().packets[0].scid);
+        assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
         assert(sat_open_zp(w));
         assert(sat_open_views(w, p));
         assert(sat_open_streams(w, p));

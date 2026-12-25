@@ -1928,6 +1928,7 @@ impl Connection {
             old(self).wf(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
@@ -2156,6 +2157,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
@@ -2619,6 +2621,7 @@ impl Connection {
             c.cid_updates == o.cid_updates,
             c.tokens_registered == o.tokens_registered,
             c.live_i == o.live_i,
+            c.recv_h == o.recv_h,
             c.ids == o.ids,
             Connection::n9_kept(o, c),
             c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
@@ -2723,6 +2726,7 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
+        final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
@@ -2767,6 +2771,7 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
+        final(bud).asked() <= old(bud).asked() + 2 * byteq::avl::node_bytes::<u64>(),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -2859,6 +2864,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part() + c_gc(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -2914,6 +2920,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part() + c_gc(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -2963,6 +2970,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3079,6 +3087,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3166,6 +3175,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3231,6 +3241,7 @@ impl Connection {
             is_stream_layer_frame(frame_of_desc(*d)),
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::streams::frame_ask(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3378,6 +3389,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<u64>(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,

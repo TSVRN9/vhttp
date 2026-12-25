@@ -75,6 +75,7 @@ pub trait KeyPhaseApi: Sized {
             hp_same(old(self).view().next, nn@),
             old(b).n() >= crate::protect::c_open_pkt(pkt.len() as nat),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_open_pkt(pkt@.len()),
             final(self).wf(),
             ({
                 let s = rfc_open_1rtt(pkt@, o as nat, old(self).view(), largest);
@@ -132,6 +133,7 @@ pub trait KeyPhaseApi: Sized {
             old(b).n() >= crate::protect_b::c_protect_pkt() + crate::protect_b::c_protect_byte()
                 * crate::datagram::plaintext_len(p@),
         ensures
+            final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_seal_pkt(crate::datagram::out_packet_len(p@)),
             final(self).wf(),
             final(out).wf(),
             final(out).cap() == old(out).cap(),

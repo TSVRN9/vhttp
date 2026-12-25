@@ -1,4 +1,4 @@
-//! What one call of `TlsApi` may ask of the allocator, in bytes (row mem-turn-peak; docs/areas/cl-mem0.md). The clauses and
+//! What one call of `TlsApi` may ask of the allocator, in bytes (row mem-turn-peak). The clauses and
 //! `sized()` are those of `h3::api_spec::mem_ask`.
 use vstd::prelude::*;
 
@@ -9,7 +9,8 @@ verus! {
 
 /// The sizes rustc gives tls's types, each checked below.
 pub closed spec fn sized() -> bool {
-    slot_bytes::<crate::flight::TlsEvent>() <= 32
+    &&& slot_bytes::<crate::flight::TlsEvent>() <= 32
+    &&& vstd::layout::size_of::<crate::flight::Traffic>() <= 64
 }
 
 pub proof fn lemma_sized()
@@ -17,19 +18,22 @@ pub proof fn lemma_sized()
         sized(),
     ensures
         slot_bytes::<crate::flight::TlsEvent>() <= 32,
+        vstd::layout::size_of::<crate::flight::Traffic>() <= 64,
         slot_bytes::<u8>() == 1,
         slot_bytes::<u64>() == 8,
 {
     byteq::capvec::lemma_slot_bytes();
 }
 
-/// `new` on `n` bytes of transport parameters.
+/// `new` on `n` bytes of transport parameters. The constant holds the two parsers: the first ClientHello's kept fields (65,536) and
+/// two bitmaps of the extension types seen (8,192 each).
 pub open spec fn m_tls_new(n: nat) -> nat {
-    0x4000 + 4 * n
+    0x1_8000 + 4 * n
 }
 
-/// `on_crypto` on `n` bytes. The constant holds the flight (a chain of at most `MAX_CERT_CHAIN` = 65,536 bytes, copied a few
-/// times), the ClientHello's bitmap (135,168) and one signature.
+/// `on_crypto` on `n` bytes. The constant holds the event list and at most three messages of `ask::m_msg` (a flight: a chain of at most
+/// `MAX_CERT_CHAIN` = 65,536 bytes and a CertificateVerify, each written twice, the client's parameters, one signature). The bytes
+/// themselves are parsed in place and ask for nothing.
 pub open spec fn m_tls_on_crypto(n: nat) -> nat {
     0x40_0000 + 32 * n
 }
@@ -37,3 +41,4 @@ pub open spec fn m_tls_on_crypto(n: nat) -> nat {
 } // verus!
 
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::flight::TlsEvent>>() <= 32);
+const _: () = assert!(core::mem::size_of::<crate::flight::Traffic>() <= 64);

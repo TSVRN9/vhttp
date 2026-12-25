@@ -262,6 +262,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         lemma_held_max(self.held);
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
+        crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
     }
 
@@ -279,6 +280,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         lemma_held_max(self.held);
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
+        crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
     }
 }
 
@@ -918,7 +920,7 @@ pub fn accept_conn<C: ConnApi>(
         lemma_conn_cost_values();
         lemma_open_header(d@.len());
     }
-    let (dcid, Ghost(w)) = initial_dcid(d);
+    let (dcid, Ghost(w)) = initial_dcid(d, Tracked(b));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
     if d.len() > 0 {
         tick(Tracked(b), 24);

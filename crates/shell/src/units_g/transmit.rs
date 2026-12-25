@@ -50,6 +50,10 @@ use crate::wire::{got_of, sent_of};
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::kept;
+#[cfg(verus_keep_ghost)]
+use crate::mem_ask::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::mem_ask::*;
 
 verus! {
 
@@ -253,6 +257,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             now < u64::MAX && ready(old(self).v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
             sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_unit_transmit(grown(old(self).v@.hist, final(self).v@.hist)),
     {
         let ghost a = *self;
         let ghost v0 = self.v@;
@@ -471,6 +476,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             now < u64::MAX && ready(a.v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
             sent_later(a.v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+            S::capped() ==> final(b).asked() <= old(b).asked(),
     {
         let mut g = g;
         let c = slot as usize;
@@ -544,6 +550,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             r.3@.len() == h0.len() + r.0 && r.3@.take(h0.len() as int) == h0,
             forall|i: int| 0 <= i < r.0 ==> #[trigger] sent_at(r.3@, h0.len() as int, s0, now, r.2@, r.1@, i),
             old(b).n() - final(b).n() <= (r.0 + 1) * x_q(MAX_DATAGRAM as nat),
+            S::capped() ==> final(b).asked() <= old(b).asked() + (r.0 + 1) * m_transmit(),
     {
         let ghost mut chain = seq![g.q.view()];
         let ghost mut paths = Seq::<PathId>::empty();
@@ -558,6 +565,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         while !done
             invariant
+                S::capped() ==> b.asked() <= old(b).asked() + (k + (if done { 1int } else { 0int })) * m_transmit(),
                 kept(*old(io), *io),
                 io.seen().only_sent(old(io).seen()),
                 old(io).seen().sent == sent_of(h0) ==> io.seen().sent == sent_of(h),
@@ -592,6 +600,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 g.q.lemma_wf();
                 lemma_q_le(MAX_DATAGRAM as nat, MAX_DATAGRAM as nat, g.q.mem_len());
                 lemma_tx_room(k as nat, n);
+            }
+            proof {
+                assert((k + 1) * m_transmit() == k * m_transmit() + m_transmit()) by (nonlinear_arith);
             }
             let (p, out) = g.q.transmit(now, Tracked(b));
             proof {

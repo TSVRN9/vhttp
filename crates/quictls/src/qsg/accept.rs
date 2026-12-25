@@ -484,7 +484,6 @@ proof fn lemma_fresh_held(s0: SpecQuicServer, c: SpecConn, n: nat)
         s0.log == Seq::<TlsCall>::empty(),
         s0.keys.len() == 3 && s0.keys[1] is None && s0.keys[2] is None,
         s0.tls.hs == tls::whole::hs_start(),
-        s0.tls.wire.peer_tp is None,
         s0.tls.wire == tls::rfc8446::wire_start(),
         rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         conn_fresh(c, n),
@@ -511,7 +510,7 @@ proof fn lemma_fresh_log(s0: SpecQuicServer, c: SpecConn, failed: nat, x: Accept
         s0.h3s.conn == c,
         s0.kp is None && s0.sec is None,
         s0.tls.hs == tls::whole::hs_start(),
-        s0.tls.wire.peer_tp is None,
+        s0.tls.wire == tls::rfc8446::wire_start(),
         conn_from(x.d, x.path, x.now, x.rand, x.tp, s0.keys, c, failed),
         x.d.len() <= MAX_UDP_PAYLOAD,
     ensures
@@ -566,7 +565,6 @@ proof fn lemma_fresh_start(s0: SpecQuicServer, q: SpecQuicServer, c: SpecConn)
         s0.level is Initial && s0.init_end == 0 && s0.fed_i == 0 && s0.fed_h == 0,
         s0.stash is None,
         s0.tls.hs == tls::whole::hs_start(),
-        s0.tls.wire.peer_tp is None,
         s0.tls.wire == tls::rfc8446::wire_start(),
         rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
@@ -591,7 +589,6 @@ proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat
         s0.log == Seq::<TlsCall>::empty(),
         s0.keys.len() == 3 && s0.keys[1] is None && s0.keys[2] is None,
         s0.tls.hs == tls::whole::hs_start(),
-        s0.tls.wire.peer_tp is None,
         s0.tls.wire == tls::rfc8446::wire_start(),
         rfc_transport_params(s0.tls.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@),
         s0.tls.tp == quic::tp::spec_server_tp_bytes(c.hs.local_tp@),
@@ -721,7 +718,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_qs_cost_values();
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let (dcid, Ghost(w)) = initial_dcid(d);
+        let (dcid, Ghost(w)) = initial_dcid(d, Tracked(b));
         // the header's parse, `c_header(d)`
         if d.len() > 0 {
             tick(Tracked(b), 24);

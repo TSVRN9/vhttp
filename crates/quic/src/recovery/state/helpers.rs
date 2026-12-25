@@ -73,10 +73,12 @@ pub(in crate::recovery::state) fn find_slot(slots: &[PathSlot; 4], n: usize, q: 
         i < n,
         slots@[i as int].id == q,
         old(b).n() - final(b).n() <= 5,
+        final(b).asked() <= old(b).asked(),
 {
     let mut i: usize = 0;
     while i < n
         invariant
+            b.asked() <= old(b).asked(),
             i <= n <= MAX_PATHS,
             forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]).id != q,
             exists|j: int| 0 <= j < n && (#[trigger] slots@[j]).id == q,
@@ -181,10 +183,12 @@ pub(in crate::recovery::state) fn fold_all(
                 ),
             ),
         old(b).n() - final(b).n() <= 4,
+        final(b).asked() <= old(b).asked(),
 {
     let mut m: usize = 0;
     while m < n
         invariant
+            b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
             r.time == time,
             r.acked_before == acked_before,
@@ -215,6 +219,7 @@ pub(in crate::recovery::state) fn fold_all(
             Some(f) => time > f && time > floor,
             None => false,
         };
+        proof { Budget::ask(b, 0); }
         x.run.step(time, acked_before, el, Ghost(r));
         slots[m] = x;
         m = m + 1;
@@ -247,10 +252,12 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, ma
             }
         },
         old(b).n() - final(b).n() <= 4,
+        final(b).asked() <= old(b).asked(),
 {
     let mut m: usize = 0;
     while m < n
         invariant
+            b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
             forall|a: int| 0 <= a < 4 ==> {
                 let o = old(slots)@[a];
@@ -295,10 +302,12 @@ pub(in crate::recovery::state) fn reset_runs(slots: &mut [PathSlot; 4], n: usize
         forall|m: int| 0 <= m < 4 ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]),
         forall|m: int| 0 <= m < n ==> (#[trigger] final(slots)@[m]).run@ == run_empty(),
         old(b).n() - final(b).n() <= 4,
+        final(b).asked() <= old(b).asked(),
 {
     let mut m: usize = 0;
     while m < n
         invariant
+            b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
             forall|a: int| 0 <= a < 4 ==> same_proj(#[trigger] slots@[a], old(slots)@[a]),
             forall|a: int| 0 <= a < m ==> (#[trigger] slots@[a]).run@ == run_empty(),

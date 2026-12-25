@@ -192,6 +192,7 @@ fn seal_into(p: &OutPacket, k: &PacketKeys, kp: bool, out: &mut CapVec<u8>, Trac
         old(out)@.len() + crate::datagram::out_packet_len(p@) <= old(out).cap(),
         old(b).n() >= c_protect_pkt() + c_protect_byte() * crate::datagram::plaintext_len(p@),
     ensures
+        final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_seal_pkt(crate::datagram::out_packet_len(p@)),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + rfc_protect_kp(p@, k@, kp),
@@ -541,6 +542,9 @@ impl KeyPhaseApi for KeyPhase {
         let ghost v = self.v();
         let ghost gsel = key_sel(v, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
         let ghost gk = sel_keys(v, gsel);
+        proof {
+            b.ask(crate::api_spec::mem_ask::m_open_sel(pkt@.len()));
+        }
         let (res, Ghost(w)) = self.open_sel(pkt, o, largest);
         // `c_open_pkt`: the CT root's work and the payload's parse
         tick(Tracked(b), 1422 * (pkt.len() as u64) + 276420);
@@ -561,7 +565,7 @@ impl KeyPhaseApi for KeyPhase {
             },
             // The packet is authentic: which phase it is of may show.
             Some((pn, b0, pt, code)) => {
-                let (r, _) = parse_opened(Ghost(pkt@), PacketKind::OneRtt, Ghost(o as nat), Ghost(gk), Ghost(largest), pn, b0, &pt);
+                let (r, _) = parse_opened(Ghost(pkt@), PacketKind::OneRtt, Ghost(o as nat), Ghost(gk), Ghost(largest), pn, b0, &pt, Tracked(b));
                 let sel = if code == 0 {
                     KeySel::Cur
                 } else if code == 1 {

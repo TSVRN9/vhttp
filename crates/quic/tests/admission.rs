@@ -66,7 +66,7 @@ fn retry_layout_and_size() {
     // Far under three times the 1200-byte Initial it answers (RFC 9000 §8.1).
     assert_eq!(p.len(), 7 + 5 + 8 + (8 + 1 + 8 + 1 + 19 + 32) + 16);
     // Our own parser reads no server packet of this type, and never answers one.
-    assert!(!matches!(parse_long_header(&p).0, Some(Header::Long { .. })));
+    assert!(!matches!(parse_long_header(&p, Tracked::assume_new()).0, Some(Header::Long { .. })));
 }
 
 #[test]

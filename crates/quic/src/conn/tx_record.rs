@@ -4,6 +4,8 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{m_record, sized};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::{SpecPathCc, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use super::sizes::{built_sizes, log_below, rec_of, sizes_k, Ents};
@@ -894,6 +896,7 @@ impl Connection {
             recorded(old(self).rs, d@.packets, i as int),
             old(bud).n() >= c_tx_com(),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_record(),
             final(self).lc == old(self).lc,
             final(self).wf(),
             Connection::rec_mid(o, *final(self), d@.packets, i + 1, now),
@@ -974,6 +977,7 @@ impl Connection {
             d@.packets.len() <= 3,
             old(bud).n() >= 3 * c_tx_com(),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + 3 * m_record(),
             final(self).wf(),
             final(self).settled(),
             Connection::pass_kept(*old(self), *final(self), now),
@@ -1007,6 +1011,7 @@ impl Connection {
                 recorded(self.rs, d@.packets, i as int),
                 old(bud).n() >= 3 * c_tx_com(),
                 old(bud).n() - bud.n() <= i * c_tx_com(),
+                sized() ==> bud.asked() <= old(bud).asked() + i * m_record(),
             decreases n - i,
         {
             proof {

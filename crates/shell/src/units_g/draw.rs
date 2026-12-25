@@ -149,12 +149,14 @@ fn in_table<R: RouteApi>(p: &Pool, x: usize, route: &R, Tracked(b): Tracked<&mut
     ensures
         r == (find_key(route.view().cids, p@.subrange(x as int, x + 8)) is Some),
         old(b).n() - final(b).n() <= x_rt(),
+        R::capped() ==> final(b).asked() <= old(b).asked(),
 {
     let mut h = [0u8; 21];
     h[0] = 0x40;
     let mut m: usize = 0;
     while m < 8
         invariant
+            R::capped() ==> b.asked() <= old(b).asked(),
             m <= 8,
             x + 8 <= OPEN_LEN,
             h@.len() == 21,
@@ -204,6 +206,7 @@ fn fresh_at<R: RouteApi>(p: &Pool, j: usize, route: &R, od: &Option<Vec<u8>>, Tr
             &&& forall|i: int| 0 <= i < j ==> cand(p@, i) != cand(p@, j as int)
         }),
         old(b).n() - final(b).n() <= x_rt(),
+        R::capped() ==> final(b).asked() <= old(b).asked(),
 {
     let x = range_at(j);
     if in_table(p, x, route, Tracked(b)) {
@@ -215,6 +218,7 @@ fn fresh_at<R: RouteApi>(p: &Pool, j: usize, route: &R, od: &Option<Vec<u8>>, Tr
     let mut i: usize = 0;
     while i < j
         invariant
+            R::capped() ==> b.asked() <= old(b).asked(),
             i <= j < N_RANGES,
             x == range_off(j as int),
             find_key(route.view().cids, cand(p@, j as int)) is None,
@@ -583,6 +587,7 @@ pub fn draw<R: RouteApi>(p: &mut Pool, route: &R, od: &Option<Vec<u8>>, Tracked(
         ok ==> fresh_pool(final(p)@, route.view(), od_view(*od)),
         !ok ==> starved(old(p)@, route.view(), od_view(*od)),
         old(b).n() - final(b).n() <= x_draw(),
+        R::capped() ==> final(b).asked() <= old(b).asked(),
 {
     let ghost p0 = p@;
     let ghost t = route.view();
@@ -598,6 +603,7 @@ pub fn draw<R: RouteApi>(p: &mut Pool, route: &R, od: &Option<Vec<u8>>, Tracked(
     }
     while j < N_RANGES
         invariant
+            R::capped() ==> b.asked() <= old(b).asked(),
             j <= N_RANGES,
             s <= DRAW_K,
             route.wf(),
@@ -692,10 +698,12 @@ fn among(p: &Pool, x: usize, q: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: 
     ensures
         r == exists|c: int| 0 <= c < n_cands() && p@.subrange(x as int, x + 8) == #[trigger] cand(q@, c),
         old(b).n() - final(b).n() <= (N_RANGES + DRAW_K) * CAND_CMP,
+        final(b).asked() <= old(b).asked(),
 {
     let mut c: usize = 0;
     while c < N_RANGES + DRAW_K
         invariant
+            b.asked() <= old(b).asked(),
             c <= N_RANGES + DRAW_K,
             x + 8 <= OPEN_LEN,
             old(b).n() >= (N_RANGES + DRAW_K) * CAND_CMP,
@@ -722,10 +730,12 @@ pub(crate) fn clash(p: &Pool, q: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r:
     ensures
         r == clashes(p@, q@),
         old(b).n() - final(b).n() <= x_clash(),
+        final(b).asked() <= old(b).asked(),
 {
     let mut j: usize = 4;
     while j < 8
         invariant
+            b.asked() <= old(b).asked(),
             4 <= j <= 8,
             old(b).n() >= x_clash(),
             old(b).n() - b.n() <= (j - 4) * 384,

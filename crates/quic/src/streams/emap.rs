@@ -759,7 +759,7 @@ impl EntryMap {
         }
     }
 
-    /// avl's search tree, its count, each entry under its own id, and the held sum.
+                                                                                    
     closed spec fn wf_core(&self) -> bool {
         &&& avl::wf(self.t)
         &&& self.n == avl::seq(self.t).len()
@@ -1666,6 +1666,7 @@ impl EntryMap {
             ent_ok(*final(e)),
             final(self).root_rank() == old(self).root_rank(),
             old(bud).n() - final(bud).n() <= c_swap(),
+            final(bud).asked() <= old(bud).asked() + 3 * avl::node_bytes::<()>(),
     {
         proof {
             self.lemma_ht();
@@ -1721,6 +1722,7 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
+            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         let ghost m0 = *self;
         let r = self.em_ins_raw_b(e, Tracked(bud));
@@ -1745,6 +1747,7 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins() + 3 * c_ixu(),
+            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>() + 3 * avl::node_bytes::<()>(),
     {
         let ghost m0 = *self;
         proof {
@@ -1788,6 +1791,7 @@ impl EntryMap {
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
+            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Entry>(),
     {
         proof {
             self.lemma_ht();
@@ -1899,8 +1903,8 @@ impl EntryMap {
         v
     }
 
-    /// A removal's `split` at the entry's id: the lower half holds the `i` entries before it, the upper half starts
-    /// with it.
+                                                                                                                    
+                
     proof fn lemma_rm_split(m0: EntryMap, a: avl::Tree<Entry>, b: avl::Tree<Entry>, k: u64, i: int)
         requires
             m0.wf(),
@@ -2078,7 +2082,7 @@ impl EntryMap {
         }
         let rv = ent_res(&v);
         self.held = self.held - rv;
-        // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
+                                                                                                
         ix_drop1_b(&mut self.ctl, Tracked(bud));
         ix_drop1_b(&mut self.own, Tracked(bud));
         ix_drop1_b(&mut self.dat, Tracked(bud));

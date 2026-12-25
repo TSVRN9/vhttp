@@ -21,6 +21,8 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use crate::glue::{Rand, TlsCall};
 #[cfg(verus_keep_ghost)]  // N9 and N11 (SCT-R10): the shell's `QsNeeds::lemma_issues` and `lemma_routed`, one call each
 pub use crate::cids::{lemma_accept_kept, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
@@ -295,6 +297,10 @@ pub trait QuicServerApi<'a>: Sized {
 
     spec fn mem_len(&self) -> nat;
 
+    /// Whether each call keeps its cap of `mem_ask` in the bytes it asks the allocator for (mem-turn-peak). An implementation
+    /// whose calls are proved to says `mem_ask::sized()`; `false` claims nothing.
+    spec fn capped() -> bool;
+
     /// What callers may use of `wf`.
     proof fn lemma_wf(&self)
         requires
@@ -358,6 +364,7 @@ pub trait QuicServerApi<'a>: Sized {
                 None => accepted_ok(d@, path, now, qs_rand(*r), *tp, None, res.1@),
             },
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_accept(d@.len()),
     ;
 
     /// A datagram routed to this connection: the pipeline, TLS, the refeed, the stash, h3 (T2's per-datagram step).
@@ -372,6 +379,7 @@ pub trait QuicServerApi<'a>: Sized {
             ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()),
     ;
 
     /// The next datagram, protected under the keys held: its path and bytes, by move.
@@ -384,6 +392,7 @@ pub trait QuicServerApi<'a>: Sized {
             r.1.wf(),
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_transmit(),
     ;
 
     fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
@@ -398,6 +407,7 @@ pub trait QuicServerApi<'a>: Sized {
             ev.cap() <= qs_ev_cap(),
             timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_timeout(),
     ;
 
     /// One bounded step of backlog (D13): its events and its progress `(delivered, freed, streamed)`.
@@ -414,6 +424,7 @@ pub trait QuicServerApi<'a>: Sized {
             res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_pump(),
     ;
 
     /// The response head and its first body piece (`H3ServerApi::send_response`); `fin` ends it.
@@ -431,6 +442,7 @@ pub trait QuicServerApi<'a>: Sized {
             respond_step(old(self).view(), id, resp@, fin, final(self).view(), res.1@, res.0),
             res.0 matches Err(e) ==> allowed_qs_send_err(old(self).view(), id, resp@, fin, e),
             old(b).n() - final(b).n() <= x_qs_respond(resp@, old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_respond(fields_size(resp_fields(resp@)) as nat + resp@.body.len()),
     ;
 
     /// More of a response's body (`H3ServerApi::send_body`): returns how many bytes were taken.
@@ -448,6 +460,7 @@ pub trait QuicServerApi<'a>: Sized {
             send_body_step(old(self).view(), id, data@, fin, final(self).view(), res.1@, res.0),
             res.0 matches Err(e) ==> allowed_qs_body_err(old(self).view(), id, data@, e),
             old(b).n() - final(b).n() <= x_qs_body(data@.len() as nat, old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_body(data@.len()),
     ;
 
     /// GOAWAY (RFC 9114 §5.2), through `H3ServerApi::shutdown`: a started h3's client is told that no further request is
@@ -463,6 +476,7 @@ pub trait QuicServerApi<'a>: Sized {
             qs_goaway_step(old(self).view(), final(self).view(), ev@),
             old(self).view().h3s.started ==> qs_told(final(self).view()),
             old(b).n() - final(b).n() <= x_qs_body(0, old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_goaway(),
     ;
 
     /// The server's own end of the connection: CONNECTION_CLOSE with H3_NO_ERROR (RFC 9114 §5.2, §8.1).
@@ -474,6 +488,7 @@ pub trait QuicServerApi<'a>: Sized {
             final(self).wf(),
             qs_end_step(old(self).view(), final(self).view(), now),
             old(b).n() - final(b).n() <= x_qs_body(0, old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_small(),
     ;
 
     /// The routing updates (RFC 9000 §5.1), by move.
@@ -492,6 +507,7 @@ pub trait QuicServerApi<'a>: Sized {
                 old(self).view().v_conn_spec().v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_cids(),
     ;
 
     /// A stateless reset candidate's last 16 bytes (RFC 9000 §10.3.1).
@@ -508,6 +524,7 @@ pub trait QuicServerApi<'a>: Sized {
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_reset(),
     ;
 
     /// 9b4 D9: a Closed connection's live structures to its teardown slots, in O(1).
@@ -519,6 +536,7 @@ pub trait QuicServerApi<'a>: Sized {
             final(self).wf(),
             qs_retire_step(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_small(),
     ;
 
     /// What is left drops in O(1): nothing is backlogged, and the connection is `conn_droppable` (Closed, retired, its
@@ -531,6 +549,7 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
@@ -540,6 +559,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             qs_next_timeout_kp(self.view(), r),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// Whether h3 has started, so that `goaway` can tell the client.
@@ -550,6 +570,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             r == self.view().h3s.started,
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// N1 (UNITS-C): the connection reached Closed (RFC 9000 §10.2), in O(1).
@@ -560,6 +581,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             r == (self.view().v_conn_spec().v_phase_spec() is Closed),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// N2 (UNITS-C): 1-RTT keys are live (the handshake count), in O(1).
@@ -570,6 +592,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             r == self.view().v_conn_spec().v_live(PacketKind::OneRtt),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// N3 (UNITS-C): `drop_empty`'s requires (nothing backlogged, `conn_droppable`), in O(1).
@@ -580,6 +603,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             r == (!self.view().v_has_backlog_spec() && conn_droppable(self.view().v_conn_spec())),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// Ruling QSG-G4: the connection's part is a budgeted getter (`H3ServerApi::has_backlog`).
@@ -590,6 +614,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s)),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`H3ServerApi::next_request`).
@@ -603,6 +628,7 @@ pub trait QuicServerApi<'a>: Sized {
                 && p.1.wf(),
             r matches Some(p) ==> h3s_next_req(self.view().h3s, p.0),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 }
 
@@ -722,6 +748,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         h3s_silent(c2),
         // `conn_inv(c2)`'s conjuncts.
         quic::api_spec::p4d_pipe::pn_inv(c2),
+        quic::api_spec::crypto_log::log_crypto(c2.v_out_log(), tls_out_of(t.wire, c2.v_tls_out().key)),
         quic::api_spec::credit::credit_ok(c2),
         quic::rfc_conn::ids_logged(c2),
         crate::api_spec::qs_view::tp_told(c2, t),
@@ -942,6 +969,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
+        // nor a frame for a stream
+        quic::api_spec::conn_rx::conn_rx_run(c0, c1, Seq::empty()),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
         // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
         !h3s_can_start(c1),
@@ -1175,6 +1204,7 @@ pub proof fn sat_QuicServerApi(
         conn_step_poll_transmit(c, cp, now, None),
         v_crypto_held_ok(cp),
         quic::api_spec::p4d_pipe::pn_inv(cp),
+        quic::api_spec::crypto_log::log_crypto(cp.v_out_log(), tls_out_of(t.wire, cp.v_tls_out().key)),
         quic::api_spec::credit::credit_ok(cp),
         quic::rfc_conn::ids_logged(cp),
         crate::api_spec::qs_view::tp_told(cp, t),
@@ -1230,6 +1260,9 @@ pub proof fn sat_QuicServerApi(
     sat_qs_accept(d, path, now, rnd, tp);
     assert(!(cr.v_phase_spec() is Open)) by {
         reveal(pipe_receive_step);
+    }
+    assert(quic::api_spec::conn_rx::conn_rx_run(c, cr, Seq::empty())) by {
+        reveal(quic::api_spec::conn_rx::conn_rx_run);
     }
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);

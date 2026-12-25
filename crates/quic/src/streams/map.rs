@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::avl;
 
 verus! {
 
@@ -372,11 +374,11 @@ impl Streams {
             assert(entry_ok(a[i as int], self.rx_bidi, self.rx_uni));
             lemma_entries_bound(s0);
         }
-        // A queued entry stays until `deliver_some` pops it (D13: every queued id is a live entry's).
+                                                                                                      
         let done = {
             let e = self.entry_b(id, Ghost(i), Tracked(bud));
             !e.queued && (e.released || e.id % 4 == 3) && (match &e.recv {
-                // EVCAP-R3: and the application took every event of it, so no queued event outlives its entry.
+                                                                                                               
                 Some(r) => r.is_terminal() && r.queued_events() == 0 && !r.stop_queued(),
                 None => true,
             }) && (match &e.send {
@@ -385,7 +387,7 @@ impl Streams {
             })
         };
         if done {
-            // The ring and the queue, then the removal (`c_gc`).
+                                                                 
             tick(Tracked(bud), (NP_MAX + 4) as u64);
             let e = self.entries.em_remove_b(id, Ghost(i), Tracked(bud));
             proof {
@@ -400,10 +402,10 @@ impl Streams {
                 lemma_sum_kind_nonneg(a.remove(i as int), 6);
                 if let Some(r) = e.recv {
                     r.lemma_wf();
-                    // Terminal, so nothing buffered and its ring holds no page (`c_rempty`).
+                                                                                             
                     assert(r.buffered_phys() == 0);
                 }
-                // The sending part dropped holds no node: not queued, so its slot is empty; terminal, so its sets are.
+                                                                                                                       
                 lemma_queue_ok(a, s0.q);
                 lemma_qinv_facts(a, s0.q@);
                 if let Some(p) = e.send {
@@ -426,7 +428,7 @@ impl Streams {
                 lemma_gc(s0, *self, i as int, e);
                 lemma_gc_flight(s0, *self, i as int);
                 lemma_gc_pending(s0, *self, i as int);
-                // The cost ensures, stated (9b3 Task 10: avl's move to byteq changed the SMT context and Z3 lost it).
+                                                                                                                      
                 assert(s0.n_entries() == self.n_entries() + 1);
                 assert(b0 - bud.n() <= c_swap() + (s0.n_entries() - self.n_entries()) * c_gc()) by (nonlinear_arith)
                     requires
@@ -442,7 +444,7 @@ impl Streams {
         }
     }
 
-    /// `open_one` on the Budget API.
+                                     
     pub(super) fn open_one_b(&mut self, x: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -452,6 +454,7 @@ impl Streams {
             peer_id_allowed(x, old(self).ids.peer_limit_spec(x % 4 == 0)),
             old(bud).n() >= c_open1(),
         ensures
+            final(bud).asked() <= old(bud).asked() + node_bytes::<Entry>(),
             final(self).wf(),
             final(self).same_rest(*old(self)),
             final(self).tx_held() == old(self).tx_held(),
@@ -517,6 +520,7 @@ impl Streams {
             peer_id_allowed(id, old(self).ids.peer_limit_spec(id % 4 == 0)),
             old(bud).n() >= c_open(),
         ensures
+            final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask(),
             final(self).wf(),
             final(self).same_rest(*old(self)),
             final(self).tx_held() == old(self).tx_held(),
@@ -542,6 +546,7 @@ impl Streams {
         let mut x = 4 * self.ids.peer_opened(bidi) + id % 4;
         while x <= id
             invariant
+                bud.asked() + self.open_ask() <= old(bud).asked() + s0.open_ask(),
                 self.wf(),
                 self.same_rest(s0),
                 self.tx_held() == s0.tx_held(),

@@ -227,6 +227,32 @@ pub open spec fn act_at(y: Story, j: int, i: int) -> Option<Act> {
     if 0 <= j < y.ls.len() && 0 <= i < y.ls[j].acts.len() { Some(y.ls[j].acts[i]) } else { None }
 }
 
+/// The lives after what unit `k` did to the connections.
+pub open spec fn moved_by(y: Story, k: int) -> World {
+    moved_next(y.run[k], y.units[k], y.run[k + 1], lives_by(y, k))
+}
+
+/// The account up to unit `k`: well formed, and the lives after it go on.
+#[verifier::spinoff_prover]
+proof fn lemma_upto_unit(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int)
+    requires
+        accounted_by(h, cfg, y),
+        0 <= k < y.units.len(),
+    ensures
+        world_ok(y.run[k], lives_by(y, k)),
+        grows(lives_by(y, k + 1).ls, y.ls),
+{
+    hide(server_ok_run);
+    reveal(accounted_by);
+    reveal(lives_are);
+    let n = y.units.len() as int;
+    assert(y.run.len() == n + 1) by { reveal(server_ok_run) }
+    lemma_wrote_upto(h, cfg, y.run, y.units, k);
+    assert(world_ok(y.run[k], lives_by(y, k))) by { reveal(led_at) }
+    lemma_wrote_upto(h, cfg, y.run, y.units, k + 1);
+    lemma_wrote_from(h, cfg, y.run, y.units, k + 1, n);
+}
+
 /// Unit `k` of an account: its lives after it are the step fn's, and the account's lives go on from them.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_of(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int)
@@ -235,26 +261,17 @@ proof fn lemma_unit_of(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int)
         0 <= k < y.units.len(),
     ensures
         world_ok(y.run[k], lives_by(y, k)),
-        lives_by(y, k + 1).who == acts_next(y.run[k], y.units[k], y.run[k + 1], lives_by(y, k)).who,
-        lives_by(y, k + 1).ls.len() == acts_next(y.run[k], y.units[k], y.run[k + 1], lives_by(y, k)).ls.len(),
-        forall|j: int| 0 <= j < lives_by(y, k + 1).ls.len() ==> (#[trigger] lives_by(y, k + 1).ls[j]).acts == acts_next(
-            y.run[k],
-            y.units[k],
-            y.run[k + 1],
-            lives_by(y, k),
-        ).ls[j].acts,
+        lives_by(y, k + 1).who == moved_by(y, k).who,
+        lives_by(y, k + 1).ls.len() == moved_by(y, k).ls.len(),
+        // the unit's acts, then what HTTP/3 read and answered
+        forall|j: int| 0 <= j < lives_by(y, k + 1).ls.len() ==> (#[trigger] lives_by(y, k + 1).ls[j]).acts.len() >= moved_by(y, k).ls[j].acts.len(),
+        forall|j: int, i: int| #![trigger lives_by(y, k + 1).ls[j].acts[i]] 0 <= j < lives_by(y, k + 1).ls.len() && 0 <= i < moved_by(y, k).ls[j].acts.len()
+            ==> lives_by(y, k + 1).ls[j].acts[i] == moved_by(y, k).ls[j].acts[i],
         grows(lives_by(y, k + 1).ls, y.ls),
 {
-    hide(server_ok_run);
-    reveal(accounted_by);
-    reveal(lives_are);
-    reveal(led_at);
-    let n = y.units.len() as int;
-    assert(y.run.len() == n + 1) by { reveal(server_ok_run) }
-    lemma_wrote_upto(h, cfg, y.run, y.units, k);
-    lemma_wrote_from(h, cfg, y.run, y.units, k, k + 1);
-    lemma_wrote_from(h, cfg, y.run, y.units, k + 1, n);
+    lemma_upto_unit(h, cfg, y, k);
     reveal(led_next);
+    crate::h3_told::lemma_moved(y.run[k], y.units[k], y.run[k + 1], lives_by(y, k));
 }
 
 /// A clock read left out of a life that was not over, or put elsewhere than next.
@@ -270,7 +287,7 @@ pub proof fn lemma_tick_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k
 {
     if accounted_by(h, cfg, y) {
         lemma_unit_of(h, cfg, y, k);
-        reveal(acts_next);
+        reveal(moved_next);
         let (m, n) = (lives_by(y, k + 1).ls[j].acts, done_by(y, k, j));
         assert(m[n] == Act::Tick { at: y.run[k].hist.len() as int });
         assert(life_grows(lives_by(y, k + 1).ls[j], y.ls[j]));
@@ -300,7 +317,7 @@ pub proof fn lemma_sent_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k
 {
     if accounted_by(h, cfg, y) {
         lemma_unit_of(h, cfg, y, k);
-        reveal(acts_next);
+        reveal(moved_next);
         let c = y.units[k]->Transmit_slot;
         let j = lives_by(y, k).who[c];
         let xs = sent_acts(y.run[k].hist.len() as int, y.run[k].slots[c].q, y.run[k + 1].slots[c].q, y.run[k + 1].hist.len() - y.run[k].hist.len(), crate::sealed::unit_gens(y.run[k], c, y.units[k]->Transmit_now, y.run[k + 1]));
@@ -322,7 +339,7 @@ pub proof fn lemma_gone_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, k
 {
     if accounted_by(h, cfg, y) {
         lemma_unit_of(h, cfg, y, k);
-        reveal(acts_next);
+        reveal(moved_next);
         let j = lives_by(y, k).who[c];
         assert(lives_by(y, k + 1).ls[j].acts[done_by(y, k, j)] == (Act::Gone { at: y.run[k].hist.len() as int }));
         assert(life_grows(lives_by(y, k + 1).ls[j], y.ls[j]));
@@ -401,14 +418,14 @@ pub proof fn lemma_heard_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, 
 {
     if accounted_by(h, cfg, y) {
         lemma_unit_of(h, cfg, y, k);
-        reveal(acts_next);
+        reveal(moved_next);
         let (log, n) = (y.run[k + 1].slots[c].q.log, y.run[k].slots[c].q.log.len() as int);
         let (j, m) = (lives_by(y, k).who[c], done_by(y, k, lives_by(y, k).who[c]));
         let (at, r) = (heard_ix(y, k, c), draw_ix(y.run[k].hist));
         lemma_log_act(log, n, log.len() as int, at, r, m as nat, x);
         let i = count(log.take(x)) - count(log.take(n));
         let xs = log_acts(log, n, log.len() as int, at, r, m as nat);
-        assert(lives_by(y, k + 1).ls[j].acts == lives_by(y, k).ls[j].acts + xs);
+        assert(moved_by(y, k).ls[j].acts == lives_by(y, k).ls[j].acts + xs);
         assert(lives_by(y, k + 1).ls[j].acts[m + i] == xs[i]);
         assert(life_grows(lives_by(y, k + 1).ls[j], y.ls[j]));
     }
@@ -434,11 +451,14 @@ pub proof fn lemma_first_missing_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, 
 {
     if accounted_by(h, cfg, y) {
         lemma_unit_of(h, cfg, y, k);
-        reveal(acts_next);
+        reveal(moved_next);
         let log = y.run[k + 1].slots[new_slot(y.run[k], y.run[k + 1])].q.log;
         let (j, n, r) = (lives_by(y, k).ls.len() as int, y.run[k].hist.len() as int, draw_ix(y.run[k].hist));
         lemma_log_act(log, 1, log.len() as int, n, r, 0, x);
-        assert(lives_by(y, k + 1).ls[j].acts == log_acts(log, 1, log.len() as int, n, r, 0));
+        let xs = log_acts(log, 1, log.len() as int, n, r, 0);
+        assert(moved_by(y, k).ls[j].acts == xs);
+        let i = count(log.take(x)) - count(log.take(1));
+        assert(lives_by(y, k + 1).ls[j].acts[i] == xs[i]);
         assert(life_grows(lives_by(y, k + 1).ls[j], y.ls[j]));
     }
 }
@@ -465,7 +485,7 @@ proof fn lemma_begins(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int, j: int) -> 
         lemma_begins(h, cfg, y, k - 1, j)
     } else {
         lemma_unit_of(h, cfg, y, k - 1);
-        reveal(acts_next);
+        reveal(moved_next);
         k - 1
     }
 }

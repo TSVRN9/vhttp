@@ -1,4 +1,4 @@
-//! What one call of `QuicServerApi` may ask of the allocator, in bytes (row mem-turn-peak; docs/areas/cl-mem0.md). The clauses
+//! What one call of `QuicServerApi` may ask of the allocator, in bytes (row mem-turn-peak). The clauses
 //! and `sized()` are those of `h3::api_spec::mem_ask`.
 use vstd::prelude::*;
 
@@ -91,33 +91,33 @@ pub open spec fn m_small() -> nat {
 /// The caps' values.
 pub proof fn lemma_m_values()
     ensures
-        m_h3s_pump() == 99_934_080,
-        m_feed() == 7_553_024,
-        m_pump() == 309_318_784,
-        m_timeout() == 108_601_216,
-        m_transmit() == 49_152,
-        m_respond(0x400) == 6_012_928,
+        m_h3s_pump() == 103_513_984,
+        m_feed() == 8_388_608,
+        m_pump() == 313_537_664,
+        m_timeout() == 103_532_416,
+        m_transmit() == 163_840,
+        m_respond(0x400) == 9_420_800,
 {
-    assert(m_h3s_pump() == 99_934_080) by (compute_only);
-    assert(m_feed() == 7_553_024) by (compute_only);
-    assert(m_pump() == 309_318_784) by (compute_only);
-    assert(m_timeout() == 108_601_216) by (compute_only);
-    assert(m_transmit() == 49_152) by (compute_only);
-    assert(m_respond(0x400) == 6_012_928) by (compute_only);
+    assert(m_h3s_pump() == 103_513_984) by (compute_only);
+    assert(m_feed() == 8_388_608) by (compute_only);
+    assert(m_pump() == 313_537_664) by (compute_only);
+    assert(m_timeout() == 103_532_416) by (compute_only);
+    assert(m_transmit() == 163_840) by (compute_only);
+    assert(m_respond(0x400) == 9_420_800) by (compute_only);
 }
 
-/// `m_receive` as a line: 5,633 for each byte, 147,496,832 apart from them.
+/// `m_receive` as a line: 5,633 for each byte, 154,419,072 apart from them.
 pub proof fn lemma_m_receive_line(d: nat)
     ensures
-        m_receive(d) == 147_496_832 + 5_633 * d,
+        m_receive(d) == 154_419_072 + 5_633 * d,
 {
     lemma_m_values();
 }
 
-/// `m_accept` as a line: 5,637 for each byte, 148,058,768 apart from them.
+/// `m_accept` as a line: 5,637 for each byte, 155,062,928 apart from them.
 pub proof fn lemma_m_accept_line(d: nat)
     ensures
-        m_accept(d) == 148_058_768 + 5_637 * d,
+        m_accept(d) == 155_062_928 + 5_637 * d,
 {
     lemma_m_values();
 }

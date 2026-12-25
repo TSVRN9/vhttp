@@ -154,7 +154,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
     proof {
         lemma_header_bounds(d@);
     }
-    parse_header(d, LOCAL_CID_LEN)
+    parse_header(d, LOCAL_CID_LEN, Tracked(b))
 }
 
 /// The datagram opened for a refeed: only the 1-RTT key (`refeed_one_rtt`'s `k1`).
@@ -369,6 +369,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
             old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            r matches Some(d) ==> d@.packets.len() <= 3,
     {
         proof {
             lemma_conn_le_glue(MAX_DATAGRAM as nat, old(self).mem_len());

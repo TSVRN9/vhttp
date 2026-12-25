@@ -447,6 +447,7 @@ pub(super) fn walk_run_b(t: &Tree<CapVec<u8>>, s: u64, c: u64, Ghost(lim): Ghost
         !pos(mp(seq(*t))).contains(lim as nat),
         old(bud).n() >= vis(*t, s, lim),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         c <= r.0 <= lim,
         held_in(mp(seq(*t)), c as nat, r.0 as nat),
@@ -579,6 +580,7 @@ impl Frags {
             self.wf(),
             old(bud).n() >= ht(self.t) + 1,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             pi(r) == pre(self.fs(), s as nat),
             old(bud).n() - final(bud).n() <= ht(self.t) + 1,
@@ -628,6 +630,7 @@ impl Frags {
             off + data@.len() <= VARINT_MAX,
             old(bud).n() >= c_walk() * (2 * (ht(self.t) + 1) + self.m_len(lo, off, data@) + 2),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             r.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
             r.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
@@ -685,6 +688,7 @@ impl Frags {
             off + data@.len() <= VARINT_MAX,
             old(bud).n() >= 2 * data@.len() + 514,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             r.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
             r.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
@@ -710,6 +714,7 @@ impl Frags {
             p <= VARINT_MAX,
             old(bud).n() >= c_re1() * (self.tree_ht() + 1) + c_re2() * (self.chunks_in(p as nat, gap_of(self.view(), p as nat)) + 1),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             p <= r <= VARINT_MAX,
             forall|k: nat| p <= k < r ==> #[trigger] self.view().contains_key(k),
