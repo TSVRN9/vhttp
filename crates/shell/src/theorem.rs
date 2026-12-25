@@ -986,11 +986,13 @@ pub open spec fn timer_drew(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>) -> b
     )
 }
 
-/// Unit `u` took part `at.1` of the draw `h[at.0]`: 0, a due timer's; 1, the work's; 2, the same timer's served again.
+/// Unit `u` took part `at.1` of the draw `h[at.0]`: 0, a due timer's; 1, the work's; 2, the same timer's served again. A datagram dropped
+/// for its part of the draw (`starved`) took it too: no other unit had it, so what was found known there was known before.
 pub open spec fn drew_at(h: Seq<Ev>, u: Unit, at: (int, int)) -> bool {
     match u {
         Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => at.1 == 1 && work_drew(h, at.0, rnd),
         Unit::Timer { rnd, .. } => (at.1 == 0 || at.1 == 2) && timer_drew(h, at.0, at.1 == 2, rnd.conn),
+        Unit::Dropped { pool, .. } => at.1 == 1 && half_at(h, at.0, false, pool),
         _ => false,
     }
 }

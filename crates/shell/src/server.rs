@@ -1804,6 +1804,7 @@ proof fn lemma_work_drew(
         vs.last().hist == vs[0].hist,
         match u {
             Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => drawn_pool(m2, m) && rnd == rand_of(m2),
+            Unit::Dropped { pool, .. } => pool == m,
             _ => !draws(u),
         },
         none_drew(run.push(vs[0]), units.push(u), r.0, r.1),
@@ -1928,9 +1929,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_draw_seen(v.hist, run, units, 1, p, p0);
     lemma_explained_len(v, run, units);
     lemma_dgram_quiet(v, d, from, now, rnd, p0, vs[0]);
-    if dispatch_ok(v, d, from, now, rnd, vs[0]) {
-        lemma_draw_unit(v.hist, run, units, 1, p, p0, u, 1, p, m2, vs[0]);
-    }
+    lemma_draw_unit(v.hist, run, units, 1, p, p0, u, 1, p, m2, vs[0]);
     let r = if dispatch_ok(v, d, from, now, rnd, vs[0]) {
         lemma_unit_preserves_datagram(v, run, units, d, from, now, rnd, vs[0]);
         lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Datagram { d, from, now, rnd }), c, vs)
