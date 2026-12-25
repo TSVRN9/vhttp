@@ -735,17 +735,4 @@ pub proof fn lemma_phase_kept(p: SpecOutPacket, k: crate::aead::SpecKeys, kp: bo
     assert(w[0] == h[0]);
 }
 
-/// The Key Phase bit of a 1-RTT packet under its first keys is clear (RFC 9001 §6: "initially set to 0").
-pub proof fn lemma_first_phase(p: SpecOutPacket, k: crate::aead::SpecKeys)
-    requires
-        crate::protect::protect_ok(p),
-        p.kind is OneRtt,
-        crate::protect::rfc_protect(p, k).len() == out_packet_len(p),
-    ensures
-        !crate::api_spec::p4d::kp_bit(crate::protect::rfc_protect(p, k), (1 + p.dcid.len()) as nat, k.hp),
-{
-    crate::protect::lemma_protect_g(p, k, false);
-    lemma_phase_kept(p, k, false);
-}
-
 } // verus!

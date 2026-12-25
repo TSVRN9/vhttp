@@ -58,30 +58,6 @@ pub open spec fn token_plain(p: SpecOutPacket, tok: Seq<u8>) -> SpecPlain {
     SpecPlain { kind: p.kind, dcid: p.dcid, scid: p.scid, token: tok, pn: p.pn, frames: non_padding(p.frames) }
 }
 
-/// `spec_header_bytes` is the header of no token.
-pub proof fn lemma_no_token(p: SpecOutPacket, k: SpecKeys)
-    requires
-        p.kind is Initial,
-        protect_ok(p),
-    ensures
-        rfc_protect_token(p, Seq::empty(), k) == rfc_protect(p, k),
-{
-    lemma_one_zero();
-    assert(token_field(Seq::empty()) =~= seq![0u8]);
-    assert(p.pn_len + (plaintext_len(p) + AEAD_TAG_LEN) == length_field(p));
-}
-
-proof fn lemma_one_zero()
-    ensures
-        spec_varint(0) =~= seq![0u8],
-{
-    theorem_serialize_matches_rfc(0);
-    lemma_serialize_bytes::<true>(0);
-    assert(spec_varint(0).len() == 1);
-    let b = spec_varint(0)[0];
-    assert(b & 0x3fu8 == 0 && b >> 6u8 == 0 ==> b == 0) by (bit_vector);
-}
-
 /// The header's parts: its length, its first byte and the packet number at its end.
 proof fn lemma_token_header(p: SpecOutPacket, tok: Seq<u8>)
     requires
