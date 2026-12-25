@@ -825,6 +825,30 @@ impl Connection {
         crate::api_spec::p6::lemma_recv_count_grew(s0.paths.path(q).amp_trace, self.paths.path(q).amp_trace);
     }
 
+    /// ... said of the datagram `d` that holds what `q` owed: its one packet is `w`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_response_slack(&self, s0: Connection, q: PathId, padded: bool, now: u64, d: SpecOutDatagram, w: SpecOutPacket)
+        requires
+            s0.wf(),
+            s0.paths.has(q),
+            *self == (Connection { paths: self.paths, ..s0 }),
+            self.paths.path(q).amp_trace == s0.paths.path(q).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(q), padded, now),
+            d.packets == seq![w],
+            w.frames == path_frames_of(s0.paths.path(q)),
+        ensures
+            path_frames_of(s0.paths.path(q)).len() == n_path_frames(s0.paths.path(q)),
+            has_response(d) ==> self.slack(q),
+    {
+        lemma_path_frames_of(s0.paths.path(q));
+        if has_response(d) {
+            let (i, j) = choose|i: int, j: int|
+                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j] is PathResponse;
+            assert(d.packets[i] == w);
+            assert(j < s0.paths.path(q).responses.len());
+            self.lemma_owed_slack(s0, q, padded, now);
+        }
+    }
+
     /// `send_path_datagram`'s events on its path (`path_heard::paths_sent`), split for the rlimit.
     #[verifier::spinoff_prover]
     proof fn lemma_path_heard(&self, s0: Connection, s1: Connection, d: SpecOutDatagram, w: SpecOutPacket, padded: bool, now: u64)
@@ -1050,15 +1074,7 @@ impl Connection {
             }
         }
         proof {
-            lemma_path_frames_of(s0.paths.path(q));
-            if has_response(d@) {
-                let (i, j) = choose|i: int, j: int|
-                    0 <= i < d@.packets.len() && 0 <= j < d@.packets[i].frames.len() && #[trigger] d@.packets[i].frames[j]
-                        is PathResponse;
-                assert(d@.packets[i] == w && w.frames == path_frames_of(s0.paths.path(q)));
-                assert(j < s0.paths.path(q).responses.len());
-                s1.lemma_owed_slack(s0, q, expand, now);
-            }
+            s1.lemma_response_slack(s0, q, expand, now, d@, w);
         }
         proof {
             s0.lemma_tx_held();
@@ -1086,6 +1102,11 @@ impl Connection {
             }
             self.lemma_path_sent(o, s0, s1, d@, w);
             self.lemma_path_heard(s0, s1, d@, w, expand, now);
+            // The rest of the contract, a fact at a time (7.1M in one query at the end).
+            assert(Connection::path_counted(s0, *self, d@, now));
+            assert(Connection::streams_cut(s0, *self));
+            assert(o.paths.path(q).owed ==> self.paths.path(q).challenge is Some && self.paths.path(q).challenge.unwrap().2 == (out_datagram_len(d@)
+                == 1200));
         }
         d
     }
