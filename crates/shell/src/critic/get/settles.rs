@@ -297,10 +297,7 @@ proof fn lemma_done_flies(r: Run)
     let xs = packets(r, 12);
     let x = pkt_of(r.t2, r.from, o_done(r));
     assert(xs.last() == x);
-    assert(find_pkt(xs, PacketKind::OneRtt, 0) == Some(x));
-    assert(eliciting(o_done(r).frames)) by {
-        assert(o_done(r).frames[0] is HandshakeDone);
-    }
+    crate::critic::get::sends::lemma_asks(o_done(r).frames, 0);
 }
 
 /// The client's ACK of HANDSHAKE_DONE is taken.
@@ -332,7 +329,7 @@ proof fn lemma_acked_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
     reveal(act_fine);
 }
 
-proof fn lemma_counted_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
+pub proof fn lemma_counted_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
     requires
         a.len() > 0 && !(a.last() is Gone),
         find_pkt(pkts(h, a), k, pn) == Some(y),

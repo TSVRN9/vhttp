@@ -23,7 +23,7 @@ verus! {
 
 /// The response's packet is still out after the sleep.
 #[verifier::spinoff_prover]
-proof fn lemma_resp_out(r: Run)
+pub proof fn lemma_resp_out(r: Run)
     requires
         good_run(r),
     ensures

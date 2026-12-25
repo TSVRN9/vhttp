@@ -489,7 +489,7 @@ proof fn lemma_acks_used(r: Run)
 /// No probe is owed.
 proof fn lemma_no_probe(r: Run, n: nat, k: PacketKind)
     requires
-        n <= 17,
+        n <= 16,
     ensures
         !owes_probe(upto(r, n), k),
     decreases n,
@@ -613,6 +613,7 @@ proof fn lemma_no_reset_answered(r: Run)
 }
 
 /// Nor is another request's, which the client neither reset nor asked us to stop.
+#[verifier::spinoff_prover]
 proof fn lemma_no_reset_other(r: Run, id: u64)
     requires
         calm_run(r),
@@ -1125,7 +1126,7 @@ proof fn lemma_cut(r: Run)
         reveal(tp_of);
     }
     assert(hist(q) =~= hist(r).take(13 + z(r)));
-    assert(upto(q, 17) =~= upto(r, 17));
+    assert(upto(q, ends(q)) =~= upto(r, ends(r)));
     assert(upto(q, 15) =~= upto(r, 15));
     lemma_cut_tls(r);
     lemma_cut_events(r);

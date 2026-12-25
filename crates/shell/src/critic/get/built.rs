@@ -101,7 +101,7 @@ proof fn lemma_two_len(q: SpecOutPacket)
 }
 
 /// A packet of the run may be protected.
-proof fn lemma_shape(q: SpecOutPacket)
+pub proof fn lemma_shape(q: SpecOutPacket)
     requires
         1 <= q.frames.len() <= 2,
         forall|i: int| 0 <= i < q.frames.len() ==> is_plain(#[trigger] q.frames[i]) && frame_permitted(spec_frame_type(q.frames[i]), q.kind),
@@ -145,7 +145,7 @@ proof fn lemma_shape_three(q: SpecOutPacket)
 }
 
 /// The frame types of the run, where they stand.
-proof fn lemma_permitted(k: PacketKind, f: SpecFrame)
+pub proof fn lemma_permitted(k: PacketKind, f: SpecFrame)
     requires
         is_plain(f),
         k is OneRtt || f is Ack || f is Crypto,
@@ -366,7 +366,7 @@ pub proof fn lemma_good_get_wire(r: Run)
         good_run(r),
         sized(r),
         wired_up(r),
-        r.idle ==> crate::critic::get::idle::late(r),
+        crate::critic::get::lost::waited(r),
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
 {
@@ -387,7 +387,7 @@ pub proof fn lemma_good_get_page(r: Run)
         loader::load::names::covers(crate::theorem::cert_names(r.cfg), seq![0x61u8]),
         sized(r),
         wired_up(r),
-        r.idle ==> crate::critic::get::idle::late(r),
+        crate::critic::get::lost::waited(r),
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
 {
@@ -402,14 +402,18 @@ pub proof fn lemma_good_get_updated(r: Run)
         good_run(r),
         sized(r),
         wired_up(r),
-        r.idle ==> crate::critic::get::idle::late(r),
+        crate::critic::get::lost::waited(r),
         r.upd,
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
         gen_got(life(r).acts) == 1 && gen_sent(life(r).acts) == 1,
 {
     lemma_good_get_wire(r);
-    lemma_gens(r, 17);
+    if lossy(r) {
+        crate::critic::get::lost::lemma_all_gens(r);
+    } else {
+        lemma_gens(r, 17);
+    }
 }
 
 /// W1: a connection after a Retry (RFC 9000 §8.1.2), from the client's first Initial to its close: the account takes that history too, with
@@ -420,7 +424,7 @@ pub proof fn lemma_good_get_retried(r: Run)
         good_run(r),
         sized(r),
         wired_up(r),
-        r.idle ==> crate::critic::get::idle::late(r),
+        crate::critic::get::lost::waited(r),
         r.asked is Some,
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
@@ -436,6 +440,42 @@ pub proof fn lemma_good_get_retried(r: Run)
     reveal(led);
     crate::critic::retried::lemma_token_back(hist(r), r.cfg, 7, x.t, r.from, x.d);
     crate::critic::retry_run::lemma_retry_is_made(hist(r), r.cfg, x.t, x.pool, r.from, x.d);
+}
+
+/// The response may be sent again as it stands, in a packet of its own.
+proof fn lemma_again_shape(r: Run)
+    requires
+        roomy_run(r),
+        sized(r),
+    ensures
+        protect_ok(o_again(r)),
+        out_packet_len(o_again(r)) <= 1200,
+{
+    let q = o_again(r);
+    assert(is_plain(q.frames[0]));
+    lemma_permitted(q.kind, q.frames[0]);
+    lemma_shape(q);
+}
+
+/// W3: a loss and a retransmission (RFC 9002 §6.2.4, RFC 9000 §13.3). The response is lost, its probe timeout expires, the server declares
+/// the packet lost in place of a probe, and sends the response again under a new number: the account takes that history too.
+pub proof fn lemma_good_get_resent(r: Run)
+    requires
+        good_run(r),
+        sized(r),
+        wired_up(r),
+        lossy(r),
+        r.t3 + 5 * crate::critic::get::idle::slowest(r) + quic::api::recovery::K_GRANULARITY_US + r.tp.max_ack_delay * 1000 <= r.t4,
+        r.w4 == rfc_protect_g(o_again(r), late_keys(r).tx, r.upd),
+    ensures
+        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
+        is_lost(life(r).acts, PacketKind::OneRtt, 1) && is_counted(life(r).acts, PacketKind::OneRtt, 1),
+        life(r).acts[13]->Sent_ps[0].frames[1] == life(r).acts[19]->Sent_ps[0].frames[0],
+{
+    lemma_again_shape(r);
+    lemma_good_get_wire(r);
+    let a = life(r).acts;
+    assert(a[13] == act(r, 13) && a[17] == act(r, 17) && a[18] == act(r, 18) && a[19] == act(r, 19));
 }
 
 } // verus!

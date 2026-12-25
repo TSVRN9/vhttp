@@ -119,7 +119,7 @@ proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// The bytes in flight of a datagram of one packet, or two.
-proof fn lemma_ps_flight(p: SpecOutPacket, q: SpecOutPacket)
+pub proof fn lemma_ps_flight(p: SpecOutPacket, q: SpecOutPacket)
     ensures
         ps_flight(just(p)) <= out_packet_len(p),
         ps_flight(two(p, q)) <= out_packet_len(p) + out_packet_len(q),
@@ -320,7 +320,7 @@ proof fn lemma_to_client(r: Run, n: nat)
     assert(!we_retired(hist(r), upto(r, n), 0));
 }
 
-proof fn lemma_untold(s: Seq<Fr>, f: SpecFrame)
+pub proof fn lemma_untold(s: Seq<Fr>, f: SpecFrame)
     requires
         forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).f != f,
     ensures
@@ -385,7 +385,7 @@ proof fn lemma_top_push(s: Seq<Fr>, f: Fr, k: PacketKind)
 }
 
 /// What ACKs named when a packet of ours goes: nothing of its space, but HANDSHAKE_DONE's packet before the response's.
-proof fn lemma_top(r: Run, n: nat)
+pub proof fn lemma_top(r: Run, n: nat)
     requires
         r.p.frames.len() == 1 && r.p.frames[0] is Crypto,
         sending(n),
@@ -612,7 +612,7 @@ proof fn lemma_response(r: Run)
 }
 
 /// What our streams have carried once each STREAM frame is out.
-proof fn lemma_highs(r: Run, x: Fr)
+pub proof fn lemma_highs(r: Run, x: Fr)
     ensures
         x.f == o_done(r).frames[1] ==> high_all(sent(r, 10).take(4).push(x)) == ctrl_preamble().len(),
         x.f == o_resp(r).frames[1] ==> high_all(sent(r, 14).take(7).push(x)) == ctrl_preamble().len() + r.resp.len(),
@@ -693,7 +693,7 @@ pub open spec fn roomy_for(t: SpecTp, g: Seq<Fr>, id: u64, n: nat, all: nat) -> 
     &&& all <= max_data(g, t.initial_max_data)
 }
 
-proof fn lemma_roomy_for(t: SpecTp, g: Seq<Fr>, id: u64, n: nat, all: nat)
+pub proof fn lemma_roomy_for(t: SpecTp, g: Seq<Fr>, id: u64, n: nat, all: nat)
     requires
         t.initial_max_streams_uni >= 1,
         n <= if id == 0 { t.initial_max_stream_data_bidi_local } else { t.initial_max_stream_data_uni },
@@ -811,7 +811,7 @@ proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     lemma_stream_arm(h, cfg, l, a, s, pn, to, 3, data, false);
 }
 
-proof fn lemma_limits_theirs(r: Run, n: nat)
+pub proof fn lemma_limits_theirs(r: Run, n: nat)
     requires
         good_run(r),
         2 <= n && within(r, n),
@@ -1109,7 +1109,7 @@ proof fn lemma_wire_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, qs: 
     reveal(shut);
 }
 
-proof fn lemma_wire_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, w: Seq<u8>, p: SpecOutPacket,
+pub proof fn lemma_wire_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, w: Seq<u8>, p: SpecOutPacket,
     g: nat, x: quic::aead::SpecKeys)
     requires
         ps.len() == gens.len(),
@@ -1123,21 +1123,21 @@ proof fn lemma_wire_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: 
     lemma_wire_last(h, cfg, l, a, ps.push(p), gens.push(g), w, x);
 }
 
-proof fn lemma_wire_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_wire_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         wired(h, cfg, l, a, Seq::empty(), Seq::empty(), Seq::empty()),
 {
     reveal(wired);
 }
 
-proof fn lemma_none_first(w: Seq<u8>)
+pub proof fn lemma_none_first(w: Seq<u8>)
     ensures
         Seq::<u8>::empty() + w == w,
 {
     assert(Seq::<u8>::empty() + w =~= w);
 }
 
-proof fn lemma_len_g(p: SpecOutPacket, k: quic::aead::SpecKeys, kp: bool)
+pub proof fn lemma_len_g(p: SpecOutPacket, k: quic::aead::SpecKeys, kp: bool)
     requires
         protect_ok(p),
     ensures
@@ -1310,7 +1310,7 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
     lemma_sent_from(hist(r), r.cfg, life(r), upto(r, n), out_at(r, n), ps, gens);
 }
 
-proof fn lemma_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+pub proof fn lemma_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         1 <= ps.len() <= 2,
         pkt_fine(h, cfg, l, a, now, to, ps, gens, 0),
@@ -1325,7 +1325,7 @@ proof fn lemma_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64,
     }
 }
 
-proof fn lemma_asks(fs: Seq<SpecFrame>, i: int)
+pub proof fn lemma_asks(fs: Seq<SpecFrame>, i: int)
     requires
         0 <= i < fs.len(),
         fs[i] is Crypto || fs[i] is Stream || fs[i] is HandshakeDone,

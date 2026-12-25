@@ -55,7 +55,7 @@ pub open spec fn astray(r: Run) -> SpecPlain {
 /// The run's last datagram names the connection.
 proof fn lemma_named_last(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
         addressed(hist(r), r.cfg, life(r), 15, plain(c_close(r))),
@@ -73,7 +73,7 @@ proof fn lemma_named_last(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_not_passed(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
         !passed_over(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, plain(c_close(r))),
@@ -117,7 +117,7 @@ proof fn lemma_filter_none<A>(s: Seq<A>, f: spec_fn(A) -> bool)
 #[verifier::spinoff_prover]
 proof fn lemma_unforgotten(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
         !forgotten(upto(r, 16), PacketKind::OneRtt, 1),
@@ -147,7 +147,7 @@ proof fn lemma_unforgotten(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_close_opens(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
         unprotected(hist(r), r.cfg, life(r), upto(r, 16), ev_data(hist(r)[15]), 0, PacketKind::OneRtt, late_gen(r), largest_opened(
@@ -184,7 +184,7 @@ proof fn lemma_close_tried(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_close_missed(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
         missed(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, late_gen(r), plain(c_close(r))),
@@ -205,7 +205,7 @@ proof fn lemma_close_missed(r: Run)
 #[verifier::spinoff_prover]
 pub proof fn lemma_addressed_dropped_rejects(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
         !addressed(hist(r), r.cfg, life(r), 15, astray(r)),
@@ -311,7 +311,7 @@ proof fn lemma_spare_once(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_kept_named(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
         addressed(hist(r), r.cfg, retired_life(r), 15, plain(c_close(r))),
@@ -327,7 +327,7 @@ proof fn lemma_kept_named(r: Run)
 #[verifier::spinoff_prover]
 pub proof fn lemma_kept_id_forgotten_rejects(r: Run)
     requires
-        good_run(r) && bytes_good(r) && !r.idle,
+        good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
         !addressed(hist(r), r.cfg, retired_life(r), 15, astray(r)),
@@ -626,6 +626,27 @@ proof fn lemma_no_max(fs: Seq<Fr>, m: u64)
     }
 }
 
+/// The frames in and out of either.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_wire(h: Seq<Ev>, m: u64, b: Seq<Act>)
+    requires
+        b == ended_acts(m) || b == told_acts(m),
+    ensures
+        frames_in(h, b).len() == m && forall|k: int| 0 <= k < m ==> (#[trigger] frames_in(h, b)[k]).f == all_given_up(m).frames[k],
+        frames_out(h, b).len() == m && forall|k: int|
+            0 <= k < m ==> (#[trigger] frames_out(h, b)[k]).f == all_ended(m).frames[k] && frames_out(h, b)[k].k is OneRtt && frames_out(h, b)[k].pn == 0,
+{
+    let a = ended_acts(m);
+    let e = Seq::<Act>::empty();
+    let o = e.push(a[0]);
+    assert(told_acts(m).drop_last() =~= a);
+    assert(a.drop_last() =~= o);
+    assert(o.drop_last() =~= e);
+    lemma_of_one(ev_now(h[4]), ev_peer(h[4]), all_ended(m));
+    reveal_with_fuel(frames_in, 4);
+    reveal_with_fuel(frames_out, 4);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_ended_frames(h: Seq<Ev>, m: u64, b: Seq<Act>)
     requires
@@ -637,22 +658,33 @@ proof fn lemma_ended_frames(h: Seq<Ev>, m: u64, b: Seq<Act>)
             0 <= k < m ==> (#[trigger] frames_out(h, b)[k]).f == all_ended(m).frames[k] && frames_out(h, b)[k].k is OneRtt && frames_out(h, b)[k].pn == 0,
         max_streams(kept_out(h, b), true, m) == m,
 {
-    let a = ended_acts(m);
-    let e = Seq::<Act>::empty();
-    let o = e.push(a[0]);
-    assert(told_acts(m).drop_last() =~= a);
-    assert(a.drop_last() =~= o);
-    assert(o.drop_last() =~= e);
-    lemma_of_one(ev_now(h[4]), ev_peer(h[4]), all_ended(m));
-    reveal_with_fuel(frames_in, 4);
-    reveal_with_fuel(frames_out, 4);
+    lemma_ended_wire(h, m, b);
+    lemma_ended_unlost(m, b);
+    lemma_all_kept(h, b);
+    lemma_no_max(frames_out(h, b), m);
+}
+
+proof fn lemma_ended_unlost(m: u64, b: Seq<Act>)
+    requires
+        b == ended_acts(m) || b == told_acts(m),
+    ensures
+        forall|i: int| 0 <= i < b.len() ==> !((#[trigger] b[i]) is Lost),
+{
+}
+
+/// Where nothing was declared lost, every frame sent is kept.
+proof fn lemma_all_kept(h: Seq<Ev>, b: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < b.len() ==> !((#[trigger] b[i]) is Lost),
+    ensures
+        kept_out(h, b) == frames_out(h, b),
+{
     let s = frames_out(h, b);
     let f = |x: Fr| !missing(h, b, x.k, x.pn);
     assert forall|i: int| 0 <= i < s.len() implies f(#[trigger] s[i]) by {
         assert(!is_lost(b, s[i].k, s[i].pn));
     }
     lemma_filter_all(s, f);
-    lemma_no_max(s, m);
 }
 
 proof fn lemma_filter_all<A>(s: Seq<A>, f: spec_fn(A) -> bool)

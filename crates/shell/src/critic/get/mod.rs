@@ -13,6 +13,7 @@ pub mod calm;
 pub mod folds;
 pub mod http;
 pub mod idle;
+pub mod lost;
 pub mod opens;
 pub mod probe;
 pub mod run;

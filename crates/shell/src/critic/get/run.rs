@@ -84,6 +84,9 @@ pub struct Run {
     pub upd: bool,
     /// The turn before the connection, in which the server asks the client to prove its address.
     pub asked: Option<Asked>,
+    /// The response is lost: its probe timeout expires, and it goes again in the datagram `w4` (RFC 9002 §6.2.4). `idle` goes before.
+    pub lost: bool,
+    pub w4: Seq<u8>,
 }
 
 /// The turn that ends with a Retry (RFC 9000 §8.1.2): its time and pool, the client's first Initial, and whether the socket took the Retry.
@@ -185,6 +188,18 @@ pub open spec fn o_resp(r: Run) -> SpecOutPacket {
     )
 }
 
+/// The response again, in a packet of its own number.
+pub open spec fn o_again(r: Run) -> SpecOutPacket {
+    packet(
+        PacketKind::OneRtt,
+        Seq::empty(),
+        Seq::empty(),
+        2,
+        seq![SpecFrame::Stream { stream_id: 0, offset: 0, data: r.resp, fin: true }],
+        0,
+    )
+}
+
 // The client's packets after the first.
 pub open spec fn c_fin(r: Run) -> SpecOutPacket {
     packet(PacketKind::Handshake, our_cid(r), Seq::empty(), 0, seq![one(0), SpecFrame::Crypto { offset: 0, data: r.fin }], 0)
@@ -232,6 +247,25 @@ pub open spec fn plain(q: SpecOutPacket) -> SpecPlain {
 /// One byte: no packet, and too short to owe a Stateless Reset (RFC 9000 §10.3).
 pub open spec fn stray() -> Seq<u8> {
     seq![0x40u8]
+}
+
+/// The run ends with the response sent again.
+pub open spec fn lossy(r: Run) -> bool {
+    r.lost && !r.idle
+}
+
+/// The run ends with the client's close.
+pub open spec fn closes(r: Run) -> bool {
+    !r.idle && !r.lost
+}
+
+/// How many acts the connection has.
+pub open spec fn ends(r: Run) -> nat {
+    if lossy(r) {
+        20
+    } else {
+        17
+    }
 }
 
 /// Where the connection's own events begin, after the turn of the Retry if there was one.
@@ -288,6 +322,8 @@ pub open spec fn own_event(r: Run, i: int) -> Ev {
         Ev::Clock { read: r.t4, now: r.t4, slept: Some(Some(nap(r))) }
     } else if i == 14 {
         Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool4) }
+    } else if lossy(r) {
+        Ev::Sent { now: r.t4, to: r.from, bytes: r.w4, ok: true }
     } else {
         Ev::Recv { now: r.t4, from: r.from, bytes: if r.idle { stray() } else { r.d4 } }
     }
@@ -315,7 +351,7 @@ pub open spec fn cut(r: Run) -> Run {
 
 /// The history has what the first `n` acts are about.
 pub open spec fn within(r: Run, n: nat) -> bool {
-    inside(r, n) && (r.idle ==> n <= 16)
+    inside(r, n) && (!closes(r) ==> n <= 16)
 }
 
 /// The same, the end by the idle timeout included.
@@ -372,6 +408,16 @@ pub open spec fn act(r: Run, i: int) -> Act {
         Act::Tick { at: 13 + z(r) }
     } else if r.idle {
         Act::Gone { at: 15 + z(r) }
+    } else if lossy(r) {
+        if i == 16 {
+            Act::Pto { k: PacketKind::OneRtt }
+        } else if i == 17 {
+            Act::Lost { k: PacketKind::OneRtt, pn: 1 }
+        } else if i == 18 {
+            Act::Counted { k: PacketKind::OneRtt, pn: 1, grow: false }
+        } else {
+            Act::Sent { at: 15 + z(r), ps: just(o_again(r)), gens: Seq::empty().push(late_gen(r)) }
+        }
     } else {
         Act::Opened { at: 15 + z(r), off: 0, gen: late_gen(r), seen: 16, p: plain(c_close(r)) }
     }
@@ -389,7 +435,7 @@ pub open spec fn life(r: Run) -> Life {
         out: Map::empty().insert(0, r.resp).insert(3, ctrl_preamble()),
         ids: IMap::empty().insert(0, (2 + z(r), crate::io::RAND_POOL as int)).insert(1, (2 + z(r), crate::io::RAND_POOL + 24)),
         chals: IMap::empty(),
-        acts: upto(r, 17),
+        acts: upto(r, ends(r)),
     }
 }
 
@@ -398,11 +444,11 @@ pub proof fn lemma_upto(r: Run, n: nat)
         upto(r, n + 1).len() == n + 1,
         upto(r, n + 1).last() == act(r, n as int),
         upto(r, n + 1).drop_last() == upto(r, n),
-        n <= 17 ==> life(r).acts.take(n as int) == upto(r, n),
+        n <= ends(r) ==> life(r).acts.take(n as int) == upto(r, n),
 {
     assert(upto(r, n + 1).drop_last() =~= upto(r, n));
-    if n <= 17 {
-        assert(upto(r, 17).take(n as int) =~= upto(r, n));
+    if n <= ends(r) {
+        assert(upto(r, ends(r)).take(n as int) =~= upto(r, n));
     }
 }
 
