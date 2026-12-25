@@ -95,6 +95,26 @@ pub proof fn lemma_c_frames_take(fs: Seq<SpecFrame>, i: int)
     }
 }
 
+/// The cost, the CRYPTO bytes and the load of the first `i` packets and of the first `i + 1` (split from `on_counted_pkts_b`).
+pub(super) proof fn lemma_takes(ps: Seq<SpecPlain>, i: int)
+    requires
+        0 <= i < ps.len(),
+    ensures
+        c_plains(ps.take(i)) <= c_plains(ps) && c_plains(ps.take(i + 1)) <= c_plains(ps),
+        c_plains(ps.take(i + 1)) == c_plains(ps.take(i)) + c_plain(ps[i]),
+        plains_crypto(ps.take(i)) <= plains_crypto(ps) && plains_crypto(ps.take(i + 1)) <= plains_crypto(ps),
+        plains_crypto(ps.take(i + 1)) == plains_crypto(ps.take(i)) + frames_crypto(ps[i].frames),
+        plains_load(ps.take(i)) <= plains_load(ps) && plains_load(ps.take(i + 1)) <= plains_load(ps),
+        plains_load(ps.take(i + 1)) == plains_load(ps.take(i)) + plain_load(ps[i]),
+{
+    lemma_plains_crypto_take(ps, i);
+    lemma_plains_crypto_take(ps, i + 1);
+    lemma_plains_load_take(ps, i);
+    lemma_plains_load_take(ps, i + 1);
+    lemma_c_plains_take(ps, i);
+    lemma_c_plains_take(ps, i + 1);
+}
+
 /// A prefix costs no more, and one more packet adds its own.
 pub proof fn lemma_c_plains_take(ps: Seq<SpecPlain>, i: int)
     requires

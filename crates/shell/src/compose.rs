@@ -1158,6 +1158,44 @@ pub open spec fn slot_tail(c: ConnId, vs: Seq<SpecServer>) -> bool {
     &&& forall|i: int| 0 <= i < vs.len() - 1 ==> #[trigger] unit_ok(vs[i], Unit::Slot { c }, vs[i + 1])
 }
 
+/// `lemma_unit_preserves_tail`'s last step, on the run of all but the last view (split off for the rlimit).
+proof fn lemma_tail_push(run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, vs: Seq<SpecServer>, r0: Seq<SpecServer>, u0: Seq<Unit>)
+    requires
+        vs.len() > 1,
+        slot_tail(c, vs),
+        explained(vs[vs.len() - 2], r0, u0),
+        ran(run, units, r0, u0, None),
+        none_drew(run, units, r0, u0),
+        run.len() > 0,
+        r0.skip(run.len() - 1) == vs.drop_last(),
+        told_kept(vs[0], vs[vs.len() - 2]),
+        none_new(vs[0], vs[vs.len() - 2]),
+    ensures
+        explained(vs.last(), r0.push(vs.last()), u0.push(Unit::Slot { c })),
+        ran(run, units, r0.push(vs.last()), u0.push(Unit::Slot { c }), None),
+        none_drew(run, units, r0.push(vs.last()), u0.push(Unit::Slot { c })),
+        r0.push(vs.last()).skip(run.len() - 1) == vs,
+        vs.last().hist == vs[vs.len() - 2].hist,
+        told_kept(vs[0], vs.last()),
+        none_new(vs[0], vs.last()),
+{
+    let n = vs.len() - 1;
+    let i = n - 1;
+    assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
+    lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
+    assert(none_new(vs[i], vs[i + 1]));
+    lemma_told_trans(vs[0], vs[i], vs[i + 1]);
+    lemma_ran_push(vs[i], r0, u0, Unit::Slot { c }, vs[n], None);
+    lemma_none_drew_push(vs[i], run, units, r0, u0, Unit::Slot { c }, vs[n]);
+    lemma_ran_trans(run, units, r0, u0, r0.push(vs[n]), u0.push(Unit::Slot { c }), None, None);
+    assert(r0.push(vs[n]).skip(run.len() - 1) =~= vs) by {
+        assert(r0.len() >= run.len()) by {
+            reveal(ran);
+        }
+        assert(r0.push(vs[n]).skip(run.len() - 1) =~= r0.skip(run.len() - 1).push(vs[n]));
+    }
+}
+
 /// A tail's run steps, one per `Unit::Slot`, ending at its last view; the history does not move.
 pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, vs: Seq<SpecServer>) -> (r: (
     Seq<SpecServer>,
@@ -1195,18 +1233,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(0 <= i < vs.len() - 1);
         assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
         assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
-        lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
-        assert(none_new(vs[i], vs[i + 1]));
-        lemma_told_trans(vs[0], vs[i], vs[i + 1]);
-        lemma_ran_push(vs[i], r0, u0, Unit::Slot { c }, vs[n], None);
-        lemma_none_drew_push(vs[i], run, units, r0, u0, Unit::Slot { c }, vs[n]);
-        lemma_ran_trans(run, units, r0, u0, r0.push(vs[n]), u0.push(Unit::Slot { c }), None, None);
-        assert(r0.push(vs[n]).skip(run.len() - 1) =~= vs) by {
-            assert(r0.len() >= run.len()) by {
-                reveal(ran);
-            }
-            assert(r0.push(vs[n]).skip(run.len() - 1) =~= r0.skip(run.len() - 1).push(vs[n]));
-        }
+        lemma_tail_push(run, units, c, vs, r0, u0);
         (r0.push(vs[n]), u0.push(Unit::Slot { c }))
     }
 }
