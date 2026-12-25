@@ -44,7 +44,7 @@ pub open spec fn given_so_far(q: SpecQuicServer, n: SpecQuicServer, ps: Seq<Spec
     &&& (q.h3s.conn.rx_log.map_values(|x: RxPkt| x.p) + marked(ps, taken)).is_prefix_of(n.h3s.conn.rx_log.map_values(|x: RxPkt| x.p))
 }
 
-proof fn lemma_marked_plain(path: PathId, t: u64, s: nat, ps: Seq<SpecPlain>, taken: Seq<bool>)
+pub proof fn lemma_marked_plain(path: PathId, t: u64, s: nat, ps: Seq<SpecPlain>, taken: Seq<bool>)
     ensures
         marked_pkts(path, t, s, ps, taken).map_values(|x: RxPkt| x.p) == marked(ps, taken),
     decreases taken.len(),
@@ -59,7 +59,7 @@ proof fn lemma_marked_plain(path: PathId, t: u64, s: nat, ps: Seq<SpecPlain>, ta
     }
 }
 
-proof fn lemma_marked_upto(ps: Seq<SpecPlain>, taken: Seq<bool>, i: int)
+pub proof fn lemma_marked_upto(ps: Seq<SpecPlain>, taken: Seq<bool>, i: int)
     requires
         0 <= i <= taken.len(),
     ensures
