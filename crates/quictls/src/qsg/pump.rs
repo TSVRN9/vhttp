@@ -459,7 +459,7 @@ proof fn lemma_front_silent(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuic
 }
 
 /// Up to `v1` h3 took no request back.
-proof fn lemma_front_told(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, drained: bool)
+proof fn lemma_front_took(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, drained: bool)
     requires
         drain_post(v0, va, drained),
         step_post(va, v1),
@@ -777,7 +777,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
             reveal(drain_post);
             reveal(step_post);
         }
-        lemma_front_told(v0, va, v1, drained);
+        lemma_front_took(v0, va, v1, drained);
         crate::told::lemma_told_pumped(v0, v1, v2, v3, v4, now, r, ev);
     }
     lemma_pump_rel(v0, va, v1, v2, v3, v4, drained, refed, was, now, r, ev);
