@@ -255,6 +255,10 @@ pub proof fn lemma_persist_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
             lemma_counted_before(a, xs[j].k, xs[j].pn);
         }
     }
+    assert(!lasts_anew(h, cfg, l, a, to)) by {
+        reveal(lasts_anew);
+    }
+    crate::critic::clauses::lemma_persist_must(h, cfg, l, a, to);
 }
 
 /// MM-5: the server sleeps after the handshake with its SETTINGS neither sent nor in what it will send.

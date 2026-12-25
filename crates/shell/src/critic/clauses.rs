@@ -228,6 +228,19 @@ pub proof fn lemma_persist_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     ensures
         !act_ok(h, cfg, l, a, Act::Persist { to }),
 {
+    assert(!lasts_anew(h, cfg, l, a, to)) by {
+        reveal(lasts_anew);
+    }
+    lemma_persist_must(h, cfg, l, a, to);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_persist_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        !lasts_anew(h, cfg, l, a, to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Persist { to }),
+{
 }
 
 /// A datagram without a reset token the client gave ends the connection (RFC 9000 §10.3.1).
