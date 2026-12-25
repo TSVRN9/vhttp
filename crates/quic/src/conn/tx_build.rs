@@ -883,6 +883,9 @@ impl Connection {
         self.commit_record_b(&d.packets[0], q, true, now, Tracked(bud));
         let ghost c1 = *self;
         proof {
+            assert(crate::api_spec::crypto_log::dgram_done(d@, c1.complete)) by {
+                reveal(crate::api_spec::crypto_log::dgram_done);
+            }
             super::tx_record::lemma_built_push_rec(c.rs, c1.rs, d@.packets, 0);
             assert(on_path(w)) by { assert(w.frames[0] is PathResponse || w.frames[0] is PathChallenge); }
             lemma_one_sent(s0.rs, c.rs, c1.rs, d@.packets, path_slot(q), clamped(now, s0.rs.clock()));

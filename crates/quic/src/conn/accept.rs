@@ -200,6 +200,9 @@ impl Connection {
         };
         proof {
             reveal(parts::wf_written);
+            assert(crate::api_spec::crypto_log::log_done(Seq::empty(), false)) by {
+                reveal(crate::api_spec::crypto_log::log_done);
+            }
             lemma_pieces_init();
             lemma_padd(pend_empty(), pend_empty(), PacketKind::Initial, Multiset::empty());
             reveal(rs_pend_of);

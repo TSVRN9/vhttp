@@ -145,6 +145,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()
     // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
     &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
+    // RFC 9001 §4.1.2: no HANDSHAKE_DONE before the handshake is complete.
+    &&& crate::api_spec::crypto_log::log_done(v.out_log, v.live.complete)
     // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers only rise.
     &&& forall|k: PacketKind| #[trigger] crate::conn::pns_ok(crate::conn::log_pns(v.out_log, k), v.v_sent(k).next_pn_spec())
     // RFC 9001 §5.3, §6.6: over every datagram ever sent, each key below 1-RTT within the AEAD's confidentiality limit.

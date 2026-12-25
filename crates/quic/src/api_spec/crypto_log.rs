@@ -203,6 +203,47 @@ pub proof fn lemma_log_push(log: Seq<SpecOutDatagram>, w: SpecTlsOut, d: SpecOut
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+//# The server MUST send a HANDSHAKE_DONE
+//# frame as soon as the handshake is complete.
+/// Not before: `d` has no HANDSHAKE_DONE frame unless the handshake is complete (`done`).
+#[verifier::opaque]
+pub open spec fn dgram_done(d: SpecOutDatagram, done: bool) -> bool {
+    !done ==> forall|a: int, j: int|
+        0 <= a < d.packets.len() && 0 <= j < d.packets[a].frames.len() ==> !(#[trigger] d.packets[a].frames[j] is HandshakeDone)
+}
+
+/// `dgram_done` of every datagram sent.
+#[verifier::opaque]
+pub open spec fn log_done(log: Seq<SpecOutDatagram>, done: bool) -> bool {
+    !done ==> forall|i: int| 0 <= i < log.len() ==> dgram_done(#[trigger] log[i], false)
+}
+
+pub proof fn lemma_done_push(log: Seq<SpecOutDatagram>, done: bool, d: SpecOutDatagram)
+    requires
+        log_done(log, done),
+        dgram_done(d, done),
+    ensures
+        log_done(log.push(d), done),
+{
+    reveal(log_done);
+}
+
+/// A datagram with a HANDSHAKE_DONE frame says that the handshake was complete.
+pub proof fn lemma_done_said(log: Seq<SpecOutDatagram>, done: bool, i: int, a: int, j: int)
+    requires
+        log_done(log, done),
+        0 <= i < log.len(),
+        0 <= a < log[i].packets.len(),
+        0 <= j < log[i].packets[a].frames.len(),
+        log[i].packets[a].frames[j] is HandshakeDone,
+    ensures
+        done,
+{
+    reveal(log_done);
+    reveal(dgram_done);
+}
+
 /// `log_crypto` in use, and its non-vacuity: bytes TLS wrote only at the Handshake level are in no Initial packet's CRYPTO
 /// frame, nor any CRYPTO frame in a 1-RTT packet.
 pub proof fn lemma_log_crypto_rejects(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: int, a: int, j: int)

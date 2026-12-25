@@ -255,6 +255,7 @@ proof fn lemma_sat_quiet(z: SpecConn)
     ensures
         largest_ok(z),
         crate::api_spec::crypto_log::log_crypto(z.out_log, z.tls_out),
+        crate::api_spec::crypto_log::log_done(z.out_log, z.live.complete),
         crate::conn::hs_sealed_ok(z.out_log),
         crate::api_spec::p4d_pipe::pn_inv(z),
         crate::api_spec::p6::resp_ratio_ok(z),
@@ -1130,6 +1131,7 @@ proof fn lemma_sat_log(z: SpecConn)
         crate::api_spec::p6::resp_ratio_ok(z),
         crate::api_spec::cid_hist::cid_reuse_ok(z),
         crate::api_spec::crypto_log::log_crypto(z.out_log, z.tls_out),
+        crate::api_spec::crypto_log::log_done(z.out_log, z.live.complete),
         crate::conn::hs_sealed_ok(z.out_log),
 {
     if z.out_log.len() == 0 {
@@ -1145,6 +1147,18 @@ proof fn lemma_sat_log(z: SpecConn)
         reveal_with_fuel(crate::api_spec::p6::resp_count, 2);
     }
     lemma_sat_sealed(z.out_log);
+    lemma_sat_no_done(z.out_log, z.live.complete);
+}
+
+/// `sat_ping` has no HANDSHAKE_DONE frame.
+proof fn lemma_sat_no_done(log: Seq<SpecOutDatagram>, done: bool)
+    requires
+        log.len() == 0 || log == seq![sat_ping()],
+    ensures
+        crate::api_spec::crypto_log::log_done(log, done),
+{
+    reveal(crate::api_spec::crypto_log::log_done);
+    reveal(crate::api_spec::crypto_log::dgram_done);
 }
 
 /// One Initial packet is within the AEAD's limit.
