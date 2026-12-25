@@ -103,6 +103,8 @@ pub mod once;
 pub mod opens_here;
 #[cfg(verus_keep_ghost)]
 pub mod met_run;
+#[cfg(verus_keep_ghost)]
+pub mod record;
 pub mod shut;
 pub mod slot_paths;
 pub mod token_table;
