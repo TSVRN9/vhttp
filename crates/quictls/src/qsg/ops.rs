@@ -1068,6 +1068,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.wf(),
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == quic::api_spec::conn_paths::conn_paths(self.view().v_conn_spec()).contains(q),
             final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
