@@ -384,7 +384,7 @@ pub proof fn lemma_left_step(r: LdRun, i: int, k: PacketKind, pn: u64)
     }
 }
 
-proof fn lemma_live_back(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+pub proof fn lemma_live_back(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
         rec_inv(a.v),
