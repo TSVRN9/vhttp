@@ -49,7 +49,7 @@ docs/roadmap.md, MAX_UNCALLED and the rfc-quantity allowlist with its digest are
 
 | Row | State | Where |
 |---|---|---|
-| cl-fed-closing | closed | quic `h3s_cut.rs` (`h3s_cut`, in `h3s_pump_closes`): at the close of a pump, what h3 had been given of each stream is the first bytes of its frames, and an end is a FIN's; quictls `closing_read.rs` (`app_closed`) says it of the log; shell `exact::said_acts` gives the life the `Read` acts of that step |
+| cl-fed-closing | done but for the GOAWAYs of `h3_seen`, for which it stays open | quic `h3s_cut.rs` (`h3s_cut`, in `h3s_pump_closes`): at the close of a pump, what h3 had been given of each stream is the first bytes of its frames, and an end is a FIN's; quictls `closing_read.rs` (`app_closed`) says it of the log; shell `exact::said_acts` gives the life the `Read` acts of that step |
 | mm-close-app (D1) | proved but for three parts, each named in `app_known` | shell `closed_h3.rs`, `reasons.rs`; `app_known` in `closes_known`, in `accounts_proved` |
 | mm-end-h3 (D2) | proved for the client's unidirectional streams | quic `h3s_fine.rs`; shell `quiet_h3.rs`, `ends_on.rs`; `uni_ends` in `must_end`, in `errors_end` |
 

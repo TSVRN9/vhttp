@@ -45,8 +45,8 @@ The heads at which each clause was first proved: B5 `1deb30efc`, B4 `9dde59a23`,
 | `Reply` | `owed_reply` of the acts as `none_owed` counts it (docs/areas/cl-fed.md, Left) |
 | `Wake`, `Probe`, `Settle`, `Persist` | the acts of recovery (row owes-lift), `end_at` and `idle_at` (E5) |
 | `Stream`, `Crypto`, `Done`, `Challenge`, `Reset`, `Stop`, `Echo`, `Data`, `StreamData`, `Streams`, `Control` | `owes_none` over the lives (row owes-lift) |
-| `Retire`, `NewId` | row dq-ctrl-out, and that IDs are issued without a datagram (row owes-lift) |
-| `Close` | row dq-close-sent |
+| `Retire`, `NewId` | `rets_tied` and `new_ids_owed` over the lives, and that IDs are issued without a datagram (row owes-lift) |
+| `Close` | `v_close_out` over the lives (row owes-lift) |
 
 For all of them: `live` of the acts as the Open phase, and the price of a bad draw (row moves-lift, 1 and 2). The count itself is no trouble: clock reads are the turns and the asides, at most `2 * 204 + 1` where `stall_turns()` is 1024.
 And `no_wait_over` is ensured by `run_host` alone (`turns_of`), `accounts_proved` by every turn: `moves` goes beside the first.
