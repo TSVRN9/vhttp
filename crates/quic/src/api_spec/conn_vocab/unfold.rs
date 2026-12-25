@@ -1187,6 +1187,7 @@ pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
             &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
             &&& this.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
             &&& this.lc.lc.phase_spec() is Open ==> this.spaces.recv_1.top() == o.spaces.recv_1.top()
+            &&& this.lc.lc.phase_spec() is Open ==> this.spaces.recv_i.holds_as(o.spaces.recv_i) && this.spaces.recv_h.holds_as(o.spaces.recv_h) && this.spaces.recv_1.holds_as(o.spaces.recv_1)
         }),
 {
 }

@@ -1,0 +1,366 @@
+//! Why a packet that opened was dropped (master clause E4): each packet of a datagram that opens under the keys the connection holds is, after
+//! `receive`, in its log as the next packet processed, or there is a reason of RFC 9000 or RFC 9001 for the drop, read off the connection
+//! as the datagram found it and its two logs (`dropped_for`). The datagram's second pass, once TLS completes on it, is not said here.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::qs_acts::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_step::feed_max;
+#[cfg(verus_keep_ghost)]
+use super::qs_ensures::qs_ensures_feed;
+use super::qs_held::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_heard::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_link::rx_pkts;
+#[cfg(verus_keep_ghost)]
+use super::qs_step::receive_step;
+use super::qs_taken::*;
+use super::qs_view::*;
+use crate::glue::*;
+#[cfg(verus_keep_ghost)]
+use crate::qsg::reads::*;
+use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_rx::{conn_rx_run, lemma_rx_run_quiet, lemma_rx_run_refl};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candidate};
+use quic::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::opened::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::{largest3, pipe_mid};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::refusals::*;
+use quic::datagram::{PathId, SpecPlain};
+use quic::h3s_event::AppEvent;
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::pipeline::rx_keys;
+#[cfg(verus_keep_ghost)]
+use quic::rfc_conn::{marked_pkts, rx_time};
+use quic::api_spec::conn_view::{RxPkt, SpecConn};
+use tls::flight::Level;
+
+verus! {
+
+/// The packets of the datagram `d` that open under the keys `o` holds, in order.
+pub open spec fn opened_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> Seq<SpecPlain> {
+    rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0.packets
+}
+
+/// The packets of `ps` that `took` marks, in order.
+pub open spec fn marked(ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<SpecPlain>
+    decreases took.len(),
+{
+    if took.len() == 0 {
+        Seq::empty()
+    } else if took.last() {
+        marked(ps, took.drop_last()).push(ps[took.len() - 1])
+    } else {
+        marked(ps, took.drop_last())
+    }
+}
+
+/// The open connection `o` received the datagram `d` on `path` at `now` and is then `n`: of the packets that open, those marked `took` are the
+/// next in `n`'s log, and each other one was dropped for a reason.
+pub open spec fn drops_by(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>) -> bool {
+    let (c, ps) = (o.h3s.conn, opened_by(o, d, now));
+    &&& took.len() == ps.len()
+    &&& (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log))
+    &&& forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
+}
+
+#[verifier::opaque]
+pub open spec fn drops_told(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64) -> bool {
+    o.h3s.conn.v_phase_spec() is Open ==> exists|took: Seq<bool>| #[trigger] drops_by(o, n, d, path, now, took)
+}
+
+/// One pass of `on_datagram`, by the connection's own list of packets.
+spec fn dropped_all(c: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+    &&& took.len() == ps.len()
+    &&& n.rx_log == c.rx_log + marked_pkts(path, rx_time(c, now), c.out_log.len(), ps, took)
+    &&& forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n, path, len, rx_time(c, now), ps, took, i)
+}
+
+/// `on_datagram` on what the walk opened.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_drops(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, d: Seq<u8>, path: PathId,
+    len: usize, now: u64, rand: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>) -> (took: Seq<bool>)
+    requires
+        rec_tied(c) && recs_plain(c),
+        c.v_phase_spec() is Open,
+        walk_ok(d, ks, kp, largest3(c), ps, e),
+        conn_step_on_datagram(c, n, path, len, ps, e, now, rand),
+    ensures
+        dropped_all(c, n, path, len, now, ps, took),
+{
+    lemma_walk_wf(d, ks, kp, largest3(c), ps, e);
+    let took = crate::qsg::logrx::lemma_rx_took(c, n, path, len, ps, e, now, rand);
+    assert forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] implies dropped_for(c, n, path, len, rx_time(c, now), ps, took, i) by {
+        lemma_dropped_why(c, n, path, len, rx_time(c, now), ps, e, took, i);
+    }
+    took
+}
+
+/// A reason stays one while no connection that has ended opens again.
+proof fn lemma_drop_later(c: SpecConn, m: SpecConn, n: SpecConn, path: PathId, len: usize, t: u64, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        n.v_phase_spec() is Open ==> m.v_phase_spec() is Open,
+        forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, m, path, len, t, ps, took, i),
+    ensures
+        forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n, path, len, t, ps, took, i),
+{
+    assert forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] implies dropped_for(c, n, path, len, t, ps, took, i) by {
+        assert(dropped_for(c, m, path, len, t, ps, took, i));
+        reveal(dropped_for);
+    }
+}
+
+/// The pipeline's pass: the datagram, then a reset tail, which processes no packet.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (took: Seq<bool>)
+    requires
+        o.h3s.conn.v_phase_spec() is Open,
+        rx_logged(o, s1, d),
+        h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        dropped_all(o.h3s.conn, s1.h3s.conn, path, d.len() as usize, now, opened_by(o, d, now), took),
+{
+    let (c0, c2) = (o.h3s.conn, s1.h3s.conn);
+    let ks = rx_keys(o.keys, c0.v_live(PacketKind::OneRtt));
+    let rx = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0;
+    assert(exists|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2)) by {
+        reveal(h3s_step_receive_kp);
+    }
+    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+    assert(o.keys.len() == 3 && rec_tied(c0) && recs_plain(c0)) by {
+        reveal(rx_logged);
+        reveal(recs_told);
+    }
+    lemma_walk_opened(d, ks, o.kp, o.failed_lh, largest3(c0), qs_nn(o), now, c0.v_pto_spec());
+    let took = lemma_dgram_drops(c0, c1, ks, o.kp, d, path, d.len() as usize, now, rand, rx.packets, rx.error);
+    assert(c2.rx_log == c1.rx_log && (c2.v_phase_spec() is Open ==> c1.v_phase_spec() is Open));
+    lemma_drop_later(c0, c1, c2, path, d.len() as usize, rx_time(c0, now), rx.packets, took);
+    took
+}
+
+/// The second pass and its feed, if there is one, only add to the log.
+#[verifier::spinoff_prover]
+proof fn lemma_after_log(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        log_ext(s1.log, new.log),
+{
+    lemma_by_refl(s2.log, Some(d), r.tls);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        assert(rx_ext(s2.log, s2b.log, d)) by {
+            reveal(rx_logged);
+        }
+        lemma_rx_by(s2.log, s2b.log, d, r.tls);
+        lemma_by_trans(s2.log, s2b.log, s3.log, Some(d), r.tls);
+    }
+    lemma_by_trans(s1.log, s2.log, s3.log, Some(d), r.tls);
+    lemma_log_of(s1.log, s3.log, Some(d), r.tls);
+}
+
+proof fn lemma_log_of(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>>, rt: Seq<u8>)
+    requires
+        log_by(a, b, d, rt),
+    ensures
+        log_ext(a, b),
+{
+    reveal(log_by);
+}
+
+proof fn lemma_open_before(a: SpecConn, b: SpecConn, fs: Seq<quic::frame::SpecFrame>)
+    requires
+        conn_rx_run(a, b, fs),
+    ensures
+        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
+{
+    reveal(conn_rx_run);
+}
+
+/// What follows the pass in `receive` reopens no connection.
+#[verifier::spinoff_prover]
+proof fn lemma_after_phase(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        new.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.v_phase_spec() is Open,
+{
+    lemma_reads_feed(s1.h3s.conn, s2.h3s.conn);
+    lemma_open_before(s1.h3s.conn, s2.h3s.conn, Seq::empty());
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        let t1 = lemma_reads_refeed(s2, d, path, now, r.refeed, s2b);
+        lemma_open_before(s2.h3s.conn, s2b.h3s.conn, t1.frames());
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+        lemma_reads_feed(s2b.h3s.conn, s3.h3s.conn);
+        lemma_open_before(s2b.h3s.conn, s3.h3s.conn, Seq::empty());
+    }
+    lemma_reads_aead(s3, s3c, now);
+    lemma_open_before(s3.h3s.conn, s3c.h3s.conn, Seq::empty());
+    lemma_reads_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+    lemma_open_before(s3c.h3s.conn, new.h3s.conn, Seq::empty());
+}
+
+proof fn lemma_pkts_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+    ensures
+        got_pkts(a).is_prefix_of(got_pkts(b)),
+    decreases b.len(),
+{
+    reveal(log_ext);
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        lemma_pkts_ext(a, b.drop_last());
+    }
+}
+
+proof fn lemma_marked(path: PathId, t: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+    ensures
+        marked_pkts(path, t, sent, ps, took).map_values(|x: RxPkt| x.p) =~= marked(ps, took),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        lemma_marked(path, t, sent, ps, took.drop_last());
+    }
+}
+
+/// The pass from `o` to `m`, seen from `n`, later: the log only grew, and nothing reopened.
+#[verifier::spinoff_prover]
+proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
+    requires
+        rx_logged(o, m, d),
+        dropped_all(o.h3s.conn, m.h3s.conn, path, d.len() as usize, now, opened_by(o, d, now), took),
+        log_ext(m.log, n.log),
+        n.h3s.conn.v_phase_spec() is Open ==> m.h3s.conn.v_phase_spec() is Open,
+    ensures
+        drops_by(o, n, d, path, now, took),
+{
+    let (c, ps, len) = (o.h3s.conn, opened_by(o, d, now), d.len() as usize);
+    lemma_drop_later(c, m.h3s.conn, n.h3s.conn, path, len, rx_time(c, now), ps, took);
+    lemma_pkts_ext(m.log, n.log);
+    lemma_marked(path, rx_time(c, now), c.out_log.len(), ps, took);
+    assert(got_pkts(m.log) =~= got_pkts(o.log) + marked(ps, took)) by {
+        reveal(rx_logged);
+        reveal(recs_told);
+        assert(rx_pkts(m.h3s.conn) =~= rx_pkts(c) + marked(ps, took));
+    }
+}
+
+/// `receive`: each packet of the datagram that opens is taken, or dropped with its reason.
+#[verifier::spinoff_prover]
+pub proof fn lemma_receive_drops(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        drops_told(old, new, d, path, now),
+{
+    if old.h3s.conn.v_phase_spec() is Open {
+        assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
+            #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+            reveal(receive_step);
+        }
+        let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+            s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        lemma_after_log(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        lemma_after_phase(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        lemma_mid_drops(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    } else {
+        reveal(drops_told);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_mid_drops(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        old.h3s.conn.v_phase_spec() is Open,
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        log_ext(s1.log, new.log),
+        new.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.v_phase_spec() is Open,
+    ensures
+        drops_told(old, new, d, path, now),
+{
+    let took = lemma_pass_drops(old, d, path, now, r.conn, s1);
+    lemma_drops_seen(old, s1, new, d, path, now, took);
+    reveal(drops_told);
+}
+
+proof fn lemma_no_pns(l: Seq<RxPkt>, k: PacketKind)
+    requires
+        forall|j: int| 0 <= j < l.len() ==> (#[trigger] l[j]).p.kind != k,
+    ensures
+        got_pns(l, k) == Set::<u64>::empty(),
+    decreases l.len(),
+{
+    if l.len() > 0 {
+        let m = l.drop_last();
+        assert forall|j: int| 0 <= j < m.len() implies (#[trigger] m[j]).p.kind != k by {
+            assert(m[j] == l[j]);
+        }
+        lemma_no_pns(m, k);
+        assert(l[l.len() - 1].p.kind != k);
+    }
+}
+
+/// No number is refused in a space none of whose packets was processed.
+proof fn lemma_none_refused(l: Seq<RxPkt>, log: Seq<quic::datagram::SpecOutDatagram>, k: PacketKind, n: u64)
+    requires
+        forall|j: int| 0 <= j < l.len() ==> (#[trigger] l[j]).p.kind != k,
+    ensures
+        !refused_for(l, log, k, n),
+{
+    reveal(refused_for);
+    assert forall|i: int, m: u64| #[trigger] rose_at(l, k, i, m) implies false by {
+        assert forall|j: int| 0 <= j < i implies (#[trigger] l.take(i)[j]).p.kind != k by {
+            assert(l.take(i)[j] == l[j]);
+        }
+        lemma_no_pns(l.take(i), k);
+        let lows = choose|lows: Seq<u64>| #[trigger] quic::ack_runs::runs_of(got_pns(l.take(i), k), lows) && m <= lows[0];
+        assert(got_pns(l.take(i), k).contains(lows[0]));
+    }
+    assert forall|lows: Seq<u64>, u: u64| #[trigger] awaits_ack(l, log, k, lows, u) implies false by {
+        lemma_no_pns(l, k);
+        assert(got_pns(l, k).contains(lows[0]));
+    }
+}
+
+/// The first 1-RTT packet that a complete connection opens, to an ID of its own in use, from an address it has room for and with no
+/// challenge too many, begins its datagram: a `receive` that drops it is refused, whatever reason is made up for it.
+pub proof fn lemma_first_dropped_rejects(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
+    requires
+        opened_by(o, d, now).len() > 0,
+        took.len() > 0 && !took[0],
+        opened_by(o, d, now)[0].kind is OneRtt,
+        o.h3s.conn.live.complete,
+        quic::cid::local_has_cid(o.h3s.conn.cids.local_cids.active_spec(), opened_by(o, d, now)[0].dcid),
+        !quic::conn::no_room(o.h3s.conn, path),
+        quic::conn::owed_ch(o.h3s.conn, path) + v_count_ch(opened_by(o, d, now)[0].frames) <= quic::path::MAX_RESPONSES,
+        forall|j: int| 0 <= j < o.h3s.conn.rx_log.len() ==> !((#[trigger] o.h3s.conn.rx_log[j]).p.kind is OneRtt),
+    ensures
+        !drops_by(o, n, d, path, now, took),
+{
+    let (c, ps) = (o.h3s.conn, opened_by(o, d, now));
+    let l = c.rx_log + marked_pkts(path, rx_time(c, now), c.out_log.len(), ps, took.take(0));
+    assert(l =~= c.rx_log);
+    lemma_none_refused(l, c.out_log, PacketKind::OneRtt, ps[0].pn);
+    assert(!dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, 0)) by {
+        reveal(dropped_for);
+    }
+}
+
+} // verus!

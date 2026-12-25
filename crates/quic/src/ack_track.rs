@@ -135,11 +135,13 @@ pub open spec fn ack_delay_field(now: u64, received: u64, exp: u64) -> u64 {
     }
 }
 
-/// What an ACK frame is made from: the space, the packet numbers processed, and the largest with when it was.
+/// What an ACK frame is made from: the space, the packet numbers processed, and the largest with when it was; and the minimum below which
+/// numbers are refused (`RecvPns::min_kept`), which no ACK moves.
 pub ghost struct Heard {
     pub kind: PacketKind,
     pub seen: Set<u64>,
     pub top: Option<(u64, u64)>,
+    pub min: u64,
 }
 
 /// `top` once `pn` is processed at `now`.
@@ -282,7 +284,7 @@ impl RecvPns {
     }
 
     pub open spec fn heard(&self) -> Heard {
-        Heard { kind: self.kind_spec(), seen: self.seen(), top: self.top() }
+        Heard { kind: self.kind_spec(), seen: self.seen(), top: self.top(), min: self.min_kept() }
     }
 
     /// An ACK `build_ack` makes at `now` carries the delay since the largest came.
@@ -326,13 +328,13 @@ impl RecvPns {
     }
 
     /// Seen, below the floor, or refused because taking it would drop a range: with the list
-    /// full, `pn` below the lowest range, or the lowest range holding an ack-eliciting packet
-    /// number no ACK has reported yet.
+    /// full, `pn` below the lowest range, or `pn` in need of a range of its own while the lowest holds
+    /// an ack-eliciting packet number no ACK has reported yet.
     pub closed spec fn is_duplicate_spec(&self, pn: u64) -> bool {
         ||| pn < self.floor
         ||| in_ranges(self.ranges@, pn)
-        ||| self.ranges@.len() == MAX_ACK_RANGES && (pn < self.ranges@.last().0 || (
-        self.unacked_low matches Some(u) && self.ranges@.last().1 >= u))
+        ||| self.ranges@.len() == MAX_ACK_RANGES && pn < self.ranges@.last().0
+        ||| self.ack_blocked() && !touches(self.ranges@, pn)
     }
 
     /// `self` is `o` with `pn` processed at `now`: what it refuses, and no more, is what `o` refused and `pn`, but where the range
@@ -345,11 +347,21 @@ impl RecvPns {
         &&& o.range_count() < MAX_ACK_RANGES ==> forall|q: u64| #[trigger] o.is_duplicate_spec(q) ==> self.is_duplicate_spec(q)
         &&& self.range_count() < MAX_ACK_RANGES ==> forall|q: u64| #[trigger] self.is_duplicate_spec(q) ==> q == pn || o.is_duplicate_spec(q)
         // Of a full record: the minimum rises only over `MAX_ACK_RANGES` runs of numbers received, and a number refused was
-        // received, lies below it, or finds the record held (`ack_blocked`).
+        // received, lies below it, or would begin a new run while the record is held (`ack_blocked`). What waits for its ACK never lay
+        // below such runs.
         &&& self.seen() == o.seen().insert(pn)
         &&& self.min_kept() > o.min_kept() ==> runs_above(self.seen(), self.min_kept())
-        &&& forall|q: u64| #[trigger] self.is_duplicate_spec(q) == (self.seen().contains(q) || q < self.min_kept() || self.ack_blocked())
+        &&& forall|q: u64| #[trigger] self.is_duplicate_spec(q) == (self.seen().contains(q) || q < self.min_kept() || (self.ack_blocked()
+            && new_run(self.seen(), q)))
         &&& self.ack_blocked() ==> exists|lows: Seq<u64>, u: u64| #[trigger] held_by(self.seen(), self.unreported(), lows, u)
+        &&& forall|q: u64| #[trigger] self.unreported().contains(q) ==> !fell_below(self.seen(), q)
+    }
+
+    /// `self` refuses and owes no more than `o`, which had the same packets: the minimum is `o`'s, or none as the space went; and each
+    /// ack-eliciting number not reported yet was not reported by `o` either.
+    pub open spec fn holds_as(&self, o: RecvPns) -> bool {
+        &&& self.min_kept() == o.min_kept() || self.min_kept() == 0
+        &&& self.unreported().subset_of(o.unreported())
     }
 
     /// The minimum packet number of §12.3: every one below it is refused.
@@ -361,17 +373,36 @@ impl RecvPns {
         }
     }
 
-    /// Why a packet number is refused: it was received, it lies below the minimum, or the record is held (`lemma_held_why`).
+    /// Why a packet number is refused: it was received, it lies below the minimum, or it would begin a new run while the record is
+    /// held (`lemma_held_why`).
     pub proof fn lemma_dup_why(&self, pn: u64)
         requires
             self.wf(),
         ensures
-            self.is_duplicate_spec(pn) == (self.seen().contains(pn) || pn < self.min_kept() || self.ack_blocked()),
+            self.is_duplicate_spec(pn) == (self.seen().contains(pn) || pn < self.min_kept() || (self.ack_blocked() && new_run(
+                self.seen(),
+                pn,
+            ))),
     {
         let r = self.ranges@;
         if r.len() == MAX_ACK_RANGES {
             assert(r[r.len() - 1] == r.last());
+            if pn >= r.last().0 && !in_ranges(r, pn) {
+                lemma_touches(r, self.floor, self.seen@, pn);
+            }
         }
+    }
+
+    /// A number whose ACK no frame has told yet lies in a range, so fewer than `MAX_ACK_RANGES` runs lie above it.
+    pub proof fn lemma_kept_waits(&self, u: u64)
+        requires
+            self.wf(),
+            self.unreported().contains(u),
+        ensures
+            !fell_below(self.seen(), u),
+    {
+        assert(self.ranges@[0].1 <= PN_MAX);
+        lemma_few_above(self.ranges@, self.floor, self.seen@, u);
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
@@ -380,8 +411,8 @@ impl RecvPns {
     //# an endpoint communicated using the max_ack_delay transport parameter;
     //# see Section 18.2.
     /// What holds the record: `MAX_ACK_RANGES` separate runs of numbers received, the lowest with an ack-eliciting one that no ACK
-    /// has told yet. To take a fresh number would forget it before its one acknowledgement; so the packet is dropped, as if lost on
-    /// the way, and the ACK is due at once (`ack_deadline`).
+    /// has told yet. To take a number that begins one more run would forget it before its one acknowledgement; so that packet is
+    /// dropped, as if lost on the way, and the ACK is due at once (`ack_deadline`). One that lengthens or joins runs is taken.
     pub proof fn lemma_held_why(&self) -> (w: (Seq<u64>, u64))
         requires
             self.wf(),
@@ -393,6 +424,7 @@ impl RecvPns {
         let u = self.unacked_low->0;
         self.lemma_held_facts();
         lemma_held_runs(r, self.floor, self.seen@, u);
+        self.lemma_kept_waits(u);
         (lows_of(r, self.seen@), u)
     }
 
@@ -429,8 +461,8 @@ impl RecvPns {
     }
 
     /// The list is full and its lowest range holds an ack-eliciting packet number no ACK has
-    /// reported yet: `is_duplicate` refuses every new packet number until an ACK goes out,
-    /// so the ACK is due at once (`ack_deadline`).
+    /// reported yet: `is_duplicate` refuses every packet number that needs a range of its own
+    /// until an ACK goes out, so the ACK is due at once (`ack_deadline`).
     pub closed spec fn ack_blocked(&self) -> bool {
         self.ranges@.len() == MAX_ACK_RANGES && (self.unacked_low matches Some(u)
             && self.ranges@.last().1 >= u)
@@ -630,6 +662,7 @@ impl RecvPns {
             final(self).eliciting_rcvd() == 0,
             final(self).ack_only_sent() == 0,
             final(self).unreported() == Set::<u64>::empty(),
+            final(self).min_kept() == 0,
             final(self).range_count() == 0,
     {
         let ghost h = self.received@;
@@ -656,10 +689,12 @@ impl RecvPns {
             return true;
         }
         let mut i: usize = 0;
+        let mut beside = false;
         let ghost b0 = bud.n();
         while i < self.ranges.len()
             invariant
                 self.ranges@.len() <= MAX_ACK_RANGES,
+                beside == exists|j: int| 0 <= j < i && #[trigger] beside_range(self.ranges@[j], pn),
                 b0 >= c_rp_dup(),
                 b0 == old(bud).n(),
                 bud.n() + i == b0,
@@ -675,6 +710,9 @@ impl RecvPns {
                 assert(self.ranges@[i as int].0 <= pn <= self.ranges@[i as int].1);
                 return true;
             }
+            let next = (pn < lo && lo - pn == 1) || (hi < pn && pn - hi == 1);
+            assert(next == beside_range(self.ranges@[i as int], pn));
+            beside = beside || next;
             i = i + 1;
         }
         let n = self.ranges.len();
@@ -684,7 +722,7 @@ impl RecvPns {
                 return true;
             }
             if let Some(u) = self.unacked_low {
-                if hi >= u {
+                if hi >= u && !beside {
                     return true;
                 }
             }
@@ -1161,6 +1199,42 @@ proof fn lemma_grew_dropped(r: Seq<(u64, u64)>, s: Seq<(u64, u64)>, f: u64, pn: 
     }
 }
 
+/// `pn` lies just below or just above the range `x`.
+pub open spec fn beside_range(x: (u64, u64), pn: u64) -> bool {
+    pn + 1 == x.0 || x.1 + 1 == pn
+}
+
+/// `pn`, in none of the ranges, lengthens one or joins two: it takes no range of its own.
+pub open spec fn touches(r: Seq<(u64, u64)>, pn: u64) -> bool {
+    exists|j: int| 0 <= j < r.len() && #[trigger] beside_range(r[j], pn)
+}
+
+/// Above the lowest range, a number has a range beside it iff one of its neighbours was received.
+proof fn lemma_touches(r: Seq<(u64, u64)>, floor: u64, seen: Set<u64>, pn: u64)
+    requires
+        ranges_wf(r, floor, seen),
+        r.len() > 0,
+        pn >= r.last().0,
+        !in_ranges(r, pn),
+    ensures
+        touches(r, pn) == !new_run(seen, pn),
+{
+    assert(r[r.len() - 1] == r.last());
+    assert(floor <= r.last().0 < pn);
+    if touches(r, pn) {
+        let j = choose|j: int| 0 <= j < r.len() && #[trigger] beside_range(r[j], pn);
+        assert(in_ranges(r, r[j].0) && in_ranges(r, r[j].1));
+        assert(seen.contains(r[j].0) && seen.contains(r[j].1));
+    }
+    if !new_run(seen, pn) {
+        let q = if seen.contains((pn - 1) as u64) { (pn - 1) as u64 } else { (pn + 1) as u64 };
+        assert(seen.contains(q) && q >= floor);
+        assert(in_ranges(r, q));
+        let j = choose|j: int| #![trigger r[j]] 0 <= j < r.len() && r[j].0 <= q <= r[j].1;
+        assert(beside_range(r[j], pn));
+    }
+}
+
 /// Adds `pn` to the ranges, dropping the lowest range past `MAX_ACK_RANGES` and raising the
 /// floor above it. `unrep` (the unreported packet numbers, `pn` possibly among them) stays
 /// inside the ranges: the caller refuses any `pn` that would force out a range holding one.
@@ -1178,8 +1252,8 @@ fn add_range(
         !(pn < *old(floor) || in_ranges(old(v)@, pn)),
         pn <= PN_MAX,
         forall|p: u64| #[trigger] unrep.contains(p) ==> in_ranges(old(v)@, p) || p == pn,
-        old(v)@.len() == MAX_ACK_RANGES ==> pn >= old(v)@.last().0 && forall|p: u64|
-            #[trigger] unrep.contains(p) && p != pn ==> p > old(v)@.last().1,
+        old(v)@.len() == MAX_ACK_RANGES ==> pn >= old(v)@.last().0 && (touches(old(v)@, pn) || forall|p: u64|
+            #[trigger] unrep.contains(p) && p != pn ==> p > old(v)@.last().1),
     ensures
         old(bud).n() - final(bud).n() <= c_rp_add(),
         ranges_wf(final(v)@, *final(floor), seen.insert(pn)),
@@ -1277,8 +1351,14 @@ proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64, now: u64)
     ensures
         c.grew_by(o, pn, now),
 {
-    assert forall|q: u64| #[trigger] c.is_duplicate_spec(q) == (c.seen().contains(q) || q < c.min_kept() || c.ack_blocked()) by {
+    assert forall|q: u64| #[trigger] c.is_duplicate_spec(q) == (c.seen().contains(q) || q < c.min_kept() || (c.ack_blocked() && new_run(
+        c.seen(),
+        q,
+    ))) by {
         c.lemma_dup_why(q);
+    }
+    assert forall|q: u64| #[trigger] c.unreported().contains(q) implies !fell_below(c.seen(), q) by {
+        c.lemma_kept_waits(q);
     }
     if c.min_kept() > o.min_kept() {
         lemma_min_rises(o, c, pn);
@@ -1303,6 +1383,7 @@ proof fn lemma_grew_by(o: RecvPns, c: RecvPns, pn: u64, now: u64)
 }
 
 /// Adds `pn` to the ranges in place: extend a neighbour, bridge two, or insert a new one.
+#[verifier::spinoff_prover]
 fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
     requires
         insert_pre(old(v)@, pn, m),
@@ -1311,6 +1392,7 @@ fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud
     ensures
         old(bud).n() - final(bud).n() <= c_rp_add(),
         insert_post(old(v)@, final(v)@, pn, m),
+        touches(old(v)@, pn) ==> final(v)@.len() <= old(v)@.len(),
 {
     let ghost r = v@;
     let n = v.len();
@@ -1361,6 +1443,7 @@ fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud
         v.insert(i, (pn, pn));
         proof {
             lemma_new_range(r, i as int, pn, m);
+            lemma_apart(r, i as int, pn, m);
         }
     }
 }
@@ -1712,6 +1795,30 @@ proof fn lemma_new_range(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
     lemma_splice_insert(r, i, i, x, pn, m);
 }
 
+/// Neither neighbour of the place of `pn` ends beside it, so no range does.
+proof fn lemma_apart(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
+    requires
+        insert_pre(r, pn, m),
+        0 <= i <= r.len(),
+        forall|j: int| #![trigger r[j]] 0 <= j < i ==> r[j].1 > pn,
+        i < r.len() ==> r[i].1 <= pn,
+        i > 0 ==> r[i - 1].0 != pn + 1,
+        i < r.len() ==> r[i].1 + 1 != pn,
+    ensures
+        !touches(r, pn),
+{
+    assert forall|j: int| 0 <= j < r.len() implies !#[trigger] beside_range(r[j], pn) by {
+        if j < i - 1 {
+            lemma_sorted_trans(r, j, i - 1);
+        } else if j > i {
+            lemma_sorted_trans(r, i, j);
+        }
+        if beside_range(r[j], pn) {
+            assert(r[j].0 <= r[j].1);
+        }
+    }
+}
+
 /// `pn` was not seen: it is at or above the floor and in no range.
 proof fn lemma_not_seen(r: Seq<(u64, u64)>, floor: u64, seen: Set<u64>, pn: u64)
     requires
@@ -1823,18 +1930,18 @@ proof fn lemma_unreported_pre(
         },
         u1 == unrep || u1 == unrep.insert(pn),
         !(r.len() == MAX_ACK_RANGES && (pn < r.last().0 || (low matches Some(u) && r.last().1
-            >= u))),
+            >= u) && !touches(r, pn))),
     ensures
         forall|p: u64| #[trigger] u1.contains(p) ==> in_ranges(r, p) || p == pn,
-        r.len() == MAX_ACK_RANGES ==> pn >= r.last().0 && forall|p: u64|
-            #[trigger] u1.contains(p) && p != pn ==> p > r.last().1,
+        r.len() == MAX_ACK_RANGES ==> pn >= r.last().0 && (touches(r, pn) || forall|p: u64|
+            #[trigger] u1.contains(p) && p != pn ==> p > r.last().1),
 {
     assert forall|p: u64| #[trigger] u1.contains(p) implies in_ranges(r, p) || p == pn by {
         if p != pn {
             assert(unrep.contains(p));
         }
     }
-    if r.len() == MAX_ACK_RANGES {
+    if r.len() == MAX_ACK_RANGES && !touches(r, pn) {
         assert forall|p: u64| #[trigger] u1.contains(p) && p != pn implies p > r.last().1 by {
             assert(unrep.contains(p));
         }

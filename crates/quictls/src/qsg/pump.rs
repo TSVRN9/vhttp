@@ -807,6 +807,7 @@ proof fn lemma_unstashed_logged(v0: SpecQuicServer, v1: SpecQuicServer, n: SpecQ
 {
     reveal(crate::api_spec::qs_taken::rx_logged);
     reveal(crate::api_spec::qs_link::pkts_told);
+    reveal(crate::api_spec::qs_taken::recs_told);
 }
 
 /// `pump_refeed`'s outcome when it refeeds the stash `d` of `v0`: to `vf`, then AEAD_LIMIT_REACHED's check to `va`.

@@ -6,7 +6,7 @@ Each clause of `master::accounts` that waited for an ensures of quic: proved the
 |---|---|
 | 1. `retry_first`, `ids_apart`: the client's first ID is routed to its connection until a Handshake packet is processed | proved |
 | 2. D3: nothing polled from an Open connection has a CONNECTION_CLOSE; over the lives, after a close only that close (`close_last`, in `accounts_proved`) | proved |
-| 3a. Row `gate-acks-full`: why a full record refuses a number, in quic (`grew_by`, `lemma_held_why`) and in the statement (`passed_over`) | done, but for a number that joins runs (Left) |
+| 3a. Row `gate-acks-full`: why a full record refuses a number, in quic (`grew_by`, `lemma_held_why`) and in the statement (`passed_over`) | done; a number that joins runs is taken (cl-quicens3.md) |
 | 3b. The rest of `received_ok` (E4), rows `mm-rec-acts`, `gate-walk-ends` | open, below |
 | 4. E5 (`gone_ok`): the idle and the closing deadline as functions of the logs | open |
 | `tokens_ok`'s second half (two IDs, two tokens) goes (ruling); "no ID is given twice" (RFC 9000 §5.1) stands in its place | done |
@@ -37,9 +37,9 @@ Each clause of `master::accounts` that waited for an ensures of quic: proved the
 
 ## Left
 
-- **Row `gate-acks-full`, reopened by the review**: the hold also drops a number that would only lengthen a run or join two, and to take that one forgets nothing, so §13.2.1 is no reason for it.
+- **Row `gate-acks-full`, reopened by the review, closed by cl-quicens3**: the hold also dropped a number that would only lengthen a run or join two, and to take that one forgets nothing, so §13.2.1 is no reason for it.
 - **3b, of the statement.** `forgotten` counts the runs of now, and our minimum does not fall again when runs above it join: a number below it that never came is then dropped, and `received_ok` refuses it, though §12.3 allows it.
-  And `held_by` must say that no more runs lie above the number that waits, as `ack_awaited` does.
+  And `held_by` must say that no more runs lie above the number that waits, as `ack_awaited` does. Both done (cl-quicens3.md).
 - **3b.** `grew_by` gives the reason of each refused number in terms of `seen`, `min_kept` and `unreported`, over one packet. To carry it on: `poll_transmit` must ensure what it leaves of the three (it does for
   `received_pns` alone, `v_pns_same`), and `all_heard` that `unreported` is what no ACK frame sent holds; then a log entry, or a clause beside `conn_took_logged`, for a packet that opened and was dropped, with the
   conjunct of `v_gate_spec` it failed. The other clauses of `received_ok` (a reset answered, a new connection, Version Negotiation) are proved over the run (taken.rs) and not lifted.
