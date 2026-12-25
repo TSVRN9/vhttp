@@ -69,6 +69,10 @@ impl Pool {
 /// both, the first's bytes and then the second's.
 pub const RAND_DRAW: usize = 2 * RAND_POOL;
 
+/// No clock reading is as late, in µs: some 146,000 years, so that every deadline reckoned from one fits 64 bits. Linux counts at most
+/// 2^63 ns.
+pub const CLOCK_END: u64 = 0x4000_0000_0000_0000;
+
 /// The same process behind it, and a stop once asked for stays so.
 pub open spec fn kept<I: Io>(a: I, b: I) -> bool {
     &&& b.origin() == a.origin()
@@ -109,9 +113,10 @@ pub trait Io {
             final(self).seen() == old(self).seen().went(went(to, d@, r)),
     ;
 
-    /// The time in µs; any value is accepted (`turn` makes it monotone).
+    /// The time in µs, before `CLOCK_END`; any such value is accepted (`turn` makes it monotone).
     fn clock(&mut self) -> (r: u64)
         ensures
+            r < CLOCK_END,
             final(self).origin() == old(self).origin(),
             old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen().read(r),

@@ -156,6 +156,41 @@ pub open spec fn none_given(h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>, o1: Map<
     &&& forall|y: int| 0 <= y < h1.len() && h1[y] is Recv && #[trigger] o1.contains_key(y) && o1[y] == j ==> y < h0.len() && o.contains_key(y)
 }
 
+/// The datagram kept is the last one.
+proof fn lemma_stash_new(h1: Seq<Ev>, o1: Map<int, int>, j: int, q2: SpecQuicServer, m2: Map<PathId, Addr>, d: Seq<u8>, path: PathId, n: int)
+    requires
+        q2.stash == Some((d, path)),
+        held_at(h1, o1, j, d, n),
+        m2.contains_key(path) && ev_peer(h1[n]) == m2[path],
+    ensures
+        stash_came(h1, o1, j, q2, m2),
+{
+    if let Some((x, p)) = q2.stash {
+        assert(x == d && p == path);
+        assert(held_at(h1, o1, j, x, n) && ev_peer(h1[n]) == m2[p]);
+    }
+}
+
+/// The datagram kept stays where the life goes on.
+proof fn lemma_stash_older(h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>, o1: Map<int, int>, j: int, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>,
+    m2: Map<PathId, Addr>)
+    requires
+        stash_came(h0, o, j, q, m),
+        q2.stash == q.stash,
+        h0.is_prefix_of(h1),
+        o.submap_of(o1),
+        addrs_grew(m, m2),
+    ensures
+        stash_came(h1, o1, j, q2, m2),
+{
+    if let Some((x, p)) = q.stash {
+        let at = choose|at: int| #[trigger] held_at(h0, o, j, x, at) && ev_peer(h0[at]) == m[p];
+        assert(o.dom().contains(at) && o1.contains_key(at) && o1[at] == o[at]);
+        assert(h1[at] == h0[at]);
+        assert(held_at(h1, o1, j, x, at));
+    }
+}
+
 proof fn lemma_stash_still(h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>, o1: Map<int, int>, j: int, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>,
     m2: Map<PathId, Addr>)
     requires
@@ -547,8 +582,15 @@ proof fn lemma_delivered_come(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: U
     if q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() {
         lemma_logged_ever(q.h3s.conn, q2.h3s.conn, path, d.len());
     }
-    if q2.stash is Some {
-        assert(held_at(new.hist, w2.owner, j, d, n));
+    assert(stash_came(new.hist, w2.owner, j, q2, m2)) by {
+        if q2.stash is Some && q2.stash == q.stash {
+            assert(stash_came(old.hist, w.owner, j, q, old.slots[c].addrs)) by {
+                reveal(came_told);
+            }
+            lemma_stash_older(old.hist, new.hist, w.owner, w2.owner, j, q, q2, old.slots[c].addrs, m2);
+        } else if q2.stash is Some {
+            lemma_stash_new(new.hist, w2.owner, j, q2, m2, d, path, n);
+        }
     }
     lemma_heard_come(h, cfg, old, u, new, w, w2, c, n, draw_ix(old.hist), Some(path), d.len());
 }
@@ -1230,6 +1272,20 @@ proof fn lemma_led_as(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     reveal(led_next);
 }
 
+/// A view's history is where the history was.
+proof fn lemma_hist_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 < k <= units.len(),
+    ensures
+        run[k].hist.len() <= h.len() && run[k].hist == h.take(run[k].hist.len() as int) && run[k - 1].hist.is_prefix_of(run[k].hist),
+{
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    let i = k - 1;
+    assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist && run[i].hist.len() <= run[i + 1].hist.len());
+    assert(run[i].hist.is_prefix_of(run[k].hist));
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_come_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -1243,7 +1299,6 @@ pub proof fn lemma_come_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     decreases k,
 {
     hide(server_ok_run);
-    hide(run_ok);
     if k > 0 {
         let i = k - 1;
         lemma_come_upto(h, cfg, run, units, i);
@@ -1253,10 +1308,7 @@ pub proof fn lemma_come_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         let v = lemma_moved_at(h, cfg, run, units, i);
         lemma_led_as(run, units, i);
         lemma_led_recs(h, cfg, run, units, i);
-        assert(run[k].hist.len() <= h.len() && run[k].hist == h.take(run[k].hist.len() as int) && run[i].hist.is_prefix_of(run[k].hist)) by {
-            reveal(run_ok);
-            crate::taken::lemma_prefix(h, cfg, run, units, k);
-        }
+        lemma_hist_at(h, cfg, run, units, k);
         lemma_come_step(h, cfg, run[i], units[i], run[k], w, v, w2);
     } else {
         reveal(all_come);

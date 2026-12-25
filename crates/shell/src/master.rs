@@ -494,13 +494,13 @@ pub open spec fn owes_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d: Duty)
     until_tick(l, at) matches Some(a) && !(a.last() is Gone) && owes(h.take(at), cfg, l, a, Some(ev_now(h[at])), d)
 }
 
-/// The history has one clock: each read is the larger of the time read and the last one, and what a turn receives and
+/// The history has one clock: each read is the larger of the time read, before `CLOCK_END`, and the last one, and what a turn receives and
 /// sends has its turn's time.
 pub open spec fn clock_ok(h: Seq<Ev>, at: int) -> bool {
     match h[at] {
         Ev::Clock { read, now, .. } => {
             let last = ev_now(h[tick_of(h, at - 1)]);
-            now == if read > last { read } else { last }
+            read < crate::io::CLOCK_END && now == if read > last { read } else { last }
         },
         Ev::Recv { now, .. } | Ev::Sent { now, .. } => h[tick_of(h, at)] is Clock && now == ev_now(h[tick_of(h, at)]),
         Ev::Start { .. } => at == 0,
@@ -1066,11 +1066,10 @@ pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 //# The PTO period is the amount of time that a sender ought to wait for
 //# an acknowledgment of a sent packet.
 /// The probe timeout of `k` has expired after the acts `a`. `act_ok` asks it too, and that the anti-amplification limit let the probe out
-/// (`probes_let`). A clock past 2^62 microseconds (some 146,000 years) is out of what 64
-/// bits reckon (row mm-loss-sat).
+/// (`probes_let`).
 #[verifier::opaque]
 pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
-    (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) || time_of(h, a) >= 0x4000_0000_0000_0000
+    pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)
 }
 
 /// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout

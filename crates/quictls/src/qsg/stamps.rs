@@ -274,6 +274,7 @@ pub proof fn lemma_pump_stamps(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQ
     v4: SpecQuicServer, drained: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
     requires
         v0.h3s.conn.rs is Some,
+        v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, v0.h3s.conn.now),
         super::pump::drain_post(v0, va, drained),
         super::pump::step_post(va, v1),
         pump_feed(v1, v2, now, r),

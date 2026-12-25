@@ -4,7 +4,7 @@
 use byteq::wipe::*;
 use vstd::prelude::*;
 
-use crate::io::{Io, Pool, OPEN_LEN, RAND_POOL, SEC_LEN};
+use crate::io::{Io, Pool, CLOCK_END, OPEN_LEN, RAND_POOL, SEC_LEN};
 use crate::server::{Server, ServerConfig};
 use crate::sockaddr::*;
 use crate::sys::*;
@@ -963,10 +963,10 @@ pub struct Host<S: Sys> {
     pub until: Option<u64>,
 }
 
-/// The monotone clock in µs, held at the ends of `u64`.
+/// The monotone clock in µs, held between 0 and `CLOCK_END`.
 pub open spec fn micros(s: i64, ns: i64) -> int {
     let us = (if s < 0 { 0 } else { s as int }) * 1_000_000 + (if ns < 0 { 0 } else { ns as int }) / 1000;
-    if us > u64::MAX { u64::MAX as int } else { us }
+    if us >= CLOCK_END { CLOCK_END - 1 } else { us }
 }
 
 fn micros_x(s: i64, ns: i64) -> (r: u64)
@@ -984,8 +984,8 @@ fn micros_x(s: i64, ns: i64) -> (r: u64)
         ns as u128
     };
     let us = s * 1_000_000 + ns / 1000;
-    if us > u64::MAX as u128 {
-        u64::MAX
+    if us >= CLOCK_END as u128 {
+        CLOCK_END - 1
     } else {
         us as u64
     }

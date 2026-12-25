@@ -198,8 +198,7 @@ pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> b
         Act::Acked { .. } | Act::Counted { .. } => stays(h, l),
         // mm-evict-owed
         Act::Lost { k, pn } => stays(h, l) && !had_pto(a) || lost_ok(h, cfg, l, a, k, pn),
-        // mm-loss-sat
-        Act::Pto { .. } => stays(h, l) && time_of(h, a) < 0x4000_0000_0000_0000,
+        Act::Pto { .. } => stays(h, l),
         // mm-persist-anew
         Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
         _ => true,
@@ -1121,7 +1120,6 @@ proof fn lemma_was_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
         ruled(h, cfg, l, n) && probes_let(h, cfg, l),
-        time_of(h, l.acts.take(n)) < 0x4000_0000_0000_0000,
         l.acts[n] is Pto,
     ensures
         probe_fine(h, cfg, l, l.acts.take(n), l.acts[n]->Pto_k),
@@ -1139,7 +1137,6 @@ proof fn lemma_was_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_due_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
     requires
         pto_due(h, cfg, l, a, k) && probe_let(h, cfg, l, a),
-        time_of(h, a) < 0x4000_0000_0000_0000,
     ensures
         probe_fine(h, cfg, l, a, k),
 {

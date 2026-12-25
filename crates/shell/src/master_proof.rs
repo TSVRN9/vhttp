@@ -277,7 +277,7 @@ proof fn lemma_clocked_push(h: Seq<Ev>, last: u64, e: Ev, last2: u64)
     requires
         clocked(h, last),
         match e {
-            Ev::Clock { read, now, .. } => now == (if read > last { read } else { last }) && last2 == now,
+            Ev::Clock { read, now, .. } => read < crate::io::CLOCK_END && now == (if read > last { read } else { last }) && last2 == now,
             Ev::Recv { now, .. } | Ev::Sent { now, .. } => now == last && last2 == last && clock_read(h),
             Ev::Start { .. } => false,
             _ => last2 == last,
