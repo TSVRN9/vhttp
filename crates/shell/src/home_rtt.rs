@@ -20,6 +20,8 @@ use crate::home_run::*;
 use crate::home_unit::*;
 use crate::home_tally::{lemma_spaces, lemma_tally_upto, spaces_told, tally_at, tally_slot};
 use crate::late::given_too;
+use crate::probe_at::{lemma_made_unit, lemma_owes_upto, owes_at};
+use crate::probe_owed::made_for;
 use crate::decided::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
@@ -291,6 +293,7 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
         tps_as(w2, ls) && w.ls.len() <= w2.ls.len(),
         home_at(h, cfg, ls, old, w, fs, x),
         tally_at(h, cfg, ls, old, w, fs),
+        owes_at(h, cfg, ls, old, w, fs),
         acts_as(w2, acts_next(old, u, new, w)),
         old.hist.len() > 0 && old.hist[0] is Start,
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -320,6 +323,7 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
     if hears(old, u, new, c) {
         lemma_hears_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     } else {
+        lemma_made_unit(h, cfg, ls, old, u, new, w, w2, fs, c);
         lemma_quiets_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     }
 }
@@ -358,6 +362,17 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         judged_at(h, old, w, fs),
         wholes(w.ls, fs),
         !hears(old, u, new, c),
+        made_for(
+            h,
+            cfg,
+            ls[w.who[c]],
+            new.slots[c].q.h3s.conn.ld,
+            new.slots[c].addrs,
+            u is Transmit,
+            old.slots[c].q.h3s.conn.ld.steps.len() as int,
+            fs[w.who[c]],
+            w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int),
+        ),
         acts_as(w2, acts_next(old, u, new, w)),
         w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
         0 <= w.who[c] < w.ls.len(),
@@ -781,6 +796,7 @@ proof fn lemma_home_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         tps_as(w2, ls) && w.ls.len() <= w2.ls.len(),
         home_at(h, cfg, ls, old, w, fs, x),
         tally_at(h, cfg, ls, old, w, fs),
+        owes_at(h, cfg, ls, old, w, fs),
         acts_as(w2, acts_next(old, u, new, w)),
         old.hist.len() > 0 && old.hist[0] is Start,
     ensures
@@ -853,6 +869,7 @@ pub proof fn lemma_home_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         }
         lemma_home_upto(h, cfg, ls, run, units, i, x);
         lemma_tally_upto(h, cfg, ls, run, units, i);
+        lemma_owes_upto(h, cfg, ls, run, units, i);
         lemma_unit_at(h, cfg, run, units, i);
         lemma_seen_at(h, cfg, run, units, i);
         let (old, u, new) = (run[i], units[i], run[k]);

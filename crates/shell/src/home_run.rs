@@ -21,6 +21,7 @@ use crate::strip::*;
 use crate::theorem::*;
 use crate::ruling::*;
 use crate::late::*;
+use crate::probe_owed::{made_at, made_for, spare};
 use crate::home_wait::*;
 use crate::woven::*;
 use quic::api::recovery::AckTp;
@@ -538,7 +539,6 @@ pub proof fn lemma_said_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         reveal(sync);
         lemma_waits_add(h, cfg, l, a, ss, r.now_state());
         lemma_rulings_add(h, cfg, l, x, a, ss);
-        lemma_owing_more(a, ss, r.now_state());
     }
     lemma_time_said(h, a, ss);
     assert((a + ss)[0] == a[0]);
@@ -589,6 +589,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         lost_by(r, o, t),
         t <= time_of(h, b),
         given_too(h, cfg, l, b, r.at(o)),
+        made_for(h, cfg, l, r, addrs, tx, o, b, xs),
     ensures
         ({
             let a = weave(r, addrs, tx, o, b, xs, n);
@@ -604,6 +605,9 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
 {
     let j = stop(r, tx, o, xs, n);
     let s = r.steps;
+    assert(made_at(h, cfg, l, r, addrs, tx, o, b, xs, n)) by {
+        reveal(made_for);
+    }
     if n == 0 {
         lemma_nth_mono(s, tx, o, 0, 0);
         assert(xs.take(0) =~= Seq::<Act>::empty());
@@ -625,7 +629,6 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
             reveal(sync);
             lemma_waits_add(h, cfg, l, a, ys, r.at(i));
             lemma_said_rulings(h, cfg, l, a, b, xs, n - 1, x);
-            lemma_owing_more(a, ys, r.at(i));
         }
         assert((a + ys).drop_last() =~= a);
         assert(hushed(r, i)) by {
@@ -671,6 +674,7 @@ proof fn lemma_quiet_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addr
         flights(h, a).is_prefix_of(fs),
         lost_by(r, i, t),
         t <= time_of(h, a),
+        forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Evicted ==> spare(h, cfg, l, a),
     ensures
         timely(h, cfg, l, a, r, i, j),
 {
@@ -747,6 +751,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         lost_by(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.now),
         n.q.h3s.conn.now <= t,
         given_too(h, cfg, l, a, s.q.h3s.conn.ld.now_state()),
+        made_for(h, cfg, l, n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
 {
@@ -770,6 +775,9 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     assert(xs.take(xs.len() as int) =~= xs);
     assert(lost_by(r, i, v)) by {
         reveal(lost_by);
+    }
+    assert(forall|v: int| i <= v < k ==> !((#[trigger] r.steps[v]).act is Evicted)) by {
+        reveal(made_for);
     }
     lemma_quiet_timely(h, cfg, l, r, n.addrs, o, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), flights(h, a) + flights(h, xs), v);
     assert(hushed(r, i)) by {
@@ -818,7 +826,6 @@ pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
     reveal(sync);
     lemma_waits_add(h, cfg, l, a, ys, r.now_state());
     lemma_rulings_add(h, cfg, l, x, a, ys);
-    lemma_owing_more(a, ys, r.now_state());
 }
 
 } // verus!

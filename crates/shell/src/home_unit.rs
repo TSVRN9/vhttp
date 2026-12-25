@@ -243,6 +243,26 @@ proof fn lemma_sent_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     lemma_calm_hushed(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
 }
 
+/// ... fire no PTO.
+#[verifier::spinoff_prover]
+pub proof fn lemma_sent_unfired(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, c, now, new),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        unfired(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
+    let k = new.hist.len() - old.hist.len();
+    lemma_chain_quiet(old, c, now, new, chain, paths, k, now);
+    if chain[k + 1] != chain[k] {
+        lemma_went_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
+        lemma_calm_hushed(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld);
+        lemma_calm_hushed(chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
+        lemma_unfired_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
+    }
+}
+
 /// A unit in which slot `c` hears: the datagram for it, or the one it kept.
 #[verifier::opaque]
 pub open spec fn hears(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {

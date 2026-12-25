@@ -7,5 +7,5 @@
 - **Class**: C6. One count for two rules: how many datagrams a timeout lets past the window (two), and whether a space still waits for its probe (yes or no, by space).
 - **Fix**: `unprobed`: a space waits from the timeout until an ack-eliciting packet of it leaves that does more than validate a path. `lost_ok` reads it. `can_probe` says which datagrams use the allowance; the others are held to the window and
   the burst limit.
-- **Catch**: two predicates; the breach of each is refused. The proof for our lives is row mm-evict-owed.
+- **Catch**: two predicates; the breach of each is refused. The proof for our lives is `crates/shell/src/probe_at.rs`.
 - **Evidence**: `critic/lawful.rs`: `lemma_path_pays_probe_rejects` with `lemma_evict_may` (the history, accepted now), `lemma_evict_probed_rejects`, `lemma_path_past_window_rejects` (the breaches, refused).

@@ -721,7 +721,6 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
         reveal(sync);
         lemma_waits_add(g.h, g.cfg, g.l, a, ys, g.r.at(i));
         lemma_rulings_add(g.h, g.cfg, g.l, g.x, a, ys);
-        lemma_owing_more(a, ys, g.r.at(i));
     }
     lemma_slot_addr(g);
     lemma_timely_none(g.h, g.cfg, g.l, a + ys, g.r, i, j);
@@ -834,6 +833,15 @@ proof fn lemma_first_timely(g: Rx, e: LdRun)
         if v < m.steps.len() {
             reveal(lossless);
             assert(s[v] == m.steps[v]);
+        }
+    }
+    assert forall|v: int| o <= v < j implies !((#[trigger] s[v]).act is Evicted) by {
+        if v < m.steps.len() {
+            reveal(lossless);
+            assert(s[v] == m.steps[v]);
+        } else {
+            reveal(ld_idle);
+            assert(s[v] == e.steps[v]);
         }
     }
     reveal(Rx::begun);

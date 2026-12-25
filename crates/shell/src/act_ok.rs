@@ -195,16 +195,9 @@ pub open spec fn is_turning(x: Act) -> bool {
 pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     let a = l.acts.take(n);
     match l.acts[n] {
-        Act::Acked { .. } | Act::Counted { .. } => stays(h, l),
-        // mm-evict-owed
-        Act::Lost { k, pn } => stays(h, l) && !had_pto(a) || lost_ok(h, cfg, l, a, k, pn),
-        Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
+        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
         _ => true,
     }
-}
-
-pub open spec fn had_pto(a: Seq<Act>) -> bool {
-    exists|m: int| 0 <= m < a.len() && (#[trigger] a[m]) is Pto
 }
 
 /// `Refused`: what is not proved.

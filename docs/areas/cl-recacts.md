@@ -45,7 +45,7 @@ Open: lives of several paths; what the step that closed a connection did to its 
 - `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; that none came for the two before is row `mm-persist-anew`.
 - `Counted` arm: `to_count` and `grows_met`, as the clause asks.
 - `Pto` arm: `pto_due` and `probes_let`, as the clause asks.
-- `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok` before the first PTO; after one, row `mm-evict-owed`.
+- `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok`.
 - `opaque`: `all_settled` and `all_verdicts` want a `reveal` to speak of one act.
 
 ## How

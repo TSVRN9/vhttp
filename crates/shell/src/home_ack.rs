@@ -536,7 +536,6 @@ pub proof fn lemma_packet_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         reveal(sync);
         lemma_waits_quiet(h, cfg, l, a, y, r.at(e0.steps.len() as int));
         lemma_rulings_quiet(h, cfg, l, x, a, y);
-        lemma_owing_more(a, seq![y], r.at(e0.steps.len() as int));
         assert(a + seq![y] =~= b);
         lemma_quiet_rtt(h, cfg, l, a, y, p.frames.len() as int, x);
         assert(b.drop_last() =~= a);
@@ -840,9 +839,7 @@ proof fn lemma_acked_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     lemma_opened_tops(h, a, y, y->Opened_p.kind);
     lemma_waits_packet(h, cfg, l, a, y, r, i, v);
     lemma_waits_add(h, cfg, l, b, run_acts(r, addrs, i, v), r.at(v));
-    lemma_owing_more(a, seq![y], r.at(i));
     assert(a + seq![y] =~= b);
-    lemma_owing_run(b, r, i, v, addrs);
     reveal(mid);
     assert forall|k: PacketKind| #[trigger] r.at(v).la[sp(k)] == top_named(frames_in(h, b), k) by {
         lemma_opened_tops(h, a, y, k);

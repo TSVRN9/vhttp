@@ -10,6 +10,7 @@ use crate::master::*;
 use crate::recs::{flights, recorded, tied, Flown};
 use crate::ruling::*;
 use crate::strip::is_rec;
+use crate::probe_owed::{lemma_unprobed_rec, spare};
 use crate::settling::{lemma_rec_keep, tame};
 use crate::theorem::*;
 use crate::woven::*;
@@ -24,77 +25,12 @@ use quic::api_spec::ld_aloft::{lemma_queued_ok, queued_ok};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::{lemma_queue_step, waiting};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{first_lost, ld_ok, probe_owed, rfc_lost, sents};
+use quic::api_spec::ld_run::{first_lost, ld_ok, rfc_lost, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 
 verus! {
-
-// =====================================================================================================================
-// A PTO came first
-// =====================================================================================================================
-
-/// A PTO expired in `a`.
-pub open spec fn had_pto(a: Seq<Act>) -> bool {
-    exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Pto
-}
-
-/// Recovery owes a probe only if the acts have a PTO.
-pub open spec fn owing(a: Seq<Act>, s: LdState) -> bool {
-    probe_owed(s.v) ==> had_pto(a)
-}
-
-pub proof fn lemma_owing_more(a: Seq<Act>, ys: Seq<Act>, s: LdState)
-    requires
-        owing(a, s),
-    ensures
-        owing(a + ys, s),
-{
-    if had_pto(a) {
-        let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Pto;
-        assert((a + ys)[i] is Pto);
-    }
-}
-
-pub proof fn lemma_owing_step(a: Seq<Act>, r: LdRun, i: int, addrs: Map<PathId, Addr>)
-    requires
-        ld_ok(r),
-        0 <= i < r.steps.len(),
-        owing(a, r.at(i)),
-    ensures
-        owing(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1)),
-{
-    let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs);
-    if r.steps[i].act is Pto {
-        quic::api_spec::ld_thm::lemma_at(r, i);
-        assert((a + ys)[a.len() as int] is Pto);
-    } else {
-        if probe_owed(r.at(i + 1).v) {
-            lemma_owed(r, i);
-        }
-        lemma_owing_more(a, ys, r.at(i));
-    }
-}
-
-pub proof fn lemma_owing_run(a: Seq<Act>, r: LdRun, i: int, j: int, addrs: Map<PathId, Addr>)
-    requires
-        ld_ok(r),
-        0 <= i <= j <= r.steps.len(),
-        owing(a, r.at(i)),
-    ensures
-        owing(a + run_acts(r, addrs, i, j), r.at(j)),
-    decreases j - i,
-{
-    if i == j {
-        assert(a + run_acts(r, addrs, i, j) =~= a);
-    } else {
-        lemma_owing_run(a, r, i, j - 1, addrs);
-        let ys = run_acts(r, addrs, i, j - 1);
-        lemma_owing_step(a + ys, r, j - 1, addrs);
-        assert(a + run_acts(r, addrs, i, j) =~= a + ys + step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs));
-    }
-}
 
 // =====================================================================================================================
 // A loss of no packet's
@@ -103,7 +39,7 @@ pub proof fn lemma_owing_run(a: Seq<Act>, r: LdRun, i: int, j: int, addrs: Map<P
 /// Packet `pn` of `k`, a space in use, undecided by the last packet opened, may be declared lost after `a`, by the round trip to `at`.
 #[verifier::opaque]
 pub open spec fn slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
-    !discarded(h, cfg, l, a, k) && (had_pto(a) || forall|j: int| #[trigger] known(h, a, k, pn, j) ==> overtaken(
+    !discarded(h, cfg, l, a, k) && (spare(h, cfg, l, a) || forall|j: int| #[trigger] known(h, a, k, pn, j) ==> overtaken(
         pkts(h, a)[j],
         top_named(frames_in(h, a), k),
         time_of(h, a),
@@ -138,6 +74,20 @@ pub proof fn lemma_rec_idle(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     }
 }
 
+/// Recovery's acts leave a space waiting for its probe.
+proof fn lemma_spare_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
+    requires
+        spare(h, cfg, l, a),
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
+    ensures
+        spare(h, cfg, l, a + ys),
+{
+    reveal(spare);
+    let k = choose|k: PacketKind| #[trigger] unprobed(h, cfg, l, a, k) && !discarded(h, cfg, l, a, k);
+    lemma_unprobed_rec(h, cfg, l, a, ys, k);
+    lemma_rec_keep(h, cfg, l, a, ys, k);
+}
+
 pub open spec fn slack_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act) -> bool {
     y matches Act::Lost { k, pn } && slack(h, cfg, l, at, a, k, pn)
 }
@@ -167,9 +117,8 @@ pub proof fn lemma_rulings_lose(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
         assert(slack(h, cfg, l, at, a + zs, k, pn)) by {
             reveal(slack);
             lemma_rec_keep(h, cfg, l, a, zs, k);
-            if had_pto(a) {
-                let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Pto;
-                assert((a + zs)[i] is Pto);
+            if spare(h, cfg, l, a) {
+                lemma_spare_rec(h, cfg, l, a, zs);
             } else {
                 assert forall|j: int| #[trigger] known(h, a + zs, k, pn, j) implies overtaken(
                     pkts(h, a + zs)[j],
@@ -302,7 +251,7 @@ pub proof fn lemma_given_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
 pub open spec fn in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, act: LdAct) -> bool {
     match act {
         LdAct::Lost { k, now, .. } => now <= time_of(h, a) && aged(h, a, s, k) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
-        LdAct::Evicted { k } => s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k),
+        LdAct::Evicted { k } => spare(h, cfg, l, a) && (s.fl[sp(k)].len() > 0 ==> !discarded(h, cfg, l, a, k)),
         LdAct::Pump { .. } => s.v.teardown == 0 ==> front_live(h, cfg, l, a, s),
         _ => true,
     }
@@ -344,7 +293,9 @@ pub proof fn lemma_timely_part(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
             if s.fl[sp(k)].len() > 0 {
                 lemma_rec_keep(h, cfg, l, a, ys, k);
             }
-            if act is Lost {
+            if act is Evicted {
+                lemma_spare_rec(h, cfg, l, a, ys);
+            } else {
                 assert forall|y: int, z: int| 0 <= y < s.fl[sp(k)].len() && #[trigger] known(h, a + ys, k, s.fl[sp(k)][y].pn, z)
                     implies pkts(h, a + ys)[z].time == s.fl[sp(k)][y].time by {
                     assert(known(h, a, k, s.fl[sp(k)][y].pn, z));
@@ -365,6 +316,7 @@ pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         t <= time_of(h, a),
         given_too(h, cfg, l, a, r.at(i)),
         forall|v: int| i <= v < j ==> ((#[trigger] r.steps[v]).act matches LdAct::Lost { now, .. } ==> now <= t),
+        forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Evicted ==> spare(h, cfg, l, a),
     ensures
         timely(h, cfg, l, a, r, i, j),
 {
@@ -406,7 +358,6 @@ pub proof fn lemma_lost_slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         0 <= v < r.steps.len(),
         r.steps[v].act is Lost || r.steps[v].act is Evicted,
         timely(h, cfg, l, a, r, v, v + 1),
-        owing(a, r.at(v)),
         r.at(v).v.rtt.dom() == set![z],
         r.at(v).v.rtt[z] == rtt(h, cfg, l, a, x),
         forall|k: PacketKind| #[trigger] r.at(v).la[sp(k)] == top_named(frames_in(h, a), k),

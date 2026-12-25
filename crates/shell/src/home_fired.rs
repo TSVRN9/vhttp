@@ -469,7 +469,8 @@ pub proof fn lemma_timer_acts(o: LdRun, r: LdRun, e: LdEnv, t: u64)
         calm(o, r),
         hushed(r, o.steps.len() as int),
         lost_by(r, o.steps.len() as int, t),
-        forall|v: int| o.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sent) && !(r.steps[v].act is Named),
+        forall|v: int| o.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sent) && !(r.steps[v].act is Named)
+            && !(r.steps[v].act is Evicted),
 {
     lemma_calm_timed(o, r, e, t);
     lemma_late_timed(o, r, e, t);
@@ -477,7 +478,7 @@ pub proof fn lemma_timer_acts(o: LdRun, r: LdRun, e: LdEnv, t: u64)
     reveal(LdRun::grew);
     reveal(hushed);
     assert forall|v: int| o.steps.len() <= v < r.steps.len() implies !((#[trigger] r.steps[v]).act is Sent) && !(r.steps[v].act is Named) && !(
-    r.steps[v].act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) by {
+    r.steps[v].act is Evicted) && !(r.steps[v].act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) by {
         assert(quic::api_spec::ld_run::caused(LdCause::Timer { e, t }, r.steps[v].act));
     }
 }
@@ -632,6 +633,10 @@ proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
         assert(pkts(h, xs).len() == 0);
     }
     assert(flights(h, a) + flights(h, xs) =~= flights(h, a));
+    assert forall|w: int| j <= w < p.steps.len() implies !((#[trigger] p.steps[w]).act is Evicted) by {
+        assert(p.steps[w] == r.steps[w]);
+    }
+    crate::probe_owed::lemma_made_none(h, cfg, l, p, c.addrs, false, j, a, xs);
     lemma_quiet_slot(h, cfg, l, s, c, a, xs, false, t, x);
     lemma_paused_woven(r, m, j, i, a);
     reveal(home_slot);

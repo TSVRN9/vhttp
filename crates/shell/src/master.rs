@@ -1072,21 +1072,16 @@ pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
     pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)
 }
 
-/// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
-/// expired before and the last packet opened did not acknowledge it; if a probe timeout expires, it was due (`pto_due`); if it counts
+/// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it; if a probe timeout expires, it was due (`pto_due`); if it counts
 /// persistent congestion, two packets show it that none before had counted (`lasts_anew`); and before a clock is read, a packet opened or a datagram sent all that the last
 /// packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows
-/// mm-evict-owed and mm-rec-acts say what is between.
+/// mm-rec-paths and mm-rec-acts say what is between.
 pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
     let b = a.take(i);
     match a[i] {
         Act::Acked { k, pn } => find_pkt(pkts(h, b), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y)
             == Some(false),
-        Act::Lost { k, pn } => lost_ok(h, cfg, l, b, k, pn) || (exists|m: int| 0 <= m < b.len() && (#[trigger] b[m]) is Pto) && (find_pkt(
-            pkts(h, b),
-            k,
-            pn,
-        ) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y) != Some(false)),
+        Act::Lost { k, pn } => lost_ok(h, cfg, l, b, k, pn),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
         Act::Pto { k } => pto_due(h, cfg, l, b, k),
         Act::Persist { to } => lasts_anew(h, cfg, l, b, to),
