@@ -785,10 +785,10 @@ expect_fail "textgate: code after a #!/* first line" "a.rs:1: not lexed (a sheba
 tgfresh; printf 'm!(""r#"" { assume(false) } ""#);\n' >> "$tga"
 expect_fail "textgate: a string literal with a suffix" "a.rs:2: not lexed" tg
 # mem-ask-sites, docs/rca/2026-12-25-a-push-that-grows.md: a place that asks the allocator outside byteq's constructors
-for l in 'fn b() { let v = vec![0u8; 9]; }' 'fn b(v: \&mut Vec<u8>) { v.push(1); }' 'fn b() { let mut v = Vec::new(); v.push(1); }' \
-    'fn b() { let v = Vec::<u8>::with_capacity(9); }' 'fn b() { let x = Box::new(1u8); }' 'fn b(s: \&[u8]) { let v = slice_to_vec(s); }' \
-    'fn b(v: \&mut Vec<u8>) { v.reserve(9); }' 'fn b() { let c: CapVec<u8> = CapVec::new(9); }'; do
-  tgfresh; printf '%s\n' "${l//\\&/&}" >> "$tga"
+for l in 'fn b() { let v = vec![0u8; 9]; }' 'fn b(v: &mut Vec<u8>) { v.push(1); }' 'fn b() { let mut v = Vec::new(); v.push(1); }' \
+    'fn b() { let v = Vec::<u8>::with_capacity(9); }' 'fn b() { let x = Box::new(1u8); }' 'fn b(s: &[u8]) { let v = slice_to_vec(s); }' \
+    'fn b(v: &mut Vec<u8>) { v.reserve(9); }' 'fn b() { let c: CapVec<u8> = CapVec::new(9); }'; do
+  tgfresh; printf '%s\n' "$l" >> "$tga"
   expect_fail "textgate: memory asked for past byteq, $l" "tools/textgate-pins.txt is not what crates/*/src/ holds" tg
 done
 tgfresh; printf 'fn b(c: &mut CapVec<u8>, d: CapVec<u8>) { let v: Vec<u8> = Vec::new(); let e = CapVec::new(0); c.push(1); }\n' >> "$tga"
