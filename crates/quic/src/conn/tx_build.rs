@@ -2954,6 +2954,7 @@ impl Connection {
                 assert(self.polled@ =~= s0.polled@);
                 Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_trans(s0, o, now);
+                self.lemma_tx_idle(s0, now, Some(d), path_slot(d@.path), clamped(now, s0.rs.clock()));
                 self.lemma_tx_crypto(o, now);
                 self.lemma_tx_burst(o, now);
                 if n0 < u64::MAX && o.timers_later(n0) {
@@ -3004,6 +3005,9 @@ impl Connection {
             Connection::lemma_stx_cut(s0, s1);
             Connection::lemma_stx_trans(s0, s1, *self);
             self.lemma_tx_trans(s1, o, now);
+            if r is Some || self.lc.phase_spec() is Open {
+                self.lemma_tx_idle(s1, now, r, path_slot(s0.paths.active_spec()), clamped(now, s0.rs.clock()));
+            }
             self.lemma_tx_crypto(o, now);
             self.lemma_tx_burst(o, now);
             if n0 < u64::MAX && o.timers_later(n0) {

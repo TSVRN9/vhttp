@@ -558,6 +558,8 @@ impl SpecConn {
             && ps[i].pn == ps[j].pn)
         // RFC 9002 A.7: loss recovery took their ACK frames, and no other, in order (ld_frames.rs).
         &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.v_peer_ack_tp_spec())
+        // RFC 9000 §10.1: the idle timer restarts if one was processed, and only then.
+        &&& self.lc.idle == idle_after(o.lc.idle, took.contains(true), self.now)
     }
 
     /// HANDSHAKE_DONE's state.
@@ -716,6 +718,8 @@ impl SpecConn {
         &&& self.v_pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+        // RFC 9000 §10.1: nor does the idle timer restart.
+        &&& self.lc.lc.phase_spec() is Open ==> self.lc.idle == o.lc.idle
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.v_rx_measure() <= o.v_rx_measure()
     }

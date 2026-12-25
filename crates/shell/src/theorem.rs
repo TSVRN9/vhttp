@@ -775,7 +775,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route
             && new.slots[c].started == old.slots[c].started && new.slots[c].addrs == old.slots[c].addrs,
         Unit::Transmit { slot, now } => sent_ok(old, slot, now, new),
-        Unit::Observe { e } => observe_ok(old, e, new),
+        Unit::Observe { e } => observe_ok(old, e, new) && (e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(old, slept)),
         Unit::Slot { c } => slot_step(old, c, new),
         Unit::Deferred { pool } => starved(pool, old.route, None) && new == old,
         Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && (route_spec(old.route, d) is Existing
@@ -1591,6 +1591,7 @@ pub proof fn lemma_run_observe(
     requires
         server_ok_run(h, cfg, run, units),
         observe_ok(run.last(), e, new),
+        e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(run.last(), slept),
     ensures
         server_ok_run(new.hist, cfg, run.push(new), units.push(Unit::Observe { e })),
 {
@@ -1714,6 +1715,7 @@ pub proof fn lemma_server_ok_boot_observe(cfg: SpecConfig, s0: SpecServer, e: Ev
         s0.cfg == cfg,
         first_view(s0),
         observe_ok(s0, e, s1),
+        e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(s0, slept),
     ensures
         server_ok(s1.hist, cfg),
 {
@@ -1739,6 +1741,7 @@ pub proof fn lemma_turn_satisfiable(cfg: SpecConfig, s0: SpecServer)
     let e = Ev::Clock { read: 0, now: 0, slept: None };
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 0, ..s0 };
     lemma_server_ok_boot(cfg, s0);
+    crate::settled::lemma_clocked_empty(s0, None);
     lemma_server_ok_boot_observe(cfg, s0, e, s1);
     assert(s1.hist =~= seq![Ev::Start { cfg }, e]);
     assert(s1.hist.take(1) =~= seq![Ev::Start { cfg }]);

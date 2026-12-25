@@ -1152,6 +1152,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
+        woken_by(h, cfg, l),
     ensures
         accounts_proved(h, cfg, ls),
         recovery_proved(h, cfg, ls),
@@ -1176,6 +1177,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
+        woken_by(h, cfg, l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -1263,6 +1265,7 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
         assert(i == 0 || i == 1 || i == 2);
         assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent);
     }
+    crate::critic::slept::lemma_no_wait(h, cfg, l);
     lemma_alert_accounts(h, cfg, l, ls);
 }
 

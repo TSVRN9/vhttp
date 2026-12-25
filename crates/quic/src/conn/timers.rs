@@ -4,6 +4,8 @@ use super::*;
 use crate::api_spec::ld_run::*;
 use crate::api::ld_timer::LdEnv;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_sent::{flying, idle_sent, sent_more};
+#[cfg(verus_keep_ghost)]
 use crate::api::ld_timer::*;
 
 verus! {
@@ -442,6 +444,7 @@ impl Connection {
         &&& self.spin == o.spin
         &&& self.lc == o.lc
         &&& self.rs_view() == o.rs_view()
+        &&& sents(self.rs.ld().steps) == sents(o.rs.ld().steps)
     }
 
     /// A send from `o` at `t` left each timer on `rs` as it was, stopped it, or moved it after `t` (a PTO period after
@@ -450,6 +453,13 @@ impl Connection {
         forall|k: PacketKind|
             #[trigger] self.rs_term(k) == o.rs_term(k) || self.rs_term(k) is None || t < self.rs_term(k)->0
                 || self.rs_term(k) == Some(u64::MAX)
+    }
+
+    /// The idle timer moved as the packets sent from `o` to `c` at `t` say (RFC 9000 §10.1).
+    pub(super) open(super) spec fn idle_tx(o: Connection, c: Connection, t: u64) -> bool {
+        let (a, b) = (sents(o.rs.ld().steps), sents(c.rs.ld().steps));
+        &&& a.len() <= b.len()
+        &&& idle_sent(o.idle, c.idle, b.len() > a.len(), t)
     }
 
     /// A send from `o` at `t` moved a timer only to a start at or after `t`, and left the
@@ -468,7 +478,7 @@ impl Connection {
                 &&& self.live_i == o.live_i
             &&& self.live_h == o.live_h
             &&& self.complete == o.complete
-            &&& self.idle.last == o.idle.last || t <= self.idle.last
+            &&& Connection::idle_tx(o, *self, t)
             &&& forall|k: PacketKind| #[trigger] o.pto_blocked_spec(k) ==> self.pto_blocked_spec(k)
             &&& self.rs_tx_later(o, t)
             // QC6CUT6-R6: a send moves no RTT estimate or backoff, so not the PTO.
@@ -550,7 +560,7 @@ impl Connection {
         requires
             o.wf(),
             *self == (Connection { rs: self.rs, pend: self.pend, idle: self.idle, ..o }),
-            self.idle.last == o.idle.last || now <= self.idle.last,
+            Connection::idle_tx(o, *self, now),
             now <= t,
             // A 1-RTT packet sent before the handshake completes leaves the burst allowance room (docs/design/half-rtt.md).
             k is OneRtt ==> o.complete || !crate::api::recovery::burst_spent(self.rs_view()->0),
@@ -612,6 +622,21 @@ impl Connection {
             assert(self.header_bytes_spec(k) == o.header_bytes_spec(k));
             assert(self.left_for_ack() <= o.left_for_ack());
         }
+    }
+
+    /// The datagram sent from `o` says how the idle timer moved.
+    pub(super) proof fn lemma_tx_idle(&self, o: Connection, t: u64, r: Option<OutDatagram>, q: PathId, at: u64)
+        requires
+            self.tx_timers(o, t),
+            !(self.lc.phase_spec() is Closed),
+            r matches Some(d) ==> sent_more(sents(o.rs.ld().steps), sents(self.rs.ld().steps), d@.packets, q, at),
+            r is None ==> sents(self.rs.ld().steps) == sents(o.rs.ld().steps),
+        ensures
+            r matches Some(d) ==> idle_sent(o.idle, self.idle, flying(d@.packets).len() > 0, t),
+            r is None ==> self.idle == o.idle,
+    {
+        reveal(Connection::tx_timers);
+        reveal(sent_more);
     }
 
     /// Nothing sent.
@@ -738,6 +763,8 @@ impl Connection {
         &&& self.pns_keyed(o)
         &&& self.rx_log == o.rx_log
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
+        // RFC 9000 §10.1: nor does the idle timer restart.
+        &&& self.lc.phase_spec() is Open ==> self.idle == o.idle
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.rx_measure() <= o.rx_measure()
     }

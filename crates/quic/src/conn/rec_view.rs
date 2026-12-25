@@ -94,6 +94,8 @@ pub open spec fn conn_accept_ld(r: Option<SpecConn>, path: PathId, now: u64) -> 
         &&& c.now == now
         &&& c.ld == LdRun { first: path_slot(path), steps: Seq::empty() }
         &&& c.rs == Some(crate::api::recovery::rec_init(path_slot(path)))
+        // RFC 9000 §10.1: idle since then.
+        &&& c.lc.idle == crate::lifecycle::IdleTimer { last: now, eliciting_since_rx: false }
     }
 }
 

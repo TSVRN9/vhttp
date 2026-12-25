@@ -18,7 +18,7 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::timer_due;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::wake::{armed, timer_of, timers_armed};
+use crate::wake::{armed, slept_ok, timer_of, timers_armed};
 use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::*;
@@ -48,6 +48,7 @@ verus! {
 /// packet fits, no HANDSHAKE_DONE, connection ID, retirement, reset, stop, credit, or stream bytes the client's credit lets go; no
 /// CRYPTO byte that fits; no challenge or answer to one that fits. Its acknowledgements go by time: `wakes`. All of that is of an Open
 /// connection; one that is Closing holds no CONNECTION_CLOSE back but for the limits on it (RFC 9000 §8.1, §10.2.1).
+/// Its loss recovery stands where its history does.
 #[verifier::opaque]
 pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     let c = q.v_conn_spec();
@@ -56,6 +57,49 @@ pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     &&& c.v_crypto_out()
     &&& c.v_paths_out()
     &&& c.v_close_out()
+    &&& c.v_phase_spec() is Open ==> c.rs == Some(c.ld.now_state().v)
+}
+
+/// What a turn begins from, that waited as `slept` says and then read the clock: no connection holds output it may send, every
+/// timer is its connection's, and the wait was no longer than they allow (`slept_ok`).
+#[verifier::opaque]
+pub open spec fn clocked_ok(s: SpecServer, slept: Option<Option<u64>>) -> bool {
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> owes_none(s.slots[c].q)
+    &&& timers_armed(s)
+    &&& slept_ok(s, slept)
+    &&& slots_sound(s)
+}
+
+/// A server with no connection may begin a turn whenever it likes, if it set no limit to its wait.
+pub proof fn lemma_clocked_empty(s: SpecServer, slept: Option<Option<u64>>)
+    requires
+        s.slots.dom() =~= Set::<ConnId>::empty(),
+        s.timers.dom() =~= Set::<ConnId>::empty(),
+        s.backlog.len() == 0,
+        slept matches Some(until) ==> until is None,
+    ensures
+        clocked_ok(s, slept),
+{
+    reveal(clocked_ok);
+    reveal(slots_sound);
+}
+
+/// A server whose connections are as a poll left them.
+pub proof fn lemma_clocked(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, slept: Option<Option<u64>>)
+    requires
+        crate::compose::explained(v, run, units),
+        flushed(run, units, run.len() - 1),
+        timers_armed(v),
+        slept_ok(v, slept),
+        slots_sound(v),
+    ensures
+        clocked_ok(v, slept),
+{
+    reveal(clocked_ok);
+    reveal(crate::compose::explained);
+    assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies owes_none(v.slots[c].q) by {
+        lemma_flushed_none(run, units, run.len() - 1, c);
+    }
 }
 
 /// The wait `a` ends by the deadline `t`, if there is one.
@@ -117,6 +161,7 @@ proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
     reveal(qs_tx_kp);
     reveal(h3s_step_transmit);
     reveal(owes_none);
+    lemma_unfold_v_phase_spec(b.v_conn_spec());
 }
 
 proof fn lemma_flushed_none(run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)

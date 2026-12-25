@@ -275,6 +275,7 @@ impl Connection {
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).pend == old(self).pend,
+            final(self).idle == old(self).idle,
             final(self).rs == old(self).rs,
             final(self).out_log() == old(self).out_log().push(d@),
             final(self).sends_only_logged(*old(self)),

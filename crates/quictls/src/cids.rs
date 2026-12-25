@@ -172,6 +172,7 @@ proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
         b.v_crypto_kept(a),
         conn_close_kept(a, b),
         quic::conn::conn_rx_ended(a, b),
+        b.v_phase_spec() is Open ==> b.lc.idle == a.lc.idle,
     ensures
         cids_kept(a, b),
 {
@@ -186,6 +187,17 @@ proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     lemma_unfold_v_out_log(b);
 }
 
+/// A call that leaves every timer later leaves the idle timer (`v_keeps_later`).
+proof fn lemma_later_idle(a: SpecConn, b: SpecConn)
+    requires
+        b.v_keeps_later(a),
+    ensures
+        b.v_phase_spec() is Open ==> b.lc.idle == a.lc.idle,
+{
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(b, a);
+    lemma_unfold_v_phase_spec(b);
+}
+
 /// h3's pump keeps the CIDs.
 pub proof fn lemma_pump_cids(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
@@ -194,6 +206,7 @@ pub proof fn lemma_pump_cids(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>
         cids_kept(o.conn, n.conn),
 {
     reveal(h3s_step_pump);
+    lemma_later_idle(o.conn, n.conn);
     lemma_kept_cids(o.conn, n.conn);
 }
 
@@ -445,6 +458,12 @@ proof fn lemma_sent_cids(o: SpecH3Server, n: SpecH3Server, now: u64, dg: Option<
         lemma_unfold_v_pns_same(b, a);
     }
     assert(cids_same(a, b));
+    assert(quic::conn::idle_went(a, b)) by {
+        lemma_unfold_v_crypto_kept(b, a);
+        lemma_unfold_v_phase_spec(a);
+        lemma_unfold_v_phase_spec(b);
+        assert(quic::api_spec::ld_sent::conn_sent_counted(a, b, dg));
+    }
 }
 
 /// `transmit`: `poll_transmit` keeps the log.
@@ -588,6 +607,7 @@ pub proof fn lemma_issues_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: S
         conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(h3s_step_shutdown);
+    lemma_later_idle(old.h3s.conn, new.h3s.conn);
     lemma_kept_cids(old.h3s.conn, new.h3s.conn);
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
@@ -621,6 +641,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.cids.routed_g == Set::<Seq<u8>>::empty(),
         c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
+        c0.lc.idle == (quic::lifecycle::IdleTimer { last: now, eliciting_since_rx: false }),
         c0.cids.local_cids.reset_key_spec() == rand.subrange(8, 24),
         tp_token(c0.hs.local_tp@, rand.subrange(8, 24)),
         conn_issued_by(c0, c, rand_cids(rand)),
@@ -709,6 +730,11 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         adds_known(new, initial_od(d)->Some_0),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
+        // RFC 9000 §10.1: idle since the last packet of it processed, or since it came.
+        new.h3s.conn.v_phase_spec() is Open && new.h3s.conn.out_log.len() == 0 ==> new.h3s.conn.lc.idle == (quic::lifecycle::IdleTimer {
+            last: if new.h3s.conn.rx_log.len() == 0 { now } else { new.h3s.conn.rx_log.last().now },
+            eliciting_since_rx: false,
+        }),
         // Nothing sent yet.
         quic::conn::crypto_carried(new.h3s.conn),
         qs_reset_key(new) == r.conn.subrange(8, 24),
@@ -725,6 +751,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     lemma_rand_cids_in(r);
     lemma_cids_by_mono(c0, c, rand_cids(r.conn), ks);
     lemma_cids_by_trans(c0, c, new.h3s.conn, ks);
+    quic::conn::lemma_idle_trans(c0, c, new.h3s.conn);
     let cn = new.h3s.conn;
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_odcid_spec(c0);
     lemma_unfold_v_updates_spec(cn);
