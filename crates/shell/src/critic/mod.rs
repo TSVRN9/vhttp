@@ -40,6 +40,7 @@ pub mod id_nums;
 pub mod numbers;
 pub mod room;
 pub mod sealed;
+pub mod spent;
 pub mod shut;
 pub mod outgoing;
 pub mod paths;

@@ -2371,6 +2371,7 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
         o.live == (SpecLive { live_i: true, live_h: true, complete: false }),
         o.spaces.sent_i.next_pn == 0,
         o.spaces.sent_h.next_pn == 0,
+        o.spaces.sent_1.next_pn == 0,
     ensures
         ({
             let d = sat_ping();
@@ -2391,6 +2392,11 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
         }),
 {
     lemma_sat_ping();
+    assert forall|k: PacketKind| !(#[trigger] o.v_no_pn(k)) by {
+        super::unfold::lemma_unfold_v_no_pn(o, k);
+        super::unfold::lemma_unfold_v_sent(o, k);
+        vstd::arithmetic::power2::lemma_pow2_pos(32);
+    }
 }
 
 /// `conn_step_poll_transmit` from its parts, over the two views alone (split for the rlimit).
@@ -2428,6 +2434,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         o.live == (SpecLive { live_i: true, live_h: true, complete: false }),
         o.spaces.sent_i.next_pn == 0,
         o.spaces.sent_h.next_pn == 0,
+        o.spaces.sent_1.next_pn == 0,
         sat_ctx(o.crypto.ctx_h),
         o.cids.peer_cids.entries().len() == 1,
         o.cids.peer_cids.entries()[0].2 is None,

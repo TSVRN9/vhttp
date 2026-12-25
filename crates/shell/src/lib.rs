@@ -149,6 +149,7 @@ pub mod grounds;
 pub mod reasons;
 pub mod plain;
 pub mod sealed;
+pub mod spent;
 mod rfc9110;
 pub mod reads;
 pub mod requests;

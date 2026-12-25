@@ -1190,6 +1190,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(self).sent(k).next_pn_spec() <= next <= pn_end(k),
+            old(self).tx_live(k),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -1216,6 +1217,7 @@ impl Connection {
         requires
             o.wf(),
             o.sent(k).next_pn_spec() <= next <= pn_end(k),
+            o.tx_live(k),
             c == (Connection { rs: c.rs, ..o }),
             ({
                 let r = c.rs;
@@ -3234,26 +3236,47 @@ impl Connection {
         None
     }
 
-    /// Every space a packet may go in has a packet number left.
-    fn pns_left(&self) -> (r: bool)
+    /// Every space a packet may go in can number one more: its numbers are not used up (RFC 9000 §12.3; below 1-RTT the key's
+    /// limit, RFC 9001 §6.6), and four bytes tell the next one (RFC 9000 §17.1).
+    #[verifier::spinoff_prover]
+    pub(super) fn pns_left(&self) -> (r: bool)
         requires
             self.wf(),
         ensures
-            r == (forall|k: PacketKind| #[trigger] self.tx_live(k) ==> self.sent(k).next_pn_spec() < pn_end(k)),
+            r ==> self.nums_left(),
+            !r ==> exists|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k),
     {
-        let r = !(self.live_i && self.sent_next_pn(PacketKind::Initial) >= AEAD_CONF_LIMIT) && !(self.live_h && self.sent_next_pn(
-            PacketKind::Handshake,
-        ) >= AEAD_CONF_LIMIT) && !(self.is_tx_live(PacketKind::OneRtt) && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX);
+        let ghost (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
         proof {
-            assert(self.tx_live(PacketKind::Initial) == self.live_i);
-            assert(self.tx_live(PacketKind::Handshake) == self.live_h);
-            if r {
-                assert forall|k: PacketKind| #[trigger] self.tx_live(k) implies self.sent(k).next_pn_spec() < pn_end(k) by {
-                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                }
+            assert(self.tx_live(i) == self.live_i && self.tx_live(h) == self.live_h);
+        }
+        if self.live_i && self.next_pn_len(PacketKind::Initial).is_none() {
+            proof { assert(self.tx_live(i) && self.pn_spent(i)); }
+            return false;
+        }
+        if self.live_h && self.next_pn_len(PacketKind::Handshake).is_none() {
+            proof { assert(self.tx_live(h) && self.pn_spent(h)); }
+            return false;
+        }
+        if self.is_tx_live(PacketKind::OneRtt) && self.next_pn_len(PacketKind::OneRtt).is_none() {
+            proof { assert(self.tx_live(o) && self.pn_spent(o)); }
+            return false;
+        }
+        proof {
+            reveal(Connection::no_pn);
+            if !self.tx_live(o) {
+                // no 1-RTT packet was ever numbered
+                reveal(parts::wf_parts);
+                reveal(parts::wf_pn);
+                assert(self.wf_pn());
+                assert(self.sent(o).next_pn_spec() == 0);
+                vstd::arithmetic::power2::lemma_pow2_pos(32);
+            }
+            assert forall|k: PacketKind| #[trigger] self.no_pn(k) implies !self.live(k) && !(k is OneRtt) by {
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
         }
-        r
+        true
     }
 
     /// `poll_transmit_body_b` when a live space has no packet number left (`pns_left`): closed without a word. `o` is
@@ -3264,7 +3287,7 @@ impl Connection {
             o.wf(),
             o.settled(),
             o.phase_spec() is Open,
-            exists|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).sent(k).next_pn_spec() >= pn_end(k),
+            exists|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).pn_spent(k),
             *old(self) == (Connection { now: old(self).now, polled: Ghost(Seq::empty()), ..o }),
             o.now_spec() <= old(self).now_spec(),
         ensures
@@ -3295,7 +3318,7 @@ impl Connection {
         self.bury_streams();
         proof {
             Connection::lemma_streams_conn(cs, *self);
-            let k = choose|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).sent(k).next_pn_spec() >= pn_end(k);
+            let k = choose|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).pn_spent(k);
             assert(self.tx_live(k) && self.sent(k) == old(self).sent(k));
             self.lemma_spent_ground(k);
             Connection::lemma_stx_start(o, *self);
@@ -3504,8 +3527,16 @@ impl Connection {
             return None;
         }
         proof {
+            reveal(Connection::no_pn);
+            assert forall|k: PacketKind| #[trigger] o.no_pn(k) implies !o.live(k) && !(k is OneRtt) by {
+                assert(self.sent(k) == o.sent(k) && self.no_pn(k));
+            }
             assert forall|k: PacketKind| #[trigger] o.live(k) implies o.sent(k).next_pn_spec() < pn_end(k) by {
-                assert(self.tx_live(k) && self.sent(k) == o.sent(k));
+                assert(!o.no_pn(k));
+            }
+            assert forall|k: PacketKind| #[trigger] o.tx_live(k) implies o.sent(k).next_pn_spec() < pn_end(k) by {
+                assert(k is OneRtt || o.live(k));
+                assert(!o.no_pn(k));
             }
         }
         let ghost c = *self;

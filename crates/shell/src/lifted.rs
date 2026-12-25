@@ -672,12 +672,14 @@ proof fn lemma_lift_sealed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         0 <= j < ls.len(),
     ensures
         dgrams_sealed(h, cfg, ls[j]),
+        crate::spent::dgrams_unspent(h, cfg, ls[j]),
 {
     hide(server_ok_run);
     crate::sealed::lemma_sealed_upto(h, cfg, run, units, units.len() as int);
     reveal(crate::sealed::lives_sealed);
     reveal(lives_are);
-    crate::sealed::lemma_sealed_as(h, cfg, led_of(run, units, units.len() as int).0.ls[j], ls[j]);
+    crate::sealed::lemma_went_as(h, cfg, led_of(run, units, units.len() as int).0.ls[j], ls[j]);
+    crate::sealed::lemma_went_parts(h, cfg, ls[j]);
 }
 
 /// What `accounts_proved` says of each life, but for its datagrams.
@@ -746,7 +748,7 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int, k: int| 0 <= j < k < ls.len() implies ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]) by {
         crate::firsts::lemma_lift_apart(h, cfg, run, units, ls, j, k);
     }
-    assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
+    assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) && crate::spent::dgrams_unspent(h, cfg, ls[j]) by {
         lemma_lift_sealed(h, cfg, run, units, ls, j);
     }
     assert forall|j: int| 0 <= j < ls.len() implies tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j]) by {

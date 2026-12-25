@@ -543,6 +543,7 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
         c0.v_phase_spec() is Open,
         c1.v_dgram_in(c0, ps, took, e),
         c1.v_phase_spec() is Open ==> c1.v_dgram_took(c0, path, ps, took),
+        c1.v_live(PacketKind::Handshake) ==> c0.v_live(PacketKind::Handshake),
         rx_pkts(c1) == got_pkts(b),
         c1.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() ==> hs_final(got_pkts(b)),
         initials_early(got_pkts(b)),
@@ -565,6 +566,22 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
             if took_pn(ps, took, PacketKind::Handshake, pn) {
                 reveal(took_pn);
                 assert(quic::conn::took_hs(ps, took));
+            }
+        }
+    }
+    assert(initial_taken(c1, b)) by {
+        let h = PacketKind::Handshake;
+        if c1.v_live(h) && !c1.v_live(PacketKind::Initial) {
+            if c0.v_live(PacketKind::Initial) {
+                assert(quic::conn::took_hs(ps, took));
+                let i = choose|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake;
+                assert(took_pn(ps, took, h, ps[i].pn)) by {
+                    reveal(took_pn);
+                }
+                assert(was_got(b, h, ps[i].pn));
+            } else {
+                let pn = choose|pn: u64| #[trigger] was_got(a, h, pn);
+                assert(was_got(b, h, pn));
             }
         }
     }
@@ -717,6 +734,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         reveal(rx_ext);
         reveal(log_ext);
         lemma_got_push(g, x);
+        lemma_initial_push(c1, g, x);
     }
     assert(a.len() <= g.len()) by {
         reveal(rx_ext);
@@ -1049,6 +1067,12 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         lemma_step_hs(top, c0, c1, cfg, tp, a, d, gn, ps, took, e);
     }
     lemma_step_early(top, v, c1, cfg, tp, d, dgram_gen(v, d), path, len, ps, took, e);
+    assert(c1.v_live(PacketKind::Handshake) ==> c0.v_live(PacketKind::Handshake)) by {
+        reveal(conn_step_on_datagram);
+        let g = quic::crypto_count::plains_crypto(ps);
+        lemma_unfold_v_crypto_kept_g(c1, c0, g);
+        lemma_kept_told(c1, c0, None, g);
+    }
     lemma_taken_step(c0, c1, a, g, path, ps, took, e);
     lemma_dgram_ran(top, v, c1, d, path, len, ps, took, e, now, rand);
     lemma_rx_run_took(c0, c1, path, len, ps, e, now, rand, took);
@@ -1163,6 +1187,10 @@ proof fn lemma_dgram_shut(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         lemma_unfold_v_crypto_kept_g(c1, v.h3s.conn, g);
         lemma_kept_told(c1, v.h3s.conn, None, g);
     }
+    assert(c1.v_keyed_same(v.h3s.conn)) by {
+        reveal(conn_step_on_datagram);
+        lemma_kept_elim(c1, v.h3s.conn);
+    }
     let took = lemma_rx_took(v.h3s.conn, c1, path, len, ps, e, now, rand);
     lemma_unfold_v_dgram_in(c1, v.h3s.conn, ps, took, e);
     lemma_shut_led(v, ks, d, kp2);
@@ -1249,6 +1277,7 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
         c == v.h3s.conn || !(c.v_phase_spec() is Open),
         c == v.h3s.conn || !(v.h3s.conn.v_phase_spec() is Open),
         c.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
+        c == v.h3s.conn || c.v_keyed_same(v.h3s.conn),
         kp_led(v.kp, kp, v.log, d),
         c.v_odcid_spec() == v.h3s.conn.v_odcid_spec(),
         c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec(),
@@ -1261,6 +1290,9 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
     lemma_gens_refl(v.log, top_gen(kp));
     reveal(logs);
     reveal(taken_same);
+    if c != v.h3s.conn {
+        lemma_initial_kept(c, v.h3s.conn, v.log);
+    }
     if c.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() {
         assert(v.h3s.conn.v_recv(PacketKind::Handshake).received_pns() =~= Set::<u64>::empty()) by {
             assert forall|pn: u64| !#[trigger] v.h3s.conn.v_recv(PacketKind::Handshake).received_pns().contains(pn) by {
@@ -1616,6 +1648,8 @@ proof fn lemma_born_ready(v: SpecQuicServer, n: SpecQuicServer, c0: SpecConn, od
         }
         reveal_with_fuel(got_pkts, 2);
         assert(rx_pkts(c0) =~= got_pkts(v.log));
+        // the Initial space it was accepted in
+        lemma_unfold_v_live(c0, PacketKind::Initial);
     }
     assert(largest_ok(c0)) by {
         reveal(largest_ok);

@@ -637,6 +637,26 @@ pub proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     }
 }
 
+/// The other way: keys the log says are discarded are so by the acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_gone_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
+    requires
+        norm(raw(h, a)) == norm(y),
+        gone(cfg.chains, l.tp, y, k),
+    ensures
+        discarded(h, cfg, l, a, k),
+{
+    lemma_tls_raw(h, cfg, l, a);
+    lemma_fold_same(cfg.chains, l.tp, raw(h, a), y);
+    if k is Initial {
+        let pn = choose|pn: u64| was_got(y, PacketKind::Handshake, pn);
+        lemma_opened_raw(h, a, PacketKind::Handshake, pn);
+        lemma_got_same(raw(h, a), y, PacketKind::Handshake);
+        assert(was_got(raw(h, a), PacketKind::Handshake, pn));
+        assert(was_opened(a, PacketKind::Handshake, pn));
+    }
+}
+
 /// The packet an entry says may be taken is one the life may take, and `unprotected` is what the entry's `removed` is.
 #[verifier::spinoff_prover]
 proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, at: int, off: nat, gen: nat, s: nat, t: nat,
