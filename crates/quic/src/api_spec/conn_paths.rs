@@ -38,9 +38,10 @@ pub open spec fn conn_paths_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_chals_kept(old, new)
 }
 
-/// A step holds at most path `p` more.
+/// A step holds at most path `p` more, and every path it held.
 pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> bool {
-    forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
+    &&& forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
+    &&& forall|q: PathId| #[trigger] old.paths.paths.has(q) ==> new.paths.paths.has(q)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3

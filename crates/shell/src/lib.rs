@@ -41,6 +41,7 @@ pub mod credit;
 pub mod id_nums;
 pub mod numbers;
 pub mod shut;
+pub mod slot_paths;
 pub mod master_proof;
 pub mod phases;
 pub mod sealed;
