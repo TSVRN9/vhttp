@@ -1521,6 +1521,39 @@ impl Connection {
         Connection::lemma_n_arrive(o, sc, c, path, len, ps, e);
     }
 
+    /// `on_arrived_b`: the count (`o` to `sc`) before the packets (`sc` to `c`) changes nothing of what they took, or recovery's events.
+    #[verifier::spinoff_prover]
+    proof fn lemma_arrived_all(o: Connection, sc: Connection, c: Connection, len: usize, e: Option<(u64, SpecPlain)>, cx: RxCx)
+        requires
+            o.wf(),
+            cx.len == len,
+            sc == (Connection { now: sc.now, chal_used: sc.chal_used, paths: sc.paths, ..o }),
+            sc.paths.has(cx.path) == o.paths.has(cx.path),
+            !o.paths.has(cx.path) ==> sc.paths == o.paths,
+            sc.paths.path(cx.path).responses == o.paths.path(cx.path).responses,
+            paths_idle(o.paths, sc.paths),
+            sc.paths.ids() == o.paths.ids(),
+            forall|q: PathId| #[trigger] sc.paths.state_spec(q) == o.paths.state_spec(q),
+            forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(o, sc, src),
+            Connection::counted(o.paths, sc.paths, cx.path, cx.len),
+            sc.frames_same(o),
+            sc.amp_grew(o),
+            c.amp_grew(sc),
+            c.phase_spec() is Open ==> sc.phase_spec() is Open,
+            c.took_all(sc, cx.path, len, cx.packets, e),
+            conn_frames_judged(sc.view_spec(), c.view_spec(), cx.path, len, cx.packets, e),
+            exists|v: Seq<RxRecEv>| #[trigger] Connection::rx_work(sc, c, v, cx),
+        ensures
+            c.took_all(o, cx.path, len, cx.packets, e),
+            conn_frames_judged(o.view_spec(), c.view_spec(), cx.path, len, cx.packets, e),
+            c.crypto_came(o, cx.packets),
+            Connection::rx_steps(o, c, cx),
+    {
+        Connection::lemma_count_by(o.paths, sc.paths, cx.path, cx.len);
+        Connection::lemma_arrived_took(o, sc, c, cx.path, len, cx.packets, e);
+        Connection::lemma_work_arrive(o, sc, c, cx);
+    }
+
     /// `on_datagram_body_b` after the datagram's charge (split out for the rlimit): the count, then the packets.
     #[verifier::spinoff_prover]
     pub(super) fn on_arrived_b(
@@ -1616,14 +1649,7 @@ impl Connection {
         let ghost cx = RxCx { path, packets: pv, now: sc.now, tp: sc.peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ };
         self.on_counted_all_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
-            let e = crate::protect::error_view(error);
-            assert(self.took_all(*old(self), path, datagram_len, pv, e) && conn_frames_judged(old(self).view_spec(), self.view_spec(), path, datagram_len, pv, e)) by {
-                Connection::lemma_count_by(old(self).paths, sc.paths, path, datagram_len as nat);
-                Connection::lemma_arrived_took(*old(self), sc, *self, path, datagram_len, pv, e);
-            }
-            assert(self.crypto_came(*old(self), pv) && Connection::rx_steps(*old(self), *self, cx)) by {
-                Connection::lemma_work_arrive(*old(self), sc, *self, cx);
-            }
+            Connection::lemma_arrived_all(*old(self), sc, *self, datagram_len, crate::protect::error_view(error), cx);
             Connection::lemma_rx_trans(*old(self), sc, *self, packets_frames(pv));
             Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
             assert(Connection::n9_op(*old(self), *self, rand@)) by {
