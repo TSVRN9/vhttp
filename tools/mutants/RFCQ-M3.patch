@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 7356c86ce..0547bc2e5 100644
+index 27ea88767..5e4f7b7d8 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2531,7 +2531,7 @@ impl Connection {
-         }
-         if let Err(c) = r {
-             let ghost b3 = *self;
--            self.close_internal(c);
-+            self.close_internal(crate::codes::INTERNAL_ERROR);
-             proof {
-                 assert forall|j: PacketKind| #[trigger] self.recv(j) == b3.recv(j) by {}
-                 assert(self.records_only(*old(self), true, p0.kind, p0.pn));
+@@ -2455,7 +2455,7 @@ impl Connection {
+             Connection::one_judged(o, *final(self), path, len, first, p@, None),
+     {
+         let ghost b3 = *self;
+-        self.close_internal(c);
++        self.close_internal(crate::codes::INTERNAL_ERROR);
+         proof {
+             assert forall|j: PacketKind| #[trigger] self.recv(j) == b3.recv(j) by {}
+             assert(self.records_only(o, true, p.kind, p.pn));
