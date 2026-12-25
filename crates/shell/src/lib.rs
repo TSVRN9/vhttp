@@ -39,6 +39,8 @@ pub mod outs;
 pub mod master;
 pub mod acked_run;
 pub mod judged;
+#[cfg(verus_keep_ghost)]
+pub mod fated;
 pub mod judged_run;
 pub mod firsts;
 pub mod lifted;

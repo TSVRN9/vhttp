@@ -1,12 +1,14 @@
 //! What one ACK frame makes of loss recovery's state (RFC 9002 A.7), said as a function of the state before it: which packets
 //! in flight it leaves, and each estimate and timer. `ld_heard` says which steps the frame may cause; this is what they come to,
 //! for the layers above that read a history by its frames.
+use super::ld_frames::{ld_frame, ld_frames, ld_idle, no_frames};
 use super::ld_heard::*;
 use super::ld_run::*;
 use crate::ack::{ack_contains, ack_range, SpecAck};
 use crate::api::recovery::*;
 use crate::api_spec::conn_api::{SpecPathRtt, SpecRecord, SpecRecovery};
 use crate::datagram::PathId;
+use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
 use vstd::map::*;
 use vstd::prelude::*;
@@ -335,6 +337,164 @@ proof fn lemma_tail(n: LdRun, s: LdState, b: LdState, cut: int, k: PacketKind, a
         }
     }
     lemma_told_moved(s, b, m, c, d, e, n.now_state(), k, a, t, tp, q, cnt);
+}
+
+/// The steps since `o` neither start a path nor start one again.
+pub open spec fn one_path(o: LdRun, n: LdRun) -> bool {
+    forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Path) && !(n.steps[i].act is Reset)
+}
+
+/// What steps that no frame decides leave alone: the times and the estimates, and what is in flight in a space not given up.
+pub open spec fn still(s: LdState, n: LdState, k: PacketKind) -> bool {
+    &&& n.la == s.la && n.clock == s.clock && n.v.rtt == s.v.rtt
+    &&& n.v.cc.dom() == s.v.cc.dom()
+    &&& forall|q: PathId| #[trigger] n.v.cc.contains_key(q) ==> n.v.cc[q].epoch == s.v.cc[q].epoch
+    &&& (k is OneRtt || n.v.space_gen[sp(k)] == 0) ==> n.fl[sp(k)] == s.fl[sp(k)] && (k is OneRtt || s.v.space_gen[sp(k)] == 0)
+}
+
+proof fn lemma_still_one(s: LdState, n: LdState, act: LdAct, k: PacketKind)
+    requires
+        s.fl.len() == 3,
+        ld_step(s, act, n),
+        no_frames(act) && !(act is Path),
+        s.v.space_gen.len() == 3,
+    ensures
+        still(s, n, k),
+        n.v.space_gen.len() == 3,
+{
+    assert(n.v.cc.dom() =~= s.v.cc.dom());
+}
+
+pub proof fn lemma_still(o: LdRun, n: LdRun, k: PacketKind, j: int)
+    requires
+        ld_ok(n),
+        ld_idle(o, n),
+        one_path(o, n),
+        o.steps.len() <= j <= n.steps.len(),
+    ensures
+        still(o.now_state(), n.at(j), k),
+    decreases j,
+{
+    reveal(ld_idle);
+    let l = o.steps.len() as int;
+    assert(n.at(l) == o.now_state()) by {
+        if l > 0 {
+            assert(n.steps.take(l)[l - 1] == o.steps[l - 1]);
+        }
+    }
+    if j > l {
+        lemma_still(o, n, k, j - 1);
+        lemma_three(n, j - 1);
+        lemma_gens(n, j - 1);
+        lemma_step_at(n, j - 1);
+        assert(no_frames(n.steps[j - 1].act));
+        lemma_still_one(n.at(j - 1), n.at(j), n.steps[j - 1].act, k);
+    }
+}
+
+proof fn lemma_gens(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+    ensures
+        r.at(i).v.space_gen.len() == 3,
+{
+    if i > 0 {
+        reveal(ld_ok);
+        reveal(ld_fit);
+        assert(ld_fit(r.steps[i - 1].to));
+    }
+}
+
+pub proof fn lemma_idle_grew(o: LdRun, n: LdRun)
+    requires
+        ld_idle(o, n),
+    ensures
+        n.grew(o),
+{
+    reveal(ld_idle);
+    reveal(LdRun::grew);
+    assert(n.steps.subrange(0, o.steps.len() as int) =~= n.steps.take(o.steps.len() as int));
+}
+
+/// A frame's steps come after those before it.
+pub proof fn lemma_frame_grew(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), now: u64, tp: AckTp)
+    requires
+        ld_frame(o, n, x, now, tp),
+    ensures
+        n.grew(o),
+{
+    lemma_grew_refl(o);
+    match x.1 {
+        SpecFrame::Ack(a) => {
+            reveal(ld_ack);
+            reveal(ld_by);
+            let t = clamped(now, o.now_state().clock);
+            let (m, q) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k: x.0, a, now: t, q, mad: tp.mad })
+                && did_one(o, m, LdAct::Named { k: x.0, largest: a.largest });
+            lemma_heard_one_grew(o, m, LdAct::Named { k: x.0, largest: a.largest });
+            lemma_grew_trans(o, m, n);
+        },
+        SpecFrame::PathResponse(_) => if n != o {
+            let q = choose|q: u64| #[trigger] did_one(o, n, LdAct::Reset { q });
+            lemma_heard_one_grew(o, n, LdAct::Reset { q });
+        },
+        _ => {},
+    }
+}
+
+pub proof fn lemma_frames_grew(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(o, n, xs, now, tp),
+    ensures
+        n.grew(o),
+    decreases xs.len(),
+{
+    reveal_with_fuel(ld_frames, 1);
+    if xs.len() == 0 {
+        lemma_idle_grew(o, n);
+    } else {
+        let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(o, a, xs.drop_last(), now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n);
+        lemma_frames_grew(o, a, xs.drop_last(), now, tp);
+        lemma_frame_grew(a, b, xs.last(), now, tp);
+        lemma_idle_grew(b, n);
+        lemma_grew_trans(o, a, b);
+        lemma_grew_trans(o, b, n);
+    }
+}
+
+/// What holds of a history's steps holds of those before a point of it, and the state there is one it went through.
+pub proof fn lemma_before(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        m.grew(o),
+        n.grew(m),
+    ensures
+        o.steps.len() <= m.steps.len() <= n.steps.len(),
+        n.at(m.steps.len() as int) == m.now_state(),
+        ld_ok(n) ==> ld_ok(m),
+        one_path(o, n) ==> one_path(o, m) && one_path(m, n),
+{
+    reveal(LdRun::grew);
+    let l = m.steps.len() as int;
+    assert(n.steps.subrange(0, l) == m.steps);
+    assert(o.steps.len() <= l <= n.steps.len());
+    assert forall|i: int| 0 <= i < l implies m.steps[i] == #[trigger] n.steps[i] by {
+        assert(n.steps.subrange(0, l)[i] == n.steps[i]);
+    }
+    if one_path(o, n) {
+        assert forall|i: int| o.steps.len() <= i < l implies !((#[trigger] m.steps[i]).act is Path) && !(m.steps[i].act is Reset) by {
+            assert(m.steps[i] == n.steps[i]);
+        }
+    }
+    if ld_ok(n) {
+        reveal(ld_ok);
+        assert forall|i: int| 0 <= i < l implies ready(m.steps.take(i), (#[trigger] m.steps[i]).act) && ld_step(m.at(i), m.steps[i].act, m.steps[i].to)
+            && ld_fit(m.steps[i].to) by {
+            assert(m.steps[i] == n.steps[i]);
+            assert(m.at(i) == n.at(i));
+            assert(m.steps.take(i) =~= n.steps.take(i));
+        }
+    }
 }
 
 /// Its Largest Acknowledged in flight is newly acknowledged by the frame.
