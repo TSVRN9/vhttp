@@ -33,10 +33,12 @@ verus! {
 //# else:
 //# num_unacked = full_pn - largest_acked
 /// An `n`-byte packet number field (1..=4) is acceptable for `full`. The prose overrides
-/// Appendix A.2's `log` pseudocode at exact powers of two.
+/// Appendix A.2's `log` pseudocode at exact powers of two once a packet was acknowledged. Before that the prose asks for
+/// the full number, and Appendix A.2 for twice the `full + 1` packets unacknowledged, which is more: so an acknowledgment
+/// never asks for a longer field than none did.
 pub open spec fn pn_len_ok(full: u64, largest_acked: Option<u64>, n: nat) -> bool {
     1 <= n <= 4 && match largest_acked {
-        None => pow2(8 * n) > full,
+        None => pow2(8 * n) >= 2 * (full + 1),
         Some(a) => pow2(8 * n) > 2 * ((full as int) - (a as int)),
     }
 }
@@ -199,13 +201,16 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
                 None => expected_pn(l) <= full,
             }) ==> #[trigger] rfc_decode_pn(l, ((full as nat) % pow2(8 * n as nat)) as u64, 8 * n as nat) == full as int,
 {
-    // the variant becomes a plain flag here, so the CT root selects over it under a mask (CTMIR-A1)
-    let (acked, la) = match largest_acked {
-        Some(a) => (true, a),
-        None => (false, 0u64),
+    // no acknowledgment asks for what one of packet 0 does, so the variant never reaches the CT root (CTMIR-A1)
+    let la = match largest_acked {
+        Some(a) => a,
+        None => 0u64,
     };
-    assert(acked_opt(acked, la) == largest_acked);
-    if pn_fits(full, acked, la) {
+    proof {
+        lemma2_to64();
+    }
+    assert(pn_len_ok(full, Some(la), 4) == pn_len_ok(full, largest_acked, 4));
+    if pn_fits(full, la) {
         proof {
             assert forall|l: Option<u64>|
                 (match largest_acked {
@@ -228,45 +233,20 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
     }
 }
 
-/// The largest acknowledged packet number as `pn_fits` takes it: `la` when `acked`, else none.
-pub open spec fn acked_opt(acked: bool, la: u64) -> Option<u64> {
-    if acked { Some(la) } else { None }
-}
-
-/// `(x & mask) | (y & !mask)` picks `x` under an all-ones mask and `y` under zero.
-proof fn bv_pick(x: u64, y: u64, mask: u64)
-    by (bit_vector)
-    requires
-        mask == 0xffff_ffff_ffff_ffffu64 || mask == 0u64,
-    ensures
-        (x & mask) | (y & !mask) == if mask == 0xffff_ffff_ffff_ffffu64 { x } else { y },
-{
-}
-
 /// Whether a 4-byte packet number covers the range (a CT root, tools/ct-driver/manifest-parsers.txt), with no branch,
-/// loop or index on the packet number. Whether a packet was acknowledged (`acked`; `la` the largest, 0 when none) is a
-/// secret flag selected under a mask, not an enum variant, which the CT claim would take as public (CTMIR-A1,
-/// docs/rca/2026-12-18-ct-secret-shape-public.md).
-#[ct::secret(full, acked, la)]
-pub fn pn_fits(full: u64, acked: bool, la: u64) -> (r: bool)
+/// loop or index on the packet number; `la` is the largest acknowledged, 0 when none is.
+#[ct::secret(full, la)]
+pub fn pn_fits(full: u64, la: u64) -> (r: bool)
     requires
         full <= PN_MAX,
-        acked ==> la < full,
-        !acked ==> la == 0,
+        la <= full,
     ensures
-        r == pn_len_ok(full, acked_opt(acked, la), 4),
+        r == pn_len_ok(full, Some(la), 4),
 {
     proof {
         lemma2_to64();
     }
-    // the quantity 2^32 must exceed: 2 * (full - la) when acknowledged, else full
-    let x = 2 * (full - la);
-    let mask = (acked as u64) * 0xffff_ffff_ffff_ffffu64;
-    let d = (x & mask) | (full & !mask);
-    proof {
-        bv_pick(x, full, mask);
-    }
-    lt_bit(d, 0x1_0000_0000) == 1
+    lt_bit(2 * (full - la), 0x1_0000_0000) == 1
 }
 
 /// The padding of a packet whose packet number (`pn_len` bytes), frames (`f` bytes) and padding so far (`pad`) must

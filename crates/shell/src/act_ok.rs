@@ -78,7 +78,6 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
 #[verifier::opaque]
 pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
-    &&& pn_len_ok(p.pn, top_named(frames_in(h, a), p.kind), p.pn_len as nat)
     &&& p.kind is OneRtt ==> sealed(a, p.kind, gens[j]) < conf_limit()
     &&& forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(
         frames_in(h, a),
@@ -321,7 +320,7 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
     &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
     &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
-    &&& protect_ok(p)
+    &&& protect_ok(p) && numbered(h, a, p)
     &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_had(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), p.kind, p.pn, #[trigger] p.frames[i])
 }
@@ -386,6 +385,10 @@ proof fn lemma_packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
         reveal(dgrams_known);
     }
     lemma_known_packet(h, cfg, l, a, at, ps, j);
+    assert(dgram_from(h, cfg, a, at, ps)) by {
+        reveal(dgrams_from);
+    }
+    lemma_from_packet(h, cfg, a, at, ps, j);
     assert forall|i: int| 0 <= i < ps[j].frames.len() implies frame_had(
         h,
         cfg,

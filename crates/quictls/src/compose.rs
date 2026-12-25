@@ -98,6 +98,7 @@ pub proof fn lemma_transmit_composes(
         quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec()),
         crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(new.log),
         crate::api_spec::qs_gone::timer_told(old),
+        both_kept(old.v_conn_spec(), new.v_conn_spec()),
     ensures
         transmit_step(old, now, new, r, out),
 {

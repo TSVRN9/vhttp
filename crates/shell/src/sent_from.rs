@@ -1,6 +1,7 @@
 //! Of each datagram a life sent, two clauses of `master::sent_allowed` that ask when and from where the packets before it came
 //! (`when_came`): the client has used the address it goes to, and the delay a 1-RTT ACK names is the time since the largest packet it
-//! acknowledges was opened, in the units our transport parameters gave (RFC 9000 §13.2.5). docs/areas/cl-actok.md.
+//! acknowledges was opened, in the units our transport parameters gave (RFC 9000 §13.2.5); and one that asks what those packets said:
+//! the length of each packet number, by the largest number they acknowledge (§17.1). docs/areas/cl-actok.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -23,6 +24,8 @@ use crate::theorem::*;
 use crate::when_came::*;
 use crate::wrote::lemma_led_recs;
 use quic::ack::SpecAck;
+use quic::api_spec::ld_told::{lemma_acked_named, named_in, names};
+use quic::pn::pn_len_ok;
 use quic::ack_track::ack_delay_field;
 use quic::api_spec::acks::*;
 use quic::api_spec::conn_paths::tp_rest;
@@ -36,7 +39,7 @@ use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 use quictls::api_spec::qs_gone::timer_told;
-use quictls::api_spec::qs_step::transmit_step;
+use quictls::api_spec::qs_step::{both_kept, transmit_step};
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::polled::*;
 use quictls::qsg::recs::last_dgram;
@@ -56,10 +59,16 @@ pub open spec fn frame_timed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, k: Packet
     )
 }
 
+/// The length of the packet's number covers what the client has not acknowledged.
+pub open spec fn numbered(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket) -> bool {
+    pn_len_ok(p.pn, top_named(frames_in(h, a), p.kind), p.pn_len as nat)
+}
+
 /// The datagram `h[at]` holding `ps`, sent after the acts `a`.
 #[verifier::opaque]
 pub open spec fn dgram_from(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     &&& used(h, a, ev_peer(h[at]))
+    &&& forall|j: int| 0 <= j < ps.len() ==> numbered(h, a, #[trigger] ps[j])
     &&& forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() ==> frame_timed(h, cfg, a, ps[j].kind, #[trigger] ps[j].frames[x])
 }
 
@@ -195,6 +204,116 @@ proof fn lemma_own_tp(q: SpecQuicServer, now: u64, q2: SpecQuicServer, p: PathId
 }
 
 // =====================================================================================================================
+// What was acknowledged
+// =====================================================================================================================
+
+/// Of the frames `fs` one packet had.
+proof fn lemma_top_of_frames(fs: Seq<Fr>, g: Seq<Fr>, k: PacketKind, n: u64)
+    requires
+        top_named(fs, k) matches Some(y) && y >= n || exists|i: int| 0 <= i < g.len() && (#[trigger] g[i]).k == k && (g[i].f matches SpecFrame::Ack(x)
+            && x.largest == n),
+    ensures
+        top_named(fs + g, k) matches Some(y) && y >= n,
+    decreases g.len(),
+{
+    if g.len() == 0 {
+        assert(fs + g =~= fs);
+    } else {
+        let e = g.drop_last();
+        assert((fs + g).drop_last() =~= fs + e);
+        assert((fs + g).last() == g.last());
+        if !(g.last().k == k && (g.last().f matches SpecFrame::Ack(x) && x.largest == n)) {
+            if !(top_named(fs, k) matches Some(y) && y >= n) {
+                let i = choose|i: int| 0 <= i < g.len() && (#[trigger] g[i]).k == k && (g[i].f matches SpecFrame::Ack(x) && x.largest == n);
+                assert(e[i] == g[i]);
+            }
+            lemma_top_of_frames(fs, e, k, n);
+        }
+    }
+}
+
+/// A number that an ACK frame of a packet opened names is no larger than the largest named.
+#[verifier::spinoff_prover]
+proof fn lemma_top_opened(h: Seq<Ev>, a: Seq<Act>, i: int, n: u64)
+    requires
+        0 <= i < a.len(),
+        a[i] matches Act::Opened { p, .. } && exists|x: SpecAck| #[trigger] p.frames.contains(SpecFrame::Ack(x)) && x.largest == n,
+    ensures
+        top_named(frames_in(h, a), a[i]->Opened_p.kind) matches Some(y) && y >= n,
+    decreases a.len(),
+{
+    let (b, k) = (a.drop_last(), a[i]->Opened_p.kind);
+    let g = match a.last() {
+        Act::Opened { at, p, .. } => frs(p.kind, p.pn, time_of(h, a), ev_peer(h[at]), p.frames),
+        _ => Seq::empty(),
+    };
+    assert(frames_in(h, a) == frames_in(h, b) + g);
+    if i < a.len() - 1 {
+        assert(b[i] == a[i]);
+        lemma_top_opened(h, b, i, n);
+    } else {
+        let p = a[i]->Opened_p;
+        let x = choose|x: SpecAck| #[trigger] p.frames.contains(SpecFrame::Ack(x)) && x.largest == n;
+        let m = p.frames.index_of(SpecFrame::Ack(x));
+        assert(g[m].k == k && g[m].f == SpecFrame::Ack(x));
+    }
+    lemma_top_of_frames(frames_in(h, b), g, k, n);
+}
+
+/// The numbers of the datagram's packets are as long as what loss recovery has acknowledged asks (`out_packet_wf`), and that is no more than
+/// an ACK frame processed names.
+#[verifier::spinoff_prover]
+proof fn lemma_polled_numbers(o: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram, j: int)
+    requires
+        poll_gave(o, c, now, d),
+        0 <= j < d.packets.len(),
+        quic::api::conn::conn_inv(c),
+    ensures
+        ({
+            let (p, la) = (d.packets[j], c.v_sent(d.packets[j].kind).largest_acked);
+            pn_len_ok(p.pn, la, p.pn_len as nat) && (la matches Some(n) ==> named_in(c.rx_log, p.kind, n))
+        }),
+{
+    let k = d.packets[j].kind;
+    let la = c.v_sent(k).largest_acked;
+    assert(out_packet_wf(d.packets[j], la)) by {
+        reveal(poll_gave);
+        lemma_transmit_parts(o, c, now, d);
+        lemma_unfold_v_transmit_ok(o, c, d);
+    }
+    if la is Some {
+        lemma_acked_named(c, k, la->0);
+    }
+}
+
+proof fn lemma_transmit_parts(o: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(o, c, now, Some(d)),
+    ensures
+        quic::api_spec::conn_vocab::v_transmit_ok(o, c, d),
+{
+    hide(quic::api_spec::conn_vocab::v_transmit_ok);
+}
+
+/// Packet `p`, of a connection `q` whose log is what the life had opened.
+#[verifier::spinoff_prover]
+proof fn lemma_numbered(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>, m: Map<PathId, Addr>, p: SpecOutPacket, la: Option<u64>)
+    requires
+        forall|k: int| 0 <= k < l.len() ==> has_come(h, a, #[trigger] l[k], m),
+        pn_len_ok(p.pn, la, p.pn_len as nat),
+        la matches Some(n) ==> named_in(l, p.kind, n),
+    ensures
+        numbered(h, a, p),
+{
+    if let Some(n) = la {
+        let j = choose|j: int| 0 <= j < l.len() && names(#[trigger] l[j], p.kind, n);
+        assert(has_come(h, a, l[j], m));
+        let i = choose|i: int| #[trigger] came_as(h, a, l[j], m, i);
+        lemma_top_opened(h, a, i, n);
+    }
+}
+
+// =====================================================================================================================
 // One datagram of a life
 // =====================================================================================================================
 
@@ -254,6 +373,20 @@ proof fn lemma_ack_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: S
     }
 }
 
+/// What was given no path logged nothing.
+proof fn lemma_log_same(a: SpecConn, b: SpecConn)
+    requires
+        quic::api_spec::conn_fed::conn_fed(a, b, None, 0),
+    ensures
+        b.rx_log == a.rx_log,
+{
+    reveal(quic::api_spec::conn_fed::conn_fed);
+    if b.rx_log.len() > a.rx_log.len() {
+        assert(None == Some(b.rx_log[a.rx_log.len() as int].path));
+    }
+    assert(b.rx_log.take(a.rx_log.len() as int) =~= b.rx_log);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_dgram_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: SpecSlot, o: SpecQuicServer, q: SpecQuicServer, p: PathId)
     requires
@@ -289,6 +422,19 @@ proof fn lemma_dgram_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: SpecS
             assert(z.paths.paths.ever(p));
             reveal(quic::api_spec::conn_fed::conn_fed);
         }
+    }
+    assert forall|j: int| 0 <= j < ps.len() implies numbered(h, a, #[trigger] ps[j]) by {
+        reveal(come_by);
+        let e = lemma_poll_same(o, now, q, p, ev_data(h[at]));
+        assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+            reveal(transmit_step);
+            reveal(both_kept);
+        }
+        lemma_polled_numbers(c, q.h3s.conn, now, d, j);
+        assert(q.h3s.conn.rx_log == o.h3s.conn.rx_log) by {
+            lemma_log_same(o.h3s.conn, e);
+        }
+        lemma_numbered(h, a, o.h3s.conn.rx_log, s.addrs, ps[j], q.h3s.conn.v_sent(ps[j].kind).largest_acked);
     }
     assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies frame_timed(h, cfg, a, ps[j].kind, #[trigger] ps[j].frames[x]) by {
         lemma_ack_timed(h, cfg, l, a, o, s.addrs, now, c, d, j, x);
@@ -466,6 +612,9 @@ proof fn lemma_from_blind(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     let i = choose|i: int| 0 <= i < a.len() && from_there(h, #[trigger] a[i], to);
     let y = lemma_act_in(a, b, i);
     assert(from_there(h, b[y], to));
+    assert forall|j: int| 0 <= j < ps.len() implies numbered(h, b, #[trigger] ps[j]) by {
+        assert(numbered(h, a, ps[j]));
+    }
     assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies frame_timed(h, cfg, b, ps[j].kind, #[trigger] ps[j].frames[x]) by {
         assert(frame_timed(h, cfg, a, ps[j].kind, ps[j].frames[x]));
         if let SpecFrame::Ack(y) = ps[j].frames[x] {
@@ -492,6 +641,17 @@ pub proof fn lemma_from_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
             lemma_from_blind(h, cfg, l, m, l.acts.take(n), m.acts.take(i), at, ps);
         }
     }
+}
+
+/// Packet `j`.
+pub proof fn lemma_from_packet(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, j: int)
+    requires
+        dgram_from(h, cfg, a, at, ps),
+        0 <= j < ps.len(),
+    ensures
+        numbered(h, a, ps[j]),
+{
+    reveal(dgram_from);
 }
 
 /// Frame `x` of packet `j`.

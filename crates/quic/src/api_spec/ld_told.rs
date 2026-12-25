@@ -303,6 +303,25 @@ pub proof fn theorem_acked_told_rfc9001_6_1(v: SpecConn, n: u64)
     assert(s[n as int] == n);
 }
 
+/// Of every space, whatever became of the connection: the Largest Acknowledged that it goes by is one a packet processed names.
+#[verifier::spinoff_prover]
+pub proof fn lemma_acked_named(v: SpecConn, k: PacketKind, n: u64)
+    requires
+        named_told(v),
+        conn_ld_ok(v),
+        v.v_sent(k).largest_acked == Some(n),
+    ensures
+        named_in(v.rx_log, k, n),
+{
+    super::conn_vocab::unfold::lemma_unfold_v_sent(v, k);
+    reveal(conn_ld_ok);
+    let m = v.ld.steps.len() as int;
+    assert(v.ld.at(m).la[sp(k)] == Some(n));
+    let i = lemma_la_named(v.ld, k, m);
+    reveal(named_told);
+    assert(act_told(v.rx_log, v.ld.steps[i].act));
+}
+
 /// The histories of the satisfiability witnesses (api_spec/conn_vocab/sat.rs): no ACK frame in them.
 pub open spec fn sat_run(r: LdRun) -> bool {
     r == sat_ld0() || r == sat_ld1() || r == sat_ld2() || r == sat_ldb() || r == sat_ld3() || r == sat_ldg()

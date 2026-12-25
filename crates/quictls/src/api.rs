@@ -817,7 +817,8 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         quic::api_spec::conn_fed::trs_lawful(c2),
         crate::api_spec::qs_view::tp_told(c2, t),
         // ... and what persistent congestion is judged by is what `conn_inv(c)` has (`qs_gone::lemma_timer_told`)
-        c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
+        quic::api::conn::conn_inv(c),
+        quic::api::conn::conn_inv(c2),
         crate::api_spec::qs_ran::tp_logged(c, sat_log()),
         quic::api_spec::crypto_log::log_crypto(c2.v_out_log(), tls_out_of(t.wire, c2.v_tls_out().key)),
     ensures
@@ -843,6 +844,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
     crate::api_spec::qs_gone::lemma_timer_told(q);
     reveal(transmit_step);
+    reveal(both_kept);
     (q, q2)
 }
 
@@ -1472,6 +1474,8 @@ pub proof fn sat_QuicServerApi(
         !h3s_can_start(cr),
         h3s_conn_refl(cr),
         conn_step_poll_transmit(c, cp, now, None),
+        quic::api::conn::conn_inv(c),
+        quic::api::conn::conn_inv(cp),
         v_crypto_held_ok(cp),
         quic::api_spec::p4d_pipe::pn_inv(cp),
         quic::api_spec::credit::credit_ok(cp),

@@ -140,6 +140,12 @@ pub open spec fn receive_step(
     &&& h3s_held_ok(new.h3s)
 }
 
+/// `a` and `b` are connections as `quic::api::conn::conn_inv` keeps them: every invariant of theirs may be read off the step.
+#[verifier::opaque]
+pub open spec fn both_kept(a: SpecConn, b: SpecConn) -> bool {
+    quic::api::conn::conn_inv(a) && quic::api::conn::conn_inv(b)
+}
+
 /// `transmit(now, out) -> r`: the connection's `poll_transmit` through `H3ServerApi`, protected under the keys held
 /// (today's ensures: `out` is `rfc_protect_datagram` of the logged datagram); only the glue and key slots move.
 #[verifier::opaque]
@@ -171,6 +177,8 @@ pub open spec fn transmit_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
     &&& timer_told(old)
+    // What each connection keeps, `new`'s `out_log` with the datagram in it among it.
+    &&& both_kept(old.v_conn_spec(), new.v_conn_spec())
 }
 
 /// What a transmit says of its seal (stated here for the rlimit of those who need only this).
