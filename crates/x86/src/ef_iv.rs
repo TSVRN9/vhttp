@@ -415,7 +415,64 @@ fn lows1(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, G
     narrow(s, j, i, Ghost(ns), Ghost(fs), Ghost(ks));
 }
 
-/// Two comparisons of the same values, and two loads of one place.
+/// `x * y` where it is exact, from what its factors are: at least the least of them.
+proof fn lemma_exact(x: u64, y: u64, u: Iv, v: Iv)
+    requires isin(u, x), isin(v, y), op_val(Op::Mulh, x, y) == 0,
+    ensures op_val(Op::Mul, x, y) == x * y, u.lo * v.lo <= x * y <= u64::MAX,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(x * y, 0x1_0000_0000_0000_0000);
+    assert(0 <= u.lo * v.lo <= x * y) by (nonlinear_arith) requires 0 <= u.lo <= x, 0 <= v.lo <= y;
+    assert((x * y) / 0x1_0000_0000_0000_0000 <= u64::MAX) by (nonlinear_arith) requires x <= u64::MAX, y <= u64::MAX;
+    vstd::arithmetic::div_mod::lemma_small_mod((x * y) as nat, 0x1_0000_0000_0000_0000);
+}
+
+/// The product `k` whose high half `j` is 0.
+fn exact(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(), j < ks.len(),
+    ensures so(a.ns@, fs, ks, *final(s)),
+{
+    let ghost ns = a.ns@;
+    let ghost s0 = *s;
+    proof { assert(like(ns, ks, ls@[k as int], k as int) && like(ns, ks, ls@[j as int], j as int)); }
+    let (x, y, g, h) = match (ls[k], ls[j]) { (Ln::Bin(Op::Mul, x, y), Ln::Bin(Op::Mulh, g, h)) => (x, y, g, h), _ => return };
+    let (ax, ay, ag, ah) = (s.al[x], s.al[y], s.al[g], s.al[h]);
+    if s.iv[j].hi != 0 || !(ax == ag && ay == ah || ax == ah && ay == ag) { return; }
+    let (u, v, r) = (s.iv[x], s.iv[y], s.iv[k]);
+    assert(0 <= u.lo * v.lo <= u64::MAX * u64::MAX) by (nonlinear_arith) requires u.lo <= u64::MAX, v.lo <= u64::MAX;
+    let p = u.lo as u128 * v.lo as u128;
+    let i = Iv { lo: if p > u64::MAX as u128 { u64::MAX } else { p as u64 }, hi: u64::MAX };
+    let c = Iv { lo: 0, hi: if v.lo >= 1 { r.hi / v.lo } else { u64::MAX } };
+    let d = Iv { lo: 0, hi: if u.lo >= 1 { r.hi / u.lo } else { u64::MAX } };
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies isin(i, at(ns, ks, q, k as int)) && isin(c, at(ns, ks, q, x as int)) && isin(d, at(ns, ks, q, y as int)) by {
+            assert(holds(ns, ks, s0, q));
+            lemma_ln(a, ks, ls@, q, k as int);
+            lemma_ln(a, ks, ls@, q, j as int);
+            let w = |k: usize| at(ns, ks, q, k as int);
+            assert(w(s0.al@[x as int]) == w(x) && w(s0.al@[y as int]) == w(y) && w(s0.al@[g as int]) == w(g) && w(s0.al@[h as int]) == w(h));
+            assert(isin(s0.iv@[k as int], w(k)) && isin(s0.iv@[j as int], w(j)) && isin(s0.iv@[x as int], w(x)) && isin(s0.iv@[y as int], w(y)));
+            let (m, n) = (w(x), w(y));
+            assert(m * n == n * m) by (nonlinear_arith);
+            lemma_exact(m, n, u, v);
+            if v.lo >= 1 {
+                assert(m * v.lo <= m * n) by (nonlinear_arith) requires v.lo <= n, 0 <= m;
+                vstd::arithmetic::div_mod::lemma_div_is_ordered(m * v.lo, r.hi as int, v.lo as int);
+                vstd::arithmetic::div_mod::lemma_div_multiples_vanish(m as int, v.lo as int);
+                assert(v.lo * m == m * v.lo) by (nonlinear_arith);
+            }
+            if u.lo >= 1 {
+                assert(u.lo * n <= m * n) by (nonlinear_arith) requires u.lo <= m, 0 <= n;
+                vstd::arithmetic::div_mod::lemma_div_is_ordered(u.lo * n, r.hi as int, u.lo as int);
+                vstd::arithmetic::div_mod::lemma_div_multiples_vanish(n as int, u.lo as int);
+            }
+        }
+    }
+    narrow(s, k, i, Ghost(ns), Ghost(fs), Ghost(ks));
+    narrow(s, x, c, Ghost(ns), Ghost(fs), Ghost(ks));
+    narrow(s, y, d, Ghost(ns), Ghost(fs), Ghost(ks));
+}
+
+/// Two comparisons of the same values, two loads of one place, and the halves of a product.
 fn pair1(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
     requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(), j < ks.len(),
     ensures so(a.ns@, fs, ks, *final(s)),
@@ -427,6 +484,7 @@ fn pair1(ls: &Vec<Ln>, s: &mut St, k: usize, j: usize, Ghost(a): Ghost<Arena>, G
         assert forall|q: Rho| #[trigger] facts_ok(ns, q, fs) implies forall|i: int| 0 <= i < ks.len() ==> at(ns, ks, q, #[trigger] s0.al@[i] as int) == at(ns, ks, q, i) by { assert(holds(ns, ks, s0, q)); }
     }
     match (ls[k], ls[j]) {
+        (Ln::Bin(Op::Mul, _, _), Ln::Bin(Op::Mulh, _, _)) => { exact(ls, s, k, j, Ghost(a), Ghost(fs), Ghost(ks)); },
         (Ln::Bin(op, x, y), Ln::Bin(p, u, v)) => {
             if op_eq(op, p) && s.al[x] == s.al[u] && s.al[y] == s.al[v] {
                 proof {
@@ -604,6 +662,37 @@ fn product(a: &Arena, t: usize) -> (r: bool) {
     match a.ns[t] { Node::Bin(Op::Mul, x, y) => x < a.ns.len() && y < a.ns.len() && !matches!(a.ns[x], Node::Const(_)) && !matches!(a.ns[y], Node::Const(_)), _ => false }
 }
 
+/// The facts that the high half of a product is 0.
+fn halves(a: &Arena, fs: &Vec<Fact>) -> (r: Vec<(usize, usize)>)
+    requires a.wf(), facts_in(a.ns@, fs@),
+{
+    let mut r: Vec<(usize, usize)> = Vec::new();
+    let mut j = 0;
+    while j < fs.len()
+        invariant facts_in(a.ns@, fs@),
+        decreases fs.len() - j,
+    {
+        if fs[j].v == 0 { if let Node::Bin(Op::Mulh, x, y) = a.ns[fs[j].t] { r.push((x, y)); } }
+        j += 1;
+    }
+    r
+}
+
+/// The product at `t` is one of those.
+fn halved(a: &Arena, hs: &Vec<(usize, usize)>, t: usize) -> (r: bool) {
+    if t >= a.ns.len() { return false; }
+    let (x, y) = match a.ns[t] { Node::Bin(_, x, y) => (x, y), _ => return false };
+    let mut j = 0;
+    while j < hs.len()
+        decreases hs.len() - j,
+    {
+        let (u, v) = hs[j];
+        if u == x && v == y || u == y && v == x { return true; }
+        j += 1;
+    }
+    false
+}
+
 fn list(a: &Arena, fs: &Vec<Fact>) -> (r: Lst)
     requires a.wf(), facts_in(a.ns@, fs@),
     ensures listed(*a, r.ks@, r.ls@), r.pos@.len() == a.ns@.len(),
@@ -620,13 +709,14 @@ fn list(a: &Arena, fs: &Vec<Fact>) -> (r: Lst)
         pos.push(0);
         i += 1;
     }
+    let hs = halves(a, fs);
     let mut j = 0;
     while j < fs.len()
         invariant on@.len() == n, n == a.ns@.len(), facts_in(a.ns@, fs@),
         decreases fs.len() - j,
     {
-        // what is so only if something else is tells of memory: that a new block is apart from the others, what is in a place
-        if !(fs[j].v == 0 && product(a, fs[j].t)) { on.set(fs[j].t, true); }
+        // what is so only if something else is tells of memory: that a new block is apart from the others, what is in a place; not so a product of numbers, whose high half is known to be 0
+        if !(fs[j].v == 0 && product(a, fs[j].t)) || halved(a, &hs, fs[j].t) { on.set(fs[j].t, true); }
         j += 1;
     }
     while i > 0
@@ -675,11 +765,11 @@ fn first(ls: &Vec<Ln>, x: usize) -> (r: usize) {
     x
 }
 
-/// The comparisons, and the pairs of loads of one place and of low bytes of sums that differ by a constant.
+/// The comparisons, and the pairs of loads of one place, of low bytes of sums that differ by a constant, and of the halves of a product.
 fn picks(ls: &Vec<Ln>) -> (r: (Vec<usize>, Vec<(usize, usize)>))
 {
     let (mut cs, mut ld, mut ps): (Vec<usize>, Vec<usize>, Vec<(usize, usize)>) = (Vec::new(), Vec::new(), Vec::new());
-    let mut lo: Vec<usize> = Vec::new();
+    let (mut lo, mut mu): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
     let mut k = 0;
     while k < ls.len()
         decreases ls.len() - k,
@@ -697,6 +787,21 @@ fn picks(ls: &Vec<Ln>) -> (r: (Vec<usize>, Vec<(usize, usize)>))
                     j += 1;
                 }
                 ld.push(k);
+            },
+            Ln::Bin(Op::Mul, x, y) | Ln::Bin(Op::Mulh, x, y) => {
+                let mut j = 0;
+                while j < mu.len()
+                    invariant k < ls@.len(),
+                    decreases mu.len() - j,
+                {
+                    let i = mu[j];
+                    if i < ls.len() {
+                        let l = matches!(ls[k], Ln::Bin(Op::Mul, _, _));
+                        if let Ln::Bin(o, u, v) = ls[i] { if (x == u && y == v || x == v && y == u) && l != matches!(o, Op::Mul) { if l { ps.push((k, i)); } else { ps.push((i, k)); } } }
+                    }
+                    j += 1;
+                }
+                mu.push(k);
             },
             Ln::Low(n, x) => {
                 let b = first(ls, x);
@@ -761,7 +866,8 @@ pub fn refute(a: &Arena, fs: &Vec<Fact>, n: u32) -> (r: bool)
     let Lst { ks, ls, pos } = list(a, fs);
     let (cs, ps) = picks(&ls);
     let mut s = begin(&ls, fs, &pos, &ks, Ghost(*a));
-    if !s.bad { carry(&ls, &mut s, &ps, &cs, 12, Ghost(*a), Ghost(fs@), Ghost(ks@)); }
+    // a bound that doubles from round to round, as from `2 * x <= x + 1`, is through all 64 bits after that many
+    if !s.bad { carry(&ls, &mut s, &ps, &cs, 160, Ghost(*a), Ghost(fs@), Ghost(ks@)); }
     let mut left = n;
     let mut more = true;
     while more && !s.bad && left > 0

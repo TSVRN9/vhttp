@@ -59,6 +59,8 @@ use crate::rt_sys::sys6_call;
 #[cfg(verus_keep_ghost)]
 use crate::step::env_ok;
 #[cfg(verus_keep_ghost)]
+use crate::ef_pow::aligned;
+#[cfg(verus_keep_ghost)]
 use crate::rt_al::{al_row, fr_row};
 #[cfg(verus_keep_ghost)]
 use crate::rt_re::{re_row, ze_row};
@@ -218,14 +220,22 @@ proof fn lemma_ptr(we: We, ns: Seq<Node>, fs: Seq<Fact>, q: Rho, v: Vw, ps: Seq<
 /// The word after the return address, which `rt_sys6` takes its last argument from.
 pub open spec fn slot_at(m: MS, k: u64, t: usize) -> bool { k >= 8 && exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == k - 8 && m.stk@[j].n == 8 && m.stk@[j].t == t }
 
+proof fn pow_of(ns: Seq<Node>, fs: Seq<Fact>, q: Rho, x: usize) -> (j: nat)
+    requires aligned(ns, fs, x), facts_ok(ns, q, fs),
+    ensures val(ns, q, x) == pow2(j),
+{
+    reveal(aligned);
+    choose|j: nat| #[trigger] pow2(j) == val(ns, q, x)
+}
+
 /// **`__rust_alloc` and `__rust_alloc_zeroed`.**
 #[verifier::spinoff_prover]
-pub proof fn thm_alloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, tab: ReTab, y: Option<u64>, j: nat, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
+pub proof fn thm_alloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, tab: ReTab, y: Option<u64>, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
     fr: EFr, tg: Tgt, d: Pl)
     requires
         there(w, t, we, if y is None { Leaf::Alloc } else { Leaf::AllocZ }, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, we.kn.recs == wrap(we.base + tab.recs),
         match y { None => al_row(we.img, tab, x.c0.m.pc), Some(y) => ze_row(we.img, tab, x.c0.m.pc, y) }, x.need == if y is None { 0u64 } else { 16 },
-        c.args@.len() == 2, passes(ns, fs, c.args@[0], false, m.g@[7]), passes(ns, fs, c.args@[1], false, m.g@[6]), pow2(j) <= u64::MAX, known_as(ns, fs, m.g@[6], pow2(j) as u64), j <= 40,
+        c.args@.len() == 2, passes(ns, fs, c.args@[0], false, m.g@[7]), passes(ns, fs, c.args@[1], false, m.g@[6]), aligned(ns, fs, m.g@[6]),
         x.y.n == 8, x.y.cs == seq![Ck { n: 8, k: CK::Word(x.c1.m.g@[0]) }],
     ensures goal(w, inv, p, g),
 {
@@ -236,6 +246,7 @@ pub proof fn thm_alloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Wen
     thm_there(w, t, we, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d);
     lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 0, m.g@[7]);
     lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 1, m.g@[6]);
+    let j = pow_of(ns, fs, b.q, m.g@[6]);
     let r = thm_does_alloc(w, we, tab, x.c0.m.pc, y, b0, v0, pm, j, tg, d.ty);
     lemma_came(w, t, we, inv, g, l, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d, r);
 }
@@ -278,12 +289,12 @@ pub proof fn thm_dealloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: W
 
 /// **`__rust_realloc`.**
 #[verifier::spinoff_prover]
-pub proof fn thm_realloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, tab: ReTab, y: (u64, u64, u64), j: nat, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
+pub proof fn thm_realloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, tab: ReTab, y: (u64, u64, u64), ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
     fr: EFr, tg: Tgt, d: Pl)
     requires
         there(w, t, we, Leaf::Realloc, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, we.kn.recs == wrap(we.base + tab.recs), re_row(we.img, tab, x.c0.m.pc, y), x.need == 48,
         c.args@.len() == 4, passes(ns, fs, c.args@[0], true, m.g@[7]), passes(ns, fs, c.args@[1], false, m.g@[6]), passes(ns, fs, c.args@[2], false, m.g@[2]), passes(ns, fs, c.args@[3], false, m.g@[1]),
-        pow2(j) <= u64::MAX, known_as(ns, fs, m.g@[2], pow2(j) as u64), j <= 40, x.y.n == 8, x.y.cs == seq![Ck { n: 8, k: CK::Word(x.c1.m.g@[0]) }],
+        aligned(ns, fs, m.g@[2]), x.y.n == 8, x.y.cs == seq![Ck { n: 8, k: CK::Word(x.c1.m.g@[0]) }],
     ensures goal(w, inv, p, g),
 {
     let pm = amid(p, ch1, mem, fr);
@@ -294,6 +305,7 @@ pub proof fn thm_realloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: W
     lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 1, m.g@[6]);
     lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 2, m.g@[2]);
     lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 3, m.g@[1]);
+    let j = pow_of(ns, fs, b.q, m.g@[2]);
     let r = thm_does_realloc(w, we, tab, x.c0.m.pc, y, b0, v0, pm, j, tg, d.ty);
     lemma_came(w, t, we, inv, g, Leaf::Realloc, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d, r);
 }

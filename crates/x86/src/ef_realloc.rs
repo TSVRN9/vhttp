@@ -169,7 +169,7 @@ pub open spec fn got_block(hp: u64, s: MState, u: MState, t: MState, v: MState, 
 #[verifier::spinoff_prover]
 proof fn lemma_made(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState, v: MState, w: MState, top: int, n: u64, al: u64, k: nat, bs: Seq<AB>, a: u64, d: spec_fn(int) -> bool) -> (x: nat)
     requires
-        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k), k <= 40, clear(kn, mem, l, s, d),
+        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k), clear(kn, mem, l, s, d),
         got_block(kn.recs, s, u, t, v, w, n, al, a, d), bs.len() == n, bytes_rep(kn, mem, l, bs, a as nat, mem_rd(w.mem, a as int)),
     ensures ({
         let (mem2, l2) = (with_obj(mem, x, n as nat, al as nat, bs), lie_with(l, mem.objs.len(), a));
@@ -227,7 +227,7 @@ pub open spec fn zeros(n: nat) -> Seq<AB> { Seq::new(n, |_i: int| AB::By(0, None
 pub proof fn thm_zeroed(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState, v: MState, w: MState, top: int, n: u64, al: u64, k: nat, a: u64, d: spec_fn(int) -> bool)
     -> (r: (nat, Mem, Lie))
     requires
-        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k), k <= 40, clear(kn, mem, l, s, d),
+        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k), clear(kn, mem, l, s, d),
         got_block(kn.recs, s, u, t, v, w, n, al, a, d), forall|x: u64| a <= x < a + n ==> #[trigger] w.mem[x] == 0,
     ensures
         given(kn, mem, l, r.1, r.2, w, top, r.0, mem.objs.len(), a), stays(mem, l, r.1, r.2), r.1 != mem,
@@ -455,7 +455,7 @@ pub proof fn thm_realloc(
     d: spec_fn(int) -> bool,
 ) -> (r: (nat, Mem, Lie))
     requires
-        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n2 >= 1, al == pow2(k), k <= 40, clear(kn, mem, l, s, d),
+        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n2 >= 1, al == pow2(k), clear(kn, mem, l, s, d),
         moved_block(kn.recs, s, u, t, v, w, y, f, p, n, al, n2, a, d),
         is_block(mem, l, id), (l.at)(id) == Some(p as nat), (l.block)(id) == Some(p), mem.objs[id as int].size == n, mem.objs[id as int].align == al,
     ensures
@@ -508,7 +508,7 @@ pub proof fn thm_realloc(
 #[verifier::spinoff_prover]
 proof fn lemma_clear_made(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState, v: MState, w: MState, top: int, n: u64, al: u64, k: nat, x: nat, bs: Seq<AB>, a: u64, d: spec_fn(int) -> bool)
     requires
-        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k), k <= 40, clear(kn, mem, l, s, d),
+        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k), clear(kn, mem, l, s, d),
         got_block(kn.recs, s, u, t, v, w, n, al, a, d), bs.len() == n, mem_rep(kn, with_obj(mem, x, n as nat, al as nat, bs), lie_with(l, mem.objs.len(), a), w),
     ensures clear(kn, with_obj(mem, x, n as nat, al as nat, bs), lie_with(l, mem.objs.len(), a), w, d),
 {

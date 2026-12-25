@@ -467,7 +467,7 @@ proof fn lemma_copies_kept(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, s: M
 #[verifier::spinoff_prover]
 pub proof fn thm_alloc(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, top: int, n: u64, al: u64, k: nat, bytes: Seq<AB>)
     requires
-        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k), k <= 40,
+        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k),
         heap_call(s, t, kn.recs, Req::Alloc { size: n, align: al }), bytes.len() == n,
         ({
             let a = step(view(s, kn.recs), Req::Alloc { size: n, align: al }).1;

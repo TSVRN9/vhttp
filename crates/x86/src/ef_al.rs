@@ -43,7 +43,7 @@ verus! {
 /// **`__rust_alloc`.**
 #[verifier::spinoff_prover]
 pub proof fn thm_alloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, kn: Known, mem: Mem, l: Lie, top: int, k: nat) -> (r: (MState, nat, Mem, Lie))
-    requires al_row(img, tab, sym), enters_ef(img, tab, z, lay, 0, s, sym, kn, mem, l, top), s.gpr[7] >= 1, s.gpr[6] == pow2(k), k <= 40,
+    requires al_row(img, tab, sym), enters_ef(img, tab, z, lay, 0, s, sym, kn, mem, l, top), s.gpr[7] >= 1, s.gpr[6] == pow2(k),
     ensures ({
         let (g, x, mem2, l2) = r;
         let (n, al) = (s.gpr[7] as nat, s.gpr[6] as nat);

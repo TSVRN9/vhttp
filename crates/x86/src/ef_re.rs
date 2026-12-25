@@ -78,7 +78,7 @@ proof fn lemma_calm_own(s: MState, hp: u64, r: u64, stk: u64)
 /// **`__rust_alloc_zeroed`.**
 #[verifier::spinoff_prover]
 pub proof fn thm_zeroed_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, b: u64, kn: Known, mem: Mem, l: Lie, top: int, k: nat) -> (r: (MState, nat, Mem, Lie))
-    requires ze_row(img, tab, sym, b), enters_ef(img, tab, z, lay, 16, s, sym, kn, mem, l, top), s.gpr[7] >= 1, s.gpr[6] == pow2(k), k <= 40,
+    requires ze_row(img, tab, sym, b), enters_ef(img, tab, z, lay, 16, s, sym, kn, mem, l, top), s.gpr[7] >= 1, s.gpr[6] == pow2(k),
     ensures ({
         let (g, x, mem2, l2) = r;
         let (n, al) = (s.gpr[7] as nat, s.gpr[6] as nat);
@@ -120,7 +120,7 @@ pub proof fn thm_zeroed_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSta
 pub proof fn thm_realloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, b: (u64, u64, u64), kn: Known, mem: Mem, l: Lie, top: int, k: nat, q: PV, id: nat)
     -> (r: (MState, nat, Mem, Lie))
     requires
-        re_row(img, tab, sym, b), enters_ef(img, tab, z, lay, 48, s, sym, kn, mem, l, top), s.gpr[1] >= 1, s.gpr[2] == pow2(k), k <= 40,
+        re_row(img, tab, sym, b), enters_ef(img, tab, z, lay, 48, s, sym, kn, mem, l, top), s.gpr[1] >= 1, s.gpr[2] == pow2(k),
         is_block(mem, l, id), (l.at)(id) == Some(s.gpr[7] as nat), (l.block)(id) == Some(s.gpr[7]), mem.objs[id as int].size == s.gpr[6], mem.objs[id as int].align == s.gpr[2],
     ensures ({
         let (g, x, mem2, l2) = r;

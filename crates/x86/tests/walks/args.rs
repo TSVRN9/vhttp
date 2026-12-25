@@ -43,7 +43,7 @@ fn via(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop, o: usize, i: usize, y: usize) ->
     v
 }
 
-fn copy(c: &Stop) -> Stop {
+pub fn copy(c: &Stop) -> Stop {
     let m = MS { g: c.m.g.clone(), fl: c.m.fl, stk: vec![], pc: c.m.pc, log: vec![], x: vec![], hs: c.m.hs.iter().map(|h| x86::tv_sym::Hole { off: h.off, n: h.n }).collect() };
     Stop { f: c.f, a: Arena { ns: c.a.ns.clone() }, facts: c.facts.clone(), m, st: x86::ef_end::st_copy(&c.st), nv: c.nv, cans: c.cans.iter().map(|d| Rd { t: d.t, n: d.n, w: d.w, h: 0 }).collect() }
 }
@@ -131,14 +131,27 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
 impl Fits {
     /// What fits at both calls.
     pub fn and(self, o: Option<&Fits>) -> Fits {
-        let Some(o) = o else { return self };
+        let Some(o) = o else { return self.apiece() };
         let mut r = self;
         for (x, y) in r.of.iter_mut().zip(&o.of) { for (x, y) in x.iter_mut().zip(y) { x.retain(|e| y.contains(e)); } }
         r.via.retain(|e| o.via.contains(e));
         r.not.extend(&o.not);
         r.not.sort();
         r.not.dedup();
-        r
+        r.apiece()
+    }
+    /// Two chunks that have the same value at every call seen are still in two registers, in the order of the arguments.
+    fn apiece(mut self) -> Fits {
+        let mut used: Vec<usize> = vec![];
+        for w in self.of.iter_mut().flatten() {
+            let rank = |r: usize| PASS.iter().position(|x| *x == r);
+            if matches!(w.first(), Some(In::Reg(r, 0)) if used.contains(r)) {
+                let top = used.iter().filter_map(|r| rank(*r)).max();
+                if let Some(i) = w.iter().position(|e| matches!(e, In::Reg(r, 0) if rank(*r) > top)) { let e = w.remove(i); w.insert(0, e); }
+            }
+            if let Some(In::Reg(r, _)) = w.first() { used.push(*r); }
+        }
+        self
     }
     /// What fits most of the calls, of which `plain` more are by rustc's convention; that, where nothing else does.
     pub fn most(v: &[(usize, Fits)], c: &Stop, plain: usize) -> Fits {

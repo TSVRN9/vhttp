@@ -368,9 +368,18 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     }
     for (x, y) in vs {
         let top = x86::tv_term::range(&h.a, &h.facts, x).1;
-        if let Some(c) = lows(&mut a, &h.facts, 4, x) {
-            let k = konst(&mut a, c);
-            if x86::ef_same::same_val(&mut a, &h.facts, x, k, x86::ef_same::NEST) { if !facts.iter().any(|g| g.t == y) { facts.push(Fact { t: y, v: c }); } continue; }
+        let mut cs: Vec<u64> = lows(&mut a, &h.facts, 4, x).into_iter().collect();
+        if cs.is_empty() && choice(&a, x) { cs = consts(&a, &h.facts, x, 4).into_iter().collect(); }
+        if let Some(c) = cs.into_iter().find(|&c| { let k = konst(&mut a, c); x86::ef_same::same_val(&mut a, &h.facts, x, k, x86::ef_same::NEST) }) { if !facts.iter().any(|g| g.t == y) { facts.push(Fact { t: y, v: c }); } continue; }
+        // that the byte of a sum is not 0: where the facts have it, the sum's parts may have no name after this
+        let l = x86::tv_term::low(&mut a, 1, x);
+        if matches!(a.ns[l], Node::Low(1, z) if matches!(a.ns[z], Node::Bin(Op::Add, ..))) {
+            let z = x86::tv_term::bin_c(&mut a, Op::Eq, l, 0, 8);
+            if x86::ef_same::is_val(&mut a, &h.facts, z, 0) {
+                let l = if top <= 0xff { y } else { x86::tv_term::low(&mut t.b, 1, y) };
+                let f = x86::tv_term::bin_c(&mut t.b, Op::Eq, l, 0, 8);
+                if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 0 }); }
+            }
         }
         for (n, m) in [(4, 0xffff_ffff), (2, 0xffff), (1, 0xffu64)] {
             if top <= m && n > 1 { continue; }
@@ -433,7 +442,7 @@ pub fn stills(img: &Image, ss: &[Sym], us: &mut [Fun], at: &[usize], calls: &[Ve
             _ => true,
         });
         // and which give no block back
-        let mine = |t: &u64| ds.contains(t) || at.iter().any(|&k| ss[k].at == *t) || rts.iter().any(|r| r.1 == *t && matches!(r.0, Rou::Alloc { .. } | Rou::Zeroed { .. } | Rou::Exit));
+        let mine = |t: &u64| ds.contains(t) || at.iter().any(|&k| ss[k].at == *t) || rts.iter().any(|r| r.1 == *t && matches!(r.0, Rou::Alloc | Rou::Zeroed { .. } | Rou::Exit));
         us[k].keeps = dis(&bytes(img, s.at, s.size), s.at).iter().all(|(_, i)| match i {
             Instr::Syscall => false,
             Instr::Call { t: Target::Direct(t) } | Instr::Jmp { t: Target::Direct(t) } | Instr::Jcc { t, .. } => (s.at <= *t && *t < s.at + s.size) || mine(t),
@@ -518,6 +527,8 @@ pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
     match a.ns[l] {
         Node::Const(c) => Some(c),
         _ if n == 1 && choice(a, x) => consts(a, fs, x, 4).into_iter().filter(|c| *c <= 0xff).find(|&c| { let k = konst(a, c); x86::ef_same::same_val(a, fs, l, k, x86::ef_same::NEST) }),
+        // a branch may have told it as an order: not over 0
+        _ if n == 1 && fs.iter().any(|f| match a.ns[f.t] { Node::Bin(Op::Lt, z, y) => y == l && a.ns[z] == Node::Const(0) && f.v == 0, Node::Bin(Op::Eq, y, z) => y == l && a.ns[z] == Node::Const(0) && f.v != 0, _ => false }) => Some(0),
         _ => None,
     }
 }
@@ -844,9 +855,9 @@ pub fn runtime(img: &Image, ss: &[Sym], nm: &BTreeMap<String, u64>) -> (ReTab, V
     let re = ReTab { alloc: nm["rt_alloc"], free: nm["rt_free"], cpy: nm["memcpy"], set: nm["memset"], recs: nm["rt_recs"] };
     let of = |p: &str| ss.iter().find(|s| s.name.ends_with(p)).unwrap().at;
     let (ze, ra) = (of("19___rust_alloc_zeroed"), of("14___rust_realloc"));
-    let zeroed = Rou::Zeroed { y: x86::rt_re::check_zeroed(img, &re, ze).unwrap(), j: 0 };
-    let realloc = Rou::Realloc { y: x86::rt_re::check_realloc(img, &re, ra).unwrap(), j: 0 };
-    (re, vec![(Rou::Alloc { j: 0 }, of("12___rust_alloc")), (Rou::Dealloc, of("14___rust_dealloc")), (Rou::Free { recs: re.recs }, re.free), (zeroed, ze), (realloc, ra), (Rou::Sys { nr: 0, last: 0 }, nm["rt_sys6"]), (Rou::Exit, nm["rt_exit"])])
+    let zeroed = Rou::Zeroed { y: x86::rt_re::check_zeroed(img, &re, ze).unwrap() };
+    let realloc = Rou::Realloc { y: x86::rt_re::check_realloc(img, &re, ra).unwrap() };
+    (re, vec![(Rou::Alloc, of("12___rust_alloc")), (Rou::Dealloc, of("14___rust_dealloc")), (Rou::Free { recs: re.recs }, re.free), (zeroed, ze), (realloc, ra), (Rou::Sys { nr: 0, last: 0 }, nm["rt_sys6"]), (Rou::Exit, nm["rt_exit"])])
 }
 
 /// A cut at the node `h`, whose stack pointer is `k` below the entry's: its terms are variables where no register, slot or object is left of what they are made of. `ret`: the return
@@ -933,14 +944,13 @@ pub fn leaf_call(h: &x86::ef_walk::Hit, u: &Fun, rts: &[(Rou, u64)]) -> Result<(
     let (k, pc) = x86::ef_match::called_from(&h.a, m).ok_or("no return address")?;
     let tail = pc == OUT;
     let known = |r: usize| x86::tv_term::known(&h.a, &h.facts, m.g[r]);
-    let log2 = |r: usize| known(r).filter(|x| x.is_power_of_two()).map(|x| x.trailing_zeros()).ok_or("an alignment that is a term");
     let r = match (l, rts.iter().find(|x| x.1 == m.pc).ok_or("no routine")?.0) {
-        (Leaf::Alloc, Rou::Alloc { .. }) => Rou::Alloc { j: log2(6)? },
-        (Leaf::AllocZ, Rou::Zeroed { y, .. }) => Rou::Zeroed { y, j: log2(6)? },
-        (Leaf::Realloc, Rou::Realloc { y, .. }) => Rou::Realloc { y, j: log2(2)? },
+        (Leaf::Alloc, Rou::Alloc) => Rou::Alloc,
+        (Leaf::AllocZ, Rou::Zeroed { y }) => Rou::Zeroed { y },
+        (Leaf::Realloc, Rou::Realloc { y }) => Rou::Realloc { y },
         (Leaf::Dealloc, r @ (Rou::Dealloc | Rou::Free { .. })) | (Leaf::Exit, r @ Rou::Exit) => r,
         (Leaf::Syscall, Rou::Sys { .. }) => Rou::Sys { nr: known(7).ok_or("a system call's number")?, last: m.stk.iter().find(|s| s.off + 8 == k && s.n == 8).ok_or("a system call's last argument")?.t },
-        _ => return Err("another routine than MIR's"),
+        _ => { if std::env::var("SHOW").is_ok() { eprintln!("OTHER {:x} mir {:?}; facts {}", m.pc, st.frs.iter().map(|f| (f.inst, f.bb)).collect::<Vec<_>>(), h.facts.iter().map(|f| format!("{} = {:x}", show(&h.a, f.t, 6), f.v)).collect::<Vec<_>>().join("; ")); } return Err("another routine than MIR's") },
     };
     let (c0, d1) = cut_of(h, u, k, (!tail).then_some(pc), Some(&c.d), !matches!(r, Rou::Sys { .. }));
     if std::env::var("CANS").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == pc)) {
@@ -976,7 +986,7 @@ pub fn after_leaf(r: Rou, k: u64, tail: bool, c0: Stop, d1: SPl, block: Option<u
     };
     let ps = (0..c0.st.obs.len()).collect();
     // over an allocation what is held stays, with what is in it; a block given back takes what is held
-    let news = matches!(r, Rou::Alloc { .. } | Rou::Zeroed { .. });
+    let news = matches!(r, Rou::Alloc | Rou::Zeroed { .. });
     let again = || -> Vec<Rd> { c0.cans.iter().map(|e| match r {
         _ if news => Rd { t: e.t, n: e.n, w: e.w.filter(|w| w.n as u64 <= e.h), h: e.h },
         Rou::Dealloc | Rou::Free { .. } | Rou::Exit => Rd { t: e.t, n: e.n, w: e.w, h: 0 },

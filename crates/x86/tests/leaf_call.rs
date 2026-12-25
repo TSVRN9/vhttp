@@ -86,11 +86,30 @@ fn the_arguments_are_the_registers() {
     let mut c = enter();
     let (n, al, other) = (konst(&mut c.a, 24), konst(&mut c.a, 8), konst(&mut c.a, 32));
     let sv = |t| SV { ty: 0, cs: vec![Ck { n: 8, k: CK::Int(t) }] };
-    let ask = |args: Vec<SV>, j| rou_x(&c.a, &c.facts, Ghost::assume_new(), &c.m, &args, K, Rou::Alloc { j });
-    assert!(ask(vec![sv(n), sv(al)], 3));
-    assert!(!ask(vec![sv(n), sv(al)], 4));
-    assert!(!ask(vec![sv(other), sv(al)], 3));
-    assert!(!ask(vec![sv(al), sv(n)], 3));
+    let ask = |c: &Stop, args: Vec<SV>| rou_x(&c.a, &c.facts, Ghost::assume_new(), &c.m, &args, K, Rou::Alloc);
+    assert!(ask(&c, vec![sv(n), sv(al)]));
+    assert!(!ask(&c, vec![sv(other), sv(al)]));
+    assert!(!ask(&c, vec![sv(al), sv(n)]));
+    c.m.g[6] = n;
+    assert!(!ask(&c, vec![sv(n), sv(n)])); // 24 is no power of two
+}
+
+#[test]
+fn an_alignment_that_is_a_term() {
+    let mut c = enter();
+    let (n, al) = (konst(&mut c.a, 24), var(&mut c.a, V_GPR + 6));
+    c.m.g[6] = al;
+    let sv = |t| SV { ty: 0, cs: vec![Ck { n: 8, k: CK::Int(t) }] };
+    let ask = |c: &Stop| rou_x(&c.a, &c.facts, Ghost::assume_new(), &c.m, &vec![sv(n), sv(al)], K, Rou::Alloc);
+    assert!(!ask(&c));
+    let one = x86::ef_pow::lone(&mut c.a, al);
+    let no = bin_c(&mut c.a, Op::Eq, al, 0, 8);
+    c.facts.push(Fact { t: one, v: 0 });
+    assert!(!ask(&c)); // it may be 0
+    c.facts.push(Fact { t: no, v: 0 });
+    assert!(ask(&c));
+    c.facts[0].v = 8;
+    assert!(!ask(&c));
 }
 
 #[test]
@@ -128,7 +147,7 @@ fn whole(edit: impl Fn(&mut LCall, &mut Rou, &mut u64, &mut Stop, &mut Back, &mu
     let d1 = SPl { ty, ..place(&mut c1.a, 0) };
     let (b1, ids) = ((0..V_CUT).map(|k| var(&mut c1.a, k)).collect(), (0..9).map(|k| var(&mut c1.a, V_CUT + k)).collect());
     let mut y = Back { c1, d1, bs: b1, ids, ps: vec![0] };
-    let (mut r, mut k, mut c2) = (Rou::Alloc { j: 3 }, K, back(true));
+    let (mut r, mut k, mut c2) = (Rou::Alloc, K, back(true));
     edit(&mut c, &mut r, &mut k, &mut c0, &mut y, &mut c2);
     leaf_x(Ghost::assume_new(), &fun(), &cx, &n.a, &n.facts, &n.m, &n.st, &bs, &c, r, k, &c0, &vec![], &vec![0], &y, &c2).is_some()
 }

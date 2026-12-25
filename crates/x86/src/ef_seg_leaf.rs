@@ -229,7 +229,7 @@ pub fn leaf_x(Ghost(t): Ghost<Tab>, u: &Fun, cx: &Cx, a: &Arena, fs: &Vec<Fact>,
     if match r {
         Rou::Exit => false,
         Rou::Dealloc | Rou::Free { .. } => u.keeps || crate::ef_olds::has_held_x(&c1.cans),
-        Rou::Alloc { .. } | Rou::Zeroed { .. } => u.still || !crate::ef_olds::backed_x(&c1.cans),
+        Rou::Alloc | Rou::Zeroed { .. } => u.still || !crate::ef_olds::backed_x(&c1.cans),
         _ => u.still || u.keeps || crate::ef_olds::has_old_x(&c1.cans) || crate::ef_olds::has_held_x(&c1.cans),
     } { return None; }
     let mut a1 = arena_clone(a);

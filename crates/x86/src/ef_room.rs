@@ -13,6 +13,10 @@ use ctmir::sem_eff::Mem;
 use heap::model::*;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_adds, lemma_pow2_pos, pow2};
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::lemma2_to64_rest;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::lemma_pow2_strictly_increases;
 use vstd::prelude::*;
 
 verus! {
@@ -97,7 +101,7 @@ proof fn lemma_aligned(h: HeapV, b: int, a: u64, al: nat, k: nat)
 pub proof fn thm_block_room(mem: Mem, l: Lie, s: MState, hp: u64, top: int, h2: HeapV, a: u64, size: u64, align: u64, k: nat)
     requires
         housed(mem, l, s, hp), low(mem, l, top), top <= heap_base(),
-        size >= 1, align == pow2(k), k <= 40, a != 0,
+        size >= 1, align == pow2(k), a != 0,
         heap_inv(h2), same_areas(view(s, hp), h2), granted(view(s, hp), size, align, h2, a),
     ensures ({
         let x = mir_at(h2, cls_of(size, align), a);
@@ -112,6 +116,9 @@ pub proof fn thm_block_room(mem: Mem, l: Lie, s: MState, hp: u64, top: int, h2: 
     assert(h2[b].lo == h[b].lo && h2[b].end == h[b].end);
     lemma_in_area(h2, b, a);
     lemma_mir_at(h2, b, a);
+    // an area has no room for more than `2^40`
+    lemma2_to64_rest();
+    if k > 40 { lemma_pow2_strictly_increases(40, k); assert(false); }
     lemma_aligned(h2, b, a, align as nat, k);
     assert(x % 4096 == a % 4096) by (nonlinear_arith) requires (x - a) % 0x100_0000_0000 == 0;
     assert(heap_base() + (b + 1) * 0x200_0000_0000 <= ctmir::sem_heap::HUSZ);

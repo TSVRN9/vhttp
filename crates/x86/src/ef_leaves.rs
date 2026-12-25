@@ -173,7 +173,7 @@ pub open spec fn ptr_got(we: We, g: Got) -> bool { exists|q: PV| g.bs == #[trigg
 pub proof fn thm_does_alloc(w: Side, we: We, tab: ReTab, sym: u64, y: Option<u64>, b: Bk, v: Vw, pm: Pt, j: nat, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
         match y { None => al_row(we.img, tab, sym), Some(y) => ze_row(we.img, tab, sym, y) }, enters_leaf(we, w, if y is None { 0 } else { 16 }, b, v, pm), we.heap,
-        we.kn.recs == wrap(we.base + tab.recs), pm.s.rip == wrap(we.base + sym), pm.s.gpr[6] == pow2(j), j <= 40,
+        we.kn.recs == wrap(we.base + tab.recs), pm.s.rip == wrap(we.base + sym), pm.s.gpr[6] == pow2(j),
         tg.vs.len() == 2, num_in(tg.vs, 0, pm.s.gpr[7]), num_in(tg.vs, 1, pm.s.gpr[6]),
     ensures ({
         let l = if y is None { Leaf::Alloc } else { Leaf::AllocZ };
@@ -287,7 +287,7 @@ pub proof fn thm_does_dealloc(w: Side, we: We, tab: ReTab, sym: u64, d: bool, b:
 #[verifier::spinoff_prover]
 pub proof fn thm_does_realloc(w: Side, we: We, tab: ReTab, sym: u64, y: (u64, u64, u64), b: Bk, v: Vw, pm: Pt, j: nat, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
-        re_row(we.img, tab, sym, y), enters_leaf(we, w, 48, b, v, pm), we.heap, we.kn.recs == wrap(we.base + tab.recs), pm.s.rip == wrap(we.base + sym), pm.s.gpr[2] == pow2(j), j <= 40,
+        re_row(we.img, tab, sym, y), enters_leaf(we, w, 48, b, v, pm), we.heap, we.kn.recs == wrap(we.base + tab.recs), pm.s.rip == wrap(we.base + sym), pm.s.gpr[2] == pow2(j),
         tg.vs.len() == 4, ptr_in(we, v, tg.vs, 0, pm.s.gpr[7]), num_in(tg.vs, 1, pm.s.gpr[6]), num_in(tg.vs, 2, pm.s.gpr[2]), num_in(tg.vs, 3, pm.s.gpr[1]),
     ensures match r { Ok(g) => does(w, we, 48, Leaf::Realloc, v, pm, tg, rt, g) && ptr_got(we, g), Err(u) => halts(w, Leaf::Realloc, pm, tg, rt, u) },
 {

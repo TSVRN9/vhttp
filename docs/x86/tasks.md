@@ -159,7 +159,10 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 
 ## Where the work stands (2026-12-25)
 
-220 of the 878 functions are walked, 138 with all that they call (`ALL=1` on `tests/walk.rs`; one run, all functions at once, 6 minutes). Before `noalias` was switched off (below) it was 240 of 852, 164 with all that they call: other functions are inlined now, and what that cost is being regained. The rest by what stops them, counted in stops, of which a function may have several:
+227 of the 878 functions are walked, 138 with all that they call (`ALL=1` on `tests/walk.rs`; one run, all functions at once, 6 minutes). Before `noalias` was switched off (below) it was 240 of 852, 164 with all that they call: other functions are inlined now, and what that cost is being regained. The rest by what stops them, counted in stops, of which a function may have several:
+
+Open, one function: `RawVecInner::finish_grow` of the executable's own crate (2084b0) has `GlobalAlloc::realloc`'s default body inlined, so the machine calls alloc, memcpy and dealloc where MIR has one step, `realloc`. It is the only
+one: the crate that defines the allocator is the only one that sees its body. Either the leaf `Realloc` gets this second form (the three calls together do what `__rust_realloc` does, `ef_realloc`), or the allocator moves out of the crate whose code is instantiated there.
 
 | Class | Stops | What it takes |
 |---|---|---|

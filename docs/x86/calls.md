@@ -169,6 +169,10 @@ the machine lacks a fact, MIR goes ahead for it (`ef_ahead`). A way on which the
 | a routine of the runtime | `ef_seg_leaf::leaf_x` (§2.5) |
 | a panic | `ef_die::panics` |
 
+**What a read says of the number read** (`ef_range`). A typed copy of a value that its type does not have is undefined, and LLVM relies on it (`!range`). So a read of a pattern type, a `bool`, an enum that is all tag, or a
+struct around one, gives the facts `t < hi + 1` and `t >= lo`. `core::ptr::Alignment` is an enum of the 64 powers of two: its read also gives `t & (t - 1) = 0`, which `ef_pow::pow_x` looks for where `finish_grow` calls
+the allocator. `ef_iv::refute` knows that a product whose high half is 0 is exact: two factors that are not 0 do not give 0.
+
 **What is proposed and not trusted**: the cuts (`tests/walks`, `tests/walk.rs`), and at each arrival what the cut's variables are (`ef_match`). The checks decide.
 
 **What a cut may say of memory**, beyond permissions: at a place that may be read there is this value (`Rd::w`), as long as the bytes are none of the allocator's, or for so many first bytes plainly (`Rd::h`, the place is
@@ -207,7 +211,7 @@ the machine goes from `a` to `b` in `h`, and under every environment that follow
 
 | Hypothesis of `thm_seg_leaf` | Says | Decided by |
 |---|---|---|
-| `checked` | the node is the cut at the entry (`joins`); registers and slot hold MIR's arguments, the alignment is a known 2^j, j <= 40, the number of the system call is known (`rou_ok`); the cut after the return is over the variables of the one before and nine new ones (`comes_back`); the return address lies a multiple of 16 below the entry's rsp; the result's place is a private object of the function, or the result has no bytes, and its size is that of the type (`dest_to`, `way`); with the result written and MIR in its next block the next cut is joined (`lands`) | `leaf_x` |
+| `checked` | the node is the cut at the entry (`joins`); registers and slot hold MIR's arguments, the alignment is a power of two by the facts (`ef_pow::aligned`), the number of the system call is known (`rou_ok`); the cut after the return is over the variables of the one before and nine new ones (`comes_back`); the return address lies a multiple of 16 below the entry's rsp; the result's place is a private object of the function, or the result has no bytes, and its size is that of the type (`dest_to`, `way`); with the result written and MIR in its next block the next cut is joined (`lands`) | `leaf_x` |
 | `exits` | the instance called for `rt_exit` is not one that panics | `exits_x`, once for a program |
 | `row` | the image has the routine there | the checks of the image (`runtime.md` §6) |
 | `stmts_go`, `leaf_goes` | the block's step of MIR up to the call. The result's place takes a write (`fits`), an 8-byte argument has one provenance (`whole_args`) | nothing yet: the producer is E4's |
@@ -217,10 +221,9 @@ the machine goes from `a` to `b` in `h`, and under every environment that follow
 
 The walk calls them (`ef_walk::leaf_on`). `rt_exit` needs a cut after the call though it never returns; any that a return would come to does.
 
-**Calls that `leaf_x` refuses**, counted in the static file of 22 December: 73 of the 693 calls of `__rust_dealloc` are a jump; at 12 calls of the allocator (`finish_grow`, `try_allocate_in`) the alignment is a parameter, so the cut
-has to have it as a fact; `Asm::sys6`, one of the 12 callers of `rt_sys6`, takes the number as a parameter. A result stored where others can see it is refused too.
+**Calls that `leaf_x` refuses**, counted in the static file of 22 December: 73 of the 693 calls of `__rust_dealloc` are a jump; `Asm::sys6`, one of the 12 callers of `rt_sys6`, takes the number as a parameter. A result stored where others can see it is refused too.
 
-**What the walk has to show at such a call**, the hypotheses that are not about the image: the arguments are MIR's (`num_at`, `args_ok`); the alignment is a power of two up to 2^40; the bytes sent to the kernel are no part of a pointer. No theorem here says anything
+**What the walk has to show at such a call**, the hypotheses that are not about the image: the arguments are MIR's (`num_at`, `args_ok`); the alignment is a power of two (above 2^40 no area has room, so the answer is null: `ef_room::thm_block_room`); the bytes sent to the kernel are no part of a pointer. No theorem here says anything
 of the leaks: `main_refines` has no leakage clause.
 
 ## 3. Calls of the byte routines

@@ -407,11 +407,11 @@ fn row_x(img: &Image, re: &ReTab, r: &Rou, pc: u64) -> (o: bool)
     ensures o ==> row(*img, *re, *r, pc),
 {
     match r {
-        Rou::Alloc { .. } => check_alloc(img, re, pc),
+        Rou::Alloc => check_alloc(img, re, pc),
         Rou::Dealloc => check_dealloc(img, re, pc),
         Rou::Free { recs } => *recs == re.recs && check_free(img, re, pc),
-        Rou::Zeroed { y, .. } => match check_zeroed(img, re, pc) { Some(b) => b == *y, None => false },
-        Rou::Realloc { y, .. } => match check_realloc(img, re, pc) { Some(b) => b.0 == y.0 && b.1 == y.1 && b.2 == y.2, None => false },
+        Rou::Zeroed { y } => match check_zeroed(img, re, pc) { Some(b) => b == *y, None => false },
+        Rou::Realloc { y } => match check_realloc(img, re, pc) { Some(b) => b.0 == y.0 && b.1 == y.1 && b.2 == y.2, None => false },
         Rou::Sys { .. } => { let c = sys6_code_x(); holds_x(img, pc, &c) },
         Rou::Exit => { let c = exit_code_x(); holds_x(img, pc, &c) },
     }
@@ -436,10 +436,10 @@ fn one_routine(a: &Rou, b: &Rou) -> (r: bool)
     ensures r ==> forall|img: Image, re: ReTab, pc: u64| #[trigger] row(img, re, *a, pc) == row(img, re, *b, pc),
 {
     match (a, b) {
-        (Rou::Alloc { .. }, Rou::Alloc { .. }) | (Rou::Dealloc, Rou::Dealloc) | (Rou::Sys { .. }, Rou::Sys { .. }) | (Rou::Exit, Rou::Exit) => true,
-        (Rou::Zeroed { y, .. }, Rou::Zeroed { y: z, .. }) => *y == *z,
+        (Rou::Alloc, Rou::Alloc) | (Rou::Dealloc, Rou::Dealloc) | (Rou::Sys { .. }, Rou::Sys { .. }) | (Rou::Exit, Rou::Exit) => true,
+        (Rou::Zeroed { y }, Rou::Zeroed { y: z }) => *y == *z,
         (Rou::Free { recs }, Rou::Free { recs: z }) => *recs == *z,
-        (Rou::Realloc { y, .. }, Rou::Realloc { y: z, .. }) => y.0 == z.0 && y.1 == z.1 && y.2 == z.2,
+        (Rou::Realloc { y }, Rou::Realloc { y: z }) => y.0 == z.0 && y.1 == z.1 && y.2 == z.2,
         _ => false,
     }
 }

@@ -237,7 +237,7 @@ proof fn lemma_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid,
     -> (r: (Mid, Lie, PV, Seq<AB>, How))
     requires
         match y { None => al_row(img, tab, sym), Some(y) => ze_row(img, tab, sym, y) }, tally(a.ch, a.mem),
-        enters_ef(img, tab, w.z, lay, if y is None { 0 } else { 16 }, a.s, sym, kn, a.mem, l, top), a.s.gpr[7] >= 1, a.s.gpr[6] == pow2(j), j <= 40,
+        enters_ef(img, tab, w.z, lay, if y is None { 0 } else { 16 }, a.s, sym, kn, a.mem, l, top), a.s.gpr[7] >= 1, a.s.gpr[6] == pow2(j),
         t.vs.len() == 2, num_at(t.vs, 0, a.s.gpr[7] as nat), num_at(t.vs, 1, a.s.gpr[6] as nat),
     ensures ({
         let (b, l2, q, bs, h) = r;
@@ -325,7 +325,7 @@ pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mi
     -> (r: Option<(Mid, Lie, PV, Seq<AB>, How)>)
     requires
         match y { None => al_row(img, tab, sym), Some(y) => ze_row(img, tab, sym, y) }, tally(a.ch, a.mem),
-        enters_ef(img, tab, w.z, lay, if y is None { 0 } else { 16 }, a.s, sym, kn, a.mem, l, top), a.s.gpr[6] == pow2(j), j <= 40,
+        enters_ef(img, tab, w.z, lay, if y is None { 0 } else { 16 }, a.s, sym, kn, a.mem, l, top), a.s.gpr[6] == pow2(j),
         t.vs.len() == 2, num_at(t.vs, 0, a.s.gpr[7] as nat), num_at(t.vs, 1, a.s.gpr[6] as nat),
     ensures ({
         let lf = if y is None { Leaf::Alloc } else { Leaf::AllocZ };
@@ -410,7 +410,7 @@ pub proof fn thm_piece_realloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: 
     -> (r: Option<(Mid, Lie, PV, Seq<AB>, How)>)
     requires
         re_row(img, tab, sym, y), tally(a.ch, a.mem), enters_ef(img, tab, w.z, lay, 48, a.s, sym, kn, a.mem, l, top), ptr_rep(kn, a.mem, l, q, a.s.gpr[7] as nat),
-        a.s.gpr[1] >= 1, a.s.gpr[2] == pow2(j), j <= 40,
+        a.s.gpr[1] >= 1, a.s.gpr[2] == pow2(j),
         t.vs.len() == 4, ptr_at(t.vs, 0, q), num_at(t.vs, 1, a.s.gpr[6] as nat), num_at(t.vs, 2, a.s.gpr[2] as nat), num_at(t.vs, 3, a.s.gpr[1] as nat),
     ensures
         match r {

@@ -213,6 +213,7 @@ fn all_functions() {
     // the entries by rustc's convention, and what of the arguments fits all calls seen
     let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
     // an entry that says nothing of an argument is an attempt: if the function is lost from it, the calls that asked for it are at fault, and it is not tried again
+    let (mut forgot, mut dead) = (vec![0; n], vec![false; n]);
     let (mut firm, mut seen) = (vec![false; n], vec![Vec::<(usize, args::Fits)>::new(); n]);
     let (lives, dim) = (walks::live::Lives::new(z.m), std::env::var("FULL").is_err());
     loop {
@@ -425,9 +426,26 @@ fn all_functions() {
             lost[k] = false;
             refit.insert(k);
         }
+        // what a function showed of its callees from an entry that it no longer has is forgotten, and what one showed that is refused
+        let mut left: Vec<usize> = refit.iter().copied().collect();
+        for f in 0..n { if lost[f] && !dead[f] { left.push(f); } dead[f] = lost[f]; }
+        while let Some(f) = left.pop() {
+            for j in 0..n {
+                if j == f || forgot[j] > 7 || !seen[j].iter().any(|x| x.0 == f) { continue; }
+                seen[j].retain(|x| x.0 != f);
+                let v = seen[j].iter().fold(None::<args::Fits>, |a, x| Some(x.1.clone().and(a.as_ref())));
+                if v == fit[j] { continue; }
+                forgot[j] += 1;
+                firm[j] = false;
+                fit[j] = v;
+                // from the better entry it may do
+                if lost[j] && forgot[j] <= 3 { lost[j] = false; dead[j] = false; }
+                if refit.insert(j) { left.push(j); }
+            }
+        }
         for &k in &refit {
             // the callee from its new entry, and all its callers once more
-            cuts[k] = fit[k].as_ref().unwrap().entry(&home[k]);
+            cuts[k] = match &fit[k] { Some(v) => v.entry(&home[k]), None => args::copy(&home[k]) };
             fresh.insert(k);
             let by: Vec<usize> = (0..n).filter(|&f| !lost[f] && sites.iter().any(|s| s.f == f && s.to == k)).collect();
             again.extend((0..cuts.len()).filter(|&i| by.contains(&cuts[i].f)).map(At::Cut));
@@ -499,6 +517,7 @@ fn all_functions() {
     }
     for &i in &todo { lost[match i { At::Cut(i) => cuts[i].f, At::Ret(k) => sites[k].f }] = true; }
     // accepted: with all that they call
+    if std::env::var("ROOT").is_ok() { for f in (0..n).filter(|&f| !lost[f]) { eprintln!("WALKED {}", ss[at[f]].name); } }
     let walked = lost.iter().filter(|x| !**x).count();
     loop {
         let bad: Vec<usize> = (0..n).filter(|&f| !lost[f] && sites.iter().any(|s| s.f == f && lost[s.to])).collect();
