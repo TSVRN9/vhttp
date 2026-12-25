@@ -616,6 +616,66 @@ proof fn lemma_token_going(h: Seq<Ev>, cfg: SpecConfig, c: Seq<u8>, t: Seq<u8>)
     }
 }
 
+/// The turn's acts of the connection that took the token: all it has, its tick the last.
+#[verifier::spinoff_prover]
+proof fn lemma_token_turn(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u8>, w: Seq<u8>, z: Seq<u8>, c: Seq<u8>, t: Seq<u8>)
+    ensures
+        ({
+            let h = token_run(cfg, pool, from, d, w, z);
+            let l = token_life(c, t);
+            &&& tick_of(h, 7) == 5
+            &&& until_tick(l, 5) == Some(token_acts(c, t))
+            &&& in_turn(h, l, 7) == l.acts
+        }),
+{
+    let h = token_run(cfg, pool, from, d, w, z);
+    let l = token_life(c, t);
+    let b = l.acts;
+    reveal_with_fuel(tick_of, 4);
+    assert(b[2] == (Act::Tick { at: 5 }));
+    assert forall|i: int| 0 <= i < b.len() && b[i] == (Act::Tick { at: 5 }) implies i == 2 by {
+        assert(i == 0 || i == 1 || i == 2);
+    }
+    assert(b.take(2) =~= token_acts(c, t));
+    assert(next_clock(h, 7) == 8);
+    assert(until_tick(l, 8) is None);
+}
+
+/// Its token ends the datagram, and it had sent to that address with the token's ID.
+#[verifier::spinoff_prover]
+proof fn lemma_token_resets(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u8>, w: Seq<u8>, z: Seq<u8>, c: Seq<u8>)
+    requires
+        z.len() >= 21,
+    ensures
+        ({
+            let h = token_run(cfg, pool, from, d, w, z);
+            let t = z.skip(z.len() - 16);
+            addrs(h, token_acts(c, t)).contains(from) && is_reset_to(h, token_life(c, t).acts, z, from)
+        }),
+{
+    let h = token_run(cfg, pool, from, d, w, z);
+    let t = z.skip(z.len() - 16);
+    let a = token_acts(c, t);
+    let b = token_life(c, t).acts;
+    lemma_token_frames(h, c, t, b);
+    reveal_with_fuel(addrs, 3);
+    assert(a.drop_last().len() == 1);
+    assert(a.drop_last()[0] == a[0]);
+    assert(addrs(h, a).contains(from));
+    assert(frames_out(h, b) =~= Seq::empty());
+    assert(sent_with(h, b[1], c, from));
+    assert(frames_in(h, b)[0].f == gives_token(c, t).frames[0]);
+    assert(times_in(frames_out(h, b), SpecFrame::RetireConnectionId(1)) == 0);
+    assert(!we_retired(h, b, 1));
+    assert(is_reset_to(h, b, z, from)) by {
+        let x = frames_in(h, b)[0].f;
+        assert(x == SpecFrame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: c, reset_token: t });
+        assert(x->NewConnectionId_seq == 1 && x->NewConnectionId_cid == c && x->reset_token == z.skip(z.len() - 16));
+        assert(1 < b.len() && sent_with(h, b[1], c, from));
+        assert(z.len() >= 21);
+    }
+}
+
 /// MM-112: when another connection opened a packet of the datagram, the token at its end is nothing to the server. When none did, it
 /// is the client's Stateless Reset (RFC 9000 §10.3.1), and a server that passes over it is refused.
 #[verifier::spinoff_prover]
@@ -639,37 +699,9 @@ pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, fro
     assert(two[1].acts[0] is Opened && two[1].acts[0]->Opened_at == 7);
     lemma_token_beside_a_packet_unowed(two, 1, 0, 7);
     let ls = seq![l];
-    let a = token_acts(c, t);
-    let b = l.acts;
-    reveal_with_fuel(tick_of, 4);
-    assert(tick_of(h, 7) == 5);
-    assert(b[2] == (Act::Tick { at: 5 }));
-    assert forall|i: int| 0 <= i < b.len() && b[i] == (Act::Tick { at: 5 }) implies i == 2 by {
-        assert(i == 0 || i == 1 || i == 2);
-    }
-    assert(b.take(2) =~= a);
-    assert(until_tick(l, 5) == Some(a));
-    assert(next_clock(h, 7) == 8);
-    assert(until_tick(l, 8) is None);
-    assert(in_turn(h, l, 7) == b);
+    lemma_token_turn(cfg, pool, from, d, w, z, c, t);
+    lemma_token_resets(cfg, pool, from, d, w, z, c);
     lemma_token_going(h, cfg, c, t);
-    lemma_token_frames(h, c, t, b);
-    reveal_with_fuel(addrs, 3);
-    assert(a.drop_last().len() == 1);
-    assert(a.drop_last()[0] == a[0]);
-    assert(addrs(h, a).contains(from));
-    assert(frames_out(h, b) =~= Seq::empty());
-    assert(sent_with(h, b[1], c, from));
-    assert(frames_in(h, b)[0].f == gives_token(c, t).frames[0]);
-    assert(times_in(frames_out(h, b), SpecFrame::RetireConnectionId(1)) == 0);
-    assert(!we_retired(h, b, 1));
-    assert(is_reset_to(h, b, z, from)) by {
-        let x = frames_in(h, b)[0].f;
-        assert(x == SpecFrame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: c, reset_token: t });
-        assert(x->NewConnectionId_seq == 1 && x->NewConnectionId_cid == c && x->reset_token == z.skip(z.len() - 16));
-        assert(1 < b.len() && sent_with(h, b[1], c, from));
-        assert(z.len() >= 21);
-    }
     assert(!opened_by_one(ls, 7)) by {
         assert forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies !(ls[j].acts[i] matches Act::Opened {
             at: n,
@@ -678,7 +710,7 @@ pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, fro
             assert(i == 0 || i == 1 || i == 2);
         }
     }
-    lemma_reset_ignored_by_all_rejects(h, cfg, ls, 0, a, 7);
+    lemma_reset_ignored_by_all_rejects(h, cfg, ls, 0, token_acts(c, t), 7);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
