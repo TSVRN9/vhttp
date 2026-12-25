@@ -65,7 +65,7 @@ pub proof fn lemma_hello_first(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 /// Act `k` took in a packet whose frame `i0` (of all received by `a`) had to end the connection, and neither that frame nor one before it in
 /// the packet gives the code `c`.
 #[verifier::opaque]
-pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, i0: int, c: u64) -> bool {
+pub open spec fn let_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, i0: int, c: u64) -> bool {
     let (all, g, s) = (frames_in(h, a), frames_in(h, a.take(k)), frames_out(h, a.take(k)));
     &&& act_ends(h, cfg, a, k)
     &&& g.len() <= i0 < all.len() && frame_ends(cfg, first_scid(a).len() == 0, all.take(i0), s, all[i0])
@@ -75,17 +75,17 @@ pub open spec fn passed_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 #[verifier::spinoff_prover]
 proof fn lemma_not_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, i0: int, c: u64, y: int, i: int)
     requires
-        passed_over(h, cfg, l, a, k, i0, c),
+        let_by(h, cfg, l, a, k, i0, c),
     ensures
-        !closed_for(h, cfg, l, a, y, i, c),
+        !frame_closed(h, cfg, l, a, y, i, c),
 {
     hide(frame_ends);
     hide(frame_why);
     hide(act_ends);
     hide(frames_in);
     hide(frames_out);
-    reveal(passed_over);
-    if closed_for(h, cfg, l, a, y, i, c) {
+    reveal(let_by);
+    if frame_closed(h, cfg, l, a, y, i, c) {
         assert(y == k);
         let (all, s) = (frames_in(h, a), frames_out(h, a.take(k)));
         assert(frame_why(cfg, l.tp, first_scid(a), a[k]->Opened_p.dcid, all.take(i), s, all[i], c));
@@ -97,16 +97,16 @@ proof fn lemma_not_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int
 #[verifier::spinoff_prover]
 proof fn lemma_not_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, i0: int, c: u64)
     requires
-        passed_over(h, cfg, l, a, k, i0, c),
+        let_by(h, cfg, l, a, k, i0, c),
     ensures
         !first_ended(h, cfg, l, a, false, c),
 {
-    hide(closed_for);
+    hide(frame_closed);
     hide(act_ends);
     assert(act_ends(h, cfg, a, k)) by {
-        reveal(passed_over);
+        reveal(let_by);
     }
-    assert forall|y: int, i: int| !#[trigger] closed_for(h, cfg, l, a, y, i, c) by {
+    assert forall|y: int, i: int| !#[trigger] frame_closed(h, cfg, l, a, y, i, c) by {
         lemma_not_for(h, cfg, l, a, k, i0, c, y, i);
     }
 }
@@ -129,13 +129,13 @@ proof fn lemma_first_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, m: int, x:
 
 /// A transport close with `c`, after whatever came later, is then refused.
 #[verifier::spinoff_prover]
-pub proof fn lemma_passed_over_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, n: int, m: int, x: int, k: int, i0: int, c: u64)
+pub proof fn lemma_let_by_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, n: int, m: int, x: int, k: int, i0: int, c: u64)
     requires
         0 <= j < ls.len(),
         0 <= n < ls[j].acts.len(),
         ls[j].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (ps[m].frames[x]
             matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == c),
-        passed_over(h, cfg, ls[j], ls[j].acts.take(n), k, i0, c),
+        let_by(h, cfg, ls[j], ls[j].acts.take(n), k, i0, c),
     ensures
         !accounts_proved(h, cfg, ls),
 {
@@ -147,7 +147,7 @@ pub proof fn lemma_passed_over_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 }
 
 /// HTTP/3's close after a frame that had to end the connection is refused.
-pub proof fn lemma_app_passed_over_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, n: int, m: int, x: int, k: int)
+pub proof fn lemma_app_let_by_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, n: int, m: int, x: int, k: int)
     requires
         0 <= j < ls.len(),
         0 <= n < ls[j].acts.len(),

@@ -278,7 +278,7 @@ pub open spec fn frame_why(cfg: SpecConfig, tp: Seq<u8>, cs: Seq<u8>, dcid: Seq<
 
 /// Frame `i` of those received by the acts `a`, one of act `n`'s packet, the last to be opened, ended the connection with `c`, and no frame
 /// before it had to end it. The rest of the packet was not processed.
-pub open spec fn closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, i: int, c: u64) -> bool {
+pub open spec fn frame_closed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, i: int, c: u64) -> bool {
     let (g, all, s) = (frames_in(h, a.take(n)), frames_in(h, a), frames_out(h, a.take(n)));
     &&& 0 <= n < a.len() && a[n] is Opened && g.len() <= i < all.len()
     &&& frame_why(cfg, l.tp, first_scid(a), a[n]->Opened_p.dcid, all.take(i), s, all[i], c)
@@ -293,7 +293,7 @@ pub open spec fn closed_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
 /// that had to end the connection or for one before it, or no frame received had to.
 pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
     ||| forall|n: int| !#[trigger] act_ends(h, cfg, a, n)
-    ||| !app && exists|n: int, i: int| #[trigger] closed_for(h, cfg, l, a, n, i, c)
+    ||| !app && exists|n: int, i: int| #[trigger] frame_closed(h, cfg, l, a, n, i, c)
 }
 
 /// One of the frames opened by act `n` must end the connection.
