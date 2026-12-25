@@ -380,7 +380,7 @@ fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Are
     proof { reveal(z_ok); lemma_like_in(a1.ns@, *st, st2); lemma_like_in(a0.ns@, *st, st2); }
     if !all_back_x(&z.t, f) { say(lg, m1, st, Sort::Back); return false; }
     let ghost gs = st2;
-    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => { say(lg, m1, st, Sort::End); keep_node(lg, a, facts, m1, st); return false; } };
+    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m1, st, Sort::End); keep_node(lg, a, facts, m1, st); return false; } };
     let ghost (ac, gc) = (*a, cs@);
     let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m1, st, Sort::Gives); keep_node(lg, a, facts, m1, st); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
     let ghost a2 = *a;
@@ -419,7 +419,7 @@ fn out_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m:
     proof { reveal(z_ok); lemma_like_in(a1.ns@, *st, st2); }
     if !all_back_x(&z.t, f) { say(lg, m, st, Sort::Back); return false; }
     let ghost gs = st2;
-    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => return false };
+    let (y, cs, ty) = match ret_block_x(&z.rd, a, &z.c, facts, st2, &z.t.funs[f].res) { Some(x) => x, None => return false };
     let ghost (ac, gc) = (*a, cs@);
     let cs = match crate::ef_recut::recut(a, &cs, &z.t.funs[f].res) { Some(x) => x, None => { say(lg, m, st, Sort::Gives); keep_node(lg, a, facts, m, st); proof { lemma_ext_trans(a1, ac, *a); } return false; } };
     let ghost a2 = *a;
@@ -897,6 +897,13 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
             if let Go::Ret = go {
                 if let Some(ok) = seen_x(z, f, bs, a, &facts, &m, &st, h, fuel, lg, &m1.log) {
                     proof { lemma_ext_trans(a0, g1, *a); if ok { lemma_led_back(*z, f as nat, a0, g1, facts@, m, st, h); } }
+                    return ok;
+                }
+                // the logs are compared here, and the machine may have used a place of MIR's dead locals for its own
+                if let Some(st1) = crate::ef_early::early_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &facts, &m.log, &st) {
+                    let ghost gs = st1;
+                    let ok = walk(z, f, bs, a, facts, m, st1, h, fuel - 1, lg);
+                    proof { lemma_ext_trans(a0, g1, *a); if ok { lemma_ext_refl(g1); crate::ef_led::lemma_led_see(*z, f as nat, g1, g1, facts@, m, st, gs, h); lemma_led_back(*z, f as nat, a0, g1, facts@, m, st, h); } }
                     return ok;
                 }
                 // MIR may have blocks to go before the one that returns

@@ -74,11 +74,15 @@ pub open spec fn area_in(u: Fun, d: u64, ar: Place, k: u64) -> bool {
 
 /// No object that others may see has a byte in the area lent from the frame: it is in no hole, or beside all locals that have a place there (LLVM gives locals that never live at once the
 /// same bytes, so a result may be made where a borrowed local is to be).
-pub open spec fn lends(ns: Seq<Node>, u: Fun, u2: Fun, x: Ent, st: SSt) -> bool {
-    u2.area matches Some(k) ==> (x.ar matches Place::Frame(o) ==> inside(u, x.d, o, k) || (k as usize as u64 == k && crate::ef_sight::pubs_off(ns, spot(o, k), u.g.stk, st)))
+#[verifier::opaque]
+pub open spec fn lends(ns: Seq<Node>, q: Rho, u: Fun, u2: Fun, x: Ent, st: SSt) -> bool { exists|fs: Seq<Fact>| #[trigger] facts_ok(ns, q, fs) && lends_by(ns, fs, u, u2, x, st) }
+
+/// The same by the facts `fs`.
+pub open spec fn lends_by(ns: Seq<Node>, fs: Seq<Fact>, u: Fun, u2: Fun, x: Ent, st: SSt) -> bool {
+    u2.area matches Some(k) ==> (x.ar matches Place::Frame(o) ==> inside(u, x.d, o, k) || (k as usize as u64 == k && crate::ef_sight::pubs_off(ns, spot(o, k, fs), u.g.stk, st)))
 }
 
-pub open spec fn spot(o: u64, k: u64) -> crate::ef_sight::Sp { crate::ef_sight::Sp { o: 0, n: k as usize, pos: o, x: 0, fs: Ghost(Seq::empty()) } }
+pub open spec fn spot(o: u64, k: u64, fs: Seq<Fact>) -> crate::ef_sight::Sp { crate::ef_sight::Sp { o: 0, n: k as usize, pos: o, x: 0, fs: Ghost(fs) } }
 
 /// The two states are those of the node, the caller's over `r1`, the callee's over `r2`.
 pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st: SSt) -> bool {
@@ -95,7 +99,7 @@ pub open spec fn parts(t: Tab, c: Stop, x: Ent, ns: Seq<Node>, q: Rho, m: MS, st
     &&& forall|k: int| 0 <= k < s.kept@.len() ==> kept_same(sa, r1, #[trigger] s.kept@[k], ns, q, m.log@)
     &&& s.m.pc != OUT ==> exists|j: int| 0 <= j < m.stk@.len() && (#[trigger] m.stk@[j]).off == x.d && m.stk@[j].n == 8 && val(ns, q, m.stk@[j].t) == wrap(q.vars[V_BASE as int] + s.m.pc)
     &&& u2.area is Some ==> val(sa, r1, s.area) == val(ns, q, m.g@[7]) && area_at(x.ar, q, val(ns, q, m.g@[7]))
-    &&& lends(ns, u, u2, x, st)
+    &&& lends(ns, q, u, u2, x, st)
     // what may be read
     &&& rds_ok(sa, r1, s.cans@, now(ns, q, m.log@)) && rds_ok(ca, r2, c.cans@, now(ns, q, m.log@))
     // the callee's registers
@@ -870,9 +874,34 @@ proof fn lemma_zone_there(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS,
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
     ensures forall|y: u64| #[trigger] zone(t, act_of(x, ns, st, b, v), y) ==> p.s.mem.dom().contains(y),
 {
+    hide(enters_x);
     let a = act_of(x, ns, st, b, v);
-    assert(sp_of(t, a) == b.lay.rsp - x.d + 8);
-    assert forall|y: u64| #[trigger] zone(t, a, y) implies p.s.mem.dom().contains(y) by { assert(we.floor <= y < we.top); assert(b.s0.wr.contains(y)); }
+    lemma_sp_out(t, we, c, x, ns, m, st, b, v, p);
+    lemma_stack_mem(t, we, c, x, ns, m, st, b, v, p);
+    assert forall|y: u64| #[trigger] zone(t, a, y) implies p.s.mem.dom().contains(y) by { assert(we.floor <= y < we.top); }
+}
+
+/// `rsp` at the callee's return address.
+proof fn lemma_sp_out(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures sp_of(t, act_of(x, ns, st, b, v)) == b.lay.rsp - x.d + 8, we.floor + x.d <= b.lay.rsp, b.lay.rsp + 8 <= we.top,
+{
+    hide(footing);
+    hide(mir_ok);
+    hide(msim);
+    hide(deeper);
+}
+
+/// The stack is mapped.
+proof fn lemma_stack_mem(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures forall|y: u64| we.floor <= y < we.top ==> #[trigger] p.s.mem.dom().contains(y),
+{
+    hide(mir_ok);
+    hide(sizes);
+    hide(parts);
+    hide(deeper);
+    assert forall|y: u64| we.floor <= y < we.top implies #[trigger] p.s.mem.dom().contains(y) by { assert(b.s0.wr.contains(y)); }
 }
 
 /// What the callee may read is free or in its holes.
@@ -1113,7 +1142,7 @@ proof fn lemma_lent_spot(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, 
     requires enters_x(t, we, c, x, ns, m, st, b, v, p), x.ar is Frame, lent(t, act_of(x, ns, st, b, v), y),
     ensures ({
         let (u, z, o) = (t.funs[t.sites[x.t as int].f as int], t.funs[c.f as int].area, x.ar->Frame_0);
-        &&& z is Some && z->Some_0 <= o <= u.g.stk && b.lay.rsp - o <= y < b.lay.rsp - o + z->Some_0 && we.floor <= y < b.lay.rsp && lends(ns, u, t.funs[c.f as int], x, st) && own(b.lay, y)
+        &&& z is Some && z->Some_0 <= o <= u.g.stk && b.lay.rsp - o <= y < b.lay.rsp - o + z->Some_0 && we.floor <= y < b.lay.rsp && lends(ns, b.q, u, t.funs[c.f as int], x, st) && own(b.lay, y)
         &&& holes_ok(u.hs@, b.q.may, b.lay) && u.g.stk <= b.lay.rsp && we.top >= b.lay.rsp + 8 && b.q.vars.len() > V_RSP
     }),
 {
@@ -1137,7 +1166,7 @@ proof fn lemma_lends_at(t: Tab, we: We, f: nat, g: int, x: Ent, ns: Seq<Node>, s
     requires
         mir_ok(ns, st, b, v, p), footing(t, we, f, b), b.q.vars[V_RSP as int] == b.lay.rsp, b.q.vars.len() > V_RSP, holes_ok(t.funs[f as int].hs@, b.q.may, b.lay),
         mem_rep(b.kn, v.mem, v.l, p.s), b.l0.heap ==> forall|y: u64| #[trigger] on_stack(we, y) ==> !areas(p.s, b.kn.recs, y as int),
-        x.ar is Frame, on_obj(v.mem, v.l, k, y), lends(ns, t.funs[f as int], t.funs[g], x, st), own(b.lay, y), t.funs[f as int].g.stk <= b.lay.rsp, we.floor <= y < b.lay.rsp, we.top >= b.lay.rsp + 8,
+        x.ar is Frame, on_obj(v.mem, v.l, k, y), lends(ns, b.q, t.funs[f as int], t.funs[g], x, st), own(b.lay, y), t.funs[f as int].g.stk <= b.lay.rsp, we.floor <= y < b.lay.rsp, we.top >= b.lay.rsp + 8,
         t.funs[g].area matches Some(z) && z <= x.ar->Frame_0 && x.ar->Frame_0 <= t.funs[f as int].g.stk && b.lay.rsp - x.ar->Frame_0 <= y < b.lay.rsp - x.ar->Frame_0 + z,
     ensures false,
 {
@@ -1145,10 +1174,12 @@ proof fn lemma_lends_at(t: Tab, we: We, f: nat, g: int, x: Ent, ns: Seq<Node>, s
     hide(mir_ok);
     hide(footing);
     let (u, o, z) = (t.funs[f as int], x.ar->Frame_0, t.funs[g].area->Some_0);
+    reveal(lends);
+    let fs = choose|fs: Seq<Fact>| #[trigger] facts_ok(ns, b.q, fs) && lends_by(ns, fs, u, t.funs[g], x, st);
     if inside(u, x.d, o, z) { lemma_lends_off(ns, st, b, v, p, u.hs@, o, z, k, y); } else if is_block(v.mem, v.l, k) {
         lemma_lends_block(we, ns, st, b, v, p, k, y);
     } else {
-        crate::ef_sight::lemma_local_off(t, we, f, ns, spot(o, z), st, b, v, p, k, y);
+        crate::ef_sight::lemma_local_off(t, we, f, ns, spot(o, z, fs), st, b, v, p, k, y);
     }
 }
 

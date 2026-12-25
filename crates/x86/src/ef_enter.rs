@@ -494,13 +494,13 @@ fn callee_x(c: &Stop, n: usize, x: &Ent, s2: &Vec<usize>, Ghost(a0): Ghost<Arena
         && facts_join(&c.a, &c.facts, s2, Ghost(a0), a, fs)
 }
 
-/// `lends`.
-fn lends_x(a: &Arena, u: &Fun, u2: &Fun, x: &Ent, st: &SSt) -> (r: bool)
-    requires a.wf(),
-    ensures r ==> lends(a.ns@, *u, *u2, *x, *st),
+/// `lends_by`.
+fn lends_x(a: &Arena, fs: &Vec<Fact>, u: &Fun, u2: &Fun, x: &Ent, st: &SSt) -> (r: bool)
+    requires a.wf(), facts_in(a.ns@, fs@),
+    ensures r ==> lends_by(a.ns@, fs@, *u, *u2, *x, *st),
 {
     match (u2.area, &x.ar) {
-        (Some(k), Place::Frame(o)) => inside_x(u, x.d, *o, k) || (k <= *o && k as usize as u64 == k && crate::ef_see::alone(a, &Vec::new(), &crate::ef_sight::Sp { o: 0, n: k as usize, pos: *o, x: 0, fs: Ghost(Seq::empty()) }, u.g.stk, st)),
+        (Some(k), Place::Frame(o)) => inside_x(u, x.d, *o, k) || (k <= *o && k as usize as u64 == k && crate::ef_see::alone(a, fs, &crate::ef_sight::Sp { o: 0, n: k as usize, pos: *o, x: 0, fs: Ghost(fs@) }, u.g.stk, st)),
         _ => true,
     }
 }
@@ -516,7 +516,7 @@ pub fn calls_x(Ghost(t): Ghost<Tab>, u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &
     let ghost a0 = *a;
     if c.f != s.to || !mach_sizes_x(u, u2, s, c, x, m) || !mir_sizes_x(u, u2, s, c, x, st) { return false; }
     let lent = u2.area.is_some();
-    if !places_x(a, bs, m, x.d, &x.ar, lent) || !lends_x(a, u, u2, x, st) { return false; }
+    if !places_x(a, bs, m, x.d, &x.ar, lent) || !lends_x(a, fs, u, u2, x, st) { return false; }
     let e = match find_ret(a, bs, Ghost(stk), m, x.d, s.m.pc) { Some(e) => e, None => return false };
     proof { assert(ids_in(a0.ns@, bs@)); }
     let es = entry_x(bs, m, e, &x.args);
@@ -551,7 +551,7 @@ pub fn calls_x(Ghost(t): Ghost<Tab>, u: &Fun, u2: &Fun, s: &Site, c: &Stop, x: &
 pub open spec fn checked(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<usize>, e: usize, fs: Seq<Fact>, m: MS, st: SSt) -> bool {
     let s = t.sites[x.t as int];
     let (u, u2, ns, n) = (t.funs[s.f as int], t.funs[s.to as int], a0.ns@, s.st.frs@.len() as int);
-    &&& mach_sizes(u, u2, s, c, x, m) && mir_sizes(u, u2, s, c, x, st) && places(ns, bs, m, x.d, x.ar, u2.area is Some) && lends(ns, u, u2, x, st) && ret_slot(ns, bs, m, e, x.d, s.m.pc)
+    &&& mach_sizes(u, u2, s, c, x, m) && mir_sizes(u, u2, s, c, x, st) && places(ns, bs, m, x.d, x.ar, u2.area is Some) && lends_by(ns, fs, u, u2, x, st) && ret_slot(ns, bs, m, e, x.d, s.m.pc)
     &&& kepts_is(s, bs + x.ids@, ns, fs, m) && caller_is(s, x, bs + x.ids@, ns, fs, m, st, u2.area is Some) && callee_is(c, n, x, entry_of(bs, m, e, x.args@) + x.ids2@, ns, fs, m, st)
     &&& entry_ids(ns, bs) && ext(a0, a1) && facts_in(ns, fs) && log_in(ns, m.log@) && log_in(ns, st.log@)
     &&& forall|q: Rho| lit(q, but(u)) && #[trigger] facts_ok(a1.ns@, q, fs) ==> logs(a1.ns@, q, m.log@, st.log@, but(u))
@@ -583,6 +583,7 @@ proof fn lemma_calls(t: Tab, c: Stop, x: Ent, a0: Arena, a1: Arena, bs: Seq<usiz
         }
         lemma_callee(t, c, x, a0.ns@, q, entry_of(bs, m, e, x.args@) + x.ids2@, fs, m, st);
         lemma_places(a0.ns@, q, bs, m, x.d, x.ar, u2.area is Some);
+        assert(lends(a0.ns@, q, u, u2, x, st)) by { reveal(lends); }
     }
     reveal(calls);
 }

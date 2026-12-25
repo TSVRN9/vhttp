@@ -722,6 +722,7 @@ fn node(a: &x86::tv_term::Arena, fs: &[x86::tv_term::Fact], st: &x86::ef_state::
     for (k, o) in st.obs.iter().enumerate() { for c in &o.cs { if let (1, x86::ef_val::CK::Int(t)) = (c.n, c.k) { eprintln!("  byte of {k}: {}", term(a, t)); } } }
     eprintln!("  frames {:?}", st.frs.iter().map(|x| (x.inst, x.bb)).collect::<Vec<_>>());
     if let Some(f) = st.frs.last() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Priv(o) = l { eprintln!("  local {k} {}", chunks(a, &st.obs[*o].cs)); } } }
+    for (i, f) in st.frs.iter().enumerate() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Pub(t, n) = l { eprintln!("  seen {i}:{k} {n:#x} at {}", term(a, *t)); } } }
 }
 
 fn chunks(a: &x86::tv_term::Arena, cs: &[x86::ef_val::Ck]) -> String {
@@ -731,7 +732,7 @@ fn chunks(a: &x86::tv_term::Arena, cs: &[x86::ef_val::Ck]) -> String {
 /// What MIR returns, and what the function is to give.
 fn gives(r: &Tables, a: &x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, f: &Vec<x86::tv_term::Fact>, st: &x86::ef_state::SSt, res: &[x86::ef_act::Rp]) {
     let mut a = x86::tv_term::Arena { ns: a.ns.clone() };
-    let Some((_, cs, ty)) = x86::ef_block::ret_block_x(r, &mut a, c, f, x86::ef_end::st_copy(st)) else { return };
+    let Some((_, cs, ty)) = x86::ef_block::ret_block_x(r, &mut a, c, f, x86::ef_end::st_copy(st), &res.to_vec()) else { return };
     eprintln!("  returns {:?}: {}", c.m.tys.iter().find(|t| t.id == ty).map(|t| format!("{:?}", t.kind).chars().take(60).collect::<String>()), chunks(&a, &cs));
     let cut = x86::ef_recut::recut(&mut a, &cs, &res.to_vec());
     eprintln!("  recut {}", cut.map_or("none".into(), |d| chunks(&a, &d)));
@@ -755,7 +756,7 @@ fn parts(a: &mut x86::tv_term::Arena, fs: &Vec<x86::tv_term::Fact>, m: &x86::tv_
 
 /// What of a return is not as the function is to give it.
 fn ungiven(r: &Tables, mut a: x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, f: &Vec<x86::tv_term::Fact>, st: &x86::ef_state::SSt, m: &x86::tv_sym::MS, u: &x86::ef_act::Fun) -> &'static str {
-    let Some((y, cs, _)) = x86::ef_block::ret_block_x(r, &mut a, c, f, x86::ef_end::st_copy(st)) else { return "none" };
+    let Some((y, cs, _)) = x86::ef_block::ret_block_x(r, &mut a, c, f, x86::ef_end::st_copy(st), &u.res) else { return "none" };
     let Some(cs) = x86::ef_recut::recut(&mut a, &cs, &u.res) else { return "shape" };
     if std::env::var("SHOW").is_ok() { parts(&mut a, &y.facts, m, u, &cs); }
     if x86::ef_logs::logs_same(&mut a, &y.facts, &m.log, &y.st.log, x86::ef_arrive::but_x(u)) { "value" } else { "memory" }

@@ -276,6 +276,39 @@ pub fn holed(u: &Fun, y: &Sp) -> (r: bool)
     false
 }
 
+/// The fact `k` says that `t` is no less than `stk` past the frame's lowest byte, in the form that the rules for sums give the distance: `(t - rsp) + stk`.
+fn above_x(a: &Arena, fs: &Vec<Fact>, k: usize, stk: u64, t: usize) -> (r: bool)
+    requires a.wf(), facts_in(a.ns@, fs@), k < fs@.len(),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && q.vars.len() > V_RSP ==> wrap(val(a.ns@, q, t) - wrap(q.vars[V_RSP as int] - stk)) >= stk,
+{
+    let l = fs[k].t;
+    proof { assert(fs@[k as int].t < a.ns@.len()); }
+    if fs[k].v != 0 { return false; }
+    let (d, z) = match a.ns[l] { Node::Bin(Op::Lt, d, z) => (d, z), _ => return false };
+    proof { lemma_node_bin(*a, l, Op::Lt, d, z); }
+    let (e, c) = match a.ns[d] { Node::Bin(Op::Add, e, c) => (e, c), _ => return false };
+    proof { lemma_node_bin(*a, d, Op::Add, e, c); }
+    let (p, r) = match a.ns[e] { Node::Bin(Op::Sub, p, r) => (p, r), _ => return false };
+    proof { lemma_node_bin(*a, e, Op::Sub, p, r); }
+    match (as_const(a, z), as_const(a, c)) { (Some(z1), Some(c1)) => { if z1 < stk || c1 != stk { return false; } proof { lemma_node_const(*a, z, z1); lemma_node_const(*a, c, c1); } }, _ => return false }
+    if p != t || !matches!(a.ns[r], Node::Var(V_RSP)) { return false; }
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) && q.vars.len() > V_RSP implies wrap(val(a.ns@, q, t) - wrap(q.vars[V_RSP as int] - stk)) >= stk by {
+            assert(val(a.ns@, q, fs@[k as int].t) == 0);
+            let (x, y) = (val(a.ns@, q, t), q.vars[V_RSP as int]);
+            assert(val(a.ns@, q, r) == y);
+            assert(val(a.ns@, q, d) == wrap(wrap(x - y) + stk));
+            lemma_above(x, y, stk);
+        }
+    }
+    true
+}
+
+proof fn lemma_above(x: u64, y: u64, c: u64)
+    ensures wrap(wrap(x - y) + c) == wrap(x - wrap(y - c)),
+{
+}
+
 /// `clear`, by a pair of facts about the distance of the two places.
 fn clear_x(a: &Arena, fs: &Vec<Fact>, stk: u64, t: usize, m: usize) -> (r: bool)
     requires a.wf(), facts_in(a.ns@, fs@),
@@ -300,6 +333,7 @@ fn clear_x(a: &Arena, fs: &Vec<Fact>, stk: u64, t: usize, m: usize) -> (r: bool)
                 two = true;
             }
         }
+        if !two && above_x(a, fs, k, stk, t) { two = true; }
         k += 1;
     }
     one && two

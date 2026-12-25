@@ -241,7 +241,7 @@ pub open spec fn upto(cs: Seq<Ck>, j: nat) -> nat
     if j == 0 { 0 } else { upto(cs, (j - 1) as nat) + cs[j - 1].n as nat }
 }
 
-proof fn lemma_upto(cs: Seq<Ck>, j: nat)
+pub proof fn lemma_upto(cs: Seq<Ck>, j: nat)
     requires 0 < j <= cs.len(),
     ensures upto(cs, j) == cs[0].n + upto(cs.drop_first(), (j - 1) as nat),
     decreases j,
@@ -292,7 +292,7 @@ proof fn lemma_got_copied(m: MirCrate, e: EEnv, mem: Mem, pl: Pl)
     }
 }
 
-proof fn lemma_oper_copied(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, x: Operand, y: Place)
+pub proof fn lemma_oper_copied(m: MirCrate, e: EEnv, bd: Body, mem: Mem, fr: EFr, x: Operand, y: Place)
     requires x == Operand::Copy(y) || x == Operand::Move(y),
     ensures oper(m, e, bd, mem, fr, x) matches Ok(r) ==> copied(m, r.ty, r.bs),
 {

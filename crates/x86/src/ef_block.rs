@@ -662,8 +662,33 @@ pub fn here_x<'a>(c: &Dump<'a>, st: &SSt) -> (r: Option<(&'a Body, &'a BasicBloc
     Some((bd, &bd.blocks[bb]))
 }
 
-/// **The block with which the piece's first activation returns**: the state after its statements, the result's chunks and their type. `None` for a block with another end.
-pub fn ret_block_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: SSt) -> (r: Option<(Mw, Vec<Ck>, Ty)>)
+/// The result in the parts `res`, if it can be cut so.
+fn result_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, bd: &Body, fs: &Vec<Fact>, st: &SSt, x: &Operand, res: &Vec<crate::ef_act::Rp>) -> (r: Option<(Vec<Fact>, SV)>)
+    requires old(a).wf(), cx_ok(*c), rd.ok(*c), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), is_res(*x),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((f2, sv)) ==> facts_in(final(a).ns@, f2@) && cks_in(final(a).ns@, sv.cs@) && forall|w: Side| w.m == *c.m && rd.sees(*c, w) ==> #[trigger] oper_goes(w, *bd, *x, old(a).ns@, fs@, *st, final(a).ns@, f2@, sv),
+{
+    let ghost a1 = *a;
+    let r = rd.oper_x(a, c, bd, fs, st, x);
+    let ghost a2 = *a;
+    let (f2, sv0) = r?;
+    let ghost gv = sv0;
+    let sv = crate::ef_pad::padded(a, c, sv0, res);
+    proof {
+        lemma_ext_trans(a1, a2, *a);
+        lemma_st_in(a1, a2, *st);
+        crate::tv_cut::lemma_facts_ext(a2, *a, f2@);
+        assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] oper_goes(w, *bd, *x, a1.ns@, fs@, *st, a.ns@, f2@, sv) by {
+            assert(oper_goes(w, *bd, *x, a1.ns@, fs@, *st, a2.ns@, f2@, gv));
+            crate::ef_pad::lemma_padded_goes(w, *bd, *x, x->Copy_0, a1.ns@, fs@, *st, a2, *a, f2@, gv, sv);
+        }
+    }
+    Some((f2, sv))
+}
+
+/// **The block with which the piece's first activation returns**: the state after its statements, the result's chunks, in the parts `res` if they can be cut so, and their type. `None` for a block with another end.
+pub fn ret_block_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st: SSt, res: &Vec<crate::ef_act::Rp>) -> (r: Option<(Mw, Vec<Ck>, Ty)>)
     requires old(a).wf(), cx_ok(*c), rd.ok(*c), fit(*c.m), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, st),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -681,7 +706,7 @@ pub fn ret_block_x<R: Reads>(rd: &R, a: &mut Arena, c: &Dump, fs: &Vec<Fact>, st
     let (f1, s1) = stmts_x(rd, a, c, bd, fs, st, &k.statements)?;
     let ghost a1 = *a;
     let x = result_op();
-    let r = rd.oper_x(a, c, bd, &f1, &s1, &x);
+    let r = result_x(rd, a, c, bd, &f1, &s1, &x, res);
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_st_in(a1, a2, s1); }
     let (f2, sv) = r?;
