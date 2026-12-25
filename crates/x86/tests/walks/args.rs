@@ -6,9 +6,9 @@ use vstd::prelude::Ghost;
 use x86::ef_join::{facts_join, ob_join};
 use x86::tv_term::known;
 
-/// Where a chunk is: in a register from this byte on (from 16 on: an argument word on the stack), a constant, somewhere unknown (a variable of the cut), or nothing is said of it.
+/// Where a chunk is: in a register from this byte on (from 16 on: an argument word on the stack), a constant, that far from the image's base, somewhere unknown (a variable of the cut), or nothing is said of it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum In { Reg(usize, u8), Is(u64), Some, Any }
+pub enum In { Reg(usize, u8), Is(u64), At(u64), Some, Any }
 
 /// LLVM passes what a reference is of, field by field, and not the reference (argument promotion): of the pointer that is chunk `i` of argument `o`, the `n` bytes at `off` are in the register `r`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,6 +66,7 @@ fn put(a: &mut Arena, i: In, k: &Ck, nv: &mut usize) -> Ck {
     let t = match i {
         In::Reg(r, s) => { let v = var(a, if r == 4 { V_RSP } else { V_GPR + r }); if s == 0 { v } else { let k = konst(a, 8 * s as u64); intern(a, Node::Bin(Op::Shr, v, k)) } }
         In::Is(c) => konst(a, c),
+        In::At(c) => { let v = var(a, V_BASE); x86::tv_term::bin_c(a, Op::Add, v, c, 8) }
         In::Some => { *nv += 1; var(a, V_CUT + *nv - 1) }
         In::Any => return Ck { n: k.n, k: CK::Any },
     };
@@ -130,6 +131,7 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
                 }
                 if let (true, true, CK::Int(t) | CK::Word(t)) = (!w.contains(&home), std::env::var("SHOW").is_ok(), y.cs[i].k) { if true { eprintln!("  AWAY {} {}: {} in {:?}", c.st.frs[0].inst, h.st.frs[0].inst, show(&a, t, 9), [home].into_iter().map(|e| if let In::Reg(r @ 0..16, _) = e { show(&a, h.m.g[r], 9) } else { String::new() }).collect::<Vec<_>>()); } }
                 if let CK::Int(t) | CK::Word(t) = y.cs[i].k { if let Some(k) = known(&a, fs, t) { w.push(In::Is(k)); } }
+                if let CK::Word(t) = y.cs[i].k { if let Some(k) = x86::ef_match::past(&a, t, V_BASE) { w.push(In::At(k)); } }
                 if let (CK::Word(_), CK::Word(p), false) = (x.cs[i].k, y.cs[i].k, w.contains(&home)) {
                     let e = via(z, h, c, o, i, p);
                     // a register that is not one of arguments has it by chance

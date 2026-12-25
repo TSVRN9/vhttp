@@ -28,8 +28,24 @@ pub fn le(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8) -> (
     requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@),
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
 {
-    let mut w: u32 = WORK;
+    let mut w = Tried { left: WORK, no: Vec::new() };
     le_in(a, fs, u, v, k, fuel, &mut w)
+}
+
+/// What is left of the search, and the questions `u <= v + k` that it found no answer to, with the depth it had: the ways from one term to another are many, and most meet again.
+struct Tried { left: u32, no: Vec<(usize, usize, i128, u8)> }
+
+/// The question, or an easier one, was asked before at this depth or more.
+fn tried(w: &Tried, u: usize, v: usize, k: i128, fuel: u8) -> bool {
+    let mut i: usize = 0;
+    while i < w.no.len()
+        decreases w.no.len() - i,
+    {
+        let e = w.no[i];
+        if e.0 == u && e.1 == v && e.2 >= k && e.3 >= fuel { return true; }
+        i += 1;
+    }
+    false
 }
 
 /// `x` and `c` for the term `x + c`; `c` is negative if its word is.
@@ -200,6 +216,19 @@ fn at_least(a: &Arena, fs: &Vec<Fact>, t: usize, d: u64) -> (r: bool)
                 return true;
             }
         }
+        // `y < x` for `x - y`
+        if let Node::Bin(Op::Lt, y, x) = a.ns[f.t] {
+            if f.v == 1 && d <= 1 && is_sub(a, t, x, y) {
+                proof {
+                    lemma_node_bin(*a, f.t, Op::Lt, y, x);
+                    assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) >= d by {
+                        assert(val(a.ns@, q, fs@[k as int].t) == fs@[k as int].v);
+                        lemma_minus(val(a.ns@, q, x), val(a.ns@, q, y));
+                    }
+                }
+                return true;
+            }
+        }
         if let Some((p, w, j)) = says(a, f, true) {
             if w == t && range(a, fs, p).0 as i128 - j >= d as i128 {
                 proof {
@@ -219,7 +248,7 @@ fn at_least(a: &Arena, fs: &Vec<Fact>, t: usize, d: u64) -> (r: bool)
 
 /// `u <= v + k`.
 #[verifier::spinoff_prover]
-fn le_in(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, w: &mut u32) -> (r: bool)
+fn le_in(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, w: &mut Tried) -> (r: bool)
     requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@),
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
     decreases fuel, 2nat,
@@ -231,8 +260,21 @@ fn le_in(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, w: &m
     let (lo, _) = range(a, fs, v);
     let (_, hi) = range(a, fs, u);
     if hi as i128 <= lo as i128 + k { return true; }
-    if fuel == 0 || *w == 0 { return false; }
-    *w = *w - 1;
+    if fuel == 0 || w.left == 0 || tried(w, u, v, k, fuel) { return false; }
+    w.left = w.left - 1;
+    let r = le_new(a, fs, u, v, k, fuel, w);
+    if !r { w.no.push((u, v, k, fuel)); }
+    r
+}
+
+/// `le_in` for what was not asked before.
+fn le_new(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, w: &mut Tried) -> (r: bool)
+    requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, fuel > 0,
+    ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
+    decreases fuel, 1nat,
+{
+    hide(val);
+    hide(facts_ok);
     // what `u` is no more than
     if let Some(x) = above(a, u) {
         if le_in(a, fs, x, v, k, fuel - 1, w) {
@@ -253,6 +295,7 @@ fn le_in(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, w: &m
             return true;
         }
     }
+    if le_less(a, fs, u, v, k, fuel, w) { return true; }
     // what `v` is no less than
     if let Some((x, c)) = plus(a, v) {
         if (c <= 0 || at_most(a, fs, x, u64::MAX - c as u64, 3)) && le_in(a, fs, u, x, k + c, fuel - 1, w) {
@@ -277,6 +320,28 @@ proof fn lemma_minus(x: u64, y: u64)
     if y <= x { vstd::arithmetic::div_mod::lemma_small_mod((x - y) as nat, 0x1_0000_0000_0000_0000); }
 }
 
+/// `u <= v + k` for `u` a difference `x - y` that does not wrap: it is no more than `x`.
+fn le_less(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut Tried) -> (r: bool)
+    requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, fuel > 0,
+    ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
+    decreases fuel, 0nat,
+{
+    hide(val);
+    hide(facts_ok);
+    proof { assert(node_ok(a.ns@[u as int], u as int)); }
+    let (x, y) = match a.ns[u] { Node::Bin(Op::Sub, x, y) => (x, y), _ => return false };
+    if !le_in(a, fs, x, v, k, fuel - 1, z) || !le_in(a, fs, y, x, 0, fuel - 1, z) { return false; }
+    proof {
+        lemma_node_bin(*a, u, Op::Sub, x, y);
+        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] le_at(a.ns@, q, u, v, k as int) by {
+            assert(le_at(a.ns@, q, x, v, k as int));
+            assert(le_at(a.ns@, q, y, x, 0));
+            lemma_minus(val(a.ns@, q, x), val(a.ns@, q, y));
+        }
+    }
+    true
+}
+
 /// `t` is `x - y`.
 fn is_sub(a: &Arena, t: usize, x: usize, y: usize) -> (r: bool)
     requires a.wf(), a.has(t),
@@ -290,7 +355,7 @@ fn is_sub(a: &Arena, t: usize, x: usize, y: usize) -> (r: bool)
 
 /// `u <= v + k` from what is known of `u - v`, or of `v - u` if `u <= v`.
 #[verifier::spinoff_prover]
-fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut u32) -> (r: bool)
+fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut Tried) -> (r: bool)
     requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, fuel > 0,
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
     decreases fuel, 0nat,
@@ -328,7 +393,7 @@ fn le_sub(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &
 
 /// `u <= v + k` through a fact `p <= w + j` where `w` is `v` or `v + c`.
 #[verifier::spinoff_prover]
-fn le_facts(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut u32) -> (r: bool)
+fn le_facts(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z: &mut Tried) -> (r: bool)
     requires a.wf(), a.has(u), a.has(v), facts_in(a.ns@, fs@), -FAR <= k <= FAR, fuel > 0,
     ensures r ==> le_ok(a.ns@, fs@, u, v, k as int),
     decreases fuel, 0nat,

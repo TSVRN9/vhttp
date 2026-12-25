@@ -124,7 +124,7 @@ pub proof fn thm_routine(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: W
         if r is Exit { !panics(w.m.insts@[tg.j as int]) } else {
             there(w, t, we, leaf_is(r), ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d) && holds_at(t, we, w, x.c2, inv) && x.y.cs == res_of(r, x.c1.m.g@[0]) && x.y.n == res_of(r, 0).len() * 8
         },
-        r matches Rou::Sys { nr, .. } ==> sent_if(mem, nr as nat, tg.vs),
+        r matches Rou::Sys { nr, .. } ==> (sent_if(mem, nr as nat, tg.vs) || spill_ok(w, inv, g)),
     ensures goal(w, inv, p, g),
 {
     reveal(rou_ok);

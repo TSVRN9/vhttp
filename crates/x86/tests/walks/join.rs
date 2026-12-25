@@ -101,7 +101,7 @@ impl J<'_> {
         }
         // it may have been named on the way
         if let Some(x) = self.to.get(&(o, n)) { return *x; }
-        if top <= 0xff { if let Some(r) = self.larger(o, n) { self.to.insert((o, n), r); return r; } }
+        if top <= 0xff { if let Some(r) = self.larger(o, n).or_else(|| self.next(o, n)) { self.to.insert((o, n), r); return r; } }
         let r = intern(&mut self.out, Node::Var(V_CUT + self.ps.len()));
         self.ps.push((o, n));
         self.ids[0].push(o);
@@ -194,6 +194,25 @@ impl J<'_> {
         let t = match b { Some(b) => x86::tv_term::bin(&mut self.out, Op::Add, b, t, 8), None => t };
         bin_c(&mut self.out, Op::Add, t, c, 8)
     }
+    /// The byte is a number on both sides, and one more than that of a pair that there is: the height of a tree and that of the higher subtree.
+    fn next(&mut self, o: usize, n: usize) -> Option<usize> {
+        // the pair below may be named by this one, as 1 less
+        if self.busy.contains(&(o, n)) { return None; }
+        let c = [lows(&mut self.a[0], self.f[0], 1, o)?, lows(&mut self.a[1], self.f[1], 1, n)?];
+        if c[0] == c[1] || c.contains(&0) { return None; }
+        for i in 0..self.all.len() {
+            let w = [self.all[i].0, self.all[i].1];
+            if w == [o, n] || !(0..2).all(|s| lows(&mut self.a[s], self.f[s], 1, w[s]) == Some(c[s] - 1)) { continue; }
+            self.busy.push((o, n));
+            let x = self.term(w[0], w[1]);
+            self.busy.pop();
+            if let Some(r) = self.to.get(&(o, n)) { return Some(*r); }
+            let x = low(&mut self.out, 1, x);
+            let x = bin_c(&mut self.out, Op::Add, x, 1, 8);
+            return Some(low(&mut self.out, 1, x));
+        }
+        None
+    }
     /// The pair as the larger of two bytes and a constant, of which each side may have chosen another.
     fn larger(&mut self, o: usize, n: usize) -> Option<usize> {
         let made = |a: &Arena, t: usize| match a.ns[t] { Node::Const(c) => Some((None, c)), Node::Low(1, s) => match a.ns[s] { Node::Bin(Op::Add, x, c) => match a.ns[c] { Node::Const(c) if c < 0x100 => Some((Some(x), c)), _ => None }, _ => None }, _ => None };
@@ -242,10 +261,11 @@ impl J<'_> {
     }
     /// The term of side `s` over the variables of the join.
     fn over(&mut self, s: usize, t: usize) -> Option<usize> {
+        // a number is itself, though the other side may have another where this one is
+        if let Node::Const(c) = self.a[s].ns[t] { return Some(konst(&mut self.out, c)); }
         if let Some(r) = self.to.iter().find(|(p, _)| [p.0, p.1][s] == t).map(|x| *x.1) { return Some(r); }
         let k = match self.a[s].ns[t] {
             Node::Var(i) if i < V_CUT => Node::Var(i),
-            Node::Const(c) => Node::Const(c),
             Node::Low(k, x) => Node::Low(k, self.over(s, x)?),
             Node::Bin(p, x, y) => { let x = self.over(s, x)?; Node::Bin(p, x, self.over(s, y)?) }
             _ => return None,

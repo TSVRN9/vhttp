@@ -1,5 +1,5 @@
-//! **The two states of MIR that the pieces say nothing of** (docs/x86/calls.md §2.1): one gone deeper than the stack is measured for (`ef_act::sunk`), and one about to
-//! make a copy that may cut a pointer in two (`ef_bulk::torn`). `ef_led::inv_of` holds of them as they are, so from such a pair nothing goes on. `tame` says, of MIR alone, that no run comes
+//! **The states of MIR that the pieces say nothing of** (docs/x86/calls.md §2.1): one gone deeper than the stack is measured for (`ef_act::sunk`), and one about to
+//! make a copy that may cut a pointer in two (`ef_bulk::torn`) or to send the kernel a byte of one (`ef_spill`). `ef_led::inv_of` holds of them as they are, so from such a pair nothing goes on. `tame` says, of MIR alone, that no run comes
 //! to one. Under it the pairs that a run does come to are a simulation, which is what `ef_begin::stepped` asks for (`theorem_tame`).
 #[cfg(verus_keep_ghost)]
 use crate::ef_act::sunk;
@@ -13,6 +13,8 @@ use crate::ef_haul::{three, torn_all, torn_at, torn_by};
 #[cfg(verus_keep_ghost)]
 use crate::ef_run::*;
 use crate::ef_sim::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_spill::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_way::under;
 #[cfg(verus_keep_ghost)]
@@ -28,7 +30,7 @@ use ctmir::sem_eff::{Cfg, EEnv, EFr, Mem, St, EV};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_blank::{lemma_opers, lemma_stmts, no_answer, up};
 #[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_run::enter;
+use ctmir::sem_eff_run::{enter, Tgt};
 use vstd::prelude::*;
 
 verus! {
@@ -39,7 +41,7 @@ verus! {
 pub open spec fn tears(m: MirCrate, e: EEnv, c: Cfg) -> bool { exists|h: Haul, mem: Mem, fr: EFr, xs: Seq<EV>| #[trigger] torn_by(m, h, c, e, mem, fr, xs) }
 
 /// **No run from `c0` comes to a state that the pieces say nothing of.**
-pub open spec fn tame(m: MirCrate, e: EEnv, c0: Cfg) -> bool { forall|n: nat| (#[trigger] adv(m, e, c0, n) matches St::Go(c) ==> !sunk(c.stk) && !tears(m, e, c)) }
+pub open spec fn tame(m: MirCrate, e: EEnv, c0: Cfg) -> bool { forall|n: nat| (#[trigger] adv(m, e, c0, n) matches St::Go(c) ==> !sunk(c.stk) && !tears(m, e, c) && !spills(m, e, c)) }
 
 /// `c` is what `rt_start(at, mode)`, the body of `insts[i]`, begins with (`whole::main_out`).
 pub open spec fn main_at(m: MirCrate, i: nat, e: EEnv, at: nat, mode: u64, c: Cfg) -> bool {
@@ -91,7 +93,7 @@ proof fn lemma_tears(w: Side, p: Pt, ch1: Ch, e: EEnv, h: Haul, mem: Mem, fr: EF
 /// The run that follows `ch1`, which goes on from `p`, comes to `p`.
 proof fn lemma_told_at(w: Side, p0: Pt, p: Pt, h: How, ch1: Ch)
     requires come(w, p0, p, h), tame_from(w, p0), ch_le(p.ch, ch1),
-    ensures !sunk(p.c.stk), !tears(w.m, some_env(w.fx, ch1, p.c.io), p.c),
+    ensures !sunk(p.c.stk), !tears(w.m, some_env(w.fx, ch1, p.c.io), p.c), !spills(w.m, some_env(w.fx, ch1, p.c.io), p.c),
 {
     reveal(come);
     let (e, none) = (some_env(w.fx, ch1, p.c.io), seq![]);
@@ -106,7 +108,7 @@ proof fn lemma_told_at(w: Side, p0: Pt, p: Pt, h: How, ch1: Ch)
 /// A pair that a tame run comes to.
 proof fn lemma_told(w: Side, p0: Pt, p: Pt, h: How)
     requires come(w, p0, p, h), tame_from(w, p0),
-    ensures !sunk(p.c.stk), !torn_at(w, p),
+    ensures !sunk(p.c.stk), !torn_at(w, p), !spills_at(w, p),
 {
     lemma_ch_refl(p.ch);
     lemma_told_at(w, p0, p, h, p.ch);
@@ -116,13 +118,20 @@ proof fn lemma_told(w: Side, p0: Pt, p: Pt, h: How)
         lemma_told_at(w, p0, p, h, ch1);
         lemma_tears(w, p, ch1, some_env(w.fx, ch1, p.c.io), g, mem, fr, xs);
     }
+    if spills_at(w, p) {
+        reveal(spills_at);
+        let (ch1, mem, fr, t) = choose|ch1: Ch, mem: Mem, fr: EFr, t: Tgt| ch_le(p.ch, ch1) && #[trigger] made_at(w, p, ch1, mem, fr, t) && spilt(w.m, mem, t);
+        lemma_told_at(w, p0, p, h, ch1);
+        lemma_some_env(w.fx, ch1, p.c.io);
+        lemma_spills(w, p, ch1, mem, fr, t, some_env(w.fx, ch1, p.c.io));
+    }
 }
 
 /// A pair of `inv` that the runs come to from `p0`.
 pub open spec fn met(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt) -> spec_fn(Pt) -> bool { |p: Pt| inv(p) && exists|h: How| #[trigger] come(w, p0, p, h) }
 
 /// `inv`, or a pair that nothing is said of.
-pub open spec fn or_wild(w: Side, inv: spec_fn(Pt) -> bool) -> spec_fn(Pt) -> bool { |p: Pt| inv(p) || sunk(p.c.stk) || torn_at(w, p) }
+pub open spec fn or_wild(w: Side, inv: spec_fn(Pt) -> bool) -> spec_fn(Pt) -> bool { |p: Pt| inv(p) || sunk(p.c.stk) || torn_at(w, p) || spills_at(w, p) }
 
 /// **From pairs that go on or come to one nothing is said of, a simulation of a tame run.**
 pub proof fn theorem_tame(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt)

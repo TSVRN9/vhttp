@@ -339,7 +339,7 @@ fn leaf_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
             let x = leaf_x(Ghost(tab(z.t)), &z.t.funs[f], &z.c, &b, &f2, m, &s2, bs, &c, y.r, y.k, &y.c0, &ids, &ps, &y.y, &z.t.cuts[y.to]);
             if let Some(x) = x {
                 let ghost x = x@;
-                if silent_x(y.r) && match y.r { Rou::Exit => exits_x(z.c.m), _ => true } {
+                if (h.mir && h.mach || silent_x(y.r)) && match y.r { Rou::Exit => exits_x(z.c.m), _ => true } {
                     proof {
                         assert forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) implies #[trigger] leaf_block(w, a0.ns@, facts@, gs, l, c, b.ns@, f2@, s2) by {
                             lemma_leaf_ext(w, a0.ns@, facts@, gs, l, c, a1, b, f2@, s2);

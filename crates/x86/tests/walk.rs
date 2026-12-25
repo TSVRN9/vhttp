@@ -293,7 +293,7 @@ fn all_functions() {
     let mut round = 0;
     let mut tries = vec![0; us.len()];
     // the time that a function has taken, of the walk and of its cuts; past `most` it is given up. A function asked for by name has all there is
-    let (mut spent, most) = (vec![std::time::Duration::ZERO; us.len()], std::time::Duration::from_secs(if std::env::var("ROOT").is_ok() { 600 } else { 20 }));
+    let (mut spent, most) = (vec![std::time::Duration::ZERO; us.len()], std::time::Duration::from_secs(if std::env::var("ROOT").is_ok() { 600 } else { 40 }));
     // the entries by rustc's convention, and what of the arguments fits all calls seen
     for k in 0..n { if us[k].rec > 0 { unframed(&mut cuts[k]); } }
     let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
@@ -379,6 +379,7 @@ fn all_functions() {
                         // one call instead of several, on what they have in common
                         let mine: Vec<usize> = (0..t.t.leafs.len()).filter(|&k| { let y = &t.t.leafs[k]; y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st) && !merged.iter().any(|(j, _, _)| *j == k) }).collect();
                         if mine.is_empty() { again.push(i); continue }
+                        if matches!(l.r, Rou::Exit | Rou::Sys { .. }) && std::env::var("SHOW").is_ok() { for &k in &mine { let y = &t.t.leafs[k]; eprintln!("  SYS {:x} {}: {}", h.m.pc, s.name, join::missed_leaf(&t.c, &t.t.funs, y, &t.t.cuts[y.to], h)); } }
                         // with the one that has most in common with it
                         let with = |k: usize| { let y = &t.t.leafs[k]; (k, if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), n)) }) };
                         let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || with(k)) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });

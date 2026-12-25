@@ -459,8 +459,8 @@ pub open spec fn lc_ok(z: Wk, l: Lc) -> bool {
 }
 
 /// What is asked of a system call and of `exit` beside `ef_seg_leaf::checked`.
-pub open spec fn sends(m: MirCrate, r: Rou, ns: Seq<Node>, fs: Seq<Fact>, st: SSt, c: LCall) -> bool {
-    (forall|w: Side| w.m == m ==> #[trigger] sends_plain(w, r, c, ns, fs, st)) && (r is Exit ==> forall|w: Side| w.m == m ==> #[trigger] exits(w))
+pub open spec fn sends(m: MirCrate, r: Rou, ns: Seq<Node>, fs: Seq<Fact>, st: SSt, c: LCall, h: Went) -> bool {
+    (h.mir && h.mach || forall|w: Side| w.m == m ==> #[trigger] sends_plain(w, r, c, ns, fs, st)) && (r is Exit ==> forall|w: Side| w.m == m ==> #[trigger] exits(w))
 }
 
 /// **The node is a call of a routine of the runtime.**
@@ -469,7 +469,7 @@ pub proof fn thm_led_leaf(z: Wk, i: int, a0: Arena, a2: Arena, f0: Seq<Fact>, m:
         m.pc != OUT,
         0 <= i < z.t.leafs@.len(), lc_ok(z, z.t.leafs@[i]), ext(a0, a2), ms_in(a0.ns@, gl(z, z.t.leafs@[i].c0.f as nat).stk, m),
         forall|w: Side| w.m == *z.c.m && z.rd.sees(z.c, w) ==> #[trigger] leaf_block(w, a0.ns@, f0, st, leaf_is(z.t.leafs@[i].r), c, a2.ns@, f2, st2),
-        checked(*z.c.m, tab(z.t), z.t.leafs@[i].r, a2.ns@, f2, m, st2, c, x), sends(*z.c.m, z.t.leafs@[i].r, a2.ns@, f2, st2, c),
+        checked(*z.c.m, tab(z.t), z.t.leafs@[i].r, a2.ns@, f2, m, st2, c, x), sends(*z.c.m, z.t.leafs@[i].r, a2.ns@, f2, st2, c, h),
         x.c0 == z.t.leafs@[i].c0, x.c2 == z.t.cuts@[z.t.leafs@[i].to as int],
     ensures led(z, z.t.leafs@[i].c0.f as nat, a0.ns@, f0, m, st, h),
 {
@@ -480,7 +480,7 @@ pub proof fn thm_led_leaf(z: Wk, i: int, a0: Arena, a2: Arena, f0: Seq<Fact>, m:
         assert(leaf_block(w, a0.ns@, f0, st, leaf_is(r), c, a2.ns@, f2, st2));
         reveal(leaf_block);
         let (bd, k, n1, f1) = choose|bd: Body, k: BasicBlock, n1: Seq<Node>, f1: Seq<Fact>| #[trigger] ends_so(w, bd, k, a0.ns@, f0, st, n1, f1, leaf_is(r), c, a2.ns@, f2, st2);
-        assert(sends_plain(w, r, c, a2.ns@, f2, st2));
+        assert(sends_plain(w, r, c, a2.ns@, f2, st2) || crate::ef_routine::spill_ok(w, inv, h));
         if r is Exit { assert(exits(w)); } else {
             assert(holds_at(t, we, w, x.c2, inv)) by {
                 reveal(holds_at);

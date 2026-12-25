@@ -158,6 +158,9 @@ takes as a hypothesis that no run of the MIR goes deeper. Where the recursion is
 New rows the landing brings, all statements to be read and none an assumption about our code: the model (`isa`, `state`, `prim`, `decode`, `grp_*`, `step`,
 `leak`), `elf_image` and `handed`, the rows of `sys`, `refine` and `eff`'s relations, `ctmir::sem_eff`.
 
+**`main_refines` rests on `ef_tame::main_tame(m, i)`**, which speaks of the MIR alone: no run of `rt_start`'s body, in any environment, goes deeper than the stack is measured for, makes a copy that cuts a pointer in
+two, or sends the kernel a byte of a pointer. The third says also that the server never tells the kernel, or a peer, a part of an address. Nothing shows it yet; it goes beside `defined` in the table of §1.
+
 ## 6. The digests that move
 
 Without the vectorisers, `scripts/ct-binary.sh` finds the same 222 functions of `crypto`. 41 digests move, and two import lines (`I anon.…`) change

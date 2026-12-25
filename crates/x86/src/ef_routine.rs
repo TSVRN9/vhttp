@@ -27,6 +27,8 @@ use crate::ef_left::{comes_back, fresh};
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::mir_ok;
 use crate::ef_seg::Bk;
+#[cfg(verus_keep_ghost)]
+use crate::ef_spill::*;
 use crate::ef_sim::{Ch, Pt, Side};
 #[cfg(verus_keep_ghost)]
 use crate::ef_stand::*;
@@ -46,6 +48,8 @@ use crate::tv_term::{facts_ok, val};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::Uk;
 use ctmir::sem_eff::{EFr, Mem, Pl, EV};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_leaf::num_arg;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_run::panics;
 #[cfg(verus_keep_ghost)]
@@ -333,13 +337,16 @@ proof fn lemma_slot(w: Side, t: Tab, we: We, c0: crate::ef_cut::Stop, ns: Seq<No
     assert((b.lay.rsp - m.stk@[j].off) as u64 == wrap(p.s.gpr[4] + 8));
 }
 
+/// Where the kernel may be sent a byte of a pointer (`ef_spill`): the runs may end at the pair before the call, once both have moved.
+pub open spec fn spill_ok(w: Side, inv: spec_fn(Pt) -> bool, g: Went) -> bool { g.mir && g.mach && forall|p: Pt| #[trigger] spills_at(w, p) ==> inv(p) }
+
 /// **`rt_sys6`.**
 #[verifier::spinoff_prover]
 pub proof fn thm_sys(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, nr: u64, last: usize, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
     fr: EFr, tg: Tgt, d: Pl)
     requires
         there(w, t, we, Leaf::Syscall, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, env_ok(w.z.e), holds(we.img, x.c0.m.pc, sys6_code()), x.need == 0, x.k >= 16,
-        sys_args(ns, fs, m, c.args@, x.k, nr, last), nr != es::nr_exit(), sent_if(mem, nr as nat, tg.vs), x.y.n == 8, x.y.cs == seq![Ck { n: 8, k: CK::Int(x.c1.m.g@[0]) }],
+        sys_args(ns, fs, m, c.args@, x.k, nr, last), nr != es::nr_exit(), (sent_if(mem, nr as nat, tg.vs) || spill_ok(w, inv, g)), x.y.n == 8, x.y.cs == seq![Ck { n: 8, k: CK::Int(x.c1.m.g@[0]) }],
     ensures goal(w, inv, p, g),
 {
     let pm = amid(p, ch1, mem, fr);
@@ -348,6 +355,14 @@ pub proof fn thm_sys(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went,
     thm_there(w, t, we, Leaf::Syscall, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d);
     lemma_slot(w, t, we, x.c0, ns, fs, m, st, x.ids, x.ps, b, v, pm, x.k, last);
     lemma_num(ns, fs, b.q, v, c.args@, tg.vs, 0, m.g@[7]);
+    if !sent_if(mem, nr as nat, tg.vs) {
+        assert(to_leaf(w, Leaf::Syscall, c, ns, fs, st, b, p, ch1, v, Ok((mem, fr, tg, d)))) by { reveal(near); }
+        assert(num_arg(tg.vs[0]) is Ok);
+        assert(spilt(w.m, mem, tg));
+        assert(spills_at(w, p)) by { reveal(spills_at); }
+        crate::ef_go::lemma_arrive(w, inv, p);
+        return;
+    }
     let c1 = sys6_call(pm.s);
     assert forall|k: int| 0 <= k < 6 implies #[trigger] arg_in(we, v0, tg.vs, nr as nat, c1, k) by {
         let y = if k == 5 { last } else { m.g@[sys_reg(k)] };

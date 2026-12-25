@@ -14,6 +14,8 @@ use crate::ef_sim::*;
 use crate::ef_sim::{Ch, Pt, Side};
 use crate::ef_state::*;
 #[cfg(verus_keep_ghost)]
+use crate::ef_spill::{calls_at, made_at, made_by};
+#[cfg(verus_keep_ghost)]
 use crate::ef_val::one_prov;
 use crate::ef_val::Vw;
 #[cfg(verus_keep_ghost)]
@@ -67,7 +69,7 @@ pub open spec fn leaf_goes(w: Side, bd: Body, t: TerminatorKind, l: Leaf, c: LCa
 pub open spec fn to_leaf(w: Side, l: Leaf, c: LCall, n1: Seq<Node>, f1: Seq<Fact>, st1: SSt, b: Bk, p: Pt, ch1: Ch, v1: Vw, o: Result<(Mem, EFr, Tgt, Pl), Er>) -> bool {
     &&& ch_le(p.ch, ch1)
     &&& match o {
-        Ok((mem, fr, t, d)) => calls_leaf(w, l, c, n1, f1, st1, b, v1, amid(p, ch1, mem, fr), t, d) && forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) ==> comes_to(w, p, e, mem, fr, t, d, after(c)),
+        Ok((mem, fr, t, d)) => calls_leaf(w, l, c, n1, f1, st1, b, v1, amid(p, ch1, mem, fr), t, d) && made_at(w, p, ch1, mem, fr, t) && forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) ==> comes_to(w, p, e, mem, fr, t, d, after(c)),
         Err(x) => x is Ub && forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) ==> step(w.m, e, p.c) == St::Halt(EOut::Stop(x, p.c.io)),
     }
 }
@@ -91,7 +93,7 @@ proof fn lemma_called(w: Side, bd: Body, k: BasicBlock, p: Pt, ch1: Ch, mem: Mem
         at_code(w.m, p.c, bd, k), k.terminator.kind is Call, ch_le(ch1, ch2), follows(w.fx, e, ch2, p.c.io),
         forall|u: EEnv| #[trigger] under(w, u, ch1) ==> stmts(w.m, u, bd, p.c.mem, p.c.stk.last(), k.statements@, k.statements@.len()) == Ok::<(Mem, EFr), Er>((mem, fr)),
         forall|u: EEnv| #[trigger] under(w, u, ch2) ==> calls_to(w.m, u, bd, mem, fr, k.terminator.kind) == o,
-    ensures step(w.m, e, p.c) == called(w.m, e, p.c, mem, fr, o),
+    ensures step(w.m, e, p.c) == called(w.m, e, p.c, mem, fr, o), o matches Ok(x) ==> calls_at(w.m, e, p.c, bd, k, mem, fr, x.0),
 {
     hide(stmts);
     hide(calls_to);
@@ -144,7 +146,12 @@ proof fn lemma_then(w: Side, bd: Body, k: BasicBlock, l: Leaf, c: LCall, n2: Seq
     assert forall|e: EEnv| #[trigger] follows(w.fx, e, ch2, p.c.io) implies step(w.m, e, p.c) == called(w.m, e, p.c, mem, fr, o2) by { lemma_called(w, bd, k, p, ch1, mem, fr, ch2, o2, e); }
     assert(Pt { ch: ch2, ..p1 } == amid(p, ch2, mem, fr));
     match o2 {
-        Ok((g, d, _)) => (ch2, v2, Ok((mem, fr, g, d))),
+        Ok((g, d, _)) => {
+            assert forall|e: EEnv| #[trigger] follows(w.fx, e, ch2, p.c.io) implies calls_at(w.m, e, p.c, bd, k, mem, fr, g) by { lemma_called(w, bd, k, p, ch1, mem, fr, ch2, o2, e); }
+            assert(made_by(w, p, ch2, bd, k, mem, fr, g));
+            assert(made_at(w, p, ch2, mem, fr, g)) by { reveal(made_at); }
+            (ch2, v2, Ok((mem, fr, g, d)))
+        },
         Err(x) => (ch2, v2, Err(x)),
     }
 }

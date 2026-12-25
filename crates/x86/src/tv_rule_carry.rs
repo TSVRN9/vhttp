@@ -1,5 +1,5 @@
 //! The rule of a carry: `x + y < y` is `x + y < x`, and `x + c < x` for a constant `c` is `!(x < 2^64 - c)`, the comparison LLVM
-//! makes of it. `carry` builds the first from the operands themselves, whatever became of their sum.
+//! makes of it. `x < x - y`, the borrow, is `x < y`. `carry` builds the first from the operands themselves, whatever became of their sum.
 use crate::tv_term::*;
 use vstd::prelude::*;
 
@@ -46,6 +46,38 @@ pub fn r_carry(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
         return Some(Rw::B(Op::Lt, x, p));
     }
     None
+}
+
+proof fn lemma_borrow(x: u64, y: u64)
+    ensures
+        op_val(Op::Lt, x, op_val(Op::Sub, x, y)) == op_val(Op::Lt, x, y),
+        y != 0 ==> op_val(Op::Lt, x, op_val(Op::Add, x, y)) == op_val(Op::Lt, x, (0u64).wrapping_sub(y)),
+{
+}
+
+/// `x < x - y` is `x < y`, the borrow, and `x < x + c` for a constant `c`, not 0, is `x < 2^64 - c`.
+pub fn r_borrow(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Lt) { return None; }
+    let (sub, p, q) = match a.ns[y] { Node::Bin(Op::Sub, p, q) => (true, p, q), Node::Bin(Op::Add, p, q) => (false, p, q), _ => return None };
+    if p != x { return None; }
+    proof { lemma_node_bin(*a, y, if sub { Op::Sub } else { Op::Add }, p, q); }
+    if sub {
+        proof { assert forall|v: Rho| #[trigger] rw_val(a.ns@, v, Rw::B(Op::Lt, x, q)) == op_val(op, val(a.ns@, v, x), val(a.ns@, v, y)) by { lemma_borrow(val(a.ns@, v, x), val(a.ns@, v, q)); } }
+        return Some(Rw::B(Op::Lt, x, q));
+    }
+    match as_const(a, q) {
+        Some(c) if c != 0 => {
+            proof {
+                lemma_node_const(*a, q, c);
+                assert forall|v: Rho| #[trigger] rw_val(a.ns@, v, Rw::Bc(Op::Lt, x, (0u64).wrapping_sub(c))) == op_val(op, val(a.ns@, v, x), val(a.ns@, v, y)) by { lemma_borrow(val(a.ns@, v, x), c); }
+            }
+            Some(Rw::Bc(Op::Lt, x, (0u64).wrapping_sub(c)))
+        },
+        _ => None,
+    }
 }
 
 /// The carry of `s = x + y`: `s` below an operand, a constant only if both are, else the older one.

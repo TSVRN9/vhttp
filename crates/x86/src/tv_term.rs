@@ -921,6 +921,10 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_over(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_from(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_neg_over(a, op, x, y);
+    if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_zero(a, op, x, y);
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_less(a, op, x, y);
@@ -940,6 +944,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     let r = r_bound(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_le(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_carry::r_borrow(a, op, x, y);
     if r.is_some() { return r; }
     let r = crate::tv_rule_carry::r_carry(a, op, x, y);
     if r.is_some() { return r; }

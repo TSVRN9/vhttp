@@ -32,7 +32,7 @@ use crate::ef_piece::is_leaf_of;
 #[cfg(verus_keep_ghost)]
 use crate::ef_left::comes_back;
 #[cfg(verus_keep_ghost)]
-use crate::ef_routine::{near, there};
+use crate::ef_routine::{near, spill_ok, there};
 use crate::ef_routine_x::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_seg::{lemma_mac_ext, mac_ok, mir_ok, seg, Bk};
@@ -81,7 +81,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// **No byte that the block sends to the kernel is part of a pointer**, from whatever pair it starts: what nothing decides yet.
+/// **No byte that the block sends to the kernel is part of a pointer**, from whatever pair it starts. It is decided where the kernel reads no memory (`silent_x`); elsewhere the pair before the call may be one that nothing is said of (`spill_ok`).
 #[verifier::opaque]
 pub open spec fn sends_plain(w: Side, r: Rou, c: LCall, ns: Seq<Node>, fs: Seq<Fact>, st: SSt) -> bool {
     r matches Rou::Sys { nr, .. } ==> forall|b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem, fr: EFr, tg: Tgt, d: Pl|
@@ -101,7 +101,7 @@ pub open spec fn checked(m1: MirCrate, t: Tab, r: Rou, ns: Seq<Node>, fs: Seq<Fa
 /// What the checks and the image show of the call, the block's step apart.
 pub open spec fn served_by(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, tab: ReTab, r: Rou, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way) -> bool {
     &&& checked(w.m, t, r, ns, fs, m, st, c, x)
-    &&& row(we.img, tab, r, x.c0.m.pc) && we.heap && we.kn.recs == wrap(we.base + tab.recs) && env_ok(w.z.e) && sends_plain(w, r, c, ns, fs, st)
+    &&& row(we.img, tab, r, x.c0.m.pc) && we.heap && we.kn.recs == wrap(we.base + tab.recs) && env_ok(w.z.e)
     &&& if r is Exit { exits(w) } else { holds_at(t, we, w, x.c2, inv) }
 }
 
@@ -120,7 +120,7 @@ proof fn lemma_near(w: Side, t: Tab, we: We, l: Leaf, ns: Seq<Node>, fs: Seq<Fac
 proof fn lemma_from(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, tab: ReTab, r: Rou, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, p: Pt, ch1: Ch, v: Vw,
     o: Result<(Mem, EFr, Tgt, Pl), ctmir::sem_eff::Er>)
     requires
-        to_leaf(w, leaf_is(r), c, ns, fs, st, b, p, ch1, v, o), served_by(w, t, we, inv, tab, r, ns, fs, m, st, c, x), begun(t, we, x.c0.f as nat, b),
+        to_leaf(w, leaf_is(r), c, ns, fs, st, b, p, ch1, v, o), served_by(w, t, we, inv, tab, r, ns, fs, m, st, c, x), sends_plain(w, r, c, ns, fs, st) || spill_ok(w, inv, g), begun(t, we, x.c0.f as nat, b),
         mac_ok(w, t.funs[x.c0.f as int].g, ns, m, b, p), p.c.stk.len() > 0,
     ensures goal(w, inv, p, g),
 {
@@ -142,7 +142,7 @@ pub proof fn thm_seg_leaf(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: 
     f2: Seq<Fact>, st2: SSt, m: MS, c: LCall, x: Way)
     requires
         ext(a0, a2), ms_in(a0.ns@, t.funs[x.c0.f as int].g.stk, m), at_block(w, st, bd, k), stmts_go(w, bd, k.statements@, k.statements@.len(), a0.ns@, f0, st, n1, f1, st1),
-        leaf_goes(w, bd, k.terminator.kind, leaf_is(r), c, n1, f1, st1, a2.ns@, f2, st2), served_by(w, t, we, inv, tab, r, a2.ns@, f2, m, st2, c, x), one_run(we, w),
+        leaf_goes(w, bd, k.terminator.kind, leaf_is(r), c, n1, f1, st1, a2.ns@, f2, st2), served_by(w, t, we, inv, tab, r, a2.ns@, f2, m, st2, c, x), sends_plain(w, r, c, a2.ns@, f2, st2) || spill_ok(w, inv, g), one_run(we, w),
     ensures seg(w, inv, |b: Bk| begun(t, we, x.c0.f as nat, b), t.funs[x.c0.f as int].g, a0.ns@, f0, m, st, g),
 {
     let gl = t.funs[x.c0.f as int].g;

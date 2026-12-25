@@ -347,6 +347,70 @@ pub fn r_over(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     Some(Rw::Cy(u, y))
 }
 
+/// `(k - u) + c` is `(k + c) - u`.
+pub fn r_from(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Add) { return None; }
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    let (t, u) = match a.ns[x] { Node::Bin(Op::Sub, t, u) => (t, u), _ => return None };
+    let k = match as_const(a, t) { Some(k) => k, None => return None };
+    proof {
+        lemma_node_const(*a, y, c);
+        lemma_node_bin(*a, x, Op::Sub, t, u);
+        lemma_node_const(*a, t, k);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Km(k.wrapping_add(c), u, u64::MAX)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_from(k, val(a.ns@, q, u), c); }
+    }
+    Some(Rw::Km(k.wrapping_add(c), u, u64::MAX))
+}
+
+proof fn lemma_from(k: u64, u: u64, c: u64)
+    ensures op_val(Op::And, op_val(Op::Sub, k.wrapping_add(c), u), u64::MAX) == op_val(Op::Add, op_val(Op::Sub, k, u), c),
+{
+    let (m, d) = (0x1_0000_0000_0000_0000int, op_val(Op::Sub, k.wrapping_add(c), u));
+    assert(d & 0xffff_ffff_ffff_ffff == d) by (bit_vector);
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop(k + c, u as int, m);
+    vstd::arithmetic::div_mod::lemma_small_mod(u as nat, m as nat);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(k - u, c as int, m);
+    vstd::arithmetic::div_mod::lemma_small_mod(c as nat, m as nat);
+    assert(k.wrapping_add(c) as int == (k + c) % m) by { if k + c < m { vstd::arithmetic::div_mod::lemma_small_mod((k + c) as nat, m as nat); } else { vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(k + c - m, m); vstd::arithmetic::div_mod::lemma_small_mod((k + c - m) as nat, m as nat); } }
+}
+
+/// `(k - u) < !u` is `u < k + 1`: the carry of `!u + (k + 1)`, whose sum is written `k - u`.
+pub fn r_neg_over(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Lt) { return None; }
+    proof { assert(node_ok(a.ns@[x as int], x as int)); assert(node_ok(a.ns@[y as int], y as int)); }
+    let (u, w) = match a.ns[y] { Node::Bin(Op::Xor, u, w) => (u, w), _ => return None };
+    match as_const(a, w) { Some(c) => if c != u64::MAX { return None; }, None => return None }
+    let (t, v) = match a.ns[x] { Node::Bin(Op::Sub, t, v) => (t, v), _ => return None };
+    if u != v { return None; }
+    let k = match as_const(a, t) { Some(k) => k, None => return None };
+    if k == u64::MAX { return None; }
+    proof {
+        lemma_node_bin(*a, y, Op::Xor, u, w);
+        lemma_node_const(*a, w, u64::MAX);
+        lemma_node_bin(*a, x, Op::Sub, t, v);
+        lemma_node_const(*a, t, k);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(Op::Lt, u, (k + 1) as u64)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_neg_over(k, val(a.ns@, q, u)); }
+    }
+    Some(Rw::Bc(Op::Lt, u, k + 1))
+}
+
+proof fn lemma_neg_over(k: u64, u: u64)
+    requires k < u64::MAX,
+    ensures op_val(Op::Lt, op_val(Op::Sub, k, u), op_val(Op::Xor, u, u64::MAX)) == op_val(Op::Lt, u, (k + 1) as u64),
+{
+    assert(u ^ 0xffff_ffff_ffff_ffff == sub(0xffff_ffff_ffff_ffff, u)) by (bit_vector);
+    lemma_sub(k, u);
+    assert(u <= k ==> sub(k, u) == k - u);
+    assert(u > k ==> sub(k, u) == add(sub(0xffff_ffff_ffff_ffff, sub(u, k)), 1)) by (bit_vector);
+}
+
 proof fn lemma_over(u: u64, z: u64)
     ensures op_val(Op::Lt, op_val(Op::Xor, u, u64::MAX), z) == op_val(Op::Lt, op_val(Op::Add, u, z), u),
 {

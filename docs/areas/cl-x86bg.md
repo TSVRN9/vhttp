@@ -8,7 +8,7 @@ The work follows the table in `calls.md` §4, one row after the other:
 
 | Row | State |
 |---|---|
-| E6, the walk over MIR and machine together | the walk and its table are proved (`ef_walk`, `ef_led`, `ef_table`); of the 877 functions 413 are accepted with the cuts that the producer proposes, 274 of them with all that they call (`tests/walk.rs`, survey of 25 December; 36 more are given up after 20 s each). Open: the rest of the functions, and the first pair of a run (`ef_known::taken_up`, calls.md §2.4) |
+| E6, the walk over MIR and machine together | the walk and its table are proved (`ef_walk`, `ef_led`, `ef_table`); of the 877 functions 427 are accepted with the cuts that the producer proposes, 338 of them with all that they call (`tests/walk.rs`, survey of 25 December; 11 more are given up after 40 s each). Open: the rest of the functions, and the first pair of a run (`ef_known::taken_up`, calls.md §2.4) |
 | The length of a slice drops provenance (`sem_eff_ty::norm_ptr`, a ruling of the owner) | done |
 | Tail jumps | done, but where the caller's result is in a hole of its frame |
 | `memcpy` of a length that is not constant | done in the walk for `memcpy` (`calls.md` §3). Open: `memmove`, `memset`, and the hypothesis that no run of MIR copies a part of a pointer (`ef_haul::torn_at`) |

@@ -225,11 +225,14 @@ or because no value is left between the bounds they give (`tv_few`).
 - A flag, and a sum with a byte that MIR has still to load, are written over the values they come from (`Tr::asks`, `Tr::sum` in `tests/walks/mod.rs`), for the other side computes them later.
 - A sum of three parts or more that is the sum of two terms with names is written as that sum (`Tr::both`).
 - MIR waits at a call that the machine is yet to make, and a state in which MIR has left a loop is no cut at that loop's head (`pin` in `tests/walk.rs`).
+- A byte that is a number on both sides, and one more than that of a pair that has a name, is written as that one and 1 (`J::next`): the height of a subtree and that of the higher one below it.
+- An argument that is the same place of the image at every call is that in the entry (`args::In::At`), as a constant is: LLVM writes it into the callee.
 - A register that holds the larger of two, where MIR has gone one of two ways, gets the name of what MIR has (`Tr::same`): both ways are in one cut then, and the cut knows that the two sides agree.
 - An entry says between which bounds an argument is at every call (`args::Fits::hi`): LLVM carries the range into an internal function, and drops what it rules out (`grow_one` for elements of no size).
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 
-**The two states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), and one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`).
+**The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and
+one about to send the kernel a byte of a pointer (`ef_spill::spills_at`): MIR knows of such a byte only the address that it gave the object itself, and a function that is handed a buffer cannot tell.
 From a pair at a cut the runs go on to another, or end, or come to one of these (`ef_led::inv_of`). `ef_tame::theorem_tame` makes a simulation of it under `main_tame`, which speaks of MIR alone: no run of `rt_start`'s
 body comes to such a state. For the depth, `byteq::avl::wf` bounds the height of a tree by 126.
 
@@ -266,7 +269,7 @@ the machine goes from `a` to `b` in `h`, and under every environment that follow
 | `exits` | the instance called for `rt_exit` is not one that panics | `exits_x`, once for a program |
 | `row` | the image has the routine there | the checks of the image (`runtime.md` §6) |
 | `stmts_go`, `leaf_goes` | the block's step of MIR up to the call. The result's place takes a write (`fits`), an 8-byte argument has one provenance (`whole_args`) | nothing yet: the producer is E4's |
-| `sends_plain` | where MIR gives the system call a meaning, no byte sent to the kernel is part of a pointer | `silent_x` where the kernel reads no memory; for write, bind, setsockopt, sendto, recvfrom, openat and ppoll nothing yet |
+| `sends_plain` | where MIR gives the system call a meaning, no byte sent to the kernel is part of a pointer | `silent_x` where the kernel reads no memory; for write, bind, setsockopt, sendto, recvfrom, openat and ppoll the pair before the call is one that nothing is said of if it is not so (`ef_routine::spill_ok`, `main_tame`) |
 | `holds_at` | the next cut has the invariant | the walk |
 | `we.heap`, `recs`, `env_ok` | the heap is set up, and its table where the image has it | hypotheses on where the simulation begins |
 
