@@ -83,12 +83,28 @@ pub open spec fn qs_h3s_only(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     })
 }
 
-/// D13's stash rule: a datagram that leaves CRYPTO backlog while the handshake is incomplete is kept (its 1-RTT
-/// packets had no keys yet), if it came on a path the connection has: one from an address that no packet opened from
-/// is anybody's, and holds nothing (docs/rca/2026-12-24-slot-before-open.md). Anything else clears the stash.
-pub open spec fn stash_after(s: SpecQuicServer, d: Seq<u8>, path: PathId) -> Option<(Seq<u8>, PathId)> {
-    if !s.v_conn_spec().v_live(PacketKind::OneRtt) && d.len() <= MAX_UDP_PAYLOAD && s.v_conn_spec().v_phase_spec() is Open
-        && s.v_crypto_pending_spec() && s.v_conn_spec().v_has_path(path) {
+/// The handshake waits: it is not complete, the connection is open, and CRYPTO bytes that TLS will read are unread.
+pub open spec fn hs_waits(s: SpecQuicServer) -> bool {
+    !s.v_conn_spec().v_live(PacketKind::OneRtt) && s.v_conn_spec().v_phase_spec() is Open && s.v_crypto_pending_spec()
+}
+
+/// From `o` to `s` the client's handshake bytes received reach no further.
+pub open spec fn crypto_stood(o: SpecQuicServer, s: SpecQuicServer) -> bool {
+    &&& s.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) <= o.v_conn_spec().v_crypto_end_spec(PacketKind::Initial)
+    &&& s.v_conn_spec().v_crypto_end_spec(PacketKind::Handshake) <= o.v_conn_spec().v_crypto_end_spec(PacketKind::Handshake)
+}
+
+/// D13's stash rule, for the datagram `d` that `o` received and `s` is left by: one that leaves the handshake waiting
+/// (`hs_waits`) is kept (its 1-RTT packets had no keys yet), if it came on a path the connection has: one from an address that no
+/// packet opened from is anybody's, and holds nothing (docs/rca/2026-12-24-slot-before-open.md). The one kept before it gives way
+/// only to one that brought handshake bytes further than any before: a datagram none of whose packets opened, which anyone can send
+/// to the connection's ID, leaves it, and so does a copy. A handshake that waits no more clears the stash.
+pub open spec fn stash_after(o: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>, path: PathId) -> Option<(Seq<u8>, PathId)> {
+    if !hs_waits(s) {
+        None
+    } else if o.stash is Some && crypto_stood(o, s) {
+        o.stash
+    } else if d.len() <= MAX_UDP_PAYLOAD && s.v_conn_spec().v_has_path(path) {
         Some((d, path))
     } else {
         None

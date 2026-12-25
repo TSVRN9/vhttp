@@ -204,46 +204,48 @@ pub open spec fn pumped(old: SpecServer, u: Unit, new: SpecServer) -> (ConnId, S
             old.slots[x.0].q, now, rnd, new.slots[x.0].q, x.1, x.2) && units_frame(old, new, Some(x.0)) && new.hist == old.hist
 }
 
-/// `h[at]` is the last datagram of life `j` that is `d`.
-pub open spec fn held_last(h: Seq<Ev>, owner: Map<int, int>, j: int, d: Seq<u8>, at: int) -> bool {
-    held_at(h, owner, j, d, at) && forall|b: int| #[trigger] held_at(h, owner, j, d, b) ==> b <= at
+/// `h[at]` is the last datagram of life `j` that is the one slot `s` keeps, from the address that one came from.
+pub open spec fn kept_last(h: Seq<Ev>, owner: Map<int, int>, j: int, s: SpecSlot, at: int) -> bool {
+    kept_at(h, owner, j, s, at) && forall|b: int| #[trigger] kept_at(h, owner, j, s, b) ==> b <= at
 }
 
-/// Where the datagram that connection `q` of life `j` keeps came in: the last equal one, since each datagram a connection is given
-/// takes the place of the one kept, or clears it (quictls `stash_after`). An equal one before it may be from another address.
-pub open spec fn stash_ix(h: Seq<Ev>, owner: Map<int, int>, j: int, q: SpecQuicServer) -> int {
-    match stashed(q) {
-        Some(d) => choose|at: int| #[trigger] held_last(h, owner, j, d, at),
-        None => 0,
+/// Where the datagram that slot `s` of life `j` keeps came in: the last equal one from the address of its path. An equal one from
+/// another address is not it, before it or after it: one that brings no new handshake bytes leaves the one kept (quictls
+/// `stash_after`). Two equal ones from one address differ in nothing but when they came.
+pub open spec fn stash_ix(h: Seq<Ev>, owner: Map<int, int>, j: int, s: SpecSlot) -> int {
+    if s.q.stash is Some {
+        choose|at: int| #[trigger] kept_last(h, owner, j, s, at)
+    } else {
+        0
     }
 }
 
-proof fn lemma_held_last(h: Seq<Ev>, owner: Map<int, int>, j: int, d: Seq<u8>, x: int) -> (at: int)
+proof fn lemma_kept_last(h: Seq<Ev>, owner: Map<int, int>, j: int, s: SpecSlot, x: int) -> (at: int)
     requires
-        held_at(h, owner, j, d, x),
+        kept_at(h, owner, j, s, x),
     ensures
-        held_last(h, owner, j, d, at),
+        kept_last(h, owner, j, s, at),
     decreases h.len() - x,
 {
-    if exists|y: int| #[trigger] held_at(h, owner, j, d, y) && x < y {
-        let y = choose|y: int| #[trigger] held_at(h, owner, j, d, y) && x < y;
-        lemma_held_last(h, owner, j, d, y)
+    if exists|y: int| #[trigger] kept_at(h, owner, j, s, y) && x < y {
+        let y = choose|y: int| #[trigger] kept_at(h, owner, j, s, y) && x < y;
+        lemma_kept_last(h, owner, j, s, y)
     } else {
         x
     }
 }
 
 /// A datagram kept has its place.
-pub proof fn lemma_stash_ix(h: Seq<Ev>, owner: Map<int, int>, j: int, q: SpecQuicServer)
+pub proof fn lemma_stash_ix(h: Seq<Ev>, owner: Map<int, int>, j: int, s: SpecSlot)
     requires
-        stash_told(h, owner, j, q),
+        stash_told(h, owner, j, s),
     ensures
-        stashed(q) matches Some(d) ==> held_last(h, owner, j, d, stash_ix(h, owner, j, q)),
+        s.q.stash is Some ==> kept_last(h, owner, j, s, stash_ix(h, owner, j, s)),
 {
-    if let Some(d) = stashed(q) {
-        let x = choose|at: int| #[trigger] held_at(h, owner, j, d, at);
-        let at = lemma_held_last(h, owner, j, d, x);
-        assert(held_last(h, owner, j, d, at));
+    if s.q.stash is Some {
+        let x = choose|at: int| #[trigger] kept_at(h, owner, j, s, at);
+        let at = lemma_kept_last(h, owner, j, s, x);
+        assert(kept_last(h, owner, j, s, at));
     }
 }
 
@@ -425,7 +427,7 @@ pub open spec fn moved_next(old: SpecServer, u: Unit, new: SpecServer, w: World)
         Unit::Datagram { .. } => dgram_next(old, u, new, w),
         Unit::Pump { .. } => {
             let c = pumped(old, u, new).0;
-            heard_next(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), draw_ix(old.hist))
+            heard_next(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c]), draw_ix(old.hist))
         },
         Unit::Transmit { slot, now } => sent_next(old, new, w, slot, now),
         Unit::Slot { c } if !new.slots.contains_key(c) => gone_next(old, w, c),

@@ -595,7 +595,7 @@ proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w
         old.hist.is_prefix_of(new.hist),
         old.slots.contains_key(c) && new.slots.contains_key(c),
         !(u matches Unit::Transmit { slot, .. } && slot == c),
-        stash_told(old.hist, w.owner, w.who[c], old.slots[c].q),
+        stash_told(old.hist, w.owner, w.who[c], old.slots[c]),
     ensures
         slot_went(new.hist, old.slots[c].q, new.slots[c].q, x),
 {
@@ -621,7 +621,7 @@ proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w
                 lemma_update_step(p, q);
                 let x = quictls::updates::stashed(p);
                 if let Some(d) = x {
-                    let at = choose|at: int| #[trigger] held_at(old.hist, w.owner, w.who[c], d, at);
+                    let at = choose|at: int| #[trigger] kept_at(old.hist, w.owner, w.who[c], old.slots[c], at);
                     assert(new.hist.take(old.hist.len() as int)[at] == new.hist[at]);
                 }
                 x
@@ -851,7 +851,7 @@ proof fn lemma_quiet_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     if w.who.contains_key(c) {
         assert(old.slots.dom().contains(c));
         let (l, p) = (w.ls[j], old.slots[c].q);
-        assert(stash_told(old.hist, w.owner, w.who[c], p)) by {
+        assert(stash_told(old.hist, w.owner, w.who[c], old.slots[c])) by {
             reveal(heard_ok);
         }
         assert(gens_told(old.hist, l.acts, p)) by {

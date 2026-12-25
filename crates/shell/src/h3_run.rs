@@ -767,7 +767,7 @@ pub proof fn lemma_moved_unsaid(old: SpecServer, u: Unit, new: SpecServer, w: Wo
             let c = pumped(old, u, new).0;
             crate::fed_once::lemma_pumped(old, u, new);
             let (x, y, j) = (old.slots[c].q.log, new.slots[c].q.log, w.who[c]);
-            let at = stash_ix(old.hist, w.owner, j, old.slots[c].q);
+            let at = stash_ix(old.hist, w.owner, j, old.slots[c]);
             lemma_log_unsaid(y, x.len() as int, y.len() as int, at, r, w.ls[j].acts.len());
             lemma_unsaid_one(w.ls, j, heard_more(w.ls[j], x, y, at, r));
         },

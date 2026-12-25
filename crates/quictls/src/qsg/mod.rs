@@ -49,6 +49,7 @@ pub mod ops;
 pub mod out;
 /// N7 (COORD-R3).
 pub mod paths;
+pub mod stash;
 pub mod reads;
 pub mod sends;
 #[cfg(verus_keep_ghost)]
