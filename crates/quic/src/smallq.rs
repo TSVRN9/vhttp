@@ -312,6 +312,7 @@ impl<T> SmallQ<T> {
             k <= old(self)@.len(),
             old(bud).n() >= k,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == k,
             final(self).wf(),
             final(self)@ == old(self)@.skip(k as int),
@@ -320,6 +321,7 @@ impl<T> SmallQ<T> {
         let mut j: usize = 0;
         while j < k
             invariant
+                bud.asked() <= old(bud).asked(),
                 j <= k,
                 k <= old(self)@.len(),
                 self.wf(),
@@ -362,6 +364,7 @@ impl<T> SmallQ<T> {
             j <= old(self)@.len(),
             old(bud).n() >= j,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == j,
             final(self).wf(),
             final(self)@ == old(self)@.skip(j as int) + old(self)@.take(j as int),
@@ -370,6 +373,7 @@ impl<T> SmallQ<T> {
         let mut i: usize = 0;
         while i < j
             invariant
+                bud.asked() <= old(bud).asked(),
                 i <= j,
                 j <= old(self)@.len(),
                 self.wf(),
@@ -396,6 +400,7 @@ impl<T> SmallQ<T> {
             pos <= old(self)@.len(),
             old(self)@.len() < old(self).cap_spec(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self)@ == old(self)@.insert(pos as int, x),
             old(bud).n() - final(bud).n() == old(self)@.len() + 1,
@@ -420,6 +425,7 @@ impl<T> SmallQ<T> {
             old(bud).n() >= old(self)@.len(),
             i < old(self)@.len(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             r == old(self)@[i as int],
             final(self)@ == old(self)@.remove(i as int),
