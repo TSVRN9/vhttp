@@ -9,7 +9,7 @@ open. "One address" is `home_rtt::stayed`: every datagram of the life came from 
 |---|---|---|
 | `rtt` is the connection's round trip | one address | `home_rtt::lemma_home_rtt` |
 | `pto_count` and `discarded` are the connection's | every open connection | `home_tally::lemma_home_tally` |
-| `pto_at` is what recovery's state gives (`probe_at`), while no loss time is set | one address, one ACK frame a packet (`singles`) | `home_pto::lemma_seen_all`, then `lemma_pto_is` |
+| `pto_at` is what recovery's state gives (`probe_at`), while no loss time is set | one address | `home_pto::lemma_seen_all`, then `lemma_pto_is` |
 | no packet is overdue (`lost_at`) while no loss time is set | the same | `home_wait.rs` |
 | `settled` now, and before every `Tick`, `Opened` and `Sent` (`all_settled`) | one address | `settling::lemma_home_settled` |
 | the packet of each `Acked` and `Lost` left, counts and was outstanding; the last packet opened acknowledged it iff the act is `Acked` (`all_verdicts`) | one address | the same |
@@ -25,7 +25,7 @@ stayed at one address:
 | `Acked`, `Lost` | `ruled_right`: the last packet opened acknowledges it, or does not (`fated`) | `settling.rs`, `home_end.rs` |
 | `Counted` | `to_count`: acknowledged or lost, and not yet taken by the controller | `settling.rs` |
 | `Counted` with `grow` | `grows_met`: acknowledged, and since it left the window or the burst limit once had no room for a full datagram | `home_full.rs`, `home_used.rs`, `flushed.rs` |
-| `Pto` | `pto_due`: a probe time by the acts was past (one ACK frame a packet, clock below 2^62 us) | `home_fired.rs` |
+| `Pto` | `pto_due`: a probe time by the acts was past (clock below 2^62 us) | `home_fired.rs` |
 | `Pto` | `probes_let`: §8.1 let something go to the client | `home_room.rs` |
 | `Persist` | `lasts`: two packets show it (`persistent_loss`) | `home_lasting.rs`, quic `ld_persist.rs` |
 | `Tick`, `Opened`, `Sent` | `settled` before it, unless the connection only closes from there | `home_end.rs` |
@@ -63,7 +63,7 @@ and in the midst of a poll one before which all that is acknowledged left (`met`
 
 ## What does not agree
 
-Rows `mm-loss-frames`, `mm-active-path` and `mm-evict-probes` have histories that show a clause too strict (docs/areas/cl-stmt.md, which put right `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
+Rows `mm-active-path` and `mm-evict-probes` have histories that show a clause too strict (docs/areas/cl-stmt.md, which put right `mm-loss-frames`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
 `mm-dropped-act`, `mm-rec-paths` and `mm-loss-sat` say what is missing.
 
 ## Handed over

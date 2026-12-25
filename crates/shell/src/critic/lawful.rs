@@ -6,8 +6,10 @@ use vstd::prelude::*;
 
 use crate::master::*;
 use crate::theorem::*;
+use quic::ack::SpecAck;
 use quic::api::recovery::BURST;
 use quic::datagram::{SpecOutPacket, MAX_DATAGRAM};
+use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 
 verus! {
@@ -118,6 +120,73 @@ pub proof fn lemma_persist_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     assert forall|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) implies !persist_new(h, a, to, i, j) by {
         assert(a[n] == (Act::Persist { to }));
     }
+}
+
+/// Frames that are no news leave the number to wait by.
+proof fn lemma_waited_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, m: int)
+    requires
+        0 <= n <= m,
+        forall|i: int| n <= i < m ==> !#[trigger] news(h, cfg, l, q, o, i),
+    ensures
+        waited(h, cfg, l, q, o, m) == waited(h, cfg, l, q, o, n),
+    decreases m - n,
+{
+    if n < m {
+        assert(!news(h, cfg, l, q, o, m - 1));
+        lemma_waited_stays(h, cfg, l, q, o, n, m - 1);
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
+//# If packets sent prior to the largest acknowledged packet cannot yet
+//# be declared lost, then a timer SHOULD be set for the remaining time.
+/// MM-143 (fixed), which was too strict: an ACK frame that is no news, after one that was, does not move the number that the loss timer waits
+/// by, though it names a larger one: a packet of ours that is not ack-eliciting, say. RFC 9002 A.7 does nothing with it.
+pub proof fn lemma_old_ack_waited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, x: SpecAck, y: SpecAck)
+    requires
+        o is Opened && o->Opened_p.frames.len() == 2,
+        o->Opened_p.frames[0] == SpecFrame::Ack(x) && o->Opened_p.frames[1] == SpecFrame::Ack(y),
+        x.largest < y.largest,
+        news(h, cfg, l, q, o, 0) && !news(h, cfg, l, q, o, 1),
+        top_named(frames_in(h, q), o->Opened_p.kind) is None,
+    ensures
+        loss_wait(h, cfg, l, q.push(o), o->Opened_p.kind) matches Some((m, _)) && m == x.largest,
+{
+    let p = o->Opened_p;
+    let a = q.push(o);
+    assert(a.drop_last() =~= q);
+    assert(has_news(h, cfg, l, a, p.kind));
+    lemma_waited_stays(h, cfg, l, q, o, 1, 2);
+    let fs = frs(p.kind, p.pn, 0, arbitrary(), p.frames.take(1));
+    assert(fs.len() == 1 && fs.last().f == SpecFrame::Ack(x) && fs.last().k == p.kind);
+    assert(top_named(fs.drop_last(), p.kind) is None);
+    assert(waited(h, cfg, l, q, o, 1) == Some(x.largest));
+}
+
+/// The breach: an ACK frame that is news names a number above packet `i`, which is in flight, and whatever comes after it is no news. The loss
+/// timer is set, and a probe timeout is refused.
+pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, y: SpecAck, i: int, k: PacketKind)
+    requires
+        o is Opened && 0 <= n < o->Opened_p.frames.len(),
+        o->Opened_p.frames[n] == SpecFrame::Ack(y) && news(h, cfg, l, q, o, n),
+        forall|m: int| n < m < o->Opened_p.frames.len() ==> !#[trigger] news(h, cfg, l, q, o, m),
+        0 <= i < pkts(h, q.push(o)).len(),
+        pkts(h, q.push(o))[i].counts && outstanding(h, cfg, l, q.push(o), pkts(h, q.push(o))[i]),
+        pkts(h, q.push(o))[i].k == o->Opened_p.kind && pkts(h, q.push(o))[i].pn < y.largest,
+    ensures
+        !act_ok(h, cfg, l, q.push(o), Act::Pto { k }),
+{
+    let (p, a) = (o->Opened_p, q.push(o));
+    assert(a.drop_last() =~= q);
+    assert(has_news(h, cfg, l, a, p.kind));
+    let fs = frs(p.kind, p.pn, 0, arbitrary(), p.frames.take(n + 1));
+    assert(fs.len() == n + 1 && fs.last().f == SpecFrame::Ack(y) && fs.last().k == p.kind);
+    assert(waited(h, cfg, l, q, o, n + 1) matches Some(m) && m >= y.largest);
+    lemma_waited_stays(h, cfg, l, q, o, n + 1, p.frames.len() as int);
+    let w = loss_wait(h, cfg, l, a, p.kind)->0;
+    let t = pkts(h, a)[i].time + w.1;
+    assert(lost_at(h, cfg, l, a, t));
+    crate::critic::timers::lemma_pto_beside_loss_rejects(h, cfg, l, a, k, t);
 }
 
 } // verus!

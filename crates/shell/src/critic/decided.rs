@@ -235,7 +235,6 @@ pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         0 <= m < ls[j].acts.len(),
         one_address(h, ls[j], x),
         ls[j].acts[m] == (Act::Pto { k }),
-        singles(ls[j].acts.take(m)),
         time_of(h, ls[j].acts.take(m)) < 0x4000_0000_0000_0000,
         pto_at(h, cfg, ls[j], ls[j].acts.take(m), k) matches Some(t) ==> t > time_of(h, ls[j].acts.take(m)),
     ensures

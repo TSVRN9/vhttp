@@ -479,6 +479,24 @@ pub open spec fn pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.7
+//# When an ACK frame is received, it may newly acknowledge any number of
+//# packets.
+/// The largest acknowledged packet when the last of the first `n` frames of the packet that `o` opened after `q` that is news was taken: each
+/// such ACK frame sets the timer, and one that is none does not, whatever it names (A.7).
+pub open spec fn waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int) -> Option<u64>
+    decreases n,
+{
+    let p = o->Opened_p;
+    if n <= 0 {
+        None
+    } else if news(h, cfg, l, q, o, n - 1) {
+        top_of(top_named(frames_in(h, q), p.kind), top_named(frs(p.kind, p.pn, 0, arbitrary(), p.frames.take(n)), p.kind))
+    } else {
+        waited(h, cfg, l, q, o, n - 1)
+    }
+}
+
 /// The last act of `a` opened a packet with an ACK that is news in space `k`.
 pub open spec fn has_news(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
     a.len() > 0 && (a.last() matches Act::Opened { p, .. } && p.kind == k && exists|n: int| #[trigger] news(h, cfg, l, a.drop_last(), a.last(), n))
@@ -487,7 +505,7 @@ pub open spec fn has_news(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
 //# If packets sent prior to the largest acknowledged packet cannot yet
 //# be declared lost, then a timer SHOULD be set for the remaining time.
-/// The largest acknowledged packet of `k` when an ACK was last news there, which is when the timer is set, and the longest time
+/// The largest acknowledged packet of `k` when an ACK was last news there, which is when the timer is set (`waited`), and the longest time
 /// threshold since: a timer that finds the threshold grown is set again.
 pub open spec fn loss_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> Option<(u64, u64)>
     decreases a.len(),
@@ -495,7 +513,7 @@ pub open spec fn loss_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
     if a.len() == 0 {
         None
     } else if has_news(h, cfg, l, a, k) {
-        match top_named(frames_in(h, a), k) {
+        match waited(h, cfg, l, a.drop_last(), a.last(), a.last()->Opened_p.frames.len() as int) {
             Some(m) => Some((m, loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a.drop_last()))))),
             None => None,
         }

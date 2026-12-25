@@ -1,7 +1,6 @@
 //! No overdue packet goes unnoticed (RFC 9002 §6.1.2, A.8; master clause B7): an ACK that is news sets recovery's loss time by the
 //! largest number acknowledged, so while none is set no packet in flight is below that number. `master::loss_wait` keeps the number,
-//! `ld_last::past` says it of recovery (`waits`). Of acts whose packets hold one ACK frame each: of a packet with more, the model takes
-//! the largest number of all its frames, and the code that of the last frame that was news (row mm-loss-frames).
+//! of a packet with several ACK frames that of the last one that was news (`master::waited`); `ld_last::past` says it of recovery (`waits`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -15,10 +14,10 @@ use quic::api_spec::ld_heard::acks_new;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_last::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::ld_ok;
+use quic::api_spec::ld_run::{ld_ok, lemma_grew_refl};
 use quic::api_spec::ld_run::{LdRun, LdState};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_after::{ack_told, top};
+use quic::api_spec::ld_after::{ack_told, lemma_before, top};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::sp;
 use quic::api::recovery::AckTp;
@@ -36,21 +35,7 @@ pub open spec fn waits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
 
 #[verifier::opaque]
 pub open spec fn waits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState) -> bool {
-    singles(a) ==> forall|k: PacketKind| #[trigger] waits_in(h, cfg, l, a, s, k)
-}
-
-pub proof fn lemma_singles_push(a: Seq<Act>, y: Act)
-    ensures
-        singles(a.push(y)) == (singles(a) && (y matches Act::Opened { p, .. } ==> one_ack(p.frames))),
-{
-    reveal(singles);
-    let b = a.push(y);
-    if singles(b) {
-        assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> one_ack(p.frames)) by {
-            assert(b[i] == a[i]);
-        }
-        assert(b[a.len() as int] == y);
-    }
+    forall|k: PacketKind| #[trigger] waits_in(h, cfg, l, a, s, k)
 }
 
 pub proof fn lemma_waits_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: LdState)
@@ -71,12 +56,9 @@ proof fn lemma_waits_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
     reveal(waits);
     let b = a.push(y);
     assert(b.drop_last() =~= a);
-    lemma_singles_push(a, y);
-    if singles(b) {
-        assert forall|k: PacketKind| #[trigger] waits_in(h, cfg, l, b, s, k) by {
-            assert(waits_in(h, cfg, l, a, s, k));
-            assert(!has_news(h, cfg, l, b, k));
-        }
+    assert forall|k: PacketKind| #[trigger] waits_in(h, cfg, l, b, s, k) by {
+        assert(waits_in(h, cfg, l, a, s, k));
+        assert(!has_news(h, cfg, l, b, k));
     }
 }
 
@@ -128,14 +110,12 @@ pub proof fn lemma_waits_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         waits(h, cfg, l, a, r.at(j)),
 {
     reveal(waits);
-    if singles(a) {
-        assert forall|k: PacketKind| #[trigger] waits_in(h, cfg, l, a, r.at(j), k) by {
-            assert(waits_in(h, cfg, l, a, r.at(i), k));
-            lemma_gone_range(r, i, j, k);
-            if let Some((m, _)) = loss_wait(h, cfg, l, a, k) {
-                if !given_up(r.at(j), k) {
-                    lemma_past_on(r, i, j, k, m);
-                }
+    assert forall|k: PacketKind| #[trigger] waits_in(h, cfg, l, a, r.at(j), k) by {
+        assert(waits_in(h, cfg, l, a, r.at(i), k));
+        lemma_gone_range(r, i, j, k);
+        if let Some((m, _)) = loss_wait(h, cfg, l, a, k) {
+            if !given_up(r.at(j), k) {
+                lemma_past_on(r, i, j, k, m);
             }
         }
     }
@@ -145,12 +125,11 @@ pub proof fn lemma_waits_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
 // A packet, frame by frame
 // =====================================================================================================================
 
-/// One of the first `n` frames of the packet that `o` opened was news, and it has one ACK frame: so `s` has no more in flight below
-/// the largest number acknowledged, or a loss time set.
+/// The first `n` frames of the packet that `o` opened are taken: `s` has no more in flight below the largest number acknowledged when the last
+/// of them that was news was, or a loss time set.
 #[verifier::opaque]
 pub open spec fn lately(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, s: LdState) -> bool {
-    one_ack(o->Opened_p.frames) && (exists|m: int| m < n && #[trigger] news(h, cfg, l, q, o, m)) ==> (top_after(h, q, o, n) matches Some(t)
-        && past(s, o->Opened_p.kind, t))
+    !given_up(s, o->Opened_p.kind) ==> (waited(h, cfg, l, q, o, n) matches Some(t) ==> past(s, o->Opened_p.kind, t))
 }
 
 pub proof fn lemma_lately_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, s: LdState)
@@ -166,24 +145,22 @@ pub proof fn lemma_lately_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act
         lately(h, cfg, l, q, o, n, s),
         0 <= n < o->Opened_p.frames.len(),
         !(o->Opened_p.frames[n] is Ack),
-        top_after(h, q, o, n + 1) == top_after(h, q, o, n),
     ensures
         lately(h, cfg, l, q, o, n + 1, s),
 {
     reveal(lately);
     assert(!news(h, cfg, l, q, o, n));
-    if exists|m: int| m < n + 1 && #[trigger] news(h, cfg, l, q, o, m) {
-        let m = choose|m: int| m < n + 1 && #[trigger] news(h, cfg, l, q, o, m);
-        assert(m < n && news(h, cfg, l, q, o, m));
-    }
 }
 
-/// An ACK frame `x`, frame `n`, from `a` to `b`: it is the packet's one.
-pub proof fn lemma_lately_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, a: LdRun, b: LdRun, x: SpecAck, t: u64, tp: AckTp, w: PathId)
+/// An ACK frame `x`, frame `n`, from `a` to `b`, after `m`, where the frames before it left recovery: news sets the loss time anew, and one that
+/// is none leaves what the last one set.
+pub proof fn lemma_lately_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, m: LdRun, a: LdRun, b: LdRun, x: SpecAck, t: u64, tp: AckTp, w: PathId)
     requires
         0 <= n < o->Opened_p.frames.len(),
         o->Opened_p.frames[n] == SpecFrame::Ack(x),
         ld_ok(a) && ld_ok(b),
+        b.grew(m),
+        lately(h, cfg, l, q, o, n, m.now_state()),
         ack_told(a.now_state(), b.now_state(), o->Opened_p.kind, x, t, tp, w),
         news(h, cfg, l, q, o, n) ==> acks_new(a.now_state(), o->Opened_p.kind, x),
         top_after(h, q, o, n + 1) == Some(top(a.now_state().la[sp(o->Opened_p.kind)], x.largest)),
@@ -191,12 +168,19 @@ pub proof fn lemma_lately_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
         lately(h, cfg, l, q, o, n + 1, b.now_state()),
 {
     reveal(lately);
-    let fs = o->Opened_p.frames;
-    if one_ack(fs) && exists|m: int| m < n + 1 && #[trigger] news(h, cfg, l, q, o, m) {
-        let m = choose|m: int| m < n + 1 && #[trigger] news(h, cfg, l, q, o, m);
-        assert(fs[m] is Ack);
-        assert(m == n);
-        lemma_past_ran(a, b, o->Opened_p.kind, x, t, tp, w);
+    let k = o->Opened_p.kind;
+    if news(h, cfg, l, q, o, n) {
+        lemma_past_ran(a, b, k, x, t, tp, w);
+    } else {
+        let (i, j) = (m.steps.len() as int, b.steps.len() as int);
+        lemma_grew_refl(m);
+        lemma_before(m, m, b);
+        lemma_gone_range(b, i, j, k);
+        if !given_up(b.now_state(), k) {
+            if let Some(u) = waited(h, cfg, l, q, o, n) {
+                lemma_past_on(b, i, j, k, u);
+            }
+        }
     }
 }
 
@@ -208,24 +192,17 @@ pub proof fn lemma_waits_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         ld_ok(r),
         0 <= i <= v <= r.steps.len(),
         lately(h, cfg, l, a, y, y->Opened_p.frames.len() as int, r.at(v)),
-        top_named(frames_in(h, a.push(y)), y->Opened_p.kind) == top_after(h, a, y, y->Opened_p.frames.len() as int),
     ensures
         waits(h, cfg, l, a.push(y), r.at(v)),
 {
     lemma_waits_on(h, cfg, l, a, r, i, v);
     let b = a.push(y);
-    let p = y->Opened_p;
     assert(b.drop_last() =~= a);
-    lemma_singles_push(a, y);
     reveal(waits);
-    if singles(b) {
-        assert forall|k: PacketKind| #[trigger] waits_in(h, cfg, l, b, r.at(v), k) by {
-            assert(waits_in(h, cfg, l, a, r.at(v), k));
-            if has_news(h, cfg, l, b, k) {
-                reveal(lately);
-                let n = choose|n: int| #[trigger] news(h, cfg, l, a, y, n);
-                assert(n < p.frames.len());
-            }
+    assert forall|k: PacketKind| #[trigger] waits_in(h, cfg, l, b, r.at(v), k) by {
+        assert(waits_in(h, cfg, l, a, r.at(v), k));
+        if has_news(h, cfg, l, b, k) {
+            reveal(lately);
         }
     }
 }
