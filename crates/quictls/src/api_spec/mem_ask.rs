@@ -1,4 +1,4 @@
-//! What one call of `QuicServerApi` may ask of the allocator, in bytes (row mem-turn-peak; docs/areas/cl-mem0.md). The clauses
+//! What one call of `QuicServerApi` may ask of the allocator, in bytes (row mem-turn-peak). The clauses
 //! and `sized()` are those of `h3::api_spec::mem_ask`.
 use vstd::prelude::*;
 
