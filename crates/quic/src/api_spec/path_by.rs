@@ -49,12 +49,12 @@ pub open spec fn paths_by(a: Paths, b: Paths, hs: PathId, src: ISet<SpecPlain>) 
 }
 
 /// From `a` to `b`, by a datagram on `path`: the connection holds `path` if it did and if a packet was processed (`t`). It is new only if
-/// one was, or if a packet from there closed the open connection (`shut`), and is then held. So the packets processed came on paths held, no
-/// path is taken and given up unseen, and a datagram that did neither takes none (RFC 9000 §9).
-pub open spec fn path_held(a: Paths, b: Paths, path: PathId, t: bool, shut: bool) -> bool {
+/// one was, and is then held. So the packets processed came on paths held, no path is taken and given up unseen, and a datagram of which
+/// none was processed takes none (RFC 9000 §9).
+pub open spec fn path_held(a: Paths, b: Paths, path: PathId, t: bool) -> bool {
     &&& a.has(path) ==> b.has(path)
     &&& t ==> b.has(path)
-    &&& b.ever(path) ==> a.ever(path) || b.has(path) && (t || shut)
+    &&& b.ever(path) ==> a.ever(path) || t
 }
 
 pub proof fn lemma_held_step(a: Paths, b: Paths, path: PathId, w: PathWhy, now: u64, rand: Seq<u8>)
@@ -62,7 +62,7 @@ pub proof fn lemma_held_step(a: Paths, b: Paths, path: PathId, w: PathWhy, now: 
         paths_step(a, b, w, now, rand),
         a.has(path) ==> b.has(path),
     ensures
-        path_held(a, b, path, false, false),
+        path_held(a, b, path, false),
 {
     reveal(paths_step);
 }

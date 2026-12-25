@@ -61,8 +61,8 @@ pub mod rans;
 #[cfg(verus_keep_ghost)]
 pub mod went;
 #[cfg(verus_keep_ghost)]
-#[cfg(verus_keep_ghost)]
 pub mod newpath;
+#[cfg(verus_keep_ghost)]
 pub mod stamps;
 pub mod pipe;
 pub mod pump;

@@ -324,7 +324,7 @@ impl Connection {
     }
 
     /// A path not in the table admitted (`ensure_path`) and the datagram counted on it (`count_recv`, §8.1); false at
-    /// `MAX_PATHS`, nothing changed (split from `on_counted_one_b` and `close_on_error` for the rlimit).
+    /// `MAX_PATHS`, nothing changed (split from `on_counted_one_b` for the rlimit).
     #[verifier::spinoff_prover]
     pub(super) fn admit_count(&mut self, path: PathId, n: u64, Ghost(cx): Ghost<RxCx>) -> (ok: bool)
         requires
@@ -389,7 +389,7 @@ impl Connection {
     /// the connection only if `h` passes `gate_packet` and the §12.2 DCID check, as a packet must
     /// to be processed. Otherwise the packet is discarded like any gated-out packet.
     #[verifier::spinoff_prover]
-    pub(super) fn close_on_error(&mut self, path: PathId, len: usize, first: &[u8], known: bool, code: u64, h: &PlainPacket, Ghost(cx): Ghost<RxCx>, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn close_on_error(&mut self, path: PathId, len: usize, first: &[u8], code: u64, h: &PlainPacket, Ghost(cx): Ghost<RxCx>, Tracked(bud): Tracked<&mut Budget>)
         requires
             cx.len == len,
             old(bud).n() >= c_gate(),
@@ -397,7 +397,6 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
-            known == old(self).paths.has(path),
             code <= VARINT_MAX,
             plain_wf(h@),
         ensures
@@ -420,7 +419,7 @@ impl Connection {
             final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, why)) && c == code
                 && why == Seq::<u8>::empty()),
             final(self).phase_spec() is Closing ==> Connection::admits(*old(self), h@),
-            crate::api_spec::path_by::path_held(old(self).paths, final(self).paths, path, false, old(self).phase_spec() is Open && final(self).phase_spec() is Closing),
+            crate::api_spec::path_by::path_held(old(self).paths, final(self).paths, path, false),
             Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             Connection::rx_ended(*old(self), *final(self)),
@@ -440,23 +439,11 @@ impl Connection {
             Connection::lemma_add_nil(*self, cx);
             self.lemma_grew_same(*self);
         }
-        let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
         if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h, count_challenges(h.frames.as_slice()), Tracked(bud))) {
             return;
         }
         proof { Connection::lemma_gate_admits(*self, path, len, h); }
-        if !known {
-            // §9: at `MAX_PATHS` the datagram is dropped uncounted.
-            // §8.1: the whole datagram, as for a packet that admits the path.
-            proof { self.lemma_solo(path); }
-            proof {
-                bud.ask(crate::ask::m_new_path());
-            }
-            if !self.admit_count(path, len as u64, Ghost(cx)) {
-                return;
-            }
-            proof { e_add = seq![RxRecEv::AddPath(path)]; }
-        }
+        // §9: a path is taken up by a packet processed alone. The close goes where the connection is, so none is needed for it.
         let ghost b2 = *self;
         let now = self.now;
         let reason: Vec<u8> = Vec::new();
@@ -465,7 +452,7 @@ impl Connection {
         proof {
             self.lemma_grew_same(b2);
             Connection::lemma_still_struct(b2, *self, path);
-            Connection::lemma_add_still(*old(self), b2, *self, e_add, cx);
+            Connection::lemma_add_still(*old(self), b2, *self, Seq::empty(), cx);
         }
     }
 
@@ -2086,7 +2073,7 @@ impl Connection {
                 }
             }
             let ghost b4 = *self;
-            self.close_on_error(path, datagram_len, first.as_slice(), known, code, &h, Ghost(cx), Tracked(bud));
+            self.close_on_error(path, datagram_len, first.as_slice(), code, &h, Ghost(cx), Tracked(bud));
             proof {
                 Connection::lemma_n9_trans(s1, b4, *self, rand@);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(b4, *self, e, cx);
