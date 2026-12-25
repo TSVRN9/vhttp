@@ -394,6 +394,10 @@ impl Connection {
                     assert(c0.close_built(s[i], spaces@[i]));
                     assert(!(spaces@[i] is OneRtt));
                 }
+                assert forall|i: int| 0 <= i < j implies (#[trigger] s.take(j as int)[i]).kind != v.kind by {
+                    assert(c0.close_built(s[i], spaces@[i]));
+                    assert(spaces@[i] != spaces@[j as int]);
+                }
                 self.lemma_built_push(c, o, s.take(j as int), v);
                 assert(s.take(j as int + 1) =~= s.take(j as int).push(v));
                 assert forall|i: int| j + 1 <= i < s.len() implies self.sent(#[trigger] spaces@[i]).next_pn_spec()

@@ -23,6 +23,7 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& 1 <= d.packets.len() <= 3
     // RFC 9000 §12.2: nothing can follow a short header.
     &&& one_rtt_last(d.packets)
+    &&& one_a_level(d.packets)
     // P7.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> out_packet_wf(
@@ -914,6 +915,12 @@ pub(super) open spec fn phase_frames(open: bool, sf: Seq<SpecFrame>) -> bool {
 /// A 1-RTT packet is the last of the datagram `s`.
 pub open spec fn one_rtt_last(s: Seq<SpecOutPacket>) -> bool {
     forall|i: int| 0 <= i < s.len() - 1 ==> !((#[trigger] s[i]).kind is OneRtt)
+}
+
+/// The datagram `s` has at most one packet of each level.
+#[verifier::opaque]
+pub open spec fn one_a_level(s: Seq<SpecOutPacket>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < s.len() ==> (#[trigger] s[i]).kind != (#[trigger] s[j]).kind
 }
 
 /// No packet of `d` closes the connection.

@@ -16,6 +16,7 @@ use crate::outs::all_fresh;
 #[allow(unused_imports)]
 use crate::rested::*;
 #[allow(unused_imports)]
+use crate::sent_known::*;
 use crate::story::{accounted_by, Story};
 #[allow(unused_imports)]
 use crate::strip::{same_life, same_lives};
@@ -61,7 +62,7 @@ pub open spec fn stays(h: Seq<Ev>, l: Life) -> bool {
 #[verifier::opaque]
 pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
     match f {
-        SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::RetireConnectionId(_) => true,
+        SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::RetireConnectionId(_) | SpecFrame::HandshakeDone => true,
         SpecFrame::Stream { stream_id, offset, data, .. } => {
             &&& !reset_by(s, stream_id) && !all_through(h, a, stream_id)
             &&& stream_id == 3 && offset + data.len() > ctrl_preamble().len() ==> (last_tick(a) matches Some(t) && stopped(h, t))
@@ -80,10 +81,8 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
 #[verifier::opaque]
 pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
-    &&& protect_ok(p)
     &&& pn_len_ok(p.pn, top_named(frames_in(h, a), p.kind), p.pn_len as nat)
     &&& p.kind is OneRtt ==> sealed(a, p.kind, gens[j]) < conf_limit()
-    &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
     &&& forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(
         frames_in(h, a),
         a,
@@ -119,11 +118,6 @@ pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     let now = ev_now(h[at]);
     let d = ev_data(h[at]);
     let counts = exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(now, to, ps[i])).counts;
-    &&& 0 <= at < h.len() && h[at] is Sent && now == time_of(h, a)
-    &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
-    &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
-    &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len()
-        >= MIN_INITIAL_DATAGRAM
     &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
         ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
@@ -233,7 +227,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l) && params_told(h, cfg, l)
     &&& room_kept(h, l) && amp_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l))
-    &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l)
+    &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l)
 }
 
 // =====================================================================================================================
@@ -254,6 +248,7 @@ spec fn frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>,
     &&& frame_caused(a, frames_in(h, a), k, f)
     &&& frame_within(tls(h, cfg, l, a).1, frames_in(h, a), s, Fr { k, pn, now: 0, peer: arbitrary(), f })
     &&& f matches SpecFrame::ConnectionClose { frame_type, reason, .. } ==> frame_type == 0 && reason.len() == 0
+    &&& frame_known(h, cfg, l, a, k, f)
 }
 
 /// A STREAM, CRYPTO, ACK, RETIRE_CONNECTION_ID or CONNECTION_CLOSE frame, and any other.
@@ -330,6 +325,8 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
     &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
     &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
+    &&& protect_ok(p)
+    &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_had(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), p.kind, p.pn, #[trigger] p.frames[i])
 }
 
@@ -337,7 +334,7 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
 #[verifier::spinoff_prover]
 proof fn lemma_frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, i: int)
     requires
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         0 <= j < l.acts[n]->Sent_ps.len(),
@@ -359,14 +356,17 @@ proof fn lemma_frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, i
     assert(frame_caused(a, frames_in(h, a), ps[j].kind, ps[j].frames[i]));
     assert(frame_within(tls(h, cfg, l, a).1, frames_in(h, a), sent_before(h, a, ev_now(h[at]), ev_peer(h[at]), ps, j, i), fr_at(ps, j, i)));
     assert(dgram_closes(h, cfg, l, a, ps));
-    assert(ps[j].frames[i] matches SpecFrame::ConnectionClose { frame_type, .. } ==> frame_type == 0);
+    assert(dgram_known(h, cfg, l, a, at, ps)) by {
+        reveal(dgrams_known);
+    }
+    lemma_known_frame(h, cfg, l, a, at, ps, j, i);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
     requires
         dgrams_sealed(h, cfg, l) && room_kept(h, l) && numbers_rise(h, l) && params_told(h, cfg, l),
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         0 <= j < l.acts[n]->Sent_ps.len(),
@@ -382,6 +382,10 @@ proof fn lemma_packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
     assert(sealed_ok(h, cfg, l, a, at, ps, gens));
     assert(room_for(h, a, at, ps, gens));
     lemma_numbers_arm(h, l, n, j);
+    assert(dgram_known(h, cfg, l, a, at, ps)) by {
+        reveal(dgrams_known);
+    }
+    lemma_known_packet(h, cfg, l, a, at, ps, j);
     assert forall|i: int| 0 <= i < ps[j].frames.len() implies frame_had(
         h,
         cfg,
@@ -534,6 +538,7 @@ spec fn dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps
     &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
     &&& amp_ok(h, l, a, at)
     &&& ending(h, cfg, l, a) ==> only_closes(ps)
+    &&& dgram_known(h, cfg, l, a, at, ps)
 }
 
 #[verifier::spinoff_prover]
@@ -563,7 +568,7 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         dgrams_sealed(h, cfg, l) && amp_kept(h, l) && all_fresh(h, cfg, l),
-        errors_end(h, cfg, l) && close_last(l),
+        errors_end(h, cfg, l) && close_last(l) && dgrams_known(h, cfg, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         ends_else(h, cfg, l, l.acts.take(n)) ==> only_closes(l.acts[n]->Sent_ps),
@@ -574,6 +579,7 @@ proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     let a = l.acts.take(n);
     let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
     assert(sealed_ok(h, cfg, l, a, at, ps, gens));
+    reveal(dgrams_known);
     if ending(h, cfg, l, a) {
         lemma_ending_arm(h, cfg, l, n);
     }
@@ -593,6 +599,7 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     reveal(packet_fine);
     reveal(dgram_had);
     reveal(dgram_left);
+    reveal(dgram_known);
 }
 
 // `act_ok`, by constructor: what each act asks, under the one name of its rule.
@@ -1010,7 +1017,7 @@ proof fn lemma_had_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_had(h, cfg, l),
     ensures
-        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l),
+        replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && causes_kept(h, l) && credit_kept(h, cfg, l) && closes_known(h, cfg, l) && dgrams_known(h, cfg, l),
 {
     reveal(life_had);
 }
@@ -1193,6 +1200,7 @@ proof fn lemma_life_join(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     requires
         accounted_by(h, cfg, y),
+        one_clock(h),
         crate::tp_ids::params_plain(cfg),
         0 <= j < y.whole().len(),
     ensures
@@ -1207,6 +1215,8 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::placed::lemma_whole_fits(h, cfg, y.run, y.units, y.ls, j);
     assert(crypto_given(h, cfg, m));
     lemma_whole_heard(h, cfg, l, m);
+    lemma_dgrams_known(h, cfg, y.run, y.units, y.ls, j);
+    lemma_dgrams_blind(h, cfg, l, m);
     reveal(life_had);
 }
 
@@ -1214,6 +1224,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
 pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
         accounted_by(h, cfg, y),
+        one_clock(h),
         crate::tp_ids::params_plain(cfg),
         forall|j: int, n: int| 0 <= j < y.whole().len() && 0 <= n < y.whole()[j].acts.len() ==> #[trigger] act_left(h, cfg, y.whole()[j], n),
         forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, #[trigger] y.whole()[j]),

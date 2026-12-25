@@ -506,6 +506,7 @@ impl Connection {
         &&& forall|i: int| 0 <= i < s.len() ==> self.packet_timed(#[trigger] s[i])
         &&& lone_early(o.complete, s)
         &&& one_rtt_last(s)
+        &&& one_a_level(s)
         &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s)
         &&& forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec())
@@ -552,6 +553,7 @@ impl Connection {
             self.built_ok(o, Seq::empty()),
     {
         self.lemma_tx_kept(o);
+        assert(one_a_level(Seq::empty())) by { reveal(one_a_level); }
         assert forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(Seq::empty(), k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()) by {
             assert(packets_pns(Seq::empty(), k) =~= Seq::<u64>::empty());
@@ -651,6 +653,7 @@ impl Connection {
             c.built_ok(o, s),
             // §12.2: it can only be the last.
             forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
+            forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).kind != p.kind,
             c.tx_live(p.kind),
             c.tx_keyed(p.kind),
             // Before the handshake completes a 1-RTT packet goes alone.
@@ -694,6 +697,7 @@ impl Connection {
         reveal(parts::wf_parts);
         let k = p.kind;
         let s2 = s.push(p);
+        assert(one_a_level(s2)) by { reveal(one_a_level); }
         assert forall|j: PacketKind| #[trigger] acks_told(o.recv(j), self.recv(j), j, s2) by {
             assert(acks_told(o.recv(j), c.recv(j), j, s));
             assert(acks_told(c.recv(j), self.recv(j), j, seq![p]));
@@ -785,6 +789,11 @@ impl Connection {
             self.built_ok(o, s2),
             has_eliciting_initial(s2) == has_eliciting_initial(s),
     {
+        assert(one_a_level(s2)) by {
+            reveal(one_a_level);
+            assert forall|a: int| 0 <= a < s2.len() implies (#[trigger] s2[a]).kind == s[a].kind by {
+            }
+        }
         assert forall|m: int| 0 <= m < s2.len() implies o.packet_built(#[trigger] s2[m]) by {
             assert(o.packet_built(s[m]));
             assert(s2[m].kind == s[m].kind);

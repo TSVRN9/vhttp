@@ -55,6 +55,7 @@ impl Connection {
             conn_ld_sent(o.view_spec(), f.view_spec(), r is None),
             crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
+        assert(one_a_level(d.packets)) by { reveal(one_a_level); }
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
         reveal(Connection::tx_frame);
@@ -1841,6 +1842,9 @@ impl Connection {
         reveal(Connection::packet_added);
         let s = d0.packets;
         assert(eliciting == elic(v));
+        assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).kind != v.kind by {
+            assert(sp(s[i].kind) < sp(k));
+        }
         self.lemma_built_push(c, o, s, v);
         assert(d.packets.drop_last() =~= s);
         assert(d.packets.last() == v);
