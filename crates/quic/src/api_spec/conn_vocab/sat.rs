@@ -1623,7 +1623,8 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv_zs(w, p);
     lemma_sat_open_inv_zr(w, p);
     lemma_sat_open_inv_c(w, p);
-    lemma_sat_open_inv_d(w, p);
+    lemma_sat_open_inv_zw(w, p);
+    lemma_sat_open_inv_zt(w, p);
     lemma_sat_open_inv_zu(w, p);
     lemma_sat_open_inv_zc(w, p);
     lemma_sat_open_inv_za(w, p);
@@ -1730,6 +1731,17 @@ proof fn lemma_sat_open_inv_sent(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zy, w.tp);
 }
 
+/// `lemma_sat_open_tied` of the view after the handshake alone (for the rlimit of its user).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_zo_tied(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::rfc_conn::conn_tied(w.zo),
+{
+    lemma_sat_open_tied(w, p);
+}
+
 /// After the handshake.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv_done(w: SatOpen, p: SatOpenParts)
@@ -1742,7 +1754,7 @@ proof fn lemma_sat_open_inv_done(w: SatOpen, p: SatOpenParts)
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
+    lemma_sat_zo_tied(w, p);
     lemma_sat_open_inv1(w.zo, w.tp);
 }
 
@@ -1795,14 +1807,13 @@ proof fn lemma_sat_open_inv_c(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zb, w.tp);
 }
 
-/// The write and the reset.
+/// The write.
 #[verifier::spinoff_prover]
-proof fn lemma_sat_open_inv_d(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_open_inv_zw(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zw),
-        conn_inv(w.zt),
 {
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
@@ -1810,6 +1821,21 @@ proof fn lemma_sat_open_inv_d(w: SatOpen, p: SatOpenParts)
     lemma_sat_ev_data(w.tp, p);
     lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zw, w.tp);
+}
+
+/// The reset.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_zt(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zt),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zt, w.tp);
 }
 
