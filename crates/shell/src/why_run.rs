@@ -448,18 +448,6 @@ proof fn lemma_run_carried(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     }
 }
 
-/// A unit that transmits is a `sent_ok` (split for the rlimit).
-#[verifier::spinoff_prover]
-proof fn lemma_unit_sends(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
-    requires
-        unit_ok(old, Unit::Transmit { slot, now }, new),
-    ensures
-        sent_ok(old, slot, now, new),
-{
-    hide(sent_ok);
-    hide(admitted_ok);
-}
-
 /// What a unit that transmits moves of its connection.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_sent(old: SpecServer, u: Unit, new: SpecServer, w: World)
@@ -470,13 +458,7 @@ proof fn lemma_unit_sent(old: SpecServer, u: Unit, new: SpecServer, w: World)
     ensures
         u is Transmit ==> logs_kept(old, new) && closes_told(old, new),
 {
-    hide(world_ok);
-    hide(logs_kept);
-    hide(closes_told);
-    hide(sent_ok);
-    hide(unit_ok);
     if u is Transmit {
-        lemma_unit_sends(old, u->Transmit_slot, u->Transmit_now, new);
         lemma_transmit_led(old, u->Transmit_slot, u->Transmit_now, new, w);
     }
 }
@@ -491,20 +473,6 @@ proof fn lemma_led_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     ensures
         all_led(run[i + 1], led_of(run, units, i + 1).0),
 {
-    hide(server_ok_run);
-    hide(led_of);
-    hide(unit_ok);
-    hide(world_ok);
-    hide(logs_ok);
-    hide(sends_told);
-    hide(slots_said);
-    hide(logs_same);
-    hide(logs_kept);
-    hide(closes_told);
-    hide(led_carried);
-    hide(grows);
-    hide(carried);
-    hide(slots_moved);
     let (old, u, new, w, w2) = (run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0);
     lemma_led_told(h, cfg, run, units, i);
     lemma_led_grown(h, cfg, run, units, i);
@@ -512,18 +480,6 @@ proof fn lemma_led_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     lemma_run_moved(h, cfg, run, units, i);
     lemma_unit_sent(old, u, new, w);
     lemma_run_carried(run, units, i);
-    // Each for itself: asked all at once by the call they are past the rlimit.
-    assert(unit_ok(old, u, new));
-    assert(world_ok(old, w));
-    assert(logs_ok(old, w));
-    assert(sends_told(new, w2));
-    assert(led_carried(w, w2));
-    assert(grows(w.ls, w2.ls));
-    assert(u is Transmit ==> logs_kept(old, new));
-    assert(u is Transmit ==> closes_told(old, new));
-    assert(!(u is Transmit) ==> logs_same(old, new));
-    assert(slots_moved(cert_names(old.cfg), old, new));
-    assert(all_led(old, w));
     lemma_unit_led(cert_names(old.cfg), old, u, new, w, w2);
 }
 
@@ -537,7 +493,6 @@ pub proof fn lemma_led_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         all_led(run[k], led_of(run, units, k).0),
     decreases k,
 {
-    hide(server_ok_run);
     if k > 0 {
         lemma_led_known(h, cfg, run, units, k - 1);
         lemma_led_on(h, cfg, run, units, k - 1);
