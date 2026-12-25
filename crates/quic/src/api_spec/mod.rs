@@ -84,6 +84,8 @@ pub mod ld_floor;
 #[cfg(verus_keep_ghost)]
 pub mod ld_persist;
 #[cfg(verus_keep_ghost)]
+pub mod ld_order;
+#[cfg(verus_keep_ghost)]
 pub mod ld_sane;
 #[cfg(verus_keep_ghost)]
 pub mod ld_frames;

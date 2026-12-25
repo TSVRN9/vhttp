@@ -15,6 +15,7 @@ use crate::glue::*;
 use quic::api::recovery::sp;
 use quic::api_spec::ld_floor::*;
 use quic::api_spec::ld_frames::*;
+use quic::api_spec::ld_order::*;
 use quic::api_spec::ld_persist::ordered;
 use quic::api_spec::ld_path::*;
 use quic::api_spec::ld_gone::given_up;
@@ -128,6 +129,7 @@ pub proof fn lemma_ran_floors(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<Tls
         named_got(o.now_state(), b.take(i as int)),
     ensures
         n.grew(o),
+        unpumped(o, n),
         floors(n),
         named_got(n.now_state(), b),
     decreases b.len(),
@@ -137,6 +139,7 @@ pub proof fn lemma_ran_floors(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<Tls
         assert(b.take(i as int) =~= b);
         lemma_idle_grew(o, n);
         lemma_floors_idle(o, n);
+        lemma_idle_unpumped(o, n);
         reveal(named_got);
     } else {
         let a = b.drop_last();
@@ -158,14 +161,17 @@ pub proof fn lemma_ran_floors(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<Tls
             lemma_ran_floors(cfg, tp, log, o, m, a, i, now);
             lemma_last_at(cfg, tp, log, b.len() - 1, m.now_state());
             lemma_floors_frames(m, n, p.kind, xs, now, t);
+            lemma_frames_unpumped(m, n, xs, now, t);
             assert(was_got(b, p.kind, p.pn));
         } else {
             lemma_idle_grew(m, n);
             lemma_ok_before(m, n);
             lemma_ran_floors(cfg, tp, log, o, m, a, i, now);
             lemma_floors_idle(m, n);
+            lemma_idle_unpumped(m, n);
         }
         lemma_grew_trans(o, m, n);
+        lemma_unpumped_cat(o, m, n);
         reveal(named_got);
         assert forall|k: PacketKind| (#[trigger] n.now_state().la[sp(k)]) is Some implies some_got(b, k) by {
             if !(e is Got && e->Got_p.kind == k) {

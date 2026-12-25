@@ -297,6 +297,25 @@ pub proof fn lemma_floors_on(o: LdRun, n: LdRun)
     reveal(floors);
 }
 
+/// ... and at each step between.
+pub proof fn lemma_floors_cut(o: LdRun, r: LdRun, v: int)
+    requires
+        ld_ok(r),
+        r.grew(o),
+        floors(o),
+        o.steps.len() <= v <= r.steps.len(),
+        forall|n: int| o.steps.len() <= n < v ==> !((#[trigger] r.steps[n]).act is Named) && !(r.steps[n].act is Acked),
+    ensures
+        floored(r, v),
+        r.at(o.steps.len() as int) == o.now_state(),
+        forall|k: PacketKind| (#[trigger] r.at(v).la[sp(k)]) == o.now_state().la[sp(k)],
+{
+    let i = o.steps.len() as int;
+    lemma_floors_in(o, r);
+    lemma_same_at(o, r, i);
+    lemma_floored_range(r, i, v, None);
+}
+
 proof fn lemma_same_at(o: LdRun, n: LdRun, i: int)
     requires
         n.grew(o),

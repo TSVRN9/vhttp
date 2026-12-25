@@ -76,7 +76,7 @@ pub proof fn lemma_sents_in(r: LdRun, i: int, x: int)
 
 /// The packet in flight `y` at step `i` is one sent by then.
 #[verifier::spinoff_prover]
-proof fn lemma_in_sents(r: LdRun, i: int, k: PacketKind, y: int) -> (x: int)
+pub proof fn lemma_in_sents(r: LdRun, i: int, k: PacketKind, y: int) -> (x: int)
     requires
         ld_ok(r),
         0 <= i <= r.steps.len(),
