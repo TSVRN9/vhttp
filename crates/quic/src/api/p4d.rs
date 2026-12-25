@@ -319,8 +319,8 @@ pub trait H3sKpApi: H3ServerApi {
             r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(
                 d@.len() as nat,
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len() as nat),
             ),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len() as nat),
     ;
 
     /// `H3ServerApi::receive` with the key phase: the datagram opened by `rx_of_kp` (1-RTT through

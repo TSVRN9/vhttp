@@ -87,6 +87,11 @@ use tls::flight::Level;
 use tls::hs_exec::EV_CAP;
 use tls::api::TLS_SEND_MAX;
 use quic::h3_server_api::*;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::keys::A_INITIAL;
 
 verus! {
 
@@ -714,6 +719,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 None => accepted_ok(d@, path, now, qs_rand(*r), *tp, None, res.1@),
             },
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
+            sized() ==> final(b).asked() <= old(b).asked() + m_accept(d@.len() as nat),
     {
         hide(crate::keys::rfc_initial_keys);
         proof {
@@ -722,6 +728,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_ledger_accept_refused(d@.len() as nat);
         }
         let (dcid, Ghost(w)) = initial_dcid(d);
+        proof {
+            // the header's connection IDs and token, copied out of `d` (row mem-crypto-table)
+            Budget::ask(b, d@.len());
+        }
         // the header's parse, `c_header(d)`
         if d.len() > 0 {
             tick(Tracked(b), 24);
@@ -780,6 +790,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             } else {
                 0
             },
+            final(b).asked() <= old(b).asked() + A_INITIAL,
     {
         let dcid = dcid?;
         if dcid.len() > MAX_CID_LEN {
@@ -813,6 +824,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             res is None ==> accept_datagram_step(d@, path, now, r.conn@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat) + quic::protect::x_open_datagram(d@.len() as nat),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len() as nat),
     {
         let res = S::accept_kp(d, path, now, &r.conn, tp, keys, Tracked(b));
         proof {
@@ -832,6 +844,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             k.deep_view().len() == 3 && k.deep_view()[1] is None && k.deep_view()[2] is None,
             k.deep_view()[0] == Some(crate::keys::rfc_initial_keys(dcid@)),
             old(b).n() - final(b).n() <= x_initial_keys(MAX_CID_LEN as nat),
+            final(b).asked() <= old(b).asked() + A_INITIAL,
     {
         hide(crate::keys::rfc_initial_keys);
         [Some(initial_keys_b(dcid, Tracked(b))), None, None]
@@ -870,10 +883,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             held_ok_plus(c, n),
             v_loads_ok(c),
             old(b).n() - final(b).n() <= x_fresh(),
+            final(b).asked() <= old(b).asked() + MAX_SERVER_TP_LEN + m_tls_new(MAX_SERVER_TP_LEN as nat),
     {
         proof {
             s.lemma_wf();
             lemma_cost_floor(s.mem_len(), 0, 0);
+            tls::ask::lemma_octets(MAX_SERVER_TP_LEN as nat);
         }
         let lp = s.local_params(Tracked(b));
         // The buffer's slot writes (ruling R8).
@@ -935,6 +950,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qs_events(res.0.view()) <= d@.len(),
             first_step(s.view().conn, keys.deep_view(), failed as nat, res.1@, res.0.view(), now, qs_rand(*r), d@),
             old(b).n() - final(b).n() <= x_fresh() + x_tls_step(d@.len() as nat),
+            sized() ==> final(b).asked() <= old(b).asked() + MAX_SERVER_TP_LEN + m_tls_new(MAX_SERVER_TP_LEN as nat) + 2 * m_feed() + m_h3s_close(0),
     {
         let ghost c = s.view().conn;
         let ghost k = keys.deep_view();
@@ -977,6 +993,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             res.1.cap() <= qs_ev_cap(),
             accepted_ok(d@, path, now, qs_rand(*r), tp, Some(res.0.view()), res.1@),
             old(b).n() - final(b).n() <= x_accept_run(d@.len() as nat),
+            sized() ==> final(b).asked() <= old(b).asked() + MAX_SERVER_TP_LEN + m_tls_new(MAX_SERVER_TP_LEN as nat) + 2 * m_feed() + m_h3s_close(0) + m_h3s_pump() + m_h3s_small(),
     {
         let ghost c = s.view().conn;
         let ghost k = keys.deep_view();

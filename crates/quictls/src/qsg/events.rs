@@ -59,6 +59,9 @@ use crate::keys::x_packet_keys;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_tls::*;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
 
 verus! {
 
@@ -691,6 +694,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             apply_inv(s, final(self).view(), dv, i + 1),
             old(b).n() - final(b).n() <= u_ev() + 0x10_0000 * send_len(dv[i]),
+            sized() ==> final(b).asked() <= old(b).asked() + a_ev() + 4 * send_len(dv[i]),
     {
         let ghost v0 = self.view();
         proof {
@@ -753,6 +757,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             apply_inv(s, final(self).view(), dv, i + 1),
             old(b).n() - final(b).n() <= u_ev(),
+            final(b).asked() <= old(b).asked(),
     {
         let ghost v0 = self.view();
         proof {
@@ -810,6 +815,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !ok ==> apply_stop(s, final(self).view(), dv),
             ok == !allowed_qs_tp_err(s.h3s.conn, tp@),
             old(b).n() - final(b).n() <= u_ev(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_params() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -893,6 +899,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             apply_inv(s, final(self).view(), dv, i + 1),
             old(b).n() - final(b).n() <= u_ev(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_complete(),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -959,6 +966,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !ok ==> apply_stop(s, final(self).view(), dv),
             ok == !(dv[i as int] is PeerParams && allowed_qs_tp_err(s.h3s.conn, dv[i as int]->PeerParams_0)),
             old(b).n() - final(b).n() <= u_ev() + 0x10_0000 * send_len(dv[i as int]),
+            sized() ==> final(b).asked() <= old(b).asked() + a_ev() + 4 * send_len(dv[i as int]),
     {
         proof {
             assert(dv[i as int] == ev@[i as int].deep_view());
@@ -1008,6 +1016,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !ok ==> apply_stop(old(self).view(), final(self).view(), dv),
             ok == params_ok(old(self).view(), dv, dv.len() as int),
             old(b).n() - final(b).n() <= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
+            sized() ==> final(b).asked() <= old(b).asked() + ev@.len() * a_ev() + 4 * tls_send_bytes(dv),
     {
         let ghost s1 = self.view();
         let ghost b0 = b.n();
@@ -1036,6 +1045,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 b0 == old(b).n(),
                 b0 >= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
                 b0 - b.n() <= i * u_ev() + 0x10_0000 * tls_send_bytes(dv.take(i as int)),
+                sized() ==> b.asked() <= old(b).asked() + i * a_ev() + 4 * tls_send_bytes(dv.take(i as int)),
             decreases ev@.len() - i,
         {
             proof {
@@ -1043,6 +1053,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_send_le(dv, i + 1);
                 assert(i * u_ev() + u_ev() == (i + 1) * u_ev()) by (nonlinear_arith);
                 assert((i + 1) * u_ev() <= ev@.len() * u_ev()) by (nonlinear_arith)
+                    requires i + 1 <= ev@.len();
+                assert(i * a_ev() + a_ev() == (i + 1) * a_ev()) by (nonlinear_arith);
+                assert((i + 1) * a_ev() <= ev@.len() * a_ev()) by (nonlinear_arith)
                     requires i + 1 <= ev@.len();
             }
             let ghost cp = self.view().h3s.conn;
@@ -1116,6 +1129,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             stopped(final(self).view().h3s.conn, batch_stop(old(self).view(), tls_events(ev@))),
             ok == (batch_stop(old(self).view(), tls_events(ev@)) is None),
             old(b).n() - final(b).n() <= x_apply(ev@.len(), tls_send_bytes(tls_events(ev@))),
+            sized() ==> final(b).asked() <= old(b).asked() + ev@.len() * a_ev() + 4 * tls_send_bytes(tls_events(ev@)) + m_h3s_close(0),
     {
         let ghost s0 = self.view();
         let ghost dv = tls_events(ev@);

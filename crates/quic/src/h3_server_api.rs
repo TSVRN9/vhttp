@@ -639,8 +639,8 @@ pub trait H3ServerApi: Sized {
                 + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
                 old(self).mem_len(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_datagram(plains_load(plains_view(packets@))),
             ),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_datagram(plains_load(plains_view(packets@))),
     ;
 
     /// Starts h3 once the connection can carry it, feeds it every held stream event, applies its outputs, flushes.
@@ -703,8 +703,8 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()),
                 old(self).mem_len(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_timeout(),
             ),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_timeout(),
     ;
 
     /// The response head to request stream `id` and `resp.body` as the first piece of its body (refused `Busy` while
@@ -732,8 +732,8 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(
                 0,
                 old(self).mem_len(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_respond(fields_size(resp_fields(resp@)) as nat + resp@.body.len()),
             ),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_respond(fields_size(resp_fields(resp@)) as nat + resp@.body.len()),
     ;
 
     /// More of request stream `id`'s response body: the first `h3s_body_taken(data.len())` bytes of `data` (refused
@@ -791,8 +791,8 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(
                 v_crypto_read_len(old(self).view().conn, level, max),
                 old(self).mem_len(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(max as nat),
             ),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(max as nat),
     ;
 
     fn crypto_write(&mut self, level: PacketKind, data: &[u8], Tracked(b): Tracked<&mut Budget>)
@@ -869,8 +869,8 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(
                 old(self).view().conn.v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
-            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_cids(),
             ),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_cids(),
     ;
 
     fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>)

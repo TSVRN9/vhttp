@@ -221,6 +221,12 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
     (KeyPair { rx, tx }, Ghost(wx + wc + ws + wr + wt))
 }
 
+/// What `initial_keys_w` asks of the allocator: two HKDF-Expand-Label to 32 octets, each its HkdfLabel (19), the 32 octets and the
+/// expansion's input (the HkdfLabel and 33). crypto and the ct roots take no `Budget`, so `initial_keys_b` reports the bytes; that
+/// they are these is measured in tests/ask.rs, not proved (row mem-crypto-table). The packet keys and the next secrets are derived
+/// on the stack (`label_1`) and ask for nothing.
+pub const A_INITIAL: usize = 206;
+
 /// `packet_keys` on the budget (AEAD-COST).
 #[ct::secret(secret)]
 pub fn packet_keys_b(secret: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: PacketKeys)
@@ -229,6 +235,7 @@ pub fn packet_keys_b(secret: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (
     ensures
         r@ == rfc_packet_keys(secret@),
         old(bud).n() - final(bud).n() <= x_packet_keys(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let (r, Ghost(w)) = packet_keys_w(secret);
     tick(Tracked(bud), 0x1000);
@@ -245,6 +252,7 @@ pub fn key_pair_b(client: &[u8; 32], server: &[u8; 32], Tracked(bud): Tracked<&m
     ensures
         r@ == (SpecKeyPair { rx: rfc_packet_keys(client@), tx: rfc_packet_keys(server@) }),
         old(bud).n() - final(bud).n() <= 2 * x_packet_keys(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let rx = packet_keys_b(client, Tracked(bud));
     let tx = packet_keys_b(server, Tracked(bud));
@@ -279,6 +287,7 @@ pub fn next_secret(s: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8;
     ensures
         r@ == rfc_next_secret(s@),
         old(bud).n() - final(bud).n() <= x_next_secret(),
+        final(bud).asked() <= old(bud).asked(),
 {
     // four SHA-256 blocks, the pads and the wipes (`c_label_1`)
     tick(Tracked(bud), 1300);
@@ -296,6 +305,7 @@ pub fn next_keys(secret: &[u8; 32], hp: &[u8; 16], Tracked(bud): Tracked<&mut Bu
     ensures
         r@ == rfc_next_keys(secret@, hp@),
         old(bud).n() - final(bud).n() <= x_packet_keys(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let mut k = packet_keys_b(secret, Tracked(bud));
     // the header protection key derived beside them is not used (RFC 9001 §6.1): the kept one overwrites it
@@ -312,8 +322,12 @@ pub fn initial_keys_b(dcid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Ke
     ensures
         r@ == rfc_initial_keys(dcid@),
         old(bud).n() - final(bud).n() <= x_initial_keys(dcid@.len()),
+        final(bud).asked() <= old(bud).asked() + A_INITIAL,
 {
     let (r, Ghost(w)) = initial_keys_w(dcid);
+    proof {
+        Budget::ask(bud, A_INITIAL as nat);
+    }
     // dcid is at most MAX_CID_LEN (20) octets
     tick(Tracked(bud), 3 * (dcid.len() as u64) + 0x4000);
     assert(w <= 3 * dcid@.len() + 0x4000);

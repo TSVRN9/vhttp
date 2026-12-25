@@ -53,6 +53,9 @@ use quic::lifecycle::Phase;
 #[cfg(verus_keep_ghost)]
 use quic::{cid::LOCAL_CID_LEN, header::{rfc_header, SpecHeader}};
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
 
 verus! {
 
@@ -850,6 +853,7 @@ pub(super) fn derive_next(client: &[u8; 32], server: &[u8; 32], cur: &KeyPair, T
         r.1@ == keys_of_sec((r.0.0@, r.0.1@), cur@),
         hp_same(cur@, r.1@),
         old(b).n() - final(b).n() <= x_kp_keys(),
+        final(b).asked() <= old(b).asked(),
 {
     proof {
         reveal(sec_next);
@@ -872,6 +876,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             self.view().kp matches Some(k) ==> nn@ == qs_nn(self.view()) && hp_same(k.next, nn@),
             old(b).n() - final(b).n() <= x_kp_keys(),
+            final(b).asked() <= old(b).asked(),
     {
         match (&self.sec, &self.keys[2]) {
             (Some((c, s)), Some(k)) => {
@@ -936,6 +941,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ..old(self).view()
             }),
             old(b).n() - final(b).n() <= 2 * x_next_secret(),
+            final(b).asked() <= old(b).asked(),
     {
         let flipped = match (&self.kp, p0) {
             (Some(k), Some(p)) => k.phase() != p,
@@ -986,6 +992,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             kp_pre(final(self).view()),
             old(b).n() - final(b).n() <= k_bytes(0) + 3 * k_h3s(),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         proof {
