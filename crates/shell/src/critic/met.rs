@@ -121,7 +121,7 @@ pub open spec fn lost_silently(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m:
     &&& !crate::master::was_over(h, cfg, l, m, at)
     &&& crate::master::progress::takes_from(h, a, from)
     &&& opens_under(h, cfg, l, a, d, off, g, p, false)
-    &&& crate::heard_out::must_try(h, cfg, l, a, at, off, g, p.kind)
+    &&& crate::heard_out::must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
     &&& !act_since(l, a.len(), e as nat, at, p)
     &&& no_plea(h, cfg, l, a, e as nat, at, d, from, off, p)
 }
@@ -244,7 +244,7 @@ pub open spec fn gone_deaf(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int
     &&& no_end(h, cfg, l, a, at) && no_end(h, cfg, l, l.acts.take(e), at + 1)
     &&& crate::master::progress::takes_from(h, a, from)
     &&& opens_under(h, cfg, l, a, d, off, g, p, false)
-    &&& crate::heard_out::must_try(h, cfg, l, a, at, off, g, p.kind)
+    &&& crate::heard_out::must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
     &&& !act_since(l, a.len(), e as nat, at, p)
     &&& no_words(h, cfg, l, a, e as nat, d, from, off, p)
 }

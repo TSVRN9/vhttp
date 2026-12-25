@@ -51,6 +51,8 @@ A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_pro
 Until someone tries the proof nothing shows that our own server breaks a clause. For each duty ask what a lawful server does with:
 - **a packet late or twice there**: its ID is retired, its keys are gone, its connection too; or it is a copy of a client's first.
 - **a packet for another**: a second connection ID in one datagram, a reset token beside a packet that opened.
+- **what no lawful peer sends yet**: a second key update before the first was acknowledged. Look in the RFC for the rule on the sender (a MUST NOT for the client) and make it the duty's premise, in the terms the acts have
+  (`may_update`: a packet with a lower number was opened under the keys before); docs/rca/2026-12-25-update-owed-too-early.md.
 - **nothing it can do**: the amplification limit, no ID to send with, the client's credit. Use the same excuse in every duty (`may_answer`).
 Never ask for what holds but by chance (HMAC without collisions, random IDs that differ across turns): it cannot be proved.
 

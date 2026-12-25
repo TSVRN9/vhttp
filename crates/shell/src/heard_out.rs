@@ -13,6 +13,7 @@ use crate::excused_run::*;
 use crate::gens::*;
 use crate::heard::*;
 use crate::heard_step::*;
+use crate::key_early::opened_rx;
 use crate::lives::*;
 use crate::master::handshake::*;
 use crate::master::opened::*;
@@ -78,20 +79,20 @@ pub open spec fn shown_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// A generation that a server has to try on the packet at `off` of `h[at]`, by the acts `a` before it (RFC 9001 §6.1 to §6.5): the packet has its Key
-/// Phase bit, and it is the last one used, no packet of the next having come; or it is the first update. Which later ones the server tries is open:
-/// docs/carryovers.tsv, e4-gen-tried.
+/// Phase bit, and it is the last one used, no packet of the next having come; or the next one, if a client may have sent the packet `pn` under it
+/// (`master::may_update`). How long the last one is tried once a packet of the next came is open: docs/carryovers.tsv, e4-gen-tried.
 #[verifier::opaque]
-pub open spec fn must_try(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, k: PacketKind) -> bool {
+pub open spec fn must_try(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, k: PacketKind, pn: u64) -> bool {
     k is OneRtt ==> {
         &&& kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, l, a, k, g)->0.rx.hp) == (g % 2 == 1)
-        &&& (g == gen_used(a) && !shown_before(h, cfg, l, a, at, g + 1)) || (gen_used(a) == 0 && g == 1)
+        &&& (g == gen_used(a) && !shown_before(h, cfg, l, a, at, g + 1)) || (g == gen_used(a) + 1 && may_update(a, gen_used(a), pn))
     }
 }
 
 /// Each packet of `h[at]` is answered (`packet_answered`), the acts of the datagram being `m`..`e`.
 pub open spec fn each_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int) -> bool {
     let a = l.acts.take(m);
-    forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] opens_under(h, cfg, l, a, ev_data(h[at]), off, g, p, bad) && must_try(h, cfg, l, a, at, off, g, p.kind)
+    forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] opens_under(h, cfg, l, a, ev_data(h[at]), off, g, p, bad) && must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
         ==> packet_answered(h, cfg, l, a, e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad)
 }
 
@@ -190,29 +191,99 @@ proof fn lemma_phase_there(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecConfig,
     }
 }
 
+/// The packets opened in the generation in use bar the one before it from a packet with a higher number, or there is none before it.
+#[verifier::spinoff_prover]
+proof fn lemma_next_tried(a: Seq<Act>, x: SpecKeyPhase, pn: u64)
+    requires
+        kp_inv(x),
+        opened_rx(a, Some(x)),
+        may_update(a, x.gen, pn),
+    ensures
+        gen_tried(x, x.gen + 1, pn),
+{
+    reveal(kp_history);
+    if x.gen > 0 {
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } && p.kind is OneRtt && gen == x.gen && p.pn <= pn);
+        let z = (a[i]->Opened_p.pn, x.gen);
+        assert(x.rx.contains(z));
+        let j = choose|j: int| 0 <= j < x.rx.len() && x.rx[j] == z;
+        assert(x.rx[j].1 == x.gen);
+    }
+}
+
+/// The number of a 1-RTT packet that opens is the one its header protection gives.
+#[verifier::spinoff_prover]
+proof fn lemma_opens_pn(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, d: Seq<u8>, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        opens_under(h, cfg, z, a, d, off, g, p, bad),
+        p.kind is OneRtt,
+    ensures
+        pn_at(d, off, keys_of(h, cfg, z, a, p.kind, g)->0, largest_opened(a, p.kind)) == p.pn,
+{
+    hide(keys_of);
+    reveal(opens_under);
+    let (ks, lg) = (keys_of(h, cfg, z, a, p.kind, g), largest_opened(a, p.kind));
+    lemma_read_number(
+        d.skip(off as int),
+        Seq::new(3, |i: int| if i == quic::conn::space_idx(p.kind) { ks } else { None }),
+        Seq::new(3, |i: int| lg),
+        p,
+    );
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_read_number(b: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>, p: SpecPlain)
+    requires
+        ks.len() == 3 && lg.len() == 3 && ks[2] is Some,
+        p.kind is OneRtt,
+        match quic::protect::rfc_unprotect(b, ks, lg) {
+            Ok((x, _)) => x == Some(p),
+            Err((_, x)) => x == p,
+        },
+    ensures
+        p.pn == kp_pn(b, 1 + quic::cid::LOCAL_CID_LEN as nat, ks[2]->0.rx.hp, lg[2]),
+{
+    hide(quic::protect::rfc_open);
+    quic::protect::lemma_header_bounds(b);
+    lemma_open_number(b, 1 + quic::cid::LOCAL_CID_LEN as nat, ks[2]->0.rx, lg[2]);
+}
+
+proof fn lemma_open_number(b: Seq<u8>, o: nat, k: quic::aead::SpecKeys, lg: Option<u64>)
+    ensures
+        quic::protect::rfc_open(b, PacketKind::OneRtt, o, k, lg) matches Some((pn, _)) ==> pn == kp_pn(b, o, k.hp, lg),
+{
+}
+
 /// So a generation to be tried is one that the connection tries.
 #[verifier::spinoff_prover]
-proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: SpecQuicServer, at: int, off: nat, g: nat, k: PacketKind)
+proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: SpecQuicServer, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         opens_ready(q),
+        opened_rx(l.acts, q.kp),
         l.odcid == z.odcid && l.tp == z.tp,
         q.kp matches Some(x) ==> gen_used(l.acts) <= x.gen <= gen_used(l.acts) + 1 && (x.gen == gen_used(l.acts) + 1 ==> shown_before(h, cfg, l, l.acts, at, x.gen)),
-        must_try(h, cfg, z, l.acts, at, off, g, k),
+        opens_under(h, cfg, z, l.acts, ev_data(h[at]), off, g, p, bad),
+        must_try(h, cfg, z, l.acts, at, off, g, p.kind, p.pn),
     ensures
-        tries_it_here(h, cfg, q, z, l.acts, ev_data(h[at]), off, g, k),
+        tries_it_here(h, cfg, q, z, l.acts, ev_data(h[at]), off, g, p.kind),
 {
     hide(keys_of);
     hide(kp_bit);
+    hide(kp_pn);
     reveal(must_try);
     reveal(tries_it_here);
     reveal(tries_here);
-    if k is OneRtt {
+    if p.kind is OneRtt {
+        lemma_opens_pn(h, cfg, z, l.acts, ev_data(h[at]), off, g, p, bad);
         if let Some(x) = q.kp {
-            assert(x.gen == 0 ==> x.prev_rx is None) by {
-                lemma_first_phase(q);
+            assert(kp_inv(x)) by {
+                reveal(opens_ready);
+                reveal(rx_ready);
             }
             if x.gen == gen_used(l.acts) + 1 {
                 lemma_shown_life(h, cfg, l, z, l.acts, at, x.gen);
+            } else if g == x.gen + 1 {
+                lemma_next_tried(l.acts, x, p.pn);
             }
         }
     }
@@ -235,18 +306,6 @@ proof fn lemma_shown_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<
     assert(keys_of(h, cfg, l, a, k, g) == keys_of(h, cfg, z, a, k, g));
     assert(Seq::new(3, |i: int| if i == x { keys_of(h, cfg, l, a, k, g) } else { None }) =~= Seq::new(3, |i: int| if i == x { keys_of(h, cfg, z, a, k, g) } else { None }));
     assert(shows_gen(h, cfg, z, a, ev_data(h[i]), g, off, lg));
-}
-
-proof fn lemma_first_phase(q: SpecQuicServer)
-    requires
-        opens_ready(q),
-        q.kp is Some,
-    ensures
-        q.kp->0.gen == 0 ==> q.kp->0.prev_rx is None,
-{
-    reveal(opens_ready);
-    reveal(rx_ready);
-    reveal(kp_history);
 }
 
 // ---- one datagram --------------------------------------------------------------------------------------------------------
@@ -292,6 +351,7 @@ proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: 
         d == ev_data(h[at]) && from == ev_peer(h[at]),
         z.acts.take(l.acts.len() as int) == l.acts,
         opens_ready(q),
+        opened_rx(l.acts, q.kp),
         l.odcid == z.odcid && l.tp == z.tp,
         q.kp matches Some(x) ==> gen_used(l.acts) <= x.gen <= gen_used(l.acts) + 1 && (x.gen == gen_used(l.acts) + 1 ==> shown_before(h, cfg, l, l.acts, at, x.gen)),
     ensures
@@ -299,9 +359,9 @@ proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: 
 {
     reveal(datagram_answered);
     let a = l.acts;
-    assert forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] opens_under(h, cfg, z, a, d, off, g, p, bad) && must_try(h, cfg, z, a, at, off, g, p.kind) implies packet_answered(
+    assert forall|off: nat, g: nat, p: SpecPlain, bad: bool| #[trigger] opens_under(h, cfg, z, a, d, off, g, p, bad) && must_try(h, cfg, z, a, at, off, g, p.kind, p.pn) implies packet_answered(
         h, cfg, z, a, m.acts.len(), at, d, from, off, p, bad) by {
-        lemma_must_tries(h, cfg, l, z, q, at, off, g, p.kind);
+        lemma_must_tries(h, cfg, l, z, q, at, off, g, p, bad);
     }
 }
 
@@ -545,6 +605,10 @@ proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
         reveal(slot_sound);
         reveal(view_known);
         lemma_opens_ready(q);
+    }
+    assert(opened_rx(l.acts, q.kp)) by {
+        reveal(slots_led);
+        reveal(crate::key_early::early_told);
     }
     lemma_each(h, cfg, q, l, m, z, at, d, from);
 }

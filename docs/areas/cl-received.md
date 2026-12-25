@@ -52,7 +52,7 @@ What these do not say:
 - Packets of a 1-RTT kind in the datagram that completes the handshake, and those of a datagram kept until then: they open after the acts `m` that `heard_out` cuts at, so no key of the life opens them there (row e4-second-pass). That they are read late breaks no order `in_order_at` asks for: a 1-RTT packet is the last of its datagram (`second_pass.rs`; row mm-second-pass, closed).
 - `excused_run::came_to` says that what was opened when a packet's turn came lies in front of it, not that what came later lies behind; the offset logged in `Opened` is a witness.
 - `master::passed_over` reads for a handshake packet the address in use, the server the address of its first datagram (`homes`).
-- Open rows: e4-end-wide, e4-gen-tried, e4-echo-by-address, e4-old-phase-low, e4-second-pass, gate-walk-ends.
+- Open rows: e4-end-wide, e4-gen-tried, e4-echo-by-address, e4-second-pass, gate-walk-ends.
 
 ## Left
 
