@@ -6,12 +6,12 @@
 use vstd::prelude::*;
 use vstd::pervasive::unreached;
 use byteq::budget::{tick, Budget};
+use byteq::capvec::Slot;
 
 verus! {
 
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq, Clone))]
 pub struct SmallQ<T> {
-    buf: Vec<Option<T>>,
+    buf: Vec<Slot<T>>,
     head: usize,
     len: usize,
 }
@@ -28,7 +28,7 @@ impl<T> View for SmallQ<T> {
                     self.head + k - self.buf@.len()
                 } else {
                     self.head + k
-                }]->Some_0,
+                }].0->Some_0,
         )
     }
 }
@@ -60,7 +60,7 @@ impl<T> SmallQ<T> {
         &&& self.buf@.len() <= 0x1_0000
         &&& self.head < self.buf@.len()
         &&& self.len <= self.buf@.len()
-        &&& forall|k: int| 0 <= k < self.len ==> (#[trigger] self.buf@[self.slot(k)]) is Some
+        &&& forall|k: int| 0 <= k < self.len ==> (#[trigger] self.buf@[self.slot(k)].0) is Some
     }
 
     /// The slots of the ring are in range and pairwise distinct.
@@ -103,17 +103,8 @@ impl<T> SmallQ<T> {
             r@ == Seq::<T>::empty(),
             r.cap_spec() == cap,
     {
-        let mut buf: Vec<Option<T>> = Vec::with_capacity(cap);
-        let mut i: usize = 0;
-        while i < cap
-            invariant
-                i <= cap,
-                buf@.len() == i,
-            decreases cap - i,
-        {
-            buf.push(None);
-            i += 1;
-        }
+        // Not `with_capacity`, which promises at least `cap` slots: a buffer made at its length has that many.
+        let buf = vec![Slot(None); cap];
         let r = SmallQ { buf, head: 0, len: 0 };
         proof {
             assert(r@ =~= Seq::<T>::empty());
@@ -138,11 +129,11 @@ impl<T> SmallQ<T> {
         } else {
             self.head + i
         };
-        match &self.buf[t] {
+        match &self.buf[t].0 {
             Some(x) => x,
             None => {
                 proof {
-                    assert(self.buf@[self.slot(i as int)] is Some);
+                    assert(self.buf@[self.slot(i as int)].0 is Some);
                 }
                 unreached()
             },
@@ -168,14 +159,14 @@ impl<T> SmallQ<T> {
         } else {
             self.head + i
         };
-        self.buf.set(t, Some(x));
+        self.buf.set(t, Slot(Some(x)));
         proof {
             self.lemma_slots();
             assert(t as int == self.slot(i as int));
-            assert forall|k: int| 0 <= k < self.len implies (#[trigger] self.buf@[self.slot(k)]) is Some by {
+            assert forall|k: int| 0 <= k < self.len implies (#[trigger] self.buf@[self.slot(k)].0) is Some by {
                 if k != i as int {
                     assert(self.slot(k) != t as int);
-                    assert(old(self).buf@[old(self).slot(k)] is Some);
+                    assert(old(self).buf@[old(self).slot(k)].0 is Some);
                 }
             }
             assert(self@ =~= old(self)@.update(i as int, x)) by {
@@ -209,14 +200,14 @@ impl<T> SmallQ<T> {
             self.head + i
         };
         let mut tmp: Option<T> = Some(x);
-        core::mem::swap(&mut self.buf[t], &mut tmp);
+        core::mem::swap(&mut self.buf[t].0, &mut tmp);
         proof {
             self.lemma_slots();
             assert(t as int == self.slot(i as int));
-            assert forall|k: int| 0 <= k < self.len implies (#[trigger] self.buf@[self.slot(k)]) is Some by {
+            assert forall|k: int| 0 <= k < self.len implies (#[trigger] self.buf@[self.slot(k)].0) is Some by {
                 if k != i as int {
                     assert(self.slot(k) != t as int);
-                    assert(old(self).buf@[old(self).slot(k)] is Some);
+                    assert(old(self).buf@[old(self).slot(k)].0 is Some);
                 }
             }
             assert(self@ =~= old(self)@.update(i as int, x)) by {
@@ -231,7 +222,7 @@ impl<T> SmallQ<T> {
             Some(y) => y,
             None => {
                 proof {
-                    assert(old(self).buf@[old(self).slot(i as int)] is Some);
+                    assert(old(self).buf@[old(self).slot(i as int)].0 is Some);
                 }
                 unreached()
             },
@@ -257,15 +248,15 @@ impl<T> SmallQ<T> {
         } else {
             self.head + self.len
         };
-        self.buf.set(t, Some(x));
+        self.buf.set(t, Slot(Some(x)));
         self.len = self.len + 1;
         proof {
             self.lemma_slots();
             assert(t as int == self.slot(old(self).len as int));
-            assert forall|k: int| 0 <= k < self.len implies (#[trigger] self.buf@[self.slot(k)]) is Some by {
+            assert forall|k: int| 0 <= k < self.len implies (#[trigger] self.buf@[self.slot(k)].0) is Some by {
                 if k < old(self).len {
                     assert(self.slot(k) != t as int);
-                    assert(old(self).buf@[old(self).slot(k)] is Some);
+                    assert(old(self).buf@[old(self).slot(k)].0 is Some);
                 }
             }
             assert(self@ =~= old(self)@.push(x));
@@ -289,7 +280,7 @@ impl<T> SmallQ<T> {
         let n = self.buf.len();
         let h = self.head;
         let mut tmp: Option<T> = None;
-        core::mem::swap(&mut self.buf[h], &mut tmp);
+        core::mem::swap(&mut self.buf[h].0, &mut tmp);
         self.head = if h + 1 >= n {
             0
         } else {
@@ -297,7 +288,7 @@ impl<T> SmallQ<T> {
         };
         self.len = self.len - 1;
         proof {
-            assert forall|k: int| 0 <= k < self.len implies (#[trigger] self.buf@[self.slot(k)]) is Some by {
+            assert forall|k: int| 0 <= k < self.len implies (#[trigger] self.buf@[self.slot(k)].0) is Some by {
                 assert(old(self).slot(k + 1) == self.slot(k));
                 assert(self.slot(k) != h as int);
             }
@@ -307,7 +298,7 @@ impl<T> SmallQ<T> {
             Some(x) => x,
             None => {
                 proof {
-                    assert(old(self).buf@[old(self).slot(0)] is Some);
+                    assert(old(self).buf@[old(self).slot(0)].0 is Some);
                 }
                 unreached()
             },
@@ -449,3 +440,27 @@ impl<T> SmallQ<T> {
 }
 
 } // verus!
+
+#[cfg(feature = "test-support")]
+impl<T> SmallQ<T> {
+    fn to_refs(&self) -> Vec<Option<&T>> {
+        (0..self.len).map(|k| self.buf[(self.head + k) % self.buf.len()].0.as_ref()).collect()
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl<T: PartialEq> PartialEq for SmallQ<T> {
+    fn eq(&self, o: &Self) -> bool {
+        self.to_refs() == o.to_refs()
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl<T: Eq> Eq for SmallQ<T> {}
+
+#[cfg(feature = "test-support")]
+impl<T: core::fmt::Debug> core::fmt::Debug for SmallQ<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list().entries(self.to_refs()).finish()
+    }
+}

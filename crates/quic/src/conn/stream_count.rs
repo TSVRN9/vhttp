@@ -1202,6 +1202,7 @@ impl Connection {
     }
 
     /// `streams_tx` from nothing polled is `conn_peer_step` and `conn_credits_sent` over the view.
+    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_conn_tx(o: Connection, c: Connection)
         requires
             c.wf(),
@@ -1217,6 +1218,13 @@ impl Connection {
         let ev = o.events@;
         assert(ev_pushed(ev, ev) =~= Seq::<SpecStreamEvent>::empty());
         assert(event_views(ev) + ev_pushed(ev, ev) =~= event_views(ev));
+        // The view's events, said apart: in the whole crate the solver missed that they are these.
+        let (vo, vc) = (o.view_spec(), c.view_spec());
+        assert(vo.streams.events == ev && vc.streams.events == ev);
+        assert(ev_appended(vo.streams.events, vc.streams.events));
+        assert(ev_pushed(vo.streams.events, vc.streams.events) =~= Seq::<SpecStreamEvent>::empty());
+        assert(vo.streams.streams == o.streams && vc.streams.streams == c.streams);
+        assert(conn_no_revival(vo, vc));
         if let Some(s0) = o.streams {
             let e = Seq::<SpecStreamEvent>::empty();
             if c.streams is None {

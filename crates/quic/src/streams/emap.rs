@@ -1284,6 +1284,10 @@ impl EntryMap {
         self.held = self.held + re;
         proof {
             Self::lemma_insert_view(*old(self), *self, avl::seq(a), avl::seq(b), ev);
+            assert(c_ins() == avl::c_split6() * emap_ht1() + avl::c_join() * emap_ht1()) by (nonlinear_arith)
+                requires
+                    c_ins() == (avl::c_split6() + avl::c_join()) * emap_ht1(),
+            ;
             assert(cj <= avl::c_join() * emap_ht1()) by (nonlinear_arith)
                 requires
                     cj <= avl::c_join() * (vstd::math::abs(avl::ht(a) - avl::ht(b)) + 1),
@@ -2049,6 +2053,10 @@ impl EntryMap {
                     emap_ht1() == map_ht() + 1,
             ;
             assert(max_entries() == 111) by (compute_only);
+            assert(c_rm_root() == avl::c_join2() * emap_ht1() + 3 * (avl::c_pop() * emap_ht1())) by (nonlinear_arith)
+                requires
+                    c_rm_root() == (avl::c_join2() + 3 * avl::c_pop()) * emap_ht1(),
+            ;
         }
         let t2 = avl::join2_b(l, r, Tracked(bud));
         self.t = t2;

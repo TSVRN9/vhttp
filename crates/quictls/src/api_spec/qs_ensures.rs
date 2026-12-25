@@ -555,6 +555,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
     // RFC 9000 §10.2: with a backlog or without, what is left to free of an ended connection does not grow.
     &&& qs_left_kept(old, new)
+    // A handshake once complete stays so.
+    &&& old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_conn_spec().v_live(PacketKind::OneRtt)
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
     // What h3 wrote on its own is the answer the stream's bytes ask for.
@@ -594,6 +596,8 @@ pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServ
     // still end (D13), and a Closed connection holds no stream, store or tree outside its teardown slots.
     &&& new.v_backlog_measure() <= old.v_backlog_measure()
     &&& new.v_conn_spec().v_phase_spec() == old.v_conn_spec().v_phase_spec()
+    // A handshake once complete stays so.
+    &&& old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_conn_spec().v_live(PacketKind::OneRtt)
     &&& new.v_conn_spec().v_phase_spec() is Closed ==> new.v_conn_spec().v_closed_retired()
     // N9 (SCT-R10): no CID issued, none polled.
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())

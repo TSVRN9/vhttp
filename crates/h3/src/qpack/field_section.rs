@@ -1,6 +1,8 @@
 //! QPACK encoded field sections (RFC 9204 §4.5) at dynamic table capacity 0: an RFC-transcribed
 //! decode spec, a request decoder proved equal to it, and a response encoder proved to round-trip
 //! through it.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::huffman::*;
 use super::int::*;
 use super::static_find::*;
@@ -2065,6 +2067,7 @@ pub fn copy_bytes_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>
     requires
         old(bud).n() >= 2 * s@.len() + 1,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r@ == s@,
         old(bud).n() - final(bud).n() == 2 * s@.len() + 1,
 {
@@ -2080,6 +2083,7 @@ fn scan_string_b(n: u8, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Opt
         b@.len() <= usize::MAX / 8,
         old(bud).n() >= c_str() * (b@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         match r {
             Some((h, s, e)) => s <= e <= b@.len() && rfc_string(n, b@) == Some((str_of(h, b@, s, e), e as nat))
                 && old(bud).n() - final(bud).n() <= c_str() * (e + 1),
@@ -2124,6 +2128,7 @@ fn take_str_b(h: Option<Vec<u8>>, b: &[u8], s: usize, e: usize, Tracked(bud): Tr
         s <= e <= b@.len(),
         old(bud).n() >= 2 * (e - s) + 1,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r@ == str_of(h, b@, s, e),
         old(bud).n() - final(bud).n() <= 2 * (e - s) + 1,
 {
@@ -2142,6 +2147,7 @@ fn decode_string_b(n: u8, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: O
         b@.len() <= usize::MAX / 8,
         old(bud).n() >= c_dstr() * (b@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         match r {
             Some((s, c)) => c <= b@.len() && rfc_string(n, b@) == Some((s@, c as nat)) && old(bud).n()
                 - final(bud).n() <= c_dstr() * (c + 1),
@@ -2164,6 +2170,7 @@ fn copy_entry_b(n: &[u8], v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: F
         n@.len() + v@.len() <= 76,
         old(bud).n() >= 2 * (n@.len() + v@.len()) + 2,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r@ == (n@, v@),
         old(bud).n() - final(bud).n() == 2 * (n@.len() + v@.len()) + 2,
 {
@@ -2178,6 +2185,7 @@ fn decode_field_line_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Opti
         b@.len() <= usize::MAX / 8,
         old(bud).n() >= c_line_req() * (b@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         match r {
             Some((f, c)) => rfc_field_line(b@) == Some((f@, c as nat)) && old(bud).n() - final(bud).n() <= c_line()
                 * (c + 1) + 2 * line_bytes(f@),
@@ -2255,6 +2263,7 @@ pub fn decode_field_section_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
         b@.len() <= usize::MAX / 8,
         old(bud).n() >= c_sec() * (b@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         match r {
             Ok(v) => rfc_decode_field_section(b@) == Ok::<_, u64>(fields_view(v@)),
             Err(e) => rfc_decode_field_section(b@) == Err::<Seq<(Seq<u8>, Seq<u8>)>, u64>(e),
@@ -2312,6 +2321,7 @@ fn decode_lines_b(lines: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Optio
         lines@.len() <= usize::MAX / 8,
         old(bud).n() >= c_lines() * (lines@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         match r {
             Some(v) => rfc_field_lines(lines@) == Some(fields_view(v@)),
             None => rfc_field_lines(lines@) is None,
@@ -2323,12 +2333,18 @@ fn decode_lines_b(lines: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Optio
         assert(fields_view(Seq::<FieldLine>::empty()) =~= Seq::empty());
     }
     let ghost b0 = bud.n();
+    let ghost ask0 = *bud;
     tick(Tracked(bud), 1 + 2 * lines.len() as u64);
     let mut out: CapVec<FieldLine> = CapVec::new(lines.len());
+    proof {
+        lemma_ask_sizes();
+        Budget::ask_slots(bud, ask0, lines.len() as nat, slot_bytes::<FieldLine>());
+    }
     let mut pos: usize = 0;
     let ghost mut dec: nat = 0;
     while pos < lines.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             pos <= lines@.len(),
             lines@.len() <= usize::MAX / 8,
             lines_inv(lines@, pos as int, fields_view(out@)),
@@ -2384,6 +2400,7 @@ fn indexed_line_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut Budget>) -> (r
         b@[0] & 0x40u8 != 0,
         old(bud).n() >= c_line_req() * (b@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         line_bounded_ok(b@, left, r),
         r matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
@@ -2418,6 +2435,7 @@ fn name_ref_line_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut Budget>) -> (
         b@[0] & 0x40u8 != 0,
         old(bud).n() >= c_line_req() * (b@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         line_bounded_ok(b@, left, r),
         r matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
@@ -2465,6 +2483,7 @@ fn literal_line_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut Budget>) -> (r
         b@[0] & 0x20u8 != 0,
         old(bud).n() >= c_line_req() * (b@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         line_bounded_ok(b@, left, r),
         r matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
@@ -2502,6 +2521,7 @@ fn decode_field_line_bounded_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut B
         b@.len() <= usize::MAX / 8,
         old(bud).n() >= c_line_req() * (b@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         line_bounded_ok(b@, left, r),
         r matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
@@ -2560,6 +2580,7 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
         lines@.len() <= usize::MAX / 8,
         old(bud).n() >= c_lines() * (lines@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         match r {
             Ok(v) => rfc_field_lines_bounded(lines@, budget) == Ok::<_, BoundedError>(fields_view(v@)),
             Err(e) => rfc_field_lines_bounded(lines@, budget) == Err::<
@@ -2586,13 +2607,19 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
         (budget / 32) as usize
     };
     let ghost b0 = bud.n();
+    let ghost ask0 = *bud;
     tick(Tracked(bud), 1 + 2 * cap as u64);
     let mut out: CapVec<FieldLine> = CapVec::new(cap);
+    proof {
+        lemma_ask_sizes();
+        Budget::ask_slots(bud, ask0, cap as nat, slot_bytes::<FieldLine>());
+    }
     let mut pos: usize = 0;
     let mut left: u64 = budget;
     let ghost mut dec: nat = 0;
     while pos < lines.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             pos <= lines@.len(),
             lines@.len() <= usize::MAX / 8,
             lines_bounded_inv(lines@, budget, pos as int, left, fields_view(out@)),
@@ -2647,6 +2674,7 @@ fn section_start_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u
     requires
         old(bud).n() >= 23,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         match r {
             Some(c) => c <= b@.len() && rfc_section_start(b@) == Some(c as nat),
             None => rfc_section_start(b@) is None,
@@ -2694,6 +2722,7 @@ pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Track
         b@.len() <= usize::MAX / 8,
         old(bud).n() >= c_sec() * (b@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         match r {
             Ok(v) => rfc_decode_field_section_bounded(b@, budget) == Ok::<_, BoundedError>(fields_view(v@)),
             Err(e) => rfc_decode_field_section_bounded(b@, budget) == Err::<
@@ -2732,6 +2761,7 @@ fn put_string_c(n: u8, flags: u8, s: &[u8], out: &mut CapVec<u8>, Tracked(bud): 
         old(out)@.len() + spec_prefix_int_bytes(n, flags, s@.len() as u64).len() + s@.len() <= old(out).cap(),
         old(bud).n() >= 10 + s@.len(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_prefix_int_bytes(n, flags, s@.len() as u64) + s@,
@@ -2755,6 +2785,7 @@ pub fn put_line_c(name: &[u8], value: &[u8], out: &mut CapVec<u8>, Tracked(bud):
         old(out)@.len() + name@.len() + value@.len() + 32 <= old(out).cap(),
         old(bud).n() >= c_put_line(name@.len(), value@.len()),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@.len() > old(out)@.len(),
@@ -2857,6 +2888,7 @@ pub fn put_section_c(sn: &[u8], sv: &[u8], h: &[FieldLine], out: &mut CapVec<u8>
         old(out).cap() >= 2 + lines_size(seq![(sn@, sv@)] + fields_view(h@)),
         old(bud).n() >= 100 * lines_size(seq![(sn@, sv@)] + fields_view(h@)) + 2,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@.len() <= 2 + lines_size(seq![(sn@, sv@)] + fields_view(h@)),
@@ -2902,6 +2934,7 @@ pub fn put_section_c(sn: &[u8], sv: &[u8], h: &[FieldLine], out: &mut CapVec<u8>
     let mut i: usize = 0;
     while i < h.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             i <= h@.len(),
             out.wf(),
             out.cap() == old(out).cap(),

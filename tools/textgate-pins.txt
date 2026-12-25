@@ -198,6 +198,7 @@ attr crates/h3/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( D
 mod crates/h3/src/lib.rs pub codes ;
 mod crates/h3/src/lib.rs pub api ;
 mod crates/h3/src/lib.rs pub api_spec ;
+mod crates/h3/src/lib.rs pub ask ;
 mod crates/h3/src/lib.rs pub conn ;
 mod crates/h3/src/lib.rs pub frame ;
 mod crates/h3/src/lib.rs pub head ;
@@ -417,6 +418,7 @@ mod crates/quic/src/lib.rs pub amp ;
 mod crates/quic/src/lib.rs pub bits ;
 mod crates/quic/src/lib.rs pub api ;
 mod crates/quic/src/lib.rs pub api_spec ;
+mod crates/quic/src/lib.rs pub ask ;
 mod crates/quic/src/lib.rs pub cid ;
 mod crates/quic/src/lib.rs pub cid_evict ;
 mod crates/quic/src/lib.rs pub codes ;
@@ -548,8 +550,12 @@ debug crates/quic/src/send_stream.rs struct Chunk
 attr crates/quic/src/send_stream.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/sent.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/sent.rs struct SentPacket
-attr crates/quic/src/smallq.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq , Clone ) ) ]
-debug crates/quic/src/smallq.rs struct SmallQ
+attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/smallq.rs for SmallQ
+debug crates/quic/src/smallq.rs for SmallQ
 attr crates/quic/src/stream_id.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/stream_id.rs enum StreamKind
 attr crates/quic/src/stream_id.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
@@ -601,6 +607,7 @@ mod crates/quictls/src/lib.rs pub api ;
 mod crates/quictls/src/lib.rs pub api_spec ;
 mod crates/quictls/src/lib.rs pub chals ;
 mod crates/quictls/src/lib.rs pub cids ;
+mod crates/quictls/src/lib.rs latch ;
 mod crates/quictls/src/lib.rs pub closing ;
 mod crates/quictls/src/lib.rs pub closing_h3 ;
 mod crates/quictls/src/lib.rs pub closing_tls ;
@@ -764,6 +771,7 @@ mod crates/shell/src/lib.rs pub resets ;
 mod crates/shell/src/lib.rs pub said ;
 mod crates/shell/src/lib.rs pub server ;
 mod crates/shell/src/lib.rs pub settled ;
+mod crates/shell/src/lib.rs pub share ;
 mod crates/shell/src/lib.rs pub sockaddr ;
 mod crates/shell/src/lib.rs pub sys ;
 mod crates/shell/src/lib.rs pub turns ;
