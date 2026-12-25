@@ -301,7 +301,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
     lemma_taken_unused(h, cfg, l, a, until);
     reveal(none_unused);
     reveal(rested_ok);
-    assert forall|d: Duty| lifted(cfg, d) implies !#[trigger] owes(h, cfg, l, a, until, d) by {
+    assert forall|d: Duty| lifted(h, cfg, a, d) implies !#[trigger] owes(h, cfg, l, a, until, d) by {
         match d {
             Duty::Settle(i) => {
                 reveal(none_unsettled);
@@ -311,7 +311,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             Duty::Read(id, n) => assert(!owes(h, cfg, l, a, until, Duty::Read(id, n))),
             Duty::Probe(k, n) => lemma_probe_debt(h, cfg, l, a, until, n),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
-            Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) => lemma_owed_debt(h, cfg, l, a, until, d),
+            Duty::Done | Duty::Retire(_) | Duty::Stop(_) | Duty::Data(_) | Duty::StreamData(..) | Duty::Stream(..) => lemma_owed_debt(h, cfg, l, a, until, d),
             _ => {},
         }
     }
@@ -329,12 +329,16 @@ proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData),
+        d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData) || (d matches Duty::Stream(id, o) && o < high(frames_out(h, a), id)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
     reveal(crate::rest_held::none_owed);
     reveal(crate::home_streams::streams_quiet);
+    reveal(crate::home_sent::bytes_quiet);
+    if let Duty::Stream(id, o) = d {
+        assert(may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && hs_complete(h, cfg, l, a) ==> crate::home_sent::byte_kept(h, a, id, o));
+    }
 }
 
 proof fn lemma_settle_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)

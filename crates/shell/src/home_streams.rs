@@ -325,7 +325,7 @@ pub proof fn lemma_fed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// What quic asks of the connection, of the slot.
 #[verifier::spinoff_prover]
-proof fn lemma_clear(cfg: SpecConfig, q: SpecQuicServer) -> (c0: SpecConn)
+pub proof fn lemma_clear(cfg: SpecConfig, q: SpecQuicServer) -> (c0: SpecConn)
     requires
         fed(cfg, q),
         q.h3s.conn.v_phase_spec() is Open,
@@ -437,7 +437,7 @@ proof fn lemma_most_window(fs: Seq<Fr>, id: u64, m: u64, i: int)
 }
 
 /// A frame that a packet not lost says is among those `kept_out`.
-proof fn lemma_kept_at(h: Seq<Ev>, a: Seq<Act>, g: RecFrame) -> (i: int)
+pub proof fn lemma_kept_at(h: Seq<Ev>, a: Seq<Act>, g: RecFrame) -> (i: int)
     requires
         kept_in(h, a, g),
     ensures
@@ -474,7 +474,7 @@ pub open spec fn sent_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 
 /// What a connection that sent all it could says, a packet not lost says.
 #[verifier::spinoff_prover]
-proof fn lemma_told_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
+pub proof fn lemma_told_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
         told(run[k].slots[c].q.h3s.conn, g),

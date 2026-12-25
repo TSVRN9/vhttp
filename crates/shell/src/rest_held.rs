@@ -39,6 +39,7 @@ use crate::flushed::{poll_goes_on, polls_end, spent_at};
 use crate::home_fits::*;
 use crate::home_held::*;
 use crate::home_streams::*;
+use crate::home_sent::*;
 use crate::resting::*;
 
 verus! {
@@ -51,6 +52,7 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
         &&& !owes_done(h, cfg, l, a)
         &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)
         &&& streams_quiet(h, cfg, a)
+        &&& bytes_quiet(h, a)
     }
 }
 
@@ -111,6 +113,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             crate::home_retires::lemma_retires_kept(g, cfg, ls, r2, u2, k, c, x, seq);
         }
         lemma_streams_quiet(g, cfg, ls, r2, u2, k, c, x);
+        lemma_bytes_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
 }
 

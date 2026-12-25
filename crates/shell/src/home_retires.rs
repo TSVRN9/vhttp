@@ -155,6 +155,36 @@ use quic::rfc_cids::*;
 
 verus! {
 
+/// A frame in a packet that recovery holds, or in one acknowledged: a packet not lost says it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_stays_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        slot_done(run[k].slots[c].q),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        quic::h3s_sent::stays(run[k].slots[c].q.h3s.conn.ld, g),
+    ensures
+        kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
+{
+    hide(server_ok_run);
+    let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k]);
+    let j = w.who[c];
+    let (l, a, q) = (ls[j], fs[j], s.slots[c].q);
+    let r = q.h3s.conn.ld;
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+    if carry(r.now_state(), Claim::Is(g)) {
+        lemma_carry_kept(h, cfg, l, a, r, s.slots[c].addrs, x, g);
+    } else {
+        lemma_acked_kept(h, cfg, l, run, units, k, c, x, g);
+    }
+}
+
 /// What counts as sent, or as acknowledged, by the connection's records: a packet not lost says it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_out_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
@@ -172,22 +202,14 @@ pub proof fn lemma_out_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
 {
     hide(server_ok_run);
-    let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k]);
-    let j = w.who[c];
-    let (l, a, q) = (ls[j], fs[j], s.slots[c].q);
-    let (v, r) = (q.h3s.conn, q.h3s.conn.ld);
-    lemma_slot_inv(q);
+    let v = run[k].slots[c].q.h3s.conn;
+    lemma_slot_inv(run[k].slots[c].q);
     lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    assert(carry(r.now_state(), Claim::Is(g)) || acked_once(r, r.steps.len() as int, Claim::Is(g))) by {
+    assert(quic::h3s_sent::stays(v.ld, g)) by {
         reveal(set_held);
-        assert(set_held(r, conn_out(v), conn_got(v)));
+        assert(set_held(v.ld, conn_out(v), conn_got(v)));
     }
-    if carry(r.now_state(), Claim::Is(g)) {
-        lemma_carry_kept(h, cfg, l, a, r, s.slots[c].addrs, x, g);
-    } else {
-        lemma_acked_kept(h, cfg, l, run, units, k, c, x, g);
-    }
+    lemma_stays_kept(h, cfg, ls, run, units, k, c, x, g);
 }
 
 /// The largest Retire Prior To received bounds each.
