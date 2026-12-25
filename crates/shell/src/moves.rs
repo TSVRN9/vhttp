@@ -1021,7 +1021,7 @@ pub open spec fn all_move(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 }
 
 /// The schedule `r` of the server's own account `y` (`story::accounted_by`): `Server` keeps both, of one run.
-pub open spec fn told(r: Run, y: Story) -> Told {
+pub open spec fn told_of(r: Run, y: Story) -> Told {
     Told { r, run: y.run, units: y.units, at: choose|at: Seq<int>| #[trigger] woven_at(r, y.run, y.units, at) }
 }
 
@@ -1034,13 +1034,13 @@ pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
         woven(r, y.run, y.units),
         accounted_by(v.hist, v.cfg, y),
         asides_few(r.ts),
-        lives_asleep(told(r, y), v.hist, v.cfg, y.whole()),
-        done_soon(told(r, y), v.hist, v.cfg, y.whole()),
+        lives_asleep(told_of(r, y), v.hist, v.cfg, y.whole()),
+        done_soon(told_of(r, y), v.hist, v.cfg, y.whole()),
         forall|x: int| 0 <= x < v.hist.len() && #[trigger] v.hist[x] is Clock ==> ev_now(v.hist[x]) < u64::MAX,
     ensures
         all_move(v.hist, v.cfg, y.whole()),
 {
-    let (h, cfg, t, ms) = (v.hist, v.cfg, told(r, y), y.whole());
+    let (h, cfg, t, ms) = (v.hist, v.cfg, told_of(r, y), y.whole());
     lemma_told_ok(r, v, next, y);
     lemma_lives_rest(t, h, cfg, ms);
     lemma_clocks(h);
@@ -1058,9 +1058,9 @@ pub proof fn lemma_told_ok(r: Run, v: SpecServer, next: bool, y: Story)
         accounted_by(v.hist, v.cfg, y),
         asides_few(r.ts),
     ensures
-        told_ok(told(r, y), v.hist, v.cfg, y.ls, y.whole()),
+        told_ok(told_of(r, y), v.hist, v.cfg, y.ls, y.whole()),
 {
-    let (h, t) = (v.hist, told(r, y));
+    let (h, t) = (v.hist, told_of(r, y));
     assert(over_all(r, h)) by {
         theorem_timers(r, v, next);
         lemma_run_in(r, v, next);
