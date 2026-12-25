@@ -44,7 +44,7 @@ pub proof fn lemma_unmeasured_turn_rejects(h: Seq<Ev>, asked: Seq<nat>)
 
 /// One turn that takes in nothing and sends nothing: within its cap it is accepted, one byte more is refused, and so is saying
 /// nothing of it. So the premises above are met.
-pub proof fn lemma_quiet_turn_peak(cfg: SpecConfig, bytes: Seq<u8>)
+pub proof fn lemma_quiet_turn_dearer_rejects(cfg: SpecConfig, bytes: Seq<u8>)
     ensures
         ({
             let h = seq![Ev::Start { cfg }, Ev::Clock { read: 1, now: 1, slept: None }, Ev::Rand { bytes }];

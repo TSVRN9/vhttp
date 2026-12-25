@@ -280,7 +280,7 @@ pub proof fn theorem_peak_shipped(h: Seq<Ev>, r: Res, before: Res, i: int, since
     requires
         peak_ok(h, r.asked),
         mem_bounded(before),
-        0 <= i < clocks(h).len(),
+        0 <= i < r.asked.len(),
         since <= r.asked[i],
     ensures
         before.mem + since <= MEM_TOTAL() + TURN_MEM(),
