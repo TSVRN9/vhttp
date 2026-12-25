@@ -285,17 +285,17 @@ pub proof fn lemma_carry_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         seen_all(h, cfg, l, a, r, m, x),
         !given_up(r.now_state(), PacketKind::OneRtt),
         !rec_has_backlog(r.now_state().v),
-        carry(r.now_state(), g),
+        carry(r.now_state(), Claim::Is(g)),
     ensures
         kept_in(h, a, g),
 {
     let (k, n) = (PacketKind::OneRtt, r.steps.len() as int);
     let f = r.now_state().fl[2];
-    assert(quic::api_spec::ld_held::aloft(r.now_state(), g)) by {
+    assert(quic::api_spec::ld_held::aloft(r.now_state(), Claim::Is(g))) by {
         reveal(waits);
     }
     reveal(quic::api_spec::ld_held::aloft);
-    let y = choose|y: int| 0 <= y < f.len() && (#[trigger] f[y]).frames.contains(g);
+    let y = choose|y: int| 0 <= y < f.len() && bears((#[trigger] f[y]).frames, Claim::Is(g));
     assert(r.at(n) == r.now_state());
     assert(stands(h, a, r, n, m, 0, x)) by {
         reveal(seen_all);
@@ -317,7 +317,7 @@ pub proof fn lemma_acked_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spe
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         seen_all(h, cfg, l, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].addrs, x),
-        acked_once(run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].q.h3s.conn.ld.steps.len() as int, g),
+        acked_once(run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].q.h3s.conn.ld.steps.len() as int, Claim::Is(g)),
     ensures
         kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
 {
@@ -325,7 +325,7 @@ pub proof fn lemma_acked_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spe
     let r = run[k].slots[c].q.h3s.conn.ld;
     let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
     reveal(acked_once);
-    let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_rec(r, t, y) && r.at(t).fl[2][y].frames.contains(g);
+    let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_rec(r, t, y) && bears(r.at(t).fl[2][y].frames, Claim::Is(g));
     assert(stands(h, a, r, r.steps.len() as int, run[k].slots[c].addrs, 0, x) && ld_ok(r)) by {
         reveal(seen_all);
         reveal(stands);
@@ -348,7 +348,7 @@ proof fn lemma_done_begun(q: SpecQuicServer)
     ensures
         ({
             let r = q.h3s.conn.ld;
-            carry(r.now_state(), RecFrame::HandshakeDone) || acked_once(r, r.steps.len() as int, RecFrame::HandshakeDone)
+            carry(r.now_state(), Claim::Is(RecFrame::HandshakeDone)) || acked_once(r, r.steps.len() as int, Claim::Is(RecFrame::HandshakeDone))
         }),
 {
     let v = q.h3s.conn;
@@ -401,7 +401,7 @@ pub proof fn lemma_done_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     lemma_slot_inv(q);
     lemma_seen_all(h, cfg, ls, run, units, k, c, x);
     lemma_done_begun(q);
-    if carry(r.now_state(), g) {
+    if carry(r.now_state(), Claim::Is(g)) {
         lemma_carry_kept(h, cfg, l, a, r, s.slots[c].addrs, x, g);
     } else {
         lemma_acked_kept(h, cfg, l, run, units, k, c, x, g);

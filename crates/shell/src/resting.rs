@@ -308,7 +308,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             Duty::Read(id, n) => assert(!owes(h, cfg, l, a, until, Duty::Read(id, n))),
             Duty::Probe(k, n) => lemma_probe_debt(h, cfg, l, a, until, n),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
-            Duty::Done => lemma_owed_debt(h, cfg, l, a, until, d),
+            Duty::Done | Duty::Retire(_) => lemma_owed_debt(h, cfg, l, a, until, d),
             _ => {},
         }
     }
@@ -326,7 +326,7 @@ proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Done,
+        d is Done || d is Retire,
     ensures
         !owes(h, cfg, l, a, until, d),
 {

@@ -9,6 +9,8 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
 verus! {
@@ -91,6 +93,31 @@ pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     crate::critic::debt::lemma_probe_debt(g, cfg, l, a, until, k);
     reveal(crate::critic::debt::owing);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Probe(k, ptos(a, k)));
+}
+
+/// And one that the client told to retire its ID `seq`, and that sent no RETIRE_CONNECTION_ID for it or lost each packet that had one.
+pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, seq: u64, n: int, m: int)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
+            &&& hs_complete(g, cfg, l, a)
+            &&& 0 <= n < frames_in(g, a).len() && (frames_in(g, a)[n].f matches SpecFrame::NewConnectionId { seq: q, .. } && q == seq)
+            &&& 0 <= m < frames_in(g, a).len() && (frames_in(g, a)[m].f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && seq
+                < retire_prior_to)
+            &&& forall|e: int| 0 <= e < frames_out(g, a).len() && (#[trigger] frames_out(g, a)[e]).f == SpecFrame::RetireConnectionId(seq) ==> missing(
+                g,
+                a,
+                frames_out(g, a)[e].k,
+                frames_out(g, a)[e].pn,
+            )
+        }),
+    ensures
+        !rests(h, cfg, l),
+{
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Retire(seq));
 }
 
 /// And one whose handshake is complete, with room to send, and that sent no HANDSHAKE_DONE or lost each packet that had one.

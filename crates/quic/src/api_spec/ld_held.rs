@@ -657,6 +657,58 @@ pub proof fn lemma_told_pump(o: LdRun, n: LdRun, act: LdAct, done: HsDone)
         }
     }
 }
+/// Each packet in flight of the datagram has its record, of its own frames.
+proof fn lemma_stretch_carries(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64)
+    requires
+        sent_more(sents(o.steps), sents(n.steps), ps, q, t),
+    ensures
+        sents(n.steps).len() == sents(o.steps).len() + flying(ps).len(),
+        forall|x: int| sents(o.steps).len() <= x < sents(n.steps).len() ==> carries(sents(n.steps)[x], #[trigger] flying(ps)[x - sents(o.steps).len()], q, t),
+{
+    let (a, b) = (sents(o.steps), sents(n.steps));
+    assert forall|x: int| a.len() <= x < b.len() implies carries(b[x], #[trigger] flying(ps)[x - a.len()], q, t) by {
+        reveal(sent_more);
+        let y = x - a.len();
+        assert(carries(b[a.len() + y], flying(ps)[y], q, t));
+    }
+    reveal(sent_more);
+}
+
+/// The Initial and Handshake packets it records carry CRYPTO alone.
+#[verifier::spinoff_prover]
+proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64)
+    requires
+        ld_ok(o),
+        ld_dry(o, n),
+        sent_more(sents(o.steps), sents(n.steps), ps, q, t),
+        forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
+    ensures
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> sends_low((#[trigger] n.steps[i]).act),
+{
+    let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
+    let (a, b) = (sents(o.steps), sents(n.steps));
+    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> dry_act((#[trigger] n.steps[i]).act)) by {
+        reveal(ld_dry);
+    }
+    assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
+        reveal(LdRun::grew);
+        assert(n.steps.take(i0) =~= n.steps.subrange(0, i0));
+    }
+    assert(n.steps.take(m) =~= n.steps);
+    lemma_stretch_carries(o, n, ps, q, t);
+    assert forall|i: int| i0 <= i < m implies sends_low((#[trigger] n.steps[i]).act) by {
+        if let LdAct::Sent { k, r, .. } = n.steps[i].act {
+            if !(k is OneRtt) {
+                let x = lemma_sent_at(n, i, i0, m);
+                let p = flying(ps)[x - a.len()];
+                let j = lemma_flying_of_at(ps, x - a.len());
+                assert(frames_sendable(ps[j].frames, ps[j].kind));
+                lemma_low_descs(p.frames, k);
+            }
+        }
+    }
+}
+
 
 /// The packets `ps` sent from `o` to `n`, by no report; HANDSHAKE_DONE counts as sent if one carries it.
 #[verifier::spinoff_prover]
@@ -682,25 +734,12 @@ pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Path
         assert(n.steps.take(i0) =~= n.steps.subrange(0, i0));
     }
     assert(n.steps.take(m) =~= n.steps);
-    // each packet in flight has its record, of its own frames
-    assert forall|x: int| a.len() <= x < b.len() implies carries(b[x], #[trigger] flying(ps)[x - a.len()], q, t) by {
-        reveal(sent_more);
-        let y = x - a.len();
-        assert(carries(b[a.len() + y], flying(ps)[y], q, t));
+    lemma_stretch_low(o, n, ps, q, t);
+    assert(forall|x: int| a.len() <= x < b.len() ==> carries(b[x], #[trigger] flying(ps)[x - a.len()], q, t)) by {
+        lemma_stretch_carries(o, n, ps, q, t);
     }
     assert(b.len() == a.len() + flying(ps).len()) by {
         reveal(sent_more);
-    }
-    assert forall|i: int| i0 <= i < m implies sends_low((#[trigger] n.steps[i]).act) by {
-        if let LdAct::Sent { k, r, .. } = n.steps[i].act {
-            if !(k is OneRtt) {
-                let x = lemma_sent_at(n, i, i0, m);
-                let p = flying(ps)[x - a.len()];
-                let j = lemma_flying_of_at(ps, x - a.len());
-                assert(frames_sendable(ps[j].frames, ps[j].kind));
-                lemma_low_descs(p.frames, k);
-            }
-        }
     }
     lemma_told_on(o, n, done, done);
     if done2 != done {

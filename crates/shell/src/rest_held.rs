@@ -42,11 +42,12 @@ use crate::resting::*;
 
 verus! {
 
-/// While the handshake is complete and a full datagram may go: no HANDSHAKE_DONE is owed.
+/// While the handshake is complete and a full datagram may go: no HANDSHAKE_DONE is owed, and no RETIRE_CONNECTION_ID.
 #[verifier::opaque]
 pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
         &&& !owes_done(h, cfg, l, a)
+        &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)
     }
 }
 
@@ -102,6 +103,9 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
         lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
         lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
+        assert forall|seq: u64| !#[trigger] owes_retire(g, a, seq) by {
+            crate::home_retires::lemma_retires_kept(g, cfg, ls, r2, u2, k, c, x, seq);
+        }
     }
 }
 

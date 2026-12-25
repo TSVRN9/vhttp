@@ -10,9 +10,10 @@ use crate::theorem::*;
 verus! {
 
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
-/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE.
+/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE and
+/// RETIRE_CONNECTION_ID.
 pub open spec fn lifted(d: Duty) -> bool {
-    d is Tls || d is Read || d is Fin || d is Settle || (d matches Duty::Probe(k, _) && k is OneRtt) || d is Done
+    d is Tls || d is Read || d is Fin || d is Settle || (d matches Duty::Probe(k, _) && k is OneRtt) || d is Done || d is Retire
 }
 
 /// `asleep_ok` of the duties `lifted`.
