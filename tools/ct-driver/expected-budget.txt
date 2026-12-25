@@ -831,7 +831,7 @@ none shell::handler::method_known Unresolved
 none shell::handler::method_served Unresolved
 none shell::handler::name_is Unresolved
 none shell::handler::precondition Unresolved
-none shell::handler::reply Unresolved
+none shell::handler::reply Unsupported
 none shell::handler::value_is Unresolved
 none shell::timers::TimerIndex::remove Unresolved
 none shell::timers::TimerIndex::set Unresolved

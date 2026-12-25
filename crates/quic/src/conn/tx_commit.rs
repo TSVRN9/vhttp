@@ -1424,15 +1424,19 @@ impl Connection {
         }
         let t = rs_record_b(&mut self.rs, k, p, now, slot_of(q), pd, Tracked(bud));
         proof {
-            lemma_min_packet(p@);
-            lemma_rec_left_sent(r0.view(), self.rs.view(), k, p@.pn, t, path_slot(q), out_packet_len(p@) as u64,
-                !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
+            assert(rec_left(self.rs.view()) < rec_left(r0.view())) by {
+                lemma_min_packet(p@);
+                lemma_rec_left_sent(r0.view(), self.rs.view(), k, p@.pn, t, path_slot(q), out_packet_len(p@) as u64,
+                    !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
+            }
         }
         self.pend = Ghost(pend_with(self.pend@, k, Multiset::empty()));
         self.idle.on_eliciting_sent(now);
         proof {
             Connection::lemma_commit_ends(c0, *self, k, p@.pn);
-            self.lemma_sent_timers(c0, k, now, p@.pn, t, path_slot(q), out_packet_len(p@) as u64, !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
+            assert(self.tx_timers(c0, now)) by {
+                self.lemma_sent_timers(c0, k, now, p@.pn, t, path_slot(q), out_packet_len(p@) as u64, !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
+            }
         }
     }
 
