@@ -865,7 +865,7 @@ proof fn lemma_blind_retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms:
 
 // B6.
 
-proof fn lemma_blind_to(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+pub proof fn lemma_blind_to(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     ensures
         bytes_to(h, strip(a), to) == bytes_to(h, a, to),
         since_drop(strip(a), to) == strip(since_drop(a, to)),
@@ -920,7 +920,7 @@ pub proof fn lemma_came_strip(a: Seq<Act>)
 
 /// An address validated by `a` is by `b`.
 #[verifier::spinoff_prover]
-proof fn lemma_blind_valid(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
+pub proof fn lemma_blind_valid(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     requires
         strip(a) == strip(b),
         validated(h, a, to),
@@ -997,7 +997,7 @@ proof fn lemma_blind_came(h: Seq<Ev>, l: Life, m: Life, at: int)
     }
 }
 
-proof fn lemma_blind_came_same(h: Seq<Ev>, l: Life, m: Life, at: int)
+pub proof fn lemma_blind_came_same(h: Seq<Ev>, l: Life, m: Life, at: int)
     requires
         same_life(l, m),
         life_timed(h, l),

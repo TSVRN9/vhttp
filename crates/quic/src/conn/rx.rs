@@ -1146,6 +1146,7 @@ impl Connection {
             crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): at most the datagram's path added.
             conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
+            conn_paths_fresh(old(self).view_spec(), final(self).view_spec()),
             conn_chals_drawn(old(self).view_spec(), final(self).view_spec(), rand@),
             // §17.4: the spin bit is kept or drawn.
             conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
@@ -2092,6 +2093,7 @@ impl Connection {
                     lemma_datagram_refused(s1.out_log(), cx.packets, Some(code), 0, code);
                 }
                 Connection::lemma_dgram_frame_keys(s1, b4);
+                Connection::lemma_within_upto(s1, b4, *self, evs, cx, dn);
                 Connection::lemma_dupto_add(s1, b4, *self, evs, e2, cx, dn);
                 evs = evs + e2;
                 Connection::lemma_dgram_frame_trans(s1, b4, *self);
@@ -2132,6 +2134,9 @@ impl Connection {
     proof fn lemma_counted_step(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx, i: int, g: nat, rand: Seq<u8>, r: Option<bool>)
         requires
             0 <= i < cx.packets.len(),
+            cx.path == path,
+            Connection::paths_within(o, b, path),
+            Connection::paths_within(b, c, path),
             Connection::rx_dgram_upto(o, b, e1, cx, i),
             Connection::rx_one_work(b, c, e2, cx, i),
             b.took_n(o, path, len, first, cx.packets, None, i as nat),
@@ -2158,6 +2163,7 @@ impl Connection {
             Connection::streams_rx(b, c, packets_frames(cx.packets)),
         ensures
             Connection::rx_dgram_upto(o, c, e1 + e2, cx, i + 1),
+            Connection::paths_within(o, c, path),
             r is Some ==> c.took_n(o, path, len, first, cx.packets, None, (i + 1) as nat),
             r is None ==> c.took_all(o, path, len, cx.packets, None),
             Connection::n9_from(o, c, rand),
@@ -2172,6 +2178,7 @@ impl Connection {
         Connection::lemma_n9_trans(o, b, c, rand);
         Connection::lemma_dgram_frame_trans(o, b, c);
         Connection::lemma_dgram_frame_keys(b, c);
+        Connection::lemma_within_upto(o, b, c, e1, cx, i);
         Connection::lemma_dupto_step(o, b, c, e1, e2, cx, i);
         Connection::lemma_n_step(o, b, c, path, len, first, cx.packets, i as nat, g, rand, r);
         Connection::lemma_rx_trans(o, b, c, packets_frames(cx.packets));
@@ -2551,6 +2558,8 @@ impl Connection {
     #[verifier::spinoff_prover]
     proof fn lemma_gated_ran(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: PlainPacket, r: Result<(), u64>, e: Seq<RxRecEv>, cx: RxCx, i: int)
         requires
+            cx.packets[i] == p@,
+            Connection::rx_one_work(o, c, e, cx, i),
             o.wf(),
             o.gate_spec(path, len, &p),
             p@.dcid == first,
@@ -4089,6 +4098,7 @@ impl Connection {
                     reveal(Connection::dgram_frame);
                     Connection::lemma_base_struct(*old(self), *self, path);
                     if r is Ok {
+                        old(self).lemma_space_kept(k);
                         Connection::lemma_frame_ack(*old(self), *self, cx, i, j, r is Ok, a@);
                         evs = seq![RxRecEv::Ack(i as nat, j as nat)];
                     } else {

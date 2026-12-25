@@ -281,6 +281,16 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     and a lemma of its own for the flow-control part 9% to 49% (dev, five seeds).
 103. **After you generate a quic spec again, check the crates above it.** `v_dgram_took` read the clock where it had called a view of it, quic stayed green, and `quictls::qsg::logrx` failed on all five seeds for one missing
     `lemma_unfold_v_now_spec`. Run `scripts/dev.sh` on the users of every definition whose text the generator changed, in quictls and shell too.
+86. **"Verus does not recognize this trait bound" on a tuple: take the type as a parameter.** Verus takes `(u64, u64): Clone`, and refuses `T::S: Clone` where `T::S` is that tuple, be it a bound of the
+    trait's associated type or of a fn. Move: `fn new<S: Clone>(c: usize) -> CapVec<T> where T: Elem<S = S>`; callers infer `S` (`byteq::capvec`). A newtype around the tuple works too, but
+    `ctmir` does not read an index into a `Vec` of it, and two fns of quic lost their `cost-rel` line. `cargo check` and a dev run of the generic crate pass either way: check a crate that calls it.
+87. **A quantity that must not rise: carry the comparison, not the sum.** When: a second resource (bytes) goes along with the budget through hundreds of fns. Move: one closed `owed(b, z)` (`asked + z * left`)
+    and one clause `owed(final, z) <= owed(old, z)`; calls and loops chain by transitivity, and only a fn that allocates meets a product (`Budget::ask_slots`). The clause on all of h3's budgeted fns moved
+    no fn over 71% of the cap (dev.sh, seed 0). Pitfall: it proves at once in a fn that forgot its report, so it needs `scripts/ask-sites.sh`.
+88. **A fn whose call costs though nothing is left to prove: its own `requires` out of sight.** When: `assume(false)` before a call shows 0.4% of the cap and right after it 46%, no clause of the
+    callee's `ensures` and no `hide` makes a difference. Move: the call and what follows go to an inner fn with the same `ensures`, whose `requires` are the callee's and one `#[verifier::opaque]`
+    bundle of the outer fn's; each closing lemma gets a wrapper that reveals the bundle. The inner fn then needs no `hide`. `quic::Connection::add_built_b` 69% to 7%, wrappers 45% and 37% (dev, seed 0;
+    103% on seed 3 before).
 - **Several failures in one module under one seed, one of them cheap: it is the module's shared process.** `critic::alert`: seed 4 of the whole crate failed four lemmas after a merge, `lemma_nothing_out` with "assertion failed" at 0.45M and three at
   12M, while seeds 0 to 3 passed. `spinoff_prover` on the four: under 65% of the cap on five seeds (dev). Not measured: whether one of them alone would have done.
 
@@ -357,6 +367,14 @@ above 15% (dev, seed 0).
 `forall`s in the induction's own body. The induction, the step at index `i` with `hide(server_ok_run)`, and the step over `old`, `new` in three lemmas: none above 11% on seeds 2 and 3 (dev). Try the seeds of a new module this way before
 the long run.
 
+**Why many `hide`s make a lemma dearer, not cheaper.** One `hide` in a body turns the crate's fuel axiom into a `forall` over every fuel id with a case for each hidden name. `shell::home_used::lemma_unit_ran` with six
+`hide`s ran out (150%): 135,000 of its 141,000 instantiations were `nondefault_fuel`. With `hide(server_ok_run)` alone, and the relations it hands on made `#[verifier::opaque]`, the four lemmas that ran out are under 34%
+(dev, seed 0). So: one `hide` at most, of a spec that cannot be opaque; for the rest opaque specs and a local `reveal`. To see it, run with `--log smt --log-dir D` (dev.py's list of flags) and
+`z3 smt.qi.profile=true FILE.smt2`, and add up `quantifier_instances` by name; `--profile` lists user quantifiers only, and shows a few hundred here.
+**A nested layer step (`transmit_step`, `qs_tx_kp`, `h3s_step_transmit`): one lemma a layer.** Each unfolds its own relation and hands the inner views on as arguments. `quictls::qsg::went::lemma_went_spent` 150% in one body.
+**A new conjunct in a step relation of quic needs its witness.** `conn_vocab::sat` builds an open connection; `dev.sh` lists it as NOT RECHECKED. Run `scripts/quick.sh quic/api_spec::conn_vocab::sat` at once; for a conjunct of
+`master::recovery_proved` or `accounts_proved`: `shell/critic::{get::whole, alert, hello, goodbye, decided}` and `shell/story`.
+
 **A body whose cost jumps at any edit: split the exec code, do not `hide`.** When: one more linear clause in a callee's ensures (a byte clause) takes a fn from 57% to over 150%, and each set of `hide`s gives another number, most of
 them worse. Move: first take the new clause out of the fn alone; if it still fails, the arithmetic is not the cause. Then move the exec choice into a fn of its own that returns the decision (`Option<Level>`), and each arm's proof
 into one lemma over views, so the fn is a `match` of a call and a lemma. `quictls::qsg::pump::pump_crypto` 57% before the clause, 133.5% with it, 51% to 150% under nine sets of hides, 27% as `pump_next` + `lemma_pump_idle` +
@@ -408,3 +426,8 @@ caller, 0.17M on five seeds; splitting the calls off with `retry_made` still in 
 **After a merge, split the front of an exec fn before its proof (2026-12-25).** Three fns that passed at 6.6 to 7.65M on five seeds, each fell to a third by moving out what the rest never looks at again: `quictls accept` its header's parse
 (`accept_dcid`, 68% to 33%), `shell part_work` its clock and draw (`part_seen`, 81% to 25%), `quic on_arrived_b` its closing lemmas in one (`lemma_arrived_rest`, 73% to 52%). Do not move a key or a pool out of a new fn to get there: each
 return may leave a copy. Cut where the secret stays with one owner. A lone `hide` can go either way: `accept` got cheaper without its, `part_work` went from 83% to 99%. Try it, it takes a minute.
+- **A lemma in a `broadcast group` has users no text names.** proof-callers says "no caller" and dev.sh of the edited modules passes, yet every module with
+  `broadcast use GROUP` may rest on it (`lemma_marked_refl`, used by `mark_limited_b`'s early return: quic failed on all 5 seeds). Before removing one, or
+  taking it out of a group, run `quick.sh CRATE` whole; better, call it by name where it is needed and keep it out of the group.
+- **A cut that shows on seed 0 can raise the dearest seed.** `QuicServerG::accept` without one `hide`: 65.6% to 59.1% in dev.sh, and 7.03M to 7.15M over the seeds. A split (`open_first`) took it off the list. For a fn
+  near 7M judge only by `rlimit-seeds.sh`. When the part split off makes keys, let the caller own the slots and pass `&mut`: a key returned by value is one more copy nobody wipes.

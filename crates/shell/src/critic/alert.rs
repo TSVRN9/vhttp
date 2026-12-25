@@ -1112,7 +1112,7 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
+        recovery_proved(h, cfg, ls),
         forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
         ls.len() == 1,
         forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
@@ -1130,6 +1130,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         l.acts.len() == 3 && takes(l.acts[2], 4),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -1137,7 +1138,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
+        recovery_proved(h, cfg, ls),
 {
     hide(life_ok);
     reveal(life_fine);
@@ -1151,6 +1152,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
         l.acts.len() == 3 && takes(l.acts[2], 4),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         clocks(h).len() == 1,
@@ -1239,6 +1241,11 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
         assert(l.acts == b_acts(p, ch, pool));
         assert(l.acts[0] is Opened && l.acts[1] is Tls);
         crate::critic::shut::lemma_one_datagram(l, 2);
+    }
+    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
+        assert(l.acts == b_acts(p, ch, pool));
+        assert(i == 0 || i == 1 || i == 2);
+        assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent);
     }
     lemma_alert_accounts(h, cfg, l, ls);
 }

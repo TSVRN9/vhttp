@@ -97,6 +97,7 @@ pub proof fn lemma_transmit_composes(
         quic::rfc_conn::ids_logged(new.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec()),
         crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(new.log),
+        crate::api_spec::qs_gone::timer_told(old),
     ensures
         transmit_step(old, now, new, r, out),
 {
@@ -120,6 +121,7 @@ pub proof fn lemma_timeout_composes(
         keys_synced(new),
         h3s_held_ok(new.h3s),
         crate::api_spec::qs_credit::few_told(new),
+        crate::api_spec::qs_gone::timer_told(old),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
     ensures
         timeout_step(old, now, rand, new, ev),

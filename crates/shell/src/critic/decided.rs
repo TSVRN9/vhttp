@@ -100,15 +100,211 @@ pub proof fn lemma_life_decided(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
+/// ... and says what the packets it opened decided.
+pub proof fn lemma_life_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        rulings_kept(h, cfg, l),
+{
+    reveal(rulings_kept);
+    assert forall|i: int| 0 <= i < l.acts.len() implies #[trigger] ruled_right(h, cfg, l, l.acts, i) by {
+        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+        lemma_act_ruled(h, cfg, l, i);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_act_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        0 <= i < l.acts.len(),
+        act_ok(h, cfg, l, l.acts.take(i), l.acts[i]),
+    ensures
+        ruled_right(h, cfg, l, l.acts, i),
+{
+    match l.acts[i] {
+        Act::Counted { .. } => {
+            reveal(to_count);
+        },
+        Act::Pto { .. } => {
+            reveal(pto_due);
+        },
+        Act::Persist { .. } => {
+            reveal(lasts);
+        },
+        _ => {},
+    }
+}
+
+/// ... and lets the window grow only for a packet that found it used: `act_ok` counts no more of a burst.
+pub proof fn lemma_life_used(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        grows_met(h, cfg, l),
+{
+    reveal(grows_met);
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Counted { k, pn, grow } ==> grow ==> is_acked(
+        l.acts.take(i), k, pn) && window_met(h, cfg, l, l.acts.take(i), k, pn)) by {
+        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+        if let Act::Counted { k, pn, grow } = l.acts[i] {
+            if grow {
+                lemma_used_met(h, cfg, l, l.acts.take(i), k, pn);
+            }
+        }
+    }
+}
+
+proof fn lemma_burst_most(h: Seq<Ev>, a: Seq<Act>)
+    ensures
+        burst(h, a, false) <= burst_most(h, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_burst_most(h, a.drop_last());
+    }
+}
+
+proof fn lemma_used_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        window_used(h, cfg, l, a, k, pn),
+    ensures
+        window_met(h, cfg, l, a, k, pn),
+{
+    let x = find_pkt(pkts(h, a), k, pn)->0;
+    let n = choose|n: int| 0 <= n <= a.len() && find_pkt(pkts(h, a.take(n)), k, pn) is Some
+        && (#[trigger] flight_bytes(h, cfg, l, a.take(n), x.to) + quic::datagram::MAX_DATAGRAM > cc(h, a.take(n), x.to).cwnd
+        || burst(h, a.take(n), false) + quic::datagram::MAX_DATAGRAM > quic::api::recovery::BURST);
+    lemma_burst_most(h, a.take(n));
+    assert(window_full(h, cfg, l, a.take(n), x.to));
+}
+
+/// A window that grows for a packet, though at every moment since it left the window and the burst limit had room for a full datagram, is
+/// refused.
+pub proof fn lemma_unused_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Counted { k, pn, grow: true }),
+        forall|n: int| 0 <= n <= m && find_pkt(pkts(h, ls[j].acts.take(n)), k, pn) is Some ==> forall|to: Addr| !#[trigger] window_full(
+            h, cfg, ls[j], ls[j].acts.take(n), to),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    let a = ls[j].acts.take(m);
+    assert(!window_met(h, cfg, ls[j], a, k, pn)) by {
+        assert forall|n: int| 0 <= n <= a.len() implies #[trigger] a.take(n) == ls[j].acts.take(n) by {
+            assert(a.take(n) =~= ls[j].acts.take(n));
+        }
+    }
+    assert(!grows_met(h, cfg, ls[j])) by {
+        reveal(grows_met);
+    }
+}
+
+/// A packet acknowledged that the last packet opened does not acknowledge is refused, whoever named it before.
+pub proof fn lemma_acked_unfated_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Acked { k, pn }),
+        find_pkt(pkts(h, ls[j].acts.take(m)), k, pn) matches Some(y) ==> fated(h, cfg, ls[j], ls[j].acts.take(m), y) != Some(false),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
+    assert(!rulings_kept(h, cfg, ls[j])) by {
+        reveal(rulings_kept);
+    }
+}
+
+/// A probe timeout that is not due is refused.
+pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Pto { k }),
+        singles(ls[j].acts.take(m)),
+        time_of(h, ls[j].acts.take(m)) < 0x4000_0000_0000_0000,
+        pto_at(h, cfg, ls[j], ls[j].acts.take(m), k) matches Some(t) ==> t > time_of(h, ls[j].acts.take(m)),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    reveal(pto_due);
+    assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
+    assert(!rulings_kept(h, cfg, ls[j])) by {
+        reveal(rulings_kept);
+    }
+}
+
+/// A probe timeout that expires while the amplification limit lets nothing go is refused.
+pub proof fn lemma_pto_shut_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Pto { k }),
+        !probe_let(h, cfg, ls[j], ls[j].acts.take(m)),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    assert(!probes_let(h, cfg, ls[j])) by {
+        reveal(probes_let);
+    }
+}
+
+/// Persistent congestion that no two packets show is refused: with each packet lost, or each pair of them, that is too close, or with a packet
+/// acknowledged between.
+pub proof fn lemma_persist_unshown_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, to: Addr, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Persist { to }),
+        forall|i: int, n: int| !#[trigger] persistent_loss(h, cfg, ls[j], ls[j].acts.take(m), to, i, n),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    reveal(lasts);
+    assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
+    assert(!rulings_kept(h, cfg, ls[j])) by {
+        reveal(rulings_kept);
+    }
+}
+
+/// A datagram with more than a close, sent while something that the last packet decided is not done, is refused.
+pub proof fn lemma_sent_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, f: int, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] is Sent,
+        0 <= n < ls[j].acts[m]->Sent_ps.len() && 0 <= f < ls[j].acts[m]->Sent_ps[n].frames.len(),
+        !(ls[j].acts[m]->Sent_ps[n].frames[f] is ConnectionClose),
+        !settled(h, cfg, ls[j], ls[j].acts.take(m)),
+        !ending(h, cfg, ls[j], ls[j].acts.take(m)),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    assert(!quits(ls[j].acts, m));
+    assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
+    assert(!rulings_kept(h, cfg, ls[j])) by {
+        reveal(rulings_kept);
+    }
+}
+
 /// A packet acknowledged or lost after it was one of them already is refused.
-pub proof fn lemma_decided_twice_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, i: int, m: int, k: PacketKind, pn: u64)
+pub proof fn lemma_decided_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int, k: PacketKind, pn: u64)
     requires
         0 <= j < ls.len(),
         0 <= i < m < ls[j].acts.len(),
         ls[j].acts[i] == (Act::Acked { k, pn }) || ls[j].acts[i] == (Act::Lost { k, pn }),
         ls[j].acts[m] == (Act::Acked { k, pn }) || ls[j].acts[m] == (Act::Lost { k, pn }),
     ensures
-        !recovery_proved(h, ls),
+        !recovery_proved(h, cfg, ls),
 {
     let a = ls[j].acts.take(m);
     assert(a[i] == ls[j].acts[i]);
@@ -117,14 +313,14 @@ pub proof fn lemma_decided_twice_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, i: i
 }
 
 /// A packet that the congestion controller took twice is refused.
-pub proof fn lemma_counted_twice_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, i: int, m: int, k: PacketKind, pn: u64, g: bool, g2: bool)
+pub proof fn lemma_counted_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int, k: PacketKind, pn: u64, g: bool, g2: bool)
     requires
         0 <= j < ls.len(),
         0 <= i < m < ls[j].acts.len(),
         ls[j].acts[i] == (Act::Counted { k, pn, grow: g }),
         ls[j].acts[m] == (Act::Counted { k, pn, grow: g2 }),
     ensures
-        !recovery_proved(h, ls),
+        !recovery_proved(h, cfg, ls),
 {
     let a = ls[j].acts.take(m);
     assert(a[i] == ls[j].acts[i]);
@@ -133,14 +329,14 @@ pub proof fn lemma_counted_twice_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, i: i
 }
 
 /// A packet acknowledged that the connection has not sent is refused: before its first datagram, any.
-pub proof fn lemma_acked_unsent_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64)
+pub proof fn lemma_acked_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64)
     requires
         0 <= j < ls.len(),
         0 <= m < ls[j].acts.len(),
         ls[j].acts[m] == (Act::Acked { k, pn }),
         forall|i: int| 0 <= i < m ==> !(#[trigger] ls[j].acts[i] is Sent),
     ensures
-        !recovery_proved(h, ls),
+        !recovery_proved(h, cfg, ls),
 {
     let a = ls[j].acts.take(m);
     assert forall|i: int| 0 <= i < a.len() implies !(#[trigger] a[i] is Sent) by {
@@ -152,14 +348,14 @@ pub proof fn lemma_acked_unsent_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, m: in
 }
 
 /// A packet acknowledged that no ACK frame received names is refused.
-pub proof fn lemma_acked_unnamed_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64)
+pub proof fn lemma_acked_unnamed_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64)
     requires
         0 <= j < ls.len(),
         0 <= m < ls[j].acts.len(),
         ls[j].acts[m] == (Act::Acked { k, pn }),
         !ack_got(h, ls[j].acts.take(m), k, pn),
     ensures
-        !recovery_proved(h, ls),
+        !recovery_proved(h, cfg, ls),
 {
     assert(!decides_new(h, ls[j].acts.take(m), ls[j].acts[m]));
     assert(!decided_once(h, ls[j]));

@@ -87,3 +87,14 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   carries `tally <= count` over any unit by the one relation; only the send opens the counter (`shell::worn`).
 - **When a merge puts new acts after a unit's, keep the unit lemma over the old step and add one lemma for what was appended.** `exact::acts_next` became `said_next(moved_next(..))`: `amps`, `plain`, `attributed` now reveal `moved_next`
   alone, and `lemma_said_amp`, `lemma_said_plain` carry the fact over the appended acts through `h3_told::says`. The induction then needs a step lemma of its own (`amps::lemma_amps_step`; 150% to under 40%, dev, seed 0).
+
+## From cl-recacts
+- **A mark that the code sets late: say when the code must have set it.** `app_limited` is right only after a poll that sent nothing. The clause "the window grew only if it was used" needed a closure of the run (no poll is left off,
+  `shell::flushed::polls_end`) beside the relation of each unit. Split such a run relation into the part of a poll and the whole one.
+- **Two facts, one for the end of a unit and one for its middle.** "Nothing left since the window was full" breaks with the first send of the next poll; "all that is acknowledged left before it" holds until a packet is opened. An ACK
+  comes only after the poll ended, and then the first holds again (`home_full::just_met`, `met`).
+- **One weave lemma for "every new act satisfies q".** `home_full::goes_on(b, g, q)` over a `spec_fn(Act) -> bool` serves several clauses and births alike, with q given of each step's acts and each entry.
+- **"A step of this kind exists since" composes over histories; a fact about the final state does not.** `ld_marks::unmarked`, `renewed`, `marks_last`.
+- **A proved clause is implied by `act_ok`, and named.** Where `act_ok` is too strict, prove the weaker clause that lawful servers keep, show in the critic that `act_ok` implies it and that a bad history is refused, and open a row for
+  the difference (`grows_met` and `mm-burst-used`).
+- **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.

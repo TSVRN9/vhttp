@@ -1,0 +1,204 @@
+//! Persistent congestion over a whole history (RFC 9002 §7.6.2): when the controller declares it (`declares`), two packets that one step
+//! declared lost were ack-eliciting, sent after the first RTT sample and more than the duration apart, and no packet of any space sent
+//! from the one to the other had been acknowledged (`theorem_persistent`).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::ld_fence::*;
+use super::ld_floor::*;
+use super::ld_gone::given_up;
+use super::ld_rtt::declares;
+use super::ld_run::*;
+use super::ld_thm::*;
+use crate::api::recovery::*;
+use crate::api_spec::conn_api::*;
+use crate::datagram::PathId;
+use crate::payload::PacketKind;
+
+verus! {
+
+/// Step `v` declared packet `x` in flight in space `k` lost, or gave it up.
+pub open spec fn loses_at(r: LdRun, v: int, k: PacketKind, x: int) -> bool {
+    detected_at(r, v, k, x) && !(r.steps[v].act is Acked)
+}
+
+/// The batch `b` is of the packets of `k` that step `u` declared lost.
+pub open spec fn batch_of(r: LdRun, b: SpecRecBatch, u: int, k: PacketKind) -> bool {
+    &&& 0 <= u < r.steps.len()
+    &&& sp(k) == b.space
+    &&& b.records.len() <= r.at(u).fl[sp(k)].len()
+    &&& b.records == r.at(u).fl[sp(k)].take(b.records.len() as int)
+    &&& forall|y: int| 0 <= y < b.records.len() ==> #[trigger] loses_at(r, u, k, y)
+}
+
+/// Where a lost batch that waits came from.
+#[verifier::spinoff_prover]
+pub proof fn lemma_batch_lost(r: LdRun, n: int, m: int) -> (z: (int, PacketKind))
+    requires
+        ld_ok(r),
+        0 <= n <= r.steps.len(),
+        0 <= m < r.at(n).v.backlog.len(),
+        r.at(n).v.backlog[m].lost,
+    ensures
+        z.0 < n,
+        batch_of(r, r.at(n).v.backlog[m], z.0, z.1),
+    decreases n,
+{
+    if n == 0 {
+        assert(false);
+        arbitrary()
+    } else {
+        let i = n - 1;
+        let (a, act, b) = (r.at(i), r.steps[i].act, r.at(n));
+        let c = b.v.backlog[m];
+        lemma_at(r, i);
+        lemma_shaped(r, i);
+        lemma_queue_from(a, act, b);
+        if exists|j: int| 0 <= j < a.v.backlog.len() && same_batch(#[trigger] a.v.backlog[j], c) {
+            let j = choose|j: int| 0 <= j < a.v.backlog.len() && same_batch(#[trigger] a.v.backlog[j], c);
+            let z = lemma_batch_lost(r, i, j);
+            z
+        } else {
+            assert(pushed(a, act, c));
+            match act {
+                LdAct::Lost { k, n: w, .. } => {
+                    assert(c.records.len() == w);
+                    (i, k)
+                },
+                LdAct::Evicted { k } => (i, k),
+                _ => arbitrary(),
+            }
+        }
+    }
+}
+
+/// No packet of `k` acknowledged is one that a step lost.
+proof fn lemma_not_both(r: LdRun, n: int, k: PacketKind, u: int, y: int)
+    requires
+        ld_ok(r),
+        0 <= n <= r.steps.len(),
+        0 <= u < n,
+        loses_at(r, u, k, y),
+    ensures
+        !acked(r, n, k).contains(r.at(u).fl[sp(k)][y].pn),
+{
+    let pn = r.at(u).fl[sp(k)][y].pn;
+    if acked(r, n, k).contains(pn) {
+        let (v, x) = choose|v: int, x: int| 0 <= v < n && #[trigger] acks_at(r, v, k, x) && r.at(v).fl[sp(k)][x].pn == pn;
+        if v < u {
+            theorem_detected_once(r, v, u, k, x, y);
+        } else if u < v {
+            theorem_detected_once(r, u, v, k, y, x);
+        }
+    }
+}
+
+/// Two packets of the batch that step `u` lost, `y` and `z` of those in flight in `k`: persistent congestion on path `q`, as judged by step `v`
+/// with the estimate `rt` and the duration `dur`.
+pub open spec fn persists(r: LdRun, v: int, q: PathId, rt: SpecPathRtt, dur: u64, u: int, k: PacketKind, y: int, z: int) -> bool {
+    let (a, b) = (r.at(u).fl[sp(k)][y], r.at(u).fl[sp(k)][z]);
+    &&& 0 <= u < v && y < z
+    &&& loses_at(r, u, k, y) && loses_at(r, u, k, z)
+    &&& a.path == q && a.ack_eliciting && !a.path_datagram
+    &&& b.path == q && b.ack_eliciting && !b.path_datagram
+    &&& rt.first_sample_time matches Some(f) && f < a.time
+    &&& b.time - a.time > dur
+    &&& forall|p: u64| a.pn <= p <= b.pn ==> !#[trigger] acked(r, v, k).contains(p)
+    &&& forall|j: PacketKind, w: int, x: int| 0 <= w < v && #[trigger] acks_at(r, w, j, x) && j != k ==> r.at(w).fl[sp(j)][x].time < a.time
+}
+
+/// Which spaces an ACK frame came in tells which are given up: those before.
+pub open spec fn ordered(s: LdState) -> bool {
+    forall|k: PacketKind, j: PacketKind| sp(k) < sp(j) && (#[trigger] s.la[sp(j)]) is Some ==> #[trigger] given_up(s, k)
+}
+
+/// A batch lost was of a space then in use.
+proof fn lemma_batch_gen(r: LdRun, n: int, m: int)
+    requires
+        ld_ok(r),
+        0 <= n <= r.steps.len(),
+        0 <= m < r.at(n).v.backlog.len(),
+        big(r.at(n).v.backlog[m]),
+    ensures
+        r.at(n).v.backlog[m].gen == 0,
+    decreases n,
+{
+    if n > 0 {
+        let i = n - 1;
+        let (a, act, b) = (r.at(i), r.steps[i].act, r.at(n));
+        let c = b.v.backlog[m];
+        lemma_at(r, i);
+        lemma_shaped(r, i);
+        lemma_queue_from(a, act, b);
+        if exists|j: int| 0 <= j < a.v.backlog.len() && same_batch(#[trigger] a.v.backlog[j], c) {
+            let j = choose|j: int| 0 <= j < a.v.backlog.len() && same_batch(#[trigger] a.v.backlog[j], c);
+            lemma_batch_gen(r, i, j);
+        } else {
+            assert(pushed(a, act, c));
+            assert(act is Lost);
+            assert(a.fl[sp(act->Lost_k)].len() > 0);
+            super::ld_late::lemma_flight_live(r, i, act->Lost_k);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) -> (o: (int, PacketKind, int, int))
+    requires
+        ld_ok(r),
+        0 <= v < r.steps.len(),
+        declares(r.at(v), r.steps[v].act, w, q),
+        floored(r, v),
+        ordered(r.at(v)),
+    ensures
+        persists(r, v, q, w.rtt[q], pc_duration(w.rtt[q], r.steps[v].act->Pump_mad), o.0, o.1, o.2, o.3),
+{
+    let s = r.at(v);
+    let b = s.v.backlog[0];
+    let mad = r.steps[v].act->Pump_mad;
+    let (rt, dur) = (pc_rtt(w.rtt[q], b.floor), pc_duration(w.rtt[q], mad));
+    let c = w.cc[q];
+    let (y, z) = choose|y: int, z: int|
+        0 <= y < z < b.records.len() && pc_eligible(#[trigger] b.records[y], q, c, rt) && pc_eligible(#[trigger] b.records[z], q, c, rt)
+            && b.records[z].time - b.records[y].time > dur && forall|l: int| y < l <= z ==> !(#[trigger] b.records[l]).acked_before;
+    assert(big(b));
+    let (u, k) = lemma_batch_lost(r, v, 0);
+    lemma_batch_gen(r, v, 0);
+    let fl = r.at(u).fl[sp(k)];
+    assert(b.records[y] == fl[y] && b.records[z] == fl[z]);
+    assert(loses_at(r, u, k, y) && loses_at(r, u, k, z));
+    let ac = acked(r, v, k);
+    theorem_fenced(r, v, k);
+    assert(fenced(b.records, ac)) by {
+        reveal(all_fenced);
+        assert(batch_fenced(s.v.backlog[0], k, s.fl[sp(k)], ac));
+    }
+    assert forall|p: u64| fl[y].pn <= p <= fl[z].pn implies !#[trigger] ac.contains(p) by {
+        assert forall|x: int| y <= x <= z && ac.contains(p) implies (#[trigger] b.records[x]).pn != p by {
+            assert(b.records[x] == fl[x]);
+            assert(loses_at(r, u, k, x));
+            lemma_not_both(r, v, k, u, x);
+        }
+        if ac.contains(p) {
+            assert(b.records[y].pn != p && b.records[z].pn != p);
+            lemma_no_ack_between(b.records, ac, y, z, p);
+        }
+    }
+    assert(floor_ok(r, v, b)) by {
+        reveal(floored);
+        assert(big(s.v.backlog[0]));
+    }
+    assert(!later(s, b.space)) by {
+        if later(s, b.space) {
+            let j = choose|j: PacketKind| sp(j) > b.space && (#[trigger] s.la[sp(j)]) is Some;
+            assert(given_up(s, k));
+        }
+    }
+    assert forall|j: PacketKind, g: int, x: int| 0 <= g < v && #[trigger] acks_at(r, g, j, x) && j != k implies r.at(g).fl[sp(j)][x].time < fl[y].time by {
+        reveal(floor_ok);
+        assert(sp(j) != b.space);
+    }
+    (u, k, y, z)
+}
+
+} // verus!

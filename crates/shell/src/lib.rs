@@ -41,7 +41,55 @@ pub mod master;
 pub mod mem_ask;
 pub mod acked_run;
 pub mod decided;
+#[cfg(verus_keep_ghost)]
+pub mod doomed;
+#[cfg(verus_keep_ghost)]
+pub mod ruling;
+#[cfg(verus_keep_ghost)]
+pub mod fated;
 pub mod judged_run;
+#[cfg(verus_keep_ghost)]
+pub mod home;
+#[cfg(verus_keep_ghost)]
+pub mod home_wait;
+#[cfg(verus_keep_ghost)]
+pub mod late;
+#[cfg(verus_keep_ghost)]
+pub mod home_load;
+#[cfg(verus_keep_ghost)]
+pub mod home_cc;
+#[cfg(verus_keep_ghost)]
+pub mod home_end;
+#[cfg(verus_keep_ghost)]
+pub mod home_fired;
+#[cfg(verus_keep_ghost)]
+pub mod home_lasting;
+#[cfg(verus_keep_ghost)]
+pub mod home_room;
+#[cfg(verus_keep_ghost)]
+pub mod home_full;
+#[cfg(verus_keep_ghost)]
+pub mod home_used;
+#[cfg(verus_keep_ghost)]
+pub mod home_ack;
+#[cfg(verus_keep_ghost)]
+pub mod home_log;
+#[cfg(verus_keep_ghost)]
+pub mod home_run;
+#[cfg(verus_keep_ghost)]
+pub mod home_unit;
+#[cfg(verus_keep_ghost)]
+pub mod home_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod tally;
+#[cfg(verus_keep_ghost)]
+pub mod home_tally;
+#[cfg(verus_keep_ghost)]
+pub mod home_pto;
+#[cfg(verus_keep_ghost)]
+pub mod live_rx;
+#[cfg(verus_keep_ghost)]
+pub mod settling;
 pub mod firsts;
 pub mod lifted;
 pub mod named;

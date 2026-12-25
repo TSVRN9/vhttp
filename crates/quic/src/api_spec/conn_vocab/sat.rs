@@ -639,6 +639,8 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
     crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
+    crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
+    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
     lemma_sat_rx_none(z);
@@ -1875,6 +1877,8 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0 && v.probes_owed == rec_init(0).probes_owed
         && v.loss_time == rec_init(0).loss_time && !crate::api::recovery::burst_spent(v)
         && crate::api::recovery::rec_limited(v, 0)
+    &&& z.ld.now_state().v.rtt.contains_key(0)
+    &&& z.rs == Some(z.ld.now_state().v)
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0 || sat_owed(z.spaces.recv_1) && z.hs.local_tp.max_ack_delay == 25
@@ -2060,10 +2064,56 @@ proof fn lemma_sat_open_quiet(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_tx(w.zo, w.tp_peer);
 }
 
+/// RFC 9000 §8.1: the client sent 1600 bytes and got 1200, so a probe has room on the witness's one path.
+proof fn lemma_sat_room(z: SpecConn)
+    requires
+        z.paths.paths.ids() == seq![0u64],
+        z.paths.paths.active_spec() == 0,
+        z.paths.paths.path(0).amp_trace == seq![AmpEv::Recv(400), AmpEv::Sent(1200), AmpEv::Recv(1200)],
+    ensures
+        crate::conn::let_out(z, z.v_ld_env()),
+{
+    use crate::amp::{has_room, recv_sum, sent_sum};
+    use crate::api_spec::path_run::run_may;
+    reveal(crate::conn::let_out);
+    super::unfold::lemma_unfold_v_ld_env(z);
+    let t0 = Seq::<AmpEv>::empty();
+    let t1 = t0.push(AmpEv::Recv(400));
+    let t2 = t1.push(AmpEv::Sent(1200));
+    let t3 = t2.push(AmpEv::Recv(1200));
+    assert(t1.drop_last() =~= t0 && t2.drop_last() =~= t1 && t3.drop_last() =~= t2);
+    assert(recv_sum(t0) == 0 && sent_sum(t0) == 0);
+    assert(recv_sum(t1) == 400 && sent_sum(t1) == 0);
+    assert(recv_sum(t2) == 400 && sent_sum(t2) == 1200);
+    assert(recv_sum(t3) == 1600 && sent_sum(t3) == 1200);
+    assert(run_may(t0));
+    assert(run_may(t1));
+    assert(run_may(t2));
+    assert(run_may(t3));
+    assert(z.paths.paths.path(0).amp_trace =~= t3);
+    assert(z.paths.paths.ids().contains(0u64)) by {
+        assert(z.paths.paths.ids()[0] == 0u64);
+    }
+    assert(z.paths.paths.has(0));
+    assert(has_room(tr(z.paths.paths, 0)));
+}
+
+/// The timer goes by path 0's slot.
+proof fn lemma_sat_slot(z: SpecConn)
+    requires
+        z.paths.paths.active_spec() == 0,
+    ensures
+        z.v_ld_env().active == 0,
+{
+    super::unfold::lemma_unfold_v_ld_env(z);
+    assert(crate::api_spec::evict::path_slot(0) == 0);
+}
+
 /// The witnesses that leave a ready view as it is.
 proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
+        crate::conn::let_out(z, z.v_ld_env()),
     ensures
         conn_sat_open_at(z, tp_peer),
 {
@@ -2092,6 +2142,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
         super::unfold::lemma_unfold_v_probe_owed_spec(z, k);
     }
     reveal(SpecConn::v_read_same);
+    super::unfold::lemma_unfold_v_ld_env(z);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), 0);
     assert(!z.paths.paths.has(1));
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
@@ -2100,6 +2151,9 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
         assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).3 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
+    }
+    assert(crate::conn::conn_ld_timed(z, z)) by {
+        lemma_sat_slot(z);
     }
 }
 
@@ -2135,6 +2189,8 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     let s = z.streams.streams->0;
     crate::conn::lemma_rec_kept_refl(z);
     crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
+    crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
+    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
     crate::conn::lemma_credits_view_same(z);
     lemma_sat_rx_none(z);
     lemma_sat_refl(z, s);
@@ -2339,7 +2395,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         o.streams.streams matches Some(s) ==> s.wf(),
         n.v_phase_spec() is Open,
         n.v_polled().len() == 0,
-        crate::conn::conn_ld_sent(o, n),
+        crate::conn::conn_ld_sent(o, n, false),
         ld_sent::conn_sent_counted(o, n, Some(sat_ping())),
         n.v_poll_left() < o.v_poll_left(),
         n.v_burst_live(),
@@ -2474,7 +2530,7 @@ proof fn lemma_sat_open_rec(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
-        crate::conn::conn_ld_sent(w.zd, w.zy),
+        crate::conn::conn_ld_sent(w.zd, w.zy, false),
         ld_sent::conn_sent_counted(w.zd, w.zy, Some(sat_ping())),
         w.zy.v_poll_left() < w.zd.v_poll_left(),
         w.zy.v_burst_live(),
@@ -3220,6 +3276,7 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     assert(conn_sat_open_at(w.zu, w.tp_peer)) by {
         lemma_sat_open_inv(w, p);
         assert(sat_open_ready(w.zu, w.tp_peer));
+        lemma_sat_room(w.zu);
         lemma_sat_open_at(w.zu, w.tp_peer);
     }
 }

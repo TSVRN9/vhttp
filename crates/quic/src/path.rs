@@ -1418,7 +1418,6 @@ impl Paths {
         assert(ok);
     }
 
-    /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
     /// Path `id`'s budget is open while, unvalidated, it received more than a third of what it sent (§8.1).
     pub proof fn lemma_budget_open(&self, id: PathId)
         requires
@@ -1437,6 +1436,26 @@ impl Paths {
         AmpBudget::lemma_budget_open(&self.paths@[i].amp);
     }
 
+    /// A path that is validated or has a budget has room by its history (§8.1).
+    pub proof fn lemma_room_of(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+            self.path(id).state is Validated || self.path(id).budget > 0,
+        ensures
+            crate::amp::has_room(self.path(id).amp_trace),
+            crate::api_spec::path_run::run_may(self.path(id).amp_trace),
+    {
+        reveal(path_ran);
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        if !(self.path(id).state is Validated) {
+            AmpBudget::lemma_budget_room(&self.paths@[i].amp);
+        }
+    }
+
+    /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
     pub fn on_recv(&mut self, id: PathId, n: u64)
         requires
             old(self).wf(),

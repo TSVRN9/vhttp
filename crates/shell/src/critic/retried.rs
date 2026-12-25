@@ -456,7 +456,7 @@ proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 {
 }
 
-/// The clauses of `accounts_proved` beside `accounts_woven`, and `recovery_proved`, of one life.
+/// The clauses of `accounts_proved` beside `accounts_woven`, of one life.
 #[verifier::spinoff_prover]
 proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
@@ -465,7 +465,6 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         accounts_woven(h, cfg, ls),
     ensures
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
 {
 }
 
@@ -486,7 +485,6 @@ pub proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
 {
     lemma_sealed_wired(h, cfg, l);
     lemma_woven(h, cfg, l, ls);
@@ -498,7 +496,7 @@ proof fn lemma_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
+        recovery_proved(h, cfg, ls),
         life_ok(h, cfg, l),
         forall|j: int, m: int, n: int, x: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, x),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
@@ -524,6 +522,10 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at) by {
         crate::critic::begun::lemma_received_begun(h, cfg, ls, at);
     }
+    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
+    }
+    crate::critic::get::whole::lemma_no_probe(h, cfg, l);
+    crate::critic::get::whole::lemma_recovery_is(h, cfg, l, ls);
     crate::critic::shut::lemma_one_datagram(l, 0);
     crate::critic::get::whole::lemma_life_proved(h, cfg, l);
     lemma_proved(h, cfg, l, ls);

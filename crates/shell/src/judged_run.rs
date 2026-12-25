@@ -16,7 +16,9 @@ use crate::theorem::*;
 use crate::woven::*;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_fate::{lemma_sents_grow, lemma_sents_take};
+use quic::api::recovery::sp;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fate::{holds, lemma_sents_grow, lemma_sents_take, sent_in};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::waiting;
 #[cfg(verus_keep_ghost)]
@@ -36,7 +38,7 @@ verus! {
 // The marks
 // =====================================================================================================================
 
-proof fn lemma_nth_in(s: Seq<LdStep>, tx: bool, i: int, c: nat)
+pub proof fn lemma_nth_in(s: Seq<LdStep>, tx: bool, i: int, c: nat)
     requires
         0 <= i <= s.len(),
     ensures
@@ -94,7 +96,7 @@ proof fn lemma_nth_sents(s: Seq<LdStep>, i: int, c: nat)
 // What left in the acts
 // =====================================================================================================================
 
-proof fn lemma_flights_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
+pub proof fn lemma_flights_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
     ensures
         flights(h, put(a, x)) == flights(h, a) + flights(h, seq![x]),
         flights(h, seq![x]).len() == marks_of(x, true),
@@ -112,7 +114,7 @@ proof fn lemma_flights_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
     }
 }
 
-proof fn lemma_flights_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_flights_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     ensures
         flights(h, a + b) == flights(h, a) + flights(h, b),
     decreases b.len(),
@@ -129,7 +131,7 @@ proof fn lemma_flights_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// `n` acts of `xs` have as many packets in flight as marks.
-proof fn lemma_flights_marks(h: Seq<Ev>, xs: Seq<Act>, n: int)
+pub proof fn lemma_flights_marks(h: Seq<Ev>, xs: Seq<Act>, n: int)
     requires
         0 <= n <= xs.len(),
     ensures
@@ -174,7 +176,7 @@ proof fn lemma_flights_strip(h: Seq<Ev>, a: Seq<Act>)
 
 /// Steps `i` to `j`.
 #[verifier::spinoff_prover]
-proof fn lemma_judged_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
+pub proof fn lemma_judged_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
@@ -240,7 +242,7 @@ proof fn lemma_undecided(h: Seq<Ev>, ys: Seq<Act>, t: int)
 
 /// ... as `join` puts them.
 #[verifier::spinoff_prover]
-proof fn lemma_judged_add(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
+pub proof fn lemma_judged_add(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
@@ -258,12 +260,15 @@ proof fn lemma_judged_add(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, 
         assert(a + ys =~= ys);
         lemma_steps_rec(r, addrs, i, j);
         lemma_none_decided(h, ys);
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(ys, k, pn) implies is_acked(a, k, pn) by {
+            assert(decided(ys, k, pn));
+        }
         lemma_agrees_as(ys, a, r, j);
     }
 }
 
 /// An act that is not recovery's.
-proof fn lemma_judged_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
+pub proof fn lemma_judged_put(h: Seq<Ev>, a: Seq<Act>, x: Act)
     requires
         all_judged(h, a),
     ensures
@@ -307,7 +312,7 @@ pub open spec fn starts_at(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, 
 }
 
 /// How far the steps may go once `n` of the acts are in: no further than their packets.
-proof fn lemma_far(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
+pub proof fn lemma_far(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         0 <= n <= xs.len(),
@@ -335,7 +340,7 @@ proof fn lemma_far(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_judged_weave(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
+pub proof fn lemma_judged_weave(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         0 <= n <= xs.len(),
@@ -431,7 +436,7 @@ pub open spec fn unit_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 /// A history that has grown starts where it was.
-proof fn lemma_agrees_grew(a: Seq<Act>, o: LdRun, r: LdRun)
+pub proof fn lemma_agrees_grew(a: Seq<Act>, o: LdRun, r: LdRun)
     requires
         agrees(a, o, o.steps.len() as int),
         r.grew(o),
@@ -447,6 +452,17 @@ proof fn lemma_agrees_grew(a: Seq<Act>, o: LdRun, r: LdRun)
     assert(o.steps.take(n) =~= o.steps);
     assert(r.at(n) == o.at(n));
     assert forall|k: PacketKind, pn: u64| spent(o, n, k, pn) implies #[trigger] spent(r, n, k, pn) by {}
+    assert(all_there(a, r, n)) by {
+        assert forall|k: PacketKind, pn: u64| sent_in(r, n, k, pn) implies #[trigger] sent_in(o, n, k, pn) by {
+            assert(r.steps.take(n) == o.steps.take(n));
+        }
+        assert forall|k: PacketKind, pn: u64| #[trigger] sent_in(r, n, k, pn) && r.at(n).v.space_gen[sp(k)] == 0 implies decided(a, k, pn) || holds(
+            r.at(n).fl[sp(k)],
+            pn,
+        ) by {
+            assert(sent_in(o, n, k, pn));
+        }
+    }
 }
 
 /// Before the first step.
@@ -503,7 +519,7 @@ pub proof fn lemma_unit_grew(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
 
 /// The acts of life `j` are those it had, then the unit's; none of them sent unless the unit is a transmit.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+pub proof fn lemma_unit_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         unit_at(h, old, u, new, w, w2),
         0 <= j < w2.ls.len(),
@@ -554,7 +570,7 @@ pub proof fn lemma_unit_before(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSe
 
 /// The life that slot `c` leads after a unit, its connection open.
 #[verifier::spinoff_prover]
-proof fn lemma_open_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_open_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         judged_at(h, old, w, fs),
@@ -800,7 +816,7 @@ proof fn lemma_find_at(xs: Seq<Pkt>, n: int)
     }
 }
 
-proof fn lemma_pkts_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_pkts_cat(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     ensures
         pkts(h, a).is_prefix_of(pkts(h, a + b)),
     decreases b.len(),
@@ -865,13 +881,13 @@ proof fn lemma_decided_is(h: Seq<Ev>, l: Life)
 
 /// The whole lives of a run keep what is proved of loss recovery's acts.
 #[verifier::spinoff_prover]
-pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+pub proof fn lemma_decided_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
         accounts_woven(h, cfg, whole(run, units, ls)),
     ensures
-        recovery_proved(h, whole(run, units, ls)),
+        forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] whole(run, units, ls)[j]),
 {
     hide(server_ok_run);
     let n = units.len() as int;

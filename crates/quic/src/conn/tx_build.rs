@@ -12,7 +12,7 @@ use super::sizes::built_sizes;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_run::{clamped, numbered, sents, LdAct};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, sent_more};
+use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, path_alone, sent_more};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
@@ -30,6 +30,7 @@ proof fn lemma_one_sent(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, s: Seq<Spec
         r2.store(s[0].kind).ents().last().1.path == q,
         r2.store(s[0].kind).ents().last().1.time == t,
         r2.store(s[0].kind).ents().last().1.path_datagram == on_path(s[0]),
+        path_alone(s[0]),
     ensures
         sent_more(sents(r0.ld().steps), sents(r2.ld().steps), s, q, t),
 {
@@ -51,7 +52,7 @@ impl Connection {
             Connection::sent_counted(m, n, r),
             if r is None { Connection::marked(n, f) } else { f == n },
         ensures
-            conn_ld_sent(o.view_spec(), f.view_spec()),
+            conn_ld_sent(o.view_spec(), f.view_spec(), r is None),
             crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
@@ -66,8 +67,12 @@ impl Connection {
         assert(m2.peer_mad_spec() == mad);
         assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), m.rs.ld(), mad));
         assert(crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld(), mad));
-        assert(crate::api_spec::ld_run::ld_sent(n.rs.ld(), f.rs.ld(), mad));
-        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), f.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), n.rs.ld(), mad));
+        if r is None {
+            crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), n.rs.ld(), f.rs.ld(), mad);
+        } else {
+            crate::api_spec::ld_run::lemma_polled_some(o.rs.ld(), n.rs.ld(), mad, false);
+        }
         assert(o.rs.ld().now_state().clock == o.rs.clock());
         assert(f.now == n.now);
     }
@@ -1327,6 +1332,18 @@ impl Connection {
         }
     }
 
+    /// The history's last state is where recovery is.
+    proof fn lemma_now_state(&self)
+        requires
+            self.wf(),
+        ensures
+            self.rs.ld().now_state().v == self.rs.view(),
+    {
+        reveal(parts::wf_pn);
+        self.rs.lemma_wf();
+        self.rs.lemma_ld_state();
+    }
+
     /// `lemma_polled`'s frame half: what a poll leaves of the view, and the window's mark.
     #[verifier::spinoff_prover]
     proof fn lemma_polled_frame(o: Connection, m: Connection, n: Connection, c: Connection, r: Option<OutDatagram>)
@@ -1340,6 +1357,7 @@ impl Connection {
             r is Some ==> c == n,
             r is None ==> Connection::marked(n, c),
             r is None && c.phase_spec() is Open ==> crate::api::recovery::rec_limited(c.rs.view(), path_slot(c.paths.active_spec())),
+            c.rs.ld().now_state().v == c.rs.view(),
         ensures
             crate::api_spec::conn_step::frame_poll_transmit(o.view_spec(), c.view_spec()),
             conn_paths_kept(o.view_spec(), c.view_spec()),
@@ -1396,6 +1414,7 @@ impl Connection {
             conn_sent_held(o.view_spec(), match r { Some(d) => Some(d@), None => None }),
             conn_limited(c.view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
+        c.lemma_now_state();
         Connection::lemma_polled_frame(o, m, n, c, r);
         Connection::lemma_polled(o, m, n, c, now, r);
         assert(conn_ids_sent(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None })) by {
@@ -1437,7 +1456,7 @@ impl Connection {
             conn_tx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
-            conn_ld_sent(old(self).view_spec(), final(self).view_spec()),
+            conn_ld_sent(old(self).view_spec(), final(self).view_spec(), r is None),
             crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9000 §8, §9: what the send did to the paths.
             crate::api_spec::conn_paths::conn_paths_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),

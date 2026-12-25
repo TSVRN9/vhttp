@@ -129,6 +129,22 @@ pub open spec fn run_may(t: Seq<AmpEv>) -> bool
     t.len() > 0 ==> run_may(t.drop_last()) && val_may(val_run(t.drop_last()), t.last())
 }
 
+/// What came before was allowed.
+pub proof fn lemma_may_before(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        super::path_heard::tr_grew(a, b),
+        run_may(b),
+    ensures
+        run_may(a),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        lemma_may_before(a, b.drop_last());
+    }
+}
+
 /// The path's state is its history's, and its history is allowed.
 #[verifier::opaque]
 pub open spec fn path_ran(p: SpecPath) -> bool {

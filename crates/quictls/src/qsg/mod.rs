@@ -58,6 +58,8 @@ pub mod recs;
 pub mod acked;
 pub mod worn;
 pub mod rans;
+#[cfg(verus_keep_ghost)]
+pub mod went;
 pub mod pipe;
 pub mod pump;
 pub mod receive;

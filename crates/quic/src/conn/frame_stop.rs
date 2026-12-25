@@ -576,6 +576,23 @@ pub proof fn lemma_frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<Spec
     reveal(frames_end);
 }
 
+/// No frame ends the Initial level.
+proof fn lemma_run_live(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
+    requires
+        frames_run(q, k, dcid, fs, q2),
+    ensures
+        q2.live_i == q.live_i,
+    decreases fs.len(),
+{
+    reveal(frames_run);
+    if fs.len() > 0 {
+        let (a, f) = (fs.drop_last(), fs.last());
+        let m = choose|m: RxQ| frames_run(q, k, dcid, a, m) && #[trigger] frame_runs(m, k, dcid, f, q2);
+        lemma_run_live(q, k, dcid, a, m);
+        reveal(frame_moves);
+    }
+}
+
 /// The frames of an Initial or Handshake packet change no connection ID of ours, end no level and answer no path.
 pub(crate) proof fn lemma_run_long(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
     requires
@@ -916,6 +933,76 @@ proof fn lemma_marks_first(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
         && took.last() == packet_taken(m, path, len, first, ps.last());
     if ps.len() > 1 {
         lemma_marks_first(v, path, len, first, ps.drop_last(), took.drop_last(), m);
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+// scope: Thus, a client MUST discard Initial keys when it first sends a Handshake packet and: the client's half; this is the server.
+/// Of the packets of `ps` that `took` marks, no Initial comes after a Handshake one: its keys are gone, in the same datagram too.
+pub open spec fn initials_first(ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] && ps[i].kind is Handshake ==> !(ps[j].kind is Initial)
+}
+
+proof fn lemma_marks_first_kind(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
+    requires
+        marks_run(v, path, len, first, ps, took, v2),
+    ensures
+        initials_first(ps, took),
+        took.len() == ps.len(),
+        (exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake) ==> !v2.live.live_i,
+    decreases ps.len(),
+{
+    reveal(marks_run);
+    if ps.len() > 0 {
+        let (qs, t, n) = (ps.drop_last(), took.drop_last(), ps.len() - 1);
+        let m = choose|m: SpecConn| marks_run(v, path, len, first, qs, t, m) && #[trigger] packet_runs(m, path, len, first, ps.last(), v2)
+            && took.last() == packet_taken(m, path, len, first, ps.last());
+        lemma_marks_first_kind(v, path, len, first, qs, t, m);
+        reveal(packet_runs);
+        unfold::lemma_unfold_v_gate_spec(m, path, len, ps.last());
+        assert forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] && ps[i].kind is Handshake implies !(ps[j].kind is Initial) by {
+            assert(t[i] && qs[i].kind is Handshake);
+            if j < n {
+                assert(t[j] && qs[j] == ps[j]);
+            }
+        }
+        if exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake {
+            let i = choose|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake;
+            if i < n {
+                assert(t[i] && qs[i].kind is Handshake);
+                if packet_taken(m, path, len, first, ps.last()) {
+                    let q = choose|q: RxQ| #[trigger] frames_run(rxq_of(m), ps.last().kind, ps.last().dcid, ps.last().frames, q) && packet_settles(ps.last().kind, q, rxq_of(v2));
+                    lemma_run_live(rxq_of(m), ps.last().kind, ps.last().dcid, ps.last().frames, q);
+                }
+            }
+        }
+    }
+}
+
+/// `initials_first` of a datagram given to `on_datagram`.
+pub proof fn lemma_marked_initials(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        conn_marked(old, new, path, len, ps, err, took),
+    ensures
+        initials_first(ps, took),
+{
+    reveal(conn_marked);
+    if old.v_phase_spec() is Open && ps.len() > 0 {
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
+        let (qs, t) = (ps.take(n), took.take(n));
+        lemma_marks_first_kind(v0, path, len, ps[0].dcid, qs, t, v);
+        assert forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] && ps[i].kind is Handshake implies !(ps[j].kind is Initial) by {
+            assert(t[i] && qs[i] == ps[i]);
+            if j < n {
+                assert(t[j] && qs[j] == ps[j]);
+            } else {
+                assert(j == n);
+                reveal(packet_stops);
+                unfold::lemma_unfold_v_gate_spec(v, path, len, ps[n]);
+            }
+        }
     }
 }
 
