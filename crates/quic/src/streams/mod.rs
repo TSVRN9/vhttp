@@ -45,6 +45,8 @@
 //! - **Receive window pinned (3d D8):** every mutator keeps the connection window at
 //!   `initial_max_data`, and `lemma_wf` bounds receive memory (ring positions) by the window plus
 //!   two pages per stream (9b2 D11).
+#[cfg(verus_keep_ghost)]
+use crate::ask::{node_bytes, slot_bytes};
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
