@@ -1974,9 +1974,13 @@ impl Ring {
 // ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
 // `bud`; the old fns above stay for the callers that have not converted.
 
-/// What storing `n` bytes asks for at most: the pages met, and the slots when the ring has none yet.
+/// What storing `n` bytes asks for at most: the pages met, and the slots when the ring has none yet. No byte, nothing.
 pub open spec fn m_ring(n: nat, none: bool) -> nat {
-    2 * n + 1020 + if none { 2064nat } else { 0 }
+    if n == 0 {
+        0
+    } else {
+        2 * n + 1020 + if none { 2064nat } else { 0 }
+    }
 }
 
 fn new_page_b(Tracked(bud): Tracked<&mut Budget>) -> (r: Box<Page>)

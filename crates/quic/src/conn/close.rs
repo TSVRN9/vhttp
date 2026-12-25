@@ -643,6 +643,7 @@ impl Connection {
             old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc_one(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::ask::m_cid(),
             // The frame (G2).
             Connection::moved_discard(*old(self), *final(self)),
             // CONN-IF (G1): no stream state moves.
@@ -708,6 +709,9 @@ impl Connection {
                 self.ctx_i.retire_b(Tracked(bud));
                 self.recv_i.restart(k);
                 let ghost l0 = self.cid_updates@;
+                proof {
+                    bud.ask(self.ids@.odcid.len());
+                }
                 self.cid_updates.push(CidUpdate::Remove(exact_copy(self.ids.odcid())));
                 proof {
                     lemma_adds_push(l0, self.cid_updates@.last());
