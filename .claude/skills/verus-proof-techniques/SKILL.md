@@ -404,3 +404,7 @@ sign that a seed holds. All five seeds of one new module take three minutes, aga
 --smt-option smt.random_seed=$i --verify-module MOD --output-json --time-expanded`, with a target directory of its own. Do it before the long run.
 The same day `get::asked::lemma_heard`, three calls and no body of its own, took 4.9M on seed 0 and ran out on seed 3: `retry_made` stood open in its `requires` only to be handed on. Handed on as the opaque `retry_fine`, built by the
 caller, 0.17M on five seeds; splitting the calls off with `retry_made` still in the `requires` had left it at 12M on seed 2. Look at the `requires` before the body.
+
+**After a merge, split the front of an exec fn before its proof (2026-12-25).** Three fns that passed at 6.6 to 7.65M on five seeds, each fell to a third by moving out what the rest never looks at again: `quictls accept` its header's parse
+(`accept_dcid`, 68% to 33%), `shell part_work` its clock and draw (`part_seen`, 81% to 25%), `quic on_arrived_b` its closing lemmas in one (`lemma_arrived_rest`, 73% to 52%). Do not move a key or a pool out of a new fn to get there: each
+return may leave a copy. Cut where the secret stays with one owner. A lone `hide` can go either way: `accept` got cheaper without its, `part_work` went from 83% to 99%. Try it, it takes a minute.
