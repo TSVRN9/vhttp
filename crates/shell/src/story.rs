@@ -16,7 +16,9 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 use crate::recovered::*;
+use crate::strip::*;
 use crate::theorem::*;
+use crate::woven::*;
 use crate::wrote::*;
 
 verus! {
@@ -28,11 +30,20 @@ pub struct Story {
     pub ls: Seq<Life>,
 }
 
+impl Story {
+    /// The lives with every act, loss recovery's too.
+    pub open spec fn whole(self) -> Seq<Life> {
+        whole(self.run, self.units, self.ls)
+    }
+}
+
 /// `y` explains `h` and accounts for it: `server_ok` and `accounted`, of this run and its lives; and the lives keep the conjuncts of the
-/// master theorem that are proved, by the names they have there (`master::accounts_proved`, lifted.rs).
+/// master theorem that are proved, by the names they have there (`master::accounts_proved`, lifted.rs). The same lives with
+/// loss recovery's acts among theirs (`woven::whole`) keep all but four of these (`master::accounts_woven`), and
+/// the conjuncts on these acts that are proved (`recovery_proved`).
 #[verifier::opaque]
 pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
-    server_ok_run(h, cfg, y.run, y.units) && accounts_proved(h, cfg, y.ls) && lives_told(h, cfg, y.ls) && lives_are(y.run, y.units, y.ls) && recovered(y.run, y.units, h, y.ls) && acts_logged(y.run, y.ls) && conns_told(
+    server_ok_run(h, cfg, y.run, y.units) && accounts_proved(h, cfg, y.ls) && same_lives(y.ls, y.whole()) && accounts_woven(h, cfg, y.whole()) && recovery_proved(h, y.whole()) && lives_told(h, cfg, y.ls) && lives_are(y.run, y.units, y.ls) && recovered(y.run, y.units, h, y.ls) && acts_logged(y.run, y.ls) && conns_told(
         y.run,
         y.run.len() - 1,
         h,
@@ -41,10 +52,10 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
     ) && crate::h3_run::seen_told(y.run, y.units)
 }
 
-/// `z` is `y` and what came after it: no step is another, and each life is the one it was, with more acts (`grows`).
+/// `z` is `y` and what came after it: no step is another, and each life is the one it was, with more acts (`grows`), also of the whole ones.
 #[verifier::opaque]
 pub open spec fn goes_on(y: Story, z: Story) -> bool {
-    y.run.is_prefix_of(z.run) && y.units.is_prefix_of(z.units) && grows(y.ls, z.ls)
+    y.run.is_prefix_of(z.run) && y.units.is_prefix_of(z.units) && grows(y.ls, z.ls) && grows(y.whole(), z.whole())
 }
 
 /// What the server knows of the lives `r` of its run between two turns.
@@ -64,6 +75,7 @@ pub proof fn lemma_goes_refl(y: Story)
 {
     reveal(goes_on);
     lemma_grows_refl(y.ls);
+    lemma_grows_refl(y.whole());
 }
 
 pub proof fn lemma_clocked_on(units0: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Option<crate::fair::Turn>)
@@ -225,6 +237,7 @@ pub proof fn lemma_story_on(v0: SpecServer, run0: Seq<SpecServer>, units0: Seq<U
     lemma_led_on_longer(run0, units0, run, units);
     lemma_wrote_from(v.hist, v.cfg, run, units, units0.len() as int, units.len() as int);
     let r = led_of(run, units, units.len() as int);
+    crate::plain::lemma_whole_grows(v.hist, v.cfg, run0, units0, r0.0.ls, run, units, r.0.ls);
     reveal(goes_on);
     r
 }
@@ -277,6 +290,8 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     lemma_accounted(v, run, units, r);
     crate::master_proof::lemma_one_clock(v, run, units);
     crate::lifted::lemma_accounts_proved(v.hist, v.cfg, run, units, r.0.ls);
+    crate::plain::lemma_whole_proved(v.hist, v.cfg, run, units, r.0.ls);
+    crate::judged_run::lemma_recovery_proved(v.hist, v.cfg, run, units, r.0.ls);
     crate::h3_run::lemma_seen_told(v.hist, v.cfg, run, units);
 }
 

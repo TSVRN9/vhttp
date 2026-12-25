@@ -1,0 +1,466 @@
+//! RFC 9000 §8.1 across a connection's calls. `conn_fed`: a call that does not send adds to what a path received at most the bytes of its
+//! own datagram, on that datagram's path, and validates a path only by a packet it logged (`rx_log`). `conn_polled` is one poll's
+//! step: the PATH frames and the bytes of its datagram, on its path. `trs_lawful` is what every path's history keeps. They compose,
+//! so the layers above can say the anti-amplification limit of a run's own datagrams.
+use vstd::prelude::*;
+
+use super::conn_on::of_send;
+use super::conn_step::*;
+use super::conn_view::{RxPkt, SpecConn};
+#[cfg(verus_keep_ghost)]
+use super::conn_paths::conn_paths_within;
+#[cfg(verus_keep_ghost)]
+use super::path_by::path_held;
+use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, paths_heard, paths_sent, paths_step, tr, tr_grew, why_ok};
+use super::path_run::{lemma_asked, run_may, val_may, val_run};
+use super::pipe_step::pipe_mid;
+use super::p4d_pipe::pipe_receive_rx;
+use crate::amp::{amp_ok, recv_sum, sent_sum, validated_in, AmpEv};
+use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
+use crate::frame::SpecFrame;
+use crate::payload::PacketKind;
+use crate::protect::SpecRx;
+
+verus! {
+
+/// `x` is a Handshake packet that came on path `q`.
+pub open spec fn hs_on(x: RxPkt, q: PathId) -> bool {
+    x.path == q && x.p.kind is Handshake
+}
+
+/// `x` has a PATH_RESPONSE with the data `d`.
+pub open spec fn answers(x: RxPkt, d: Seq<u8>) -> bool {
+    x.p.frames.contains(SpecFrame::PathResponse(d))
+}
+
+/// If event `e` validates path `q`, a packet of `l` did.
+pub open spec fn backed(l: Seq<RxPkt>, q: PathId, e: AmpEv) -> bool {
+    match e {
+        AmpEv::Validated => exists|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], q),
+        AmpEv::Answered(x) => exists|k: int| 0 <= k < l.len() && #[trigger] answers(l[k], x@),
+        _ => true,
+    }
+}
+
+/// From `a` to `b` nothing was sent; at most `n` bytes were received, on `path`; every packet logged came there; each validation is by a
+/// packet logged; no other path is new; no path held is given up, and `path` is held if a packet was logged or it is new (`path_held`).
+#[verifier::opaque]
+pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat) -> bool {
+    &&& (b.rs is Some) == (a.rs is Some)
+    &&& a.rx_log.len() <= b.rx_log.len() && b.rx_log.take(a.rx_log.len() as int) == a.rx_log
+    &&& forall|k: int| a.rx_log.len() <= k < b.rx_log.len() ==> path == Some((#[trigger] b.rx_log[k]).path)
+    &&& forall|i: PathId| #[trigger] b.paths.paths.ever(i) ==> a.paths.paths.ever(i) || path == Some(i)
+    &&& forall|i: PathId| tr_grew(tr(a.paths.paths, i), #[trigger] tr(b.paths.paths, i))
+    &&& forall|i: PathId, m: int|
+        tr(a.paths.paths, i).len() <= m < tr(b.paths.paths, i).len() ==> !of_send(#[trigger] tr(b.paths.paths, i)[m]) && backed(b.rx_log, i, tr(b.paths.paths, i)[m])
+    &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) { n } else { 0 }
+    &&& forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i)
+    &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len())
+}
+
+pub proof fn lemma_backed_more(l: Seq<RxPkt>, m: Seq<RxPkt>, q: PathId, e: AmpEv)
+    requires
+        backed(l, q, e),
+        l.len() <= m.len(),
+        m.take(l.len() as int) == l,
+    ensures
+        backed(m, q, e),
+{
+    assert forall|k: int| 0 <= k < l.len() implies #[trigger] l[k] == m[k] by {
+        assert(m.take(l.len() as int)[k] == m[k]);
+    }
+    match e {
+        AmpEv::Validated => {
+            let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], q);
+            assert(hs_on(m[k], q));
+        },
+        AmpEv::Answered(x) => {
+            let k = choose|k: int| 0 <= k < l.len() && #[trigger] answers(l[k], x@);
+            assert(answers(m[k], x@));
+        },
+        _ => {},
+    }
+}
+
+/// A call that leaves the paths and what was received alone.
+pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)
+    requires
+        (b.rs is Some) == (a.rs is Some),
+        b.rx_log == a.rx_log,
+        b.paths.paths == a.paths.paths,
+    ensures
+        conn_fed(a, b, path, n),
+{
+    reveal(conn_fed);
+    assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
+}
+
+/// What was so of no path is so of any, and of more bytes.
+pub proof fn lemma_fed_any(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)
+    requires
+        conn_fed(a, b, None, 0),
+    ensures
+        conn_fed(a, b, path, n),
+{
+    reveal(conn_fed);
+    if b.rx_log.len() > a.rx_log.len() {
+        assert(None == Some(b.rx_log[a.rx_log.len() as int].path));
+    }
+}
+
+/// A datagram whose path the connection does not hold after it, and did not know before, left nothing.
+pub proof fn lemma_fed_off(a: SpecConn, b: SpecConn, p: PathId, n: nat)
+    requires
+        conn_fed(a, b, Some(p), n),
+        !a.paths.paths.ever(p),
+        !b.paths.paths.has(p),
+    ensures
+        conn_fed(a, b, None, 0),
+        b.rx_log.len() == a.rx_log.len(),
+{
+    reveal(conn_fed);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat, m: nat)
+    requires
+        conn_fed(a, b, path, n),
+        conn_fed(b, c, path, m),
+    ensures
+        conn_fed(a, c, path, n + m),
+{
+    reveal(conn_fed);
+    let (p, q, r) = (a.paths.paths, b.paths.paths, c.paths.paths);
+    let (la, lb, lc) = (a.rx_log, b.rx_log, c.rx_log);
+    assert(lc.take(la.len() as int) =~= la) by {
+        assert(lc.take(lb.len() as int).take(la.len() as int) =~= lc.take(la.len() as int));
+    }
+    assert forall|k: int| la.len() <= k < lc.len() implies path == Some((#[trigger] lc[k]).path) by {
+        if k < lb.len() {
+            assert(lc.take(lb.len() as int)[k] == lb[k]);
+        }
+    }
+    assert forall|i: PathId| #[trigger] r.ever(i) implies p.ever(i) || path == Some(i) by {
+        assert(q.ever(i) || path == Some(i));
+    }
+    assert forall|i: PathId| tr_grew(tr(p, i), #[trigger] tr(r, i)) by {
+        assert(tr_grew(tr(p, i), tr(q, i)));
+        assert(tr_grew(tr(q, i), tr(r, i)));
+        assert forall|m: int| 0 <= m < tr(p, i).len() implies #[trigger] tr(r, i)[m] == tr(p, i)[m] by {
+            assert(tr(q, i)[m] == tr(p, i)[m]);
+        }
+    }
+    assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(r, i).len() implies !of_send(#[trigger] tr(r, i)[m]) && backed(lc, i, tr(r, i)[m]) by {
+        assert(tr_grew(tr(q, i), tr(r, i)));
+        if m < tr(q, i).len() {
+            assert(tr(r, i)[m] == tr(q, i)[m]);
+            assert(backed(lb, i, tr(q, i)[m]));
+            lemma_backed_more(lb, lc, i, tr(q, i)[m]);
+        }
+    }
+    assert forall|i: PathId| recv_sum(#[trigger] tr(r, i)) <= recv_sum(tr(p, i)) + if path == Some(i) { n + m } else { 0 } by {
+        assert(recv_sum(tr(q, i)) <= recv_sum(tr(p, i)) + if path == Some(i) { n } else { 0 });
+    }
+}
+
+pub proof fn lemma_fed_backlog(a: SpecConn, b: SpecConn)
+    requires
+        conn_step_backlog_step(a, b),
+    ensures
+        conn_fed(a, b, None, 0),
+{
+    lemma_fed_kept(a, b, None, 0);
+}
+
+pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_timeout(a, b, now, rand),
+    ensures
+        conn_fed(a, b, None, 0),
+{
+    reveal(conn_fed);
+    reveal(crate::conn::conn_rec_kept);
+    reveal(paths_step);
+    assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
+    let (p, q) = (a.paths.paths, b.paths.paths);
+    assert forall|i: PathId| recv_sum(#[trigger] tr(q, i)) <= recv_sum(tr(p, i)) by {
+        assert(tr_grew(tr(p, i), tr(q, i)));
+        lemma_grew_quiet(tr(p, i), tr(q, i));
+    }
+}
+
+/// A received datagram of `len` bytes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>)
+    requires
+        a.rs is Some,
+        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
+    ensures
+        conn_fed(a, b, Some(path), len as nat),
+{
+    let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] b.v_dgram_in(a, packets, took, error)
+        && crate::rfc_conn::conn_took_logged(a, b, path, len, now, packets, error, took);
+    super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
+    let w = b.v_rx_paths(a, len as nat, rand);
+    let evs = choose|evs: Seq<crate::conn::RxRecEv>| #[trigger] crate::conn::rx_paths_ok(w, evs, path, packets, b.v_now_spec(), a.v_peer_ack_tp_spec());
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_rx_paths(b, a, len as nat, rand);
+    assert((b.rs is Some) == (a.rs is Some)) by {
+        reveal(crate::conn::conn_rec_kept);
+    }
+    let cx = crate::conn::RxCx { path, packets, now: b.v_now_spec(), tp: a.v_peer_ack_tp_spec(), len: len as nat, rand };
+    lemma_fed_heard(a, b, len, error, now, took, evs, w.hs, cx);
+}
+
+/// ... from what the connection says of its paths and its log.
+#[verifier::spinoff_prover]
+proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u64, SpecPlain)>, now: u64, took: Seq<bool>, evs: Seq<crate::conn::RxRecEv>,
+    hs: PathId, cx: crate::conn::RxCx)
+    requires
+        (b.rs is Some) == (a.rs is Some),
+        crate::rfc_conn::conn_took_logged(a, b, cx.path, len, now, cx.packets, error, took),
+        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
+        cx.len == len as nat,
+        conn_paths_within(a, b, cx.path),
+    ensures
+        conn_fed(a, b, Some(cx.path), len as nat),
+{
+    let (p, q) = (a.paths.paths, b.paths.paths);
+    let (la, lb) = (a.rx_log, b.rx_log);
+    crate::rfc_conn::lemma_took_held(a, b, cx.path, len, now, cx.packets, error, took);
+    crate::rfc_conn::lemma_took_rx(a, b, cx.path, len, now, cx.packets, error, took);
+    assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(q, i).len() implies !of_send(#[trigger] tr(q, i)[m]) && backed(lb, i, tr(q, i)[m]) by {
+        reveal(paths_heard);
+        let e = tr(q, i)[m];
+        assert(path_ev_ok(e, i, evs, hs, cx));
+        if e is Validated || e is Answered {
+            let k = crate::rfc_conn::lemma_validated_by(a, b, cx.path, len, now, cx.packets, error, took, i, m);
+            assert(lb[k].path == cx.path);
+            assert(hs_on(lb[k], i) || (e matches AmpEv::Answered(x) && answers(lb[k], x@)));
+        }
+    }
+    assert forall|i: PathId| #[trigger] q.ever(i) implies p.ever(i) || i == cx.path by {
+        reveal(paths_heard);
+        reveal(crate::rfc_conn::conn_took_logged);
+        reveal(super::path_by::paths_by);
+        if !p.ever(i) {
+            assert(tr(p, i).len() == 0);
+            assert(tr(q, i)[0] is Recv);
+            assert(path_ev_ok(tr(q, i)[0], i, evs, hs, cx));
+        }
+    }
+    reveal(paths_heard);
+    reveal(conn_fed);
+}
+
+/// The whole of a received datagram's work (`pipeline::receive`).
+pub proof fn lemma_fed_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c: SpecConn)
+    requires
+        a.rs is Some,
+        d.len() <= usize::MAX,
+        pipe_receive_rx(a, rx, d, path, now, rand, c),
+    ensures
+        conn_fed(a, c, Some(path), d.len()),
+{
+    let b = choose|b: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, b, c);
+    lemma_fed_datagram(a, b, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    if rx.reset_tail is Some {
+        reveal(crate::conn::conn_rec_kept);
+        lemma_fed_kept(b, c, Some(path), 0);
+        lemma_fed_trans(a, b, c, Some(path), d.len(), 0);
+    }
+}
+
+pub proof fn lemma_fed_some(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)
+    requires
+        conn_fed(a, b, path, n),
+        a.rs is Some,
+    ensures
+        b.rs is Some,
+{
+    reveal(conn_fed);
+}
+
+// ---- One poll.
+
+/// One poll's step: nothing was received, the datagram's path has its PATH frames and its bytes, and no path came or went.
+pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
+    b.rx_log == a.rx_log && paths_sent(a.paths.paths, b.paths.paths, r, now) && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
+}
+
+pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOutDatagram>)
+    requires
+        conn_step_poll_transmit(a, b, now, r),
+    ensures
+        conn_polled(a, b, r, b.now),
+{
+}
+
+// ---- What a path's history keeps.
+
+/// Every path's history is within the limit at every point, and each event was allowed when it happened; the connection has its recovery.
+#[verifier::opaque]
+pub open spec fn trs_lawful(c: SpecConn) -> bool {
+    &&& c.rs is Some
+    &&& forall|q: PathId| amp_ok(#[trigger] tr(c.paths.paths, q)) && run_may(tr(c.paths.paths, q))
+}
+
+/// Nothing happened yet on any path.
+pub proof fn lemma_lawful_none()
+    ensures
+        amp_ok(Seq::<AmpEv>::empty()),
+        run_may(Seq::<AmpEv>::empty()),
+{
+    let t = Seq::<AmpEv>::empty();
+    assert forall|i: int| #![trigger t.take(i)] 0 <= i <= t.len() && !validated_in(t.take(i)) implies sent_sum(t.take(i)) <= 3 * recv_sum(t.take(i)) by {
+        assert(t.take(i) =~= t);
+    }
+}
+
+/// The PATH_CHALLENGE that an answer answers was sent before it.
+pub proof fn lemma_answer_asked(t: Seq<AmpEv>, n: int) -> (i: int)
+    requires
+        run_may(t),
+        0 <= n < t.len(),
+        t[n] is Answered,
+    ensures
+        0 <= i < n,
+        t[i] matches AmpEv::Asked { data, .. } && data == t[n]->Answered_0,
+{
+    super::path_run::lemma_run_prefix(t, n);
+    super::path_run::lemma_run_prefix(t, n + 1);
+    let (u, v) = (t.take(n), t.take(n + 1));
+    assert(v.drop_last() =~= u && v.last() == t[n]);
+    let i = lemma_asked(u);
+    assert(u[i] == t[i]);
+    i
+}
+
+/// A validated history has the event that did it.
+pub proof fn lemma_valid_at(t: Seq<AmpEv>) -> (n: int)
+    requires
+        validated_in(t),
+    ensures
+        0 <= n < t.len(),
+        t[n] is Validated || t[n] is Answered,
+    decreases t.len(),
+{
+    if t.last() is Validated || t.last() is Answered {
+        t.len() - 1
+    } else {
+        let n = lemma_valid_at(t.drop_last());
+        assert(t.drop_last()[n] == t[n]);
+        n
+    }
+}
+
+/// Events of a send that are not the bytes count nothing and validate nothing.
+proof fn lemma_unspent(t: Seq<AmpEv>, u: Seq<AmpEv>)
+    requires
+        tr_grew(t, u),
+        forall|i: int| t.len() <= i < u.len() ==> (#[trigger] u[i]) is Echoed || u[i] is Asked,
+    ensures
+        sent_sum(u) == sent_sum(t),
+        recv_sum(u) == recv_sum(t),
+        validated_in(u) == validated_in(t),
+    decreases u.len(),
+{
+    if u.len() == t.len() {
+        assert(u =~= t);
+    } else {
+        assert(u[u.len() - 1] is Echoed || u[u.len() - 1] is Asked);
+        let d = u.drop_last();
+        assert forall|i: int| t.len() <= i < d.len() implies (#[trigger] d[i]) is Echoed || d[i] is Asked by {
+            assert(d[i] == u[i]);
+        }
+        assert forall|i: int| 0 <= i < t.len() implies #[trigger] d[i] == t[i] by {
+            assert(u[i] == t[i]);
+        }
+        lemma_unspent(t, d);
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// A datagram sent, by the history of its path: its bytes count once, and if the path was not validated they are within the limit.
+#[verifier::spinoff_prover]
+pub proof fn lemma_poll_counts(a: SpecConn, b: SpecConn, d: SpecOutDatagram, now: u64)
+    requires
+        conn_polled(a, b, Some(d), now),
+        trs_lawful(b),
+    ensures
+        ({
+            let (t, u, n) = (tr(a.paths.paths, d.path), tr(b.paths.paths, d.path), out_datagram_len(d));
+            &&& sent_sum(u) == sent_sum(t) + n
+            &&& recv_sum(u) == recv_sum(t)
+            &&& validated_in(u) == validated_in(t)
+            &&& !validated_in(t) ==> sent_sum(t) + n <= 3 * recv_sum(t)
+        }),
+{
+    reveal(paths_sent);
+    reveal(trs_lawful);
+    let (t, u, fs) = (tr(a.paths.paths, d.path), tr(b.paths.paths, d.path), path_frames(d));
+    let x = u.drop_last();
+    assert(u.last() == AmpEv::Sent(out_datagram_len(d)));
+    assert forall|i: int| t.len() <= i < x.len() implies (#[trigger] x[i]) is Echoed || x[i] is Asked by {
+        let j = i - t.len();
+        assert(frame_out(u[t.len() + j], fs[j], now, out_datagram_len(d)));
+    }
+    assert forall|i: int| 0 <= i < t.len() implies #[trigger] x[i] == t[i] by {
+        assert(u[i] == t[i]);
+    }
+    lemma_unspent(t, x);
+    assert(amp_ok(u));
+    assert(u.take(u.len() as int) =~= u);
+}
+
+/// A PATH_CHALLENGE its path's history has after a poll was there before, or is a frame of the datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_poll_asked(a: SpecConn, b: SpecConn, d: SpecOutDatagram, now: u64, i: int)
+    requires
+        conn_polled(a, b, Some(d), now),
+        tr(a.paths.paths, d.path).len() <= i < tr(b.paths.paths, d.path).len(),
+        tr(b.paths.paths, d.path)[i] is Asked,
+    ensures
+        d.packets.len() == 1,
+        d.packets[0].frames.contains(SpecFrame::PathChallenge(tr(b.paths.paths, d.path)[i]->Asked_data@)),
+{
+    reveal(paths_sent);
+    let (t, u, fs) = (tr(a.paths.paths, d.path), tr(b.paths.paths, d.path), path_frames(d));
+    assert(u.last() is Sent);
+    let j = i - t.len();
+    assert(frame_out(u[t.len() + j], fs[j], now, out_datagram_len(d)));
+    assert(d.packets[0].frames[j] == fs[j]);
+}
+
+/// `conn_fed` refuses a validation with no packet behind it, a count of more bytes than came, a send, and a path from nowhere.
+pub proof fn lemma_fed_rejects(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat, q: PathId, m: int)
+    requires
+        tr(a.paths.paths, q).len() <= m < tr(b.paths.paths, q).len(),
+    ensures
+        tr(b.paths.paths, q)[m] is Validated && b.rx_log.len() == 0 ==> !conn_fed(a, b, path, n),
+        tr(b.paths.paths, q)[m] is Answered && b.rx_log.len() == 0 ==> !conn_fed(a, b, path, n),
+        of_send(tr(b.paths.paths, q)[m]) ==> !conn_fed(a, b, path, n),
+        recv_sum(tr(b.paths.paths, q)) > recv_sum(tr(a.paths.paths, q)) + n ==> !conn_fed(a, b, path, n),
+        path != Some(q) && recv_sum(tr(b.paths.paths, q)) > recv_sum(tr(a.paths.paths, q)) ==> !conn_fed(a, b, path, n),
+        path != Some(q) && b.paths.paths.ever(q) && !a.paths.paths.ever(q) ==> !conn_fed(a, b, path, n),
+{
+    reveal(conn_fed);
+}
+
+/// `trs_lawful` refuses three times too much.
+pub proof fn lemma_lawful_rejects(c: SpecConn, q: PathId)
+    requires
+        !validated_in(tr(c.paths.paths, q)),
+        sent_sum(tr(c.paths.paths, q)) > 3 * recv_sum(tr(c.paths.paths, q)),
+    ensures
+        !trs_lawful(c),
+{
+    reveal(trs_lawful);
+    let t = tr(c.paths.paths, q);
+    assert(t.take(t.len() as int) =~= t);
+}
+
+} // verus!

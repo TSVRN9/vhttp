@@ -118,6 +118,28 @@ proof fn lemma_not_passed(r: Run)
     }
     lemma_filter_none(p.frames, e);
     assert(echoes_due(h, a, x) <= 0);
+    lemma_placed(r);
+}
+
+/// It has its place: the ID it came to is in use, and 1-RTT keys never go.
+#[verifier::spinoff_prover]
+proof fn lemma_placed(r: Run)
+    requires
+        good_run(r) && bytes_good(r) && closes(r),
+        r.asked is None,
+    ensures
+        !misplaced(hist(r), r.cfg, life(r), upto(r, 16), 15, plain(c_close(r))),
+{
+    let (h, a) = (hist(r), upto(r, 16));
+    lemma_named_last(r);
+    lemma_got(r, 16);
+    let g = got(r, 16);
+    assert forall|i: int| 0 <= i < g.len() implies !((#[trigger] g[i]).f is RetireConnectionId) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
+    }
+    lemma_unretired(g);
+    assert(a[2] == act(r, 2));
+    assert(a[2]->Sent_ps[0].scid == our_cid(r));
 }
 
 proof fn lemma_filter_none<A>(s: Seq<A>, f: spec_fn(A) -> bool)

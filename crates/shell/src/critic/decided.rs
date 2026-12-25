@@ -1,0 +1,184 @@
+//! `master::decided_once` is part of what `act_ok` asks of each act of loss recovery: a life that is `life_ok` has it, so it adds nothing to
+//! the master theorem and only names what is proved of it (docs/areas/cl-lift.md). And it refuses a packet decided twice, one never
+//! sent, one acknowledged that no ACK frame received names, and one counted twice.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::master::*;
+use crate::theorem::*;
+use quic::payload::PacketKind;
+
+verus! {
+
+proof fn lemma_find_is(xs: Seq<Pkt>, k: PacketKind, pn: u64)
+    ensures
+        find_pkt(xs, k, pn) matches Some(y) ==> y.k == k && y.pn == pn,
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        lemma_find_is(xs.drop_last(), k, pn);
+    }
+}
+
+/// What a packet's frames acknowledge, one of them names.
+proof fn lemma_fate_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, x: Pkt) -> (i: int)
+    requires
+        !is_acked(q, x.k, x.pn),
+        fate(h, cfg, l, q, o, n, x) == Some(false),
+    ensures
+        0 <= i < n <= o->Opened_p.frames.len(),
+        names_pkt(o->Opened_p.frames[i], o->Opened_p.kind, x),
+    decreases n,
+{
+    if fate(h, cfg, l, q, o, n - 1, x) is Some {
+        lemma_fate_named(h, cfg, l, q, o, n - 1, x)
+    } else {
+        n - 1
+    }
+}
+
+proof fn lemma_fated_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt)
+    requires
+        !is_acked(a, x.k, x.pn),
+        fated(h, cfg, l, a, x) == Some(false),
+    ensures
+        ack_got(h, a, x.k, x.pn),
+    decreases a.len(),
+{
+    let q = a.drop_last();
+    assert(!is_acked(q, x.k, x.pn)) by {
+        if is_acked(q, x.k, x.pn) {
+            let i = choose|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Acked { k: k2, pn: n, .. } && k2 == x.k && n == x.pn);
+            assert(a[i] == q[i]);
+        }
+    }
+    let fs = frames_in(h, q);
+    match a.last() {
+        Act::Opened { at, p, .. } => {
+            let i = lemma_fate_named(h, cfg, l, q, a.last(), p.frames.len() as int, x);
+            assert(frames_in(h, a)[fs.len() + i].f == p.frames[i]);
+        },
+        _ => {
+            lemma_fated_named(h, cfg, l, q, x);
+            assert(frames_in(h, a) =~= fs);
+        },
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_act_decides(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        act_ok(h, cfg, l, a, x),
+        x is Acked || x is Lost || x is Counted,
+    ensures
+        decides_new(h, a, x),
+{
+    match x {
+        Act::Acked { k, pn } => {
+            lemma_find_is(pkts(h, a), k, pn);
+            lemma_fated_named(h, cfg, l, a, find_pkt(pkts(h, a), k, pn)->0);
+        },
+        Act::Lost { k, pn } => lemma_find_is(pkts(h, a), k, pn),
+        Act::Counted { k, pn, .. } => lemma_find_is(pkts(h, a), k, pn),
+        _ => {},
+    }
+}
+
+/// A life that is `life_ok` decides each packet once.
+pub proof fn lemma_life_decided(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        decided_once(h, l),
+{
+    assert forall|i: int| 0 <= i < l.acts.len() implies decides_new(h, l.acts.take(i), #[trigger] l.acts[i]) by {
+        let x = l.acts[i];
+        if x is Acked || x is Lost || x is Counted {
+            assert(act_ok(h, cfg, l, l.acts.take(i), x));
+            lemma_act_decides(h, cfg, l, l.acts.take(i), x);
+        }
+    }
+}
+
+/// A packet acknowledged or lost after it was one of them already is refused.
+pub proof fn lemma_decided_twice_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, i: int, m: int, k: PacketKind, pn: u64)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < m < ls[j].acts.len(),
+        ls[j].acts[i] == (Act::Acked { k, pn }) || ls[j].acts[i] == (Act::Lost { k, pn }),
+        ls[j].acts[m] == (Act::Acked { k, pn }) || ls[j].acts[m] == (Act::Lost { k, pn }),
+    ensures
+        !recovery_proved(h, ls),
+{
+    let a = ls[j].acts.take(m);
+    assert(a[i] == ls[j].acts[i]);
+    assert(!decides_new(h, a, ls[j].acts[m]));
+    assert(!decided_once(h, ls[j]));
+}
+
+/// A packet that the congestion controller took twice is refused.
+pub proof fn lemma_counted_twice_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, i: int, m: int, k: PacketKind, pn: u64, g: bool, g2: bool)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < m < ls[j].acts.len(),
+        ls[j].acts[i] == (Act::Counted { k, pn, grow: g }),
+        ls[j].acts[m] == (Act::Counted { k, pn, grow: g2 }),
+    ensures
+        !recovery_proved(h, ls),
+{
+    let a = ls[j].acts.take(m);
+    assert(a[i] == ls[j].acts[i]);
+    assert(!decides_new(h, a, ls[j].acts[m]));
+    assert(!decided_once(h, ls[j]));
+}
+
+/// A packet acknowledged that the connection has not sent is refused: before its first datagram, any.
+pub proof fn lemma_acked_unsent_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        ls[j].acts[m] == (Act::Acked { k, pn }),
+        forall|i: int| 0 <= i < m ==> !(#[trigger] ls[j].acts[i] is Sent),
+    ensures
+        !recovery_proved(h, ls),
+{
+    let a = ls[j].acts.take(m);
+    assert forall|i: int| 0 <= i < a.len() implies !(#[trigger] a[i] is Sent) by {
+        assert(a[i] == ls[j].acts[i]);
+    }
+    lemma_nothing_sent(h, a);
+    assert(!decides_new(h, a, ls[j].acts[m]));
+    assert(!decided_once(h, ls[j]));
+}
+
+/// A packet acknowledged that no ACK frame received names is refused.
+pub proof fn lemma_acked_unnamed_rejects(h: Seq<Ev>, ls: Seq<Life>, j: int, m: int, k: PacketKind, pn: u64)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        ls[j].acts[m] == (Act::Acked { k, pn }),
+        !ack_got(h, ls[j].acts.take(m), k, pn),
+    ensures
+        !recovery_proved(h, ls),
+{
+    assert(!decides_new(h, ls[j].acts.take(m), ls[j].acts[m]));
+    assert(!decided_once(h, ls[j]));
+}
+
+proof fn lemma_nothing_sent(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] is Sent),
+    ensures
+        pkts(h, a).len() == 0,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(!(a[a.len() - 1] is Sent));
+        assert forall|i: int| 0 <= i < a.drop_last().len() implies !(#[trigger] a.drop_last()[i] is Sent) by {
+            assert(a.drop_last()[i] == a[i]);
+        }
+        lemma_nothing_sent(h, a.drop_last());
+    }
+}
+
+} // verus!

@@ -503,7 +503,7 @@ proof fn lemma_said_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// What a step needs of `lives_at`.
-proof fn lemma_lives_head(s: SpecServer, b: int, r: Led)
+pub proof fn lemma_lives_head(s: SpecServer, b: int, r: Led)
     requires
         lives_at(s, b, r),
     ensures
@@ -566,6 +566,34 @@ pub proof fn lemma_led_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     let w2 = lemma_told_unit(run[k], units[k], run[k + 1], r.0);
 }
 
+/// A slot leads the life it led, or a new one.
+pub open spec fn who_kept(w: World, w2: World) -> bool {
+    forall|c: ConnId| #[trigger] w2.who.contains_key(c) ==> if w.who.contains_key(c) { w2.who[c] == w.who[c] } else { w2.who[c] >= w.ls.len() }
+}
+
+/// Unit `k` of a run is in its turn, and the lives before and after it have their recovery histories, each still its connection's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_led_recs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        unit_turn(run[k], units[k]),
+        recs_told(run[k], led_of(run, units, k).0),
+        recs_told(run[k + 1], led_of(run, units, k + 1).0),
+        who_kept(led_of(run, units, k).0, led_of(run, units, k + 1).0),
+{
+    hide(server_ok_run);
+    let r = led_of(run, units, k);
+    lemma_wrote_upto(h, cfg, run, units, k);
+    lemma_wrote_upto(h, cfg, run, units, k + 1);
+    reveal(led_at);
+    lemma_lives_head(run[k], drawn_to(run, units, k), r);
+    lemma_run_unit(h, cfg, run, units, k);
+    let w2 = lemma_told_unit(run[k], units[k], run[k + 1], r.0);
+    reveal(led_next);
+}
+
 /// Unit `k` of a run, and what the acts of the lives say of the connections before and after it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_led_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -589,22 +617,6 @@ pub proof fn lemma_led_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     let w2 = lemma_told_unit(run[k], units[k], run[k + 1], r.0);
 }
 
-/// The lives of view `k`, and what each connection there took.
-pub proof fn lemma_led_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-    ensures
-        run[k].hist.len() > 0 && run[k].hist[0] is Start,
-        world_ok(run[k], led_of(run, units, k).0),
-        heard_ok(run[k], led_of(run, units, k).0),
-{
-    hide(server_ok_run);
-    lemma_wrote_upto(h, cfg, run, units, k);
-    reveal(led_at);
-    lemma_lives_head(run[k], drawn_to(run, units, k), led_of(run, units, k));
-}
-
 /// From view `k` to the next: the lives grow, and are again those of the connections there.
 pub proof fn lemma_led_grown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
@@ -620,6 +632,22 @@ pub proof fn lemma_led_grown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_wrote_from(h, cfg, run, units, k, k + 1);
     assert(lives_at(run[k + 1], drawn_to(run, units, k + 1), led_of(run, units, k + 1))) by { reveal(led_at) }
     lemma_lives_head(run[k + 1], drawn_to(run, units, k + 1), led_of(run, units, k + 1));
+}
+
+/// The lives of view `k`, and what each connection there took.
+pub proof fn lemma_led_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        run[k].hist.len() > 0 && run[k].hist[0] is Start,
+        world_ok(run[k], led_of(run, units, k).0),
+        heard_ok(run[k], led_of(run, units, k).0),
+{
+    hide(server_ok_run);
+    lemma_wrote_upto(h, cfg, run, units, k);
+    reveal(led_at);
+    lemma_lives_head(run[k], drawn_to(run, units, k), led_of(run, units, k));
 }
 
 /// What the lives say of the run's connections, one unit on (split from `lemma_wrote_from` for the rlimit).
@@ -690,7 +718,7 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 
 /// Unit `k` of a run, and where it drew.
 #[verifier::spinoff_prover]
-proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),

@@ -204,39 +204,6 @@ proof fn lemma_quiet_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: 
     }
 }
 
-/// No quiet act breaks a rule of the client's.
-#[verifier::spinoff_prover]
-proof fn lemma_quiet_act_broken(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<Act>, n: int, c: u64)
-    requires
-        quieted(a, b),
-        act_broken(h, cfg, a, n, c),
-    ensures
-        act_broken(h, cfg, b, n, c),
-{
-    lemma_quieted_acts(a, b);
-    assert(n < b.len());
-    assert(a.take(n) =~= b.take(n));
-    assert(a.take(n + 1) =~= b.take(n + 1));
-    assert(a[0] == b[0]);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_quiet_quic_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
-    requires
-        quieted(a, b),
-        broken(h, cfg, l, a, false, c),
-    ensures
-        broken(h, cfg, l, b, false, c),
-{
-    lemma_quieted_acts(a, b);
-    lemma_quiet_wire(h, cfg, l, a, b);
-    lemma_quiet_counts(h, a, b);
-    if exists|n: int| #[trigger] act_broken(h, cfg, a, n, c) {
-        let n = choose|n: int| #[trigger] act_broken(h, cfg, a, n, c);
-        lemma_quiet_act_broken(h, cfg, a, b, n, c);
-    }
-}
-
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_h3_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires

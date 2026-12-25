@@ -536,6 +536,9 @@ impl SpecConn {
             || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
         // The Initial space ends with the first Handshake packet processed, whatever became of the connection, and with nothing else.
         &&& self.v_live(PacketKind::Initial) == (o.v_live(PacketKind::Initial) && !took_hs(ps, took))
+        // one recorded stays so, and of the packets processed only the last may be missing: the one that ended the connection
+        &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] self.v_recv(k).received_pns().contains(pn)
+        &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> self.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
     }
 
     /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new
@@ -550,6 +553,8 @@ impl SpecConn {
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
             && ps[i].pn == ps[j].pn)
+        // RFC 9002 A.7: loss recovery took their ACK frames, and no other, in order (ld_frames.rs).
+        &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.v_peer_ack_tp_spec())
     }
 
     /// HANDSHAKE_DONE's state.

@@ -503,6 +503,7 @@ impl Connection {
         rr
     }
 
+    #[verifier::spinoff_prover]
     pub(super) fn store_crypto_b(&mut self, k: PacketKind, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
@@ -541,8 +542,10 @@ impl Connection {
             CryptoStream::lemma_reads_step(old(self).crx_spec(k), self.crx_spec(k), 0);
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
-            if r is Ok {
-                Connection::lemma_got_crypto(*old(self), *self, k, offset, data@);
+            assert(self.crypto_took(*old(self), k, offset, data@, r is Ok)) by {
+                if r is Ok {
+                    Connection::lemma_got_crypto(*old(self), *self, k, offset, data@);
+                }
             }
         }
         r

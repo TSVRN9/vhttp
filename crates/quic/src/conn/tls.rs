@@ -103,6 +103,7 @@ impl Connection {
             b.crypto_backlog() + n == a.crypto_backlog(),
             b.pend == a.pend,
     {
+        hide(crate::reassembly::rfc_contiguous);
         Connection::lemma_read_done_wf(a, b, level, max, n);
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);

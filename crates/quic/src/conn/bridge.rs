@@ -1105,6 +1105,18 @@ pub(super) proof fn lemma_bridge_dgram_in()
     }
 }
 
+/// `v_peer_ack_tp_spec` is `peer_ack_tp_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_peer_ack_tp_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec(),
+{
+    lemma_bridge_peer_mad_spec();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec() by {
+        lemma_unfold_v_peer_ack_tp_spec(cn.view_spec());
+    }
+}
+
 /// `v_dgram_took` is `dgram_took` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_dgram_took()
@@ -1112,6 +1124,7 @@ pub(super) proof fn lemma_bridge_dgram_took()
         forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took),
 {
     lemma_bridge_recv();
+    lemma_bridge_peer_ack_tp_spec();
     assert forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took) by {
         reveal(Connection::dgram_took);
         lemma_unfold_v_dgram_took(cn.view_spec(), o.view_spec(), path, ps, took);
@@ -1535,18 +1548,6 @@ pub(super) proof fn lemma_bridge_paths_out()
     lemma_bridge_path_fits();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_paths_out()] #![trigger cn.paths_out()] cn.view_spec().v_paths_out() == cn.paths_out() by {
         lemma_unfold_v_paths_out(cn.view_spec());
-    }
-}
-
-/// `v_peer_ack_tp_spec` is `peer_ack_tp_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_peer_ack_tp_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec(),
-{
-    lemma_bridge_peer_mad_spec();
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec() by {
-        lemma_unfold_v_peer_ack_tp_spec(cn.view_spec());
     }
 }
 

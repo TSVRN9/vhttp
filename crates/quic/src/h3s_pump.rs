@@ -201,10 +201,14 @@ pub proof fn lemma_pump_on(c1: SpecConn, c0: SpecConn)
     ensures
         conn_on(c0, c1),
         crate::conn::conn_rec_same(c0, c1),
+        crate::api_spec::conn_fed::conn_fed(c0, c1, None, 0),
         c1.now == c0.now,
 {
     reveal(pump_tp_kept);
     lemma_on_kept(c0, c1);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(c1, c0);
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::conn_fed::lemma_fed_kept(c0, c1, None, 0);
 }
 
 pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u8>, fin: bool, r: Result<usize, ()>)

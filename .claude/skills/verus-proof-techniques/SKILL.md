@@ -242,6 +242,18 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 98. **An entry fn whose exits each prove a long contract: one exit fn for all that end early.** `quic::Connection::poll_transmit_body_b` 7.57M (seed 3): each of four returns cost about a third. One fn for a connection that is not open
     (`poll_shut_b`, which ensures the contract's bundle) took it from 92% to 41% (dev, seed 3); asserts before each return had gained 10%. In `collect_frames_b` the two lemma calls that only the early return reads went
     into its arm: 89% to 72% (seed 2). Lemma calls nothing reads: `sat::lemma_sat_open_released` had four, 81% to under 50% without them (seed 3).
+99. **No tuple `let` over a quantifier whose trigger names a part of it.** When: an opaque spec says `let (s, w) = (.., waiting(..)); forall|n| .. #[trigger] w[n]`, and after `reveal` even a lemma that restates that very conjunct
+    fails ("postcondition not satisfied", cheap). The pattern keeps the projection of the tuple and never matches. Move: one `let` for each. `shell::decided::agrees`: `lemma_waits` failed at 1% of the cap, passes with two `let`s.
+100. **New acts that no fold reads: a second list of lives, and one blindness lemma for each clause.** When: the lives need acts (recovery's) that no clause proved so far reads, and forty inductions go over the lives. Move: leave the lives;
+    a second fold puts the acts in (`shell::woven::whole`), `strip` takes them out again, and `blind.rs` proves each conjunct from the stripped equality. No old induction changed; the dearest new lemma 31% (dev, seed 0).
+101. **A middle state chosen, then handed on.** When: a lemma opens a step with five middle states and goes on to use them. Move: choose them in one lemma, pass them to a second as arguments: 8.35M to 2.83M and 7.0M to 1.6M (`quictls::qsg::rans`, seed 0).
+102. **Hide the constant's bytes, and look at five seeds of each variant.** When: a lemma over `frame_ok` passes on most seeds and runs out on one or two. `shell::critic::get::sends::lemma_control_frame`: 0.7M on seed 0,
+    12M on seeds 2 and 4 in the whole crate. `spinoff_prover` alone left 11% on four seeds and 52% on one; `hide(ctrl_preamble)` with it 9.5% on all five; `hide` of `their_tp` or `all_through` made it 38% to 48% on all,
+    and a lemma of its own for the flow-control part 9% to 49% (dev, five seeds).
+103. **After you generate a quic spec again, check the crates above it.** `v_dgram_took` read the clock where it had called a view of it, quic stayed green, and `quictls::qsg::logrx` failed on all five seeds for one missing
+    `lemma_unfold_v_now_spec`. Run `scripts/dev.sh` on the users of every definition whose text the generator changed, in quictls and shell too.
+- **Several failures in one module under one seed, one of them cheap: it is the module's shared process.** `critic::alert`: seed 4 of the whole crate failed four lemmas after a merge, `lemma_nothing_out` with "assertion failed" at 0.45M and three at
+  12M, while seeds 0 to 3 passed. `spinoff_prover` on the four: under 65% of the cap on five seeds (dev). Not measured: whether one of them alone would have done.
 
 81. **Near the cap, first delete every `hide` and measure (again moves 14, 24, 46).** `shell::ends_on::lemma_end_log` went 97% to 116% with more hides, and under 3% with none and two small lemmas split off: each `hide` adds a quantified axiom.
 

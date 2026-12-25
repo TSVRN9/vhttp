@@ -427,10 +427,52 @@ proof fn lemma_datagrams(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     lemma_which(h);
 }
 
+proof fn lemma_sealed_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        crate::critic::get::whole::life_proved(h, cfg, l),
+    ensures
+        dgrams_wired(h, cfg, l),
+{
+}
+
+/// `accounts_woven` of a history with one life, from each clause.
+#[verifier::spinoff_prover]
+proof fn lemma_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        begins_with(h, cfg),
+        ls.len() == 1 && ls[0] == l,
+        dgrams_wired(h, cfg, l),
+        crate::critic::get::whole::life_proved(h, cfg, l),
+        one_clock(h),
+        resets_apart(h, cfg, ls),
+        owned_once(ls),
+        draws_apart(ls),
+        sents_for(h, cfg, ls),
+        forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
+    ensures
+        accounts_woven(h, cfg, ls),
+{
+}
+
+/// The clauses of `accounts_proved` beside `accounts_woven`, and `recovery_proved`, of one life.
+#[verifier::spinoff_prover]
+proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        crate::critic::get::whole::life_proved(h, cfg, l),
+        accounts_woven(h, cfg, ls),
+    ensures
+        accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
+{
+}
+
+/// The proved clauses of a history with one life, from each.
 #[verifier::spinoff_prover]
 pub proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
-        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        begins_with(h, cfg),
         ls.len() == 1 && ls[0] == l,
         crate::critic::get::whole::life_proved(h, cfg, l),
         one_clock(h),
@@ -443,7 +485,11 @@ pub proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
 {
+    lemma_sealed_wired(h, cfg, l);
+    lemma_woven(h, cfg, l, ls);
+    lemma_beside(h, cfg, l, ls);
 }
 
 #[verifier::spinoff_prover]
@@ -451,6 +497,7 @@ proof fn lemma_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
         accounts_proved(h, cfg, ls),
+        recovery_proved(h, ls),
         life_ok(h, cfg, l),
         forall|j: int, m: int, n: int, x: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, x),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),

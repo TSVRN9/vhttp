@@ -60,7 +60,7 @@ pub proof fn lemma_every_number_kept_rejects(a: Seq<Act>, k: PacketKind, pn: u64
     assert(below_runs(a, k, pn));
 }
 
-/// MM-136 (fixed), which was too strict: a number once below the least that is kept stays there (§12.3), also when what opens later joins
+/// MM-134 (fixed), which was too strict: a number once below the least that is kept stays there (§12.3), also when what opens later joins
 /// the runs above it to fewer.
 pub proof fn lemma_minimum_falls_rejects(a: Seq<Act>, m: int, k: PacketKind, pn: u64)
     requires
@@ -86,7 +86,7 @@ proof fn lemma_opened_upto(a: Seq<Act>, k: PacketKind, m: int)
     }
 }
 
-/// And a number that was never below them is not forgotten, whatever opens later (MM-136, the other way).
+/// And a number that was never below them is not forgotten, whatever opens later (MM-134, the other way).
 pub proof fn lemma_kept_number_forgotten_rejects(a: Seq<Act>, k: PacketKind, pn: u64)
     requires
         forall|m: int| 0 <= m <= a.len() ==> !#[trigger] below_runs(a.take(m), k, pn),

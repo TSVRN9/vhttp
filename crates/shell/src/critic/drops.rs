@@ -115,7 +115,7 @@ pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
     &&& !passed_over(h, cfg, l, a, b, at, off, p)
 }
 
-/// MM-139 (fixed), which was too strict: these drops of a packet that opens are lawful. It is to another ID than the first of its datagram
+/// MM-137 (fixed), which was too strict: these drops of a packet that opens are lawful. It is to another ID than the first of its datagram
 /// (§12.2), to one that is not in use, or its keys went with a packet before it (RFC 9001 §4.9): `misplaced` after some act `n`.
 pub proof fn lemma_misplaced_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, n: int)
     requires

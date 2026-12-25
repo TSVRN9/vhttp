@@ -8,7 +8,10 @@
 // enables it here.
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
+pub mod amps;
+pub mod attributed;
 pub mod backlog;
+pub mod blind;
 pub mod came;
 pub mod challenged;
 pub mod closed_why;
@@ -25,6 +28,7 @@ pub mod fed;
 pub mod fed_once;
 pub mod tp_ids;
 pub mod story;
+pub mod strip;
 pub mod heard;
 pub mod heard_fold;
 pub mod heard_step;
@@ -33,6 +37,9 @@ pub mod io;
 pub mod lives;
 pub mod outs;
 pub mod master;
+pub mod acked_run;
+pub mod decided;
+pub mod judged_run;
 pub mod firsts;
 pub mod lifted;
 pub mod named;
@@ -89,6 +96,7 @@ pub mod grounds;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod reasons;
+pub mod plain;
 pub mod sealed;
 mod rfc9110;
 pub mod reads;
@@ -128,6 +136,8 @@ pub mod draws;
 pub mod recovered;
 pub mod ran;
 pub mod recs;
+pub mod woven;
+pub mod worn;
 pub mod wrote;
 
 use quic::route::MAX_CONNS;

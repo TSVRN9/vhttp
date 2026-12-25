@@ -291,7 +291,7 @@ pub proof fn lemma_ev_chals_none(evs: Seq<RxRecEv>, packets: Seq<SpecPlain>)
 }
 
 /// A trace that goes on with neither a challenge nor a datagram received counts as many of both.
-proof fn lemma_grew_quiet(a: Seq<AmpEv>, b: Seq<AmpEv>)
+pub proof fn lemma_grew_quiet(a: Seq<AmpEv>, b: Seq<AmpEv>)
     requires
         tr_grew(a, b),
         forall|n: int| a.len() <= n < b.len() ==> !(#[trigger] b[n] is Challenged) && !(b[n] is Recv),

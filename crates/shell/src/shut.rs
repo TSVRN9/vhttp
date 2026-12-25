@@ -189,6 +189,9 @@ pub proof fn lemma_one_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, 
         assert(sent_log(new) =~= sent_log(old).push(d.packets));
         d
     } else {
+        assert(sent_log(new) =~= sent_log(old)) by {
+            reveal(h3s_step_transmit);
+        }
         arbitrary()
     }
 }

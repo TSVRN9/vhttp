@@ -100,7 +100,7 @@ proof fn lemma_stream_ends(cfg: SpecConfig, us: SpecTp, g: Seq<Fr>, s: Seq<Fr>, 
         tp_rest(us, cfg.params@),
         is_stream_layer_frame(x.f),
         frame_broken(cfg, no_id, g, s, x, c),
-        !may_pass(g, x, c),
+        !may_pass(cfg, g, s, x, c),
     ensures
         stream_must(us, bare(g), bare(s), x.f, c),
 {
@@ -113,12 +113,13 @@ proof fn lemma_stream_ends(cfg: SpecConfig, us: SpecTp, g: Seq<Fr>, s: Seq<Fr>, 
     lemma_given(s, id, false, p.initial_max_stream_data_uni);
     if c == FLOW_CONTROL_ERROR && (x.f is Stream || x.f is ResetStream) {
         assert(stream_of(x.f) == Some(id));
-        assert(sizes_kept(g));
         lemma_got(g, id);
-        lemma_got_all(g, id);
-        lemma_used_all(g);
+        if sizes_kept(g) {
+            lemma_got_all(g, id);
+            lemma_used_all(g);
+        }
         if let Some(n) = got(bare(g), id).1 {
-            assert(final_size(g, stream_of(x.f)->0, n));
+            assert(final_size(g, id, n));
         }
     }
 }
@@ -193,9 +194,9 @@ proof fn lemma_frame_must(cfg: SpecConfig, p: Ends, l: Seq<RxFr>, log: Seq<SpecO
         }
     }
     let no_id = p.cs.len() == 0;
-    let c = choose|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) && !may_pass(g, x, c);
+    let c = choose|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) && !may_pass(cfg, g, s, x, c);
     if x.f is Ack {
-        assert(may_pass(g, x, c)) by {
+        assert(may_pass(cfg, g, s, x, c)) by {
             reveal(may_pass);
         }
     } else if x.f is NewConnectionId {

@@ -196,7 +196,10 @@ proof fn lemma_quiet_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
     ensures
         h3s_quiet(old.h3s, new.h3s),
 {
-    reveal(receive_step);
+    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
+        reveal(receive_step);
+    }
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_quiet_round(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);

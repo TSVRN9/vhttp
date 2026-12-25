@@ -93,25 +93,6 @@ proof fn lemma_reset_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQ
     lemma_pre_slot::<S>(v0, c, q, ks);
 }
 
-/// The answer to a reset candidate, from the slot's step.
-#[verifier::spinoff_prover]
-proof fn lemma_reset_end(v0: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, s1: SpecServer, ev: Seq<AppEvent>)
-    requires
-        route_spec(v0.route, d) == quic::route::SpecRoute::Reset(c),
-        v0.slots.contains_key(c) && s1.slots.contains_key(c),
-        s1.hist == v0.hist.push(Ev::Recv { now, from, bytes: d }),
-        s1.route == v0.route,
-        units_frame(v0, s1, Some(c)),
-        s1.slots[c].addrs == v0.slots[c].addrs && s1.slots[c].started == v0.slots[c].started,
-        quictls::api::qs_reset_step(v0.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, s1.slots[c].q, ev),
-        quic::h3_server_api::h3s_held_ok(s1.slots[c].q.h3s),
-        quictls::cids::accept_kept(v0.slots[c].q, s1.slots[c].q),
-        quictls::keys_run::key_carried(v0.slots[c].q, s1.slots[c].q),
-    ensures
-        forall|rnd: SpecRand| dispatch_ok(v0, d, from, now, rnd, s1),
-{
-}
-
 /// Every path holds another address: the slot's paths are full for `from`.
 proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
     requires
@@ -452,6 +433,7 @@ proof fn lemma_delivered(
         route_spec(v.route, d) == quic::route::SpecRoute::Existing(c),
         sl.started == v.slots[c].started,
         path_of(v.slots[c], from, path, sl),
+        names_own(v.slots[c].q, d),
         receive_step(v.slots[c].q, d, path, now, rnd, sl.q, ev),
         m.slots.dom() == v.slots.dom().insert(c),
         m.slots[c].q == sl.q,
@@ -745,6 +727,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int);
             assert(timer_left(v0, now, r, self.v@));
             assert(q0 == s0.q && qs_rand(rr) == rand_of(rnd@));
+            lemma_routes_own::<S>(v0, d@, cc);
             lemma_delivered(v0, r.2@[0], cc, d@, from, p as u64, now, rand_of(rnd@), sl, ev0);
         }
         r
@@ -1413,12 +1396,30 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert forall|p: Seq<u8>| #[trigger] dgram_end(v0, now, r, self.v@, p) by {
                 assert(cids_in(v0.route, self.v@.route, ks));
             }
-            lemma_reset_end(v0, cc, d@, from, now, s1, ev@);
+            lemma_reset_routed(v0, s1, cc, d@, from, now, ev@);
             assert(s1.slots.dom() =~= v0.slots.dom());
             assert(admitted_ok(v0, s1));
         }
         r
     }
+}
+
+/// What slot `c`'s connection made of a reset candidate is `dispatch_ok` (apart, for the rlimit).
+proof fn lemma_reset_routed(v0: SpecServer, s1: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, ev: Seq<AppEvent>)
+    requires
+        route_spec(v0.route, d) == quic::route::SpecRoute::Reset(c),
+        v0.slots.contains_key(c) && s1.slots.contains_key(c),
+        s1.route == v0.route,
+        s1.hist == v0.hist.push(Ev::Recv { now, from, bytes: d }),
+        units_frame(v0, s1, Some(c)),
+        s1.slots[c].addrs == v0.slots[c].addrs && s1.slots[c].started == v0.slots[c].started,
+        quictls::api::qs_reset_step(v0.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, s1.slots[c].q, ev),
+        quic::h3_server_api::h3s_held_ok(s1.slots[c].q.h3s),
+        quictls::cids::accept_kept(v0.slots[c].q, s1.slots[c].q),
+        quictls::keys_run::key_carried(v0.slots[c].q, s1.slots[c].q),
+    ensures
+        forall|rnd: SpecRand| dispatch_ok(v0, d, from, now, rnd, s1),
+{
 }
 
 } // verus!

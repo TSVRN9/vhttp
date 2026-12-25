@@ -1,12 +1,12 @@
-# Two ways to refuse a client: one lawful and forbidden, one unlawful and let through (MM-134, MM-135, cl-recv, 2026-12-25)
+# Two ways to refuse a client: one lawful and forbidden, one unlawful and let through (MM-138, MM-139, cl-recv, 2026-12-25)
 
 Found by proving, over the server's own lives, that a datagram that opens a connection gets one or a Retry (`begun_ok`).
 
 - **Defect**
-  1. MM-134, too strict. `received_ok` lets a server with 64 handshakes in progress refuse a client (RFC 9000 §5.2.2), and counted a handshake as over once TLS was complete. A client's Finished with more
+  1. MM-138, too strict. `received_ok` lets a server with 64 handshakes in progress refuse a client (RFC 9000 §5.2.2), and counted a handshake as over once TLS was complete. A client's Finished with more
      CRYPTO data beside it completes TLS and is an error (RFC 9001 §4.1.3): the server closes that connection, never sends HANDSHAKE_DONE, and counts it as in its handshake for as long as it keeps it closed. With 64
      of those its refusal was unlawful to the statement.
-  2. MM-135, too weak. `first_view` said nothing of `stop`. A run whose first view was asked to stop already, with no `Stop` event in its history, met `run_ok`; `took` then asked for no connection ever.
+  2. MM-139, too weak. `first_view` said nothing of `stop`. A run whose first view was asked to stop already, with no `Stop` event in its history, met `run_ok`; `took` then asked for no connection ever.
      `boot` sets `stop: false`, so ours was never such a server, but the statement a reader trusts let one through.
 - **Escape**: (1) `received_ok` was not proved, and no critic asks of a lawful refusal whether the statement allows it. (2) The clause on taking a client was proved over the views, with `stop` read off the view
   (`has_room`); nothing tied the view's `stop` to the history.

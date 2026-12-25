@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 7c7bac13c..6d1d090ae 100644
+index 4dd5c1e3c..28bbeafbd 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2728,7 +2728,7 @@ impl Connection {
+@@ -2755,7 +2755,7 @@ impl Connection {
          if r.is_err() || !matches!(self.lc.phase(), Phase::Open) {
              let ghost b3 = *self;
              if let Err(c) = r {

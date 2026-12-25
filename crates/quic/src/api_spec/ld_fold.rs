@@ -559,7 +559,7 @@ proof fn lemma_waiting_front(b: Seq<SpecRecBatch>)
 
 /// A push queues its packets last; a pump step takes the oldest; nothing else touches the queue.
 #[verifier::spinoff_prover]
-proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
+pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
         rec_inv(a.v),
@@ -648,7 +648,7 @@ pub proof fn theorem_declared_in_order(r: LdRun, m: int)
 }
 
 /// Every packet waiting is one of its batch's.
-proof fn lemma_waiting_in(b: Seq<SpecRecBatch>, x: int)
+pub proof fn lemma_waiting_in(b: Seq<SpecRecBatch>, x: int)
     requires
         0 <= x < waiting(b).len(),
     ensures

@@ -171,8 +171,7 @@ pub fn rs_on_ack(
     let ghost r1 = *r;
     let ghost c = LdCause::Ack { k, a: a@, now, q: active, mad: tp.mad };
     proof {
-        lemma_by_refl(o.ld(), c);
-        r.lemma_did_by(o, LdAct::Named { k, largest: a.largest }, o.ld(), c);
+        lemma_by_refl(r1.ld(), c);
         r.store(k).lemma_wf();
         assert(r.store(k).largest_acked_spec() == raised(o.store(k).largest_acked_spec(), a.largest));
     }
@@ -280,7 +279,6 @@ pub open spec fn rs_ranged(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketK
     &&& r1.store(k).ents() == o.store(k).ents()
     &&& forall|k2: PacketKind| k2 != k ==> #[trigger] r1.store(k2) == o.store(k2)
     &&& r1.ld_did(o, LdAct::Named { k, largest: a.largest })
-    &&& ld_by(o.ld(), r1.ld(), c)
     &&& ld_by(r1.ld(), r.ld(), c)
     &&& forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r1.store(k2).largest_acked_spec()
     &&& forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == r1.store(k2)
@@ -378,7 +376,6 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
     requires
         r.wf(),
         r1.ld_did(o, LdAct::Named { k, largest: a.largest }),
-        ld_by(o.ld(), r1.ld(), LdCause::Ack { k, a, now, q, mad }),
         ld_by(r1.ld(), r2.ld(), LdCause::Ack { k, a, now, q, mad }),
         ld_by(r2.ld(), r.ld(), LdCause::Ack { k, a, now, q, mad }),
         ack_exact(o, r, k, a),
@@ -388,8 +385,6 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
     reveal(ack_exact);
     let c = LdCause::Ack { k, a, now, q, mad };
     lemma_by_trans(r1.ld(), r2.ld(), r.ld(), c);
-    lemma_by_trans(o.ld(), r1.ld(), r.ld(), c);
-    lemma_by_grew(r1.ld(), r.ld(), c);
     r1.lemma_did_one(o, LdAct::Named { k, largest: a.largest });
     r.lemma_fl(k);
     let s = r.store(k).ents();

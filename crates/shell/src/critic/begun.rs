@@ -73,7 +73,7 @@ proof fn lemma_unopened(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     reveal(begun_ok);
 }
 
-/// MM-134 (fixed), which was too strict: a connection whose client's Finished came with bytes that end it at once (RFC 9001 §4.1.3) is a
+/// MM-138 (fixed), which was too strict: a connection whose client's Finished came with bytes that end it at once (RFC 9001 §4.1.3) is a
 /// handshake in progress to a server that sends no HANDSHAKE_DONE to it, for as long as it is kept closed. It took a completed TLS for the end.
 pub proof fn lemma_untold_counts_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, a: Seq<Act>)
     requires
@@ -97,7 +97,7 @@ pub proof fn lemma_told_counted_rejects(h: Seq<Ev>, ls: Seq<Life>, at: int, j: i
 {
 }
 
-/// MM-135 (fixed): a run whose first view is already asked to stop, with no `Stop` in the history, is none: that server refused everyone.
+/// MM-139 (fixed): a run whose first view is already asked to stop, with no `Stop` in the history, is none: that server refused everyone.
 pub proof fn lemma_stopped_at_boot_rejects(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         run.len() > 0 && run[0].stop,

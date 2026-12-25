@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rec_ack.rs b/crates/quic/src/conn/rec_ack.rs
-index ae52ece86..8bab15e2f 100644
+index edb2e858b..aef43afdb 100644
 --- a/crates/quic/src/conn/rec_ack.rs
 +++ b/crates/quic/src/conn/rec_ack.rs
-@@ -194,7 +194,7 @@ pub fn rs_on_ack(
+@@ -193,7 +193,7 @@ pub fn rs_on_ack(
      //# if (newly_acked_packets.empty()):
      //#   return
      // CIMPL-R2: nothing newly acknowledged, so no sample, no backoff reset and no loss pass.

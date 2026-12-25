@@ -202,8 +202,18 @@ pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
     }
 }
 
-// `free` and what is due make the debt: a lemma for each duty, as over any `d` the whole of `debt` unfolds. Not from `free` itself: revealing
-// it beside `debt` costs ten times as much.
+/// Of `free`, what `debt` asks. The lemmas for each duty take this in place of `free`: one `reveal` more in them cost 10M.
+#[verifier::spinoff_prover]
+proof fn lemma_free_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        free(h, cfg, l, a),
+    ensures
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+{
+    reveal(free);
+}
+
+// `free` and what is due make the debt: a lemma for each duty, as over any `d` the whole of `debt` unfolds.
 #[verifier::spinoff_prover]
 proof fn lemma_due_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
@@ -283,7 +293,7 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         debt(h, cfg, l, a, until, d),
 {
     hide(debt);
-    reveal(free);
+    lemma_free_up(h, cfg, l, a);
     match d {
         Duty::Reset(id) => lemma_due_reset(h, cfg, l, a, until, id),
         Duty::Stop(id) => lemma_due_stop(h, cfg, l, a, until, id),

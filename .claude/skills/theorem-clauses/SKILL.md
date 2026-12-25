@@ -66,3 +66,18 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **An open arm needs its condition, all the more under an `exists`.** An arm "c is this code (open: why)" is honest for a fixed `c`, and a free witness where the clause says "some code is known" (docs/rca/2026-12-25-open-arm-as-witness.md).
   Put in the arm what can be proved, and check that the critic's premise can be met.
 - **Say a limit or a parameter by the record at the end of the step** (`few_told`: the connection's own record implies the log's), not by a state in the middle of the call: a middle state under `exists` is tied to nothing.
+
+## From cl-recov2
+- An upper count for a limit and a lower count for an excuse are two folds. One fold for both makes the clause refuse a lawful run (B6: `bytes_from`).
+- Put a fact of a table into the step that uses it, not into an invariant of every view.
+- Before threading a new relation through a crate's ops, read what each `conn_step_*` says already.
+- Where acts of two sources share one list, order them so that the act a verdict is about stands first (a datagram before the steps that send its packets): then "sent before" is a prefix fact.
+- An invariant between acts and a state: say it for one step in one module, carry it over the order of the steps and over the run in another that never reveals it (`shell::decided`, `judged_run`).
+- **Look for the act before you lift the clause about it.** `forall|i| acts[i] is X ==> ok(..)` holds of any list with no `X`. `reset_ok` looked ready to lift; `shell::exact` never writes a `Reset` act (docs/areas/cl-recov2.md, D5). Grep the
+  step fn that makes the acts for the constructor first.
+- **A `forall` over a fold's values, in an induction over that fold: an opaque name.** `forall|j| .. led_of(run, units, k).0.ls[j] ..` as a loose premise made Z3 unfold the fold (`acked_run::lemma_named_upto` 150% to 179% of the cap); named
+  `none_opened(w, w2)` and opaque it passed (dev, seed 0).
+- **A tally of the acts against a counter of the state: relate call by call, transitively.** `quictls::qsg::worn::worn_on(a, b)` (the count does not fall, the generation does not go back) is opaque, has a lemma for each call, and the shell
+  carries `tally <= count` over any unit by the one relation; only the send opens the counter (`shell::worn`).
+- **When a merge puts new acts after a unit's, keep the unit lemma over the old step and add one lemma for what was appended.** `exact::acts_next` became `said_next(moved_next(..))`: `amps`, `plain`, `attributed` now reveal `moved_next`
+  alone, and `lemma_said_amp`, `lemma_said_plain` carry the fact over the appended acts through `h3_told::says`. The induction then needs a step lemma of its own (`amps::lemma_amps_step`; 150% to under 40%, dev, seed 0).

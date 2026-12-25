@@ -131,6 +131,8 @@ pub open spec fn receive_step(
     // The streams the client allows us are those its log says.
     &&& few_told(new)
     &&& log_by(old.log, new.log, Some(d), r.tls)
+    // The packets the connection processed are those of its log.
+    &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -159,6 +161,8 @@ pub open spec fn transmit_step(
     &&& log_credit(new.tls.cfg, new.tls.tp, new.log, new.v_conn_spec().v_out_log())
     // RFC 9000 §5.1.1: the connection IDs it has issued are numbered in order.
     &&& quic::rfc_conn::ids_logged(new.v_conn_spec())
+    // RFC 9000 §8.1: every path's history is within the anti-amplification limit.
+    &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
 }
@@ -317,6 +321,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> super::tls_broke::unbroken(q)
     // The streams the client allows us are those its log says.
     &&& res matches Some(q) ==> few_told(q)
+    // The packets the connection processed are those of its log.
+    &&& res matches Some(q) ==> crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == got_pkts(q.log)
     // The log is one the RFC allows, from the client's first Initial on (`born_by`).
     &&& res matches Some(q) ==> acts_ok(q.tls.cfg, q.tls.tp, q.log) && born_by(q.log, d, r.tls)
     // Refused only for a reason of `allowed_accept_err`.
@@ -407,6 +413,8 @@ pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r:
     &&& crate::api_spec::qs_taken::rx_logged(v2, s2b, d)
     // under the 1-RTT keys alone
     &&& only_app(v2.log, s2b.log)
+    // A refeed that leaves the connection alone took no packet.
+    &&& s2b.h3s.conn == v2.h3s.conn ==> s2b.log == v2.log
     &&& qs_kp_glue(s2b, s3)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb)
@@ -454,6 +462,8 @@ pub open spec fn pump_step(
     // Nothing sent: only `transmit` adds to what the connection has sent.
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
+    // RFC 9000 §8.1: no byte is counted as received, and a path is validated only by a packet of the stash's datagram, on its path.
+    &&& quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), stash_path(old), 0)
     &&& new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
@@ -475,6 +485,8 @@ pub open spec fn pump_step(
     // The streams the client allows us are those its log says.
     &&& few_told(new)
     &&& log_by(old.log, new.log, stashed(old), r.tls)
+    // The packets the connection processed are those of its log.
+    &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).
     &&& late(old.tls.cfg, old.tls.tp, old.log, new.log)
     // No datagram is kept but the one kept before.
@@ -490,6 +502,14 @@ pub open spec fn pump_step(
         pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c)
     // RFC 9000 §8.2.1: only the stash's refeed starts path challenges (crate::chals).
     &&& exists|v2: SpecQuicServer, v3: SpecQuicServer| #[trigger] pump_chals(old, now, r, new, v2, v3)
+}
+
+/// The path of the datagram kept.
+pub open spec fn stash_path(q: SpecQuicServer) -> Option<PathId> {
+    match q.stash {
+        Some((_, p)) => Some(p),
+        None => None,
+    }
 }
 
 /// `pump_step`'s path challenges: from `old` to `v2`, before the refeed, and from `v3`, after it, none is started.

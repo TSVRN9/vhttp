@@ -350,6 +350,25 @@ proof fn lemma_step_marks(old: SpecConn, new: SpecConn, path: PathId, len: usize
         && crate::rfc_conn::conn_took_logged(old, new, path, len, now, packets, error, took)
 }
 
+/// A path validated by nothing: event `n` of path `q` validates it, and no packet processed in the step did. Refused
+/// (`paths_by`), so what is sent there stays within three times what came.
+pub proof fn lemma_datagram_validates_unasked_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>, q: PathId, n: int)
+    requires
+        crate::api_spec::path_heard::tr(old.paths.paths, q).len() <= n < crate::api_spec::path_heard::tr(new.paths.paths, q).len(),
+        crate::api_spec::path_heard::tr(new.paths.paths, q)[n] is Validated || crate::api_spec::path_heard::tr(new.paths.paths, q)[n] is Answered,
+        forall|k: int| !#[trigger] crate::rfc_conn::validated_by(old, new, path, q, crate::api_spec::path_heard::tr(new.paths.paths, q)[n], k),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
+        let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error)
+            && crate::rfc_conn::conn_took_logged(old, new, path, len, now, packets, error, took);
+        let k = crate::rfc_conn::lemma_validated_by(old, new, path, len, now, packets, error, took, q, n);
+        assert(false);
+    }
+}
+
 /// An entry left out: the first packet of a datagram on a path the connection knows passes the gate, and the log does not have
 /// it next. Refused (`conn_took_logged`), so no packet is dropped in silence.
 pub proof fn lemma_datagram_hides_packet_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,

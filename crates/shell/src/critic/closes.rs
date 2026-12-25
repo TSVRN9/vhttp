@@ -223,7 +223,7 @@ proof fn lemma_ends_broken(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>,
     ensures
         frame_broken(cfg, no_id, g, s, x, c),
 {
-    choose|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) && !may_pass(g, x, c)
+    choose|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) && !may_pass(cfg, g, s, x, c)
 }
 
 /// What must end the connection has a code to end it with.
@@ -286,14 +286,14 @@ proof fn lemma_end_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
     }
 }
 
-/// The MUSTs still end it: here data past the credit of a stream whose client kept to its final sizes (RFC 9000 §4.1).
+/// The MUSTs still end it: here data past the credit of a stream with no final size yet (RFC 9000 §4.1), whatever the client did on
+/// others.
 proof fn lemma_credit_ends(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr)
     requires
         x.f matches SpecFrame::Stream { stream_id, offset, data, .. } && {
             &&& stream_id % 4 == 0 && offset + data.len() > max_stream_data(s, stream_id, cfg.params@.initial_max_stream_data_bidi_remote)
             &&& forall|n: nat| !#[trigger] final_size(g, stream_id, n)
         },
-        sizes_kept(g),
     ensures
         frame_ends(cfg, no_id, g, s, x),
 {
@@ -363,8 +363,8 @@ pub proof fn lemma_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k
     }
 }
 
-/// MM-133 left out the SHOULDs alone: a life that took in data past the credit of a stream (RFC 9000 §4.1), from a client that kept to its
-/// final sizes, and then sends anything but a close is refused.
+/// MM-133 left out the SHOULDs alone: a life that took in data past the credit of a stream (RFC 9000 §4.1), which had no final size
+/// yet, and then sends anything but a close is refused, whatever else the client had broken.
 pub proof fn lemma_past_credit_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, i: int, j: int, n: int, m: int, x: int)
     requires
         0 <= k < ls.len(),
@@ -379,7 +379,6 @@ pub proof fn lemma_past_credit_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
                 &&& stream_id % 4 == 0 && offset + data.len() > max_stream_data(s, stream_id, cfg.params@.initial_max_stream_data_bidi_remote)
                 &&& forall|z: nat| !#[trigger] final_size(g.take(j), stream_id, z)
             }
-            &&& sizes_kept(g.take(j))
         }),
         ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && !(ps[m].frames[x] is ConnectionClose),
     ensures
@@ -388,6 +387,31 @@ pub proof fn lemma_past_credit_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     let a = ls[k].acts.take(n);
     let g = frames_in(h, a.take(i + 1));
     lemma_credit_ends(cfg, first_scid(a).len() == 0, g.take(j), frames_out(h, a.take(i)), g[j]);
+    assert(act_ends(h, cfg, a, i));
+    lemma_goes_on_rejects(h, cfg, ls, k, i, n, m, x);
+}
+
+/// Nor does MM-133 let a server go on after a STOP_SENDING for a stream it never opens (RFC 9000 §19.5): past `MAX_OWN_UNI` none is created.
+pub proof fn lemma_stop_of_no_stream_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, i: int, j: int, n: int, m: int, x: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= i < n < ls[k].acts.len(),
+        ls[k].acts[i] is Opened,
+        ({
+            let a = ls[k].acts.take(n);
+            let g = frames_in(h, a.take(i + 1));
+            &&& frames_in(h, a.take(i)).len() <= j < g.len()
+            &&& g[j].f matches SpecFrame::StopSending { stream_id, .. } && stream_id % 4 == 3 && stream_id / 4 >= quic::stream_id::MAX_OWN_UNI
+                && never_opened(frames_out(h, a.take(i)), stream_id)
+        }),
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && !(ps[m].frames[x] is ConnectionClose),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    let a = ls[k].acts.take(n);
+    let (g, s) = (frames_in(h, a.take(i + 1)), frames_out(h, a.take(i)));
+    assert(frame_broken(cfg, first_scid(a).len() == 0, g.take(j), s, g[j], STREAM_STATE_ERROR));
+    assert(frame_ends(cfg, first_scid(a).len() == 0, g.take(j), s, g[j]));
     assert(act_ends(h, cfg, a, i));
     lemma_goes_on_rejects(h, cfg, ls, k, i, n, m, x);
 }

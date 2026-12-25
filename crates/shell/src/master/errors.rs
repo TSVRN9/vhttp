@@ -76,13 +76,18 @@ pub open spec fn final_size(g: Seq<Fr>, id: u64, n: nat) -> bool {
     } && stream_id == id && final_size == n)
 }
 
-/// Data, or a final size, up to `e` on stream `id` breaks a rule with code `c`; `last`: it is the final size.
-pub open spec fn data_broken(cfg: SpecConfig, g: Seq<Fr>, s: Seq<Fr>, id: u64, e: nat, last: bool, c: u64) -> bool {
-    let window = if id % 4 == 0 {
+/// The credit the client has on its stream `id` from our transport parameters.
+pub open spec fn first_window(cfg: SpecConfig, id: u64) -> u64 {
+    if id % 4 == 0 {
         cfg.params@.initial_max_stream_data_bidi_remote
     } else {
         cfg.params@.initial_max_stream_data_uni
-    };
+    }
+}
+
+/// Data, or a final size, up to `e` on stream `id` breaks a rule with code `c`; `last`: it is the final size.
+pub open spec fn data_broken(cfg: SpecConfig, g: Seq<Fr>, s: Seq<Fr>, id: u64, e: nat, last: bool, c: u64) -> bool {
+    let window = first_window(cfg, id);
     let more: nat = if e > high(g, id) { (e - high(g, id)) as nat } else { 0 };
     //= https://www.rfc-editor.org/rfc/rfc9000#section-19.8
     //# An endpoint MUST terminate the connection with error
@@ -178,8 +183,9 @@ pub open spec fn act_broken(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: int, c:
     }
 }
 
-/// A frame that breaks a rule with `c` as `frame_broken` has it, received after `g`, and does not have to end the connection for it.
-pub open spec fn may_pass(g: Seq<Fr>, x: Fr, c: u64) -> bool {
+/// A frame that breaks a rule with `c` as `frame_broken` has it, received after `g` when `s` had been sent, and does not have to end the
+/// connection for it.
+pub open spec fn may_pass(cfg: SpecConfig, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64) -> bool {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
     //# Generating these errors is not mandatory, because
     //# requiring that an endpoint generate these errors also means that the
@@ -188,14 +194,22 @@ pub open spec fn may_pass(g: Seq<Fr>, x: Fr, c: u64) -> bool {
     ||| c == FINAL_SIZE_ERROR
     // §13.1's SHOULD, "if it is able to detect the condition"
     ||| x.f is Ack
-    // the stream may be created though nothing went out on it yet: what is sent does not show it (RFC 9000 §19.5, §19.10)
-    ||| c == STREAM_STATE_ERROR && (x.f matches SpecFrame::StopSending { stream_id, .. } && stream_id % 4 == 3)
-    ||| c == STREAM_STATE_ERROR && (x.f matches SpecFrame::MaxStreamData { stream_id, .. } && stream_id % 4 == 3)
+    // one of the few streams we open may be created though nothing went out on it yet: what is sent does not show it (RFC 9000 §19.5,
+    // §19.10)
+    ||| c == STREAM_STATE_ERROR && (x.f matches SpecFrame::StopSending { stream_id, .. } && may_be_ours(stream_id))
+    ||| c == STREAM_STATE_ERROR && (x.f matches SpecFrame::MaxStreamData { stream_id, .. } && may_be_ours(stream_id))
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
     //# The final size is the amount of flow control credit that is consumed
     //# by a stream.
-    // so what a client sends past a final size, or against it, is that other error, and what is left of the credit is no longer said
-    ||| c == FLOW_CONTROL_ERROR && ((exists|n: nat| #[trigger] final_size(g, stream_of(x.f)->0, n)) || !sizes_kept(g))
+    // so what a client sends on a stream past its final size, or against it, is that other error; and once it did so, what is left of the
+    // connection's credit is no longer said. The limit of any other stream still is
+    ||| c == FLOW_CONTROL_ERROR && (stream_of(x.f) matches Some(id) && ((exists|n: nat| #[trigger] final_size(g, id, n)) || !sizes_kept(g)
+        && end_on(x.f, id) <= max_stream_data(s, id, first_window(cfg, id))))
+}
+
+/// `id` is that of a unidirectional stream a server of ours may open; past `MAX_OWN_UNI` it opens none.
+pub open spec fn may_be_ours(id: u64) -> bool {
+    id % 4 == 3 && id / 4 < quic::stream_id::MAX_OWN_UNI
 }
 
 /// No frame of `g` went against a final size.
@@ -214,7 +228,7 @@ pub open spec fn size_broken(g: Seq<Fr>, x: Fr) -> bool {
 
 /// `frame_broken`, but for what may pass.
 pub open spec fn frame_ends(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr) -> bool {
-    exists|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) && !may_pass(g, x, c)
+    exists|c: u64| #[trigger] frame_broken(cfg, no_id, g, s, x, c) && !may_pass(cfg, g, s, x, c)
 }
 
 /// One of the frames opened by act `n` must end the connection.
