@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index 3b9a7a75a..71c954aae 100644
+index 3d25c9c9d..7089f627c 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -2458,19 +2458,12 @@ impl SendStream {
+@@ -2460,19 +2460,12 @@ impl SendStream {
          }
          let n = self.acked.len() + self.lost.len() + self.flight.len();
          let w = self.sent_end - self.acked_base;

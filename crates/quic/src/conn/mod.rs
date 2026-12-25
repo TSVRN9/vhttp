@@ -30,6 +30,8 @@ use crate::mem::exact_copy;
 use vstd::multiset::Multiset;
 
 use crate::ack::*;
+#[cfg(verus_keep_ghost)]
+use crate::ask::{m_cid, node_bytes, slot_bytes};
 use crate::ack_track::*;
 use crate::cid::*;
 use crate::codes::*;
@@ -154,7 +156,9 @@ mod rec_ack;
 pub use rec_ack::{c_rs_ack, c_rs_fixed, c_rs_range, c_rs_ranges};
 mod ack_exact;
 #[cfg(verus_keep_ghost)]
-pub use rec_pump::{c_bstep, c_pump_rec, lemma_bstep_fits};
+pub use rec_pump::{c_bstep, c_pump_rec, lemma_bstep_fits, rec_ask};
+#[cfg(verus_keep_ghost)]
+pub use mem::{m_conn_new, m_events, m_local_cids, m_paths, m_peer_cids, m_pns, m_updates};
 #[allow(unused_imports)]
 pub use rec_view::*;
 /// N7 (COORD-R3): the paths held, over the view.
@@ -167,6 +171,7 @@ pub use crate::api_spec::p9c::{close_carries_at, close_frame_spec, close_tx_ok, 
 pub mod bridge;
 /// `ConnApi`'s view facts over `view_spec` (QC-9): `conn_inv`.
 pub mod api_lemmas;
+mod asks;
 mod api_impl;
 mod rx_cost;
 #[cfg(verus_keep_ghost)]

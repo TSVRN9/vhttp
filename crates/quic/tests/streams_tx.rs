@@ -53,7 +53,7 @@ fn feed(s: &mut Streams, f: Frame) -> (Result<(), u64>, Vec<StreamEvent>) {
 
 fn poll(s: &mut Streams, budget: usize) -> Vec<Frame> {
     let mut out = Vec::new();
-    s.poll_frames(budget, &mut out);
+    s.poll_frames(budget, &mut out, Tracked::assume_new());
     out
 }
 
@@ -301,7 +301,7 @@ fn emitted_frames_roundtrip() {
     assert_eq!(all.len(), 5);
     for f in &all {
         let b = enc(f);
-        let (g, n) = parse_frame(&b).0.expect("parses");
+        let (g, n) = parse_frame(&b, Tracked::assume_new()).0.expect("parses");
         assert_eq!((&g, n), (f, b.len()));
     }
 }

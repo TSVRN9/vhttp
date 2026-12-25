@@ -8,6 +8,8 @@
 //! machine's state, with the events emitted so far (body chunks concatenated) as accumulator.
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use byteq::queue::ByteQueue;
@@ -904,6 +906,88 @@ proof fn lemma_run_err(all: Seq<u8>, a0: Seq<SpecReqEvent>, m0: Mode, ph0: Phase
 /// At most this many events per `on_data` call: Head, one Body, Trailers, End (spec D6).
 pub const MAX_REQ_EVENTS: usize = 4;
 
+/// `a0` and `a1` bytes asked for before and after a part of a call: with `have` still set aside, at most `got` more. In the
+/// fns below a byte of a HEADERS frame asks for at most 4000: 124 to decode it, 50 for each of the at most 77 it gives the check. Opaque: the sums
+/// stay out of the solver's way in the fns below (rlimit).
+#[verifier::opaque]
+spec fn asks(a0: nat, a1: nat, have: nat, got: nat) -> bool {
+    sized() ==> a1 + have <= a0 + got
+}
+
+/// `run_b`'s step: `u` bytes consumed, the body's credit `q1` before it and `q2` after.
+proof fn lemma_asks_run(a0: nat, a1: nat, a2: nat, q0: nat, q1: nat, q2: nat, pos: nat, u: nat)
+    requires
+        asks(a0, a1, q1, 4000 * pos + q0),
+        sized() ==> a2 + q2 <= a1 + 4000 * u + q1,
+    ensures
+        asks(a0, a2, q2, 4000 * (pos + u) + q0),
+{
+    reveal(asks);
+}
+
+/// `on_data_b`'s count after `j` of `n` bytes: `bl` bytes held (`b0` at the start) and `fc` of the body's credit set aside.
+#[verifier::opaque]
+spec fn data_asks(a0: nat, a1: nat, bl: nat, fc: nat, b0: nat, j: nat, n: nat) -> bool {
+    asks(a0, a1, 4000 * bl + fc, 4000 * b0 + 4000 * j + n)
+}
+
+proof fn lemma_data_first(a: nat, fc: nat, b0: nat, n: nat)
+    requires
+        fc <= n,
+    ensures
+        data_asks(a, a, b0, fc, b0, 0, n),
+{
+    reveal(asks);
+    reveal(data_asks);
+}
+
+proof fn lemma_data_step(a0: nat, a1: nat, a2: nat, bl: nat, fc: nat, bl2: nat, fc2: nat, b0: nat, j: nat, j2: nat, n: nat)
+    requires
+        data_asks(a0, a1, bl, fc, b0, j, n),
+        j <= j2,
+        asks(a1, a2, 4000 * bl2 + fc2, 4000 * bl + 4000 * (j2 - j) as nat + fc),
+    ensures
+        data_asks(a0, a2, bl2, fc2, b0, j2, n),
+{
+    reveal(asks);
+    reveal(data_asks);
+}
+
+/// The loop's error exit.
+proof fn lemma_data_err(a0: nat, a1: nat, a2: nat, bl: nat, fc: nat, b0: nat, j: nat, n: nat)
+    requires
+        data_asks(a0, a1, bl, fc, b0, j, n),
+        j <= n,
+        asks(a1, a2, 0, 4000 * bl + 4000 * (n - j) as nat + fc),
+    ensures
+        sized() ==> a2 <= a0 + 4001 * n + 4000 * b0,
+{
+    reveal(asks);
+    reveal(data_asks);
+}
+
+/// The loop's end.
+proof fn lemma_data_end(a0: nat, a1: nat, bl: nat, fc: nat, b0: nat, n: nat)
+    requires
+        data_asks(a0, a1, bl, fc, b0, n, n),
+    ensures
+        sized() ==> a1 <= a0 + 4001 * n + 4000 * b0,
+{
+    reveal(asks);
+    reveal(data_asks);
+}
+
+/// What was set aside may be let go.
+proof fn lemma_asks_less(a0: nat, a1: nat, h1: nat, h: nat, g: nat)
+    requires
+        asks(a0, a1, h1, g),
+        h <= h1,
+    ensures
+        asks(a0, a1, h, g),
+{
+    reveal(asks);
+}
+
 /// The cost constant of `headers_frame`: the decode (`c_sec`), then `validate_request` and `content_length` (or
 /// `validate_trailers` and the merge) and the free of the decoded lines, over at most 77 decoded bytes and lines per encoded byte
 /// (`lemma_section_expansion`): 308 + 77·(500 + 20 + 2) = 40,502, rounded up with the constants.
@@ -1695,6 +1779,7 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
         old(bud).n() >= c_hf() * (p@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 4000 * p@.len() + 6,
         final(events).wf(),
         final(events).cap() == old(events).cap(),
         match r {
@@ -1784,6 +1869,7 @@ fn flush_b(events: &mut CapVec<ReqEvent>, body: &mut Option<CapVec<u8>>, Tracked
         old(bud).n() >= 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         *final(body) is None,
         final(events).wf(),
         final(events).cap() == old(events).cap(),
@@ -1822,6 +1908,7 @@ fn step_skip_b(
         old(bud).n() >= c_st() * (r@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         stepped(r@, *old(mode), ph, acc, *final(mode), ph, acc, res),
         res matches Err(e) ==> allowed_rest_err(smode(*old(mode)), Seq::empty(), ph, acc, r@, e),
         res is Ok && res->Ok_0 is Some,
@@ -1875,6 +1962,8 @@ fn step_data_b(
         room(*old(body), (r@.len() + more) as nat),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() + fill_credit(*final(body), *final(ph), (r@.len() + more) as nat) <= old(bud).asked()
+            + fill_credit(*old(body), *old(ph), (r@.len() + more) as nat),
         stepped(
             r@,
             *old(mode),
@@ -2012,6 +2101,7 @@ fn step_frame_b(
         buf_shape(r@.take(lo)),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 4000 * used(res, r@.len()),
         final(events).wf(),
         final(events).cap() == old(events).cap(),
         final(events)@.len() >= old(events)@.len(),
@@ -2208,6 +2298,10 @@ fn run_b(
         room(*old(body), (s@.len() - lo + more) as nat),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        match r {
+            Ok(n) => asks(old(bud).asked(), final(bud).asked(), fill_credit(*final(body), *final(ph), more as nat), 4000 * n as nat + fill_credit(*old(body), *old(ph), (s@.len() - lo + more) as nat)),
+            Err(_) => asks(old(bud).asked(), final(bud).asked(), 0, 4000 * s@.len() + fill_credit(*old(body), *old(ph), (s@.len() - lo + more) as nat)),
+        },
         final(events).wf(),
         final(events).cap() == old(events).cap(),
         final(events)@.len() >= old(events)@.len(),
@@ -2268,10 +2362,12 @@ fn run_b(
     proof {
         assert(s@.skip(0) =~= s@);
         lemma_no_event(ev0, acc0);
+        reveal(asks);
     }
     while pos < s.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            asks(old(bud).asked(), bud.asked(), fill_credit(*body, *ph, remx), 4000 * pos as nat + q0),
             ev0 == old(events)@,
             m0 == *old(mode),
             ph0 == *old(ph),
@@ -2326,6 +2422,7 @@ fn run_b(
             assert(r@ =~= s@.skip(pos as int));
         }
         let ghost bi = bud.n();
+        let ghost ak = bud.asked();
         let res = match *mode {
             Mode::Frames => {
                 let ghost l: int = if pos < lo {
@@ -2376,6 +2473,20 @@ fn run_b(
             );
             acc = push_all(acc1, views(events@.skip(ev1.len() as int)));
             work = bs0 - bud.n();
+            lemma_asks_run(
+                old(bud).asked(),
+                ak,
+                bud.asked(),
+                q0,
+                q1,
+                if res is Ok {
+                    fill_credit(*body, *ph, rem)
+                } else {
+                    0
+                },
+                pos as nat,
+                used(res, r@.len()),
+            );
         }
         match res {
             Err(e) => {
@@ -2389,6 +2500,7 @@ fn run_b(
                     // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     let w: int = work - w_it - 1;
                     lemma_fc_mono(*body, *ph, more as nat, rem);
+                    lemma_asks_less(old(bud).asked(), bud.asked(), fill_credit(*body, *ph, rem), fill_credit(*body, *ph, more as nat), 4000 * pos as nat + q0);
                     lemma_run_none_b(w_it, w, pos as nat, fill, q1, fill_credit(*body, *ph, rem), fill_credit(*body, *ph, more as nat), q0);
                 }
                 return Ok(pos);
@@ -2398,6 +2510,13 @@ fn run_b(
                     lemma_run_step(s@, pos as int, k as int, m0, ph0, add_body(acc0, p0), m1, ph1, add_body(acc1, pend(b1)), *mode, *ph, add_body(acc, pend(*body)));
                     lemma_fc_mono(*body, *ph, (s@.len() - (pos + k) + more) as nat, rem);
                     let ghost q2 = fill_credit(*body, *ph, rem);
+                    lemma_asks_less(
+                        old(bud).asked(),
+                        bud.asked(),
+                        q2,
+                        fill_credit(*body, *ph, (s@.len() - (pos + k) + more) as nat),
+                        4000 * (pos + k) as nat + q0,
+                    );
                     // the credit this step spent
                     fill = (fill + q1 - q2) as nat;
                     remx = (s@.len() - (pos + k) + more) as nat;
@@ -2424,6 +2543,7 @@ impl RequestStream {
             old(bud).n() >= 1,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             *final(body) is None,
             final(events).wf(),
             final(events).cap() == old(events).cap(),
@@ -2488,6 +2608,20 @@ impl RequestStream {
             room(*old(body), (data@.len() - j) as nat),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            match r {
+                Ok(j2) => asks(
+                    old(bud).asked(),
+                    final(bud).asked(),
+                    4000 * final(self).buf@.len() + fill_credit(*final(body), final(self).phase, (data@.len() - j2) as nat),
+                    4000 * old(self).buf@.len() + 4000 * (j2 - j) as nat + fill_credit(*old(body), old(self).phase, (data@.len() - j) as nat),
+                ),
+                Err(_) => asks(
+                    old(bud).asked(),
+                    final(bud).asked(),
+                    0,
+                    4000 * old(self).buf@.len() + 4000 * (data@.len() - j) as nat + fill_credit(*old(body), old(self).phase, (data@.len() - j) as nat),
+                ),
+            },
             grew(*old(self), *final(self), old(events)@, final(events)@),
             bodies_from(final(events)@, old(events)@.len() as int),
             !final(self).done,
@@ -2580,6 +2714,7 @@ impl RequestStream {
                 let ghost t = data@.skip(j + k);
                 self.all = Ghost(all2 + t);
                 proof {
+                    reveal(asks);
                     lemma_run_err(all2, a1, m1, ph1, b, a2, e);
                     assert(all2 + t =~= old(self).all@ + data@.skip(j as int));
                     assert forall|f: bool| #[trigger] rfc_request_stream(all2 + t, f) == (a2, Some(e)) by {}
@@ -2592,6 +2727,7 @@ impl RequestStream {
                 let Ghost(_wd0) = self.buf.drop_front_b(n, Tracked(bud));
                 let ghost wd: int = bd - bud.n();
                 proof {
+                    reveal(asks);
                     lemma_run_ok(all2, a1, m1, ph1, b, self.mode, self.phase, a2, n);
                     lemma_buf_bound(self.buf@);
                     // A call that goes on keeps at most 16 bytes or only bytes of this call: a complete frame
@@ -2645,6 +2781,20 @@ impl RequestStream {
             room(*old(body), (data@.len() - j) as nat),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            match r {
+                Ok(j2) => asks(
+                    old(bud).asked(),
+                    final(bud).asked(),
+                    4000 * final(self).buf@.len() + fill_credit(*final(body), final(self).phase, (data@.len() - j2) as nat),
+                    4000 * old(self).buf@.len() + 4000 * (j2 - j) as nat + fill_credit(*old(body), old(self).phase, (data@.len() - j) as nat),
+                ),
+                Err(_) => asks(
+                    old(bud).asked(),
+                    final(bud).asked(),
+                    0,
+                    4000 * old(self).buf@.len() + 4000 * (data@.len() - j) as nat + fill_credit(*old(body), old(self).phase, (data@.len() - j) as nat),
+                ),
+            },
             grew(*old(self), *final(self), old(events)@, final(events)@),
             bodies_from(final(events)@, old(events)@.len() as int),
             !final(self).done,
@@ -2734,6 +2884,7 @@ impl RequestStream {
             match res {
                 Err(e) => {
                     proof {
+                        reveal(asks);
                         lemma_run_err(all1 + s@, a1, m1, ph1, s@, a2, e);
                         assert(self.all@ + Seq::<u8>::empty() =~= self.all@);
                         assert forall|f: bool| #[trigger] rfc_request_stream(self.all@, f) == (a2, Some(e)) by {
@@ -2755,6 +2906,7 @@ impl RequestStream {
                     let ghost wp: int = bp - bud.n();
                     proof {
                         assert(self.buf@ =~= s@.skip(n as int));
+                        reveal(asks);
                         lemma_run_ok(all1 + s@, a1, m1, ph1, s@, self.mode, self.phase, a2, n);
                         assert(wp == 2 * tail@.len());
                         lemma_adv_empty_b(
@@ -2788,6 +2940,7 @@ impl RequestStream {
             j < data@.len(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             0 < r <= data@.len() - j,
             final(self).buf.wf(),
             final(self).buf@ == old(self).buf@ + data@.subrange(j as int, j + r),
@@ -2866,6 +3019,7 @@ impl RequestStream {
             old(events)@.len() + MAX_REQ_EVENTS <= old(events).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + 4001 * data@.len() + 4000 * old(self).buffered(),
             fed(*old(self), *final(self), data@, fin, *old(events), *final(events), r, 0),
             r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
@@ -2893,10 +3047,12 @@ impl RequestStream {
             assert(self.emitted@ + Seq::<SpecReqEvent>::empty() =~= self.emitted@);
             assert(all0 + data@.take(0) =~= all0);
             lemma_fc_mono(body, self.phase, data@.len(), data@.len());
+            lemma_data_first(bud.asked(), fill_credit(body, self.phase, (data@.len() - j) as nat), b0, data@.len());
         }
         while j < data.len()
             invariant
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                data_asks(old(bud).asked(), bud.asked(), self.buf@.len(), fill_credit(body, self.phase, (data@.len() - j) as nat), b0, j as nat, data@.len()),
                 j <= data@.len(),
                 !self.done,
                 ready(*self, acc_of(*self, pend(body))),
@@ -2927,6 +3083,9 @@ impl RequestStream {
             let ghost w_it: int = work;
             let ghost s1 = *self;
             let ghost e1 = events@;
+            let ghost ak = bud.asked();
+            let ghost bl = self.buf@.len();
+            let ghost fc = fill_credit(body, self.phase, (data@.len() - j) as nat);
             // this iteration's own unit
             tick(Tracked(bud), 1);
             let res = self.advance_b(data, j, events, &mut body, Ghost(base), Tracked(bud));
@@ -2936,6 +3095,22 @@ impl RequestStream {
                 lemma_grew_trans(*old(self), s1, *self, ev0, e1, events@);
                 lemma_tally(e1, events@, ev0.len() as int);
                 work = bs0 - bud.n();
+                match res {
+                    Ok(j2) => lemma_data_step(
+                        old(bud).asked(),
+                        ak,
+                        bud.asked(),
+                        bl,
+                        fc,
+                        self.buf@.len(),
+                        fill_credit(body, self.phase, (data@.len() - j2) as nat),
+                        b0,
+                        j as nat,
+                        j2 as nat,
+                        data@.len(),
+                    ),
+                    Err(_) => lemma_data_err(old(bud).asked(), ak, bud.asked(), bl, fc, b0, j as nat, data@.len()),
+                }
             }
             match res {
                 Err(e) => {
@@ -2947,7 +3122,7 @@ impl RequestStream {
                     let ghost bw = bud.n();
                     self.emit_body_b(events, &mut body, Tracked(bud));
                     proof {
-                        lemma_grew_trans(*old(self), s2, *self, ev0, e2, events@);
+            lemma_grew_trans(*old(self), s2, *self, ev0, e2, events@);
                         lemma_bodies_trans(ev0.len() as int, e2, events@);
                         lemma_tally(e2, events@, ev0.len() as int);
                     }
@@ -2965,6 +3140,9 @@ impl RequestStream {
         }
         let ghost e2 = events@;
         let ghost s2 = *self;
+        proof {
+            lemma_data_end(old(bud).asked(), bud.asked(), self.buf@.len(), fill_credit(body, self.phase, (data@.len() - j) as nat), b0, data@.len());
+        }
         self.emit_body_b(events, &mut body, Tracked(bud));
         proof {
             lemma_grew_trans(*old(self), s2, *self, ev0, e2, events@);

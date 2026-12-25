@@ -10,17 +10,55 @@ mod crates/byteq/src/lib.rs pub budget ;
 mod crates/byteq/src/lib.rs pub capvec ;
 mod crates/byteq/src/lib.rs pub chunks ;
 mod crates/byteq/src/lib.rs pub queue ;
+mod crates/byteq/src/lib.rs pub room ;
 mod crates/byteq/src/lib.rs pub wipe ;
 attr crates/byteq/src/queue.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/crypto/src/bignum.rs vec
+ask crates/crypto/src/bignum.rs vec
+ask crates/crypto/src/bignum.rs vec
 attr crates/crypto/src/bignum.rs # [ cfg ( test ) ]
 mod crates/crypto/src/bignum.rs tests {
+ask crates/crypto/src/bignum.rs vec
+ask crates/crypto/src/bignum.rs vec
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
+ask crates/crypto/src/ecdsa.rs push
 attr crates/crypto/src/ecdsa.rs # [ cfg ( test ) ]
 mod crates/crypto/src/ecdsa.rs tests {
+ask crates/crypto/src/ecdsa.rs to_vec
+ask crates/crypto/src/ecdsa.rs to_vec
+ask crates/crypto/src/ecdsa.rs vec
+ask crates/crypto/src/ecdsa.rs to_vec
 attr crates/crypto/src/ecdsa.rs # [ cfg ( test ) ]
 attr crates/crypto/src/ecdsa.rs # [ path = "../tests/vecdata/mod.rs" ]
 mod crates/crypto/src/ecdsa.rs vecdata ;
+ask crates/crypto/src/gcm.rs vec
+ask crates/crypto/src/gcm.rs vec
 attr crates/crypto/src/gcm.rs # [ cfg ( test ) ]
 mod crates/crypto/src/gcm.rs tests {
+ask crates/crypto/src/gcm_sel.rs Vec
+ask crates/crypto/src/gcm_sel.rs with_capacity
+ask crates/crypto/src/gcm_sel.rs push
+ask crates/crypto/src/gcm_sel.rs Vec
+ask crates/crypto/src/gcm_sel.rs with_capacity
+ask crates/crypto/src/gcm_sel.rs push
+ask crates/crypto/src/gcm_sel.rs vec
+ask crates/crypto/src/gcm_sel.rs Vec
+ask crates/crypto/src/gcm_sel.rs with_capacity
+ask crates/crypto/src/gcm_sel.rs push
+ask crates/crypto/src/gcm_sel.rs push
+ask crates/crypto/src/gcm_sel.rs vec
+ask crates/crypto/src/hkdf.rs vec
+ask crates/crypto/src/hkdf.rs vec
 attr crates/crypto/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 attr crates/crypto/src/lib.rs # [ cfg ( not ( target_pointer_width = "64" ) ) ]
 mod crates/crypto/src/lib.rs pub aes ;
@@ -59,11 +97,44 @@ mod crates/crypto/src/p256_group/mod.rs grid_assoc_d ;
 mod crates/crypto/src/p256_group/mod.rs group ;
 mod crates/crypto/src/p256_group/mod.rs order ;
 mod crates/crypto/src/p256_group/mod.rs chain ;
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs vec
 attr crates/crypto/src/rsa.rs # [ cfg ( test ) ]
 attr crates/crypto/src/rsa.rs # [ path = "../tests/vecdata/mod.rs" ]
 mod crates/crypto/src/rsa.rs vecdata ;
 attr crates/crypto/src/rsa.rs # [ cfg ( test ) ]
 mod crates/crypto/src/rsa.rs tests {
+ask crates/crypto/src/rsa.rs to_vec
+ask crates/crypto/src/rsa.rs clone
+ask crates/crypto/src/rsa.rs collect
+ask crates/crypto/src/rsa.rs collect
+ask crates/crypto/src/rsa.rs collect
+ask crates/crypto/src/rsa.rs to_vec
+ask crates/crypto/src/rsa.rs extend_from_slice
+ask crates/crypto/src/rsa.rs collect
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs resize
+ask crates/crypto/src/rsa.rs push
+ask crates/crypto/src/rsa.rs extend_from_slice
+ask crates/crypto/src/rsa.rs extend_from_slice
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs extend_from_slice
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs clone
+ask crates/crypto/src/rsa.rs to_vec
+ask crates/crypto/src/rsa.rs collect
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs extend_from_slice
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs extend_from_slice
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs extend_from_slice
+ask crates/crypto/src/rsa.rs vec
+ask crates/crypto/src/rsa.rs extend_from_slice
 mod crates/ctcore/src/lib.rs pub check ;
 mod crates/ctcore/src/lib.rs pub cost ;
 mod crates/ctcore/src/lib.rs pub cost_check ;
@@ -176,6 +247,23 @@ mod crates/h3/src/api_spec/mod.rs pub h3_step ;
 mod crates/h3/src/api_spec/mod.rs pub h3_stays ;
 mod crates/h3/src/api_spec/mod.rs pub h3_view ;
 mod crates/h3/src/api_spec/mod.rs pub h3_vocab ;
+mod crates/h3/src/api_spec/mod.rs pub mem_ask ;
+ask crates/h3/src/conn/api_impl.rs CapVec
+ask crates/h3/src/conn/api_impl.rs CapVec
+ask crates/h3/src/conn/api_impl.rs CapVec
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs push
+ask crates/h3/src/conn/helpers.rs slice_to_vec
+ask crates/h3/src/conn/helpers.rs slice_to_vec
+ask crates/h3/src/conn/mod.rs slice_to_vec
 mod crates/h3/src/conn/mod.rs outs ;
 mod crates/h3/src/conn/mod.rs pub spec_control ;
 mod crates/h3/src/conn/mod.rs pub spec_responses ;
@@ -193,8 +281,47 @@ mod crates/h3/src/conn/mod.rs mem ;
 mod crates/h3/src/conn/mod.rs view ;
 mod crates/h3/src/conn/mod.rs api_impl ;
 mod crates/h3/src/conn/mod.rs drain ;
+ask crates/h3/src/conn/mod.rs CapVec
+ask crates/h3/src/conn/respond.rs CapVec
+ask crates/h3/src/conn/respond.rs CapVec
+ask crates/h3/src/conn/shutdown.rs CapVec
+ask crates/h3/src/conn/stream_data.rs Box
+ask crates/h3/src/conn/stream_data.rs Box
+ask crates/h3/src/conn/stream_data.rs Box
+ask crates/h3/src/conn/stream_data.rs Box
+ask crates/h3/src/conn/stream_data.rs CapVec
+ask crates/h3/src/conn/stream_data.rs Box
+ask crates/h3/src/conn/stream_data.rs Box
+ask crates/h3/src/conn/stream_data.rs Box
 attr crates/h3/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 attr crates/h3/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs CapVec
+ask crates/h3/src/frame.rs CapVec
+ask crates/h3/src/frame.rs vec
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs CapVec
+ask crates/h3/src/frame.rs CapVec
+ask crates/h3/src/frame.rs vec
+ask crates/h3/src/frame.rs CapVec
+ask crates/h3/src/frame.rs CapVec
+ask crates/h3/src/frame.rs vec
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
+ask crates/h3/src/frame.rs push
 mod crates/h3/src/lib.rs pub codes ;
 mod crates/h3/src/lib.rs pub api ;
 mod crates/h3/src/lib.rs pub api_spec ;
@@ -217,8 +344,41 @@ mod crates/h3/src/lib.rs pub settings_machine ;
 mod crates/h3/src/lib.rs pub uni ;
 mod crates/h3/src/lib.rs pub uni_tok ;
 mod crates/h3/src/lib.rs pub uri ;
+ask crates/h3/src/message.rs CapVec
+ask crates/h3/src/message.rs CapVec
+ask crates/h3/src/message.rs CapVec
+ask crates/h3/src/message.rs CapVec
+ask crates/h3/src/message.rs CapVec
+ask crates/h3/src/message.rs CapVec
+ask crates/h3/src/qpack/field_section.rs slice_to_vec
+ask crates/h3/src/qpack/field_section.rs clone
+ask crates/h3/src/qpack/field_section.rs clone
 attr crates/h3/src/qpack/field_section.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+ask crates/h3/src/qpack/field_section.rs CapVec
+ask crates/h3/src/qpack/field_section.rs CapVec
+ask crates/h3/src/qpack/field_section.rs push
+ask crates/h3/src/qpack/field_section.rs CapVec
+ask crates/h3/src/qpack/field_section.rs push
+ask crates/h3/src/qpack/field_section.rs slice_to_vec
+ask crates/h3/src/qpack/field_section.rs append
+ask crates/h3/src/qpack/field_section.rs push
+ask crates/h3/src/qpack/field_section.rs push
+ask crates/h3/src/qpack/field_section.rs CapVec
+ask crates/h3/src/qpack/field_section.rs push
+ask crates/h3/src/qpack/field_section.rs CapVec
+ask crates/h3/src/qpack/field_section.rs push
+ask crates/h3/src/qpack/field_section.rs push
+ask crates/h3/src/qpack/field_section.rs push
+ask crates/h3/src/qpack/huffman.rs CapVec
 attr crates/h3/src/qpack/int.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+ask crates/h3/src/qpack/int.rs push
+ask crates/h3/src/qpack/int.rs push
+ask crates/h3/src/qpack/int.rs push
+ask crates/h3/src/qpack/int.rs push
+ask crates/h3/src/qpack/int.rs push
+ask crates/h3/src/qpack/int.rs push
+ask crates/h3/src/qpack/int.rs push
+ask crates/h3/src/qpack/int.rs push
 mod crates/h3/src/qpack/mod.rs pub int ;
 mod crates/h3/src/qpack/mod.rs pub static_table ;
 mod crates/h3/src/qpack/mod.rs pub static_find ;
@@ -231,12 +391,30 @@ mod crates/h3/src/qpack/mod.rs pub section_thm ;
 mod crates/h3/src/qpack/mod.rs pub section_dec ;
 mod crates/h3/src/qpack/mod.rs pub static_sum ;
 attr crates/h3/src/qpack/static_find.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+ask crates/h3/src/req_stream.rs reserve
+ask crates/h3/src/req_stream.rs reserve
 attr crates/h3/src/request.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 attr crates/h3/src/uni.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 attr crates/h3/src/uni_tok.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/h3/src/uni_tok.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/loader/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/loader/src/lib.rs pub load ;
+ask crates/loader/src/load/b64.rs Vec
+ask crates/loader/src/load/b64.rs with_capacity
+ask crates/loader/src/load/b64.rs push
+ask crates/loader/src/load/b64.rs push
+ask crates/loader/src/load/b64.rs push
+ask crates/loader/src/load/big.rs vec
+ask crates/loader/src/load/big.rs vec
+ask crates/loader/src/load/big.rs vec
+ask crates/loader/src/load/big.rs vec
+ask crates/loader/src/load/big.rs vec
+ask crates/loader/src/load/big.rs vec
+ask crates/loader/src/load/big.rs vec
+ask crates/loader/src/load/dershape.rs Vec
+ask crates/loader/src/load/dershape.rs with_capacity
+ask crates/loader/src/load/dershape.rs push
+ask crates/loader/src/load/fixw.rs slice_to_vec
 mod crates/loader/src/load/mod.rs pub addr ;
 mod crates/loader/src/load/mod.rs pub args ;
 mod crates/loader/src/load/mod.rs pub b64 ;
@@ -252,21 +430,185 @@ mod crates/loader/src/load/mod.rs pub pratt ;
 mod crates/loader/src/load/mod.rs pub rsakey ;
 mod crates/loader/src/load/mod.rs pub trie ;
 mod crates/loader/src/load/mod.rs pub x509 ;
+ask crates/loader/src/load/mod.rs Vec
+ask crates/loader/src/load/mod.rs with_capacity
+ask crates/loader/src/load/mod.rs push
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs Vec
+ask crates/loader/src/load/mod.rs with_capacity
+ask crates/loader/src/load/mod.rs push
+ask crates/loader/src/load/mod.rs Vec
+ask crates/loader/src/load/mod.rs with_capacity
+ask crates/loader/src/load/mod.rs push
+ask crates/loader/src/load/mod.rs push
 attr crates/loader/src/load/mod.rs # [ cfg ( test ) ]
 mod crates/loader/src/load/mod.rs tests {
+ask crates/loader/src/load/mod.rs to_vec
+ask crates/loader/src/load/mod.rs collect
+ask crates/loader/src/load/mod.rs push
+ask crates/loader/src/load/mod.rs to_vec
+ask crates/loader/src/load/mod.rs collect
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs collect
+ask crates/loader/src/load/mod.rs to_vec
+ask crates/loader/src/load/mod.rs collect
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs clone
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs to_vec
+ask crates/loader/src/load/mod.rs to_vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs vec
+ask crates/loader/src/load/mod.rs to_vec
+ask crates/loader/src/load/mod.rs collect
+ask crates/loader/src/load/mod.rs to_vec
+ask crates/loader/src/load/mod.rs extend_from_slice
+ask crates/loader/src/load/names.rs Vec
+ask crates/loader/src/load/names.rs with_capacity
+ask crates/loader/src/load/names.rs push
+ask crates/loader/src/load/names.rs push
+ask crates/loader/src/load/names.rs Vec
+ask crates/loader/src/load/names.rs with_capacity
+ask crates/loader/src/load/names.rs push
+ask crates/loader/src/load/names.rs push
+ask crates/loader/src/load/names.rs Vec
+ask crates/loader/src/load/names.rs with_capacity
+ask crates/loader/src/load/names.rs push
+ask crates/loader/src/load/names.rs push
+ask crates/loader/src/load/names.rs push
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pem.rs Vec
+ask crates/loader/src/load/pem.rs with_capacity
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pem.rs Vec
+ask crates/loader/src/load/pem.rs with_capacity
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pem.rs push
+ask crates/loader/src/load/pemshape.rs Vec
+ask crates/loader/src/load/pemshape.rs with_capacity
+ask crates/loader/src/load/pemshape.rs push
+ask crates/loader/src/load/pkcs8.rs Vec
+ask crates/loader/src/load/pkcs8.rs with_capacity
+ask crates/loader/src/load/pkcs8.rs push
 attr crates/loader/src/load/pkcs8.rs # [ cfg ( test ) ]
 mod crates/loader/src/load/pkcs8.rs tests {
+ask crates/loader/src/load/pkcs8.rs vec
+ask crates/loader/src/load/pkcs8.rs vec
+ask crates/loader/src/load/pkcs8.rs vec
+ask crates/loader/src/load/pkcs8.rs clone
+ask crates/loader/src/load/pkcs8.rs extend_from_slice
+ask crates/loader/src/load/pkcs8.rs to_vec
+ask crates/loader/src/load/pkcs8.rs collect
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs Vec
+ask crates/loader/src/load/pratt.rs with_capacity
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs Vec
+ask crates/loader/src/load/pratt.rs with_capacity
+ask crates/loader/src/load/pratt.rs push
+ask crates/loader/src/load/pratt.rs vec
 attr crates/loader/src/load/x509.rs # [ cfg ( test ) ]
 mod crates/loader/src/load/x509.rs tests {
+ask crates/loader/src/load/x509.rs to_vec
 macro crates/os/src/lib.rs cfg
 macro crates/os/src/lib.rs cfg
+ask crates/os/src/lib.rs to_vec
+ask crates/os/src/lib.rs collect
 attr crates/quic/src/ack.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/ack.rs struct AckFrame
 attr crates/quic/src/ack.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/ack.rs struct AckRanges
+ask crates/quic/src/ack.rs CapVec
+ask crates/quic/src/ack.rs clone
+ask crates/quic/src/ack.rs CapVec
 attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/ack.rs collect
+ask crates/quic/src/ack_track.rs CapVec
+ask crates/quic/src/ack_track.rs CapVec
 attr crates/quic/src/ack_track.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/admission.rs push
+ask crates/quic/src/admission.rs Vec
+ask crates/quic/src/admission.rs with_capacity
+ask crates/quic/src/admission.rs Vec
+ask crates/quic/src/admission.rs with_capacity
+ask crates/quic/src/admission.rs Vec
+ask crates/quic/src/admission.rs with_capacity
 attr crates/quic/src/admission.rs # [ cfg ( test ) ]
 mod crates/quic/src/admission.rs mac_eq_test {
 attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
@@ -275,6 +617,7 @@ attr crates/quic/src/aead.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/aead.rs for PacketKeys
 attr crates/quic/src/aead.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/aead.rs for KeyPair
+ask crates/quic/src/api/conn.rs push
 mod crates/quic/src/api/mod.rs pub conn ;
 mod crates/quic/src/api/mod.rs pub cost ;
 mod crates/quic/src/api/mod.rs pub ld_timer ;
@@ -283,6 +626,9 @@ mod crates/quic/src/api/mod.rs pub p4d ;
 mod crates/quic/src/api/mod.rs pub recovery ;
 mod crates/quic/src/api/mod.rs pub recovery_inv ;
 mod crates/quic/src/api/mod.rs pub route ;
+ask crates/quic/src/api/recovery.rs Box
+ask crates/quic/src/api/recovery.rs CapVec
+ask crates/quic/src/api/recovery.rs Box
 mod crates/quic/src/api_spec/conn_vocab.rs pub critic ;
 mod crates/quic/src/api_spec/conn_vocab.rs pub sat ;
 mod crates/quic/src/api_spec/conn_vocab.rs pub trans ;
@@ -325,7 +671,43 @@ mod crates/quic/src/api_spec/mod.rs pub p4d_pipe ;
 mod crates/quic/src/api_spec/mod.rs pub p6 ;
 mod crates/quic/src/api_spec/mod.rs pub p9c ;
 mod crates/quic/src/api_spec/mod.rs pub pipe_step ;
+mod crates/quic/src/api_spec/mod.rs pub mem_ask ;
+ask crates/quic/src/cid.rs slice_to_vec
+ask crates/quic/src/cid.rs CapVec
+ask crates/quic/src/cid.rs CapVec
+ask crates/quic/src/cid.rs slice_to_vec
+ask crates/quic/src/cid.rs CapVec
+ask crates/quic/src/cid.rs Vec
+ask crates/quic/src/cid.rs with_capacity
+ask crates/quic/src/cid.rs Vec
+ask crates/quic/src/cid.rs with_capacity
+ask crates/quic/src/cid.rs extend_from_slice
+ask crates/quic/src/cid.rs push
+ask crates/quic/src/cid.rs extend_from_slice
+ask crates/quic/src/cid.rs push
+ask crates/quic/src/cid.rs CapVec
+ask crates/quic/src/cid.rs slice_to_vec
+ask crates/quic/src/cid.rs slice_to_vec
+ask crates/quic/src/cid.rs slice_to_vec
+ask crates/quic/src/cid.rs slice_to_vec
+ask crates/quic/src/cid.rs CapVec
 attr crates/quic/src/cid.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/cid_evict.rs CapVec
+ask crates/quic/src/cid_evict.rs CapVec
+ask crates/quic/src/conn/accept.rs Vec
+ask crates/quic/src/conn/accept.rs with_capacity
+ask crates/quic/src/conn/accept.rs push
+ask crates/quic/src/conn/accept.rs push
+ask crates/quic/src/conn/accept.rs Vec
+ask crates/quic/src/conn/accept.rs with_capacity
+ask crates/quic/src/conn/accept.rs CapVec
+ask crates/quic/src/conn/cids.rs slice_to_vec
+ask crates/quic/src/conn/cids.rs slice_to_vec
+ask crates/quic/src/conn/cids.rs push
+ask crates/quic/src/conn/getters.rs slice_to_vec
+ask crates/quic/src/conn/helpers.rs push
+ask crates/quic/src/conn/helpers.rs push
+ask crates/quic/src/conn/mod.rs slice_to_vec
 mod crates/quic/src/conn/mod.rs parts ;
 mod crates/quic/src/conn/mod.rs sizes ;
 mod crates/quic/src/conn/mod.rs log ;
@@ -371,6 +753,7 @@ mod crates/quic/src/conn/mod.rs rec_ack ;
 mod crates/quic/src/conn/mod.rs ack_exact ;
 mod crates/quic/src/conn/mod.rs pub bridge ;
 mod crates/quic/src/conn/mod.rs pub api_lemmas ;
+mod crates/quic/src/conn/mod.rs asks ;
 mod crates/quic/src/conn/mod.rs api_impl ;
 mod crates/quic/src/conn/mod.rs rx_cost ;
 mod crates/quic/src/conn/mod.rs rx_rec ;
@@ -378,30 +761,108 @@ mod crates/quic/src/conn/mod.rs rx_ev ;
 mod crates/quic/src/conn/mod.rs rx_paths ;
 attr crates/quic/src/conn/mod.rs # [ cfg ( feature = "test-support" ) ]
 mod crates/quic/src/conn/mod.rs test_support ;
+ask crates/quic/src/conn/poll.rs append
+ask crates/quic/src/conn/poll.rs append
+ask crates/quic/src/conn/poll.rs CapVec
+ask crates/quic/src/conn/poll.rs CapVec
+ask crates/quic/src/conn/poll.rs push
+ask crates/quic/src/conn/poll.rs Vec
+ask crates/quic/src/conn/poll.rs with_capacity
+ask crates/quic/src/conn/poll.rs CapVec
+ask crates/quic/src/conn/poll.rs Vec
+ask crates/quic/src/conn/poll.rs with_capacity
+ask crates/quic/src/conn/poll.rs CapVec
+ask crates/quic/src/conn/rx.rs slice_to_vec
+ask crates/quic/src/conn/rx.rs slice_to_vec
+ask crates/quic/src/conn/tx_build.rs Vec
+ask crates/quic/src/conn/tx_build.rs with_capacity
+ask crates/quic/src/conn/tx_build.rs push
+ask crates/quic/src/conn/tx_build.rs push
+ask crates/quic/src/conn/tx_build.rs slice_to_vec
+ask crates/quic/src/conn/tx_build.rs Vec
+ask crates/quic/src/conn/tx_build.rs with_capacity
+ask crates/quic/src/conn/tx_build.rs push
+ask crates/quic/src/conn/tx_build.rs push
+ask crates/quic/src/conn/tx_build.rs push
+ask crates/quic/src/conn/tx_build.rs push
+ask crates/quic/src/conn/tx_build.rs push
+ask crates/quic/src/conn/tx_build.rs push
+ask crates/quic/src/conn/tx_close.rs push
+ask crates/quic/src/conn/tx_close.rs push
+ask crates/quic/src/conn/tx_close.rs slice_to_vec
+ask crates/quic/src/conn/tx_collect.rs push
+ask crates/quic/src/conn/tx_collect.rs slice_to_vec
+ask crates/quic/src/conn/tx_collect.rs slice_to_vec
+ask crates/quic/src/conn/tx_collect.rs slice_to_vec
+ask crates/quic/src/conn/tx_spec.rs push
+ask crates/quic/src/conn/tx_spec.rs push
 attr crates/quic/src/crypto_stream.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/datagram.rs struct PlainPacket
+ask crates/quic/src/datagram.rs clone
+ask crates/quic/src/datagram.rs clone
+ask crates/quic/src/datagram.rs clone
+ask crates/quic/src/datagram.rs clone
 attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/datagram.rs struct OutPacket
 attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/datagram.rs struct OutDatagram
+ask crates/quic/src/datagram.rs insert
+ask crates/quic/src/frags/insert.rs CapVec
+ask crates/quic/src/frags/insert.rs CapVec
+ask crates/quic/src/frags/insert.rs Box
+ask crates/quic/src/frags/insert.rs CapVec
+ask crates/quic/src/frags/insert.rs CapVec
+ask crates/quic/src/frags/insert.rs CapVec
+ask crates/quic/src/frags/insert.rs Box
+ask crates/quic/src/frags/insert.rs CapVec
 mod crates/quic/src/frags/mod.rs runs ;
 mod crates/quic/src/frags/mod.rs lemmas ;
 mod crates/quic/src/frags/mod.rs after ;
 mod crates/quic/src/frags/mod.rs insert ;
 mod crates/quic/src/frags/mod.rs take ;
 attr crates/quic/src/frags/mod.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/frags/mod.rs push
+ask crates/quic/src/frags/take.rs CapVec
+ask crates/quic/src/frame.rs slice_to_vec
 attr crates/quic/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+ask crates/quic/src/frame.rs clone
+ask crates/quic/src/frame.rs clone
+ask crates/quic/src/frame.rs clone
+ask crates/quic/src/frame.rs clone
+ask crates/quic/src/frame.rs clone
+ask crates/quic/src/frame.rs slice_to_vec
+ask crates/quic/src/frame.rs push
 attr crates/quic/src/frame.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/frame.rs for Frame
 attr crates/quic/src/h3_server_api.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/h3_server_api.rs enum SendError
+ask crates/quic/src/h3s_drive.rs CapVec
+ask crates/quic/src/h3s_pump.rs Box
+ask crates/quic/src/h3s_queue.rs CapVec
+ask crates/quic/src/h3s_send.rs Vec
+ask crates/quic/src/h3s_send.rs with_capacity
+ask crates/quic/src/h3s_send.rs extend_from_slice
+ask crates/quic/src/h3s_send.rs extend_from_slice
 attr crates/quic/src/handshake.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/handshake.rs struct HandshakeIds
+ask crates/quic/src/header.rs slice_to_vec
 attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/header.rs enum LongType
 attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/header.rs enum Header
+ask crates/quic/src/header.rs slice_to_vec
+ask crates/quic/src/header.rs extend_from_slice
+ask crates/quic/src/header.rs push
+ask crates/quic/src/header.rs push
+ask crates/quic/src/header.rs push
+ask crates/quic/src/header.rs push
+ask crates/quic/src/header.rs push
+ask crates/quic/src/header.rs push
+ask crates/quic/src/header.rs push
+ask crates/quic/src/header.rs push
+ask crates/quic/src/hp.rs slice_to_vec
+ask crates/quic/src/hp.rs slice_to_vec
 attr crates/quic/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/quic/src/lib.rs pub ack ;
 mod crates/quic/src/lib.rs pub codec_c ;
@@ -492,20 +953,42 @@ mod crates/quic/src/lib.rs pub tp ;
 mod crates/quic/src/lib.rs pub tp_machine ;
 mod crates/quic/src/lib.rs pub tp_ids ;
 mod crates/quic/src/lib.rs pub tp_exec ;
+ask crates/quic/src/lifecycle.rs push
+ask crates/quic/src/lifecycle.rs push
+ask crates/quic/src/lifecycle.rs push
+ask crates/quic/src/lifecycle.rs push
 attr crates/quic/src/lifecycle.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/lifecycle.rs enum Phase
+ask crates/quic/src/mem.rs vec
 attr crates/quic/src/path.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/path.rs enum PathState
+ask crates/quic/src/path.rs CapVec
 attr crates/quic/src/path.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/payload.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/payload.rs enum PacketKind
+ask crates/quic/src/payload.rs CapVec
+ask crates/quic/src/payload.rs CapVec
+ask crates/quic/src/payload.rs CapVec
+ask crates/quic/src/pkt_ct.rs Vec
+ask crates/quic/src/pkt_ct.rs with_capacity
+ask crates/quic/src/pkt_ct.rs push
+ask crates/quic/src/pkt_ct.rs push
+ask crates/quic/src/pkt_ct.rs push
+ask crates/quic/src/pn.rs extend_from_slice
+ask crates/quic/src/protect.rs extend_from_slice
 attr crates/quic/src/protect.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+ask crates/quic/src/protect.rs CapVec
+ask crates/quic/src/protect.rs push
 attr crates/quic/src/protect.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/protect.rs for Rx
+ask crates/quic/src/protect_kp.rs CapVec
+ask crates/quic/src/protect_kp.rs push
 attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/ranges.rs push
 attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/reassembly.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/rec_frames.rs CapVec
 mod crates/quic/src/recovery.rs pub lost ;
 mod crates/quic/src/recovery.rs pub path_state ;
 mod crates/quic/src/recovery.rs pub pc ;
@@ -518,12 +1001,24 @@ mod crates/quic/src/recovery/state/mod.rs helpers ;
 mod crates/quic/src/recovery/state/mod.rs mem ;
 mod crates/quic/src/recovery/state/mod.rs ops ;
 mod crates/quic/src/recovery/state/mod.rs pump ;
+ask crates/quic/src/recovery/state/mod.rs CapVec
 attr crates/quic/src/recv_stream.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/recv_stream.rs enum RecvState
 attr crates/quic/src/recv_stream.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/recv_stream.rs enum StreamEvent
+ask crates/quic/src/recv_stream.rs push
+ask crates/quic/src/recv_stream.rs push
+ask crates/quic/src/recv_stream.rs push
+ask crates/quic/src/recv_stream.rs push
 attr crates/quic/src/recv_stream.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/ring.rs CapVec
+ask crates/quic/src/ring.rs Box
+ask crates/quic/src/ring.rs CapVec
+ask crates/quic/src/ring.rs CapVec
+ask crates/quic/src/ring.rs Box
+ask crates/quic/src/ring.rs CapVec
 attr crates/quic/src/ring.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/route/mod.rs slice_to_vec
 mod crates/quic/src/route/mod.rs pub map ;
 mod crates/quic/src/route/mod.rs pub trie ;
 mod crates/quic/src/route/mod.rs pub key ;
@@ -533,29 +1028,58 @@ mod crates/quic/src/route/mod.rs pub inv ;
 mod crates/quic/src/route/mod.rs pub table ;
 attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+ask crates/quic/src/route/mod.rs push
+ask crates/quic/src/route/mod.rs push
 attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/route/mod.rs enum Route
+ask crates/quic/src/route/mod.rs push
+ask crates/quic/src/route/mod.rs slice_to_vec
+ask crates/quic/src/route/mod.rs push
+ask crates/quic/src/route/mod.rs push
+ask crates/quic/src/route/mod.rs push
+ask crates/quic/src/route/mod.rs push
+ask crates/quic/src/route/mod.rs slice_to_vec
+ask crates/quic/src/route/mod.rs push
+ask crates/quic/src/route/mod.rs push
+ask crates/quic/src/route/mod.rs push
 attr crates/quic/src/route/mod.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/route/mod.rs # [ cfg ( test ) ]
 mod crates/quic/src/route/mod.rs ct_eq_token_test {
+ask crates/quic/src/send_stream.rs slice_to_vec
 attr crates/quic/src/send_stream.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/send_stream.rs enum SendState
 attr crates/quic/src/send_stream.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/send_stream.rs struct Chunk
+ask crates/quic/src/send_stream.rs slice_to_vec
+ask crates/quic/src/send_stream.rs slice_to_vec
+ask crates/quic/src/send_stream.rs slice_to_vec
+ask crates/quic/src/send_stream.rs slice_to_vec
 attr crates/quic/src/send_stream.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/send_stream.rs to_vec
+ask crates/quic/src/send_stream.rs to_vec
+ask crates/quic/src/send_stream.rs to_vec
 attr crates/quic/src/sent.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/sent.rs struct SentPacket
+ask crates/quic/src/smallq.rs vec
 attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/smallq.rs collect
 attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/smallq.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/smallq.rs for SmallQ
 debug crates/quic/src/smallq.rs for SmallQ
+ask crates/quic/src/stateless.rs vec
+ask crates/quic/src/stateless.rs vec
 attr crates/quic/src/stream_id.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/stream_id.rs enum StreamKind
 attr crates/quic/src/stream_id.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/stream_id.rs enum Opened
+ask crates/quic/src/streams/emap.rs insert
+ask crates/quic/src/streams/emap.rs insert
+ask crates/quic/src/streams/emap.rs insert
+ask crates/quic/src/streams/emap.rs insert
 attr crates/quic/src/streams/emap.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/streams/emap.rs push
 mod crates/quic/src/streams/mod.rs acked ;
 mod crates/quic/src/streams/mod.rs count ;
 mod crates/quic/src/streams/mod.rs dead ;
@@ -573,10 +1097,32 @@ mod crates/quic/src/streams/mod.rs take ;
 mod crates/quic/src/streams/mod.rs evq ;
 mod crates/quic/src/streams/mod.rs send ;
 mod crates/quic/src/streams/mod.rs test_support ;
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/mod.rs push
+ask crates/quic/src/streams/poll.rs push
+ask crates/quic/src/streams/recv.rs push
+ask crates/quic/src/streams/recv.rs push
 attr crates/quic/src/streams/test_support.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/tp.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+ask crates/quic/src/tp.rs CapVec
 attr crates/quic/src/tp.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/tp.rs for TransportParams
+ask crates/quic/src/tp_ids.rs CapVec
+ask crates/quic/src/tp_ids.rs CapVec
 mod crates/quictls/src/api_spec/mod.rs pub qs_ensures ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_acts ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_link ;
@@ -596,6 +1142,7 @@ mod crates/quictls/src/api_spec/mod.rs pub qs_tls ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_tp ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_view ;
 mod crates/quictls/src/api_spec/mod.rs pub tls_stop ;
+mod crates/quictls/src/api_spec/mod.rs pub mem_ask ;
 attr crates/quictls/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/quictls/src/lib.rs pub api ;
 mod crates/quictls/src/lib.rs pub api_spec ;
@@ -643,6 +1190,8 @@ mod crates/quictls/src/qsg/mod.rs pub settle ;
 mod crates/quictls/src/qsg/mod.rs pub steps ;
 mod crates/quictls/src/qsg/mod.rs pub tls_step ;
 mod crates/quictls/src/qsg/mod.rs pub tls_tp ;
+ask crates/shell/src/backlog.rs vec
+ask crates/shell/src/backlog.rs vec
 mod crates/shell/src/critic/get/mod.rs pub asleep ;
 mod crates/shell/src/critic/get/mod.rs pub built ;
 mod crates/shell/src/critic/get/mod.rs pub bytes ;
@@ -691,6 +1240,7 @@ mod crates/shell/src/critic/mod.rs pub sealed ;
 mod crates/shell/src/critic/mod.rs pub shut ;
 mod crates/shell/src/critic/mod.rs pub outgoing ;
 mod crates/shell/src/critic/mod.rs pub paths ;
+mod crates/shell/src/critic/mod.rs pub peak ;
 mod crates/shell/src/critic/mod.rs pub random ;
 mod crates/shell/src/critic/mod.rs pub reads ;
 mod crates/shell/src/critic/mod.rs pub owed ;
@@ -704,6 +1254,33 @@ mod crates/shell/src/critic/mod.rs pub settled ;
 mod crates/shell/src/critic/mod.rs pub silent ;
 mod crates/shell/src/critic/mod.rs pub stuck ;
 mod crates/shell/src/critic/mod.rs pub timers ;
+ask crates/shell/src/handler.rs slice_to_vec
+ask crates/shell/src/handler.rs Vec
+ask crates/shell/src/handler.rs with_capacity
+ask crates/shell/src/handler.rs slice_to_vec
+ask crates/shell/src/handler.rs slice_to_vec
+ask crates/shell/src/handler.rs push
+ask crates/shell/src/handler.rs slice_to_vec
+ask crates/shell/src/handler.rs Vec
+ask crates/shell/src/handler.rs with_capacity
+ask crates/shell/src/handler.rs push
+ask crates/shell/src/host.rs Vec
+ask crates/shell/src/host.rs with_capacity
+ask crates/shell/src/host.rs push
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs push
+ask crates/shell/src/host.rs push
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs extend_from_slice
+ask crates/shell/src/host.rs push
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub came ;
@@ -730,6 +1307,7 @@ mod crates/shell/src/lib.rs pub io ;
 mod crates/shell/src/lib.rs pub lives ;
 mod crates/shell/src/lib.rs pub outs ;
 mod crates/shell/src/lib.rs pub master ;
+mod crates/shell/src/lib.rs pub mem_ask ;
 mod crates/shell/src/lib.rs pub firsts ;
 mod crates/shell/src/lib.rs pub lifted ;
 mod crates/shell/src/lib.rs pub named ;
@@ -740,6 +1318,7 @@ mod crates/shell/src/lib.rs pub numbers ;
 mod crates/shell/src/lib.rs pub shut ;
 mod crates/shell/src/lib.rs pub slot_paths ;
 mod crates/shell/src/lib.rs pub master_proof ;
+mod crates/shell/src/lib.rs pub peak ;
 mod crates/shell/src/lib.rs pub phases ;
 mod crates/shell/src/lib.rs pub sealed ;
 mod crates/shell/src/lib.rs rfc9110 ;
@@ -784,7 +1363,24 @@ mod crates/shell/src/master.rs pub opened ;
 mod crates/shell/src/master.rs pub progress ;
 mod crates/shell/src/master.rs pub recovery ;
 mod crates/shell/src/master.rs pub sent ;
+ask crates/shell/src/server.rs Box
+ask crates/shell/src/timers.rs vec
+ask crates/shell/src/timers.rs vec
+ask crates/shell/src/timers.rs vec
 mod crates/shell/src/units.rs pub(..) private {
+ask crates/shell/src/units_g/dgram.rs slice_to_vec
+ask crates/shell/src/units_g/dgram.rs slice_to_vec
+ask crates/shell/src/units_g/dgram.rs CapVec
+ask crates/shell/src/units_g/impl_units.rs insert
+ask crates/shell/src/units_g/impl_units.rs insert
+ask crates/shell/src/units_g/impl_units.rs insert
+ask crates/shell/src/units_g/impl_units.rs insert
+ask crates/shell/src/units_g/impl_units.rs insert
+ask crates/shell/src/units_g/impl_units.rs insert
+ask crates/shell/src/units_g/impl_units.rs insert
+ask crates/shell/src/units_g/impl_units.rs Vec
+ask crates/shell/src/units_g/impl_units.rs with_capacity
+ask crates/shell/src/units_g/impl_units.rs push
 mod crates/shell/src/units_g/mod.rs pub needs ;
 mod crates/shell/src/units_g/mod.rs pub qsg_needs ;
 mod crates/shell/src/units_g/mod.rs pub costs ;
@@ -798,6 +1394,7 @@ mod crates/shell/src/units_g/mod.rs pub dgram ;
 mod crates/shell/src/units_g/mod.rs pub transmit ;
 mod crates/shell/src/units_g/mod.rs pub state ;
 mod crates/textgate/src/lib.rs pub adapter ;
+mod crates/textgate/src/lib.rs pub asks ;
 mod crates/textgate/src/lib.rs pub bytes ;
 mod crates/textgate/src/lib.rs pub code ;
 mod crates/textgate/src/lib.rs pub gate ;
@@ -805,8 +1402,16 @@ mod crates/textgate/src/lib.rs pub index ;
 mod crates/textgate/src/lib.rs pub lex ;
 mod crates/textgate/src/lib.rs pub marks ;
 mod crates/textgate/src/lib.rs pub pins ;
+mod crates/tls/src/api_spec.rs pub mem_ask ;
+ask crates/tls/src/ch_ext.rs slice_to_vec
 attr crates/tls/src/ch_ext.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/ch_ext.rs struct KeyShareEntry
+ask crates/tls/src/ch_ext.rs slice_to_vec
+ask crates/tls/src/ch_ext.rs push
+ask crates/tls/src/ch_ext.rs slice_to_vec
+ask crates/tls/src/ch_ext.rs push
+ask crates/tls/src/ch_ext.rs slice_to_vec
+ask crates/tls/src/ch_ext.rs slice_to_vec
 mod crates/tls/src/ch_parser.rs pub leaf ;
 mod crates/tls/src/ch_parser.rs pub sums ;
 mod crates/tls/src/ch_parser.rs pub lists ;
@@ -818,16 +1423,39 @@ mod crates/tls/src/ch_parser.rs pub ext ;
 mod crates/tls/src/ch_parser.rs pub field ;
 mod crates/tls/src/ch_parser.rs pub out ;
 mod crates/tls/src/ch_parser.rs pub raw ;
+ask crates/tls/src/ch_parser/ext.rs vec
+ask crates/tls/src/ch_parser/kept.rs CapVec
+ask crates/tls/src/client_hello.rs slice_to_vec
 attr crates/tls/src/client_hello.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/client_hello.rs struct ClientHello
+ask crates/tls/src/client_hello.rs slice_to_vec
+ask crates/tls/src/client_hello.rs slice_to_vec
+ask crates/tls/src/client_hello.rs slice_to_vec
+ask crates/tls/src/config.rs slice_to_vec
+ask crates/tls/src/config.rs slice_to_vec
+ask crates/tls/src/config.rs vec
+ask crates/tls/src/config.rs push
+ask crates/tls/src/config.rs vec
+ask crates/tls/src/config.rs push
+ask crates/tls/src/config.rs push
+ask crates/tls/src/config.rs push
+ask crates/tls/src/config.rs push
+ask crates/tls/src/ext.rs slice_to_vec
 attr crates/tls/src/ext.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/ext.rs struct Ext
+ask crates/tls/src/ext.rs slice_to_vec
+ask crates/tls/src/ext.rs push
+ask crates/tls/src/ext.rs push
 attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/flight.rs enum Level
 attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/tls/src/flight.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/tls/src/flight.rs for TlsEvent
+ask crates/tls/src/flight_s.rs Box
+ask crates/tls/src/flight_s.rs Box
+ask crates/tls/src/hkdf_label.rs vec
+ask crates/tls/src/hs_exec.rs CapVec
 attr crates/tls/src/hs_exec.rs # [ cfg ( test ) ]
 mod crates/tls/src/hs_exec.rs ct_eq32_test {
 attr crates/tls/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
@@ -866,8 +1494,24 @@ mod crates/tls/src/lib.rs pub sign ;
 mod crates/tls/src/lib.rs pub transcript ;
 mod crates/tls/src/lib.rs pub whole ;
 mod crates/tls/src/lib.rs pub label_block ;
+mod crates/tls/src/lib.rs pub ask ;
 attr crates/tls/src/negotiate.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/negotiate.rs enum Choice
+ask crates/tls/src/pl.rs Vec
+ask crates/tls/src/pl.rs with_capacity
+ask crates/tls/src/pl.rs push
+ask crates/tls/src/pl.rs push
+ask crates/tls/src/pl.rs push
+ask crates/tls/src/pl.rs push
+ask crates/tls/src/pl.rs push
+ask crates/tls/src/pl.rs push
+ask crates/tls/src/pl.rs push
+ask crates/tls/src/schedule.rs CapVec
+ask crates/tls/src/server_msgs.rs extend_from_slice
+ask crates/tls/src/server_msgs.rs push
+ask crates/tls/src/server_msgs.rs push
+ask crates/tls/src/sign.rs CapVec
+ask crates/tls/src/sign.rs CapVec
 mod crates/wire/src/lib.rs pub rfcq ;
 mod crates/wire/src/lib.rs pub varint ;
 mod crates/wire/src/varint.rs derived_specs {

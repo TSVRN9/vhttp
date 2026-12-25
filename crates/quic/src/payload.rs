@@ -1,6 +1,7 @@
 //! QUIC packet payloads (RFC 9000 §12.4, §12.5): a payload is a sequence of whole frames,
 //! and each packet type admits only some frame types.
 use vstd::prelude::*;
+use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use vstd::slice::slice_subrange;
 // Used only in ghost code, which a plain `cargo build` erases.
@@ -10,6 +11,8 @@ use wire::varint::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use crate::ack::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, m_frame_bufs, m_frame_list, m_payload, sized};
 use crate::codes::*;
 use crate::frame::*;
 
@@ -512,12 +515,28 @@ pub open spec fn c_more_room(n: nat, c: nat) -> nat {
     c + 7 * n + 4
 }
 
+/// A list of `c` frame slots takes at most 88 bytes each.
+proof fn lemma_frame_slots(c: nat)
+    ensures
+        sized() ==> c * byteq::capvec::slot_bytes::<Frame>() <= 88 * c,
+{
+    if sized() {
+        lemma_sized();
+        assert(c * byteq::capvec::slot_bytes::<Frame>() <= 88 * c) by (nonlinear_arith)
+            requires
+                byteq::capvec::slot_bytes::<Frame>() <= 88,
+        ;
+    }
+}
+
 /// `v`'s frames, which fill it, in a list of `c` slots, in order: two moves each.
-fn more_room(v: CapVec<Frame>, c: usize) -> (r: (CapVec<Frame>, Ghost<nat>))
+fn more_room(v: CapVec<Frame>, c: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (CapVec<Frame>, Ghost<nat>))
     requires
         v.wf(),
         v@.len() == v.cap() <= c,
     ensures
+        final(bud).n() == old(bud).n(),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 88 * (v@.len() + c),
         r.0.wf(),
         r.0@ == v@,
         r.0.cap() == c,
@@ -527,9 +546,16 @@ fn more_room(v: CapVec<Frame>, c: usize) -> (r: (CapVec<Frame>, Ghost<nat>))
     let ghost s = v@;
     let n = v.len();
     let mut rev: CapVec<Frame> = CapVec::new(n);
+    proof {
+        bud.ask(n as nat * byteq::capvec::slot_bytes::<Frame>());
+        lemma_frame_slots(n as nat);
+    }
+    let ghost asked1 = bud.asked();
     let mut i: usize = 0;
     while i < n
         invariant
+            bud.asked() == asked1,
+            bud.n() == old(bud).n(),
             v.wf(),
             rev.wf(),
             rev.cap() == n,
@@ -539,7 +565,7 @@ fn more_room(v: CapVec<Frame>, c: usize) -> (r: (CapVec<Frame>, Ghost<nat>))
             forall|j: int| 0 <= j < i ==> #[trigger] rev@[j] == s[n - 1 - j],
         decreases n - i,
     {
-        if let Some(f) = v.pop() {
+        if let Some(f) = CapVec::pop(&mut v) {
             rev.push(f);
         }
         proof {
@@ -548,6 +574,10 @@ fn more_room(v: CapVec<Frame>, c: usize) -> (r: (CapVec<Frame>, Ghost<nat>))
         i += 1;
     }
     let mut r: CapVec<Frame> = CapVec::new(c);
+    proof {
+        bud.ask(c as nat * byteq::capvec::slot_bytes::<Frame>());
+        lemma_frame_slots(c as nat);
+    }
     let mut k: usize = 0;
     while k < n
         invariant
@@ -561,7 +591,7 @@ fn more_room(v: CapVec<Frame>, c: usize) -> (r: (CapVec<Frame>, Ghost<nat>))
             r@ == s.take(k as int),
         decreases n - k,
     {
-        if let Some(f) = rev.pop() {
+        if let Some(f) = CapVec::pop(&mut rev) {
             r.push(f);
         }
         proof {
@@ -592,7 +622,7 @@ proof fn lemma_prepend_push(a: Seq<SpecFrame>, f: SpecFrame, r: Result<Seq<SpecF
 }
 
 /// Adds `f` to `v`, a list of `room` slots, moved first to one of `c` slots if it is full. The move's cost, if any.
-fn push_frame(v: CapVec<Frame>, room: usize, f: Frame, c: usize) -> (r: (CapVec<Frame>, usize, Ghost<nat>))
+fn push_frame(v: CapVec<Frame>, room: usize, f: Frame, c: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (CapVec<Frame>, usize, Ghost<nat>))
     requires
         v.wf(),
         v.cap() == room,
@@ -600,6 +630,9 @@ fn push_frame(v: CapVec<Frame>, room: usize, f: Frame, c: usize) -> (r: (CapVec<
         v@.len() < c,
         room == c || room == FEW_FRAMES < c,
     ensures
+        final(bud).n() == old(bud).n(),
+        r.1 == room ==> final(bud).asked() == old(bud).asked(),
+        sized() ==> final(bud).asked() <= old(bud).asked() + if r.1 == room { 0 } else { 88 * (FEW_FRAMES + c) },
         r.0.wf(),
         r.0@ == v@.push(f),
         r.0.cap() == r.1,
@@ -614,17 +647,111 @@ fn push_frame(v: CapVec<Frame>, room: usize, f: Frame, c: usize) -> (r: (CapVec<
         assert(v@ =~= s.push(f));
         return (v, room, Ghost(0));
     }
-    let (mut o, Ghost(w)) = more_room(v, c);
+    let (mut o, Ghost(w)) = more_room(v, c, Tracked(bud));
     o.push(f);
     assert(o@ =~= s.push(f));
     (o, c, Ghost(w))
 }
 
+/// No frame is left at the payload's end.
+proof fn lemma_frames_end(b: Seq<u8>, k: PacketKind)
+    ensures
+        rfc_frames(b, b.len() as int, k) == Ok::<Seq<SpecFrame>, u64>(Seq::empty()),
+{
+}
+
+/// The frames from offset `p + q` on are those from `q` on of what follows `p`.
+proof fn lemma_frames_skip(b: Seq<u8>, p: int, q: int, k: PacketKind)
+    requires
+        0 <= p <= b.len(),
+        0 <= q,
+    ensures
+        rfc_frames(b.skip(p), q, k) == rfc_frames(b, p + q, k),
+    decreases (if p + q < b.len() {
+        b.len() - p - q
+    } else {
+        0
+    }),
+{
+    hide(rfc_frame_body);
+    if p + q < b.len() {
+        assert(b.skip(p).skip(q) =~= b.skip(p + q));
+        let c = b.skip(p + q);
+        if let Ok((ty, n)) = rfc_frame_type(c) {
+            lemma_decode_len_bounds(c);
+            if let Ok((_, m)) = rfc_frame_body(ty, c.skip(n as int)) {
+                lemma_frames_skip(b, p, q + n + m, k);
+            }
+        }
+    }
+}
+
+/// The whole frame at offset `p` of a payload of kind `k`, judged as `rfc_frames` does, with the bytes it took. Its cost: its
+/// type's and its body's.
+fn next_frame(b: &[u8], p: usize, k: PacketKind, Tracked(bud): Tracked<&mut Budget>) -> (r: (Result<(Frame, usize), u64>, Ghost<nat>))
+    requires
+        p < b.len(),
+    ensures
+        final(bud).n() == old(bud).n(),
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_frame_bufs(match r.0 {
+            Ok((_, n)) => n as nat,
+            Err(_) => (b.len() - p) as nat,
+        }),
+        match r.0 {
+            Ok((f, n)) => {
+                &&& 1 <= n <= b.len() - p
+                &&& r.1@ <= c_type() + c_body((n - 1) as nat)
+                &&& rfc_frames(b@, p as int, k) == if f@ is Padding {
+                    rfc_frames(b@, p + n, k)
+                } else {
+                    prepend(seq![f@], rfc_frames(b@, p + n, k))
+                }
+            },
+            Err(e) => rfc_frames(b@, p as int, k) == Err::<Seq<SpecFrame>, u64>(e) && r.1@ <= c_type() + c_body(
+                (b.len() - p) as nat,
+            ),
+        },
+        r.0 matches Err(e) ==> allowed_payload_err(b@.skip(p as int), k, e),
+{
+    hide(rfc_varint_decode);
+    hide(rfc_frame_body);
+    let c = slice_subrange(b, p, b.len());
+    proof {
+        lemma_frames_skip(b@, p as int, 0, k);
+        assert(c@ =~= b@.skip(p as int));
+    }
+    let (x, Ghost(wt)) = parse_frame_type(c);
+    let (ty, n) = match x {
+        Ok(x) => x,
+        Err(e) => return (Err(e), Ghost(wt)),
+    };
+    proof {
+        lemma_decode_len_bounds(c@);
+    }
+    if ty > FRAME_HANDSHAKE_DONE {
+        return (Err(FRAME_ENCODING_ERROR), Ghost(wt));
+    }
+    if !is_frame_permitted(ty, k) {
+        return (Err(PROTOCOL_VIOLATION), Ghost(wt));
+    }
+    let body = slice_subrange(c, n, c.len());
+    proof {
+        assert(body@ =~= c@.skip(n as int));
+    }
+    let (x, Ghost(wb)) = parse_frame_body(ty, body, Tracked(bud));
+    match x {
+        Ok((f, m)) => (Ok((f, n + m)), Ghost(wt + wb)),
+        Err(e) => (Err(e), Ghost(wt + wb)),
+    }
+}
+
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
 /// Every frame consumes at least one byte, so there are at most `b.len()` of them.
 // A run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the datagram size.
-pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, Ghost<nat>))
+pub fn parse_payload(b: &[u8], k: PacketKind, Tracked(bud): Tracked<&mut Budget>) -> (r: (Result<Vec<Frame>, u64>, Ghost<nat>))
     ensures
+        final(bud).n() == old(bud).n(),
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_payload(b@.len()),
         match r.0 {
             Ok(v) => rfc_payload(b@, k) == Ok::<Seq<SpecFrame>, u64>(frames_view(v@))
                 && v@.len() <= b@.len() && frames_received(frames_view(v@), k),
@@ -634,10 +761,9 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
         r.0 matches Err(e) ==> allowed_payload_err(b@, k, e),
         r.1@ <= c_payload(b@.len()),
 {
-    hide(rfc_varint_decode);
-    hide(rfc_frame_body);
-    hide(frame_permitted);
+    hide(rfc_frames);
     proof {
+        lemma_frames_end(b@, k);
         theorem_payload_received_wf(b@, k);
         theorem_payload_error_codes(b@, k);
     }
@@ -648,6 +774,10 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
     // least one byte, so `b.len()` slots always do.
     let mut room: usize = if b.len() < FEW_FRAMES { b.len() } else { FEW_FRAMES };
     let mut out: CapVec<Frame> = CapVec::new(room);
+    proof {
+        bud.ask(room as nat * byteq::capvec::slot_bytes::<Frame>());
+        lemma_frame_slots(room as nat);
+    }
     let mut p: usize = 0;
     let ghost mut work: nat = b@.len() + 1;
     proof {
@@ -657,6 +787,12 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
     }
     while p < b.len()
         invariant
+            bud.n() == old(bud).n(),
+            sized() ==> bud.asked() <= old(bud).asked() + m_frame_bufs(p as nat) + (if room == b.len() {
+                m_frame_list(b@.len())
+            } else {
+                88 * FEW_FRAMES as nat
+            }),
             p <= b.len(),
             out.wf(),
             out.cap() == room,
@@ -671,37 +807,12 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
                 == PROTOCOL_VIOLATION,
         decreases b.len() - p,
     {
-        let c = slice_subrange(b, p, b.len());
+        let (x, Ghost(w)) = next_frame(b, p, k, Tracked(bud));
         proof {
-            assert(c@ =~= b@.skip(p as int));
+            work = work + w;
         }
-        let (x, Ghost(wt)) = parse_frame_type(c);
-        proof {
-            work = work + wt;
-        }
-        // On every error the list drops: its slots visited and its buffer freed (its frames' buffers are paid at the push).
-        let (ty, n) = match x {
-            Ok(x) => x,
-            Err(e) => return (Err(e), Ghost(work + b@.len() + 1)),
-        };
-        proof {
-            lemma_decode_len_bounds(c@);
-        }
-        if ty > FRAME_HANDSHAKE_DONE {
-            return (Err(FRAME_ENCODING_ERROR), Ghost(work + b@.len() + 1));
-        }
-        if !is_frame_permitted(ty, k) {
-            return (Err(PROTOCOL_VIOLATION), Ghost(work + b@.len() + 1));
-        }
-        let body = slice_subrange(c, n, c.len());
-        proof {
-            assert(body@ =~= c@.skip(n as int));
-        }
-        let (x, Ghost(wb)) = parse_frame_body(ty, body);
-        proof {
-            work = work + wb;
-        }
-        let (f, m) = match x {
+        // On an error the list drops: its slots visited and its buffer freed (its frames' buffers are paid at the push).
+        let (f, n) = match x {
             Ok(x) => x,
             Err(e) => return (Err(e), Ghost(work + b@.len() + 1)),
         };
@@ -710,7 +821,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
         match f {
             Frame::Padding => {},
             _ => {
-                let (o2, room2, Ghost(wm)) = push_frame(out, room, f, b.len());
+                let (o2, room2, Ghost(wm)) = push_frame(out, room, f, b.len(), Tracked(bud));
                 out = o2;
                 room = room2;
                 proof {
@@ -719,10 +830,10 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
             },
         }
         proof {
-            // the push, and the free of the frame's own buffer (at most its bytes: an ACK's ranges, or one free)
-            work = work + 1 + m as nat + 1;
+            // the push, and the free of the frame's own buffer (at most its bytes after the type: an ACK's ranges, or one free)
+            work = work + 1 + n as nat;
         }
-        p = p + n + m;
+        p = p + n;
         proof {
             if !(fv is Padding) {
                 assert(frames_view(out@) =~= acc.push(fv));

@@ -17,6 +17,8 @@ use crate::hs_exec::EV_CAP;
 use crate::rfc_scope::*;
 #[allow(unused_imports)]
 use crate::server::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{m_tls_new, m_tls_on_crypto, sized};
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
 
@@ -212,6 +214,7 @@ pub trait TlsApi<'a>: Sized {
             r.wf(),
             tls_start(r.view(), cfg@, local_tp@),
             old(b).n() - final(b).n() <= x_tls_new(local_tp@.len() as nat),
+            final(b).asked() <= old(b).asked() + m_tls_new(local_tp@.len() as nat),
     ;
 
     /// The CRYPTO bytes `data` at `level`; the result and the events, by move: at most `EV_CAP` of them
@@ -262,6 +265,7 @@ pub trait TlsApi<'a>: Sized {
                 e,
             ),
             old(b).n() - final(b).n() <= x_tls_on_crypto(data@.len() as nat),
+            sized() ==> final(b).asked() <= old(b).asked() + m_tls_on_crypto(data@.len() as nat),
             // Every flight, the one after a HelloRetryRequest included, answers a ClientHello, which arrives at
             // Initial; the client Finished (Handshake) and 1-RTT input send nothing.
             tls_send_bytes(tls_events(r.1@)) <= if level is Initial {
@@ -282,6 +286,7 @@ pub trait TlsApi<'a>: Sized {
             old(b).n() >= c_tls_drop(),
         ensures
             old(b).n() - final(b).n() <= c_tls_drop(),
+            final(b).asked() <= old(b).asked(),
     ;
 
     /// Bytes left at `level` that no expected message will consume (RFC 9001 §4.1.3).

@@ -57,6 +57,7 @@ impl H3Conn {
             old(b).n() >= 0x200,
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_shutdown(),
             r.wf(),
             r.cap() == 2,
             r@.len() <= r.cap(),
@@ -70,6 +71,7 @@ impl H3Conn {
         proof {
             lemma_ask_sizes();
             Budget::ask_slots(b, ask0, 2 as nat, slot_bytes::<Output>());
+            lemma_out_slot();
         }
         self.shutdown_into_b(&mut out, Tracked(b));
         out
@@ -93,6 +95,7 @@ impl H3Conn {
             old(b).n() >= 200,
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked() + 34,
             final(out).wf(),
             final(out).cap() == old(out).cap(),
             step(*old(self), *final(self), old(out)@, final(out)@),
@@ -157,6 +160,7 @@ impl H3Conn {
             old(b).n() >= 80,
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked() + 24,
             final(out).wf(),
             final(out).cap() == old(out).cap(),
             step(*old(self), *final(self), old(out)@, final(out)@),

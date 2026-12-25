@@ -45,6 +45,8 @@
 //! - **Receive window pinned (3d D8):** every mutator keeps the connection window at
 //!   `initial_max_data`, and `lemma_wf` bounds receive memory (ring positions) by the window plus
 //!   two pages per stream (9b2 D11).
+#[cfg(verus_keep_ghost)]
+use crate::ask::{node_bytes, slot_bytes};
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -131,6 +133,17 @@ struct Entry {
     queued: bool,
     /// H34-R1: the application released this peer stream (`Streams::release`); `gc` removes a peer stream only then.
     released: bool,
+}
+
+/// The bytes of a node of the entry map; `api_spec::mem_ask::sized` caps it.
+pub closed spec fn entry_node() -> nat {
+    crate::avl::node_bytes::<Entry>()
+}
+
+/// What an acknowledged or lost frame asks of the allocator at most: the entry's two swaps (three index sets each) and three
+/// nodes of its sending part's ranges. An entry that goes asks for nothing: the trees keep their boxes.
+pub open spec fn frame_ask() -> nat {
+    6 * crate::avl::node_bytes::<()>() + 3 * crate::avl::node_bytes::<u64>()
 }
 
 /// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound
@@ -3626,6 +3639,15 @@ proof fn lemma_ins_step_b(b0: nat, b1: nat, b2: nat, n0: nat, n1: nat, n2: nat)
     ;
 }
 
+/// What feeding a receive frame to its stream asks for: the bytes of a STREAM frame stored (`m_ring`, a page or two and the
+/// slots) and delivered.
+pub open spec fn feed_ask(f: SpecFrame) -> nat {
+    match f {
+        SpecFrame::Stream { data, .. } => m_ring(data.len(), true) + data.len(),
+        _ => 0,
+    }
+}
+
 impl Streams {
     /// What the implicit opens still allowed can cost: `c_open1()` for each stream the peer may open within the limits
     /// we sent (RFC 9000 §4.6). An open lowers it by its cost; only a MAX_STREAMS we send raises it.
@@ -3634,18 +3656,29 @@ impl Streams {
             - self.ids.peer_opened_spec(false)) as nat) * c_open1()
     }
 
+    /// The entries that the implicit opens still allowed can ask for: `open_debt` in bytes.
+    pub closed spec fn open_ask(&self) -> nat {
+        ((self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
+            - self.ids.peer_opened_spec(false)) as nat) * entry_node()
+    }
+
     /// The streams the peer may still open number at most `max_entries()`.
     pub proof fn lemma_open_debt(&self)
         requires
             self.wf(),
         ensures
             self.open_debt() <= c_open(),
+            self.open_ask() <= (max_entries() + 1) * entry_node(),
     {
         reveal(wf_limits);
         self.ids.lemma_wf();
         let n = (self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
             - self.ids.peer_opened_spec(false)) as nat;
         assert(n * c_open1() <= (max_entries() + 1) * c_open1()) by (nonlinear_arith)
+            requires
+                n <= max_entries() + 1,
+        ;
+        assert(n * entry_node() <= (max_entries() + 1) * entry_node()) by (nonlinear_arith)
             requires
                 n <= max_entries() + 1,
         ;
@@ -3661,6 +3694,7 @@ impl Streams {
             s1.ids.peer_opened_spec(!b) == s0.ids.peer_opened_spec(!b),
         ensures
             s0.open_debt() == s1.open_debt() + c_open1(),
+            s0.open_ask() == s1.open_ask() + entry_node(),
     {
         reveal(wf_limits);
         s0.ids.lemma_wf();
@@ -3670,6 +3704,7 @@ impl Streams {
         let n = (s1.ids.peer_limit_spec(true) - s1.ids.peer_opened_spec(true) + s1.ids.peer_limit_spec(false)
             - s1.ids.peer_opened_spec(false)) as nat;
         assert((n + 1) * c_open1() == n * c_open1() + c_open1()) by (nonlinear_arith);
+        assert((n + 1) * entry_node() == n * entry_node() + entry_node()) by (nonlinear_arith);
     }
 }
 
@@ -7756,6 +7791,7 @@ fn feed_recv_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
         frame_recv_in(f@) is Some,
         old(bud).n() >= c_feed(f@),
     ensures
+        final(bud).asked() <= old(bud).asked() + feed_ask(f@),
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
         old(bud).n() - final(bud).n() <= c_feed(f@),
         // Rule 5: `on_data`'s errors, or `on_reset`'s, a RESET_STREAM judged as a FIN at its Final Size (RFC 9000 §4.5).
@@ -7797,6 +7833,7 @@ fn feed_stream_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamE
         f@ is Stream,
         old(bud).n() >= c_feed(f@),
     ensures
+        final(bud).asked() <= old(bud).asked() + feed_ask(f@),
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
         old(bud).n() - final(bud).n() <= c_feed(f@),
         r matches Err(c) ==> match f@ {
@@ -7841,6 +7878,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         budget >= 1,
         old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
     ensures
+        final(bud).asked() <= old(bud).asked() + budget,
         final(e).id == old(e).id,
         final(e).released == old(e).released,
         final(e).send == old(e).send,
@@ -7919,6 +7957,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         eready(*old(e)) ==> old(e).queued,
         old(bud).n() >= c_feed(f@),
     ensures
+        final(bud).asked() <= old(bud).asked() + feed_ask(f@),
         final(e).id == old(e).id,
         final(e).released == old(e).released,
         final(e).send == old(e).send,
@@ -8125,3 +8164,5 @@ pub closed spec fn write_cap(s: Streams, id: u64) -> nat {
 
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Entry>>() <= 640);

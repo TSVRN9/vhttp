@@ -5,6 +5,8 @@
 //! Duvet config.
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use crate::codes::H3_MESSAGE_ERROR;
 // Read only by `validate_request`'s requires, erased by a plain `cargo build`.
 #[allow(unused_imports)]
@@ -3024,6 +3026,7 @@ pub fn eq_bytes_w_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
         }) + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == (a@ == b@),
         old(bud).n() - final(bud).n() <= c_eq() * ((if a@.len() <= b@.len() {
             a@.len()
@@ -3040,6 +3043,7 @@ pub fn eq_bytes_w_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
     while i < a.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= a.len(),
             a@.len() == b@.len(),
             forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
@@ -3064,6 +3068,7 @@ pub fn field_name_ok_w_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bo
         old(bud).n() >= n@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == valid_field_name(n@),
         old(bud).n() - final(bud).n() <= n@.len() + 1,
 {
@@ -3076,6 +3081,7 @@ pub fn field_name_ok_w_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bo
     while i < n.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= n.len(),
             forall|k: int| 0 <= k < i ==> tchar_lc_spec(#[trigger] n@[k]),
             b0 == old(bud).n(),
@@ -3098,6 +3104,7 @@ pub fn field_value_ok_w_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: b
         old(bud).n() >= v@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == valid_field_value(v@),
         old(bud).n() - final(bud).n() <= v@.len() + 1,
 {
@@ -3113,6 +3120,7 @@ pub fn field_value_ok_w_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: b
     while i < v.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= v.len(),
             forall|k: int| 0 <= k < i ==> vchar_spec(#[trigger] v@[k]) || v@[k] == 32 || v@[k] == 9,
             b0 == old(bud).n(),
@@ -3135,6 +3143,7 @@ fn find_first_b(fields: &[FieldLine], lit: &[u8], Tracked(bud): Tracked<&mut Bud
         old(bud).n() >= c_find() * fields@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         match r {
             Some(k) => k < fields.len() && find_name(fields_view(fields@), lit@) == Some(k as int),
             None => find_name(fields_view(fields@), lit@) == None::<int>,
@@ -3148,6 +3157,7 @@ fn find_first_b(fields: &[FieldLine], lit: &[u8], Tracked(bud): Tracked<&mut Bud
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= fields.len(),
             lit@.len() <= 17,
             match r {
@@ -3185,6 +3195,7 @@ fn count_x_b(fields: &[FieldLine], lit: &[u8], Tracked(bud): Tracked<&mut Budget
         old(bud).n() >= c_find() * fields@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == count_name(fields_view(fields@), lit@),
         old(bud).n() - final(bud).n() <= c_find() * fields@.len() + 1,
 {
@@ -3195,6 +3206,7 @@ fn count_x_b(fields: &[FieldLine], lit: &[u8], Tracked(bud): Tracked<&mut Budget
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= fields.len(),
             lit@.len() <= 17,
             c <= i,
@@ -3226,6 +3238,7 @@ fn is_request_pseudo_x_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bo
         old(bud).n() >= 62,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == request_pseudo(n@),
         old(bud).n() - final(bud).n() <= 62,
 {
@@ -3242,6 +3255,7 @@ fn is_conn_specific_x_w_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: b
         old(bud).n() >= c_conn(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == conn_specific(n@),
         old(bud).n() - final(bud).n() <= c_conn(),
 {
@@ -3259,6 +3273,7 @@ fn syntax_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r
         old(bud).n() >= c_syn() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == fields_syntax_ok(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= c_syn() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
@@ -3269,6 +3284,7 @@ fn syntax_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= fields.len(),
             fv == fields_view(fields@),
             forall|k: int|
@@ -3306,6 +3322,7 @@ fn pseudo_first_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) ->
         old(bud).n() >= fields@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == pseudo_first(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= fields@.len() + 1,
 {
@@ -3317,6 +3334,7 @@ fn pseudo_first_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) ->
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= fields.len(),
             fv == fields_view(fields@),
             b0 == old(bud).n(),
@@ -3358,6 +3376,7 @@ fn pseudo_once_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> 
         old(bud).n() >= c_once() * (fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == pseudo_once(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= c_once() * (fields@.len() + 1),
 {
@@ -3375,6 +3394,7 @@ fn no_conn_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: 
         old(bud).n() >= c_noconn() * fields@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == no_conn_fields(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= c_noconn() * fields@.len() + 1,
 {
@@ -3385,6 +3405,7 @@ fn no_conn_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: 
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= fields.len(),
             fv == fields_view(fields@),
             forall|k: int|
@@ -3417,6 +3438,7 @@ fn parse_cl_w_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>
         old(bud).n() >= v@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         match r {
             Some(x) => cl_valid(v@) && x as int == digits_val(v@),
             None => !cl_valid(v@),
@@ -3430,6 +3452,7 @@ fn parse_cl_w_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>
     while i < v.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= v.len(),
             b0 == old(bud).n(),
             b0 >= v@.len() + 1,
@@ -3471,6 +3494,7 @@ fn cl_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bo
         old(bud).n() >= c_clok() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == cl_ok(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= c_clok() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
@@ -3492,6 +3516,7 @@ fn cl_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bo
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= fields.len(),
             k < fields.len(),
             fv == fields_view(fields@),
@@ -3533,6 +3558,7 @@ fn common_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r
         old(bud).n() >= c_common() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == common_ok(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= c_common() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
@@ -3564,6 +3590,7 @@ fn eq_ci_x_b(s: &[u8], lit: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bo
         }) + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == eq_ci(s@, lit@),
         old(bud).n() - final(bud).n() <= s@.len() + 1,
         old(bud).n() - final(bud).n() <= lit@.len() + 1,
@@ -3577,6 +3604,7 @@ fn eq_ci_x_b(s: &[u8], lit: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bo
     while i < s.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= s.len(),
             s@.len() == lit@.len(),
             b0 == old(bud).n(),
@@ -3610,6 +3638,7 @@ pub fn is_http_scheme_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: boo
         old(bud).n() >= 20,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == http_scheme(s@),
         old(bud).n() - final(bud).n() <= 20,
 {
@@ -3627,6 +3656,7 @@ fn no_at_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         old(bud).n() >= s@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == no_at(s@),
         old(bud).n() - final(bud).n() <= s@.len() + 1,
 {
@@ -3636,6 +3666,7 @@ fn no_at_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     while i < s.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= s.len(),
             b0 == old(bud).n(),
             b0 >= s@.len() + 1,
@@ -3657,6 +3688,7 @@ fn port_form_x_b(a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         old(bud).n() >= 2 * a@.len() + 2,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == port_form(a@),
         old(bud).n() - final(bud).n() <= 2 * a@.len() + 2,
 {
@@ -3666,6 +3698,7 @@ fn port_form_x_b(a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     while i > 0 && 48 <= a[i - 1] && a[i - 1] <= 57
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= a.len(),
             b0 == old(bud).n(),
             b0 >= 2 * a@.len() + 2,
@@ -3692,6 +3725,7 @@ fn uri_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Uri)
         old(bud).n() >= s@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         uri_ok(r, s@),
         old(bud).n() - final(bud).n() == s@.len() + 1,
 {
@@ -3708,6 +3742,7 @@ fn uri_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Uri)
             b0 - bud.n() == i + 1,
             uri_ok(u, s@.take(i as int)),
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
         decreases s.len() - i,
     {
         tick(Tracked(bud), 1);
@@ -3726,6 +3761,7 @@ fn authority_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         old(bud).n() >= s@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == rfc_authority(s@),
         old(bud).n() - final(bud).n() == s@.len() + 1,
 {
@@ -3738,6 +3774,7 @@ fn scheme_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         old(bud).n() >= s@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == rfc_scheme(s@),
         old(bud).n() - final(bud).n() == s@.len() + 1,
 {
@@ -3750,6 +3787,7 @@ fn authority_form_x_b(a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         old(bud).n() >= 3 * a@.len() + 3,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == authority_form(a@),
         old(bud).n() - final(bud).n() <= 3 * a@.len() + 3,
 {
@@ -3765,6 +3803,7 @@ fn host_given_x_b(x: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         old(bud).n() >= 2 * x@.len() + 2,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == host_given(x@),
         old(bud).n() - final(bud).n() <= 2 * x@.len() + 2,
 {
@@ -3784,6 +3823,7 @@ fn authority_ok_x_b(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>, Tracked(b
         old(bud).n() >= 3 * omax(a, h) + 26,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == authority_ok(scheme@, opt_view(a), opt_view(h)),
         old(bud).n() - final(bud).n() <= 3 * omax(a, h) + 26,
 {
@@ -3817,6 +3857,7 @@ fn request_authority_x_b(a: Option<&[u8]>, h: Option<&[u8]>, Tracked(bud): Track
         old(bud).n() >= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + olen(opt_view(a)) + olen(opt_view(h)),
         r@ == request_authority(opt_view(a), opt_view(h)),
         old(bud).n() - final(bud).n() <= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
 {
@@ -3838,9 +3879,13 @@ fn copy_line_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: FieldLi
         old(bud).n() >= 2 * (f.name@.len() + f.value@.len()) + 2,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + f.name@.len() + f.value@.len(),
         r@ == f@,
         old(bud).n() - final(bud).n() == 2 * (f.name@.len() + f.value@.len()) + 2,
 {
+    proof {
+        byteq::capvec::lemma_slot_bytes();
+    }
     // the two allocations and their zero-fills (ruling R8), then the copies
     let mut n = CapVec::with_slots_b(f.name.len(), Tracked(bud));
     let Ghost(_cn) = n.push_slice_b(f.name.as_slice(), Tracked(bud));
@@ -3857,6 +3902,7 @@ fn cookie_scan_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r
         old(bud).n() >= c_scan() * fields@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == cookie_total(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= c_scan() * fields@.len() + 1,
 {
@@ -3872,6 +3918,7 @@ fn cookie_scan_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= fields.len(),
             fv == fields_view(fields@),
             ck@ == lit_cookie(),
@@ -3909,6 +3956,7 @@ pub fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>)
         old(bud).n() >= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 2 * fields_bytes(fields_view(fields@)) + 50 * fields@.len() + 6,
         fields_view(r@) == request_headers(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
@@ -3930,6 +3978,7 @@ pub fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>)
     proof {
         lemma_ask_sizes();
         Budget::ask_slots(bud, ask0, fields.len() as nat, slot_bytes::<FieldLine>());
+        crate::qpack::field_section::lemma_line_slots(fields@.len());
     }
     let mut merged: CapVec<u8> = CapVec::with_slots_b(tot, Tracked(bud));
     let ck = x_cookie();
@@ -3939,6 +3988,7 @@ pub fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>)
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> bud.asked() <= old(bud).asked() + 48 * fields@.len() + tot + fields_bytes(fv.take(i as int)),
             i <= fields.len(),
             fv == fields_view(fields@),
             ck@ == lit_cookie(),
@@ -4034,6 +4084,7 @@ fn connect_x_b(av: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: Res
         old(bud).n() >= 5 * olen(opt_view(av)) + 4,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + olen(opt_view(av)),
         match r {
             Ok(h) => opt_view(av) matches Some(a) && authority_form(a) && h@ == SpecRequestHead::Connect {
                 authority: a,
@@ -4066,6 +4117,7 @@ fn token_x_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         old(bud).n() >= v@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == rfc_token(v@),
         old(bud).n() - final(bud).n() <= v@.len() + 1,
 {
@@ -4081,6 +4133,7 @@ fn token_x_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     while i < v.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= v.len(),
             b0 == old(bud).n(),
             b0 >= v@.len() + 1,
@@ -4107,6 +4160,7 @@ fn path_ok_x_b(meth: &[u8], path: &[u8], Tracked(bud): Tracked<&mut Budget>) -> 
         old(bud).n() >= 20,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == rfc_path_ok(meth@, path@),
         old(bud).n() - final(bud).n() <= 20,
 {
@@ -4142,6 +4196,7 @@ fn request_x_b(
         old(bud).n() >= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1) + 20,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 7 * fields_bytes(fields_view(fields@)) + 50 * fields@.len() + 6,
         ({
             let (meth, scheme, path) = (fields@[m as int].value@, fields@[sc as int].value@, fields@[pa as int].value@);
             let (a, h) = (opt_view(av), opt_view(hv));
@@ -4207,6 +4262,7 @@ pub fn validate_request_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budge
         old(bud).n() >= c_vr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 7 * fields_bytes(fields_view(fields@)) + 50 * fields@.len() + 6,
         match r {
             Ok(h) => rfc_validate_request(fields_view(fields@)) == Ok::<SpecRequestHead, u64>(h@),
             Err(c) => rfc_validate_request(fields_view(fields@)) == Err::<SpecRequestHead, u64>(c),
@@ -4267,6 +4323,7 @@ pub fn validate_trailers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budg
         old(bud).n() >= c_tr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == rfc_validate_trailers(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= c_tr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
@@ -4277,6 +4334,7 @@ pub fn validate_trailers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budg
     while i < fields.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= fields.len(),
             fv == fields_view(fields@),
             forall|k: int|
@@ -4312,6 +4370,7 @@ pub fn content_length_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>
         old(bud).n() >= 20 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == rfc_content_length(fields_view(fields@)),
         old(bud).n() - final(bud).n() <= 20 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
@@ -4335,6 +4394,7 @@ fn resp_header_ok_x_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: 
         old(bud).n() >= f.name@.len() + f.value@.len() + 130,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == resp_header_ok(f@),
         old(bud).n() - final(bud).n() <= f.name@.len() + f.value@.len() + 130,
 {
@@ -4353,6 +4413,7 @@ fn resp_cl_ok_x_b(f: &FieldLine, body_len: usize, status: u16, head: bool, fin: 
         old(bud).n() >= f.value@.len() + 16,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == resp_cl_ok_f(f@, body_len as int, status, head, fin),
         old(bud).n() - final(bud).n() <= f.value@.len() + 16,
 {
@@ -4374,6 +4435,7 @@ pub fn check_response_b(r: &Response, head: bool, fin: bool, Tracked(bud): Track
         old(bud).n() >= 10 * lines_size(fields_view(r.headers@)) + 2,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         ok == valid_response_f(r@, head, fin),
         old(bud).n() - final(bud).n() <= 10 * lines_size(fields_view(r.headers@)) + 2,
 {
@@ -4397,6 +4459,7 @@ pub fn check_response_b(r: &Response, head: bool, fin: bool, Tracked(bud): Track
     while i < r.headers.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= r.headers.len(),
             fv == fields_view(r.headers@),
             forall|k: int|

@@ -245,6 +245,7 @@ impl Connection {
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            final(bud).asked() <= old(bud).asked() + 5 * crate::ask::m_cid() + 320,
             old(bud).n() - final(bud).n() <= c_frame(f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
@@ -323,6 +324,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             crate::frame::frame_wf(SpecFrame::RetireConnectionId(s)),
         ensures
+            final(bud).asked() <= old(bud).asked() + 32,
             old(bud).n() - final(bud).n() <= c_frame(SpecFrame::RetireConnectionId(s)),
             // T4: the verdict, and what moved (frame_stop.rs).
             old(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(*old(self), *final(self), k, dcid@, SpecFrame::RetireConnectionId(s), r),
@@ -449,6 +451,7 @@ impl Connection {
             // FLOOR-R3: the room `on_datagram_b` requires.
             old(self).crx_spec(k).held_spec() + data@.len() <= crate::crypto_stream::MAX_CRYPTO_HELD,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
             // T4: the verdict, and what moved (frame_stop.rs).
@@ -493,6 +496,7 @@ impl Connection {
         let pto = self.pto();
         let r = self.store_crypto_b(k, offset, data, Tracked(bud));
         if let Err(c) = r {
+            proof { bud.ask(0); }  // no reason phrase, so no byte
             self.close_crypto_err(c, now, pto);
             proof { Connection::lemma_judged_crypto(*old(self), *self, k, offset, data@, r); }
             return Err(c);
@@ -502,6 +506,50 @@ impl Connection {
         rr
     }
 
+    /// `CryptoStream::on_crypto_c_b` on the stream of level `k` (split from `store_crypto_b` for the rlimit).
+    fn crx_put_b(&mut self, k: PacketKind, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).crx_i.wf(),
+            old(self).crx_h.wf(),
+            old(self).crx_1.wf(),
+            offset + data@.len() <= VARINT_MAX,
+            old(bud).n() >= c_crypto(data@.len()),
+        ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
+            *final(self) == (Connection {
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                crx_1: final(self).crx_1,
+                ..*old(self)
+            }),
+            !(k is Initial) ==> final(self).crx_i == old(self).crx_i,
+            !(k is Handshake) ==> final(self).crx_h == old(self).crx_h,
+            !(k is OneRtt) ==> final(self).crx_1 == old(self).crx_1,
+            final(self).crx_spec(k).wf(),
+            r is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
+            r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED),
+            (r is Err || offset + data@.len() <= old(self).crx_spec(k).base_spec() || data@.len() == 0) ==> *final(self) == *old(self),
+            (r is Ok && offset + data@.len() > old(self).crx_spec(k).base_spec() && data@.len() > 0) ==> {
+                &&& final(self).crx_spec(k).inserted_frames() == old(self).crx_spec(k).inserted_frames().push((offset as nat, data@))
+                &&& final(self).crx_spec(k).history() == old(self).crx_spec(k).history().push((offset as nat, data@))
+                &&& final(self).crx_spec(k).base_spec() == old(self).crx_spec(k).base_spec()
+            },
+            forall|p: nat| #[trigger] old(self).crx_spec(k).received(p) ==> final(self).crx_spec(k).received(p),
+            arrived_kept(final(self).crx_spec(k), old(self).crx_spec(k)),
+            final(self).crx_spec(k).end_spec() >= old(self).crx_spec(k).end_spec(),
+            final(self).crx_spec(k).held_spec() <= old(self).crx_spec(k).held_spec() + data@.len(),
+            final(self).crx_spec(k).td_nodes() == old(self).crx_spec(k).td_nodes(),
+            final(self).crx_spec(k).load() <= old(self).crx_spec(k).load() + data@.len(),
+            old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+    {
+        match k {
+            PacketKind::Initial => self.crx_i.on_crypto_c_b(offset, data, Tracked(bud)),
+            PacketKind::Handshake => self.crx_h.on_crypto_c_b(offset, data, Tracked(bud)),
+            PacketKind::OneRtt => self.crx_1.on_crypto_c_b(offset, data, Tracked(bud)),
+        }
+    }
+
+    #[verifier::spinoff_prover]
     pub(super) fn store_crypto_b(&mut self, k: PacketKind, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
@@ -510,6 +558,7 @@ impl Connection {
             offset + data@.len() <= VARINT_MAX,
             old(bud).n() >= c_crypto(data@.len()),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
             r is Ok ==> crypto_moves(old(self).rxq().crx(k), offset, data@, final(self).rxq().crx(k)),
             forall|j: PacketKind| j != k ==> #[trigger] final(self).rxq().crx(j) == old(self).rxq().crx(j),
             final(self).wf(),
@@ -530,11 +579,7 @@ impl Connection {
         proof {
             reveal(crate::crx::crx_ok);
         }
-        let r = match k {
-            PacketKind::Initial => self.crx_i.on_crypto_c_b(offset, data, Tracked(bud)),
-            PacketKind::Handshake => self.crx_h.on_crypto_c_b(offset, data, Tracked(bud)),
-            PacketKind::OneRtt => self.crx_1.on_crypto_c_b(offset, data, Tracked(bud)),
-        };
+        let r = self.crx_put_b(k, offset, data, Tracked(bud));
         proof {
             assert(old(self).crx_spec(k).reads_got());
             CryptoStream::lemma_reads_step(old(self).crx_spec(k), self.crx_spec(k), 0);
@@ -567,6 +612,7 @@ impl Connection {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + 6 * crate::avl::node_bytes::<()>() + crate::streams::feed_ask(f@),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
             // T4: the verdict, and what moved (frame_stop.rs).
@@ -651,6 +697,7 @@ impl Connection {
             proof {
                 assert(none@.take(0) =~= Seq::<u8>::empty());
             }
+            proof { bud.ask(0); }  // no reason phrase, so no byte
             self.lc.enter_closing(now, pto, false, c, none.as_slice());
             self.bury_streams();
             proof {

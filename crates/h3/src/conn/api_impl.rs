@@ -324,6 +324,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_ask_sizes();
             Budget::ask_slots(b, ask0, MAX_OUTS as nat, slot_bytes::<Output>());
+            lemma_out_slot();
         }
         let ghost o0 = out;
         self.on_stream_data_b(stream_id, data, fin, &mut out, Tracked(b));
@@ -356,6 +357,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_ask_sizes();
             Budget::ask_slots(b, ask0, MAX_OUTS as nat, slot_bytes::<Output>());
+            lemma_out_slot();
         }
         let ghost o0 = out;
         self.on_stream_reset_b(stream_id, code, &mut out, Tracked(b));
@@ -385,6 +387,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_ask_sizes();
             Budget::ask_slots(b, ask0, MAX_OUTS as nat, slot_bytes::<Output>());
+            lemma_out_slot();
         }
         let ghost o0 = out;
         self.on_stop_sending_b(stream_id, code, &mut out, Tracked(b));

@@ -659,6 +659,7 @@ impl RecvPns {
             self.wf(),
             old(bud).n() >= c_rp_dup(),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_rp_dup(),
             d == self.is_duplicate_spec(pn),
             !d ==> !self.seen().contains(pn),
@@ -670,6 +671,7 @@ impl RecvPns {
         let ghost b0 = bud.n();
         while i < self.ranges.len()
             invariant
+                bud.asked() <= old(bud).asked(),
                 self.ranges.wf(),
                 self.ranges@.len() <= MAX_ACK_RANGES,
                 b0 >= c_rp_dup(),
@@ -733,6 +735,7 @@ impl RecvPns {
             !old(self).is_duplicate_spec(pn),
             pn <= PN_MAX,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
             final(self).seen() == old(self).seen().insert(pn),
@@ -1197,6 +1200,7 @@ fn add_range(
         old(v)@.len() == MAX_ACK_RANGES ==> pn >= old(v)@.last().0 && forall|p: u64|
             #[trigger] unrep.contains(p) && p != pn ==> p > old(v)@.last().1,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() <= c_rp_add(),
         final(v).wf(),
         final(v).cap() == RANGE_SLOTS,
@@ -1329,6 +1333,7 @@ fn insert_pn(v: &mut CapVec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(
         old(v)@.len() <= MAX_ACK_RANGES,
         old(bud).n() >= c_rp_add(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() <= c_rp_add(),
         final(v).wf(),
         final(v).cap() == RANGE_SLOTS,
@@ -1340,6 +1345,7 @@ fn insert_pn(v: &mut CapVec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(
     let ghost b0 = bud.n();
     while i < n && v.index(i).1 > pn
         invariant
+            bud.asked() <= old(bud).asked(),
             v.wf(),
             v.cap() == RANGE_SLOTS,
             n == v@.len(),

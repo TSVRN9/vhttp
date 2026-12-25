@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/frame.rs b/crates/quic/src/frame.rs
-index d69142b4..67b40ecd 100644
+index c07473f33..43287b701 100644
 --- a/crates/quic/src/frame.rs
 +++ b/crates/quic/src/frame.rs
-@@ -573,7 +573,7 @@ pub open spec fn rfc_frame(b: Seq<u8>) -> Result<(SpecFrame, nat), u64> {
+@@ -576,7 +576,7 @@ pub open spec fn rfc_frame(b: Seq<u8>) -> Result<(SpecFrame, nat), u64> {
  //# connection error of type FRAME_ENCODING_ERROR.
  /// Rule 5: a frame is refused only with the code `rfc_frame` gives it (RFC 9000 §12.4, §19, §20.1).
  pub open spec fn allowed_frame_parse_err(b: Seq<u8>, e: u64) -> bool {
