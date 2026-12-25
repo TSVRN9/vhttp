@@ -541,7 +541,7 @@ fn all_functions() {
                 if std::env::var("SHOW").is_ok() { eprintln!("  LAST {:x} {:?} left {} of {} took {:?} {}", l.pc, matches!(l.sort, Sort::Fuel), lg.left, nodes[f], took, s.name); }
                 let bare = |f: usize| loops(&dis(&bytes(&img, s.at, s.size), s.at)).iter().all(|p| stops.contains(p)) && f < nodes.len();
                 // every loop has its cut, and one lap is longer than that
-                if lg.left == 0 && bare(f) && nodes[f] < MOST && took.as_millis() < if loops(&dis(&bytes(&img, s.at, s.size), s.at)).is_empty() { 2000 } else { 400 } { nodes[f] *= 2; again.push(i); continue; }
+                if lg.left == 0 && bare(f) && nodes[f] < MOST && took.as_millis() < if loops(&dis(&bytes(&img, s.at, s.size), s.at)).is_empty() { 8000 } else { 1000 } { nodes[f] *= 2; again.push(i); continue; }
                 let ps: Vec<u64> = match l.sort {
                     Sort::Fuel => { let v: Vec<u64> = loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(); if v.is_empty() { here() } else { v } }
                     // the last refusal is only where the fuel ran out: a loop without a cut has been followed round and round

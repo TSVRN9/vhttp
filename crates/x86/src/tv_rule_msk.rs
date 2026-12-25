@@ -103,7 +103,7 @@ pub fn bound(a: &Arena, x: usize, fuel: u8) -> (r: u64)
 }
 
 /// `Shr` in bits.
-proof fn lemma_shr_is(v: u64, k: u64)
+pub proof fn lemma_shr_is(v: u64, k: u64)
     requires k < 64,
     ensures op_val(Op::Shr, v, k) == v >> k,
 {

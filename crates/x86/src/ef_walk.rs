@@ -409,13 +409,20 @@ proof fn lemma_led_based(z: Wk, f: nat, bs: Seq<usize>, ns: Seq<Node>, fs: Seq<F
     crate::ef_led::lemma_led_begun(z, f, ns, fs, fs.push(x), m, st, h);
 }
 
-/// `ret_known`, with the file at 0.
+/// `ret_known`; if not so, with the file at 0. Not at once: the bytes of the image are told by their distance from its base.
 fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, facts: &Vec<Fact>, Ghost(m0): Ghost<MS>, st: &SSt, m1: &MS, Ghost(ls): Ghost<Seq<SL>>, h: Went, lg: &mut Lg) -> (r: bool)
     requires
         m0.pc != OUT, z_ok(*z), node(*z, f, bs@, a0, facts@, m0, *st), node(*z, f, bs@, *old(a), facts@, *m1, *st), ext(a0, *old(a)),
         crate::tv_glue::steps(z.t.funs@[f as int].g, facts@, a0.ns@, m0, old(a).ns@, *m1, Go::Ret, ls),
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, a0.ns@, facts@, m0, *st, h),
 {
+    let ghost a1 = *a;
+    let n = a.ns.len();
+    let said = lg.why.len();
+    if ret_known(z, f, bs, Ghost(a0), a, facts, Ghost(m0), st, m1, Ghost(ls), h, lg) { return true; }
+    lg.why.truncate(said);
+    crate::tv_case::back_to(a, n, Ghost(a1));
+    proof { lemma_ext_refl(a1); lemma_node_ext(*z, f, bs@, a1, *a, facts@, *m1, *st); lemma_ext_trans(a0, a1, *a); }
     let fs = based_x(a, bs, facts);
     proof {
         let x = Fact { t: bs@[V_BASE as int], v: 0 };
@@ -427,12 +434,18 @@ fn ret_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Are
     r
 }
 
-/// `out_known`, with the file at 0.
+/// `out_known`; if not so, with the file at 0.
 fn out_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, lg: &mut Lg) -> (r: bool)
     requires m.pc == OUT, h.mach, z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st),
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
 {
     let ghost a0 = *a;
+    let n = a.ns.len();
+    let said = lg.why.len();
+    if out_known(z, f, bs, a, facts, m, st, h, lg) { return true; }
+    lg.why.truncate(said);
+    crate::tv_case::back_to(a, n, Ghost(a0));
+    proof { lemma_ext_refl(a0); lemma_node_ext(*z, f, bs@, a0, *a, facts@, *m, *st); }
     let fs = based_x(a, bs, facts);
     let r = out_known(z, f, bs, a, &fs, m, st, h, lg);
     proof { if r { lemma_led_based(*z, f as nat, bs@, a0.ns@, facts@, *m, *st, h); } }
@@ -1106,41 +1119,6 @@ fn split_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
     true
 }
 
-/// A fact says of a constant that it is another, or two facts say different things of one term.
-fn clash(a: &Arena, fs: &Vec<Fact>) -> (r: bool)
-    requires a.wf(), facts_in(a.ns@, fs@),
-    ensures r ==> forall|q: Rho| !#[trigger] facts_ok(a.ns@, q, fs@),
-{
-    let mut i: usize = 0;
-    while i < fs.len()
-        invariant a.wf(), facts_in(a.ns@, fs@),
-        decreases fs.len() - i,
-    {
-        let x = fs[i];
-        proof { assert(a.has(fs@[i as int].t)); }
-        if let Node::Const(c) = a.ns[x.t] {
-            if c != x.v {
-                proof { assert forall|q: Rho| !#[trigger] facts_ok(a.ns@, q, fs@) by { if facts_ok(a.ns@, q, fs@) { assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v); } } }
-                return true;
-            }
-        }
-        // or of one term two things
-        let mut j: usize = 0;
-        while j < i
-            invariant i < fs@.len(), x == fs@[i as int],
-            decreases i - j,
-        {
-            if fs[j].t == x.t && fs[j].v != x.v {
-                proof { assert forall|q: Rho| !#[trigger] facts_ok(a.ns@, q, fs@) by { if facts_ok(a.ns@, q, fs@) { assert(val(a.ns@, q, fs@[i as int].t) == x.v); assert(val(a.ns@, q, fs@[j as int].t) == fs@[j as int].v); } } }
-                return true;
-            }
-            j += 1;
-        }
-        i += 1;
-    }
-    false
-}
-
 /// The walk where the facts from the `k`th on have just come.
 fn side_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, k: usize, m: MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, m, st),
@@ -1178,7 +1156,7 @@ fn side_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, k:
     }
     let ghost (a1, f1) = (*a, fs@);
     proof { lemma_node_ext(*z, f, bs@, a0, a1, f0, m, st); }
-    if clash(a, &fs) {
+    if crate::ef_same::clash(a, &fs) {
         proof {
             assert forall|q: Rho| !#[trigger] facts_ok(a1.ns@, q, f0) by { if facts_ok(a1.ns@, q, f0) { assert(facts_ok(a1.ns@, q, f1)); } }
             lemma_led_none(*z, f as nat, a1.ns@, f0, m, st, h);

@@ -1,5 +1,6 @@
 //! Sums of multiples of one term, which is how LEA and SUB multiply by a small constant: `c * z + d * z` and `c * z - d * z` are one multiple of
-//! `z`, `x + (-c) * z` is `x - c * z`, and a sum with a constant is multiplied out. 0 shifted is 0. And a mask of a truncation that keeps all it masks is the mask of the whole term.
+//! `z`, `x + (-c) * z` is `x - c * z`, and a sum with a constant is multiplied out. 0 shifted is 0. And a mask of a truncation that keeps all it masks is the mask of the whole term, one of an OR
+//! leaves out the side that it cuts off (how a register keeps its other bytes), and one of `k - v` to the bits of a shift count takes `k` modulo the width.
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
 use crate::tv_term::*;
@@ -205,6 +206,168 @@ pub fn r_mask(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
         }
     }
     Some(Rw::Bc(op, z, c))
+}
+
+/// The `k` of `z & k`.
+fn masked(a: &Arena, x: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(x),
+    ensures r matches Some(k) ==> forall|q: Rho| #[trigger] val(a.ns@, q, x) & !k == 0,
+{
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    if let Node::Bin(Op::And, u, w) = a.ns[x] {
+        let k = match as_const(a, w) { Some(k) => k, None => return None };
+        proof {
+            lemma_node_bin(*a, x, Op::And, u, w);
+            lemma_node_const(*a, w, k);
+            assert forall|q: Rho| #[trigger] val(a.ns@, q, x) & !k == 0 by { let z = val(a.ns@, q, u); assert((z & k) & !k == 0) by (bit_vector); }
+        }
+        return Some(k);
+    }
+    None
+}
+
+/// `(u | (z & k)) & c` is `u & c` where `k` and `c` have no bit in common.
+pub fn r_mask_or(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::And) { return None; }
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    let (u, w) = match a.ns[x] { Node::Bin(Op::Or, u, w) => (u, w), _ => return None };
+    proof { lemma_node_const(*a, y, c); lemma_node_bin(*a, x, Op::Or, u, w); }
+    if let Some(k) = masked(a, w) {
+        if k & c == 0 {
+            proof {
+                assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(op, u, c)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+                    let (p, z) = (val(a.ns@, q, u), val(a.ns@, q, w));
+                    assert(k & c == 0 && z & !k == 0 ==> (p | z) & c == p & c) by (bit_vector);
+                }
+            }
+            return Some(Rw::Bc(op, u, c));
+        }
+    }
+    if let Some(k) = masked(a, u) {
+        if k & c == 0 {
+            proof {
+                assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(op, w, c)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+                    let (p, z) = (val(a.ns@, q, w), val(a.ns@, q, u));
+                    assert(k & c == 0 && z & !k == 0 ==> (z | p) & c == p & c) by (bit_vector);
+                }
+            }
+            return Some(Rw::Bc(op, w, c));
+        }
+    }
+    None
+}
+
+/// `(k - v) & c` is `((k & c) - v) & c` for the `c` of a shift count.
+pub fn r_mask_sub(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::And) { return None; }
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    if c != 7 && c != 15 && c != 31 && c != 63 { return None; }
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    let (u, v) = match a.ns[x] { Node::Bin(Op::Sub, u, v) => (u, v), _ => return None };
+    let k = match as_const(a, u) { Some(k) => k, None => return None };
+    if k <= c { return None; }
+    proof {
+        lemma_node_const(*a, y, c);
+        lemma_node_const(*a, u, k);
+        lemma_node_bin(*a, x, Op::Sub, u, v);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Km(k & c, v, c)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            let z = val(a.ns@, q, v);
+            assert(c == 7 || c == 15 || c == 31 || c == 63 ==> sub(k & c, z) & c == sub(k, z) & c) by (bit_vector);
+            lemma_sub(k, z);
+            lemma_sub(k & c, z);
+        }
+    }
+    Some(Rw::Km(k & c, v, c))
+}
+
+/// `(z >> s) < c` is `z < c * 2^s`, as LLVM compares. Not where the shift cuts bytes: `tv_rule_part` and `ef_same::parted` read those.
+pub fn r_lt_shr(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Lt) { return None; }
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    let (z, w) = match a.ns[x] { Node::Bin(Op::Shr, z, w) => (z, w), _ => return None };
+    let s = match as_const(a, w) { Some(s) => s, None => return None };
+    if s >= 64 || s % 8 == 0 || (c << s) >> s != c { return None; }
+    proof {
+        lemma_node_const(*a, y, c);
+        lemma_node_const(*a, w, s);
+        lemma_node_bin(*a, x, Op::Shr, z, w);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(op, z, c << s)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            let v = val(a.ns@, q, z);
+            crate::tv_rule_msk::lemma_shr_is(v, s);
+            assert(s < 64 && (c << s) >> s == c ==> ((v >> s) < c <==> v < (c << s))) by (bit_vector);
+        }
+    }
+    Some(Rw::Bc(op, z, c << s))
+}
+
+/// `(y & z) < y` says that they differ.
+pub fn r_lt_and(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Lt) { return None; }
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    let (u, w) = match a.ns[x] { Node::Bin(Op::And, u, w) => (u, w), _ => return None };
+    if u != y && w != y { return None; }
+    proof {
+        lemma_node_bin(*a, x, Op::And, u, w);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Not(Op::Eq, x, y)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            let (p, z) = (val(a.ns@, q, u), val(a.ns@, q, w));
+            assert(p & z <= p && p & z <= z) by (bit_vector);
+        }
+    }
+    Some(Rw::Not(Op::Eq, x, y))
+}
+
+/// `!u < y`, how Rust asks for `u64::MAX - u < y`, says that `u + y` is too much for a word: as the machine does, by the carry.
+pub fn r_over(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Lt) || as_const(a, y).is_some() { return None; }
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    let (u, w) = match a.ns[x] { Node::Bin(Op::Xor, u, w) => (u, w), _ => return None };
+    match as_const(a, w) { Some(c) => if c != u64::MAX { return None; }, None => return None }
+    proof {
+        lemma_node_bin(*a, x, Op::Xor, u, w);
+        lemma_node_const(*a, w, u64::MAX);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Cy(u, y)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_over(val(a.ns@, q, u), val(a.ns@, q, y)); }
+    }
+    Some(Rw::Cy(u, y))
+}
+
+proof fn lemma_over(u: u64, z: u64)
+    ensures op_val(Op::Lt, op_val(Op::Xor, u, u64::MAX), z) == op_val(Op::Lt, op_val(Op::Add, u, z), u),
+{
+    assert(u ^ 0xffff_ffff_ffff_ffff == sub(0xffff_ffff_ffff_ffff, u)) by (bit_vector);
+    assert(op_val(Op::Xor, u, u64::MAX) == u64::MAX - u);
+    let s = u + z;
+    if s <= u64::MAX { vstd::arithmetic::div_mod::lemma_small_mod(s as nat, 0x1_0000_0000_0000_0000); } else {
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(s - 0x1_0000_0000_0000_0000, 0x1_0000_0000_0000_0000);
+        vstd::arithmetic::div_mod::lemma_small_mod((s - 0x1_0000_0000_0000_0000) as nat, 0x1_0000_0000_0000_0000);
+    }
+}
+
+proof fn lemma_sub(x: u64, z: u64)
+    ensures op_val(Op::Sub, x, z) == sub(x, z),
+{
+    let d = x - z;
+    if d >= 0 { vstd::arithmetic::div_mod::lemma_small_mod(d as nat, 0x1_0000_0000_0000_0000); } else {
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(d, 0x1_0000_0000_0000_0000);
+        vstd::arithmetic::div_mod::lemma_small_mod((d + 0x1_0000_0000_0000_0000) as nat, 0x1_0000_0000_0000_0000);
+        assert(sub(x, z) as int == d + 0x1_0000_0000_0000_0000) by { assert(x < z ==> sub(x, z) == add(sub(0xffff_ffff_ffff_ffff, sub(z, x)), 1)) by (bit_vector); }
+    }
 }
 
 proof fn lemma_compl(x: u64, u: u64)

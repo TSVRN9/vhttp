@@ -319,6 +319,130 @@ fn evens(a: &Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<Vec<Fact>>)
     Some(g)
 }
 
+/// A side of the comparison `c` that the facts leave one value only, as `x < 0x12c0` that is false and `x < 0x12c1` that is true do.
+fn pinned(a: &Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<Fact>)
+    requires a.wf(), a.has(c), facts_in(a.ns@, fs@),
+    ensures r matches Some(f) ==> a.has(f.t) && forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, f.t) == f.v,
+{
+    proof { assert(node_ok(a.ns@[c as int], c as int)); }
+    let (x, y) = match a.ns[c] { Node::Bin(Op::Lt, x, y) | Node::Bin(Op::Eq, x, y) => (x, y), _ => return None };
+    let t = if as_const(a, y).is_some() { x } else if as_const(a, x).is_some() { y } else { return None };
+    let (lo, hi) = range(a, fs, t);
+    if lo != hi { return None; }
+    Some(Fact { t, v: lo })
+}
+
+/// A fact says of a constant that it is another, or two facts say different things of one term.
+pub fn clash(a: &Arena, fs: &Vec<Fact>) -> (r: bool)
+    requires a.wf(), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| !#[trigger] facts_ok(a.ns@, q, fs@),
+{
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant a.wf(), facts_in(a.ns@, fs@),
+        decreases fs.len() - i,
+    {
+        let x = fs[i];
+        proof { assert(a.has(fs@[i as int].t)); }
+        if let Node::Const(c) = a.ns[x.t] {
+            if c != x.v {
+                proof { assert forall|q: Rho| !#[trigger] facts_ok(a.ns@, q, fs@) by { if facts_ok(a.ns@, q, fs@) { assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v); } } }
+                return true;
+            }
+        }
+        // or of one term two things
+        let mut j: usize = 0;
+        while j < i
+            invariant i < fs@.len(), x == fs@[i as int],
+            decreases i - j,
+        {
+            if fs[j].t == x.t && fs[j].v != x.v {
+                proof { assert forall|q: Rho| !#[trigger] facts_ok(a.ns@, q, fs@) by { if facts_ok(a.ns@, q, fs@) { assert(val(a.ns@, q, fs@[i as int].t) == x.v); assert(val(a.ns@, q, fs@[j as int].t) == fs@[j as int].v); } } }
+                return true;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The facts with one more, which they give.
+fn also(a: &Arena, facts: Vec<Fact>, f: Fact) -> (r: Vec<Fact>)
+    requires a.wf(), facts_in(a.ns@, facts@), a.has(f.t), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) ==> val(a.ns@, q, f.t) == f.v,
+    ensures r@ == facts@.push(f), facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) ==> facts_ok(a.ns@, q, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, r@) ==> facts_ok(a.ns@, q, facts@),
+{
+    let ghost g0 = facts@;
+    let mut g = facts;
+    g.push(f);
+    proof {
+        assert forall|j: int| 0 <= j < g@.len() implies (#[trigger] g@[j]).t < a.ns@.len() by { if j < g0.len() { assert(g@[j] == g0[j]); } }
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, g0) implies facts_ok(a.ns@, q, g@) by {
+            assert forall|j: int| 0 <= j < g@.len() implies val(a.ns@, q, (#[trigger] g@[j]).t) == g@[j].v by { if j < g0.len() { assert(g@[j] == g0[j]); } }
+        }
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, g@) implies facts_ok(a.ns@, q, g0) by {
+            assert forall|j: int| 0 <= j < g0.len() implies val(a.ns@, q, (#[trigger] g0[j]).t) == g0[j].v by { assert(g@[j] == g0[j]); }
+        }
+    }
+    g
+}
+
+/// `x` is `v`, and its low bytes are `v`'s: MIR may read fewer of them than the machine compares.
+fn lows(a: &mut Arena, few: &mut Vec<Fact>, f: Fact)
+    requires old(a).wf(), old(a).has(f.t), old(few)@ == seq![f],
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(few)@),
+        forall|q: Rho| #[trigger] val(final(a).ns@, q, f.t) == f.v ==> facts_ok(final(a).ns@, q, final(few)@),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    if let Node::Load(8, _) = a.ns[f.t] {
+        let t = low(a, 4, f.t);
+        let ghost a1 = *a;
+        let u = low(a, 1, f.t);
+        proof { lemma_ext_trans(a0, a1, *a); }
+        few.push(Fact { t, v: f.v % 0x1_0000_0000 });
+        few.push(Fact { t: u, v: f.v % 0x100 });
+        proof {
+            assert forall|q: Rho| #[trigger] val(a.ns@, q, f.t) == f.v implies facts_ok(a.ns@, q, few@) by {
+                lemma_ext_val(a0, *a, q, f.t);
+                lemma_ext_val(a0, a1, q, f.t);
+                lemma_ext_val(a1, *a, q, t);
+                assert forall|j: int| 0 <= j < few@.len() implies val(a.ns@, q, (#[trigger] few@[j]).t) == few@[j].v by {}
+            }
+        }
+    }
+}
+
+/// The facts, with `pinned`'s put into them.
+fn fixed(a: &mut Arena, facts: Vec<Fact>, c: usize) -> (r: Vec<Fact>)
+    requires old(a).wf(), old(a).has(c), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
+{
+    let ghost (a0, g0) = (*a, facts@);
+    proof { lemma_ext(a0, a0); }
+    let f = match pinned(a, &facts, c) { Some(f) => f, None => return facts };
+    let g = also(a, facts, f);
+    let ghost g1 = g@;
+    let mut few: Vec<Fact> = Vec::new();
+    few.push(f);
+    lows(a, &mut few, f);
+    let ghost a1 = *a;
+    proof {
+        lemma_facts_ext(a0, a1, g0);
+        lemma_facts_ext(a0, a1, g1);
+        assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, g1) implies facts_ok(a1.ns@, q, few@) by { assert(g1[g0.len() as int] == f); assert(val(a1.ns@, q, f.t) == f.v); }
+    }
+    let r = restated(a, g, 0, &few);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        lemma_facts_ext(a0, *a, g0);
+        lemma_facts_ext(a0, *a, g1);
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, g0) implies facts_ok(a.ns@, q, r@) by { assert(facts_ok(a0.ns@, q, g0)); assert(facts_ok(a0.ns@, q, g1)); assert(facts_ok(a.ns@, q, g1)); }
+    }
+    r
+}
+
 /// `u` and `w` are the same if the comparison `c` has the value `v`.
 fn one_case(a: &mut Arena, fs: &Vec<Fact>, c: usize, v: u64, u: usize, w: usize, depth: u8) -> (r: bool)
     requires old(a).wf(), old(a).has(c), old(a).has(u), old(a).has(w), facts_in(old(a).ns@, fs@),
@@ -336,10 +460,10 @@ fn one_case(a: &mut Arena, fs: &Vec<Fact>, c: usize, v: u64, u: usize, w: usize,
     if !r {
         // two that the case makes the same: of one of them the facts may know what is asked of the other
         let few = if v == 0 { evens(a, &g, c) } else { None };
-        if let Some(few) = few { g = restated(a, g, 0, &few); }
+        if let Some(few) = few { g = restated(a, g, 0, &few); } else { g = fixed(a, g, c); }
         let ghost a1 = *a;
         proof { lemma_ext(a0, a0); lemma_facts_ext(a0, a1, g0); }
-        r = same_val(a, &g, u, w, depth);
+        r = clash(a, &g) || same_val(a, &g, u, w, depth);
         proof {
             if r {
                 assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, g0) implies val(a0.ns@, q, u) == val(a0.ns@, q, w) by {
@@ -368,6 +492,33 @@ fn value(a: &mut Arena, fs: &Vec<Fact>, u: usize, w: usize) -> (r: bool)
     match known(a, fs, w) { Some(v) => match crate::tv_case::decide(a, fs, u) { Some(d) => d == v, None => false }, None => false }
 }
 
+/// The facts put into `x`, and into what comes of it: a selection that they decide leaves comparisons of what was selected.
+fn settle(a: &mut Arena, fs: &Vec<Fact>, x: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(x), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), final(a).has(r), ext(*old(a), *final(a)), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(final(a).ns@, q, r) == val(old(a).ns@, q, x),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let mut u = x;
+    let mut k: u8 = 0;
+    while k < 6
+        invariant a0 == *old(a), k <= 6, a.wf(), a.has(u), ext(a0, *a), facts_in(a0.ns@, fs@), forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) ==> val(a.ns@, q, u) == val(a0.ns@, q, x),
+        decreases 6 - k,
+    {
+        let ghost (a1, u1) = (*a, u);
+        proof { lemma_facts_ext(a0, a1, fs@); }
+        let w = simp(a, fs, u, 32);
+        proof {
+            lemma_ext_trans(a0, a1, *a);
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(a.ns@, q, w) == val(a0.ns@, q, x) by { assert(facts_ok(a1.ns@, q, fs@)); assert(val(a1.ns@, q, u1) == val(a0.ns@, q, x)); }
+        }
+        if w == u { return u; }
+        u = w;
+        k += 1;
+    }
+    u
+}
+
 /// **`x` and `y` have one value where the facts hold.** The arena is left as it was.
 pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) -> (r: bool)
     requires old(a).wf(), old(a).has(x), old(a).has(y), facts_in(old(a).ns@, fs@),
@@ -380,10 +531,10 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     let r = eq_under(a, fs, x, y);
     back_to(a, n, Ghost(a0));
     if r || depth == 0 { return r; }
-    let u = simp(a, fs, x, 32);
+    let u = settle(a, fs, x);
     let ghost a1 = *a;
     proof { lemma_facts_ext(a0, a1, fs@); }
-    let w = simp(a, fs, y, 32);
+    let w = settle(a, fs, y);
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, fs@); }
     // what the first rewriting brought to light the facts may tell more of
@@ -481,6 +632,102 @@ fn part_fact(a: &mut Arena, x: &Fact) -> (r: Option<Fact>)
     Some(Fact { t: y, v: x.v })
 }
 
+/// What the fact is about is a load, or a load compared: its width and address.
+fn load_of(a: &Arena, t: usize) -> (r: Option<(u8, usize)>)
+    requires a.wf(), a.has(t),
+{
+    proof { assert(node_ok(a.ns@[t as int], t as int)); }
+    match a.ns[t] {
+        Node::Load(n, p) => Some((n, p)),
+        Node::Bin(Op::Eq, u, _) | Node::Bin(Op::Lt, u, _) => match a.ns[u] { Node::Load(n, p) => Some((n, p)), _ => None },
+        _ => None,
+    }
+}
+
+/// A word that a fact knows, whose low bytes another fact is about, `x` one of the two: those bytes. The machine tests the first byte of an enum, MIR reads its whole tag.
+fn low_fact(a: &mut Arena, fs: &Vec<Fact>, x: &Fact) -> (r: Option<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), old(a).has(x.t), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(old(a).ns@, q, x.t) == x.v,
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(y) ==> final(a).has(y.t) && forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(final(a).ns@, q, y.t) == y.v,
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let (n, p) = match load_of(a, x.t) { Some(y) => y, None => return None };
+    let wide = if let Node::Load(8, _) = a.ns[x.t] { true } else { false };
+    if !wide && n >= 8 { return None; }
+    let mut hit: Option<(Fact, u8)> = None;
+    let mut j: usize = 0;
+    while j < fs.len() && hit.is_none()
+        invariant
+            *a == a0, a.wf(), j <= fs@.len(), facts_in(a.ns@, fs@), a.has(x.t), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, x.t) == x.v,
+            hit matches Some((f, _)) ==> a.has(f.t) && forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, f.t) == f.v,
+        decreases fs.len() - j,
+    {
+        let f = fs[j];
+        proof { assert(a.has(fs@[j as int].t)); }
+        if wide { if let Some((k, u)) = load_of(a, f.t) { if u == p && k < 8 { hit = Some((*x, k)); } } }
+        else if let Node::Load(8, u) = a.ns[f.t] { if u == p { hit = Some((f, n)); } }
+        j += 1;
+    }
+    let (f, k) = match hit { Some(y) => y, None => return None };
+    if k != 1 && k != 2 && k != 4 { return None; }
+    let t = low(a, k, f.t);
+    let v = if k == 1 { f.v % 0x100 } else if k == 2 { f.v % 0x1_0000 } else { f.v % 0x1_0000_0000 };
+    Some(Fact { t, v })
+}
+
+/// A permission, or that bytes live, at the address as the other facts have it: that an array has 32 elements is known before MIR reads the last, and the machine reads at a fixed distance.
+fn there(a: &mut Arena, fs: &Vec<Fact>, x: &Fact) -> (r: Option<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), old(a).has(x.t), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(old(a).ns@, q, x.t) == x.v,
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(y) ==> final(a).has(y.t) && forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(final(a).ns@, q, y.t) == y.v,
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[x.t as int], x.t as int)); }
+    let (u, n, w) = match a.ns[x.t] { Node::Can(w, u, n) => (u, n, Some(w)), Node::Live(u, n) => (u, n, None), _ => return None };
+    let p = settle(a, fs, u);
+    let ghost a1 = *a;
+    if p == u { return None; }
+    let t = intern(a, match w { Some(w) => Node::Can(w, p, n), None => Node::Live(p, n) });
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(a.ns@, q, t) == x.v by {
+            assert(val(a1.ns@, q, p) == val(a0.ns@, q, u));
+            lemma_ext_val(a1, *a, q, p);
+            lemma_ext_val(a0, a1, q, n);
+            lemma_ext_val(a1, *a, q, n);
+        }
+    }
+    Some(Fact { t, v: x.v })
+}
+
+/// What else the `i`th fact tells.
+fn more_of(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<Fact>)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), i < fs@.len(),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, fs@), r matches Some(y) ==> final(a).has(y.t) && forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, fs@) ==> val(final(a).ns@, q, y.t) == y.v,
+{
+    let ghost a0 = *a;
+    let x = fs[i];
+    proof { assert(a.has(fs@[i as int].t)); }
+    let y = part_fact(a, &x);
+    let ghost a1 = *a;
+    proof { lemma_facts_ext(a0, a1, fs@); }
+    if y.is_some() {
+        proof { assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, fs@) implies val(a1.ns@, q, x.t) == x.v by { assert(val(a1.ns@, q, fs@[i as int].t) == fs@[i as int].v); } }
+        return y;
+    }
+    proof {
+        assert(a1.has(x.t)) by { assert(fs@[i as int].t < a1.ns@.len()); }
+        assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, fs@) implies val(a1.ns@, q, x.t) == x.v by { assert(val(a1.ns@, q, fs@[i as int].t) == fs@[i as int].v); }
+    }
+    let c = match a.ns[x.t] { Node::Can(..) | Node::Live(..) => true, _ => false };
+    let y = if c { there(a, fs, &x) } else { low_fact(a, fs, &x) };
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        lemma_facts_ext(a1, *a, fs@);
+        if let Some(y) = y { assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, y.t) == y.v by { assert(facts_ok(a1.ns@, q, fs@)); } }
+    }
+    y
+}
+
 /// The facts, and those from the `k`th on once more of the parts that they are about: the machine reads a word and shifts where MIR reads a byte, or the other way round, and what one has found must
 /// be known of the other's term.
 pub fn parted(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
@@ -496,10 +743,8 @@ pub fn parted(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
         invariant n <= r@.len(), a.wf(), ext(a0, *a), facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) ==> facts_ok(a.ns@, q, r@), facts_in(a0.ns@, f0),
         decreases (if i < n { n - i } else { 0 }),
     {
-        let x = r[i];
         let ghost (a1, r1) = (*a, r@);
-        proof { assert(a.has(r@[i as int].t)); }
-        let y = part_fact(a, &x);
+        let y = more_of(a, &r, i);
         proof {
             lemma_ext_trans(a0, a1, *a);
             assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r1) by {
@@ -516,7 +761,6 @@ pub fn parted(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
             proof {
                 assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r@) by {
                     assert(facts_ok(a.ns@, q, r1));
-                    assert(val(a.ns@, q, r1[i as int].t) == r1[i as int].v);
                     assert forall|j: int| 0 <= j < r@.len() implies val(a.ns@, q, (#[trigger] r@[j]).t) == r@[j].v by { if j < r1.len() { assert(r@[j] == r1[j]); } }
                 }
             }

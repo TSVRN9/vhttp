@@ -238,7 +238,7 @@ pub fn op_x(op: Op, a: u64, b: u64) -> (r: u64)
 
 /// What a rule turns `op(x, y)` into: an id, a constant, an operation on ids, one with a constant on the right, the sum
 /// of an operation and a constant, `0 - x`, the negation of a comparison, a load, `op` applied twice, `x / c * k`, `x - y * c` or `x * c + k`.
-pub enum Rw { Is(usize), C(u64), B(Op, usize, usize), Bc(Op, usize, u64), Sum(Op, usize, usize, u64), Not(Op, usize, usize), Nc(Op, usize, u64), Ld(u8, usize), Tri(Op, usize, usize, usize), Dm(usize, u64, u64), Ms(usize, usize, u64), Ng(usize), Ma(usize, u64, u64) }
+pub enum Rw { Is(usize), C(u64), B(Op, usize, usize), Bc(Op, usize, u64), Sum(Op, usize, usize, u64), Not(Op, usize, usize), Nc(Op, usize, u64), Ld(u8, usize), Tri(Op, usize, usize, usize), Dm(usize, u64, u64), Ms(usize, usize, u64), Ng(usize), Ma(usize, u64, u64), Km(u64, usize, u64), Cy(usize, usize) }
 
 pub open spec fn rw_val(ns: Seq<Node>, q: Rho, w: Rw) -> u64 {
     match w {
@@ -255,6 +255,8 @@ pub open spec fn rw_val(ns: Seq<Node>, q: Rho, w: Rw) -> u64 {
         Rw::Ms(x, y, c) => op_val(Op::Sub, val(ns, q, x), op_val(Op::Mul, val(ns, q, y), c)),
         Rw::Ma(x, c, k) => op_val(Op::Add, op_val(Op::Mul, val(ns, q, x), c), k),
         Rw::Ng(x) => op_val(Op::Sub, 0, val(ns, q, x)),
+        Rw::Cy(x, y) => op_val(Op::Lt, op_val(Op::Add, val(ns, q, x), val(ns, q, y)), val(ns, q, x)),
+        Rw::Km(k, x, c) => op_val(Op::And, op_val(Op::Sub, k, val(ns, q, x)), c),
     }
 }
 
@@ -262,8 +264,8 @@ pub open spec fn rw_in(a: Arena, w: Rw) -> bool {
     match w {
         Rw::Is(i) => a.has(i),
         Rw::C(_) => true,
-        Rw::B(_, x, y) | Rw::Sum(_, x, y, _) | Rw::Not(_, x, y) | Rw::Ms(x, y, _) => a.has(x) && a.has(y),
-        Rw::Bc(_, x, _) | Rw::Nc(_, x, _) | Rw::Ld(_, x) | Rw::Dm(x, _, _) | Rw::Ma(x, _, _) | Rw::Ng(x) => a.has(x),
+        Rw::B(_, x, y) | Rw::Sum(_, x, y, _) | Rw::Not(_, x, y) | Rw::Ms(x, y, _) | Rw::Cy(x, y) => a.has(x) && a.has(y),
+        Rw::Bc(_, x, _) | Rw::Nc(_, x, _) | Rw::Ld(_, x) | Rw::Dm(x, _, _) | Rw::Ma(x, _, _) | Rw::Ng(x) | Rw::Km(_, x, _) => a.has(x),
         Rw::Tri(_, x, y, z) => a.has(x) && a.has(y) && a.has(z),
     }
 }
@@ -909,6 +911,16 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_mask(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_mask_or(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_mask_sub(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_lt_shr(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_lt_and(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_over(a, op, x, y);
+    if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_zero(a, op, x, y);
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_less(a, op, x, y);
@@ -999,6 +1011,8 @@ pub fn bin(a: &mut Arena, op: Op, x: usize, y: usize, fuel: u8) -> (r: usize)
             proof { lemma_ext(a0, a1); }
             bin(a, Op::Sub, z, x, fuel - 1)
         },
+        Some(Rw::Cy(u, v)) => bin_cy(a, u, v, fuel - 1),
+        Some(Rw::Km(k, x, c)) => bin_km(a, k, x, c, fuel - 1),
         Some(Rw::Ms(u, v, c)) => {
             let t = bin_c(a, Op::Mul, v, c, fuel - 1);
             let ghost a1 = *a;
@@ -1012,6 +1026,35 @@ pub fn bin(a: &mut Arena, op: Op, x: usize, y: usize, fuel: u8) -> (r: usize)
         }
     }
     r
+}
+
+/// The carry of `u + v`.
+fn bin_cy(a: &mut Arena, u: usize, v: usize, fuel: u8) -> (r: usize)
+    requires old(a).wf(), old(a).has(u), old(a).has(v),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == rw_val(old(a).ns@, q, Rw::Cy(u, v)),
+    decreases fuel, 2nat,
+{
+    hide(op_val);
+    let ghost a0 = *a;
+    let t = bin(a, Op::Add, u, v, fuel);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); }
+    bin(a, Op::Lt, t, u, fuel)
+}
+
+/// `(k - x) & c`.
+fn bin_km(a: &mut Arena, k: u64, x: usize, c: u64, fuel: u8) -> (r: usize)
+    requires old(a).wf(), old(a).has(x),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == rw_val(old(a).ns@, q, Rw::Km(k, x, c)),
+    decreases fuel, 2nat,
+{
+    hide(op_val);
+    let ghost a0 = *a;
+    let z = konst(a, k);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); }
+    let t = bin(a, Op::Sub, z, x, fuel);
+    bin_c(a, Op::And, t, c, fuel)
 }
 
 /// `bin` with a constant on the right.
@@ -1402,7 +1445,12 @@ proof fn lemma_whole(a: Arena, x: usize, n: u8, z: usize)
     assert(node_ok(a.ns@[x as int], x as int));
     assert forall|q: Rho| #[trigger] val(a.ns@, q, x) <= 0xff implies val(a.ns@, q, x) == val(a.ns@, q, z) % 0x100 by {
         let v = val(a.ns@, q, z);
-        if a.ns@[x as int] == Node::Low(n, z) { assert(val(a.ns@, q, x) == v as nat % bmod(n)); lemma_byte_of(v, n); } else { lemma_byte_of(v, 8); }
+        if a.ns@[x as int] == Node::Low(n, z) { assert(val(a.ns@, q, x) == v as nat % bmod(n)); lemma_byte_of(v, n); } else {
+            assert(bmod(8) == 0x1_0000_0000_0000_0000);
+            assert(v as nat % bmod(8) == v) by { vstd::arithmetic::div_mod::lemma_small_mod(v as nat, bmod(8)); }
+            assert(v == val(a.ns@, q, x));
+            lemma_byte_of(v, 8);
+        }
     }
 }
 
