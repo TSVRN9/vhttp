@@ -3,7 +3,7 @@
 use super::ld_run::*;
 use crate::ack::{ack_contains, SpecAck};
 use crate::api::recovery::{ack_delay_us, sp, AckTp};
-use crate::api_spec::conn_api::SpecRecovery;
+use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 use crate::conn::{lemma_rx_rec_steps_unfold, rx_frame, rx_paths_ok, rx_rec_chain, rx_rec_ev_ok, rx_rec_steps, RecSt, RxPaths, RxRecEv, RxRecReq};
 use crate::datagram::{PathId, SpecPlain};
 use crate::frame::SpecFrame;
@@ -50,9 +50,11 @@ pub open spec fn ended(s: Seq<LdStep>, k: PacketKind, now: u64, q: PathId) -> bo
     &&& s[i + 2].act == LdAct::LossTime { k, q }
 }
 
-/// Step `i` of `s` is the RTT sample of the ACK frame `a`: its Largest Acknowledged's, less the delay it reports.
-pub open spec fn sampled(s: Seq<LdStep>, i: int, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
+/// Step `i` of `s` is the RTT sample of the ACK frame `a`: its Largest Acknowledged's, less the delay it reports. That packet
+/// was sent at `of.0`, on path `of.1`, in its epoch `of.2`.
+pub open spec fn sampled(s: Seq<LdStep>, i: int, k: PacketKind, a: SpecAck, now: u64, tp: AckTp, of: (u64, PathId, u32)) -> bool {
     0 <= i < s.len() && (s[i].act matches LdAct::Sample { k: k2, r, ack_delay, mad, now: t } && k2 == k && r.pn == a.largest
+        && (r.time, r.path, r.epoch) == of
         && ack_delay == ack_delay_us(a.delay, tp.exp) && mad == tp.mad && t == now)
 }
 
@@ -75,13 +77,88 @@ pub open spec fn sample_due(s: LdState, k: PacketKind, a: SpecAck) -> bool {
 //# The PTO backoff factor is reset when an acknowledgment is received,
 //# except in the following case.
 /// What the frame `a` obliges: once it acknowledges a packet in flight, the RTT sample if one is due, the PTO backoff's
-/// reset, then the packets §6.1 names declared lost and the loss time set.
+/// reset, then the packets §6.1 names declared lost and the loss time set. Before these its ranges are taken, and nothing else
+/// is done: at most one sample, and one loss pass.
 #[verifier::opaque]
 pub open spec fn ld_ran(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
-    acks_new(o.now_state(), k, a) ==> {
+    &&& acks_new(o.now_state(), k, a) ==> {
         &&& exists|q: u64| #[trigger] ended(n.steps, k, now, q)
-        &&& sample_due(o.now_state(), k, a) ==> sampled(n.steps, n.steps.len() - 4, k, a, now, tp)
+        &&& sample_due(o.now_state(), k, a) ==> forall|x: int| 0 <= x < o.now_state().fl[sp(k)].len() && (#[trigger] o.now_state().fl[sp(k)][x]).pn
+            == a.largest ==> sampled(n.steps, n.steps.len() - 4, k, a, now, tp, sent_as(o.now_state().fl[sp(k)][x]))
     }
+    &&& only_ranges(n.steps, (o.steps.len() + 1) as int, n.steps.len() - tail_len(o.now_state(), k, a))
+}
+
+/// When, on which path and in which of its epochs `r` was sent.
+pub open spec fn sent_as(r: SpecRecord) -> (u64, PathId, u32) {
+    (r.time, r.path, r.epoch)
+}
+
+/// How many steps follow the ranges of the frame `a`: the sample if one is due, the backoff's reset, the loss pass, the loss time.
+pub open spec fn tail_len(s: LdState, k: PacketKind, a: SpecAck) -> int {
+    if !acks_new(s, k, a) { 0 } else if sample_due(s, k, a) { 4 } else { 3 }
+}
+
+/// Steps `[i, j)` of `s` each take a range of an ACK frame.
+pub open spec fn only_ranges(s: Seq<LdStep>, i: int, j: int) -> bool {
+    &&& 0 <= i <= j <= s.len()
+    &&& forall|x: int| i <= x < j ==> (#[trigger] s[x]).act is Acked
+}
+
+/// The history went on from `o` to `n` by ranges alone, if by any.
+#[verifier::opaque]
+pub open spec fn ranges_on(o: LdRun, n: LdRun) -> bool {
+    n.grew(o) && only_ranges(n.steps, o.steps.len() as int, n.steps.len() as int)
+}
+
+pub proof fn lemma_ranges_one(o: LdRun, n: LdRun, act: LdAct)
+    requires
+        did_one(o, n, act),
+        act is Acked,
+    ensures
+        ranges_on(o, n),
+{
+    reveal(ranges_on);
+    lemma_heard_one_grew(o, n, act);
+}
+
+pub proof fn lemma_ranges_cat(a: LdRun, b: LdRun, c: LdRun)
+    requires
+        ranges_on(a, b),
+        ranges_on(b, c),
+    ensures
+        ranges_on(a, c),
+{
+    reveal(ranges_on);
+    reveal(LdRun::grew);
+    lemma_grew_trans(a, b, c);
+    assert forall|x: int| a.steps.len() <= x < c.steps.len() implies (#[trigger] c.steps[x]).act is Acked by {
+        if x < b.steps.len() {
+            assert(c.steps.subrange(0, b.steps.len() as int)[x] == b.steps[x]);
+        }
+    }
+}
+
+/// A frame's steps: `o` to `m` its Largest Acknowledged, `m` to `r` its ranges, `r` to `n` what follows them, `d` steps.
+pub proof fn lemma_only_ranges(o: LdRun, m: LdRun, r: LdRun, n: LdRun, act: LdAct, d: int)
+    requires
+        did_one(o, m, act),
+        ranges_on(m, r),
+        n.grew(r),
+        n.steps.len() == r.steps.len() + d,
+    ensures
+        only_ranges(n.steps, (o.steps.len() + 1) as int, n.steps.len() - d),
+{
+    reveal(ranges_on);
+    reveal(LdRun::grew);
+    assert forall|x: int| o.steps.len() + 1 <= x < n.steps.len() - d implies (#[trigger] n.steps[x]).act is Acked by {
+        assert(n.steps.subrange(0, r.steps.len() as int)[x] == r.steps[x]);
+    }
+}
+
+/// Space `k`'s keys are not discarded; the 1-RTT keys never are while the connection is open.
+pub open spec fn space_kept(o: LdRun, k: PacketKind) -> bool {
+    k is OneRtt || o.now_state().v.space_gen[sp(k)] == 0
 }
 
 /// `ld_ack` and `ld_ran` at the call's time `now`, or at the latest send's if the clock went back.
@@ -91,13 +168,13 @@ pub open spec fn ld_acked(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u6
 }
 
 /// The end of a frame's steps, from its last calls: `s` had the sample or not, then `m` the reset, then the pass.
-pub proof fn lemma_ended(s: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: PathId, tp: AckTp)
+pub proof fn lemma_ended(s: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: PathId, tp: AckTp, of: (u64, PathId, u32))
     requires
         did_one(s, m, LdAct::Newly { k, now }),
         passed(m, n, k, now, q),
     ensures
         ended(n.steps, k, now, q),
-        sampled(s.steps, s.steps.len() - 1, k, a, now, tp) ==> sampled(n.steps, n.steps.len() - 4, k, a, now, tp),
+        sampled(s.steps, s.steps.len() - 1, k, a, now, tp, of) ==> sampled(n.steps, n.steps.len() - 4, k, a, now, tp, of),
 {
     let i = m.steps.len() as int;
     assert(n.steps.take(i)[i - 1] == m.steps[i - 1]);

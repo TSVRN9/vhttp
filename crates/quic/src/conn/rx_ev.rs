@@ -446,6 +446,20 @@ impl Connection {
         Connection::lemma_got_same(a, b, cx.packets[i].kind, seq![cx.packets[i].frames[j]]);
     }
 
+    /// A live space's keys were never discarded.
+    pub(super) proof fn lemma_space_kept(&self, k: PacketKind)
+        requires
+            self.wf(),
+            self.live(k),
+        ensures
+            crate::api_spec::ld_heard::space_kept(self.ld_run(), k),
+    {
+        reveal(parts::wf_pn);
+        assert(self.wf_pn());
+        self.rs.lemma_wf();
+        self.rs.lemma_ld_state();
+    }
+
     /// RFC 9002 A.7 on frame `j` of packet `i`.
     pub(super) proof fn lemma_frame_ack(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, aa: SpecAck)
         requires
@@ -454,6 +468,7 @@ impl Connection {
             cx.packets[i].frames[j] == SpecFrame::Ack(aa),
             crate::conn::rx_rec::rec_ack_step(a.rs_view()->0, b.rs_view()->0, cx.packets[i].kind, aa, cx.now, cx.tp),
             crate::api_spec::ld_heard::ld_acked(a.ld_run(), b.ld_run(), cx.packets[i].kind, aa, cx.now, cx.tp),
+            crate::api_spec::ld_heard::space_kept(a.ld_run(), cx.packets[i].kind),
             Connection::rx_owes_base(a, b, cx.path),
             Connection::rx_no_validated(a, b),
             crate::api_spec::path_heard::tr_same(a.paths, b.paths),

@@ -1,0 +1,353 @@
+//! What one ACK frame makes of loss recovery's state (RFC 9002 A.7), said as a function of the state before it: which packets
+//! in flight it leaves, and each estimate and timer. `ld_heard` says which steps the frame may cause; this is what they come to,
+//! for the layers above that read a history by its frames.
+use super::ld_heard::*;
+use super::ld_run::*;
+use crate::ack::{ack_contains, ack_range, SpecAck};
+use crate::api::recovery::*;
+use crate::api_spec::conn_api::{SpecPathRtt, SpecRecord, SpecRecovery};
+use crate::datagram::PathId;
+use crate::payload::PacketKind;
+use vstd::map::*;
+use vstd::prelude::*;
+
+verus! {
+
+/// `s` holds the packet `r`, whether marked as following an acknowledged one or not.
+pub open spec fn has(s: Seq<SpecRecord>, r: SpecRecord) -> bool {
+    exists|y: int| 0 <= y < s.len() && same_pkt(#[trigger] s[y], r)
+}
+
+pub open spec fn same_pkt(p: SpecRecord, r: SpecRecord) -> bool {
+    p == (SpecRecord { acked_before: p.acked_before, ..r })
+}
+
+/// The Largest Acknowledged once a frame naming `x` came.
+pub open spec fn top(l: Option<u64>, x: u64) -> u64 {
+    match l { Some(m) => if m > x { m } else { x }, None => x }
+}
+
+/// The estimates after the frame: its sample taken, if one is due, by the packet `r` it is of.
+pub open spec fn rtt_told(s: LdState, m: Map<PathId, SpecPathRtt>, k: PacketKind, a: SpecAck, t: u64, tp: AckTp) -> bool {
+    if acks_new(s, k, a) && sample_due(s, k, a) {
+        forall|x: int| 0 <= x < s.fl[sp(k)].len() && (#[trigger] s.fl[sp(k)][x]).pn == a.largest ==> {
+            let r = s.fl[sp(k)][x];
+            m == s.v.rtt.insert(r.path, rtt_update(s.v.rtt[r.path], sub0(t, r.time), rtt_ack_delay(k, ack_delay_us(a.delay, tp.exp), tp.mad), t))
+        }
+    } else {
+        m == s.v.rtt
+    }
+}
+
+/// The packet in flight `r` leaves: the frame acknowledges it, or by path `q`'s estimate it is lost (RFC 9002 §6.1).
+pub open spec fn leaves(s: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, q: PathId, r: SpecRecord) -> bool {
+    ack_contains(a, r.pn) || acks_new(s, k, a) && rfc_lost(r, top(s.la[sp(k)], a.largest), t, loss_delay_spec(n.v.rtt[q]))
+}
+
+/// The ACK frame `a` of space `k` taken at `t`, with path `q` active, led from the state `s` to `n`.
+#[verifier::opaque]
+pub open spec fn told(s: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId) -> bool {
+    let (i, w) = (sp(k), acks_new(s, k, a));
+    &&& n.la == s.la.update(i, Some(top(s.la[i], a.largest)))
+    &&& n.next == s.next && n.clock == s.clock
+    &&& rtt_told(s, n.v.rtt, k, a, t, tp)
+    &&& forall|j: int| 0 <= j < 3 && j != i ==> #[trigger] n.fl[j] == s.fl[j]
+    &&& forall|x: int| 0 <= x < s.fl[i].len() ==> has(n.fl[i], #[trigger] s.fl[i][x]) == !leaves(s, n, k, a, t, q, s.fl[i][x])
+    &&& forall|y: int| 0 <= y < n.fl[i].len() ==> has(s.fl[i], #[trigger] n.fl[i][y])
+    &&& w ==> n.v.rtt.contains_key(q)
+    &&& n.v == (SpecRecovery {
+        backlog: n.v.backlog,
+        rtt: n.v.rtt,
+        acked_at: n.v.acked_at,
+        pto_count: if w { 0 } else { s.v.pto_count },
+        loss_time: if w { s.v.loss_time.update(i, rfc_loss_at(n.fl[i], n.la[i], loss_delay_spec(n.v.rtt[q]))) } else { s.v.loss_time },
+        ..s.v
+    })
+}
+
+/// From `s`, whose Largest Acknowledged is raised, ranges of `a` alone led to `m`.
+spec fn ranged(s: LdState, m: LdState, k: PacketKind, a: SpecAck) -> bool {
+    let i = sp(k);
+    &&& m.la == s.la && m.next == s.next && m.clock == s.clock && m.fl.len() == s.fl.len()
+    &&& forall|j: int| 0 <= j < 3 && j != i ==> #[trigger] m.fl[j] == s.fl[j]
+    &&& forall|x: int| 0 <= x < s.fl[i].len() ==> has(m.fl[i], #[trigger] s.fl[i][x]) || ack_contains(a, s.fl[i][x].pn)
+    &&& forall|y: int| 0 <= y < m.fl[i].len() ==> has(s.fl[i], #[trigger] m.fl[i][y])
+    &&& m.v == (SpecRecovery { backlog: m.v.backlog, ..s.v })
+}
+
+proof fn lemma_has(s: Seq<SpecRecord>, y: int, r: SpecRecord)
+    requires
+        0 <= y < s.len(),
+        same_pkt(s[y], r),
+    ensures
+        has(s, r),
+{
+}
+
+proof fn lemma_has_trans(s: Seq<SpecRecord>, m: Seq<SpecRecord>, r: SpecRecord)
+    requires
+        has(m, r),
+        forall|y: int| 0 <= y < m.len() ==> has(s, #[trigger] m[y]),
+    ensures
+        has(s, r),
+{
+    let y = choose|y: int| 0 <= y < m.len() && same_pkt(#[trigger] m[y], r);
+    let z = choose|z: int| 0 <= z < s.len() && same_pkt(#[trigger] s[z], m[y]);
+    lemma_has(s, z, r);
+}
+
+proof fn lemma_range_one(s: LdState, m: LdState, n: LdState, k: PacketKind, a: SpecAck, act: LdAct)
+    requires
+        s.fl.len() == 3,
+        ranged(s, m, k, a),
+        ld_step(m, act, n),
+        act matches LdAct::Acked { k: k2, lo, hi, i, j } && k2 == k && forall|p: u64| lo <= p <= hi ==> #[trigger] ack_contains(a, p),
+    ensures
+        ranged(s, n, k, a),
+{
+    let (lo, hi, i, j) = match act { LdAct::Acked { lo, hi, i, j, .. } => (lo, hi, i, j), _ => arbitrary() };
+    let e = m.fl[sp(k)];
+    let f = n.fl[sp(k)];
+    let tail = e.subrange(j, e.len() as int);
+    assert(f == e.subrange(0, i) + first_after_acked(tail));
+    assert forall|y: int| 0 <= y < f.len() implies has(e, #[trigger] f[y]) by {
+        lemma_has(e, if y < i { y } else { y + j - i }, f[y]);
+    }
+    assert forall|y: int| 0 <= y < f.len() implies has(s.fl[sp(k)], #[trigger] f[y]) by {
+        lemma_has_trans(s.fl[sp(k)], e, f[y]);
+    }
+    assert forall|x: int| 0 <= x < s.fl[sp(k)].len() implies has(f, #[trigger] s.fl[sp(k)][x]) || ack_contains(a, s.fl[sp(k)][x].pn) by {
+        let r = s.fl[sp(k)][x];
+        if has(e, r) {
+            let y = choose|y: int| 0 <= y < e.len() && same_pkt(#[trigger] e[y], r);
+            if y < i {
+                lemma_has(f, y, r);
+            } else if y >= j {
+                assert(tail[y - j] == e[y]);
+                lemma_has(f, y - j + i, r);
+            } else {
+                assert(lo <= e[y].pn <= hi);
+            }
+        }
+    }
+}
+
+proof fn lemma_ranges(r: LdRun, i0: int, i: int, k: PacketKind, a: SpecAck, now: u64, q: PathId, mad: u64)
+    requires
+        ld_ok(r),
+        r.at(i0).fl.len() == 3,
+        0 <= i0 <= i <= r.steps.len(),
+        forall|x: int| i0 <= x < i ==> (#[trigger] r.steps[x]).act is Acked && caused(LdCause::Ack { k, a, now, q, mad }, r.steps[x].act),
+    ensures
+        ranged(r.at(i0), r.at(i), k, a),
+    decreases i,
+{
+    hide(ranged);
+    hide(ld_step);
+    hide(caused);
+    let s = r.at(i0);
+    if i == i0 {
+        reveal(ranged);
+        assert forall|x: int| 0 <= x < s.fl[sp(k)].len() implies has(s.fl[sp(k)], #[trigger] s.fl[sp(k)][x]) by {
+            lemma_has(s.fl[sp(k)], x, s.fl[sp(k)][x]);
+        }
+    } else {
+        lemma_ranges(r, i0, i - 1, k, a, now, q, mad);
+        let act = r.steps[i - 1].act;
+        assert(act is Acked && caused(LdCause::Ack { k, a, now, q, mad }, act));
+        assert(act matches LdAct::Acked { k: k2, lo, hi, i, j } && k2 == k && forall|p: u64| lo <= p <= hi ==> #[trigger] ack_contains(a, p)) by {
+            reveal(caused);
+        }
+        lemma_step_at(r, i - 1);
+        lemma_range_one(s, r.at(i - 1), r.at(i), k, a, r.steps[i - 1].act);
+    }
+}
+
+pub proof fn lemma_step_at(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+    ensures
+        ld_step(r.at(i), r.steps[i].act, r.at(i + 1)),
+{
+    reveal(ld_ok);
+    assert(r.steps[i].to == r.at(i + 1));
+}
+
+/// The history's states each have three spaces.
+pub proof fn lemma_three(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+    ensures
+        r.at(i).fl.len() == 3 && r.at(i).la.len() == 3 && r.at(i).next.len() == 3 && r.at(i).mark.len() == 3,
+    decreases i,
+{
+    if i > 0 {
+        lemma_three(r, i - 1);
+        reveal(ld_ok);
+        assert(ld_step(r.at(i - 1), r.steps[i - 1].act, r.steps[i - 1].to));
+    }
+}
+
+/// A frame that acknowledges nothing in flight only names its Largest Acknowledged.
+proof fn lemma_told_still(s: LdState, b: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId)
+    requires
+        s.fl.len() == 3 && s.la.len() == 3,
+        named_step(s, b, k, a.largest),
+        ranged(b, n, k, a),
+        !acks_new(s, k, a),
+    ensures
+        told(s, n, k, a, t, tp, q),
+{
+    reveal(told);
+    assert(n.v.loss_time == s.v.loss_time);
+}
+
+/// After the ranges (`m`): the sample if one is due (`c`), the backoff's reset (`d`), the loss pass (`e`) and the loss time (`n`).
+proof fn lemma_told_moved(s: LdState, b: LdState, m: LdState, c: LdState, d: LdState, e: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId, cnt: int)
+    requires
+        s.fl.len() == 3 && s.la.len() == 3,
+        named_step(s, b, k, a.largest),
+        ranged(b, m, k, a),
+        acks_new(s, k, a),
+        rtt_told(s, c.v.rtt, k, a, t, tp),
+        c == (LdState { v: SpecRecovery { rtt: c.v.rtt, ..m.v }, ..m }),
+        ld_step(c, LdAct::Newly { k, now: t }, d),
+        ld_step(d, LdAct::Lost { k, now: t, q, n: cnt }, e),
+        ld_step(e, LdAct::LossTime { k, q }, n),
+        forall|y: int| 0 <= y < n.fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.fl[sp(k)][y]).pn),
+    ensures
+        told(s, n, k, a, t, tp, q),
+{
+    reveal(told);
+    let i = sp(k);
+    let (f, g) = (m.fl[i], n.fl[i]);
+    let la = top(s.la[i], a.largest);
+    let delay = loss_delay_spec(n.v.rtt[q]);
+    assert(m.la[i] == Some(la));
+    assert(g == f.skip(cnt));
+    assert forall|y: int| 0 <= y < g.len() implies has(s.fl[i], #[trigger] g[y]) by {
+        assert(g[y] == f[y + cnt]);
+    }
+    assert forall|x: int| 0 <= x < s.fl[i].len() implies has(g, #[trigger] s.fl[i][x]) == !leaves(s, n, k, a, t, q, s.fl[i][x]) by {
+        let r = s.fl[i][x];
+        if has(g, r) {
+            let y = choose|y: int| 0 <= y < g.len() && same_pkt(#[trigger] g[y], r);
+            assert(g[y] == f[y + cnt]);
+            assert(!rfc_lost(f[y + cnt], la, t, delay));
+        } else if !ack_contains(a, r.pn) {
+            assert(has(f, r));
+            let y = choose|y: int| 0 <= y < f.len() && same_pkt(#[trigger] f[y], r);
+            if y >= cnt {
+                assert(g[y - cnt] == f[y]);
+                lemma_has(g, y - cnt, r);
+            }
+            assert(rfc_lost(f[y], la, t, delay));
+        }
+    }
+    assert(n.v.loss_time == s.v.loss_time.update(i, rfc_loss_at(n.fl[i], n.la[i], delay)));
+}
+
+/// An ACK frame's steps come to `told`, by the time threshold of some path.
+#[verifier::spinoff_prover]
+pub proof fn lemma_told(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, tp: AckTp) -> (q: PathId)
+    requires
+        ld_ok(o),
+        ld_ack(o, n, k, a, t, tp.mad),
+        ld_ran(o, n, k, a, t, tp),
+    ensures
+        ld_ok(n),
+        n.grew(o),
+        told(o.now_state(), n.now_state(), k, a, t, tp, q),
+{
+    reveal(ld_ack);
+    reveal(ld_ran);
+    reveal(ld_by);
+    let (m, p) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k, a, now: t, q, mad: tp.mad })
+        && did_one(o, m, LdAct::Named { k, largest: a.largest });
+    lemma_heard_one_grew(o, m, LdAct::Named { k, largest: a.largest });
+    lemma_grew_trans(o, m, n);
+    let s = o.now_state();
+    let (l, z) = (o.steps.len() as int, n.steps.len() as int);
+    let cut = z - tail_len(s, k, a);
+    assert(n.at(l) == s && n.at(l + 1) == m.now_state() && n.steps[l].act == LdAct::Named { k, largest: a.largest }) by {
+        reveal(LdRun::grew);
+        assert(n.steps.subrange(0, m.steps.len() as int)[l] == m.steps[l]);
+        if l > 0 {
+            assert(n.steps.subrange(0, l)[l - 1] == o.steps[l - 1]);
+        }
+    }
+    let b = n.at(l + 1);
+    lemma_three(n, l);
+    lemma_three(n, l + 1);
+    assert(named_step(s, b, k, a.largest)) by {
+        reveal(ld_ok);
+        assert(ld_step(n.at(l), n.steps[l].act, n.steps[l].to));
+    }
+    assert forall|x: int| l + 1 <= x < cut implies (#[trigger] n.steps[x]).act is Acked && caused(
+        LdCause::Ack { k, a, now: t, q: p, mad: tp.mad }, n.steps[x].act) by {}
+    lemma_ranges(n, l + 1, cut, k, a, t, p, tp.mad);
+    if acks_new(s, k, a) {
+        let q = choose|q: u64| #[trigger] ended(n.steps, k, t, q);
+        lemma_tail(n, s, b, cut, k, a, t, tp, q);
+        q
+    } else {
+        lemma_told_still(s, b, n.now_state(), k, a, t, tp, p);
+        p
+    }
+}
+
+/// `lemma_told` past the ranges.
+#[verifier::spinoff_prover]
+proof fn lemma_tail(n: LdRun, s: LdState, b: LdState, cut: int, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId)
+    requires
+        ld_ok(n),
+        s.fl.len() == 3 && s.la.len() == 3,
+        named_step(s, b, k, a.largest),
+        ranged(b, n.at(cut), k, a),
+        acks_new(s, k, a),
+        0 <= cut == n.steps.len() - tail_len(s, k, a),
+        ended(n.steps, k, t, q),
+        sample_due(s, k, a) ==> forall|x: int| 0 <= x < s.fl[sp(k)].len() && (#[trigger] s.fl[sp(k)][x]).pn == a.largest ==> sampled(
+            n.steps, n.steps.len() - 4, k, a, t, tp, sent_as(s.fl[sp(k)][x])),
+        forall|y: int| 0 <= y < n.now_state().fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.now_state().fl[sp(k)][y]).pn),
+    ensures
+        told(s, n.now_state(), k, a, t, tp, q),
+{
+    let z = n.steps.len() as int;
+    let (m, c, d, e) = (n.at(cut), n.at(z - 3), n.at(z - 2), n.at(z - 1));
+    let cnt = match n.steps[z - 2].act { LdAct::Lost { n, .. } => n, _ => 0 };
+    assert(ld_step(c, n.steps[z - 3].act, d) && ld_step(d, n.steps[z - 2].act, e) && ld_step(e, n.steps[z - 1].act, n.now_state())) by {
+        reveal(ld_ok);
+        assert(n.steps[z - 3].to == d && n.steps[z - 2].to == e);
+        assert(n.steps[z - 1].to == n.now_state());
+    }
+    assert(rtt_told(s, c.v.rtt, k, a, t, tp) && c == (LdState { v: SpecRecovery { rtt: c.v.rtt, ..m.v }, ..m })) by {
+        if sample_due(s, k, a) {
+            assert(ld_step(m, n.steps[z - 4].act, c)) by {
+                reveal(ld_ok);
+                assert(n.steps[z - 4].to == c);
+            }
+            let y = choose|x: int| 0 <= x < s.fl[sp(k)].len() && (#[trigger] s.fl[sp(k)][x]).pn == a.largest
+                && s.fl[sp(k)][x].epoch == s.v.cc[s.fl[sp(k)][x].path].epoch;
+            assert(sampled(n.steps, z - 4, k, a, t, tp, sent_as(s.fl[sp(k)][y])));
+        }
+    }
+    lemma_told_moved(s, b, m, c, d, e, n.now_state(), k, a, t, tp, q, cnt);
+}
+
+/// Its Largest Acknowledged in flight is newly acknowledged by the frame.
+pub proof fn lemma_due_new(s: LdState, k: PacketKind, a: SpecAck)
+    requires
+        sample_due(s, k, a),
+    ensures
+        acks_new(s, k, a),
+{
+    let x = choose|x: int| 0 <= x < s.fl[sp(k)].len() && (#[trigger] s.fl[sp(k)][x]).pn == a.largest
+        && s.fl[sp(k)][x].epoch == s.v.cc[s.fl[sp(k)][x].path].epoch;
+    assert(ack_range(a, -1).0 <= a.largest <= ack_range(a, -1).1);
+    assert(ack_contains(a, s.fl[sp(k)][x].pn));
+}
+
+} // verus!

@@ -3685,6 +3685,7 @@ impl Connection {
                     reveal(Connection::dgram_frame);
                     Connection::lemma_base_struct(*old(self), *self, path);
                     if r is Ok {
+                        old(self).lemma_space_kept(k);
                         Connection::lemma_frame_ack(*old(self), *self, cx, i, j, r is Ok, a@);
                         evs = seq![RxRecEv::Ack(i as nat, j as nat)];
                     } else {

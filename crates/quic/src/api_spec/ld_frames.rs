@@ -1,6 +1,6 @@
 //! What a datagram's processed packets make loss recovery do, frame by frame (RFC 9002 A.7): the recovery's history takes the
 //! ACK frames of exactly those packets, each once and in order; between two frames it takes only what no frame decides.
-use super::ld_heard::{did_one, ld_ack, ld_acked};
+use super::ld_heard::{did_one, ld_ack, ld_acked, space_kept};
 use super::ld_run::*;
 use crate::ack::SpecAck;
 use crate::api::recovery::AckTp;
@@ -32,9 +32,9 @@ pub open spec fn taken_kinds(ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<(Packet
     }
 }
 
-/// What no frame decides: a new path's start, a space given up with its keys, a new burst allowance.
+/// What no frame decides: a new path's start, a space given up with its keys (never 1-RTT's), a new burst allowance.
 pub open spec fn no_frames(act: LdAct) -> bool {
-    act is Path || act is Burst || act is Discard
+    act is Path || act is Burst || (act matches LdAct::Discard { k } && !(k is OneRtt))
 }
 
 /// The history went on from `o` to `n` by such steps alone, if by any.
@@ -47,10 +47,11 @@ pub open spec fn ld_idle(o: LdRun, n: LdRun) -> bool {
 }
 
 /// Frame `x.1`, of a packet of space `x.0`, processed at `now`: an ACK does what RFC 9002 A.7 says, a PATH_RESPONSE may
-/// start a path's controller and RTT estimate again (RFC 9000 §9.4), and no other frame does anything.
+/// start a path's controller and RTT estimate again (RFC 9000 §9.4), and no other frame does anything. The space's keys were
+/// still there: nothing discards them amid a packet's frames.
 pub open spec fn ld_frame(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), now: u64, tp: AckTp) -> bool {
     match x.1 {
-        SpecFrame::Ack(a) => ld_acked(o, n, x.0, a, now, tp),
+        SpecFrame::Ack(a) => ld_acked(o, n, x.0, a, now, tp) && space_kept(o, x.0),
         SpecFrame::PathResponse(_) => n == o || exists|q: u64| #[trigger] did_one(o, n, LdAct::Reset { q }),
         _ => n == o,
     }
@@ -151,6 +152,7 @@ pub proof fn lemma_idle_op(o: SpecConn, n: SpecConn)
 proof fn lemma_idle_drop(o: LdRun, n: LdRun, k: PacketKind, live: bool)
     requires
         ld_drops(o, n, k, live),
+        !(k is OneRtt),
     ensures
         ld_idle(o, n),
 {
