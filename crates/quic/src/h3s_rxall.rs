@@ -52,10 +52,16 @@ pub open spec fn rx_over(evs: Seq<SpecStreamEvent>) -> bool {
     evs.len() > 0 && ends_stream(evs.last())
 }
 
+/// The events `f` carry no byte and no FIN.
+pub open spec fn rx_unread(f: Seq<SpecStreamEvent>) -> bool {
+    data_of(f).len() == 0 && !(rx_over(f) && f.last() is Data)
+}
+
 /// h3 on stream `x`, fed the events `f`.
 /// - A request stream it reads: exactly their bytes. One it handed to the application, or stopped reading: a prefix of
 ///   them. Its FIN is seen only if they end the stream.
 /// - A stream it does not track: nothing was fed, or the stream ended (or it is rejected, after our GOAWAY).
+/// - The last request it accepted: it read something of it.
 /// - A peer uni stream it tracks: exactly their bytes, and they do not end it.
 pub open spec fn rx_h3(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
     &&& x % 4 == 0 ==> {
@@ -63,6 +69,7 @@ pub open spec fn rx_h3(h: SpecH3, f: Seq<SpecStreamEvent>, x: u64) -> bool {
         &&& h.v_req_known(x) && h.v_req_state(x)->0.head ==> h.v_req_hist(x).0.is_prefix_of(data_of(f))
         &&& h.v_req_known(x) && h.v_req_state(x)->0.fin_seen ==> rx_over(f)
         &&& !h.v_req_known(x) && f.len() > 0 ==> rx_over(f) || v_rejected_id(h, x)
+        &&& rx_unread(f) ==> h.v_highest_accepted() != Some(x)
     }
     &&& x % 4 == 2 ==> {
         &&& h.v_uni_known(x) ==> h.v_uni_hist(x).0 == data_of(f) && !rx_over(f)
@@ -88,7 +95,7 @@ pub open spec fn rx_one(c: SpecConn, h: SpecH3, es: Option<Streams>, gone: bool,
         } else {
             rx_upto(h, s, s.rx_spec(x).events.len() - rx_left(c, bt, x), x)
         },
-        None => rx_of(bt, x).len() == 0,
+        None => rx_of(bt, x).len() == 0 && h.v_highest_accepted() != Some(x),
     }
 }
 
@@ -111,6 +118,7 @@ pub open spec fn h3s_rx_all(c: SpecConn, h: SpecH3, es: Option<Streams>, bt: Seq
 pub proof fn lemma_rx_none(c: SpecConn, h: SpecH3, bt: Seq<SpecStreamEvent>, ex: Option<u64>)
     requires
         bt.len() == 0,
+        h.v_highest_accepted() is None,
     ensures
         h3s_rx_all(c, h, None, bt, ex),
 {
@@ -339,6 +347,7 @@ proof fn lemma_rx_h3_frame(h0: SpecH3, h1: SpecH3, f: Seq<SpecStreamEvent>, ex: 
     requires
         v_frame(h0, h1, ex),
         rx_rejected_kept(h0, h1),
+        h1.v_highest_accepted() == h0.v_highest_accepted() || h1.v_highest_accepted() == ex,
         ex != Some(x),
         rx_h3(h0, f, x),
     ensures
@@ -355,6 +364,7 @@ proof fn lemma_rx_h3_frame(h0: SpecH3, h1: SpecH3, f: Seq<SpecStreamEvent>, ex: 
 proof fn lemma_rx_one_h3(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, gone: bool, b: Seq<SpecStreamEvent>, x: u64)
     requires
         rx_one(c, h0, es, gone, b, x),
+        h1.v_highest_accepted() == Some(x) ==> h0.v_highest_accepted() == Some(x),
         forall|f: Seq<SpecStreamEvent>| rx_h3(h0, f, x) ==> #[trigger] rx_h3(h1, f, x),
     ensures
         rx_one(c, h1, es, gone, b, x),
@@ -393,6 +403,7 @@ pub proof fn lemma_rx_frame(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
         h3s_rx_all(c, h0, es, bt, None),
         v_frame(h0, h1, None),
         rx_rejected_kept(h0, h1),
+        h1.v_highest_accepted() == h0.v_highest_accepted(),
         h0.v_closed() ==> h1.v_closed(),
     ensures
         h3s_rx_all(c, h1, es, bt, None),
@@ -414,6 +425,7 @@ pub proof fn lemma_rx_frame(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
 pub open spec fn rx_send_kept(h0: SpecH3, h1: SpecH3, id: u64) -> bool {
     &&& v_frame(h0, h1, Some(id))
     &&& h1.v_goaways() == h0.v_goaways()
+    &&& h1.v_highest_accepted() == h0.v_highest_accepted()
     &&& h0.v_closed() ==> h1.v_closed()
     &&& h1.v_req_hist(id) == h0.v_req_hist(id)
     &&& h1.v_req_receiving(id) == h0.v_req_receiving(id)
@@ -460,6 +472,7 @@ pub proof fn lemma_rx_next(c: SpecConn, s: Streams, bt: Seq<SpecStreamEvent>, id
         rx_left(c, bt.skip(1), id) + 1 == rx_left(c, bt, id) <= s.rx_spec(id).events.len(),
         rx_fed(c, s, bt.skip(1), id) == rx_fed(c, s, bt, id).push(bt[0]),
         !rx_over(rx_fed(c, s, bt, id)),
+        bt[0] matches SpecStreamEvent::Data { data, fin, .. } ==> data.len() > 0 || fin,
         data_of(rx_fed(c, s, bt.skip(1), id)) == data_of(rx_fed(c, s, bt, id)) + match bt[0] {
             SpecStreamEvent::Data { data, .. } => data,
             _ => Seq::empty(),
@@ -485,6 +498,7 @@ pub proof fn lemma_rx_next(c: SpecConn, s: Streams, bt: Seq<SpecStreamEvent>, id
     assert(rx_fed(c, s, bt.skip(1), id) =~= f.push(bt[0]));
     s.lemma_rx_history();
     assert(recv_events_ok(h, id));
+    assert(recv_event_ok(h[k], id, k == h.len() - 1));
     if rx_over(f) {
         assert(f.last() == h[k - 1]);
         assert(recv_event_ok(h[k - 1], id, k - 1 == h.len() - 1));
@@ -512,6 +526,7 @@ proof fn lemma_rx_feed(c: SpecConn, h0: SpecH3, h1: SpecH3, s: Streams, bt: Seq<
         h3s_rx_all(c, h0, Some(s), bt, None),
         v_frame(h0, h1, Some(id)),
         h1.v_goaways() == h0.v_goaways(),
+        h1.v_highest_accepted() == h0.v_highest_accepted() || h1.v_highest_accepted() == Some(id),
         rx_h3(h0, rx_fed(c, s, bt, id), id) && !h1.v_closed() ==> rx_h3(h1, rx_fed(c, s, bt.skip(1), id), id),
     ensures
         h3s_rx_all(c, h1, Some(s), bt, Some(id)),
@@ -661,6 +676,7 @@ pub proof fn lemma_rx_unread(v: SpecH3Server)
             x,
         ),
         forall|x: u64| !#[trigger] h3s_tracks(v.h3, x),
+        v.h3.v_highest_accepted() is None,
     ensures
         h3s_rx_ok(v),
 {
@@ -672,6 +688,23 @@ pub proof fn lemma_rx_unread(v: SpecH3Server)
             assert(s.rx_spec(x).events.take(0).len() == 0);
         }
     }
+}
+
+/// h3 read something of the last request it accepted.
+pub proof fn lemma_highest_read(v: SpecH3Server, x: u64)
+    requires
+        h3s_rx_ok(v),
+        !v.h3.v_closed(),
+        v.conn.streams.streams is Some,
+        x % 4 == 0,
+        v.h3.v_highest_accepted() == Some(x),
+    ensures
+        h3s_read(v, x) != (0nat, false),
+{
+    reveal(h3s_rx_ok);
+    let s = v.conn.streams.streams->0;
+    assert(h3s_read_on(v, s, x));
+    assert(rx_h3(v.h3, rx_fed(v.conn, s, Seq::empty(), x), x));
 }
 
 /// The first part of a prefix is a prefix.

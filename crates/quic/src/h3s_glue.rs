@@ -1104,6 +1104,7 @@ proof fn lemma_around_tied(c0: SpecConn, c: SpecConn, h: SpecH3, p: Seq<SpecPend
         conn_tx_kept(c0, c),
         crate::conn::conn_peer_inv(c),
         h3s_tracks_none(h),
+        h.v_highest_accepted() is None,
         p.len() == 0,
         forall|x: u64| #[trigger] em(x) == Seq::<u8>::empty(),
         forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),

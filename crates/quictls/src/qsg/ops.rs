@@ -293,6 +293,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v0.h3s.conn.v_phase_spec() is Open ==> !rx_over(old(self).view().kp, v0.failed_lh),
             kp_logged(old(self).view().h3s.conn.v_out_log(), old(self).view().kp),
             keyed(v0),
+            h3_on(v0),
+            v0.h3s.started ==> old(self).view().h3s.started,
             old(self).view().kp == v0.kp || (old(self).view().kp is Some <==> v0.kp is Some) && seals_in(old(self).view().h3s.conn, old(self).view().kp),
             old(b).n() >= 4 * k_h3s(),
         ensures
@@ -326,6 +328,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_pre(v1, self.view());
             lemma_kp_inv_of(self.view());
             lemma_ended_same(self.view(), v1);
+            lemma_kept_elim(v1.h3s.conn, v0.h3s.conn);
+            lemma_h3_on_kept(v0, self.view());
         }
     }
 
@@ -530,6 +534,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp),
             qsg_conn_ok(m),
             kp_pre(m),
+            h3_on(m),
             h3s_step_transmit(m.h3s, old(self).view().h3s, now, dg),
             sealed_as(m, old(self).view(), dg, r, out),
             dg is Some ==> seals_in(old(self).view().h3s.conn, old(self).view().kp),
@@ -573,6 +578,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_conn_ok(old(self).view()),
             kp_pre(old(self).view()),
             kp_ok(v0),
+            h3_on(old(self).view()),
             with_kp(old(self).view(), v0) == old(self).view(),
             old(self).view().keys == v0.keys,
             qs_aead_close(v0, old(self).view(), now),
@@ -628,6 +634,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 k.lemma_wf();
             }
             lemma_conn_ok_kp(m, m0);
+            lemma_h3_on_kept(m0, m);
             self.s.lemma_wf();
             super::seal_all::lemma_seal_polled(v0, m0, m, v1, now, dv, r, out@);
             if r is None {
@@ -668,6 +675,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             super::pump::lemma_held_fed(m0.h3s.conn, v0.h3s.conn);
             lemma_ended_kept(m0, v0);
+            lemma_h3_on_kept(v0, m0);
             assert(with_kp(m0, v0) =~= m0);
         }
         let (r, out) = self.seal(now, inputs, Ghost(v0), Tracked(b));
@@ -755,6 +763,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(kp_pre(v));
             lemma_kp_inv_of(v);
             lemma_ended_same(v, v1);
+            lemma_h3_on_kept(v1, v);
         }
     }
 
@@ -916,6 +925,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_ledger_end(self.s.mem_len(), self.mem_len());
         }
         let e: [u8; 0] = [];
+        proof {
+            self.lemma_on();
+        }
         self.s.close(H3_NO_ERROR, true, &e, now, Tracked(b));
         proof {
             assert(e@ =~= Seq::<u8>::empty());

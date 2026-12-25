@@ -108,6 +108,23 @@ pub proof fn lemma_few_told(v: SpecQuicServer)
     lemma_rx_plain(v.h3s.conn.rx_log);
 }
 
+/// The log of a connection whose HTTP/3 has not started has no complete handshake.
+#[verifier::spinoff_prover]
+pub proof fn lemma_on_told(v: SpecQuicServer)
+    requires
+        super::qs_view::h3_on(v),
+        ran_ok(v.log, v.tls),
+        v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
+    ensures
+        v.h3s.conn.v_phase_spec() is Open && log_done(v.tls.cfg, v.tls.tp, v.log) ==> v.h3s.started,
+{
+    hide(tls_fold);
+    reveal(log_done);
+    reveal(super::qs_view::h3_on);
+    reveal(ran_ok);
+    assert(fold_ok(v.log, v.tls));
+}
+
 proof fn lemma_rx_plain(l: Seq<RxPkt>)
     ensures
         frames_of(rx_of(l)) == plain_frames(l.map_values(|x: RxPkt| x.p)),

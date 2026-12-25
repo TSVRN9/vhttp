@@ -515,6 +515,42 @@ pub open spec fn qsg_inv(v: SpecQuicServer) -> bool {
     &&& qsg_conn_ok(v)
     &&& qsg_keys_ok(v)
     &&& crate::api_spec::qs_kp::qs_kp_inv(v)
+    &&& h3_on(v)
+}
+
+/// Neither reopening nor completing the handshake, and with HTTP/3 as far as it was.
+pub proof fn lemma_h3_on_kept(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        h3_on(o),
+        qsg_done_ok(o.h3s.conn, o.tls),
+        qsg_done_ok(n.h3s.conn, n.tls),
+        n.tls == o.tls,
+        o.h3s.started ==> n.h3s.started,
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
+    ensures
+        h3_on(n),
+{
+    reveal(h3_on);
+    reveal(qsg_done_ok);
+}
+
+/// h3's pump starts it, or refuses the client.
+pub proof fn lemma_h3_on_pumped(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        qsg_done_ok(o.h3s.conn, o.tls),
+        qsg_known_ok(o.h3s.conn, o.tls),
+        qsg_done_ok(n.h3s.conn, n.tls),
+        n.tls == o.tls,
+        quic::h3_server_api::h3s_start_ok(o.h3s, n.h3s),
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
+        o.h3s.started ==> n.h3s.started,
+    ensures
+        h3_on(n),
+{
+    reveal(h3_on);
+    reveal(qsg_done_ok);
+    reveal(qsg_known_ok);
+    lemma_unfold_v_streams_known_spec(o.h3s.conn);
 }
 
 /// No byte is new at Initial or Handshake in a step that takes no CRYPTO frame, nor in any once neither level is live.

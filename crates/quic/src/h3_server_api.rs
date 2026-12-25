@@ -348,6 +348,9 @@ pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
         && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR)) && new.conn.v_phase_spec() is Closing
         && new.conn.v_close_spec() == Some((true, H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty()))
         && crate::api_spec::credit::few_uni(new.conn) && new.conn.v_live(PacketKind::OneRtt)))
+    // Once the handshake is complete it is the one or the other.
+    &&& !new.started && old.conn.v_phase_spec() is Open && h3s_peer_uni(old.conn) is Some && old.conn.v_live(PacketKind::OneRtt)
+        ==> !(new.conn.v_phase_spec() is Open)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1

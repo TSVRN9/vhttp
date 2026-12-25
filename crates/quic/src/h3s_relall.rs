@@ -81,6 +81,8 @@ pub open spec fn h3s_rel_all(
 
 /// No streams yet: nothing owed, nothing read (`accept`).
 proof fn lemma_ra_none(c: SpecConn, h: SpecH3, p: Seq<SpecPending>)
+    requires
+        h.v_highest_accepted() is None,
     ensures
         h3s_rel_all(c, h, None, p, Seq::empty(), None),
 {
@@ -383,6 +385,7 @@ pub proof fn lemma_ra_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
 pub proof fn lemma_ra_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, p: Seq<SpecPending>)
     requires
         h3s_es_inv(c0, h, None),
+        h.v_highest_accepted() is None,
         conn_peer_inv(c1),
         h3s_rx_step(c0, c1),
     ensures

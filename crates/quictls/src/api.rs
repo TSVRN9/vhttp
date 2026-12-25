@@ -180,6 +180,8 @@ pub open spec fn qs_end_step(old: SpecQuicServer, new: SpecQuicServer, now: u64)
     &&& !(new.v_conn_spec().v_phase_spec() is Open)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
+    // HTTP/3 had started if the handshake was complete.
+    &&& old.v_conn_spec().v_phase_spec() is Open && crate::api_spec::qs_credit::log_done(old.tls.cfg, old.tls.tp, old.log) ==> old.h3s.started
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
@@ -1420,6 +1422,9 @@ pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: 
         qs_end_step(r.0, r.1, now),
 {
     let q = sat_qs_inv(c, t);
+    lemma_sat_unfinished(q);
+    assert(h3_on(q)) by { reveal(h3_on) }
+    crate::api_spec::qs_credit::lemma_on_told(q);
     (q, sat_qs_forward(c, c1, t))
 }
 

@@ -206,6 +206,9 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         !closed ==> final(g).conn.view() == old(g).conn.view(),
         (old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(old(g).conn.view()) matches Some(l) && l
             >= MIN_PEER_UNI_STREAMS)) ==> final(g).started,
+        old(g).conn.view().v_phase_spec() is Open && h3s_peer_uni(old(g).conn.view()) is Some && old(g).conn.view().v_live(
+            PacketKind::OneRtt,
+        ) ==> closed || final(g).started,
         exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(g).pend.view(), final(g).pend.view(), path),
         old(b).n() - final(b).n() <= x_start(),
 {
@@ -403,6 +406,8 @@ proof fn lemma_pump_stepped(
             && exists|o: Seq<Output>| #[trigger] h3_step_start(v0.h3, h1, Seq::empty(), o) && h3s_em_step(v0.emitted, outs_view(o), m1),
         !v0.started && v0.conn.v_phase_spec() is Open && (h3s_peer_uni(v0.conn) matches Some(l) && l >= MIN_PEER_UNI_STREAMS)
             ==> v4.started,
+        !v0.started && v0.conn.v_phase_spec() is Open && h3s_peer_uni(v0.conn) is Some && v0.conn.v_live(PacketKind::OneRtt) ==> cl
+            || v4.started,
         !v4.started ==> {
             &&& v4.h3 == v0.h3
             &&& v4.emitted == v0.emitted

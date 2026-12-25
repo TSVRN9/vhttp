@@ -67,7 +67,7 @@ pub open spec fn too_few_uni(q: SpecQuicServer) -> bool {
 
 /// The call that made `q` of `p`, or began it, closed it with the application error `c` for one of HTTP/3's reasons.
 pub open spec fn closed_for(p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64) -> bool {
-    ||| exists|r: spec_fn(u64) -> (nat, bool)| #[trigger] h3_ended(read_before(p), got_frames(q.log, 0), r, c)
+    ||| q.h3s.started && exists|r: spec_fn(u64) -> (nat, bool)| #[trigger] h3_ended(read_before(p), got_frames(q.log, 0), r, c)
     ||| c == H3_GENERAL_PROTOCOL_ERROR && too_few_uni(q)
 }
 
@@ -98,6 +98,7 @@ proof fn lemma_pump_closed(p: Option<SpecQuicServer>, o: SpecH3Server, m: SpecH3
         n.conn.v_phase_spec() is Closing ==> m.conn.v_phase_spec() is Open || m.conn.v_phase_spec() is Closing,
         streams_took_log(m.conn, q.log),
         q.h3s.conn == n.conn,
+        q.h3s.started == n.started,
         few_told(q),
         !m.h3.v_closed(),
         // `o`: the connection before the call, or as it was made

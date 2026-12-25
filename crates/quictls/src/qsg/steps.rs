@@ -53,12 +53,14 @@ pub proof fn lemma_timeout_kept(o: SpecH3Server, n: SpecH3Server, now: u64, rand
     ensures
         kept(o, n),
         n.conn.v_out_log() == o.conn.v_out_log(),
+        o.started ==> n.started,
 {
     reveal(h3s_step_on_timeout);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(o.conn, m.conn, now, rand) && h3s_conn_only(o, m)
         && h3s_step_pump(m, n, a0, a1);
     lemma_tp_kept_of(m.conn, o.conn);
     lemma_pump_kept(m, n, a0, a1);
+    crate::told::lemma_told_pump(m, n, a0, a1);
 }
 
 pub proof fn lemma_respond_kept(
@@ -76,6 +78,7 @@ pub proof fn lemma_respond_kept(
     ensures
         kept(o, n),
         n.conn.v_out_log() == o.conn.v_out_log(),
+        o.started ==> n.started,
 {
     reveal(h3s_step_send_response);
     lemma_keeps_later_live_drained(n.conn, o.conn);
@@ -97,6 +100,7 @@ pub proof fn lemma_body_kept(
     ensures
         kept(o, n),
         n.conn.v_out_log() == o.conn.v_out_log(),
+        o.started ==> n.started,
 {
     reveal(h3s_step_send_body);
     lemma_tp_kept_of(n.conn, o.conn);
