@@ -200,7 +200,7 @@ pub proof fn lemma_gone_act(r: Run)
     lemma_idle_over(r);
     lemma_when(r, 16);
     lemma_event(r);
-    assert forall|i: int, b: int| 0 <= i < a.len() && #[trigger] takes(a[i], b) implies b < 15 by {
+    assert forall|i: int, b: int| 0 <= i < a.len() && #[trigger] takes(a[i], b) implies b < 15 + z(r) by {
         lemma_each(i);
     }
     assert(a.last() == act(r, 15));

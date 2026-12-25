@@ -3,11 +3,13 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::{lemma_a_plain_header, plain_header};
+use crate::critic::alert::lemma_a_plain_header;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::bytes::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::calm::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::folds::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::opens::*;
 #[cfg(verus_keep_ghost)]
@@ -53,10 +55,19 @@ pub open spec fn padding_for(r: Run) -> nat {
     (1200 - 38 - 5 - plain_len(o_hello(r).frames[1]) - out_packet_len(o_flight(r))) as nat
 }
 
+/// The connection's first datagram: Appendix A.2's, or after a Retry the client's second, which opens as said (`led`).
+pub open spec fn began(r: Run) -> bool {
+    if r.asked is Some {
+        r.d1.len() == 1200 && led(r)
+    } else {
+        r.p == a_plain(r.ch) && r.d1 == a_datagram(r.ch)
+    }
+}
+
 /// Every datagram is the protection of its packets.
 #[verifier::opaque]
 pub open spec fn wired_up(r: Run) -> bool {
-    &&& r.p == a_plain(r.ch) && r.d1 == a_datagram(r.ch)
+    &&& began(r)
     &&& r.w1 == rfc_protect_g(o_hello(r), rfc_initial_keys(r.p.dcid).tx, false) + rfc_protect_g(o_flight(r), r.hk.tx, false)
     &&& r.d2 == rfc_protect_g(c_fin(r), r.hk.rx, false)
     &&& r.w2 == rfc_protect_g(o_done(r), r.ak.tx, false)
@@ -214,12 +225,13 @@ proof fn lemma_all_plain(r: Run)
 proof fn lemma_first(r: Run)
     requires
         r.ch.len() == 241,
-        r.p == a_plain(r.ch) && r.d1 == a_datagram(r.ch),
+        began(r),
     ensures
         r.d1.len() == 1200,
         crate::critic::hello::opens_to(r.d1, r.p.dcid, r.p, 1200),
-        plain_header(r.d1, r.p),
+        led(r),
 {
+    reveal(led);
     lemma_a_facts(r.ch);
     lemma_a_size(r.ch);
     lemma_a_opens_to(r.ch);
@@ -325,7 +337,7 @@ proof fn lemma_first_bytes(r: Run)
         sized(r),
         wired_up(r),
     ensures
-        r.p == a_plain(r.ch) && r.d1 == a_datagram(r.ch),
+        began(r),
         sends_good(r),
 {
     reveal(wired_up);
@@ -336,7 +348,7 @@ proof fn lemma_bytes_are(r: Run)
     requires
         r.d1.len() == 1200,
         crate::critic::hello::opens_to(r.d1, r.p.dcid, r.p, 1200),
-        plain_header(r.d1, r.p),
+        led(r),
         holds(r.d2, r.hk, false, plain(c_fin(r))),
         holds(r.d3, late_keys(r), r.upd, plain(c_get(r))),
         holds(r.d4, late_keys(r), r.upd, plain(c_close(r))),
@@ -398,6 +410,32 @@ pub proof fn lemma_good_get_updated(r: Run)
 {
     lemma_good_get_wire(r);
     lemma_gens(r, 17);
+}
+
+/// W1: a connection after a Retry (RFC 9000 §8.1.2), from the client's first Initial to its close: the account takes that history too, with
+/// the transport parameters that name both IDs (§7.3). That a datagram opens as the client's second Initial does is a premise
+/// (`retried::comes_back`): quic's `rfc_protect` writes no token.
+pub proof fn lemma_good_get_retried(r: Run)
+    requires
+        good_run(r),
+        sized(r),
+        wired_up(r),
+        r.idle ==> crate::critic::get::idle::late(r),
+        r.asked is Some,
+    ensures
+        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
+        hist(r)[4] is Sent && retry_made(hist(r), r.cfg, 4),
+        token_in(hist(r), r.cfg, born(life(r))) is Valid,
+{
+    let x = r.asked->0;
+    lemma_first_bytes(r);
+    lemma_first(r);
+    lemma_good_get_wire(r);
+    lemma_event(r);
+    assert(life(r).acts[0] == act(r, 0));
+    reveal(led);
+    crate::critic::retried::lemma_token_back(hist(r), r.cfg, 7, x.t, r.from, x.d);
+    crate::critic::retry_run::lemma_retry_is_made(hist(r), r.cfg, x.t, x.pool, r.from, x.d);
 }
 
 } // verus!

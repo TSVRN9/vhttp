@@ -5,7 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::debt::owing;
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::{b_tp, lemma_one_chunk};
+use crate::critic::alert::lemma_one_chunk;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::calm::*;
 #[cfg(verus_keep_ghost)]
@@ -1084,7 +1084,7 @@ pub proof fn lemma_asleep(r: Run)
         calm_run(r),
         !r.short,
     ensures
-        sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 15), Some(nap(r))),
+        sleeps_ok(hist(r).take(13 + z(r)), r.cfg, life(r), upto(r, 15), Some(nap(r))),
 {
     lemma_cut(r);
     lemma_nap_in_time(cut(r));
@@ -1098,7 +1098,7 @@ pub proof fn lemma_asleep_until(r: Run, u: u64)
         !r.short,
         in_time(cut(r), u),
     ensures
-        sleeps_ok(hist(r).take(13), r.cfg, life(r), upto(r, 15), Some(u)),
+        sleeps_ok(hist(r).take(13 + z(r)), r.cfg, life(r), upto(r, 15), Some(u)),
 {
     let q = cut(r);
     lemma_cut(r);
@@ -1116,12 +1116,15 @@ proof fn lemma_cut(r: Run)
         !r.short,
     ensures
         calm_run(cut(r)),
-        hist(cut(r)) == hist(r).take(13),
+        hist(cut(r)) == hist(r).take(13 + z(r)),
         life(cut(r)) == life(r),
         upto(cut(r), 15) == upto(r, 15),
 {
     let q = cut(r);
-    assert(hist(q) =~= hist(r).take(13));
+    assert(tp_of(q) == tp_of(r)) by {
+        reveal(tp_of);
+    }
+    assert(hist(q) =~= hist(r).take(13 + z(r)));
     assert(upto(q, 17) =~= upto(r, 17));
     assert(upto(q, 15) =~= upto(r, 15));
     lemma_cut_tls(r);
@@ -1135,7 +1138,8 @@ proof fn lemma_cut_tls(r: Run)
         ours_wf(cut(r)) == ours_wf(r),
 {
     let q = cut(r);
-    assert(b_tp(q.cfg, q.pool1, q.p.dcid) == b_tp(r.cfg, r.pool1, r.p.dcid));
+    assert(our_tp(q) == our_tp(r));
+    reveal(tp_of);
     reveal(tls_good);
     reveal(ours_wf);
 }

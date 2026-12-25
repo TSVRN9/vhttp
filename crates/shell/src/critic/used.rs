@@ -56,12 +56,13 @@ pub open spec fn astray(r: Run) -> SpecPlain {
 proof fn lemma_named_last(r: Run)
     requires
         good_run(r) && bytes_good(r) && !r.idle,
+        r.asked is None,
     ensures
         addressed(hist(r), r.cfg, life(r), 15, plain(c_close(r))),
         dcid_of(ev_data(hist(r)[15])) == Some(our_cid(r)),
 {
     lemma_turns(r);
-    lemma_until_one(r, 13, 15);
+    lemma_until_one(r, 13 + z(r), 15);
     lemma_named(r, 15);
     lemma_not_gone(r, 15);
     lemma_heading(r, 16);
@@ -73,6 +74,7 @@ proof fn lemma_named_last(r: Run)
 proof fn lemma_not_passed(r: Run)
     requires
         good_run(r) && bytes_good(r) && !r.idle,
+        r.asked is None,
     ensures
         !passed_over(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, plain(c_close(r))),
 {
@@ -116,6 +118,7 @@ proof fn lemma_filter_none<A>(s: Seq<A>, f: spec_fn(A) -> bool)
 proof fn lemma_unforgotten(r: Run)
     requires
         good_run(r) && bytes_good(r) && !r.idle,
+        r.asked is None,
     ensures
         !forgotten(upto(r, 16), PacketKind::OneRtt, 1),
         !full_record(hist(r), upto(r, 16), PacketKind::OneRtt, 1),
@@ -145,6 +148,7 @@ proof fn lemma_unforgotten(r: Run)
 proof fn lemma_close_opens(r: Run)
     requires
         good_run(r) && bytes_good(r) && !r.idle,
+        r.asked is None,
     ensures
         unprotected(hist(r), r.cfg, life(r), upto(r, 16), ev_data(hist(r)[15]), 0, PacketKind::OneRtt, late_gen(r), largest_opened(
             upto(r, 16),
@@ -181,6 +185,7 @@ proof fn lemma_close_tried(r: Run)
 proof fn lemma_close_missed(r: Run)
     requires
         good_run(r) && bytes_good(r) && !r.idle,
+        r.asked is None,
     ensures
         missed(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15, 0, late_gen(r), plain(c_close(r))),
 {
@@ -201,6 +206,7 @@ proof fn lemma_close_missed(r: Run)
 pub proof fn lemma_addressed_dropped_rejects(r: Run)
     requires
         good_run(r) && bytes_good(r) && !r.idle,
+        r.asked is None,
     ensures
         !addressed(hist(r), r.cfg, life(r), 15, astray(r)),
         !all_opened(hist(r), r.cfg, life(r), upto(r, 16), upto(r, 16), 15),
@@ -230,6 +236,7 @@ pub open spec fn retired_life(r: Run) -> Life {
 proof fn lemma_retired_frames(r: Run)
     requires
         good_run(r),
+        r.asked is None,
     ensures
         frames_out(hist(r), retired_acts(r)) == sent(r, 8),
         times_in(frames_in(hist(r), retired_acts(r)), SpecFrame::RetireConnectionId(1)) > 0,
@@ -255,6 +262,7 @@ proof fn lemma_retired_frames(r: Run)
 proof fn lemma_retired_until(r: Run)
     requires
         good_run(r),
+        r.asked is None,
     ensures
         until_tick(retired_life(r), 13) == Some(retired_acts(r)),
         born(retired_life(r)) == 3,
@@ -277,6 +285,7 @@ proof fn lemma_retired_until(r: Run)
 proof fn lemma_spare_once(r: Run)
     requires
         good_run(r),
+        r.asked is None,
     ensures
         forall|n: u64| #[trigger] our_id(hist(r), retired_acts(r), n, spare_cid(r)) ==> n == 1,
         given_in_use(hist(r), retired_acts(r), our_cid(r)),
@@ -303,6 +312,7 @@ proof fn lemma_spare_once(r: Run)
 proof fn lemma_kept_named(r: Run)
     requires
         good_run(r) && bytes_good(r) && !r.idle,
+        r.asked is None,
     ensures
         addressed(hist(r), r.cfg, retired_life(r), 15, plain(c_close(r))),
 {
@@ -318,6 +328,7 @@ proof fn lemma_kept_named(r: Run)
 pub proof fn lemma_kept_id_forgotten_rejects(r: Run)
     requires
         good_run(r) && bytes_good(r) && !r.idle,
+        r.asked is None,
     ensures
         !addressed(hist(r), r.cfg, retired_life(r), 15, astray(r)),
         addressed(hist(r), r.cfg, retired_life(r), 15, plain(c_close(r))),
@@ -834,6 +845,7 @@ pub open spec fn late_life(r: Run) -> Life {
 proof fn lemma_late_opens(r: Run)
     requires
         good_run(r) && bytes_good(r),
+        r.asked is None,
     ensures
         opens_conn(late_run(r), r.cfg, Seq::empty(), 15),
         dcid_of(ev_data(late_run(r)[15])) == Some(r.p.dcid),
@@ -849,10 +861,12 @@ proof fn lemma_late_opens(r: Run)
 proof fn lemma_late_token(r: Run)
     requires
         good_run(r) && bytes_good(r),
+        r.asked is None,
     ensures
         !(token_in(late_run(r), r.cfg, 15) is Stale),
 {
     reveal(bytes_good);
+    reveal(led);
     let h = late_run(r);
     assert(ev_data(h[15]) == r.d1 && ev_peer(h[15]) == r.from && ev_now(h[15]) == r.t4);
     if quic::api_spec::p10a::initial_of(r.d1) is Some {
@@ -889,6 +903,18 @@ proof fn lemma_opens_any(d: Seq<u8>, c: Seq<u8>, p: SpecPlain, n: nat, ks: Seq<O
     reveal(crate::critic::hello::opens_to);
 }
 
+/// One draw stands between the clock read and the datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_one_draw(h: Seq<Ev>, ls: Seq<Life>, at: int, t: int)
+    requires
+        t == at - 2,
+        !unlucky(h, ls, at - 1),
+    ensures
+        forall|q: int| t < q < at ==> !#[trigger] unlucky(h, ls, q),
+{
+    hide(unlucky);
+}
+
 /// With no connection there, nor another reason, the client's first datagram may not be left.
 #[verifier::spinoff_prover]
 proof fn lemma_nobody_answers(h: Seq<Ev>, cfg: SpecConfig, at: int)
@@ -911,7 +937,9 @@ proof fn lemma_nobody_answers(h: Seq<Ev>, cfg: SpecConfig, at: int)
 proof fn lemma_late_turn(r: Run)
     requires
         !r.short,
+        r.asked is None,
     ensures
+        late_run(r).len() == 16,
         tick_of(late_run(r), 15) == 13,
         !stopped(late_run(r), 15),
 {
@@ -930,6 +958,8 @@ proof fn lemma_late_turn(r: Run)
 
 #[verifier::spinoff_prover]
 proof fn lemma_late_acts(r: Run)
+    requires
+        r.asked is None,
     ensures
         born(late_life(r)) == 3,
         !gone_by(late_life(r), 15),
@@ -949,24 +979,39 @@ proof fn lemma_known_alone(h: Seq<Ev>, l: Life, at: int)
     lemma_late_first_initial_unowed(h, seq![l], at, 0);
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_late_remembered(r: Run)
+    requires
+        good_run(r) && bytes_good(r),
+        r.asked is None,
+    ensures
+        remembered(late_run(r), seq![late_life(r)], 15),
+{
+    hide(upto);
+    hide(event);
+    lemma_late_opens(r);
+    lemma_late_acts(r);
+    lemma_known_alone(late_run(r), late_life(r), 15);
+}
+
 /// MM-119: a late copy of a client's first Initial is owed nothing while the server knows whose it is. The same datagram with no such
 /// connection there is a client's first, and a server that does nothing with it is refused.
 #[verifier::spinoff_prover]
 pub proof fn lemma_first_initial_forgotten_rejects(r: Run)
     requires
         good_run(r) && bytes_good(r),
+        r.asked is None,
         !unlucky(late_run(r), Seq::empty(), 14),
     ensures
         remembered(late_run(r), seq![late_life(r)], 15),
         !received_ok(late_run(r), r.cfg, Seq::empty(), 15),
 {
-    let h = late_run(r);
+    lemma_late_remembered(r);
     lemma_late_opens(r);
-    lemma_late_acts(r);
-    lemma_known_alone(h, late_life(r), 15);
     lemma_late_turn(r);
     lemma_late_token(r);
-    lemma_nobody_answers(h, r.cfg, 15);
+    lemma_one_draw(late_run(r), Seq::empty(), 15, 13);
+    lemma_nobody_answers(late_run(r), r.cfg, 15);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

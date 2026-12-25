@@ -37,6 +37,42 @@ pub open spec fn tls_at(r: Run, n: nat) -> (SpecServerHs, Seq<SpecTlsEvent>, Opt
     }
 }
 
+/// What the two turns that hand TLS a message drew.
+proof fn lemma_draws(r: Run)
+    ensures
+        hist(r)[2 + z(r)] == (Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool1) }),
+        hist(r)[6 + z(r)] == (Ev::Rand { bytes: crate::critic::hello::two_pools(r.pool2) }),
+        hist(r).len() > 6 + z(r) && z(r) >= 0,
+{
+    lemma_event(r);
+}
+
+proof fn lemma_tls_rests(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>)
+    requires
+        b.len() > 0 && !(b.last() is Tls),
+    ensures
+        tls(h, cfg, l, b) == tls(h, cfg, l, b.drop_last()),
+{
+}
+
+/// TLS takes one message with the turn's draw `pool`.
+proof fn lemma_tls_takes(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, pool: Seq<u8>, s: SpecServerHs, ev: Seq<SpecTlsEvent>, s2: SpecServerHs,
+    e: Seq<SpecTlsEvent>)
+    requires
+        b.len() > 0 && b.last() is Tls,
+        tls(h, cfg, l, b.drop_last()) == (s, ev, None::<u64>),
+        h[b.last()->Tls_rand] == (Ev::Rand { bytes: crate::critic::hello::two_pools(pool) }),
+        pool.len() == crate::io::RAND_POOL,
+        tls::server::spec_on_crypto(cfg.chains, l.tp, s, b.last()->Tls_level, b.last()->Tls_data, crate::io::rand_of(pool).tls) == (s2, Ok::<
+            Seq<SpecTlsEvent>,
+            u64,
+        >(e)),
+    ensures
+        tls(h, cfg, l, b) == (s2, ev + e, None::<u64>),
+{
+    crate::critic::hello::lemma_two_pools(pool);
+}
+
 pub proof fn lemma_tls(r: Run, n: nat)
     requires
         within(r, n),
@@ -45,16 +81,25 @@ pub proof fn lemma_tls(r: Run, n: nat)
         tls(hist(r), r.cfg, life(r), upto(r, n)) == tls_at(r, n),
     decreases n,
 {
-    if n > 0 {
+    if n == 0 {
+        assert(upto(r, 0) =~= Seq::empty());
+    } else {
         let m = (n - 1) as nat;
         lemma_upto(r, m);
         lemma_tls(r, m);
-        lemma_event(r);
-        lemma_each(m as int);
-        reveal(tls_good);
-        crate::critic::hello::lemma_two_pools(r.pool1);
-        crate::critic::hello::lemma_two_pools(r.pool2);
-        assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
+        if m == 1 || m == 5 {
+            lemma_draws(r);
+            reveal(tls_good);
+            assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
+            if m == 1 {
+                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
+            } else {
+                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool2, r.s1, r.e1, r.s2, r.e2);
+            }
+        } else {
+            lemma_each(m as int);
+            lemma_tls_rests(hist(r), r.cfg, life(r), upto(r, n));
+        }
     }
 }
 
@@ -205,7 +250,7 @@ pub proof fn lemma_validated(r: Run, n: nat)
     lemma_since(upto(r, n), r.from);
     if n >= 5 {
         assert(upto(r, n)[4] == act(r, 4));
-        assert(hist(r)[7] == event(r, 7));
+        assert(hist(r)[7 + z(r)] == event(r, 7 + z(r)));
     }
 }
 

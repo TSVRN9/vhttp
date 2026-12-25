@@ -194,53 +194,54 @@ proof fn lemma_gave_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain)
 
 /// What the packet has to be, to be taken.
 #[verifier::spinoff_prover]
-proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, d2: Seq<u8>)
+proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecPlain)
     requires
-        two_turns(h),
-        ev_data(h[7]) == d2 && d2.len() >= 1200,
-        l == retried_life(p) && p.kind is Initial,
+        0 <= at < h.len() && h[at] is Recv,
+        ev_data(h[at]).len() >= 1200,
+        a.len() == 0,
+        p.kind is Initial && p.dcid == l.odcid,
     ensures
-        taken_ok(h, cfg, l, l.acts.take(0), 7, 0, 0, 0, p),
+        taken_ok(h, cfg, l, a, at, 0, 0, 0, p),
 {
-    let a = l.acts.take(0);
     assert(a.take(0) =~= a);
-    assert(nth_off(d2, 0) == 0);
+    assert(nth_off(ev_data(h[at]), 0) == 0);
+    assert(ours(h, l, a, l.odcid));
     lemma_first_fresh(h, cfg, l, a, p);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_at_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+proof fn lemma_at_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         a.len() == 0,
+        0 <= at < h.len() && h[at] is Recv,
     ensures
         settled(h, cfg, l, a),
-        this_turns(h, a, 7),
+        this_turns(h, a, at),
 {
 }
 
-/// The second Initial may begin the connection.
+/// A client's Initial may begin a connection, wherever in the history it comes.
 #[verifier::spinoff_prover]
-proof fn lemma_begins(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, d2: Seq<u8>)
+pub proof fn lemma_birth_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecPlain, d: Seq<u8>, n: nat)
     requires
-        two_turns(h),
-        !stopped(h, 7),
-        ev_data(h[7]) == d2 && d2.len() >= 1200,
-        l == retried_life(p) && p.kind is Initial && p.dcid.len() == 8,
-        opens_to(d2, p.dcid, p, d2.len()),
+        0 <= at < h.len() && h[at] is Recv,
+        !stopped(h, at),
+        ev_data(h[at]) == d && d.len() >= 1200,
+        a.len() == 0,
+        p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8,
+        opens_to(d, l.odcid, p, n),
     ensures
-        act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
+        act_fine(h, cfg, l, a, Act::Opened { at, off: 0, gen: 0, seen: 0, p }),
 {
-    let a = l.acts.take(0);
-    lemma_untold(l, p);
     lemma_first_keys(h, cfg, l, a);
-    lemma_first_opens(h, cfg, l, a, d2, p, d2.len());
+    lemma_first_opens(h, cfg, l, a, d, p, n);
     assert(a.take(0) =~= a);
     lemma_first_fresh(h, cfg, l, a, p);
-    lemma_taken(h, cfg, l, p, d2);
-    lemma_opens_names(d2, l.odcid, p, d2.len());
-    lemma_at_rest(h, cfg, l, a);
-    lemma_opened_fine(h, cfg, l, a, 7, 0, 0, 0, p, d2.len());
-    lemma_opened_act(h, cfg, l, a, 7, 0, 0, 0, p);
+    lemma_taken(h, cfg, l, a, at, p);
+    lemma_opens_names(d, l.odcid, p, n);
+    lemma_at_rest(h, cfg, l, a, at);
+    lemma_opened_fine(h, cfg, l, a, at, 0, 0, 0, p, n);
+    lemma_opened_act(h, cfg, l, a, at, 0, 0, 0, p);
 }
 
 #[verifier::spinoff_prover]
@@ -283,7 +284,7 @@ proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, c: Se
 
 /// A datagram that a Retry answers was taken up, when no connection of its turn or before is there.
 #[verifier::spinoff_prover]
-proof fn lemma_received_by_retry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+pub proof fn lemma_received_by_retry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         0 <= at && at + 1 < h.len() && h[at + 1] is Sent,
         retry_ok(h, cfg, ls, at + 1),
@@ -296,7 +297,7 @@ proof fn lemma_received_by_retry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at:
 }
 
 /// What the header of the first Initial says.
-proof fn lemma_first_header(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+pub proof fn lemma_first_header(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         initial_of(ev_data(h[3])) is Some && ev_data(h[3]).len() > 0,
     ensures
@@ -317,7 +318,7 @@ proof fn lemma_not_there(h: Seq<Ev>, ls: Seq<Life>, p: SpecPlain)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_is_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+pub proof fn lemma_is_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         retry_made(h, cfg, at),
         forall|j: int, c: Seq<u8>| 0 <= j < ls.len() ==> !#[trigger] names(h, cfg, ls[j], at - 1, c),
@@ -328,7 +329,7 @@ proof fn lemma_is_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 
 /// Its cause, said of any Retry that is lawful and names no one.
 #[verifier::spinoff_prover]
-proof fn lemma_cause(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+pub proof fn lemma_cause(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         retry_made(h, cfg, at),
         forall|j: int, c: Seq<u8>| 0 <= j < ls.len() ==> !#[trigger] names(h, cfg, ls[j], at - 1, c),
@@ -342,7 +343,7 @@ proof fn lemma_cause(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_first_cause(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+pub proof fn lemma_first_cause(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         retry_once(h, ls, at),
         forall|j: int, c: Seq<u8>| 0 <= j < ls.len() ==> !#[trigger] names(h, cfg, ls[j], at - 1, c),
@@ -425,7 +426,7 @@ proof fn lemma_datagrams(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     lemma_which(h);
 }
 
-proof fn lemma_life_is_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+pub proof fn lemma_life_is_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
     ensures
@@ -434,7 +435,7 @@ proof fn lemma_life_is_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+pub proof fn lemma_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         ls.len() == 1 && ls[0] == l,
@@ -498,16 +499,16 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
 }
 
 /// The token of the second Initial.
-proof fn lemma_token_back(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>)
+pub proof fn lemma_token_back(h: Seq<Ev>, cfg: SpecConfig, at: int, read: u64, from: Addr, d: Seq<u8>)
     requires
         initial_of(d) is Some,
-        initial_of(ev_data(h[7])) matches Some((_, _, tok)) && tok == retry_token(cfg.retry_key, ends_at(read), from.b@, first_id(d)),
-        ev_peer(h[7]) == from && ev_now(h[7]) < ends_at(read),
+        initial_of(ev_data(h[at])) matches Some((_, _, tok)) && tok == retry_token(cfg.retry_key, ends_at(read), from.b@, first_id(d)),
+        ev_peer(h[at]) == from && ev_now(h[at]) < ends_at(read),
     ensures
-        token_in(h, cfg, 7) == Token::Valid(first_id(d)),
+        token_in(h, cfg, at) == Token::Valid(first_id(d)),
 {
     lemma_ids_short(d);
-    lemma_token_good(cfg.retry_key, ends_at(read), from.b@, first_id(d), ev_now(h[7]));
+    lemma_token_good(cfg.retry_key, ends_at(read), from.b@, first_id(d), ev_now(h[at]));
 }
 
 /// The master's account accepts a server that asked a client to prove its address, and begins the connection when the client comes back.
@@ -539,11 +540,12 @@ pub proof fn lemma_good_retried(cfg: SpecConfig, read: u64, pool: Seq<u8>, from:
     assert(!stopped(h, 7)) by {
         lemma_which(h);
     }
-    lemma_begins(h, cfg, l, p, d2);
+    lemma_untold(l, p);
+    lemma_birth_act(h, cfg, l, l.acts.take(0), 7, p, d2, d2.len());
     lemma_life_good(h, cfg, l, p);
     lemma_second_received(h, cfg, l, ls, p, d2);
     lemma_all(h, cfg, l, ls, p);
-    lemma_token_back(h, cfg, read, from, d);
+    lemma_token_back(h, cfg, 7, read, from, d);
 }
 
 #[verifier::spinoff_prover]

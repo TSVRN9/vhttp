@@ -4,7 +4,7 @@ use vstd::imap::IMap;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::{b_params, b_tp};
+use crate::critic::alert::b_params;
 #[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[allow(unused_imports)]
@@ -82,6 +82,29 @@ pub struct Run {
     /// The client updates its keys before its request (RFC 9001 §6.1), which HANDSHAKE_DONE allows: the request, the response and
     /// the close are of generation 1.
     pub upd: bool,
+    /// The turn before the connection, in which the server asks the client to prove its address.
+    pub asked: Option<Asked>,
+}
+
+/// The turn that ends with a Retry (RFC 9000 §8.1.2): its time and pool, the client's first Initial, and whether the socket took the Retry.
+pub struct Asked {
+    pub t: u64,
+    pub pool: Seq<u8>,
+    pub d: Seq<u8>,
+    pub ok: bool,
+}
+
+/// The transport parameters we send: after a Retry they name the ID the client chose first, and the Retry's (RFC 9000 §7.3).
+pub open spec fn our_tp(r: Run) -> SpecTp {
+    match r.asked {
+        Some(x) => crate::critic::retried::retried_params(r.cfg, crate::critic::retried::first_id(x.d), r.p.dcid, our_cid(r)),
+        None => b_params(r.cfg, r.pool1, r.p.dcid),
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn tp_of(r: Run) -> Seq<u8> {
+    quic::tp::spec_server_tp_bytes(our_tp(r))
 }
 
 /// The key generation of the 1-RTT packets from the request on, and its keys.
@@ -211,8 +234,30 @@ pub open spec fn stray() -> Seq<u8> {
     seq![0x40u8]
 }
 
-/// Event `i` of the history.
-pub open spec fn event(r: Run, i: int) -> Ev {
+/// Where the connection's own events begin, after the turn of the Retry if there was one.
+pub open spec fn z(r: Run) -> int {
+    if r.asked is Some {
+        4
+    } else {
+        0
+    }
+}
+
+/// Event `i` of the turn in which the server asks.
+pub open spec fn asked_event(r: Run, x: Asked, i: int) -> Ev {
+    if i == 1 {
+        Ev::Clock { read: x.t, now: x.t, slept: None }
+    } else if i == 2 {
+        Ev::Rand { bytes: crate::critic::hello::two_pools(x.pool) }
+    } else if i == 3 {
+        Ev::Recv { now: x.t, from: r.from, bytes: x.d }
+    } else {
+        Ev::Sent { now: x.t, to: r.from, bytes: crate::critic::retry_run::retry_for(r.cfg, x.t, x.pool, r.from, x.d), ok: x.ok }
+    }
+}
+
+/// Event `i` of the connection's own history.
+pub open spec fn own_event(r: Run, i: int) -> Ev {
     if i == 0 {
         Ev::Start { cfg: r.cfg }
     } else if i == 1 {
@@ -248,8 +293,19 @@ pub open spec fn event(r: Run, i: int) -> Ev {
     }
 }
 
+/// Event `i` of the history.
+pub open spec fn event(r: Run, i: int) -> Ev {
+    if i == 0 {
+        own_event(r, 0)
+    } else if i <= z(r) {
+        asked_event(r, r.asked->0, i)
+    } else {
+        own_event(r, i - z(r))
+    }
+}
+
 pub open spec fn hist(r: Run) -> Seq<Ev> {
-    Seq::new(if r.short { 13 } else { 16 }, |i: int| event(r, i))
+    Seq::new(if r.short { 13 + z(r) as nat } else { 16 + z(r) as nat }, |i: int| event(r, i))
 }
 
 /// The run cut before its last turn.
@@ -283,23 +339,23 @@ pub open spec fn just(p: SpecOutPacket) -> Seq<SpecOutPacket> {
 /// Act `i` of the connection.
 pub open spec fn act(r: Run, i: int) -> Act {
     if i == 0 {
-        Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p: r.p }
+        Act::Opened { at: 3 + z(r), off: 0, gen: 0, seen: 0, p: r.p }
     } else if i == 1 {
-        Act::Tls { level: Level::Initial, data: r.ch, rand: 2 }
+        Act::Tls { level: Level::Initial, data: r.ch, rand: 2 + z(r) }
     } else if i == 2 {
-        Act::Sent { at: 4, ps: two(o_hello(r), o_flight(r)), gens: Seq::empty().push(0).push(0) }
+        Act::Sent { at: 4 + z(r), ps: two(o_hello(r), o_flight(r)), gens: Seq::empty().push(0).push(0) }
     } else if i == 3 {
-        Act::Tick { at: 5 }
+        Act::Tick { at: 5 + z(r) }
     } else if i == 4 {
-        Act::Opened { at: 7, off: 0, gen: 0, seen: 4, p: plain(c_fin(r)) }
+        Act::Opened { at: 7 + z(r), off: 0, gen: 0, seen: 4, p: plain(c_fin(r)) }
     } else if i == 5 {
-        Act::Tls { level: Level::Handshake, data: r.fin, rand: 6 }
+        Act::Tls { level: Level::Handshake, data: r.fin, rand: 6 + z(r) }
     } else if i == 6 {
-        Act::Sent { at: 8, ps: just(o_done(r)), gens: Seq::empty().push(0) }
+        Act::Sent { at: 8 + z(r), ps: just(o_done(r)), gens: Seq::empty().push(0) }
     } else if i == 7 {
-        Act::Tick { at: 9 }
+        Act::Tick { at: 9 + z(r) }
     } else if i == 8 {
-        Act::Opened { at: 11, off: 0, gen: late_gen(r), seen: 8, p: plain(c_get(r)) }
+        Act::Opened { at: 11 + z(r), off: 0, gen: late_gen(r), seen: 8, p: plain(c_get(r)) }
     } else if i == 9 {
         Act::Read { id: 0, n: r.req.len(), fin: true }
     } else if i == 10 {
@@ -309,15 +365,15 @@ pub open spec fn act(r: Run, i: int) -> Act {
     } else if i == 12 {
         Act::Acked { k: PacketKind::OneRtt, pn: 0 }
     } else if i == 13 {
-        Act::Sent { at: 12, ps: just(o_resp(r)), gens: Seq::empty().push(late_gen(r)) }
+        Act::Sent { at: 12 + z(r), ps: just(o_resp(r)), gens: Seq::empty().push(late_gen(r)) }
     } else if i == 14 {
         Act::Counted { k: PacketKind::OneRtt, pn: 0, grow: false }
     } else if i == 15 {
-        Act::Tick { at: 13 }
+        Act::Tick { at: 13 + z(r) }
     } else if r.idle {
-        Act::Gone { at: 15 }
+        Act::Gone { at: 15 + z(r) }
     } else {
-        Act::Opened { at: 15, off: 0, gen: late_gen(r), seen: 16, p: plain(c_close(r)) }
+        Act::Opened { at: 15 + z(r), off: 0, gen: late_gen(r), seen: 16, p: plain(c_close(r)) }
     }
 }
 
@@ -329,9 +385,9 @@ pub open spec fn upto(r: Run, n: nat) -> Seq<Act> {
 pub open spec fn life(r: Run) -> Life {
     Life {
         odcid: r.p.dcid,
-        tp: b_tp(r.cfg, r.pool1, r.p.dcid),
+        tp: tp_of(r),
         out: Map::empty().insert(0, r.resp).insert(3, ctrl_preamble()),
-        ids: IMap::empty().insert(0, (2, crate::io::RAND_POOL as int)).insert(1, (2, crate::io::RAND_POOL + 24)),
+        ids: IMap::empty().insert(0, (2 + z(r), crate::io::RAND_POOL as int)).insert(1, (2 + z(r), crate::io::RAND_POOL + 24)),
         chals: IMap::empty(),
         acts: upto(r, 17),
     }
@@ -397,7 +453,7 @@ pub open spec fn next_from(ev: Seq<SpecTlsEvent>) -> Option<SpecKeyPair> {
 /// have room for the run.
 #[verifier::opaque]
 pub open spec fn tls_good(r: Run) -> bool {
-    let tp = b_tp(r.cfg, r.pool1, r.p.dcid);
+    let tp = tp_of(r);
     &&& r.pool1.len() == crate::io::RAND_POOL && r.pool2.len() == crate::io::RAND_POOL
     &&& tls::server::spec_on_crypto(r.cfg.chains, tp, tls_new(), Level::Initial, r.ch, crate::io::rand_of(r.pool1).tls) == (r.s1, Ok::<
         Seq<SpecTlsEvent>,
@@ -427,7 +483,7 @@ pub open spec fn events_good(r: Run) -> bool {
 /// Our transport parameters can be written.
 #[verifier::opaque]
 pub open spec fn ours_wf(r: Run) -> bool {
-    quic::tp::server_tp_wf(b_params(r.cfg, r.pool1, r.p.dcid))
+    quic::tp::server_tp_wf(our_tp(r))
 }
 
 /// The numbers that must have room: the client's limits for us, and ours for the client.

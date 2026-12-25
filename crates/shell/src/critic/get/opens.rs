@@ -34,12 +34,24 @@ use tls::flight::Level;
 
 verus! {
 
+/// How the connection's first datagram came: with no token, or in time with the token of the Retry, to the Retry's ID.
+#[verifier::opaque]
+pub open spec fn led(r: Run) -> bool {
+    match r.asked {
+        Some(x) => {
+            &&& x.pool.len() == crate::io::RAND_POOL && crate::critic::retry_run::first_initial(x.d, x.pool)
+            &&& crate::critic::retried::comes_back(r.cfg, x.t, x.pool, r.from, x.d, r.t1, r.d1, r.p)
+        },
+        None => crate::critic::alert::plain_header(r.d1, r.p),
+    }
+}
+
 /// The client's datagrams.
 #[verifier::opaque]
 pub open spec fn bytes_good(r: Run) -> bool {
     &&& r.d1.len() == 1200
     &&& opens_to(r.d1, r.p.dcid, r.p, 1200)
-    &&& crate::critic::alert::plain_header(r.d1, r.p)
+    &&& led(r)
     &&& holds(r.d2, r.hk, false, plain(c_fin(r)))
     &&& holds(r.d3, late_keys(r), r.upd, plain(c_get(r)))
     &&& holds(r.d4, late_keys(r), r.upd, plain(c_close(r)))
@@ -312,11 +324,12 @@ pub proof fn lemma_turns(r: Run)
     requires
         !r.short,
     ensures
-        tick_of(hist(r), 2) == 1 && tick_of(hist(r), 3) == 1 && tick_of(hist(r), 4) == 1,
-        tick_of(hist(r), 5) == 5 && tick_of(hist(r), 6) == 5 && tick_of(hist(r), 7) == 5 && tick_of(hist(r), 8) == 5,
-        tick_of(hist(r), 9) == 9 && tick_of(hist(r), 10) == 9 && tick_of(hist(r), 11) == 9 && tick_of(hist(r), 12) == 9,
-        tick_of(hist(r), 13) == 13 && tick_of(hist(r), 14) == 13 && tick_of(hist(r), 15) == 13,
-        tick_of(hist(r), 0) == 0 && tick_of(hist(r), 1) == 1,
+        r.asked is Some ==> forall|i: int| 1 <= i <= 4 ==> #[trigger] tick_of(hist(r), i) == 1,
+        tick_of(hist(r), 2 + z(r)) == 1 + z(r) && tick_of(hist(r), 3 + z(r)) == 1 + z(r) && tick_of(hist(r), 4 + z(r)) == 1 + z(r),
+        tick_of(hist(r), 5 + z(r)) == 5 + z(r) && tick_of(hist(r), 6 + z(r)) == 5 + z(r) && tick_of(hist(r), 7 + z(r)) == 5 + z(r) && tick_of(hist(r), 8 + z(r)) == 5 + z(r),
+        tick_of(hist(r), 9 + z(r)) == 9 + z(r) && tick_of(hist(r), 10 + z(r)) == 9 + z(r) && tick_of(hist(r), 11 + z(r)) == 9 + z(r) && tick_of(hist(r), 12 + z(r)) == 9 + z(r),
+        tick_of(hist(r), 13 + z(r)) == 13 + z(r) && tick_of(hist(r), 14 + z(r)) == 13 + z(r) && tick_of(hist(r), 15 + z(r)) == 13 + z(r),
+        tick_of(hist(r), 0) == 0 && tick_of(hist(r), 1 + z(r)) == 1 + z(r),
 {
     lemma_event(r);
     reveal_with_fuel(tick_of, 5);
@@ -348,13 +361,13 @@ pub open spec fn gen_for(r: Run, i: nat) -> nat {
     }
 }
 
-pub open spec fn place(i: nat) -> int {
+pub open spec fn place(r: Run, i: nat) -> int {
     if i == 4 {
-        7
+        7 + z(r)
     } else if i == 8 {
-        11
+        11 + z(r)
     } else {
-        15
+        15 + z(r)
     }
 }
 
@@ -379,11 +392,11 @@ proof fn lemma_opening_holds(r: Run, i: nat)
         !r.short,
         bytes_good(r),
     ensures
-        holds(ev_data(hist(r)[place(i)]), key_for(r, i), gen_for(r, i) % 2 == 1, from_client(r, i)),
-        hist(r)[place(i)] is Recv && 0 <= place(i) < hist(r).len(),
+        holds(ev_data(hist(r)[place(r, i)]), key_for(r, i), gen_for(r, i) % 2 == 1, from_client(r, i)),
+        hist(r)[place(r, i)] is Recv && 0 <= place(r, i) < hist(r).len(),
 {
     reveal(bytes_good);
-    assert(hist(r)[place(i)] == event(r, place(i)));
+    assert(hist(r)[place(r, i)] == event(r, place(r, i)));
 }
 
 proof fn lemma_opening_turn(r: Run, i: nat)
@@ -391,7 +404,7 @@ proof fn lemma_opening_turn(r: Run, i: nat)
         opening(i),
         !r.short,
     ensures
-        tick_at(i) == Some(tick_of(hist(r), place(i))),
+        tick_at(r, i) == Some(tick_of(hist(r), place(r, i))),
 {
     lemma_turns(r);
 }
@@ -403,13 +416,13 @@ pub proof fn lemma_opening(r: Run, i: nat)
         good_run(r),
         bytes_good(r),
     ensures
-        act(r, i as int) == (Act::Opened { at: place(i), off: 0, gen: gen_for(r, i), seen: i, p: from_client(r, i) }),
-        holds(ev_data(hist(r)[place(i)]), key_for(r, i), gen_for(r, i) % 2 == 1, from_client(r, i)),
+        act(r, i as int) == (Act::Opened { at: place(r, i), off: 0, gen: gen_for(r, i), seen: i, p: from_client(r, i) }),
+        holds(ev_data(hist(r)[place(r, i)]), key_for(r, i), gen_for(r, i) % 2 == 1, from_client(r, i)),
         keys_of(hist(r), r.cfg, life(r), upto(r, i), from_client(r, i).kind, gen_for(r, i)) == Some(key_for(r, i)),
-        hist(r)[place(i)] is Recv && 0 <= place(i) < hist(r).len(),
+        hist(r)[place(r, i)] is Recv && 0 <= place(r, i) < hist(r).len(),
         from_client(r, i).dcid == our_cid(r),
         !(from_client(r, i).kind is Initial),
-        tick_at(i) == Some(tick_of(hist(r), place(i))),
+        tick_at(r, i) == Some(tick_of(hist(r), place(r, i))),
 {
     hide(keys_of);
     lemma_opening_holds(r, i);
@@ -449,7 +462,7 @@ pub proof fn lemma_issued_first(r: Run)
     lemma_event(r);
     lemma_turns(r);
     assert(cand_off(0) == 0);
-    assert(l.ids.contains_key(0) && l.ids[0] == (2int, crate::io::RAND_POOL as int));
+    assert(l.ids.contains_key(0) && l.ids[0] == (2 + z(r), crate::io::RAND_POOL as int));
     crate::critic::hello::lemma_drawn_two(hist(r), hist(r).len() as int, Use::Id, r.pool1, l.ids[0].0, 0);
 }
 
@@ -511,7 +524,7 @@ pub proof fn lemma_may_take(r: Run, i: nat)
         good_run(r),
         bytes_good(r),
     ensures
-        taken_ok(hist(r), r.cfg, life(r), upto(r, i), place(i), 0, gen_for(r, i), i, from_client(r, i)),
+        taken_ok(hist(r), r.cfg, life(r), upto(r, i), place(r, i), 0, gen_for(r, i), i, from_client(r, i)),
 {
     let a = upto(r, i);
     lemma_opening(r, i);
@@ -519,7 +532,7 @@ pub proof fn lemma_may_take(r: Run, i: nat)
     lemma_take_new(r, i);
     lemma_issued_first(r);
     assert(a.len() == i);
-    lemma_taken_is(hist(r), r.cfg, life(r), a, place(i), gen_for(r, i), key_for(r, i), from_client(r, i));
+    lemma_taken_is(hist(r), r.cfg, life(r), a, place(r, i), gen_for(r, i), key_for(r, i), from_client(r, i));
 }
 
 pub proof fn lemma_open_act(r: Run, i: nat)
@@ -539,13 +552,13 @@ pub proof fn lemma_open_act(r: Run, i: nat)
     lemma_may_take(r, i);
     lemma_largest(r, i);
     assert(a.take(i as int) =~= a);
-    lemma_opens_or_not(hist(r), r.cfg, life(r), a, ev_data(hist(r)[place(i)]), p.kind, gen_for(r, i), largest_opened(a, p.kind), key_for(r, i), gen_for(r, i) % 2 == 1, p);
+    lemma_opens_or_not(hist(r), r.cfg, life(r), a, ev_data(hist(r)[place(r, i)]), p.kind, gen_for(r, i), largest_opened(a, p.kind), key_for(r, i), gen_for(r, i) % 2 == 1, p);
     assert(!(a.last() is Gone)) by {
         assert(a[i - 1] == act(r, i - 1));
     }
-    lemma_opened_fine(hist(r), r.cfg, life(r), a, place(i), 0, gen_for(r, i), i, p, ev_data(hist(r)[place(i)]).len());
+    lemma_opened_fine(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p, ev_data(hist(r)[place(r, i)]).len());
     crate::critic::get::settles::lemma_settled(r, i);
-    lemma_opened_act(hist(r), r.cfg, life(r), a, place(i), 0, gen_for(r, i), i, p);
+    lemma_opened_act(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p);
 }
 
 pub proof fn lemma_first_open(r: Run)
@@ -557,8 +570,17 @@ pub proof fn lemma_first_open(r: Run)
 {
     reveal(bytes_good);
     lemma_event(r);
-    lemma_hello_act(hist(r), r.cfg, life(r), upto(r, 0), r.p, r.t1, r.from, r.d1, 1200);
+    lemma_unstopped(r);
+    crate::critic::retried::lemma_birth_act(hist(r), r.cfg, life(r), upto(r, 0), 3 + z(r), r.p, r.d1, 1200);
     reveal(act_fine);
+}
+
+/// No one asks the server to stop.
+proof fn lemma_unstopped(r: Run)
+    ensures
+        forall|at: int| at <= hist(r).len() ==> !#[trigger] stopped(hist(r), at),
+{
+    lemma_event(r);
 }
 
 /// Its datagram is taken up by the end of the turn, after act `b`.
@@ -570,7 +592,7 @@ pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
         good_run(r),
         bytes_good(r),
     ensures
-        taken_up(hist(r), r.cfg, life(r), upto(r, i), upto(r, b), place(i)),
+        taken_up(hist(r), r.cfg, life(r), upto(r, i), upto(r, b), place(r, i)),
 {
     lemma_opening(r, i);
     lemma_gens(r, i);
@@ -583,8 +605,8 @@ pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
         life(r),
         upto(r, i),
         upto(r, b),
-        place(i),
-        ev_data(hist(r)[place(i)]),
+        place(r, i),
+        ev_data(hist(r)[place(r, i)]),
         key_for(r, i),
         gen_for(r, i),
         from_client(r, i),

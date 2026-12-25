@@ -2,7 +2,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::{act_fine, b_params, b_tp, fits, frames_fine, lemma_no_token, lemma_packet_is};
+use crate::critic::alert::{act_fine, fits, frames_fine, lemma_no_token, lemma_packet_is};
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::bytes::*;
 #[cfg(verus_keep_ghost)]
@@ -193,11 +193,11 @@ pub open spec fn gen_out(r: Run, n: nat) -> nat {
 }
 
 /// The event of what is sent then.
-pub open spec fn out_at(n: nat) -> int {
+pub open spec fn out_at(r: Run, n: nat) -> int {
     if n == 13 {
-        12
+        12 + z(r)
     } else {
-        n as int + 2
+        n as int + 2 + z(r)
     }
 }
 
@@ -249,7 +249,7 @@ proof fn lemma_first_room(r: Run)
         bytes_good(r),
     ensures
         bytes_to(hist(r), upto(r, 2), r.from) == 0,
-        bytes_from(hist(r), r.cfg, life(r), 4, r.from) >= 1200,
+        bytes_from(hist(r), r.cfg, life(r), (4 + z(r)) as nat, r.from) >= 1200,
 {
     reveal(bytes_good);
     lemma_event(r);
@@ -257,7 +257,7 @@ proof fn lemma_first_room(r: Run)
     lemma_upto(r, 0);
     reveal_with_fuel(bytes_to, 3);
     assert(life(r).acts[0] == act(r, 0));
-    assert(born(life(r)) == 3);
+    assert(born(life(r)) == 3 + z(r));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -269,11 +269,11 @@ proof fn lemma_params_say(r: Run)
     requires
         good_run(r),
     ensures
-        rfc_transport_params(life(r).tp, false) == Ok::<SpecTp, u64>(b_params(r.cfg, r.pool1, r.p.dcid)),
+        rfc_transport_params(life(r).tp, false) == Ok::<SpecTp, u64>(our_tp(r)),
 {
-    reveal(b_tp);
+    reveal(tp_of);
     reveal(ours_wf);
-    quic::tp::theorem_server_tp_roundtrip(b_params(r.cfg, r.pool1, r.p.dcid));
+    quic::tp::theorem_server_tp_roundtrip(our_tp(r));
 }
 
 /// The transport parameters TLS sends are this connection's.
@@ -283,21 +283,23 @@ pub proof fn lemma_params(r: Run)
         bytes_good(r),
     ensures
         tp_ok(hist(r), r.cfg, life(r), our_cid(r)),
-        rfc_transport_params(life(r).tp, false) == Ok::<SpecTp, u64>(b_params(r.cfg, r.pool1, r.p.dcid)),
+        rfc_transport_params(life(r).tp, false) == Ok::<SpecTp, u64>(our_tp(r)),
 {
     reveal(bytes_good);
     let h = hist(r);
-    reveal(b_tp);
+    reveal(tp_of);
     reveal(ours_wf);
-    quic::tp::theorem_server_tp_roundtrip(b_params(r.cfg, r.pool1, r.p.dcid));
+    quic::tp::theorem_server_tp_roundtrip(our_tp(r));
     lemma_event(r);
     assert(life(r).acts[0] == act(r, 0));
-    assert(!(token_in(h, r.cfg, 3) is Valid)) by {
-        if initial_of(r.d1) is Some {
-            let tok = initial_of(r.d1)->Some_0.2;
-            assert(tok.len() == 0);
-            lemma_no_token(r.cfg.retry_key, tok, r.from.b@, r.t1);
-        }
+    reveal(led);
+    if let Some(x) = r.asked {
+        crate::critic::retried::lemma_token_back(h, r.cfg, 3 + z(r), x.t, r.from, x.d);
+    } else if initial_of(r.d1) is Some {
+        let tok = initial_of(r.d1)->Some_0.2;
+        assert(tok.len() == 0);
+        lemma_no_token(r.cfg.retry_key, tok, r.from.b@, r.t1);
+        assert(!(token_in(h, r.cfg, 3 + z(r)) is Valid));
     }
 }
 
@@ -1069,18 +1071,18 @@ proof fn lemma_fresh(r: Run)
         !r.short,
         r.pool1.len() == crate::io::RAND_POOL,
     ensures
-        fresh_fine(hist(r), r.cfg, life(r), 4, o_hello(r)),
-        fresh_fine(hist(r), r.cfg, life(r), 4, o_flight(r)),
-        fresh_fine(hist(r), r.cfg, life(r), 8, o_done(r)),
-        fresh_fine(hist(r), r.cfg, life(r), 12, o_resp(r)),
+        fresh_fine(hist(r), r.cfg, life(r), 4 + z(r), o_hello(r)),
+        fresh_fine(hist(r), r.cfg, life(r), 4 + z(r), o_flight(r)),
+        fresh_fine(hist(r), r.cfg, life(r), 8 + z(r), o_done(r)),
+        fresh_fine(hist(r), r.cfg, life(r), 12 + z(r), o_resp(r)),
 {
     reveal(fresh_fine);
     lemma_event(r);
     lemma_turns(r);
     assert(cand_off(0) == 0);
-    crate::critic::hello::lemma_drawn_two(hist(r), 4, Use::Id, r.pool1, 2, 0);
+    crate::critic::hello::lemma_drawn_two(hist(r), 4 + z(r), Use::Id, r.pool1, 2 + z(r), 0);
     assert(cand_off(1) == 24);
-    crate::critic::hello::lemma_drawn_two(hist(r), 8, Use::Id, r.pool1, 2, 24);
+    crate::critic::hello::lemma_drawn_two(hist(r), 8 + z(r), Use::Id, r.pool1, 2 + z(r), 24);
 }
 
 /// The keys our packet of kind `k` is protected with.
@@ -1234,9 +1236,9 @@ proof fn lemma_past(r: Run, n: nat)
     requires
         sending(n),
     ensures
-        forall|i: int| 0 <= i < n ==> before(#[trigger] upto(r, n)[i], out_at(n)),
+        forall|i: int| 0 <= i < n ==> before(#[trigger] upto(r, n)[i], out_at(r, n)),
 {
-    assert forall|i: int| 0 <= i < n implies before(#[trigger] upto(r, n)[i], out_at(n)) by {
+    assert forall|i: int| 0 <= i < n implies before(#[trigger] upto(r, n)[i], out_at(r, n)) by {
         lemma_each(i);
         assert(upto(r, n)[i] == act(r, i));
     }
@@ -1249,7 +1251,7 @@ proof fn lemma_path_open(r: Run, n: nat)
         bytes_good(r),
         shapes_good(r),
     ensures
-        path_open(hist(r), r.cfg, life(r), upto(r, n), out_at(n), r.from),
+        path_open(hist(r), r.cfg, life(r), upto(r, n), out_at(r, n), r.from),
 {
     lemma_event(r);
     lemma_path(r, n);
@@ -1262,7 +1264,7 @@ proof fn lemma_path_open(r: Run, n: nat)
     lemma_opened(r, n);
     lemma_none_lost(hist(r), r.cfg, life(r), upto(r, n));
     assert(upto(r, n)[0] == act(r, 0));
-    assert(ev_peer(hist(r)[3]) == r.from);
+    assert(ev_peer(hist(r)[3 + z(r)]) == r.from);
     reveal(path_open);
 }
 
@@ -1273,7 +1275,7 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
         good_run(r),
         bytes_good(r),
         shapes_good(r),
-        hist(r)[out_at(n)] == (Ev::Sent { now: when(r, n), to: r.from, bytes: w, ok: true }),
+        hist(r)[out_at(r, n)] == (Ev::Sent { now: when(r, n), to: r.from, bytes: w, ok: true }),
         wired(hist(r), r.cfg, life(r), upto(r, n), ps, gens, w),
         w.len() <= 1200,
         ps_flight(ps) <= 1200,
@@ -1281,11 +1283,11 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
         ps[0].kind is Initial ==> w.len() == 1200,
         forall|i: int| 0 < i < ps.len() ==> !((#[trigger] ps[i]).kind is Initial),
         fits(hist(r), r.cfg, life(r), upto(r, n), when(r, n), r.from, ps, gens),
-        forall|j: int| 0 <= j < ps.len() ==> fresh_fine(hist(r), r.cfg, life(r), out_at(n), #[trigger] ps[j]),
+        forall|j: int| 0 <= j < ps.len() ==> fresh_fine(hist(r), r.cfg, life(r), out_at(r, n), #[trigger] ps[j]),
         pathless(ps),
         eliciting(ps[0].frames),
     ensures
-        sendable(hist(r), r.cfg, life(r), upto(r, n), out_at(n), ps, gens),
+        sendable(hist(r), r.cfg, life(r), upto(r, n), out_at(r, n), ps, gens),
 {
     lemma_event(r);
     lemma_when(r, n);
@@ -1294,7 +1296,7 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
     lemma_path_open(r, n);
     lemma_calm(r, n);
     lemma_still_open(r, n);
-    lemma_sent_from(hist(r), r.cfg, life(r), upto(r, n), out_at(n), ps, gens);
+    lemma_sent_from(hist(r), r.cfg, life(r), upto(r, n), out_at(r, n), ps, gens);
 }
 
 proof fn lemma_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
@@ -1567,7 +1569,7 @@ proof fn lemma_is_sent(r: Run, n: nat)
     requires
         sending(n),
         good_run(r),
-        sendable(hist(r), r.cfg, life(r), upto(r, n), out_at(n), act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens),
+        sendable(hist(r), r.cfg, life(r), upto(r, n), out_at(r, n), act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens),
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
 {
@@ -1575,7 +1577,7 @@ proof fn lemma_is_sent(r: Run, n: nat)
         assert(upto(r, n)[n - 1] == act(r, n - 1));
     }
     crate::critic::get::settles::lemma_settled(r, n);
-    lemma_sendable_act(hist(r), r.cfg, life(r), upto(r, n), out_at(n), act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens);
+    lemma_sendable_act(hist(r), r.cfg, life(r), upto(r, n), out_at(r, n), act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens);
 }
 
 proof fn lemma_high_zero(fs: Seq<Fr>, id: u64)
