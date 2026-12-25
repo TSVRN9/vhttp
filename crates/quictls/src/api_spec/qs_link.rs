@@ -44,13 +44,20 @@ pub open spec fn hs_last(ps: Seq<SpecPlain>) -> bool {
     forall|i: int| 0 <= i < ps.len() - 1 ==> !((#[trigger] ps[i]).kind is Handshake)
 }
 
+/// No Initial packet comes after a Handshake one (RFC 9001 §4.9.1: the Initial keys are discarded with the first of these).
+#[verifier::opaque]
+pub open spec fn initials_early(ps: Seq<SpecPlain>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < ps.len() && (#[trigger] ps[i]).kind is Handshake ==> !((#[trigger] ps[j]).kind is Initial)
+}
+
 /// The packets the connection processed are those the log took, in order, whatever became of it; and while it is open, so are the
 /// packet numbers it holds and the CRYPTO bytes. An ended connection's record holds no packet number the log has not, and the client's
 /// first connection ID is the one the log begins with. If it holds no Handshake packet, the log took none, but for one whose
-/// processing ended the connection: that is its last.
+/// processing ended the connection: that is its last. No Initial packet was processed after a Handshake one.
 #[verifier::opaque]
 pub open spec fn taken_same(c: SpecConn, log: Seq<TlsCall>) -> bool {
     &&& rx_pkts(c) == got_pkts(log)
+    &&& initials_early(got_pkts(log))
     &&& c.v_odcid_spec() == odcid_of(log)
     &&& forall|k: PacketKind, pn: u64| #[trigger] c.v_recv(k).received_pns().contains(pn) ==> was_got(log, k, pn)
     &&& c.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() ==> hs_last(got_pkts(log))

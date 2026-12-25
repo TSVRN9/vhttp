@@ -339,6 +339,93 @@ proof fn lemma_run_hs(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<
     }
 }
 
+/// A datagram's packets, entered: an Initial comes after no Handshake packet, of its datagram or an earlier one.
+#[verifier::spinoff_prover]
+proof fn lemma_run_early(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        initials_early(got_pkts(a)),
+        quic::conn::initials_first(ps, took),
+        (exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Initial) ==> forall|i: int|
+            0 <= i < got_pkts(a).len() ==> !((#[trigger] got_pkts(a)[i]).kind is Handshake),
+    ensures
+        ({
+            let l = got_pkts(got_run(cfg, tp, a, d, ps, took));
+            &&& initials_early(l)
+            &&& forall|j: int| 0 <= j < l.len() && (#[trigger] l[j]).kind is Handshake ==> (exists|i: int|
+                0 <= i < got_pkts(a).len() && (#[trigger] got_pkts(a)[i]).kind is Handshake) || exists|i: int|
+                0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake
+        }),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        let (t, n) = (took.drop_last(), took.len() - 1);
+        assert forall|i: int, j: int| 0 <= i < j < t.len() && #[trigger] t[i] && #[trigger] t[j] && ps[i].kind is Handshake implies !(ps[j].kind is Initial) by {
+            assert(took[i] && took[j]);
+        }
+        if exists|i: int| 0 <= i < t.len() && #[trigger] t[i] && ps[i].kind is Initial {
+            let i = choose|i: int| 0 <= i < t.len() && #[trigger] t[i] && ps[i].kind is Initial;
+            assert(took[i]);
+        }
+        lemma_run_early(cfg, tp, a, d, ps, t);
+        let b = got_run(cfg, tp, a, d, ps, t);
+        let (m, l) = (got_pkts(b), got_pkts(got_run(cfg, tp, a, d, ps, took)));
+        if took[n] {
+            lemma_got_push(b, got_entry(cfg, tp, a, d, ps[n]));
+            assert(l == m.push(ps[n]));
+        }
+        assert forall|j: int| 0 <= j < l.len() && (#[trigger] l[j]).kind is Handshake implies (exists|i: int|
+            0 <= i < got_pkts(a).len() && (#[trigger] got_pkts(a)[i]).kind is Handshake) || exists|i: int|
+            0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake by {
+            if j < m.len() {
+                assert(m[j] == l[j]);
+                if !(exists|i: int| 0 <= i < got_pkts(a).len() && (#[trigger] got_pkts(a)[i]).kind is Handshake) {
+                    let i = choose|i: int| 0 <= i < t.len() && #[trigger] t[i] && ps[i].kind is Handshake;
+                    assert(took[i]);
+                }
+            } else {
+                assert(took[n]);
+            }
+        }
+        reveal(initials_early);
+        assert forall|i: int, j: int| 0 <= i < j < l.len() && (#[trigger] l[i]).kind is Handshake implies !((#[trigger] l[j]).kind is Initial) by {
+            assert(m[i] == l[i]);
+            if j < m.len() {
+                assert(m[j] == l[j]);
+            } else if ps[n].kind is Initial {
+                assert(took[n]);
+                let q = choose|q: int| 0 <= q < t.len() && #[trigger] t[q] && ps[q].kind is Handshake;
+                assert(took[q]);
+            }
+        }
+    }
+}
+
+/// ... of a datagram given to a connection whose log is `a`.
+#[verifier::spinoff_prover]
+proof fn lemma_step_early(v: SpecQuicServer, c1: SpecConn, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, d: Seq<u8>, path: PathId, len: usize,
+    ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>)
+    requires
+        rx_ready(v),
+        c1.v_dgram_in(v.h3s.conn, ps, took, e),
+        quic::conn::conn_marked(v.h3s.conn, c1, path, len, ps, e, took),
+    ensures
+        initials_early(got_pkts(got_run(cfg, tp, v.log, d, ps, took))),
+{
+    let (c0, a, h) = (v.h3s.conn, v.log, PacketKind::Handshake);
+    quic::conn::lemma_marked_initials(c0, c1, path, len, ps, e, took);
+    lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
+    reveal(rx_ready);
+    reveal(taken_same);
+    if exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Initial {
+        assert(c0.v_live(PacketKind::Initial));
+        assert forall|pn: u64| !#[trigger] was_got(a, h, pn) by {
+            assert(!c0.v_recv(h).received_pns().contains(pn));
+        }
+        lemma_no_hs(a);
+    }
+    lemma_run_early(cfg, tp, a, d, ps, took);
+}
+
 /// A connection that after the datagram holds no Handshake packet processed none, but for the one that ended it.
 #[verifier::spinoff_prover]
 proof fn lemma_step_hs(c0: SpecConn, c1: SpecConn, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>,
@@ -379,6 +466,7 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
         c1.v_phase_spec() is Open ==> c1.v_dgram_took(c0, path, ps, took),
         rx_pkts(c1) == got_pkts(b),
         c1.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() ==> hs_last(got_pkts(b)),
+        initials_early(got_pkts(b)),
         forall|k: PacketKind, pn: u64| #[trigger] was_got(b, k, pn) <==> was_got(a, k, pn) || took_pn(ps, took, k, pn),
         forall|k: PacketKind| #[trigger] got_crypto(b, k) == got_crypto(a, k) + taken_crypto(ps, took, k),
     ensures
@@ -645,6 +733,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     if c1.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() {
         lemma_step_hs(c0, c1, cfg, tp, a, d, ps, took, e);
     }
+    lemma_step_early(v, c1, cfg, tp, d, path, len, ps, took, e);
     lemma_taken_step(c0, c1, a, g, path, ps, took, e);
     lemma_dgram_ran(v, c1, d, path, len, ps, took, e, now, rand);
     lemma_rx_run_took(c0, c1, path, len, ps, e, now, rand, took);
@@ -959,6 +1048,7 @@ proof fn lemma_born_ready(v: SpecQuicServer, n: SpecQuicServer, c0: SpecConn, od
     }
     assert(taken_same(c0, v.log)) by {
         reveal(taken_same);
+        reveal(initials_early);
         reveal(was_got);
         assert forall|k: PacketKind| #[trigger] c0.v_crypto_frames(k) == got_crypto(v.log, k) by {
             reveal_with_fuel(got_crypto, 2);

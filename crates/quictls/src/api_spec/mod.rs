@@ -4,6 +4,7 @@
 pub mod qs_ensures;
 pub mod qs_acts;
 pub mod qs_link;
+pub mod qs_early;
 pub mod qs_gone;
 pub mod qs_credit;
 pub mod qs_told;
