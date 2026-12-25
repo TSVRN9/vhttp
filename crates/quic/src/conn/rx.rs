@@ -2142,14 +2142,7 @@ impl Connection {
                 assert(it.seq()[it.index()] == p);
                 assert(plain_wf(it.seq()[it.index()]@));
                 assert(crate::protect::plains_view(ps)[i] == p@);
-                lemma_plains_crypto_take(crate::protect::plains_view(ps), i);
-                lemma_plains_crypto_take(crate::protect::plains_view(ps), i + 1);
-                lemma_plains_load_take(crate::protect::plains_view(ps), i);
-                lemma_plains_load_take(crate::protect::plains_view(ps), i + 1);
-            }
-            proof {
-                lemma_c_plains_take(crate::protect::plains_view(ps), i);
-                lemma_c_plains_take(crate::protect::plains_view(ps), i + 1);
+                lemma_plains_turn(crate::protect::plains_view(ps), i);
                 Connection::lemma_room_kept(s1, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames), g);
             }
             let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));

@@ -112,6 +112,26 @@ pub proof fn lemma_c_plains_take(ps: Seq<SpecPlain>, i: int)
     }
 }
 
+/// What packet `i` adds to the CRYPTO bytes, the load and the cost of those before it (`on_counted_pkts_b`'s turn).
+pub proof fn lemma_plains_turn(ps: Seq<SpecPlain>, i: int)
+    requires
+        0 <= i < ps.len(),
+    ensures
+        plains_crypto(ps.take(i + 1)) == plains_crypto(ps.take(i)) + frames_crypto(ps[i].frames),
+        plains_crypto(ps.take(i + 1)) <= plains_crypto(ps),
+        plains_load(ps.take(i + 1)) == plains_load(ps.take(i)) + plain_load(ps[i]),
+        plains_load(ps.take(i + 1)) <= plains_load(ps),
+        c_plains(ps.take(i + 1)) == c_plains(ps.take(i)) + c_plain(ps[i]),
+        c_plains(ps.take(i + 1)) <= c_plains(ps),
+{
+    lemma_plains_crypto_take(ps, i);
+    lemma_plains_crypto_take(ps, i + 1);
+    lemma_plains_load_take(ps, i);
+    lemma_plains_load_take(ps, i + 1);
+    lemma_c_plains_take(ps, i);
+    lemma_c_plains_take(ps, i + 1);
+}
+
 /// Each frame's cost, with the walk's step and the two scans', is within `c_unit()` per unit of its load.
 proof fn lemma_frame_unit(f: SpecFrame)
     ensures
