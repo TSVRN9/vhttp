@@ -2735,6 +2735,29 @@ impl Connection {
         Connection::lemma_one_taken(o, b, m, c, path, len, first, p, r, None);
     }
 
+    /// What an admission leaves for the packet it admits.
+    #[verifier::spinoff_prover]
+    proof fn lemma_admitted(o: Connection, c: Connection, g: nat)
+        requires
+            Connection::dgram_frame(o, c),
+            c.crypto_kept(o),
+            o.crypto_room(g),
+            forall|k: PacketKind| #[trigger] c.recv(k) == o.recv(k),
+        ensures
+            c.peer_tp == o.peer_tp,
+            c.hs_path == o.hs_path,
+            Connection::shut_rx(o, c),
+            c.odcid_spec() == o.odcid_spec() && c.client_scid_spec() == o.client_scid_spec(),
+            forall|j: PacketKind| #[trigger] c.recv(j).received_pns() == o.recv(j).received_pns(),
+            c.crypto_room(g),
+    {
+        Connection::lemma_dgram_frame_keys(o, c);
+        Connection::lemma_dgram_shut(o, c);
+        assert(c.odcid_spec() == o.odcid_spec() && c.client_scid_spec() == o.client_scid_spec()) by { reveal(Connection::dgram_frame); }
+        Connection::lemma_crypto_kept_g_refl(o, 0);
+        Connection::lemma_room_kept(o, c, 0, g, g);
+    }
+
     /// `on_gated_one_b`'s first step: the path admitted when it is new, or the packet dropped as no path is free (split for the
     /// rlimit). `r.1`: the recovery's event.
     #[verifier::spinoff_prover]
@@ -2923,16 +2946,7 @@ impl Connection {
         //# endpoint MUST generate a connection error if processing the contents
         //# of these packets prior to discovering an error, or fully revert any
         //# changes made during that processing.
-        proof {
-            Connection::lemma_dgram_frame_keys(*old(self), b2);
-            Connection::lemma_dgram_shut(*old(self), b2);
-            assert(b2.odcid_spec() == old(self).odcid_spec() && b2.client_scid_spec() == old(self).client_scid_spec()) by { reveal(Connection::dgram_frame); }
-            assert forall|j: PacketKind| #[trigger] b2.recv(j).received_pns() == old(self).recv(j).received_pns() by {}
-        }
-        proof {
-            Connection::lemma_crypto_kept_g_refl(*old(self), 0);
-            Connection::lemma_room_kept(*old(self), b2, 0, g, g);
-        }
+        proof { Connection::lemma_admitted(*old(self), b2, g); }
         let hs = matches!(p.kind, PacketKind::Handshake);
         let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
         let ghost e1 = if r is Err || !(self.phase_spec() is Open) {
