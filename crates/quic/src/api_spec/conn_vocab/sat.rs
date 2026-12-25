@@ -799,6 +799,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         crate::api_spec::ld_run::lemma_sat_ldg();
         crate::api_spec::ld_told::lemma_sat_told(z);
         crate::api_spec::ld_told::lemma_sat_told(zc);
+        crate::api_spec::ld_acked::lemma_acked_new(z);
+        crate::api_spec::ld_acked::lemma_acked_new(zc);
         lemma_sat_trs(z);
         lemma_sat_trs(zc);
     }
@@ -1357,6 +1359,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
         crate::conn::conn_ld_ok(z),
         crate::api_spec::ld_told::sat_run(z.ld),
+        crate::api_spec::ld_acked::ackless(z.rx_log),
         // A Closed witness still has a space or its streams (RFC 9000 §10.2, `conn_left_ok`).
         z.lc.lc.phase_spec() is Closed ==> z.live.live_i || z.streams.streams is Some,
         crate::rfc_conn::conn_tied(z),
@@ -1373,6 +1376,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     reveal(crate::api::recovery::burst_ok);
     super::trans::lemma_v_pto_pos(z);
     crate::api_spec::ld_told::lemma_sat_told(z);
+    crate::api_spec::ld_acked::lemma_acked_new(z);
     crate::conn::lemma_cids_inv_polled(z);
     lemma_sat_crypto(z);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);
