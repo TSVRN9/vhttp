@@ -581,8 +581,10 @@ proof fn lemma_pump_end(
     ensures
         unit_step(v0, Unit::Pump { now, rnd: rs }, s1),
         admitted_ok(v0, s1),
+        head_pumped(v0, now, rs, cc, s1),
 {
     assert(s1.slots.dom() =~= v0.slots.dom());
+    lemma_head_pumped(v0, s1, cc, now, rs, ev, prog);
     assert(s1.slots.contains_key(cc));
     assert(v0.backlog.contains(cc));
     let u = Unit::Pump { now, rnd: rs };
@@ -1645,7 +1647,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_unit_covers(0, v0.size);
             g.q.lemma_wf();
-            g.q.lemma_wf();
             lemma_q_le(
                 3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + quictls::api::qs_events(q0),
                 3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat,
@@ -1674,9 +1675,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             let s1 = r.2@[0];
             lemma_pump_end(v0, s1, cc, now, rand_of(rnd@), ev@, prog);
-            lemma_cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int);
-            lemma_head_pumped(v0, s1, cc, now, rand_of(rnd@), ev@, prog);
-            lemma_pump_less(v0, q1, self.v@, cc, now, rand_of(rnd@), ev@, prog);
+            assert(cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int)) by {
+                lemma_cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int);
+            }
+            assert(pump_less(v0, self.v@, cc)) by {
+                lemma_pump_less(v0, q1, self.v@, cc, now, rand_of(rnd@), ev@, prog);
+            }
         }
         r
     }
