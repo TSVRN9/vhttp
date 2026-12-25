@@ -233,7 +233,7 @@ proof fn lemma_uni_seen_own(b: Seq<u8>, fin: bool, s: SeenUni, s2: SeenUni)
 }
 
 /// A critical stream with no error is no duplicate and has not ended.
-proof fn lemma_uni_no_err(b: Seq<u8>, fin: bool, s: SeenUni)
+pub proof fn lemma_uni_no_err(b: Seq<u8>, fin: bool, s: SeenUni)
     requires
         rfc_uni_stream(b, fin, s).1 is None,
         critical(kind_of_bytes(b)),

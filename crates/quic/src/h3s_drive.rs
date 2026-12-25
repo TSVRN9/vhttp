@@ -44,6 +44,8 @@ use crate::h3_server_api::*;
 use crate::h3s_event::*;
 use wire::varint::VARINT_MAX;
 use crate::h3s_ans::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::h3s_fed::*;
 use crate::h3s_g1::*;
 use crate::h3s_glue::*;
 use crate::h3s_pend::*;
@@ -183,6 +185,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     ensures
         final(g).wf(),
         h3s_talked(old(g).emitted@, old(g).heard@, final(g).emitted@, final(g).heard@),
+        final(g).heard@ == old(g).heard@,
         pump_kept(final(g).conn.view(), old(g).conn.view()),
         final(g).conn.view().v_events_spec() == old(g).conn.view().v_events_spec(),
         final(g).started ==> h3s_can_start(old(g).conn.view()) && final(g).h3.view().v_ctrl_bytes() == ctrl_preamble(),
@@ -385,6 +388,7 @@ proof fn lemma_pump_stepped(
         pump_kept(v4.conn, v0.conn),
         h3s_talked(v0.emitted, v0.heard, v4.emitted, v4.heard),
         v4.reset_ids == v0.reset_ids,
+        h3s_held_on(v0),
         app_grew(Seq::empty(), app),
         v0.started ==> v4.started && h1 == v0.h3 && m1 == v0.emitted,
         !v0.started && v4.started ==> h3s_can_start(v0.conn) && h1.v_ctrl_bytes() == ctrl_preamble()
@@ -406,6 +410,7 @@ proof fn lemma_pump_stepped(
             &&& v_fed(h1, event_views(v0.conn.v_events_spec()), v4.h3)
             &&& h3s_fed_em(h1, m1, event_views(v0.conn.v_events_spec()), v4.h3, v4.emitted)
             &&& h3s_run(h1, event_views(v0.conn.v_events_spec()), v4.h3, cp, c3)
+            &&& h3s_cut(h1, v0.heard, event_views(v0.conn.v_events_spec()), v4.h3, cp, c3)
             &&& cp.lc == v0.conn.lc
             &&& c3.lc == v4.conn.lc
         },
@@ -467,6 +472,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 final(self).emitted@,
             ),
             h3s_talked(old(self).emitted@, old(self).heard@, final(self).emitted@, final(self).heard@),
+            h3s_cut(old(self).h3.view(), old(self).heard@, event_views(old(self).conn.view().streams.events), final(self).h3.view(), r.1@,
+                final(self).conn.view()),
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= x_held(event_views(old(self).conn.view().streams.events)),
     {
@@ -544,6 +551,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_refl(c0);
             lemma_talked_refl(v0.emitted, v0.heard);
             lemma_path_refl(v0.pending);
+            crate::h3s_fed::lemma_held_on(v0, self.es@);
         }
         let mut cl = false;
         if !self.started {

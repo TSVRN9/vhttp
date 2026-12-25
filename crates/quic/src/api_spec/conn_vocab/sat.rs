@@ -901,6 +901,8 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.s0.tx_clear()
     &&& !p.s0.failed_spec()
     &&& p.s0.measure() == 0
+    &&& forall|x: u64| #[trigger] p.s0.rx_trace(x) == Seq::<SpecRecvIn>::empty()
+    &&& forall|x: u64| !#[trigger] p.s0.send_reset(x)
     &&& forall|x: u64| !#[trigger] p.s0.is_released(x)
     &&& crate::rfc_close::streams_tied(tp@, Seq::empty(), Seq::empty(), p.s0)
     &&& p.s0.peer_limit(true) == tp.initial_max_streams_bidi
@@ -1185,6 +1187,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
         z.streams.events.len() <= EV_CAP,
         crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat,
+        z.streams.streams matches Some(s) ==> ev_match(s, event_views(z.streams.events)),
         z.cids.cid_updates.len() <= crate::conn::CID_UPDATES_CAP,
         // QS-G (QSG-G1).
         z.live.complete ==> !z.live.live_i && !z.live.live_h,
@@ -1230,6 +1233,43 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     }
 }
 
+/// The events the trace's views hold are their streams' (`conn_inv`).
+spec fn sat_ev_queues(p: SatOpenParts) -> bool {
+    let (none, q1, qb) = (event_views(Seq::<StreamEvent>::empty()), event_views(p.ev1), event_views(p.evb));
+    &&& ev_match(p.s0, none)
+    &&& ev_match(p.s1, q1) && ev_match(p.s2, q1)
+    &&& ev_match(p.se, none)
+    &&& ev_match(p.s3, qb) && ev_match(p.s4, qb) && ev_match(p.s5, qb) && ev_match(p.s6, qb)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_ev_queues(tp: TransportParams, p: SatOpenParts)
+    requires
+        sat_open_streams_of(tp, p),
+    ensures
+        sat_ev_queues(p),
+{
+    let (q1, qb) = (event_views(p.ev1), event_views(p.evb));
+    let e = Seq::<SpecStreamEvent>::empty();
+    assert(event_views(Seq::<StreamEvent>::empty()) =~= e);
+    lemma_ev_match_fresh(p.s0);
+    let n1 = ev_pushed(Seq::<StreamEvent>::empty(), p.ev1);
+    assert(e + n1 =~= q1);
+    lemma_ev_match_peer(p.s0, p.s1, e, n1);
+    lemma_ev_match_release(p.s1, p.s2, q1, 0);
+    lemma_poll_steps_all(p.s2, p.se, q1);
+    let nb = ev_pushed(Seq::<StreamEvent>::empty(), p.evb);
+    assert(e + nb =~= qb);
+    lemma_ev_match_peer(p.se, p.s3, e, nb);
+    assert(qb + e =~= qb);
+    lemma_peer_quiet(p.s3, p.s4);
+    lemma_peer_app(p.s4, p.s5, None, Some(0), None);
+    lemma_peer_stopped(p.s5, p.s6, 0);
+    lemma_ev_match_peer(p.s3, p.s4, qb, e);
+    crate::streams::lemma_ev_match_step(p.s4, p.s5, qb, e, None, Some(0));
+    lemma_ev_match_peer(p.s5, p.s6, qb, e);
+}
+
 /// N4's data bytes for the trace's two event queues: each weighs at most the pump's budget plus one (`h3s_events_load`),
 /// which counts its payload bytes.
 proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
@@ -1239,7 +1279,9 @@ proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
         crate::streams::ev_bytes(p.ev1) <= crate::streams::EV_DATA_CAP as nat,
         crate::streams::ev_bytes(p.evb) <= crate::streams::EV_DATA_CAP as nat,
         crate::streams::ev_bytes(Seq::<StreamEvent>::empty()) == 0,
+        sat_ev_queues(p),
 {
+    lemma_sat_ev_queues(tp, p);
     let e = Seq::<SpecStreamEvent>::empty();
     assert(event_views(Seq::<StreamEvent>::empty()) =~= e);
     assert(e + ev_pushed(Seq::<StreamEvent>::empty(), p.ev1) =~= ev_pushed(Seq::<StreamEvent>::empty(), p.ev1));
