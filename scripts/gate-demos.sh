@@ -953,6 +953,17 @@ pub const LEN: usize = 16;
 RS
 expect_fail "ask-sites: a buffer in a fn that a const follows" "d::a_b may allocate (d::quiet) and reports no bytes" asc
 asf <<'RS'
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1), forall|j: usize| f(j) == if j == n { 1 } else { 0 },
+{
+    let v = quiet(n);
+}
+fn quiet(n: usize) -> Vec<u8> {
+    vec![0u8; n]
+}
+RS
+expect_fail "ask-sites: a buffer in a fn whose clause has an if-else" "d::a_b may allocate (d::quiet) and reports no bytes" asc
+asf <<'RS'
 fn a() {}
 RS
 expect_fail "ask-sites: no fn with a clause" "no fn whose ensures names the bytes asked" asc

@@ -25,12 +25,13 @@ The cap is now 1 MiB + 4 n (`m_tls_on_crypto`), which pays for quictls's raises 
 ## quictls: every fn has a clause, and `QuicServerG::capped()` is real
 
 `QuicServerApi`'s clauses are M7's, under `Self::capped()`. The glue now says `capped() = sized() && S::capped()`, where `S` is quic's
-`H3sKpApi`, whose calls M5 proved. The getters, `next_request` and `drop_empty` ask for nothing. Every fn below the trait says its
+`H3ServerG`, whose calls M5 proved. The getters, `next_request` and `drop_empty` ask for nothing. Every fn below the trait says its
 bytes too: a constant (`A_INITIAL`, `MAX_DATAGRAM`), or the sum of what it calls.
 
 - **Caps**: `m_feed` now adds up what it calls (the transport parameters' parser was missing), and falls from 8,388,608 to 6,671,336 with
   `m_tls_on_crypto`. `m_transmit`'s own part goes from 16,384 to 24,576 (three packets sealed, and the close past the AEAD's limits), and
-  `m_small` from 16,384 to 32,768 (`retire` is two small calls). `TURN_MEM` falls from 937 MiB to 913 MiB.
+  `m_small` from 16,384 to 32,768 (`retire` is two small calls). `TURN_MEM` goes from 982,184,837 to 986,555,173 (937 to 941 MiB):
+  the datagram's unit falls by 6.8 MB, and the 1,348 transmits of a turn add 11 MB. The merge commit 0785f95ef says 913 MiB, which is wrong.
 - `sized()` is open: every fn here passes on clauses of quic and of tls.
 - `initial_keys_w` takes no `Budget`. Its caller reports 206 bytes, and crates/quictls/tests/ask.rs counts them (row mem-crypto-table).
   Every later key is derived on the stack and asks for nothing.

@@ -15,18 +15,20 @@ Row: mem-turn-peak. Base: `phase-cl-mem0` 4846b0250, then `phase-srv-int`.
 - So `turn` ensures, under the same premise, `s.mem_len() + r.res().asked.last() <= MEM_TOTAL + TURN_MEM`.
 - `critic::peak` refuses a turn over `m_turn`, a turn over `TURN_MEM` and a turn with no entry, and shows a history that meets those premises.
 
-## What is not proved: `capped()` is false
+## The premise: `capped()` is `sized()`
 
-`UnitsG::capped()` is `mem_ask::calls_capped`: `S::capped() && R::capped() && RetryKey::capped() && sized()`. Two of the calls below the shell
-(`QuicServerG` is done: brief M6) say `capped() = false`, so **nothing is claimed of the shipped server yet**, and `peak_ok` is no conjunct of `master`.
+`UnitsG::capped()` is `mem_ask::calls_capped`: `S::capped() && R::capped() && RetryKey::capped() && sized()`. The three calls below the shell
+now prove their caps, so of the shipped server it says `sized()` alone: that a type's size is what rustc checks it to be. **`peak_ok` is
+no conjunct of `master` yet.**
 
-| Set to `sized()` | In | When its methods prove their clauses in |
+| Set to `sized()` | In | Proved in |
 |---|---|---|
-| `RouteTable::capped` | crates/quic/src/route/table.rs | quic/src/api/route.rs (`RouteApi`) |
-| `RetryKey::capped` | crates/quic/src/admission.rs | quic/src/api/p10a.rs (`AdmissionApi`) |
+| `QuicServerG::capped` (done, cl-m6; `sized() && S::capped()`, S quic's `H3ServerG`) | crates/quictls/src/qsg/api_impl.rs | quictls/src/api.rs (`QuicServerApi`) |
+| `RouteTable::capped` (done, cl-m3) | crates/quic/src/route/table.rs | quic/src/api/route.rs (`RouteApi`) |
+| `RetryKey::capped` (done, cl-m3) | crates/quic/src/admission.rs | quic/src/api/p10a.rs (`AdmissionApi`) |
 
 The clauses are on the traits already, as `Self::capped() ==> final(b).asked() <= old(b).asked() + m_x`. A brief that has the same clause
-without `capped()` keeps its own on a conflict; the shell's proofs hold with it. When both say `sized()`:
+without `capped()` keeps its own on a conflict; the shell's proofs hold with it. What is left:
 
 1. nothing in the shell's proofs changes;
 2. `peak_ok` goes into `master` under `sized()`, and `sized()` is named as a hypothesis in docs/master-theorem.md;

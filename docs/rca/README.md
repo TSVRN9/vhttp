@@ -134,3 +134,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-full-record-drop-refused.md`: the master theorem refused a lawful drop while a full record waits for its lowest run's ACK; `passed_over` now names it by its reason (C6).
 - `2026-12-24-logged-not-sent.md`: quic logs a Handshake close for which there are no keys yet, and quictls sends the datagram without it: the log has a packet that was never sent (open; quic).
 - `2026-12-25-ask-sites-const.md`: the byte gate took a fn that a `const` follows for a declaration and read ten fns not at all, so `vn_part` could state that it asks for nothing; the body is now found whatever comes after it (C1).
+- `2026-12-25-merge-lost-rows.md`: a merge cut 161 rows of docs/carryovers.tsv and six clauses, as a script matched a conflict marker inside a line and the gate that counts rows was not run; all are back (C1).

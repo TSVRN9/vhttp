@@ -573,7 +573,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         while tries < F_CALLS && left > 0 && self.pend.len > 0
             invariant
-                sized() && C::capped() ==> b.asked() + 4 * left + (F_CALLS - tries) * 0x2800 <= old(b).asked() + 4 * B_PUMP + F_CALLS * 0x2800,
+                sized() && C::capped() ==> b.asked() + 4 * left + (F_CALLS - tries) * 0xA800 <= old(b).asked() + 4 * B_PUMP + F_CALLS * 0xA800,
                 self.held == old(self).held,
                 self.wf(),
                 pump_kept(self.conn.view(), c_init),
