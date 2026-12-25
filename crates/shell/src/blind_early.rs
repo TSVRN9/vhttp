@@ -16,6 +16,8 @@ use crate::theorem::*;
 use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
 use quic::conn::space_idx;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::ku_close_at;
 use quic::codes::*;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -112,6 +114,53 @@ pub proof fn lemma_old_ack(a: Seq<Act>, b: Seq<Act>)
     lemma_place_order(b, a, i, r, u, v);
     assert(b[u] == a[i] && b[u]->Sent_ps[j] == a[i]->Sent_ps[j]);
     assert(b[v] is Opened && b[v]->Opened_p.frames[m] == a[r]->Opened_p.frames[m] && b[v]->Opened_gen == a[r]->Opened_gen);
+}
+
+proof fn lemma_strip_opened(a: Seq<Act>)
+    ensures
+        packets_opened(a) == packets_opened(strip(a)),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_strip_opened(a.drop_last());
+        if !is_rec(a.last()) {
+            assert(strip(a).drop_last() =~= strip(a.drop_last()));
+        }
+    }
+}
+
+/// The counts of RFC 9001 §6.6 read none of recovery's acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+    ensures
+        keys_worn(h, l, a) ==> keys_worn(h, m, b),
+        may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED) ==> may_close(h, cfg, m, b, false, AEAD_LIMIT_REACHED),
+{
+    hide(life_timed);
+    let k = PacketKind::OneRtt;
+    lemma_folds(h, cfg, l, m, a, b);
+    crate::blind::lemma_blind_packets(h, l, m, turn_end(h, a));
+    lemma_strip_opened(a);
+    lemma_strip_opened(b);
+    lemma_strip_gens(a, k);
+    lemma_strip_gens(b, k);
+    let g = gen_sent(a);
+    crate::blind::lemma_blind_sealing(h, a, k, g);
+    crate::blind::lemma_blind_sealing(h, b, k, g);
+    if hs_complete(h, cfg, m, b) && gen_acked(h, b, g) {
+        lemma_gen_acked(h, cfg, m, l, b, a, g);
+    }
+    if exists|x: nat| #[trigger] sealed(a, k, x) >= ku_close_at() {
+        let x = choose|x: nat| #[trigger] sealed(a, k, x) >= ku_close_at();
+        crate::blind::lemma_blind_sealing(h, a, k, x);
+        crate::blind::lemma_blind_sealing(h, b, k, x);
+        assert(sealed(b, k, x) >= ku_close_at());
+    }
 }
 
 /// The close for IDs that pile up, by a count that reads no act of recovery's.

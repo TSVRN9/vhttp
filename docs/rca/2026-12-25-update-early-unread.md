@@ -1,4 +1,4 @@
-# The close for an early key update was refused where the packet's payload did not parse (MM-149, cl-causes, 2026-12-25)
+# The close for an early key update was refused where the packet's payload did not parse (MM-152, cl-causes, 2026-12-25)
 
 - **Defect**: `may_close` gave KEY_UPDATE_ERROR (RFC 9001 §6.2, §6.4) only for a packet that could have been taken: its payload parses, its generation is one past the newest *opened*, and for §6.4 it is the late one that has the older keys.
   Three lawful closes had no ground. (1) A packet of a second update whose frames do not parse: the generation is judged before the frames are read. (2) The packet that began the first update opened, and was dropped afterwards (no place for it), so no

@@ -351,25 +351,51 @@ proof fn lemma_app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
+proof fn lemma_known_aead(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
     requires
         alike(l, m, a, b),
-        close_known(h, cfg, l, a, k, app, c),
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        close_known(h, cfg, l, a, k, false, AEAD_LIMIT_REACHED),
     ensures
-        close_known(h, cfg, m, b, k, app, c),
+        close_known(h, cfg, m, b, k, false, AEAD_LIMIT_REACHED),
+{
+    hide(life_timed);
+    crate::blind_early::lemma_worn(h, cfg, l, m, a, b);
+    if broken(h, cfg, l, a, false, AEAD_LIMIT_REACHED) {
+        lemma_broken(h, cfg, l, m, a, b, false, AEAD_LIMIT_REACHED);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_known_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
+    requires
+        alike(l, m, a, b),
+        close_known(h, cfg, l, a, k, false, CONNECTION_ID_LIMIT_ERROR),
+    ensures
+        close_known(h, cfg, m, b, k, false, CONNECTION_ID_LIMIT_ERROR),
+{
+    lemma_folds(h, cfg, l, m, a, b);
+    if may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) {
+        crate::blind_early::lemma_piled(h, cfg, l, a);
+    } else if broken(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) {
+        lemma_broken(h, cfg, l, m, a, b, false, CONNECTION_ID_LIMIT_ERROR);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_known_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, c: u64)
+    requires
+        alike(l, m, a, b),
+        close_known(h, cfg, l, a, k, false, c),
+        c != AEAD_LIMIT_REACHED && c != CONNECTION_ID_LIMIT_ERROR,
+    ensures
+        close_known(h, cfg, m, b, k, false, c),
 {
     hide(app_known);
     lemma_folds(h, cfg, l, m, a, b);
-    if app {
-        lemma_app_known(h, cfg, l, m, a, b, c);
-    } else if c == AEAD_LIMIT_REACHED {
-    } else if c == CONNECTION_ID_LIMIT_ERROR {
-        if may_close(h, cfg, l, a, false, c) {
-            crate::blind_early::lemma_piled(h, cfg, l, a);
-        } else if broken(h, cfg, l, a, false, c) {
-            lemma_broken(h, cfg, l, m, a, b, false, c);
-        }
-    } else if broken(h, cfg, l, a, false, c) {
+    if broken(h, cfg, l, a, false, c) {
         lemma_broken(h, cfg, l, m, a, b, false, c);
     } else if may_close(h, cfg, l, a, false, c) {
         lemma_may(h, cfg, l, m, a, b, false, c);
@@ -385,10 +411,45 @@ proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
     }
 }
 
+proof fn lemma_known_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, c: u64)
+    requires
+        alike(l, m, a, b),
+        close_known(h, cfg, l, a, k, true, c),
+    ensures
+        close_known(h, cfg, m, b, k, true, c),
+{
+    lemma_app_known(h, cfg, l, m, a, b, c);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
+    requires
+        alike(l, m, a, b),
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        close_known(h, cfg, l, a, k, app, c),
+    ensures
+        close_known(h, cfg, m, b, k, app, c),
+{
+    hide(close_known);
+    if app {
+        lemma_known_app(h, cfg, l, m, a, b, k, c);
+    } else if c == AEAD_LIMIT_REACHED {
+        lemma_known_aead(h, cfg, l, m, a, b, k);
+    } else if c == CONNECTION_ID_LIMIT_ERROR {
+        lemma_known_ids(h, cfg, l, m, a, b, k);
+    } else {
+        lemma_known_rest(h, cfg, l, m, a, b, k, c);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
         closes_known(h, cfg, l),
     ensures
         closes_known(h, cfg, m),
@@ -481,7 +542,7 @@ pub proof fn lemma_strip_gens(a: Seq<Act>, k: PacketKind)
     }
 }
 
-proof fn lemma_gen_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, g: nat)
+pub proof fn lemma_gen_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, g: nat)
     requires
         alike(l, m, a, b),
         gen_acked(h, a, g),

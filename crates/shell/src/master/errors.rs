@@ -397,13 +397,19 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# integrity limit for the selected AEAD, the endpoint MUST immediately
     //# close the connection with a connection error of type
     //# AEAD_LIMIT_REACHED and not process any more packets.
-    ||| !app && c == AEAD_LIMIT_REACHED && (packets_got(h, cfg, l, turn_end(h, a)) > integ_limit() + packets_opened(a) || {
+    ||| !app && c == AEAD_LIMIT_REACHED && (packets_for(h, l, turn_end(h, a)) > integ_limit() + packets_opened(a) || {
         //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
         //# It is RECOMMENDED that endpoints immediately close the
         //# connection with a connection error of type AEAD_LIMIT_REACHED before
         //# reaching a state where key updates are not possible.
         &&& sealed(a, PacketKind::OneRtt, gen_sent(a)) >= ku_close_at()
-        &&& !(hs_complete(h, cfg, l, a) && gen_acked(h, a, gen_sent(a)))
+        &&& !(hs_complete(h, cfg, l, a) && gen_acked(h, a, gen_sent(a))) || {
+            //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+            //# An endpoint MUST retain old keys until it has successfully
+            //# unprotected a packet sent using the new keys.
+            // nor is an update possible while no packet under the last keys came: it would drop the keys before them
+            gen_got(a) < gen_sent(a)
+        }
     })
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
     //# An
@@ -532,21 +538,7 @@ pub open spec fn packets_from(d: Seq<u8>, n: nat) -> nat
     }
 }
 
-/// The packets in the datagrams among the first `n` events that name the connection, and those of them that opened: the
-/// rest did not.
-pub open spec fn packets_got(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat) -> nat
-    decreases n,
-{
-    if n == 0 || n > h.len() || n - 1 < born(l) {
-        0
-    } else {
-        packets_got(h, cfg, l, (n - 1) as nat) + match h[n - 1] {
-            Ev::Recv { bytes, .. } if n - 1 == born(l) || (dcid_of(bytes) matches Some(c) && names(h, cfg, l, n - 1, c)) => packets_from(bytes, 0),
-            _ => 0,
-        }
-    }
-}
-
+/// The packets that opened.
 pub open spec fn packets_opened(a: Seq<Act>) -> nat
     decreases a.len(),
 {
@@ -557,7 +549,8 @@ pub open spec fn packets_opened(a: Seq<Act>) -> nat
     }
 }
 
-/// The packets in the datagrams attributed to this connection (`came_for`) among the first `n` events.
+/// The packets in the datagrams attributed to this connection (`came_for`) among the first `n` events. Those that did not open failed, or were none
+/// it had keys for.
 pub open spec fn packets_for(h: Seq<Ev>, l: Life, n: nat) -> nat
     decreases n,
 {

@@ -65,8 +65,31 @@ pub proof fn lemma_no_retired_own_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 /// MM-34 (fixed): a connection is closed for the integrity limit that its own packets are far from (RFC 9001 §6.6).
 pub proof fn lemma_integrity_by_history_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        packets_got(h, cfg, l, turn_end(h, a)) <= integ_limit(),
+        packets_for(h, l, turn_end(h, a)) <= integ_limit(),
         sealed(a, PacketKind::OneRtt, gen_sent(a)) < ku_close_at(),
+    ensures
+        !may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
+{
+}
+
+/// MM-153 (fixed), which was too strict: the close for the confidentiality limit was refused once a packet of the last keys was acknowledged, though no
+/// packet under them had come. An update then would drop the keys before them, which §6.1 says to retain, so it is not possible (§6.6).
+pub proof fn lemma_acked_unseen_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        sealed(a, PacketKind::OneRtt, gen_sent(a)) >= ku_close_at(),
+        gen_got(a) < gen_sent(a),
+    ensures
+        may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
+{
+}
+
+/// Where an update is possible, the last keys worn are no reason.
+pub proof fn lemma_update_possible_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        packets_for(h, l, turn_end(h, a)) <= integ_limit(),
+        hs_complete(h, cfg, l, a),
+        gen_acked(h, a, gen_sent(a)),
+        gen_got(a) >= gen_sent(a),
     ensures
         !may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
 {
@@ -259,7 +282,7 @@ pub proof fn lemma_old_keys_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     assert(keys_crossed(h, cfg, l, a));
 }
 
-/// MM-149 (fixed), which was too strict: §6.2's close was refused where the packet of the second update held no frames that parse, or the packet
+/// MM-152 (fixed), which was too strict: §6.2's close was refused where the packet of the second update held no frames that parse, or the packet
 /// that began the first was dropped once its keys had opened it, for want of a place. All that counts is under which keys packets came, and what we
 /// had acknowledged.
 pub proof fn lemma_early_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64, x: int, off: nat, seen: nat)
