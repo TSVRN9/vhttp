@@ -19,3 +19,32 @@ Every fn of tls that takes a `Budget` says how many bytes it asks for (47 fns). 
 - **The key schedule and the signature take no `Budget`**, because ct-check pins them. Their caller reports a constant of `tls::ask`.
   crates/tls/tests/ask.rs counts the bytes; nothing proves them (row mem-crypto-table).
 - A flight asks for 271 KB at most, and `on_crypto`'s cap is 4 MiB. The cap can come down if `TURN_MEM` needs the room.
+
+The cap is now 1 MiB + 4 n (`m_tls_on_crypto`), which pays for quictls's raises below.
+
+## quictls: every fn has a clause, and `QuicServerG::capped()` is real
+
+`QuicServerApi`'s clauses are M7's, under `Self::capped()`. The glue now says `capped() = sized() && S::capped()`, where `S` is quic's
+`H3ServerG`, whose calls M5 proved. The getters, `next_request` and `drop_empty` ask for nothing. Every fn below the trait says its
+bytes too: a constant (`A_INITIAL`, `MAX_DATAGRAM`), or the sum of what it calls.
+
+- **Caps**: `m_feed` now adds up what it calls (the transport parameters' parser was missing), and falls from 8,388,608 to 6,671,336 with
+  `m_tls_on_crypto`. `m_transmit`'s own part goes from 16,384 to 24,576 (three packets sealed, and the close past the AEAD's limits), and
+  `m_small` from 16,384 to 32,768 (`retire` is two small calls). `TURN_MEM` goes from 982,184,837 to 986,555,173 (937 to 941 MiB):
+  the datagram's unit falls by 6.8 MB, and the 1,348 transmits of a turn add 11 MB. The merge commit 0785f95ef says 913 MiB, which is wrong.
+- `sized()` is open: every fn here passes on clauses of quic and of tls.
+- `initial_keys_w` takes no `Budget`. Its caller reports 206 bytes, and crates/quictls/tests/ask.rs counts them (row mem-crypto-table).
+  Every later key is derived on the stack and asks for nothing.
+- A datagram polled holds at most 3 packets (proved, up to `H3ServerApi::transmit`), so `m_seal(3, ..)` bounds its sealing.
+- `pump_crypto` went over the rlimit with the clause, and no `hide` made it steady. `pump_next` now chooses the level and
+  `pump_crypto` only feeds it, at half of its old cost.
+
+## Count (2026-12-25, 02:05 UTC)
+
+| Crate | Fns with a `Budget` | Clause proved | Left |
+|---|---|---|---|
+| tls | 50 (3 of them methods of `recorded.rs` under the trait's clauses) | 50 | 0 |
+| quictls | 140 (20 of them the trait's methods in `api_impl.rs`) | 140 | 0 |
+
+Proved here means by `scripts/dev.sh`, module by module, on seed 0. Not run yet: 5 seeds on quictls, tls and quic, ct-check, prepush, and
+the rekey of the mutants (QSG-M10 is rewritten by hand for `pump_next`; whether it still fails as its row says was not run).

@@ -67,6 +67,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_live(PacketKind::OneRtt) || old(self).view().h3s.conn.v_phase_spec() is Open
                 ==> final(self).view().keys[2] == old(self).view().keys[2],
             old(b).n() - final(b).n() <= x_sync(old(self).s.mem_len()),
+            final(b).asked() <= old(b).asked(),
     {
         let ghost k0 = self.keys.deep_view();
         let live1 = self.s.is_live(PacketKind::OneRtt, Tracked(b));

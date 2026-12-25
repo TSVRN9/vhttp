@@ -1090,6 +1090,7 @@ impl Connection {
             old(self).tx_kept(o),
             old(bud).n() >= c_tx_one(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + m_path(),
             r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).hs_done == old(self).hs_done,
@@ -1395,6 +1396,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx(),
         ensures
+            // One packet a space at most: what its seal asks for (`mem_ask::m_seal`) has a constant bound.
+            r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + m_c_transmit(),
             // RFC 9000 §19.16: the connection IDs a client may retire are those sent.
             conn_ids_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1510,6 +1513,7 @@ impl Connection {
             old(self).phase_spec() is Open && old(self).flight_sent() ==> old(self).tx_open(),
             old(bud).n() >= c_tx_one(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + 0x1_F000,
             r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).wf(),
@@ -2567,6 +2571,7 @@ impl Connection {
             old(self).tx_timers(s00, now),
             old(bud).n() >= 3 * c_tx_com(),
         ensures
+            r@.packets.len() == d@.packets.len(),
             sized() ==> final(bud).asked() <= old(bud).asked() + 2 * measure() + 3 * m_record(),
             r@.packets.len() <= 3,
             // The padding issues no connection ID, nor does the record.
@@ -2665,6 +2670,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] old(self).tx_live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
             old(bud).n() >= c_tx_pkts(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + 0x1_A800,
             r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
@@ -2809,6 +2815,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] o.tx_live(k) ==> o.sent(k).next_pn_spec() < pn_end(k),
             old(bud).n() >= c_tx_one(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + 0x1_F000,
             r matches Some(d) ==> d@.packets.len() <= 3,
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
@@ -3171,6 +3178,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_one(),
         ensures
+            r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + 0x1_F000,
             r matches Some(d) ==> d@.packets.len() <= 3,
             // `polled` starts empty.

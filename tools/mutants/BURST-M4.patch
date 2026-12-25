@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index e6c884e0c..9b7ff5dd1 100644
+index 120e01fed..2e7969768 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -2725,7 +2725,7 @@ impl Connection {
+@@ -2741,7 +2741,7 @@ impl Connection {
              peer_ids_same(old(self).peer_cids, final(self).peer_cids),
      {
          let t = if now > self.now { now } else { self.now };

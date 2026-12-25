@@ -35,7 +35,7 @@ pub open spec fn m_tls_new(n: nat) -> nat {
 /// `MAX_CERT_CHAIN` = 65,536 bytes and a CertificateVerify, each written twice, the client's parameters, one signature). The bytes
 /// themselves are parsed in place and ask for nothing.
 pub open spec fn m_tls_on_crypto(n: nat) -> nat {
-    0x40_0000 + 32 * n
+    0x10_0000 + 4 * n
 }
 
 } // verus!

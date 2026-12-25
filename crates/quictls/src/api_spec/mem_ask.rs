@@ -5,14 +5,25 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::mem_ask::*;
 #[cfg(verus_keep_ghost)]
-use tls::api_spec::mem_ask::{m_tls_new, m_tls_on_crypto};
+pub use quic::api_spec::mem_ask::{
+    m_h3s_accept, m_h3s_backlog, m_h3s_close, m_h3s_complete, m_h3s_crypto_read, m_h3s_crypto_write, m_h3s_params, m_seal, m_h3s_pump,
+    m_h3s_receive, m_h3s_small, m_h3s_transmit,
+};
+#[cfg(verus_keep_ghost)]
+use byteq::capvec::{slot_bytes, CapVec};
+#[cfg(verus_keep_ghost)]
+use tls::api::TLS_SEND_MAX;
+#[cfg(verus_keep_ghost)]
+pub use tls::api_spec::mem_ask::{m_tls_new, m_tls_on_crypto};
 
 verus! {
 
-/// The sizes of the crates below, each checked by rustc in its crate.
-pub closed spec fn sized() -> bool {
+/// The sizes of the crates below, each checked by rustc in its crate, and a chunk of the transport parameters' IDs. Open, as every
+/// fn of the glue passes on clauses of both crates.
+pub open spec fn sized() -> bool {
     &&& quic::api_spec::mem_ask::sized()
     &&& tls::api_spec::mem_ask::sized()
+    &&& slot_bytes::<CapVec<u64>>() <= 32
 }
 
 pub proof fn lemma_sized()
@@ -24,11 +35,59 @@ pub proof fn lemma_sized()
 {
 }
 
-/// One `feed`: at most `MAX_FEED` = 65,536 bytes read and given to TLS, its events applied (the flight written, the client's
-/// parameters, the keys, the handshake's end), or a close.
+/// The transport parameters' parser on `d` more bytes: its table of unknown IDs, made and filled once, and 20 for a byte.
+pub open spec fn a_tp(d: nat) -> nat {
+    128 * 32 + quic::tp_ids::mem_ids() + 20 * d
+}
+
+/// TLS on `d` bytes, with that parser.
+pub open spec fn a_tls(d: nat) -> nat {
+    m_tls_on_crypto(d) + a_tp(d)
+}
+
+/// One of TLS's events applied, the bytes it sends apart: a write, the client's parameters or a close for them, the handshake's end.
+pub open spec fn a_ev() -> nat {
+    m_h3s_crypto_write(0) + m_h3s_params() + m_h3s_close(0) + m_h3s_complete()
+}
+
+/// The events of one call, at most `EV_CAP` = 6 with `TLS_SEND_MAX` bytes to send, or a close before them.
+pub open spec fn a_apply() -> nat {
+    6 * a_ev() + 4 * TLS_SEND_MAX as nat + m_h3s_close(0)
+}
+
+/// One `feed`: at most `MAX_FEED` = 65,536 bytes read and given to TLS, its events applied, or a close.
 pub open spec fn m_feed() -> nat {
-    m_h3s_crypto_read(0x1_0000) + m_tls_on_crypto(0x1_0000) + 6 * m_h3s_crypto_write(0) + 4 * 0x2_0000 + m_h3s_params() + m_h3s_complete()
-        + m_h3s_close(0) + 0x4000
+    m_h3s_crypto_read(0x1_0000) + a_tls(0x1_0000) + a_apply()
+}
+
+/// `n` events that send `s` bytes, within a call's bounds.
+pub proof fn lemma_apply_asks(n: nat, s: nat)
+    requires
+        n <= 6,
+        s <= TLS_SEND_MAX,
+    ensures
+        n * a_ev() + 4 * s + m_h3s_close(0) <= a_apply(),
+{
+    assert(n * a_ev() <= 6 * a_ev()) by (nonlinear_arith)
+        requires
+            n <= 6,
+    ;
+}
+
+/// `m_receive` is `receive_kept`'s bytes and `settle`'s.
+pub proof fn lemma_receive_asks(d: nat)
+    ensures
+        2 * m_h3s_receive(d) + 3 * m_feed() + 2 * m_h3s_close(0) + d + m_h3s_pump() + m_h3s_small() <= m_receive(d),
+{
+}
+
+/// `m_h3s_receive` rises with the bytes.
+pub proof fn lemma_receive_mono(d: nat, e: nat)
+    requires
+        d <= e,
+    ensures
+        m_h3s_receive(d) <= m_h3s_receive(e),
+{
 }
 
 /// `receive` on `d` bytes: processed, and once more if it completes the handshake (`maybe_refeed`); a feed for each level and
@@ -53,9 +112,9 @@ pub open spec fn m_timeout() -> nat {
     m_h3s_timeout() + m_small()
 }
 
-/// `transmit`: one datagram built and sealed.
+/// `transmit`: one datagram built and sealed (its buffer, and at most 3 packets), and the close past the AEAD's limits.
 pub open spec fn m_transmit() -> nat {
-    m_h3s_transmit() + 0x4000
+    m_h3s_transmit() + 0x6000
 }
 
 /// `send_response`, `n` the bytes of its names, values and body.
@@ -83,41 +142,33 @@ pub open spec fn m_cids() -> nat {
     m_h3s_cids()
 }
 
-/// `end`, `retire`.
+/// `end`, `retire`; the closes and the frees beside a pump.
 pub open spec fn m_small() -> nat {
-    0x4000
+    0x8000
 }
 
 /// The caps' values.
 pub proof fn lemma_m_values()
     ensures
         m_h3s_pump() == 103_513_984,
-        m_feed() == 8_388_608,
-        m_pump() == 313_605_247,
-        m_timeout() == 103_532_416,
-        m_transmit() == 163_840,
+        m_feed() == 6_671_336,
+        m_pump() == 310_187_087,
+        m_timeout() == 103_548_800,
+        m_transmit() == 172_032,
         m_respond(0x400) == 9_420_800,
 {
     assert(m_h3s_pump() == 103_513_984) by (compute_only);
-    assert(m_feed() == 8_388_608) by (compute_only);
-    assert(m_pump() == 313_605_247) by (compute_only);
-    assert(m_timeout() == 103_532_416) by (compute_only);
-    assert(m_transmit() == 163_840) by (compute_only);
+    assert(m_feed() == 6_671_336) by (compute_only);
+    assert(m_pump() == 310_187_087) by (compute_only);
+    assert(m_timeout() == 103_548_800) by (compute_only);
+    assert(m_transmit() == 172_032) by (compute_only);
     assert(m_respond(0x400) == 9_420_800) by (compute_only);
 }
 
-/// `m_receive` as a line: 5,635 for each byte, 154,423,168 apart from them.
-pub proof fn lemma_m_receive_line(d: nat)
-    ensures
-        m_receive(d) == 154_423_168 + 5_635 * d,
-{
-    lemma_m_values();
-}
-
-/// `m_accept` as a line: 5,639 for each byte, 155,064,976 apart from them.
+/// `m_accept` as a line: 5,639 for each byte, 148,212,272 apart from them.
 pub proof fn lemma_m_accept_line(d: nat)
     ensures
-        m_accept(d) == 155_064_976 + 5_639 * d,
+        m_accept(d) == 148_212_272 + 5_639 * d,
 {
     lemma_m_values();
 }
@@ -131,3 +182,5 @@ pub proof fn lemma_m_accept_most(d: nat)
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<u64>>>() <= 32);

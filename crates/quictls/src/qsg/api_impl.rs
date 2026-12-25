@@ -37,9 +37,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::mem_len(self)
     }
 
-    /// Not proved yet (carryover mem-turn-peak).
+    /// Every call keeps its cap if the calls of quic it makes keep theirs.
     open spec fn capped() -> bool {
-        false
+        crate::api_spec::mem_ask::sized() && S::capped()
     }
 
     proof fn lemma_wf(&self) {

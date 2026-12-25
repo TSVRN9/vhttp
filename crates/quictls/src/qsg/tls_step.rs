@@ -54,6 +54,9 @@ use crate::api_spec::qs_view::SpecRand;
 use crate::api_spec::qs_step::lemma_feed_tls;
 #[cfg(verus_keep_ghost)]
 use tls::rfc8446_run::{lemma_fed_none, lemma_fed_trans, tls_fed_by};
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api_spec::mem_ask::*;
 
 verus! {
 
@@ -618,6 +621,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !(old(self).view().level is Initial) && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
                 > old(self).view().init_end ==> !cont,
             old(b).n() - final(b).n() <= k_h3s() + k_bytes(0),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -674,6 +678,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, true),
             feeds_stopped(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, true),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_feed(),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -717,6 +722,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_core_ok(final(self).view()),
             hs_part(old(self).view(), final(self).view(), l, now, qs_rand(*r), max as nat, go, res.0, res.1@),
             old(b).n() - final(b).n() <= x_feed(l, max as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_feed(),
     {
         hide(qs_ensures_feed);
         proof { reveal(hs_part); }
@@ -750,6 +756,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, false),
             feeds_stopped(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, false),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + 2 * m_feed(),
     {
         hide(qsg_core_ok);
         let ghost v0 = self.view();
@@ -801,6 +808,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             feeds_stopped(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, was),
             !cont ==> final(self).view() == old(self).view(),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + 2 * m_feed(),
     {
         if cont {
             if was {
@@ -853,6 +861,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ended_hs(old(self).view()) ==> ended_ok(final(self).view()),
             kp_step(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_tls_step(max as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + 2 * m_feed() + m_h3s_close(0),
     {
         let ghost v0 = self.view();
         proof {

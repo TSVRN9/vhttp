@@ -159,6 +159,7 @@ pub fn accept_datagram_b(
     requires
         old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept(),
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_open(d@.len()) + crate::api_spec::mem_ask::m_c_accept(d@.len()) + crate::api_spec::mem_ask::m_c_datagram(d@.len()) + 2 * d@.len() + crate::ask::m_cid(),
         r matches Some(c) ==> c.wf(),
         r matches Some(c) ==> c.settled(),
         r is Some ==> rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. }),
@@ -178,6 +179,7 @@ pub fn accept_datagram_b(
     hide(rfc_open_datagram);
     proof {
         lemma_open_header(d@.len());
+        Connection::lemma_accept_ask();
     }
     let (dcid, Ghost(w)) = initial_dcid(d, Tracked(bud));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
@@ -212,6 +214,7 @@ pub fn accept_datagram_b(
     };
     proof {
         assert(c.odcid_spec() == dcid@);
+        assert(c.streams_view() is None);
     }
     let ghost c0 = c;
     let ghost g = plains_crypto(plains_view(rx.packets@));
@@ -249,6 +252,7 @@ pub fn receive_b(
         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
         old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()),
         final(c).wf(),
         final(c).settled(),
         final(c).out_log() == old(c).out_log(),
@@ -298,6 +302,10 @@ pub fn receive_b(
         Connection::lemma_crypto_kept_refl(c1);
     }
     if let Some(tail) = rx.reset_tail {
+        proof {
+            // `PeerCids::matches_reset`: the tokens in a row, 16 bytes each, and a flag for each.
+            bud.ask(17 * crate::cid::PEER_CID_CAP as nat);
+        }
         c.on_reset_candidate(&tail, now);
     }
     proof {
@@ -328,6 +336,7 @@ pub fn refeed_one_rtt_b(
         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
         old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()) + d@.len(),
         final(c).wf(),
         final(c).settled(),
         final(c).out_log() == old(c).out_log(),
@@ -427,6 +436,7 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
         old(c).settled(),
         old(bud).n() >= c_tx(),
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_c_transmit() + 0x4000,
         final(c).wf(),
         final(c).settled(),
         r matches Some(q) ==> {
@@ -455,6 +465,11 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
         assert forall|i: int| 0 <= i < d@.packets.len() implies protect_ok(#[trigger] d@.packets[i]) by {
             lemma_wf_protect_ok(d@.packets[i], c.sent(d@.packets[i].kind).largest_acked_spec());
         }
+    }
+    proof {
+        // `protect_datagram` takes no Budget: what it asks for, and `out` grown to the datagram's length by doubling.
+        assert(d@.packets.len() <= 3);
+        bud.ask(crate::api_spec::mem_ask::m_seal(d@.packets.len(), out_datagram_len(d@)) + 4 * out_datagram_len(d@));
     }
     protect_datagram(&d, keys, out);
     assert(out@ =~= rfc_protect_datagram(d@, keys.deep_view()));

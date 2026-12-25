@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index ee1eac85d..0ccf4639c 100644
+index 3d8550360..98f2fa70d 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
 @@ -89,7 +89,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
@@ -50,7 +50,7 @@ index ee1eac85d..0ccf4639c 100644
          let Ghost(ci) = self.st.insert_c(self.contig, offset, data);
          proof {
              work = work + ci;
-@@ -1866,6 +1877,7 @@ impl CryptoStream {
+@@ -1873,6 +1884,7 @@ impl CryptoStream {
                  td: self.td,
                  ins: Ghost(self.ins@.push((offset as nat, data@))),
                  hist: Ghost(self.hist@.push((offset as nat, data@))),
