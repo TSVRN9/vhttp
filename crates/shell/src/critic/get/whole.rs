@@ -878,7 +878,8 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
     &&& room_kept(h, l) && amp_kept(h, l) && decided_once(h, l)
-    &&& crate::rested::acts_rested(h, l)
+    &&& crate::rested::acts_rested(h, l) && crate::client_reset::acts_reset(h, l)
+    &&& crate::spent::dgrams_unspent(h, cfg, l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l)
     &&& crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l)
 }
@@ -907,6 +908,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     lemma_life_given(h, cfg, l);
     crate::critic::goaway::lemma_life_goaways(h, cfg, l);
     crate::critic::rested::lemma_life_rested(h, cfg, l);
+    crate::critic::client_reset::lemma_life_reset(h, cfg, l);
     crate::critic::decided::lemma_life_decided(h, cfg, l);
     crate::critic::room::lemma_life_room(h, cfg, l);
     crate::critic::amp::lemma_life_amp(h, cfg, l);
@@ -917,6 +919,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     crate::critic::sourced::lemma_life_params(h, cfg, l);
     crate::critic::numbers::lemma_life_numbers(h, cfg, l);
     crate::critic::sealed::lemma_life_sealed(h, cfg, l);
+    crate::critic::spent::lemma_life_unspent(h, cfg, l);
     crate::critic::credit::lemma_life_credit(h, cfg, l);
     crate::critic::causes::lemma_life_causes(h, cfg, l);
     crate::critic::closes::lemma_life_closes(h, cfg, l);

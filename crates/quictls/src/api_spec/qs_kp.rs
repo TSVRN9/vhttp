@@ -452,6 +452,16 @@ pub open spec fn qs_tx_kp(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: O
 
 // ---- receive and accept ----------------------------------------------------------------------------------------------
 
+/// No packet of the datagram `d` opened under the keys `o` holds.
+pub open spec fn opened_none(o: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
+    rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0.packets.len() == 0
+}
+
+/// Such a datagram brings the handshake no byte, so the datagram kept stays (`stash_after`, `qsg/stash.rs`).
+pub open spec fn unopened_stood(o: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
+    o.stash is Some && hs_waits(s) && opened_none(o, d, now) ==> crypto_stood(o, s)
+}
+
 /// `receive_mid` with the key phase: the pipeline opens under the key phase (`h3s_step_receive_kp`), as does the
 /// refeed; TLS's steps and `settle` open nothing (`qs_kp_glue`); AEAD_LIMIT_REACHED closes when due before `settle`
 /// (`s3c`).
@@ -535,7 +545,8 @@ pub open spec fn receive_mid_kp(
     // §6.6: AEAD_LIMIT_REACHED when due
     &&& qs_aead_close(s3, s3c, now)
     // the stash (D13), then `settle`
-    &&& new.stash == stash_after(s3c, d, path)
+    &&& new.stash == stash_after(old, s3c, d, path)
+    &&& unopened_stood(old, s3c, d, now)
     &&& qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev)
     &&& qs_kp_glue(s3c, new)
 }
@@ -591,6 +602,8 @@ pub open spec fn pump_refeed_kp(
         &&& quic::conn::conn_cids_by(s2b.h3s.conn, s3c.h3s.conn, qs_rand_cids(r))
         &&& super::tls_broke::tls_told(s2b, s3)
         &&& qs_aead_close(s3, s3c, now)
+        // it is kept no longer
+        &&& s3c.stash is None
     } else {
         s2b == s2 && s3 == s2 && s3c == (SpecQuicServer { stash: s3c.stash, ..s2 })
     }
@@ -615,10 +628,11 @@ pub open spec fn pump_mid_kp(
     &&& qs_kp_glue(s3c, new)
     &&& quic::conn::conn_cids_by(s3c.h3s.conn, new.h3s.conn, qs_rand_cids(r))
     // h3's pump closes for h3's reasons alone
-    &&& super::tls_broke::aside_told(s3c, new)
+    &&& super::tls_broke::aside_told(s3c, new) && !super::tls_broke::closes_aead(s3c, new)
     // no refeed: the key phase and its secrets kept, forgotten only with the 1-RTT keys (`kp_synced`, `sec_synced`), or
     // installed with them; always so once 1-RTT is complete
     &&& !pump_refeeds(old, s2) ==> qs_kp_glue(old, new)
+    &&& new.stash == s3c.stash
 }
 
 /// `accept_mid` with the key phase: the accepting datagram's failures counted (`accept_failed`), no key phase until

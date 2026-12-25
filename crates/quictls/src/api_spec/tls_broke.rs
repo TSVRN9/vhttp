@@ -114,6 +114,12 @@ pub open spec fn aside_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
         && (app || c == quic::codes::AEAD_LIMIT_REACHED))
 }
 
+/// From `o` to `n` an open connection closed, and not with an application's close: of a step that is `aside_told`, for the AEAD's limits.
+pub open spec fn closes_aead(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing
+    &&& n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
+}
+
 /// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then; one that had ended calls TLS no more, and
 /// logs nothing.
 #[verifier::opaque]

@@ -976,7 +976,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
 
     /// `finish`'s end for a slot that stays: its bookkeeping (`settle`), then its return to the table.
     #[verifier::spinoff_prover]
-    fn finish_kept(
+    pub(crate) fn finish_kept(
         &mut self,
         c: usize,
         g: SlotG<S>,
@@ -999,6 +999,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             !pumped ==> ring_grew(a.v@.backlog, final(self).v@.backlog),
             final(self).v@.slots.contains_key(c as u64) && final(self).v@.slots[c as u64].q == qs.last(),
             final(self).v@.route == ts.last(),
+            final(self).v@.slots[c as u64].addrs == base0.slots[c as u64].addrs,
+            final(self).v@.slots[c as u64].started == base0.slots[c as u64].started,
             final(self).v@.hist == base0.hist,
             first_view(a.v@, base0, r.2@[0], c as u64),
             tail_shows(c as u64, qs, r.2@),
@@ -1295,6 +1297,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             !pumped ==> ring_grew(a.v@.backlog, final(self).v@.backlog),
             r.0 == (if kept { Some(c as u64) } else { None }),
             kept ==> final(self).v@.slots.contains_key(c as u64) && final(self).v@.slots[c as u64].q == qs.last(),
+            kept ==> final(self).v@.slots[c as u64].addrs == base0.slots[c as u64].addrs && final(self).v@.slots[c as u64].started
+                == base0.slots[c as u64].started,
             !kept ==> !final(self).v@.slots.contains_key(c as u64),
             final(self).v@.route == old(self).route.view(),
             final(self).v@.hist == base0.hist,
@@ -2119,7 +2123,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         self.pump_unit(now, rnd, Tracked(b))
     }
 
-    fn transmit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) {
+    fn transmit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SpecServer>) {
         self.transmit_unit(slot, now, io, Tracked(b))
     }
 

@@ -224,7 +224,7 @@ impl Connection {
             assert forall|t: [u8; 16]| #[trigger]
                 reset_match(self.peer_cids.entries(), t@) implies used@.contains(t) by {
                 let e = self.peer_cids.entries();
-                let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && tok_is(e[i].2, t@);
+                let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 && tok_is(e[i].2, t@);
                 let x = e[i].2->0;
                 assert(x@ == t@);
                 assert(x =~= t);

@@ -26,6 +26,9 @@ use byteq::wipe::wipe16;
 #[cfg(verus_keep_ghost)]
 use byteq::wipe::zeroed;
 
+#[cfg(verus_keep_ghost)]
+use crate::cid_went::*;
+
 verus! {
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
@@ -1480,13 +1483,14 @@ proof fn lemma_distinct_below(s: Seq<u64>, n: u64, a: Seq<LocalEntry>)
 // The peer's connection IDs
 // =============================================================================
 
-/// One of the peer's active CIDs: (sequence number, CID, stateless reset token, used by us).
+/// One of the peer's active CIDs: (sequence number, CID, stateless reset token, given to a path of ours, sent with). The last
+/// is what RFC 9000 §10.3.1 calls used: a path may hold a CID for a while before anything goes to it.
 /// Seq 0 (the peer's handshake Source Connection ID) has no token.
-pub type PeerEntry = (u64, Vec<u8>, Option<[u8; 16]>, bool);
+pub type PeerEntry = (u64, Vec<u8>, Option<[u8; 16]>, bool, bool);
 
 /// What dropping an entry frees past its slot: the CID's buffer.
 pub open spec fn peer_entry_drop(e: PeerEntry) -> nat {
-    let (_seq, _cid, _token, _used) = e;
+    let (_seq, _cid, _token, _used, _went) = e;
     1
 }
 
@@ -1529,9 +1533,9 @@ pub open spec fn peer_used(e: Seq<PeerEntry>, s: u64) -> bool {
     exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == s && e[i].3
 }
 
-/// Some active CID we have used carries reset token `t` (§10.3.1).
+/// Some active CID we have sent a packet with carries reset token `t` (§10.3.1).
 pub open spec fn reset_match(e: Seq<PeerEntry>, t: Seq<u8>) -> bool {
-    exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && tok_is(e[i].2, t)
+    exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 && tok_is(e[i].2, t)
 }
 
 /// How many entries have a sequence number below `rpt`.
@@ -1598,9 +1602,9 @@ pub open spec fn entries_recv(e: Seq<PeerEntry>, rc: Map<u64, (Seq<u8>, Option<[
     forall|i: int| 0 <= i < e.len() ==> rc.dom().contains((#[trigger] e[i]).0) && rc[e[i].0].0 == e[i].1@
 }
 
-/// `x` is an entry of `e` but for its used mark, which it keeps.
+/// `x` is an entry of `e` but for its used mark, which it keeps; it was sent with only if `e`'s was.
 pub open spec fn entry_from(e: Seq<PeerEntry>, x: PeerEntry) -> bool {
-    exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == x.0 && e[i].1@ == x.1@ && (e[i].3 ==> x.3)
+    exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == x.0 && e[i].1@ == x.1@ && (e[i].3 ==> x.3) && x.4 == e[i].4
 }
 
 /// The record only grows, and each entry is an old one or a sequence number never recorded before.
@@ -1612,7 +1616,7 @@ pub open spec fn cids_step(
     rc1: Map<u64, (Seq<u8>, Option<[u8; 16]>)>,
 ) -> bool {
     &&& forall|s: u64| #[trigger] rc0.dom().contains(s) ==> rc1.dom().contains(s) && rc1[s].0 == rc0[s].0
-    &&& forall|j: int| 0 <= j < e1.len() ==> entry_from(e0, #[trigger] e1[j]) || !rc0.dom().contains(e1[j].0)
+    &&& forall|j: int| 0 <= j < e1.len() ==> entry_from(e0, #[trigger] e1[j]) || !rc0.dom().contains(e1[j].0) && !e1[j].4
 }
 
 /// The sequence numbers `a, a + 1, ..., b - 1` (empty when `b <= a`).
@@ -2023,7 +2027,7 @@ impl PeerCids {
             r.zero_len_spec() == (scid0@.len() == 0),
             r.entries().len() == 1,
             r.entries()[0].0 == 0 && r.entries()[0].1@ == scid0@ && r.entries()[0].2 is None
-                && r.entries()[0].3,
+                && r.entries()[0].3 && !r.entries()[0].4,
             r.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (scid0@, None)),
             r.current_spec() == 0,
             r.largest_rpt_spec() == 0,
@@ -2034,7 +2038,7 @@ impl PeerCids {
     {
         proof { reveal(rings_of); reveal(ev_ok); }
         let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize);
-        active.push((0u64, exact_copy(scid0), None, true));
+        active.push((0u64, exact_copy(scid0), None, true, false));
         let r = PeerCids {
             zero_len: scid0.len() == 0,
             active,
@@ -2205,6 +2209,7 @@ impl PeerCids {
                     == cid@,
             forall|s: u64| #[trigger]
                 peer_used(final(self).active@, s) <==> peer_used(old(self).active@, s),
+            went_kept(old(self).active@, final(self).active@),
             final(self).current == old(self).current,
             final(self).largest_rpt == old(self).largest_rpt,
             final(self).retire_pending == old(self).retire_pending,
@@ -2235,7 +2240,7 @@ impl PeerCids {
             pos = pos + 1;
         }
         proof { Budget::ask(bud, m_cid()); }
-        let x: PeerEntry = (seq, exact_copy(cid), Some(token), false);
+        let x: PeerEntry = (seq, exact_copy(cid), Some(token), false, false);
         let ghost xv = x;
         self.active.insert(pos, x, Tracked(bud));
         self.received = Ghost(self.received@.insert(seq, (cid@, Some(token))));
@@ -2246,6 +2251,7 @@ impl PeerCids {
             lemma_insert_sorted(e0, pos as int, xv);
             lemma_insert_distinct(e0, pos as int, xv, cid@, token@);
             lemma_insert_members(e0, pos as int, xv);
+            lemma_went_insert(e0, pos as int, xv);
             lemma_insert_index(e0, pos as int, xv);
             lemma_ev_insert(e0, pos as int, xv, self.ev, self.largest_rpt);
             assert forall|x: u64| x < self.largest_rpt implies #[trigger] self.retired(x) by {
@@ -2296,6 +2302,7 @@ impl PeerCids {
             forall|s: u64| #[trigger]
                 peer_used(final(self).active@, s) <==> peer_used(old(self).active@, s) || s
                     == final(self).current,
+            went_kept(old(self).active@, final(self).active@),
             peer_has_seq(old(self).active@, old(self).current) ==> final(self).current == old(self).current,
             !peer_has_seq(old(self).active@, old(self).current) ==> forall|s: u64|
                 peer_has_seq(final(self).active@, s) ==> final(self).current <= s,
@@ -2328,15 +2335,16 @@ impl PeerCids {
             if self.active.get(i).0 == self.current {
                 if !self.active.get(i).3 {
                     // `wf_parts` alone does not say `current` is used; mark it.
-                    let e = self.active.replace(i, (0u64, Vec::new(), None, false));
-                    self.active.set(i, (e.0, e.1, e.2, true));
+                    let e = self.active.replace(i, (0u64, Vec::new(), None, false, false));
+                    self.active.set(i, (e.0, e.1, e.2, true, e.4));
                     proof {
                         let e1 = self.active@;
-                        assert(e1 =~= e0.update(i as int, (e.0, e.1, e.2, true)));
+                        assert(e1 =~= e0.update(i as int, (e.0, e.1, e.2, true, e.4)));
                         assert(self.rings_ok());
                         lemma_mark_parts(*old(self), *self, i as int);
                         lemma_update_used(e0, i as int, self.largest_rpt);
                         lemma_used_after_mark(e0, i as int);
+                        lemma_went_update(e0, i as int, (e.0, e.1, e.2, true, e.4));
                         assert(e1[i as int].0 == self.current && e1[i as int].3);
                         assert(peer_has_seq(e0, self.current));
                     }
@@ -2344,6 +2352,7 @@ impl PeerCids {
                 }
                 proof {
                     assert(e0[i as int].0 == self.current && e0[i as int].3);
+                    lemma_went_same(e0);
                     assert(peer_used(e0, self.current));
                     assert(peer_has_seq(e0, self.current));
                     assert forall|s: u64| #[trigger] peer_used(e0, s) <==> peer_used(e0, s) || s
@@ -2354,16 +2363,17 @@ impl PeerCids {
             i = i + 1;
         }
         tick(Tracked(bud), 1);
-        let e = self.active.replace(0, (0u64, Vec::new(), None, false));
+        let e = self.active.replace(0, (0u64, Vec::new(), None, false, false));
         let s = e.0;
-        self.active.set(0, (e.0, e.1, e.2, true));
+        self.active.set(0, (e.0, e.1, e.2, true, e.4));
         self.current = s;
         proof {
             let e1 = self.active@;
-            assert(e1 =~= e0.update(0, (e.0, e.1, e.2, true)));
+            assert(e1 =~= e0.update(0, (e.0, e.1, e.2, true, e.4)));
             lemma_mark_parts(*old(self), *self, 0);
             lemma_update_used(e0, 0, self.largest_rpt);
             lemma_used_after_mark(e0, 0);
+            lemma_went_update(e0, 0, (e.0, e.1, e.2, true, e.4));
             assert(e1[0].0 == s && e1[0].3);
             assert forall|t: u64| peer_has_seq(e1, t) implies s <= t by {
                 let w = choose|w: int| 0 <= w < e1.len() && (#[trigger] e1[w]).0 == t;
@@ -2787,6 +2797,9 @@ impl PeerCids {
                     assert(same_at(e0[x], seq, cid@, token@) || clash_at(e0[x], seq, cid@, token@));
                 }
             }
+            lemma_went_skip(e0, k as int);
+            lemma_went_trans(e0, e1, e2);
+            lemma_went_trans(e0, e2, e3);
             lemma_entries_survive(*old(self), *self, seq, cid@, token@);
             lemma_ev_kept_same(*old(self), m, *self);
         }
@@ -2853,6 +2866,7 @@ impl PeerCids {
                     final(self).active@,
                     s,
                 ),
+            went_kept(old(self).active@, final(self).active@),
     {
         // The callees' contracts and the two lemmas below carry every fact used here.
         hide(PeerCids::wf_parts);
@@ -2872,6 +2886,8 @@ impl PeerCids {
         proof {
             lemma_ev_kept_same(*old(self), m, *self);
             lemma_same_marked(e1, self.active@, seq, c, t);
+            lemma_went_skip(e0, k as int);
+            lemma_went_trans(e0, e1, self.active@);
             assert forall|s: u64|
                 #![trigger peer_used(e0, s)]
                 #![trigger peer_used(self.active@, s)]
@@ -2933,6 +2949,8 @@ impl PeerCids {
                 assert(peer_used(e1, s));
             }
             assert(peer_has_seq(self.active@, old(self).current) == peer_has_seq(e1, old(self).current));
+            lemma_went_skip(e0, k as int);
+            lemma_went_trans(e0, e1, self.active@);
             lemma_entries_fewer(*old(self), *self);
             lemma_ev_kept_same(*old(self), m, *self);
         }
@@ -3052,6 +3070,7 @@ impl PeerCids {
                 peer_used(e0, s) && peer_has_seq(self.active@, s) implies peer_used(self.active@, s) by {
                 assert(s != e0[i as int].0);
             }
+            lemma_went_remove(e0, i as int);
             lemma_entries_fewer(*old(self), *self);
         }
     }
@@ -3535,7 +3554,7 @@ impl PeerCids {
     //# MUST perform the comparison without leaking information about the
     //# value of the token.
     /// Whether `tail` (a datagram's last 16 bytes) is the reset token of an active CID we
-    /// have used. The tokens are gathered into one flat buffer (copies, branching only on whether
+    /// have sent with. The tokens are gathered into one flat buffer (copies, branching only on whether
     /// an entry has a token), and the comparison is `reset_scan`, a CT root.
     pub fn matches_reset(&self, tail: &[u8; 16]) -> (r: bool)
         requires
@@ -3561,7 +3580,7 @@ impl PeerCids {
                 toks@.len() == 16 * i,
                 live@.len() == i,
                 forall|j: int|
-                    0 <= j < i ==> #[trigger] live@[j] == (if e[j].3 && e[j].2 is Some { 1u8 } else { 0u8 }),
+                    0 <= j < i ==> #[trigger] live@[j] == (if e[j].4 && e[j].2 is Some { 1u8 } else { 0u8 }),
                 forall|j: int|
                     0 <= j < i && (#[trigger] e[j]).2 is Some ==> toks@.subrange(16 * j, 16 * j + 16)
                         == e[j].2->0@,
@@ -3572,7 +3591,7 @@ impl PeerCids {
             match &self.active.get(i).2 {
                 Some(t) => {
                     toks.extend_from_slice(t.as_slice());
-                    live.push(if self.active.get(i).3 { 1u8 } else { 0u8 });
+                    live.push(if self.active.get(i).4 { 1u8 } else { 0u8 });
                 },
                 None => {
                     toks.extend_from_slice(z.as_slice());
@@ -3599,17 +3618,17 @@ impl PeerCids {
                 let j = choose|j: int|
                     0 <= j < live@.len() && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16)
                         == tail@;
-                assert(e[j].3 && tok_is(e[j].2, tail@));
+                assert(e[j].4 && tok_is(e[j].2, tail@));
             }
             if reset_match(e, tail@) {
-                let j = choose|j: int| 0 <= j < e.len() && (#[trigger] e[j]).3 && tok_is(e[j].2, tail@);
+                let j = choose|j: int| 0 <= j < e.len() && (#[trigger] e[j]).4 && tok_is(e[j].2, tail@);
                 assert(live@[j] != 0 && toks@.subrange(16 * j, 16 * j + 16) == tail@);
             }
         }
         r
     }
 
-    /// The reset tokens of every active CID we have used (registered with the shell).
+    /// The reset tokens of every active CID we have sent with (registered with the shell).
     pub fn used_tokens(&self) -> (r: CapVec<[u8; 16]>)
         requires
             self.wf(),
@@ -3619,7 +3638,7 @@ impl PeerCids {
             r@.len() <= self.entries().len(),
             forall|j: int| 0 <= j < r@.len() ==> reset_match(self.entries(), (#[trigger] r@[j])@),
             forall|i: int|
-                0 <= i < self.entries().len() && (#[trigger] self.entries()[i]).3
+                0 <= i < self.entries().len() && (#[trigger] self.entries()[i]).4
                     && self.entries()[i].2 is Some ==> r@.contains(self.entries()[i].2->0),
     {
         proof { reveal(rings_of); }
@@ -3637,13 +3656,13 @@ impl PeerCids {
                 out@.len() <= i,
                 forall|j: int| 0 <= j < out@.len() ==> reset_match(e, (#[trigger] out@[j])@),
                 forall|m: int|
-                    0 <= m < i && (#[trigger] e[m]).3 && e[m].2 is Some ==> out@.contains(
+                    0 <= m < i && (#[trigger] e[m]).4 && e[m].2 is Some ==> out@.contains(
                         e[m].2->0,
                     ),
             decreases e.len() - i,
         {
             proof { reveal(rings_of); }
-            if self.active.get(i).3 {
+            if self.active.get(i).4 {
                 if let Some(t) = self.active.get(i).2 {
                     let ghost o0 = out@;
                     out.push(t);
@@ -3651,7 +3670,7 @@ impl PeerCids {
                         assert(tok_is(e[i as int].2, t@));
                         assert(out@[o0.len() as int] == t);
                         assert forall|m: int|
-                            0 <= m < i + 1 && (#[trigger] e[m]).3 && e[m].2 is Some implies out@.contains(
+                            0 <= m < i + 1 && (#[trigger] e[m]).4 && e[m].2 is Some implies out@.contains(
                             e[m].2->0,
                         ) by {
                             if m < i {
@@ -3716,6 +3735,7 @@ impl PeerCids {
                         old(self).entries()[i].1,
                         old(self).entries()[i].2,
                         true,
+                        old(self).entries()[i].4,
                     ),
                 ),
             r matches Some(c) ==> peer_has_cid(final(self).entries(), c@),
@@ -3747,14 +3767,14 @@ impl PeerCids {
             tick(Tracked(bud), 1);
             proof { reveal(rings_of); }
             if !self.active.get(i).3 {
-                let e = self.active.replace(i, (0u64, Vec::new(), None, false));
+                let e = self.active.replace(i, (0u64, Vec::new(), None, false, false));
                 proof { Budget::ask(bud, m_cid()); }
                 let c = slice_to_vec(e.1.as_slice());
-                self.active.set(i, (e.0, e.1, e.2, true));
+                self.active.set(i, (e.0, e.1, e.2, true, e.4));
                 proof {
                     assert(self.rings_ok());
                     let e1 = self.active@;
-                    assert(e1 =~= e0.update(i as int, (e.0, e.1, e.2, true)));
+                    assert(e1 =~= e0.update(i as int, (e.0, e.1, e.2, true, e.4)));
                     lemma_mark_parts(*old(self), *self, i as int);
                     lemma_update_used(e0, i as int, self.largest_rpt);
                     lemma_used_after_mark(e0, i as int);
@@ -3772,6 +3792,150 @@ impl PeerCids {
             assert(e0[j].3);
         }
         None
+    }
+}
+
+impl PeerCids {
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+    //# An endpoint MUST NOT check for any stateless reset tokens associated
+    //# with connection IDs it has not used or for connection IDs that have
+    //# been retired.
+    /// A datagram went out under `cid`: from now on its reset token counts.
+    pub fn mark_sent(&mut self, cid: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_pc_walk(),
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            old(bud).n() - final(bud).n() <= c_pc_walk(),
+            final(self).wf(),
+            marked_sent(old(self).entries(), final(self).entries(), cid@),
+            Self::but_marks(*old(self), *final(self)),
+    {
+        proof { reveal(rings_of); }
+        let ghost e0 = self.active@;
+        let mut i: usize = 0;
+        while i < self.active.len()
+            invariant
+                bud.asked() <= old(bud).asked(),
+                self.wf(),
+                old(self).wf(),
+                e0 == old(self).active@,
+                self.active@.len() == e0.len() <= PEER_CID_CAP,
+                i <= e0.len(),
+                *self == (PeerCids { active: self.active, ..*old(self) }),
+                forall|j: int| 0 <= j < e0.len() ==> #[trigger] self.active@[j] == (
+                    e0[j].0, e0[j].1, e0[j].2, e0[j].3, e0[j].4 || j < i && e0[j].1@ == cid@),
+                old(bud).n() >= c_pc_walk(),
+                old(bud).n() - bud.n() == i,
+            decreases e0.len() - i,
+        {
+            tick(Tracked(bud), 1);
+            proof { reveal(rings_of); }
+            if !self.active.get(i).4 && eq_bytes(self.active.get(i).1.as_slice(), cid) {
+                let ghost s0 = *self;
+                let e = self.active.replace(i, (0u64, Vec::new(), None, false, false));
+                self.active.set(i, (e.0, e.1, e.2, e.3, true));
+                proof {
+                    assert(self.active@ =~= s0.active@.update(i as int, (e.0, e.1, e.2, e.3, true)));
+                    assert(self.rings_ok());
+                    lemma_sent_wf(s0, *self, i as int);
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    /// `n` is `o` but for its entries' marks.
+    pub closed spec fn but_marks(o: PeerCids, n: PeerCids) -> bool {
+        n == (PeerCids { active: n.active, ..o })
+    }
+
+    pub proof fn lemma_but_marks(o: PeerCids, n: PeerCids, c: Seq<u8>)
+        requires
+            Self::but_marks(o, n),
+            marked_sent(o.entries(), n.entries(), c),
+        ensures
+            n.zero_len_spec() == o.zero_len_spec(),
+            n.current_spec() == o.current_spec(),
+            n.largest_rpt_spec() == o.largest_rpt_spec(),
+            n.retire_pending_spec() == o.retire_pending_spec(),
+            n.retire_unacked_spec() == o.retire_unacked_spec(),
+            n.received_cids() == o.received_cids(),
+            n.acked() == o.acked(),
+            n.evict_pending_spec() == o.evict_pending_spec(),
+            n.evict_unacked_spec() == o.evict_unacked_spec(),
+            n.retires_owed() == o.retires_owed(),
+            forall|s: u64| #[trigger] n.evicted(s) == o.evicted(s),
+            forall|s: u64| #[trigger] n.retired(s) == o.retired(s),
+            forall|s: u64| #[trigger] n.may_retire(s) == o.may_retire(s),
+            forall|x: Seq<u8>| #[trigger] peer_has_cid(n.entries(), x) == peer_has_cid(o.entries(), x),
+            forall|s: u64| #[trigger] peer_has_seq(n.entries(), s) == peer_has_seq(o.entries(), s),
+            forall|s: u64| #[trigger] peer_used(n.entries(), s) == peer_used(o.entries(), s),
+    {
+        lemma_same_ids(o.entries(), n.entries());
+    }
+}
+
+/// The same numbers, IDs and used marks.
+proof fn lemma_same_ids(a: Seq<PeerEntry>, b: Seq<PeerEntry>)
+    requires
+        a.len() == b.len(),
+        forall|i: int| 0 <= i < a.len() ==> (#[trigger] b[i]).0 == a[i].0 && b[i].1 == a[i].1 && b[i].3 == a[i].3,
+    ensures
+        forall|x: Seq<u8>| #[trigger] peer_has_cid(b, x) == peer_has_cid(a, x),
+        forall|s: u64| #[trigger] peer_has_seq(b, s) == peer_has_seq(a, s),
+        forall|s: u64| #[trigger] peer_used(b, s) == peer_used(a, s),
+{
+    assert forall|x: Seq<u8>| #[trigger] peer_has_cid(b, x) == peer_has_cid(a, x) by {
+        if peer_has_cid(a, x) {
+            let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).1@ == x;
+            assert(b[i].1@ == x);
+        }
+        if peer_has_cid(b, x) {
+            let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]).1@ == x;
+            assert(a[i].1@ == x);
+        }
+    }
+    assert forall|s: u64| #[trigger] peer_has_seq(b, s) == peer_has_seq(a, s) by {
+        if peer_has_seq(a, s) {
+            let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == s;
+            assert(b[i].0 == s);
+        }
+        if peer_has_seq(b, s) {
+            let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]).0 == s;
+            assert(a[i].0 == s);
+        }
+    }
+    assert forall|s: u64| #[trigger] peer_used(b, s) == peer_used(a, s) by {
+        if peer_used(a, s) {
+            let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == s && a[i].3;
+            assert(b[i].0 == s && b[i].3);
+        }
+        if peer_used(b, s) {
+            let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]).0 == s && b[i].3;
+            assert(a[i].0 == s && a[i].3);
+        }
+    }
+}
+
+/// Marking entry `i` as sent with keeps `wf`.
+proof fn lemma_sent_wf(a: PeerCids, b: PeerCids, i: int)
+    requires
+        a.wf(),
+        0 <= i < a.active@.len(),
+        b == (PeerCids { active: b.active, ..a }),
+        b.active@ == a.active@.update(i, (a.active@[i].0, a.active@[i].1, a.active@[i].2, a.active@[i].3, true)),
+        b.rings_ok(),
+    ensures
+        b.wf(),
+{
+    let (e0, e1) = (a.active@, b.active@);
+    assert forall|j: int| 0 <= j < e0.len() implies (#[trigger] e1[j]).0 == e0[j].0 && e1[j].1 == e0[j].1 && e1[j].2 == e0[j].2 && e1[j].3 == e0[j].3 by {}
+    lemma_same_ids(e0, e1);
+    lemma_ev_same(e0, e1, a.ev, a.largest_rpt);
+    assert forall|x: u64| x < b.largest_rpt implies #[trigger] b.retired(x) by {
+        assert(a.retired(x));
     }
 }
 
@@ -3817,6 +3981,7 @@ proof fn lemma_cids_step(o: PeerCids, n: PeerCids, seq: u64)
             #![trigger peer_used(o.active@, s)]
             #![trigger peer_used(n.active@, s)]
             peer_used(o.active@, s) && peer_has_seq(n.active@, s) ==> peer_used(n.active@, s),
+        went_kept(o.active@, n.active@),
         n.received@ == o.received@ && peer_has_seq(o.active@, seq) || (!peer_has_seq(o.active@, seq) && seq >= o.largest_rpt && !o.evicted(seq) && exists|v: (Seq<u8>, Option<[u8; 16]>)|
             n.received@ == #[trigger] o.received@.insert(seq, v)),
     ensures
@@ -3840,9 +4005,10 @@ proof fn lemma_cids_step(o: PeerCids, n: PeerCids, seq: u64)
             }
         }
     }
-    assert forall|j: int| 0 <= j < e1.len() implies entry_from(e0, #[trigger] e1[j]) || !o.received@.dom().contains(e1[j].0) by {
+    assert forall|j: int| 0 <= j < e1.len() implies entry_from(e0, #[trigger] e1[j]) || !o.received@.dom().contains(e1[j].0) && !e1[j].4 by {
         let s = e1[j].0;
         assert(peer_has_seq(e1, s));
+        lemma_went_at(e0, e1, j);
         if peer_has_seq(e0, s) {
             let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == s;
             assert(o.received@[s] == (e0[i].1@, e0[i].2));
@@ -3872,6 +4038,7 @@ proof fn lemma_entries_survive(o: PeerCids, n: PeerCids, seq: u64, c: Seq<u8>, t
             #![trigger peer_used(o.active@, s)]
             #![trigger peer_used(n.active@, s)]
             peer_used(o.active@, s) && peer_has_seq(n.active@, s) ==> peer_used(n.active@, s),
+        went_kept(o.active@, n.active@),
         n.received@ == o.received@ && peer_has_seq(o.active@, seq) || (!peer_has_seq(o.active@, seq) && seq >= o.largest_rpt && !o.evicted(seq) && exists|v: (Seq<u8>, Option<[u8; 16]>)|
             n.received@ == #[trigger] o.received@.insert(seq, v)),
     ensures
@@ -4281,6 +4448,7 @@ proof fn lemma_entries_fewer(o: PeerCids, n: PeerCids)
             #![trigger peer_used(o.active@, s)]
             #![trigger peer_used(n.active@, s)]
             peer_used(o.active@, s) && peer_has_seq(n.active@, s) ==> peer_used(n.active@, s),
+        went_kept(o.active@, n.active@),
     ensures
         entries_survive(o.active@, n.active@),
         cids_step(o.active@, o.received@, n.active@, n.received@),
@@ -4366,9 +4534,9 @@ pub fn sat_peer_cids(cid: &[u8; 1]) -> (r: PeerCids)
     let c0 = [0u8; 1];
     let c2 = [2u8; 1];
     let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize);
-    active.push((0u64, slice_to_vec(c0.as_slice()), None, true));
-    active.push((1u64, slice_to_vec(cid.as_slice()), Some([1u8; 16]), true));
-    active.push((2u64, slice_to_vec(c2.as_slice()), Some([2u8; 16]), false));
+    active.push((0u64, slice_to_vec(c0.as_slice()), None, true, false));
+    active.push((1u64, slice_to_vec(cid.as_slice()), Some([1u8; 16]), true, true));
+    active.push((2u64, slice_to_vec(c2.as_slice()), Some([2u8; 16]), false, false));
     let ghost e = active@;
     let r = PeerCids {
         zero_len: false,
@@ -4719,7 +4887,7 @@ proof fn lemma_mark_parts(a: PeerCids, b: PeerCids, i: int)
     requires
         a.wf_parts(),
         0 <= i < a.active@.len(),
-        b.active@ == a.active@.update(i, (a.active@[i].0, a.active@[i].1, a.active@[i].2, true)),
+        b.active@ == a.active@.update(i, (a.active@[i].0, a.active@[i].1, a.active@[i].2, true, a.active@[i].4)),
         b.rings_ok(),
         b.largest_rpt == a.largest_rpt,
         b.retire_pending == a.retire_pending,
@@ -4748,17 +4916,17 @@ proof fn lemma_update_used(e: Seq<PeerEntry>, i: int, lrpt: u64)
     requires
         0 <= i < e.len(),
     ensures
-        peer_sorted(e) ==> peer_sorted(e.update(i, (e[i].0, e[i].1, e[i].2, true))),
-        peer_distinct(e) ==> peer_distinct(e.update(i, (e[i].0, e[i].1, e[i].2, true))),
-        peer_shape(e, lrpt) ==> peer_shape(e.update(i, (e[i].0, e[i].1, e[i].2, true)), lrpt),
+        peer_sorted(e) ==> peer_sorted(e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4))),
+        peer_distinct(e) ==> peer_distinct(e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4))),
+        peer_shape(e, lrpt) ==> peer_shape(e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4)), lrpt),
         forall|j: int|
-            0 <= j < e.len() ==> (#[trigger] e.update(i, (e[i].0, e[i].1, e[i].2, true))[j]).0
-                == e[j].0 && e.update(i, (e[i].0, e[i].1, e[i].2, true))[j].1 == e[j].1 && e.update(
+            0 <= j < e.len() ==> (#[trigger] e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4))[j]).0
+                == e[j].0 && e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4))[j].1 == e[j].1 && e.update(
                 i,
-                (e[i].0, e[i].1, e[i].2, true),
+                (e[i].0, e[i].1, e[i].2, true, e[i].4),
             )[j].2 == e[j].2,
 {
-    let r = e.update(i, (e[i].0, e[i].1, e[i].2, true));
+    let r = e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4));
     assert forall|j: int| 0 <= j < e.len() implies (#[trigger] r[j]).0 == e[j].0 && r[j].1
         == e[j].1 && r[j].2 == e[j].2 by {}
 }
@@ -4770,14 +4938,14 @@ proof fn lemma_used_after_mark(e: Seq<PeerEntry>, i: int)
         0 <= i < e.len(),
     ensures
         forall|s: u64| #[trigger]
-            peer_has_seq(e.update(i, (e[i].0, e[i].1, e[i].2, true)), s) <==> peer_has_seq(e, s),
+            peer_has_seq(e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4)), s) <==> peer_has_seq(e, s),
         forall|c: Seq<u8>| #[trigger]
-            peer_has_cid(e.update(i, (e[i].0, e[i].1, e[i].2, true)), c) <==> peer_has_cid(e, c),
+            peer_has_cid(e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4)), c) <==> peer_has_cid(e, c),
         forall|s: u64| #[trigger]
-            peer_used(e.update(i, (e[i].0, e[i].1, e[i].2, true)), s) <==> peer_used(e, s) || s
+            peer_used(e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4)), s) <==> peer_used(e, s) || s
                 == e[i].0,
 {
-    let r = e.update(i, (e[i].0, e[i].1, e[i].2, true));
+    let r = e.update(i, (e[i].0, e[i].1, e[i].2, true, e[i].4));
     assert forall|s: u64| #[trigger] peer_has_seq(r, s) <==> peer_has_seq(e, s) by {
         if peer_has_seq(e, s) {
             let w = choose|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == s;

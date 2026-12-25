@@ -89,11 +89,22 @@ pub open spec fn close_carries(v: SpecConn, d: SpecOutDatagram) -> bool {
     )
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# If a key update is not possible or
+//# integrity limits are reached, the endpoint MUST stop using the
+//# connection and only send stateless resets in response to receiving
+//# packets.
+/// Every space in use can number a packet more, and the 1-RTT space whether it is in use or not: no key that has no update sealed all it
+/// may, no number is used up (RFC 9000 §12.3), and four bytes tell the next one (§17.1).
+pub open spec fn nums_left(v: SpecConn) -> bool {
+    forall|k: PacketKind| #[trigger] v.v_no_pn(k) ==> !v.v_live(k) && !(k is OneRtt)
+}
+
 /// `conn_step_poll_transmit`'s clause (next to P3's `v_only_close`): a datagram polled while Closing carries
-/// the recorded close at the right level.
+/// the recorded close at the right level. And open or Closing, it goes only if every space in use can number a packet more.
 pub open spec fn close_tx_ok(old: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     match r {
-        Some(d) => old.v_phase_spec() is Closing ==> close_carries(old, d),
+        Some(d) => nums_left(old) && (old.v_phase_spec() is Closing ==> close_carries(old, d)),
         None => true,
     }
 }

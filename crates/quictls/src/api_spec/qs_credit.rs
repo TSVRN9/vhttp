@@ -125,7 +125,7 @@ pub proof fn lemma_on_told(v: SpecQuicServer)
     assert(fold_ok(v.log, v.tls));
 }
 
-proof fn lemma_rx_plain(l: Seq<RxPkt>)
+pub proof fn lemma_rx_plain(l: Seq<RxPkt>)
     ensures
         frames_of(rx_of(l)) == plain_frames(l.map_values(|x: RxPkt| x.p)),
     decreases l.len(),

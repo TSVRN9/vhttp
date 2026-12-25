@@ -471,10 +471,10 @@ proof fn lemma_unit_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x:
 
 /// Acts that read on from where HTTP/3 of `p` was read of the last request if it had.
 #[verifier::spinoff_prover]
-proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
+proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, at: Option<int>)
     requires
         parted_with(p, q),
-        a == b + said_acts(Some(p), q, b),
+        a == b + said_acts(Some(p), q, b, at),
         forall|x: u64| x % 2 == 0 ==> #[trigger] h3_read(b, x) == h3s_read(p.h3s, x),
         !(q.h3s.conn.v_phase_spec() is Open),
     ensures
@@ -488,6 +488,9 @@ proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQu
             assert(read_ended(Some(p), q, r));
             assert(read_upto(read_before(Some(p))(x), got_frames(q.log, 0), r, x));
             lemma_reads_to(r, b, all_ids(), x);
+        } else if at is Some && reset_now(Some(p), q) {
+            assert(a =~= b.push(Act::Reset { at: at->0 }));
+            assert(a.drop_last() =~= b);
         } else {
             assert(a =~= b);
         }
@@ -497,7 +500,7 @@ proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQu
 
 /// The connection that made the close says so of the life, which did `b` and then read what it had not said yet.
 #[verifier::spinoff_prover]
-proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64)
+proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64, at: Option<int>)
     requires
         unit_app(u, p, q, c),
         u is Part ==> stop_ticked(h, a),
@@ -507,14 +510,14 @@ proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<
         is_closing(q),
         p matches Some(o) ==> o.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.v_close_spec() matches Some((app, y, _)) && app && c == y,
-        a == b + said_acts(p, q, b),
+        a == b + said_acts(p, q, b, at),
         forall|x: u64| x % 2 == 1 ==> #[trigger] h3_read(b, x) == (0nat, false),
     ensures
         app_why(h, q, a, c),
 {
     let fs = got_frames(q.log, 0);
     if !closed_for(p, q, c) {
-        lemma_parted_bye(a, b, p->0, q);
+        lemma_parted_bye(a, b, p->0, q, at);
     } else if exists|r: ReadTo| #[trigger] h3_ended(read_before(p), fs, r, c) {
         let r0 = choose|r: ReadTo| #[trigger] h3_ended(read_before(p), fs, r, c);
         assert(read_ended(p, q, r0));
@@ -537,7 +540,7 @@ proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<
 
 /// A connection that had ended: its life took in nothing and read nothing in the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
+proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, at: Option<int>)
     requires
         ended_so(h, a, p),
         h.is_prefix_of(h2),
@@ -546,7 +549,7 @@ proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: 
         (p.h3s.emitted)(3).len() <= (q.h3s.emitted)(3).len(),
         why_told(p),
         unsaid(a, b),
-        m == b || m == b + said_acts(Some(p), q, b),
+        m == b || m == b + said_acts(Some(p), q, b, at),
         app_shut(q) ==> app_shut(p),
     ensures
         ended_so(h2, m, q),
@@ -721,7 +724,7 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         }
         lemma_stop_kept(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts);
     }
-    lemma_app_now(new.hist, u, w2.ls[j].acts, b, p, q, x);
+    lemma_app_now(new.hist, u, w2.ls[j].acts, b, p, q, x, taken_up(old, new));
 }
 
 /// Slot `c` over a unit.
@@ -796,7 +799,7 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         reveal(went_on);
         assert((o.h3s.emitted)(3).is_prefix_of((q.h3s.emitted)(3)));
     }
-    lemma_slot_ended(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts, b, o, q);
+    lemma_slot_ended(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts, b, o, q, taken_up(old, new));
 }
 
 /// Every slot over a unit.

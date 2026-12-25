@@ -1,7 +1,8 @@
 //! Between two turns every connection is as a transmit poll left it that found nothing to send (the shell's half of clause E1):
 //! that poll is a step of the run that explains the history, at the server's clock then, and returned no datagram (`flushed`).
 //! What time has released since is its timers' (`fair::timers_looked`). A unit breaks it for the slot it touched alone (`others_kept`), and the turn transmits on that slot
-//! before it ends. What a poll that returns nothing says of the connection, that a limit an RFC names holds its output back or
+//! before it ends. The transmit is followed by one poll of the connection's CID updates (`Units::transmit`: the reset token of an ID
+//! first used goes to the route table then), which leaves nothing to send either (`swept`). What a poll that returns nothing says of the connection, that a limit an RFC names holds its output back or
 //! a timer is set for it, is quic's half.
 use vstd::prelude::*;
 
@@ -10,7 +11,9 @@ use crate::compose::{explained, ran};
 #[cfg(verus_keep_ghost)]
 use crate::fair::Turn;
 #[cfg(verus_keep_ghost)]
-use crate::theorem::{sent_ok, units_frame};
+use crate::theorem::units_frame;
+#[cfg(verus_keep_ghost)]
+use crate::units::{lemma_sent_polled, sent_polled, swept};
 #[allow(unused_imports)]
 use crate::theorem::{SpecServer, Unit};
 #[cfg(verus_keep_ghost)]
@@ -28,6 +31,14 @@ pub open spec fn spent_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: Con
     &&& transmit_step(a.slots[c].q, a.last_now, b.slots[c].q, None, Seq::empty())
 }
 
+/// Step `k` is that poll and step `k + 1` the poll of `c`'s CID updates after it.
+pub open spec fn swept_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    &&& spent_at(run, units, k, c)
+    &&& units[k + 1] == (Unit::Slot { c })
+    &&& run[k + 2].slots.contains_key(c)
+    &&& swept(run[k + 1].slots[c], run[k + 2].slots[c])
+}
+
 /// Step `i` of the run is no transmit, or it found nothing to send, or the next step goes on with it.
 pub open spec fn poll_goes_on(run: Seq<SpecServer>, units: Seq<Unit>, i: int, n: int) -> bool {
     units[i] matches Unit::Transmit { slot: c, .. } ==> spent_at(run, units, i, c) || i + 1 < n && (units[i + 1] matches Unit::Transmit {
@@ -42,11 +53,11 @@ pub open spec fn polls_end(run: Seq<SpecServer>, units: Seq<Unit>, m: int, n: in
     forall|i: int| m <= i < n ==> #[trigger] poll_goes_on(run, units, i, n)
 }
 
-/// At view `n` of the run every connection is as such a poll left it, and no transmit before was left off.
+/// At view `n` of the run every connection is as such a poll and the one of its CID updates left it, and no transmit before was left off.
 #[verifier::opaque]
 pub open spec fn flushed(run: Seq<SpecServer>, units: Seq<Unit>, n: int) -> bool {
     &&& forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) ==> exists|k: int|
-        0 <= k < n && #[trigger] spent_at(run, units, k, c) && run[k + 1].slots[c] == run[n].slots[c]
+        0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c]
     &&& polls_end(run, units, 0, n)
 }
 
@@ -123,11 +134,13 @@ pub proof fn lemma_flushed_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run:
 {
     reveal(flushed);
     assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies exists|k: int|
-        0 <= k < n && #[trigger] spent_at(run, units, k, c) && run[k + 1].slots[c] == run[n].slots[c] by {
+        0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c] by {
         assert(run0[n].slots.contains_key(c));
-        let k = choose|k: int| 0 <= k < n && #[trigger] spent_at(run0, units0, k, c) && run0[k + 1].slots[c] == run0[n].slots[c];
+        let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run0, units0, k, c) && run0[k + 2].slots[c]
+            == run0[n].slots[c];
         assert(units[k] == units0[k] && run[k] == run0[k] && run[k + 1] == run0[k + 1]);
-        assert(spent_at(run, units, k, c));
+        assert(units[k + 1] == units0[k + 1] && run[k + 2] == run0[k + 2]);
+        assert(swept_at(run, units, k, c));
     }
     reveal(polls_end);
     assert forall|i: int| 0 <= i < n implies #[trigger] poll_goes_on(run, units, i, n) by {
@@ -156,7 +169,7 @@ pub proof fn lemma_flushed_on(
         explained(new, run, units),
         ran(run0, units0, run, units, tn),
         others_kept(old, t, new),
-        t matches Some(c) ==> units.len() > 0 && spent_at(run, units, units.len() - 1, c),
+        t matches Some(c) ==> units.len() > 1 && swept_at(run, units, units.len() - 2, c),
     ensures
         flushed(run, units, run.len() - 1),
 {
@@ -176,13 +189,13 @@ pub proof fn lemma_flushed_on(
     reveal(flushed);
     reveal(others_kept);
     assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies exists|k: int|
-        0 <= k < n && #[trigger] spent_at(run, units, k, c) && run[k + 1].slots[c] == run[n].slots[c] by {
+        0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c] by {
         if t == Some(c) {
-            assert(spent_at(run, units, n - 1, c));
+            assert(swept_at(run, units, n - 2, c));
         } else {
             assert(run[m].slots.contains_key(c));
-            let k = choose|k: int| 0 <= k < m && #[trigger] spent_at(run, units, k, c) && run[k + 1].slots[c] == run[m].slots[c];
-            assert(spent_at(run, units, k, c));
+            let k = choose|k: int| 0 <= k < m - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[m].slots[c];
+            assert(swept_at(run, units, k, c));
         }
     }
 }
@@ -211,13 +224,16 @@ pub proof fn lemma_others_sent(old: SpecServer, v3: SpecServer, vm: SpecServer, 
         others_kept(old, t, v3),
         vm == v3 || t is Some && units_frame(v3, vm, t),
         match t {
-            Some(c) => sent_ok(vm, c, now, new),
+            Some(c) => sent_polled(vm, c, now, new),
             None => new == vm,
         },
     ensures
         others_kept(old, t, new),
 {
     reveal(others_kept);
+    if let Some(c) = t {
+        lemma_sent_polled(vm, c, now, new);
+    }
     assert forall|c: ConnId| t != Some(c) && #[trigger] new.slots.contains_key(c) implies old.slots.contains_key(c) && new.slots[c]
         == old.slots[c] by {
         assert(vm.slots.contains_key(c));
