@@ -1262,7 +1262,7 @@ proof fn lemma_read_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     reveal(wait_seen);
 }
 
-proof fn lemma_first_time(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_first_time(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.len() > 0 && b.len() > 0,
         strip(a) == strip(b),

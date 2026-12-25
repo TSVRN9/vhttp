@@ -1,0 +1,164 @@
+//! blind_rest.rs for one more conjunct of `master::accounts_proved`: why the state of a connection was dropped (`gone_known`).
+use vstd::prelude::*;
+
+use crate::blind::*;
+use crate::blind_rest::*;
+use crate::master::*;
+use crate::slept::lemma_blind_idle;
+use crate::strip::*;
+use crate::theorem::*;
+use quic::payload::PacketKind;
+
+verus! {
+
+proof fn lemma_blind_closed(h: Seq<Ev>, a: Seq<Act>)
+    ensures
+        closed_by_us(h, strip(a)) == closed_by_us(h, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_blind_closed(h, a.drop_last());
+        if !is_rec(a.last()) {
+            assert(strip(a).drop_last() =~= strip(a.drop_last()));
+            assert(strip(a).last() == blank(a.last()));
+        }
+    }
+}
+
+/// From the place that `b` has for the first `n` acts of `a` on, `b` does no more of an open connection than `a` does from there.
+proof fn lemma_blind_works(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
+    requires
+        strip(a) == strip(b),
+        0 <= n <= a.len(),
+        0 <= k <= b.len(),
+        strip(a.take(n)) == strip(b.take(k)),
+        works_on(b, k),
+    ensures
+        works_on(a, n),
+{
+    let i = choose|i: int| k <= i < b.len() && #[trigger] live_act(b[i]);
+    let v = lemma_place(a, b, i);
+    assert(live_act(a[v]));
+    if v < n {
+        lemma_strip_take(a, v, n);
+        lemma_strip_take(b, k, i);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        times_up(h, cfg, l, a),
+    ensures
+        times_up(h, cfg, m, b),
+{
+    lemma_folds(h, cfg, l, m, a, b);
+    lemma_blind_idle(h, a);
+    lemma_blind_idle(h, b);
+    if a.len() > 0 {
+        crate::slept::lemma_first_time(h, a, b);
+    } else {
+        assert(a.take(1) =~= b.take(1));
+    }
+}
+
+proof fn lemma_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
+    requires
+        alike(l, m, a, b),
+        timed_out_at(h, cfg, l, a, n),
+    ensures
+        exists|k: int| #[trigger] timed_out_at(h, cfg, m, b, k),
+{
+    let k = lemma_cut(a, b, n);
+    if works_on(b, k) {
+        lemma_blind_works(a, b, n, k);
+    }
+    lemma_starts_take(a, n);
+    lemma_starts_take(b, k);
+    lemma_up(h, cfg, l, m, a.take(n), b.take(k));
+    assert(timed_out_at(h, cfg, m, b, k));
+}
+
+proof fn lemma_starts_take(a: Seq<Act>, n: int)
+    requires
+        starts(a),
+        0 <= n <= a.len(),
+    ensures
+        starts(a.take(n)),
+{
+}
+
+proof fn lemma_unproved_blind(a: Seq<Act>, b: Seq<Act>)
+    requires
+        strip(a) == strip(b),
+        unproved(a),
+    ensures
+        unproved(b),
+{
+    assert forall|i: int, j: int| #![trigger b[i], b[j]] 0 <= i < j < b.len() && b[j] is Opened implies !(b[i] is Opened && b[i]->Opened_p.kind is Handshake) by {
+        if b[i] is Opened {
+            let n = lemma_place(a, b, i);
+            let m = lemma_place(a, b, j);
+            lemma_place_order(a, b, i, j, n, m);
+            assert(a[n] is Opened && a[m] is Opened);
+        }
+    }
+}
+
+proof fn lemma_moved(h: Seq<Ev>, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        moved_about(h, l),
+    ensures
+        moved_about(h, m),
+{
+    let (i, n) = choose|i: int, n: int| #![trigger h[i], h[n]]
+        0 <= i < h.len() && 0 <= n < h.len() && h[i] is Recv && h[n] is Recv && came_for(h, l, i) && came_for(h, l, n) && ev_peer(h[i])
+            != ev_peer(h[n]);
+    lemma_blind_came_same(h, l, m, i);
+    lemma_blind_came_same(h, l, m, n);
+    assert(h[i] is Recv && h[n] is Recv);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_rest_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        gone_known(h, cfg, l),
+    ensures
+        gone_known(h, cfg, m),
+{
+    hide(timed_out_at);
+    hide(moved_about);
+    if m.acts.len() > 0 && m.acts.last() is Gone {
+        let (a, b) = (l.acts.drop_last(), m.acts.drop_last());
+        assert(l.acts.len() > 0 && l.acts.last() is Gone && alike(l, m, a, b) && l.acts.last() == m.acts.last()) by {
+            reveal(same_life);
+            assert(strip(l.acts).last() == blank(l.acts.last()) && strip(m.acts).last() == blank(m.acts.last()));
+            assert(strip(l.acts).drop_last() =~= strip(a) && strip(m.acts).drop_last() =~= strip(b));
+        }
+        let at = m.acts.last()->Gone_at;
+        assert(gone_for(h, cfg, l, a, at));
+        lemma_folds(h, cfg, l, m, a, b);
+        lemma_blind(h, a);
+        lemma_blind(h, b);
+        lemma_blind_closed(h, a);
+        lemma_blind_closed(h, b);
+        reveal(gone_for);
+        if exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n) {
+            let n = choose|n: int| #[trigger] timed_out_at(h, cfg, l, a, n);
+            lemma_timed(h, cfg, l, m, a, b, n);
+        } else if unproved(a) {
+            lemma_unproved_blind(a, b);
+        } else if moved_about(h, l) {
+            lemma_moved(h, l, m);
+        }
+    }
+}
+
+} // verus!

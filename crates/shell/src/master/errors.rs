@@ -905,7 +905,14 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         // the frame it closed for is the last that `ids_over` counts; how it counts is open (row mm-close-ids)
         ||| c == CONNECTION_ID_LIMIT_ERROR && exists|n: int| 0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && #[trigger] ids_over(
             cfg, frames_in(h, a).take(n))
+        // `may_close`'s count less its excuse, that a RETIRE_CONNECTION_ID was acknowledged: that reads recovery's acts (row mm-close-ids)
+        ||| c == CONNECTION_ID_LIMIT_ERROR && told_many(cfg, frames_in(h, a))
     }
+}
+
+/// The client told us to retire more than twice as many of the IDs in `g` as we take.
+pub open spec fn told_many(cfg: SpecConfig, g: Seq<Fr>) -> bool {
+    seqs_issued(g).filter(|q: u64| told_to_retire(g, q)).len() > 2 * cfg.params@.active_connection_id_limit
 }
 
 /// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `close_known`, and names no frame type.

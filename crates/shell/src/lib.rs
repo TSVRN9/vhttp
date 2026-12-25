@@ -12,6 +12,14 @@ pub mod amps;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_codes;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_first;
+#[cfg(verus_keep_ghost)]
+pub mod blind_gone;
 pub mod blind_recv;
 pub mod blind_rest;
 pub mod came;

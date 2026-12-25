@@ -112,6 +112,7 @@ pub proof fn lemma_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         c == CONNECTION_ID_LIMIT_ERROR ==> forall|m: int| #![trigger ids_over(cfg, frames_in(h, ls[k].acts.take(n)).take(m))]
             0 < m <= frames_in(h, ls[k].acts.take(n)).len() && frames_in(h, ls[k].acts.take(n))[m - 1].f is NewConnectionId ==> !ids_over(
                 cfg, frames_in(h, ls[k].acts.take(n)).take(m)),
+        c == CONNECTION_ID_LIMIT_ERROR ==> !told_many(cfg, frames_in(h, ls[k].acts.take(n))),
     ensures
         !accounts_proved(h, cfg, ls),
 {
