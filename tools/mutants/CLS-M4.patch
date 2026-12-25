@@ -1,8 +1,8 @@
 diff --git a/crates/h3/src/conn/stream_data.rs b/crates/h3/src/conn/stream_data.rs
-index bff278208..2a5d53425 100644
+index c77e9e6ac..8df5bb355 100644
 --- a/crates/h3/src/conn/stream_data.rs
 +++ b/crates/h3/src/conn/stream_data.rs
-@@ -1237,7 +1237,7 @@ impl H3Conn {
+@@ -1339,7 +1339,7 @@ impl H3Conn {
              lemma_in_consts();
          }
          if stream_id == 3 {

@@ -266,7 +266,7 @@ impl Connection {
             r matches Err(c) ==> packet_refused(o.out_log(), p@, c),
             b.frames_same(o),
             b.rxq() == o.rxq(),
-            // From `o` (`lemma_gated_ran`).
+            // From `o` (`lemma_gated_chain`).
             Connection::admits(o, p@),
             p@.dcid == first && o.gate_spec(path, len, &p),
             packet_taken(o.view_spec(), path, len, first, p@),

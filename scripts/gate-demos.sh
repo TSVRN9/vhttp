@@ -891,6 +891,57 @@ printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn r
 expect_pass "exec-callers: every exec trait method has a caller" eck
 printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn reset(&mut self) { self.reset_b() }\n}\nfn on_datagram(r: &mut R) { /* r.reset(); */ }\n' > "$tmp/ec/crates/d/src/lib.rs"
 expect_fail "exec-callers: a step only its own impl names" "d::Rec::reset" eck
+# ask-sites (row mem-ask-sites): a buffer made and not reported, in a fn whose ensures speaks of the bytes, fails (frags' fill_b proved
+# that its bytes stay within its units and counted none).
+asc() { python3 -I "$root/tools/ask_sites.py" "$tmp/as"; }
+asf() { cat > "$tmp/as/crates/d/src/lib.rs"; }
+mkdir -p "$tmp/as/crates/d/src"
+asf <<'RS'
+fn quiet() -> Vec<u8> { vec![0; 9] }
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1),
+{
+    let v = vec![0u8; n];
+    proof { Budget::ask_slots(bud, *old(bud), n as nat, 1); }
+    let w = quiet();
+    let x = quiet();
+    proof { Budget::ask(bud, 2 * 9); let g = x@.push(1); }
+}
+fn silent(Tracked(bud): Tracked<&mut Budget>) { let v = vec![0u8; 7]; }
+RS
+expect_pass "ask-sites: every buffer of a fn with a clause reported" asc
+asf <<'RS'
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1),
+{
+    let v = vec![0u8; n]; // Budget::ask(bud, 1)
+}
+RS
+expect_fail "ask-sites: a buffer not reported" "d::a_b may allocate (std) and reports no bytes" asc
+asf <<'RS'
+fn deep() -> Vec<u8> { let mut v = Vec::new(); v.push(1); v }
+fn quiet() -> Vec<u8> { deep() }
+fn a_b(Tracked(bud): Tracked<&mut Budget>)
+    ensures final(bud).asked() == old(bud).asked(),
+{
+    let w = quiet();
+}
+RS
+expect_fail "ask-sites: a buffer made two calls down" "d::a_b may allocate (d::quiet) and reports no bytes" asc
+asf <<'RS'
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1),
+{
+    let v = vec![0u8; n];
+    let w = vec![0u8; n];
+    proof { Budget::ask_slots(bud, *old(bud), n as nat, 1); }
+}
+RS
+expect_fail "ask-sites: two buffers and one report" "reports no bytes" asc
+asf <<'RS'
+fn a() {}
+RS
+expect_fail "ask-sites: no fn with a clause" "no fn whose ensures names the bytes asked" asc
 # A call is resolved to its definition (tools/rust_names.py, docs/rca/2026-12-22-callers-bare-names.md): each case below
 # passed while the gate matched bare names, or is a way of naming a fn that must still count.
 pcf() { cat > "$tmp/pc/crates/d/src/lib.rs"; }

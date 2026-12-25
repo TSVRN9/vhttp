@@ -1,4 +1,6 @@
 //! `send_response`.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use byteq::budget::{tick, Budget};
 // A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
@@ -150,6 +152,7 @@ impl H3Conn {
             self.wf(),
             old(b).n() >= (ht_of(*self, stream_id) + 1) + 1 + 10 * lines_size(fields_view(resp.headers@)) + 2,
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
             r == (!self.closed && self.req_answerable(stream_id) && valid_response_f(
                 resp@,
                 self.req_state(stream_id)->0.is_head,
@@ -160,6 +163,7 @@ impl H3Conn {
     {
         hide(valid_response_f);
         proof {
+            lemma_tbl_sizes();
             lemma_ls_nonneg(resp@.headers);
             assert(resp@.headers == fields_view(resp.headers@));
             lemma_in_consts();
@@ -208,6 +212,7 @@ impl H3Conn {
             old(b).n() >= c_resp() * (fields_size(resp_fields(resp@)) + resp@.body.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1)
                 + k_resp(),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
             r.1.wf(),
             r.1.cap() == 1,
             r.1@.len() <= r.1.cap(),
@@ -237,8 +242,12 @@ impl H3Conn {
         hide(spec_pairs_bytes);
         hide(rfc_frame_header);
         hide(response_wire);
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         let ghost b0 = b.n();
+        let ghost ask0 = *b;
         proof {
             assert(resp@.headers == fields_view(resp.headers@));
             lemma_resp_cost(ht_of(c0, stream_id) + 1, resp@, b0 as int);
@@ -246,6 +255,10 @@ impl H3Conn {
         tick(Tracked(b), 1);
         tick(Tracked(b), 1);
         let mut out: CapVec<Output> = CapVec::new(1);
+        proof {
+            lemma_ask_sizes();
+            Budget::ask_slots(b, ask0, 1 as nat, slot_bytes::<Output>());
+        }
         let ghost o0 = out@;
         if !self.may_respond_b(stream_id, resp, fin, Tracked(b)) {
             proof {
@@ -299,6 +312,7 @@ impl H3Conn {
             old(self).wf(),
             old(b).n() >= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
             r.1.wf(),
             r.1.cap() == 1,
             r.1@.len() <= r.1.cap(),
@@ -312,14 +326,22 @@ impl H3Conn {
             old(b).n() - final(b).n() <= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
     {
         hide(body_piece_outs);
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         proof {
             lemma_view_body_err(c0, stream_id, data@);
             lemma_in_consts();
         }
+        let ghost ask0 = *b;
         tick(Tracked(b), 1);
         tick(Tracked(b), 1);
         let mut out: CapVec<Output> = CapVec::new(1);
+        proof {
+            lemma_ask_sizes();
+            Budget::ask_slots(b, ask0, 1 as nat, slot_bytes::<Output>());
+        }
         let ghost o0 = out@;
         proof {
             Self::lemma_idle(*self, out@);

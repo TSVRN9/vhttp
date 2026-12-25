@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/frags/runs.rs b/crates/quic/src/frags/runs.rs
-index fd835c061..b3c13257d 100644
+index 72ba1cf90..1fb7d0558 100644
 --- a/crates/quic/src/frags/runs.rs
 +++ b/crates/quic/src/frags/runs.rs
-@@ -1121,8 +1121,9 @@ pub(super) fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r:
+@@ -1123,8 +1123,9 @@ pub(super) fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r:
              }
              if b.key < s {
                  let (c, h, p, Ghost(w)) = walk(&b.right, s, e, pe);

@@ -15,8 +15,8 @@ index 3d99e4fc..b3f70df4 100644
      if dcid.len() < 8 || dcid.len() > MAX_CID_LEN || scid.len() > MAX_CID_LEN {
          return None;
      }
--    Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(scid), local_scid })
-+    Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(dcid), local_scid })
+-    Some(HandshakeIds { odcid: exact_copy(dcid), client_scid: exact_copy(scid), local_scid })
++    Some(HandshakeIds { odcid: exact_copy(dcid), client_scid: exact_copy(dcid), local_scid })
  }
  
  //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3

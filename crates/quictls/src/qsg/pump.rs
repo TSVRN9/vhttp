@@ -701,6 +701,8 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         h3_load_ok(v2.h3s.h3),
         h3_load_ok(v4.h3s.h3),
         v1.h3s.conn.v_live(PacketKind::OneRtt) == was,
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refeed_post(was, v2, now, r, s2b, s3, v3),
         h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
         h3s_own_kept(v0.h3s, v4.h3s),
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
@@ -726,6 +728,7 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
     lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
+    crate::latch::lemma_live_settle(v3, v4, Seq::empty(), ev);
 }
 
 /// `pump_backlog`'s relation from its steps' outcomes (`pump_step`, D13).
@@ -910,6 +913,34 @@ proof fn lemma_pump_refed_steps(v0: SpecQuicServer, vf: SpecQuicServer, va: Spec
     }
 }
 
+/// `lemma_pump_refed`'s frame, from the refeed's `s2b` (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_pump_refed_kept(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQuicServer, d: Seq<u8>, p: PathId,
+    now: u64, r: SpecRand, s2b: SpecQuicServer)
+    requires
+        v0.stash == Some((d, p)),
+        v0.h3s.conn.v_live(PacketKind::OneRtt),
+        v0.h3s.conn.v_phase_spec() is Open,
+        refeed_post(SpecQuicServer { stash: None, ..v0 }, vf, d, p, now, r, d.len(), s2b),
+        qs_aead_close(vf, va, now),
+        h3_load_ok(va.h3s.h3),
+        conn_inv(va.h3s.conn),
+        va.h3s.conn.v_rx_measure() <= rx_cap(),
+        va.h3s.conn.v_phase_spec() is Open ==> vf.h3s.conn.v_phase_spec() is Open,
+    ensures
+        refeed_post2(v0, va, true),
+{
+    let v1 = SpecQuicServer { stash: None, ..v0 };
+    lemma_refeed_meas(v1, vf, d, p, now, r, d.len(), s2b);
+    super::paths::lemma_refeed_paths(v1, vf, d, p, now, r, d.len(), s2b);
+    lemma_aead_close_kept(vf, va, now);
+    super::paths::lemma_qs_paths_same(vf, va);
+    reveal(refeed_post);
+    super::paths::lemma_qs_paths_refeed(v0, vf, p);
+    reveal(refeed_post2);
+    reveal(conn_rec_kept);
+}
+
 /// `pump_refeed`'s outcome when it refeeds the stash `d` of `v0`: to `vf`, then AEAD_LIMIT_REACHED's check to `va`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQuicServer, d: Seq<u8>, p: PathId,
@@ -942,19 +973,14 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
     let v1 = SpecQuicServer { stash: None, ..v0 };
     let n = d.len();
     let s2b = choose|w: SpecQuicServer| #[trigger] refeed_post(v1, vf, d, p, now, r, n, w);
-    lemma_refeed_meas(v1, vf, d, p, now, r, n, s2b);
-    super::paths::lemma_refeed_paths(v1, vf, d, p, now, r, n, s2b);
     super::receive::lemma_refeed_post_cids(v1, vf, d, p, now, r, n, s2b);
     lemma_aead_close_kept(vf, va, now);
     lemma_ev_fed(va.h3s.conn, vf.h3s.conn);
-    super::paths::lemma_qs_paths_same(vf, va);
-    reveal(refeed_post);
-    super::paths::lemma_qs_paths_refeed(v0, vf, p);
+    lemma_pump_refed_kept(v0, vf, va, d, p, now, r, s2b);
+    assert(ev_load(vf.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()) by { reveal(refeed_post); }
     if va.h3s.conn.v_phase_spec() is Open {
         lemma_held_fed(va.h3s.conn, vf.h3s.conn);
     }
-    reveal(refeed_post2);
-    reveal(conn_rec_kept);
     lemma_pump_refed_steps(v0, vf, va, d, p, was, now, r, s2b);
 }
 
