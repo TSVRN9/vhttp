@@ -646,18 +646,29 @@ pub open spec fn close_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
     }
 }
 
+/// D1 for a close of HTTP/3's with code `c`: it is one an RFC gives for what HTTP/3 had read by the acts `a`. What is open is named.
+pub open spec fn app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
+    ||| broken(h, cfg, l, a, true, c)
+    ||| may_close(h, cfg, l, a, true, c)
+    // open: that our control stream was open when the client refused it
+    ||| c == h3::codes::H3_CLOSED_CRITICAL_STREAM && stopped_by(frames_in(h, a), 3)
+    // open: that the handshake was complete, and the client allows us fewer than our three streams
+    ||| c == h3::codes::H3_GENERAL_PROTOCOL_ERROR
+    // open: that the GOAWAY went out before it
+    ||| c == h3::codes::H3_NO_ERROR
+}
+
 /// D1, as far as the server's lives are proved to keep it: code `c` of a CONNECTION_CLOSE sent after the acts `a` in a packet of kind `k`
 /// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-app, mm-close-aead, mm-close-early and mm-close-ids).
 pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
     if app {
-        // open: which error of HTTP/3's
-        k is OneRtt
+        k is OneRtt && app_known(h, cfg, l, a, c)
     } else {
         ||| broken(h, cfg, l, a, false, c)
         ||| may_close(h, cfg, l, a, false, c)
         ||| closed_by_them(h, a) && c == NO_ERROR
-        // open: which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
-        ||| !(k is OneRtt) && c == APPLICATION_ERROR
+        // which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
+        ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
         // open: how many packets a key sealed or failed to open
         ||| c == AEAD_LIMIT_REACHED
         // open: that a key update came too early

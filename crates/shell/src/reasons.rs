@@ -4,6 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::closed_h3::*;
 use crate::closing_frame::*;
 use crate::exact::*;
 use crate::grounds::*;
@@ -89,7 +90,7 @@ pub open spec fn known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 
 proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
     requires
-        app || acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR,
+        if app { app_known(h, cfg, l, a, c) } else { acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR },
     ensures
         known_so(h, cfg, l, a, k, close_frame_spec(app, c, why, k)),
 {
@@ -107,9 +108,11 @@ proof fn lemma_ground_why(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a
         !(q.h3s.conn.v_phase_spec() is Open),
         q.h3s.conn.v_close_spec() matches Some((app, c, why)) && ps[m].frames[x] == close_frame_spec(app, c, why, ps[m].kind) && (app
             || reason_known(q, c)),
+        (q.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> app_so(q.log, a, shut_code(q)) && norm(raw(h, a)) == norm(q.log),
 {
     reveal(ground);
     assert(has_close(ps));
+    reveal(ended_so);
 }
 
 /// One close of a life.
@@ -133,6 +136,9 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: i
     let (app, c, why) = q.h3s.conn.v_close_spec()->0;
     if !app && c != KEY_UPDATE_ERROR {
         lemma_reason_judged(h, cfg, l, a, ps, q, c);
+    }
+    if app {
+        lemma_app_judged(h, cfg, l, a, q.log, c);
     }
     lemma_known_so(h, cfg, l, a, ps[m].kind, app, c, why);
 }

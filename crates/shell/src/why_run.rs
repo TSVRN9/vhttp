@@ -372,7 +372,7 @@ proof fn lemma_one_told(a: SpecQuicServer, now: u64, b: SpecQuicServer, r: Optio
     }
 }
 
-proof fn lemma_chain_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int)
+pub proof fn lemma_chain_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int)
     requires
         sends_chain(old, slot, now, new, chain, paths),
         why_told(chain[0]),
@@ -518,7 +518,7 @@ pub proof fn lemma_run_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
-proof fn lemma_run_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_run_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

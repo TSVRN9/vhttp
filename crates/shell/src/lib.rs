@@ -66,6 +66,9 @@ pub mod judged;
 pub mod tls_judged;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod closed_h3;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod closing_frame;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
