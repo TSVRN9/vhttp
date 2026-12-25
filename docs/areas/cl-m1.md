@@ -8,7 +8,7 @@ head it names and merge the integration branch when that head lands.
 | Fn | Clause (`sized() ==>` unless it says no) |
 |---|---|
 | `payload::parse_payload` on n bytes | `m_payload(n)`: 88 a byte for the frame list, 88 * 32 more above 16 bytes, 8 a byte for the frames' own buffers |
-| `header::parse_header` | the bytes the header and its packet take, no hypothesis |
+| `header::parse_header`, `frame::parse_crypto`, `parse_stream`, `parse_new_connection_id`, `parse_close` | none: the caller reports, below |
 | `protect::unprotect`, `protect_kp::unprotect_kp` | 240 a byte of the packet |
 | `protect::open_datagram_b`, `protect_kp::open_datagram_kp_b` | `m_open(d)` = 16,384 + 256 d |
 | `Frags` insert, `CryptoStream::on_crypto_c_b` | `m_frags(n)` = 22 n + 1,280 |
@@ -33,11 +33,15 @@ The frame list is the largest term. It is not quadratic: a payload is a part of 
 `pkt_ct`, `hp` and crypto keep their signatures (ct-check pins them), so `open_one` and `KeyPhase::open_1rtt` ask from the table `m_open_ct` (4 n) and
 `m_open_sel` (5 n), and the seals from `m_seal_ct` (4 n). Nothing proves the table: row mem-crypto-sizes.
 
+The parsers of a header and of one frame take no `Budget` either. They tick nothing, and ct-check calls a fn that takes the `Budget` and does
+unticked work unpaid; their pinned steps also moved. Their callers report `header_used` and `taken`, the bytes of the input that the copies are
+of. That a parser copies no more than that is read off its code: the same row.
+
 ## Count (2026-12-25)
 
-**138 fns done, 0 left**, of the exec fns in M1's files that take a `Budget`.
+**128 fns done, 0 left**, of the exec fns in M1's files that take a `Budget` (138 before the parsers gave theirs back).
 
-83 fns of these files may allocate and take none (a list from `tools/ask_sites.py`'s own call graph). Those on a shipped path are called,
+Over 80 fns of these files may allocate and take none (a list from `tools/ask_sites.py`'s own call graph). Those on a shipped path are called,
 through each other, by a fn that has a clause and reports for them; `scripts/ask-sites.sh` fails when it does not. The others are the
 twins from before the budget (`Frags::insert`, `CryptoStream::on_crypto`, `Reassembly::insert`, `protect::protect`, ..), whose callers are
 each other, tests, or `transmit_b`, which reports for `protect_datagram`.
