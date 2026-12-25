@@ -5,6 +5,8 @@ pub mod qs_ensures;
 pub mod qs_acts;
 pub mod qs_link;
 #[cfg(verus_keep_ghost)]
+pub mod qs_met;
+#[cfg(verus_keep_ghost)]
 pub mod qs_opens;
 pub mod qs_early;
 pub mod qs_gone;
