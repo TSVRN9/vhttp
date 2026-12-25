@@ -223,6 +223,7 @@ proof fn lemma_due_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         debt(h, cfg, l, a, until, Duty::Reset(id)),
 {
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
