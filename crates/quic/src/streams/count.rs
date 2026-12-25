@@ -268,7 +268,12 @@ pub open spec fn judges_kept(s0: Streams, s1: Streams) -> bool {
 
 /// What a receiving part's frames are judged by (§4.1, §4.5): its largest offset, final size and limit.
 pub open spec fn rx_judges_same(a: SpecRecv, b: SpecRecv) -> bool {
-    b.high == a.high && b.final_size == a.final_size && b.limit == a.limit
+    b.high == a.high && b.final_size == a.final_size && b.limit == a.limit && stop_stays(a, b)
+}
+
+/// A stream we stopped stays stopped, by the same STOP_SENDING.
+pub open spec fn stop_stays(a: SpecRecv, b: SpecRecv) -> bool {
+    a.stop is Some ==> b.stop == a.stop
 }
 
 /// No stream received anything and no stream's limit moved: every op but a received frame and `poll_frames`.

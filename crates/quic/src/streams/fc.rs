@@ -263,7 +263,7 @@ pub open spec fn credits_sent(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> b
 
 /// The same largest offset and final size (§4.5).
 pub open spec fn rx_size_same(a: SpecRecv, b: SpecRecv) -> bool {
-    b.high == a.high && b.final_size == a.final_size
+    b.high == a.high && b.final_size == a.final_size && stop_stays(a, b)
 }
 
 /// Every limit enforced is the same, and everything else frames are judged by.

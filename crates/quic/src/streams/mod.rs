@@ -2436,7 +2436,8 @@ spec fn wf_grants(entries: Seq<Entry>, ids: StreamIds, conn_send: SendCredit, tx
 
 /// The bytes sent on a stream are never forgotten, and only grow.
 pub open spec fn ends_up(s0: Streams, s1: Streams) -> bool {
-    forall|j: u64| #[trigger] s0.ends_spec().contains_key(j) ==> s1.ends_spec().contains_key(j) && s0.ends_spec()[j] <= s1.ends_spec()[j]
+    &&& forall|j: u64| #[trigger] s0.ends_spec().contains_key(j) ==> s1.ends_spec().contains_key(j) && s0.ends_spec()[j] <= s1.ends_spec()[j]
+    &&& forall|j: u64| #[trigger] s0.send_reset(j) ==> s1.send_reset(j)
 }
 
 /// Entry `i` becomes `ne`, its sending part's limit and the credit frames as they were, or both moved by a MAX_STREAM_DATA.
@@ -2551,6 +2552,7 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
         0 <= i < s0.entries@.len(),
         created(s0.ids, ne.id),
         ne.id == s0.entries@[i].id,
+        forall|j: u64| #[trigger] s0.send_reset(j) ==> s1.send_reset(j),
         s1.ids == s0.ids,
         s1.tx_bidi == s0.tx_bidi,
         s1.tx_uni == s0.tx_uni,
@@ -2614,6 +2616,7 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
         !created(s0.ids, e.id),
         forall|y: u64| #[trigger] created(s0.ids, y) ==> created(s1.ids, y),
         s1.ids.local_uni_limit_spec() == s0.ids.local_uni_limit_spec(),
+        forall|j: u64| #[trigger] s0.send_reset(j) ==> s1.send_reset(j),
         s1.conn_send == s0.conn_send,
         s1.tx_bidi == s0.tx_bidi,
         s1.tx_uni == s0.tx_uni,
@@ -5156,6 +5159,7 @@ proof fn lemma_post_refl(s: Streams, f: SpecFrame, ev: Seq<SpecStreamEvent>, r: 
 }
 
 /// `post_rest` from a state equivalent to the starting one.
+#[verifier::spinoff_prover]
 proof fn lemma_post_before(
     s0: Streams,
     s1: Streams,
@@ -5180,6 +5184,14 @@ proof fn lemma_post_before(
         == s0.send_reset(j) by {
         assert(s1.send_reset(j) == s0.send_reset(j));
         assert(s1.tx_flight(j) == s0.tx_flight(j));
+    }
+    assert(ends_up(s0, s2)) by {
+        assert forall|j: u64| #[trigger] s0.send_reset(j) implies s2.send_reset(j) by {
+            assert(s1.send_reset(j));
+        }
+        assert forall|j: u64| #[trigger] s0.ends_spec().contains_key(j) implies s2.ends_spec().contains_key(j) && s0.ends_spec()[j] <= s2.ends_spec()[j] by {
+            assert(s1.ends_spec().contains_key(j));
+        }
     }
     if let SpecFrame::StopSending { stream_id, .. } = f {
         if s0.tx_part(stream_id) is Some {
@@ -6313,9 +6325,10 @@ pub open spec fn tx_ok(s: Streams, f: SpecFrame) -> bool {
             None => false,
         },
         SpecFrame::ResetStream { stream_id, final_size, .. } => match s.tx_part(stream_id) {
-            Some(q) => final_size == q.sent_end_spec(),
+            Some(q) => final_size == q.sent_end_spec() && s.send_reset(stream_id),
             None => false,
         },
+        SpecFrame::StopSending { stream_id, .. } => s.rx_spec(stream_id).stop is Some,
         _ => true,
     }
 }
@@ -6330,9 +6343,10 @@ spec fn tx_inv(s: Streams, f: SpecFrame) -> bool {
         SpecFrame::ResetStream { stream_id, error_code, final_size } => match s.tx_part(
             stream_id,
         ) {
-            Some(q) => q.reset_spec() == Some((error_code, final_size)),
+            Some(q) => q.reset_spec() == Some((error_code, final_size)) && s.send_reset(stream_id),
             None => false,
         },
+        SpecFrame::StopSending { stream_id, .. } => s.rx_spec(stream_id).stop is Some,
         _ => true,
     }
 }
@@ -6448,6 +6462,8 @@ proof fn lemma_tx_grows(s1: Streams, s2: Streams, i: int, n: int, o: Seq<Frame>)
         s1.entries@[i].send is Some ==> s2.entries@[i].send is Some
             && s2.entries@[i].send->0.sent_end_spec() >= s1.entries@[i].send->0.sent_end_spec()
             && s2.entries@[i].send->0.reset_spec() == s1.entries@[i].send->0.reset_spec(),
+        s2.resets == s1.resets,
+        forall|j: u64| stop_stays(s1.rx_spec(j), #[trigger] s2.rx_spec(j)),
         out_tx(s1, n, o),
     ensures
         out_tx(s2, n, o),
@@ -6458,6 +6474,10 @@ proof fn lemma_tx_grows(s1: Streams, s2: Streams, i: int, n: int, o: Seq<Frame>)
     reveal(wf_entries);
     assert forall|k: int| n <= k < o.len() implies tx_inv(s2, (#[trigger] o[k])@) by {
         let f = o[k]@;
+        assert(tx_inv(s1, f));
+        if let SpecFrame::StopSending { stream_id, .. } = f {
+            assert(stop_stays(s1.rx_spec(stream_id), s2.rx_spec(stream_id)));
+        }
         let id = match f {
             SpecFrame::Stream { stream_id, .. } => stream_id,
             SpecFrame::ResetStream { stream_id, .. } => stream_id,
@@ -7407,6 +7427,7 @@ proof fn lemma_recv_op_post(
             &&& r.window_spec() == r0.window_spec()
             &&& r.rfc().state == r0.rfc().state
             &&& r.rfc().events == r0.rfc().events
+            &&& stop_stays(r0.rfc(), r.rfc())
             &&& r.rfc().stopped == r0.rfc().stopped
             &&& r.rfc().taken == r0.rfc().taken
             &&& r.rfc().stop_ev == r0.rfc().stop_ev
@@ -7438,6 +7459,14 @@ proof fn lemma_recv_op_post(
     lemma_sum_update(s1.entries@, i, ne, 11);
     lemma_swap(s1, s2, i, ne);
     lemma_swap_kept(s0, s1, s2, i, ne);
+    assert forall|j: u64| stop_stays(s1.rx_spec(j), #[trigger] s2.rx_spec(j)) by {
+        assert(s2.rx_window(j) == s1.rx_window(j));
+        if j == id && ne.recv is Some {
+            assert(s1.rtr@[id] == e0.recv->0.trace());
+        } else {
+            assert(s2.rx_trace(j) == s1.rx_trace(j));
+        }
+    }
     lemma_tx_grows(s1, s2, i, n, o);
     if ctl_only {
         assert forall|j: u64| #[trigger] s2.rx_trace(j) == s1.rx_trace(j) by {

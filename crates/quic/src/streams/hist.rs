@@ -496,10 +496,12 @@ pub open spec fn no_stream(sf: Seq<SpecFrame>) -> bool {
 }
 
 /// `s` counts the bytes `f` sent (`Streams::ends_spec`), so that the client's credit covers them
-/// (`Streams::lemma_send_limits`).
+/// (`Streams::lemma_send_limits`); and the stream of a RESET_STREAM or a STOP_SENDING sent is reset, or stopped.
 #[verifier::opaque]
 pub open spec fn end_counted(s: Streams, f: SpecFrame) -> bool {
-    stream_of(f) matches Some(id) ==> s.ends_spec().contains_key(id) && end_on(f, id) <= s.ends_spec()[id]
+    &&& stream_of(f) matches Some(id) ==> s.ends_spec().contains_key(id) && end_on(f, id) <= s.ends_spec()[id]
+    &&& f matches SpecFrame::ResetStream { stream_id, .. } ==> s.send_reset(stream_id)
+    &&& f matches SpecFrame::StopSending { stream_id, .. } ==> s.rx_spec(stream_id).stop is Some
 }
 
 /// `end_counted` of every frame of `sf`.
@@ -512,12 +514,16 @@ pub proof fn lemma_ends_kept(s: Streams, s2: Streams, sf: Seq<SpecFrame>)
     requires
         ends_counted(s, sf),
         ends_up(s, s2),
+        forall|j: u64| super::count::stop_stays(s.rx_spec(j), #[trigger] s2.rx_spec(j)),
     ensures
         ends_counted(s2, sf),
 {
     reveal(end_counted);
     assert forall|i: int| 0 <= i < sf.len() implies end_counted(s2, #[trigger] sf[i]) by {
         assert(end_counted(s, sf[i]));
+        if let SpecFrame::StopSending { stream_id, .. } = sf[i] {
+            assert(super::count::stop_stays(s.rx_spec(stream_id), s2.rx_spec(stream_id)));
+        }
         if let Some(id) = stream_of(sf[i]) {
             assert(s.ends_spec().contains_key(id));
         }
@@ -548,7 +554,7 @@ pub open spec fn tx_data(f: SpecFrame) -> bool {
 pub open spec fn frame_held(s: Option<Streams>, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Stream { .. } => s matches Some(t) && end_counted(t, f),
-        SpecFrame::ResetStream { .. } => s matches Some(t) && tx_ok(t, f) && end_counted(t, f),
+        SpecFrame::ResetStream { .. } | SpecFrame::StopSending { .. } => s matches Some(t) && tx_ok(t, f) && end_counted(t, f),
         _ => true,
     }
 }

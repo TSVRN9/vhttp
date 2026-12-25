@@ -235,6 +235,23 @@ proof fn lemma_stop_got(t: Seq<SpecRecvIn>, w: u64)
     assert(t2.drop_last() =~= t);
 }
 
+/// A stream we stopped stays stopped, whatever it is given.
+proof fn lemma_stop_stays(j: u64, w: u64, t: Seq<SpecRecvIn>, x: Seq<SpecRecvIn>)
+    ensures
+        crate::streams::stop_stays(crate::recv_stream::rfc_recv(j, w, t), crate::recv_stream::rfc_recv(j, w, t + x)),
+    decreases x.len(),
+{
+    if x.len() == 0 {
+        assert(t + x =~= t);
+    } else {
+        lemma_stop_stays(j, w, t, x.drop_last());
+        assert(t + x =~= (t + x.drop_last()).push(x.last()));
+        reveal(crate::recv_stream::rfc_recv_step);
+        reveal(crate::recv_stream::recv_deliver);
+        crate::recv_stream::lemma_recv_push(j, w, t + x.drop_last(), x.last());
+    }
+}
+
 /// Stream `j` of `t2`, after the frame `f` that broke no rule.
 proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
     requires
@@ -247,6 +264,7 @@ proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
         t2.rx_spec(j).limit == t.rx_spec(j).limit,
         counted(t.rx_spec(j)) == credit_before(t.rx_trace(j)),
         counted(t2.rx_spec(j)) == credit_before(t2.rx_trace(j)),
+        crate::streams::stop_stays(t.rx_spec(j), t2.rx_spec(j)),
 {
     let w = t.rx_window(j);
     let (a, b) = (t.rx_trace(j), t2.rx_trace(j));
@@ -257,6 +275,10 @@ proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
     lemma_recv_anchor(j, w, a);
     lemma_recv_anchor(j, w, b);
     assert(b == rx_trace_after(t, f, Ok(()), j) + stop_ins(t, t2, f, j));
+    assert(crate::streams::stop_stays(t.rx_spec(j), t2.rx_spec(j))) by {
+        lemma_stop_stays(j, w, a, rx_trace_after(t, f, Ok(()), j).skip(a.len() as int) + stop_ins(t, t2, f, j));
+        assert(b =~= a + (rx_trace_after(t, f, Ok(()), j).skip(a.len() as int) + stop_ins(t, t2, f, j)));
+    }
     if frame_stream_id(f) == Some(j) && (f is Stream || f is ResetStream) {
         assert(b =~= rx_trace_after(t, f, Ok(()), j));
         if t.is_removed(j) {
