@@ -34,6 +34,9 @@ hold of the shipped types under the hypothesis `sized()` alone. `QuicServerG::ca
 - **A push on a `Vec` made with its room** (`Connection.events`, `Connection.cid_updates`) is not reported: it asks for nothing while the length stays under
   the capacity. The bound on the length is proved; that std keeps the capacity is row mem-with-cap.
 - The quiet fns take no `Budget`; the caller reports for each step in the block it stands in.
+- **The parsers of a header and of one frame are quiet** (`header.rs`; `bytes_at` to `parse_close` in `frame.rs`; `version_negotiation`, `vn_packet`;
+  `initial_parts`). They return their cost and tick nothing, so with a `Budget` ct-check calls them unpaid (12, and the cap is 3). Their callers, which
+  tick that cost, report the bytes: `header_used` of the header, `taken` of the frame, `m_vn` of an answer. The callers' clauses are the same as before.
 
 ## Changed in exec code
 
