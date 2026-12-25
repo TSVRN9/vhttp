@@ -411,18 +411,24 @@ pub open spec fn had_by(l: Life, at: int, m: int) -> bool {
 }
 
 /// The datagram `h[at]` ends in a reset token that a connection there takes for one of its client's (`ends_in_token`); or in one that the client of
-/// a connection there gave in a NEW_CONNECTION_ID frame, and that connection was over (`over_since`): from then on it took in nothing, and sent
-/// nothing but its close.
-pub open spec fn ends_in_given(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
-    ends_in_token(h, ls, at) || exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_came(
+/// a connection there gave in a NEW_CONNECTION_ID frame, and that connection was over (`was_over`).
+pub open spec fn ends_in_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    ends_in_token(h, ls, at) || exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_given_by(
         h,
         ls[j].acts.take(m),
         ev_data(h[at]),
-    ) && crate::over::over_since(ls[j], m)
+    ) && was_over(h, cfg, ls[j], m, at)
+}
+
+/// Life `l` was over when `h[at]` came, after its first `m` acts: from there on it took in nothing, and sent nothing but its close (`over_since`), and
+/// there is a reason why it was over (`end_known`).
+#[verifier::opaque]
+pub open spec fn was_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, at: int) -> bool {
+    crate::over::over_since(l, m) && end_known(h, cfg, l, l.acts.take(m), at)
 }
 
 /// `d` ends in a token that the client gave by the acts `a`, whatever became of the ID it is for.
-pub open spec fn token_came(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>) -> bool {
+pub open spec fn token_given_by(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>) -> bool {
     d.len() >= 21 && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
         SpecFrame::NewConnectionId { reset_token, .. } && reset_token == d.skip(d.len() - 16))
 }
@@ -736,7 +742,7 @@ pub open spec fn unfinished(h: Seq<Ev>, ls: Seq<Life>, at: int) -> Set<int> {
 /// ends in the reset token of a connection there, one that is over included (`ends_in_given`).
 #[verifier::opaque]
 pub open spec fn begun_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    opens_conn(h, cfg, ls, at) && !ends_in_given(h, ls, at) && !unlucky_turn(h, ls, at) ==> client_met(h, cfg, ls, at)
+    opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) && !unlucky_turn(h, ls, at) ==> client_met(h, cfg, ls, at)
 }
 
 /// The datagram `h[at]` was answered as `received_ok` asks of one that no connection takes, but that a server may leave it if it ends in
@@ -744,7 +750,7 @@ pub open spec fn begun_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -
 /// IDs the datagram has (RFC 9000 §6.1); a packet for a connection ID that is none of ours, a Stateless Reset (§10.3).
 #[verifier::opaque]
 pub open spec fn answered_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    !ends_in_given(h, ls, at) ==> {
+    !ends_in_given(h, cfg, ls, at) ==> {
         &&& rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at + 1] matches Ev::Sent { to, bytes, .. } && to
             == ev_peer(h[at]) && bytes == v)
         &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]

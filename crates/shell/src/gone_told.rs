@@ -210,7 +210,7 @@ pub open spec fn logs_as(h: Seq<Ev>, a: Seq<Act>, c: SpecConn) -> bool {
     &&& sents(a) == c.v_out_log().map_values(|l: SpecOutDatagram| l.packets)
 }
 
-proof fn lemma_logs_as(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
+pub proof fn lemma_logs_as(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
     requires
         life_like(h, s, l, q),
     ensures
@@ -226,16 +226,16 @@ proof fn lemma_logs_as(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer)
 
 /// The reasons that a connection's logs give are the acts'.
 #[verifier::spinoff_prover]
-proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
+pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     requires
         logs_as(h, a, c),
         0 <= at <= h.len(),
         closed_sent(c) || peer_end(c) || token_end(h.take(at), c) || retire_end(c) || spent_all(c.out_log),
     ensures
-        gone_else(h, a, at),
+        end_told(h, a, at),
 {
     reveal(logs_as);
-    reveal(gone_else);
+    reveal(end_told);
     let rx = c.rx_log;
     if closed_sent(c) {
         let n = choose|n: int| 0 <= n < c.v_out_log().len() && closes_it(#[trigger] c.v_out_log()[n]);
@@ -373,7 +373,7 @@ pub proof fn lemma_gone_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 // =====================================================================================================================
 
 /// The life as it was at a view.
-proof fn lemma_life_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, j: int)
+pub proof fn lemma_life_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m <= k <= units.len(),
@@ -639,7 +639,7 @@ proof fn lemma_shut_alone(s: SpecServer, w: World, c: ConnId)
 
 /// The timer that closed slot `c`'s connection at unit `m`, by the acts at view `k`.
 #[verifier::spinoff_prover]
-proof fn lemma_timed_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
+pub proof fn lemma_timed_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         k <= units.len(),
@@ -679,7 +679,7 @@ pub open spec fn path_out(s: SpecServer, u: Unit, c: ConnId) -> bool {
 
 /// ... if a path in use had not answered in time.
 #[verifier::spinoff_prover]
-proof fn lemma_asked_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
+pub proof fn lemma_asked_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= m < k <= units.len(),
@@ -1114,7 +1114,7 @@ proof fn lemma_unproved_later(a: Seq<Act>, b: Seq<Act>)
 
 /// From the clock read that found the close held back, the connection does nothing that an open one does.
 #[verifier::spinoff_prover]
-proof fn lemma_held_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId)
+pub proof fn lemma_held_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < k <= units.len(),
@@ -1246,12 +1246,14 @@ pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         let m = choose|m: int| 0 <= m < i && stays(run, c, m, i) && #[trigger] times_out(run[m], units[m], run[m + 1], c);
         if !timed_slot(run, units, m, i, c) {
             lemma_asked_told(h, cfg, run, units, ls, m, i, c);
+            reveal(end_told);
             reveal(gone_else);
         }
     } else if s.last_now != u64::MAX {
         lemma_view_told(h, cfg, run, units, i, c);
         lemma_logs_as(h, s, w.ls[j], q);
         lemma_logs_gone(h, a, at, q.h3s.conn);
+        reveal(gone_else);
     }
 }
 

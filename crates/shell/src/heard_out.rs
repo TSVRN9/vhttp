@@ -22,11 +22,12 @@ use crate::met_run::*;
 use crate::opened_from::*;
 use crate::opens_here::opens_under;
 use crate::outs::logs_same;
-use crate::over::over_since;
 use crate::reaches::{lemma_reaches, reached};
 use crate::received::{at_read, lemma_as_read, lemma_lives_then};
 use crate::slot_paths::*;
 use crate::taken::{lemma_added, lemma_prefix, took};
+#[cfg(verus_keep_ghost)]
+use crate::gone_told::run_told;
 use crate::theorem::*;
 use crate::why_run::{all_led, first_rx, led_ok, lemma_led_known};
 use crate::wrote::*;
@@ -95,11 +96,11 @@ pub open spec fn each_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m:
 }
 
 /// Life `l` heard out the datagram `h[at]`: if that names it and it takes datagrams from there (`takes_from`), each packet is answered, unless the
-/// life was over (`over_since`).
+/// life was over (`was_over`).
 #[verifier::opaque]
 pub open spec fn heard_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && (dcid_of(ev_data(h[at])) matches Some(x) && names(h, cfg, l, at, x)) ==> exists|m: int, e: int| #[trigger]
-        brought(h, l, at, m, e) && (over_since(l, m) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
+        brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
 }
 
 /// Every datagram of the history, by every life there.
@@ -457,6 +458,8 @@ proof fn lemma_no_sent(old: SpecServer, new: SpecServer, w: World, w2: World, j:
 #[verifier::spinoff_prover]
 proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -477,7 +480,7 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         ({
             let (m, e) = (led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int);
-            brought(h, ls[j], at, m, e) && (over_since(ls[j], m) || !takes_from(h, ls[j].acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, ls[j], at, m, e))
+            brought(h, ls[j], at, m, e) && (was_over(h, cfg, ls[j], m, at) || !takes_from(h, ls[j].acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, ls[j], at, m, e))
         }),
 {
     hide(server_ok_run);
@@ -487,7 +490,7 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_led_here(h, cfg, run, units, ls, k, c, j, at);
     lemma_brought(h, cfg, s, c, l, m, z, at);
     if !(q.h3s.conn.v_phase_spec() is Open) {
-        crate::over::lemma_over(h, cfg, run, units, ls, k, c, j);
+        crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
         return;
     }
     lemma_view_known(h, cfg, run, units, k, c);
@@ -579,6 +582,8 @@ proof fn lemma_unit_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 #[verifier::spinoff_prover]
 proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, j: int)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -615,6 +620,8 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 #[verifier::spinoff_prover]
 pub proof fn lemma_all_heard_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),

@@ -71,26 +71,27 @@ pub proof fn lemma_version_answer(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at
 }
 
 /// `answered_ok` excuses whatever `received_ok` does by a token.
-pub proof fn lemma_token_is_given(h: Seq<Ev>, ls: Seq<Life>, at: int)
+pub proof fn lemma_token_is_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         ends_in_token(h, ls, at),
     ensures
-        ends_in_given(h, ls, at),
+        ends_in_given(h, cfg, ls, at),
 {
 }
 
 /// A token excuses nothing if the connection there whose client gave it could not take it (nothing was sent to its ID, or the ID is retired) and
 /// was not over: it took in a packet of a datagram that came later.
 #[verifier::spinoff_prover]
-pub proof fn lemma_spent_token_rejects(h: Seq<Ev>, ls: Seq<Life>, at: int)
+pub proof fn lemma_spent_token_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) ==> !reset_ok(h, ls[j].acts.take(m), at),
         forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> exists|i: int| 0 <= i < ls[j].acts.len() && (#[trigger] ls[j].acts[i]) is Opened
             && !before(ls[j].acts[i], at),
     ensures
-        !ends_in_given(h, ls, at),
+        !ends_in_given(h, cfg, ls, at),
 {
-    assert forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) implies !crate::over::over_since(ls[j], m) by {
+    assert forall|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) implies !was_over(h, cfg, ls[j], m, at) by {
+        reveal(was_over);
         let i = choose|i: int| 0 <= i < ls[j].acts.len() && (#[trigger] ls[j].acts[i]) is Opened && !before(ls[j].acts[i], at);
         assert(m <= i);
         assert(crate::heard::is_rx(ls[j].acts[i]));
@@ -98,11 +99,11 @@ pub proof fn lemma_spent_token_rejects(h: Seq<Ev>, ls: Seq<Life>, at: int)
 }
 
 /// With no connection there, nobody gave a token.
-pub proof fn lemma_none_given(h: Seq<Ev>, ls: Seq<Life>, at: int)
+pub proof fn lemma_none_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         forall|j: int| 0 <= j < ls.len() ==> gone_by(#[trigger] ls[j], at) || at <= born(ls[j]),
     ensures
-        !ends_in_given(h, ls, at),
+        !ends_in_given(h, cfg, ls, at),
 {
 }
 
@@ -112,7 +113,7 @@ pub proof fn lemma_version_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: S
         0 <= at < h.len(),
         h[at] is Recv,
         rfc_version_negotiation(ev_data(h[at])) == Some(v),
-        !ends_in_given(h, ls, at),
+        !ends_in_given(h, cfg, ls, at),
         at + 1 < h.len() ==> !(h[at + 1] is Sent) || ev_data(h[at + 1]) != v || ev_peer(h[at + 1]) != ev_peer(h[at]),
     ensures
         !accounts_proved(h, cfg, ls),
@@ -131,7 +132,7 @@ pub proof fn lemma_reset_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq
     ensures
         !accounts_proved(h, cfg, ls),
 {
-    lemma_none_given(h, ls, at);
+    lemma_none_given(h, cfg, ls, at);
     reveal(answered_ok);
 }
 

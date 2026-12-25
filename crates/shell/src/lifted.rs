@@ -13,6 +13,8 @@ use crate::named::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
 use crate::taken::{lemma_added, sent_by};
+#[cfg(verus_keep_ghost)]
+use crate::gone_told::run_told;
 use crate::theorem::*;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
@@ -740,6 +742,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
             crate::once::lemma_lift_once(h, cfg, run, units, ls, at);
         }
         lemma_lift_first(h, cfg, run, units, ls, k, at);
+    }
+    assert(run_told(h, cfg, run, units, ls)) by {
+        reveal(run_told);
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at) by {
         crate::answers::lemma_lift_answered(h, cfg, run, units, ls, at);

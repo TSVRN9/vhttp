@@ -41,6 +41,7 @@ pub proof fn lemma_dropped_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     assert(!gone_known(h, cfg, l)) by {
         reveal(gone_for);
         reveal(gone_else);
+        reveal(end_told);
         assert forall|n: int| !#[trigger] timed_out_at(h, cfg, l, a, n) by {
             if timed_out_at(h, cfg, l, a, n) {
                 if n < a.len() {
@@ -229,6 +230,7 @@ pub proof fn lemma_closed_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 {
     reveal(gone_for);
     reveal(gone_else);
+        reveal(end_told);
     let a = l.acts.drop_last();
     assert(closed_by_us(h, a.take(n + 1)) is Some) by {
         assert(a.take(n + 1).last() == l.acts[n]);

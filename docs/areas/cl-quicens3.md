@@ -6,7 +6,7 @@
 | 2. quic, quictls, shell: every packet of a datagram that opened and was dropped has its reason, over the run | proved (`lemma_receive_drops`, `taken::drops_known`) |
 | 3. `received_ok` against the RFC: four findings, MM-134 to MM-137 | fixed (docs/rca/2026-12-24-lawful-drops-refused.md) |
 | 3b. Row gate-acks-full: a held record takes a number that lengthens a run or joins two; the number that waits lies below no 32 runs (`held_by`, `ack_runs::lemma_few_above`) | proved, closed |
-| 4. `received_ok` over the lives, in `accounts_proved` | open: rows cl-quicens2, e4-over-early and e4-gen-tried (docs/areas/cl-received.md) |
+| 4. `received_ok` over the lives, in `accounts_proved` | open: rows cl-quicens2, e4-end-wide and e4-gen-tried (docs/areas/cl-received.md) |
 | 5. E5: the idle and the closing deadline as folds | open: row e5-deadlines |
 
 ## Piece 2

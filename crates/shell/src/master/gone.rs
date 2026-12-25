@@ -84,9 +84,9 @@ pub open spec fn moved_about(h: Seq<Ev>, l: Life) -> bool {
             != ev_peer(h[n])
 }
 
-/// The grounds that are no time and no second address, for a drop at `h[at]` after the acts `a`.
+/// What the acts `a` or a datagram before `h[at]` say of the connection's end: an end closed it, or it was reset, or it had nothing to send with.
 #[verifier::opaque]
-pub open spec fn gone_else(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+pub open spec fn end_told(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     ||| closed_by_us(h, a) is Some
     ||| last_close(frames_in(h, a)) is Some
     ||| token_came(h, a, at)
@@ -94,6 +94,24 @@ pub open spec fn gone_else(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     // the numbers of a space, or what its key may seal, are used up
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
     ||| asked_path(h, a)
+}
+
+/// The first `n` of the acts `a` gave a reason to end the connection, its time being up or one that a CONNECTION_CLOSE of ours would carry
+/// (`close_known`), and from there on it did nothing that an open connection does.
+pub open spec fn end_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    0 <= n <= a.len() && !works_on(a, n) && (times_up(h, cfg, l, a.take(n)) || exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(n), k, app, c))
+}
+
+/// Why the connection was over when `h[at]` came, its life having done `a`: a server may not go deaf for no reason.
+#[verifier::opaque]
+pub open spec fn end_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    end_told(h, a, at) || exists|n: int| #[trigger] end_shown(h, cfg, l, a, n)
+}
+
+/// The grounds that are no time and no second address, for a drop at `h[at]` after the acts `a`.
+#[verifier::opaque]
+pub open spec fn gone_else(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    ||| end_told(h, a, at)
     // it had a close to send that §8.1 let not go
     ||| unproved(a)
 }

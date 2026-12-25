@@ -17,6 +17,8 @@ use crate::master::*;
 use crate::outs::*;
 use crate::recovered::*;
 use crate::strip::*;
+#[cfg(verus_keep_ghost)]
+use crate::gone_told::run_told;
 use crate::theorem::*;
 use crate::woven::*;
 use crate::wrote::*;
@@ -308,6 +310,9 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     crate::home_end::lemma_recovery_proved(v.hist, v.cfg, run, units, r.0.ls);
     crate::h3_run::lemma_seen_told(v.hist, v.cfg, run, units);
     crate::met_run::lemma_packets_met(v.hist, v.cfg, run, units, r.0.ls);
+    assert(run_told(v.hist, v.cfg, run, units, r.0.ls)) by {
+        reveal(run_told);
+    }
     crate::excused_run::lemma_packets_answered(v.hist, v.cfg, run, units, r.0.ls);
     crate::heard_out::lemma_all_heard_out(v.hist, v.cfg, run, units, r.0.ls);
     crate::used::lemma_used_told(v.hist, v.cfg, run, units);

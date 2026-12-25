@@ -105,23 +105,23 @@ proof fn lemma_twin_frames(h: Seq<Ev>, l: Life, m: Life, at: int)
 
 /// A token that excuses a datagram by the one list of lives does by the other.
 #[verifier::spinoff_prover]
-proof fn lemma_twin_token(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
+proof fn lemma_twin_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         twins(h, ls, ms),
-        ends_in_given(h, ls, at),
+        ends_in_given(h, cfg, ls, at),
     ensures
-        ends_in_given(h, ms, at),
+        ends_in_given(h, cfg, ms, at),
 {
     lemma_twin_alive(h, ls, ms, at);
     let token = ends_in_token(h, ls, at);
     let (j, e) = if token {
         choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && reset_ok(h, ls[j].acts.take(m), at)
     } else {
-        choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_came(h, ls[j].acts.take(m), ev_data(h[at]))
-            && crate::over::over_since(ls[j], m)
+        choose|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_given_by(h, ls[j].acts.take(m), ev_data(h[at]))
+            && was_over(h, cfg, ls[j], m, at)
     };
     lemma_twin(h, ls, ms, j);
-    let n = crate::tokens_here::lemma_blind_given(h, arbitrary(), ls[j], ms[j], at, e);
+    let n = crate::tokens_here::lemma_blind_given(h, cfg, ls[j], ms[j], at, e);
     assert(had_by(ms[j], at, n));
 }
 
@@ -138,9 +138,9 @@ pub proof fn lemma_blind_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
 {
     lemma_twins(h, ls, ms);
     reveal(answered_ok);
-    if !ends_in_given(h, ms, at) {
-        if ends_in_given(h, ls, at) {
-            lemma_twin_token(h, ls, ms, at);
+    if !ends_in_given(h, cfg, ms, at) {
+        if ends_in_given(h, cfg, ls, at) {
+            lemma_twin_token(h, cfg, ls, ms, at);
         }
         if let Some(c) = rfc_reset_dcid(ev_data(h[at])) {
             if forall|j: int| #![trigger ms[j]] alive(h, ms, at).contains(j) ==> !ours(h, ms[j], acts_before(ms[j], at), c) && !issued_id(h, ms[j], c) {
@@ -317,10 +317,10 @@ pub proof fn lemma_blind_begun(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
     hide(ends_in_given);
     lemma_twins(h, ls, ms);
     reveal(begun_ok);
-    if opens_conn(h, cfg, ms, at) && !ends_in_given(h, ms, at) && !unlucky_turn(h, ms, at) {
+    if opens_conn(h, cfg, ms, at) && !ends_in_given(h, cfg, ms, at) && !unlucky_turn(h, ms, at) {
         lemma_twin_opens(h, cfg, ls, ms, at);
-        if ends_in_given(h, ls, at) {
-            lemma_twin_token(h, ls, ms, at);
+        if ends_in_given(h, cfg, ls, at) {
+            lemma_twin_token(h, cfg, ls, ms, at);
         }
         if unlucky_turn(h, ls, at) {
             let r = choose|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r);

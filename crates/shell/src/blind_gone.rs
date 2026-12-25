@@ -123,6 +123,55 @@ pub proof fn lemma_moved(h: Seq<Ev>, l: Life, m: Life)
     assert(h[i] is Recv && h[n] is Recv);
 }
 
+/// What the acts say of the end is blind to loss recovery's acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        starts(a) && starts(b),
+        strip(a) == strip(b),
+        end_told(h, a, at),
+    ensures
+        end_told(h, b, at),
+{
+    lemma_blind(h, a);
+    lemma_blind(h, b);
+    lemma_blind_closed(h, a);
+    lemma_blind_closed(h, b);
+    reveal(end_told);
+}
+
+/// Why a connection was over, of two lives that are one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rest_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        alike(l, m, a, b),
+        end_known(h, cfg, l, a, at),
+    ensures
+        end_known(h, cfg, m, b, at),
+{
+    reveal(end_known);
+    if end_told(h, a, at) {
+        lemma_rest_told(h, a, b, at);
+    } else {
+        let n = choose|n: int| #[trigger] end_shown(h, cfg, l, a, n);
+        let k = lemma_cut(a, b, n);
+        if works_on(b, k) {
+            lemma_blind_works(a, b, n, k);
+        }
+        lemma_starts_take(a, n);
+        lemma_starts_take(b, k);
+        if times_up(h, cfg, l, a.take(n)) {
+            lemma_up(h, cfg, l, m, a.take(n), b.take(k));
+        } else {
+            let (s, app, c) = choose|s: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(n), s, app, c);
+            lemma_known(h, cfg, l, m, a.take(n), b.take(k), s, app, c);
+        }
+        assert(end_shown(h, cfg, m, b, k));
+    }
+}
+
+/// The grounds but the time.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rest_else(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
@@ -132,11 +181,10 @@ pub proof fn lemma_rest_else(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     ensures
         gone_else(h, b, at),
 {
-    lemma_blind(h, a);
-    lemma_blind(h, b);
-    lemma_blind_closed(h, a);
-    lemma_blind_closed(h, b);
     reveal(gone_else);
+    if end_told(h, a, at) {
+        lemma_rest_told(h, a, b, at);
+    }
     if unproved(a) {
         lemma_unproved_blind(a, b);
     }

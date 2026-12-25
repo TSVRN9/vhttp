@@ -21,11 +21,12 @@ use crate::master::*;
 use crate::met_run::*;
 use crate::opens_here::opens_under;
 use crate::outs::*;
-use crate::over::over_since;
 use crate::reason_ids::*;
 use crate::record::sent_as;
 use crate::slot_paths::*;
 use crate::sourced::{from_source, lemma_sourced_upto, sourced};
+#[cfg(verus_keep_ghost)]
+use crate::gone_told::run_told;
 use crate::theorem::*;
 use crate::whys::*;
 use crate::why_run::{all_led, first_rx, led_ok, lemma_led_known};
@@ -294,11 +295,11 @@ proof fn lemma_turn_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, s: Spec
 // ---- one datagram --------------------------------------------------------------------------------------------------------
 
 /// The packet at `off` of the datagram, which opens as `p` under generation `g` of the keys life `l` has after `a` (or is in error there, `bad`): it is
-/// one of the life's acts up to `b`; or the life says why it is not (`excused`); or the life takes nothing in from then on.
+/// one of the life's acts up to `b`; or the life says why it is not (`excused`); or the life was over by then (`was_over`).
 pub open spec fn packet_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, at: int, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| !bad && act_since(l, a.len(), e, at, p)
     ||| excused(h, cfg, l, a, l.acts.take(e as int), d, from, off, p)
-    ||| over_since(l, e as int)
+    ||| was_over(h, cfg, l, e as int, at + 1)
 }
 
 /// So do the packets there, `there` and `front`.
@@ -385,7 +386,7 @@ pub open spec fn turn_said(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
     &&& view_known(h, cfg, l, s) && view_known(h, cfg, m, t) && slot_ready(h, l, s)
     &&& life_grows(l, m) && life_grows(m, z)
     &&& sent_log(s.q) == sent_log(t.q)
-    &&& !(t.q.h3s.conn.v_phase_spec() is Open) ==> over_since(z, m.acts.len() as int)
+    &&& !(t.q.h3s.conn.v_phase_spec() is Open) ==> was_over(h, cfg, z, m.acts.len() as int, old.hist.len() as int + 1)
 }
 
 #[verifier::spinoff_prover]
@@ -397,7 +398,7 @@ proof fn lemma_reason(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         unmet(old.slots[c].q, new.slots[c].q, u->Datagram_d, path, u->Datagram_now, off, p, bad),
         opens_under(h, cfg, l, l.acts, u->Datagram_d, off, g, p, bad),
     ensures
-        over_since(z, m.acts.len() as int) || excused(h, cfg, z, l.acts, m.acts, u->Datagram_d, u->Datagram_from, off, p),
+        was_over(h, cfg, z, m.acts.len() as int, old.hist.len() as int + 1) || excused(h, cfg, z, l.acts, m.acts, u->Datagram_d, u->Datagram_from, off, p),
 {
     reveal(turn_said);
     let (s, t) = (old.slots[c], new.slots[c]);
@@ -426,10 +427,23 @@ proof fn lemma_reason(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
     }
 }
 
+/// A datagram given to a slot is one event of the history.
+proof fn lemma_one_event(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        gave_to(old, u, c),
+        slots_sound(old),
+    ensures
+        new.hist.len() == old.hist.len() + 1,
+{
+}
+
 /// Unit `k`.
 #[verifier::spinoff_prover]
 proof fn lemma_turn_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
         0 <= k < units.len(),
@@ -460,7 +474,8 @@ proof fn lemma_turn_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_view_known(h, cfg, run, units, k + 1, c);
     crate::received::lemma_lives_then(h, cfg, run, units, ls, k + 1, j);
     if !(run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open) {
-        crate::over::lemma_over(h, cfg, run, units, ls, k + 1, c, j);
+        crate::over_why::lemma_was_over(h, cfg, run, units, ls, k + 1, c, j);
+        lemma_one_event(run[k], units[k], run[k + 1], c);
     }
     reveal(turn_said);
 }
@@ -544,6 +559,8 @@ proof fn lemma_datagram_answered(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u
 #[verifier::spinoff_prover]
 proof fn lemma_unit_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
         packets_met(run, units, h, cfg, ls),
@@ -593,6 +610,8 @@ proof fn lemma_view_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 #[verifier::spinoff_prover]
 pub proof fn lemma_packets_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
         packets_met(run, units, h, cfg, ls),

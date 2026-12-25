@@ -9,6 +9,7 @@ use crate::opens_here::opens_under;
 use crate::story::*;
 use crate::theorem::*;
 use quic::datagram::{PathId, SpecPlain};
+use quic::payload::PacketKind;
 use quic::route::ConnId;
 use quictls::api_spec::qs_met::{error_out, left_out, past_limit, unmet};
 
@@ -68,14 +69,18 @@ proof fn lemma_no_reason(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l
 }
 
 /// None of the reasons of `excused_run::packets_answered` is there, by the acts of life `l` and the datagram: all the packets in front go to the same ID
-/// and end no walk, it is no odd Initial and not from elsewhere, at no turn is it one to turn away, and the life goes on to take things in.
-pub open spec fn no_plea(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain) -> bool {
+/// and end no walk, it is no odd Initial and not from elsewhere, and at no turn is it one to turn away.
+pub open spec fn no_words(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain) -> bool {
     &&& !crate::whys::mixed(h, cfg, l, a, d, off, p.dcid)
     &&& !crate::whys::behind_error(h, cfg, l, a, d, off)
     &&& !crate::reason_ids::odd_initial(l.acts, d, p)
     &&& p.kind is OneRtt || from == ev_peer(h[crate::master::born(l)])
     &&& forall|x: int| !#[trigger] crate::excused::turned_at(h, cfg, l, a, l.acts.take(e as int), d, off, p, x)
-    &&& !crate::over::over_since(l, e as int)
+}
+
+/// Nor was the life over after it.
+pub open spec fn no_plea(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, at: int, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain) -> bool {
+    no_words(h, cfg, l, a, e, d, from, off, p) && !crate::master::was_over(h, cfg, l, e as int, at + 1)
 }
 
 /// The server lost the packet, and only its state could say why: the statement refuses it.
@@ -92,7 +97,7 @@ pub proof fn lemma_unexplained_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, y: St
             &&& opens_under(h, cfg, l, a, d, off, g, p, false)
             &&& tries_it_here(h, cfg, y.run[k].slots[c].q, l, a, d, off, g, p.kind)
             &&& !act_since(l, m, e, y.run[k].hist.len() as int, p)
-            &&& no_plea(h, cfg, l, a, e, d, y.units[k]->Datagram_from, off, p)
+            &&& no_plea(h, cfg, l, a, e, y.run[k].hist.len() as int, d, y.units[k]->Datagram_from, off, p)
         }),
     ensures
         !accounted_by(h, cfg, y),
@@ -113,12 +118,12 @@ pub proof fn lemma_unexplained_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, y: St
 /// has the packet, and the acts show no reason. So wherever the acts of the datagram stand (`brought`).
 pub open spec fn lost_silently(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain) -> bool {
     let (a, d, from) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
-    &&& !crate::over::over_since(l, m)
+    &&& !crate::master::was_over(h, cfg, l, m, at)
     &&& crate::master::progress::takes_from(h, a, from)
     &&& opens_under(h, cfg, l, a, d, off, g, p, false)
     &&& crate::heard_out::must_try(h, cfg, l, a, at, off, g, p.kind)
     &&& !act_since(l, a.len(), e as nat, at, p)
-    &&& no_plea(h, cfg, l, a, e as nat, d, from, off, p)
+    &&& no_plea(h, cfg, l, a, e as nat, at, d, from, off, p)
 }
 
 /// A server that loses a packet of a datagram in the history without a word is refused by the history and its lives, whatever its state.
@@ -159,10 +164,72 @@ proof fn lemma_loss_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int,
     }
     reveal(crate::heard_out::heard_out);
     let (m, e) = choose|m: int, e: int| #[trigger]
-        crate::heard_out::brought(h, l, at, m, e) && (crate::over::over_since(l, m) || !crate::master::progress::takes_from(h, l.acts.take(m), ev_peer(h[at]))
+        crate::heard_out::brought(h, l, at, m, e) && (crate::master::was_over(h, cfg, l, m, at) || !crate::master::progress::takes_from(h, l.acts.take(m), ev_peer(h[at]))
             || crate::heard_out::each_answered(h, cfg, l, at, m, e));
     assert(lost_silently(h, cfg, l, at, m, e, off, g, p));
     assert(crate::excused_run::packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false));
+}
+
+/// After the acts `a`, the last of them an open connection's, nothing has ended it: nobody closed it, no reset came, its time is not up, it has numbers and
+/// connection IDs left, and the acts give no reason to close.
+pub open spec fn no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    &&& a.len() > 0 && crate::master::live_act(a.last()) && !crate::master::times_up(h, cfg, l, a)
+    &&& forall|k: PacketKind, app: bool, c: u64| !#[trigger] crate::master::close_known(h, cfg, l, a, k, app, c)
+    &&& !crate::master::end_told(h, a, at)
+}
+
+/// That such a life takes nothing in any more is no excuse.
+#[verifier::spinoff_prover]
+pub proof fn lemma_deaf_is_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, at: int)
+    requires
+        0 <= m <= l.acts.len(),
+        no_end(h, cfg, l, l.acts.take(m), at),
+    ensures
+        !crate::master::was_over(h, cfg, l, m, at),
+{
+    let a = l.acts.take(m);
+    reveal(crate::master::was_over);
+    reveal(crate::master::end_known);
+    assert forall|n: int| !#[trigger] crate::master::end_shown(h, cfg, l, a, n) by {
+        if crate::master::end_shown(h, cfg, l, a, n) {
+            if n < a.len() {
+                assert(crate::master::live_act(a[a.len() - 1]));
+                assert(crate::master::works_on(a, n));
+            }
+            assert(a.take(n) =~= a);
+        }
+    }
+}
+
+/// A server that goes deaf: from `h[at]` on it takes nothing in for a connection that nothing had ended, and says nothing.
+pub open spec fn gone_deaf(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain) -> bool {
+    let (a, d, from) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
+    &&& no_end(h, cfg, l, a, at) && no_end(h, cfg, l, l.acts.take(e), at + 1)
+    &&& crate::master::progress::takes_from(h, a, from)
+    &&& opens_under(h, cfg, l, a, d, off, g, p, false)
+    &&& crate::heard_out::must_try(h, cfg, l, a, at, off, g, p.kind)
+    &&& !act_since(l, a.len(), e as nat, at, p)
+    &&& no_words(h, cfg, l, a, e as nat, d, from, off, p)
+}
+
+/// Its history and its lives refuse it.
+pub proof fn lemma_deaf_server_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < y.ls.len(),
+        !crate::master::unlucky_turn(h, y.ls, at),
+        crate::master::until_tick(y.ls[j], crate::master::tick_of(h, at)) is Some,
+        crate::master::dcid_of(ev_data(h[at])) matches Some(x) && crate::master::opened::names(h, cfg, y.ls[j], at, x),
+        forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, y.ls[j], at, m, e) ==> gone_deaf(h, cfg, y.ls[j], at, m, e, off, g, p),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    let l = y.ls[j];
+    assert forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, l, at, m, e) implies lost_silently(h, cfg, l, at, m, e, off, g, p) by {
+        lemma_deaf_is_not_over(h, cfg, l, m, at);
+        lemma_deaf_is_not_over(h, cfg, l, e, at + 1);
+    }
+    lemma_silent_loss_rejects(h, cfg, y, at, j, off, g, p);
 }
 
 } // verus!

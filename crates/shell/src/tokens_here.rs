@@ -78,7 +78,7 @@ pub proof fn lemma_held_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
         d.len() >= 21,
         held_token(s.q, d.skip(d.len() - 16)),
     ensures
-        token_came(h, l.acts, d),
+        token_given_by(h, l.acts, d),
         s.q.h3s.conn.v_phase_spec() is Open ==> exists|to: Addr| #[trigger] is_reset_to(h, l.acts, d, to),
 {
     let (q, t) = (s.q, d.skip(d.len() - 16));
@@ -196,14 +196,18 @@ pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at
     ensures
         had_by(m, at, n),
         reset_ok(h, l.acts.take(e), at) ==> reset_ok(h, m.acts.take(n), at),
-        token_came(h, l.acts.take(e), ev_data(h[at])) ==> token_came(h, m.acts.take(n), ev_data(h[at])),
-        over_since(l, e) ==> over_since(m, n),
+        token_given_by(h, l.acts.take(e), ev_data(h[at])) ==> token_given_by(h, m.acts.take(n), ev_data(h[at])),
+        life_timed(h, l) && life_timed(h, m) && was_over(h, cfg, l, e, at) ==> was_over(h, cfg, m, n, at),
 {
     let n = lemma_blind_had(l, m, at, e);
     if reset_ok(h, l.acts.take(e), at) {
         crate::blind_first::lemma_reset(h, cfg, l, m, l.acts.take(e), m.acts.take(n), at);
     }
     lemma_folds(h, cfg, l, m, l.acts.take(e), m.acts.take(n));
+    reveal(was_over);
+    if life_timed(h, l) && life_timed(h, m) && was_over(h, cfg, l, e, at) {
+        crate::blind_gone::lemma_rest_end(h, cfg, l, m, l.acts.take(e), m.acts.take(n), at);
+    }
     n
 }
 

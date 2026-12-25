@@ -21,7 +21,7 @@ pub proof fn lemma_received_begun(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at
         begun_ok(h, cfg, ls, at),
 {
     if ends_in_token(h, ls, at) {
-        crate::critic::answers::lemma_token_is_given(h, ls, at);
+        crate::critic::answers::lemma_token_is_given(h, cfg, ls, at);
     }
     reveal(begun_ok);
 }
@@ -67,7 +67,7 @@ proof fn lemma_unopened(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     ensures
         !begun_ok(h, cfg, ls, at),
 {
-    crate::critic::answers::lemma_none_given(h, ls, at);
+    crate::critic::answers::lemma_none_given(h, cfg, ls, at);
     assert(alive(h, ls, at) =~= Set::empty());
     assert(unfinished(h, ls, at) =~= Set::empty());
     reveal(begun_ok);

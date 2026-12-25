@@ -18,6 +18,8 @@ use crate::master::*;
 use crate::named::*;
 #[cfg(verus_keep_ghost)]
 use crate::taken::{lemma_added, lemma_prefix, took};
+#[cfg(verus_keep_ghost)]
+use crate::gone_told::run_told;
 use crate::theorem::*;
 use crate::token_table::*;
 use crate::wrote::*;
@@ -346,6 +348,8 @@ pub proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>
 #[verifier::spinoff_prover]
 pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, t: Seq<u8>)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -361,7 +365,7 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         h[run[k].hist.len() as int] is Recv,
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
     ensures
-        ends_in_given(h, ls, run[k].hist.len() as int),
+        ends_in_given(h, cfg, ls, run[k].hist.len() as int),
 {
     hide(server_ok_run);
     let (s, w) = (run[k], led_of(run, units, k).0);
@@ -390,8 +394,8 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         assert(reset_ok(h, m.acts.take(e), n));
         assert(ends_in_token(h, ls, n));
     } else {
-        crate::over::lemma_over(h, cfg, run, units, ls, k, c, j);
-        assert(had_by(ls[j], n, e) && token_came(h, ls[j].acts.take(e), d));
+        crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
+        assert(had_by(ls[j], n, e) && token_given_by(h, ls[j].acts.take(e), d));
     }
 }
 
@@ -496,6 +500,8 @@ pub proof fn lemma_draw_issued(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int)
     requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
