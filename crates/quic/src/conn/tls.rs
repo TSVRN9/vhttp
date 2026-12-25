@@ -1681,6 +1681,7 @@ impl Connection {
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             final(self).phase_spec() is Open ==> old(self).phase_spec() is Open,
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
+            final(self).phase_spec() is Draining ==> old(self).phase_spec() is Draining || old(self).phase_spec() is Open,
             drained_kept(*final(self), *old(self)),
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)

@@ -13,6 +13,7 @@ use vstd::prelude::*;
 
 pub mod acts;
 pub mod errors;
+pub mod gone;
 pub mod handshake;
 pub mod http;
 pub mod limits;
@@ -26,6 +27,8 @@ pub mod slept;
 pub use acts::*;
 #[allow(unused_imports)]
 pub use errors::*;
+#[allow(unused_imports)]
+pub use gone::*;
 #[allow(unused_imports)]
 pub use handshake::*;
 #[allow(unused_imports)]
@@ -1148,6 +1151,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> goaways_ok(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> gone_known(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j])
 }

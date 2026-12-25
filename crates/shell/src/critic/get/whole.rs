@@ -765,6 +765,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         life_fine(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -806,6 +807,7 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         life_ok(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
@@ -829,6 +831,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         life_fine(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -881,7 +884,7 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 /// The proved clauses of the one life.
 pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
-    &&& closes_known(h, cfg, l) && closes_first(h, cfg, l) && errors_end(h, cfg, l)
+    &&& closes_known(h, cfg, l) && closes_first(h, cfg, l) && errors_end(h, cfg, l) && gone_known(h, cfg, l)
     &&& dgrams_sealed(h, cfg, l)
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
@@ -910,6 +913,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         life_ok(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
     ensures
         life_proved(h, cfg, l),
 {
@@ -943,6 +947,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         life_ok(h, cfg, l),
         close_last(l),
         closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
         one_clock(h),
         begins_with(h, cfg),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
@@ -1035,6 +1040,7 @@ pub proof fn lemma_good_get(r: Run)
         }
     }
     crate::critic::slept::lemma_good_woken(r);
+    crate::critic::gone::lemma_good_gone(r);
     lemma_accounts_each(h, r.cfg, l, ls);
 }
 

@@ -483,6 +483,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 1,
         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
@@ -601,6 +602,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         assert(i == 0);
     }
     crate::critic::slept::lemma_no_wait(h, cfg, l);
+    assert(gone_known(h, cfg, l));
     lemma_hello_accounts(h, cfg, l, ls);
 }
 

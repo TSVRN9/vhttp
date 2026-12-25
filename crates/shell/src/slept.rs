@@ -98,7 +98,7 @@ pub open spec fn went_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_went_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_went_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -116,7 +116,7 @@ proof fn lemma_went_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     reveal(went_on);
 }
 
-proof fn lemma_went_grows(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
+pub proof fn lemma_went_grows(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         went_on(h, old, u, new, w, w2),
     ensures
@@ -127,7 +127,7 @@ proof fn lemma_went_grows(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     reveal(unit_at);
 }
 
-proof fn lemma_went_worlds(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
+pub proof fn lemma_went_worlds(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         went_on(h, old, u, new, w, w2),
     ensures
@@ -138,7 +138,7 @@ proof fn lemma_went_worlds(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
     reveal(unit_at);
 }
 
-proof fn lemma_went_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
+pub proof fn lemma_went_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         went_on(h, old, u, new, w, w2),
     ensures
@@ -182,7 +182,7 @@ proof fn lemma_shut_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_shut_step(names: Seq<Seq<u8>>, p: SpecQuicServer, q: SpecQuicServer)
+pub proof fn lemma_shut_step(names: Seq<Seq<u8>>, p: SpecQuicServer, q: SpecQuicServer)
     requires
         conn_moved(names, p, q),
         quictls::why_known::why_told(p),
@@ -318,7 +318,7 @@ proof fn lemma_moved_dropped(old: SpecServer, u: Unit, new: SpecServer, w: World
 }
 
 /// A life that is over does nothing more.
-proof fn lemma_over_still(s: SpecServer, l: Life, m: Life)
+pub proof fn lemma_over_still(s: SpecServer, l: Life, m: Life)
     requires
         life_grows(l, m),
         l.acts.len() > 0,
@@ -337,7 +337,7 @@ proof fn lemma_over_still(s: SpecServer, l: Life, m: Life)
 
 /// A life that lost its slot in the unit, or had none, gained at most its end.
 #[verifier::spinoff_prover]
-proof fn lemma_dropped_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+pub proof fn lemma_dropped_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         went_on(h, old, u, new, w, w2),
         0 <= j < w.ls.len(),
@@ -372,7 +372,7 @@ proof fn lemma_dropped_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
 
 /// Of a life without an open connection at view `k`, no later act is an open connection's.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int, j: int)
+pub proof fn lemma_quiet_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= m <= units.len(),
@@ -464,7 +464,7 @@ proof fn lemma_tick_none(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     }
 }
 
-proof fn lemma_moved_born(old: SpecServer, u: Unit, new: SpecServer, w: World)
+pub proof fn lemma_moved_born(old: SpecServer, u: Unit, new: SpecServer, w: World)
     requires
         moved_next(old, u, new, w).ls.len() > w.ls.len(),
     ensures
@@ -742,7 +742,7 @@ proof fn lemma_started_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_started(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_started(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -840,7 +840,7 @@ proof fn lemma_pto_one(v: quic::api_spec::conn_api::SpecRecovery, ids: Seq<PathI
 
 /// What an open connection's own invariants say of its transport parameters and of its handshake.
 #[verifier::spinoff_prover]
-proof fn lemma_sound_told(q: SpecQuicServer)
+pub proof fn lemma_sound_told(q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
         q.h3s.conn.v_phase_spec() is Open,
@@ -871,7 +871,7 @@ proof fn lemma_params_secrets(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>,
 
 /// Our own idle timeout is the configuration's.
 #[verifier::spinoff_prover]
-proof fn lemma_ours(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer)
+pub proof fn lemma_ours(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer)
     requires
         quictls::api_spec::qs_view::tp_told(q.h3s.conn, q.tls),
         exists|od: Seq<u8>, at: int| #[trigger] crate::tp_ids::ids_told(h, cfg, q.tls.tp, od, at),
@@ -884,7 +884,7 @@ proof fn lemma_ours(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer)
 
 /// The client's idle timeout and max_ack_delay that the connection goes by are those TLS was told.
 #[verifier::spinoff_prover]
-proof fn lemma_theirs(q: SpecQuicServer)
+pub proof fn lemma_theirs(q: SpecQuicServer)
     requires
         quictls::api_spec::qs_view::tp_told(q.h3s.conn, q.tls),
         q.tls.wire.peer_tp is Some ==> q.h3s.conn.hs.peer_tp is Some,
@@ -1044,7 +1044,7 @@ proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c
     ;
 }
 
-proof fn lemma_slot_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_slot_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -1306,7 +1306,7 @@ proof fn lemma_stayed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
-proof fn lemma_led_lens(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int)
+pub proof fn lemma_led_lens(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= m <= units.len(),

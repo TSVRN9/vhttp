@@ -27,6 +27,7 @@ pub mod fixed;
 pub mod frames;
 pub mod get;
 pub mod goaway;
+pub mod gone;
 pub mod goodbye;
 pub mod hello;
 pub mod http;

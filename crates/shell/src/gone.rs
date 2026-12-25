@@ -113,7 +113,7 @@ pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: Spe
         t matches Some(y) ==> 0 <= at < h.len() && ends_with(h[at], y),
         timer && b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> timer_over(a, now),
     ensures
-        state_told(h, now, Else { timed: x.timed || timer && timer_alone(a, now), ..x }, b),
+        state_told(h, now, Else { timed: x.timed || timer && timer_alone(a, now) && b.v_phase_spec() is Closed, ..x }, b),
 {
     reveal(state_told);
     reveal(call_over);
@@ -178,9 +178,10 @@ proof fn lemma_state_new(h: Seq<Ev>, now: u64, x: Else, c0: SpecConn)
 // One unit
 // =====================================================================================================================
 
-/// The timer of slot `c` at unit `u` is one that closes a connection by itself.
-pub open spec fn times_out(old: SpecServer, u: Unit, c: ConnId) -> bool {
-    u matches Unit::Timer { now, .. } && old.slots.contains_key(c) && timer_alone(old.slots[c].q.h3s.conn, now)
+/// The timer of slot `c` at unit `u` closed its connection by itself.
+pub open spec fn times_out(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    &&& u matches Unit::Timer { now, .. } && old.slots.contains_key(c) && timer_alone(old.slots[c].q.h3s.conn, now)
+    &&& new.slots.contains_key(c) && new.slots[c].q.h3s.conn.v_phase_spec() is Closed
 }
 
 /// At the clock read `u` slot `c` has a CONNECTION_CLOSE to send, and none sent: what the path may be sent is too little for one.
@@ -355,10 +356,10 @@ pub proof fn lemma_state_unit(old: SpecServer, u: Unit, new: SpecServer, c: Conn
         new.slots.contains_key(c),
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
     ensures
-        state_told(new.hist, new.last_now, Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, c) }, new.slots[c].q.h3s.conn),
+        state_told(new.hist, new.last_now, Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c) }, new.slots[c].q.h3s.conn),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let y = Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, c) };
+    let y = Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c) };
     let now = old.last_now;
     match u {
         Unit::Observe { e } => {
@@ -375,6 +376,62 @@ pub proof fn lemma_state_unit(old: SpecServer, u: Unit, new: SpecServer, c: Conn
     }
 }
 
+/// The unit of a timer.
+#[verifier::spinoff_prover]
+proof fn lemma_state_timer(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else, y: Else)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        u is Timer,
+        old.hist.is_prefix_of(new.hist),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
+        state_told(new.hist, old.last_now, y, old.slots[c].q.h3s.conn),
+        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c) }),
+    ensures
+        state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (now, rnd) = (u->Timer_now, u->Timer_rnd);
+    lemma_state_later(old.hist, old.last_now, x, new.hist, old.last_now, x, p.h3s.conn);
+    let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
+        old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]
+        timeout_step(old.slots[e].q, now, rnd.conn, new.slots[e].q, ev) && units_frame(old, new, Some(e));
+    if e == c {
+        lemma_over_timeout(p, now, rnd.conn, q, ev);
+        assert(call_at(p, q, now));
+        lemma_shut(p, q, now);
+        lemma_state_call(new.hist, now, x, p.h3s.conn, q.h3s.conn, None, 0, true);
+    }
+}
+
+/// A backlog step.
+#[verifier::spinoff_prover]
+proof fn lemma_state_pump(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, y: Else)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        u is Pump,
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        state_told(new.hist, old.last_now, y, old.slots[c].q.h3s.conn),
+    ensures
+        state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (now, rnd) = (u->Pump_now, u->Pump_rnd);
+    let (e, ev, prog) = choose|e: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
+        old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]
+        pump_step(old.slots[e].q, now, rnd, new.slots[e].q, ev, prog) && units_frame(old, new, Some(e));
+    if e == c {
+        lemma_over_pump(p, now, rnd, q, ev, prog);
+        assert(call_at(p, q, now));
+        lemma_shut(p, q, now);
+        lemma_state_call(new.hist, now, y, p.h3s.conn, q.h3s.conn, None, 0, false);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else, y: Else)
     requires
@@ -386,7 +443,7 @@ proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         new.slots.contains_key(c),
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
         state_told(old.hist, old.last_now, y, old.slots[c].q.h3s.conn),
-        y == (Else { held: x.held, timed: x.timed || times_out(old, u, c) }),
+        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c) }),
     ensures
         state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
 {
@@ -395,26 +452,10 @@ proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_state_datagram(old, d, from, now, rnd, new, c, y),
         Unit::Timer { now, rnd } => {
-            let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
-                old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]
-                timeout_step(old.slots[e].q, now, rnd.conn, new.slots[e].q, ev) && units_frame(old, new, Some(e));
-            if e == c {
-                lemma_over_timeout(p, now, rnd.conn, q, ev);
-                assert(call_at(p, q, now));
-                lemma_shut(p, q, now);
-                lemma_state_call(new.hist, now, x, p.h3s.conn, q.h3s.conn, None, 0, true);
-            }
+            lemma_state_timer(old, u, new, c, x, y);
         },
         Unit::Pump { now, rnd } => {
-            let (e, ev, prog) = choose|e: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
-                old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]
-                pump_step(old.slots[e].q, now, rnd, new.slots[e].q, ev, prog) && units_frame(old, new, Some(e));
-            if e == c {
-                lemma_over_pump(p, now, rnd, q, ev, prog);
-                assert(call_at(p, q, now));
-                lemma_shut(p, q, now);
-                lemma_state_call(new.hist, now, y, p.h3s.conn, q.h3s.conn, None, 0, false);
-            }
+            lemma_state_pump(old, u, new, c, y);
         },
         Unit::Transmit { slot, now } => {
             if slot == c {
@@ -454,7 +495,7 @@ pub open spec fn held_since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: C
 
 /// Or a timer ran out that closes it by itself.
 pub open spec fn timed_since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
-    exists|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] times_out(run[i], units[i], c)
+    exists|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] times_out(run[i], units[i], run[i + 1], c)
 }
 
 pub open spec fn since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> Else {
@@ -474,14 +515,14 @@ proof fn lemma_since_next(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: Con
         run[k + 1].slots.contains_key(c),
     ensures
         held_since(run, units, k, c) || holds_back(run[k], units[k], c) ==> held_since(run, units, k + 1, c),
-        timed_since(run, units, k, c) || times_out(run[k], units[k], c) ==> timed_since(run, units, k + 1, c),
+        timed_since(run, units, k, c) || times_out(run[k], units[k], run[k + 1], c) ==> timed_since(run, units, k + 1, c),
 {
     if held_since(run, units, k, c) {
         let i = choose|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] holds_back(run[i], units[i], c);
         assert(stays(run, c, i, k + 1));
     }
     if timed_since(run, units, k, c) {
-        let i = choose|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] times_out(run[i], units[i], c);
+        let i = choose|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] times_out(run[i], units[i], run[i + 1], c);
         assert(stays(run, c, i, k + 1));
     }
     assert(stays(run, c, k, k + 1));
@@ -509,7 +550,7 @@ pub proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             let y = since(run, units, i, c);
             lemma_state_unit(old, u, new, c, y);
             lemma_since_next(run, units, i, c);
-            lemma_state_later(new.hist, new.last_now, Else { held: y.held || holds_back(old, u, c), timed: y.timed || times_out(old, u, c) },
+            lemma_state_later(new.hist, new.last_now, Else { held: y.held || holds_back(old, u, c), timed: y.timed || times_out(old, u, new, c) },
                 new.hist, new.last_now, x, new.slots[c].q.h3s.conn);
         } else {
             assert(new.last_now == old.last_now);
