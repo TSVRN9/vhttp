@@ -6,6 +6,7 @@ cost-rel byteq::capvec::CapVec::push_slice_b
 cost-rel byteq::queue::ByteQueue::drop_front_b
 cost-rel byteq::queue::ByteQueue::push_slice_b
 cost-rel byteq::queue::ByteQueue::take_front_b
+cost-rel byteq::room::copy_b
 cost-rel h3::conn::feed::answer_frame_b
 cost-rel h3::conn::helpers::frame_wire_c
 cost-rel h3::conn::helpers::new_goaway_c

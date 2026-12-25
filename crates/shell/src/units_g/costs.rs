@@ -73,9 +73,10 @@ pub open spec fn x_finish() -> nat {
     x_tail() + 5 * x_q(0) + quic::api::route::x_route_remove(ROUTE_N as nat) + 2 * x_tm()
 }
 
-/// A datagram unit's fixed calls besides the connection's main call: the lookup, the room check, `finish`.
+/// A datagram unit's fixed calls besides the connection's main call: the lookup, the room check, whether the path is the
+/// connection's (`has_path`), `finish`.
 pub open spec fn x_dgram_fixed() -> nat {
-    2 * x_rt() + super::draw::x_draw() + x_finish()
+    2 * x_rt() + super::draw::x_draw() + x_q(0) + x_finish()
 }
 
 /// A client Initial's admission, for `d` datagram bytes and the 19 of its address: its token checked, at `now` and, when

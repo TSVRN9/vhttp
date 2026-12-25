@@ -439,6 +439,24 @@ pub proof fn lemma_datagram_moves_record_rejects(old: SpecConn, new: SpecConn, p
     reveal(crate::conn::conn_frames_judged);
 }
 
+/// A datagram takes a path though no packet of it opened, or the one in error is not to be processed: a made-up address would
+/// hold one of the `MAX_PATHS` for good (docs/rca/2026-12-24-slot-before-open.md; RFC 9000 §9). Refused.
+pub proof fn lemma_unopened_path_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>, q: PathId)
+    requires
+        old.v_phase_spec() is Open,
+        error matches Some((_, h)) ==> !old.v_gate_spec(path, len, h),
+        !old.v_has_path(q),
+        new.v_has_path(q),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, Seq::empty(), error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, Seq::empty(), error, now, rand) {
+        reveal(crate::conn::conn_frames_judged);
+        assert(new.paths.paths.has(q));
+        assert(q == path);
+    }
+}
+
 /// The one packet of a datagram is taken, the connection goes on, and the space's debt is not what the packet makes it (RFC
 /// 9000 §13.2.1): refused.
 proof fn lemma_datagram_debt_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, p: SpecPlain, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
