@@ -199,6 +199,24 @@ pub proof fn lemma_calm_refl(o: LdRun)
     lemma_grew_refl(o);
 }
 
+pub proof fn lemma_calm_trans(a: LdRun, b: LdRun, c: LdRun)
+    requires
+        calm(a, b),
+        calm(b, c),
+    ensures
+        calm(a, c),
+{
+    reveal(calm);
+    lemma_grew_trans(a, b, c);
+    super::ld_rtt::lemma_steps_kept(a, b, c);
+    assert forall|i: int| a.steps.len() <= i < c.steps.len() implies !((#[trigger] c.steps[i]).act is Named) && !super::ld_named::by_ack(c.steps[i].act)
+        && !(c.steps[i].act is Reset) && !(c.steps[i].act is Discard) by {
+        if i < b.steps.len() {
+            assert(c.steps[i] == b.steps[i]);
+        }
+    }
+}
+
 pub proof fn lemma_calm_pumped(o: LdRun, n: LdRun, mad: u64)
     requires
         pumped(o, n, mad, false),

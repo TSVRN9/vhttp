@@ -81,10 +81,12 @@ verus! {
 // What a unit is to a slot
 // =====================================================================================================================
 
-/// Slot `c` took no packet: it went on by steps that no frame made.
+/// Slot `c` took no packet: it went on by steps that no frame made and that gave up no space, and TLS stood still.
 pub open spec fn quiet_on(a: SpecSlot, b: SpecSlot) -> bool {
+    &&& calm(a.q.h3s.conn.ld, b.q.h3s.conn.ld)
     &&& b.q.h3s.conn.ld.grew(a.q.h3s.conn.ld)
     &&& hushed(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int)
+    &&& b.q.log == a.q.log && b.q.tls == a.q.tls
     &&& lone(a.q, 0) ==> lone(b.q, 0)
     &&& b.addrs == a.addrs
 }
@@ -93,79 +95,19 @@ proof fn lemma_quiet_refl(a: SpecSlot)
     ensures
         quiet_on(a, a),
 {
-    lemma_grew_refl(a.q.h3s.conn.ld);
-    reveal(hushed);
+    lemma_calm_refl(a.q.h3s.conn.ld);
+    lemma_calm_hushed(a.q.h3s.conn.ld, a.q.h3s.conn.ld);
 }
 
-/// The log being what it was, no frame made the steps.
-proof fn lemma_went_hushed(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+proof fn lemma_calm_hushed(e: LdRun, r: LdRun)
     requires
-        went(a, b, t),
-        b.log == a.log,
-        b.h3s.conn.v_phase_spec() is Open,
-    ensures
-        b.h3s.conn.ld.grew(a.h3s.conn.ld),
-        hushed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int),
-{
-    let (e, r) = (a.h3s.conn.ld, b.h3s.conn.ld);
-    let now = clamped(t, a.h3s.conn.now);
-    let m = choose|m: LdRun| #[trigger] calm(e, m) && log_ran(m, r, b.log, a.log.len(), now);
-    assert(ld_idle(m, r)) by {
-        reveal_with_fuel(log_ran, 1);
-    }
-    lemma_idle_calm(e, m, r);
-}
-
-proof fn lemma_idle_calm(e: LdRun, m: LdRun, r: LdRun)
-    requires
-        calm(e, m),
-        ld_idle(m, r),
+        calm(e, r),
     ensures
         r.grew(e),
         hushed(r, e.steps.len() as int),
 {
-    lemma_idle_grew(m, r);
-    assert(m.grew(e)) by {
-        reveal(calm);
-    }
-    lemma_grew_trans(e, m, r);
-    lemma_steps_kept(e, m, r);
+    reveal(calm);
     reveal(hushed);
-    assert forall|v: int| e.steps.len() <= v < r.steps.len() implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Sample) && !(
-    r.steps[v].act is Reset) by {
-        if v < m.steps.len() {
-            reveal(calm);
-            assert(r.steps[v] == m.steps[v]);
-        } else {
-            reveal(ld_idle);
-            assert(no_frames(r.steps[v].act));
-        }
-    }
-}
-
-proof fn lemma_quiet_trans(a: LdRun, b: LdRun, c: LdRun)
-    requires
-        b.grew(a),
-        hushed(b, a.steps.len() as int),
-        calm(b, c),
-    ensures
-        c.grew(a),
-        hushed(c, a.steps.len() as int),
-{
-    assert(c.grew(b)) by {
-        reveal(calm);
-    }
-    lemma_grew_trans(a, b, c);
-    lemma_steps_kept(a, b, c);
-    reveal(hushed);
-    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies !((#[trigger] c.steps[v]).act is Named) && !(c.steps[v].act is Sample) && !(
-    c.steps[v].act is Reset) by {
-        if v < b.steps.len() {
-            assert(c.steps[v] == b.steps[v]);
-        } else {
-            reveal(calm);
-        }
-    }
 }
 
 /// The shell's own calls.
@@ -189,7 +131,7 @@ proof fn lemma_call_quiet(a: SpecSlot, b: SpecSlot)
             #[trigger] respond_step(p, id, resp, fin, q, ev, r);
         lemma_went_respond(p, id, resp, fin, q, ev, r, 0);
     }
-    lemma_went_hushed(p, q, 0);
+    lemma_calm_hushed(p.h3s.conn.ld, q.h3s.conn.ld);
 }
 
 /// ... and those of its stop.
@@ -198,7 +140,7 @@ proof fn lemma_part_quiet(a: SpecSlot, b: SpecSlot, end: bool, now: u64)
         part_step(a.q, end, now, b.q),
         b.q.h3s.conn.v_phase_spec() is Open,
         b.addrs == a.addrs,
-        b.q.log == a.q.log,
+        b.q.log == a.q.log && b.q.tls == a.q.tls,
     ensures
         quiet_on(a, b),
 {
@@ -209,7 +151,7 @@ proof fn lemma_part_quiet(a: SpecSlot, b: SpecSlot, end: bool, now: u64)
     } else {
         lemma_went_end(p, q, now);
     }
-    lemma_went_hushed(p, q, now);
+    lemma_calm_hushed(p.h3s.conn.ld, q.h3s.conn.ld);
 }
 
 /// A transmit's datagrams.
@@ -222,20 +164,22 @@ proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer
         ({
             let (a, b) = (old.slots[c].q, chain[i]);
             &&& lone(a, 0) ==> lone(b, 0)
-            &&& b.h3s.conn.v_phase_spec() is Open ==> b.h3s.conn.ld.grew(a.h3s.conn.ld) && hushed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
+            &&& b.log == a.log && b.tls == a.tls
+            &&& b.h3s.conn.v_phase_spec() is Open ==> calm(a.h3s.conn.ld, b.h3s.conn.ld)
         }),
     decreases i,
 {
     let a = old.slots[c].q;
     if i == 0 {
-        lemma_quiet_refl(old.slots[c]);
+        lemma_calm_refl(a.h3s.conn.ld);
     } else {
         let k = i - 1;
         lemma_chain_quiet(old, c, now, new, chain, paths, k);
         assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, k));
         lemma_went_transmit(chain[k], now, chain[i], Some(paths[k]), ev_data(new.hist[old.hist.len() + k]));
+        lemma_transmit_rx(chain[k], now, chain[i], Some(paths[k]), ev_data(new.hist[old.hist.len() + k]));
         if chain[i].h3s.conn.v_phase_spec() is Open {
-            lemma_quiet_trans(a.h3s.conn.ld, chain[k].h3s.conn.ld, chain[i].h3s.conn.ld);
+            lemma_calm_trans(a.h3s.conn.ld, chain[k].h3s.conn.ld, chain[i].h3s.conn.ld);
         }
     }
 }
@@ -252,8 +196,10 @@ proof fn lemma_sent_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     lemma_chain_quiet(old, c, now, new, chain, paths, k);
     if chain[k + 1] != chain[k] {
         lemma_went_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
-        lemma_quiet_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
+        lemma_transmit_rx(chain[k], now, chain[k + 1], None, Seq::empty());
+        lemma_calm_trans(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld);
     }
+    lemma_calm_hushed(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
 }
 
 /// A unit in which slot `c` hears: the datagram for it, or the one it kept.
@@ -284,7 +230,7 @@ proof fn lemma_dgram_quiet(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
             let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
             lemma_went_reset(old.slots[c].q, tail, now, new.slots[c].q, ev);
             lemma_reset_rx(old.slots[c].q, tail, now, new.slots[c].q, ev);
-            lemma_went_hushed(old.slots[c].q, new.slots[c].q, now);
+            lemma_calm_hushed(old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
         },
         SpecRoute::NewInitial => {
             assert(initial_ok(old, d, from, now, rnd, new));
@@ -319,7 +265,7 @@ pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: Conn
             if e == c {
                 lemma_went_timeout(a, now, rnd.conn, b, ev);
                 lemma_timeout_rx(a, now, rnd.conn, b, ev);
-                lemma_went_hushed(a, b, now);
+                lemma_calm_hushed(a.h3s.conn.ld, b.h3s.conn.ld);
             } else {
                 assert(new.slots[c] == old.slots[c]);
             }
@@ -342,7 +288,7 @@ pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: Conn
             assert(new.slots[c] == old.slots[c]);
         },
         Unit::Part { c: e, end, now } => if e == c {
-            assert(b.log == a.log) by {
+            assert(b.log == a.log && b.tls == a.tls) by {
                 lemma_part_log(a, end, now, b);
             }
             lemma_part_quiet(old.slots[c], new.slots[c], end, now);
@@ -357,7 +303,7 @@ proof fn lemma_part_log(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicServe
     requires
         part_step(a, end, now, b),
     ensures
-        b.log == a.log,
+        b.log == a.log && b.tls == a.tls,
 {
     if !end && a.h3s.started {
         let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev);

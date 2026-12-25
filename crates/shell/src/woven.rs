@@ -490,7 +490,7 @@ proof fn lemma_put_all_strip(b: Seq<Act>, xs: Seq<Act>)
     }
 }
 
-proof fn lemma_woven_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_woven_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     ensures
         strip(woven(r, addrs, tx, o, b, xs)) == strip(b) + strip(xs),
         starts(b) ==> starts(woven(r, addrs, tx, o, b, xs)),
