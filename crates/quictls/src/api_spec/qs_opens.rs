@@ -1,0 +1,344 @@
+//! A packet that opens under the connection's keys is one that the walk opens: while the connection is open it holds every key of its log that is
+//! not discarded (RFC 9001 §4.9), of the 1-RTT ones the generation in use, the next, and the one before until it is dropped (§6.3, §6.5).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::qs_acts::*;
+use super::qs_gen::*;
+use super::qs_held::*;
+use super::qs_keyed::*;
+use super::qs_kp::*;
+use super::qs_link::*;
+use super::qs_tls::*;
+use super::qs_view::*;
+use crate::glue::*;
+use crate::keys::*;
+use quic::aead::{SpecKeyPair, SpecKeys};
+use quic::api::conn::conn_inv;
+use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::conn_vocab::*;
+use quic::api_spec::opened::*;
+use quic::api_spec::p4d::*;
+use quic::api_spec::pipe_step::{largest3, opens_1rtt};
+use quic::cid::LOCAL_CID_LEN;
+use quic::conn::space_idx;
+use quic::datagram::SpecPlain;
+use quic::payload::PacketKind;
+use quic::pipeline::rx_keys;
+use quic::reassembly::{rfc_carries, rfc_received};
+use tls::flight::Level;
+use tls::server::*;
+
+verus! {
+
+/// What this module reads of an open connection.
+#[verifier::opaque]
+pub open spec fn opens_ready(v: SpecQuicServer) -> bool {
+    &&& rx_ready(v)
+    &&& keyed(v)
+    &&& quic::api_spec::crypto_log::spaces_kept(v.h3s.conn)
+}
+
+pub proof fn lemma_opens_ready(v: SpecQuicServer)
+    requires
+        crate::api::qs_inv(v),
+        conn_inv(v.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Open,
+        ran_ok(v.log, v.tls),
+    ensures
+        opens_ready(v),
+{
+    reveal(opens_ready);
+    reveal(rx_ready);
+}
+
+// ---- a complete handshake took a Handshake packet
+
+/// Handshake bytes TLS was given came in Handshake packets taken.
+proof fn lemma_read_got(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: nat)
+    requires
+        acts_ok(cfg, tp, log),
+        n <= log.len(),
+        read_of(log.take(n as int), Level::Handshake).len() > 0,
+    ensures
+        gone(cfg, tp, log, PacketKind::Initial),
+    decreases n,
+{
+    let a = log.take(n as int);
+    if n > 0 {
+        assert(a.drop_last() =~= log.take(n - 1));
+        if read_of(log.take(n - 1), Level::Handshake).len() > 0 {
+            lemma_read_got(cfg, tp, log, (n - 1) as nat);
+        } else {
+            let b = log.take(n - 1);
+            assert(may_follow(cfg, tp, b, log[n - 1])) by {
+                reveal(acts_ok);
+            }
+            assert(log[n - 1] is Fed);
+            let data = log[n - 1]->data;
+            assert(got_crypto(b, PacketKind::Handshake).len() > 0) by {
+                reveal(next_ok);
+                assert(rfc_carries(got_crypto(b, PacketKind::Handshake), read_of(b, Level::Handshake) + data));
+                assert(rfc_received(got_crypto(b, PacketKind::Handshake)).contains_key(0));
+            }
+            lemma_crypto_got(b);
+            let pn = choose|pn: u64| was_got(b, PacketKind::Handshake, pn);
+            reveal(was_got);
+            let i = choose|i: int| 0 <= i < b.len() && got_is(#[trigger] b[i], PacketKind::Handshake, pn);
+            assert(log[i] == b[i]);
+            assert(was_got(log, PacketKind::Handshake, pn));
+        }
+    }
+}
+
+proof fn lemma_crypto_got(b: Seq<TlsCall>)
+    requires
+        got_crypto(b, PacketKind::Handshake).len() > 0,
+    ensures
+        exists|pn: u64| was_got(b, PacketKind::Handshake, pn),
+    decreases b.len(),
+{
+    if b.len() > 0 {
+        let a = b.drop_last();
+        lemma_got_push(a, b.last());
+        assert(a.push(b.last()) =~= b);
+        if got_crypto(a, PacketKind::Handshake).len() > 0 {
+            lemma_crypto_got(a);
+            let pn = choose|pn: u64| was_got(a, PacketKind::Handshake, pn);
+            assert(was_got(b, PacketKind::Handshake, pn));
+        } else {
+            assert(was_got(b, PacketKind::Handshake, b.last()->Got_p.pn));
+        }
+    }
+}
+
+/// The keys of Initial are gone once the handshake is complete: its Finished came in a Handshake packet.
+proof fn lemma_done_gone(v: SpecQuicServer)
+    requires
+        rx_ready(v),
+        v.tls.hs.phase is Complete,
+    ensures
+        gone(v.tls.cfg, v.tls.tp, v.log, PacketKind::Initial),
+{
+    reveal(rx_ready);
+    reveal(ran_ok);
+    let r = choose|r: TlsRun| #[trigger] ran_by(v.log, v.tls, r);
+    let a = v.log.take(r.n as int);
+    tls::whole_done::lemma_done_read(v.tls.cfg, v.tls.tp, r.s, read_of(a, Level::Initial), read_of(a, Level::Handshake), r.rand, answers(v.log));
+    lemma_read_got(v.tls.cfg, v.tls.tp, v.log, r.n);
+}
+
+// ---- the spaces and keys held
+
+/// No Handshake packet was taken: none is in the record.
+proof fn lemma_none_recorded(v: SpecQuicServer)
+    requires
+        rx_ready(v),
+        !gone(v.tls.cfg, v.tls.tp, v.log, PacketKind::Initial),
+    ensures
+        v.h3s.conn.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty(),
+{
+    reveal(rx_ready);
+    reveal(taken_same);
+    let s = v.h3s.conn.v_recv(PacketKind::Handshake).received_pns();
+    assert forall|pn: u64| !s.contains(pn) by {
+        if s.contains(pn) {
+            assert(was_got(v.log, PacketKind::Handshake, pn));
+        }
+    }
+    assert(s =~= Set::<u64>::empty());
+}
+
+/// A space whose keys are not discarded is live.
+#[verifier::spinoff_prover]
+pub proof fn lemma_kept_live(v: SpecQuicServer, k: PacketKind)
+    requires
+        opens_ready(v),
+        !gone(v.tls.cfg, v.tls.tp, v.log, k),
+        k is OneRtt ==> done_at(v.tls.cfg, v.tls.tp, v.log),
+    ensures
+        v.h3s.conn.v_live(k),
+{
+    reveal(opens_ready);
+    let c = v.h3s.conn;
+    lemma_live3(c);
+    unfold::lemma_unfold_v_phase_spec(c);
+    unfold::lemma_unfold_v_recv(c, PacketKind::Handshake);
+    if k is Initial {
+        lemma_none_recorded(v);
+        if v.tls.hs.phase is Complete {
+            lemma_done_gone(v);
+        }
+    }
+    reveal(rx_ready);
+    lemma_ran_done(v);
+}
+
+/// The generation `g` is one of those tried on a packet numbered `pn`: the one in use, the one before, while it is held and `pn` is below
+/// every number of the one in use, and else the next.
+pub open spec fn gen_tried(k: SpecKeyPhase, g: nat, pn: u64) -> bool {
+    let prev = k.prev_rx is Some && (k.first_rx matches Some(f) ==> pn < f);
+    ||| g == k.gen
+    ||| prev && g + 1 == k.gen
+    ||| !prev && g == k.gen + 1
+}
+
+/// The Key Phase bit of a packet under a generation tried selects it.
+proof fn lemma_sel_tried(k: SpecKeyPhase, g: nat, pn: u64)
+    requires
+        kp_inv(k),
+        gen_tried(k, g, pn),
+    ensures
+        gen_sel(k.gen, key_sel(k, g % 2 == 1, pn)) == g,
+        key_sel(k, g % 2 == 1, pn) is Prev ==> k.prev_rx is Some,
+{
+    reveal(kp_history);
+}
+
+/// `key` is what the pipeline tries on the packet at `off` of `d`.
+#[verifier::opaque]
+pub open spec fn tried_at(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair) -> bool {
+    let (ks, lg) = (rx_keys(v.keys, opens_1rtt(v.h3s.conn)), largest3(v.h3s.conn)[space_idx(k)]);
+    &&& ks[space_idx(k)] is Some
+    &&& k is OneRtt ==> v.kp is Some
+    &&& keys_at(ks, v.kp, d, off, k, lg).rx == key.rx
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tried_long(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind, g: nat, key: SpecKeyPair)
+    requires
+        opens_ready(v),
+        v.h3s.conn.v_live(k),
+        !(k is OneRtt),
+        key_is(v.log, k, g, key),
+    ensures
+        tried_at(v, d, off, k, key),
+{
+    hide(entry_keys);
+    hide(rfc_initial_keys);
+    reveal(opens_ready);
+    reveal(rx_ready);
+    reveal(keyed);
+    reveal(tried_at);
+    if k is Handshake {
+        let i = choose|i: int| #[trigger] installs(v.log, i, Level::Handshake) && key == entry_keys(v.log[i]);
+        assert(installed(v.log, Level::Handshake)) by {
+            reveal(installed);
+        }
+        reveal(held_ok);
+    }
+}
+
+/// A 1-RTT key of the log, of a generation tried, is what the key phase selects.
+#[verifier::spinoff_prover]
+proof fn lemma_gen_key(log: Seq<TlsCall>, keys: Seq<Option<SpecKeyPair>>, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, k: SpecKeyPhase,
+    s: (Seq<u8>, Seq<u8>), g: nat, key: SpecKeyPair, sel: KeySel)
+    requires
+        held_ok(log, keys, cfg, tp),
+        gen_at(log, k, s, k.gen),
+        key_is(log, PacketKind::OneRtt, g, key),
+        gen_sel(k.gen, sel) == g,
+        sel is Prev ==> k.prev_rx is Some,
+    ensures
+        key.rx == sel_keys(k, sel),
+        key.rx.hp == k.cur.rx.hp,
+{
+    hide(gen_keys);
+    hide(nth_secret);
+    hide(gen_of);
+    reveal(gen_at);
+    let i = choose|i: int| #[trigger] installs(log, i, Level::OneRtt) && gen_of(log[i], k, s, k.gen);
+    let j = choose|j: int| #[trigger] installs(log, j, Level::OneRtt) && key == gen_keys(log[j]->client, log[j]->server, g);
+    assert(i == j) by {
+        reveal(held_ok);
+    }
+    lemma_sel_rx(log[i], k, s, k.gen, sel);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tried_short(v: SpecQuicServer, d: Seq<u8>, off: nat, g: nat, key: SpecKeyPair)
+    requires
+        opens_ready(v),
+        v.h3s.conn.v_live(PacketKind::OneRtt),
+        key_is(v.log, PacketKind::OneRtt, g, key),
+        kp_bit(d.skip(off as int), 1 + LOCAL_CID_LEN as nat, key.rx.hp) == (g % 2 == 1),
+        forall|x: SpecKeyPhase| v.kp == Some(x) ==> #[trigger] gen_tried(x, g, kp_pn(d.skip(off as int), 1 + LOCAL_CID_LEN as nat, key.rx.hp,
+            largest3(v.h3s.conn)[2])),
+    ensures
+        tried_at(v, d, off, PacketKind::OneRtt, key),
+{
+    hide(gen_keys);
+    hide(kp_bit);
+    hide(kp_pn);
+    hide(sel_keys);
+    hide(key_sel);
+    reveal(opens_ready);
+    reveal(rx_ready);
+    let i = choose|i: int| #[trigger] installs(v.log, i, Level::OneRtt) && key == gen_keys(v.log[i]->client, v.log[i]->server, g);
+    assert(v.kp is Some) by {
+        reveal(installed);
+        reveal(keyed);
+    }
+    let x = v.kp->Some_0;
+    let pn = kp_pn(d.skip(off as int), 1 + LOCAL_CID_LEN as nat, key.rx.hp, largest3(v.h3s.conn)[2]);
+    assert(gen_tried(x, g, pn));
+    lemma_sel_tried(x, g, pn);
+    lemma_gen_key(v.log, v.keys, v.tls.cfg, v.tls.tp, x, v.sec->Some_0, g, key, key_sel(x, g % 2 == 1, pn));
+    reveal(tried_at);
+}
+
+/// Every key of the log that is not discarded, of a generation tried, is the one the pipeline tries, on a number decoded against the
+/// largest taken.
+#[verifier::spinoff_prover]
+pub proof fn lemma_key_tried(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind, g: nat, key: SpecKeyPair)
+    requires
+        opens_ready(v),
+        key_is(v.log, k, g, key),
+        !gone(v.tls.cfg, v.tls.tp, v.log, k),
+        k is OneRtt ==> done_at(v.tls.cfg, v.tls.tp, v.log) && kp_bit(d.skip(off as int), 1 + LOCAL_CID_LEN as nat, key.rx.hp) == (g % 2 == 1),
+        k is OneRtt ==> forall|x: SpecKeyPhase| v.kp == Some(x) ==> #[trigger] gen_tried(x, g, kp_pn(d.skip(off as int),
+            1 + LOCAL_CID_LEN as nat, key.rx.hp, largest_got(v.log, k))),
+    ensures
+        tried_at(v, d, off, k, key),
+        largest3(v.h3s.conn)[space_idx(k)] == largest_got(v.log, k),
+{
+    lemma_kept_live(v, k);
+    assert(rx_ready(v)) by {
+        reveal(opens_ready);
+    }
+    lemma_largest(v, k);
+    if k is OneRtt {
+        lemma_tried_short(v, d, off, g, key);
+    } else {
+        lemma_tried_long(v, d, off, k, g, key);
+    }
+}
+
+/// What protection's removal under `key` gives, the pipeline's gives: a packet that opens is one the walk opens (`opens_at`), and so is one in
+/// error.
+#[verifier::spinoff_prover]
+pub proof fn lemma_opens_here(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair)
+    requires
+        tried_at(v, d, off, k, key),
+        packet_at(d, off),
+        largest3(v.h3s.conn)[space_idx(k)] == largest_got(v.log, k),
+        match unprotected_at(d, off, k, key, largest_got(v.log, k)) {
+            Ok((Some(p), _)) => p.kind == k,
+            Ok((None, _)) => false,
+            Err((_, h)) => h.kind == k,
+        },
+    ensures
+        opens_at(d, off, rx_keys(v.keys, opens_1rtt(v.h3s.conn)), v.kp, largest3(v.h3s.conn), k),
+        ({
+            let (ks, lg) = (rx_keys(v.keys, opens_1rtt(v.h3s.conn)), largest3(v.h3s.conn)[space_idx(k)]);
+            unprotected_at(d, off, k, keys_at(ks, v.kp, d, off, k, lg), lg) == unprotected_at(d, off, k, key, largest_got(v.log, k))
+        }),
+{
+    hide(unprotected_at);
+    hide(keys_at);
+    reveal(tried_at);
+    let (ks, lg) = (rx_keys(v.keys, opens_1rtt(v.h3s.conn)), largest3(v.h3s.conn)[space_idx(k)]);
+    lemma_unprotected_rx(d, off, k, key, keys_at(ks, v.kp, d, off, k, lg), lg);
+}
+
+} // verus!

@@ -37,6 +37,8 @@ pub mod server_msgs;
 pub mod sign;
 pub mod transcript;
 pub mod whole;
+#[cfg(verus_keep_ghost)]
+pub mod whole_done;
 // last, so no other module's queries move
 pub mod label_block;
 pub mod ask;
