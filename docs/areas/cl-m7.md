@@ -17,14 +17,14 @@ Row: mem-turn-peak. Base: `phase-cl-mem0` 4846b0250, then `phase-srv-int`.
 
 ## What is not proved: `capped()` is false
 
-`UnitsG::capped()` is `mem_ask::calls_capped`: `S::capped() && R::capped() && RetryKey::capped() && sized()`. The three calls below the shell
-say `capped() = false`, so **nothing is claimed of the shipped server yet**, and `peak_ok` is no conjunct of `master`.
+`UnitsG::capped()` is `mem_ask::calls_capped`: `S::capped() && R::capped() && RetryKey::capped() && sized()`. Of the three calls below the shell
+`RouteTable` and `RetryKey` say `sized()` since cl-m3; `QuicServerG` says `capped() = false`, so **nothing is claimed of the shipped server yet**, and `peak_ok` is no conjunct of `master`.
 
 | Set to `sized()` | In | When its methods prove their clauses in |
 |---|---|---|
 | `QuicServerG::capped` | crates/quictls/src/qsg/api_impl.rs | quictls/src/api.rs (`QuicServerApi`) |
-| `RouteTable::capped` | crates/quic/src/route/table.rs | quic/src/api/route.rs (`RouteApi`) |
-| `RetryKey::capped` | crates/quic/src/admission.rs | quic/src/api/p10a.rs (`AdmissionApi`) |
+| `RouteTable::capped` (done, cl-m3) | crates/quic/src/route/table.rs | quic/src/api/route.rs (`RouteApi`) |
+| `RetryKey::capped` (done, cl-m3) | crates/quic/src/admission.rs | quic/src/api/p10a.rs (`AdmissionApi`) |
 
 The clauses are on the traits already, as `Self::capped() ==> final(b).asked() <= old(b).asked() + m_x`. A brief that has the same clause
 without `capped()` keeps its own on a conflict; the shell's proofs hold with it. When all three say `sized()`:
