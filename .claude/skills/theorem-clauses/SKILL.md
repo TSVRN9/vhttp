@@ -21,6 +21,11 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
   (docs/rca/2026-12-23-free-witness-closes.md).
 - **Wide excuse.** For each "or it was dropped, gone, full", ask what a server that always takes that way out gets past.
 
+## A bound on a resource
+Bound the thing itself (`asked() <= old + A + k * d`), not through another count (bytes as cost units times a factor): the factors multiply, and
+a true clause ends up of no use at the top. Work out the number at the top, at the largest input, before you prove the first fn. Freeze the caps
+of each API first. Try the gate that says "every site is counted" on a planted site of each kind (docs/areas/cl-mplan.md).
+
 ## Change master.rs
 It is what a reader must trust. Show the lawful history it refuses or the bad one it accepts, fix it from the RFC's text, and add a
 lemma in crates/shell/src/critic that refuses the bad history. Check that some history meets the critic's premises. Moving a clause must
