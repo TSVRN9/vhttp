@@ -25,6 +25,11 @@ pub open spec fn m_cid() -> nat {
     20
 }
 
+/// A new path: its queue of `MAX_RESPONSES` = 4 owed responses, 16 bytes each (path.rs checks the size).
+pub open spec fn m_new_path() -> nat {
+    crate::path::MAX_RESPONSES as nat * 16
+}
+
 spec fn or(a: nat, b: nat) -> nat {
     if a > b {
         a
