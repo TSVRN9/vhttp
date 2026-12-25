@@ -14,6 +14,8 @@ use walks::*;
 
 /// How many nodes a walk from one cut may have: more where the code has no loop, as there it ends.
 const NODES: [u64; 2] = [400, 900];
+/// The most, for a function whose nodes are quickly looked at.
+const MOST: u64 = 4000;
 
 /// Where a search along `next` from each of the `n` places comes back to a place it is on the way from.
 fn heads(n: usize, next: impl Fn(usize) -> Vec<usize>) -> Vec<usize> {
@@ -97,7 +99,7 @@ fn ready<'a>(m: &'a ctmir::mir::MirCrate, img: &Image, ss: &[Sym]) -> Ready<'a> 
     Ready { z, r: Tables { rd, k, spots: vec![] }, ds: dies(img, ss) }
 }
 
-fn log() -> Lg { Lg { left: 0, why: vec![], keep: true, at: None, ask: false, hit: None, pins: vec![] } }
+fn log() -> Lg { Lg { left: 0, why: vec![], keep: true, at: None, ask: false, soft: false, hits: vec![], pins: vec![] } }
 
 /// Runs `f` on a thread with a deep stack.
 fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T { std::thread::scope(|s| std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(s, f).unwrap().join().unwrap()) }
@@ -176,7 +178,9 @@ fn all_functions() {
     if std::env::var("SHOW").is_ok() { eprintln!("{} still", us.iter().filter(|u| u.still).count()); }
     let calls_of = calls;
     let (n, mut sites, mut todo, mut lost) = (us.len(), vec![], (0..us.len()).map(At::Cut).collect::<Vec<At>>(), vec![false; us.len()]);
-    let nodes: Vec<u64> = at.iter().map(|k| NODES[loops(&dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at)).is_empty() as usize]).collect();
+    // functions with a cut or a site that changed since all of the function was looked at
+    let mut stale = std::collections::BTreeSet::<usize>::new();
+    let mut nodes: Vec<u64> = at.iter().map(|k| NODES[loops(&dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at)).is_empty() as usize]).collect();
     let mut leafs: Vec<x86::ef_led::Lc> = vec![];
     let mut missed = BTreeMap::<usize, String>::new();
     let mut round = 0;
@@ -199,11 +203,11 @@ fn all_functions() {
                 let mut lg = Lg { left: nodes[c.f], ask: true, ..log() };
                 let t1 = std::time::Instant::now();
                 let ok = x86::ef_table::walk_one(&t, c, 5_000, &mut lg);
-                if t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), nodes[c.f] - lg.left, ss[at[c.f]].name); }
-                if !ok { out.push((i, lg)); }
+                if std::env::var("TIME").is_ok() || t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), nodes[c.f] - lg.left, ss[at[c.f]].name); }
+                if !ok { out.push((i, lg, t1.elapsed())); }
             }
         });
-        let mut bads: Vec<(At, Lg)> = std::thread::scope(|s| { let hs: Vec<_> = (0..4).map(|_| s.spawn(&work)).collect(); hs.into_iter().flat_map(|h| h.join().unwrap()).collect() });
+        let mut bads: Vec<(At, Lg, std::time::Duration)> = std::thread::scope(|s| { let hs: Vec<_> = (0..4).map(|_| s.spawn(&work)).collect(); hs.into_iter().flat_map(|h| h.join().unwrap()).collect() });
         bads.sort_by_key(|b| b.0);
         let walked = t1.elapsed();
         let mut new: Vec<x86::ef_act::Site> = vec![];
@@ -216,11 +220,16 @@ fn all_functions() {
         let mut merged: Vec<(usize, &x86::ef_led::Lc, (x86::ef_led::Lc, x86::ef_cut::Stop))> = vec![];
         let mut joined: Vec<(usize, x86::ef_act::Site)> = vec![];
         let mut refit = std::collections::BTreeSet::new();
-        for (i, mut lg) in bads {
+        // each call that the walk met by itself
+        let bads = bads.into_iter().flat_map(|(i, mut lg, took)| {
+            let hs: Vec<_> = lg.hits.drain(..).collect();
+            if hs.is_empty() { vec![(i, None, lg, took)] } else { hs.into_iter().map(|h| (i, Some(h), log(), took)).collect() }
+        });
+        for (i, mut hit, mut lg, took) in bads {
             let f = match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.sites[k].f };
             if lost[f] { continue; }
             let s = &ss[at[f]];
-            if let Some(h) = lg.hit.as_ref().filter(|h| h.leaf.is_some()) {
+            if let Some(h) = hit.as_ref().filter(|h| h.leaf.is_some()) {
                 let bad = match leaf_call(h, &t.t.funs[f], &rts) {
                     Err(e) => e,
                     Ok((l, _)) if calls.iter().any(|y| y.0.c0.f == f && (y.0.y.c1.m.pc, y.0.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)) => { again.push(i); continue }
@@ -251,7 +260,7 @@ fn all_functions() {
                 why.entry(bad.into()).or_default().push(format!("{:x} {}", h.m.pc, s.name));
                 continue;
             }
-            if let Some(h) = lg.hit.take() {
+            if let Some(h) = hit.take() {
                 // the arguments are not where the callee's cut has them
                 if !refit.contains(&h.to) && !args::right(&h, &t.t.cuts[h.to]) {
                     if let Some(v) = args::fits(&h, &home[h.to]) {
@@ -321,6 +330,8 @@ fn all_functions() {
                     let to = x86::ef_match::called_from(a, m)?.1;
                     dis(&bytes(&img, s.at, s.size), s.at).windows(2).find(|w| w[1].0 == to).map(|w| w[0].0)
                 }).filter(|p| own(p) && !stops.contains(p)).collect::<Vec<u64>>();
+                let bare = |f: usize| loops(&dis(&bytes(&img, s.at, s.size), s.at)).is_empty() && f < nodes.len();
+                if matches!(l.sort, Sort::Fuel) && lg.left == 0 && bare(f) && nodes[f] < MOST && took.as_millis() < 400 { nodes[f] *= 2; again.push(i); continue; }
                 let ps: Vec<u64> = match l.sort {
                     Sort::Fuel => { let v: Vec<u64> = loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(); if v.is_empty() { here() } else { v } }
                     Sort::Block if lg.at.as_ref().is_some_and(|x| !x.3.log.is_empty()) => here(),
@@ -376,15 +387,21 @@ fn all_functions() {
         }
         // a joined one stands where the first stood, and the function is looked at again from its entry
         let mut anew = std::collections::BTreeSet::new();
-        for (k, y) in joined { if lost[y.f] { continue; } anew.insert(y.f); sites[k] = y; }
+        // a join that leaves the site as it was, though the callee's entry was refused, will not do better the next time
+        let size = |y: &x86::ef_act::Site| (y.nv, y.facts.len(), y.cans.len(), y.m.stk.len(), y.m.log.len());
+        for (k, y) in joined {
+            if lost[y.f] { continue; }
+            if size(&sites[k]) == size(&y) && missed.contains_key(&y.f) { tries[y.f] += 6; }
+            anew.insert(y.f); if !us[y.to].never { again.push(At::Ret(k)); } sites[k] = y;
+        }
         for (f, p) in stop { if !us[f].g.stops.contains(&p) { us[f].g.stops.push(p); anew.insert(f); } }
         for (k, c) in pinned {
             if lost[c.f] { continue; }
-            match k { Some(k) => { anew.insert(c.f); cuts[k] = c; } None => { again.push(At::Cut(cuts.len())); cuts.push(c); } }
+            match k { Some(k) => { anew.insert(c.f); again.push(At::Cut(k)); cuts[k] = c; } None => { again.push(At::Cut(cuts.len())); cuts.push(c); } }
         }
-        for (k, (mut l, c)) in merged { if lost[c.f] { continue; } anew.insert(c.f); l.to = leafs[k].to; cuts[l.to] = c; leafs[k] = l; }
+        for (k, (mut l, c)) in merged { if lost[c.f] { continue; } anew.insert(c.f); l.to = leafs[k].to; if !matches!(l.r, x86::ef_routine_x::Rou::Exit) { again.push(At::Cut(l.to)); cuts[l.to] = c; } leafs[k] = l; }
         for &f in &anew { tries[f] += 1; if tries[f] > 40 && !lost[f] { lost[f] = true; why.entry("joins without end".into()).or_default().push(format!("{} {}", ss[at[f]].name, missed.get(&f).map_or("", |e| e))); } }
-        for &f in anew.iter().filter(|f| !lost[**f]) { again.extend((0..cuts.len()).filter(|&i| cuts[i].f == f).map(At::Cut)); again.extend((0..old).filter(|&i| sites[i].f == f && !us[sites[i].to].never).map(At::Ret)); }
+        stale.extend(anew);
         drops.retain(|d| !refit.contains(&d.0));
         for (k, gone) in &drops { if std::env::var("SHOW").is_ok() { eprintln!("drop {} {gone:?} of {:?}", ss[at[*k]].name, cuts[*k].cans.len()); } }
         for (k, gone) in drops { cuts[k].cans.retain(|e| !gone.contains(&e.t)); again.push(At::Cut(k)); if std::mem::take(&mut lost[k]) { again.extend((0..cuts.len()).filter(|&i| cuts[i].f == k).map(At::Cut)); again.extend((0..old).filter(|&i| sites[i].f == k && !us[sites[i].to].never).map(At::Ret)); } }
@@ -415,6 +432,13 @@ fn all_functions() {
             cuts.retain(|_| { i += 1; cs[i - 1] });
             again.sort();
             again.dedup();
+        }
+        if again.is_empty() {
+            for f in std::mem::take(&mut stale).into_iter().filter(|f| !lost[*f]) {
+                again.extend((0..cuts.len()).filter(|&i| cuts[i].f == f).map(At::Cut));
+                again.extend((0..sites.len()).filter(|&i| sites[i].f == f && !us[sites[i].to].never).map(At::Ret));
+            }
+            again.sort();
         }
         todo = again;
         if todo.is_empty() || t0.elapsed().as_secs() > 95 { break; }
