@@ -53,6 +53,8 @@ pub mod home_wait;
 #[cfg(verus_keep_ghost)]
 pub mod late;
 #[cfg(verus_keep_ghost)]
+pub mod home_load;
+#[cfg(verus_keep_ghost)]
 pub mod home_ack;
 #[cfg(verus_keep_ghost)]
 pub mod home_log;

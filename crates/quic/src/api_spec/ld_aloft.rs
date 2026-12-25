@@ -508,7 +508,7 @@ proof fn lemma_bytes_step(a: LdState, act: LdAct, b: LdState, z: PathId, k: Pack
 }
 
 /// Nothing counts of a space given up.
-proof fn lemma_not_aboard(r: LdRun, i: int, k: PacketKind)
+pub proof fn lemma_not_aboard(r: LdRun, i: int, k: PacketKind)
     requires
         ld_ok(r),
         0 <= i <= r.steps.len(),
