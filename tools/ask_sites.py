@@ -74,7 +74,7 @@ def exec_text(f, a, b):
 
 # what goes on with a signature after a brace group in it: the group is no body
 CLAUSE_ON = re.compile(r'\s*(?:[,.?{=&|<>+*/%-]|(?:requires|ensures|returns|recommends|decreases|default_ensures|opens_invariants|no_unwind|'
-                       r'by|is|as|matches|has|implies|via|when)\b)')
+                       r'by|is|as|matches|has|implies|via|when|else)\b)')
 
 
 def body(d):

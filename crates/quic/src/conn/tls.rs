@@ -1765,12 +1765,14 @@ impl Connection {
         proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
         if let Err(c) = check_alpn(alpn) {
+            proof { bud.ask(0); }  // no reason phrase, so no byte
             self.close_at(c, now);
             return;
         }
         // `streams.is_none()` is unreachable (`on_peer_params` sets both); `wf`'s `complete` clause
         // needs it, and it costs less than one more conjunct.
         if self.peer_tp.is_none() || self.streams.is_none() {
+            proof { bud.ask(0); }  // no reason phrase, so no byte
             self.close_at(INTERNAL_ERROR, now);
             return;
         }
