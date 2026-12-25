@@ -420,7 +420,7 @@ impl Connection {
             final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, why)) && c == code
                 && why == Seq::<u8>::empty()),
             final(self).phase_spec() is Closing ==> Connection::admits(*old(self), h@),
-            crate::api_spec::path_by::path_held(old(self).paths, final(self).paths, path, false),
+            crate::api_spec::path_by::path_held(old(self).paths, final(self).paths, path, false, !(final(self).phase_spec() is Open)),
             Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             Connection::rx_ended(*old(self), *final(self)),
@@ -1279,6 +1279,7 @@ impl Connection {
     {
         let took = m.lemma_n_open(o, path, len, ps, e);
         assert(o.view_spec().ld == o.ld_run() && m.view_spec().ld == m.ld_run());
+        super::bridge::lemma_bridge_phase_spec();
         let l = crate::rfc_conn::lemma_rx_logged(o.view_spec(), m.view_spec(), path, len, now, ps, e, took);
         let c = Connection { rx_log: Ghost(l), ..m };
         Connection::lemma_relogged(o, m, c, path);

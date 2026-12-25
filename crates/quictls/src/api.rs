@@ -954,6 +954,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     crate::api_spec::qs_gone::lemma_timer_told(q);
     quic::api_spec::conn_on::lemma_on_refl(c);
     quic::api_spec::conn_fed::lemma_fed_kept(c, c, stash_path(q), 0);
+    quic::api_spec::stamp::lemma_stamp_same(c, c, now);
     reveal(crate::api_spec::qs_link::taken_same);
     assert(crate::api_spec::qs_gone::gone_told(q)) by {
         reveal(crate::api_spec::qs_gone::gone_told);

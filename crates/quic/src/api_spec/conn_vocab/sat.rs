@@ -2590,6 +2590,9 @@ proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
     let s = sat_ping().packets;
     lemma_sat_ping();
     super::unfold::lemma_unfold_v_tx_keyed(o, s[0].kind);
+    assert(crate::conn::one_a_level(s)) by {
+        reveal(crate::conn::one_a_level);
+    }
     assert(s.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
     assert(n.v_packet_said(o, s[0])) by {
         super::unfold::lemma_unfold_v_packet_said(n, o, s[0]);

@@ -968,7 +968,7 @@ pub open spec fn conn_took_logged(old: SpecConn, new: SpecConn, path: PathId, le
     // RFC 9000 §8.1, §8.2.3: a path validated is so by one of them.
     &&& crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(ps, took))
     // RFC 9000 §9: the packets processed came on a path the connection holds.
-    &&& crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true))
+    &&& crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true), !(new.v_phase_spec() is Open))
 }
 
 /// `marked_pkts` reads the packets marked, and no other.
@@ -1060,7 +1060,7 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
         crate::conn::conn_marked(old, new, path, len, ps, err, took),
         crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(ps, took)),
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(ps, took)),
-        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true)),
+        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true), !(new.v_phase_spec() is Open)),
     ensures
         conn_frames_judged(old, SpecConn { rx_log: l, ..new }, path, len, ps, err),
         conn_rx_logged(old, SpecConn { rx_log: l, ..new }, path, len, now, ps, err),
@@ -1135,7 +1135,7 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
         new.rx_log == old.rx_log,
         new.ld == old.ld,
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, ISet::empty()),
-        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, false),
+        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, false, !(new.v_phase_spec() is Open)),
     ensures
         conn_rx_logged(old, new, path, len, now, ps, err),
         conn_took_logged(old, new, path, len, now, ps, err, Seq::new(ps.len(), |i: int| false)),
@@ -1162,7 +1162,7 @@ pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         p.frames.len() == 1,
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(seq![p], seq![true])),
-        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, true),
+        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, true, !(new.v_phase_spec() is Open)),
         crate::conn::gate_moves(old, path, p, new),
         crate::conn::gate_follows(old, path, p, new),
         crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(seq![p], seq![true])),
@@ -1270,13 +1270,28 @@ pub proof fn lemma_took_held(old: SpecConn, new: SpecConn, path: PathId, len: us
     requires
         conn_took_logged(old, new, path, len, now, ps, err, took),
     ensures
-        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, new.rx_log.len() > old.rx_log.len()),
+        crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, new.rx_log.len() > old.rx_log.len(), !(new.v_phase_spec() is Open)),
 {
     reveal(conn_took_logged);
     if !took.contains(true) {
         assert forall|i: int| 0 <= i < took.len() implies !#[trigger] took[i] by {}
         lemma_marked_tail(path, rx_time(old, now), old.out_log.len(), ps, took, 0);
         assert(marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, took.take(0)).len() == 0);
+    } else {
+        lemma_marked_some(path, rx_time(old, now), old.out_log.len(), ps, took, took.index_of(true));
+    }
+}
+
+/// A packet marked is logged.
+proof fn lemma_marked_some(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
+    requires
+        0 <= i < took.len() && took[i],
+    ensures
+        marked_pkts(path, now, sent, ps, took).len() > 0,
+    decreases took.len(),
+{
+    if i < took.len() - 1 {
+        lemma_marked_some(path, now, sent, ps, took.drop_last(), i);
     }
 }
 
