@@ -103,6 +103,17 @@ pub open spec fn stream_limit(p: SpecTp, s: Seq<SpecFrame>, id: u64) -> nat {
     } as nat, s)
 }
 
+/// Each credit frame of `s` advertises no less than those before it and the transport parameters `p` did, and is for a stream they let
+/// the client open; no frame of `s` says that we are blocked.
+pub open spec fn credit_rises(p: SpecTp, s: Seq<SpecFrame>) -> bool {
+    grants_rise(
+        p.initial_max_data,
+        |j: u64| if j % 4 == 0 { p.initial_max_stream_data_bidi_remote } else { p.initial_max_stream_data_uni } as nat,
+        |b: bool| if b { p.initial_max_streams_bidi } else { p.initial_max_streams_uni },
+        s,
+    )
+}
+
 /// STREAM or RESET_STREAM frame `f` on stream `id` takes it past the largest limit we sent for the stream, or all
 /// streams past the largest we sent for the connection.
 pub open spec fn past_credit(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, id: u64, f: SpecFrame) -> bool {
@@ -155,6 +166,7 @@ pub open spec fn streams_tied(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     &&& forall|j: u64| j % 2 == 0 ==> #[trigger] t.rx_spec(j).limit == stream_limit(p, s, j)
     &&& forall|b: bool| #[trigger] t.peer_limit(b) == streams_limit(p, s, b)
     &&& own_seen_made(s, t)
+    &&& credit_rises(p, s)
     // What we may send: the client's credit is of the frames received, and every byte sent is counted against it.
     &&& t.grants_spec().fs == credits(g)
     &&& ends_counted(t, s)
@@ -445,6 +457,12 @@ pub proof fn lemma_tied_plain(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
                 }
             }
         }
+        assert(credit_rises(p, s + fs)) by {
+            let w = |j: u64| if j % 4 == 0 { p.initial_max_stream_data_bidi_remote } else { p.initial_max_stream_data_uni } as nat;
+            let m = |b: bool| if b { p.initial_max_streams_bidi } else { p.initial_max_streams_uni };
+            lemma_rise_cat(p.initial_max_data, w, m, s, fs);
+            lemma_rise_plain(max_data_after(p.initial_max_data, s), |j: u64| max_stream_data_after(j, w(j), s), |b: bool| max_streams_after(b, m(b), s), fs);
+        }
         assert(own_seen_made(s + fs, t)) by {
             assert forall|i: int| 0 <= i < (s + fs).len() implies match frame_opens(#[trigger] (s + fs)[i]) {
                 Some(j) => j % 4 == 3 ==> j / 4 < t.ids_spec().local_uni_spec().used_spec(),
@@ -493,6 +511,20 @@ pub proof fn lemma_tied_sent(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
     assert forall|b: bool| #[trigger] t2.peer_limit(b) == streams_limit(p, s2, b) by {
         assert(t.peer_limit(b) == streams_limit(p, s, b));
         lemma_after_cat(if b { p.initial_max_streams_bidi } else { p.initial_max_streams_uni }, 0, 0, b, s, fs);
+    }
+    assert(credit_rises(p, s2)) by {
+        let w = |j: u64| if j % 4 == 0 { p.initial_max_stream_data_bidi_remote } else { p.initial_max_stream_data_uni } as nat;
+        let m = |b: bool| if b { p.initial_max_streams_bidi } else { p.initial_max_streams_uni };
+        let (w1, m1) = (|j: u64| t.rx_spec(j).limit, |b: bool| t.peer_limit(b));
+        let (w2, m2) = (|j: u64| max_stream_data_after(j, w(j), s), |b: bool| max_streams_after(b, m(b), s));
+        lemma_rise_cat(p.initial_max_data, w, m, s, fs);
+        assert forall|j: u64| j % 2 == 0 implies #[trigger] w1(j) == w2(j) by {
+            assert(t.rx_spec(j).limit == stream_limit(p, s, j));
+        }
+        assert forall|b: bool| #[trigger] m1(b) == m2(b) by {
+            assert(t.peer_limit(b) == streams_limit(p, s, b));
+        }
+        lemma_rise_same(data_limit(p, s), w1, m1, w2, m2, fs);
     }
     t.lemma_wf();
     t2.lemma_wf();

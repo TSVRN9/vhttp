@@ -7291,6 +7291,9 @@ proof fn lemma_recv_op_credit(
         lemma_recv_push(ne.id, s1.rx_window(ne.id), r.trace(), SpecRecvIn::Credit { limit: v as nat });
         assert(s2.rx_trace(ne.id) == r.trace().push(SpecRecvIn::Credit { limit: v as nat }));
         assert(s2.rx_window(ne.id) == s1.rx_window(ne.id));
+        assert(created(s1.ids, ne.id));
+        reveal(wf_limits);
+        s1.ids.lemma_wf();
         lemma_credit_tx_push(s0, s1, s2, n, o.drop_last(), o.last());
         assert(o.drop_last().push(o.last()) =~= o);
     } else {

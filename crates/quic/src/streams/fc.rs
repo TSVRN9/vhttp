@@ -246,6 +246,33 @@ pub open spec fn max_streams_after(bidi: bool, m: u64, fs: Seq<SpecFrame>) -> u6
     }
 }
 
+/// Frame `f`, sent when the largest limits sent were `d` for the connection, `w(j)` for stream `j` and `m(b)` for the streams of each
+/// type, lowers none (§4.1, §4.6), and gives credit only to a stream the client may open. We send no frame that says we are blocked.
+pub open spec fn grant_fine(f: SpecFrame, d: u64, w: spec_fn(u64) -> nat, m: spec_fn(bool) -> u64) -> bool {
+    match f {
+        SpecFrame::MaxData(v) => d <= v,
+        SpecFrame::MaxStreams { bidi, max } => m(bidi) <= max,
+        SpecFrame::MaxStreamData { stream_id, max } => w(stream_id) <= max && stream_id % 2 == 0 && stream_id / 4 < m(stream_id % 4 == 0),
+        SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => false,
+        _ => true,
+    }
+}
+
+/// Frame `i` of `fs` is `grant_fine` after those before it, from the limits `d`, `w` and `m`.
+pub open spec fn grant_at(d: u64, w: spec_fn(u64) -> nat, m: spec_fn(bool) -> u64, fs: Seq<SpecFrame>, i: int) -> bool {
+    let p = fs.take(i);
+    grant_fine(fs[i], max_data_after(d, p), |j: u64| max_stream_data_after(j, w(j), p), |b: bool| max_streams_after(b, m(b), p))
+}
+
+pub open spec fn grants_rise(d: u64, w: spec_fn(u64) -> nat, m: spec_fn(bool) -> u64, fs: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < fs.len() ==> #[trigger] grant_at(d, w, m, fs, i)
+}
+
+/// `grants_rise` of `fs` from the limits the streams `s` enforce.
+pub open spec fn grants_from_state(s: Streams, fs: Seq<SpecFrame>) -> bool {
+    grants_rise(s.conn_recv_spec().limit_spec(), |j: u64| s.rx_spec(j).limit, |b: bool| s.peer_limit(b), fs)
+}
+
 /// From `s0` to `s1` the frames `fs` were returned to be sent, and the limits enforced moved exactly to what they
 /// advertise: the connection's to the largest MAX_DATA, each stream's to its largest MAX_STREAM_DATA, each type's stream
 /// count to its largest MAX_STREAMS. No limit is enforced before its frame is returned, and none returned is not
@@ -259,6 +286,7 @@ pub open spec fn credits_sent(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> b
     &&& forall|j: u64| rx_size_same(s0.rx_spec(j), #[trigger] s1.rx_spec(j))
     &&& local_uni_kept(s0, s1)
     &&& grants_kept(s0, s1)
+    &&& grants_from_state(s0, fs)
 }
 
 /// The same largest offset and final size (§4.5).
@@ -307,7 +335,7 @@ pub(super) proof fn lemma_credit_tx_other(s0: Streams, s1: Streams, s2: Streams,
         o2.subrange(0, o1.len() as int) == o1,
         limits_same(s1, s2),
         forall|k: int|
-            o1.len() <= k < o2.len() ==> !((#[trigger] o2[k])@ is MaxData) && !(o2[k]@ is MaxStreamData) && !(o2[k]@ is MaxStreams),
+            o1.len() <= k < o2.len() ==> #[trigger] o2[k]@ is Stream,
     ensures
         credit_tx(s0, s2, n, o2),
     decreases o2.len(),
@@ -320,8 +348,7 @@ pub(super) proof fn lemma_credit_tx_other(s0: Streams, s1: Streams, s2: Streams,
     } else {
         let p = o2.drop_last();
         assert(p.subrange(0, o1.len() as int) =~= o2.subrange(0, o1.len() as int));
-        assert forall|k: int| o1.len() <= k < p.len() implies !((#[trigger] p[k])@ is MaxData) && !(p[k]@ is MaxStreamData)
-            && !(p[k]@ is MaxStreams) by {
+        assert forall|k: int| o1.len() <= k < p.len() implies #[trigger] p[k]@ is Stream by {
             assert(p[k] == o2[k]);
         }
         lemma_credit_tx_other(s0, s1, s2, n, o1, p);
@@ -336,7 +363,8 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
     requires
         credit_tx(s0, s1, n, o),
         0 <= n <= o.len(),
-        f@ matches SpecFrame::MaxData(v) ==> s1.conn_recv_spec().limit_spec() <= v && s2.conn_recv_spec().limit_spec() == v,
+        grant_fine(f@, s1.conn_recv_spec().limit_spec(), |j: u64| s1.rx_spec(j).limit, |b: bool| s1.peer_limit(b)),
+        f@ matches SpecFrame::MaxData(v) ==> s2.conn_recv_spec().limit_spec() == v,
         !(f@ is MaxData) ==> s2.conn_recv_spec().limit_spec() == s1.conn_recv_spec().limit_spec(),
         forall|j: u64| #[trigger]
             s2.rx_spec(j).limit == match f@ {
@@ -368,6 +396,22 @@ pub(super) proof fn lemma_credit_tx_push(s0: Streams, s1: Streams, s2: Streams, 
     let b = frames_view(o.push(f).skip(n));
     assert(b =~= a.push(f@));
     assert(b.drop_last() =~= a);
+    let (d, w, m) = (s0.conn_recv_spec().limit_spec(), |j: u64| s0.rx_spec(j).limit, |b: bool| s0.peer_limit(b));
+    assert forall|i: int| 0 <= i < b.len() implies #[trigger] grant_at(d, w, m, b, i) by {
+        assert(b.take(i) =~= a.take(i));
+        if i < a.len() {
+            assert(grant_at(d, w, m, a, i));
+        } else {
+            assert(a.take(i) =~= a);
+            if let SpecFrame::MaxStreamData { stream_id, .. } = f@ {
+                assert(s1.rx_spec(stream_id).limit == max_stream_data_after(stream_id, w(stream_id), a));
+                assert(s1.peer_limit(stream_id % 4 == 0) == max_streams_after(stream_id % 4 == 0, m(stream_id % 4 == 0), a));
+            }
+            if let SpecFrame::MaxStreams { bidi, .. } = f@ {
+                assert(s1.peer_limit(bidi) == max_streams_after(bidi, m(bidi), a));
+            }
+        }
+    }
 }
 
 /// `credits_sent` reads only the enforced limits.
@@ -399,6 +443,87 @@ proof fn lemma_after_add(j: u64, bidi: bool, m: u64, w: nat, a: Seq<SpecFrame>, 
     }
 }
 
+/// Frames that rise go on by frames that rise from where they left the limits; and what begins them does.
+pub proof fn lemma_rise_cat(d: u64, w: spec_fn(u64) -> nat, m: spec_fn(bool) -> u64, a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    ensures
+        grants_rise(d, w, m, a + b) <==> grants_rise(d, w, m, a) && grants_rise(
+            max_data_after(d, a),
+            |j: u64| max_stream_data_after(j, w(j), a),
+            |t: bool| max_streams_after(t, m(t), a),
+            b,
+        ),
+{
+    let c = a + b;
+    let (d1, w1, m1) = (max_data_after(d, a), |j: u64| max_stream_data_after(j, w(j), a), |t: bool| max_streams_after(t, m(t), a));
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] grant_at(d, w, m, a, i) == grant_at(d, w, m, c, i) by {
+        assert(c.take(i) =~= a.take(i));
+    }
+    assert forall|i: int| 0 <= i < b.len() implies #[trigger] grant_at(d1, w1, m1, b, i) == grant_at(d, w, m, c, a.len() + i) by {
+        let q = b.take(i);
+        assert(c.take(a.len() + i) =~= a + q);
+        assert(c[a.len() + i] == b[i]);
+        lemma_after_add(0, true, d, 0, a, q);
+        match b[i] {
+            SpecFrame::MaxStreamData { stream_id: j, .. } => {
+                lemma_after_add(j, j % 4 == 0, m(j % 4 == 0), w(j), a, q);
+            },
+            SpecFrame::MaxStreams { bidi, .. } => {
+                lemma_after_add(0, bidi, m(bidi), 0, a, q);
+            },
+            _ => {},
+        }
+    }
+    if grants_rise(d, w, m, a) && grants_rise(d1, w1, m1, b) {
+        assert forall|i: int| 0 <= i < c.len() implies #[trigger] grant_at(d, w, m, c, i) by {
+            if i < a.len() {
+                assert(grant_at(d, w, m, a, i));
+            } else {
+                assert(grant_at(d1, w1, m1, b, i - a.len()));
+            }
+        }
+    }
+    if grants_rise(d, w, m, c) {
+        assert forall|i: int| 0 <= i < a.len() implies #[trigger] grant_at(d, w, m, a, i) by {
+            assert(grant_at(d, w, m, c, i));
+        }
+        assert forall|i: int| 0 <= i < b.len() implies #[trigger] grant_at(d1, w1, m1, b, i) by {
+            assert(grant_at(d, w, m, c, a.len() + i));
+        }
+    }
+}
+
+/// The limits decide.
+pub proof fn lemma_rise_same(d: u64, w: spec_fn(u64) -> nat, m: spec_fn(bool) -> u64, w2: spec_fn(u64) -> nat, m2: spec_fn(bool) -> u64, a: Seq<SpecFrame>)
+    requires
+        grants_rise(d, w, m, a),
+        forall|j: u64| j % 2 == 0 ==> #[trigger] w(j) == w2(j),
+        forall|b: bool| #[trigger] m(b) == m2(b),
+    ensures
+        grants_rise(d, w2, m2, a),
+{
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] grant_at(d, w2, m2, a, i) by {
+        assert(grant_at(d, w, m, a, i));
+        if let SpecFrame::MaxStreamData { stream_id: j, .. } = a[i] {
+            assert(w(j) == w2(j) && m(j % 4 == 0) == m2(j % 4 == 0));
+        }
+        if let SpecFrame::MaxStreams { bidi, .. } = a[i] {
+            assert(m(bidi) == m2(bidi));
+        }
+    }
+}
+
+/// Frames of no credit.
+pub proof fn lemma_rise_plain(d: u64, w: spec_fn(u64) -> nat, m: spec_fn(bool) -> u64, a: Seq<SpecFrame>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !is_stream_layer_frame(#[trigger] a[i]),
+    ensures
+        grants_rise(d, w, m, a),
+{
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] grant_at(d, w, m, a, i) by {
+        assert(!is_stream_layer_frame(a[i]));
+    }
+}
+
 /// `credits_sent` composes.
 pub proof fn lemma_credits_sent_trans(s0: Streams, s1: Streams, s2: Streams, a: Seq<SpecFrame>, b: Seq<SpecFrame>)
     requires
@@ -422,6 +547,16 @@ pub proof fn lemma_credits_sent_trans(s0: Streams, s1: Streams, s2: Streams, a: 
     assert forall|j: u64| rx_size_same(s0.rx_spec(j), #[trigger] s2.rx_spec(j)) by {
         assert(rx_size_same(s0.rx_spec(j), s1.rx_spec(j)));
     }
+    let (w0, m0) = (|j: u64| s0.rx_spec(j).limit, |t: bool| s0.peer_limit(t));
+    lemma_rise_same(
+        s1.conn_recv_spec().limit_spec(),
+        |j: u64| s1.rx_spec(j).limit,
+        |t: bool| s1.peer_limit(t),
+        |j: u64| max_stream_data_after(j, w0(j), a),
+        |t: bool| max_streams_after(t, m0(t), a),
+        b,
+    );
+    lemma_rise_cat(m, w0, m0, a, b);
 }
 
 /// Nothing sent, every limit as it was.
@@ -558,6 +693,15 @@ pub proof fn lemma_credits_undone(s0: Streams, s1: Streams, p: Seq<SpecFrame>)
         lemma_after_add(0, b, s0.peer_limit(b), 0, d, q);
         assert(s1.peer_limit(b) == max_streams_after(b, s0.peer_limit(b), p));
     }
+    let (w0, m0) = (|j: u64| s0.rx_spec(j).limit, |b: bool| s0.peer_limit(b));
+    lemma_rise_cat(m, w0, m0, d, q);
+    assert forall|j: u64| j % 2 == 0 implies #[trigger] max_stream_data_after(j, w0(j), d) == w0(j) by {
+        lemma_done_after(j, true, 0, w0(j));
+    }
+    assert forall|b: bool| #[trigger] max_streams_after(b, m0(b), d) == m0(b) by {
+        lemma_done_after(0, b, m0(b), 0);
+    }
+    lemma_rise_same(m, |j: u64| max_stream_data_after(j, w0(j), d), |b: bool| max_streams_after(b, m0(b), d), w0, m0, q);
     assert forall|i: int| 0 <= i < q.len() implies match frame_opens(#[trigger] q[i]) {
         Some(j) => j % 4 == 3 ==> j / 4 < s1.ids_spec().local_uni_spec().used_spec(),
         None => true,

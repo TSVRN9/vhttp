@@ -10,9 +10,9 @@ use crate::conn::{conn_peer_inv, peer_tp_stands, rxq_of, sent_frames};
 use crate::datagram::{SpecOutDatagram, SpecOutPacket};
 use crate::frame::SpecFrame;
 use crate::lifecycle::Phase;
-use crate::rfc_close::streams_tied;
+use crate::rfc_close::{credit_rises, streams_tied};
 use crate::rfc_conn::{ends_of, frames_of, lemma_rx_cat, log_frames, no_stream_frame, q_tied, rx_of};
-use crate::streams::{end_counted, ends_counted, grants_from, is_stream_layer_frame, tx_init, Streams};
+use crate::streams::{end_counted, ends_counted, grants_from, is_stream_layer_frame, lemma_rise_cat, lemma_rise_plain, tx_init, Streams};
 use crate::tp::SpecTp;
 
 verus! {
@@ -103,12 +103,32 @@ pub open spec fn credit_at(v: SpecConn, m: int) -> bool {
     credit_by(v, rx_till(v.rx_log, m), v.out_log.take(m + 1))
 }
 
-/// Everything ever sent is within the client's credit, and was when it was sent.
+/// Everything ever sent is within the client's credit, and was when it was sent; and the credit we gave only rose.
 #[verifier::opaque]
 pub open spec fn credit_ok(v: SpecConn) -> bool {
     &&& credit_by(v, v.rx_log, v.out_log)
     &&& forall|j: int| 0 <= j < v.rx_log.len() ==> (#[trigger] v.rx_log[j]).sent <= v.out_log.len()
     &&& forall|m: int| 0 <= m < v.out_log.len() ==> #[trigger] credit_at(v, m)
+    &&& credit_rises(ends_of(v).us, log_frames(v.out_log))
+}
+
+/// Frames of no stream's layer sent after those that rose.
+proof fn lemma_rises_plain(p: SpecTp, s: Seq<SpecFrame>, a: Seq<SpecFrame>)
+    requires
+        s.len() == 0 || credit_rises(p, s),
+        no_stream_frame(a),
+    ensures
+        credit_rises(p, s + a),
+{
+    let w = |j: u64| if j % 4 == 0 { p.initial_max_stream_data_bidi_remote } else { p.initial_max_stream_data_uni } as nat;
+    let m = |b: bool| if b { p.initial_max_streams_bidi } else { p.initial_max_streams_uni };
+    lemma_rise_cat(p.initial_max_data, w, m, s, a);
+    lemma_rise_plain(
+        crate::streams::max_data_after(p.initial_max_data, s),
+        |j: u64| crate::streams::max_stream_data_after(j, w(j), s),
+        |b: bool| crate::streams::max_streams_after(b, m(b), s),
+        a,
+    );
 }
 
 /// What was sent before datagram `n0` was within the credit when it was: no packet taken since came before it.
@@ -222,6 +242,8 @@ pub proof fn lemma_credit_new(v: SpecConn)
     assert(no_stream_frame(s));
     lemma_no_data(s);
     assert(forall|id: u64| !#[trigger] on_stream(s, id));
+    lemma_rises_plain(ends_of(v).us, Seq::empty(), s);
+    assert(Seq::empty() + s =~= s);
 }
 
 /// A step that sends nothing.
@@ -232,6 +254,7 @@ pub proof fn lemma_credit_same(old: SpecConn, new: SpecConn)
         old.rx_log.len() <= new.rx_log.len() && new.rx_log.take(old.rx_log.len() as int) == old.rx_log,
         forall|j: int| old.rx_log.len() <= j < new.rx_log.len() ==> (#[trigger] new.rx_log[j]).sent == old.out_log.len(),
         peer_tp_stands(old, new),
+        ends_of(new).us == ends_of(old).us,
     ensures
         credit_ok(new),
 {
@@ -322,6 +345,7 @@ proof fn lemma_credit_now(v: SpecConn)
         conn_peer_inv(v),
     ensures
         credit_by(v, v.rx_log, v.out_log),
+        credit_rises(ends_of(v).us, log_frames(v.out_log)),
 {
     reveal(q_tied);
     let (g, s) = (frames_of(rx_of(v.rx_log)), log_frames(v.out_log));
@@ -341,6 +365,8 @@ proof fn lemma_credit_now(v: SpecConn)
     } else {
         lemma_no_data(s);
         assert(forall|id: u64| !#[trigger] on_stream(s, id));
+        lemma_rises_plain(ends_of(v).us, Seq::empty(), s);
+        assert(Seq::empty() + s =~= s);
     }
 }
 
@@ -388,7 +414,7 @@ proof fn lemma_close_frames(ps: Seq<SpecOutPacket>, c: (bool, u64, Seq<u8>))
         forall|i: int, j: int|
             0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] == close_frame_spec(c.0, c.1, c.2, ps[i].kind),
     ensures
-        forall|i: int| 0 <= i < sent_frames(ps).len() ==> !(#[trigger] sent_frames(ps)[i] is Stream) && !(sent_frames(ps)[i] is ResetStream),
+        no_stream_frame(sent_frames(ps)),
     decreases ps.len(),
 {
     if ps.len() > 0 {
@@ -399,7 +425,7 @@ proof fn lemma_close_frames(ps: Seq<SpecOutPacket>, c: (bool, u64, Seq<u8>))
         }
         lemma_close_frames(q, c);
         let (a, b) = (sent_frames(q), ps.last().frames);
-        assert forall|i: int| 0 <= i < sent_frames(ps).len() implies !(#[trigger] sent_frames(ps)[i] is Stream) && !(sent_frames(ps)[i] is ResetStream) by {
+        assert forall|i: int| 0 <= i < sent_frames(ps).len() implies !is_stream_layer_frame(#[trigger] sent_frames(ps)[i]) by {
             if i < a.len() {
                 assert(sent_frames(ps)[i] == a[i]);
             } else {
@@ -417,6 +443,7 @@ pub proof fn lemma_credit_close(old: SpecConn, new: SpecConn, d: SpecOutDatagram
         new.out_log == old.out_log.push(d),
         new.rx_log == old.rx_log,
         new.hs.peer_tp == old.hs.peer_tp,
+        ends_of(new).us == ends_of(old).us,
     ensures
         credit_ok(new),
 {
@@ -424,7 +451,11 @@ pub proof fn lemma_credit_close(old: SpecConn, new: SpecConn, d: SpecOutDatagram
     let (s, a) = (log_frames(old.out_log), sent_frames(d.packets));
     assert(new.out_log.drop_last() =~= old.out_log);
     lemma_close_frames(d.packets, old.v_close_spec()->0);
+    assert forall|i: int| 0 <= i < a.len() implies !(#[trigger] a[i] is Stream) && !(a[i] is ResetStream) by {
+        assert(!is_stream_layer_frame(a[i]));
+    }
     lemma_no_data_more(s, a);
+    lemma_rises_plain(ends_of(old).us, s, a);
     assert(log_frames(new.out_log) == s + a);
     assert(new.out_log.take(old.out_log.len() as int) =~= old.out_log);
     assert(new.rx_log.take(old.rx_log.len() as int) =~= old.rx_log);
