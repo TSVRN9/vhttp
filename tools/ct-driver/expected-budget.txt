@@ -427,6 +427,7 @@ none quic::conn::rec_room::<impl quic::conn::Connection>::free_one_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_room_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_step_b Unsupported
 none quic::conn::rec_room::rs_evict Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::admit_gated_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::close_on_error Unsupported
