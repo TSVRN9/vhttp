@@ -1432,6 +1432,8 @@ mod crates/shell/src/lib.rs pub id_table ;
 mod crates/shell/src/lib.rs pub answers ;
 mod crates/shell/src/lib.rs pub begun ;
 mod crates/shell/src/lib.rs pub unlucky ;
+mod crates/shell/src/lib.rs pub turn_lives ;
+mod crates/shell/src/lib.rs pub moves ;
 mod crates/shell/src/lib.rs pub master_proof ;
 mod crates/shell/src/lib.rs pub peak ;
 mod crates/shell/src/lib.rs pub phases ;

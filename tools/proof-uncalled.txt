@@ -82,3 +82,4 @@ tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
 tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
+shell::theorem_moves	clause E6 over the lives, for the final assembly to call once `asleep_ok` of the lives is proved (docs/areas/cl-moves.md, carryover owes-lift)
