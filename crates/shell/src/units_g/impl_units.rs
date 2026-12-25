@@ -569,6 +569,92 @@ proof fn lemma_part_end(v0: SpecServer, s1: SpecServer, cc: ConnId, end: bool, n
     assert(s1.slots.contains_key(cc));
 }
 
+/// `finish`'s premises on `pump_unit`'s step: slot `c` (`g0`) is out of the tables `z`, pumped (`g`) (split off for the rlimit).
+proof fn lemma_pump_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
+    a: UnitsG<'a, S, R>,
+    z: UnitsG<'a, S, R>,
+    c: ConnId,
+    g0: SlotG<S>,
+    g: SlotG<S>,
+    base0: SpecServer,
+    now: u64,
+    rnd: Seq<u8>,
+    ev: Seq<AppEvent>,
+    prog: (nat, nat, nat),
+)
+    requires
+        a.inv(),
+        a.v@.slots.contains_key(c),
+        a.slots@[c as int] == Some(g0),
+        g == (SlotG { q: g.q, ..g0 }),
+        g.q.wf(),
+        rnd.len() == RAND_POOL,
+        fresh_pool(rnd, a.v@.route, None),
+        pump_step(g0.q.view(), now, rand_of(rnd), g.q.view(), ev, prog),
+        z.slots@ == a.slots@.update(c as int, None),
+        z.cfg == a.cfg && z.names == a.names && z.stop == a.stop && z.rst == a.rst && z.tp == a.tp && z.adm == a.adm,
+        z.free == a.free && z.route == a.route && z.timers == a.timers && z.hs == a.hs && z.v == a.v,
+        z.handler == a.handler,
+        z.backlog.wf() && z.backlog.cap() == a.backlog.cap(),
+        a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32,
+        z.backlog.items() == a.backlog.items().drop_first(),
+        base0 == slot_left(a.v@, c, g.q.view(), g.q.mem_len()),
+    ensures
+        holed(a, z, c, g, true, base0),
+        tail_pre::<S>(a.v@.route, c, g.q.view(), rand_ranges(rand_of(rnd))),
+{
+    let v0 = a.v@;
+    assert(slot_ok(a.slots@[c as int]->Some_0, v0.slots[c]));
+    lemma_pump_pre::<S>(v0, c, g.q.view(), g.q.mem_len(), now, rnd, ev, prog);
+    assert(base0.slots.dom() =~= v0.slots.dom().insert(c));
+    assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+}
+
+/// What `pump_unit` ends with, from its main step's view `s1` to its last `v1` (split off for the rlimit).
+proof fn lemma_pump_done(
+    v0: SpecServer,
+    s1: SpecServer,
+    v1: SpecServer,
+    q1: SpecQuicServer,
+    cc: ConnId,
+    now: u64,
+    rnd: Seq<u8>,
+    ev: Seq<AppEvent>,
+    prog: (nat, nat, nat),
+)
+    requires
+        v0.slots.dom().finite(),
+        v0.slots.dom().len() <= MAX_CONNS,
+        v0.backlog.len() > 0 && v0.backlog[0] == cc,
+        v0.slots.contains_key(cc),
+        slot_sound(v0.slots[cc].q),
+        rnd.len() == RAND_POOL,
+        s1.slots.dom() == v0.slots.dom().insert(cc),
+        s1.slots[cc].q == q1,
+        pump_step(v0.slots[cc].q, now, rand_of(rnd), q1, ev, prog),
+        units_frame(v0, s1, Some(cc)),
+        s1.slots[cc].started == v0.slots[cc].started,
+        s1.slots[cc].addrs == v0.slots[cc].addrs,
+        s1.hist == v0.hist,
+        s1.route == v0.route,
+        cids_in(v0.route, v1.route, rand_ranges(rand_of(rnd))),
+        v1.slots.contains_key(cc) ==> {
+            let q = v1.slots[cc].q;
+            &&& tail_left(q1, q) && slot_sound(q)
+            &&& !drained(q)
+        },
+    ensures
+        unit_step(v0, Unit::Pump { now, rnd: rand_of(rnd) }, s1),
+        admitted_ok(v0, s1),
+        head_pumped(v0, now, rand_of(rnd), cc, s1),
+        cids_drawn(v0.route, v1.route, rnd, N_RANGES as int),
+        pump_less(v0, v1, cc),
+{
+    lemma_pump_end(v0, s1, cc, now, rand_of(rnd), ev, prog);
+    lemma_cids_drawn(v0.route, v1.route, rnd, N_RANGES as int);
+    lemma_pump_less(v0, q1, v1, cc, now, rand_of(rnd), ev, prog);
+}
+
 /// The backlog unit's step (`unit_step`'s `Pump` arm) from its main step's view `s1`.
 proof fn lemma_pump_end(
     v0: SpecServer,
@@ -1658,6 +1744,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         };
         let rr = pool_rand(rnd);
         let ghost q0 = g.q.view();
+        let ghost g0 = g;
         proof {
             lemma_unit_covers(0, v0.size);
             g.q.lemma_wf();
@@ -1675,26 +1762,18 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
             assert(pump_step(q0, now, qs_rand(rr), g.q.view(), ev@, prog));
-            lemma_pump_pre::<S>(v0, cc, g.q.view(), g.q.mem_len(), now, rnd@, ev@, prog);
         }
         let ghost base0 = SpecServer {
             slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
             ..v0
         };
         proof {
-            assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
-            assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+            lemma_pump_holed(a, *self, cc, g0, g, base0, now, rnd@, ev@, prog);
         }
         let r = self.finish(c, g, true, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
-            lemma_pump_end(v0, s1, cc, now, rand_of(rnd@), ev@, prog);
-            assert(cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int)) by {
-                lemma_cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int);
-            }
-            assert(pump_less(v0, self.v@, cc)) by {
-                lemma_pump_less(v0, q1, self.v@, cc, now, rand_of(rnd@), ev@, prog);
-            }
+            lemma_pump_done(v0, s1, self.v@, q1, cc, now, rnd@, ev@, prog);
         }
         r
     }
