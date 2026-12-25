@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/h3s_drive.rs b/crates/quic/src/h3s_drive.rs
-index 37075ab..31e7471 100644
+index 8e6eea836..d2f5f7304 100644
 --- a/crates/quic/src/h3s_drive.rs
 +++ b/crates/quic/src/h3s_drive.rs
-@@ -229,7 +229,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
+@@ -230,7 +230,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
          Some(l) => l,
          None => return false,
      };

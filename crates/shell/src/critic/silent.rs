@@ -370,6 +370,7 @@ pub open spec fn later_clock(t: u64, g: Seq<Ev>) -> u64
 }
 
 /// What a server in view `v` that has stopped hears: clock reads, random pools, and datagrams for a new connection.
+/// It says it waited only where it had nothing to do (`at_rest`, clause E2).
 pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
     match g[i] {
         Ev::Recv { now, from, bytes } => bytes.len() <= MAX_RECV && route_spec(v.route, bytes) is NewInitial && now == later_clock(
@@ -431,6 +432,7 @@ proof fn lemma_dead_reads(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
     requires
         g.len() > 0 && !(g.last() is Recv),
         explained(deaf(v, g.drop_last()), run, units),
+        slots_sound(v),
         unheard(v, g, g.len() - 1),
     ensures
         explained(deaf(v, g), run.push(deaf(v, g)), units.push(u)),
