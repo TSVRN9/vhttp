@@ -20,6 +20,10 @@
 //!   sending part the peer stopped), i.e. `send_open` is false, outputs nothing. The caller
 //!   knows it delivered `on_stream_reset`, and tells the application that any `RequestBody`
 //!   stream for that request has been aborted.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
@@ -161,6 +165,47 @@ struct UniEntry {
     id: u64,
     stream: UniTok,
 }
+
+/// The larger node of the two stream tables.
+pub closed spec fn tbl_bytes() -> nat {
+    let a = byteq::avl::node_bytes::<Box<ReqEntry>>();
+    let b = byteq::avl::node_bytes::<Box<UniEntry>>();
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+/// The tables' nodes are within `ask_z`.
+proof fn lemma_tbl_sizes()
+    ensures
+        byteq::avl::node_bytes::<Box<ReqEntry>>() <= ask_z(),
+        byteq::avl::node_bytes::<Box<UniEntry>>() <= ask_z(),
+        sized() ==> byteq::avl::node_bytes::<Box<ReqEntry>>() <= tables::tbl_node(),
+        sized() ==> byteq::avl::node_bytes::<Box<UniEntry>>() <= tables::tbl_node(),
+{
+    lemma_ask_sizes();
+    if sized() {
+        lemma_sized();
+    }
+}
+
+/// An output's slot under `sized()`.
+proof fn lemma_out_slot()
+    ensures
+        sized() ==> slot_bytes::<Output>() <= 296,
+{
+    if sized() {
+        lemma_sized();
+    }
+}
+
+/// A request entry's box (`size_of::<ReqEntry>()`, checked by rustc below).
+pub const REQ_BOX_BYTES: usize = 784;
+
+/// A uni entry's box (`size_of::<UniEntry>()`, checked by rustc below).
+pub const UNI_BOX_BYTES: usize = 200;
 
 pub struct H3Conn {
     closed: bool,
@@ -467,15 +512,23 @@ impl H3Conn {
             old(self).wf(),
             old(b).n() >= 0x100,
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_start(),
             r.wf(),
             r.cap() == 1,
             r@.len() <= r.cap(),
             Self::start_ensures_b(*old(self), *final(self), r@),
             old(b).n() - final(b).n() <= 0x100,
     {
+        let ghost ask0 = *b;
         tick(Tracked(b), 1);
         tick(Tracked(b), 1);
         let mut out: CapVec<Output> = CapVec::new(1);
+        proof {
+            lemma_ask_sizes();
+            Budget::ask_slots(b, ask0, 1 as nat, slot_bytes::<Output>());
+            lemma_out_slot();
+        }
         self.start_into_b(&mut out, Tracked(b));
         out
     }
@@ -488,6 +541,8 @@ impl H3Conn {
             old(out)@.len() + 1 <= old(out).cap(),
             old(b).n() >= 80,
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked() + 10,
             final(out).wf(),
             final(out).cap() == old(out).cap(),
             step(*old(self), *final(self), old(out)@, final(out)@),
@@ -537,3 +592,8 @@ impl H3Conn {
 
 } // verus!
 
+// The box sizes the Budget's byte meter counts (row mem-turn-peak).
+const _: () = assert!(core::mem::size_of::<ReqEntry>() <= REQ_BOX_BYTES);
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Box<ReqEntry>>>() <= 40);
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Box<UniEntry>>>() <= 40);
+const _: () = assert!(core::mem::size_of::<UniEntry>() <= UNI_BOX_BYTES);

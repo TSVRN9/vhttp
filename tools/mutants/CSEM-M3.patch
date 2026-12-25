@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/frags/after.rs b/crates/quic/src/frags/after.rs
-index e50e0c2c..ab07dd9f 100644
+index f60d0c75c..83c796b03 100644
 --- a/crates/quic/src/frags/after.rs
 +++ b/crates/quic/src/frags/after.rs
-@@ -232,8 +232,7 @@ pub(super) fn walk_run(t: &Tree<CapVec<u8>>, s: u64, c: u64) -> (r: (u64, bool,
+@@ -234,8 +234,7 @@ pub(super) fn walk_run(t: &Tree<CapVec<u8>>, s: u64, c: u64) -> (r: (u64, bool,
                  let (c3, d3, Ghost(w3)) = walk_run(&b.right, s, c);
                  proof {
                      lemma_rn_skip(l, x, rr, s as nat, c as nat, c3 as nat, d3);

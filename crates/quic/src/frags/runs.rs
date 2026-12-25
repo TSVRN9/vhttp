@@ -1,3 +1,5 @@
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use vstd::prelude::*;
 
@@ -1184,6 +1186,8 @@ pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Trac
         hds(mp(seq(*t)), s as nat, e as nat, pi(pe)) <= usize::MAX,
         old(bud).n() >= vis(*t, s, e),
     ensures
+        final(bud).asked() <= old(bud).asked(),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.0 == cvf(mp(seq(*t)), s as nat, e as nat),
         r.1 == hds(mp(seq(*t)), s as nat, e as nat, pi(pe)),
         pi(r.2) == lp(mp(seq(*t)), s as nat, e as nat, pi(pe)),
@@ -1191,6 +1195,9 @@ pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Trac
         old(bud).n() - final(bud).n() <= 2 * nmt(*t, s, e) + 2 * ht(*t) + 2,
     decreases old(bud).n(),
 {
+    proof {
+        lemma_ask_sizes();
+    }
     proof {
         lemma_vis(*t, s, e);
     }

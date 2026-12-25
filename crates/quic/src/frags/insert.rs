@@ -1,3 +1,5 @@
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use vstd::prelude::*;
 
@@ -2383,18 +2385,26 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
         forall|k: nat| q <= k < q + n && !#[trigger] pos(mp(cl@)).contains(k) ==> off <= k < off + data@.len(),
         old(bud).n() >= 2 * n + 1,
     ensures
+        final(bud).asked() == old(bud).asked() + n,
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.0.wf(),
         r.0.cap() == r.0@.len(),
         r.0@ == Seq::new(n as nat, |j: int| src(mp(cl@), data@, off as nat, (q + j) as nat)),
         cur(mp(cl@), r.1 as int, (q + n) as nat),
         old(bud).n() - final(bud).n() == 2 * n + 1,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost c = mp(cl@);
     tick(Tracked(bud), 1);
     if n > 0 {
         tick(Tracked(bud), n);
     }
     let mut v = CapVec::<u8>::new(n as usize);
+    proof {
+        Budget::ask_slots(bud, *old(bud), n as nat, slot_bytes::<u8>());
+    }
     let mut j: u64 = 0;
     let mut ci = ci;
     proof {
@@ -2403,6 +2413,8 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
     }
     while j < n
         invariant
+            bud.asked() == old(bud).asked() + n,
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             cl.wf(),
             cwf(cl@),
             ok(c),
@@ -2472,6 +2484,8 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
         me2 - s0 <= (_e - _s) + 4 * K,
         old(bud).n() >= 2 * (me2 - s0) + 3 * npc(me2 - s0) + 1,
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 40 * npc(me2 - s0) + (me2 - s0),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.wf(),
         cwf(r@),
         pcs(mp(r@), s0 as nat, me2 as nat, me2 as nat, mp(cl@), data@, off as nat),
@@ -2479,6 +2493,9 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
         r@.len() == npc(me2 - s0),
         old(bud).n() - final(bud).n() == 2 * (me2 - s0) + 3 * r@.len() + 1,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost c = mp(cl@);
     tick(Tracked(bud), 1);
     proof {
@@ -2489,6 +2506,10 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
     let np = ((me2 - s0 + (CAP - 1)) / CAP) as usize;
     tick(Tracked(bud), np as u64);
     let mut ps: CapVec<(u64, CapVec<u8>)> = CapVec::new(np);
+    proof {
+        Budget::ask_slots(bud, *old(bud), np as nat, slot_bytes::<(u64, CapVec<u8>)>());
+        crate::api_spec::mem_ask::lemma_run_slots(np as nat);
+    }
     let mut q = s0;
     let mut ci: usize = 0;
     proof {
@@ -2500,6 +2521,8 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
     }
     while q < me2
         invariant
+            crate::api_spec::mem_ask::sized() ==> bud.asked() <= old(bud).asked() + 40 * np + (q - s0),
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             cl.wf(),
             cwf(cl@),
             ps.wf(),
@@ -2558,10 +2581,15 @@ pub(super) fn size_b<V>(t: &Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: 
         seq(*t).len() <= usize::MAX,
         old(bud).n() >= 2 * seq(*t).len() + 1,
     ensures
+        final(bud).asked() <= old(bud).asked(),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r == seq(*t).len(),
         old(bud).n() - final(bud).n() == 2 * seq(*t).len() + 1,
     decreases old(bud).n(),
 {
+    proof {
+        lemma_ask_sizes();
+    }
     tick(Tracked(bud), 1);
     match t {
         None => 0,
@@ -2584,6 +2612,8 @@ pub(super) fn build_b(v: &mut CapVec<(u64, CapVec<u8>)>, n: usize, Tracked(bud):
         sorted(old(v)@),
         old(bud).n() >= 2 * n + 1,
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 64 * n,
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(v).wf(),
         final(v).cap() == old(v).cap(),
         final(v)@ == old(v)@.take(old(v)@.len() - n),
@@ -2593,6 +2623,9 @@ pub(super) fn build_b(v: &mut CapVec<(u64, CapVec<u8>)>, n: usize, Tracked(bud):
         old(bud).n() - final(bud).n() == 2 * n + 1,
     decreases old(bud).n(),
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost o = v@;
     let ghost m = o.len() as int;
     tick(Tracked(bud), 1);
@@ -2602,6 +2635,14 @@ pub(super) fn build_b(v: &mut CapVec<(u64, CapVec<u8>)>, n: usize, Tracked(bud):
             assert(o.skip(m) =~= Seq::<(u64, CapVec<u8>)>::empty());
         }
         return None;
+    }
+    // The node made below, paid here.
+    proof {
+        Budget::ask(bud, node_bytes::<CapVec<u8>>());
+        lemma_owed_up(*old(bud), *bud, 1, node_bytes::<CapVec<u8>>());
+        if crate::api_spec::mem_ask::sized() {
+            crate::api_spec::mem_ask::lemma_sized();
+        }
     }
     let nr = n / 2;
     let nl = n - 1 - nr;
@@ -2638,6 +2679,8 @@ pub(super) fn find_lc_b(t: &Tree<CapVec<u8>>, s: u64, _f: Ghost<Seq<(nat, Seq<u8
         _f@ == mp(seq(*t)),
         old(bud).n() >= ht(*t) + 1,
     ensures
+        final(bud).asked() <= old(bud).asked(),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.1 <= s,
         !r.0 ==> r.1 == s,
         r.0 ==> exists|j: int| 0 <= j < _f@.len() && #[trigger] _f@[j].0 == r.1 && end(_f@[j]) >= s,
@@ -2646,6 +2689,9 @@ pub(super) fn find_lc_b(t: &Tree<CapVec<u8>>, s: u64, _f: Ghost<Seq<(nat, Seq<u8
         forall|j: int| 0 <= j < _f@.len() && #[trigger] _f@[j].0 >= r.1 ==> (r.0 && _f@[j].0 == r.1) || _f@[j].0 > s,
         old(bud).n() - final(bud).n() <= ht(*t) + 1,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost _f = _f@;
     proof {
         assert(c_get() == 1);
@@ -2699,6 +2745,8 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
         seq(m).len() <= e - _s,
         old(bud).n() >= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 40 * (seq(m).len() + 1),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.0.0.wf(),
         cwf(r.0.0@),
         zwf(r.0.1),
@@ -2713,6 +2761,9 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
         seq(m).len() <= r.0.0@.len() + 1,
         5 * seq(m).len() + 4 <= old(bud).n() - final(bud).n() <= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost fm = mp(seq(m));
     let ghost fb = mp(seq(b));
     tick(Tracked(bud), 1);
@@ -2728,8 +2779,13 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
             lemma2_to64_rest();
         }
     }
+    let ghost b1 = *bud;
     tick(Tracked(bud), n as u64 + 1);
     let mut cv: CapVec<(u64, CapVec<u8>)> = CapVec::new(n + 1);
+    proof {
+        Budget::ask_slots(bud, b1, (n + 1) as nat, slot_bytes::<(u64, CapVec<u8>)>());
+        crate::api_spec::mem_ask::lemma_run_slots((n + 1) as nat);
+    }
     drain_cap_b(m, &mut cv, Tracked(bud));
     proof {
         assert(cv@ =~= seq(m));
@@ -2748,7 +2804,7 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
         let ze = zk + zl as u64;
         if ze > e && zl as u64 >= K && !(lc && zi == 0) {
             let ghost cv0 = cv@;
-            let mut mv = cv;
+            let mut mv: CapVec<(u64, CapVec<u8>)> = cv;
             z = mv.pop();
             me = zk;
             proof {
@@ -2822,6 +2878,8 @@ pub(super) fn split_frame_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(
         s < e <= VARINT_MAX,
         old(bud).n() >= 75 * (ht(t) + 1) + 1,
     ensures
+        final(bud).asked() <= old(bud).asked(),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         cwf(seq(r.0.0)) && cwf(seq(r.0.1)) && cwf(seq(r.0.2)),
         ({
             let (a, m, b) = (r.0.0, r.0.1, r.0.2);
@@ -2842,6 +2900,9 @@ pub(super) fn split_frame_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(
         }),
         old(bud).n() - final(bud).n() <= 75 * (ht(t) + 1) + 1,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost _f = _f@;
     tick(Tracked(bud), 1);
     proof {
@@ -2877,6 +2938,8 @@ pub(super) fn open_up_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat,
         s < e <= VARINT_MAX,
         old(bud).n() >= 82 * (ht(t) + 1) + 5 * (e - s) + 6,
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 40 * r.0.1.cap(),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
         r.0.1.cap() <= (e - s) + 1,
         r.0.1.cap() <= r.0.1@.len() + 2,
@@ -2896,6 +2959,9 @@ pub(super) fn open_up_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat,
         }),
         old(bud).n() - final(bud).n() <= 82 * (ht(t) + 1) + 5 * (e - s) + 6,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost _f = _f@;
     tick(Tracked(bud), 1);
     proof {
@@ -2932,6 +2998,8 @@ pub(super) fn join_pieces_b(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, 
         ps.cap() == ps@.len(),
         old(bud).n() >= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 64 * ps@.len(),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         cwf(seq(r)),
         crate::avl::wf(r),
         mp(seq(r)) == mp(seq(a)) + mp(ps@),
@@ -2940,6 +3008,9 @@ pub(super) fn join_pieces_b(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, 
         ht(r) <= _hh@ + ps@.len() + 1,
         3 * ps@.len() + 4 <= old(bud).n() - final(bud).n() <= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost ps0 = ps@;
     let ghost np = ps@.len();
     tick(Tracked(bud), 1);
@@ -3008,11 +3079,19 @@ pub(super) fn close_up_b(
         ps.cap() == ps@.len(),
         old(bud).n() >= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 64 * ps@.len() + 64,
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         cwf(seq(r)),
         crate::avl::wf(r),
         mp(seq(r)) == mp(seq(a)) + mp(ps@) + (zs(z) + mp(seq(b2))),
         3 * ps@.len() + 6 <= old(bud).n() - final(bud).n() <= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
 {
+    proof {
+        lemma_ask_sizes();
+        if crate::api_spec::mem_ask::sized() {
+            crate::api_spec::mem_ask::lemma_sized();
+        }
+    }
     let ghost ps0 = ps@;
     tick(Tracked(bud), 1);
     let ap = join_pieces_b(a, ps, _s0, _me2, _hh, Tracked(bud));
@@ -3089,6 +3168,8 @@ pub(super) fn rebuild_b(
         seq(a).len() + seq(b2).len() <= _f@.len() <= VARINT_MAX,
         old(bud).n() >= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 140,
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 104 * npc(me2 - s0) + (me2 - s0) + 64,
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         cwf(seq(r.0)),
         ({
             let (fa, p, rest) = (mp(seq(a)), r.1@, zs(z) + mp(seq(b2)));
@@ -3101,6 +3182,9 @@ pub(super) fn rebuild_b(
         }),
         2 * (me2 - s0) + 14 <= old(bud).n() - final(bud).n() <= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 140,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost f = _f@;
     let ghost fa = mp(seq(a));
     let ghost cl = mp(mv@);
@@ -3157,6 +3241,8 @@ pub(super) fn merge_b(
         s < e <= VARINT_MAX,
         old(bud).n() >= 108 * (ht(t) + 1) + 9 * data@.len() + 1691,
     ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         cwf(seq(r.0)),
         crate::avl::wf(r.0),
         ok(mp(seq(r.0))),
@@ -3165,11 +3251,18 @@ pub(super) fn merge_b(
         r.1 == hi_of(mp(seq(r.0))),
         old(bud).n() - final(bud).n() <= 108 * (ht(t) + 1) + 9 * data@.len() + 1691,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     let ghost f = _f@;
     let ghost h = ht(t);
     tick(Tracked(bud), 1);
     let ((a, mv, z, b2), (s0, me2)) = open_up_b(t, s, e, Ghost(f), Tracked(bud));
     let ghost rest = zs(z) + mp(seq(b2));
+    proof {
+        assert(npc(me2 - s0) * 256 <= (me2 - s0) + 255) by (nonlinear_arith);
+        assert(K == 128);
+    }
     let hi = if z.is_none() && b2.is_none() {
         me2
     } else {
@@ -3202,12 +3295,17 @@ impl Frags {
             nc == runs(put(old(self).view(), _lo as nat, off as nat, data@).dom()),
             old(bud).n() >= 108 * (ht(old(self).t) + 1) + 9 * data@.len() + 1692,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self).view() == put(old(self).view(), _lo as nat, off as nat, data@),
             final(self).held == nh,
             final(self).count == nc,
             old(bud).n() - final(bud).n() <= 108 * (ht(old(self).t) + 1) + 9 * data@.len() + 1692,
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost f = self.fs();
         let ghost h = ht(self.t);
         let ghost pv = put(self.view(), _lo as nat, off as nat, data@);
@@ -3234,6 +3332,8 @@ impl Frags {
             off + data@.len() <= VARINT_MAX,
             old(bud).n() >= 112 * (ht(old(self).t) + 1) + 11 * data@.len() + 1699,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
             final(self).held_spec() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
@@ -3243,6 +3343,9 @@ impl Frags {
             old(bud).n() - final(bud).n() <= c_ins1() * (ht(old(self).t) + 1) * (data@.len() / (K as nat) + 4) + c_ins2() * (data@.len() + 4 * K),
             old(bud).n() - final(bud).n() <= 112 * (ht(old(self).t) + 1) + 11 * data@.len() + 1699,
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost h = ht(self.t);
         proof {
             lemma_put_same(self.view(), lo as nat, off as nat, data@);
@@ -3283,6 +3386,8 @@ impl Frags {
             off + data@.len() <= VARINT_MAX,
             old(bud).n() >= 11 * data@.len() + 15923,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
             final(self).held_spec() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
@@ -3291,6 +3396,9 @@ impl Frags {
                 old(self).view().contains_key(k)) ==> *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= 11 * data@.len() + 15923,
     {
+        proof {
+            lemma_ask_sizes();
+        }
         proof {
             lemma_ht_le(self.t);
         }

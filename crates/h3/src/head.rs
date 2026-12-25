@@ -3,6 +3,10 @@
 //! line at a time while the section decodes), so delivering it is a move and the application reads it in O(1) per
 //! item without any string being copied. Its view is the `SpecRequest` `rfc_validate_request` computes over the
 //! section's lines, the cookie merge (`request_headers`) included. `SecTrailers` holds a trailer section the same way.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, sized};
 use crate::message::*;
 use crate::qpack::section::*;
 use crate::req_fold::*;
@@ -260,6 +264,8 @@ impl ReqIndex {
             line_sum_ok(ff, n as int, sm),
             old(bud).n() >= 2 * (4 + CHUNK + MAX_CHUNKS),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self).ok(ff.take(n + 1)),
             old(self).hl() <= final(self).hl() <= old(self).hl() + 1,
             old(self).cl() <= final(self).cl() <= old(self).cl() + 1,
@@ -272,6 +278,15 @@ impl ReqIndex {
         let ghost x = ff[n as int];
         proof {
             assert(f.push(x) =~= ff.take(n + 1));
+            lemma_ask_sizes();
+            if sized() {
+                lemma_sized();
+            }
+            let (so, st) = (CHUNKS_SLOT_BYTES as nat, IX_BYTES as nat);
+            let (n0, k0) = (self.hdr@.len(), self.cks@.len());
+            assert(ix_bytes(n0) == byteq::chunks::chunks_ask(n0, so, st) && ix_bytes(k0) == byteq::chunks::chunks_ask(k0, so, st));
+            assert(ix_bytes(n0 + 1) == byteq::chunks::chunks_ask(n0 + 1, so, st));
+            assert(ix_bytes(k0 + 1) == byteq::chunks::chunks_ask(k0 + 1, so, st));
             lemma_idx_step(f, x, self.hdr@, self.cks@, n as u16);
             lemma_class(x.0);
             self.hdr.lemma_wf();
@@ -364,6 +379,8 @@ impl ReqIndex {
         requires
             old(bud).n() >= c_index_drop(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == c_index_drop(),
     {
         tick(Tracked(bud), (2 * (1 + 2 * MAX_CHUNKS)) as u64);
@@ -475,6 +492,8 @@ impl SecRequest {
             idx.ok(sec@),
             old(bud).n() >= c_section_drop() + c_index_drop(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             match r {
                 Some(h) => h.wf() && h.lines() == sec@ && rfc_validate_request(sec@) == Ok::<
                     SpecRequestHead,
@@ -674,6 +693,8 @@ impl SecRequest {
         requires
             old(bud).n() >= c_section_drop() + c_index_drop(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == c_section_drop() + c_index_drop(),
     {
         self.sec.discard(Tracked(bud));
@@ -822,6 +843,8 @@ impl SecTrailers {
         requires
             old(bud).n() >= c_section_drop() + c_index_drop(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == c_section_drop() + c_index_drop(),
     {
         self.sec.discard(Tracked(bud));

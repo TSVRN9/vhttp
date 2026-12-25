@@ -1,6 +1,8 @@
 //! Input calls: stream data, reset and STOP_SENDING, each O(d + log n) (rule 7): the stream's table lookup, take and
 //! put or join (`c_map()` per level), its machine's call (O(d)), and constants: an entry's machine and trailer section
 //! are dropped in O(1) (`c_req_drop`, `UniTok::discard`).
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use byteq::budget::{tick, Budget};
 
@@ -66,6 +68,27 @@ pub(super) proof fn lemma_in_consts()
         c_join2() == 13,
         c_map() == 58,
 {
+}
+
+/// A unidirectional stream's call on `n` bytes asks for at most: its events' list, the stream's queues and its identifiers' nodes,
+/// and its entry put back.
+pub open spec fn m_uni(n: nat) -> nat {
+    16 * (n / 2 + 1) + uni_tok::uni_bytes_max() + m_put_box()
+}
+
+/// The events' list, `c` slots.
+proof fn lemma_uni_evs(c: nat)
+    ensures
+        sized() ==> c * slot_bytes::<UniTokEvent>() <= 16 * c,
+{
+    if sized() {
+        lemma_sized();
+        let s = slot_bytes::<UniTokEvent>();
+        assert(c * s <= 16 * c) by (nonlinear_arith)
+            requires
+                s <= 16,
+        ;
+    }
 }
 
 /// The request path fits an input call: the lookup, then `x_rq`.
@@ -161,6 +184,8 @@ impl H3Conn {
             stream_id % 4 == 0 && !old(self).req_known(stream_id) ==> old(self).req_count() < H3_MAX_PEER_STREAMS,
             stream_id % 4 == 2 && !old(self).uni_known(stream_id) ==> old(self).uni_count() < H3_MAX_PEER_UNI,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + MAX_OUTS * 296 <= old(bud).asked() + m_h3_data(data@.len() as nat),
             Self::on_stream_data_ensures_b(*old(self), *final(self), stream_id, data, fin, *old(out), *final(out), old(bud).n() - final(bud).n()),
     {
         let ghost c0 = *self;
@@ -214,9 +239,14 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
             !old(self).req_known(id) ==> seq(old(self).reqs).len() < H3_MAX_PEER_STREAMS,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box() + m_feed(data@.len() as nat),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             old(bud).n() - final(bud).n() <= c_get() * (ht(old(self).reqs) + 1) + 1 + x_rq(data@.len() as nat, ht(old(self).reqs)),
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         proof {
             lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
@@ -256,9 +286,14 @@ impl H3Conn {
             old(out).wf(),
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data, fin),
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         let ghost m0 = tv(self.reqs);
         let ghost h = ht(self.reqs);
@@ -296,7 +331,13 @@ impl H3Conn {
             }
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
+            let ghost ask0 = *bud;
             tick(Tracked(bud), 1);
+            proof {
+                lemma_ask_sizes();
+                Budget::ask(bud, REQ_BOX_BYTES as nat);
+                lemma_owed_up(ask0, *bud, 1, REQ_BOX_BYTES as nat);
+            }
             self.reqs = j;
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
             proof {
@@ -332,9 +373,14 @@ impl H3Conn {
             old(out).wf(),
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box() + m_feed(data@.len() as nat),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             old(bud).n() - final(bud).n() <= x_rq(data@.len() as nat, ht(old(self).reqs)),
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         let ghost m0 = tv(self.reqs);
         let ghost h = ht(self.reqs);
@@ -363,7 +409,13 @@ impl H3Conn {
             }
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
+            let ghost ask0 = *bud;
             tick(Tracked(bud), 1);
+            proof {
+                lemma_ask_sizes();
+                Budget::ask(bud, REQ_BOX_BYTES as nat);
+                lemma_owed_up(ask0, *bud, 1, REQ_BOX_BYTES as nat);
+            }
             self.reqs = j;
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
             self.closed = closing;
@@ -400,6 +452,8 @@ impl H3Conn {
             old(out).wf(),
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data, fin),
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join() * (ht(old(self).reqs) + 1) + 3,
     {
@@ -449,7 +503,13 @@ impl H3Conn {
             }
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
+            let ghost ask0 = *bud;
             tick(Tracked(bud), 1);
+            proof {
+                lemma_ask_sizes();
+                Budget::ask(bud, REQ_BOX_BYTES as nat);
+                lemma_owed_up(ask0, *bud, 1, REQ_BOX_BYTES as nat);
+            }
             self.reqs = j;
             self.rhist = Ghost(self.rhist@.insert(id, req_hist_of(e)));
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
@@ -479,6 +539,8 @@ impl H3Conn {
             old(out).wf(),
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box() + m_feed(data@.len() as nat),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             old(bud).n() - final(bud).n() <= x_rq(data@.len() as nat, ht(old(self).reqs)),
     {
@@ -537,7 +599,13 @@ impl H3Conn {
             }
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
+            let ghost ask0 = *bud;
             tick(Tracked(bud), 1);
+            proof {
+                lemma_ask_sizes();
+                Budget::ask(bud, REQ_BOX_BYTES as nat);
+                lemma_owed_up(ask0, *bud, 1, REQ_BOX_BYTES as nat);
+            }
             self.reqs = j;
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
             proof {
@@ -572,6 +640,8 @@ impl H3Conn {
             old(out)@.len() + 1 <= old(out).cap(),
             !old(self).uni_known(id) ==> seq(old(self).unis).len() < H3_MAX_PEER_UNI,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_uni(data@.len() as nat),
             uni_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             old(bud).n() - final(bud).n() <= x_un(data@.len() as nat, ht(old(self).unis)),
     {
@@ -596,16 +666,28 @@ impl H3Conn {
             },
             None => {
                 // `UniTok::new`'s two token queues (ruling R8).
+                let ghost ask0 = *bud;
                 tick(Tracked(bud), 100);
-                UniEntry { id, stream: UniTok::new() }
+                let stream = UniTok::new();
+                proof {
+                    Budget::ask(bud, stream.bytes());
+                    lemma_owed_up(ask0, *bud, 1, stream.bytes());
+                }
+                UniEntry { id, stream }
             },
         };
         let ghost e_old = e;
         // The event buffer: at most one event per 2 bytes and one more; its allocation and slots (ruling R8).
         let cap = data.len() / 2 + 1;
+        let ghost ask0 = *bud;
         tick(Tracked(bud), 1);
         tick(Tracked(bud), cap as u64);
         let mut evs: CapVec<UniTokEvent> = CapVec::new(cap);
+        proof {
+            lemma_ask_sizes();
+            Budget::ask_slots(bud, ask0, cap as nat, slot_bytes::<UniTokEvent>());
+            lemma_uni_evs(cap as nat);
+        }
         let ghost ev0 = evs;
         proof {
             assert(n0 - bud.n() <= (c_take() * (h + 1)) + 100 + 1 + cap);
@@ -616,6 +698,9 @@ impl H3Conn {
             reveal(uni_tok::fed);
             assert(evs@.skip(0) =~= evs@);
             evs.lemma_wf();
+        }
+        proof {
+            e.stream.lemma_mem();
         }
         self.uni_finish_b(e, lo, hi, &evs, r, fin, Ghost(m0), Ghost(c0.uhist@), Ghost(h), out, Tracked(bud));
         // `evs` is dropped here: its buffer (its events hold none).
@@ -672,6 +757,8 @@ impl H3Conn {
             req_dom(tv(old(self).reqs), old(self).rstate@),
             seq(old(self).reqs).len() <= H3_MAX_PEER_STREAMS,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
             final(self).uhist == old(self).uhist,
@@ -694,6 +781,9 @@ impl H3Conn {
             }) && tables_ok(final(self).reqs, final(self).unis, final(self).rhist@, final(self).uhist@, final(self).rstate@, final(self).uset@),
             old(bud).n() - final(bud).n() <= c_join2() * (h + 1) + uni_tok::c_uni_drop() + 2 + evs@.len(),
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost id = e.id;
         match r {
             Err(c) => {
@@ -751,6 +841,8 @@ impl H3Conn {
             req_dom(tv(old(self).reqs), old(self).rstate@),
             seq(old(self).reqs).len() <= H3_MAX_PEER_STREAMS,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             tables_ok(final(self).reqs, final(self).unis, final(self).rhist@, final(self).uhist@, final(self).rstate@, final(self).uset@),
             *final(self) == (H3Conn { unis: final(self).unis, uset: final(self).uset, ..*old(self) }),
             final(self).uset@ == (if fin {
@@ -760,6 +852,9 @@ impl H3Conn {
             }),
             old(bud).n() - final(bud).n() <= c_join2() * (h + 1) + uni_tok::c_uni_drop() + 1,
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost id = e.id;
         proof {
             lemma_in_consts();
@@ -771,7 +866,13 @@ impl H3Conn {
             }
             let j = uni_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
+            let ghost ask0 = *bud;
             tick(Tracked(bud), 1);
+            proof {
+                lemma_ask_sizes();
+                Budget::ask(bud, UNI_BOX_BYTES as nat);
+                lemma_owed_up(ask0, *bud, 1, UNI_BOX_BYTES as nat);
+            }
             self.unis = j;
             self.uset = Ghost(self.uset@.insert(id));
             proof {
@@ -802,6 +903,8 @@ impl H3Conn {
             evs.wf(),
             uni_tok::ev_fs(evs@),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self).peer_max == events_fs(uni_tok::views(evs@), old(self).peer_max),
             *final(self) == (H3Conn { peer_max: final(self).peer_max, ..*old(self) }),
             old(bud).n() - final(bud).n() <= 1 + evs@.len(),
@@ -815,6 +918,8 @@ impl H3Conn {
         }
         while k < evs.len()
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                bud.asked() <= old(bud).asked(),
                 evs.wf(),
                 k <= evs@.len(),
                 ev == uni_tok::views(evs@),
@@ -856,6 +961,8 @@ impl H3Conn {
             !old(self).closed,
             old(self).req_known(id),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             *final(self) == (H3Conn { reqs: final(self).reqs, rstate: final(self).rstate, ..*old(self) }),
             frame(*old(self), *final(self), Some(id)),
@@ -867,6 +974,9 @@ impl H3Conn {
             !final(self).req_known(id) ==> old(self).req_state(id)->0.fin_seen,
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         let ghost m0 = tv(self.reqs);
         let ghost h = ht(self.reqs);
@@ -889,7 +999,13 @@ impl H3Conn {
             }
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
+            let ghost ask0 = *bud;
             tick(Tracked(bud), 1);
+            proof {
+                lemma_ask_sizes();
+                Budget::ask(bud, REQ_BOX_BYTES as nat);
+                lemma_owed_up(ask0, *bud, 1, REQ_BOX_BYTES as nat);
+            }
             self.reqs = j;
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
             proof {
@@ -919,6 +1035,8 @@ impl H3Conn {
             !old(self).closed,
             old(self).req_known(id),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             *final(self) == (H3Conn { reqs: final(self).reqs, rstate: final(self).rstate, ..*old(self) }),
             frame(*old(self), *final(self), Some(id)),
@@ -946,7 +1064,13 @@ impl H3Conn {
         }
         let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
         // The new box.
+        let ghost ask0 = *bud;
         tick(Tracked(bud), 1);
+        proof {
+            lemma_ask_sizes();
+            Budget::ask(bud, REQ_BOX_BYTES as nat);
+            lemma_owed_up(ask0, *bud, 1, REQ_BOX_BYTES as nat);
+        }
         self.reqs = j;
         self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
         proof {
@@ -1016,8 +1140,13 @@ impl H3Conn {
             old(out).wf(),
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             Self::on_stream_reset_ensures_b(*old(self), *final(self), stream_id, _code, *old(out), *final(out), old(bud).n() - final(bud).n()),
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         let ghost o0 = out@;
         proof {
@@ -1076,11 +1205,16 @@ impl H3Conn {
             id % 4 == 2,
             old(self).uset@.contains(id),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             *final(self) == (H3Conn { unis: final(self).unis, uset: final(self).uset, ..*old(self) }),
             final(self).uset@ == old(self).uset@.remove(id),
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1) + uni_tok::c_uni_drop() + 1,
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         let ghost m0 = tv(self.unis);
         let ghost h = ht(self.unis);
@@ -1118,6 +1252,8 @@ impl H3Conn {
             old(out).wf(),
             old(out)@.len() + 1 <= old(out).cap(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             *final(self) == (H3Conn { reqs: final(self).reqs, rstate: final(self).rstate, ..*old(self) }),
             final(self).rstate@ == old(self).rstate@.remove(id),
@@ -1130,6 +1266,9 @@ impl H3Conn {
             writes_on(added(old(out)@, final(out)@), 3) == Seq::<u8>::empty(),
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         let ghost o0 = out@;
         let ghost m0 = tv(self.reqs);
@@ -1220,9 +1359,14 @@ impl H3Conn {
             old(out).wf(),
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             Self::on_stop_sending_ensures_b(*old(self), *final(self), stream_id, _code, *old(out), *final(out), old(bud).n() - final(bud).n()),
             uni_kept(*old(self), *final(self), stream_id),
     {
+        proof {
+            lemma_tbl_sizes();
+        }
         let ghost c0 = *self;
         if self.closed {
             proof {

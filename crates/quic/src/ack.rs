@@ -7,11 +7,14 @@ use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 use wire::varint::*;
+use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 
 use crate::codes::*;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::frame::allowed_frame_body_err;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, m_frame_bufs, sized};
 
 verus! {
 
@@ -746,10 +749,15 @@ pub(crate) fn varint_at(b: &[u8], off: usize) -> (r: (Option<(usize, u64)>, Ghos
 /// `count` (Gap, ACK Range Length) pairs from offset `p`, walking down from `s0`, with the offset after them; `None`
 /// when the bytes run out or a computed packet number is negative. Its cost: the buffer's allocation and slots, two
 /// varints and a push per range (at least 2 bytes each), and the buffer's free when it is dropped.
-fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: (Option<(CapVec<(u64, u64)>, usize)>, Ghost<nat>))
+fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<(CapVec<(u64, u64)>, usize)>, Ghost<nat>))
     requires
         p <= b.len(),
     ensures
+        final(bud).n() == old(bud).n(),
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_frame_bufs(match r.0 {
+            Some((_, off)) => (off - p) as nat,
+            None => (b.len() - p) as nat,
+        }),
         match r.0 {
             Some((v, off)) => {
                 &&& v.wf()
@@ -775,6 +783,17 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: (Option<(CapV
         room
     };
     let mut ranges: CapVec<(u64, u64)> = CapVec::new(cap);
+    proof {
+        bud.ask(cap as nat * byteq::capvec::slot_bytes::<(u64, u64)>());
+        if sized() {
+            lemma_sized();
+            assert(cap * byteq::capvec::slot_bytes::<(u64, u64)>() <= 16 * cap) by (nonlinear_arith)
+                requires
+                    byteq::capvec::slot_bytes::<(u64, u64)>() <= 16,
+            ;
+        }
+    }
+    let ghost asked1 = bud.asked();
     let ghost mut work: nat = cap as nat + 1;
     let mut off: usize = p;
     let mut i: u64 = 0;
@@ -785,6 +804,9 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: (Option<(CapV
     }
     while i < count
         invariant
+            bud.asked() == asked1,
+            bud.n() == old(bud).n(),
+            sized() ==> asked1 <= old(bud).asked() + 16 * cap,
             p <= off <= b.len(),
             i <= count,
             ranges.wf(),
@@ -899,10 +921,15 @@ pub open spec fn c_ack_dec(n: nat) -> nat {
 }
 
 /// An ACK frame of type `ty` from `b`, which starts after the type, with the bytes consumed.
-pub fn parse_ack(ty: u64, b: &[u8]) -> (r: (Result<(AckFrame, usize), u64>, Ghost<nat>))
+pub fn parse_ack(ty: u64, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Result<(AckFrame, usize), u64>, Ghost<nat>))
     requires
         ty == FRAME_ACK || ty == FRAME_ACK_ECN,
     ensures
+        final(bud).n() == old(bud).n(),
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_frame_bufs(match r.0 {
+            Ok((_, n)) => n as nat,
+            Err(_) => b@.len(),
+        }),
         match r.0 {
             Ok((f, n)) => rfc_ack(ty, b@) == Ok::<(SpecAck, nat), u64>((f@, n as nat)) && n
                 <= b.len() && r.1@ <= c_ack_dec(n as nat),
@@ -938,7 +965,7 @@ pub fn parse_ack(ty: u64, b: &[u8]) -> (r: (Result<(AckFrame, usize), u64>, Ghos
     if first_range > largest {
         return (Err(FRAME_ENCODING_ERROR), Ghost(wh));
     }
-    let (x, Ghost(wp)) = parse_ack_pairs(b, p, count, largest - first_range);
+    let (x, Ghost(wp)) = parse_ack_pairs(b, p, count, largest - first_range, Tracked(bud));
     let (ranges, off) = match x {
         Some(x) => x,
         None => return (Err(FRAME_ENCODING_ERROR), Ghost(wh + wp)),

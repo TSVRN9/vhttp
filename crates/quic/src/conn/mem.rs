@@ -12,8 +12,48 @@ verus! {
 /// The `Connection` itself (rustc checks it, at the end of this file; headroom for fields to come).
 pub const CONN_BYTES: usize = 8192;
 
-/// An ACK range `(u64, u64)`: `RecvPns`'s list and an ACK frame's.
+/// A slot of `RecvPns`'s list of ranges.
 pub const RANGE_BYTES: usize = 16;
+
+/// A registered reset token's slot.
+pub const TOKEN_BYTES: usize = 16;
+
+/// A new `RecvPns`: its `RANGE_SLOTS` = 33 ranges.
+pub open spec fn m_pns() -> nat {
+    crate::ack_track::RANGE_SLOTS as nat * RANGE_BYTES as nat
+}
+
+/// A new `LocalCids`: the active IDs, those ever issued, the queue of the pending. Here and below rustc checks each size where
+/// `mem_len` charges it.
+pub open spec fn m_local_cids() -> nat {
+    4 * crate::cid::LOCAL_ENTRY_BYTES as nat + 16 * crate::cid::EVER_ENTRY_BYTES as nat + 17 * crate::mem::U64_SLOT_BYTES as nat
+}
+
+/// A new `PeerCids`: the active IDs and the copy of the first, the owed and the unacknowledged retirements, and the evicted.
+pub open spec fn m_peer_cids() -> nat {
+    8 * crate::cid::PEER_ENTRY_BYTES as nat + crate::ask::m_cid() + (17 + 16) * crate::mem::U64_SLOT_BYTES as nat
+        + 16 * RANGE_BYTES as nat + (9 + 8) * crate::mem::U64_SLOT_BYTES as nat
+}
+
+/// A new `Paths`: its slots and the first path.
+pub open spec fn m_paths() -> nat {
+    4 * crate::path::PATH_BYTES as nat + crate::ask::m_new_path()
+}
+
+/// The lists of the updates and of the events that a connection's calls return.
+pub open spec fn m_updates() -> nat {
+    super::log::CID_UPDATES_CAP as nat * crate::api::cost::CID_UPDATE_BYTES as nat
+}
+
+pub open spec fn m_events() -> nat {
+    crate::streams::EV_CAP as nat * crate::api::cost::STREAM_EVENT_BYTES as nat
+}
+
+/// A new connection but for its recovery (`rec_new_ask`). The IDs copied besides those above: `from_first` 2, `fill_local_tp` 3,
+/// the path's, two updates.
+pub open spec fn m_conn_new() -> nat {
+    8 * crate::ask::m_cid() + m_local_cids() + m_peer_cids() + m_paths() + 3 * m_pns() + 8 * TOKEN_BYTES as nat + m_updates() + m_events()
+}
 
 /// A CID update's payload buffer.
 pub open spec fn cid_upd_heap(u: CidUpdate) -> nat {
@@ -79,7 +119,7 @@ impl Connection {
             }
             + paths.heap_bytes()
             + lc.heap_bytes()
-            + (RANGE_BYTES as nat) * (recv_i.range_count() + recv_h.range_count() + recv_1.range_count())
+            + (RANGE_BYTES as nat) * (recv_i.range_slots() + recv_h.range_slots() + recv_1.range_slots())
             + crx_i.heap_bytes() + crx_h.heap_bytes() + crx_1.heap_bytes()
             + ctx_i.heap_bytes() + ctx_h.heap_bytes()
             + match streams {
@@ -95,7 +135,7 @@ impl Connection {
             + peer_cids.heap_bytes()
             + (CID_UPDATES_CAP as nat) * (crate::api::cost::CID_UPDATE_BYTES as nat)
                 + sum_of(cid_updates@, |u: CidUpdate| cid_upd_heap(u))
-            + 16 * tokens_registered@.len()
+            + (TOKEN_BYTES as nat) * tokens_registered.cap()
             + rs.heap_bytes()
     }
 }
@@ -104,8 +144,8 @@ impl Connection {
 /// the CID update payloads and the registered tokens.
 pub open spec fn small_mem() -> nat {
     2 * (MAX_CID_LEN as nat) + (3 + 2) * (MAX_CID_LEN as nat) + crate::path::paths_mem() + 64 + 3 * (RANGE_BYTES as nat)
-        * (MAX_ACK_RANGES as nat) + local_cids_mem() + peer_cids_mem() + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
-        + 16 * (PEER_CID_CAP as nat)
+        * (RANGE_SLOTS as nat) + local_cids_mem() + peer_cids_mem() + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
+        + (TOKEN_BYTES as nat) * (PEER_CID_CAP as nat)
 }
 
 /// A CRYPTO send context's most: its mirrored buffer at `CRYPTO_SEND_CAP` and a node per `FLOOR` bytes (plus
@@ -138,6 +178,9 @@ impl Connection {
             }) <= 2 * (MAX_CID_LEN as nat),
             self.paths.heap_bytes() <= crate::path::paths_mem(),
             self.lc.heap_bytes() <= 64,
+            self.recv_i.range_slots() == RANGE_SLOTS,
+            self.recv_h.range_slots() == RANGE_SLOTS,
+            self.recv_1.range_slots() == RANGE_SLOTS,
             self.recv_i.range_count() <= MAX_ACK_RANGES,
             self.recv_h.range_count() <= MAX_ACK_RANGES,
             self.recv_1.range_count() <= MAX_ACK_RANGES,
@@ -145,6 +188,7 @@ impl Connection {
             self.peer_cids.heap_bytes() <= peer_cids_mem(),
             sum_of(self.cid_updates@, |u: CidUpdate| cid_upd_heap(u)) <= (CID_UPDATES_CAP as nat) * (
             MAX_CID_LEN as nat),
+            self.tokens_registered.cap() == PEER_CID_CAP,
             self.tokens_registered@.len() <= PEER_CID_CAP,
     {
         reveal(parts::wf_parts);
@@ -407,15 +451,16 @@ pub proof fn lemma_conn_mem_sum()
     ensures
         conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
 {
-    assert(small_mem() == 5508) by (compute_only);
+    assert(small_mem() == 5556) by (compute_only);
     assert(ctx_mem() == 156608) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 18) by (compute_only);
-    assert(conn_mem_sum() == 2152193 + 2147016) by (compute_only);
+    assert(conn_mem_sum() == 2152241 + 2147016) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 
 } // verus!
 
 const _: () = assert!(core::mem::size_of::<Connection>() <= CONN_BYTES);
-const _: () = assert!(core::mem::size_of::<(u64, u64)>() <= RANGE_BYTES);
+const _: () = assert!(core::mem::size_of::<<(u64, u64) as byteq::capvec::Elem>::S>() <= RANGE_BYTES);
+const _: () = assert!(core::mem::size_of::<<[u8; 16] as byteq::capvec::Elem>::S>() <= TOKEN_BYTES);

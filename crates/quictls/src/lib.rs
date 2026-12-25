@@ -8,6 +8,7 @@ pub mod api;
 pub mod api_spec;
 pub mod chals;
 pub mod cids;
+mod latch;
 pub mod closing;
 pub mod closing_h3;
 pub mod closing_tls;

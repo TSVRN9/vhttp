@@ -6,6 +6,10 @@
 //! acceptance clause `allowed_h3_response_err` (rule 5). `sat_H3Api` is the satisfiability witness.
 //! Not stated here (fill H3-5, ruled in the T21 report): `retire_section(&mut self, r: ReqHeaders)`, whose argument
 //! type does not exist before 9b5 Stage B.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
@@ -515,6 +519,8 @@ pub trait H3Api: Sized {
             old(self).wf(),
             old(b).n() >= x_h3_call(old(self).mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_small(),
             final(self).wf(),
             h3_step_drain(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
@@ -526,6 +532,8 @@ pub trait H3Api: Sized {
             self.wf(),
             old(b).n() >= x_h3_call(self.mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r == h3_droppable(self.view()),
             old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
@@ -537,6 +545,8 @@ pub trait H3Api: Sized {
             h3_droppable(self.view()),
             old(b).n() >= x_h3_call(self.mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
 
@@ -544,6 +554,8 @@ pub trait H3Api: Sized {
         requires
             old(b).n() >= x_h3_call(0),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r.wf(),
             h3_fresh(r.view()),
             old(b).n() - final(b).n() <= x_h3_call(0),
@@ -555,6 +567,8 @@ pub trait H3Api: Sized {
             old(self).wf(),
             old(b).n() >= x_h3_call(old(self).mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_start(),
             final(self).wf(),
             r.wf(),
             r.cap() == 1,
@@ -580,6 +594,8 @@ pub trait H3Api: Sized {
             old(self).wf(),
             old(b).n() >= x_h3_call(old(self).mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_shutdown(),
             final(self).wf(),
             r.wf(),
             r.cap() == 2,
@@ -601,6 +617,8 @@ pub trait H3Api: Sized {
             stream_id % 4 == 2 && !old(self).view().v_uni_known(stream_id) ==> old(self).view().v_uni_count()
                 < H3_MAX_PEER_UNI,
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_data(data@.len() as nat),
             final(self).wf(),
             r.wf(),
             r.cap() == MAX_OUTS,
@@ -653,6 +671,8 @@ pub trait H3Api: Sized {
             old(self).wf(),
             old(b).n() >= x_h3_call(old(self).mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_small(),
             final(self).wf(),
             r.wf(),
             r.cap() == MAX_OUTS,
@@ -671,6 +691,8 @@ pub trait H3Api: Sized {
             old(self).wf(),
             old(b).n() >= x_h3_call(old(self).mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_small(),
             final(self).wf(),
             r.wf(),
             r.cap() == MAX_OUTS,
@@ -692,6 +714,8 @@ pub trait H3Api: Sized {
             self.wf(),
             old(b).n() >= x_h3_call(self.mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r == (self.view().v_req_known(stream_id) || self.view().v_uni_known(stream_id)),
             old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
@@ -703,6 +727,8 @@ pub trait H3Api: Sized {
             self.wf(),
             old(b).n() >= x_h3_call(self.mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_req_answerable(stream_id),
             old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
@@ -719,6 +745,8 @@ pub trait H3Api: Sized {
             old(self).wf(),
             old(b).n() >= x_h3_send_response(resp@, old(self).mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_respond(fields_size(resp_fields(resp@)) as nat + resp@.body.len()),
             final(self).wf(),
             r.1.wf(),
             r.1.cap() == 1,
@@ -749,6 +777,8 @@ pub trait H3Api: Sized {
             old(self).wf(),
             old(b).n() >= x_h3_send_body(data@.len() as nat, old(self).mem_len()),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_body(data@.len() as nat),
             final(self).wf(),
             r.1.wf(),
             r.1.cap() == 1,

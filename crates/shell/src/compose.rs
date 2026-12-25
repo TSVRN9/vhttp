@@ -582,7 +582,7 @@ proof fn lemma_run_push_ans(run: Seq<SpecServer>, u: Unit, new: SpecServer)
 }
 
 /// The handshake deadline of a connection moved by one of its relations is kept.
-proof fn lemma_moved_at(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_moved_at(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
     ensures
@@ -692,6 +692,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     crate::phases::lemma_run_push_keys(run, u, new);
     lemma_resets_known(new.hist, cfg, run.push(new), units.push(u));
     crate::closes::lemma_closes(new.hist, cfg, run.push(new), units.push(u));
+    crate::share::lemma_share(new.hist, cfg, run.push(new), units.push(u));
 }
 
 /// No unit moves the configuration.
@@ -1157,6 +1158,15 @@ pub open spec fn slot_tail(c: ConnId, vs: Seq<SpecServer>) -> bool {
     &&& forall|i: int| 0 <= i < vs.len() - 1 ==> #[trigger] unit_ok(vs[i], Unit::Slot { c }, vs[i + 1])
 }
 
+/// A slot's own step makes no slot.
+proof fn lemma_slot_none_new(a: SpecServer, c: ConnId, b: SpecServer)
+    requires
+        unit_ok(a, Unit::Slot { c }, b),
+    ensures
+        none_new(a, b),
+{
+}
+
 /// A tail's run steps, one per `Unit::Slot`, ending at its last view; the history does not move.
 pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, vs: Seq<SpecServer>) -> (r: (
     Seq<SpecServer>,
@@ -1176,6 +1186,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         none_new(vs[0], vs.last()),
     decreases vs.len(),
 {
+    hide(unit_step);
     reveal(explained);
     if vs.len() == 1 {
         assert(run.skip(run.len() - 1) =~= vs);
@@ -1195,7 +1206,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
         assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
         lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
-        assert(none_new(vs[i], vs[i + 1]));
+        lemma_slot_none_new(vs[i], c, vs[i + 1]);
         lemma_told_trans(vs[0], vs[i], vs[i + 1]);
         lemma_ran_push(vs[i], r0, u0, Unit::Slot { c }, vs[n], None);
         lemma_none_drew_push(vs[i], run, units, r0, u0, Unit::Slot { c }, vs[n]);

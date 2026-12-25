@@ -1,7 +1,8 @@
 diff --git a/crates/h3/src/conn/stream_data.rs b/crates/h3/src/conn/stream_data.rs
+index 2aeb8afcc..9679c92ea 100644
 --- a/crates/h3/src/conn/stream_data.rs
 +++ b/crates/h3/src/conn/stream_data.rs
-@@ -197,7 +197,7 @@
+@@ -222,7 +222,7 @@ impl H3Conn {
          } else {
              // Server-initiated IDs: the peer cannot send on them (RFC 9000 §2.1); the QUIC layer
              // normally refuses such data first.

@@ -2,6 +2,8 @@
 //! byte into the token, an unknown payload skipped, a DATA payload passed on. Each step states its effect as `rest2`
 //! before and after (`req_spec`). The call's output is `ReqOut`: at most one event of each kind, in the only order
 //! they can occur.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use crate::codes::*;
 use crate::frame::*;
 use crate::head::*;
@@ -230,6 +232,8 @@ pub fn tok_step_b(
         rfc_frame_header(old(tok)@.take(*old(tlen) as int)) is None,
         old(bud).n() >= c_fhdr(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         *final(tlen) <= 16,
         match r {
             Ok(()) => {
@@ -397,6 +401,12 @@ pub fn data_step_b(
         room(*old(body), (r@.len() + more) as nat),
         old(bud).n() >= r@.len() + credit(*old(body), (r@.len() + more) as nat),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() + (if res is Ok {
+            credit(*final(body), (r@.len() - res->Ok_0 + more) as nat)
+        } else {
+            0
+        }) <= old(bud).asked() + credit(*old(body), (r@.len() + more) as nat),
         room(*final(body), 0),
         *old(body) is Some ==> *final(body) is Some,
         res matches Err(e) ==> allowed_rest_err(*old(mode), q, *old(ph), add_body(acc, pend(*old(body))), r@, e),
@@ -433,6 +443,9 @@ pub fn data_step_b(
     let ghost m0 = *mode;
     let ghost p0 = pend(*body);
     let ghost a0 = add_body(acc, p0);
+    proof {
+        lemma_ask_sizes();
+    }
     let n = match *mode {
         SMode::Data(n) => n,
         _ => 0,

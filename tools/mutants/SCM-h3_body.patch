@@ -1,8 +1,8 @@
 diff --git a/crates/h3/src/api.rs b/crates/h3/src/api.rs
-index e32cf1f9..8568e7ad 100644
+index 7cc69f1ff..80b105156 100644
 --- a/crates/h3/src/api.rs
 +++ b/crates/h3/src/api.rs
-@@ -250,6 +250,7 @@ pub open spec fn allowed_h3_body_err(v: SpecH3, id: u64, d: Seq<u8>) -> bool {
+@@ -254,6 +254,7 @@ pub open spec fn allowed_h3_body_err(v: SpecH3, id: u64, d: Seq<u8>) -> bool {
      ||| (v.v_req_state(id)->0.is_head && d.len() > 0)  // rfc-quantity: v.v_req_state(id): the request's state, read only for is_head, whether its method was HEAD, which forbids response content (RFC 9114 §4.1 with RFC 9110 §9.3.2)
      ||| (v.v_req_state(id)->0.no_content && d.len() > 0)  // rfc-quantity: v.v_req_state(id): the request's state, read only for no_content, whether the response head sent on the stream had status 204, 205 or 304, which forbids content (RFC 9110 §15.3.5, §15.3.6, §15.4.5)
      ||| h3_body_too_long(d)

@@ -1,3 +1,5 @@
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use vstd::prelude::*;
 
@@ -445,6 +447,8 @@ pub(super) fn walk_run_b(t: &Tree<CapVec<u8>>, s: u64, c: u64, Ghost(lim): Ghost
         !pos(mp(seq(*t))).contains(lim as nat),
         old(bud).n() >= vis(*t, s, lim),
     ensures
+        final(bud).asked() <= old(bud).asked(),
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         c <= r.0 <= lim,
         held_in(mp(seq(*t)), c as nat, r.0 as nat),
         past(mp(seq(*t)), s as nat, r.0 as nat),
@@ -455,6 +459,9 @@ pub(super) fn walk_run_b(t: &Tree<CapVec<u8>>, s: u64, c: u64, Ghost(lim): Ghost
         final(bud).n() < old(bud).n(),
     decreases old(bud).n(),
 {
+    proof {
+        lemma_ask_sizes();
+    }
     tick(Tracked(bud), 1);
     let ghost n0 = bud.n();
     match t {
@@ -573,9 +580,14 @@ impl Frags {
             self.wf(),
             old(bud).n() >= ht(self.t) + 1,
         ensures
+            final(bud).asked() <= old(bud).asked(),
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             pi(r) == pre(self.fs(), s as nat),
             old(bud).n() - final(bud).n() <= ht(self.t) + 1,
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost f = self.fs();
         if s == 0 {
             proof {
@@ -618,10 +630,15 @@ impl Frags {
             off + data@.len() <= VARINT_MAX,
             old(bud).n() >= c_walk() * (2 * (ht(self.t) + 1) + self.m_len(lo, off, data@) + 2),
         ensures
+            final(bud).asked() <= old(bud).asked(),
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             r.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
             r.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
             old(bud).n() - final(bud).n() <= c_walk() * (2 * (ht(self.t) + 1) + self.m_len(lo, off, data@) + 2),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         tick(Tracked(bud), 1);
         let ghost f = self.fs();
         let s = if lo >= off { lo } else { off };
@@ -671,13 +688,20 @@ impl Frags {
             off + data@.len() <= VARINT_MAX,
             old(bud).n() >= 2 * data@.len() + 514,
         ensures
+            final(bud).asked() <= old(bud).asked(),
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             r.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
             r.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 514,
     {
         proof {
+            lemma_ask_sizes();
+        }
+        proof {
             self.lemma_m_le(lo, off, data@);
             lemma_ht_le(self.t);
+            assert(c_walk() == 2);
+            assert(2 * (2 * (ht(self.t) + 1) + self.m_len(lo, off, data@) + 2) <= 2 * data@.len() + 514);
         }
         self.after_insert_w_b(lo, off, data, Tracked(bud))
     }
@@ -690,11 +714,16 @@ impl Frags {
             p <= VARINT_MAX,
             old(bud).n() >= c_re1() * (self.tree_ht() + 1) + c_re2() * (self.chunks_in(p as nat, gap_of(self.view(), p as nat)) + 1),
         ensures
+            final(bud).asked() <= old(bud).asked(),
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             p <= r <= VARINT_MAX,
             forall|k: nat| p <= k < r ==> #[trigger] self.view().contains_key(k),
             !self.view().contains_key(r as nat),
             old(bud).n() - final(bud).n() <= c_re1() * (self.tree_ht() + 1) + c_re2() * (self.chunks_in(p as nat, r as nat) + 1),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost f = self.fs();
         let ghost lim = gap_of(self.view(), p as nat);
         tick(Tracked(bud), 1);

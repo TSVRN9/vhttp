@@ -1,6 +1,8 @@
 //! h3's teardown (ruling QSG-R3, rule 7's move-aside-and-drain): `drain_step_b` closes the connection (no output; every
 //! later call a no-op) and drops its lowest tracked request stream, or else its lowest uni stream, at a constant cost
 //! per table level; `drop_empty` drops a connection that tracks none.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::*;
 use crate::api_spec::h3_view::SpecH3;
 use byteq::budget::{tick, Budget};
@@ -39,6 +41,8 @@ impl H3Conn {
             old(bud).n() >= c_h3_drain(ht(old(self).reqs)),
             old(bud).n() >= c_h3_drain(ht(old(self).unis)),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             crate::api::h3_step_drain(old(self).spec_h3(), final(self).spec_h3()),
             old(bud).n() - final(bud).n() <= c_h3_drain(ht(old(self).reqs)) || old(bud).n() - final(bud).n() <= c_h3_drain(
@@ -47,6 +51,7 @@ impl H3Conn {
     {
         let ghost c0 = *self;
         proof {
+            lemma_tbl_sizes();
             lemma_load_ok(c0);
             lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
         }
@@ -77,6 +82,8 @@ impl H3Conn {
             *old(self) == (H3Conn { closed: true, ..c0 }),
             old(bud).n() >= c_h3_drain(ht(c0.reqs)),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             crate::api::h3_step_drain(c0.spec_h3(), final(self).spec_h3()),
             old(bud).n() - final(bud).n() <= c_h3_drain(ht(c0.reqs)),
@@ -84,6 +91,7 @@ impl H3Conn {
         let ghost m0 = tv(self.reqs);
         let ghost h = ht(self.reqs);
         proof {
+            lemma_tbl_sizes();
             lemma_load_ok(c0);
             lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
             assert(seq(c0.reqs).len() > 0);
@@ -131,6 +139,8 @@ impl H3Conn {
             *old(self) == (H3Conn { closed: true, ..c0 }),
             old(bud).n() >= c_h3_drain(ht(c0.unis)),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             crate::api::h3_step_drain(c0.spec_h3(), final(self).spec_h3()),
             old(bud).n() - final(bud).n() <= c_h3_drain(ht(c0.unis)),
@@ -138,6 +148,7 @@ impl H3Conn {
         let ghost m0 = tv(self.unis);
         let ghost h = ht(self.unis);
         proof {
+            lemma_tbl_sizes();
             lemma_load_ok(c0);
             lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
             assert(seq(c0.unis).len() > 0);
@@ -183,6 +194,8 @@ impl H3Conn {
             self.wf(),
             old(bud).n() >= 1,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r == (self.rstate@.dom().len() == 0 && self.uset@.len() == 0),
             old(bud).n() - final(bud).n() <= 1,
     {
@@ -207,6 +220,8 @@ impl H3Conn {
             self.uset@.len() == 0,
             old(bud).n() >= 1,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= 1,
     {
         proof {

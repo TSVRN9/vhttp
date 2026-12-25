@@ -1,17 +1,25 @@
 //! `CapVec<T>`: a fixed-length buffer (`buf.len() == cap`, made once by `vec![blank; cap]`, never pushed, never grown)
 //! and the count `len` of its filled prefix. A push is a slot write plus the counter, so no `Vec::push` is reachable
 //! and nothing relies on std's "a push below capacity never reallocates". `Elem` picks the slot type: a `Plain` type
-//! (u8, bool, u64; h3's `FieldLine`, quic's `Frame` and `PlainPacket`) is its own slot, so `CapVec<u8>`'s bytes are a `Vec<u8>` and `as_slice`/`into_vec` copy nothing;
+//! (u8, bool, u64, the `Copy` tuples below; h3's `FieldLine`, quic's `Frame` and `PlainPacket`) is its own slot, so `CapVec<u8>`'s bytes are a `Vec<u8>` and `as_slice`/`into_vec` copy nothing;
 //! any other type opts in with `SlotType` and sits in a `Slot<T>`. Making any `CapVec` writes every slot (a `Plain` one
 //! zero-fills: cost `cap`, ruling R8, charged at the callers) and dropping a slot-type one visits every slot: O(cap).
+#[cfg(verus_keep_ghost)]
+use crate::budget::{lemma_owed_k, owed};
 use crate::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
 
+/// The bytes of one slot of a `CapVec<T>`, as rustc lays it out.
+pub open spec fn slot_bytes<T: Elem>() -> nat {
+    vstd::layout::size_of::<T::S>()
+}
+
 /// How a `CapVec` holds a `T`: `get(s)` is the value slot `s` holds, `vacant(s)` says it owns no `T`.
 pub trait Elem: Sized {
-    type S: Clone;
+    /// `new` and `with_slots_b` ask it to be `Clone`, not this trait: Verus takes `(u64, u64): Clone`, not `T::S: Clone` where it is one.
+    type S;
 
     spec fn get(s: Self::S) -> Option<Self>;
 
@@ -25,6 +33,8 @@ pub trait Elem: Sized {
 
     /// A clone of a vacant slot is vacant (what `vec![blank(); c]` makes).
     proof fn lemma_cloned(a: Self::S, b: Self::S)
+        where
+            Self::S: Clone,
         requires
             Self::vacant(a),
             cloned(a, b),
@@ -275,9 +285,167 @@ impl<U> Elem for Option<Box<U>> {
     }
 }
 
-/// quic's ACK ranges (Gap, ACK Range Length).
-impl SlotType for (u64, u64) {
 
+/// A type that owns nothing: whatever its slot holds, the slot is as good as vacant.
+pub trait FlatType: Elem {
+    proof fn lemma_vacant(s: Self::S)
+        ensures
+            Self::vacant(s),
+    ;
+}
+
+/// quic's ranges: packet numbers received, and an ACK frame's (Gap, ACK Range Length).
+impl Elem for (u64, u64) {
+    type S = (u64, u64);
+
+    open spec fn get(s: (u64, u64)) -> Option<(u64, u64)> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: (u64, u64)) -> bool {
+        true
+    }
+
+    fn blank() -> (s: (u64, u64)) {
+        (0, 0)
+    }
+
+    proof fn lemma_cloned(a: (u64, u64), b: (u64, u64)) {
+    }
+
+    fn put(x: (u64, u64)) -> (s: (u64, u64)) {
+        x
+    }
+
+    fn peek(s: &(u64, u64)) -> (r: &(u64, u64)) {
+        s
+    }
+
+    fn take(s: &mut (u64, u64)) -> (r: (u64, u64)) {
+        *s
+    }
+}
+
+impl FlatType for (u64, u64) {
+    proof fn lemma_vacant(s: (u64, u64)) {
+    }
+}
+/// A connection ID we issued, with its sequence number and its reset token.
+impl Elem for (u64, [u8; 8], [u8; 16]) {
+    type S = (u64, [u8; 8], [u8; 16]);
+
+    open spec fn get(s: (u64, [u8; 8], [u8; 16])) -> Option<(u64, [u8; 8], [u8; 16])> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: (u64, [u8; 8], [u8; 16])) -> bool {
+        true
+    }
+
+    fn blank() -> (s: (u64, [u8; 8], [u8; 16])) {
+        (0, [0u8; 8], [0u8; 16])
+    }
+
+    proof fn lemma_cloned(a: (u64, [u8; 8], [u8; 16]), b: (u64, [u8; 8], [u8; 16])) {
+    }
+
+    fn put(x: (u64, [u8; 8], [u8; 16])) -> (s: (u64, [u8; 8], [u8; 16])) {
+        x
+    }
+
+    fn peek(s: &(u64, [u8; 8], [u8; 16])) -> (r: &(u64, [u8; 8], [u8; 16])) {
+        s
+    }
+
+    fn take(s: &mut (u64, [u8; 8], [u8; 16])) -> (r: (u64, [u8; 8], [u8; 16])) {
+        *s
+    }
+}
+
+impl FlatType for (u64, [u8; 8], [u8; 16]) {
+    proof fn lemma_vacant(s: (u64, [u8; 8], [u8; 16])) {
+    }
+}
+/// A connection ID we issued and its reset token.
+impl Elem for ([u8; 8], [u8; 16]) {
+    type S = ([u8; 8], [u8; 16]);
+
+    open spec fn get(s: ([u8; 8], [u8; 16])) -> Option<([u8; 8], [u8; 16])> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: ([u8; 8], [u8; 16])) -> bool {
+        true
+    }
+
+    fn blank() -> (s: ([u8; 8], [u8; 16])) {
+        ([0u8; 8], [0u8; 16])
+    }
+
+    proof fn lemma_cloned(a: ([u8; 8], [u8; 16]), b: ([u8; 8], [u8; 16])) {
+    }
+
+    fn put(x: ([u8; 8], [u8; 16])) -> (s: ([u8; 8], [u8; 16])) {
+        x
+    }
+
+    fn peek(s: &([u8; 8], [u8; 16])) -> (r: &([u8; 8], [u8; 16])) {
+        s
+    }
+
+    fn take(s: &mut ([u8; 8], [u8; 16])) -> (r: ([u8; 8], [u8; 16])) {
+        *s
+    }
+}
+
+impl FlatType for ([u8; 8], [u8; 16]) {
+    proof fn lemma_vacant(s: ([u8; 8], [u8; 16])) {
+    }
+}
+/// A reset token.
+impl Elem for [u8; 16] {
+    type S = [u8; 16];
+
+    open spec fn get(s: [u8; 16]) -> Option<[u8; 16]> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: [u8; 16]) -> bool {
+        true
+    }
+
+    fn blank() -> (s: [u8; 16]) {
+        [0u8; 16]
+    }
+
+    proof fn lemma_cloned(a: [u8; 16], b: [u8; 16]) {
+    }
+
+    fn put(x: [u8; 16]) -> (s: [u8; 16]) {
+        x
+    }
+
+    fn peek(s: &[u8; 16]) -> (r: &[u8; 16]) {
+        s
+    }
+
+    fn take(s: &mut [u8; 16]) -> (r: [u8; 16]) {
+        *s
+    }
+}
+
+impl Plain for [u8; 16] {
+    proof fn lemma_get(s: [u8; 16]) {
+    }
+}
+
+/// The bytes of the primitive slots, as vstd gives them.
+pub proof fn lemma_slot_bytes()
+    ensures
+        slot_bytes::<u8>() == 1,
+        slot_bytes::<u64>() == 8,
+{
+    broadcast use vstd::layout::layout_of_primitives;
 }
 
 impl<T: Elem> SlotType for (u64, CapVec<T>) {
@@ -323,7 +491,9 @@ impl<T: Elem> CapVec<T> {
     }
 
     /// A buffer of `c` vacant slots: `vec![blank; c]` (one allocation and `c` slot writes: cost `c + 1`, ruling R8).
-    pub fn new(c: usize) -> (r: CapVec<T>)
+    pub fn new<S: Clone>(c: usize) -> (r: CapVec<T>)
+        where
+            T: Elem<S = S>,
         ensures
             r.wf(),
             r@ == Seq::<T>::empty(),
@@ -344,7 +514,9 @@ impl<T: Elem> CapVec<T> {
     /// `new` on the budget: the allocation and its `c` slot writes are ticked where they are done, so ctmir's relative
     /// bound pays them (`cost_rel_mir`: a fill is paid by a tick of its own length in the same fn). A budgeted fn calls this
     /// one: a tick beside a call of `new` leaves the fill unpaid.
-    pub fn with_slots_b(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<T>)
+    pub fn with_slots_b<S: Clone>(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<T>)
+        where
+            T: Elem<S = S>,
         requires
             old(b).n() >= c + 1,
         ensures
@@ -352,6 +524,8 @@ impl<T: Elem> CapVec<T> {
             r@ == Seq::<T>::empty(),
             r.cap() == c,
             old(b).n() - final(b).n() == c + 1,
+            final(b).asked() == old(b).asked() + c * slot_bytes::<T>(),
+            forall|z: nat| z >= slot_bytes::<T>() ==> #[trigger] owed(*final(b), z) <= owed(*old(b), z),
     {
         tick(Tracked(b), 1);
         if c == 0 {
@@ -363,6 +537,14 @@ impl<T: Elem> CapVec<T> {
         let e = T::blank();
         let buf = vec![e; c];
         proof {
+            Budget::ask(b, c as nat * slot_bytes::<T>());
+            assert forall|z: nat| z >= slot_bytes::<T>() implies #[trigger] owed(*b, z) <= owed(*old(b), z) by {
+                assert(c * slot_bytes::<T>() <= c * z) by (nonlinear_arith)
+                    requires
+                        slot_bytes::<T>() <= z,
+                ;
+                lemma_owed_k(*old(b), *b, c as nat, z);
+            }
             assert forall|i: int| 0 <= i < c implies #[trigger] T::vacant(buf@[i]) by {
                 T::lemma_cloned(e, buf@[i]);
             }
@@ -470,6 +652,115 @@ impl<T: Elem> CapVec<T> {
         Some(r)
     }
 
+    /// `x` in at `i`, what was from `i` on one place up: a tick per slot written.
+    pub fn insert_b(&mut self, i: usize, x: T, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            i <= old(self)@.len() < old(self).cap(),
+            old(b).n() >= old(self)@.len() - i + 1,
+        ensures
+            final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
+            final(self).wf(),
+            final(self).cap() == old(self).cap(),
+            final(self)@ == old(self)@.insert(i as int, x),
+            old(b).n() - final(b).n() == old(self)@.len() - i + 1,
+    {
+        let mut s = T::put(x);
+        let ghost o = self.buf@;
+        let n = self.len;
+        let mut j = i;
+        let ghost b0 = b.n();
+        while j <= n
+            invariant
+                forall|z: nat| #[trigger] owed(*b, z) <= owed(*old(b), z),
+                b.asked() == old(b).asked(),
+                i <= j <= n + 1,
+                n < self.buf@.len() <= usize::MAX,
+                self.buf@.len() == o.len(),
+                n == self.len,
+                b0 == old(b).n(),
+                b0 >= n - i + 1,
+                b0 - b.n() == j - i,
+                T::get(if j == i { s } else { self.buf@[i as int] }) == Some(x),
+                j > i ==> s == o[j - 1],
+                forall|k: int| 0 <= k < i || j <= k < o.len() ==> #[trigger] self.buf@[k] == o[k],
+                forall|k: int| i < k < j ==> #[trigger] self.buf@[k] == o[k - 1],
+            decreases n + 1 - j,
+        {
+            tick(Tracked(b), 1);
+            self.buf.set_and_swap(j, &mut s);
+            j = j + 1;
+        }
+        self.len = n + 1;
+        proof {
+            assert forall|k: int| 0 <= k < self.len implies #[trigger] T::get(self.buf@[k]) is Some by {
+                if k < i {
+                    assert(self.buf@[k] == o[k]);
+                } else if k > i {
+                    assert(self.buf@[k] == o[k - 1]);
+                }
+            }
+            assert(self@ =~= old(self)@.insert(i as int, x));
+        }
+    }
+
+    /// Element `i` out, what was above it one place down: a tick per slot written.
+    pub fn remove_b(&mut self, i: usize, Tracked(b): Tracked<&mut Budget>) -> (r: T)
+        requires
+            old(self).wf(),
+            i < old(self)@.len(),
+            old(b).n() >= old(self)@.len() - i,
+        ensures
+            final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
+            final(self).wf(),
+            final(self).cap() == old(self).cap(),
+            r == old(self)@[i as int],
+            final(self)@ == old(self)@.remove(i as int),
+            old(b).n() - final(b).n() == old(self)@.len() - i,
+    {
+        let mut s = T::blank();
+        let ghost o = self.buf@;
+        let n = self.len;
+        let mut j = n;
+        let ghost b0 = b.n();
+        while j > i
+            invariant
+                forall|z: nat| #[trigger] owed(*b, z) <= owed(*old(b), z),
+                b.asked() == old(b).asked(),
+                i <= j <= n,
+                i < n,
+                n <= self.buf@.len(),
+                self.buf@.len() == o.len(),
+                n == self.len,
+                b0 == old(b).n(),
+                b0 >= n - i,
+                b0 - b.n() == n - j,
+                T::vacant(if j == n { s } else { self.buf@[n - 1] }),
+                j < n ==> s == o[j as int],
+                forall|k: int| 0 <= k < j || n <= k < o.len() ==> #[trigger] self.buf@[k] == o[k],
+                forall|k: int| j <= k < n - 1 ==> #[trigger] self.buf@[k] == o[k + 1],
+            decreases j - i,
+        {
+            tick(Tracked(b), 1);
+            j = j - 1;
+            self.buf.set_and_swap(j, &mut s);
+        }
+        self.len = n - 1;
+        proof {
+            assert forall|k: int| 0 <= k < self.len implies #[trigger] T::get(self.buf@[k]) is Some by {
+                if k < i {
+                    assert(self.buf@[k] == o[k]);
+                } else {
+                    assert(self.buf@[k] == o[k + 1]);
+                }
+            }
+            assert(self@ =~= old(self)@.remove(i as int));
+        }
+        T::take(&mut s)
+    }
+
     pub fn index(&self, i: usize) -> (r: &T)
         requires
             self.wf(),
@@ -485,6 +776,47 @@ impl<T: Elem> CapVec<T> {
             r == self@.len(),
     {
         self.len
+    }
+}
+
+impl<T: SlotType> CapVec<T> {
+    /// Element `i`, to change in place.
+    pub fn at_mut(&mut self, i: usize) -> (r: &mut T)
+        requires
+            old(self).wf(),
+            i < old(self)@.len(),
+        ensures
+            *r == old(self)@[i as int],
+            final(self).wf(),
+            final(self).cap() == old(self).cap(),
+            final(self)@ == old(self)@.update(i as int, *final(r)),
+    {
+        assert(T::get(self.buf@[i as int]) is Some);
+        match &mut self.buf[i].0 {
+            Some(x) => x,
+            None => vstd::pervasive::unreached(),
+        }
+    }
+}
+
+impl<T: FlatType> CapVec<T> {
+    /// Forgets the elements from `n` on. The buffer keeps its length; one write, whatever it held.
+    pub fn cut(&mut self, n: usize)
+        requires
+            old(self).wf(),
+            n <= old(self)@.len(),
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.take(n as int),
+            final(self).cap() == old(self).cap(),
+    {
+        self.len = n;
+        proof {
+            assert forall|i: int| n <= i < self.buf@.len() implies #[trigger] T::vacant(self.buf@[i]) by {
+                T::lemma_vacant(self.buf@[i]);
+            }
+            assert(self@ =~= old(self)@.take(n as int));
+        }
     }
 }
 
@@ -572,6 +904,8 @@ impl CapVec<u8> {
             old(self)@.len() + s@.len() <= old(self).cap(),
             old(b).n() >= s@.len(),
         ensures
+            final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
             final(self).wf(),
             final(self)@ == old(self)@ + s@,
             final(self).cap() == old(self).cap(),
@@ -582,6 +916,8 @@ impl CapVec<u8> {
         let mut i: usize = 0;
         while i < s.len()
             invariant
+                forall|z: nat| #[trigger] owed(*b, z) <= owed(*old(b), z),
+                b.asked() == old(b).asked(),
                 self.wf(),
                 self.cap() == old(self).cap(),
                 old(self)@.len() + s@.len() <= self.cap(),
@@ -618,7 +954,10 @@ impl<T: Elem> CapVec<T> {
 
     /// Test support: the elements of `v`, in an exact buffer.
     #[doc(hidden)]
-    pub fn from_vec(v: Vec<T>) -> Self {
+    pub fn from_vec(v: Vec<T>) -> Self
+    where
+        T::S: Clone,
+    {
         let n = v.len();
         let mut r = CapVec::new(n);
         for x in v {

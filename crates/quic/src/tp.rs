@@ -1,9 +1,10 @@
 //! QUIC transport parameters (RFC 9000 §7.4, §18): the client's, as a server receives them,
 //! and the server's own.
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use wire::varint::*;
 
+use crate::mem::exact_copy;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use h3::frame::put_varint_c;
@@ -1586,17 +1587,17 @@ pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<Tra
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.original_destination_connection_id = Some(slice_to_vec(v));
+        t.original_destination_connection_id = Some(exact_copy(v));
     } else if id == TP_INITIAL_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.initial_source_connection_id = Some(slice_to_vec(v));
+        t.initial_source_connection_id = Some(exact_copy(v));
     } else if id == TP_RETRY_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.retry_source_connection_id = Some(slice_to_vec(v));
+        t.retry_source_connection_id = Some(exact_copy(v));
     } else {
         return (None, Ghost(0));
     }
@@ -1954,6 +1955,7 @@ fn put_tp_entry_c(
         old(out)@.len() + 2 + v.len() <= old(out).cap(),
         old(bud).n() >= 16 + v.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ + rest == old(out)@ + (spec_tp_entry(id, v@) + rest),
@@ -1992,6 +1994,7 @@ fn put_tp_int_c(
         old(out)@.len() + 10 <= old(out).cap(),
         old(bud).n() >= 24,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ + rest == old(out)@ + (spec_tp_int(id, x) + rest),
@@ -2023,6 +2026,7 @@ fn put_server_end_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tra
         old(out)@.len() + 34 <= old(out).cap(),
         old(bud).n() >= 76,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_end(p@),
@@ -2063,6 +2067,7 @@ fn put_server_tail_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tr
         old(out)@.len() + 124 <= old(out).cap(),
         old(bud).n() >= 292,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_tail(p@),
@@ -2131,6 +2136,7 @@ pub fn serialize_server_params_c(p: &TransportParams, out: &mut CapVec<u8>, Trac
         old(out)@.len() + MAX_SERVER_TP_LEN <= old(out).cap(),
         old(bud).n() >= x_tp_ser(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_tp_bytes(p@),

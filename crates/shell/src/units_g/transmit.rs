@@ -56,6 +56,10 @@ use crate::wire::{got_of, sent_of};
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::kept;
+#[cfg(verus_keep_ghost)]
+use crate::mem_ask::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::mem_ask::*;
 
 verus! {
 
@@ -259,6 +263,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             now < u64::MAX && ready(old(self).v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
             sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_unit_transmit(grown(old(self).v@.hist, final(self).v@.hist)),
     {
         let ghost a = *self;
         let ghost v0 = self.v@;
@@ -385,6 +390,70 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         assert(chain.len() - 2 == k && chain.last() == chain[k + 1]);
     }
 
+    /// `transmit_back`'s end, from what `settle` and `set_slot` ensure (split from it: 7.5M on one of five seeds).
+    #[verifier::spinoff_prover]
+    proof fn lemma_back_end(
+        &self,
+        mid: Self,
+        a: Self,
+        slot: ConnId,
+        now: u64,
+        g0: SlotG<S>,
+        g1: SlotG<S>,
+        k: int,
+        chain: Seq<SpecQuicServer>,
+        paths: Seq<PathId>,
+        h: Seq<Ev>,
+    )
+        requires
+            mid.sent_mid(a, slot, now, g0, k, chain, paths, h),
+            g1.q == g0.q,
+            g1.addrs == g0.addrs,
+            g1.hshake == !g1.q.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            self.hs as int == mid.hs as int - (if g0.hshake { 1int } else { 0int }) + (if g1.hshake { 1int } else { 0int }),
+            self.timers.wf() && self.timers.cap() == mid.timers.cap(),
+            forall|s: u32|
+                s != slot as u32 ==> (#[trigger] self.timers.view().contains_key(s) <==> mid.timers.view().contains_key(s)),
+            forall|s: u32|
+                s != slot as u32 && #[trigger] mid.timers.view().contains_key(s) ==> self.timers.view()[s]
+                    == mid.timers.view()[s],
+            qs_next_timeout_kp(g1.q.view(), idx_of(self.timers.view(), slot as u32)),
+            self.backlog.wf() && self.backlog.cap() == mid.backlog.cap(),
+            self.backlog.items() == mid.backlog.items() || self.backlog.items() == mid.backlog.items().push(slot as u32),
+            work_due(g1.q.view()) ==> self.backlog.items().contains(slot as u32),
+            quictls::api::hs_open(g1.q.view()) ==> self.timers.view().contains_key(slot as u32)
+                && self.timers.view()[slot as u32] <= g1.q.view().v_conn_spec().v_hs_dl_spec(),
+            self.slots@ == mid.slots@.update(slot as int, Some(g1)),
+            self.cfg == mid.cfg && self.names == mid.names && self.stop == mid.stop && self.rst == mid.rst && self.tp == mid.tp && self.adm == mid.adm,
+            self.route == mid.route,
+            self.free == mid.free,
+            self.v@ == (SpecServer {
+                slots: a.v@.slots.insert(slot, SpecSlot { q: g1.q.view(), mem: g1.q.mem_len(), ..a.v@.slots[slot] }),
+                timers: timers_at(a.v@.timers, self.timers.view(), slot),
+                backlog: ring_view(self.backlog.items()),
+                hist: h,
+                ..a.v@
+            }),
+        ensures
+            self.inv(),
+            sent_ok(a.v@, slot, now, self.v@),
+            polled_out(a.v@, slot, now, self.v@),
+            admitted_ok(a.v@, self.v@),
+            unit_frame(a.v@, self.v@, Some(slot)),
+            crate::fair::ring_grew(a.v@.backlog, self.v@.backlog),
+            now < u64::MAX && ready(a.v@.slots[slot].q, now) ==> ready(self.v@.slots[slot].q, now),
+    {
+        hide(UnitsG::inv);
+        a.lemma_back_facts(slot, g0.q.view());
+        g1.q.lemma_wf();
+        self.lemma_back_sends(mid, a, slot, now, g0, k, chain, paths, h);
+        lemma_ring_popped(mid.backlog.items(), self.backlog.items(), slot as u32, false);
+        assert(self.slots@ =~= a.slots@.update(slot as int, Some(g1)));
+        assert(slot_base(g1, self.v@.slots[slot]));
+        assert(slot_inv(self.v@.cfg.reset_key, self.v@.slots[slot], slot, self.v@.timers));
+        self.lemma_transmit_end(a, slot, Some(g1), chain, paths, now, k as nat, mid.backlog.items(), g0.hshake);
+    }
+
     /// `transmit_unit`'s end: the slot's bookkeeping (`settle`), then its return to the table.
     #[verifier::spinoff_prover]
     fn transmit_back(
@@ -413,8 +482,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             now < u64::MAX && ready(a.v@.slots[slot].q, now) ==> ready(final(self).v@.slots[slot].q, now),
             sent_later(a.v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+            S::capped() ==> final(b).asked() <= old(b).asked(),
     {
-        hide(UnitsG::inv);
         let mut g = g;
         let c = slot as usize;
         let ghost v0 = a.v@;
@@ -425,9 +494,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.lemma_back_facts(slot, g.q.view());
         }
         settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
-        proof {
-            g.q.lemma_wf();
-        }
         let ghost sl = SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..s0 };
         let ghost w = SpecServer {
             slots: v0.slots.insert(slot, sl),
@@ -440,12 +506,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         self.set_slot(c, Some(g), Tracked(b));
         self.v = Ghost(w);
         proof {
-            self.lemma_back_sends(mid, a, slot, now, g0, k as int, chain, paths, h);
-            lemma_ring_popped(mid.backlog.items(), self.backlog.items(), c as u32, false);
-            assert(self.slots@ =~= a.slots@.update(slot as int, Some(g1)));
-            assert(slot_base(g1, self.v@.slots[slot]));
-            assert(slot_inv(self.v@.cfg.reset_key, self.v@.slots[slot], slot, self.v@.timers));
-            self.lemma_transmit_end(a, slot, Some(g1), chain, paths, now, k as nat, mid.backlog.items(), g0.hshake);
+            self.lemma_back_end(mid, a, slot, now, g0, g1, k as int, chain, paths, h);
             if now < u64::MAX && ready(s0.q, now) {
                 lemma_ready_timer(g1.q.view(), idx_of(self.timers.view(), c as u32), now);
             }
@@ -495,6 +556,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             r.3@.len() == h0.len() + r.0 && r.3@.take(h0.len() as int) == h0,
             forall|i: int| 0 <= i < r.0 ==> #[trigger] sent_at(r.3@, h0.len() as int, s0, now, r.2@, r.1@, i),
             old(b).n() - final(b).n() <= (r.0 + 1) * x_q(MAX_DATAGRAM as nat),
+            S::capped() ==> final(b).asked() <= old(b).asked() + (r.0 + 1) * m_transmit(),
     {
         let ghost mut chain = seq![g.q.view()];
         let ghost mut paths = Seq::<PathId>::empty();
@@ -509,6 +571,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         while !done
             invariant
+                S::capped() ==> b.asked() <= old(b).asked() + (k + (if done { 1int } else { 0int })) * m_transmit(),
                 kept(*old(io), *io),
                 io.seen().only_sent(old(io).seen()),
                 old(io).seen().sent == sent_of(h0) ==> io.seen().sent == sent_of(h),
@@ -543,6 +606,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 g.q.lemma_wf();
                 lemma_q_le(MAX_DATAGRAM as nat, MAX_DATAGRAM as nat, g.q.mem_len());
                 lemma_tx_room(k as nat, n);
+            }
+            proof {
+                assert((k + 1) * m_transmit() == k * m_transmit() + m_transmit()) by (nonlinear_arith);
             }
             let (p, out) = g.q.transmit(now, Tracked(b));
             proof {

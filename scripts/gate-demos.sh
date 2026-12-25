@@ -784,6 +784,19 @@ tgfresh; { printf '#!/*\n'; cat "$tga"; printf 'fn b() { assume(false); }\n// */
 expect_fail "textgate: code after a #!/* first line" "a.rs:1: not lexed (a shebang" tg
 tgfresh; printf 'm!(""r#"" { assume(false) } ""#);\n' >> "$tga"
 expect_fail "textgate: a string literal with a suffix" "a.rs:2: not lexed" tg
+# mem-ask-sites, docs/rca/2026-12-25-a-push-that-grows.md: a place that asks the allocator outside byteq's constructors
+for l in 'fn b() { let v = vec![0u8; 9]; }' 'fn b(v: &mut Vec<u8>) { v.push(1); }' 'fn b() { let mut v = Vec::new(); v.push(1); }' \
+    'fn b() { let v = Vec::<u8>::with_capacity(9); }' 'fn b() { let x = Box::new(1u8); }' 'fn b(s: &[u8]) { let v = slice_to_vec(s); }' \
+    'fn b(v: &mut Vec<u8>) { v.reserve(9); }' 'fn b() { let c: CapVec<u8> = CapVec::new(9); }'; do
+  tgfresh; printf '%s\n' "$l" >> "$tga"
+  expect_fail "textgate: memory asked for past byteq, $l" "tools/textgate-pins.txt is not what crates/*/src/ holds" tg
+done
+tgfresh; printf 'fn b(c: &mut CapVec<u8>, d: CapVec<u8>) { let v: Vec<u8> = Vec::new(); let e = CapVec::new(0); c.push(1); }\n' >> "$tga"
+expect_pass "textgate: an empty buffer, and a push on a CapVec" tg
+asks=$(sed -n 's/^pub const MAX_ASKS: usize = \([0-9]*\);$/\1/p' "$root/crates/textgate/src/asks.rs")
+tgfresh; for ((i = 0; i <= asks; i++)); do printf 'fn b%s() { let x = Box::new(1u8); }\n' "$i"; done >> "$tga"
+"$root/scripts/textgate.sh" --pins "$tmp/tg" > /dev/null || die "textgate demo: --pins failed"
+expect_fail "textgate: one place more than MAX_ASKS, each pinned" "more than MAX_ASKS" tg
 # aud-s2: a module kept only as a macro's or an attribute's tokens (its pin line would stay)
 for l in 'const _: \&str = stringify!(pub mod a;);' 'const _: \&str = stringify!{pub mod a;};' 'macro_rules! m { () => { pub mod a; } }' \
     '#[rustfmt::x(pub mod a;)] const X: u8 = 0;' 'x::verus! { pub mod a; }'; do
@@ -891,6 +904,81 @@ printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn r
 expect_pass "exec-callers: every exec trait method has a caller" eck
 printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn reset(&mut self) { self.reset_b() }\n}\nfn on_datagram(r: &mut R) { /* r.reset(); */ }\n' > "$tmp/ec/crates/d/src/lib.rs"
 expect_fail "exec-callers: a step only its own impl names" "d::Rec::reset" eck
+# ask-sites (row mem-ask-sites): a buffer made and not reported, in a fn whose ensures speaks of the bytes, fails (frags' fill_b proved
+# that its bytes stay within its units and counted none).
+asc() { python3 -I "$root/tools/ask_sites.py" "$tmp/as"; }
+asf() { cat > "$tmp/as/crates/d/src/lib.rs"; }
+mkdir -p "$tmp/as/crates/d/src"
+asf <<'RS'
+fn quiet() -> Vec<u8> { vec![0; 9] }
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1),
+{
+    let v = vec![0u8; n];
+    proof { Budget::ask_slots(bud, *old(bud), n as nat, 1); }
+    let w = quiet();
+    let x = quiet();
+    proof { Budget::ask(bud, 2 * 9); let g = x@.push(1); }
+}
+fn silent(Tracked(bud): Tracked<&mut Budget>) { let v = vec![0u8; 7]; }
+RS
+expect_pass "ask-sites: every buffer of a fn with a clause reported" asc
+asf <<'RS'
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1),
+{
+    let v = vec![0u8; n]; // Budget::ask(bud, 1)
+}
+RS
+expect_fail "ask-sites: a buffer not reported" "d::a_b may allocate (std) and reports no bytes" asc
+asf <<'RS'
+fn deep() -> Vec<u8> { vec![1] }
+fn quiet() -> Vec<u8> { deep() }
+fn a_b(Tracked(bud): Tracked<&mut Budget>)
+    ensures final(bud).asked() == old(bud).asked(),
+{
+    let w = quiet();
+}
+RS
+expect_fail "ask-sites: a buffer made two calls down" "d::a_b may allocate (d::quiet) and reports no bytes" asc
+asf <<'RS'
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1),
+{
+    let v = vec![0u8; n];
+    let w = vec![0u8; n];
+    proof { Budget::ask_slots(bud, *old(bud), n as nat, 1); }
+}
+RS
+expect_fail "ask-sites: two buffers and one report" "reports no bytes" asc
+asf <<'RS'
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures owed(*final(bud), 1) <= owed(*old(bud), 1), ({ let g = n; g == n }),
+{
+    let v = quiet(n);
+}
+fn quiet(n: usize) -> Vec<u8>
+    requires n matches 1 || ({ n > 1 }),
+{
+    vec![0u8; n]
+}
+pub const LEN: usize = 16;
+RS
+expect_fail "ask-sites: a buffer in a fn that a const follows" "d::a_b may allocate (d::quiet) and reports no bytes" asc
+asf <<'RS'
+fn a_b(n: usize, Tracked(bud): Tracked<&mut Budget>)
+    ensures
+        n == if n > 1 { n } else { n },
+        final(bud).asked() <= old(bud).asked(),
+{
+    let v = vec![0u8; n];
+}
+RS
+expect_fail "ask-sites: a buffer in a fn whose ensures has an if and else" "d::a_b may allocate (std) and reports no bytes" asc
+asf <<'RS'
+fn a() {}
+RS
+expect_fail "ask-sites: no fn with a clause" "no fn whose ensures names the bytes asked" asc
 # A call is resolved to its definition (tools/rust_names.py, docs/rca/2026-12-22-callers-bare-names.md): each case below
 # passed while the gate matched bare names, or is a way of naming a fn that must still count.
 pcf() { cat > "$tmp/pc/crates/d/src/lib.rs"; }
@@ -1172,8 +1260,8 @@ cfresh
 printf 'use vstd::prelude::*;\nuse byteq::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' >> "$ccq/ring.rs"
 expect_pass "cost-charge: a quic fn taking the Budget is skipped too (FD-7 T17A)" cc
 cfresh
-once '^                let c = join_b\(None, x, v, r, Tracked\(bud\)\);$' "$ccb/avl.rs"
-sed -i 's/^                let c = join_b(None, x, v, r, Tracked(bud));$/                let (c, _) = join(None, x, v, r);/' "$ccb/avl.rs"
+once '^                let c = join_n\(None, n, r, Tracked\(bud\)\);$' "$ccb/avl.rs"
+sed -i 's/^                let c = join_n(None, n, r, Tracked(bud));$/                let (c, _) = join(None, n.key, n.val, r);/' "$ccb/avl.rs"
 expect_fail "cost-charge: a budgeted fn calls an unbudgeted cost fn, its ghost cost unticked (FD-7 T17A)" "split_b takes the Budget but calls the cost fn join" cc
 cfresh
 once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"

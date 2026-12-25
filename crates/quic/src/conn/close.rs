@@ -96,6 +96,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             final(self).wf(),
             final(self).rec_w() <= old(self).rec_w(),
@@ -508,6 +509,9 @@ impl Connection {
                         m == pto_max(v, ids.take(i as int), mad),
                     decreases n - i,
                 {
+                    assert(self.paths.wf()) by {
+                        reveal(parts::wf_parts);
+                    }
                     let q = slot_of(self.paths.id_at(i));
                     proof {
                         assert(ids[i as int] == q);
@@ -639,6 +643,7 @@ impl Connection {
             old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc_one(),
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             // The frame (G2).
             Connection::moved_discard(*old(self), *final(self)),
             // CONN-IF (G1): no stream state moves.
@@ -704,6 +709,7 @@ impl Connection {
                 self.crx_i.retire_b(Tracked(bud));
                 // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
                 self.ctx_i.retire_b(Tracked(bud));
+                proof { Budget::ask(bud, crate::conn::m_pns()); }
                 self.recv_i.restart(k);
             },
             PacketKind::Handshake => {
@@ -713,6 +719,7 @@ impl Connection {
                 self.live_h = false;
                 self.crx_h.retire_b(Tracked(bud));
                 self.ctx_h.retire_b(Tracked(bud));
+                proof { Budget::ask(bud, crate::conn::m_pns()); }
                 self.recv_h.restart(k);
             },
             PacketKind::OneRtt => {},

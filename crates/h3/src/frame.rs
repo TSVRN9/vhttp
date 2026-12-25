@@ -1,5 +1,9 @@
 //! HTTP/3 frame layout and the SETTINGS / GOAWAY payloads (RFC 9114 §7): RFC-transcribed
 //! specs, executable codec, and proofs that the two agree.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -1745,6 +1749,8 @@ fn merge_runs_b(
         sorted_runs(old(out)@.subrange(0, lo as int), 2 * _w@),
         old(bud).n() >= 2 * (hi - lo),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out)@.len() == old(out)@.len(),
         final(out)@.subrange(0, hi as int).to_multiset() == src@.subrange(0, hi as int).to_multiset(),
@@ -1772,6 +1778,8 @@ fn merge_runs_b(
     }
     while i < mid || j < hi
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             1 <= w,
             w2 == 2 * w,
             sorted_runs(src@, w),
@@ -1847,6 +1855,8 @@ fn merge_pass_b(src: &[u64], w: usize, dst: &mut CapVec<u64>, Tracked(bud): Trac
         old(dst)@.len() == src.len(),
         old(bud).n() >= 3 * src.len(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         final(dst).wf(),
         final(dst)@.len() == src.len(),
         final(dst)@.to_multiset() == src@.to_multiset(),
@@ -1863,6 +1873,8 @@ fn merge_pass_b(src: &[u64], w: usize, dst: &mut CapVec<u64>, Tracked(bud): Trac
     }
     while lo < n
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             n == src.len(),
             1 <= w,
             sorted_runs(src@, w as int),
@@ -1925,6 +1937,8 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
     requires
         old(bud).n() >= c_sort() * (v@.len() * (clog2(v@.len() as nat) + 1) + 1) + 2 * v@.len(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 16 * v@.len(),
         r.wf(),
         sorted_u64(r@),
         r@.to_multiset() == v@.map_values(|x: (u64, u64)| x.0).to_multiset(),
@@ -1937,14 +1951,21 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
         lemma_sort_cost_b(n as nat, 0, (4 * n + 3) as nat);
     }
     // the allocation and its zero-fill (ruling R8)
+    let ghost ask0 = *bud;
     tick(Tracked(bud), 1);
     if n > 0 {
         tick(Tracked(bud), n as u64);
     }
     let mut a: CapVec<u64> = CapVec::new(n);
+    proof {
+        lemma_ask_sizes();
+        Budget::ask_slots(bud, ask0, n as nat, slot_bytes::<u64>());
+    }
     let mut i: usize = 0;
     while i < n
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked() + 8 * n,
             n == v@.len(),
             ids == v@.map_values(|x: (u64, u64)| x.0),
             i <= n,
@@ -1964,14 +1985,21 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
         i += 1;
     }
     // the second buffer, filled once so each pass can write it in place
+    let ghost ask0 = *bud;
     tick(Tracked(bud), 1);
     if n > 0 {
         tick(Tracked(bud), n as u64);
     }
     let mut b: CapVec<u64> = CapVec::new(n);
+    proof {
+        lemma_ask_sizes();
+        Budget::ask_slots(bud, ask0, n as nat, slot_bytes::<u64>());
+    }
     let mut f: usize = 0;
     while f < n
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked() + 16 * n,
             n == v@.len(),
             f <= n,
             b.wf(),
@@ -1995,6 +2023,8 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
     let ghost mut passes: nat = 0;
     while w < n
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked() + 16 * n,
             n == v@.len(),
             ids == v@.map_values(|x: (u64, u64)| x.0),
             1 <= w,
@@ -2054,6 +2084,8 @@ fn settings_ok_b(v: &Vec<(u64, u64)>, sorted: &[u64], Tracked(bud): Tracked<&mut
         sorted@.to_multiset() == v@.map_values(|x: (u64, u64)| x.0).to_multiset(),
         old(bud).n() >= c_ok() * (v@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == rfc_settings_valid(v@),
         old(bud).n() - final(bud).n() <= c_ok() * (v@.len() + 1),
 {
@@ -2072,6 +2104,8 @@ fn settings_ok_b(v: &Vec<(u64, u64)>, sorted: &[u64], Tracked(bud): Tracked<&mut
     // one exit, so the result is not a constant tuple (ct-front translates none)
     while i < n && !is_h2_reserved_setting(v[i].0) && !(i + 1 < n && sorted[i] == sorted[i + 1])
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             n == v@.len(),
             sorted@.len() == n,
             ids_distinct(v@) <==> !has_adj_dup(sorted@),
@@ -2107,6 +2141,8 @@ fn parse_exact_varint_b(p: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Opt
     requires
         old(bud).n() >= c_exact(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == rfc_exact_varint(p@),
         old(bud).n() - final(bud).n() <= c_exact(),
 {
@@ -2127,6 +2163,8 @@ pub fn parse_frame_header_w_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) ->
     requires
         old(bud).n() >= c_fhdr(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         match r {
             FrameHeader::Complete { ty, len, hdr_len } => rfc_frame_header(buf@) == Some(
                 (hdr_len as nat, ty, len),
@@ -2184,6 +2222,8 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
     requires
         old(bud).n() >= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 16 * payload@.len(),
         match r {
             Ok(f) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Err::<SpecFrame, u64>(e),
@@ -2207,11 +2247,24 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
                 c >= 0;
     }
     // an exact buffer filled in place and cut to its prefix: its allocation and its `d / 2` writes
+    let ghost ask0 = *bud;
     tick(Tracked(bud), 1);
     if payload.len() / 2 > 0 {
         tick(Tracked(bud), (payload.len() / 2) as u64);
     }
     let mut pairs: Vec<(u64, u64)> = vec![(0u64, 0u64); payload.len() / 2];
+    proof {
+        lemma_ask_sizes();
+        Budget::ask_slots(bud, ask0, (payload.len() / 2) as nat, vstd::layout::size_of::<(u64, u64)>());
+        if sized() {
+            lemma_sized();
+            let (c, s) = ((payload.len() / 2) as nat, vstd::layout::size_of::<(u64, u64)>());
+            assert(c * s <= c * 16) by (nonlinear_arith)
+                requires
+                    s <= 16,
+            ;
+        }
+    }
     let mut np: usize = 0;
     let mut off: usize = 0;
     proof {
@@ -2222,6 +2275,8 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
     }
     while off < payload.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> bud.asked() <= old(bud).asked() + 8 * d,
             d == payload@.len(),
             off <= payload@.len(),
             rfc_settings_pairs(payload@) == (match rfc_settings_pairs(payload@.skip(off as int)) {
@@ -2316,6 +2371,9 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
             + 1),
         ty != FRAME_SETTINGS ==> old(bud).n() >= c_pfp() * (payload@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 16 * payload@.len(),
+        ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID ==> final(bud).asked() <= old(bud).asked(),
         match r {
             Ok(f) => rfc_frame_payload(ty, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(ty, payload@) == Err::<SpecFrame, u64>(e),
@@ -2332,6 +2390,9 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
 {
     proof {
         crate::uni::lemma_ctrl_payload_err(ty, payload@);
+    }
+    proof {
+        byteq::capvec::lemma_slot_bytes();
     }
     if ty == FRAME_DATA {
         Ok(Frame::Data)
@@ -2395,6 +2456,8 @@ pub fn put_varint_c(v: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Bud
         old(out)@.len() + spec_varint(v).len() <= old(out).cap(),
         old(bud).n() >= 8,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_varint(v),
@@ -2441,6 +2504,8 @@ pub fn put_frame_header_c(ty: u64, len: u64, out: &mut CapVec<u8>, Tracked(bud):
         old(out)@.len() + spec_frame_header_bytes(ty, len).len() <= old(out).cap(),
         old(bud).n() >= 16,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_frame_header_bytes(ty, len),

@@ -9,7 +9,7 @@ connections, each at most 13,774,848 (13.14 MiB), and slots and tables together 
 follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
 `lemma_h3s_mem_parts` sum them upwards.
 
-Not proved in that number: `mem-exact-flag` (`docs/carryovers.tsv`, open). No proof ties the name trie's `exact` flag, or
+Not proved in that number: `mem-exact-flag` and `mem-with-cap` (`docs/carryovers.tsv`, open). No proof ties the name trie's `exact` flag, or
 the factor 2 for a `Vec` that grew, to the capacity.
 
 Outside the number: memory allocated and freed inside one turn.

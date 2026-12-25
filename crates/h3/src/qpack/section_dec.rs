@@ -5,6 +5,10 @@
 //! decoded without being stored); each completed line becomes one `LineRec` with its summary, computed by per-byte
 //! automata (req_machine.rs's, mirrored here) and, for static entries, by `static_sum`'s table. A call costs
 //! `c_dec_byte()` per byte plus `c_dec_call()`: one chunk opened per store and the outer lists (ruling R-H31-3).
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, sized};
 use super::field_section::*;
 use super::huffman::*;
 use super::int::*;
@@ -485,6 +489,8 @@ fn arena_eq(a: &Arena, off: usize, len: usize, lit: &[u8], ci: bool, Tracked(bud
         len <= 17,
         old(bud).n() >= 18,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == if ci {
             eq_ci(a@.subrange(off as int, off + len), lit@)
         } else {
@@ -504,6 +510,8 @@ fn arena_eq(a: &Arena, off: usize, len: usize, lit: &[u8], ci: bool, Tracked(bud
     let mut i: usize = 0;
     while i < len
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             old(bud).n() - b0 == 1,
             a@.len() <= ARENA_MAX,
             a.wf(),
@@ -546,6 +554,8 @@ fn class_of(a: &Arena, off: usize, len: usize, Tracked(bud): Tracked<&mut Budget
         off + len <= a@.len(),
         old(bud).n() >= 64,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == name_class(a@.subrange(off as int, off + len)),
         old(bud).n() - final(bud).n() <= 64,
 {
@@ -1059,6 +1069,8 @@ impl SectionDec {
             old(self).wf_line(),
             old(bud).n() >= 6 + arena_cost(old(self).alen(), old(self).alen() + 1),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == old(self)@,
             final(self).g_out@ == old(self).g_out@.push(c),
             final(self).hd == old(self).hd,
@@ -1160,6 +1172,8 @@ fn value_lits(a: &Arena, off: usize, len: usize, Tracked(bud): Tracked<&mut Budg
         off + len <= a@.len(),
         old(bud).n() >= 19,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r.0 == (a@.subrange(off as int, off + len) == lit_trailers()),
         r.1 == (a@.subrange(off as int, off + len) == lit_connect()),
         r.2 == eq_ci(a@.subrange(off as int, off + len), lit_http()),
@@ -1387,6 +1401,8 @@ impl SectionDec {
             sec_fits(old(self).alen(), old(self).rlen() + 1),
             old(bud).n() >= c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self).sec.wf(),
             final(self).sec@ == old(self).sec@.push(x),
             final(self).sec.arena@ == old(self).sec.arena@,
@@ -1439,6 +1455,8 @@ impl SectionDec {
             old(self).alen() <= old(self).at + x.0.len() + x.1.len(),
             old(bud).n() >= 2 + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_line(old(self)@, x),
             final(self).wf(),
             final(self).sec@ == old(self).sec@.push(x),
@@ -1531,6 +1549,8 @@ impl SectionDec {
             (i as u64) < STATIC_TABLE_LEN,
             old(bud).n() >= 6 + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_line(old(self)@, spec_static_entry(i as nat)->Some_0),
             final(self).wf(),
             final(self).alen() == old(self).alen(),
@@ -1569,6 +1589,8 @@ impl SectionDec {
             (i as u64) < STATIC_TABLE_LEN,
             old(bud).n() >= 4,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self)@ == sec_name_known(old(self)@, spec_static_entry(i as nat)->Some_0.0),
             final(self).wf(),
             final(self).sec == old(self).sec,
@@ -1611,6 +1633,8 @@ impl SectionDec {
             old(self).wf_line(),
             old(bud).n() >= 68,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self)@ == sec_name_known(old(self)@, old(self).g_out@),
             final(self).wf(),
             final(self).sec == old(self).sec,
@@ -1659,6 +1683,8 @@ impl SectionDec {
             old(self).wf_line(),
             old(bud).n() >= 25 + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_line(old(self)@, (old(self).g_name@, old(self).g_out@)),
             final(self).wf(),
             final(self).alen() == old(self).alen(),
@@ -1746,6 +1772,8 @@ fn huf_raw_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Ghost(raw): Ghos
         huf_wf(huf_of(*old(d), out)),
         old(bud).n() >= c_huf_byte(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r.0 <= 2,
         huf_of(*final(d), out + huf_emitted(r)) == huf_run(huf_init(), raw.push(b)),
         huf_wf(huf_of(*final(d), out + huf_emitted(r))),
@@ -1908,6 +1936,8 @@ impl SectionDec {
             old(self).wf_raw(),
             old(bud).n() >= 70 + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_str_end(old(self)@, old(self).g_raw@),
             final(self).wf(),
             final(self).alen() == old(self).alen(),
@@ -1962,6 +1992,8 @@ impl SectionDec {
             t0 == old(self).tokv()[0],
             old(bud).n() >= 72 + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_str_start(old(self)@, val, old(self).tokv(), len as nat),
             final(self).wf(),
             final(self).alen() == old(self).alen(),
@@ -2022,6 +2054,8 @@ impl SectionDec {
                 == value,
             old(bud).n() >= 72 + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_tok(old(self)@, old(self).tokv()),
             final(self).wf(),
             final(self).alen() == old(self).alen(),
@@ -2104,6 +2138,8 @@ impl SectionDec {
             old(self).wf_tok(),
             old(bud).n() >= 85 + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_tok(old(self)@, old(self).tokv().push(b)),
             final(self).wf(),
             final(self).alen() == old(self).alen(),
@@ -2162,6 +2198,8 @@ impl SectionDec {
             old(self).wf_line(),
             old(bud).n() >= 87 + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_line_start(old(self)@, b),
             final(self).wf(),
             final(self).alen() == old(self).alen(),
@@ -2233,6 +2271,8 @@ impl SectionDec {
             old(self).ph is NameStr || old(self).ph is ValStr,
             old(bud).n() >= 36 + arena_cost(old(self).alen(), old(self).alen() + 2),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_raw_push(old(self)@, b),
             final(self).wf_sec(),
             final(self).wf_line(),
@@ -2296,6 +2336,8 @@ impl SectionDec {
             old(self).ph is NameStr || old(self).ph is ValStr,
             old(bud).n() >= 36 + arena_cost(old(self).alen(), old(self).alen() + 2),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_raw_push(old(self)@, b),
             final(self).wf_sec(),
             final(self).wf_line(),
@@ -2332,6 +2374,8 @@ impl SectionDec {
             old(self).ph is NameStr || old(self).ph is ValStr,
             old(bud).n() >= 108 + arena_cost(old(self).alen(), old(self).alen() + 2) + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_str_byte(old(self)@, b),
             final(self).wf(),
             old(self).alen() <= final(self).alen() <= old(self).alen() + 2,
@@ -2377,6 +2421,8 @@ impl SectionDec {
             old(self).wf(),
             old(bud).n() >= c_step() + arena_cost(old(self).alen(), old(self).alen() + 2) + c_rec(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self)@ == sec_step(old(self)@, b),
             final(self).wf(),
             old(self).alen() <= final(self).alen() <= old(self).alen() + 2,
@@ -2419,6 +2465,8 @@ impl SectionDec {
             old(self).wf(),
             old(b).n() >= c_dec_byte() * chunk@.len() + c_dec_call(),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() + old(self).bytes() <= old(b).asked() + final(self).bytes(),
             final(self).wf(),
             final(self)@ == sec_run(old(self)@, chunk@),
             old(self)@.lines.len() <= final(self)@.lines.len() <= old(self)@.lines.len() + chunk@.len(),
@@ -2440,6 +2488,8 @@ impl SectionDec {
         }
         while i < chunk.len()
             invariant
+                owed(*b, ask_z()) <= owed(*old(b), ask_z()),
+                sized() ==> b.asked() + old(self).bytes() <= old(b).asked() + self.bytes(),
                 i <= chunk@.len(),
                 k == chunk@.len(),
                 self.wf(),
@@ -2490,6 +2540,8 @@ impl SectionDec {
             self.wf(),
             old(b).n() >= c_section_drop(),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             match sec_result(self@) {
                 Ok(f) => r matches Ok(s) && s.wf() && s@ == f && forall|i: int|
                     0 <= i < f.len() ==> #[trigger] s.sum_at(i) == self.sum_at(i),
@@ -2537,6 +2589,8 @@ impl SectionDec {
         requires
             old(b).n() >= c_section_drop(),
         ensures
+            owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() == c_section_drop(),
     {
         self.sec.discard(Tracked(b));

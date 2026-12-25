@@ -2,6 +2,8 @@
 //! executable codec, and proofs that the two agree. The prefix shares its first byte with
 //! caller-owned flag bits.
 // Used only in ghost code, which a plain `cargo build` erases.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 #[allow(unused_imports)]
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -545,6 +547,8 @@ pub fn parse_prefix_int_w_b(n: u8, buf: &[u8], Tracked(bud): Tracked<&mut Budget
         1 <= n <= 8,
         old(bud).n() >= 11,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r@ == rfc_prefix_int(n, buf@),
         old(bud).n() - final(bud).n() <= 11,
 {
@@ -570,6 +574,8 @@ pub fn parse_prefix_int_w_b(n: u8, buf: &[u8], Tracked(bud): Tracked<&mut Budget
     }
     while i < buf.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             1 <= i <= buf@.len(),
             i <= 11,
             bud.n() + i == b0,
@@ -763,6 +769,8 @@ pub fn put_prefix_int_c(n: u8, flags: u8, v: u64, out: &mut CapVec<u8>, Tracked(
         old(out)@.len() + spec_prefix_int_bytes(n, flags, v).len() <= old(out).cap(),
         old(bud).n() >= 10,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_prefix_int_bytes(n, flags, v),
@@ -791,6 +799,8 @@ pub fn put_prefix_int_c(n: u8, flags: u8, v: u64, out: &mut CapVec<u8>, Tracked(
     }
     while r >= 128
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             out.wf(),
             out.cap() == old(out).cap(),
             out@.add(spec_prefix_cont_bytes(r)) == old(out)@.add(spec_prefix_int_bytes(n, flags, v)),

@@ -1,5 +1,7 @@
 //! HPACK/QPACK Huffman string decoding (RFC 7541 §5.2, used by RFC 9204 §4.1.2), proved sound
 //! and complete against `rfc_huffman_decodes`. No encoder: responses use H=0 literals.
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use super::huffman_table::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -1037,6 +1039,8 @@ fn feed_bit_b(
         bits[t] == bit,
         state_ok(bits, t, out, *old(acc), *old(len), *old(all_ones)),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r.0 ==> state_ok(bits, t + 1, stepped_out(out, r.1), *final(acc), *final(len), *final(all_ones)),
         !r.0 ==> !decodable(Seq::empty(), bits),
         r.1 is Some ==> out.len() + 1 <= bits.len() / 5,
@@ -1133,10 +1137,15 @@ pub fn huffman_decode_w_b(input: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
         input@.len() <= usize::MAX / 8,
         old(bud).n() >= c_huff() * (input@.len() + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + 2 * input@.len(),
         r matches Some(s) ==> rfc_huffman_decodes(input@, s@),
         r is None ==> forall|s: Seq<u8>| !rfc_huffman_decodes(input@, s),
         old(bud).n() - final(bud).n() <= c_huff() * (input@.len() + 1),
 {
+    proof {
+        byteq::capvec::lemma_slot_bytes();
+    }
     let ghost b0 = bud.n();
     let ghost bits = bytes_to_bits(input@);
     let mut out: CapVec<u8> = CapVec::with_slots_b(8 * input.len() / 5, Tracked(bud));
@@ -1155,6 +1164,8 @@ pub fn huffman_decode_w_b(input: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
     let mut i: usize = 0;
     while i < input.len()
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked() + 2 * input@.len(),
             i <= input.len(),
             input@.len() <= usize::MAX / 8,
             bits == bytes_to_bits(input@),
@@ -1173,6 +1184,8 @@ pub fn huffman_decode_w_b(input: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
         tick(Tracked(bud), 1);
         while j < 8
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                bud.asked() <= old(bud).asked() + 2 * input@.len(),
                 i < input.len(),
                 j <= 8,
                 byte == input@[i as int],
@@ -1749,6 +1762,8 @@ pub fn huf_feed_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Tracked(bud
         huf_wf(huf_of(*old(d), out)),
         old(bud).n() >= c_huf_byte(),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r.0 <= 2,
         huf_of(*final(d), out + huf_emitted(r)) == huf_byte(huf_of(*old(d), out), b),
         old(bud).n() - final(bud).n() <= c_huf_byte(),
@@ -1766,6 +1781,8 @@ pub fn huf_feed_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Tracked(bud
     }
     while j < 8
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             j <= 8,
             n <= 2,
             huf_wf(huf_of(*d, out)),

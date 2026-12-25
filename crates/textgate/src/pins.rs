@@ -1,6 +1,8 @@
 //! What tools/textgate-pins.txt must hold, byte for byte: one line per module declaration, conditional or remapped item and
-//! source-splicing macro of every crate's src/, and one per use of `Debug` in the crates that hold secrets (C17).
+//! source-splicing macro of every crate's src/, one per use of `Debug` in the crates that hold secrets (C17), and one per place that
+//! asks the allocator in a shipped crate other than byteq (asks.rs).
 //! A change to any of them fails until the pin's own diff shows it.
+use crate::asks::*;
 use crate::bytes::*;
 use crate::code::*;
 use crate::lex::*;
@@ -136,6 +138,7 @@ pub open spec fn line_at(name: Seq<u8>, s: Seq<u8>, ts: Seq<Tok>, i: int) -> Seq
         let t = target(s, ts, i);
         b"debug "@ + name + b" "@ + text(s, ts, t) + b" "@ + text(s, ts, t + 1) + b"\n"@
     }
+    else if asking(name) && ask_at(s, ts, i) { b"ask "@ + name + b" "@ + text(s, ts, i) + b"\n"@ }
     else { seq![] }
 }
 
@@ -399,6 +402,18 @@ fn push_macro(out: &mut Vec<u8>, name: &[u8], s: &[u8], ts: &Vec<Tok>, i: usize)
     proof { assert(out@ =~= old(out)@ + (b"macro "@ + name@ + b" "@ + text(s@, ts@, i as int) + b"\n"@)); }
 }
 
+fn push_ask(out: &mut Vec<u8>, name: &[u8], s: &[u8], ts: &Vec<Tok>, i: usize)
+    requires in_file(s@, ts@),
+    ensures final(out)@ == old(out)@ + (b"ask "@ + name@ + b" "@ + text(s@, ts@, i as int) + b"\n"@),
+{
+    push_all(out, b"ask ");
+    push_all(out, name);
+    push_all(out, b" ");
+    push_text(out, s, ts, i, 0);
+    push_all(out, b"\n");
+    proof { assert(out@ =~= old(out)@ + (b"ask "@ + name@ + b" "@ + text(s@, ts@, i as int) + b"\n"@)); }
+}
+
 fn x_macro(s: &[u8], ts: &Vec<Tok>, i: usize) -> (r: bool)
     requires in_file(s@, ts@), i < ts@.len(),
     ensures
@@ -424,6 +439,8 @@ fn push_line(out: &mut Vec<u8>, name: &[u8], s: &[u8], ts: &Vec<Tok>, i: usize)
         push_macro(out, name, s, ts, i);
     } else if x_word(s, ts, i, 0, b"Debug") && x_secret_crate(name) {
         push_debug(out, name, s, ts, i);
+    } else if x_asking(name) && x_ask_at(s, ts, i) {
+        push_ask(out, name, s, ts, i);
     } else {
         proof { assert(out@ =~= old(out)@ + line_at(name@, s@, ts@, i as int)); }
     }

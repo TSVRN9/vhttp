@@ -2,6 +2,10 @@
 //! (`qpack::section_dec::SectionDec`, H3-1) fed the payload as it arrives, with each completed line folded at once into
 //! the request validation (`req_fold::ValX`, P10) and the merged-header index (`head::ReqIndex`). At the payload's end
 //! the head is decided in O(1) (`SecRequest::assemble`) or the trailers checked (`ValX::tr`).
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, sized};
 use crate::codes::*;
 use crate::head::*;
 use crate::qpack::field_section::*;
@@ -53,6 +57,8 @@ fn fold_lines_b(dec: &SectionDec, x: &mut ValX, idx: &mut ReqIndex, n0: usize, T
         old(idx).ok(dec@.lines.take(n0 as int)),
         old(bud).n() >= c_fold((dec@.lines.len() - n0) as nat),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() + old(idx).bytes() <= old(bud).asked() + final(idx).bytes(),
         valx_abs(*final(x), dec@.lines),
         final(idx).ok(dec@.lines),
         old(bud).n() - final(bud).n() <= c_fold((dec@.lines.len() - n0) as nat),
@@ -69,6 +75,8 @@ fn fold_lines_b(dec: &SectionDec, x: &mut ValX, idx: &mut ReqIndex, n0: usize, T
     let mut i = n0;
     while i < n1
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> bud.asked() + old(idx).bytes() <= old(bud).asked() + idx.bytes(),
             n0 <= i <= n1,
             n1 == ff.len(),
             ff.len() <= MAX_LINES,
@@ -159,6 +167,8 @@ impl HeadDec for HdrDec {
 
     fn head_b(self, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(SecRequest, Option<u64>), ReqError>)
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r matches Err(e) ==> allowed_hdr_err(Phase::AwaitHeaders, self.q(), e),
     {
         let ghost q = self.q@;
@@ -187,6 +197,8 @@ impl HeadDec for HdrDec {
 
     fn trailers_b(self, cl: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<SecTrailers, ReqError>)
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r matches Err(e) ==> allowed_hdr_err(Phase::Body { cl_left: cl }, self.q(), e),
     {
         let ghost q = self.q@;

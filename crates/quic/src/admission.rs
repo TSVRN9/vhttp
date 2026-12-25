@@ -6,6 +6,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{m_decide, m_retry, sized};
+#[cfg(verus_keep_ghost)]
 use crate::api::cost::{lemma_conn_cost_values, x_conn};
 use crate::api::p10a::AdmissionApi;
 use crate::api_spec::p10a::*;
@@ -146,6 +148,52 @@ spec fn parts(t: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>) -> bool {
     &&& t.skip(n + 1 + a.len()) == h
 }
 
+/// The concatenation has its parts (split from `lemma_parts` for the rlimit).
+proof fn lemma_parts_of(e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
+    requires
+        o.len() <= 20,
+        a.len() <= 32,
+        h.len() == 32,
+    ensures
+        parts(retry_mac_input(e, a, o) + h, e, a, o, h),
+{
+    let n = 9 + o.len() as int;
+    let u = retry_mac_input(e, a, o) + h;
+    assert(be64(e).len() == 8);
+    assert(u.take(8) =~= be64(e));
+    assert(u.subrange(9, n) =~= o);
+    assert(u.subrange(n + 1, n + 1 + a.len()) =~= a);
+    assert(u.skip(n + 1 + a.len()) =~= h);
+}
+
+/// The parts give the bytes (split from `lemma_parts` for the rlimit).
+proof fn lemma_parts_one(t: Seq<u8>, u: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
+    requires
+        o.len() <= 20,
+        a.len() <= 32,
+        h.len() == 32,
+        parts(t, e, a, o, h),
+        parts(u, e, a, o, h),
+    ensures
+        t == u,
+{
+    let n = 9 + o.len() as int;
+    let m = n + 1 + a.len() as int;
+    assert(t.len() == u.len());
+    assert forall|i: int| 0 <= i < t.len() implies t[i] == u[i] by {
+        if i < 8 {
+            assert(t.take(8)[i] == u.take(8)[i]);
+        } else if 9 <= i < n {
+            assert(t.subrange(9, n)[i - 9] == u.subrange(9, n)[i - 9]);
+        } else if n + 1 <= i < m {
+            assert(t.subrange(n + 1, m)[i - n - 1] == u.subrange(n + 1, m)[i - n - 1]);
+        } else if m <= i {
+            assert(t.skip(m)[i - m] == u.skip(m)[i - m]);
+        }
+    }
+    assert(t =~= u);
+}
+
 /// `parts` and the concatenation are the same.
 proof fn lemma_parts(t: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
     requires
@@ -155,19 +203,9 @@ proof fn lemma_parts(t: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
     ensures
         parts(t, e, a, o, h) <==> t == retry_mac_input(e, a, o) + h,
 {
-    let n = 9 + o.len() as int;
-    let u = retry_mac_input(e, a, o) + h;
-    assert(be64(e).len() == 8);
-    assert(u.take(8) =~= be64(e));
-    assert(u.subrange(9, n) =~= o);
-    assert(u.subrange(n + 1, n + 1 + a.len()) =~= a);
-    assert(u.skip(n + 1 + a.len()) =~= h);
-    assert(parts(u, e, a, o, h));
+    lemma_parts_of(e, a, o, h);
     if parts(t, e, a, o, h) {
-        assert(t =~= t.take(8) + (seq![t[8]] + t.subrange(9, n)) + (seq![t[n]] + t.subrange(n + 1, n + 1 + a.len())) + t.skip(
-            n + 1 + a.len(),
-        ));
-        assert(t =~= u);
+        lemma_parts_one(t, retry_mac_input(e, a, o) + h, e, a, o, h);
     }
 }
 
@@ -354,6 +392,22 @@ fn put_lv(c: &[u8], out: &mut Vec<u8>)
     assert(out@ =~= old(out)@ + lv(c@));
 }
 
+/// Appends `retry_mac_input(e, addr, odcid)`, at most 62 bytes (split from `pseudo_packet` for the rlimit).
+fn put_mac_input(e: u64, addr: &[u8], odcid: &[u8], out: &mut Vec<u8>)
+    requires
+        addr@.len() <= 32,
+        odcid@.len() <= 20,
+    ensures
+        final(out)@ == old(out)@ + retry_mac_input(e, addr@, odcid@),
+        retry_mac_input(e, addr@, odcid@).len() <= 62,
+{
+    put_be64(e, out);
+    put_lv(odcid, out);
+    put_lv(addr, out);
+    assert(be64(e).len() == 8);
+    assert(out@ =~= old(out)@ + retry_mac_input(e, addr@, odcid@));
+}
+
 /// RFC 9001 §5.8's Retry pseudo-packet: the original DCID with its length, then the packet up to its tag, its token
 /// for `addr` expiring at `e` with the MAC `m`.
 fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m: &[u8; 32]) -> (w: Vec<u8>)
@@ -373,11 +427,8 @@ fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m:
     put_slice(first.as_slice(), &mut w);
     put_lv(dcid, &mut w);
     put_lv(scid, &mut w);
-    put_be64(e, &mut w);
-    put_lv(odcid, &mut w);
-    put_lv(addr, &mut w);
+    put_mac_input(e, addr, odcid, &mut w);
     put_slice(m.as_slice(), &mut w);
-    assert(be64(e).len() == 8);
     assert(w@ =~= lv(odcid@) + retry_head(dcid@, scid@, retry_mac_input(e, addr@, odcid@) + m@));
     w
 }
@@ -417,7 +468,7 @@ pub struct InitialParts {
     pub token: Vec<u8>,
 }
 
-/// `initial_of`. With the cost of the header's parse, which the caller ticks.
+/// `initial_of`. With the cost of the header's parse, which the caller ticks; it reports the buffers, `d.len()` bytes at most.
 pub fn initial_parts(d: &[u8]) -> (r: (Option<InitialParts>, Ghost<nat>))
     ensures
         match r.0 {
@@ -483,6 +534,7 @@ impl RetryKey {
             addr@.len() <= 32,
             old(b).n() >= 2048,
         ensures
+            final(b).asked() <= old(b).asked() + m_decide(),
             token_view(r) == token_check(self.key(), token@, addr@, now),
             old(b).n() - final(b).n() <= 2048,
     {
@@ -499,8 +551,8 @@ impl RetryKey {
             return Token::NotOurs;
         }
         let e = get_be64(token);
-        let mut o: Vec<u8> = Vec::with_capacity(ol);
-        put_slice(vstd::slice::slice_subrange(token, 9, 9 + ol), &mut o);
+        proof { Budget::ask(b, ol as nat); }
+        let o = crate::mem::exact_copy(vstd::slice::slice_subrange(token, 9, 9 + ol));
         let a = vstd::slice::slice_subrange(token, 10 + ol, 10 + ol + al);
         let h = vstd::slice::slice_subrange(token, 10 + ol + al, n);
         proof {
@@ -508,6 +560,7 @@ impl RetryKey {
             assert(h@ =~= token@.skip(10 + ol + al));
             lemma_token_check(self.key(), token@, addr@, now, e, a@, o@, h@);
         }
+        proof { Budget::ask(b, 10 + ol as nat + al as nat); }
         let (m, Ghost(w)) = self.mac(e, a, o.as_slice());
         // the HMAC, the copies (its input's 62 bytes and the DCID's 20 at most) and the two compares' 64
         assert(w + 146 <= 2048);
@@ -529,6 +582,10 @@ impl AdmissionApi for RetryKey {
 
     open spec fn wf(&self) -> bool {
         true
+    }
+
+    open spec fn capped() -> bool {
+        sized()
     }
 
     proof fn lemma_wf(&self) {
@@ -576,6 +633,14 @@ impl AdmissionApi for RetryKey {
             lemma_conn_cost_values();
         }
         let e = now + 10_000_000;
+        proof {
+            // the MAC's input; the pseudo-packet; the seal's three buffers (the shifted plaintext, the keystream's output, the
+            // result); its tag
+            Budget::ask(b, 62);
+            Budget::ask(b, 162);
+            Budget::ask(b, 3 * 162 + 16);
+            Budget::ask(b, 16);
+        }
         let (m, Ghost(wm)) = self.mac(e, addr, odcid);
         let w = pseudo_packet(dcid, scid, odcid, addr, e, &m);
         let ghost h = retry_head(dcid@, scid@, retry_token(self.key(), e, addr@, odcid@));
