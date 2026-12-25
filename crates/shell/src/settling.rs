@@ -43,9 +43,9 @@ pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k
     &&& !acked ==> lost_ok(h, cfg, l, a, k, pn) || had_pto(a)
 }
 
-/// An act of recovery, a datagram sent, or what HTTP/3 read or answered.
+/// An act of recovery, a datagram sent, what HTTP/3 read or answered, or the client's reset.
 pub open spec fn tame(y: Act) -> bool {
-    is_rec(y) || y is Sent || y is Read || y is Reply
+    is_rec(y) || y is Sent || y is Read || y is Reply || y is Reset
 }
 
 /// Such acts discard nothing.
