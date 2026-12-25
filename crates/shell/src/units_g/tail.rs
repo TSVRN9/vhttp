@@ -378,6 +378,16 @@ fn tail_retire<'a, S: QsNeeds<'a>>(
     }
 }
 
+/// Of `QuicServerApi::lemma_wf` only the memory bound: the rest is every invariant of the connection, which a fn that adds up costs has no use for.
+proof fn lemma_qs_mem<'a, S: QsNeeds<'a>>(q: S)
+    requires
+        q.wf(),
+    ensures
+        q.mem_len() <= quictls::api::mem_qs(),
+{
+    q.lemma_wf();
+}
+
 /// `tail`'s answer to the request on `stream_id`, then `retire`, for the answer may have ended the connection: two steps on `qs`, `ts`.
 fn tail_reply<'a, S: QsNeeds<'a>>(
     q: &mut S,
@@ -413,19 +423,17 @@ fn tail_reply<'a, S: QsNeeds<'a>>(
         old(b).n() - final(b).n() <= x_q(RESP_MAX as nat + B_PUMP as nat) + 1 + x_q(0) - SHELL_OPS,
         S::capped() ==> final(b).asked() <= old(b).asked() + m_respond(0x400) + m_small(),
 {
-    hide(m_respond);
-    hide(m_small);
     let ghost q1 = q.view();
     let ghost t = ts.last();
     proof {
-        q.lemma_wf();
+        lemma_qs_mem(*q);
         lemma_q_le(0, 0, q.mem_len());
     }
     tail_send(q, Ghost(names), stream_id, resp, Tracked(b));
     let ghost z0 = q.view();
     proof {
         lemma_sent_push::<S>(names, t0, qs, ts, c, q1, z0, t);
-        q.lemma_wf();
+        lemma_qs_mem(*q);
         lemma_q_le(0, 0, q.mem_len());
     }
     q.retire(Tracked(b));
@@ -529,10 +537,6 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         old(b).n() - final(b).n() <= x_tail(),
         calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_tail_calls(),
 {
-    hide(m_respond);
-    hide(m_cids);
-    hide(m_small);
-    hide(m_route_op);
     let ghost b0 = b.n();
     let ghost q0 = q.view();
     let ghost t0 = route.view();
@@ -544,7 +548,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost q1 = q.view();
     let ghost b1 = b.n();
     proof {
-        q.lemma_wf();
+        lemma_qs_mem(*q);
         lemma_q_le(0, 0, q.mem_len());
     }
     // C34 (ruling COORD-R6): the glue holds every request head until it is answered; one per unit (`RESP_PER_UNIT`),
@@ -568,7 +572,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     proof {
         assert(b1 - b2 + SHELL_OPS <= x_q(0));
         assert(b2 - b.n() <= resp_part + 1 + x_q(0) - SHELL_OPS);
-        q.lemma_wf();
+        lemma_qs_mem(*q);
         lemma_q_le(0, 0, q.mem_len());
     }
     proof {
