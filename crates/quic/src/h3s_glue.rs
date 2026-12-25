@@ -6,6 +6,8 @@
 //! The methods are inherent, each with the trait's signature and ensures (pump, on_datagram and on_timeout in
 //! h3s_drive.rs); h3s_impl.rs forwards the trait's methods to them.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 use crate::api::conn::ConnApi;
@@ -318,6 +320,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             data@.len() <= old(self).view().conn.v_tls_left_spec(),
             old(b).n() >= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_write(data@.len() as nat),
             final(self).wf(),
             conn_step_crypto_write(old(self).view().conn, final(self).view().conn, level, data@),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -342,6 +345,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             peer_tp_wf(tp@),
             old(b).n() >= x_h3s_call(old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_params(),
             final(self).wf(),
             conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, now),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -371,6 +375,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_complete(),
             final(self).wf(),
             conn_step_on_handshake_complete(old(self).view().conn, final(self).view().conn, alpn@, now, rand@),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -394,6 +399,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_call(old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
             final(self).wf(),
             conn_step_on_tls_alert(old(self).view().conn, final(self).view().conn, alert, now),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -417,6 +423,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_call(old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
             conn_step_on_reset_candidate(old(self).view().conn, final(self).view().conn, tail@, now),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -441,6 +448,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             code <= VARINT_MAX,
             old(b).n() >= x_h3s_bytes(reason@.len() as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(reason@.len() as nat),
             final(self).wf(),
             conn_step_close(old(self).view().conn, final(self).view().conn, code, app, reason@, now),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -464,6 +472,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_backlog(),
             final(self).wf(),
             conn_step_backlog_step(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -487,6 +496,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
             conn_step_discard_closed(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
@@ -518,6 +528,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !(old(self).view().conn.v_phase_spec() is Open),
             old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
             h3s_crypto_drop_ok(old(self).view().conn, final(self).view().conn),
             crate::api::conn::conn_step_crypto_drop(old(self).view().conn, final(self).view().conn),
@@ -540,6 +551,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().started,
     {
@@ -556,6 +568,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_phase_spec(),
     {
@@ -570,6 +583,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_live(k),
     {
@@ -584,6 +598,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_crypto_contiguous_spec(level) - self.view().conn.v_crypto_base_spec(level),
     {
@@ -598,6 +613,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_crypto_end_spec(k),
             self.view().conn.v_crypto_base_spec(k) <= r,
@@ -617,6 +633,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_client_scid_spec().len(),
             r <= MAX_CID_LEN,
@@ -633,6 +650,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             *r == self.view().conn.hs.local_tp,
     {
@@ -648,6 +666,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_stream_backlog(),
     {
@@ -662,6 +681,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_td_pending(),
     {
@@ -676,6 +696,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == crate::api::conn::conn_droppable(self.view().conn),
     {
@@ -690,6 +711,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == (crate::api::conn::conn_has_backlog(self.view().conn) || h3s_req_due(self.view())),
     {
@@ -709,6 +731,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= c_held_op() + x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= c_held_op() + x_conn(0),
             (r is Some) == h3s_req_due(self.view()),
             r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@ && p.1.wf(),
@@ -737,6 +760,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3::api::h3_droppable(self.view().h3),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
     {
         proof {
@@ -771,6 +795,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
+            C::capped() ==> final(b).asked() <= old(b).asked(),
             next_timeout_ok(self.view().conn, r),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
     {
@@ -804,6 +829,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 old(self).mem_len(),
             ),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_cids(),
             final(self).wf(),
             r.wf(),
             conn_step_poll_cid_updates(old(self).view().conn, final(self).view().conn, Seq::empty(), r@),
@@ -833,6 +859,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_bytes(v_crypto_read_len(old(self).view().conn, level, max), old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(v_crypto_read_len(old(self).view().conn, level, max)),
             final(self).wf(),
             r.wf(),
             conn_step_crypto_read(old(self).view().conn, final(self).view().conn, level, max, Seq::empty(), r@),
@@ -844,6 +871,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     {
         let ghost d = v_crypto_read_len(old(self).view().conn, level, max);
         proof {
+            byteq::capvec::lemma_slot_bytes();
             lemma_conn_le_glue(d, old(self).mem_len());
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
