@@ -16,7 +16,7 @@ use crate::theorem::*;
 use crate::woven::*;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_fate::{lemma_sents_grow, lemma_sents_take};
+use quic::api_spec::ld_fate::{lemma_sents_grow, lemma_sents_take, sent_in};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::waiting;
 #[cfg(verus_keep_ghost)]
@@ -447,6 +447,11 @@ proof fn lemma_agrees_grew(a: Seq<Act>, o: LdRun, r: LdRun)
     assert(o.steps.take(n) =~= o.steps);
     assert(r.at(n) == o.at(n));
     assert forall|k: PacketKind, pn: u64| spent(o, n, k, pn) implies #[trigger] spent(r, n, k, pn) by {}
+    assert(all_there(a, r, n)) by {
+        assert forall|k: PacketKind, pn: u64| sent_in(r, n, k, pn) implies #[trigger] sent_in(o, n, k, pn) by {
+            assert(r.steps.take(n) == o.steps.take(n));
+        }
+    }
 }
 
 /// Before the first step.

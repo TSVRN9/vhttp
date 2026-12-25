@@ -197,6 +197,14 @@ pub open spec fn apart(f: Fate, g: Fate) -> bool {
     f.space == g.space ==> f.r.pn != g.r.pn
 }
 
+/// Every packet sent in the first `i` steps, its keys still there, is decided in `a` or in flight.
+pub open spec fn all_there(a: Seq<Act>, r: LdRun, i: int) -> bool {
+    forall|k: PacketKind, pn: u64| #[trigger] sent_in(r, i, k, pn) && r.at(i).v.space_gen[sp(k)] == 0 ==> decided(a, k, pn) || holds(
+        r.at(i).fl[sp(k)],
+        pn,
+    )
+}
+
 /// The acts `a` say of the packets what the recovery's state after `i` steps does.
 #[verifier::opaque]
 pub open spec fn agrees(a: Seq<Act>, r: LdRun, i: int) -> bool {
@@ -206,6 +214,40 @@ pub open spec fn agrees(a: Seq<Act>, r: LdRun, i: int) -> bool {
     &&& forall|k: PacketKind, pn: u64| #[trigger] is_counted(a, k, pn) ==> decided(a, k, pn)
     &&& forall|n: int| 0 <= n < w.len() && live(v, w[n]) ==> waits(a, #[trigger] w[n])
     &&& forall|m: int, n: int| 0 <= m < n < w.len() && live(v, w[m]) && live(v, w[n]) ==> apart(#[trigger] w[m], #[trigger] w[n])
+    &&& all_there(a, r, i)
+}
+
+/// One step more: what it detects is decided after it.
+proof fn lemma_there_step(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        agrees(a, r, i),
+        forall|k: PacketKind, pn: u64| #[trigger] decided(a, k, pn) ==> decided(b, k, pn),
+        forall|m: int| 0 <= m < detects(r.at(i), r.steps[i].act).len() ==> decided(
+            b,
+            space_kind((#[trigger] detects(r.at(i), r.steps[i].act)[m]).space),
+            detects(r.at(i), r.steps[i].act)[m].r.pn,
+        ),
+    ensures
+        all_there(b, r, i + 1),
+{
+    reveal(agrees);
+    assert forall|k: PacketKind, pn: u64| #[trigger] sent_in(r, i + 1, k, pn) && r.at(i + 1).v.space_gen[sp(k)] == 0 implies decided(b, k, pn) || holds(
+        r.at(i + 1).fl[sp(k)],
+        pn,
+    ) by {
+        if !holds(r.at(i + 1).fl[sp(k)], pn) {
+            lemma_left_step(r, i, k, pn);
+            if holds(r.at(i).fl[sp(k)], pn) {
+                let d = detects(r.at(i), r.steps[i].act);
+                let m = choose|m: int| 0 <= m < d.len() && (#[trigger] d[m]).space == sp(k) && d[m].r.pn == pn;
+                assert(space_kind(d[m].space) == k);
+            } else {
+                assert(decided(a, k, pn));
+            }
+        }
+    }
 }
 
 proof fn lemma_waits(a: Seq<Act>, r: LdRun, i: int, n: int)
@@ -247,6 +289,14 @@ pub proof fn lemma_agrees_as(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int)
     }
     assert forall|n: int| 0 <= n < w.len() && live(s.v, w[n]) implies waits(b, #[trigger] w[n]) by {
         assert(waits(a, w[n]));
+    }
+    assert(all_there(b, r, i)) by {
+        assert forall|k: PacketKind, pn: u64| #[trigger] sent_in(r, i, k, pn) && r.at(i).v.space_gen[sp(k)] == 0 implies decided(b, k, pn) || holds(
+            s.fl[sp(k)],
+            pn,
+        ) by {
+            assert(decided(b, k, pn) == decided(a, k, pn));
+        }
     }
 }
 
@@ -554,6 +604,10 @@ proof fn lemma_agrees_detect(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, d: Seq<
             assert(w2[m] == d[m - w.len()] && w2[n] == d[n - w.len()]);
         }
     }
+    assert forall|m: int| 0 <= m < d.len() implies decided(b, space_kind((#[trigger] d[m]).space), d[m].r.pn) by {
+        assert(among(d, d.len() as int, space_kind(d[m].space), d[m].r.pn));
+    }
+    lemma_there_step(a, b, r, i);
     reveal(agrees);
 }
 
@@ -566,6 +620,7 @@ proof fn lemma_agrees_pump(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, f: Fate)
         agrees(a, r, i),
         live(r.at(i).v, f),
         f.space < 3,
+        detects(r.at(i), r.steps[i].act).len() == 0,
         waiting(r.at(i).v.backlog) == seq![f] + waiting(r.at(i + 1).v.backlog),
         live_kept(r.at(i), r.at(i + 1)),
         forall|k: PacketKind, pn: u64| #[trigger] decided(b, k, pn) == decided(a, k, pn),
@@ -586,6 +641,7 @@ proof fn lemma_agrees_pump(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, f: Fate)
         assert(w2[m] == w[m + 1] && w2[n] == w[n + 1]);
         lemma_waits_apart(a, r, i, m + 1, n + 1);
     }
+    lemma_there_step(a, b, r, i);
     reveal(agrees);
 }
 
@@ -616,6 +672,7 @@ proof fn lemma_agrees_idle(a: Seq<Act>, r: LdRun, i: int)
         assert(w2[m] == w[m + c] && w2[n] == w[n + c]);
         lemma_waits_apart(a, r, i, m + c, n + c);
     }
+    lemma_there_step(a, a, r, i);
     reveal(agrees);
 }
 

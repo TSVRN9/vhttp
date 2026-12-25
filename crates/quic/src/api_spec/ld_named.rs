@@ -185,6 +185,7 @@ pub proof fn lemma_ack_acts(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: 
         n.grew(o),
         forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Named || n.steps[i].act is LossTime || n.steps[i].act is Lost
             || by_ack(n.steps[i].act),
+        n.steps.len() > o.steps.len() && n.steps[o.steps.len() as int].act is Named,
 {
     reveal(ld_ack);
     reveal(ld_by);
@@ -192,6 +193,10 @@ pub proof fn lemma_ack_acts(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: 
     super::ld_heard::lemma_heard_one_grew(o, m, LdAct::Named { k, largest: a.largest });
     super::ld_run::lemma_grew_trans(o, m, n);
     let l = o.steps.len() as int;
+    assert(m.steps =~= o.steps.push(m.steps.last()));
+    assert(n.steps.len() > l) by {
+        reveal(LdRun::grew);
+    }
     assert(n.steps[l] == m.steps[l]) by {
         reveal(LdRun::grew);
         assert(n.steps.subrange(0, l + 1)[l] == n.steps[l]);

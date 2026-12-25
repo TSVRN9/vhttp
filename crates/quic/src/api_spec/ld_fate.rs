@@ -341,6 +341,94 @@ proof fn lemma_other_space(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
 }
 
+/// Packet `pn` of `k` was sent in flight in the first `i` steps.
+pub open spec fn sent_in(r: LdRun, i: int, k: PacketKind, pn: u64) -> bool {
+    exists|x: int| 0 <= x < sents(r.steps.take(i)).len() && (#[trigger] sents(r.steps.take(i))[x]).0 == k && sents(r.steps.take(i))[x].1.pn == pn
+}
+
+/// What was sent and is not in flight after step `i`, its keys still there, was not before it either, or the step detected it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_step(r: LdRun, i: int, k: PacketKind, pn: u64)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        sent_in(r, i + 1, k, pn),
+        r.at(i + 1).v.space_gen[sp(k)] == 0,
+        !holds(r.at(i + 1).fl[sp(k)], pn),
+    ensures
+        r.at(i).v.space_gen[sp(k)] == 0,
+        sent_in(r, i, k, pn),
+        !holds(r.at(i).fl[sp(k)], pn) || exists|m: int| 0 <= m < detects(r.at(i), r.steps[i].act).len() && (#[trigger] detects(r.at(i), r.steps[i].act)[m]).space
+            == sp(k) && detects(r.at(i), r.steps[i].act)[m].r.pn == pn,
+{
+    lemma_at(r, i);
+    lemma_shaped(r, i);
+    lemma_fit(r, i);
+    lemma_sents_take(r.steps, i);
+    let (a, act, b) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let (s, t) = (a.fl[sp(k)], b.fl[sp(k)]);
+    lemma_live_back(a, act, b, k);
+    assert(sent_in(r, i, k, pn)) by {
+        let (xs, ys) = (sents(r.steps.take(i)), sents(r.steps.take(i + 1)));
+        let x = choose|x: int| 0 <= x < ys.len() && (#[trigger] ys[x]).0 == k && ys[x].1.pn == pn;
+        if x < xs.len() {
+            assert(xs[x] == ys[x]);
+        } else {
+            assert(ys[x] == act_sent(act)[x - xs.len()]);
+            assert(t[t.len() - 1].pn == pn);
+        }
+    }
+    if holds(s, pn) {
+        let z = choose|z: int| 0 <= z < s.len() && (#[trigger] s[z]).pn == pn;
+        lemma_left_cut(a, act, b, k, z);
+    }
+}
+
+proof fn lemma_live_back(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        rec_inv(a.v),
+        b.v.space_gen[sp(k)] == 0,
+    ensures
+        a.v.space_gen[sp(k)] == 0,
+        !(act matches LdAct::Discard { k: k2 } && sp(k2) == sp(k)),
+{
+}
+
+/// The packet `z` in flight stays, or the step detects it.
+#[verifier::spinoff_prover]
+proof fn lemma_left_cut(a: LdState, act: LdAct, b: LdState, k: PacketKind, z: int)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        rec_inv(a.v),
+        b.v.space_gen[sp(k)] == 0,
+        0 <= z < a.fl[sp(k)].len(),
+        !holds(b.fl[sp(k)], a.fl[sp(k)][z].pn),
+    ensures
+        exists|m: int| 0 <= m < detects(a, act).len() && (#[trigger] detects(a, act)[m]).space == sp(k) && detects(a, act)[m].r.pn == a.fl[sp(k)][z].pn,
+{
+    lemma_live_back(a, act, b, k);
+    let (s, t) = (a.fl[sp(k)], b.fl[sp(k)]);
+    lemma_picks(a, act, b);
+    if let Some((k2, x, y)) = picks(act) {
+        if sp(k2) == sp(k) {
+            if z < x {
+                assert(t[z].pn == s[z].pn);
+            } else if z >= y {
+                assert(t[z - (y - x)].pn == s[z].pn);
+            } else {
+                let lost = choose|lost: bool| detects(a, act) == #[trigger] fates(lost, sp(k2) as nat, a.v.space_gen[sp(k2)], s.subrange(x, y));
+                assert(detects(a, act)[z - x].r == s[z]);
+            }
+        } else {
+            assert(t[z].pn == s[z].pn);
+        }
+    } else {
+        assert(t[z].pn == s[z].pn);
+    }
+}
+
 /// The steps sent `x`th the packet that is in flight at step `m`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_flying_sent(r: LdRun, m: int, k: PacketKind, pn: u64) -> (x: int)
