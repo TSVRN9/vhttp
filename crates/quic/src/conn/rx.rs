@@ -2319,6 +2319,37 @@ impl Connection {
         Connection::lemma_one(o, o, path, len, first, cx.packets[i], false);
     }
 
+    /// The end of `on_gated_one_b` for a packet refused with `x` in `m`, then closed in `c` (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_gated_err(o: Connection, b: Connection, m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: PlainPacket, x: u64)
+        requires
+            o.gate_spec(path, len, &p),
+            p@.dcid == first,
+            Connection::admits(o, p@),
+            b.rxq() == o.rxq(),
+            b.out_log() == o.out_log(),
+            b.frames_same(o),
+            Connection::packet_judged(b, m, p@, Err(x)),
+            packet_refused(b.out_log(), p@, x),
+            m.close_carried(Err(x)),
+            m.records_only(o, true, p.kind, p.pn),
+            // `close_internal`'s.
+            c == (Connection { now: c.now, lc: c.lc, streams: c.streams, dead: c.dead, ..m }),
+            m.phase_spec() is Open ==> c.phase_spec() is Closing && c.close_spec() == Some((false, x, Seq::<u8>::empty())),
+            !(m.phase_spec() is Open) ==> c.phase_spec() == m.phase_spec() && c.close_spec() == m.close_spec(),
+            Connection::marks_one(o, c, path, len, first, p@),
+        ensures
+            c.took_one(o, path, len, first, p@),
+            Connection::one_judged(o, c, path, len, first, p@, None),
+            c.phase_spec() is Closing ==> (c.close_spec() matches Some((false, y, _)) && packet_refused(o.out_log(), p@, y)),
+    {
+        assert forall|j: PacketKind| #[trigger] c.recv(j) == m.recv(j) by {}
+        assert(c.records_only(o, true, p.kind, p.pn));
+        Connection::lemma_in_pre(o, b, c, p@, true);
+        Connection::lemma_one(o, c, path, len, first, p@, true);
+        Connection::lemma_one_taken(o, b, m, c, path, len, first, p, Err(x), None);
+    }
+
     /// `on_gated_one_b`'s two steps in one: the path's admission (`o` to `b`), then the packet (`b` to `c`) (split for the rlimit).
     #[verifier::spinoff_prover]
     proof fn lemma_gated_chain(o: Connection, b: Connection, c: Connection, path: PathId, g: nat, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx, i: int, rand: Seq<u8>, k: PacketKind, pn: u64)
@@ -2391,12 +2422,17 @@ impl Connection {
             c.phase_spec() is Open ==> Connection::packet_took(b, c, path, p@, true)
                 && Connection::recv_moved(b, c, p.kind, p.pn, crate::payload::frames_elicit(p@.frames))
                 && Connection::recv_others(b, c, p.kind),
-            Connection::packet_in(o, c, p@, true),
+            Connection::admits(o, p@),
+            b.frames_same(o),
+            c.close_carried(r),
+            c.phase_spec() is Open ==> c.got(b, p.kind, p@.frames),
+            c.records_only(o, true, p.kind, p.pn),
             Connection::marks_one(o, c, path, len, first, p@),
         ensures
             c.took_one(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, if c.phase_spec() is Open { Some(true) } else { None }),
     {
+        Connection::lemma_in_pre(o, b, c, p@, true);
         if c.phase_spec() is Open {
             Connection::lemma_admit_took(o, b, c, path, p@, true);
             Connection::lemma_gate_moved(o, b, c, path, len, p);
@@ -2587,17 +2623,12 @@ impl Connection {
             let ghost b3 = *self;
             self.close_internal(c);
             proof {
-                assert forall|j: PacketKind| #[trigger] self.recv(j) == b3.recv(j) by {}
-                assert(self.records_only(*old(self), true, p0.kind, p0.pn));
                 Connection::lemma_gated_shut(*old(self), b3, *self, path, g, e_add + e1, cx, i, rand@);
-                Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
-                Connection::lemma_one(*old(self), *self, path, datagram_len, first, cx.packets[i], true);
-                Connection::lemma_one_taken(*old(self), b2, b3, *self, path, datagram_len, first, p0, r, None);
+                Connection::lemma_gated_err(*old(self), b2, b3, *self, path, datagram_len, first, p0, c);
             }
             return None;
         }
         proof {
-            Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
             Connection::lemma_gated_ran(*old(self), b2, *self, path, datagram_len, first, p0, r);
         }
         // CONNECTION_CLOSE, or a closed connection.
