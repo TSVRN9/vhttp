@@ -2,7 +2,7 @@
 //!
 //! Nothing here is trusted and nothing is claimed but that the terms are in the arena: the checks decide whether the proposal is right. A cut's term is laid beside the
 //! node's: a variable takes the node's term, a sum with a constant the node's term less that constant, and two terms of one operator are taken apart.
-use crate::ef_act::Site;
+use crate::ef_act::{Rd, Site};
 use crate::ef_call::{Ent, Place};
 use crate::ef_cut::Stop;
 use crate::ef_seg::OUT;
@@ -273,8 +273,97 @@ fn mach(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, t: &mut Mt)
     }
 }
 
+/// Every variable that the cut's term `i` is made of is found.
+fn found(cs: &Arena, i: usize, t: &Mt, fuel: u8) -> (r: bool)
+    requires t.got@.len() == t.ids@.len(),
+    decreases fuel,
+{
+    if fuel == 0 || i >= cs.ns.len() { return false; }
+    match cs.ns[i] {
+        Node::Var(v) => v < t.base || (v - t.base < t.ids.len() && t.got[v - t.base] > 0),
+        Node::Const(_) => true,
+        Node::Bin(_, p, q) => found(cs, p, t, fuel - 1) && found(cs, q, t, fuel - 1),
+        Node::Low(_, p) => found(cs, p, t, fuel - 1),
+        _ => false,
+    }
+}
+
+/// What the facts say is the value of the load `l`, else the load itself.
+fn known_as(a: &Arena, fs: &Vec<Fact>, l: usize) -> (r: usize)
+    requires a.wf(), l < a.ns@.len(),
+    ensures r < a.ns@.len(),
+{
+    let mut k: usize = 0;
+    while k < fs.len()
+        decreases fs.len() - k,
+    {
+        let f = fs[k];
+        k += 1;
+        if f.v != 0 || f.t >= a.ns.len() { continue; }
+        let d = match a.ns[f.t] { Node::Bin(Op::Mul, v, d) => if v < a.ns.len() && d < a.ns.len() && matches!(a.ns[v], Node::Live(_, _)) { d } else { f.t }, _ => f.t };
+        if let Node::Bin(Op::Xor, p, x) = a.ns[d] { if p == l && x < a.ns.len() { return x; } }
+    }
+    l
+}
+
+/// What is in memory at the places of which the cut says what is there: the last write to one, else what the node found there.
+fn mems(cs: &Arena, es: &Vec<Rd>, a: &mut Arena, fs: &Vec<Fact>, m: &MS, t: &mut Mt)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let mut i: usize = 0;
+    while i < es.len()
+        invariant went_on(a0, *a, *t),
+        decreases es.len() - i,
+    {
+        let e = &es[i];
+        i += 1;
+        let o = match e.w { Some(o) => o, None => continue };
+        if found(cs, o.t, t, 16) || !found(cs, e.t, t, 16) { continue; }
+        let ghost a1 = *a;
+        let mut ids: Vec<usize> = Vec::new();
+        while ids.len() < t.base
+            invariant a.wf(), ext(a1, *a), ids_in(a.ns@, ids@),
+            decreases t.base - ids.len(),
+        {
+            let ghost a2 = *a;
+            let v = intern(a, Node::Var(ids.len()));
+            proof { lemma_ext_trans(a1, a2, *a); }
+            ids.push(v);
+        }
+        let mut k: usize = 0;
+        while k < t.ids.len()
+            invariant a.wf(), ext(a1, *a), ids_in(a.ns@, ids@), mt_ok(a1.ns@, *t),
+            decreases t.ids.len() - k,
+        {
+            ids.push(t.ids[k]);
+            k += 1;
+        }
+        let ghost a2 = *a;
+        let p = match crate::ef_join::build(cs, e.t, &ids, a, 40) { Some(p) => p, None => { proof { lemma_ext_trans(a1, a2, *a); lemma_ext_trans(a0, a1, *a); lemma_mt_ext(a1, *a, *t); } continue; } };
+        let ghost a3 = *a;
+        proof { lemma_ext_trans(a1, a2, a3); }
+        let mut x: Option<usize> = None;
+        let mut j = m.log.len();
+        while j > 0 && x.is_none()
+            invariant j <= m.log@.len(), a.wf(), x matches Some(v) ==> v < a.ns@.len(),
+            decreases j,
+        {
+            j -= 1;
+            if m.log[j].at == p && m.log[j].n == o.n && m.log[j].t < a.ns.len() { x = Some(m.log[j].t); }
+        }
+        let y = match x { Some(y) => y, None => { if !(o.n == 1 || o.n == 2 || o.n == 4 || o.n == 8) { proof { lemma_ext_trans(a0, a1, *a); lemma_mt_ext(a1, *a, *t); } continue; } let l = intern(a, Node::Load(o.n, p)); known_as(a, fs, l) } };
+        let ghost a4 = *a;
+        proof { lemma_ext_refl(a3); lemma_ext_trans(a1, a3, a4); lemma_mt_ext(a1, a4, *t); }
+        term(cs, o.t, a, y, t, 16);
+        proof { lemma_ext_trans(a1, a4, *a); lemma_ext_trans(a0, a1, *a); }
+    }
+}
+
 /// The variables and private objects of the cut `c` at the node. The variables below `V_CUT` are the entry's, which the check knows.
-pub fn at_cut(c: &Stop, a: &mut Arena, m: &MS, st: &SSt) -> (r: (Vec<usize>, Vec<usize>))
+pub fn at_cut(c: &Stop, a: &mut Arena, fs: &Vec<Fact>, m: &MS, st: &SSt) -> (r: (Vec<usize>, Vec<usize>))
     requires old(a).wf(),
     ensures final(a).wf(), ext(*old(a), *final(a)), ids_in(final(a).ns@, r.0@),
 {
@@ -286,7 +375,10 @@ pub fn at_cut(c: &Stop, a: &mut Arena, m: &MS, st: &SSt) -> (r: (Vec<usize>, Vec
     mach(&c.a, &c.m, a, m, true, &mut t);
     let ghost a3 = *a;
     objs(&c.a, &c.st.obs, a, &st.obs, &mut t, 4);
-    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a0, a3, *a); }
+    let ghost a4 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a0, a3, a4); }
+    mems(&c.a, &c.cans, a, fs, m, &mut t);
+    proof { lemma_ext_trans(a0, a4, *a); }
     (t.ids, t.ps)
 }
 
@@ -323,7 +415,7 @@ pub fn called_from(a: &Arena, m: &MS) -> (r: Option<(u64, u64)>) {
 }
 
 /// The proposal for the call at the site `s`, number `k`, of the callee whose entry is the cut `c`; `d` as `called_from` gives it, `lent`: the callee writes its result to an area.
-pub fn at_call(s: &Site, k: usize, c: &Stop, d: u64, lent: bool, a: &mut Arena, m: &MS, st: &SSt) -> (r: Option<Ent>)
+pub fn at_call(s: &Site, k: usize, c: &Stop, d: u64, lent: bool, a: &mut Arena, fs: &Vec<Fact>, m: &MS, st: &SSt) -> (r: Option<Ent>)
     requires old(a).wf(),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(x) ==> x.t == k && ids_in(final(a).ns@, x.ids@) && ids_in(final(a).ns@, x.ids2@),
 {
@@ -346,8 +438,10 @@ pub fn at_call(s: &Site, k: usize, c: &Stop, d: u64, lent: bool, a: &mut Arena, 
     if n < st.frs.len() { if let (Some(d), Some(e)) = (&s.dest, &st.frs[n].dest) { place(&s.a, d, a, e, &mut t); } else { proof { lemma_ext_refl(*a); } } } else { proof { lemma_ext_refl(*a); } }
     let ghost a5 = *a;
     objs(&s.a, &s.st.obs, a, &st.obs, &mut t, 4);
+    let ghost b6 = *a;
+    mems(&s.a, &s.cans, a, fs, m, &mut t);
     let ghost a6 = *a;
-    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a0, a3, a4); lemma_ext_trans(a0, a4, a5); lemma_ext_trans(a0, a5, a6); }
+    proof { lemma_ext_trans(a0, a1, a2); lemma_ext_trans(a0, a2, a3); lemma_ext_trans(a0, a3, a4); lemma_ext_trans(a0, a4, a5); lemma_ext_trans(a0, a5, b6); lemma_ext_trans(a0, b6, a6); }
     // the callee
     let mut u = none_yet(a, V_CUT, c.nv, c.st.obs.len());
     let ghost a7 = *a;

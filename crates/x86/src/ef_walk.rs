@@ -172,7 +172,7 @@ fn arrive_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>,
         let c = &z.t.cuts[i];
         if c.f == f && c.m.pc == m.pc {
             let ghost a1 = *a;
-            let (ids, ps) = at_cut(c, a, m, st);
+            let (ids, ps) = at_cut(c, a, facts, m, st);
             let ghost a2 = *a;
             proof {
                 lemma_ext_trans(a0, a1, a2);
@@ -235,7 +235,7 @@ fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
         let c = &z.t.cuts[i];
         if c.f == s.to && c.m.pc == m.pc {
             let ghost a1 = *a;
-            let e = at_call(s, k, c, d, lent, a, m, st);
+            let e = at_call(s, k, c, d, lent, a, facts, m, st);
             let ghost a2 = *a;
             proof {
                 lemma_ext_trans(a0, a1, a2);
@@ -285,7 +285,7 @@ fn leaf_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, 
         let y = &z.t.leafs[i];
         if y.c0.f == f && y.y.c1.m.pc == pc && one_leaf(&l, &y.r) {
             let mut b = arena_clone(a);
-            let (ids, ps) = at_cut(&y.c0, &mut b, m, &s2);
+            let (ids, ps) = at_cut(&y.c0, &mut b, facts, m, &s2);
             proof {
                 lemma_ext_trans(a0, a1, b);
                 lemma_node_ext(*z, f, bs@, a1, b, facts@, *m, *st);

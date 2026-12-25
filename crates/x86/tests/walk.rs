@@ -214,6 +214,7 @@ fn all_functions() {
     let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
     // an entry that says nothing of an argument is an attempt: if the function is lost from it, the calls that asked for it are at fault, and it is not tried again
     let (mut firm, mut seen) = (vec![false; n], vec![Vec::<(usize, args::Fits)>::new(); n]);
+    let (lives, dim) = (walks::live::Lives::new(z.m), std::env::var("FULL").is_err());
     loop {
         round += 1;
         let t = match table(z, r, &img, us, sites, cuts, leafs, re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
@@ -247,7 +248,8 @@ fn all_functions() {
         let mut refit = std::collections::BTreeSet::new();
         // each call that the walk met by itself
         let bads = bads.into_iter().flat_map(|(i, mut lg, took)| {
-            let hs: Vec<_> = lg.hits.drain(..).collect();
+            let mut hs: Vec<_> = lg.hits.drain(..).collect();
+            if dim { for h in hs.iter_mut().chain(&mut lg.pins) { lives.dim(&mut h.st); } }
             if hs.is_empty() { vec![(i, None, lg, took)] } else { hs.into_iter().map(|h| (i, Some(h), log(), took)).collect() }
         });
         let (mut t2, mut prev) = (std::time::Instant::now(), None);

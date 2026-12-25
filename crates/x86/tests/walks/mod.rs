@@ -2,6 +2,7 @@
 //! and `walk_all` check what it proposes, and a wrong row is refused.
 pub mod args;
 pub mod join;
+pub mod live;
 use ctmir::json::Json;
 use ctmir::mir::*;
 use ctmir::sem_eff_xt::{x_arr_len, x_elem, x_fld_tys, x_layout, x_prim, x_rigid, x_row, x_szal, x_tag_at, x_var_offs, Cx};
@@ -306,7 +307,9 @@ fn told(h: &x86::ef_walk::Hit, cans: &mut Vec<Rd>, at: usize, p: usize, o: x86::
 
 /// To the places of a site before something that writes nothing its caller knows of: what is in each word there that the site has a name for.
 fn olds(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
-    let ls: Vec<(usize, usize)> = t.to.iter().filter(|(x, _)| matches!(h.a.ns[**x], Node::Load(..))).map(|(x, y)| (*x, *y)).collect();
+    let loads = |t: &Tr| -> Vec<(usize, usize)> { t.to.iter().filter(|(x, _)| **x < h.a.ns.len() && matches!(h.a.ns[**x], Node::Load(..))).map(|(x, y)| (*x, *y)).collect() };
+    for (l, x) in loads(t) { if let Node::Load(_, at) = h.a.ns[l] { if !matches!(t.b.ns[x], Node::Const(_)) { t.reach(at, 3); } } }
+    let ls = loads(t);
     let mut a = Arena { ns: h.a.ns.clone() };
     for (l, x) in ls {
         let Node::Load(n, at) = h.a.ns[l] else { continue };
@@ -331,6 +334,18 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
             if !x86::ef_same::same_val(&mut a, &h.facts, p, q, x86::ef_same::NEST) { continue; }
             let (p, q) = (x86::tv_term::low(&mut t.b, 1, y), x86::tv_term::low(&mut t.b, 1, w));
             let f = x86::tv_term::bin(&mut t.b, Op::Eq, p, q, 8);
+            if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
+        }
+    }
+    // or that of a sum that has a name
+    let sums: Vec<(usize, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Low(1, s) if matches!(t.b.ns[s], Node::Bin(Op::Add, ..)))).map(|(x, y)| (*x, *y)).collect();
+    for &(x, y) in &wide {
+        if !matches!(h.a.ns[x], Node::Bin(..)) { continue; }
+        for &(u, w) in &sums {
+            let p = x86::tv_term::low(&mut a, 1, x);
+            if !x86::ef_same::same_val(&mut a, &h.facts, p, u, 1) { continue; }
+            let p = x86::tv_term::low(&mut t.b, 1, y);
+            let f = x86::tv_term::bin(&mut t.b, Op::Eq, p, w, 8);
             if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
         }
     }
@@ -471,7 +486,7 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 
 /// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable. `part`: what the facts make of a term, for the terms to be
 /// named (0 bytes) and the low bytes of those; terms of one value get one variable.
-struct Tr<'a> { a: &'a Arena, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
+struct Tr<'a> { a: &'a Arena, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
 
 /// The low `n` bytes of `x`, if the facts fix them: of a choice by a condition, that both cases are the one constant, too.
 pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
@@ -540,7 +555,7 @@ impl Tr<'_> {
                 if l == y || x86::tv_mx::simp(&mut a2, fs, l, 16) == cy || choice(a, t) && x86::ef_same::same_val(&mut a2, fs, l, y, 2) { plus.insert(w, (k, t, c)); break; }
             }
         }
-        Tr { a, a2, fs, part, plus, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
+        Tr { a, a2, fs, part, plus, mem: None, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
     }
     /// From the terms that are there already.
     fn old(&mut self, t: usize) -> Option<usize> {
@@ -562,6 +577,68 @@ impl Tr<'_> {
         let c = x86::tv_mx::simp(&mut self.a2, self.fs, t, 16);
         if matches!(self.a2.ns[c], Node::Const(_)) { return None; }
         self.part.get(&c).copied().filter(|x| x.1 != t)
+    }
+    /// `t` as the low bytes of what is still at a place that the cut has a name for, and a constant.
+    fn unread(&mut self, t: usize) -> Option<(u8, usize, u64)> {
+        let log = self.mem?;
+        let Node::Low(k, s) = self.a.ns[t] else { return None };
+        let Node::Bin(Op::Add, y, c) = self.a.ns[s] else { return None };
+        let Node::Const(c) = self.a.ns[c] else { return None };
+        let l = match self.a.ns[y] { Node::Low(j, l) if j >= k => l, _ => y };
+        self.kept(l, log).or_else(|| if y == l { None } else { self.kept(y, log) }).map(|x| (k, x.0, c))
+    }
+    /// `x` if it is at a place that the cut has a name for, and the width: it is read there, or the facts tell so.
+    fn kept(&mut self, x: usize, log: &Vec<Wr>) -> Option<(usize, u8)> {
+        if let Node::Load(n, at) = self.a.ns[x] { if self.near(at).is_some() && self.is_at(at, n, x, log) { return Some((x, n)); } }
+        for f in 0..self.fs.len() {
+            let f = self.fs[f];
+            if f.v != 0 { continue; }
+            let d = match self.a.ns[f.t] { Node::Bin(Op::Mul, v, d) if matches!(self.a.ns[v], Node::Live(..)) => d, _ => f.t };
+            let Node::Bin(Op::Xor, m, y) = self.a.ns[d] else { continue };
+            let Node::Load(n, at) = self.a.ns[m] else { continue };
+            if x == y && self.near(at).is_some() && self.is_at(at, n, m, log) { return Some((x, n)); }
+        }
+        None
+    }
+    /// The bytes that a comparison is of and that are only in memory get a name.
+    fn bytes(&mut self, t: usize, seen: &mut std::collections::BTreeSet<usize>) {
+        let Some(log) = self.mem else { return };
+        if !seen.insert(t) { return; }
+        match self.a.ns[t] {
+            Node::Bin(_, x, y) => { self.bytes(x, seen); self.bytes(y, seen); }
+            Node::Low(_, x) => if self.near(t).is_none() { self.bytes(x, seen) },
+            Node::Var(_) | Node::Load(1, _) => {
+                if self.near(t).is_some() { return; }
+                let Some((x, 1)) = self.kept(t, log) else { return };
+                let r = intern(&mut self.b, Node::Var(V_CUT + self.nv));
+                self.nv += 1;
+                self.to.insert(x, r);
+            }
+            _ => {}
+        }
+    }
+    /// `l` is what the node has at `at`, as the last cut left it.
+    fn is_at(&self, at: usize, n: u8, l: usize, log: &Vec<Wr>) -> bool {
+        x86::ef_cans::has_can(self.a, self.fs, at, n as u64) && x86::ef_logs::read(&mut Arena { ns: self.a.ns.clone() }, self.fs, log, at, n) == Some(l)
+    }
+    /// A name for the pointer `t`: one that there is, or a new one if it is itself at a place that has a name.
+    fn reach(&mut self, t: usize, d: usize) -> Option<usize> {
+        if let Some(x) = self.near(t) { return Some(x); }
+        if d == 0 { return None; }
+        match self.a.ns[t] {
+            Node::Bin(Op::Add, x, c) if matches!(self.a.ns[c], Node::Const(_)) => { self.reach(x, d)?; self.near(t) }
+            Node::Load(8, at) => {
+                self.reach(at, d - 1)?;
+                let log = self.mem?;
+                if !self.is_at(at, 8, t, log) { return None; }
+                let x = intern(&mut self.b, Node::Var(V_CUT + self.nv));
+                self.nv += 1;
+                self.to.insert(t, x);
+                self.wide.insert(at, (8, t));
+                Some(x)
+            }
+            _ => None,
+        }
     }
     /// A fact's term, with what is known to be in memory in place of what reads it.
     fn told(&mut self, t: usize) -> Option<usize> {
@@ -594,6 +671,17 @@ impl Tr<'_> {
             let c = konst(&mut self.b, c);
             let r = intern(&mut self.b, Node::Bin(Op::Add, x, c));
             let r = intern(&mut self.b, Node::Low(k, r));
+            self.to.insert(t, r);
+            return r;
+        }
+        // or of what the cut says is in memory, which the machine is yet to read
+        if let Some((k, l, c)) = self.unread(t) {
+            let x = intern(&mut self.b, Node::Var(V_CUT + self.nv));
+            self.nv += 1;
+            self.to.insert(l, x);
+            let c = konst(&mut self.b, c);
+            let r = intern(&mut self.b, Node::Bin(Op::Add, x, c));
+            let r = x86::tv_term::low(&mut self.b, k, r);
             self.to.insert(t, r);
             return r;
         }
@@ -669,6 +757,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     ts.sort();
     ts.dedup();
     let mut t = Tr::new(&h.a, &h.facts, &ts);
+    t.mem = Some(&h.m.log);
     let rsp = var(&mut t.b, V_RSP);
     let off = konst(&mut t.b, 8u64.wrapping_sub(d));
     let sp = intern(&mut t.b, Node::Bin(Op::Add, rsp, off));
@@ -688,6 +777,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     } }).collect() }).collect();
     let dest = dest.as_ref().map(|d| pl(&mut t, d));
     let area = if u2.area.is_some() { t.term(m.g[7]) } else { zero };
+    if t.mem.is_some() { let mut seen = Default::default(); for f in &h.facts { if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { t.bytes(f.t, &mut seen); } } }
     let mut facts: Vec<Fact> = vec![];
     for f in &h.facts {
         // what is in memory itself is said otherwise
@@ -742,6 +832,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     ts.sort();
     ts.dedup();
     let mut t = Tr::new(&h.a, &h.facts, &ts);
+    if old { t.mem = Some(&h.m.log); }
     let rsp = var(&mut t.b, V_RSP);
     let o0 = konst(&mut t.b, 0u64.wrapping_sub(k));
     let s0 = if k == 0 { rsp } else { intern(&mut t.b, Node::Bin(Op::Add, rsp, o0)) };
@@ -765,6 +856,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
         let o = konst(&mut t.b, s.off);
         Wr { at: if s.off == 0 { rdi } else { intern(&mut t.b, Node::Bin(Op::Add, rdi, o)) }, n: s.n, t: t.term(s.t) }
     }).collect();
+    if t.mem.is_some() { let mut seen = Default::default(); for f in &h.facts { if matches!(h.a.ns[f.t], Node::Bin(Op::Lt | Op::Eq | Op::Slt, ..)) { t.bytes(f.t, &mut seen); } } }
     let mut facts: Vec<Fact> = vec![];
     for f in &h.facts {
         // what is in memory itself is said otherwise
