@@ -230,6 +230,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     the day the implementation can, one line changes. Until then the clause says nothing of the shipped type: say so in an open row. (`ConnApi::capped`, `H3ServerApi::capped`.)
 89. **A machine that grows by what it is fed: `asked + old(self).bytes() <= old(asked) + final(self).bytes()`.** `bytes()` counts what the state has asked for so far. It chains through calls with no term for the
     input, and the bound on `bytes()` closes it once, at the API (`h3::qpack::section_dec`, `h3::req_stream`).
+90. **Reports stand in the block of the step** (`Budget::ask`). A struct literal's braces are a block: move the fields that allocate into `let`s before it (`accept_body`). One `ask` a step, or scripts/ask-sites.sh names it.
+91. **Find what costs before hiding.** `on_gated_one_b` was at 100% and up; seven sets of `hide` made it fail or run to 150% and more. Cutting the body at one point after another (`assume(false)` in a scratch copy, 8 s each, never committed) showed that the branch that closes was 60% of it; three lemma calls of that branch went into one lemma (`lemma_one_shut`): 105% to 73% (dev, seed 0; other seeds not measured).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

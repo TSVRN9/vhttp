@@ -61,7 +61,7 @@ impl ConnApi for Connection {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Option<Self>) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
-        proof { if sized() { lemma_conn_asks(); } }
+        proof { Connection::lemma_accept_ask(); }
         let r = Connection::accept_b(first, datagram_len, path, now, rand, local_tp, Tracked(b));
         proof { lemma_step_accept(first, datagram_len, path, now, rand, local_tp, r); }
         r

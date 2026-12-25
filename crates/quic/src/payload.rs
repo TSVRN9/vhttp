@@ -390,6 +390,18 @@ pub open spec fn allowed_payload_err(b: Seq<u8>, k: PacketKind, e: u64) -> bool 
     rfc_payload(b, k) == Err::<Seq<SpecFrame>, u64>(e)
 }
 
+/// Rule 5: the frames from offset `p` on are refused only with the code `rfc_frames` gives them (RFC 9000 §12.4).
+pub open spec fn allowed_frames_err(b: Seq<u8>, p: int, k: PacketKind, e: u64) -> bool {
+    rfc_frames(b, p, k) == Err::<Seq<SpecFrame>, u64>(e)
+}
+
+/// `allowed_frames_err` is not vacuous: where the payload ends, nothing is refused.
+pub proof fn lemma_allowed_frames_err_rejects(b: Seq<u8>, k: PacketKind, e: u64)
+    ensures
+        !allowed_frames_err(b, b.len() as int, k, e),
+{
+}
+
 /// `allowed_payload_err` is not vacuous: no payload is refused with another code.
 pub proof fn lemma_allowed_payload_err_rejects(b: Seq<u8>, k: PacketKind, e: u64)
     requires
@@ -685,6 +697,7 @@ fn next_frame(b: &[u8], p: usize, k: PacketKind, Tracked(bud): Tracked<&mut Budg
                 (b.len() - p) as nat,
             ),
         },
+        r.0 matches Err(e) ==> allowed_frames_err(b@, p as int, k, e),
 {
     hide(rfc_varint_decode);
     hide(rfc_frame_body);

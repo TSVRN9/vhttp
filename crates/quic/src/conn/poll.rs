@@ -282,7 +282,8 @@ fn vec_into_cap<T: byteq::capvec::SlotType>(v: &mut Vec<T>, out: &mut CapVec<T>,
         decreases v@.len(),
     {
         let ghost vb = v@;
-        let x = Vec::pop(v).unwrap();
+        proof { Budget::ask(bud, 0); }
+        let x = v.pop().unwrap();
         tick(Tracked(bud), 1);
         proof {
             assert(x == v0[vb.len() - 1]);
