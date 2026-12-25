@@ -899,6 +899,51 @@ proof fn lemma_part_clock(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
     assert(h[i] is Stop && h[v.hist.len() as int] is Clock);
 }
 
+/// `part_work`'s clock and draw (split off for the rlimit). No unit of this step draws, so both pools are wiped here.
+#[verifier::spinoff_prover]
+fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run: Ghost<Seq<SpecServer>>, units: Ghost<Seq<Unit>>)
+    -> (r: (u64, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
+    requires
+        old(u).wf(),
+        last_now == old(u).view().last_now,
+        explained(old(u).view(), run@, units@),
+        old(u).view().stop,
+    ensures
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
+        final(u).wf(),
+        explained(final(u).view(), r.1@, r.2@),
+        ran(run@, units@, r.1@, r.2@, None),
+        clocked_first(units@, r.2@),
+        r.3@ matches Ev::Clock { read, now, slept: w } && w is None && now == r.0 && now == if read > last_now {
+            read
+        } else {
+            last_now
+        },
+        r.4@ is Rand,
+        clock_read(final(u).view().hist),
+        stop_clocked(final(u).view().hist),
+        told_kept(old(u).view(), final(u).view()),
+        final(u).view() == (SpecServer {
+            hist: old(u).view().hist.push(r.3@).push(r.4@),
+            last_now: r.0,
+            ..old(u).view()
+        }),
+{
+    let ghost v0 = u.view();
+    let (now, mut pool, mut more, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(u, last_now, io, Ghost(None), run, units);
+    proof {
+        lemma_draw_seen(u.view().hist, run2, units2, 0, pool@, more@);
+        lemma_part_clock(v0, run@, units@, e1, e2);
+    }
+    pool.wipe();
+    more.wipe();
+    assert(pool@ == zeroed(RAND_POOL as nat) && more@ == zeroed(RAND_POOL as nat));
+    (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2))
+}
+
 /// `Server::part` on a slot that holds a connection: the clock and the draw recorded, its unit, and the slot's transmit. `r.0`:
 /// its clock; `r.1` to `r.6`: the run after each; `r.7`: the backlog ring before the transmit; `r.8`: what it spent.
 #[verifier::spinoff_prover]
@@ -966,16 +1011,8 @@ fn part_work<'a, U: Units<'a>, I: Io>(
         u.lemma_wf();
     }
     let Tracked(mut b) = mint(Ghost(X_TURN()));
-    let (now, mut pool, mut more, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(u, last_now, io, Ghost(None), run, units);
+    let (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = part_seen(u, last_now, io, run, units);
     let ghost v2 = u.view();
-    proof {
-        u.lemma_wf();
-        lemma_draw_seen(v2.hist, run2, units2, 0, pool@, more@);
-        lemma_part_clock(v0, run@, units@, e1, e2);
-    }
-    pool.wipe();
-    more.wipe();
-    assert(pool@ == zeroed(RAND_POOL as nat) && more@ == zeroed(RAND_POOL as nat));
     let (t, Ghost(r3), Ghost(u3)) = part_unit(u, c, end, now, Ghost(run2), Ghost(units2), Tracked(&mut b));
     let ghost v3 = u.view();
     let ghost b3 = b.n();
