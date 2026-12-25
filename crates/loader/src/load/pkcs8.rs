@@ -651,6 +651,27 @@ fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): 
     (Some((vs, ds)), Ghost(w))
 }
 
+/// What `spec_rsa` makes of the eight INTEGERs it reads. Opaque: `lay_rsa`'s loop only carries it.
+#[verifier::opaque]
+spec fn rsa_of(b: Seq<u8>, o: Option<(Seq<(int, int)>, int)>, ee: int) -> Option<SpecKeyDer> {
+    match o {
+        Some((r, end)) => if end == ee {
+            Some(
+                SpecKeyDer::Rsa {
+                    n: b.subrange(r[0].0, r[0].1),
+                    e: b.subrange(r[1].0, r[1].1),
+                    d: b.subrange(r[2].0, r[2].1),
+                    p: b.subrange(r[3].0, r[3].1),
+                    q: b.subrange(r[4].0, r[4].1),
+                },
+            )
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 /// RFC 8017 A.1.2 RSAPrivateKey in the OCTET STRING content `[ks, ke)`, from the shape: the ranges of n, e, d, p, q.
 fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
     Option<[(usize, usize); 5]>,
@@ -726,6 +747,9 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
     let mut k: usize = 0;
     proof {
         assert(Seq::new(0, |j: int| (0int, 0int)) =~= Seq::<(int, int)>::empty());
+        assert(spec_rsa(b, ks as int, ke as int) == rsa_of(b, spec_ints(b, ve as int, 8, Seq::empty()), ee as int)) by {
+            reveal(rsa_of);
+        }
     }
     let ghost acc0 = Seq::<(int, int)>::empty();
     let ghost mut work: nat = 0;
@@ -743,22 +767,7 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
             ke <= sk[0],
             top_end(s3, b.len()) == ee as nat,
             pos < ee ==> at_tag(tstate(b, pos as nat), s3),
-            spec_rsa(b, ks as int, ke as int) == match spec_ints(b, pos as int, 8 - k as int, acc) {
-                Some((r, end)) => if end == ee {
-                    Some(
-                        SpecKeyDer::Rsa {
-                            n: b.subrange(r[0].0, r[0].1),
-                            e: b.subrange(r[1].0, r[1].1),
-                            d: b.subrange(r[2].0, r[2].1),
-                            p: b.subrange(r[3].0, r[3].1),
-                            q: b.subrange(r[4].0, r[4].1),
-                        },
-                    )
-                } else {
-                    None
-                },
-                None => None,
-            },
+            spec_rsa(b, ks as int, ke as int) == rsa_of(b, spec_ints(b, pos as int, 8 - k as int, acc), ee as int),
             acc.len() == k,
             forall|j: int| 0 <= j < k && j < 5 ==> acc[j] == (#[trigger] ms[j].0 as int, ms[j].1 as int),
             forall|j: int| 0 <= j < k && j < 5 ==> (#[trigger] ms[j]).0 <= ms[j].1 <= ee,
@@ -770,11 +779,13 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
         if pos >= ee {
             proof {
                 lemma_ints_mono(b, pos as int, 8 - k as int, acc);
+                reveal(rsa_of);
             }
             return (None, Ghost(work));
         }
         let Some((m, e)) = lay_int(sh, pos, ee, Ghost(b), Ghost(s3)) else {
             proof {
+                reveal(rsa_of);
                 reveal_with_fuel(spec_ints, 2);
                 match spec_int(b, pos as int) {
                     None => {},
@@ -800,6 +811,7 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
     }
     proof {
         assert(spec_ints(b, pos as int, 0, acc) == Some((acc, pos as int)));
+        reveal(rsa_of);
     }
     if pos != ee {
         return (None, Ghost(work));

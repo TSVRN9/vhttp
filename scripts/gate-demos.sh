@@ -1452,6 +1452,9 @@ rs1; sed -i 's/"rlimit": 120001, "success": true/"rlimit": 12000000, "success": 
 expect_fail "rlimit-seeds: passes seed 0, FAIL row under seed 1" "seed 1: FAIL row h3::conn::small" rs
 rs1; sed -i 's/"rlimit": 7630000/"rlimit": 8000001/' "$tmp/rs-1.json"
 expect_fail "rlimit-seeds: over the cap under seed 1 only" "h3::conn::poll_max_data at 8000001 (seed 1) is above its cap" rs
+# docs/rca/2026-12-25-verdict-before-report.md: the refusal is the last line of a log that takes both streams
+rs_last() { local r=0; rs > "$tmp/rs-both" 2>&1 || r=$?; tail -n 1 "$tmp/rs-both"; return "$r"; }
+expect_fail "rlimit-seeds: the refusal comes after the report" "(seed 1) is above its cap" rs_last
 rs1; sed -i 's/h3::conn::small", "rlimit": 120001/core::option::Option::take", "rlimit": 8000001/' "$tmp/rs-1.json"
 expect_fail "rlimit-seeds: a blanket impl's fn named after its type, over the cap" "core::option::Option::take at 8000001 (seed 1) is above its cap" rs
 rs1; printf 'h3 h3::conn::edge 7999999\n' > "$tmp/rs-ceil.txt"

@@ -2298,6 +2298,7 @@ fn load_end(argv: &[Vec<u8>], Ghost(sf): Ghost<Seq<Seq<u8>>>, a: Args, listen: A
     hide(c_build_config);
     hide(cfg_cand);
     hide(c_load);
+    hide(c_pre);
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = wp;
     let ghost fc = sf[a.cert as int].len();

@@ -1131,6 +1131,13 @@ fn pem_scan(b: &[u8], sh: &[u8], rs: Vec<(usize, usize)>, blocks: &mut Vec<PemBl
     hide(b64_line);
     hide(end_line);
     hide(spec_begin);
+    hide(spec_pem);
+    hide(spec_pem_shape);
+    // the sums and the text, by their lemmas
+    hide(spec_b64);
+    hide(gather);
+    hide(tlen);
+    hide(pem_out_size);
     let ghost mut work: nat = w0;
     let len = b.len();
     let mut inside = false;
@@ -1140,6 +1147,14 @@ fn pem_scan(b: &[u8], sh: &[u8], rs: Vec<(usize, usize)>, blocks: &mut Vec<PemBl
     let mut i: usize = 0;
     proof {
         assert(blocks.deep_view() =~= Seq::<SpecPemBlock>::empty());
+        assert(spec_pem(b@) == spec_pem_from(b@, 0, Seq::empty(), None)) by {
+            reveal(spec_pem);
+        }
+        lemma_gather_empty(b@);
+        assert(pem_out_size(Seq::empty()) == 0) by {
+            reveal(pem_out_size);
+        }
+        assert(rs@ =~= Seq::<(usize, usize)>::empty());
         assert(text@ =~= zeroed(0));
     }
     while i < len
