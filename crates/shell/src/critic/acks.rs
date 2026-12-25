@@ -323,7 +323,7 @@ pub proof fn lemma_ack_no_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         3 * bytes_from(h, cfg, l, h.len(), current_path(h, cfg, l, a)) < bytes_to(h, a, current_path(h, cfg, l, a)) + ack_datagram(1),
         due_at(h, cfg, l, a, t),
     ensures
-        lost_at(h, cfg, l, a, t) || idle_at(h, cfg, l, a, true) == Some(t) || exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && may_go(
+        lost_at(h, cfg, l, a, t) || idle_at(h, cfg, l, a, true) == Some(t) || exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && may_answer(
             h,
             cfg,
             l,
@@ -358,7 +358,7 @@ pub proof fn lemma_ack_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 /// many left by the limit, a server that sleeps past the delay is refused, though a longer ACK would not go.
 pub proof fn lemma_ack_short_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
-        !ending(h, cfg, l, a) && !mute(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !mute(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
         bytes_to(h, a, current_path(h, cfg, l, a)) + 87 <= 3 * bytes_from(h, cfg, l, h.len(), current_path(h, cfg, l, a)),
         forall|s: Seq<u64>| #[trigger] run_starts(a, PacketKind::OneRtt, s) ==> s.len() <= 1,
         0 <= i < a.len(),

@@ -159,19 +159,57 @@ pub proof fn lemma_close_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     reveal(owing);
 }
 
+/// The two halves of `owing`, whatever they say.
+#[verifier::spinoff_prover]
+pub proof fn lemma_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        debt(h, cfg, l, a, until, d),
+        able(h, cfg, l, a, d),
+    ensures
+        owing(h, cfg, l, a, until, d),
+{
+    // no `hide` here: with `debt` and `able` hidden this ran out at 12M, without it takes 2%
+    reveal(owing);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_probe(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        !discarded(h, cfg, l, a, k),
+        owes_probe(a, k),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Probe(k, ptos(a, k))),
+{
+    hide(ending);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_probe_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, n: nat)
+    requires
+        may_answer(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
+    ensures
+        able(h, cfg, l, a, Duty::Probe(k, n)),
+{
+    hide(may_answer);
+    hide(too_small);
+}
+
 /// A probe.
 #[verifier::spinoff_prover]
 pub proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
-        may_answer(h, cfg, l, a),
+        may_answer(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
         !discarded(h, cfg, l, a, k),
         owes_probe(a, k),
     ensures
         owing(h, cfg, l, a, until, Duty::Probe(k, ptos(a, k))),
 {
-    hide(ending);
-    reveal(owing);
+    let d = Duty::Probe(k, ptos(a, k));
+    lemma_due_probe(h, cfg, l, a, until, k);
+    lemma_probe_goes(h, cfg, l, a, k, ptos(a, k));
+    lemma_owing(h, cfg, l, a, until, d);
 }
 
 /// What the frames below share: the connection is up, and a full datagram may go to its path.
@@ -205,7 +243,7 @@ pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
 
 /// Of `free`, what `debt` asks. The lemmas for each duty take this in place of `free`: one `reveal` more in them cost 10M.
 #[verifier::spinoff_prover]
-proof fn lemma_free_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_free_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         free(h, cfg, l, a),
     ensures
@@ -311,7 +349,7 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_free_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_free_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         free(h, cfg, l, a),
     ensures

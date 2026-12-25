@@ -27,6 +27,7 @@ pub mod frames;
 pub mod get;
 pub mod goaway;
 pub mod goodbye;
+pub mod held;
 pub mod hello;
 pub mod http;
 pub mod idlimit;

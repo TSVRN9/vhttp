@@ -336,6 +336,10 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-145 bytes in error on a request stream that the server had answered had to end the connection | `app_ends`: `request_ends`, by the bytes read while the request was needed (RFC 9114 §4.1, RFC 9000 §3.5) |
 | MM-146 a STOP_SENDING for our control stream could not be answered with its code while nothing of the stream was sent | `app_may`: `l.out.contains_key(3)` (RFC 9114 §6.2.1) |
 | MM-147 a datagram that only validated a path counted as a probe, so a packet could not be given up in place of the one still owed | `unprobed` in `lost_ok`, `can_probe` in `probes` and `sent_allowed` (RFC 9002 §6.2.4, §7) |
+| MM-101 a server that keeps new stream bytes back behind four short pieces, or behind 64 runs acknowledged out of order, was refused | `able` for `Duty::Stream`: `kept_back`, which needs a byte of the stream on its way |
+| MM-102 a server with a full record of packets in flight, or on a path too small for 1200 bytes, was refused for sending nothing | `may_go`: `tracked`, `too_small` (RFC 9000 §14.2); also `Duty::Probe` and `ack_room` |
+| MM-148 a challenge or its answer was owed by the window of the path the connection is on, not of the one it goes to | `may_reach`: `room_on` of that path (RFC 9002 §7) |
+| MM-149 a full window excused sleeping past a probe timeout on a path not validated | `due_at`: `may_answer` (RFC 9002 §6.2.2.1) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
@@ -350,8 +354,6 @@ docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
 - MM-93 (`mm-token-validates`): counting an address that returned our Retry's token as validated (RFC 9000 §8.1).
 
 Open:
-- MM-101 (`mm-stream-held`), MM-102 (`mm-held-records`), too strict: a server that holds new stream bytes back while four short pieces are unacknowledged, or that
-  sends nothing while its record table is full, is refused. Ours does both.
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is not proved (E7).
