@@ -696,6 +696,7 @@ fn count_1rtt_b(d: &OutDatagram, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
     requires
         old(bud).n() >= d@.packets.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         r as nat == count_1rtt(d@.packets),
         old(bud).n() - final(bud).n() == d@.packets.len(),
 {
@@ -706,6 +707,7 @@ fn count_1rtt_b(d: &OutDatagram, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
     let mut i: usize = 0;
     while i < d.packets.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             i <= d.packets.len() == ps.len(),
             ps == d@.packets,
             c <= i,
@@ -846,6 +848,7 @@ fn protect_kept_kp_c(
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
         old(bud).n() >= c_protect_byte() * out_datagram_len(d@) + (c_protect_pkt() - 2) * d@.packets.len(),
     ensures
+        final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal(d@.packets.len(), out_datagram_len(d@)),
         final(k).wf(),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
@@ -876,6 +879,7 @@ fn protect_kept_kp_c(
     let mut i: usize = 0;
     while i < d.packets.len()
         invariant
+            bud.asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal(i as nat, packets_len(ps.take(i as int))),
             i <= d.packets.len() == ps.len(),
             ps == d@.packets,
             kd == keys.deep_view(),
@@ -965,6 +969,7 @@ fn protect_some_kp(
         old(k).wf(),
         old(bud).n() >= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
     ensures
+        final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal(d@.packets.len(), out_datagram_len(d@)),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + rfc_protect_datagram_kp(d@, keys.deep_view(), Some(old(k).view())).0,
@@ -1004,6 +1009,7 @@ pub fn protect_datagram_kp_b(
         opt_kp_wf(*old(kp)),
         old(bud).n() >= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
     ensures
+        final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal(d@.packets.len(), out_datagram_len(d@)),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + rfc_protect_datagram_kp(d@, keys.deep_view(), opt_kp_view(*old(kp))).0,

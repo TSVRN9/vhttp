@@ -133,6 +133,7 @@ pub trait KeyPhaseApi: Sized {
             old(b).n() >= crate::protect_b::c_protect_pkt() + crate::protect_b::c_protect_byte()
                 * crate::datagram::plaintext_len(p@),
         ensures
+            final(b).asked() <= old(b).asked() + crate::api_spec::mem_ask::m_seal_pkt(crate::datagram::out_packet_len(p@)),
             final(self).wf(),
             final(out).wf(),
             final(out).cap() == old(out).cap(),
