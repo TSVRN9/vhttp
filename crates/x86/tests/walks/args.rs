@@ -15,9 +15,9 @@ pub enum In { Reg(usize, u8), Is(u64), Some, Any }
 struct Via { o: usize, i: usize, off: usize, n: u8, r: usize }
 
 /// For each argument, each of its chunks, what fits; best first. And the facts of the entry, by number, that a call does not know. `hi`: for each chunk that is a number the power of two that it is
-/// below at every call, 0 for none: LLVM carries the range of an argument into an internal function.
+/// below at every call, 0 for none, and the least that it is: LLVM carries the range of an argument into an internal function.
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Fits { of: Vec<Vec<Vec<In>>>, not: Vec<usize>, via: Vec<Via>, hi: Vec<Vec<u64>> }
+pub struct Fits { of: Vec<Vec<Vec<In>>>, not: Vec<usize>, via: Vec<Via>, hi: Vec<Vec<(u64, u64)>> }
 
 /// The registers of arguments.
 const PASS: [usize; 6] = [7, 6, 2, 1, 8, 9];
@@ -88,6 +88,17 @@ fn top(a: &mut Arena, fs: &Vec<Fact>, t: usize, n: usize) -> u64 {
     1 << k
 }
 
+/// What `t` is at least.
+fn least(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> u64 {
+    if let Some(c) = known(a, fs, t) { return c; }
+    let z = konst(a, 0);
+    let l = x86::tv_term::bin(a, Op::Eq, t, z, 8);
+    x86::tv_term::range(a, fs, t).0.max(x86::ef_same::is_val(a, fs, l, 0) as u64)
+}
+
+/// The ranges that hold for both.
+fn wider(x: &mut (u64, u64), y: &(u64, u64)) { *x = (if x.0 == 0 || y.0 == 0 { 0 } else { x.0.max(y.0) }, x.1.min(y.1)) }
+
 /// What fits at the call `h`, by the entry `c` that rustc's convention gives.
 pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
     let mut a = Arena { ns: h.a.ns.clone() };
@@ -130,7 +141,7 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, c: &Stop) -> Option<Fits> {
                 w.push(In::Any);
             }
             v.of[o].push(w);
-            v.hi[o].push(if let CK::Int(t) = y.cs[i].k { top(&mut a, fs, t, x.cs[i].n) } else { 0 });
+            v.hi[o].push(if let CK::Int(t) = y.cs[i].k { (top(&mut a, fs, t, x.cs[i].n), least(&mut a, fs, t)) } else { (0, 0) });
         }
     }
     for (i, f) in c.facts.iter().enumerate() { if !facts_join(&c.a, &vec![Fact { t: f.t, v: f.v }], &ids, Ghost::assume_new(), &mut a, fs) { v.not.push(i); } }
@@ -143,7 +154,7 @@ impl Fits {
         let Some(o) = o else { return self.apiece() };
         let mut r = self;
         for (x, y) in r.of.iter_mut().zip(&o.of) { for (x, y) in x.iter_mut().zip(y) { x.retain(|e| y.contains(e)); } }
-        for (x, y) in r.hi.iter_mut().flatten().zip(o.hi.iter().flatten()) { *x = if *x == 0 || *y == 0 { 0 } else { (*x).max(*y) }; }
+        for (x, y) in r.hi.iter_mut().flatten().zip(o.hi.iter().flatten()) { wider(x, y); }
         r.via.retain(|e| o.via.contains(e));
         r.not.extend(&o.not);
         r.not.sort();
@@ -168,8 +179,8 @@ impl Fits {
         let mut r = v[0].1.clone();
         r.not.clear();
         for (_, w) in v { r.via.retain(|e| w.via.contains(e)); }
-        for x in r.hi.iter_mut().flatten() { if plain > 0 { *x = 0; } }
-        for (_, w) in v { for (x, y) in r.hi.iter_mut().flatten().zip(w.hi.iter().flatten()) { *x = if *x == 0 || *y == 0 { 0 } else { (*x).max(*y) }; } }
+        for x in r.hi.iter_mut().flatten() { if plain > 0 { *x = (0, 0); } }
+        for (_, w) in v { for (x, y) in r.hi.iter_mut().flatten().zip(w.hi.iter().flatten()) { wider(x, y); } }
         for o in 0..r.of.len() {
             for i in 0..r.of[o].len() {
                 let mut n: Vec<(usize, In)> = base(c, &c.st.obs[o].cs[i]).into_iter().map(|h| (plain, h)).collect();
@@ -184,13 +195,13 @@ impl Fits {
     }
     /// Whether the entry `e` has what fits here.
     pub fn has(&self, e: &Fits) -> bool { e.via.iter().filter(|x| e.apart(x)).all(|x| self.via.contains(x)) && self.of.iter().zip(&e.of).all(|(x, y)| x.iter().zip(y).all(|(x, y)| y.first().is_none_or(|b| x.contains(b))))
-        && self.hi.iter().flatten().zip(e.hi.iter().flatten()).all(|(x, y)| *y == 0 || *x != 0 && x <= y) }
+        && self.hi.iter().flatten().zip(e.hi.iter().flatten()).all(|(x, y)| (y.0 == 0 || x.0 != 0 && x.0 <= y.0) && x.1 >= y.1) }
     /// The same without ranges.
-    pub fn wide(&self) -> Fits { let mut r = self.clone(); for x in r.hi.iter_mut().flatten() { *x = 0; } r }
+    pub fn wide(&self) -> Fits { let mut r = self.clone(); for x in r.hi.iter_mut().flatten() { *x = (0, 0); } r }
     /// The ranges that `e` has not are gone.
-    pub fn widen(&mut self, e: &Fits) { for (x, y) in self.hi.iter_mut().flatten().zip(e.hi.iter().flatten()) { if *y == 0 || y > x { *x = 0; } } }
+    pub fn widen(&mut self, e: &Fits) { for (x, y) in self.hi.iter_mut().flatten().zip(e.hi.iter().flatten()) { if y.0 == 0 || y.0 > x.0 { x.0 = 0; } x.1 = x.1.min(y.1); } }
     /// Whether a range of an argument is known.
-    pub fn ranged(&self) -> bool { self.hi.iter().flatten().any(|h| *h != 0) }
+    pub fn ranged(&self) -> bool { self.hi.iter().flatten().any(|h| h.0 != 0 || h.1 != 0) }
     /// Whether the pointer itself is not in a register.
     fn apart(&self, x: &Via) -> bool { matches!(self.of[x.o][x.i].first(), Some(In::Some)) }
     /// The chunks of which the entry says nothing.
@@ -227,8 +238,14 @@ impl Fits {
         for (o, ws) in self.hi.iter().enumerate() {
             for (i, h) in ws.iter().enumerate() {
                 let CK::Int(t) = r.st.obs[o].cs[i].k else { continue };
-                if *h == 0 || matches!(r.a.ns[t], Node::Const(_)) { continue; }
-                let z = konst(&mut r.a, *h);
+                if matches!(r.a.ns[t], Node::Const(_)) { continue; }
+                if h.1 != 0 {
+                    let z = konst(&mut r.a, h.1);
+                    let l = x86::tv_term::bin(&mut r.a, Op::Lt, t, z, 8);
+                    if !matches!(r.a.ns[l], Node::Const(_)) && !r.facts.iter().any(|f| f.t == l) { r.facts.push(Fact { t: l, v: 0 }); }
+                }
+                if h.0 == 0 { continue; }
+                let z = konst(&mut r.a, h.0);
                 let l = x86::tv_term::bin(&mut r.a, Op::Lt, t, z, 8);
                 if !matches!(r.a.ns[l], Node::Const(_)) && !r.facts.iter().any(|f| f.t == l) { r.facts.push(Fact { t: l, v: 1 }); }
             }

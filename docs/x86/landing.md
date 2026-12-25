@@ -90,7 +90,7 @@ New and self-contained: `crates/{x86,rt,heap,nostd}`, `docs/x86/`, `scripts/{sta
 | `rust-toolchain.toml` | `rust-src`, for `-Zbuild-std` |
 | `Cargo.lock`, the verified crates' `Cargo.toml` | features `std` (default) and `nostd`; the new crates |
 | `crates/ctmir` | `sem_eff*.rs`: the semantics with a heap and system calls. `sem.rs` is as it was; `thm_agrees_plain` relates the two |
-| `tools/ct-driver/src/{dump,raw,main,alias}.rs` | `CT_LAYOUTS=all` adds layouts, statics and std bodies. Without it the dump is as before. `alias.rs`: with `--cfg ct_refs_may_alias`, which only `.cargo/static.toml` sets, rustc gives LLVM no `noalias` for a `&T` argument |
+| `tools/ct-driver/src/{dump,raw,main,alias}.rs` | `CT_LAYOUTS=all` adds layouts, statics and std bodies. Without it the dump is as before. `alias.rs`: with `--cfg ct_refs_may_alias`, which only `.cargo/static.toml` sets, rustc gives LLVM no `noalias` for a `&T` argument or one passed by pointer to a copy, and the allocator's entry points are not inlined |
 | `scripts/verify.sh` | the static build, and the image and stack tests on it |
 | `scripts/{escape-gate,gate-demos,acceptance,rlimit-*,quick}.sh`, `scripts/wallclock-allow.txt` | the new crates; `RS_JOBS`. `docs/carryovers.tsv` has the `cl-x86-*` rows |
 | `tools/{test-floor,deps-allow,gates-unwired,proof-uncalled}.txt`, `tools/proof_callers.py` | the new crates' lines. `MAX_UNCALLED` falls to 228 |

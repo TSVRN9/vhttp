@@ -21,9 +21,11 @@ if [ "${1:-}" = dump ]; then
     touch crates/rt/src/main.rs
 fi
 drv=$(ct_driver "$T/driver") || exit 1
+bin=target/static/x86_64-unknown-linux-gnu/release/os-static
+# cargo does not know either that the compiler's wrapper has changed: every crate is built again by a new one
+if [ -e "$bin" ] && [ "$drv" -nt "$bin" ]; then find crates -path '*/src/lib.rs' -exec touch {} +; fi
 CT_LAYOUTS=all shipped "$drv" "$T/mir" "$crates" --config .cargo/static.toml build --release --locked \
     --target x86_64-unknown-linux-gnu --target-dir target/static -p rt --bin os-static --no-default-features --features exe,nostd "$@"
-bin=target/static/x86_64-unknown-linux-gnu/release/os-static
 und=$(nm -uD "$bin" 2>/dev/null; nm -u "$bin")
 [ -z "$und" ] || fail "undefined symbols: $und"
 if readelf -rW "$bin" | grep -q 'R_X86_64_'; then fail "$bin has relocations"; fi

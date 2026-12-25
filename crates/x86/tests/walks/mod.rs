@@ -615,7 +615,7 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 
 /// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable. `part`: what the facts make of a term, for the terms to be
 /// named (0 bytes) and the low bytes of those; terms of one value get one variable.
-struct Tr<'a> { a: &'a Arena, all: std::collections::BTreeSet<usize>, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, both: BTreeMap<usize, (usize, usize)>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
+struct Tr<'a> { a: &'a Arena, all: std::collections::BTreeSet<usize>, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, both: BTreeMap<usize, (usize, usize)>, same: BTreeMap<usize, usize>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
 
 /// The low `n` bytes of `x`, if the facts fix them: of a choice by a condition, that both cases are the one constant, too.
 pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
@@ -680,6 +680,13 @@ impl Tr<'_> {
                 if x86::ef_same::same_val(&mut a2, fs, l, w, x86::ef_same::NEST) { let c = x86::tv_mx::simp(&mut a2, fs, w, 16); part.insert(c, (k, t)); }
             }
         }
+        // and all of it: the machine picks the larger of two where MIR has gone one of two ways
+        let (mut firm, mut same) = (vec![], BTreeMap::new());
+        for &(t, _) in tops.iter().filter(|x| choice(a, x.0)) {
+            let mut is = |w: usize| w != t && !choice(a, w) && x86::ef_same::same_val(&mut a2, fs, t, w, x86::ef_same::NEST);
+            let Some(w) = ts.iter().copied().find(|&w| is(w)) else { continue };
+            if let Node::Const(c) = a.ns[w] { firm.push((t, c)); } else { same.insert(t, w); }
+        }
         // and a sum of these with a constant, which MIR has already where the machine adds later
         let mut plus = BTreeMap::new();
         for &w in ts {
@@ -707,7 +714,9 @@ impl Tr<'_> {
         }
         let bare = |t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) if matches!(a.ns[c], Node::Const(_)) => x, _ => t };
         let all = ts.iter().map(|t| bare(*t)).collect();
-        Tr { a, all, a2, fs, part, plus, both, mem: None, b: Arena { ns: vec![] }, to: BTreeMap::new(), nv: 0, wide }
+        let mut b = Arena { ns: vec![] };
+        let to = firm.into_iter().map(|(t, c)| (t, konst(&mut b, c))).collect();
+        Tr { a, all, a2, fs, part, plus, both, same, mem: None, b, to, nv: 0, wide }
     }
     /// From the terms that are there already.
     fn old(&mut self, t: usize) -> Option<usize> {
@@ -828,6 +837,7 @@ impl Tr<'_> {
     }
     fn term(&mut self, t: usize) -> usize {
         if let Node::Load(n, x) = self.a.ns[t] { if let Some(&(k, w)) = self.wide.get(&x) { if n < k { self.term(w); } } }
+        if let Some(&w) = self.same.get(&t) { let r = self.term(w); self.to.insert(t, r); return r; }
         if let Some(r) = self.old(t) { return r; }
         // `p + k` stays one, for what else is known of `p`
         if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y); return intern(&mut self.b, Node::Bin(Op::Add, x, y)); } }

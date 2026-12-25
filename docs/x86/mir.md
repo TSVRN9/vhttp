@@ -55,7 +55,8 @@ misaligned would be false. An aggregate of a union type is `Unsup` too. The serv
 
 Not modelled: Rust's aliasing rules (Stacked or Tree Borrows). A program that breaks only those is given its plain meaning in memory.
 So the executable is built with `-Zmutable-noalias=no -Zbox-noalias=no` (`.cargo/static.toml`): LLVM is not told of them, and no code rests on them.
-What rustc says of a `&T` argument has no such flag; `tools/ct-driver` takes the `noalias` off when it builds with `--cfg ct_refs_may_alias` (`src/alias.rs`), as the static build does.
+What rustc says of a `&T` argument has no such flag; `tools/ct-driver` takes the `noalias` off when it builds with `--cfg ct_refs_may_alias` (`src/alias.rs`), as the static build does,
+and off an argument passed by pointer to a copy.
 `EEnv::strict` adds a simple form of them: reads through a shared reference of bytes written since, writes through one, `&mut`
 arguments that overlap or point to no live object, the following of a dangling pointer, a pointer into an enum's payload after the enum
 changed variant. It is a device of the agreement theorem, and `eff_run`'s claims are made without it. `thm_strict`: a run with it is

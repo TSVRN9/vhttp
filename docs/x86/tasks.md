@@ -162,12 +162,12 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 377 of the 878 functions are walked, 273 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 26 minutes beside other work). The count goes both ways between
 runs: a function is lost where a cut that one more caller proposed says less than before. Runs that can be compared: 276 and 193, 277 and 190, 326 and 225, 331 and 199, 355 and 256, 377 and 273 (commit 174fce134).
 
-Open, one function: `RawVecInner::finish_grow` of the executable's own crate (2084b0) has `GlobalAlloc::realloc`'s default body inlined, so the machine calls alloc, memcpy and dealloc where MIR has one step, `realloc`. It is the only
-one: the crate that defines the allocator is the only one that sees its body. Either the leaf `Realloc` gets this second form (the three calls together do what `__rust_realloc` does, `ef_realloc`), or the allocator moves out of the crate whose code is instantiated there.
+`RawVecInner::finish_grow` of the executable's own crate had `GlobalAlloc::realloc`'s default body inlined, so the machine called alloc, memcpy and dealloc where MIR has one step. `tools/ct-driver` keeps the allocator's
+entry points from being inlined there now (`alias.rs`).
 
-A second one: `ptr::offset_from_unsigned` (three functions) is a difference divided by a size, defined only for two places of one object. As a term it would have a value where MIR has none, so it needs a step with a fact of its own.
+Open: `ptr::offset_from_unsigned` (three functions) is a difference divided by a size, defined only for two places of one object. As a term it would have a value where MIR has none, so it needs a step with a fact of its own.
 
-A third: `packet_len` builds a `Vec` to ask for its length, and LLVM removed the allocation, the writes and the release. The walk pairs each `__rust_alloc` of MIR with one of the machine. It takes a step of MIR alone that gets a block from the
+A second: `packet_len` builds a `Vec` to ask for its length, and LLVM removed the allocation, the writes and the release. The walk pairs each `__rust_alloc` of MIR with one of the machine. It takes a step of MIR alone that gets a block from the
 model's allocator, never null, and a check that nothing of the block is left at the next cut.
 
 | Class | Functions | What it takes |

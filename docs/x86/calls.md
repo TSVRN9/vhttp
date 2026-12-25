@@ -193,6 +193,8 @@ an enum around the struct keeps its variant: without them the walk follows varia
 | has a callee write through a pointer while the callee's own frame is in use | what the caller hands over with a permission is off the callee's frame and return address, as facts at the callee's beginning | `ef_beneath` |
 | passes a pointer to a by-value argument that the callee sees as any other object | a place that the facts put off the frame may be where such an object lies | `ef_sight::clear` |
 | writes a word over bytes that MIR may write one after the other | write permissions side by side are one, if one read permission covers them (which rules out that they wrap) | `tv_step_rg::parts_w` |
+| reads a local of MIR that has been moved from, or whose callee is done with it | a local's place that is known to be alive stays so (`LK::Pub`'s flag), until MIR ends its life | `ef_ahead::alive_x`, `ef_frame::once` |
+| compares an address in the image with one that is not relative to it | the file's base is 0, a fact added at a return if the check fails without it | `ef_walk::based_x` |
 | reads the frame after a store to the area lent for the result | the area lies above the frame, as two facts from the function's entry on | `ef_table::off_frame` |
 
 **A way that no run takes.** The machine may take a branch before MIR has told what decides it. So where the walk would be refused it asks of every fact whether the others refute it (`ef_walk::void_x`): by what they decide of the comparison,
@@ -208,6 +210,9 @@ or because no value is left between the bounds they give (`tv_few`).
 | two sums are equal if their difference is 0 as a linear form | `tv_lin::lin_eq` |
 | a write is not at a place if a fact says that the two are further apart than its size | `ef_far`, `ef_swap` |
 | a fact about bytes shifted out of a wider load is told of the load of those bytes too | `ef_same::parted` |
+| a comparison that leaves its side one value pins it: the case is walked with that value, and with its low bytes | `ef_same::pinned`, `lows` |
+| a permission is told once more at the address as the other facts have it (`p + 8 * n` where `n` is 1) | `ef_same::there` |
+| a mask by `2^k - 1` goes through an OR and a difference; a shift compared with a constant is the number compared; `!u < y` is the carry of `u + y` | `tv_rule_lin` |
 | `(p + w) - p` is `w` | `tv_rule_lin::r_undo` |
 | 128-bit sums, products and shifts are pairs of words | `ef_u128`, `tv_mir_wide` |
 | a slot written in parts and read whole, and the reverse | `tv_slots` |
@@ -220,6 +225,8 @@ or because no value is left between the bounds they give (`tv_few`).
 - A flag, and a sum with a byte that MIR has still to load, are written over the values they come from (`Tr::asks`, `Tr::sum` in `tests/walks/mod.rs`), for the other side computes them later.
 - A sum of three parts or more that is the sum of two terms with names is written as that sum (`Tr::both`).
 - MIR waits at a call that the machine is yet to make, and a state in which MIR has left a loop is no cut at that loop's head (`pin` in `tests/walk.rs`).
+- A register that holds the larger of two, where MIR has gone one of two ways, gets the name of what MIR has (`Tr::same`): both ways are in one cut then, and the cut knows that the two sides agree.
+- An entry says between which bounds an argument is at every call (`args::Fits::hi`): LLVM carries the range into an internal function, and drops what it rules out (`grow_one` for elements of no size).
 - A relation between a register and memory is told only when both have a name, so it comes last (`small` in `tests/walks/mod.rs`).
 
 **Open:**
