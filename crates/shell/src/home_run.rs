@@ -88,7 +88,7 @@ pub proof fn lemma_home_strip(h: Seq<Ev>, a: Seq<Act>, x: Addr)
 
 /// The entries of a log reset no path if none is a PATH_RESPONSE.
 #[verifier::spinoff_prover]
-proof fn lemma_ran_unreset(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+pub proof fn lemma_ran_unreset(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
     requires
         log_ran(o, n, b, i, now),
         forall|k: int| i <= k < b.len() && (#[trigger] b[k]) is Got ==> no_reply(b[k]->Got_p.frames),

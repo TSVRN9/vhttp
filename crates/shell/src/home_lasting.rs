@@ -8,13 +8,14 @@ use crate::exact::*;
 use crate::home::*;
 use crate::home_ack::*;
 use crate::home_cc::*;
-use crate::home_run::{hushed, lemma_said_rulings, sent_or_said};
+use crate::home_run::hushed;
 use crate::judged::*;
 use crate::judged_run::*;
 use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
+use crate::woven::step_acts;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::*;
@@ -48,6 +49,49 @@ use quic::api_spec::ld_thm::{lemma_at, lemma_shaped, same_packet};
 use quic::api_spec::conn_api::{SpecPathCc, SpecPathRtt, SpecRecBatch, SpecRecord, SpecRecovery};
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::payload::PacketKind;
+use crate::home_unit::*;
+use crate::home_rtt::*;
+use crate::home_tally::*;
+use crate::heard::*;
+use crate::heard_step::*;
+use crate::lives::*;
+use crate::outs::*;
+use crate::wrote::*;
+use crate::home_fired::*;
+use crate::home_log::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_frames::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_late::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::{calm, lemma_calm_refl, no_answer};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{clamped, lemma_grew_refl, lemma_grew_trans};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_told::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_gone::given_up;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_acts::{acts_ok, done_at};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_floor::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_gone::gone_told;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_held::log_ext;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_link::initials_early;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_acts::got_pkts;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_tls::{ran_ok, tls_fold};
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::went::*;
+use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::glue::TlsCall;
+use quic::route::ConnId;
 
 verus! {
 
@@ -547,6 +591,34 @@ proof fn lemma_lasting_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, x
     }
 }
 
+/// The acts of a step that declares persistent congestion: the packet taken, and that.
+#[verifier::spinoff_prover]
+proof fn lemma_declared_acts(r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr) -> (c: Act)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        unreset(r),
+        0 <= i < r.steps.len(),
+        slot_addr(m, 0) == x,
+        declares(r.at(i), r.steps[i].act, r.at(i + 1).v, 0),
+    ensures
+        c is Counted,
+        step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m) == seq![c, Act::Persist { to: x }],
+{
+    hide(declares);
+    hide(step_acts);
+    hide(slot_addr);
+    hide(rec_inv);
+    hide(cc_on_lost);
+    hide(cc_on_acked);
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    lemma_declared_live(r, i);
+    lemma_take_front(r, i);
+    lemma_take_acts(s, act, t, m);
+    let f = pumps(s, act)[0];
+    Act::Counted { k: space_kind(f.space), pn: f.r.pn, grow: !f.lost && !s.v.cc[0].app_limited }
+}
+
 /// Step `i` declares persistent congestion.
 #[verifier::spinoff_prover]
 proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr,
@@ -567,32 +639,26 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     hide(declares);
     hide(step_acts);
     hide(slot_addr);
-    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
-    let ys = step_acts(s, act, r.steps[i].to, m);
+    let (act, t) = (r.steps[i].act, r.at(i + 1));
     assert(ld_ok(r) && homed(r, 0) && unreset(r)) by {
         reveal(beside);
     }
     lemma_declared_live(r, i);
-    lemma_take_front(r, i);
-    lemma_take_acts(s, act, t, m);
-    let f = pumps(s, act)[0];
-    let c = Act::Counted { k: space_kind(f.space), pn: f.r.pn, grow: !f.lost && !s.v.cc[0].app_limited };
+    let c = lemma_declared_acts(r, i, m, x);
     let d = Act::Persist { to: x };
-    assert(ys == seq![c, d]);
     let cs = seq![c];
     let b = a + cs;
-    assert(is_rec(c) && !(c is Dropped) && !(c is Acked) && even_act(c));
     lemma_beside_rec(h, a, cs, r, fs, m, x);
     lemma_linked_more(a, cs, r, i);
     lemma_level_add(h, cfg, l, a, cs, x, e, mad);
-    assert(floored(r, i) && ordered(s) && level(h, cfg, l, b, x, t.v.rtt[0], act->Pump_mad)) by {
+    assert(floored(r, i) && ordered(r.at(i)) && level(h, cfg, l, b, x, t.v.rtt[0], act->Pump_mad)) by {
         reveal(ripe_in);
         reveal(level);
     }
     lemma_shown(h, cfg, l, b, r, i, fs, m, x);
     lemma_lasting_more(h, cfg, l, a, cs);
     lemma_lasting_push(h, cfg, l, b, x);
-    assert(a + ys =~= b.push(d));
+    assert(a + seq![c, d] =~= b.push(d));
 }
 
 /// Step `i`.
@@ -721,9 +787,9 @@ proof fn lemma_lasting_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
 // A unit
 // =====================================================================================================================
 
-/// The acts `xs` are datagrams sent, and what HTTP/3 read and answered.
+/// The acts `xs` are none that opens a packet or hands TLS bytes.
 pub open spec fn all_said(xs: Seq<Act>) -> bool {
-    forall|v: int| 0 <= v < xs.len() ==> sent_or_said(#[trigger] xs[v])
+    forall|v: int| 0 <= v < xs.len() ==> even_act(#[trigger] xs[v])
 }
 
 /// What the woven acts of a unit go by: with them the acts `b` stand at step `o`, and the controller takes a packet only before the unit's first
@@ -745,14 +811,14 @@ proof fn lemma_lasting_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
     ensures
         linked(put(a, y), r, i),
         all_lasting(h, cfg, l, put(a, y)),
-        sent_or_said(y) && level(h, cfg, l, a, x, e, mad) ==> level(h, cfg, l, put(a, y), x, e, mad),
+        even_act(y) && level(h, cfg, l, a, x, e, mad) ==> level(h, cfg, l, put(a, y), x, e, mad),
 {
     if !is_rec(y) {
         let ys = seq![moved(a, y)];
         assert(put(a, y) =~= a + ys);
         lemma_linked_more(a, ys, r, i);
         lemma_lasting_more(h, cfg, l, a, ys);
-        if sent_or_said(y) && level(h, cfg, l, a, x, e, mad) {
+        if even_act(y) && level(h, cfg, l, a, x, e, mad) {
             assert(even_act(ys[0]));
             lemma_level_add(h, cfg, l, a, ys, x, e, mad);
         }
@@ -867,6 +933,292 @@ pub proof fn lemma_lasting_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun,
     }
     assert(fs.take(fs.len() as int) =~= fs);
     lemma_lasting_join(h, cfg, l, a, r, i, k, p, fs, m, x, e, mad);
+}
+
+// =====================================================================================================================
+// What a unit's steps give
+// =====================================================================================================================
+
+/// The round trip after steps of which none was a frame's, but for the least.
+proof fn lemma_rtt_calm(r: LdRun, i: int, j: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        0 <= i <= j <= r.steps.len(),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset),
+    ensures
+        r.at(j).v.rtt[0] == (SpecPathRtt { min: r.at(j).v.rtt[0].min, ..r.at(i).v.rtt[0] }),
+    decreases j - i,
+{
+    if i < j {
+        let n = j - 1;
+        lemma_rtt_calm(r, i, n);
+        lemma_homed(r, 0, n);
+        lemma_homed(r, 0, j);
+        lemma_at(r, n);
+        lemma_fit(r, n);
+        lemma_rtt_step(r.at(n), r.steps[n].act, r.at(j), 0);
+    }
+}
+
+/// The steps that `r` went on by from the history `e` of a view, up to `p`, and no packet for the controller after.
+#[verifier::spinoff_prover]
+proof fn lemma_ripe_in(e: LdRun, r: LdRun, p: int, mad: u64)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        r.grew(e),
+        floors(e),
+        ordered(e.now_state()),
+        e.steps.len() <= p <= r.steps.len(),
+        forall|v: int| e.steps.len() <= v < p ==> !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Sample) && !(
+        r.steps[v].act is Reset),
+        forall|v: int| e.steps.len() <= v < p ==> ((#[trigger] r.steps[v]).act matches LdAct::Pump { mad: m, .. } ==> m == mad),
+        unpumped_from(r, p),
+    ensures
+        ripe_in(r, e.steps.len() as int, r.steps.len() as int, e.now_state().v.rtt[0], mad),
+{
+    let o = e.steps.len() as int;
+    reveal(ripe_in);
+    assert forall|v: int| o <= v < r.steps.len() && (#[trigger] r.steps[v]).act is Pump implies {
+        &&& floored(r, v)
+        &&& ordered(r.at(v))
+        &&& r.at(v + 1).v.rtt[0] == (SpecPathRtt { min: r.at(v + 1).v.rtt[0].min, ..e.now_state().v.rtt[0] })
+        &&& r.steps[v].act->Pump_mad == mad
+    } by {
+        assert(v < p) by {
+            reveal(unpumped_from);
+        }
+        lemma_ripe(e, r, v);
+        lemma_floors_cut(e, r, o);
+        lemma_rtt_calm(r, o, v + 1);
+    }
+}
+
+/// What a slot whose connection is open has of its life's acts `a`: they decided what its steps did, each persistent congestion among them was shown,
+/// and the floors of its lost batches are in order.
+#[verifier::opaque]
+pub open spec fn lasting_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer) -> bool {
+    let r = q.h3s.conn.ld;
+    &&& linked(a, r, r.steps.len() as int)
+    &&& all_lasting(h, cfg, l, a)
+    &&& floors(r)
+    &&& named_got(r.now_state(), q.log)
+}
+
+/// What an open connection's log is.
+#[verifier::opaque]
+pub open spec fn log_good(q: SpecQuicServer) -> bool {
+    &&& acts_ok(q.tls.cfg, q.tls.tp, q.log)
+    &&& initials_early(got_pkts(q.log))
+    &&& tls_fold(q.tls.cfg, q.tls.tp, q.log).2 is None
+    &&& done_at(q.tls.cfg, q.tls.tp, q.log) ==> q.tls.hs.phase is Complete
+    &&& gone_told(q)
+}
+
+proof fn lemma_good_ordered(q: SpecQuicServer)
+    requires
+        log_good(q),
+        q.h3s.conn.v_phase_spec() is Open,
+        named_got(q.h3s.conn.ld.now_state(), q.log),
+    ensures
+        ordered(q.h3s.conn.ld.now_state()),
+{
+    reveal(log_good);
+    lemma_ordered(q.tls.cfg, q.tls.tp, q);
+}
+
+/// The unit's steps, of a slot that took no packet, or took some.
+pub open spec fn went_on(s: SpecSlot, n: SpecSlot, p: int) -> bool {
+    let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    &&& e.steps.len() <= p <= r.steps.len()
+    &&& unpumped_from(r, p)
+    &&& ripe_in(r, e.steps.len() as int, r.steps.len() as int, e.now_state().v.rtt[0], ack_tp_in(s.q.log).mad)
+    &&& floors(r)
+    &&& named_got(r.now_state(), n.q.log)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_went(s: SpecSlot, n: SpecSlot)
+    requires
+        quiet_on(s, n),
+        ld_ok(n.q.h3s.conn.ld),
+        homed(n.q.h3s.conn.ld, 0),
+        floors(s.q.h3s.conn.ld),
+        ordered(s.q.h3s.conn.ld.now_state()),
+        named_got(s.q.h3s.conn.ld.now_state(), s.q.log),
+    ensures
+        went_on(s, n, n.q.h3s.conn.ld.steps.len() as int),
+{
+    let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let k = r.steps.len() as int;
+    reveal(hushed);
+    reveal(mads_by);
+    assert(unpumped_from(r, k)) by {
+        reveal(unpumped_from);
+    }
+    assert(e.steps.len() <= k) by {
+        reveal(LdRun::grew);
+    }
+    lemma_ripe_in(e, r, k, ack_tp_in(s.q.log).mad);
+    lemma_floors_on(e, r);
+    lemma_named_kept(e, r, s.q.log);
+}
+
+proof fn lemma_named_kept(e: LdRun, r: LdRun, log: Seq<TlsCall>)
+    requires
+        named_got(e.now_state(), log),
+        forall|k: PacketKind| (#[trigger] r.now_state().la[sp(k)]) == e.now_state().la[sp(k)],
+    ensures
+        named_got(r.now_state(), log),
+{
+    reveal(named_got);
+    assert forall|k: PacketKind| (#[trigger] r.now_state().la[sp(k)]) is Some implies some_got(log, k) by {
+        assert(e.now_state().la[sp(k)] is Some);
+    }
+}
+
+proof fn lemma_no_named(s: Seq<LdStep>, i: int, p: int)
+    requires
+        0 <= i <= p <= s.len(),
+        forall|v: int| i <= v < p ==> !((#[trigger] s[v]).act is Named),
+    ensures
+        p <= nth_mark(s, false, i, 0),
+    decreases p - i,
+{
+    if i < p {
+        lemma_no_named(s, i + 1, p);
+    } else if i < s.len() {
+        lemma_nth_mono(s, false, i, 0, 0);
+    }
+}
+
+/// The steps before the first packet: as in the calm history `m`.
+#[verifier::spinoff_prover]
+proof fn lemma_calm_ripe(e: LdRun, m: LdRun, r: LdRun, mad: u64)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        calm(e, m),
+        mads_by(m, e.steps.len() as int, mad),
+        r.grew(e) && r.grew(m),
+        unpumped(m, r),
+        floors(e),
+        ordered(e.now_state()),
+    ensures
+        e.steps.len() <= m.steps.len() <= r.steps.len(),
+        unpumped_from(r, m.steps.len() as int),
+        ripe_in(r, e.steps.len() as int, r.steps.len() as int, e.now_state().v.rtt[0], mad),
+        m.steps.len() <= nth_mark(r.steps, false, e.steps.len() as int, 0),
+{
+    let p = m.steps.len() as int;
+    assert(e.steps.len() <= p <= r.steps.len() && forall|v: int| 0 <= v < p ==> #[trigger] r.steps[v] == m.steps[v]) by {
+        reveal(calm);
+        reveal(LdRun::grew);
+        assert(r.steps.subrange(0, p) == m.steps);
+        assert forall|v: int| 0 <= v < p implies #[trigger] r.steps[v] == m.steps[v] by {
+            assert(r.steps.subrange(0, p)[v] == r.steps[v]);
+        }
+    }
+    assert(unpumped_from(r, p)) by {
+        reveal(unpumped_from);
+    }
+    assert forall|v: int| e.steps.len() <= v < p implies !((#[trigger] r.steps[v]).act is Named) && !(r.steps[v].act is Acked) && !(r.steps[v].act is Sample)
+        && !(r.steps[v].act is Reset) && (r.steps[v].act matches LdAct::Pump { mad: g, .. } ==> g == mad) by {
+        reveal(calm);
+        reveal(mads_by);
+        assert(r.steps[v] == m.steps[v]);
+    }
+    lemma_ripe_in(e, r, p, mad);
+    lemma_no_named(r.steps, e.steps.len() as int, p);
+}
+
+/// The packets that the call heard.
+#[verifier::spinoff_prover]
+proof fn lemma_heard_floors(q: SpecQuicServer, m: LdRun, i: nat, now: u64)
+    requires
+        log_good(q),
+        ld_ok(q.h3s.conn.ld),
+        log_ran(m, q.h3s.conn.ld, q.log, i, now),
+        i <= q.log.len(),
+        forall|k: int| i <= k < q.log.len() && (#[trigger] q.log[k]) is Got ==> no_reply(q.log[k]->Got_p.frames),
+        floors(m),
+        named_got(m.now_state(), q.log.take(i as int)),
+    ensures
+        q.h3s.conn.ld.grew(m),
+        unpumped(m, q.h3s.conn.ld),
+        floors(q.h3s.conn.ld),
+        named_got(q.h3s.conn.ld.now_state(), q.log),
+{
+    let b = q.log;
+    assert forall|k: int| i <= k < b.len() && (#[trigger] b[k]) is Got implies no_answer(of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames)) by {
+        let fs = b[k]->Got_p.frames;
+        assert(no_reply(fs));
+        assert forall|j: int| 0 <= j < fs.len() implies !((#[trigger] of_kind(b[k]->Got_p.kind, fs)[j]).1 is PathResponse) by {
+            assert(!(fs[j] is PathResponse));
+        }
+    }
+    assert(b.take(b.len() as int) =~= b);
+    reveal(log_good);
+    lemma_ran_floors(q.tls.cfg, q.tls.tp, b, m, q.h3s.conn.ld, b, i, now);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_heard_went(s: SpecSlot, n: SpecSlot, t: u64) -> (p: int)
+    requires
+        heard_on(s.q, n.q, t),
+        s.q.h3s.conn.v_phase_spec() is Open && n.q.h3s.conn.v_phase_spec() is Open,
+        ld_ok(n.q.h3s.conn.ld),
+        homed(n.q.h3s.conn.ld, 0),
+        log_good(n.q),
+        forall|k: int| s.q.log.len() <= k < n.q.log.len() && (#[trigger] n.q.log[k]) is Got ==> no_reply(n.q.log[k]->Got_p.frames),
+        floors(s.q.h3s.conn.ld),
+        ordered(s.q.h3s.conn.ld.now_state()),
+        named_got(s.q.h3s.conn.ld.now_state(), s.q.log),
+    ensures
+        went_on(s, n, p),
+        p <= nth_mark(n.q.h3s.conn.ld.steps, false, s.q.h3s.conn.ld.steps.len() as int, 0),
+{
+    let (e, r, b) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.q.log);
+    let i = s.q.log.len();
+    let now = clamped(t, s.q.h3s.conn.now);
+    let mad = ack_tp_in(s.q.log).mad;
+    let m = choose|m: LdRun| #[trigger] calm(e, m) && log_ran(m, r, b, i, now) && lossless(m, e.steps.len() as int) && mads_by(m, e.steps.len() as int, mad);
+    lemma_calm_floors(e, m, r, b, i, now, s.q.log);
+    lemma_heard_floors(n.q, m, i, now);
+    lemma_grew_trans(e, m, r);
+    lemma_calm_ripe(e, m, r, mad);
+    m.steps.len() as int
+}
+
+/// The floors where the packets begin.
+#[verifier::spinoff_prover]
+proof fn lemma_calm_floors(e: LdRun, m: LdRun, r: LdRun, b: Seq<TlsCall>, i: nat, now: u64, log: Seq<TlsCall>)
+    requires
+        ld_ok(r),
+        calm(e, m),
+        log_ran(m, r, b, i, now),
+        log_ext(log, b),
+        i == log.len(),
+        forall|k: int| i <= k < b.len() && (#[trigger] b[k]) is Got ==> no_reply(b[k]->Got_p.frames),
+        floors(e),
+        named_got(e.now_state(), log),
+    ensures
+        m.grew(e),
+        i <= b.len(),
+        floors(m),
+        named_got(m.now_state(), b.take(i as int)),
+{
+    assert(m.grew(e) && forall|v: int| e.steps.len() <= v < m.steps.len() ==> !((#[trigger] m.steps[v]).act is Named) && !(m.steps[v].act is Acked)) by {
+        reveal(calm);
+    }
+    crate::home_run::lemma_ran_unreset(m, r, b, i, now);
+    lemma_before(e, m, r);
+    assert(b.take(i as int) =~= log && i <= b.len()) by {
+        reveal(log_ext);
+    }
+    lemma_floors_on(e, m);
+    lemma_named_kept(e, m, log);
 }
 
 } // verus!
