@@ -880,14 +880,11 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
         forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], 4),
         fits(h, cfg, l, a, ev_now(h[4]), ev_peer(h[4]), ps, gens),
         forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, 4, #[trigger] ps[j]),
+        a.len() > 0 && a[0] is Opened && ev_peer(h[a[0]->Opened_at]) == ev_peer(h[4]),
+        current_path(h, cfg, l, a) == ev_peer(h[4]),
         forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
         forall|i: int, j: int| #![trigger ps[i].frames[j]] 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose,
-        exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == ev_peer(h[4]) || a[i] is Refused
-            && ev_peer(h[a[i]->Refused_at]) == ev_peer(h[4])),
-        current_path(h, cfg, l, a) == ev_peer(h[4]),
-        bytes_to(h, a, ev_peer(h[4])) == 0,
-        bytes_from(h, cfg, l, 4, ev_peer(h[4])) >= 1200,
-        bytes_for(h, l, 4, ev_peer(h[4])) >= 1200,
+        amp_ok(h, l, a, 4),
         !closed_by_them(h, a),
         closed_by_us(h, a) is None,
         !was_reset(a),
@@ -897,7 +894,13 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
     ensures
         sent_allowed(h, cfg, l, a, 4, ps, gens),
 {
-    lemma_fits_open(h, cfg, l, a, ev_now(h[4]), ev_peer(h[4]), ps, gens);
+    hide(wire);
+    let (now, to) = (ev_now(h[4]), ev_peer(h[4]));
+    lemma_fits_open(h, cfg, l, a, now, to, ps, gens);
+    assert(!exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames));
+    assert(!exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(now, to, ps[i])).counts);
+    assert(!exists|i: int, j: int| #![trigger ps[i].frames[j]]
+        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse));
 }
 
 /// `sent_allowed`, from its parts.
@@ -1064,6 +1067,31 @@ proof fn lemma_alert_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch
     }
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_step_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, level: Level, data: Seq<u8>, rand: int)
+    requires
+        a.len() > 0,
+        !(a.last() is Gone),
+        tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
+    ensures
+        act_fine(h, cfg, l, a, Act::Tls { level, data, rand }),
+{
+    reveal(act_fine);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_step_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        a.len() > 0,
+        !(a.last() is Gone),
+        sent_allowed(h, cfg, l, a, at, ps, gens) && ending(h, cfg, l, a),
+    ensures
+        act_fine(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    hide(sent_allowed);
+    reveal(act_fine);
+}
+
 pub proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         a.len() > 0,
@@ -1074,7 +1102,11 @@ pub proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     ensures
         act_fine(h, cfg, l, a, x),
 {
-    reveal(act_fine);
+    match x {
+        Act::Tls { level, data, rand } => lemma_step_tls(h, cfg, l, a, level, data, rand),
+        Act::Sent { at, ps, gens } => lemma_step_sent(h, cfg, l, a, at, ps, gens),
+        _ => {},
+    }
 }
 
 proof fn lemma_alert_ticks(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
