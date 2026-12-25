@@ -2204,6 +2204,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
         }
     }
     assert(crate::conn::conn_ld_timed(z, z)) by {
+        reveal(crate::api_spec::ld_out::ran_out);
         lemma_sat_slot(z);
     }
 }
