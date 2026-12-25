@@ -49,7 +49,7 @@ pub open spec fn left_rank(q: SpecQuicServer) -> nat {
 /// The connection's own invariants (`QuicServerApi::lemma_wf`).
 #[verifier::opaque]
 pub open spec fn slot_sound(q: SpecQuicServer) -> bool {
-    qs_inv(q) && conn_inv(q.v_conn_spec()) && quictls::api_spec::qs_opens::keys_given(q)
+    qs_inv(q) && conn_inv(q.v_conn_spec()) && quictls::api_spec::qs_opens::keys_given(q) && quic::rfc_resets::tokens_held(q.v_conn_spec())
 }
 
 /// Each slot's connection keeps its own invariants, and the backlog ring is no longer than the slot table.

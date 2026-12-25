@@ -4,6 +4,8 @@ use vstd::prelude::*;
 
 use super::needs::QsNeeds;
 #[cfg(verus_keep_ghost)]
+use quic::rfc_resets::tokens_held;
+#[cfg(verus_keep_ghost)]
 use super::routes::{routes_ok, slots_inv_held};
 use crate::backlog::IdRing;
 use crate::handler::StaticHandler;
@@ -79,13 +81,14 @@ pub open spec fn addrs_ok(a: [Option<Addr>; MAX_PATHS], m: Map<PathId, Addr>) ->
 }
 
 /// A slot and its view: the connection well formed with that view and memory, the paths' addresses, held for
-/// the connection's own paths and no other (N7).
+/// the connection's own paths and no other (N7), and the client's reset tokens that the route table holds for it, ones it takes (`tokens_held`).
 pub open spec fn slot_base<'a, S: QsNeeds<'a>>(g: SlotG<S>, s: SpecSlot) -> bool {
     &&& g.q.wf()
     &&& g.q.view() == s.q
     &&& g.q.mem_len() == s.mem
     &&& addrs_ok(g.addrs, s.addrs)
     &&& crate::slot_paths::slot_on_paths(s)
+    &&& tokens_held(s.q.v_conn_spec())
 }
 
 /// `slot_base` and the handshake flag.
