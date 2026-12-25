@@ -318,11 +318,33 @@ pub fn retold(a: &mut Arena, fs: &mut Vec<Fact>, t: usize, k: u64)
     let ghost (a0, f0) = (*a, fs@);
     let mut one: Vec<Fact> = Vec::new();
     one.push(Fact { t, v: k });
+    // of a comparison that was asked for as `(x == 0) = k`, what `x` is itself
+    if let Node::Bin(Op::Eq, x, y) = a.ns[t] {
+        if let (Node::Const(0), Node::Bin(Op::Lt | Op::Slt | Op::Eq, ..)) = (a.ns[y], a.ns[x]) {
+            if k <= 1 { one.push(Fact { t: x, v: 1 - k }); }
+        }
+    }
+    let ghost g1 = one@;
+    proof {
+        assert forall|q: Rho| val(a0.ns@, q, t) == k implies #[trigger] facts_ok(a0.ns@, q, g1) by {
+            assert forall|i: int| 0 <= i < g1.len() implies val(a0.ns@, q, (#[trigger] g1[i]).t) == g1[i].v by {
+                assert(g1[0].t == t);
+                if i == 1 {
+                    let (n, x) = (a0.ns@, g1[1].t);
+                    assert(n[t as int] matches Node::Bin(Op::Eq, u, y) && u == x && n[y as int] == Node::Const(0) && x < t && y < t);
+                    let y = n[t as int]->Bin_2 as int;
+                    assert(val(n, q, y as usize) == 0);
+                    assert(val(n, q, t) == op_val(Op::Eq, val(n, q, x), 0));
+                    assert(n[x as int] matches Node::Bin(o, l, r) && val(n, q, x) == op_val(o, val(n, q, l), val(n, q, r)) && op_val(o, val(n, q, l), val(n, q, r)) <= 1);
+                }
+            }
+        }
+    }
     let (mut j, n): (usize, usize) = (0, fs.len());
     proof { lemma_ext(a0, *a); }
     while j < n
         invariant
-            a.wf(), ext(a0, *a), a0.wf(), a0.has(t), facts_in(a0.ns@, f0), facts_in(a.ns@, fs@), one@ == seq![Fact { t, v: k }], n == f0.len(), n <= fs@.len(), fs@.take(n as int) == f0,
+            a.wf(), ext(a0, *a), a0.wf(), a0.has(t), facts_in(a0.ns@, f0), facts_in(a.ns@, fs@), one@ == g1, facts_in(a0.ns@, g1), forall|q: Rho| val(a0.ns@, q, t) == k ==> #[trigger] facts_ok(a0.ns@, q, g1), n == f0.len(), n <= fs@.len(), fs@.take(n as int) == f0,
             forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) <== facts_ok(a.ns@, q, f0) && val(a.ns@, q, t) == k,
         decreases n - j,
     {
@@ -337,7 +359,9 @@ pub fn retold(a: &mut Arena, fs: &mut Vec<Fact>, t: usize, k: u64)
             assert forall|q: Rho| facts_ok(a.ns@, q, f0) && val(a.ns@, q, t) == k implies #[trigger] facts_ok(a.ns@, q, fs@) by {
                 lemma_ext_val(a1, *a, q, t);
                 assert(facts_ok(a1.ns@, q, f0)) by { assert forall|i: int| 0 <= i < f0.len() implies val(a1.ns@, q, (#[trigger] f0[i]).t) == f0[i].v by { assert(a0.has(f0[i].t)); lemma_ext_val(a1, *a, q, f0[i].t); } }
-                assert(facts_ok(a1.ns@, q, one@));
+                lemma_ext_val(a0, a1, q, t);
+                assert(facts_ok(a0.ns@, q, g1));
+                assert(facts_ok(a1.ns@, q, one@)) by { lemma_facts_ext(a0, a1, g1); assert forall|i: int| 0 <= i < g1.len() implies val(a1.ns@, q, (#[trigger] g1[i]).t) == g1[i].v by { lemma_ext_val(a0, a1, q, g1[i].t); } }
                 assert(facts_ok(a1.ns@, q, f1));
                 assert(val(a.ns@, q, u) == val(a1.ns@, q, f.t));
                 assert(val(a1.ns@, q, f0[j as int].t) == f.v);

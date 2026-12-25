@@ -64,6 +64,7 @@ verus! {
 /// The routine, and what the check needs to be told: `nr`, the number of the system call, and `last`, the term of its last argument.
 /// `Free`: `rt_free` itself, where `__rust_dealloc` was inlined; `recs`, the address of the records, which it is given.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(inconsistent_fields)]
 pub enum Rou { Alloc, Zeroed { y: u64 }, Dealloc, Free { recs: u64 }, Realloc { y: (u64, u64, u64) }, Sys { nr: u64, last: usize }, Exit }
 
 pub open spec fn leaf_is(r: Rou) -> Leaf {

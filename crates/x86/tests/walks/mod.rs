@@ -165,14 +165,17 @@ fn frame(is: &[(u64, Instr)]) -> u64 {
 pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'static str> {
     let inst = s.inst.ok_or("no MIR")?;
     let b = c.m.insts[inst].body.as_ref().ok_or("no body")?;
-    let stk = frame(&dis(&bytes(img, s.at, s.size), s.at));
+    let is = dis(&bytes(img, s.at, s.size), s.at);
+    let stk = frame(&is);
+    // one whose code neither returns nor goes elsewhere does not come back, as Rust's `-> !` says only of some: vstd's `unreached` has any result
+    let never = !is.iter().any(|(_, i)| match i { Instr::Ret { .. } => true, Instr::Jmp { t: x86::isa::Target::Direct(t) } => !(s.at..s.at + s.size as u64).contains(t), Instr::Jmp { .. } => true, _ => false });
     // an instruction is decoded from the fifteen bytes at it
     let code = bytes(img, s.at, s.size + 15);
     let mut gs = vec![];
     x86::tv_rom::roms(img, &code, s.at, &mut gs);
     let ret = travel(c, b.locals[0].ty).ok_or("result")?;
     let z = x_szal(c, b.locals[0].ty).ok_or("result")?.0;
-    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never: false, still: false, keeps: false, res: vec![] };
+    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never, still: false, keeps: false, res: vec![] };
     let mut r = 0;
     match ret {
         Some(rs) => { let v: Vec<(Bit, Rl)> = rs.iter().enumerate().flat_map(|(k, bs)| bs.iter().map(move |b| (*b, Rl::Reg { d: k == 1, s: b.s }))).collect(); u.res = parts(z, &v); }

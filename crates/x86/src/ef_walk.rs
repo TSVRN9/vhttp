@@ -732,7 +732,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
             proof { lemma_node_ext(*z, f, bs@, a0, g1, facts@, m, st); }
             let ok = match c {
                 Some((t, ks)) => split_x(z, f, bs, a, &facts, &m, &st, t, &ks, h, fuel, lg),
-                None => mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg),
+                None => anew_x(z, f, bs, a, &facts, &m, st, h, fuel, lg),
             };
             proof { if ok { lemma_ext_trans(a0, g1, *a); lemma_led_back(*z, f as nat, a0, g1, facts@, m, st, h); } }
             ok
@@ -756,6 +756,43 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
             ok
         },
     }
+}
+
+/// Where the machine's step is refused: with its registers stated anew (`ef_tidy`) if it can go then, else MIR goes on.
+fn anew_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+    requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, st), fuel > 0,
+    ensures r ==> grown(*old(a), *final(a)) && led(*z, f as nat, old(a).ns@, facts@, *m, st, h),
+    decreases fuel, 0nat, 1nat,
+{
+    let ghost a0 = *a;
+    let g = &z.t.funs[f].g;
+    let t = crate::ef_tidy::tidy(g.stk, a, facts, m);
+    let ghost a1 = *a;
+    proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, st); }
+    if let Some(m2) = t {
+        // no copy is kept while the walk goes on
+        let goes = {
+            let mut b = arena_clone(a);
+            let mut m3 = ms_clone(&m2, m2.pc);
+            proof { lemma_view(a1.ns@, g.stk, m2, m3); assert(b.ns@ == a1.ns@); }
+            one(g, &mut b, facts, &mut m3).is_some()
+        };
+        if goes {
+            let ghost gm = m2;
+            let ok = walk(z, f, bs, a, crate::ef_path::facts_copy(facts), m2, st, h, fuel - 1, lg);
+            proof {
+                if ok {
+                    lemma_ext_trans(a0, a1, *a);
+                    crate::ef_tidy::thm_led_tidy(*z, f as nat, a1.ns@, facts@, *m, gm, st, h);
+                    lemma_led_back(*z, f as nat, a0, a1, facts@, *m, st, h);
+                }
+            }
+            return ok;
+        }
+    }
+    let ok = mir_on(z, f, bs, a, facts, m, st, h, fuel, lg);
+    proof { if ok { lemma_ext_trans(a0, a1, *a); lemma_led_back(*z, f as nat, a0, a1, facts@, *m, st, h); } }
+    ok
 }
 
 /// The node for each value of `ks`, which are those that the facts leave `t`: before a load through a table of the image, which the index must fix.

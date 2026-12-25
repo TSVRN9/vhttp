@@ -455,6 +455,33 @@ fn eq_sub(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<u64>)
     None
 }
 
+/// A fact says that `x` and `y` differ.
+fn unlike(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
+    requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] eq_at(a.ns@, q, x, y) == 0,
+{
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@), k <= fs@.len(),
+        decreases fs.len() - k,
+    {
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        if fs[k].v == 0 {
+            if let Node::Bin(Op::Eq, u, w) = a.ns[fs[k].t] {
+                if u == x && w == y || u == y && w == x {
+                    proof {
+                        lemma_node_bin(*a, fs@[k as int].t, Op::Eq, u, w);
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] eq_at(a.ns@, q, x, y) == 0 by { assert(val(a.ns@, q, fs@[k as int].t) == 0); }
+                    }
+                    return true;
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
 /// The comparison `t`, if the order the facts give decides it.
 #[verifier::spinoff_prover]
 pub fn ord(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
@@ -474,6 +501,10 @@ pub fn ord(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
             if le(a, fs, y, x, 0, ODEPTH) {
                 proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == 0 by { assert(le_at(a.ns@, q, y, x, 0)); } }
                 return Some(0);
+            }
+            if unlike(a, fs, x, y) && le(a, fs, x, y, 0, ODEPTH) {
+                proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == 1 by { assert(le_at(a.ns@, q, x, y, 0) && eq_at(a.ns@, q, x, y) == 0); } }
+                return Some(1);
             }
             None
         },

@@ -130,6 +130,7 @@ pub mod ef_proj;
 pub mod ef_cong;
 pub mod ef_same;
 pub mod ef_swap;
+pub mod ef_tidy;
 pub mod ef_table;
 pub mod ef_take;
 pub mod ef_put;
