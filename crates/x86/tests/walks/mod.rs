@@ -426,6 +426,12 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 /// named (0 bytes) and the low bytes of those; terms of one value get one variable.
 struct Tr<'a> { a: &'a Arena, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)> }
 
+/// `x ^ (m & y)` with a mask `m` of a condition.
+fn choice(a: &Arena, t: usize) -> bool {
+    let mask = |t: usize| matches!(a.ns[t], Node::Bin(Op::Sub, z, _) if matches!(a.ns[z], Node::Const(0)));
+    matches!(a.ns[t], Node::Bin(Op::Xor, x, y) if [x, y].iter().any(|t| matches!(a.ns[*t], Node::Bin(Op::And, u, w) if mask(u) || mask(w))))
+}
+
 impl Tr<'_> {
     /// `ts` are to be named. Of several loads at one address the widest gets a variable.
     fn new<'a>(a: &'a Arena, fs: &'a Vec<Fact>, ts: &[usize]) -> Tr<'a> {
@@ -439,7 +445,7 @@ impl Tr<'_> {
         }
         // the low bytes of a choice by a condition are found by its cases
         let tops: Vec<(usize, u64)> = ts.iter().map(|&t| (t, x86::tv_term::range(&a2, fs, t).1)).collect();
-        for &(t, top) in tops.iter().filter(|x| matches!(a.ns[x.0], Node::Bin(Op::Xor, ..))) {
+        for &(t, top) in tops.iter().filter(|x| choice(a, x.0)) {
             for &(w, m) in &tops {
                 let Some(k) = [(1, 0xff), (2, 0xffff), (4, 0xffff_ffffu64)].into_iter().find(|x| m <= x.1).map(|x| x.0) else { continue };
                 if w == t || m >= top || matches!(a.ns[w], Node::Const(_)) { continue; }

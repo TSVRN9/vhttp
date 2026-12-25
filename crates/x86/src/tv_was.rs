@@ -14,24 +14,28 @@ proof fn lemma_xor_zero(x: u64, y: u64)
     assert(x ^ y == 0u64 ==> x == y) by (bit_vector);
 }
 
-/// The facts say that `x` is not less than `y`.
+/// The facts say that `x` is not less than `y`, both as `narrow` writes them.
 fn not_less(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
-    requires a.wf(), facts_in(a.ns@, fs@),
-    ensures r ==> x < a.ns@.len() && y < a.ns@.len() && forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, x) >= val(a.ns@, q, y),
+    requires a.wf(), facts_in(a.ns@, fs@), a.has(x), a.has(y),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> val(a.ns@, q, x) >= val(a.ns@, q, y),
 {
     let mut k: usize = 0;
     while k < fs.len()
-        invariant a.wf(), facts_in(a.ns@, fs@), k <= fs@.len(),
+        invariant a.wf(), facts_in(a.ns@, fs@), a.has(x), a.has(y), k <= fs@.len(),
         decreases fs.len() - k,
     {
         proof { assert(fs@[k as int].t < a.ns@.len()); }
         let t = fs[k].t;
         if fs[k].v == 0 {
             if let Node::Bin(Op::Lt, u, w) = a.ns[t] {
-                if u == x && w == y {
+                proof { assert(node_ok(a.ns@[t as int], t as int)); }
+                if crate::tv_simp::narrow(a, fs, u) == x && crate::tv_simp::narrow(a, fs, w) == y {
                     proof {
-                        assert(node_ok(a.ns@[t as int], t as int));
-                        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) >= val(a.ns@, q, y) by { assert(val(a.ns@, q, fs@[k as int].t) == 0); }
+                        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) >= val(a.ns@, q, y) by {
+                            assert(val(a.ns@, q, fs@[k as int].t) == 0);
+                            assert(val(a.ns@, q, x) == val(a.ns@, q, u));
+                            assert(val(a.ns@, q, y) == val(a.ns@, q, w));
+                        }
                     }
                     return true;
                 }
@@ -72,12 +76,18 @@ pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
         if fs[k].v == 0 {
             if let Node::Bin(Op::Lt, x, y) = a.ns[t] {
                 proof { assert(node_ok(a.ns@[t as int], t as int)); }
-                if ((x == i && y < x) || (y == i && x < y)) && not_less(a, fs, y, x) {
+                // each as `simp` writes it
+                let (u, w) = (crate::tv_simp::narrow(a, fs, x), crate::tv_simp::narrow(a, fs, y));
+                if ((u == i && w < u) || (w == i && u < w)) && not_less(a, fs, w, u) {
                     proof {
-                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, y) == val(a.ns@, q, x) by { assert(val(a.ns@, q, fs@[k as int].t) == 0); }
-                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, x) == val(a.ns@, q, y) by { assert(val(a.ns@, q, fs@[k as int].t) == 0); }
+                        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, u) == val(a.ns@, q, w) by {
+                            assert(val(a.ns@, q, fs@[k as int].t) == 0);
+                            assert(val(a.ns@, q, x) == val(a.ns@, q, y));
+                            assert(val(a.ns@, q, u) == val(a.ns@, q, x));
+                            assert(val(a.ns@, q, w) == val(a.ns@, q, y));
+                        }
                     }
-                    return if x == i { y } else { x };
+                    return if u == i { w } else { u };
                 }
             }
         }

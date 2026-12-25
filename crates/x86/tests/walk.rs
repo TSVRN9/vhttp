@@ -188,6 +188,7 @@ fn all_functions() {
     loop {
         round += 1;
         let t = match table(z, r, &img, us, sites, cuts, leafs, re, rts.clone(), ds.clone(), 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
+        let t1 = std::time::Instant::now();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let work = || deep(|| {
             let mut out = vec![];
@@ -204,6 +205,7 @@ fn all_functions() {
         });
         let mut bads: Vec<(At, Lg)> = std::thread::scope(|s| { let hs: Vec<_> = (0..4).map(|_| s.spawn(&work)).collect(); hs.into_iter().flat_map(|h| h.join().unwrap()).collect() });
         bads.sort_by_key(|b| b.0);
+        let walked = t1.elapsed();
         let mut new: Vec<x86::ef_act::Site> = vec![];
         let (mut again, mut drops) = (vec![], Vec::<(usize, Vec<usize>)>::new());
         // the locals that got a place: the function is walked again from its entry
@@ -344,7 +346,7 @@ fn all_functions() {
             let holes = if t.t.funs[f].hs.is_empty() { "" } else { "+ " };
             why.entry(format!("{mach} / {w}")).or_default().push(format!("{holes}{:x} {} {} {}{}", l.pc, l.inst, l.bb, if let At::Cut(..) = i { "" } else { "(after a call) " }, s.name));
         }
-        eprintln!("round {round}: {:?}, {} looked at, {} sites, {} leaf calls, {} new, {} functions lost", t0.elapsed(), todo.len(), t.t.sites.len(), t.t.leafs.len(), new.len() + calls.len(), lost.iter().filter(|x| **x).count());
+        eprintln!("round {round}: {:?} (walk {walked:?} of {:?}), {} looked at, {} sites, {} leaf calls, {} new, {} functions lost", t0.elapsed(), t1.elapsed(), todo.len(), t.t.sites.len(), t.t.leafs.len(), new.len() + calls.len(), lost.iter().filter(|x| **x).count());
         let merged: Vec<(usize, (x86::ef_led::Lc, x86::ef_cut::Stop))> = merged.into_iter().map(|(k, _, x)| (k, x)).collect();
         (us, sites, cuts, leafs) = (t.t.funs, t.t.sites, t.t.cuts, t.t.leafs);
         (z, r) = (t.c, t.rd);

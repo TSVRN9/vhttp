@@ -226,12 +226,17 @@ pub fn add_fact(a: &Arena, facts: &mut Vec<Fact>, t: usize, v: u64)
 /// Results `simp1` already has, by the id of the term modulo the length: (term, result), or `usize::MAX` for none. A term is a graph with much
 /// sharing (13 multiplications of a byte by 8 steps in `sbox_ct`), a tree of it has more nodes than can be visited.
 pub open spec fn memo_ok(ns: Seq<Node>, facts: Seq<Fact>, c: Seq<(usize, usize)>) -> bool {
-    &&& c.len() == MEMO
+    &&& c.len() > 0
     &&& forall|k: int| 0 <= k < c.len() && (#[trigger] c[k]).0 != usize::MAX ==> c[k].0 < ns.len() && c[k].1 < ns.len()
         && forall|q: Rho| facts_ok(ns, q, facts) ==> #[trigger] val(ns, q, c[k].1) == val(ns, q, c[k].0)
 }
 
-pub const MEMO: usize = 4096;
+/// How long the table is for the term `i`, whose parts all have smaller ids: most terms are small, and to fill a table takes longer than to simplify them.
+fn memo_len(i: usize) -> (r: usize)
+    ensures r > 0,
+{
+    if i < 256 { 256 } else if i < 1024 { 1024 } else { 4096 }
+}
 
 proof fn lemma_memo_ext(a0: Arena, a1: Arena, facts: Seq<Fact>, c: Seq<(usize, usize)>)
     requires ext(a0, a1), facts_in(a0.ns@, facts), memo_ok(a0.ns@, facts, c),
@@ -258,10 +263,11 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
     proof { lemma_ext(*a, *a); }
     if let Some(c) = known(a, facts, i) { return konst(a, c); }
     if matches!(a.ns[i], Node::Const(_) | Node::Var(_) | Node::Can(_, _, _) | Node::Live(_, _)) { return i; }
-    let mut c: Vec<(usize, usize)> = Vec::with_capacity(MEMO);
-    while c.len() < MEMO
-        invariant c.len() <= MEMO, forall|k: int| 0 <= k < c.len() ==> (#[trigger] c@[k]).0 == usize::MAX,
-        decreases MEMO - c.len(),
+    let n = memo_len(i);
+    let mut c: Vec<(usize, usize)> = Vec::with_capacity(n);
+    while c.len() < n
+        invariant c.len() <= n, forall|k: int| 0 <= k < c.len() ==> (#[trigger] c@[k]).0 == usize::MAX,
+        decreases n - c.len(),
     {
         c.push((usize::MAX, 0));
     }
@@ -276,10 +282,12 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     decreases fuel, 1nat,
 {
     let ghost a0 = *a;
-    let e = c[i % MEMO];
+    let n = c.len();
+    let e = c[i % n];
     proof { lemma_ext(a0, a0); }
     if e.0 == i && i != usize::MAX { return e.1; }
     let r = simp2(a, facts, i, fuel, c);
+    let n = c.len();
     let ghost (a2, r2) = (*a, r);
     let r = crate::tv_rule_part::part(a, r);
     let ghost (a3, r3) = (*a, r);
@@ -295,7 +303,7 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
         assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by { assert(val(a3.ns@, q, r3) == val(a2.ns@, q, r2)); assert(val(a2.ns@, q, r2) == val(a0.ns@, q, i)); }
     }
     let ghost c1 = c@;
-    c.set(i % MEMO, (i, r));
+    c.set(i % n, (i, r));
     proof {
         assert forall|q: Rho| facts_ok(a.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a.ns@, q, i) by {
             assert(facts_ok(a0.ns@, q, facts@));
@@ -303,7 +311,7 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
         }
         assert forall|k: int| 0 <= k < c@.len() && (#[trigger] c@[k]).0 != usize::MAX implies c@[k].0 < a.ns@.len() && c@[k].1 < a.ns@.len()
             && forall|q: Rho| facts_ok(a.ns@, q, facts@) ==> #[trigger] val(a.ns@, q, c@[k].1) == val(a.ns@, q, c@[k].0) by {
-            if k != i as int % MEMO as int { assert(c@[k] == c1[k]); }
+            if k != i as int % n as int { assert(c@[k] == c1[k]); }
         }
     }
     r

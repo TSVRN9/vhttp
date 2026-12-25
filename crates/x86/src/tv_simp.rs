@@ -157,16 +157,55 @@ fn narrower(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
     i
 }
 
-/// `x & k` is `x` when the facts keep `x` within the ones of `k`; or `narrower`'s term.
+/// A mask of low bits.
+pub open spec fn ones(k: u64) -> bool { k == 1 || k == 0xff || k == 0xffff || k == 0xffff_ffff }
+
+/// The facts keep `x` within the ones of `k`: `x` itself, or both parts of an `^` or `|`.
+fn within(a: &Arena, fs: &Vec<Fact>, x: usize, k: u64) -> (r: bool)
+    requires a.wf(), a.has(x), facts_in(a.ns@, fs@), ones(k),
+    ensures r ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) <= k,
+{
+    if range(a, fs, x).1 <= k { return true; }
+    if let Node::Bin(o, u, w) = a.ns[x] {
+        proof { lemma_node_bin(*a, x, o, u, w); }
+        if matches!(o, Op::Xor | Op::Or) && range(a, fs, u).1 <= k && range(a, fs, w).1 <= k {
+            proof {
+                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, x) <= k by {
+                    let (c, d) = (val(a.ns@, q, u), val(a.ns@, q, w));
+                    assert(c <= k && d <= k);
+                    assert((k == 1 || k == 0xff || k == 0xffff || k == 0xffff_ffff) && c <= k && d <= k ==> c ^ d <= k && c | d <= k) by (bit_vector);
+                }
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// `x & k`, or the low bytes of `x`, is `x` when the facts keep `x` within them; or `narrower`'s term. The low bytes of a sum stay: `tv_rule_low::low_sum` has
+/// its own form for them, whether the facts bound the sum or not.
 pub fn narrow(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
     requires a.wf(), a.has(i), facts_in(a.ns@, fs@),
     ensures a.has(r), forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, r) == val(a.ns@, q, i),
         forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, i) == val(a.ns@, q, r),
 {
+    if let Node::Low(n, x) = a.ns[i] {
+        proof { assert(node_ok(a.ns@[i as int], i as int)); }
+        if !matches!(a.ns[x], Node::Bin(Op::Add | Op::Sub | Op::Mul, _, _)) && (n == 1 || n == 2 || n == 4) && within(a, fs, x, mask_of(n)) {
+            proof {
+                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, i) == val(a.ns@, q, x) by {
+                    let v = val(a.ns@, q, x) as nat;
+                    assert(v < bmod(n));
+                    vstd::arithmetic::div_mod::lemma_small_mod(v, bmod(n));
+                }
+            }
+            return x;
+        }
+    }
     if let Node::Bin(Op::And, x, y) = a.ns[i] {
         proof { lemma_node_bin(*a, i, Op::And, x, y); }
         if let Some(k) = cst(a, y) {
-            if (k == 1 || k == 0xff || k == 0xffff || k == 0xffff_ffff) && range(a, fs, x).1 <= k {
+            if (k == 1 || k == 0xff || k == 0xffff || k == 0xffff_ffff) && within(a, fs, x, k) {
                 proof {
                     assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, i) == val(a.ns@, q, x) by {
                         let v = val(a.ns@, q, x);
