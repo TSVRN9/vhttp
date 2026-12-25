@@ -6,6 +6,10 @@ use vstd::prelude::*;
 use super::costs::*;
 use super::events::*;
 use super::needs::*;
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use super::qsg_needs::lemma_qsg_paths;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api_spec::qs_view::qs_paths_same;
 use super::state::SlotG;
 #[cfg(verus_keep_ghost)]
 use super::state::idx_of;
@@ -224,7 +228,7 @@ fn tail_poll<'a, S: QsNeeds<'a>, R: RouteApi>(
         exists|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(old(q).view(), final(q).view(), out),
         route_by_poll(old(q).view(), final(q).view(), c, old(route).view(), final(route).view()),
         authority_judged(names, old(q).view(), final(q).view()),
-        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        qs_paths_same(old(q).view(), final(q).view()),
         tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
         forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> woken(final(q).view(), t),
         cids_in(old(route).view(), final(route).view(), ks),
@@ -257,7 +261,7 @@ fn tail_poll<'a, S: QsNeeds<'a>, R: RouteApi>(
         assert(route_by_poll(a, q.view(), c, t0, route.view()));
         assert(authority_judged(names, a, q.view()));
         lemma_route_shell(a, q.view(), c, t0, route.view());
-        S::lemma_paths(a, q.view(), 0);
+        lemma_qsg_paths(a, q.view(), 0);
         lemma_shell_woken(a, q.view());
     }
 }
@@ -285,14 +289,14 @@ proof fn lemma_sent_push<'a, S: QsNeeds<'a>>(
         qs.push(z)[0] == qs[0],
         ts.push(t)[0] == ts[0],
         tail_post::<S>(t0, c, z, t),
-        S::qs_paths(z).subset_of(S::qs_paths(a)),
+        qs_paths_same(a, z),
 {
     lemma_sent_routes::<S>(a, z);
     lemma_tail_post_sent::<S>(t0, c, a, z, t);
     assert(route_by_poll(a, z, c, t, t));
     lemma_chain_push(names, qs, ts, c, z, t);
     lemma_route_shell(a, z, c, t, t);
-    S::lemma_paths(a, z, 0);
+    lemma_qsg_paths(a, z, 0);
 }
 
 /// `tail`'s answer `resp` to the request on `stream_id`, the next due.
@@ -358,7 +362,7 @@ fn tail_retire<'a, S: QsNeeds<'a>>(
         !(old(q).view().v_conn_spec().v_phase_spec() is Closed) ==> final(q).view() == old(q).view(),
         tail_pre::<S>(t0, c, final(q).view(), ks),
         tail_chain(names, seq![old(q).view()].push(final(q).view()), seq![t0].push(t0), c),
-        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        qs_paths_same(old(q).view(), final(q).view()),
         old(b).n() - final(b).n() <= x_q(0),
         S::capped() ==> final(b).asked() <= old(b).asked() + m_small(),
 {
@@ -374,7 +378,7 @@ fn tail_retire<'a, S: QsNeeds<'a>>(
         assert(route_by_poll(q0, q.view(), c, t0, t0));
         lemma_chain_push(names, seq![q0], seq![t0], c, q.view(), t0);
         lemma_route_shell(q0, q.view(), c, t0, t0);
-        S::lemma_paths(q0, q.view(), 0);
+        lemma_qsg_paths(q0, q.view(), 0);
     }
 }
 
@@ -408,7 +412,7 @@ fn tail_reply<'a, S: QsNeeds<'a>>(
         qs.push(r@).push(final(q).view())[0] == qs[0],
         ts.push(ts.last()).push(ts.last())[0] == ts[0],
         tail_post::<S>(t0, c, final(q).view(), ts.last()),
-        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        qs_paths_same(old(q).view(), final(q).view()),
         forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> ready(final(q).view(), t),
         old(b).n() - final(b).n() <= x_q(RESP_MAX as nat + B_PUMP as nat) + 1 + x_q(0) - SHELL_OPS,
         S::capped() ==> final(b).asked() <= old(b).asked() + m_respond(0x400) + m_small(),
@@ -459,7 +463,7 @@ fn tail_first<'a, S: QsNeeds<'a>, R: RouteApi>(
         tail_chain(names, r@.1, r@.2, c),
         r@.1.len() == 3 && r@.1[0] == old(q).view() && r@.1.last() == final(q).view(),
         r@.2.len() == 3 && r@.2[0] == old(route).view() && r@.2.last() == final(route).view(),
-        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        qs_paths_same(old(q).view(), final(q).view()),
         tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
         !(old(q).view().v_conn_spec().v_phase_spec() is Closed) ==> forall|t: u64|
             t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> woken(final(q).view(), t),
@@ -518,7 +522,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         r.1@[0] == old(route).view(),
         r.0@.last() == final(q).view(),
         r.1@.last() == final(route).view(),
-        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        qs_paths_same(old(q).view(), final(q).view()),
         tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
         // the timers `on_timeout` left later stay so.
         forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> ready(final(q).view(), t),

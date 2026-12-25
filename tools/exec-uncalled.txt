@@ -4,7 +4,6 @@
 quic::ConnApi::client_scid_len	a query: no step is owed
 quic::ConnApi::crypto_base	a query: no step is owed
 quic::ConnApi::on_tls_alert	not owed: quictls closes on TLS's alert through `close` with its code (qsg/feed.rs `feed_tls`, RFC 9001 §4.8)
-quic::ConnApi::path_state	a query: no step is owed
 quic::H3ServerApi::can_send	a query: no step is owed
 quic::H3ServerApi::client_scid_len	a query: no step is owed
 quic::H3ServerApi::on_tls_alert	as ConnApi::on_tls_alert, which it wraps
