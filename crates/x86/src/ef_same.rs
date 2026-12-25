@@ -142,6 +142,8 @@ fn one_case(a: &mut Arena, fs: &Vec<Fact>, c: usize, v: u64, u: usize, w: usize,
     ensures final(a).wf(), final(a).ns@ == old(a).ns@, r ==> forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) && val(old(a).ns@, q, c) == v ==> val(old(a).ns@, q, u) == val(old(a).ns@, q, w),
     decreases depth, 1nat,
 {
+    // the facts say that this is not the case
+    if let Some(d) = crate::tv_case::decide(a, fs, c) { if d != v { return true; } }
     let mut g = facts_clone(fs);
     add_fact(a, &mut g, c, v);
     let ghost a0 = *a;
@@ -152,6 +154,14 @@ fn one_case(a: &mut Arena, fs: &Vec<Fact>, c: usize, v: u64, u: usize, w: usize,
         }
     }
     r
+}
+
+/// `w` is known and the facts give `u` that value, once they are put into it again.
+fn value(a: &mut Arena, fs: &Vec<Fact>, u: usize, w: usize) -> (r: bool)
+    requires old(a).wf(), old(a).has(u), old(a).has(w), facts_in(old(a).ns@, fs@),
+    ensures final(a).wf(), final(a).ns@ == old(a).ns@, r ==> same(old(a).ns@, fs@, u, w),
+{
+    match known(a, fs, w) { Some(v) => match crate::tv_case::decide(a, fs, u) { Some(d) => d == v, None => false }, None => false }
 }
 
 /// **`x` and `y` have one value where the facts hold.** The arena is left as it was.
@@ -173,7 +183,7 @@ pub fn same_val(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) ->
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, fs@); }
     // what the first rewriting brought to light the facts may tell more of
-    let r1 = one_val(a, fs, u, w) || cong(a, fs, u, w) || ((u != x || w != y) && eq_under(a, fs, u, w));
+    let r1 = one_val(a, fs, u, w) || value(a, fs, u, w) || cong(a, fs, u, w) || ((u != x || w != y) && eq_under(a, fs, u, w));
     let ghost a3 = *a;
     proof { lemma_ext(a2, a2); lemma_ext_trans(a0, a2, a3); lemma_facts_ext(a0, a3, fs@); }
     let mut r = r1;

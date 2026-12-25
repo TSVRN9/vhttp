@@ -293,7 +293,9 @@ fn one_of(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>
     if std::env::var("MERGE").is_ok() { for y in [x, y] { if let Some(e) = missed(&c, &y.a, &y.facts, &y.m, &y.st, &y.cans) { if std::env::var("SHOW").is_ok() { eprintln!("  MISSED {e} at {:x}", c.m.pc); } } } }
     if std::env::var("SHOW").is_ok() { eprintln!("  STOP {} {:x}: vars {} {} -> {}, facts {} {} -> {}, cans {} {} -> {}, slots {} {} -> {}", c.f, c.m.pc, x.nv, y.nv, c.nv, x.facts.len(), y.facts.len(), c.facts.len(), x.cans.len(), y.cans.len(), c.cans.len(), x.m.stk.len(), y.m.stk.len(), c.m.stk.len()); }
     let made = |a: &Arena, t: usize| !matches!(a.ns[t], Node::Var(_) | Node::Const(_));
-    let lost = j.ps.iter().filter(|(o, n)| made(&j.a[0], *o) && made(&j.a[1], *n) || matches!(j.a[0].ns[*o], Node::Low(..)) || matches!(j.a[1].ns[*n], Node::Low(..))).count();
+    let byte = |a: &Arena, t: usize| matches!(a.ns[t], Node::Low(..));
+    // of the low bytes of something it counts more: a height that the machine computes later
+    let lost = j.ps.iter().map(|(o, n)| if byte(&j.a[0], *o) || byte(&j.a[1], *n) { 1000 } else if made(&j.a[0], *o) && made(&j.a[1], *n) { 1 } else { 0 }).sum();
     Ok((c, d, lost))
 }
 
@@ -309,7 +311,13 @@ pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<
     let (is, ps) = x86::ef_match::at_cut(c, &mut a, m, st);
     if is.len() != c.nv { return Some("the variables"); }
     ids.extend(is);
-    if !mach_same(&c.a, &c.m, &ids, Ghost::assume_new(), &mut a, &fs, Ghost::assume_new(), m) { return Some("the machine"); }
+    if !mach_same(&c.a, &c.m, &ids, Ghost::assume_new(), &mut a, &fs, Ghost::assume_new(), m) {
+        if std::env::var("MERGE").is_ok() { for k in 0..16 { if !term_same(&c.a, c.m.g[k], &ids, Ghost::assume_new(), &mut a, &fs, m.g[k]) {
+            let y = x86::ef_join::build(&c.a, c.m.g[k], &ids, &mut a, 40);
+            eprintln!("  REG {k}: {} is not {}; it is {}", show(&c.a, c.m.g[k], 9), y.map_or("nothing".into(), |y| show(&a, y, 9)), show(&a, m.g[k], 9));
+        } } }
+        return Some("the machine");
+    }
     if !mir_same(&c.a, &c.st, &ids, Ghost::assume_new(), &mut a, &fs, st, &ps) {
         if std::env::var("MERGE").is_ok() {
             for (i, o) in c.st.obs.iter().enumerate() { if ps[i] >= st.obs.len() || !ob_join(&c.a, o, &ids, Ghost::assume_new(), &mut a, &fs, &st.obs[ps[i]], &ps) { eprintln!("  OBJECT {i}: {} is not {}; {:?}", cks(&c.a, &o.cs), st.obs.get(ps[i]).map(|o| cks(&a, &o.cs)).unwrap_or_default(), ids[V_CUT..].iter().enumerate().map(|(k, x)| format!("v{} = {}", V_CUT + k, show(&a, *x, 8))).collect::<Vec<_>>()); } }

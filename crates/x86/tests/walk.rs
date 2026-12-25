@@ -261,7 +261,7 @@ fn all_functions() {
                 let bad = match leaf_call(h, &t.t.funs[f], &rts) {
                     Err(e) => e,
                     Ok((l, _)) if calls.iter().any(|y| y.0.c0.f == f && (y.0.y.c1.m.pc, y.0.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc)) => { again.push(i); continue }
-                    Ok((l, _)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count() >= WAYS => {
+                    Ok((l, lc)) if t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count() >= WAYS => {
                         // one call instead of several, on what they have in common
                         let mine: Vec<usize> = (0..t.t.leafs.len()).filter(|&k| { let y = &t.t.leafs[k]; y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st) && !merged.iter().any(|(j, _, _)| *j == k) }).collect();
                         if mine.is_empty() { again.push(i); continue }
@@ -269,6 +269,8 @@ fn all_functions() {
                         let with = |k: usize| { let y = &t.t.leafs[k]; (k, if matches!(l.r, Rou::Exit | Rou::Sys { .. }) || l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), n)) }) };
                         let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || with(k)) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });
                         let (k, r) = rs.into_iter().min_by_key(|(_, r)| r.as_ref().map_or((1, 0, 0, 0), |(c, _, n)| (0, *n, c.nv, usize::MAX - c.facts.len()))).unwrap();
+                        let ways = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count();
+                        if ways < 3 * WAYS && r.as_ref().is_ok_and(|r| r.2 >= 1000) && [&l.c0, &l.y.c1, &lc].iter().all(|c| x86::ef_table::stop_x(&t.t.funs, c)) { calls.push((l, lc)); again.push(i); continue }
                         let y = &t.t.leafs[k];
                         let r = r.and_then(|(c0, d, _)| after_leaf(l.r, l.k, l.y.c1.m.pc == x86::ef_seg::OUT, c0, d, Some(t.t.cuts[y.to].st.frs.last().unwrap().bb)));
                         match r {

@@ -549,7 +549,7 @@ impl Tr<'_> {
             Node::Var(j) if j < V_CUT => Node::Var(j),
             Node::Const(c) => Node::Const(c),
             Node::Bin(o, x, y) => { let x = self.old(x)?; Node::Bin(o, x, self.old(y)?) }
-            Node::Low(n, x) => Node::Low(n, self.old(x)?),
+            Node::Low(n, x) => { let x = self.old(x)?; let r = x86::tv_term::low(&mut self.b, n, x); self.to.insert(t, r); return Some(r); }
             Node::Load(n, x) => { let &(k, w) = self.wide.get(&x)?; if n >= k { return None; } Node::Low(n, self.old(w)?) }
             _ => return None,
         };
@@ -581,14 +581,14 @@ impl Tr<'_> {
         if let Node::Const(c) = self.a2.ns[c] { return Some(konst(&mut self.b, c)); }
         let (k, w) = self.like(t)?;
         let x = self.old(w)?;
-        Some(if k == 0 { x } else { intern(&mut self.b, Node::Low(k, x)) })
+        Some(if k == 0 { x } else { x86::tv_term::low(&mut self.b, k, x) })
     }
     fn term(&mut self, t: usize) -> usize {
         if let Node::Load(n, x) = self.a.ns[t] { if let Some(&(k, w)) = self.wide.get(&x) { if n < k { self.term(w); } } }
         if let Some(r) = self.old(t) { return r; }
         // `p + k` stays one, for what else is known of `p`
         if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y); return intern(&mut self.b, Node::Bin(Op::Add, x, y)); } }
-        if let Some((k, w)) = self.like(t) { let x = self.term(w); let r = if k == 0 { x } else { intern(&mut self.b, Node::Low(k, x)) }; self.to.insert(t, r); return r; }
+        if let Some((k, w)) = self.like(t) { let x = self.term(w); let r = if k == 0 { x } else { x86::tv_term::low(&mut self.b, k, x) }; self.to.insert(t, r); return r; }
         if let Some(&(k, x, c)) = self.plus.get(&t) {
             let x = self.term(x);
             let c = konst(&mut self.b, c);

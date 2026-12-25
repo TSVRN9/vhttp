@@ -349,6 +349,9 @@ fn le_facts(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z:
                 let c: Option<i128> = if w == v { Some(0) } else {
                     match plus(a, w) { Some((x, c)) => if x == v && (c >= 0 || at_least(a, fs, x, (-c) as u64)) { Some(c) } else { None }, None => None }
                 };
+                // or what `w` is no more than is `v`
+                let up = c.is_none() && above(a, w) == Some(v);
+                let c = if up { Some(0) } else { c };
                 if let Some(c) = c {
                     if p != v && le_in(a, fs, u, p, k - c - j, fuel - 1, z) {
                         proof {
@@ -356,7 +359,7 @@ fn le_facts(a: &Arena, fs: &Vec<Fact>, u: usize, v: usize, k: i128, fuel: u8, z:
                                 assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v);
                                 assert(le_at(a.ns@, q, p, w, j as int));
                                 assert(le_at(a.ns@, q, u, p, k - c - j));
-                                if w != v {
+                                if up { assert(val(a.ns@, q, w) <= val(a.ns@, q, v)); } else if w != v {
                                     lemma_plus(val(a.ns@, q, v), c as int);
                                     assert(val(a.ns@, q, w) == wrap(val(a.ns@, q, v) + c));
                                     if c < 0 { assert(val(a.ns@, q, v) >= (-c) as u64); }

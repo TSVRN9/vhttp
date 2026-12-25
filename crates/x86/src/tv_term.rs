@@ -345,6 +345,12 @@ proof fn lemma_chain(op: Op, u: u64, v: u64, w: u64)
     }
 }
 
+proof fn lemma_twice(u: u64, v: u64)
+    ensures op_val(Op::Xor, op_val(Op::Xor, u, v), v) == u, op_val(Op::Xor, op_val(Op::Xor, u, v), u) == v,
+{
+    assert((u ^ v) ^ v == u && (u ^ v) ^ u == v) by (bit_vector);
+}
+
 /// XORs, and additions, as one chain to the left, its operands in the order of their ids.
 pub fn r_chain(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
@@ -371,6 +377,12 @@ pub fn r_chain(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
         return Some(Rw::Tri(op, x, c, d));
     }
     if let Some((c, d)) = part_of(a, op, x) {
+        // twice the same is nothing
+        if op_eq(op, Op::Xor) && (y == d || y == c) {
+            let z = if y == d { c } else { d };
+            proof { assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Is(z)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_twice(val(a.ns@, q, c), val(a.ns@, q, d)); } }
+            return Some(Rw::Is(z));
+        }
         if y < d && as_const(a, d).is_none() {
             proof {
                 assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Tri(op, c, y, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
