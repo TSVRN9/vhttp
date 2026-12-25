@@ -88,7 +88,7 @@ pub open spec fn slots_led(s: SpecServer, w: World) -> bool {
 // =====================================================================================================================
 
 /// What was used stays used, and acts that send nothing add only what was opened.
-proof fn lemma_used_on(a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_used_on(a: Seq<Act>, b: Seq<Act>)
     requires
         crate::recs::unsent(a, b),
     ensures
@@ -128,7 +128,7 @@ proof fn lemma_used_on(a: Seq<Act>, b: Seq<Act>)
 }
 
 /// One datagram more.
-proof fn lemma_used_push(a: Seq<Act>, x: Act)
+pub proof fn lemma_used_push(a: Seq<Act>, x: Act)
     requires
         x is Sent,
         shaped(a),
@@ -203,6 +203,9 @@ proof fn lemma_quiet(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life,
         }
         crate::heard_fold::lemma_gen_got(h2, cfg, m, q.log, t.0);
         lemma_phase_on(a, b, s);
+        if s != t {
+            lemma_from_none(b, t.0);
+        }
         if t.0 == gen_used(b) + 1 {
             if s == t {
                 lemma_begun_on(h, h2, p.log, q.log, s.0);
@@ -319,7 +322,22 @@ proof fn lemma_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, q: Spe
             assert(quic::api_spec::p4d_pipe::pn_inv(q.h3s.conn)) by {
                 reveal(transmit_step);
             }
+            if u != s {
+                lemma_from_none(a, u.0);
+            }
+            quictls::worn_out::lemma_transmit_spent(p, now, q, Some(path), out);
+            assert(ps.last().kind is OneRtt ==> has_one_rtt(ps)) by {
+                assert(ps[k] == ps.last());
+            }
             lemma_phase_sent(a, x, p, q, u, t);
+        } else {
+            // no 1-RTT keys yet
+            assert(p.kp is None);
+            assert(!(ps.last().kind is OneRtt)) by {
+                lemma_under_keys(p, now, q, path, out);
+                assert(ps[k] == ps.last());
+            }
+            lemma_from_new(a, x, None, 0);
         }
     }
 }
@@ -339,7 +357,7 @@ proof fn lemma_unsent_poll(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_under_keys(p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>)
+pub proof fn lemma_under_keys(p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>)
     requires
         transmit_step(p, now, q, Some(path), out),
     ensures
@@ -690,6 +708,7 @@ proof fn lemma_born_led(old: SpecServer, u: Unit, new: SpecServer, cfg: SpecConf
     if unforgot(q) {
         lemma_accept_gens(d, 0, now, r, tp, q, ev);
         crate::heard_fold::lemma_gen_got(new.hist, cfg, m, q.log, 0);
+        lemma_from_on(Seq::empty(), m.acts, None, 0);
     }
     lemma_accept_early(d, 0, now, r, tp, q, ev);
     assert(kp_rx(q.kp) =~= Seq::<(u64, nat)>::empty());
@@ -698,7 +717,7 @@ proof fn lemma_born_led(old: SpecServer, u: Unit, new: SpecServer, cfg: SpecConf
 
 /// The states of a transmit unit, up to the `m`th.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_told(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, m: int)
+pub proof fn lemma_chain_told(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, m: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         chain_of(old, c, now, new) == (chain, paths),

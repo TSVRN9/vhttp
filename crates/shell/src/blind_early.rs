@@ -138,7 +138,6 @@ pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
         life_timed(h, l),
         life_timed(h, m),
     ensures
-        keys_worn(h, l, a) ==> keys_worn(h, m, b),
         may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED) ==> may_close(h, cfg, m, b, false, AEAD_LIMIT_REACHED),
 {
     hide(life_timed);
@@ -154,12 +153,6 @@ pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
     crate::blind::lemma_blind_sealing(h, b, k, g);
     if hs_complete(h, cfg, m, b) && gen_acked(h, b, g) {
         lemma_gen_acked(h, cfg, m, l, b, a, g);
-    }
-    if exists|x: nat| #[trigger] sealed(a, k, x) >= ku_close_at() {
-        let x = choose|x: nat| #[trigger] sealed(a, k, x) >= ku_close_at();
-        crate::blind::lemma_blind_sealing(h, a, k, x);
-        crate::blind::lemma_blind_sealing(h, b, k, x);
-        assert(sealed(b, k, x) >= ku_close_at());
     }
 }
 

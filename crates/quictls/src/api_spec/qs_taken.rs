@@ -541,7 +541,8 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
 /// The records of packet numbers an open `o` holds packets against are its logs', and the log's packets are those processed.
 #[verifier::opaque]
 pub open spec fn recs_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
-    &&& o.h3s.conn.v_phase_spec() is Open ==> o.keys.len() == 3 && rec_tied(o.h3s.conn) && recs_plain(o.h3s.conn)
+    &&& o.keys.len() == 3
+    &&& o.h3s.conn.v_phase_spec() is Open ==> rec_tied(o.h3s.conn) && recs_plain(o.h3s.conn)
     &&& rx_pkts(o.h3s.conn) == got_pkts(o.log) && rx_pkts(n.h3s.conn) == got_pkts(n.log)
 }
 

@@ -106,7 +106,6 @@ pub proof fn lemma_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         !broken(h, cfg, ls[k], ls[k].acts.take(n), false, c),
         !may_close(h, cfg, ls[k], ls[k].acts.take(n), false, c),
         !closed_by_them(h, ls[k].acts.take(n)),
-        c == AEAD_LIMIT_REACHED ==> !keys_worn(h, ls[k], ls[k].acts.take(n)),
         // whether a retirement was acknowledged is not asked (row mm-close-ids)
         c == CONNECTION_ID_LIMIT_ERROR ==> !ids_piled(cfg, frames_in(h, ls[k].acts.take(n))),
     ensures

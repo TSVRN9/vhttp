@@ -4,7 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::aead_worn::{aead_so, worn_by};
+use crate::aead_worn::{aead_so, worn_so};
 use crate::closed_h3::*;
 use crate::closing_frame::*;
 use crate::exact::*;
@@ -94,7 +94,7 @@ proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
         if app {
             app_known(h, cfg, l, a, c)
         } else {
-            acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED && keys_worn(h, l, a) || c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
+            acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED && may_close(h, cfg, l, a, false, c) || c == KEY_UPDATE_ERROR && (update_early(h, cfg, l, a) || keys_crossed(h, cfg, l, a))
         },
     ensures
         known_so(h, cfg, l, a, k, close_frame_spec(app, c, why, k)),
@@ -168,13 +168,18 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
     lemma_ground_why(h, cfg.chains, l.tp, a, ps, q, m, x);
     let (app, c, why) = q.h3s.conn.v_close_spec()->0;
     assert(has_close(ps));
-    assert(reasoned_by(worn_by(h, o, j, turn_end(h, a) as int, a), q)) by {
+    let w = worn_so(h, o, j, turn_end(h, a) as int, a, q.log, q.tls.hs.phase is Complete);
+    assert(reasoned_by(w, q) && quictls::api_spec::qs_tls::ran_ok(q.log, q.tls)) by {
         reveal(aead_so);
     }
     if !app && c == KEY_UPDATE_ERROR && refused_in(q.log, c) {
         reveal(early_so);
     } else if !app && !reason_by(false, q, c) {
-        crate::aead_worn::lemma_worn_for(h, ls, o, j, a);
+        assert(norm(raw(h, a)) == norm(q.log) && q.tls.cfg == cfg.chains && q.tls.tp == l.tp) by {
+            reveal(ground);
+        }
+        crate::aead_cause::lemma_worn_for(h, cfg, ls, o, j, a, q);
+        crate::aead_cause::lemma_spent_may(h, cfg, l, a);
     } else if !app {
         lemma_reason_judged(h, cfg, l, a, ps, q, c);
     }

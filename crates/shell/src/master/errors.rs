@@ -598,14 +598,6 @@ pub open spec fn packets_for(h: Seq<Ev>, l: Life, n: nat) -> nat
     }
 }
 
-/// What AEAD_LIMIT_REACHED is for, as far as it is proved: by the acts `a` a 1-RTT key had sealed as many packets as the server lets one
-/// seal, or so many packets came for the connection that more than the integrity limit can have failed. The server tries a packet twice
-/// at most: again when the handshake has completed.
-pub open spec fn keys_worn(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
-    ||| 2 * packets_for(h, l, turn_end(h, a)) > integ_limit()
-    ||| exists|g: nat| #[trigger] sealed(a, PacketKind::OneRtt, g) >= ku_close_at()
-}
-
 /// Two NEW_CONNECTION_ID frames that share an ID or a sequence number and are not the same.
 pub open spec fn ids_clash(x: SpecFrame, y: SpecFrame) -> bool {
     x matches SpecFrame::NewConnectionId { seq: m, cid: c, reset_token: s, .. } && (y matches SpecFrame::NewConnectionId {
@@ -921,7 +913,7 @@ pub open spec fn app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c:
 }
 
 /// D1, as far as the server's lives are proved to keep it: code `c` of a CONNECTION_CLOSE sent after the acts `a` in a packet of kind `k`
-/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-aead and mm-close-ids).
+/// is one an RFC gives. What it leaves open of `close_ok` is named here (row mm-close-ids).
 pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
     if app {
         k is OneRtt && app_known(h, cfg, l, a, c)
@@ -931,8 +923,6 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ||| closed_by_them(h, a) && c == NO_ERROR
         // which error of HTTP/3's stands behind it (RFC 9000 §10.2.3)
         ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
-        // how many packets a key sealed or can have failed to open; `may_close` counts them more closely (row mm-close-aead)
-        ||| c == AEAD_LIMIT_REACHED && keys_worn(h, l, a)
         // `may_close` leaves out those whose RETIRE_CONNECTION_ID was acknowledged (row mm-close-ids)
         ||| c == CONNECTION_ID_LIMIT_ERROR && ids_piled(cfg, frames_in(h, a))
     }
