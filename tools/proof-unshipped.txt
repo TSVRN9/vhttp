@@ -140,7 +140,6 @@ quic::lemma_conn_evicts
 quic::lemma_count_removed
 quic::lemma_crypto_kept_g_elim
 quic::lemma_crypto_kept_g_zero
-quic::lemma_ev_match_peer
 quic::lemma_evict_wf
 quic::lemma_evicted_room
 quic::lemma_find_none_len

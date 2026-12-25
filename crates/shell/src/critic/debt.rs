@@ -68,21 +68,14 @@ pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     reveal(owing);
 }
 
-/// The connection is up.
-#[verifier::opaque]
-spec fn is_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a)
-}
-
 #[verifier::spinoff_prover]
 proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
-        is_up(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         !answered(h, cfg, l, a, 3),
     ensures
         debt(h, cfg, l, a, until, Duty::Control),
 {
-    reveal(is_up);
 }
 
 #[verifier::spinoff_prover]
@@ -106,9 +99,7 @@ pub proof fn lemma_control_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     ensures
         owing(h, cfg, l, a, until, Duty::Control),
 {
-    assert(is_up(h, cfg, l, a)) by {
-        reveal(is_up);
-    }
+    hide(ending);
     lemma_control_due(h, cfg, l, a, until);
     lemma_control_able(h, cfg, l, a);
     reveal(owing);
@@ -182,71 +173,66 @@ pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
     }
 }
 
-// `free` and what is due make the debt: a lemma for each duty, as over any `d` the whole of `debt` unfolds.
+// `free` and what is due make the debt: a lemma for each duty, as over any `d` the whole of `debt` unfolds. Not from `free` itself: revealing
+// it beside `debt` costs ten times as much.
 #[verifier::spinoff_prover]
 proof fn lemma_due_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_reset(h, cfg, l, a, id),
     ensures
         debt(h, cfg, l, a, until, Duty::Reset(id)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_stop(h, a, id),
     ensures
         debt(h, cfg, l, a, until, Duty::Stop(id)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: nat)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_id(h, cfg, l, a) && n == frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len(),
     ensures
         debt(h, cfg, l, a, until, Duty::NewId(n)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_echo(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int, x: Seq<u8>)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_echo(h, a, n, x),
     ensures
         debt(h, cfg, l, a, until, Duty::Echo(n, x)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, y: Addr)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_left(h, cfg, l, a, y),
     ensures
         debt(h, cfg, l, a, until, Duty::Challenge(y)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_data(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: u64)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_stream_data(h, cfg, a, id, n),
     ensures
         debt(h, cfg, l, a, until, Duty::StreamData(id, n)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
@@ -258,6 +244,7 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         debt(h, cfg, l, a, until, d),
 {
     hide(debt);
+    reveal(free);
     match d {
         Duty::Reset(id) => lemma_due_reset(h, cfg, l, a, until, id),
         Duty::Stop(id) => lemma_due_stop(h, cfg, l, a, until, id),

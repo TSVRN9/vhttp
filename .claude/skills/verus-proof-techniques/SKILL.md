@@ -210,6 +210,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 
 81. **Near the cap, first delete every `hide` and measure (again moves 14, 24, 46).** `shell::ends_on::lemma_end_log` went 97% to 116% with more hides, and under 3% with none and two small lemmas split off: each `hide` adds a quantified axiom.
 
+82. **Do not reveal an opaque bundle beside a big `match`.** `critic::debt::lemma_due_*` took `free` (opaque, four conjuncts), revealed it and unfolded `debt`: 8M to 11M each. With the conjuncts themselves as `requires` and an empty body: under 1M.
+    The caller opens the bundle once, with the `match` hidden.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
