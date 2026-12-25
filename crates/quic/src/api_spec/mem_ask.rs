@@ -1,5 +1,5 @@
 //! What one call of `ConnApi` (`m_c_*`) and of `H3ServerApi` (`m_h3s_*`) may ask of the allocator, in bytes (row
-//! mem-turn-peak; the area doc of M0). The clauses and `sized()` are those of `h3::api_spec::mem_ask`.
+//! mem-turn-peak). The clauses and `sized()` are those of `h3::api_spec::mem_ask`.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]

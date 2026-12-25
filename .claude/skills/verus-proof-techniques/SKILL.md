@@ -235,6 +235,12 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 92. **`lemma_wf` for one bound brings every invariant.** When: a fn that only adds up costs runs out as soon as one more sum is stated. Its `q.lemma_wf()` was there for `mem_len() <= mem_qs()` and gave some
     fifteen invariants of the connection besides. Move: a lemma that ensures the one fact and calls `lemma_wf` in its own body (`shell::units_g::tail::lemma_qs_mem`): `tail_reply` 150% to 12%, `tail` 150% to
     20%, no `hide` left (dev, seed 0). Nine sets of `hide`, an early assert (24% alone, 150% in the module) and a lemma for the chain did not help.
+93. **A number for a type's size, with nothing trusted.** When: a cap must be a numeral and `size_of` has none in Verus (a `global size_of` is an axiom). Move: a closed `sized()` that says `size_of::<T>() <= k` for
+    each type, a `lemma_sized` that opens it, and beside it a rustc `const _: () = assert!(size_of::<T>() <= k);` for each conjunct; clauses read `sized() ==> asked <= old + m(n)`, and the theorem names
+    `sized()` as a hypothesis (`*/api_spec/mem_ask.rs`). Values of the caps: one lemma by `(compute_only)`; a sum with a variable count needs its products as a separate `nonlinear_arith` step.
+94. **A tree fn that moves a node out of its box makes a new box.** `let Node { .. } = *b` and `Box::new(Node { .. })` on every level is a buffer a step, and a clause "at most `z` bytes a unit" does not notice.
+    Move: pass `n: Box<Node<V>>` down and write its fields (`relink(l, n, r)` in `byteq::avl`), so that a rotation asks for nothing and `asked <= old + one node` holds for the whole insert. For the
+    clause over every `z` where nothing is asked: `lemma_owed_up(*old(bud), *bud, 0, 0)` at each return. `join_n` 58% of the cap, `split` 66% (dev, seed 0).
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
