@@ -1,6 +1,8 @@
 //! What a server owes, one duty at a time (docs/areas, mastercheck). `master::owes` is a `match` over all of them, dear to open in a module
 //! that brings in more of the statement; so it is opened here alone, behind `owing`.
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 
 #[cfg(verus_keep_ghost)]
 use crate::master::*;
@@ -54,6 +56,7 @@ pub proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// A response still to be written is a debt.
+#[verifier::spinoff_prover]
 pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
@@ -63,24 +66,18 @@ pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         owing(h, cfg, l, a, until, Duty::Reply(id)),
 {
+    hide(ending);
     reveal(owing);
-}
-
-/// The connection is up.
-#[verifier::opaque]
-spec fn is_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a)
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
-        is_up(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         !answered(h, cfg, l, a, 3),
     ensures
         debt(h, cfg, l, a, until, Duty::Control),
 {
-    reveal(is_up);
 }
 
 #[verifier::spinoff_prover]
@@ -104,9 +101,6 @@ pub proof fn lemma_control_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     ensures
         owing(h, cfg, l, a, until, Duty::Control),
 {
-    assert(is_up(h, cfg, l, a)) by {
-        reveal(is_up);
-    }
     lemma_control_due(h, cfg, l, a, until);
     lemma_control_able(h, cfg, l, a);
     reveal(owing);
@@ -138,6 +132,7 @@ pub proof fn lemma_close_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// A probe.
+#[verifier::spinoff_prover]
 pub proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
@@ -147,6 +142,7 @@ pub proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         owing(h, cfg, l, a, until, Duty::Probe(k, ptos(a, k))),
 {
+    hide(ending);
     reveal(owing);
 }
 
@@ -170,79 +166,95 @@ pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
     match d {
         Duty::Reset(id) => owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => owes_stop(h, a, id),
-        Duty::NewId(n) => owes_id(h, cfg, l, a) && n == frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len(),
+        Duty::NewId(n) => owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
         Duty::Echo(n, x) => owes_echo(h, a, n, x) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
         Duty::Challenge(y) => owes_left(h, cfg, l, a, y) && may_reach(h, cfg, l, a, y),
         Duty::StreamData(id, n) => owes_stream_data(h, cfg, a, id, n),
+        Duty::Streams(n) => owes_streams(h, cfg, a, n),
         _ => false,
     }
+}
+
+/// Of `free`, what `debt` asks. The lemmas for each duty take this in place of `free`: one `reveal` more in them cost 10M.
+#[verifier::spinoff_prover]
+proof fn lemma_free_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        free(h, cfg, l, a),
+    ensures
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+{
+    reveal(free);
 }
 
 // `free` and what is due make the debt: a lemma for each duty, as over any `d` the whole of `debt` unfolds.
 #[verifier::spinoff_prover]
 proof fn lemma_due_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_reset(h, cfg, l, a, id),
     ensures
         debt(h, cfg, l, a, until, Duty::Reset(id)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_stop(h, a, id),
     ensures
         debt(h, cfg, l, a, until, Duty::Stop(id)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: nat)
     requires
-        free(h, cfg, l, a),
-        owes_id(h, cfg, l, a) && n == frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len(),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
     ensures
         debt(h, cfg, l, a, until, Duty::NewId(n)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_echo(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int, x: Seq<u8>)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_echo(h, a, n, x),
     ensures
         debt(h, cfg, l, a, until, Duty::Echo(n, x)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, y: Addr)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_left(h, cfg, l, a, y),
     ensures
         debt(h, cfg, l, a, until, Duty::Challenge(y)),
 {
-    reveal(free);
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_due_data(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: u64)
     requires
-        free(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         owes_stream_data(h, cfg, a, id, n),
     ensures
         debt(h, cfg, l, a, until, Duty::StreamData(id, n)),
 {
-    reveal(free);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        owes_streams(h, cfg, a, n),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Streams(n)),
+{
 }
 
 #[verifier::spinoff_prover]
@@ -254,6 +266,7 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         debt(h, cfg, l, a, until, d),
 {
     hide(debt);
+    lemma_free_up(h, cfg, l, a);
     match d {
         Duty::Reset(id) => lemma_due_reset(h, cfg, l, a, until, id),
         Duty::Stop(id) => lemma_due_stop(h, cfg, l, a, until, id),
@@ -261,6 +274,7 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         Duty::Echo(n, x) => lemma_due_echo(h, cfg, l, a, until, n, x),
         Duty::Challenge(y) => lemma_due_left(h, cfg, l, a, until, y),
         Duty::StreamData(id, n) => lemma_due_data(h, cfg, l, a, until, id, n),
+        Duty::Streams(n) => lemma_due_streams(h, cfg, l, a, until, n),
         _ => {},
     }
 }
@@ -323,9 +337,30 @@ pub proof fn lemma_no_spare_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    let d = Duty::NewId(frames_out(h, a).filter(|x: Fr| x.f is NewConnectionId).len());
+    let d = Duty::NewId(seqs_issued(kept_out(h, a)).len());
     lemma_free_owes(h, cfg, l, a, until, d);
     lemma_debt(h, cfg, l, a, until, d);
+}
+
+/// MM-114 (fixed): in place of the connection ID its client lacks, a server sends one it gave before, again and again. Each such
+/// frame made the duty a new one, so `moves` never counted; now it stays what it was.
+pub proof fn lemma_same_id_again_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act)
+    requires
+        x is Sent && x->Sent_ps.len() == 1 && x->Sent_ps[0].frames.len() == 1,
+        x->Sent_ps[0].frames[0] matches SpecFrame::NewConnectionId { seq, .. } && seqs_issued(kept_out(h, a)).contains(seq),
+        kept_out(h, a.push(x)) == kept_out(h, a) + frames_of(ev_now(h[x->Sent_at]), ev_peer(h[x->Sent_at]), x->Sent_ps),
+    ensures
+        seqs_issued(kept_out(h, a.push(x))).len() == seqs_issued(kept_out(h, a)).len(),
+{
+    let p = x->Sent_ps[0];
+    let (now, to) = (ev_now(h[x->Sent_at]), ev_peer(h[x->Sent_at]));
+    let g = frames_of(now, to, x->Sent_ps);
+    reveal_with_fuel(frames_of, 2);
+    assert(x->Sent_ps.drop_last().len() == 0);
+    assert(g =~= seq![Fr { k: p.kind, pn: p.pn, now, peer: to, f: p.frames[0] }]);
+    let k = kept_out(h, a) + g;
+    assert(k.drop_last() =~= kept_out(h, a) && k.last() == g[0]);
+    assert(seqs_issued(k) =~= seqs_issued(kept_out(h, a)));
 }
 
 /// Credit a stream of the client's waits for is a debt.
@@ -362,6 +397,41 @@ pub proof fn lemma_uni_credit_never_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     assert(owes_stream_data(h, cfg, a, id, n));
     lemma_credit_debt(h, cfg, l, a, until, id, n);
     lemma_debt(h, cfg, l, a, until, Duty::StreamData(id, n));
+}
+
+/// MM-113 (fixed): the client used up its request streams and waits for more, all over but one, `x`, whose request takes long. A server
+/// that gives none before that one is over too could sleep.
+#[verifier::spinoff_prover]
+pub proof fn lemma_one_stream_holds_all_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64, x: int)
+    requires
+        free(h, cfg, l, a),
+        cfg.params@.initial_max_streams_bidi >= 100,
+        n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && 0 < n < pow2(60),
+        opened_up_to(frames_in(h, a), (4 * (n - 1)) as u64),
+        forall|k: int| 0 <= k < n && k != x ==> #[trigger] stream_over(h, a, (4 * k) as u64),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    let open = vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, a, (4 * k) as u64));
+    vstd::set_lib::lemma_int_range(0, n as int);
+    assert(open.subset_of(set![x]));
+    vstd::set_lib::lemma_len_subset(open, set![x]);
+    assert(owes_streams(h, cfg, a, n));
+    lemma_free_owes(h, cfg, l, a, until, Duty::Streams(n));
+    lemma_debt(h, cfg, l, a, until, Duty::Streams(n));
+}
+
+/// And MM-113's other half, which was too strict: our response is sent and not yet acknowledged, so the stream is not over (RFC 9000 §3.1:
+/// "Data Sent"), and counted as over.
+pub proof fn lemma_unacked_stream_not_over(h: Seq<Ev>, a: Seq<Act>, id: u64)
+    requires
+        forall|n: nat| #[trigger] ended_at(frames_out(h, a), id, n) ==> !byte_reached(h, a, id, n),
+        !reset_by(frames_out(h, a), id),
+    ensures
+        !stream_over(h, a, id),
+{
+    let f = |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id;
+    assert(!reached_them(h, a, f));
 }
 
 /// MM-73, MM-82 (fixed), which were too strict: a response the client's SETTINGS do not allow, or to a request a GOAWAY of ours turned

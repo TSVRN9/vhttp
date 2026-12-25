@@ -4,7 +4,7 @@ use vstd::prelude::*;
 
 use super::needs::QsNeeds;
 #[cfg(verus_keep_ghost)]
-use super::routes::routes_ok;
+use super::routes::{routes_ok, slots_inv_held};
 use crate::backlog::IdRing;
 use crate::handler::StaticHandler;
 #[allow(unused_imports)]
@@ -78,14 +78,14 @@ pub open spec fn addrs_ok(a: [Option<Addr>; MAX_PATHS], m: Map<PathId, Addr>) ->
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> a@[p as int] == Some(m[p])
 }
 
-/// A slot and its view: the connection well formed with that view and memory, the paths' addresses, and every path
-/// the connection has received on held (N7).
+/// A slot and its view: the connection well formed with that view and memory, the paths' addresses, held for
+/// the connection's own paths and no other (N7).
 pub open spec fn slot_base<'a, S: QsNeeds<'a>>(g: SlotG<S>, s: SpecSlot) -> bool {
     &&& g.q.wf()
     &&& g.q.view() == s.q
     &&& g.q.mem_len() == s.mem
     &&& addrs_ok(g.addrs, s.addrs)
-    &&& S::qs_paths(s.q).subset_of(s.addrs.dom())
+    &&& crate::slot_paths::slot_on_paths(s)
 }
 
 /// `slot_base` and the handshake flag.
@@ -284,10 +284,11 @@ pub open spec fn dgram_end(old: SpecServer, now: u64, r: UnitOut, new: SpecServe
 }
 
 /// The server's own transport parameters are ones a connection can run with: none is refused for them. They give each of the
-/// client's one-way streams the bytes HTTP/3 needs (`crate::master::params_ok`), and name no connection.
+/// client's one-way streams the bytes HTTP/3 needs, let it send requests (`crate::master::params_ok`), and name no connection.
 #[verifier::opaque]
 pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
-    quic::handshake::local_tp_ok(tp@) && tp@.initial_max_stream_data_uni >= 1024 && tp@.original_destination_connection_id is None
+    &&& quic::handshake::local_tp_ok(tp@) && tp@.initial_max_stream_data_uni >= 1024 && tp@.original_destination_connection_id is None
+    &&& tp@.initial_max_streams_bidi >= 100 && tp@.initial_max_stream_data_bidi_remote > 0 && tp@.initial_max_data > 0
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
@@ -361,6 +362,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.view_ok()
         &&& routes_ok::<S>(self.v@.slots, self.v@.route)
         &&& timers_armed(self.v@)
+    }
+
+    /// Every slot's connection keeps its own invariant.
+    pub proof fn lemma_slots_inv(&self)
+        requires
+            self.inv(),
+        ensures
+            slots_inv_held(self.v@),
+    {
+        assert forall|c: ConnId| #[trigger] self.v@.slots.contains_key(c) implies quictls::api::qs_inv(self.v@.slots[c].q) by {
+            assert(slot_ok(self.slots@[c as int]->Some_0, self.v@.slots[c]));
+            self.slots@[c as int]->Some_0.q.lemma_wf();
+        }
     }
 
     /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), our transport

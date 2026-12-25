@@ -8,8 +8,8 @@
 //!   log) are `QuicServerApi`'s since phase-sc 14049c99 and left this trait; the poll's bound follows from N11 (a poll
 //!   returns its log) and `lemma_wf`'s. N6 (`ev.len() <= qs_ev_cap()` in each event-returning step relation) and N8
 //!   (`quictls::api::lemma_drained_droppable`) are `QuicServerApi`'s since phase-sc 287a2624 (NEEDS-2).
-//! - N7 `qs_paths`: a connection sends only on a path it has received on (RFC 9000 §9, aud-s6): `transmit_step`'s
-//!   path is one the shell holds an address for; a transmit that sends nothing adds none.
+//! - N7 (a connection sends only on a path it has, RFC 9000 §9, aud-s6; which steps add one) left this trait: it is of
+//!   quictls's step relations alone (`qsg_needs::lemma_qsg_paths`).
 //! - N9 `lemma_issues` (SCT-R10): the CIDs a call issues (the `Add`s it logs) come from its random input's CID ranges
 //!   (`rand_ranges`: the first 8 bytes of each of the four 24-byte slices opening a pool's first 96 bytes), `accept`'s
 //!   also from the client's DCID, which it always registers; distinct ranges give distinct CIDs; a call without random
@@ -25,7 +25,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{part_step, initial_od, shell_moved, shell_sent, slot_droppable};
+use crate::theorem::{holds_id, part_step, initial_od, shell_moved, shell_sent, slot_droppable};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::qs_inv;
 use byteq::budget::Budget;
@@ -96,54 +96,39 @@ pub open spec fn polled(s0: Set<Seq<u8>>, out: Seq<CidUpdate>, s1: Set<Seq<u8>>)
     &&& route_valid(s0, out)
 }
 
+/// Every ID the table routes to the connection is its own (`own_id`), and its log adds none: how a unit leaves it.
+pub open spec fn rested<'a, S: QsNeeds<'a>>(q: SpecQuicServer) -> bool {
+    no_adds(qlog(q)) && named::<S>(q)
+}
+
+#[verifier::opaque]
+pub open spec fn named<'a, S: QsNeeds<'a>>(q: SpecQuicServer) -> bool {
+    forall|x: Seq<u8>| #[trigger] S::cid_routed(q).contains(x) ==> quictls::drawn::own_id(q, x)
+}
+
+/// A send, a retire or an answer keeps it.
+pub proof fn lemma_rested_kept<'a, S: QsNeeds<'a>>(a: SpecQuicServer, z: SpecQuicServer)
+    requires
+        rested::<S>(a),
+        S::cid_routed(z) == S::cid_routed(a),
+        no_adds(qlog(z)),
+        shell_sent(a, z) || exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(a, now, z, p, o),
+    ensures
+        rested::<S>(z),
+{
+    reveal(named);
+    assert forall|x: Seq<u8>| #[trigger] S::cid_routed(z).contains(x) implies quictls::drawn::own_id(z, x) by {
+        assert(S::cid_routed(a).contains(x));
+        quictls::drawn::lemma_own_kept(a, z, x);
+    }
+}
+
 pub trait QsNeeds<'a>: QuicServerApi<'a> {
-    /// N7: the paths the connection has received on.
-    spec fn qs_paths(v: SpecQuicServer) -> Set<PathId>;
-
-    /// N7: `accept` holds its path only; `receive` adds at most its path; `transmit` sends on a held path; every
-    /// other relation the shell drives (`timeout_step`, `pump_step`, the reset candidate's, and `shell_moved`'s) adds
-    /// none.
-    proof fn lemma_paths(old: SpecQuicServer, new: SpecQuicServer, path: PathId)
-        ensures
-            (exists|d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
-                #[trigger] accepted_ok(d, path, now, r, tp, Some(new), ev)) ==> Self::qs_paths(new).subset_of(
-                set![path],
-            ),
-            (exists|d: Seq<u8>, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(
-                old,
-                d,
-                path,
-                now,
-                r,
-                new,
-                ev,
-            )) ==> Self::qs_paths(new).subset_of(Self::qs_paths(old).insert(path)),
-            (exists|now: u64, out: Seq<u8>| #[trigger] transmit_step(old, now, new, Some(path), out)) ==> Self::qs_paths(
-                old,
-            ).contains(path) && Self::qs_paths(new) == Self::qs_paths(old),
-            (exists|now: u64, out: Seq<u8>| #[trigger] transmit_step(old, now, new, None, out)) ==> Self::qs_paths(
-                new,
-            ).subset_of(Self::qs_paths(old)),
-            (exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev))
-                ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
-            (exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(
-                old,
-                now,
-                r,
-                new,
-                ev,
-                p,
-            )) ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
-            (exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(old, tail, now, new, ev))
-                ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
-            shell_moved(old, new) ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
-    ;
-
-    /// A stopping server's step (`part_step`) adds no path, issues no CID and leaves the routed ones.
+    /// A stopping server's step (`part_step`) keeps the paths, issues no CID and leaves the routed ones.
     proof fn lemma_part(old: SpecQuicServer, new: SpecQuicServer, end: bool, now: u64)
         ensures
             part_step(old, end, now, new) ==> {
-                &&& Self::qs_paths(new).subset_of(Self::qs_paths(old))
+                &&& quictls::api_spec::qs_view::qs_paths_same(old, new)
                 &&& issues_from(qlog(old), qlog(new), Seq::empty())
                 &&& Self::cid_routed(new) == Self::cid_routed(old)
                 &&& Self::cid_clean(new) == Self::cid_clean(old)
@@ -226,13 +211,25 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
                 == Self::cid_routed(old) && Self::cid_clean(new) == Self::cid_clean(old),
     ;
 
-    /// N12, and of each ID the connection drew.
+    /// After a poll, the connection rests.
+    proof fn lemma_polled_rests(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>)
+        requires
+            qs_poll_cids_step(old, new, out),
+            qs_inv(new),
+            quic::api::conn::conn_inv(new.v_conn_spec()),
+            Self::cid_clean(new),
+        ensures
+            forall|x: Seq<u8>| #[trigger] Self::cid_routed(new).contains(x) ==> quictls::drawn::own_id(new, x),
+    ;
+
+    /// N12, and of each ID the connection drew, and of the client's first while it is in use.
     proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>)
         requires
+            qs_inv(v),
             quictls::api::qs_resets_with(v, key),
             Self::cid_clean(v),
             no_adds(qlog(v)),
-            quictls::api::qs_issued(v).contains(x) || quictls::drawn::draws_of(v).contains(x),
+            holds_id(v, x),
         ensures
             Self::cid_routed(v).contains(x),
     ;

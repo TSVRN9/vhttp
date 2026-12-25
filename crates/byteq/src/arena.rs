@@ -5,6 +5,10 @@
 //! them over a run of pushes, and `lemma_arena_cost` bounds a run of `k` pushes by `5·k + c_arena_call()`. An arena
 //! holds at most `ARENA_CHUNKS + 1` allocations and no element owns one, so dropping it is the constant
 //! `c_arena_drop()`.
+#[cfg(verus_keep_ghost)]
+use crate::budget::owed;
+#[cfg(verus_keep_ghost)]
+use crate::capvec::slot_bytes;
 use crate::budget::{tick, Budget};
 use crate::capvec::CapVec;
 use vstd::prelude::*;
@@ -20,6 +24,16 @@ pub const ARENA_MAX: usize = 33792;
 
 /// The requested bytes of one outer slot, a `Slot<CapVec<u8>>` (a `Vec<u8>` and a length; `tests/arena.rs` checks it).
 pub const ARENA_SLOT_BYTES: usize = 32;
+
+/// The most bytes a unit of the Budget asks for here: an outer slot (at most `ARENA_SLOT_BYTES`, rustc checks it below) or a
+/// chunk's octet.
+pub open spec fn arena_z() -> nat {
+    if crate::capvec::slot_bytes::<CapVec<u8>>() > 1 {
+        crate::capvec::slot_bytes::<CapVec<u8>>()
+    } else {
+        1
+    }
+}
 
 pub struct Arena {
     outer: CapVec<CapVec<u8>>,
@@ -284,6 +298,7 @@ impl Arena {
             old(self)@.len() < ARENA_MAX,
             old(bud).n() >= arena_cost(old(self)@.len(), old(self)@.len() + 1),
         ensures
+            forall|z: nat| z >= arena_z() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
             old(bud).n() - final(bud).n() == arena_cost(old(self)@.len(), old(self)@.len() + 1),
@@ -311,11 +326,20 @@ impl Arena {
         }
         if self.len % ARENA_CHUNK == 0 {
             if self.len == 0 {
+                let ghost b0 = *bud;
                 tick(Tracked(bud), (1 + ARENA_CHUNKS) as u64);
                 self.outer = CapVec::new(ARENA_CHUNKS);
+                proof {
+                    Budget::ask_slots(bud, b0, ARENA_CHUNKS as nat, slot_bytes::<CapVec<u8>>());
+                }
             }
+            let ghost b1 = *bud;
             tick(Tracked(bud), (4 + ARENA_CHUNK) as u64);
             let mut c = CapVec::new(ARENA_CHUNK);
+            proof {
+                broadcast use vstd::layout::layout_of_primitives;
+                Budget::ask_slots(bud, b1, ARENA_CHUNK as nat, slot_bytes::<u8>());
+            }
             c.push(x);
             proof {
                 assert(self.outer@.len() < ARENA_CHUNKS) by {
@@ -382,6 +406,7 @@ impl Arena {
             old(self)@.len() + s@.len() <= ARENA_MAX,
             old(bud).n() >= arena_cost(old(self)@.len(), old(self)@.len() + s@.len()),
         ensures
+            forall|z: nat| z >= arena_z() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             final(self).wf(),
             final(self)@ == old(self)@ + s@,
             old(bud).n() - final(bud).n() == arena_cost(old(self)@.len(), old(self)@.len() + s@.len()),
@@ -391,6 +416,7 @@ impl Arena {
         let mut i: usize = 0;
         while i < s.len()
             invariant
+                forall|z: nat| z >= arena_z() ==> #[trigger] owed(*bud, z) <= owed(*old(bud), z),
                 self.wf(),
                 i <= s@.len(),
                 l0 == old(self)@.len(),

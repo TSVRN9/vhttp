@@ -4,6 +4,10 @@
 //! visits each when dropped, so the outer list costs `1 + MAX_CHUNKS` either way and a chunk at most `1 + CHUNK`
 //! (Task 15). Dropping a `Chunks` runs every element's drop glue; `free_some_w` frees it a bounded piece per call
 //! (9b5 F14).
+#[cfg(verus_keep_ghost)]
+use crate::budget::owed;
+#[cfg(verus_keep_ghost)]
+use crate::capvec::slot_bytes;
 use crate::budget::{tick, Budget};
 use crate::capvec::{CapVec, Elem};
 use vstd::prelude::*;
@@ -112,6 +116,8 @@ impl<T: Elem> Chunks<T> {
     /// chunk boundary, the new chunk's allocation and its `CHUNK` slot writes and, at the first push, `outer`'s
     /// allocation and its `MAX_CHUNKS` slot writes).
     pub fn push_w(&mut self, x: T) -> (r: Ghost<nat>)
+        where
+            T::S: Clone,
         requires
             old(self).wf(),
             old(self)@.len() < MAX_LINES,
@@ -182,6 +188,8 @@ impl<T: Elem> Chunks<T> {
     /// Puts `x` at `i` in place and hands back what was there (cost 3: the chunk out of `outer` and back, swapped
     /// with an allocation-free `CapVec::new(0)`, and the swap inside it).
     pub fn replace_w(&mut self, i: usize, x: T) -> (r: (T, Ghost<nat>))
+        where
+            T::S: Clone,
         requires
             old(self).wf(),
             i < old(self)@.len(),
@@ -460,11 +468,15 @@ impl<T: Elem> Chunks<T> {
 
     /// `push_w` on the budget.
     pub fn push_w_b(&mut self, x: T, Tracked(bud): Tracked<&mut Budget>)
+        where
+            T::S: Clone,
         requires
             old(self).wf(),
             old(self)@.len() < MAX_LINES,
             old(bud).n() >= 4 + CHUNK + MAX_CHUNKS,
         ensures
+            forall|z: nat|
+                z >= slot_bytes::<T>() && z >= slot_bytes::<CapVec<T>>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
             old(bud).n() - final(bud).n() <= 4 + CHUNK + MAX_CHUNKS,
@@ -476,11 +488,19 @@ impl<T: Elem> Chunks<T> {
         }
         if self.len % CHUNK == 0 {
             if self.len == 0 {
+                let ghost b0 = *bud;
                 tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
                 self.outer = CapVec::new(MAX_CHUNKS);
+                proof {
+                    Budget::ask_slots(bud, b0, MAX_CHUNKS as nat, slot_bytes::<CapVec<T>>());
+                }
             }
+            let ghost b1 = *bud;
             tick(Tracked(bud), (3 + CHUNK) as u64);
             let mut c = CapVec::new(CHUNK);
+            proof {
+                Budget::ask_slots(bud, b1, CHUNK as nat, slot_bytes::<T>());
+            }
             c.push(x);
             self.outer.push(c);
             self.len = self.len + 1;
@@ -504,11 +524,15 @@ impl<T: Elem> Chunks<T> {
 
     /// `replace_w` on the budget.
     pub fn replace_w_b(&mut self, i: usize, x: T, Tracked(bud): Tracked<&mut Budget>) -> (r: T)
+        where
+            T::S: Clone,
         requires
             old(self).wf(),
             i < old(self)@.len(),
             old(bud).n() >= 3,
         ensures
+            final(bud).asked() == old(bud).asked(),
+            forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             final(self).wf(),
             final(self)@ == old(self)@.update(i as int, x),
             r == old(self)@[i as int],
@@ -548,6 +572,8 @@ impl<T: Elem> Chunks<T> {
             old(self).wf(),
             old(bud).n() >= k + 3 + CHUNK + MAX_CHUNKS,
         ensures
+            final(bud).asked() == old(bud).asked(),
+            forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             final(self).wf(),
             r == (final(self)@.len() == 0),
             final(self)@ == old(self)@.take(final(self)@.len() as int),
@@ -566,11 +592,13 @@ impl<T: Elem> Chunks<T> {
             assert(old(self).chunk_ok(o.len() - 1));
         }
         tick(Tracked(bud), 1);
-        let mut c = self.outer.pop().unwrap();
+        let mut c: CapVec<T> = self.outer.pop().unwrap();
         let ghost c0 = c@;
         let mut n: usize = 0;
         while n < k && c.len() > 0
             invariant
+                forall|z: nat| #[trigger] owed(*bud, z) <= owed(*old(bud), z),
+                bud.asked() == old(bud).asked(),
                 c.wf(),
                 c.cap() == CHUNK,
                 n <= k,

@@ -98,7 +98,7 @@ pub proof fn lemma_amp_ok_prefixes()
 }
 
 /// `amp_ok` extends to `t.push(e)` when the whole new trace satisfies it.
-proof fn lemma_amp_push(t: Seq<AmpEv>, e: AmpEv)
+pub proof fn lemma_amp_push(t: Seq<AmpEv>, e: AmpEv)
     requires
         amp_ok(t),
         !validated_in(t.push(e)) ==> sent_sum(t.push(e)) <= 3 * recv_sum(t.push(e)),

@@ -188,6 +188,25 @@ pub open spec fn conn_close_kept(old: SpecConn, new: SpecConn) -> bool {
     new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing)
 }
 
+/// The packets processed from `old` to `new` came after the datagrams `old` had sent, and before those that `new` has not.
+pub open spec fn rx_between(old: SpecConn, new: SpecConn) -> bool {
+    &&& old.rx_log.len() <= new.rx_log.len() && old.out_log.len() <= new.out_log.len()
+    &&& forall|j: int| 0 <= j < new.rx_log.len() ==> if j < old.rx_log.len() {
+        #[trigger] new.rx_log[j] == old.rx_log[j]
+    } else {
+        old.out_log.len() <= new.rx_log[j].sent <= new.out_log.len()
+    }
+}
+
+/// `conn_close_kept`, and what the connection closed for stands (`rfc_conn::frame_ended`): it processes no packet more, and is judged by
+/// the same transport parameters of ours and connection ID of the client's.
+pub open spec fn conn_why_kept(old: SpecConn, new: SpecConn) -> bool {
+    &&& conn_close_kept(old, new)
+    &&& rx_between(old, new)
+    &&& new.hs.local_tp == old.hs.local_tp && new.hs.ids@.client_scid == old.hs.ids@.client_scid
+    &&& !(old.v_phase_spec() is Open) ==> new.rx_log == old.rx_log
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10
 //# An endpoint MAY discard connection state if it does not have a
 //# validated path on which it can send packets; see Section 8.2.
@@ -443,12 +462,14 @@ pub open spec fn conn_ids_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& peer_ids_same(old.cids.peer_cids, new.cids.peer_cids)
 }
 
-/// Both records of connection IDs are well formed, and `issued_g` is ours.
+/// Both records of connection IDs are well formed, and `issued_g` is ours; and the records of packet numbers refuse what they say
+/// (`recs_plain`).
 pub open spec fn conn_cids_ok(v: SpecConn) -> bool {
     &&& v.cids.local_cids.wf()
     &&& v.cids.peer_cids.wf()
     &&& v.cids.local_cids.issued() == v.cids.issued_g
     &&& v.cids.issued_g.len() > 0
+    &&& crate::api_spec::refusals::recs_plain(v)
 }
 
 /// `poll_transmit`'s: the NEW_CONNECTION_IDs sent grow by the datagram's.
@@ -1202,6 +1223,7 @@ impl Connection {
     }
 
     /// `streams_tx` from nothing polled is `conn_peer_step` and `conn_credits_sent` over the view.
+    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_conn_tx(o: Connection, c: Connection)
         requires
             c.wf(),
@@ -1217,6 +1239,13 @@ impl Connection {
         let ev = o.events@;
         assert(ev_pushed(ev, ev) =~= Seq::<SpecStreamEvent>::empty());
         assert(event_views(ev) + ev_pushed(ev, ev) =~= event_views(ev));
+        // The view's events, said apart: in the whole crate the solver missed that they are these.
+        let (vo, vc) = (o.view_spec(), c.view_spec());
+        assert(vo.streams.events == ev && vc.streams.events == ev);
+        assert(ev_appended(vo.streams.events, vc.streams.events));
+        assert(ev_pushed(vo.streams.events, vc.streams.events) =~= Seq::<SpecStreamEvent>::empty());
+        assert(vo.streams.streams == o.streams && vc.streams.streams == c.streams);
+        assert(conn_no_revival(vo, vc));
         if let Some(s0) = o.streams {
             let e = Seq::<SpecStreamEvent>::empty();
             if c.streams is None {

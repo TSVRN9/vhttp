@@ -108,7 +108,7 @@ none <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::initiate Unreso
 none <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::on_timeout Unresolved
 none <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::open_1rtt Unresolved
 none <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::seal_1rtt Unresolved
-none <quic::path::Paths as quic::api::p10a::PathEvictApi>::evict_for_new Unsupported
+none <quic::path::Paths as quic::api::p10a::PathEvictApi>::evict_for_new Unresolved
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::apply Unsupported
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::has_room Unsupported
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::lookup Unsupported
@@ -275,11 +275,11 @@ none quic::ack_track::insert_pn Unresolved
 none quic::admission::RetryKey::check Unresolved
 none quic::api::conn::sat_ConnApi_open Unsupported
 none quic::api_spec::evict::sat_conn_evicts Unresolved
-none quic::cid::LocalCids::ever_has Unsupported
-none quic::cid::LocalCids::find_cid Unsupported
-none quic::cid::LocalCids::find_seq Unsupported
+none quic::cid::LocalCids::ever_has Unresolved
+none quic::cid::LocalCids::find_cid Unresolved
+none quic::cid::LocalCids::find_seq Unresolved
 none quic::cid::LocalCids::is_active Unresolved
-none quic::cid::LocalCids::issue Unsupported
+none quic::cid::LocalCids::issue Unresolved
 none quic::cid::LocalCids::on_frame_lost Unresolved
 none quic::cid::LocalCids::on_retire Unresolved
 none quic::cid::LocalCids::pending_frame Unresolved
@@ -297,18 +297,18 @@ none quic::cid::PeerCids::is_active Unsupported
 none quic::cid::PeerCids::on_new_cid Unsupported
 none quic::cid::PeerCids::on_unseen_cid Unsupported
 none quic::cid::PeerCids::repeat_raise Unsupported
-none quic::cid::PeerCids::retire_acked Unsupported
-none quic::cid::PeerCids::retire_lost Unsupported
+none quic::cid::PeerCids::retire_acked Unresolved
+none quic::cid::PeerCids::retire_lost Unresolved
 none quic::cid::PeerCids::retire_prefix Unsupported
 none quic::cid::PeerCids::use_next Unsupported
 none quic::cid::contains_q Unresolved
 none quic::cid::contains_u64 Unresolved
 none quic::cid::count_prefix Unsupported
 none quic::cid::index_of_q Unsupported
-none quic::cid::index_of_u64 Unsupported
+none quic::cid::index_of_u64 Unresolved
 none quic::cid::match_scan Unsupported
-none quic::cid_evict::EvictedCids::prune Unsupported
-none quic::cid_evict::EvictedCids::retire Unsupported
+none quic::cid_evict::EvictedCids::prune Unresolved
+none quic::cid_evict::EvictedCids::retire Unresolved
 none quic::cid_evict::EvictedCids::settle Unresolved
 none quic::codec_c::put_ack_head_c Unresolved
 none quic::codec_c::put_close_body_c Unresolved
@@ -495,6 +495,8 @@ none quic::conn::tls::<impl quic::conn::Connection>::reap_ctx_i_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::reap_dead_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::step_dead_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_built_b Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::add_built_in Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::add_long_spaces_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_space_packet_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_spaces_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::build_path_datagram Unsupported
@@ -569,7 +571,7 @@ none quic::h3s_send::resp_over Unsupported
 none quic::key_phase::KeyPhase::note_sent Unresolved
 none quic::key_phase::seal_into Unsupported
 none quic::path::Paths::evict_at Unresolved
-none quic::path::Paths::replace_path Unsupported
+none quic::path::Paths::replace_path Unresolved
 none quic::pipeline::accept_datagram_b Unsupported
 none quic::pipeline::open_first_b Unsupported
 none quic::pipeline::open_for_b Unsupported

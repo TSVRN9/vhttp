@@ -308,6 +308,25 @@ proof fn lemma_step_marks(old: SpecConn, new: SpecConn, path: PathId, len: usize
         && crate::rfc_conn::conn_took_logged(old, new, path, len, now, packets, error, took)
 }
 
+/// A path validated by nothing: event `n` of path `q` validates it, and no packet processed in the step did. Refused
+/// (`paths_by`), so what is sent there stays within three times what came.
+pub proof fn lemma_datagram_validates_unasked_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
+    rand: Seq<u8>, q: PathId, n: int)
+    requires
+        crate::api_spec::path_heard::tr(old.paths.paths, q).len() <= n < crate::api_spec::path_heard::tr(new.paths.paths, q).len(),
+        crate::api_spec::path_heard::tr(new.paths.paths, q)[n] is Validated || crate::api_spec::path_heard::tr(new.paths.paths, q)[n] is Answered,
+        forall|k: int| !#[trigger] crate::rfc_conn::validated_by(old, new, path, q, crate::api_spec::path_heard::tr(new.paths.paths, q)[n], k),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
+        let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old, packets, took, error)
+            && crate::rfc_conn::conn_took_logged(old, new, path, len, now, packets, error, took);
+        let k = crate::rfc_conn::lemma_validated_by(old, new, path, len, now, packets, error, took, q, n);
+        assert(false);
+    }
+}
+
 /// An entry left out: the first packet of a datagram on a path the connection knows passes the gate, and the log does not have
 /// it next. Refused (`conn_took_logged`), so no packet is dropped in silence.
 pub proof fn lemma_datagram_hides_packet_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, now: u64,
@@ -437,6 +456,24 @@ pub proof fn lemma_datagram_moves_record_rejects(old: SpecConn, new: SpecConn, p
         !conn_step_on_datagram(old, new, path, len, Seq::empty(), error, now, rand),
 {
     reveal(crate::conn::conn_frames_judged);
+}
+
+/// A datagram takes a path though no packet of it opened, or the one in error is not to be processed: a made-up address would
+/// hold one of the `MAX_PATHS` for good (docs/rca/2026-12-24-slot-before-open.md; RFC 9000 §9). Refused.
+pub proof fn lemma_unopened_path_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, error: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>, q: PathId)
+    requires
+        old.v_phase_spec() is Open,
+        error matches Some((_, h)) ==> !old.v_gate_spec(path, len, h),
+        !old.v_has_path(q),
+        new.v_has_path(q),
+    ensures
+        !conn_step_on_datagram(old, new, path, len, Seq::empty(), error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, Seq::empty(), error, now, rand) {
+        reveal(crate::conn::conn_frames_judged);
+        assert(new.paths.paths.has(q));
+        assert(q == path);
+    }
 }
 
 /// The one packet of a datagram is taken, the connection goes on, and the space's debt is not what the packet makes it (RFC

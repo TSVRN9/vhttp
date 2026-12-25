@@ -573,7 +573,7 @@ pub open spec fn tail_post<'a, S: QsNeeds<'a>>(t0: SpecTable, c: ConnId, q: Spec
         #![trigger find_key(t.cids, k)]
         #![trigger S::cid_routed(q).contains(k)]
         (find_key(t.cids, k) == Some(c)) == S::cid_routed(q).contains(k)
-    &&& no_adds(qlog(q))
+    &&& rested::<S>(q)
     &&& S::cid_clean(q)
     &&& forall|k: Seq<u8>| #![trigger find_key(t.cids, k)] moved_by(t0, t, c, k)
     &&& forall|x: ConnId| #[trigger] member(t.conns, x) ==> member(t0.conns, x) || x == c
@@ -593,7 +593,7 @@ pub open spec fn routes_ok<'a, S: QsNeeds<'a>>(slots: Map<ConnId, SpecSlot>, rou
     &&& forall|x: ConnId, k: Seq<u8>|
         #![trigger S::cid_routed(v.slots[x].q).contains(k)]
         v.slots.contains_key(x) && S::cid_routed(v.slots[x].q).contains(k) ==> find_key(v.route.cids, k) == Some(x)
-    &&& forall|x: ConnId| #![trigger v.slots[x]] v.slots.contains_key(x) ==> no_adds(qlog(v.slots[x].q)) && S::cid_clean(
+    &&& forall|x: ConnId| #![trigger v.slots[x]] v.slots.contains_key(x) ==> rested::<S>(v.slots[x].q) && S::cid_clean(
         v.slots[x].q,
     )
     &&& forall|x: ConnId| #[trigger] member(v.route.conns, x) ==> v.slots.contains_key(x)
@@ -641,7 +641,7 @@ pub proof fn lemma_pre_slot<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, q: Spe
     reveal(routes_ok);
     reveal(tail_pre);
     reveal(tail_post);
-    assert(no_adds(qlog(v.slots[c].q)));
+    assert(rested::<S>(v.slots[c].q));
     assert forall|k: Seq<u8>| #![trigger find_key(v.route.cids, k)] (find_key(v.route.cids, k) == Some(c))
         == S::cid_routed(q).contains(k) by {
         if S::cid_routed(v.slots[c].q).contains(k) {
@@ -714,10 +714,10 @@ pub proof fn lemma_routes_after<'a, S: QsNeeds<'a>>(
                 assert(moved_by(t0, t, c, k));
             }
         }
-        assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies no_adds(qlog(w.slots[x].q))
+        assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies rested::<S>(w.slots[x].q)
             && S::cid_clean(w.slots[x].q) by {
             if x != c {
-                assert(no_adds(qlog(v.slots[x].q)) && S::cid_clean(v.slots[x].q));
+                assert(rested::<S>(v.slots[x].q) && S::cid_clean(v.slots[x].q));
             }
         }
         assert forall|x: ConnId| #[trigger] member(u.conns, x) implies w.slots.contains_key(x) by {
@@ -741,9 +741,9 @@ pub proof fn lemma_routes_after<'a, S: QsNeeds<'a>>(
             assert(moved_by(t0, t, c, k));
             lemma_drop_find(t.cids, c, k);
         }
-        assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies no_adds(qlog(w.slots[x].q))
+        assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies rested::<S>(w.slots[x].q)
             && S::cid_clean(w.slots[x].q) by {
-            assert(no_adds(qlog(v.slots[x].q)) && S::cid_clean(v.slots[x].q));
+            assert(rested::<S>(v.slots[x].q) && S::cid_clean(v.slots[x].q));
         }
         assert forall|x: ConnId| #[trigger] member(u.conns, x) implies w.slots.contains_key(x) by {
             lemma_member_drop(t.conns, c, x);
@@ -909,7 +909,7 @@ pub proof fn lemma_routes_q<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, w: Spe
         forall|x: ConnId| x != c && #[trigger] v.slots.contains_key(x) ==> w.slots[x] == v.slots[x],
         S::cid_routed(w.slots[c].q) == S::cid_routed(v.slots[c].q),
         S::cid_clean(w.slots[c].q) == S::cid_clean(v.slots[c].q),
-        no_adds(qlog(w.slots[c].q)),
+        rested::<S>(w.slots[c].q),
     ensures
         routes_ok::<S>(w.slots, w.route),
 {
@@ -924,21 +924,80 @@ pub proof fn lemma_routes_q<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, w: Spe
         && S::cid_routed(w.slots[x].q).contains(k) implies find_key(t.cids, k) == Some(x) by {
         assert(S::cid_routed(v.slots[x].q).contains(k));
     }
-    assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies no_adds(qlog(w.slots[x].q))
+    assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies rested::<S>(w.slots[x].q)
         && S::cid_clean(w.slots[x].q) by {
         if x != c {
-            assert(no_adds(qlog(v.slots[x].q)) && S::cid_clean(v.slots[x].q));
+            assert(rested::<S>(v.slots[x].q) && S::cid_clean(v.slots[x].q));
         } else {
             assert(S::cid_clean(v.slots[c].q));
         }
     }
 }
 
-/// A datagram the table drops, or one that opens a connection, names no connection ID a slot has issued (`lemma_unrouted`).
+/// Every slot's connection keeps its invariant.
+pub open spec fn slots_inv_held(v: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] v.slots.contains_key(c) ==> quictls::api::qs_inv(v.slots[c].q)
+}
+
+/// An ID a slot has is routed to it.
+proof fn lemma_held_routed<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, x: Seq<u8>)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        slots_at(v),
+        slots_inv_held(v),
+        v.slots.contains_key(c),
+        holds_id(v.slots[c].q, x),
+    ensures
+        find_key(v.route.cids, x) == Some(c),
+{
+    reveal(routes_ok);
+    assert(rested::<S>(v.slots[c].q) && S::cid_clean(v.slots[c].q));
+    S::lemma_issued_routed(v.slots[c].q, v.cfg.reset_key, x);
+    assert(S::cid_routed(v.slots[c].q).contains(x));
+}
+
+/// A datagram the table leads to a connection names it by an ID of its own.
+pub proof fn lemma_routes_own<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>, c: ConnId)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        route_spec(v.route, d) == quic::route::SpecRoute::Existing(c),
+    ensures
+        names_own(v.slots[c].q, d),
+{
+    reveal(routes_ok);
+    reveal(names_own);
+    reveal(named);
+    assert forall|k: Seq<u8>| #[trigger] find_key(v.route.cids, k) == Some(c) implies quictls::drawn::own_id(v.slots[c].q, k) by {
+        assert(rested::<S>(v.slots[c].q));
+        assert(S::cid_routed(v.slots[c].q).contains(k));
+    }
+}
+
+/// So no two slots have one ID.
+pub proof fn lemma_ids_own<'a, S: QsNeeds<'a>>(v: SpecServer)
+    requires
+        routes_ok::<S>(v.slots, v.route),
+        slots_at(v),
+        slots_inv_held(v),
+    ensures
+        ids_own(v),
+{
+    reveal(ids_own);
+    assert forall|c: ConnId, d: ConnId, x: Seq<u8>| #![trigger holds_id(v.slots[c].q, x), holds_id(v.slots[d].q, x)]
+        v.slots.contains_key(c) && v.slots.contains_key(d) && c != d && holds_id(v.slots[c].q, x) implies !holds_id(v.slots[d].q, x) by {
+        lemma_held_routed::<S>(v, c, x);
+        if holds_id(v.slots[d].q, x) {
+            lemma_held_routed::<S>(v, d, x);
+        }
+    }
+}
+
+/// A datagram the table drops, or one that opens a connection, names no connection ID a slot has (`lemma_unrouted`).
 pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
     requires
         routes_ok::<S>(v.slots, v.route),
         slots_at(v),
+        slots_inv_held(v),
     ensures
         route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
         route_spec(v.route, d) is NewInitial ==> (quic::api_spec::p10a::initial_of(d) matches Some(i) ==> unissued(v, i.0)),
@@ -953,22 +1012,19 @@ pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
     }
 }
 
-/// A connection ID the table does not hold is none a slot has issued: each one is routed (N12), so the table would have found it.
-proof fn lemma_unrouted<'a, S: QsNeeds<'a>>(v: SpecServer, x: Seq<u8>)
+/// A connection ID the table does not hold is none a slot has: each one is routed (N12), so the table would have found it.
+pub proof fn lemma_unrouted<'a, S: QsNeeds<'a>>(v: SpecServer, x: Seq<u8>)
     requires
         routes_ok::<S>(v.slots, v.route),
         slots_at(v),
+        slots_inv_held(v),
         find_key(v.route.cids, x) is None,
     ensures
         unissued(v, x),
 {
-    reveal(routes_ok);
-    assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies !quictls::api::qs_issued(v.slots[c].q).contains(x)
-        && !quictls::drawn::draws_of(v.slots[c].q).contains(x) by {
-        if quictls::api::qs_issued(v.slots[c].q).contains(x) || quictls::drawn::draws_of(v.slots[c].q).contains(x) {
-            assert(no_adds(qlog(v.slots[c].q)) && S::cid_clean(v.slots[c].q));
-            S::lemma_issued_routed(v.slots[c].q, v.cfg.reset_key, x);
-            assert(S::cid_routed(v.slots[c].q).contains(x));
+    assert forall|c: ConnId| #[trigger] v.slots.contains_key(c) implies !holds_id(v.slots[c].q, x) by {
+        if holds_id(v.slots[c].q, x) {
+            lemma_held_routed::<S>(v, c, x);
         }
     }
 }
@@ -1077,7 +1133,7 @@ pub proof fn lemma_tail_post_poll<'a, S: QsNeeds<'a>>(
     requires
         applied_ok(t0, c, S::cid_routed(a), ks, out, t),
         polled(S::cid_routed(a), out, S::cid_routed(z)),
-        no_adds(qlog(z)),
+        rested::<S>(z),
         S::cid_clean(z),
     ensures
         tail_post::<S>(t0, c, z, t),
@@ -1092,20 +1148,20 @@ pub proof fn lemma_tail_post_sent<'a, S: QsNeeds<'a>>(t0: SpecTable, c: ConnId, 
         tail_post::<S>(t0, c, a, t),
         S::cid_routed(z) == S::cid_routed(a),
         S::cid_clean(z) == S::cid_clean(a),
-        no_adds(qlog(a)) ==> no_adds(qlog(z)),
+        rested::<S>(a) ==> rested::<S>(z),
     ensures
         tail_post::<S>(t0, c, z, t),
 {
     reveal(tail_post);
 }
 
-/// A slot's log has no `Add` pending.
+/// A slot's log has no `Add` pending, and what is routed to it is its own.
 pub proof fn lemma_slot_no_adds<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId)
     requires
         routes_ok::<S>(v.slots, v.route),
         v.slots.contains_key(c),
     ensures
-        no_adds(qlog(v.slots[c].q)),
+        rested::<S>(v.slots[c].q),
 {
     reveal(routes_ok);
 }

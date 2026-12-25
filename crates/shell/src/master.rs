@@ -47,6 +47,8 @@ use crate::theorem::*;
 use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
 #[allow(unused_imports)]
 use quic::api_spec::p10a::Token;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::conf_limit;
 #[allow(unused_imports)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
@@ -135,9 +137,12 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     &&& a.len() == 0 ==> match x {
         // RFC 9000 §7.2, §14.1: a connection begins with a client's Initial, in a datagram of at least 1200 bytes; it is the
         // first packet of the datagram that opens (§12.2 has the others processed when one does not), and the datagram is
-        // that connection's alone (§8.1): its first packet has the same connection ID
-        Act::Opened { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid),
-        Act::Refused { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid),
+        // that connection's alone (§8.1): its first packet has the same connection ID. A server asked to stop begins none:
+        // it ends when those it has are over
+        Act::Opened { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid)
+            && !stopped(h, at),
+        Act::Refused { at, p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid)
+            && !stopped(h, at),
         _ => false,
     }
     &&& a.len() > 0 ==> !(a.last() is Gone)
@@ -151,7 +156,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
             && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
-        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && l.out.contains_key(id),
+        Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
         Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
             == Some(false),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
@@ -339,21 +344,50 @@ pub open spec fn in_turn(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
 }
 
 /// The datagram `h[at]` opens a connection: a client Initial that names no connection of ours and opens with the keys
-/// its connection ID gives.
+/// its connection ID gives. An ID that a connection there drew, whether it told its client yet or not, is that connection's.
 pub open spec fn opens_conn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let d = ev_data(h[at]);
     &&& d.len() >= MIN_INITIAL_DATAGRAM
     &&& dcid_of(d) matches Some(c) && c.len() >= 8 && {
         &&& forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, c)
+        &&& forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> !issued_id(h, ls[j], c)
         &&& rfc_unprotect(d, seq![Some(rfc_initial_keys(c)), None, None], seq![None, None, None]) matches Ok((Some(p), _))
             && p.kind is Initial
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.2
+//# When an Initial packet is sent by a client that has not previously
+//# received an Initial or Retry packet from the server, the client
+//# populates the Destination Connection ID field with an unpredictable
+//# value.
+/// The datagram `h[at]` goes to the ID that the client of a connection still there chose first. An Initial to it is most likely that
+/// client's own, sent again and late: a server that remembers the ID after the Initial keys are gone (`names_first`) begins no second
+/// connection for it, and one that forgot it may.
+pub open spec fn remembered(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    exists|j: int| #[trigger] alive(h, ls, at).contains(j) && dcid_of(ev_data(h[at])) == Some(ls[j].odcid)
+}
+
+/// Some connection, not only the one a reset would end, opened a packet of the datagram `h[at]`.
+pub open spec fn opened_by_one(ls: Seq<Life>, at: int) -> bool {
+    exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && (ls[j].acts[i] matches Act::Opened { at: n, .. }
+        && n == at)
 }
 
 /// The unsupported-version datagram `h[at]` names no connection of ours.
 pub open spec fn names_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid, .. })
         && forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//# However, endpoints MUST treat any packet ending in a
+//# valid stateless reset token as a Stateless Reset, as other QUIC
+//# versions might allow the use of a long header.
+/// The datagram `h[at]` ends in a reset token that the client of a connection there gave it, for an ID in use (`is_reset_to`): it is a
+/// Stateless Reset, whatever its header, and nothing answers it.
+pub open spec fn ends_in_token(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    exists|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) && reset_ok(h, acts_before(ls[j], at), at)
 }
 
 /// The turns in which a connection that has something to do may be passed over for others.
@@ -475,14 +509,19 @@ pub open spec fn token_given(h: Seq<Ev>, l: Life, cid: Seq<u8>, x: Seq<u8>) -> b
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
-//# The
-//# same stateless reset token MUST NOT be used for multiple connection
-//# IDs.
-/// Every reset token given is the one our static key gives its connection ID (RFC 9000 §10.3.2), so a server that kept nothing
-/// of the connection can still reset it; and no two IDs of the connection have the same.
+//# A single static key can be used across all connections to the same
+//# endpoint by generating the proof using a pseudorandom function that
+//# takes a static key and the connection ID chosen by the endpoint (see
+//# Section 5.1) as input.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
+/// Every reset token given is the one our static key gives its connection ID, so a server that kept nothing of the connection can still
+/// reset it; and no ID is given twice, under two numbers. That two IDs' tokens differ is not said: they are 16 bytes of a pseudorandom
+/// function, the scheme the RFC itself gives, and nothing proves of one that it never meets itself (docs/master-theorem.md).
 pub open spec fn tokens_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& forall|cid: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, cid, x) ==> x == rfc_reset_token(cfg.reset_key, cid)
-    &&& forall|c: Seq<u8>, d: Seq<u8>, x: Seq<u8>| #[trigger] token_given(h, l, c, x) && #[trigger] token_given(h, l, d, x) ==> c == d
+    &&& forall|m: u64, n: u64, c: Seq<u8>| #[trigger] id_given(h, l, m, c) && #[trigger] id_given(h, l, n, c) ==> m == n
 }
 
 /// The connection gives its client the connection ID `c` as its `seq`th: the one of its transport parameters (0), or in a
@@ -497,9 +536,15 @@ pub open spec fn id_given(h: Seq<Ev>, l: Life, seq: u64, c: Seq<u8>) -> bool {
 }
 
 /// `c` is a connection ID made of the bytes of a draw at `x` (the `Rand` event and the offset in it), or, where those were in use
-/// already, of spare ones of the same draw.
+/// already, of spare ones of the same pool. So bytes that are no spare make one ID in all (`rand_apart`).
 pub open spec fn id_made_at(h: Seq<Ev>, c: Seq<u8>, x: (int, int)) -> bool {
-    exists|o: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, x.0, o)
+    exists|o: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, x.0, o) && (o == x.1 || spare_for(x.1, o))
+}
+
+/// The spare bytes at offset `o` of a draw are of the pool that offset `x` is in.
+pub open spec fn spare_for(x: int, o: int) -> bool {
+    let z = if x >= crate::io::RAND_POOL { crate::io::RAND_POOL as int } else { 0 };
+    exists|c: int| N_RANGES <= c < n_cands() && o == z + #[trigger] cand_off(c)
 }
 
 /// Every connection ID given has a place in a draw of its own: `l.ids` says which.
@@ -563,7 +608,8 @@ pub open spec fn retry_made(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
 
 /// Every datagram received was taken up: by the connection it names, by a new one if it opens one and the server has
 /// room (`MAX_CONNS`, `RETRY_THRESHOLD`; RFC 9000 §5.2.2 lets a server refuse) and it does not carry a token of ours that
-/// expired or was another address's (§8.1.2), or by a Retry. A server asked to stop takes no new one.
+/// expired or was another address's (§8.1.2) and is no late one to a connection there (`remembered`), or by a Retry. A server asked
+/// to stop takes no new one.
 pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let from = ev_peer(h[at]);
     ||| exists|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r)
@@ -576,7 +622,10 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
             let a1 = a.push(Act::Tick { at: tick_of(h, at) });
             &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
             &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
-            &&& reset_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+            //# Endpoints MAY skip this check if any packet from a datagram is
+            //# successfully processed.
+            &&& reset_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
         })
         //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
         //# The receiver of coalesced QUIC packets MUST
@@ -592,16 +641,16 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         //# If the version selected by the client is not acceptable to the
         //# server, the server responds with a Version Negotiation packet; see
         //# Section 17.2.1.
-        &&& names_none(h, cfg, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
+        &&& names_none(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
             + 1] matches Ev::Sent { to, bytes, .. } && to == from && bytes == v))
         //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
         //# An endpoint that receives packets that it cannot process sends a
         //# packet in the following layout (see Section 1.3):
         &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
-            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len() && h[at + 1] is Sent
+            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) && !ends_in_token(h, ls, at) ==> at + 1 < h.len() && h[at + 1] is Sent
             && stateless_reset(h, cfg, ls, at + 1))
-        &&& opens_conn(h, cfg, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
-            && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || stopped(h, at) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
+        &&& opens_conn(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
+            && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || stopped(h, at) || remembered(h, ls, at) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
             >= quic::route::MAX_CONNS || alive(h, ls, at).filter(
             |j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a)),
         ).len() >= RETRY_THRESHOLD
@@ -641,13 +690,31 @@ pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -
     ||| stateless_reset(h, cfg, ls, at)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2
+//# In QUIC version 1, this value MUST NOT exceed 20 bytes.
 /// The connection ID that the Retry `h[at]` gives the client names no connection there. No sentence of an RFC asks this of a server by
 /// itself; it follows from two: the client has to send its next Initial to that ID (RFC 9000 §17.2.5.1), and a packet to an ID of an
 /// existing connection is that one's (§5.2), so the client could not connect. A server meets it by looking the ID up (`retry_sent`).
+/// An ID has at most 20 bytes; the length byte of a longer `c` would be another ID's.
 pub open spec fn retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
     forall|c: Seq<u8>, t: Seq<u8>, j: int| #![trigger rfc_retry_packet(scid, c, t, dcid), ls[j]]
-        ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid) && 0 <= j < ls.len() ==> !names(h, cfg, ls[j], at - 1, c)
+        c.len() <= 20 && ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid) && 0 <= j < ls.len() ==> !names(h, cfg, ls[j], at - 1, c)
+}
+
+/// Nor does it name what the same turn gives elsewhere: the ID of the Retry `h[at]` is not in another Retry of its turn, and no
+/// connection that begins in the turn drew it. `retry_made` has it of the turn's draw, so other turns have it by chance only.
+#[verifier::opaque]
+pub open spec fn retry_once(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    forall|c: Seq<u8>| #[trigger] retry_gives(h, at, c) ==> {
+        &&& forall|b: int| 0 < b < at && tick_of(h, b) == tick_of(h, at) && h[b] is Sent && !sent_by_life(ls, b) ==> !#[trigger] retry_gives(h, b, c)
+        &&& forall|j: int| 0 <= j < ls.len() && tick_of(h, born(#[trigger] ls[j])) == tick_of(h, at) ==> !issued_id(h, ls[j], c)
+    }
+}
+
+/// The datagram `h[at]` is a Retry to the one before it that gives the ID `c`.
+pub open spec fn retry_gives(h: Seq<Ev>, at: int, c: Seq<u8>) -> bool {
+    initial_of(ev_data(h[at - 1])) matches Some((dcid, scid, _)) && exists|t: Seq<u8>| ev_data(h[at]) == #[trigger] rfc_retry_packet(scid, c, t, dcid)
 }
 
 /// And if only a Retry explains it, the Initial's connection ID is no connection's first either: with `sent_for`, that is `retry_ok`; nor
@@ -655,7 +722,7 @@ pub open spec fn retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
 pub open spec fn retry_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     ||| sent_by_life(ls, at)
     ||| versions_told(h, at)
-    ||| (forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))) && retry_apart(h, cfg, ls, at)
+    ||| (forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))) && retry_apart(h, cfg, ls, at) && retry_once(h, ls, at)
     ||| stateless_reset(h, cfg, ls, at)
 }
 
@@ -713,12 +780,130 @@ pub open spec fn numbers_rise(h: Seq<Ev>, l: Life) -> bool {
         h, l.acts)[i].pn < pkts(h, l.acts)[j].pn
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
+//# Endpoints MUST be able to deliver stream data to an application as an
+//# ordered byte stream.
+/// A1: what HTTP/3 has read of each stream is the first bytes, in order, that the STREAM frames of the packets opened before carry, and
+/// an end only a FIN's. `act_ok` asks it of each read, so a life that is `life_ok` has it (`critic::reads`).
+pub open spec fn reads_heard(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Read { id, n, fin } ==> id % 2 == 0 && read_ok(
+        h, l.acts.take(i), id, n, fin))
+}
+
+/// A3: each response written is the one owed to the bytes read before, once, and every STREAM frame sent is a piece of what its stream
+/// holds (`stream_said`), its FIN at the end of that. `act_ok` asks it of each, so a life that is `life_ok` has it (`critic::owed`).
+pub open spec fn replies_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> says_owed(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+pub open spec fn says_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    match x {
+        Act::Reply { id } => id % 4 == 0 && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
+        Act::Sent { ps, .. } => forall|i: int, j: int|
+            0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> stream_said(h, cfg, l, a, #[trigger] ps[i].frames[j]),
+        _ => true,
+    }
+}
+
+/// C4: the transport parameters TLS sends are the configuration's, with this connection's IDs, the source ID the one that each long
+/// header the life sent carries. `packet_allowed` asks it of each, so a life that is `life_ok` has it (`critic::sourced`).
+pub open spec fn params_told(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int, k: int| #![trigger l.acts[i]->Sent_ps[k]]
+        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= k < l.acts[i]->Sent_ps.len() ==> l.acts[i]->Sent_ps[k].kind is OneRtt || tp_ok(
+            h, cfg, l, l.acts[i]->Sent_ps[k].scid)
+}
+
+/// C1: every call of TLS gives it the next CRYPTO bytes of a level it had not left, as the packets taken carried them: all in order,
+/// each once (`tls_ok`). `act_ok` asks it of each, so a life that is `life_ok` has it (`critic::spoken`).
+pub open spec fn crypto_given(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> gives_tls(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+pub open spec fn gives_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level)
+}
+
+/// C3: every CRYPTO frame sent is, at its offset, a piece of the messages TLS had answered with at its packet's level. `act_ok` asks
+/// it of each, so a life that is `life_ok` has it (`critic::spoken`).
+pub open spec fn crypto_said(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> speaks_tls(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+pub open spec fn speaks_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    x matches Act::Sent { ps, .. } ==> forall|k: int, j: int|
+        0 <= k < ps.len() && 0 <= j < ps[k].frames.len() ==> crypto_piece(tls(h, cfg, l, a).1, ps[k].kind, #[trigger] ps[k].frames[j])
+}
+
+pub open spec fn crypto_piece(ev: Seq<tls::flight::SpecTlsEvent>, k: PacketKind, f: SpecFrame) -> bool {
+    f matches SpecFrame::Crypto { offset, data } ==> is_piece(data, tls_messages(ev, level_of(k)), offset)
+}
+
+/// One of `ps` has a CONNECTION_CLOSE.
+pub open spec fn has_close(ps: Seq<SpecOutPacket>) -> bool {
+    exists|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose
+}
+
+/// `ps` has nothing but CONNECTION_CLOSE.
+pub open spec fn only_closes(ps: Seq<SpecOutPacket>) -> bool {
+    forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> #[trigger] ps[m].frames[x] is ConnectionClose
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# A CONNECTION_CLOSE of type 0x1d MUST be replaced by a CONNECTION_CLOSE
+//# of type 0x1c when sending the frame in Initial or Handshake packets.
+/// Two CONNECTION_CLOSE frames, in packets of kinds `j` and `k`, with one code; or one is an application's in a 1-RTT packet, and the
+/// other stands for it below 1-RTT.
+pub open spec fn same_close(j: PacketKind, f: SpecFrame, k: PacketKind, g: SpecFrame) -> bool {
+    f matches SpecFrame::ConnectionClose { app: a, error_code: x, .. } && g matches SpecFrame::ConnectionClose { app: b, error_code: y, .. } && {
+        ||| a == b && x == y
+        ||| a && !b && j is OneRtt && !(k is OneRtt) && y == APPLICATION_ERROR
+        ||| b && !a && k is OneRtt && !(j is OneRtt) && x == APPLICATION_ERROR
+    }
+}
+
+/// `qs` has nothing but the close of `ps`.
+pub open spec fn close_again(ps: Seq<SpecOutPacket>, qs: Seq<SpecOutPacket>) -> bool {
+    &&& forall|n: int, y: int| 0 <= n < qs.len() && 0 <= y < qs[n].frames.len() ==> #[trigger] qs[n].frames[y] is ConnectionClose
+    &&& forall|m: int, x: int, n: int, y: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && 0 <= n < qs.len() && 0 <= y < qs[n].frames.len()
+        && #[trigger] ps[m].frames[x] is ConnectionClose ==> same_close(ps[m].kind, ps[m].frames[x], qs[n].kind, #[trigger] qs[n].frames[y])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# After sending a
+//# CONNECTION_CLOSE frame, an endpoint immediately enters the closing
+//# state; see Section 10.2.1.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# In the closing state, an endpoint retains only enough information to
+//# generate a packet containing a CONNECTION_CLOSE frame and to identify
+//# packets as belonging to the connection.
+/// D3: once a datagram with a CONNECTION_CLOSE went out, every later one of the connection is that close again. `sent_allowed` asks it
+/// of each datagram (`ending`).
+pub open spec fn close_last(l: Life) -> bool {
+    forall|i: int, j: int| #![trigger l.acts[i], l.acts[j]]
+        0 <= i < j < l.acts.len() && l.acts[i] is Sent && l.acts[j] is Sent && has_close(l.acts[i]->Sent_ps) ==> close_again(
+            l.acts[i]->Sent_ps,
+            l.acts[j]->Sent_ps,
+        )
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
 //# The key and IV for the packet are computed as described in
 //# Section 5.1.
 /// B2, of a datagram as long as its packets: its bytes are `ps`, each protected under the keys that the acts before it, `a`, give for its
-/// level and generation, and they give them all. `sent_allowed` asks it of every datagram (`critic::sealed`).
+/// level and generation, and they give them all; B5: none is of a level whose keys are discarded (`keys_in_use`);
+/// and B4: what `gen_ok` asks of the generation, but that an update of ours waits for an acknowledgement (`gens_led`). `sent_allowed` asks it of every datagram (`critic::sealed`).
 pub open spec fn sealed_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    &&& wired_ok(h, cfg, l, a, at, ps, gens)
+    &&& ev_data(h[at]).len() == packets_len(ps) ==> {
+        // B5
+        &&& forall|j: int| 0 <= j < ps.len() ==> keys_in_use(h, cfg, l, a, (#[trigger] ps[j]).kind, ps)
+        // B4
+        &&& gens_led(h, cfg, l, a, ps, gens)
+    }
+}
+
+/// The part of `sealed_ok` on the bytes alone: they are the packets `ps` under the keys of `gens`.
+pub open spec fn wired_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     &&& gens.len() == ps.len()
     &&& ev_data(h[at]).len() == packets_len(ps) ==> {
         &&& ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
@@ -726,8 +911,83 @@ pub open spec fn sealed_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     }
 }
 
+pub open spec fn dgrams_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> wired_ok(h, cfg, l, l.acts.take(i), at, ps, gens))
+}
+
 pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> sealed_ok(h, cfg, l, l.acts.take(i), at, ps, gens))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# If the total number of encrypted packets with the same key
+//# exceeds the confidentiality limit for the selected AEAD, the endpoint
+//# MUST stop using those keys.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# If the packet number for sending
+//# reaches 2^62-1, the sender MUST close the connection without sending
+//# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+//# a Stateless Reset (Section 10.3) in response to further packets that
+//# it receives.
+/// D4, in part: when datagram `at`, of the packets `ps`, goes out, an Initial or Handshake key it uses, which has no update, may seal one
+/// packet more, and a 1-RTT packet in it has a packet number left; and so may the 1-RTT key, by the datagrams that are as long as their
+/// packets (`wired`; carryover mm-logged-unsent: the log may name a packet that was never sent). Packets are counted, not numbers.
+/// `sent_allowed` asks it of every datagram (`critic::room`).
+pub open spec fn room_for(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    forall|j: int| 0 <= j < ps.len() ==> if (#[trigger] ps[j]).kind is OneRtt {
+        &&& count_of(pkts(h, a), PacketKind::OneRtt) < PN_MAX
+        &&& ev_data(h[at]).len() == packets_len(ps) ==> wired(h, a, gens[j]) < conf_limit()
+    } else {
+        sealed(a, ps[j].kind, gens[j]) < conf_limit()
+    }
+}
+
+/// The datagrams sent, as long as their packets, that hold a 1-RTT packet under the key of generation `g`.
+pub open spec fn wired(h: Seq<Ev>, a: Seq<Act>, g: nat) -> nat
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        0
+    } else {
+        wired(h, a.drop_last(), g) + match a.last() {
+            Act::Sent { at, ps, gens } if wires(h, at, ps, gens, g) => 1nat,
+            _ => 0,
+        }
+    }
+}
+
+pub open spec fn wires(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, g: nat) -> bool {
+    ev_data(h[at]).len() == packets_len(ps) && exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt && gens[j] == g
+}
+
+pub open spec fn room_kept(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, l.acts.take(i), at, ps, gens))
+}
+
+/// Act `x` after `a` decides what became of a packet in flight that was sent and not decided yet, acknowledged only if an ACK frame that
+/// was received names it; or takes for the congestion controller a packet decided and not taken yet.
+pub open spec fn decides_new(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
+    match x {
+        Act::Acked { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn) && ack_got(h, a, k, pn),
+        Act::Lost { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
+        Act::Counted { k, pn, .. } => (is_acked(a, k, pn) || is_lost(a, k, pn)) && !is_counted(a, k, pn),
+        _ => true,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1
+//# *  The packet is unacknowledged, in flight, and was sent prior to an
+//#    acknowledged packet.
+/// B7 and B8, in part: every packet was sent before it was acknowledged or lost, became one of them once, and counted for the window once
+/// at most, after that; and no packet is acknowledged that no ACK frame received before names. `act_ok` asks it of each act
+/// (`critic::decided`); which of these frames it was, and why a packet was lost, it asks besides.
+pub open spec fn decided_once(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> decides_new(h, l.acts.take(i), #[trigger] l.acts[i])
+}
+
+/// The conjuncts of `accounts` on loss recovery's acts that are proved, of the server's own whole lives (`woven::whole`).
+pub open spec fn recovery_proved(h: Seq<Ev>, ls: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] ls[j])
 }
 
 /// Every datagram sent has its cause.
@@ -738,24 +998,47 @@ pub open spec fn sents_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 /// The conjuncts of `accounts` that are proved: the server ensures them of its own lives after every turn (`story::accounted_by`,
 /// docs/areas/cl-lift.md).
 pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    &&& accounts_woven(h, cfg, ls)
+    &&& forall|j: int| 0 <= j < ls.len() ==> closes_known(h, cfg, #[trigger] ls[j]) && errors_end(h, cfg, ls[j]) && dgrams_sealed(h, cfg, ls[j])
+}
+
+pub proof fn lemma_proved_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        accounts_proved(h, cfg, ls),
+    ensures
+        accounts_woven(h, cfg, ls),
+{
+    hide(accounts_woven);
+}
+
+/// Those of them that are proved of the server's whole lives too, with loss recovery's acts (`blind::lemma_blind_accounts`): why it
+/// closed, that an error ended it, and which keys were in use are proved only of the same lives without these acts (row mm-woven-rest).
+pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
-    &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_sealed(h, cfg, #[trigger] ls[j])
+        && close_last(ls[j]) && reads_heard(h, ls[j])
+        && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j])
+        // the server's own configuration names no connection (`UnitsApi::lemma_wf`)
+        && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))
+    &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_wired(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> room_kept(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> amp_kept(h, #[trigger] ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)
     &&& resets_apart(h, cfg, ls)
     &&& sents_for(h, cfg, ls)
+    &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k])
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at)
 }
 
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.
 pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& accounts_proved(h, cfg, ls)
+    &&& recovery_proved(h, ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
-    &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
-    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at)
 }
 
 // =====================================================================================================================
@@ -820,9 +1103,18 @@ pub open spec fn cost_ok(h: Seq<Ev>, r: Res) -> bool {
 //# unidirectional streams.  These transport parameters SHOULD also
 //# provide at least 1,024 bytes of flow-control credit to each
 //# unidirectional stream.
-/// The configuration lets a client speak HTTP/3.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.1
+//# In order to
+//# permit these streams to open, an HTTP/3 server SHOULD configure non-
+//# zero minimum values for the number of permitted streams and the
+//# initial stream flow-control window.  So as to not unnecessarily limit
+//# parallelism, at least 100 request streams SHOULD be permitted at a
+//# time.
+/// The configuration lets a client speak HTTP/3, and send requests: a server that permits none is owed none and answers none.
 pub open spec fn params_ok(cfg: SpecConfig) -> bool {
-    cfg.params@.initial_max_streams_uni >= 3 && cfg.params@.initial_max_stream_data_uni >= 1024
+    &&& cfg.params@.initial_max_streams_uni >= 3 && cfg.params@.initial_max_stream_data_uni >= 1024
+    &&& cfg.params@.initial_max_streams_bidi >= 100 && cfg.params@.initial_max_stream_data_bidi_remote > 0
+    &&& cfg.params@.initial_max_data > 0
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4

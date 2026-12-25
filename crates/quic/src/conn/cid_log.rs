@@ -110,7 +110,7 @@ pub open spec fn v_cids_inv(v: SpecConn) -> bool {
 
 /// What a Stateless Reset needs of a live connection: each issued CID's reset token is the one its CID has under the
 /// connection's static key (stateless.rs), and, while every `Add` was fresh, the log leaves every CID issued routed, so
-/// a CID the table does not route is no live connection's. The key is the one
+/// a CID the table does not route is no live connection's; and it leaves no other routed. The key is the one
 /// the datagrams sent are checked against: each NEW_CONNECTION_ID frame carries its CID's token (`log_crypto`).
 pub open spec fn reset_inv(v: SpecConn) -> bool {
     &&& tokens_of_key(v.cids.local_cids.reset_key_spec(), v.cids.local_cids.ever_spec())
@@ -121,7 +121,24 @@ pub open spec fn reset_inv(v: SpecConn) -> bool {
             0 <= i < v.cids.issued_g.len() ==> route_fold(v.cids.routed_g, v.cids.cid_updates).contains(
                 #[trigger] v.cids.issued_g[i],
             )
+        &&& first_used(v) ==> route_fold(v.cids.routed_g, v.cids.cid_updates).contains(v.hs.ids@.odcid)
+        &&& super::cid_route::routed_ours(route_fold(v.cids.routed_g, v.cids.cid_updates), first_used(v), v.hs.ids@.odcid, v.cids.issued_g)
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+// scope: Thus, a client MUST discard Initial keys when it first sends a Handshake packet and: the client's half; this is the server.
+/// The client's first Destination Connection ID, which its Initial packets carry, still names the connection: no Handshake packet
+/// was processed. An ended connection keeps it too, until its state is dropped.
+pub open spec fn first_used(v: SpecConn) -> bool {
+    v.spaces.recv_h.received_pns() == Set::<u64>::empty()
+}
+
+/// The client's first connection ID is the one it was, and in use as it was.
+pub open spec fn first_same(o: SpecConn, n: SpecConn) -> bool {
+    n.hs.ids@.odcid == o.hs.ids@.odcid && first_used(n) == first_used(o)
 }
 
 /// The client's transport parameters, once known, stand: what it lets us send starts from them (RFC 9000 §18.2).
@@ -168,6 +185,7 @@ pub proof fn lemma_poll_reset(o: SpecConn, n: SpecConn)
         n.cids.local_cids == o.cids.local_cids,
         n.hs.local_tp == o.hs.local_tp,
         peer_tp_stands(o, n),
+        first_same(o, n),
         n.tls_out == o.tls_out,
         n.out_log == o.out_log,
         n.cids.issued_g == o.cids.issued_g,
@@ -181,21 +199,43 @@ pub proof fn lemma_poll_reset(o: SpecConn, n: SpecConn)
     super::cid_route::lemma_fold_empty(n.cids.routed_g);
 }
 
-/// A live connection whose log holds no `Add` has every CID it issued routed.
+/// A live connection whose log holds no `Add` has every CID it issued routed, and the client's first while that is in use.
 pub proof fn lemma_reset_routed(v: SpecConn, x: Seq<u8>)
     requires
         reset_inv(v),
         v.cids.dirty_g == 0,
         forall|i: int| 0 <= i < v.cids.cid_updates.len() ==> !((#[trigger] v.cids.cid_updates[i]) is Add),
-        v.cids.local_cids.issued().contains(x),
+        v.cids.local_cids.issued().contains(x) || first_used(v) && x == v.hs.ids@.odcid,
     ensures
         v.cids.routed_g.contains(x),
 {
     let l = v.cids.cid_updates;
     super::cid_route::lemma_fresh_intro(v.cids.routed_g, l);
     super::cid_route::lemma_fold_none(v.cids.routed_g, l);
-    let i = choose|i: int| 0 <= i < v.cids.issued_g.len() && v.cids.issued_g[i] == x;
-    assert(route_fold(v.cids.routed_g, l).contains(v.cids.issued_g[i]));
+    if v.cids.local_cids.issued().contains(x) {
+        let i = choose|i: int| 0 <= i < v.cids.issued_g.len() && v.cids.issued_g[i] == x;
+        assert(route_fold(v.cids.routed_g, l).contains(v.cids.issued_g[i]));
+    }
+}
+
+/// ... and whose log moves no route has no other routed.
+pub proof fn lemma_routed_ours(v: SpecConn, x: Seq<u8>)
+    requires
+        reset_inv(v),
+        v.cids.dirty_g == 0,
+        forall|i: int| 0 <= i < v.cids.cid_updates.len() ==> !((#[trigger] v.cids.cid_updates[i]) is Add) && !(v.cids.cid_updates[i] is Remove),
+        v.cids.routed_g.contains(x),
+    ensures
+        v.cids.issued_g.contains(x) || first_used(v) && x == v.hs.ids@.odcid,
+        v.cids.local_cids.wf() ==> v.cids.issued_g.len() <= u64::MAX,
+{
+    let l = v.cids.cid_updates;
+    if v.cids.local_cids.wf() {
+        v.cids.local_cids.lemma_wf();
+    }
+    super::cid_route::lemma_fresh_intro(v.cids.routed_g, l);
+    super::cid_route::lemma_fold_still(v.cids.routed_g, l);
+    reveal(super::cid_route::routed_ours);
 }
 
 /// A frame more, and it was drawn too.
@@ -545,25 +585,26 @@ pub open spec fn cids_same(o: SpecConn, n: SpecConn) -> bool {
     &&& crypto_step(o, n)
     &&& n.cids.local_cids.ever_spec() == o.cids.local_cids.ever_spec()
     &&& tokens_kept(o, n)
+    &&& first_same(o, n)
 }
 
 /// `cids_same`, the recorded close and the ground of a silent one (carried here so the glue's relations bring them to the
 /// server's slots). Not `on_timeout`'s nor `poll_transmit`'s, whose grounds are others (`v_timed_out`, `conn_tx_ended`).
 pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& cids_same(o, n)
-    &&& super::conn_close_kept(o, n)
+    &&& super::conn_why_kept(o, n)
     &&& super::conn_rx_ended(o, n)
 }
 
 /// N9's step for a run of connection calls with no poll among them: N9's fields kept, or the CIDs issued grown by
 /// `ks`'s only (`conn_issued_by`), and the recorded close kept. Transitive (`lemma_cids_by_trans`); the clause the glue's relations carry.
 pub open spec fn conn_cids_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
-    cids_kept(o, n) || conn_issued_by(o, n, ks) && super::conn_close_kept(o, n) && super::conn_rx_ended(o, n)
+    cids_kept(o, n) || conn_issued_by(o, n, ks) && super::conn_why_kept(o, n) && super::conn_rx_ended(o, n)
 }
 
 /// `conn_cids_by` less the ground of a silent close: what a call that `on_timeout` or `poll_transmit` may end keeps too.
 pub open spec fn conn_cids_ran(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
-    &&& super::conn_close_kept(o, n)
+    &&& super::conn_why_kept(o, n)
     &&& conn_issued_by(o, n, ks) || cids_same(o, n)
 }
 
@@ -833,6 +874,16 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(parts::wf_cidq);
         self.local_cids.lemma_wf();
+        assert(crate::api_spec::refusals::recs_plain(self.view_spec())) by {
+            reveal(crate::api_spec::refusals::recs_plain);
+            super::bridge::lemma_bridge_recv();
+            super::bridge::lemma_bridge_phase_spec();
+            assert forall|k: PacketKind| crate::api_spec::refusals::in_use(self.view_spec(), k) && self.phase_spec() is Open implies
+                crate::api_spec::refusals::rec_plain(#[trigger] self.view_spec().v_recv(k)) by {
+                assert(self.view_spec().v_recv(k) == self.recv(k));
+                crate::api_spec::refusals::lemma_plain(self.recv(k));
+            }
+        }
     }
 
     /// `wf` gives N9's view invariant.
@@ -850,7 +901,7 @@ impl Connection {
         self.local_cids.lemma_wf();
         let g = self.issued_g@;
         if self.dirty_g@ == 0 && log_fresh(self.routed_g@, self.cid_updates@) {
-            super::cid_route::lemma_issued_routed(self.routed_g@, true, self.cid_updates@, self.live_i, self.ids@.odcid, g);
+            super::cid_route::lemma_issued_routed(self.routed_g@, true, self.cid_updates@, self.od_used(), self.ids@.odcid, g);
         }
         assert forall|i: int, j: int| 0 <= i < g.len() && 0 <= j < g.len() && i != j implies g[i] != g[j] by {
             if i < j {

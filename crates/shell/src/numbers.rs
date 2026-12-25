@@ -18,7 +18,7 @@ use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::pn_inv;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{log_pns, packets_pns, pns_ok};
+use quic::conn::{lemma_pns_len, log_pns, packets_pns, pn_end, pns_ok};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::payload::PacketKind;
 use quic::route::{ConnId, SpecRoute};
@@ -48,10 +48,10 @@ pub open spec fn rising(s: Seq<u64>) -> bool {
     forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]
 }
 
-/// Of each kind, they rise.
+/// Of each kind, they rise, and are no more than there may be (`pn_end`: below 1-RTT, what one key may seal).
 #[verifier::opaque]
 pub open spec fn all_rise(s: Seq<Seq<SpecOutPacket>>) -> bool {
-    forall|k: PacketKind| rising(#[trigger] said_pns(s, k))
+    forall|k: PacketKind| rising(#[trigger] said_pns(s, k)) && said_pns(s, k).len() <= pn_end(k)
 }
 
 /// The same of the packets `s`.
@@ -174,6 +174,108 @@ pub proof fn lemma_numbers_rise(h: Seq<Ev>, l: Life)
 }
 
 // =====================================================================================================================
+// How many (master clause D4, in part: `master::room_kept`)
+// =====================================================================================================================
+
+/// A packet is one of its kind's.
+proof fn lemma_packet_counts(ps: Seq<SpecOutPacket>, j: int)
+    requires
+        0 <= j < ps.len(),
+    ensures
+        packets_pns(ps, ps[j].kind).len() > 0,
+    decreases ps.len(),
+{
+    if j < ps.len() - 1 {
+        lemma_packet_counts(ps.drop_last(), j);
+        assert(ps.drop_last()[j] == ps[j]);
+    }
+}
+
+/// Act `i` and what came before it said no more numbers than all did.
+proof fn lemma_said_upto(a: Seq<Act>, i: int, k: PacketKind)
+    requires
+        0 <= i < a.len(),
+    ensures
+        said_pns(sents(a.take(i)), k).len() + (if let Act::Sent { ps, .. } = a[i] {
+            packets_pns(ps, k).len()
+        } else {
+            0
+        }) <= said_pns(sents(a), k).len(),
+    decreases a.len(),
+{
+    let b = a.drop_last();
+    assert(sents(a) == sents(b) || (a.last() is Sent && sents(a).drop_last() =~= sents(b)));
+    if i < b.len() {
+        lemma_said_upto(b, i, k);
+        assert(b.take(i) =~= a.take(i));
+    } else {
+        assert(a.take(i) =~= b);
+    }
+}
+
+/// A key seals no more packets than are sent of its kind.
+proof fn lemma_sealed_said(a: Seq<Act>, k: PacketKind, g: nat)
+    ensures
+        sealed(a, k, g) <= said_pns(sents(a), k).len(),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = a.drop_last();
+        lemma_sealed_said(b, k, g);
+        if let Act::Sent { ps, gens, .. } = a.last() {
+            assert(sents(a).drop_last() =~= sents(b));
+            if exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind == k && gens[j] == g {
+                let j = choose|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind == k && gens[j] == g;
+                lemma_packet_counts(ps, j);
+            }
+        }
+    }
+}
+
+proof fn lemma_count_nums(s: Seq<Pkt>, k: PacketKind)
+    ensures
+        count_of(s, k) == nums(s, k).len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_count_nums(s.drop_last(), k);
+    }
+}
+
+pub proof fn lemma_room_kept(h: Seq<Ev>, l: Life)
+    requires
+        all_rise(sents(l.acts)),
+        crate::worn::wires_kept(h, l.acts),
+    ensures
+        room_kept(h, l),
+{
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, l.acts.take(i), at, ps, gens)) by {
+        if let Act::Sent { at, ps, gens } = l.acts[i] {
+            let a = l.acts.take(i);
+            assert forall|j: int| 0 <= j < ps.len() implies if (#[trigger] ps[j]).kind is OneRtt {
+                &&& count_of(pkts(h, a), PacketKind::OneRtt) < quic::codes::PN_MAX
+                &&& ev_data(h[at]).len() == quic::datagram::packets_len(ps) ==> wired(h, a, gens[j]) < quic::api_spec::p4d::conf_limit()
+            } else {
+                sealed(a, ps[j].kind, gens[j]) < quic::api_spec::p4d::conf_limit()
+            } by {
+                let k = ps[j].kind;
+                lemma_packet_counts(ps, j);
+                lemma_said_upto(l.acts, i, k);
+                lemma_sealed_said(a, k, gens[j]);
+                lemma_acts_nums(h, a, k);
+                lemma_count_nums(pkts(h, a), k);
+                assert(k is OneRtt ==> crate::worn::wire_room(h, a, at, ps, gens)) by {
+                    reveal(crate::worn::wires_kept);
+                }
+                assert(said_pns(sents(l.acts), k).len() <= pn_end(k)) by {
+                    reveal(all_rise);
+                }
+            }
+        }
+    }
+}
+
+// =====================================================================================================================
 // Over the run
 // =====================================================================================================================
 
@@ -230,17 +332,17 @@ proof fn lemma_heard_silent(old: SpecServer, new: SpecServer, w: World, c: ConnI
     lemma_silent(w.ls, j, heard_more(w.ls[j], x, y, at, r));
 }
 
-/// Only a transmit adds to what a life sent.
+/// Only a transmit adds to what a life sent, here before what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unit_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
+proof fn lemma_moved_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
         !(u is Transmit),
     ensures
-        none_sent(w.ls, acts_next(old, u, new, w).ls),
+        none_sent(w.ls, moved_next(old, u, new, w).ls),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     let (n, r) = (old.hist.len() as int, draw_ix(old.hist));
     assert forall|c: ConnId| old.slots.contains_key(c) implies w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len() by {
         assert(old.slots.dom().contains(c));
@@ -304,10 +406,28 @@ proof fn lemma_slot_rises(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
     let log = q.h3s.conn.v_out_log();
     reveal(pn_inv);
     reveal(all_rise);
-    assert forall|x: PacketKind| rising(#[trigger] said_pns(sent_log(q), x)) by {
+    assert forall|x: PacketKind| rising(#[trigger] said_pns(sent_log(q), x)) && said_pns(sent_log(q), x).len() <= pn_end(x) by {
         lemma_log_nums(log, x);
         assert(v.v_sent(x).next_pn_spec() <= quic::conn::pn_end(x));
         assert(pns_ok(log_pns(v.v_out_log(), x), v.v_sent(x).next_pn_spec()));
+        lemma_pns_len(log_pns(v.v_out_log(), x), v.v_sent(x).next_pn_spec());
+    }
+}
+
+/// And with that.
+pub proof fn lemma_unit_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        !(u is Transmit),
+    ensures
+        none_sent(w.ls, acts_next(old, u, new, w).ls),
+{
+    lemma_moved_silent(old, u, new, w);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    let (m, w2) = (moved_next(old, u, new, w), acts_next(old, u, new, w));
+    assert forall|j: int| 0 <= j < w2.ls.len() implies sents((#[trigger] w2.ls[j]).acts) == sents(m.ls[j].acts) by {
+        crate::h3_told::lemma_said_sents(m.ls[j], w2.ls[j]);
     }
 }
 
@@ -323,7 +443,8 @@ proof fn lemma_transmit_rises(old: SpecServer, u: Unit, new: SpecServer, w: Worl
     ensures
         lives_rise(acts_next(old, u, new, w).ls),
 {
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    reveal(moved_next);
     let c = u->Transmit_slot;
     lemma_slot_rises(old, c, u->Transmit_now, new);
     assert(w.who.contains_key(c)) by {

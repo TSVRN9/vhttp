@@ -22,6 +22,8 @@ use quictls::api_spec::qs_acts::*;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_gen::gen_keys;
 use quictls::api_spec::qs_held::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_taken::{began, began_at, gen_by, gens_by};
 use quictls::api_spec::qs_tls::*;
 use quictls::glue::TlsCall;
 use tls::config::SpecCertChain;
@@ -114,7 +116,7 @@ proof fn lemma_norm_at(x: Seq<TlsCall>, n: nat) -> (m: int)
 }
 
 /// The entry of `y` that entry `i` of `x` is, when both keep the same.
-proof fn lemma_twin(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int) -> (m: int)
+pub proof fn lemma_twin(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int) -> (m: int)
     requires
         norm(x) == norm(y),
         0 <= i < x.len(),
@@ -245,7 +247,7 @@ proof fn lemma_got_norm(x: Seq<TlsCall>, k: PacketKind)
     }
 }
 
-proof fn lemma_got_same(x: Seq<TlsCall>, y: Seq<TlsCall>, k: PacketKind)
+pub proof fn lemma_got_same(x: Seq<TlsCall>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(x) == norm(y),
     ensures
@@ -444,7 +446,7 @@ proof fn lemma_largest_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
     }
 }
 
-proof fn lemma_opened_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64)
+pub proof fn lemma_opened_raw(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64)
     ensures
         was_opened(a, k, pn) == was_got(raw(h, a), k, pn),
 {
@@ -603,9 +605,128 @@ proof fn lemma_keys_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: na
     lemma_nth_secret(s, g);
 }
 
+/// Two logs that keep the same have their Handshake packets at one place: `x`'s are of its last datagram if `y`'s are.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_same(x: Seq<TlsCall>, y: Seq<TlsCall>, i: int, j: int)
+    requires
+        norm(x) == norm(y),
+        quictls::api_spec::qs_acts::hs_last(y),
+        0 <= i < j < x.len(),
+        is_hs(x[i]),
+        seen_by(x[j], j as nat),
+        x[j] is Got || x[j] is Bad,
+        kept(x[j]),
+        forall|t: int| 0 <= t < y.len() ==> seen_by(#[trigger] y[t], t as nat),
+    ensures
+        seen_by(x[j], i as nat),
+{
+    let (m, n) = (lemma_twin(x, y, i), lemma_twin(x, y, j));
+    lemma_count_kept(x, i, j);
+    lemma_count_less(y, m, n);
+    assert(is_hs(y[m]));
+    assert(seen_by(y[n], m as nat)) by {
+        reveal(quictls::api_spec::qs_acts::hs_last);
+    }
+    assert(seen_by(y[n], n as nat));
+    let s = seen_of(x[j]);
+    let t = seen_of(y[n]);
+    assert(x.take(j).take(s as int) =~= x.take(s as int));
+    assert(y.take(n).take(t as int) =~= y.take(t as int));
+    lemma_count_mono(y, t as int, m);
+    if s > i {
+        lemma_count_kept(x, i, s as int);
+    }
+}
+
+spec fn seen_of(e: TlsCall) -> nat {
+    match e {
+        TlsCall::Got { seen, .. } | TlsCall::Bad { seen, .. } => seen,
+        _ => 0,
+    }
+}
+
+proof fn lemma_count_mono(x: Seq<TlsCall>, i: int, j: int)
+    requires
+        0 <= i <= j <= x.len(),
+    ensures
+        count(x.take(i)) <= count(x.take(j)),
+{
+    assert(x.take(i) =~= x.take(j).take(i));
+    lemma_norm_take(x.take(j), i);
+}
+
+/// A kept entry counts.
+proof fn lemma_count_kept(x: Seq<TlsCall>, i: int, j: int)
+    requires
+        0 <= i < j <= x.len(),
+        kept(x[i]),
+    ensures
+        count(x.take(i)) < count(x.take(j)),
+{
+    assert(x.take(i + 1) =~= x.take(i).push(x[i]));
+    lemma_norm_push(x.take(i), x[i]);
+    lemma_count_mono(x, i + 1, j);
+}
+
+proof fn lemma_count_less(y: Seq<TlsCall>, m: int, n: int)
+    requires
+        0 <= m < y.len(),
+        0 <= n < y.len(),
+        count(y.take(m)) < count(y.take(n)),
+    ensures
+        m < n,
+{
+    if n <= m {
+        lemma_count_mono(y, n, m);
+    }
+}
+
+/// `hs_last` of the acts, from that of the log.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hs_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, y),
+        quictls::api_spec::qs_acts::hs_last(y),
+    ensures
+        crate::master::handshake::hs_last(a),
+{
+    reveal(told_by);
+    let x = raw(h, a);
+    assert forall|t: int| 0 <= t < y.len() implies seen_by(#[trigger] y[t], t as nat) by {
+        lemma_entry_seen(cfg.chains, l.tp, y, t);
+    }
+    assert forall|i: int, j: int| #![trigger a[i], a[j]] 0 <= i < j < a.len() && (a[i] matches Act::Opened { p, .. } && p.kind is Handshake) implies {
+        &&& a[j] matches Act::Opened { seen, .. } ==> seen <= i
+        &&& a[j] matches Act::Refused { seen, .. } ==> seen <= i
+    } by {
+        if a[j] is Opened || a[j] is Refused {
+            assert(x[i] == raw1(h, a[i]) && x[j] == raw1(h, a[j]));
+            assert(seen_by(x[j], j as nat) && kept(x[j])) by {
+                reveal(acts_in);
+            }
+            lemma_hs_same(x, y, i, j);
+        }
+    }
+}
+
+proof fn lemma_entry_seen(cfg: Seq<SpecCertChain>, tp: Seq<u8>, y: Seq<TlsCall>, t: int)
+    requires
+        acts_ok(cfg, tp, y),
+        0 <= t < y.len(),
+    ensures
+        seen_by(y[t], t as nat),
+{
+    assert(may_follow(cfg, tp, y.take(t), y[t])) by {
+        reveal(acts_ok);
+    }
+    reveal(got_ok);
+    reveal(bad_ok);
+    reveal(may_take);
+}
+
 /// Keys the log says are in use are.
 #[verifier::spinoff_prover]
-proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
+pub proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(raw(h, a)) == norm(y),
         !gone(cfg.chains, l.tp, y, k),
@@ -766,6 +887,122 @@ pub proof fn lemma_acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<Tls
     } by {
         lemma_act_heard(h, cfg, l, log, i);
     }
+}
+
+// ---- the key generations ---------------------------------------------------------------------------------------------------
+
+/// Where `n` entries were kept, when at least so many are.
+proof fn lemma_count_reach(x: Seq<TlsCall>, n: nat) -> (s: int)
+    requires
+        n <= count(x),
+    ensures
+        0 <= s <= x.len(),
+        count(x.take(s)) == n,
+    decreases x.len(),
+{
+    if n == count(x) {
+        assert(x.take(x.len() as int) =~= x);
+        x.len() as int
+    } else {
+        let y = x.drop_last();
+        let s = lemma_count_reach(y, n);
+        assert(x.take(s) =~= y.take(s));
+        s
+    }
+}
+
+/// A datagram in which the client began the generation `g`, as the connection's log has it, is so by the acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_began(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, at: int, g: nat)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, log),
+        0 <= at < h.len() && h[at] is Recv,
+        ev_now(h[at]) <= time_of(h, a),
+        began(log, ev_data(h[at]), g),
+    ensures
+        exists|off: nat, seen: nat| #[trigger] authentic(h, cfg, l, a, at, off, seen, g),
+{
+    hide(unprotected);
+    let (d, k, x) = (ev_data(h[at]), PacketKind::OneRtt, raw(h, a));
+    reveal(told_by);
+    reveal(began);
+    let (off, t, key) = choose|off: nat, t: nat, key: SpecKeyPair| #[trigger] began_at(log, d, g, off, t, key);
+    let y0 = log.take(t as int);
+    lemma_count_mono(log, t as int, log.len() as int);
+    assert(log.take(log.len() as int) =~= log);
+    lemma_norm_len(x);
+    lemma_norm_len(log);
+    let s = lemma_count_reach(x, count(y0));
+    lemma_same_seen(x, log, s, t as int);
+    lemma_raw_take(h, a, s);
+    lemma_packet_at(d, off);
+    assert(log.len() > 0) by {
+        reveal(acts_ok);
+    }
+    lemma_keys(h, cfg, l, a, log, log.len() as int, k, g, key);
+    lemma_largest_raw(h, a.take(s), k);
+    lemma_got_same(raw(h, a.take(s)), y0, k);
+    lemma_unprotect_same(h, cfg, l, a, d, off, k, g, largest_got(y0, k), key);
+    assert(authentic(h, cfg, l, a, at, off, s as nat, g));
+}
+
+/// No 1-RTT packet opened has a newer generation than the log's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_gen_got(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, top: nat)
+    requires
+        told_by(h, cfg.chains, l, log),
+        gens_by(Seq::empty(), log, top),
+    ensures
+        gen_got(l.acts) <= top,
+{
+    let (a, x) = (l.acts, raw(h, l.acts));
+    assert(norm(x) == norm(log)) by {
+        reveal(told_by);
+    }
+    assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } ==> p.kind is OneRtt ==> gen <= top) by {
+        if a[i] is Opened {
+            assert(x[i] == raw1(h, a[i]));
+            let m = lemma_twin(x, log, i);
+            assert(gen_by(log[m], top)) by {
+                reveal(gens_by);
+            }
+        }
+    }
+    lemma_gen_top(a, top);
+}
+
+proof fn lemma_gen_top(a: Seq<Act>, top: nat)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } ==> p.kind is OneRtt ==> gen <= top),
+    ensures
+        gen_got(a) <= top,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(a[a.len() - 1] == a.last());
+        assert forall|i: int| 0 <= i < a.drop_last().len() implies ((#[trigger] a.drop_last()[i]) matches Act::Opened { gen, p, .. } ==> p.kind is OneRtt
+            ==> gen <= top) by {
+            assert(a.drop_last()[i] == a[i]);
+        }
+        lemma_gen_top(a.drop_last(), top);
+    }
+}
+
+/// The handshake is complete by the acts when TLS says so.
+pub proof fn lemma_hs_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: quictls::api_spec::qs_view::SpecQuicServer)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, q.log),
+        q.tls.cfg == cfg.chains,
+        q.tls.tp == l.tp,
+        quictls::api_spec::qs_tls::ran_ok(q.log, q.tls),
+        q.tls.hs.phase is Complete,
+    ensures
+        hs_complete(h, cfg, l, a),
+{
+    reveal(told_by);
+    quictls::api_spec::qs_link::lemma_ran_done(q);
+    lemma_tls_raw(h, cfg, l, a);
+    lemma_fold_same(cfg.chains, l.tp, raw(h, a), q.log);
 }
 
 } // verus!

@@ -508,6 +508,9 @@ impl Connection {
                         m == pto_max(v, ids.take(i as int), mad),
                     decreases n - i,
                 {
+                    assert(self.paths.wf()) by {
+                        reveal(parts::wf_parts);
+                    }
                     let q = slot_of(self.paths.id_at(i));
                     proof {
                         assert(ids[i as int] == q);
@@ -659,6 +662,8 @@ impl Connection {
                 PacketKind::Initial,
             ),
             k is Initial ==> final(self).recv_h == old(self).recv_h,
+            // N11: no ID of ours goes out of use; the client's first does with its first Handshake packet (`record_packet`).
+            final(self).cid_updates == old(self).cid_updates,
             final(self).recv_1 == old(self).recv_1,
             final(self).out_log() == old(self).out_log(),
             final(self).paths == old(self).paths,
@@ -679,6 +684,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK): the received histories kept (CACK-R1), the clock and handshake path, and `rs`'s step.
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
+            forall|j: PacketKind| (#[trigger] final(self).recv(j)).holds_as(old(self).recv(j)),
             final(self).now == old(self).now && final(self).hs_path == old(self).hs_path,
             old(self).live(k) ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs.store(k).ents().len()),
@@ -703,15 +709,6 @@ impl Connection {
                 // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
                 self.ctx_i.retire_b(Tracked(bud));
                 self.recv_i.restart(k);
-                let ghost l0 = self.cid_updates@;
-                self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
-                proof {
-                    lemma_adds_push(l0, self.cid_updates@.last());
-                    assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                    // N11: the original DCID put out of use with the Initial keys.
-                    super::cid_route::lemma_route_drop_od(self.routed_g@, self.dirty_g@ == 0, l0, self.ids@.odcid,
-                        self.issued_g@, self.cid_updates@.last());
-                }
             },
             PacketKind::Handshake => {
                 if !self.live_h {
@@ -750,10 +747,6 @@ impl Connection {
             Connection::lemma_drop_conn(*old(self), *self, k);
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
-            assert(cids_only(self.cid_updates@));
-            if k is Initial {
-                assert(self.cid_updates@.last()->Remove_0@ == self.ids@.odcid);
-            }
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
             // The discard may take the last record out of flight, so it opens a new burst allowance.

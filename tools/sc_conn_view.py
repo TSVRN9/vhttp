@@ -99,6 +99,7 @@ SKIP = {'frame_refused', 'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'w
 # QC6-CUT4 (ruling QC6CUT4-R1): `rs_view()`, `rs` by its view, is EXTRA_VIEW's `rs` itself: a body reads the budgeted
 # chain's recovery only through it (the liveness clause's timers), and the transcription reads the view's field.
 RS_VIEW = re.compile(r'\.rs_view\(\)')
+LD_RUN = re.compile(r'\.ld_run\(\)')  # the same for the recovery's history, the view's `ld`
 
 SPEC = re.compile(r'^(\s*)(#\[verifier::opaque\]\s*)?(pub(\([a-z]+\))? )?(open(\((?:self|super|crate)\))? |closed )?spec fn (\w+)')
 
@@ -202,6 +203,7 @@ def rewrite(name, method, text):
                 return path + ('' if f in VIEWED else (m.group(2) or ''))
             ln = re.sub(r'\b%s\.(%s)\b(@)?(?!\s*\()' % (re.escape(r), '|'.join(DOMAIN)), sub, ln)
         ln = code_sub(ln, RS_VIEW, '.rs')
+        ln = code_sub(ln, LD_RUN, '.ld')
         ln = code_sub(ln, r'\bConnection\b', 'SpecConn')
         ln = code_sub(ln, r'\bSelf::', 'SpecConn::')
         ln = ln.replace('crate::', 'crate::')
@@ -345,7 +347,8 @@ CLOSE_STEP = {
                     'crate::conn::conn_frames_judged(old, new, path, datagram_len, packets, error)',
                     'crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, error)',
                     'crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))',
-                    'crate::rfc_conn::conn_ends_last(old, new)'],
+                    'crate::rfc_conn::conn_ends_last(old, new)',
+                    'crate::rfc_conn::conn_closed_why(old, new, path, datagram_len, now, packets, error)'],
     'poll_transmit': ['close_tx_ok(old, r)', 'crate::api_spec::acks::conn_acks_told(old, new, r)'],
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],

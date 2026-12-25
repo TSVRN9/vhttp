@@ -17,13 +17,14 @@
 //!   `used_tokens()` between polls (a retirement in `on_new_cid` shrinks the latter), so that is
 //!   an ensures of `poll_cid_updates` and not part of `wf`.
 //!
-//! Registration: every active local CID, and `odcid` while the Initial space is live, goes
+//! Registration: every active local CID, and `odcid` until a Handshake packet is processed, goes
 //! through `cid_updates`. Each `issue` pushes its `Add`, each retirement its `Remove`,
-//! `discard(Initial)` the `Remove(odcid)`, and a `Remove` is queued before its replacement `Add`.
+//! `record_packet` of the first Handshake packet the `Remove(odcid)`, and a `Remove` is queued before its replacement `Add`.
 //! So at every prefix of a poll a connection owns at most `ISSUE_CAP_ACTIVE` active CIDs plus
 //! `odcid`, `PER_CONN` table entries, and `apply(Add)` fails only on a key collision.
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
+use crate::mem::exact_copy;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use vstd::multiset::Multiset;
@@ -363,7 +364,8 @@ pub struct Connection {
     local_cids: LocalCids,
     peer_cids: PeerCids,
     cid_updates: Vec<CidUpdate>,
-    tokens_registered: Vec<[u8; 16]>,
+    /// Made with its `PEER_CID_CAP` slots, as is each that replaces it (`used_tokens`).
+    tokens_registered: CapVec<[u8; 16]>,
     /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
     issued_g: Ghost<Seq<Seq<u8>>>,
@@ -741,15 +743,16 @@ impl Connection {
         self.crypto_kept_g(o, 0) && self.pns_same(o) && self.rx_log == o.rx_log
     }
 
-    /// No packet was processed since `o`: while open, the packet numbers received are the same, and when the
-    /// largest 1-RTT one was.
+    /// No packet was processed since `o`: the packet numbers received are the same, and, while open, when the
+    /// largest 1-RTT one was. Nor did the client's first connection IDs change, which its Initial packets name. No number is refused
+    /// or waits for an ACK that was not (`holds_as`).
     pub closed spec fn pns_same(&self, o: Connection) -> bool {
-        self.lc.phase_spec() is Open ==> {
-            &&& self.recv_i.received_pns() == o.recv_i.received_pns()
-            &&& self.recv_h.received_pns() == o.recv_h.received_pns()
-            &&& self.recv_1.received_pns() == o.recv_1.received_pns()
-            &&& self.recv_1.top() == o.recv_1.top()
-        }
+        &&& self.ids@.odcid == o.ids@.odcid && self.ids@.client_scid == o.ids@.client_scid
+        &&& self.recv_i.received_pns() == o.recv_i.received_pns()
+        &&& self.recv_h.received_pns() == o.recv_h.received_pns()
+        &&& self.recv_1.received_pns() == o.recv_1.received_pns()
+        &&& self.lc.phase_spec() is Open ==> self.recv_1.top() == o.recv_1.top()
+        &&& self.lc.phase_spec() is Open ==> self.recv_i.holds_as(o.recv_i) && self.recv_h.holds_as(o.recv_h) && self.recv_1.holds_as(o.recv_1)
     }
 
     /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
@@ -1306,11 +1309,18 @@ impl Connection {
         parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None)
     }
 
+    /// The client's first Destination Connection ID is in use: no Handshake packet was processed, with which the Initial keys go
+    /// (RFC 9001 §4.9.1). However the connection ends, the ID stays its own until then.
+    pub(super) closed spec fn od_used(&self) -> bool {
+        self.recv_h.received_pns() == Set::<u64>::empty()
+    }
+
     closed spec fn wf_cidq(&self) -> bool {
-        &&& parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids, self.issued_g@, self.add_mark@, self.od_add@,
+        &&& parts::wf_cidq(self.cid_updates@, self.od_used(), self.local_cids, self.issued_g@, self.add_mark@, self.od_add@,
             self.routed_g@, self.dirty_g@, self.ids)
         // `poll_cid_updates`' RemoveTokens are within `cid_poll_bound` (CONN-IMPL): the registered tokens are the
         // last poll's `used_tokens`, at most `PEER_CID_CAP`.
+        &&& self.tokens_registered.wf() && self.tokens_registered.cap() == PEER_CID_CAP
         &&& self.tokens_registered@.len() <= PEER_CID_CAP
     }
 

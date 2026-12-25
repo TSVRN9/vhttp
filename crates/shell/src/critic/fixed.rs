@@ -99,11 +99,11 @@ pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 /// MM-6: a packet that opens to a connection error is passed over.
 pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
     requires
-        refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c),
+        refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p),
         tries_gen(h, cfg, l, a, p.kind, g),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
-        !passed_over(h, cfg, l, a, b, at, p),
+        !passed_over(h, cfg, l, a, b, at, off, p),
     ensures
         !errors_seen(h, cfg, l, a, b, at),
 {
@@ -121,8 +121,28 @@ pub proof fn lemma_secret_on_the_wire_rejects(h: Seq<Ev>, at: int, u: Use, x: Se
 {
 }
 
+/// MM-117 (O4): the bytes `h[q]` drew at `o`, no spare ones, are the connection ID of one connection and, once that is gone, of
+/// another (RFC 9000 §10.3.2). The place each life gives for its ID did not have to be the ID's own, so any two would do.
+pub proof fn lemma_id_reused_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, k: int, m: u64, n: u64, c: Seq<u8>, q: int, o: int)
+    requires
+        0 <= j < k < ls.len(),
+        id_given(h, ls[j], m, c) && id_given(h, ls[k], n, c),
+        forall|p: int, r: int| #[trigger] drawn_at(h, h.len() as int, Use::Id, c, p, r) ==> p == q && r == o,
+        forall|x: int| !#[trigger] spare_for(x, o),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    if accounts(h, cfg, ls) {
+        let (x, y) = (ls[j], ls[k]);
+        assert(life_ok(h, cfg, x) && life_ok(h, cfg, y));
+        assert(rand_apart(x, y));
+        assert(id_made_at(h, c, x.ids[m]) && id_made_at(h, c, y.ids[n]));
+        assert(x.ids[m] == (q, o) && y.ids[n] == (q, o));
+    }
+}
+
 /// MM-7b: two connections were given connection IDs made at one place of a draw. (A reset token is the MAC of its ID, so two that
-/// are equal come from equal IDs, or a collision of the MAC.)
+/// are equal come from equal IDs, or the MAC gave two one value.)
 pub proof fn lemma_id_twice_rejects(x: Life, y: Life, m: u64, n: u64)
     requires
         x.ids.contains_key(m),

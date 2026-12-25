@@ -270,19 +270,35 @@ pub open spec fn in_handshake(q: SpecQuicServer) -> bool {
     ).v_live(PacketKind::OneRtt)  // rfc-quantity: (..).v_live(PacketKind::OneRtt): 1-RTT keys installed, which RFC 9001 §4.1.1 ties to the handshake's completion
 }
 
-/// The path `from` takes on slot `c`: one it already has, or a free one now recorded (aud-s6: at most MAX_PATHS).
+/// The path `from` takes on slot `c`: one it already has, or a free one (aud-s6: at most MAX_PATHS). Its address is held iff
+/// the path is the connection's after the step: a datagram no packet of which opened leaves no trace here (RFC 9000 §9;
+/// docs/rca/2026-12-24-slot-before-open.md; `slot_paths::lemma_slots_on_paths`).
 pub open spec fn path_of(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot) -> bool {
     &&& path < MAX_PATHS
-    &&& new.addrs.contains_key(path) && new.addrs[path] == from
     &&& old.addrs.contains_key(path) ==> old.addrs[path] == from
-    &&& forall|q: PathId| q != path ==> (#[trigger] new.addrs.contains_key(q) <==> old.addrs.contains_key(q))
-    &&& forall|q: PathId| q != path && #[trigger] old.addrs.contains_key(q) ==> new.addrs[q] == old.addrs[q]
+    &&& !old.addrs.contains_key(path) ==> forall|q: PathId| #[trigger] old.addrs.contains_key(q) ==> old.addrs[q] != from
+    &&& new.addrs == if quic::api_spec::conn_paths::conn_paths(new.q.v_conn_spec()).contains(path) {
+        old.addrs.insert(path, from)
+    } else {
+        old.addrs
+    }
 }
 
 /// Every path of slot `s` is taken by an address other than `from` (aud-s6): a datagram from a further address has
 /// no path to take, and is dropped.
 pub open spec fn paths_full(s: SpecSlot, from: Addr) -> bool {
     forall|p: PathId| p < MAX_PATHS ==> #[trigger] s.addrs.contains_key(p) && s.addrs[p] != from
+}
+
+/// The Destination Connection ID of datagram `d`, by which the table routed it to connection `q`, is `q`'s own: a draw of its, or the
+/// client's first while the connection keeps that (`quictls::drawn::own_id`).
+#[verifier::opaque]
+pub open spec fn names_own(q: SpecQuicServer, d: Seq<u8>) -> bool {
+    match quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat) {
+        Some(quic::header::SpecHeader::Long { dcid, .. }) => quictls::drawn::own_id(q, dcid),
+        Some(quic::header::SpecHeader::Short { dcid, .. }) => quictls::drawn::own_id(q, dcid),
+        _ => false,
+    }
 }
 
 /// The datagram unit's slot step when the route names existing connection `c` (RFC 9000 §5.2): `receive` on its
@@ -299,6 +315,7 @@ pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, n
             new.slots[c].q,
             ev,
         )
+    &&& names_own(old.slots[c].q, d)
     &&& new.slots[c].started == old.slots[c].started
     &&& units_frame(old, new, Some(c))
 }
@@ -353,7 +370,7 @@ pub open spec fn retry_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     let e = (retry_stamp(now) + retry_ttl_us()) as u64;
     &&& units_frame(old, new, None) && new.slots == old.slots
     &&& unissued(old, dcid)
-    &&& retry_scid(rnd) != dcid && find_key(old.route.cids, retry_scid(rnd)) is None
+    &&& retry_scid(rnd) != dcid && find_key(old.route.cids, retry_scid(rnd)) is None && unissued(old, retry_scid(rnd))
     &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
     &&& new.hist.last() matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == rfc_retry_packet(
         scid,
@@ -451,12 +468,24 @@ pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     }
 }
 
-/// No connection of the server's has issued the connection ID `x`: `x` is none of those it keeps, nor of its draws, which are what the
-/// datagrams it sent give the client (`quic::conn::packet_drawn`).
+/// Connection `q` answers to the ID `x`: `x` is one of those it keeps, or of its draws, which are what the datagrams it sent give the client
+/// (`quic::conn::packet_drawn`), or the client's own first choice while that names it.
+pub open spec fn holds_id(q: SpecQuicServer, x: Seq<u8>) -> bool {
+    ||| quictls::api::qs_issued(q).contains(x)
+    ||| quictls::drawn::draws_of(q).contains(x)
+    ||| quictls::drawn::first_held(q, x)
+}
+
+/// No connection of the server's has the connection ID `x`.
 pub open spec fn unissued(s: SpecServer, x: Seq<u8>) -> bool {
-    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !quictls::api::qs_issued(s.slots[c].q).contains(x) && !quictls::drawn::draws_of(
-        s.slots[c].q,
-    ).contains(x)
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !holds_id(s.slots[c].q, x)
+}
+
+/// No two connections have one ID.
+#[verifier::opaque]
+pub open spec fn ids_own(s: SpecServer) -> bool {
+    forall|c: ConnId, d: ConnId, x: Seq<u8>| #![trigger holds_id(s.slots[c].q, x), holds_id(s.slots[d].q, x)]
+        s.slots.contains_key(c) && s.slots.contains_key(d) && c != d && holds_id(s.slots[c].q, x) ==> !holds_id(s.slots[d].q, x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
@@ -1084,6 +1113,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& crate::phases::keys_ok(run)  // the 1-RTT keys
     &&& resets_known(run, units)  // RFC 9000 §10.3
     &&& closes_ok(run, units)  // T4, what is sent after a close (closes.rs)
+    &&& crate::share::share_ok(run, units)  // what clients that have proved nothing hold
 }
 
 /// The resets over the run: whatever connection the server has had, at any earlier view, a reset for a connection ID it
@@ -1399,6 +1429,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     lemma_goaways_ok(run, units);
     lemma_resets_sent(run);
     lemma_closes(seq![Ev::Start { cfg }], cfg, run, units);
+    crate::share::lemma_share(seq![Ev::Start { cfg }], cfg, run, units);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
@@ -1453,6 +1484,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     lemma_goaways_ok(seq![s0], Seq::<Unit>::empty());
     lemma_resets_sent(seq![s0]);
     lemma_closes(s0.hist, cfg, seq![s0], Seq::<Unit>::empty());
+    crate::share::lemma_share(s0.hist, cfg, seq![s0], Seq::<Unit>::empty());
 }
 
 /// `handshakes_ok` after one step, from the step's own clauses.
@@ -1652,6 +1684,7 @@ pub proof fn lemma_run_observe(
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);
     crate::reads::lemma_run_push_reads(run, units, Unit::Observe { e }, new);
     lemma_closes(new.hist, cfg, run2, units2);
+    crate::share::lemma_share(new.hist, cfg, run2, units2);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).

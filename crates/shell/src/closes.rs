@@ -204,7 +204,7 @@ pub open spec fn closes_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
 }
 
 /// Every step of the shell's on a connection keeps the close it recorded.
-proof fn lemma_moved_close(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_moved_close(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
     ensures

@@ -7,6 +7,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::ended::{ends_ok, lemma_ends};
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use crate::slot_paths::{lemma_slots_on_paths, slots_on_paths};
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
@@ -20,7 +22,9 @@ use quic::route::{ConnId, SpecRoute, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::stateless::{rfc_reset_answer, rfc_reset_dcid};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api_spec::qs_step::{accept_keys, accepted_ok};
+use quictls::api_spec::qs_drops::drops_told;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api_spec::qs_step::{accept_keys, accepted_ok, receive_step};
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
 verus! {
@@ -42,6 +46,15 @@ pub open spec fn has_room(s: SpecServer) -> bool {
     !s.stop && s.slots.dom().len() < MAX_CONNS && handshakes(s).len() < RETRY_THRESHOLD
 }
 
+/// The datagram `d` for connection `c`: each packet of it that opens under the keys the connection holds is the next in the connection's
+/// log, or was dropped for a reason that RFC 9000 or RFC 9001 gives, read off its logs (`quic::api_spec::refusals::dropped_for`: not
+/// its ID, address or keys; the connection ended; a number received before, or too old to tell). Or `from` is a further
+/// address than it keeps.
+pub open spec fn drops_known(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
+    ||| paths_full(old.slots[c], from)
+    ||| exists|path: PathId| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] drops_told(old.slots[c].q, new.slots[c].q, d, path, now)
+}
+
 /// What unit `u` did with the datagram `d` from `from`, received at `now`. Dispatched by the table (`dispatch_ok`): opened by
 /// the connection it names, with every packet that opens processed (`receive_step`); and one that opens a new connection makes
 /// one, or is answered with a Retry, if the server has room and its token, if it has one of ours, is good. Or dropped, only
@@ -51,6 +64,7 @@ pub open spec fn took(old: SpecServer, u: Unit, new: SpecServer, d: Seq<u8>, fro
         Unit::Datagram { d: d1, from: f1, now: n1, rnd } => {
             &&& d1 == d && f1 == from && n1 == now
             &&& dispatch_ok(old, d, from, now, rnd, new)
+            &&& route_spec(old.route, d) matches SpecRoute::Existing(c) ==> old.slots.contains_key(c) ==> drops_known(old, c, d, from, now, new)
             &&& route_spec(old.route, d) is NewInitial && opens_first(d) && has_room(old) && !(token_of(old, d, from, now) is Stale)
                 ==> accepted(old, d, from, now, rnd, new) || retry_sent(old, d, from, now, rnd, new)
         },
@@ -147,6 +161,22 @@ proof fn lemma_opened(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: Sp
     }
 }
 
+/// A datagram delivered to its connection.
+#[verifier::spinoff_prover]
+proof fn lemma_drops_known(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        route_spec(old.route, d) == SpecRoute::Existing(c),
+    ensures
+        old.slots.contains_key(c) ==> drops_known(old, c, d, from, now, new),
+{
+    if old.slots.contains_key(c) && !paths_full(old.slots[c], from) {
+        let (path, ev) = choose|path: PathId, ev: Seq<quic::h3s_event::AppEvent>|
+            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+        quictls::api_spec::qs_drops::lemma_receive_drops(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    }
+}
+
 /// `lemma_dispatch_adds` for a datagram that names no connection: at most the reset (`unmatched_ok`).
 #[verifier::spinoff_prover]
 proof fn lemma_unmatched_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
@@ -200,6 +230,9 @@ proof fn lemma_dispatch_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         lemma_unmatched_adds(old, d, from, now, rnd, new);
         assert(took(old, Unit::Datagram { d, from, now, rnd }, new, d, from, now));
         return;
+    }
+    if let SpecRoute::Existing(c) = route_spec(old.route, d) {
+        lemma_drops_known(old, c, d, from, now, rnd, new);
     }
     if route_spec(old.route, d) is NewInitial && opens_first(d) && has_room(old) && !(token_of(old, d, from, now) is Stale) {
         lemma_opened(old, d, from, now, rnd, new);
@@ -271,7 +304,7 @@ proof fn lemma_one_adds(old: SpecServer, u: Unit, new: SpecServer)
 /// What a unit adds to the history: nothing taken away; a datagram received is taken up, and is the first event it adds; one sent has
 /// its cause.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_adds(old: SpecServer, u: Unit, new: SpecServer)
+pub proof fn lemma_unit_adds(old: SpecServer, u: Unit, new: SpecServer)
     requires
         unit_step(old, u, new),
     ensures
@@ -388,12 +421,15 @@ proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 }
 
 /// The server's history has a run (`server_ok`) in which every datagram received was taken up, or has a stated reason that it was
-/// not (`taken`), every one sent has its cause (`sent_in`), and every connection that ended in silence its ground (`ends_ok`).
+/// not (`taken`), every one sent has its cause (`sent_in`), and every connection that ended in silence its ground (`ends_ok`). At
+/// every view a connection's addresses are those of its paths (`slots_on_paths`), and an open one takes no path for a datagram that opened
+/// nothing (`conn_frames_judged`; quic's `critic::lemma_unopened_path_rejects`).
 pub open spec fn datagrams_ok(h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] server_ok_run(h, cfg, run, units) && {
         &&& forall|i: int| 0 <= i < h.len() ==> #[trigger] taken(h, run, units, i)
         &&& forall|i: int| 0 <= i < h.len() ==> #[trigger] sent_in(h, run, units, i)
         &&& ends_ok(run, units)
+        &&& forall|k: int| 0 <= k < run.len() ==> slots_on_paths(#[trigger] run[k])
     }
 }
 
@@ -407,6 +443,9 @@ pub proof fn lemma_datagrams(h: Seq<Ev>, cfg: SpecConfig)
     let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] server_ok_run(h, cfg, run, units);
     lemma_taken(h, cfg, run, units);
     lemma_ends(h, cfg, run, units);
+    assert forall|k: int| 0 <= k < run.len() implies slots_on_paths(#[trigger] run[k]) by {
+        lemma_slots_on_paths(h, cfg, run, units, k);
+    }
 }
 
 } // verus!

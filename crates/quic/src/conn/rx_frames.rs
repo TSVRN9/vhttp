@@ -396,7 +396,7 @@ impl Connection {
             self.wf_written(),
             self.wf_pieces(),
             self.streams == o.streams && self.dead == o.dead && self.events == o.events && self.peer_tp == o.peer_tp,
-            self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.local_cids == o.local_cids,
+            self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.recv_h == o.recv_h && self.local_cids == o.local_cids,
             self.tokens_registered == o.tokens_registered,
             self.ids == o.ids,
             Connection::n9_marks(o, *self),
@@ -502,6 +502,7 @@ impl Connection {
         rr
     }
 
+    #[verifier::spinoff_prover]
     pub(super) fn store_crypto_b(&mut self, k: PacketKind, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
@@ -540,8 +541,10 @@ impl Connection {
             CryptoStream::lemma_reads_step(old(self).crx_spec(k), self.crx_spec(k), 0);
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
-            if r is Ok {
-                Connection::lemma_got_crypto(*old(self), *self, k, offset, data@);
+            assert(self.crypto_took(*old(self), k, offset, data@, r is Ok)) by {
+                if r is Ok {
+                    Connection::lemma_got_crypto(*old(self), *self, k, offset, data@);
+                }
             }
         }
         r

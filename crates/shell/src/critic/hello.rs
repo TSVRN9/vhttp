@@ -239,7 +239,7 @@ pub proof fn lemma_a_opens_to(ch: Seq<u8>)
 }
 
 /// What `opened_ok` asks of the bytes, for a first Initial.
-proof fn lemma_first_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, p: SpecPlain, n: nat)
+pub proof fn lemma_first_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, p: SpecPlain, n: nat)
     requires
         opens_to(d, l.odcid, p, n),
         keys_of(h, cfg, l, a, PacketKind::Initial, 0) == Some(rfc_initial_keys(l.odcid)),
@@ -280,7 +280,7 @@ proof fn lemma_first_ours(h: Seq<Ev>, l: Life, a: Seq<Act>)
 {
 }
 
-proof fn lemma_first_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain)
+pub proof fn lemma_first_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain)
     requires
         a.len() == 0,
         p.kind is Initial,
@@ -300,6 +300,15 @@ proof fn lemma_first_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         settled(h, cfg, l, a),
         this_turns(h, a, 3),
+{
+}
+
+/// No one asked the server to stop.
+proof fn lemma_first_unstopped(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>)
+    requires
+        hello(h, cfg, read, from, d),
+    ensures
+        !stopped(h, 3),
 {
 }
 
@@ -323,6 +332,7 @@ proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
 {
     lemma_first_settled(h, cfg, l, a);
     crate::critic::alert::lemma_opened_fine(h, cfg, l, a, 3, 0, 0, 0, p, n);
+    lemma_first_unstopped(h, cfg, read, from, d);
     crate::critic::alert::lemma_opened_act(h, cfg, l, a, 3, 0, 0, 0, p);
 }
 
@@ -345,7 +355,7 @@ proof fn lemma_hello_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain)
     assert(quic::tp::rfc_transport_params(l.tp, false) == Ok::<quic::tp::SpecTp, u64>(quic::tp::spec_default_tp()));
 }
 
-proof fn lemma_one_act(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+pub proof fn lemma_one_act(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         l.acts.len() == 1,
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l),
@@ -464,6 +474,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
+        close_last(l),
         one_clock(h),
         clocks(h).len() == 1,
         received_ok(h, cfg, ls, 3),
@@ -574,6 +585,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_hello_ticks(h, cfg, read, from, d);
     lemma_hello_receives(h, cfg, l, ls, p, read, from, d);
     lemma_hello_events(h, cfg, read, from, d);
+    crate::critic::shut::lemma_one_datagram(l, 0);
     lemma_hello_accounts(h, cfg, l, ls);
 }
 

@@ -191,7 +191,7 @@ impl Connection {
                 reveal(parts::wf_cidq);
                 assert(o.wf_cidq());
                 o.local_cids.lemma_wf();
-                lemma_route_poll_conn(o.routed_g@, o.dirty_g@ == 0, updates, o.live_i, o.ids@.odcid,
+                lemma_route_poll_conn(o.routed_g@, o.dirty_g@ == 0, updates, o.od_used(), o.ids@.odcid,
                     o.issued_g@);
             }
             self.lemma_keeps_streams(o);
@@ -203,10 +203,12 @@ impl Connection {
     /// The reset tokens the shell is to hold for this connection: the used tokens of the peer's active CIDs while not
     /// Closed, none once Closed (N8: RFC 9000 §10.2, a Closed connection's state is discarded, its reset tokens with
     /// it; quinn and quiche drop them with the connection).
-    fn sync_tokens(&self) -> (r: Vec<[u8; 16]>)
+    fn sync_tokens(&self) -> (r: CapVec<[u8; 16]>)
         requires
             self.peer_cids.wf(),
         ensures
+            r.wf(),
+            r.cap() == PEER_CID_CAP,
             r@.len() <= self.peer_cids.entries().len(),
             forall|t: [u8; 16]|
                 #![trigger r@.contains(t)]
@@ -214,7 +216,7 @@ impl Connection {
                 r@.contains(t) <==> !(self.lc.phase_spec() is Closed) && reset_match(self.peer_cids.entries(), t@),
     {
         if matches!(self.lc.phase(), Phase::Closed) {
-            return Vec::new();
+            return CapVec::new(PEER_CID_CAP as usize);
         }
         let used = self.peer_cids.used_tokens();
         proof {

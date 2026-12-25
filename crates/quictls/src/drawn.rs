@@ -6,7 +6,10 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::api_spec::qs_link::taken_same;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 use crate::cids::*;
@@ -19,6 +22,7 @@ use quic::conn::{packet_drawn, rand_cids};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
+use quic::payload::PacketKind;
 use quic::route::CidUpdate;
 use quic::tp::TransportParams;
 
@@ -27,6 +31,113 @@ verus! {
 /// The connection IDs it issued as they were drawn, by sequence number.
 pub open spec fn draws_of(q: SpecQuicServer) -> Seq<Seq<u8>> {
     q.h3s.conn.cids.issued_g
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+// scope: Thus, a client MUST discard Initial keys when it first sends a Handshake packet and: the client's half; this is the server.
+/// `x` is the client's own first connection ID, which its Initial packets carry, and no Handshake packet was taken: `x` still names
+/// the connection. Read from the log, as the acts of a life are.
+pub open spec fn first_held(q: SpecQuicServer, x: Seq<u8>) -> bool {
+    x == odcid_of(q.log) && forall|pn: u64| !#[trigger] was_got(q.log, PacketKind::Handshake, pn)
+}
+
+/// `x` is the client's own first connection ID, and no Handshake packet was taken unless as the last of all: the connection keeps
+/// the ID while its record holds no Handshake packet, and one whose processing ended the connection is not in it.
+pub open spec fn first_kept(q: SpecQuicServer, x: Seq<u8>) -> bool {
+    x == odcid_of(q.log) && crate::api_spec::qs_link::hs_final(got_pkts(q.log))
+}
+
+/// `x` is an ID of the connection's: a draw of its, whose sequence number fits its field, or the client's first while that is kept.
+pub open spec fn own_id(q: SpecQuicServer, x: Seq<u8>) -> bool {
+    draws_of(q).contains(x) && draws_of(q).len() <= u64::MAX || first_kept(q, x)
+}
+
+/// A call that takes no datagram and no random input keeps them.
+pub proof fn lemma_own_kept(old: SpecQuicServer, new: SpecQuicServer, x: Seq<u8>)
+    requires
+        own_id(old, x),
+        ({
+            ||| qs_retire_step(old, new)
+            ||| exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o)
+            ||| exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
+                respond_step(old, id, resp, fin, new, e, r)
+        }),
+    ensures
+        own_id(new, x),
+{
+    lemma_drew_none(old, new);
+    if exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) {
+        reveal(transmit_step);
+        reveal(qs_tx_kp);
+    }
+    if exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, r) {
+        reveal(respond_step);
+    }
+    assert(new.log == old.log);
+}
+
+/// After a poll the table routes nothing but the connection's own.
+pub proof fn lemma_polled_own(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>, x: Seq<u8>)
+    requires
+        qs_poll_cids_step(old, new, out),
+        crate::api::qs_inv(new),
+        quic::api::conn::conn_inv(new.h3s.conn),
+        qs_clean(new),
+        qs_routed(new).contains(x),
+    ensures
+        own_id(new, x),
+{
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(new.h3s.conn);
+    lemma_routed_named(new, x);
+}
+
+/// The connection IDs routed to a connection whose log of updates moves none are its own draws, and the client's first while it is kept.
+pub proof fn lemma_routed_named(q: SpecQuicServer, x: Seq<u8>)
+    requires
+        crate::api::qs_inv(q),
+        quic::api::conn::conn_inv(q.h3s.conn),
+        qs_clean(q),
+        forall|i: int| 0 <= i < qlog(q).len() ==> !((#[trigger] qlog(q)[i]) is Add) && !(qlog(q)[i] is Remove),
+        qs_routed(q).contains(x),
+    ensures
+        own_id(q, x),
+{
+    let c = q.h3s.conn;
+    reveal(taken_same);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_odcid_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c, PacketKind::Handshake);
+    assert forall|i: int| 0 <= i < c.cids.cid_updates.len() implies !((#[trigger] c.cids.cid_updates[i]) is Add) && !(c.cids.cid_updates[i]
+        is Remove) by {
+        assert(qlog(q)[i] == c.cids.cid_updates[i]);
+    }
+    quic::conn::lemma_routed_ours(c, x);
+}
+
+/// The connection's own record says it too.
+pub proof fn lemma_first_held(q: SpecQuicServer, x: Seq<u8>)
+    requires
+        crate::api::qs_inv(q),
+        first_held(q, x),
+    ensures
+        quic::conn::first_used(q.h3s.conn),
+        x == q.h3s.conn.hs.ids@.odcid,
+{
+    let c = q.h3s.conn;
+    reveal(taken_same);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_odcid_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c, PacketKind::Handshake);
+    let r = c.v_recv(PacketKind::Handshake).received_pns();
+    assert forall|pn: u64| !#[trigger] r.contains(pn) by {
+        if r.contains(pn) {
+            assert(c.v_recv(PacketKind::Handshake).received_pns().contains(pn));
+            assert(was_got(q.log, PacketKind::Handshake, pn));
+        }
+    }
+    assert(r =~= Set::<u64>::empty());
 }
 
 /// `transmit`'s datagram carries only connection IDs drawn before the call, which draws none.

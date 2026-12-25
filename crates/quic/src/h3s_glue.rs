@@ -260,6 +260,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         lemma_held_max(self.held);
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
+        crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
     }
 
@@ -277,6 +278,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         lemma_held_max(self.held);
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
         crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
+        crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
     }
 }
 
@@ -563,6 +565,21 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(0, self.mem_len());
         }
         self.conn.phase(Tracked(b))
+    }
+
+    /// Path `q` is one of the connection's: a packet that opened came on it.
+    pub fn has_path(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_has_path(q),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.path_state(q, Tracked(b)).is_some()
     }
 
     pub fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
@@ -1017,8 +1034,60 @@ proof fn lemma_held_fresh(h: SpecH3)
     }
 }
 
+/// What `accept_mid` says of the connection's streams and log, for the glue: a step from `c0`, which had none.
+#[verifier::spinoff_prover]
+proof fn lemma_around_conn(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    tp: TransportParams,
+    keys: Seq<Option<crate::aead::SpecKeyPair>>,
+    c0: SpecConn,
+    c: SpecConn,
+)
+    requires
+        accept_mid(d, path, now, rand, tp, keys, c0, c),
+        crate::conn::conn_peer_inv(c),
+    ensures
+        c0.streams.streams is None && c0.streams.events.len() == 0,
+        h3s_rx_step(c0, c),
+        conn_tx_kept(c0, c),
+        resets_ok(c),
+        forall|gs: Seq<u64>| #[trigger] h3s_why(c, gs),
+{
+    lemma_accept_mid_fresh(d, path, now, rand, tp, keys, c0, c);
+    lemma_resets_init(c0);
+    lemma_rx_step_of(c0, c);
+}
+
+/// A connection one step from `c0`, which had no streams, and a new h3 are tied as the glue's `wf` has it.
+#[verifier::spinoff_prover]
+proof fn lemma_around_tied(c0: SpecConn, c: SpecConn, h: SpecH3, p: Seq<SpecPending>, em: Emitted, hd: spec_fn(u64) -> Seq<u8>)
+    requires
+        c0.streams.streams is None && c0.streams.events.len() == 0,
+        h3s_rx_step(c0, c),
+        conn_tx_kept(c0, c),
+        crate::conn::conn_peer_inv(c),
+        h3s_tracks_none(h),
+        p.len() == 0,
+        forall|x: u64| #[trigger] em(x) == Seq::<u8>::empty(),
+        forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),
+    ensures
+        ans_ok(c, h, h3s_es_next(c0, c, None), Seq::empty(), em, hd),
+        h3s_es_inv(c, h, h3s_es_next(c0, c, None)),
+        h3s_rel_all(c, h, h3s_es_next(c0, c, None), p, Seq::empty(), None),
+        h3s_tx_all(c, h, h3s_es_next(c0, c, None), p, em, Seq::empty(), None),
+{
+    lemma_es_init(c0, h);
+    crate::h3s_ans::lemma_ans_accept(c0, c, h, em, hd);
+    lemma_ra_accept(c0, c, h, p);
+    lemma_tx_accept(c0, c, h, p, em);
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// The glue around a connection just accepted (from `c0`, `accept_mid`), a new h3 and an empty queue.
+    #[verifier::spinoff_prover]
     fn around(
         conn: C,
         h3: H,
@@ -1061,20 +1130,15 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_held_empty();
             assert(s.pend.view() =~= Seq::<SpecPending>::empty());
-            lemma_accept_mid_fresh(d, path, now, rand, tp, keys, c0, cv);
             s.conn.lemma_wf();
-            lemma_resets_init(c0);
-            lemma_rx_step_of(c0, cv);
+            lemma_around_conn(d, path, now, rand, tp, keys, c0, cv);
             assert(h3s_tracks_none(s.h3.view()));
             assert forall|x: u64| !(#[trigger] s.h3.view().v_req_known(x)) by {
                 assert(!h3s_tracks(s.h3.view(), x));
             }
-            lemma_es_init(c0, s.h3.view());
-            crate::h3s_ans::lemma_ans_accept(c0, cv, s.h3.view(), s.emitted@, s.heard@);
-            lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
+            lemma_around_tied(c0, cv, s.h3.view(), s.pend.view(), s.emitted@, s.heard@);
             lemma_fresh_sizes(s.h3.view(), s.pend.view());
             lemma_held_fresh(s.h3.view());
-            lemma_tx_accept(c0, cv, s.h3.view(), s.pend.view(), s.emitted@);
         }
         s
     }

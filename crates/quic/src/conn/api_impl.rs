@@ -81,8 +81,12 @@ impl ConnApi for Connection {
             self.lemma_rx_ok();
             lemma_bridge_now_spec();
             reveal(crate::rfc_conn::conn_frames_lawful);
+            reveal(crate::rfc_conn::conn_closed_why);
             if o.view_spec().v_phase_spec() is Open {
                 let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+                if pk@.len() > 0 && self.view_spec().v_phase_spec() is Closing {
+                    crate::rfc_conn::lemma_closed_why(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+                }
             } else {
                 reveal(crate::rfc_conn::conn_rx_logged);
                 reveal(crate::rfc_conn::ids_logged);

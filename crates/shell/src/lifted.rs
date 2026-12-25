@@ -57,7 +57,8 @@ pub proof fn lemma_sent_step(old: SpecServer, u: Unit, new: SpecServer, p: (int,
         }),
 {
     reveal(led_next);
-    reveal(acts_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
     let c = u->Transmit_slot;
     assert(old.slots.dom().contains(c));
     assert(r.0.who.dom().contains(c));
@@ -189,6 +190,62 @@ proof fn lemma_retry_is(h: Seq<Ev>, cfg: SpecConfig, at: int, c: Seq<u8>, scid: 
 {
 }
 
+/// The Retry `h[at]` gives the client the ID `c`.
+pub open spec fn retry_gives(h: Seq<Ev>, at: int, c: Seq<u8>, t: Seq<u8>) -> bool {
+    let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
+    c.len() == 8 && ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid)
+}
+
+/// And no connection of `old` has that ID. `c` is bound: the packet's bytes give it (`lemma_retry_one`).
+#[verifier::opaque]
+pub open spec fn retry_unheld(h: Seq<Ev>, old: SpecServer, at: int) -> bool {
+    exists|c: Seq<u8>, t: Seq<u8>| #[trigger] retry_gives(h, at, c, t) && unissued(old, c)
+}
+
+/// Bytes `p`, then `c` with its length byte, then `r`: where `c` is.
+#[verifier::spinoff_prover]
+proof fn lemma_id_at(p: Seq<u8>, c: Seq<u8>, r: Seq<u8>)
+    ensures
+        ({
+            let x = p + (seq![c.len() as u8] + c) + r;
+            let n = p.len() as int;
+            x[n] == c.len() as u8 && x.subrange(n + 1, n + 1 + c.len()) == c
+        }),
+{
+    let x = p + (seq![c.len() as u8] + c) + r;
+    let n = p.len() as int;
+    assert(x.subrange(n + 1, n + 1 + c.len()) =~= c);
+}
+
+/// Where a Retry packet has the new connection ID `c`: behind the client's, with its length byte.
+#[verifier::spinoff_prover]
+proof fn lemma_retry_id(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, od: Seq<u8>)
+    ensures
+        rfc_retry_packet(scid, c, t, od)[6 + scid.len() as int] == c.len() as u8,
+        rfc_retry_packet(scid, c, t, od).subrange(7 + scid.len() as int, 7 + scid.len() as int + c.len()) == c,
+{
+    let h = quic::api_spec::p10a::retry_head(scid, c, t);
+    let x = rfc_retry_packet(scid, c, t, od);
+    let g = x.skip(h.len() as int);
+    let p = seq![0xf0u8, 0x00, 0x00, 0x00, 0x01] + (seq![scid.len() as u8] + scid);
+    assert(x =~= h + g);
+    assert(x =~= p + (seq![c.len() as u8] + c) + (t + g));
+    lemma_id_at(p, c, t + g);
+}
+
+/// A Retry packet has one new connection ID.
+proof fn lemma_retry_one(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: Seq<u8>, od: Seq<u8>)
+    requires
+        c.len() <= 20 && d.len() <= 20,
+        rfc_retry_packet(scid, c, t, od) == rfc_retry_packet(scid, d, u, od),
+    ensures
+        c == d,
+{
+    hide(rfc_retry_packet);
+    lemma_retry_id(scid, c, t, od);
+    lemma_retry_id(scid, d, u, od);
+}
+
 /// A Retry.
 #[verifier::spinoff_prover]
 proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int)
@@ -206,6 +263,7 @@ proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u
         retry_made(h, cfg, at),
         dcid_retried(h, at) == initial_of(d)->Some_0.0,
         unissued(old, dcid_retried(h, at)),
+        retry_unheld(h, old, at),
 {
     assert(drawn_now(h, at, Use::Id, retry_scid(rnd))) by {
         assert forall|i: int| old.hist.len() <= i <= at implies !(#[trigger] h[i] is Clock) by {
@@ -218,6 +276,10 @@ proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u
     assert(initial_of(d) is Some);
     assert(token_in(h, cfg, at - 1) is NotOurs);
     let c = retry_scid(rnd);
+    assert(retry_unheld(h, old, at)) by {
+        reveal(retry_unheld);
+        assert(retry_gives(h, at, c, retry_token(old.cfg.retry_key, (retry_stamp(now) + retry_ttl_us()) as u64, from.b@, initial_of(d)->Some_0.0)));
+    }
     lemma_retry_is(h, cfg, at, c, initial_of(d)->Some_0.1);
 }
 
@@ -242,18 +304,75 @@ proof fn lemma_lift_reset(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u
     }
 }
 
-/// `sent_for`, of every datagram sent.
+/// Unit `k` answered the datagram before `h[at]` with no connection.
+#[verifier::opaque]
+pub open spec fn answered_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int) -> bool {
+    &&& 0 <= k < units.len() && units[k] is Datagram
+    &&& run[k].cfg == cfg
+    &&& run[k].hist.is_prefix_of(h)
+    &&& run[k].hist.len() == at - 1 && at < h.len()
+    &&& h[at - 1] is Recv
+}
+
+/// How `h[at]` was sent: by a connection, or as a Version Negotiation packet, or as a Retry or a Stateless Reset to a datagram that named
+/// no connection.
+#[verifier::opaque]
+pub open spec fn sent_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int) -> bool {
+    ||| sent_by_life(ls, at)
+    ||| versions_told(h, at)
+    ||| answered_at(h, cfg, run, units, k, at) && retry_made(h, cfg, at) && unissued(run[k], dcid_retried(h, at)) && retry_unheld(h, run[k], at)
+    ||| answered_at(h, cfg, run, units, k, at) && reset_answers(h, cfg, at) && unissued(run[k], rfc_reset_dcid(ev_data(h[at - 1]))->Some_0)
+}
+
+/// A Version Negotiation packet.
 #[verifier::spinoff_prover]
-proof fn lemma_lift_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int)
+proof fn lemma_lift_version(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, at: int)
+    requires
+        answered(h, old, d, from, now, at),
+        route_spec(old.route, d) matches SpecRoute::VersionNegotiation(v) && ev_data(h[at]) == v,
+    ensures
+        versions_told(h, at),
+{
+}
+
+/// ... by a datagram unit.
+#[verifier::spinoff_prover]
+proof fn lemma_answer_how(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int)
+    requires
+        old.cfg == cfg,
+        old.hist.len() > 0 && old.hist[0] is Start,
+        unit_turn(old, Unit::Datagram { d, from, now, rnd }),
+        sent_by(old, Unit::Datagram { d, from, now, rnd }, new, at),
+        old.hist.len() <= at < new.hist.len(),
+        new.hist.is_prefix_of(h),
+        old.hist.is_prefix_of(new.hist),
+        h[at] is Sent,
+    ensures
+        answered(h, old, d, from, now, at),
+        versions_told(h, at) || retry_made(h, cfg, at) && unissued(old, dcid_retried(h, at)) && retry_unheld(h, old, at) || reset_answers(h, cfg, at) && unissued(
+            old,
+            rfc_reset_dcid(d)->Some_0,
+        ),
+{
+    hide(unit_turn);
+    assert(new.hist[at] == h[at] && new.hist[at - 1] == h[at - 1]);
+    match route_spec(old.route, d) {
+        SpecRoute::VersionNegotiation(v) => lemma_lift_version(h, old, d, from, now, at),
+        SpecRoute::NewInitial => lemma_lift_retry(h, cfg, old, d, from, now, rnd, new, at),
+        _ => lemma_lift_reset(h, cfg, old, d, from, now, rnd, at),
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sent_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int) -> (k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
-        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
         1 <= at < h.len(),
         h[at] is Sent,
     ensures
-        sent_for(h, cfg, ls, at),
+        sent_how(h, cfg, run, units, ls, k, at),
 {
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
@@ -261,29 +380,92 @@ proof fn lemma_lift_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_led_step(h, cfg, run, units, k);
     crate::compose::lemma_run_cfg(h, cfg, run, units, k);
     assert(unit_turn(old, u));
+    reveal(sent_how);
     match u {
         Unit::Transmit { .. } => lemma_lift_life(h, cfg, run, units, ls, k, at),
         Unit::Datagram { d, from, now, rnd } => {
-            assert(new.hist[at - 1] == h[at - 1]);
-            assert(old.hist.is_prefix_of(h)) by {
-                assert(old.hist =~= h.take(old.hist.len() as int));
-            }
-            assert(old.hist.len() > 0 && old.hist[0] is Start);
-            assert(answered(h, old, d, from, now, at));
-            match route_spec(old.route, d) {
-                SpecRoute::VersionNegotiation(v) => assert(versions_told(h, at)),
-                SpecRoute::NewInitial => {
-                    lemma_lift_retry(h, cfg, old, d, from, now, rnd, new, at);
-                    lemma_unnamed(h, cfg, run, units, k, ls, dcid_retried(h, at));
-                },
-                _ => {
-                    lemma_lift_reset(h, cfg, old, d, from, now, rnd, at);
-                    lemma_unnamed(h, cfg, run, units, k, ls, rfc_reset_dcid(d)->Some_0);
-                    assert(stateless_reset(h, cfg, ls, at));
-                },
+            assert(old.hist =~= h.take(old.hist.len() as int));
+            assert(old.hist =~= new.hist.take(old.hist.len() as int));
+            lemma_answer_how(h, cfg, old, d, from, now, rnd, new, at);
+            assert(answered_at(h, cfg, run, units, k, at)) by {
+                reveal(answered_at);
             }
         },
         _ => {},
+    }
+    k
+}
+
+/// `sent_for`, of every datagram sent.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        sent_how(h, cfg, run, units, ls, k, at),
+    ensures
+        sent_for(h, cfg, ls, at),
+{
+    hide(server_ok_run);
+    reveal(sent_how);
+    reveal(answered_at);
+    if sent_by_life(ls, at) || versions_told(h, at) {
+    } else if retry_made(h, cfg, at) && unissued(run[k], dcid_retried(h, at)) {
+        lemma_unnamed(h, cfg, run, units, k, ls, dcid_retried(h, at));
+    } else {
+        lemma_unnamed(h, cfg, run, units, k, ls, rfc_reset_dcid(ev_data(h[at - 1]))->Some_0);
+        assert(stateless_reset(h, cfg, ls, at));
+    }
+}
+
+/// `retry_apart`: the ID that the Retry `h[at]` gives names no life.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_apart_id(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        answered_at(h, cfg, run, units, k, at),
+        retry_unheld(h, run[k], at),
+    ensures
+        retry_apart(h, cfg, ls, at),
+{
+    hide(server_ok_run);
+    reveal(answered_at);
+    reveal(retry_unheld);
+    let (c, t) = choose|c: Seq<u8>, t: Seq<u8>| #[trigger] retry_gives(h, at, c, t) && unissued(run[k], c);
+    crate::firsts::lemma_first_unnamed(h, cfg, run, units, k, ls, c);
+    lemma_unnamed(h, cfg, run, units, k, ls, c);
+    let (dcid, scid, _) = initial_of(ev_data(h[at - 1]))->Some_0;
+    assert forall|d: Seq<u8>, u: Seq<u8>, j: int| #![trigger rfc_retry_packet(scid, d, u, dcid), ls[j]]
+        d.len() <= 20 && ev_data(h[at]) == rfc_retry_packet(scid, d, u, dcid) && 0 <= j < ls.len() implies !names(h, cfg, ls[j], at - 1, d) by {
+        lemma_retry_one(scid, c, t, d, u, dcid);
+    }
+}
+
+/// `retry_first`, of every datagram sent.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        sent_how(h, cfg, run, units, ls, k, at),
+        !sent_by_life(ls, at) ==> retry_once(h, ls, at),
+    ensures
+        retry_first(h, cfg, ls, at),
+{
+    hide(server_ok_run);
+    reveal(sent_how);
+    reveal(answered_at);
+    if sent_by_life(ls, at) || versions_told(h, at) {
+    } else if retry_made(h, cfg, at) && unissued(run[k], dcid_retried(h, at)) {
+        crate::firsts::lemma_first_unnamed(h, cfg, run, units, k, ls, dcid_retried(h, at));
+        lemma_lift_apart_id(h, cfg, run, units, ls, k, at);
+    } else {
+        lemma_unnamed(h, cfg, run, units, k, ls, rfc_reset_dcid(ev_data(h[at - 1]))->Some_0);
+        assert(stateless_reset(h, cfg, ls, at));
     }
 }
 
@@ -310,11 +492,32 @@ proof fn lemma_lift_numbers(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         0 <= j < ls.len(),
     ensures
         numbers_rise(h, ls[j]),
+        room_kept(h, ls[j]),
 {
     hide(server_ok_run);
     crate::numbers::lemma_rise_upto(h, cfg, run, units, units.len() as int);
     reveal(lives_are);
     crate::numbers::lemma_numbers_rise(h, ls[j]);
+    crate::worn::lemma_worn_upto(h, cfg, run, units, units.len() as int);
+    assert(crate::worn::wires_kept(h, ls[j].acts)) by {
+        reveal(crate::worn::spared_at);
+    }
+    crate::numbers::lemma_room_kept(h, ls[j]);
+}
+
+/// `close_last`.
+proof fn lemma_lift_close(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+    ensures
+        close_last(ls[j]),
+{
+    hide(server_ok_run);
+    crate::shut::lemma_shut_upto(h, cfg, run, units, units.len() as int);
+    reveal(lives_are);
+    crate::shut::lemma_close_last(run[units.len() as int], led_of(run, units, units.len() as int).0, j);
 }
 
 /// `credit_kept`, `causes_kept` and `ids_numbered`.
@@ -338,9 +541,73 @@ proof fn lemma_lift_credit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     crate::id_nums::lemma_life_numbered(h, ls[j]);
 }
 
-/// `h[at]` is no connection's: the unit that sent it, `k`, answered a datagram, in the turn that drew `h[q]`.
+/// A history starts with `Start`.
+proof fn lemma_started(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        run_ok(h, cfg, run, units),
+    ensures
+        h.len() > 0 && h[0] is Start,
+{
+    hide(run_ok);
+    lemma_begins(h, cfg, run, units);
+}
+
+/// A datagram a `Datagram` unit sent follows the one it took, and no slot changed.
+proof fn lemma_answer(old: SpecServer, u: Unit, new: SpecServer, at: int)
+    requires
+        sent_by(old, u, new, at),
+        u is Datagram,
+    ensures
+        old.hist.len() == at - 1,
+        new.slots == old.slots,
+        new.hist[at - 1] is Recv,
+{
+}
+
+/// The histories `x` before a datagram's unit and `y` after it, of `h`.
+proof fn lemma_around(h: Seq<Ev>, x: Seq<Ev>, y: Seq<Ev>, at: int)
+    requires
+        1 <= at < h.len(),
+        h[0] is Start,
+        x.len() == at - 1,
+        x == h.take(at - 1),
+        y == h.take(at + 1),
+        y[at - 1] is Recv,
+    ensures
+        at >= 2,
+        h[at - 1] is Recv,
+        x[0] is Start,
+{
+}
+
+/// What unit `k` added at `at`, a datagram sent that is no connection's: it answered a datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, q: int) -> (k: int)
+proof fn lemma_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int) -> (k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        1 <= at < h.len(),
+        h[at] is Sent,
+        !sent_by_life(ls, at),
+    ensures
+        0 <= k < units.len() == run.len() - 1,
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        sent_by(run[k], units[k], run[k + 1], at),
+        units[k] is Datagram,
+        run[k + 1].hist.len() == at + 1,
+{
+    hide(server_ok_run);
+    let k = lemma_added(h, cfg, run, units, at);
+    if units[k] is Transmit {
+        lemma_lift_life(h, cfg, run, units, ls, k, at);
+    }
+    k
+}
+
+/// `h[at]` is no connection's: the unit that sent it, `k`, answered the datagram before it, and made no connection.
+#[verifier::spinoff_prover]
+pub proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int) -> (k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -355,15 +622,15 @@ proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         run[k + 1].hist.len() == at + 1,
         run[k].hist == h.take(at - 1),
         run[k].hist.len() > 0 && run[k].hist[0] is Start,
+        run[k + 1].slots == run[k].slots,
+        at >= 2 && h[0] is Start && h[at - 1] is Recv,
 {
-    hide(server_ok_run);
-    let k = lemma_added(h, cfg, run, units, at);
-    if units[k] is Transmit {
-        lemma_lift_life(h, cfg, run, units, ls, k, at);
-    }
-    lemma_begins(h, cfg, run, units);
+    hide(run_ok);
+    let k = lemma_answered(h, cfg, run, units, ls, at);
+    lemma_answer(run[k], units[k], run[k + 1], at);
+    lemma_started(h, cfg, run, units);
     crate::taken::lemma_prefix(h, cfg, run, units, k);
-    assert(h.take(run[k].hist.len() as int)[0] == h[0]);
+    lemma_around(h, run[k].hist, run[k + 1].hist, at);
     k
 }
 
@@ -382,7 +649,7 @@ proof fn lemma_lift_reset_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         crate::fed_once::unfed(ls, q),
 {
     hide(server_ok_run);
-    let k = lemma_answerer(h, cfg, run, units, ls, at, q);
+    let k = lemma_answerer(h, cfg, run, units, ls, at);
     let x = run[k].hist;
     assert(turn_draw(x, q) && work_free(x, q)) by {
         let pool = choose|pool: Seq<u8>| at > 1 && #[trigger] half_at(h.take(at - 1), q, false, pool);
@@ -400,6 +667,7 @@ proof fn lemma_lift_reset_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 proof fn lemma_lift_sealed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
+        one_clock(h),
         lives_are(run, units, ls),
         0 <= j < ls.len(),
     ensures
@@ -412,6 +680,37 @@ proof fn lemma_lift_sealed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     crate::sealed::lemma_sealed_as(h, cfg, led_of(run, units, units.len() as int).0.ls[j], ls[j]);
 }
 
+/// What `accounts_proved` says of each life, but for its datagrams.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+        0 <= j < ls.len(),
+    ensures
+        life_timed(h, ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]),
+        close_last(ls[j]) && closes_known(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
+        crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]),
+{
+    hide(server_ok_run);
+    lemma_lift_timed(h, ls, j);
+    lemma_lift_numbers(h, cfg, run, units, ls, j);
+    lemma_lift_credit(h, cfg, run, units, ls, j);
+    lemma_lift_close(h, cfg, run, units, ls, j);
+    crate::reasons::lemma_lift_reasons(h, cfg, run, units, ls, j);
+    crate::ends_on::lemma_lift_ends(h, cfg, run, units, ls, j);
+    crate::h3_run::lemma_lift_reads(h, cfg, run, units, ls, j);
+    crate::owed::lemma_lift_replies(h, cfg, run, units, ls, j);
+    crate::spoken::lemma_lift_crypto(h, cfg, run, units, ls, j);
+    crate::spoken::lemma_lift_given(h, cfg, ls[j]);
+    if crate::tp_ids::params_plain(cfg) {
+        crate::sourced::lemma_lift_params(h, cfg, run, units, ls, j);
+    }
+}
+
 /// The conjuncts of `accounts` that the lives of a run keep.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
@@ -421,21 +720,36 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         one_clock(h),
+        ids_own(run.last()),
     ensures
         accounts_proved(h, cfg, ls),
 {
     hide(server_ok_run);
     lemma_begins(h, cfg, run, units);
-    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]) by {
-        lemma_lift_timed(h, ls, j);
-        lemma_lift_numbers(h, cfg, run, units, ls, j);
-        lemma_lift_credit(h, cfg, run, units, ls, j);
+    assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
+        && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j])
+        && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]) && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j])) by {
+        lemma_lift_each(h, cfg, run, units, ls, j);
+    }
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) && retry_first(h, cfg, ls, at) by {
+        let k = lemma_sent_how(h, cfg, run, units, ls, at);
+        lemma_lift_sent(h, cfg, run, units, ls, k, at);
+        if !sent_by_life(ls, at) {
+            crate::once::lemma_lift_once(h, cfg, run, units, ls, at);
+        }
+        lemma_lift_first(h, cfg, run, units, ls, k, at);
+    }
+    assert forall|j: int, k: int| 0 <= j < k < ls.len() implies ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k]) by {
+        crate::firsts::lemma_lift_apart(h, cfg, run, units, ls, j, k);
     }
     assert forall|j: int| 0 <= j < ls.len() implies dgrams_sealed(h, cfg, #[trigger] ls[j]) by {
         lemma_lift_sealed(h, cfg, run, units, ls, j);
     }
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
-        lemma_lift_sent(h, cfg, run, units, ls, at);
+    assert forall|j: int| 0 <= j < ls.len() implies room_kept(h, #[trigger] ls[j]) by {
+        lemma_lift_numbers(h, cfg, run, units, ls, j);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies amp_kept(h, #[trigger] ls[j]) by {
+        crate::attributed::lemma_lift_amp(h, cfg, run, units, ls, j);
     }
     assert(resets_apart(h, cfg, ls)) by {
         assert forall|at: int, q: int, j: int, i: int| #![trigger reset_drew(h, cfg, at, q), ls[j].acts[i]]

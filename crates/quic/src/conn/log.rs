@@ -94,12 +94,19 @@ pub open spec fn acks_told(r0: RecvPns, r1: RecvPns, k: PacketKind, s: Seq<SpecO
         && !r1.ack_only_allowed_spec()
     &&& forall|i: int, j: int| 0 <= i < j < s.len() && (#[trigger] s[i]).kind == k && (#[trigger] s[j]).kind == k && only_acks(s[i])
         ==> !only_acks(s[j])
+    // an ACK sent leaves nothing owed, whatever else is in its packet: no number waits for an ACK that has gone
+    &&& forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == k && has_ack(s[i].frames) ==> r1.unreported() == Set::<u64>::empty()
+}
+
+/// Some frame is an ACK.
+pub open spec fn has_ack(fs: Seq<SpecFrame>) -> bool {
+    exists|j: int| 0 <= j < fs.len() && #[trigger] fs[j] is Ack
 }
 
 /// Packets none of which is a lone ACK of `k`, and a receive state left alone.
 pub proof fn lemma_told_same(r: RecvPns, k: PacketKind, s: Seq<SpecOutPacket>)
     requires
-        forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == k ==> !only_acks(s[i]),
+        forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == k ==> !only_acks(s[i]) && !has_ack(s[i].frames),
     ensures
         acks_told(r, r, k, s),
 {
@@ -149,6 +156,7 @@ pub proof fn lemma_told_one(r0: RecvPns, r1: RecvPns, k: PacketKind, p: SpecOutP
     requires
         r1 == r0 || (!r1.ack_only_allowed_spec() && r1.unreported() == Set::<u64>::empty() && ack_tells(p, k, r0)),
         p.kind == k && only_acks(p) ==> r0.ack_only_allowed_spec() && !r1.ack_only_allowed_spec(),
+        p.kind == k && has_ack(p.frames) ==> r1.unreported() == Set::<u64>::empty(),
     ensures
         acks_told(r0, r1, k, seq![p]),
 {
@@ -253,10 +261,10 @@ pub open spec fn cids_only(s: Seq<CidUpdate>) -> bool {
 /// releasing the buffer.
 pub const CID_UPDATES_CAP: usize = 2 + ISSUE_CAP_LIFETIME;
 
-/// What bounds `cid_updates`' length: the original DCID's `Add` and, while Initial keys live, its pending `Remove`
+/// What bounds `cid_updates`' length: the original DCID's `Add` and, while no Handshake packet was processed, its pending `Remove`
 /// (1, then 2 once it is pushed); an `Add` per sequence number issued.
-pub open spec fn cid_upd_room(live_i: bool, l: LocalCids) -> int {
-    (if live_i { 1int } else { 2int }) + l.next_seq_spec()
+pub open spec fn cid_upd_room(od_used: bool, l: LocalCids) -> int {
+    (if od_used { 1int } else { 2int }) + l.next_seq_spec()
 }
 
 /// Each queued CID is at most `MAX_CID_LEN` bytes (the original DCID; ours are 8), so a payload fits its allocation.

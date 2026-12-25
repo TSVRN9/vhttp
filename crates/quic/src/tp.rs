@@ -1,9 +1,10 @@
 //! QUIC transport parameters (RFC 9000 §7.4, §18): the client's, as a server receives them,
 //! and the server's own.
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use wire::varint::*;
 
+use crate::mem::exact_copy;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use h3::frame::put_varint_c;
@@ -482,6 +483,29 @@ proof fn tp_from_decreases(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, see
     lemma_decode_len_bounds(b.skip(p));
     if let Some((n, _)) = rfc_varint_decode(b.skip(p)) {
         lemma_decode_len_bounds(b.skip(p + n));
+    }
+}
+
+/// Parameters in error have one code.
+pub proof fn lemma_tp_code(b: Seq<u8>, p: int, from: bool, t: SpecTp, seen: u32, unk: Seq<u64>)
+    ensures
+        rfc_tp_from(b, p, from, t, seen, unk) matches Err(e) ==> e == TRANSPORT_PARAMETER_ERROR,
+    decreases (if p < b.len() { b.len() - p } else { 0 }),
+{
+    if p < b.len() {
+        lemma_decode_len_bounds(b.skip(p));
+        if let Some((n, _)) = rfc_varint_decode(b.skip(p)) {
+            lemma_decode_len_bounds(b.skip(p + n));
+        }
+        if let Some((id, q)) = rfc_vint(b, p) {
+            if let Some((len, r)) = rfc_vint(b, q) {
+                if let Some((v, s)) = rfc_bytes(b, r, len as int) {
+                    if let Some((t2, seen2)) = rfc_tp_apply(id, v, from, t, seen) {
+                        lemma_tp_code(b, s, from, t2, seen2, tp_unk_next(id, unk));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1586,17 +1610,17 @@ pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<Tra
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.original_destination_connection_id = Some(slice_to_vec(v));
+        t.original_destination_connection_id = Some(exact_copy(v));
     } else if id == TP_INITIAL_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.initial_source_connection_id = Some(slice_to_vec(v));
+        t.initial_source_connection_id = Some(exact_copy(v));
     } else if id == TP_RETRY_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
             return (None, Ghost(0));
         }
-        t.retry_source_connection_id = Some(slice_to_vec(v));
+        t.retry_source_connection_id = Some(exact_copy(v));
     } else {
         return (None, Ghost(0));
     }

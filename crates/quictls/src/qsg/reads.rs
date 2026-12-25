@@ -114,13 +114,15 @@ pub proof fn lemma_reads_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<Ap
 }
 
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
-proof fn lemma_reads_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+pub proof fn lemma_reads_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
     ensures
         conn_rx_run(o.h3s.conn, n.h3s.conn, Seq::empty()),
+        conn_read_still(o.h3s.conn, n.h3s.conn),
 {
     if n == o {
+        lemma_still_refl(o.h3s.conn);
         lemma_rx_run_refl(o.h3s.conn);
     } else {
         lemma_rx_run_op(o.h3s.conn, n.h3s.conn, None, None, None);
@@ -145,7 +147,7 @@ proof fn lemma_reads_tail(o: SpecConn, n: SpecConn, tail: Option<Seq<u8>>, now: 
 }
 
 /// `fs`, then nothing more.
-proof fn lemma_then_quiet(a: SpecConn, b: SpecConn, c: SpecConn, fs: Seq<SpecFrame>)
+pub(crate) proof fn lemma_then_quiet(a: SpecConn, b: SpecConn, c: SpecConn, fs: Seq<SpecFrame>)
     requires
         conn_rx_run(a, b, fs),
         conn_rx_run(b, c, Seq::empty()),
@@ -175,7 +177,7 @@ proof fn lemma_reads_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// The refeed's pass, under the 1-RTT keys: the packets it processed, or none.
-proof fn lemma_reads_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer) -> (t: Took)
+pub(crate) proof fn lemma_reads_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, n: SpecQuicServer) -> (t: Took)
     requires
         h3s_step_refeed_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, n.h3s, n.kp, n.failed_lh),
     ensures
@@ -197,7 +199,7 @@ proof fn lemma_reads_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// A feed of TLS takes no frame (`v_fed_kept`).
-proof fn lemma_reads_feed(o: SpecConn, n: SpecConn)
+pub proof fn lemma_reads_feed(o: SpecConn, n: SpecConn)
     requires
         v_fed_kept(n, o),
     ensures
@@ -267,6 +269,8 @@ pub proof fn lemma_reads_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
         transmit_step(old, now, new, p, out),
     ensures
         conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
+        conn_read_still(old.h3s.conn, new.h3s.conn),
+        new.h3s.emitted == old.h3s.emitted,
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
@@ -276,6 +280,7 @@ pub proof fn lemma_reads_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     lemma_reads_send(m.h3s, new.h3s, now, dg);
+    lemma_still_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn);
     lemma_rx_run_quiet(old.h3s.conn, m.h3s.conn, new.h3s.conn);
 }
 
@@ -285,6 +290,8 @@ proof fn lemma_reads_send(o: quic::api_spec::h3s_view::SpecH3Server, n: quic::ap
         h3s_step_transmit(o, n, now, dg),
     ensures
         conn_rx_run(o.conn, n.conn, Seq::empty()),
+        conn_read_still(o.conn, n.conn),
+        n.emitted == o.emitted,
 {
     reveal(h3s_step_transmit);
     lemma_rx_run_op(o.conn, n.conn, None, None, None);
@@ -551,6 +558,7 @@ pub proof fn lemma_took_read(q: SpecQuicServer, fs: Seq<SpecFrame>, x: u64)
             let b = rfc_prefix(m, n);
             &&& n <= rfc_contiguous(m)
             &&& fin ==> fin_in(fs, x, n)
+            &&& v.v_heard(x) == b
             &&& v.conn.streams.streams is Some ==> {
                 &&& x % 4 == 0 && v.h3.v_req_receiving(x) ==> v.h3.v_req_hist(x).0 == b
                 &&& x % 4 == 0 && v.h3.v_req_known(x) && v.h3.v_req_state(x)->0.head ==> v.h3.v_req_hist(x).0.is_prefix_of(b)
@@ -561,6 +569,7 @@ pub proof fn lemma_took_read(q: SpecQuicServer, fs: Seq<SpecFrame>, x: u64)
     reveal(took_all);
     let c0 = choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, q.h3s.conn, fs);
     lemma_run_read(c0, q.h3s, fs, x);
+    quic::h3s_heard::lemma_run_heard(c0, q.h3s, fs, x);
 }
 
 } // verus!

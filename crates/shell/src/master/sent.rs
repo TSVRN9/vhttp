@@ -154,7 +154,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# As a trivial example, this means the same connection ID
             //# MUST NOT be issued more than once on the same connection.
             // nor is it number 0, the one our long headers carry (those of this datagram too: our transport parameters name it)
-            &&& !our_id(h, a, 0, cid) && !(rfc_transport_params(l.tp, false) matches Ok(t) && t.initial_source_connection_id == Some(cid))
+            &&& !our_id(h, a, 0, cid) && !names_id(l.tp, cid)
             &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
         },
         SpecFrame::RetireConnectionId(_) => frame_caused(a, g, k, f),
@@ -407,6 +407,37 @@ pub open spec fn gen_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Sp
     }
 }
 
+/// The highest key generation used on 1-RTT packets, sent or opened.
+pub open spec fn gen_used(a: Seq<Act>) -> nat {
+    if gen_got(a) > gen_sent(a) {
+        gen_got(a)
+    } else {
+        gen_sent(a)
+    }
+}
+
+/// Every datagram sent holds a packet, and a 1-RTT packet only as its last (RFC 9000 §12.2): `sent_allowed` asks it of each.
+pub open spec fn shaped(a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, gens, .. } ==> ps.len() > 0 && gens.len() == ps.len() && forall|j: int|
+        0 <= j < ps.len() - 1 ==> !((#[trigger] ps[j]).kind is OneRtt))
+}
+
+/// `gen_ok` less the acknowledgement: a 1-RTT packet's generation is the last one used, or the next, once: after a packet of ours in the last one
+/// when the handshake is complete, or when the client began it.
+pub open spec fn gen_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat) -> bool {
+    p.kind is OneRtt ==> {
+        let n = gen_used(a);
+        g == n || g == n + 1 && (hs_complete(h, cfg, l, a) && (exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Sent && has_gen(a[i], n))
+            || exists|at: int, off: nat, seen: nat| #[trigger] authentic(h, cfg, l, a, at, off, seen, g))
+    }
+}
+
+/// B4 of the datagram `ps`, of a life whose datagrams are `shaped`; one that holds a close alone is left out.
+pub open spec fn gens_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    shaped(a) && !(forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose)
+        ==> forall|j: int| 0 <= j < ps.len() ==> gen_led(h, cfg, l, a, #[trigger] ps[j], gens[j])
+}
+
 /// The 1-RTT packet at `off` of the datagram `h[at]`, received by now, was protected with the keys of generation `g`; it need not
 /// have been taken: it may be a duplicate, or an error.
 pub open spec fn authentic(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, seen: nat, g: nat) -> bool {
@@ -456,7 +487,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (Section 8.2) to verify the peer's ownership of the address if
     //# validation is not already underway.
     &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
-    &&& !validated(h, a, to) ==> bytes_to(h, a, to) + d.len() <= 3 * bytes_from(h, cfg, l, at as nat, to)
+    &&& amp_ok(h, l, a, at)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
     //# (see Appendix B.2) to be larger than the congestion window, unless

@@ -61,7 +61,15 @@ pub open spec fn qsg_out_open(c: SpecConn, t: SpecTls) -> bool {
 /// `v_tls_tp` over its parts.
 #[verifier::opaque]
 pub open spec fn qsg_tp_ok(c: SpecConn, t: SpecTls) -> bool {
-    tp_told(c, t)
+    tp_told(c, t) && scid_named(c)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# An endpoint MUST treat the following as a connection error of type
+//# TRANSPORT_PARAMETER_ERROR or PROTOCOL_VIOLATION:
+/// The client's transport parameters that an open connection goes by name the Source Connection ID of its first packet.
+pub open spec fn scid_named(c: SpecConn) -> bool {
+    c.v_phase_spec() is Open ==> (c.hs.peer_tp matches Some(p) ==> p@.initial_source_connection_id == Some(c.v_client_scid_spec()))
 }
 
 /// `dv` has a `Send`.
@@ -189,6 +197,7 @@ pub proof fn lemma_out_wf(v: SpecQuicServer)
     ensures
         v_tls_sent(v),
         tp_told(v.h3s.conn, v.tls),
+        scid_named(v.h3s.conn),
         v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire, v.h3s.conn.v_tls_out().key) && (v.h3s.conn.v_live(
             PacketKind::OneRtt,
         ) <==> v.tls.wire.out is Done),
@@ -211,6 +220,8 @@ pub proof fn lemma_out_kept(c: SpecConn, o: SpecConn, t: SpecTls)
         c.v_tls_out() == o.v_tls_out(),
         c.hs.local_tp == o.hs.local_tp,
         c.hs.peer_tp == o.hs.peer_tp,
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.v_client_scid_spec() == o.v_client_scid_spec(),
     ensures
         qsg_out_ok(c, t.wire),
         qsg_tp_ok(c, t),
@@ -226,6 +237,11 @@ pub proof fn lemma_tp_taken(c: SpecConn, o: SpecConn, t: SpecTls, b: Seq<u8>, p:
         c.v_tp_by(o, p),
         t.wire.peer_tp == Some(b),
         rfc_transport_params(b, true) == Ok::<SpecTp, u64>(p),
+        o.hs.peer_tp is Some ==> c.hs.peer_tp == o.hs.peer_tp,
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (o.hs.peer_tp is None ==> p.initial_source_connection_id == Some(
+            o.v_client_scid_spec(),
+        )),
+        c.v_client_scid_spec() == o.v_client_scid_spec(),
     ensures
         qsg_tp_ok(c, t),
 {

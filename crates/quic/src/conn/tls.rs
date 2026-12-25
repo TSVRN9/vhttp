@@ -30,6 +30,42 @@ impl Connection {
         reveal(crate::crx::crx_ok);
     }
 
+    /// `lemma_read_done`'s invariant (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_read_done_wf(a: Connection, b: Connection, level: PacketKind, max: u64, n: nat)
+        requires
+            a.wf(),
+            a.phase_spec() is Open,
+            b == (match level {
+                PacketKind::Initial => Connection { crx_i: b.crx_i, ..a },
+                PacketKind::Handshake => Connection { crx_h: b.crx_h, ..a },
+                PacketKind::OneRtt => Connection { crx_1: b.crx_1, ..a },
+            }),
+            b.crx_spec(level).wf(),
+            n == crypto_take(a.crx_spec(level), max),
+            forall|p: nat| a.crx_spec(level).base_spec() <= p < a.crx_spec(level).base_spec() + n ==> #[trigger] a.crx_spec(level).received(p),
+            b.crx_spec(level).base_spec() == a.crx_spec(level).base_spec() + n,
+            b.crx_spec(level).end_spec() == a.crx_spec(level).end_spec(),
+            b.crx_spec(level).inserted_frames() == a.crx_spec(level).inserted_frames(),
+            b.crx_spec(level).history() == a.crx_spec(level).history(),
+            b.crx_spec(level).arrived() == a.crx_spec(level).arrived(),
+            forall|p: nat| #[trigger] b.crx_spec(level).received(p) == a.crx_spec(level).received(p),
+            b.crx_spec(level).held_spec() + n == a.crx_spec(level).held_spec(),
+            b.crx_spec(level).td_nodes() == a.crx_spec(level).td_nodes(),
+            b.crx_spec(level).load() + n == a.crx_spec(level).load(),
+        ensures
+            b.wf(),
+    {
+        hide(crate::reassembly::rfc_contiguous);
+        reveal(parts::wf_parts);
+        reveal(crate::crx::crx_ok);
+        a.crx_spec(level).lemma_wf();
+        if a.live(level) || level is OneRtt {
+            assert(a.crx_spec(level).reads_got());
+            CryptoStream::lemma_reads_step(a.crx_spec(level), b.crx_spec(level), n);
+        }
+    }
+
     /// `crypto_read`'s connection-level facts from `CryptoStream::read`'s on level `level` (split from it for the
     /// rlimit): `b` is `a` with that stream read `n` bytes further.
     #[verifier::spinoff_prover]
@@ -68,13 +104,10 @@ impl Connection {
             b.pend == a.pend,
     {
         hide(crate::reassembly::rfc_contiguous);
+        Connection::lemma_read_done_wf(a, b, level, max, n);
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
         a.crx_spec(level).lemma_wf();
-        if a.live(level) || level is OneRtt {
-            assert(a.crx_spec(level).reads_got());
-            CryptoStream::lemma_reads_step(a.crx_spec(level), b.crx_spec(level), n);
-        }
         lemma_backlog3(a.crx_i, a.crx_h, a.crx_1);
         lemma_backlog3(b.crx_i, b.crx_h, b.crx_1);
     }
@@ -561,7 +594,7 @@ impl Connection {
             let ghost lc0 = self.local_cids;
             proof { self.local_cids.lemma_wf(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
-                self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
+                self.cid_updates.push(CidUpdate::Add(exact_copy(slice_subrange(s, 0, 8))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
@@ -578,7 +611,7 @@ impl Connection {
                     assert(self.issued_g@.subrange(self.add_mark@ as int, self.issued_g@.len() as int)
                         =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
                     // N11: the new CID put in use.
-                    super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
+                    super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.od_used(),
                         self.ids@.odcid, g0, self.issued_g@, self.cid_updates@.last());
                 }
             }

@@ -9,6 +9,8 @@ Stop at a head that can land: three clauses proved and landed beat six half done
 
 1. Merge origin/phase-srv-int.
 2. `scripts/prepush.sh -k CRATE..` over the crates you changed. Only rfc-quantity's digests may be red: say for each what changed.
+   Without leave to run or rekey mutants it stops at its rekey step: run its other steps by hand, and say so. Run them once before the last
+   proof is done: they find a generated file edited by hand, a critic lemma nobody calls and a close code that moved, and each costs a new run of the seeds.
 3. `scripts/rlimit-seeds.sh CRATE 5`: nothing above 7,000,000. Split what is.
 4. ct-check (`scripts/ct-check.sh`) exits 0. ct-binary.sh is red on a machine whose objdump is not 2.47: not yours to fix.
 5. MAX_UNCALLED and MAX_UNSHIPPED have not gone up.

@@ -309,7 +309,22 @@ pub open spec fn sends_from(a: Seq<Act>, n: int) -> bool {
     forall|i: int| n <= i < a.len() ==> (#[trigger] a[i]) is Sent
 }
 
+/// One datagram sent: nothing received, and more sent.
+#[verifier::spinoff_prover]
+proof fn lemma_sends_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0,
+        a.last() is Sent,
+    ensures
+        frames_in(h, a) == frames_in(h, a.drop_last()),
+        tls(h, cfg, l, a) == tls(h, cfg, l, a.drop_last()),
+        frames_out(h, a.drop_last()).is_prefix_of(frames_out(h, a)),
+{
+    assert(frames_in(h, a) =~= frames_in(h, a.drop_last()));
+}
+
 /// Sending changes nothing of what was received, and only adds to what was sent.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sends_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, m: int)
     requires
         0 <= n <= m <= a.len(),
@@ -320,6 +335,9 @@ pub proof fn lemma_sends_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         frames_out(h, a.take(m)).is_prefix_of(frames_out(h, a)),
     decreases a.len(),
 {
+    hide(tls);
+    hide(frames_in);
+    hide(frames_out);
     if m == a.len() {
         assert(a.take(m) =~= a);
     } else {
@@ -334,7 +352,7 @@ pub proof fn lemma_sends_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         }
         lemma_sends_tail(h, cfg, l, q, n, m);
         assert(q.take(m) =~= a.take(m));
-        assert(frames_in(h, a) =~= frames_in(h, q));
+        lemma_sends_one(h, cfg, l, a);
     }
 }
 
@@ -490,7 +508,7 @@ pub proof fn lemma_none_sent(a: Seq<Act>, b: Seq<Act>, i: int)
     }
 }
 
-proof fn lemma_sents_len(a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_sents_len(a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
     ensures
@@ -513,7 +531,7 @@ proof fn lemma_sents_len(a: Seq<Act>, b: Seq<Act>)
 
 /// After a transmit, all the connection of its slot has sent is within the credit in its log.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_credit(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+pub proof fn lemma_slot_credit(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
     ensures
@@ -536,7 +554,7 @@ proof fn lemma_slot_credit(old: SpecServer, slot: ConnId, now: u64, new: SpecSer
 
 /// The same of the life that the slot leads.
 #[verifier::spinoff_prover]
-proof fn lemma_led_within(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, h1: Seq<Ev>)
+pub proof fn lemma_led_within(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, h1: Seq<Ev>)
     requires
         slot_told(h1, cfg, l, q),
         h1.is_prefix_of(h),
@@ -579,7 +597,8 @@ proof fn lemma_transmit_within(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
     let i = r.0.who[c];
     assert(w2.who.contains_key(c) && w2.who[c] == i && forall|j: int| 0 <= j < w2.ls.len() && j != i ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts) by {
         reveal(led_next);
-        reveal(acts_next);
+        crate::h3_told::lemma_moved(old, u, new, r.0);
+        reveal(moved_next);
         assert(old.slots.dom().contains(c));
         assert(r.0.who.dom().contains(c));
     }

@@ -1047,9 +1047,22 @@ pub(super) proof fn lemma_bridge_dgram_in()
     lemma_bridge_recv();
     lemma_bridge_odcid_spec();
     lemma_bridge_crypto_frames();
+    lemma_bridge_client_scid_spec();
     assert forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>| #![trigger cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e)] #![trigger cn.dgram_in(o, ps, took, e)] cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e) == cn.dgram_in(o, ps, took, e) by {
         reveal(Connection::dgram_in);
         lemma_unfold_v_dgram_in(cn.view_spec(), o.view_spec(), ps, took, e);
+    }
+}
+
+/// `v_peer_ack_tp_spec` is `peer_ack_tp_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_peer_ack_tp_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec(),
+{
+    lemma_bridge_peer_mad_spec();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec() by {
+        lemma_unfold_v_peer_ack_tp_spec(cn.view_spec());
     }
 }
 
@@ -1060,6 +1073,7 @@ pub(super) proof fn lemma_bridge_dgram_took()
         forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took),
 {
     lemma_bridge_recv();
+    lemma_bridge_peer_ack_tp_spec();
     assert forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took) by {
         reveal(Connection::dgram_took);
         lemma_unfold_v_dgram_took(cn.view_spec(), o.view_spec(), path, ps, took);
@@ -1463,18 +1477,6 @@ pub(super) proof fn lemma_bridge_paths_out()
     }
 }
 
-/// `v_peer_ack_tp_spec` is `peer_ack_tp_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_peer_ack_tp_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec(),
-{
-    lemma_bridge_peer_mad_spec();
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec() by {
-        lemma_unfold_v_peer_ack_tp_spec(cn.view_spec());
-    }
-}
-
 /// `v_poll_left` is `poll_left` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_poll_left()
@@ -1831,6 +1833,7 @@ pub(super) proof fn lemma_bridge_transmit_ok()
     lemma_bridge_tx_live();
     lemma_bridge_tx_open();
     lemma_bridge_tls_out();
+    lemma_bridge_phase_spec();
     assert forall|o: Connection, c: Connection, d: SpecOutDatagram| #![trigger v_transmit_ok(o.view_spec(), c.view_spec(), d)] #![trigger super::tx_spec::transmit_ok(o, c, d)] v_transmit_ok(o.view_spec(), c.view_spec(), d) == super::tx_spec::transmit_ok(o, c, d) by {
         lemma_unfold_v_transmit_ok(o.view_spec(), c.view_spec(), d);
     }
@@ -2084,6 +2087,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         crate::rfc_conn::conn_rx_logged(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
         crate::rfc_conn::conn_frames_lawful(old.view_spec(), new.view_spec(), crate::conn::error_code_v(crate::protect::error_view(error))),
         crate::rfc_conn::conn_ends_last(old.view_spec(), new.view_spec()),
+        crate::rfc_conn::conn_closed_why(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),

@@ -367,24 +367,27 @@ pub(super) fn copy_opt(o: &Option<Vec<u8>>) -> (r: Option<Vec<u8>>)
         opt_view(r) == opt_view(*o),
 {
     match o {
-        Some(v) => Some(slice_to_vec(v.as_slice())),
+        Some(v) => Some(exact_copy(v.as_slice())),
         None => None,
     }
 }
 
 #[verifier::spinoff_prover]
-pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
+pub(super) fn has_token(v: &CapVec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
+    requires
+        v.wf(),
     ensures
         r == v@.contains(*t),
 {
     let mut i: usize = 0;
     while i < v.len()
         invariant
+            v.wf(),
             i <= v@.len(),
             forall|j: int| 0 <= j < i ==> v@[j] != *t,
         decreases v@.len() - i,
     {
-        let x = v[i];
+        let x = *v.index(i);
         if eq_bytes(x.as_slice(), t.as_slice()) {
             proof {
                 assert(x =~= *t);
@@ -399,7 +402,10 @@ pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
 
 /// A `RemoveToken` for every token of `reg` that `used` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_removes(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+    requires
+        reg.wf(),
+        used.wf(),
     ensures
         final(out)@.len() <= old(out)@.len() + reg@.len(),
         final(out)@.len() >= old(out)@.len(),
@@ -417,6 +423,8 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
     let mut i: usize = 0;
     while i < reg.len()
         invariant
+            reg.wf(),
+            used.wf(),
             out@.len() <= s0.len() + i,
             i <= reg@.len(),
             out@.len() >= s0.len(),
@@ -431,7 +439,7 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
                     ),
         decreases reg@.len() - i,
     {
-        let t = reg[i];
+        let t = *reg.index(i);
         proof {
             assert(reg@[i as int] == t);
         }
@@ -470,7 +478,10 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
 
 /// An `AddToken` for every token of `used` that `reg` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_adds(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+    requires
+        reg.wf(),
+        used.wf(),
     ensures
         final(out)@.len() <= old(out)@.len() + used@.len(),
         final(out)@.len() >= old(out)@.len(),
@@ -488,6 +499,8 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
     let mut i: usize = 0;
     while i < used.len()
         invariant
+            reg.wf(),
+            used.wf(),
             out@.len() <= s0.len() + i,
             i <= used@.len(),
             out@.len() >= s0.len(),
@@ -502,7 +515,7 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
                     ),
         decreases used@.len() - i,
     {
-        let t = used[i];
+        let t = *used.index(i);
         proof {
             assert(used@[i as int] == t);
         }
