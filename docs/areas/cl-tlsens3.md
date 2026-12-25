@@ -6,7 +6,7 @@ Goes on from cl-tlsens2 (docs/areas/cl-tlsens2.md: its decisions stand). Order: 
 |---|---|---|
 | **H2** no Handshake keys once TLS is complete, whatever the phase | fixed, proved | quictls `qsg_done_ok`; docs/rca/2026-12-24-complete-but-not-told.md |
 | **B5** no packet under discarded keys | proved over the lives (its exception closed by cl-ensures4) | quictls `sealed_in_use` in `tx_sealed`; shell `!discarded` in `master::dgrams_sealed` |
-| **B4** we update our keys only when `gen_ok` allows it | proved over the lives, but for the acknowledgement (row mm-update-acked) | quictls `updates.rs`; shell `gens.rs`, `gens_led` in `master::sealed_ok` |
+| **B4** we update our keys only when `gen_ok` allows it | proved over the lives, all of it (the acknowledgement by cl-ensures4) | quictls `updates.rs`; shell `gens.rs`, `phase.rs`, `gens_led` in `master::sealed_ok` |
 | **D1** a transport close has a code the RFC gives | proved over the lives, but for five kinds named in `close_known` (rows mm-close-app, -aead, -early, -ids, -milder) | quictls `why_known.rs`; shell `judged.rs`, `tls_judged.rs`, `closing_frame.rs`, `why_run.rs`, `grounds.rs`, `reasons.rs`; `closes_known` in `master::accounts_proved` |
 | **D2** after a violation only the close | proved over the lives for everything but HTTP/3's and QPACK's errors (row mm-end-h3) | quictls `clean`, `unbroken` (`unbroken.rs`); shell `open_sent.rs`, `grounds.rs`, `frame_ends.rs`, `ends_on.rs`; `errors_end` in `master::accounts_proved` |
 | **E6** `moves` | open, not begun (row moves-lift; below) | |
@@ -19,7 +19,7 @@ The heads at which each clause was first proved: B5 `1deb30efc`, B4 `9dde59a23`,
 - **B5's one exception was named, not excused**, and cl-ensures4 closed it: a close under Initial keys after the Handshake packet that ended the connection (docs/rca/2026-12-25-close-under-initial.md).
 - **`qs_complete_ok` holds of a closed connection too** (`Complete` has 1-RTT live), so the Handshake half of B5 needs no exception.
 
-- **B4 is `gen_ok` without its acknowledgement** (`gens_led`), beside it and not in its place: `life_ok` still asks `gen_ok`, and `critic/sealed.rs` proves that `gen_ok` gives `gens_led`. The generation held
+- **B4 is `gen_ok` of every datagram** (`gens_led`; its acknowledgement since cl-ensures4), which `life_ok` asks too (`critic/sealed.rs`). The generation held
   is the last one the acts used, or the next: the next only between the client's update and our first packet in it, since a datagram that turns our own keys has a 1-RTT packet (`tx_turned`).
 - **An update is read off the key phase's sum** (`kp_sum`: generation, whether a packet went out in it, whether the client's update is unanswered), not off its keys: three fields carry the induction.
 - **The time bound of `authentic`** comes from the clock alone (`gens::lemma_came_by`): a life not over has ticked at every clock read since it began, so no invariant carries it.
@@ -59,7 +59,7 @@ And `no_wait_over` is ensured by `run_host` alone (`turns_of`), `accounts_proved
    too. And quic says nothing of `live_i` on a datagram that closes the connection: `packets_from` and `packet_stops` should say that no space comes back to life, and that Initial is not live after a
    Handshake packet.
 
-4. That a `Named` recovery event comes from an ACK frame of a packet processed (one in `rx_log`), as recov2's `paths_by` says of path validations; and `conn_rec_same` in `h3s_ensures_pump` (session quicens2;
+4. Done (cl-ensures4, row mm-update-acked, closed). That a `Named` recovery event comes from an ACK frame of a packet processed (one in `rx_log`), as recov2's `paths_by` says of path validations; and `conn_rec_same` in `h3s_ensures_pump` (session quicens2;
    row mm-update-acked). `conn_ld_ok` ties the largest acknowledged to the history, so `gen_acked` follows from these.
 5. Done (cl-ensures4). A datagram polled holds a packet, and a 1-RTT packet only as its last (session owes; row mm-dgram-shape).
 6. Not needed after all (cl-ensures4, row mm-close-gen, closed). Which packets were processed before a closing datagram ended the connection: a connection that is over opens no 1-RTT packet.

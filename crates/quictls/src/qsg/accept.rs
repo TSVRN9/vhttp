@@ -124,6 +124,7 @@ pub proof fn lemma_accept_pipe(
         c.v_tls_out() == SpecTlsOut::none(c.v_tls_out().key),
         keys.len() == 3 && keys[1] is None && c.v_phase_spec() is Open ==> hs_quiet(c),
         keys.len() == 3 && keys[1] is None && sends(c) ==> c.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty(),
+        keys.len() == 3 && keys[1] is None && sends(c) && c.v_live(PacketKind::Handshake) ==> c.v_live(PacketKind::Initial),
 {
     // The header and packet parses stay atoms: the lemmas below state what this proof uses of them.
     hide(rfc_open_datagram);
@@ -160,6 +161,7 @@ pub proof fn lemma_accept_pipe(
         lemma_open_datagram_kinds(d, ks, none3);
         lemma_quiet_moved(c, c0, rx.packets, ks);
         lemma_unfold_v_recv(c0, PacketKind::Handshake);
+        lemma_unfold_v_live(c0, PacketKind::Initial);
     }
 }
 
@@ -409,6 +411,8 @@ pub open spec fn conn_fresh(c: SpecConn, n: nat) -> bool {
     &&& c.v_tls_out() == SpecTlsOut::none(c.v_tls_out().key)
     &&& c.v_phase_spec() is Open ==> hs_quiet(c)
     &&& sends(c) ==> c.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty()
+    // no Handshake packet opened, so the Initial space is still there (RFC 9001 §4.9.1)
+    &&& sends(c) && c.v_live(PacketKind::Handshake) ==> c.v_live(PacketKind::Initial)
     &&& c.v_phase_spec() is Open ==> c.v_crypto_base_spec(PacketKind::OneRtt) == 0
     &&& c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP
     &&& c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0

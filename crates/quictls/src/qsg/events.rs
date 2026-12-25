@@ -604,12 +604,18 @@ pub proof fn lemma_apply_le(n: nat, sb: nat, n2: nat, sb2: nat)
 proof fn lemma_done_due(s: SpecQuicServer, dv: Seq<SpecTlsEvent>)
     requires
         events_ok(s, dv),
+        level_due(s, dv),
         s.h3s.conn.v_phase_spec() is Open,
     ensures
-        v_spec_key_events(dv).1 ==> tp_known(s.h3s.conn) && dv.len() * u_ev() >= k_bytes(2),
+        v_spec_key_events(dv).1 ==> tp_known(s.h3s.conn) && dv.len() * u_ev() >= k_bytes(2) && installed(s.log, Level::OneRtt),
         s.tls.hs.phase is Complete ==> v_spec_key_events(dv).1 || s.h3s.conn.v_live(PacketKind::OneRtt),
 {
     if v_spec_key_events(dv).1 {
+        let i = choose|i: int| #![trigger dv[i]] 0 <= i < dv.len() && dv[i] is Complete;
+        assert(!no_done_before(dv, dv.len() as int)) by {
+            assert(dv[i] is Complete);
+        }
+        reveal(level_due);
         assert(dv.len() * u_ev() >= u_ev()) by (nonlinear_arith)
             requires dv.len() >= 1;
     }
@@ -1277,6 +1283,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             dv == tls_events(ev@),
             qsg_batch_ok(old(self).view()),
             events_ok(old(self).view(), dv),
+            level_due(old(self).view(), dv),
             told_at(old(self).view(), dv, 0),
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_apply(ev@.len(), tls_send_bytes(dv)),

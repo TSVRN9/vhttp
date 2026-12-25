@@ -142,6 +142,8 @@ pub open spec fn hs_fresh(r: Option<SpecConn>) -> bool {
     r matches Some(c) ==> {
         &&& c.tls_out == SpecTlsOut::none(c.tls_out.key)
         &&& !c.live.complete
+        // both handshake spaces are there (RFC 9001 §4.9)
+        &&& c.live.live_i && c.live.live_h
         &&& c.spaces.recv_h.received_pns() == Set::<u64>::empty()
     }
 }

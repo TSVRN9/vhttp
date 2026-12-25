@@ -239,6 +239,10 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 
 - A seed run can fail with no Verus error: a fn between 8M and the hard limit verifies and is still over the cap. The gate's tail may cut the names off; `python3 -I tools/rlseeds.py <crate> --pin tools/verus-pin.txt --ceilings tools/rlimit-ceilings.txt target/rlimit-seeds/<crate>/seed-{0,1,2,3,4}.json` prints them, and the first seeds' files can be read while the rest still run.
 
+`dev.sh` ends with "NOT RECHECKED: the users of changed ..". After a change to an opaque relation or an invariant (`keyed`, `conn_fresh`), run each module that names it: two proofs of quictls stayed broken for three commits because
+only the modules edited were run. A `quick.sh` in the background is read by its last lines, not by the exit code of the command around it.
+A satisfiability lemma without `#[verifier::spinoff_prover]` can cost half again as much in the whole-crate run as in `dev.sh`.
+
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and
 rlimit before and after. Say what you did not measure.
