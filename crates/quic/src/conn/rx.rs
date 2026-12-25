@@ -1637,8 +1637,13 @@ impl Connection {
             assert(self.crypto_came(*old(self), pv) && Connection::rx_steps(*old(self), *self, cx)) by {
                 Connection::lemma_work_arrive(*old(self), sc, *self, cx);
             }
-            Connection::lemma_rx_trans(*old(self), sc, *self, packets_frames(pv));
-            Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
+            assert(Connection::streams_rx(*old(self), *self, packets_frames(pv)) && Connection::ev_load(*old(self), *self) <= plains_load(pv)) by {
+                Connection::lemma_rx_trans(*old(self), sc, *self, packets_frames(pv));
+            }
+            assert(self.crypto_kept_g(*old(self), g) && (!(old(self).phase_spec() is Open) ==> self.crypto_kept(*old(self)))
+                && (known ==> recv_counted(old(self).paths.amp_trace(path), self.paths.amp_trace(path), datagram_len as nat))) by {
+                Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
+            }
             assert(Connection::n9_op(*old(self), *self, rand@)) by {
                 Connection::lemma_n9_trans(Connection { chal_used: 0, ..*old(self) }, sc, *self, rand@);
             }
