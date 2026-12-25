@@ -1,6 +1,8 @@
 //! Transmit: committing a built packet or datagram to the connection state.
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, m_frames, m_record, measure, sized};
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use super::tx_record::elic;
 #[cfg(verus_keep_ghost)]
@@ -1213,6 +1215,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
             <= crate::api::recovery::send_room_spec(old(rs).view(), q),
         old(bud).n() >= c_tx_com(),
     ensures
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_record(),
         final(rs).wf(),
         crate::api_spec::ld_run::ld_dry(old(rs).ld(), final(rs).ld()),
         forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(final(rs).ld().steps, j) == numbered(old(rs).ld().steps, j),
@@ -1245,6 +1248,11 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(bud).n() - final(bud).n() <= c_tx_com(),
 {
     proof {
+        if sized() {
+            lemma_sized();
+        }
+    }
+    proof {
         crate::rec_frames::lemma_frames_fit(p@.frames);
         crate::rec_frames::lemma_descs_len(p@.frames);
         crate::api::cost::lemma_rec_cost_values();
@@ -1255,12 +1263,23 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
             assert(p@.frames[i] == p.frames@[i]@);
         }
     }
+    proof { Budget::ask(bud, measure()); }
     let size = packet_len(p);
     let c = rs.clock_val();
     let t = if now > c { now } else { c };
     let epoch = rs.epoch_core(q);
     let (owed, _) = rs.probe_state_core(k, 0);
     let frames = crate::rec_frames::record_frames_b(p.frames.as_slice(), Tracked(bud));
+    proof {
+        if sized() {
+            let z = byteq::capvec::slot_bytes::<crate::sent::RecFrame>();
+            assert(frames@.len() * z <= 16 * 32) by (nonlinear_arith)
+                requires
+                    frames@.len() <= 16,
+                    z <= 32,
+            ;
+        }
+    }
     let rec = SentRecord {
         pn: p.pn,
         time: t,
@@ -1358,6 +1377,7 @@ impl Connection {
             old(self).unrec_fits(p@, q, pd),
             old(bud).n() >= c_tx_com(),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_record(),
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1385,6 +1405,11 @@ impl Connection {
             rec_left(final(self).rs.view()) < rec_left(old(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         proof {
             reveal(parts::wf_pn);
             reveal(parts::wf_parts);
@@ -1634,6 +1659,7 @@ impl Connection {
             // Ruling P6F3-R1: room for an eliciting Initial's Length padding (at most 114 bytes).
             k is Initial && can_pad ==> room + old(self).header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_frames(k) + 0x2A00,
             r matches Some((p, _, _)) ==> p@.kind == k,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1671,6 +1697,11 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         proof { reveal(ids_added); }
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
@@ -1687,6 +1718,7 @@ impl Connection {
                 return None;
             },
         };
+        proof { Budget::ask(bud, measure()); }
         Connection::pad_initial(&mut p, k, eliciting, Ghost(s0), Ghost(room as nat));
         proof {
             self.lemma_tx_kept_timers(s0, now);

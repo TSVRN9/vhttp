@@ -69,6 +69,59 @@ pub open spec fn ctl_scratch() -> nat {
     64
 }
 
+// ---- a datagram sent: at most `MAX_DATAGRAM` = 1200 bytes, 3 packets, 16 frames in each ----
+
+/// Packets, or one, serialized to learn their length, each in a buffer grown by doubling from 8 bytes: under 4 for a byte and
+/// 24 for a packet, 1200 bytes in all.
+pub open spec fn measure() -> nat {
+    0x1400
+}
+
+/// `try_place`: a frame of at most 54 bytes (NEW_CONNECTION_ID) measured, 8 + 16 + 32 + 64, and pushed.
+pub open spec fn place() -> nat {
+    128 + frame_push()
+}
+
+/// `ping_start`: an ACK of at most `MAX_ACK_RANGES` = 32 ranges, so 529 bytes, measured in 8 + .. + 1024 and pushed, and a PING.
+pub open spec fn start() -> nat {
+    32 * slot_bytes::<(u64, u64)>() + 2048 + frame_push() + place()
+}
+
+/// The list of a datagram's packets: 4 slots at its first push, and no more for 3 packets.
+pub open spec fn packet_list() -> nat {
+    512
+}
+
+/// What `frames_b` asks for the frames of a packet of space `k`: `start`, then the control and stream frames of 1-RTT, or CRYPTO.
+pub open spec fn m_frames(k: crate::payload::PacketKind) -> nat {
+    if k is OneRtt {
+        20_000
+    } else {
+        5_100
+    }
+}
+
+/// A packet built and put in its datagram, the datagram so far measured.
+pub open spec fn m_packet(k: crate::payload::PacketKind) -> nat {
+    m_frames(k) + 0x4000
+}
+
+/// A record of a packet sent: measured, a node, and a descriptor for each frame.
+pub open spec fn m_record() -> nat {
+    0x1800
+}
+
+/// A PATH_CHALLENGE or PATH_RESPONSE datagram: 5 frames, the ID, the packet's list; measured to pad it; recorded; measured.
+pub open spec fn m_path() -> nat {
+    0x4800
+}
+
+/// A CONNECTION_CLOSE datagram: the reason of at most 64 bytes three times, the spaces, at most 2 packets of a frame, each
+/// measured, their list, and the datagram measured twice.
+pub open spec fn m_closing() -> nat {
+    0x6000
+}
+
 // ---- opening a datagram ----
 
 /// The list of the frames of a payload of `n` bytes, 88 a slot: one slot for each byte, and above `FEW_FRAMES` = 16 also the
@@ -174,9 +227,10 @@ pub open spec fn m_c_timeout() -> nat {
     0x4_0000 + m_c_records()
 }
 
-/// `poll_transmit`: one datagram of at most `MAX_DATAGRAM` bytes.
+/// `poll_transmit`: room made in the records, 15,360 (three records' handlers), a path datagram, and one of at most three
+/// packets, 108,544: each packet's payload is serialized up to five times to learn its length.
 pub open spec fn m_c_transmit() -> nat {
-    0x8000
+    0x2_4000
 }
 
 /// `crypto_read` of at most `n` bytes.
@@ -338,6 +392,7 @@ pub open spec fn m_h3s_small() -> nat {
 
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::frame::Frame>>() <= 88);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::datagram::PlainPacket>>() <= 112);
+const _: () = assert!(4 * core::mem::size_of::<crate::datagram::OutPacket>() <= 512);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::recv_stream::StreamEvent>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::route::CidUpdate>>() <= 32);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::h3s_event::AppEvent>>() <= 296);

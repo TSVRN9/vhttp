@@ -3,6 +3,8 @@
 //! byte was kept back from the ACK (RFC 9002 §6.2.4: a probe carries an ack-eliciting frame, PING when nothing else is
 //! sent; quinn and ngtcp2 add a PING to a probe with no data), then the space's other frames.
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{lemma_sized, m_frames, sized, start};
 
 verus! {
 
@@ -281,6 +283,7 @@ impl Connection {
             n <= 3,
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == (!(k is Initial && !can_pad) && self.room_after(k, n as nat)),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
     {
@@ -352,6 +355,7 @@ impl Connection {
             m <= 3,
             old(bud).n() >= c_tx_col(k),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_frames(k),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -396,6 +400,11 @@ impl Connection {
     {
         broadcast use crate::api_spec::ld_run::group_ld_grew;
         proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
+        proof {
             reveal(Connection::tx_frame);
             // N8: an owed probe's space is live (`rec_inv`), so `rec_room_ok`'s generation conjunct holds.
             reveal(parts::wf_parts);
@@ -405,6 +414,7 @@ impl Connection {
         }
         let may_elicit = self.may_elicit_b(k, can_pad, m, Tracked(bud));
         let probe = may_elicit && room >= 1 && self.probe_owed(k);
+        proof { Budget::ask(bud, start()); }
         let (mut fs, left, n) = self.ping_start(k, room, probe, now);
         let ghost sf1 = frames_view(fs@);
         proof {
