@@ -218,6 +218,7 @@ impl H3Conn {
             !old(self).req_known(id) ==> seq(old(self).reqs).len() < H3_MAX_PEER_STREAMS,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box() + m_feed(data@.len() as nat),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             old(bud).n() - final(bud).n() <= c_get() * (ht(old(self).reqs) + 1) + 1 + x_rq(data@.len() as nat, ht(old(self).reqs)),
     {
@@ -264,6 +265,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data, fin),
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
     {
@@ -350,6 +352,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box() + m_feed(data@.len() as nat),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             old(bud).n() - final(bud).n() <= x_rq(data@.len() as nat, ht(old(self).reqs)),
     {
@@ -428,6 +431,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data, fin),
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join() * (ht(old(self).reqs) + 1) + 3,
     {
@@ -514,6 +518,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box() + m_feed(data@.len() as nat),
             req_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             old(bud).n() - final(bud).n() <= x_rq(data@.len() as nat, ht(old(self).reqs)),
     {
@@ -928,6 +933,7 @@ impl H3Conn {
             old(self).req_known(id),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             *final(self) == (H3Conn { reqs: final(self).reqs, rstate: final(self).rstate, ..*old(self) }),
             frame(*old(self), *final(self), Some(id)),
@@ -1001,6 +1007,7 @@ impl H3Conn {
             old(self).req_known(id),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             *final(self) == (H3Conn { reqs: final(self).reqs, rstate: final(self).rstate, ..*old(self) }),
             frame(*old(self), *final(self), Some(id)),
@@ -1105,6 +1112,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             Self::on_stream_reset_ensures_b(*old(self), *final(self), stream_id, _code, *old(out), *final(out), old(bud).n() - final(bud).n()),
     {
         proof {
@@ -1169,6 +1177,7 @@ impl H3Conn {
             old(self).uset@.contains(id),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             *final(self) == (H3Conn { unis: final(self).unis, uset: final(self).uset, ..*old(self) }),
             final(self).uset@ == old(self).uset@.remove(id),
@@ -1215,6 +1224,7 @@ impl H3Conn {
             old(out)@.len() + 1 <= old(out).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             final(self).wf(),
             *final(self) == (H3Conn { reqs: final(self).reqs, rstate: final(self).rstate, ..*old(self) }),
             final(self).rstate@ == old(self).rstate@.remove(id),
@@ -1321,6 +1331,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
             Self::on_stop_sending_ensures_b(*old(self), *final(self), stream_id, _code, *old(out), *final(out), old(bud).n() - final(bud).n()),
             uni_kept(*old(self), *final(self), stream_id),
     {

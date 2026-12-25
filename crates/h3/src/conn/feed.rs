@@ -584,9 +584,13 @@ pub(super) fn answer_frame_b(status: u16, Tracked(bud): Tracked<&mut Budget>) ->
         old(bud).n() >= 21,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + 10,
         response_wire(r@, empty_response(status)),
         old(bud).n() - final(bud).n() <= 21,
 {
+    proof {
+        lemma_ask_sizes();
+    }
     if status == 421 {
         // The allocation and its 6 zero-filled bytes (ruling R8).
         let mut d: CapVec<u8> = CapVec::with_slots_b(6, Tracked(bud));
@@ -632,6 +636,7 @@ pub(super) fn answer_b(
         old(out)@.len() + 2 <= old(out).cap(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + 10,
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@.len() <= old(out)@.len() + 2,
@@ -981,6 +986,7 @@ fn dlv_head_b(
         old(e).rx_open,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + 10,
         final(e).id == old(e).id,
         final(e).resp_open == old(e).resp_open,
         final(e).no_content == old(e).no_content,
@@ -1100,6 +1106,7 @@ pub(super) fn deliver_b(
         old(e).trailers matches Some(s) ==> s.wf(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + 10,
         final(e).id == old(e).id,
         final(e).resp_open == old(e).resp_open,
         final(e).no_content == old(e).no_content,
@@ -1300,6 +1307,11 @@ fn dlv_tail_b(
     }
 }
 
+/// Bytes fed to a request stream ask for at most: two decoders, the content and two answers.
+pub open spec fn m_feed(n: nat) -> nat {
+    2 * req_stream::hd_bytes_max() + n + 21
+}
+
 /// Feeds `data` (and the FIN when `fin`) to the request machine of `e` and outputs what its events and error mean.
 /// Returns whether the connection must close (the last output is then CloseConnection).
 #[verifier::spinoff_prover]
@@ -1319,6 +1331,7 @@ pub(super) fn feed_req_b(
         old(out)@.len() + MAX_OUTS <= old(out).cap(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + m_feed(data@.len() as nat),
         fed_ok(*old(e), *final(e), *old(out), *final(out), data@, fin, peer, r),
         final(e).id == old(e).id,
         req_entry_ok(*final(e)),
@@ -1399,6 +1412,7 @@ fn fed_tail_b(
         old(e).is_head == (e0.is_head || head_req(added(oc0@, old(out)@))),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked() + 10,
         fed_ok(e0, *final(e), oc0, *final(out), data, fin, peer, closing),
         final(e).id == e0.id,
         req_entry_ok(*final(e)),
