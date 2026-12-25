@@ -23,7 +23,7 @@ pub open spec fn declares(a: LdState, act: LdAct, v: SpecRecovery, z: PathId) ->
     }
 }
 
-proof fn lemma_declared_same(recs: Seq<SpecRecord>, q: PathId, c: SpecPathCc, d: SpecPathCc, r: SpecPathRtt, s: SpecPathRtt, dur: u64)
+pub proof fn lemma_declared_same(recs: Seq<SpecRecord>, q: PathId, c: SpecPathCc, d: SpecPathCc, r: SpecPathRtt, s: SpecPathRtt, dur: u64)
     requires
         c.epoch == d.epoch,
         r.first_sample_time == s.first_sample_time,

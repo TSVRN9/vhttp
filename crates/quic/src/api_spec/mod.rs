@@ -64,6 +64,8 @@ pub mod ld_above;
 pub mod ld_late;
 #[cfg(verus_keep_ghost)]
 pub mod ld_aloft;
+#[cfg(verus_keep_ghost)]
+pub mod ld_cwnd;
 /// Spaces given up and the PTO backoff over many steps.
 #[cfg(verus_keep_ghost)]
 pub mod ld_gone;

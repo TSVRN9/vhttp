@@ -10,7 +10,7 @@ use super::sizes::built_sizes;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_run::{clamped, numbered, sents, LdAct};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, sent_more};
+use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, path_alone, sent_more};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
@@ -28,6 +28,7 @@ proof fn lemma_one_sent(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, s: Seq<Spec
         r2.store(s[0].kind).ents().last().1.path == q,
         r2.store(s[0].kind).ents().last().1.time == t,
         r2.store(s[0].kind).ents().last().1.path_datagram == on_path(s[0]),
+        path_alone(s[0]),
     ensures
         sent_more(sents(r0.ld().steps), sents(r2.ld().steps), s, q, t),
 {
