@@ -451,6 +451,7 @@ pub(super) fn ix_ins_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut
         avl::seq(*old(t)).len() <= max_entries(),
         old(bud).n() >= c_ixu(),
     ensures
+        final(bud).asked() <= old(bud).asked() + node_bytes::<()>(),
         avl::wf(*final(t)),
         forall|x: u64| #[trigger] avl::has_key(*final(t), x) == (avl::has_key(*old(t), x) || x == k),
         avl::seq(*final(t)).len() == avl::seq(*old(t)).len() + 1,
@@ -576,6 +577,7 @@ pub(super) fn ix_set_b(t: &mut avl::Tree<()>, k: u64, was: bool, due: bool, Trac
         avl::seq(*old(t)).len() <= max_entries(),
         old(bud).n() >= c_ixu(),
     ensures
+        final(bud).asked() <= old(bud).asked() + node_bytes::<()>(),
         avl::wf(*final(t)),
         forall|x: u64| #[trigger] avl::has_key(*final(t), x) == if x == k {
             due
