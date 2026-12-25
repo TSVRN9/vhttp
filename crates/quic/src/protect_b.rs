@@ -62,6 +62,7 @@ fn short_prefix_c(p: &OutPacket, pt_len: usize, kp: bool, h: &mut CapVec<u8>, Tr
         old(bud).n() >= 8 * HDR_CAP,
         p.kind is OneRtt,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(h).wf(),
         final(h).cap() == HDR_CAP,
         hdr_pn_len(final(h)@, p@.pn_len as nat) + pn_be(p@.pn, p@.pn_len as nat) == spec_header_bytes_kp(p@, kp),
@@ -108,6 +109,7 @@ fn long_prefix_c(p: &OutPacket, pt_len: usize, Ghost(kp): Ghost<bool>, h: &mut C
         old(bud).n() >= 8 * HDR_CAP,
         !(p.kind is OneRtt),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(h).wf(),
         final(h).cap() == HDR_CAP,
         hdr_pn_len(final(h)@, p@.pn_len as nat) + pn_be(p@.pn, p@.pn_len as nat) == spec_header_bytes_kp(p@, kp),
@@ -156,6 +158,7 @@ fn header_prefix_c(p: &OutPacket, pt_len: usize, kp: bool, h: &mut CapVec<u8>, T
         old(h).cap() == HDR_CAP,
         old(bud).n() >= 8 * HDR_CAP,
     ensures
+        final(bud).asked() <= old(bud).asked(),
         final(h).wf(),
         final(h).cap() == HDR_CAP,
         hdr_pn_len(final(h)@, p@.pn_len as nat) + pn_be(p@.pn, p@.pn_len as nat) == spec_header_bytes_kp(p@, kp),
@@ -184,6 +187,7 @@ pub(crate) fn protect_bytes_b(p: &OutPacket, k: &PacketKeys, kp: bool, Tracked(b
         out_packet_len(p@) <= MAX_DATAGRAM,
         old(bud).n() >= c_pkt_codec(),
     ensures
+        final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal_pkt(out_packet_len(p@)),
         r.0@ == rfc_protect_g(p@, k@, kp),
         rfc_protect_g(p@, k@, kp).len() == out_packet_len(p@),
         r.0@.len() == out_packet_len(p@),
@@ -199,6 +203,7 @@ pub(crate) fn protect_bytes_b(p: &OutPacket, k: &PacketKeys, kp: bool, Tracked(b
     hide(rfc_hp_apply);
     let ghost pv = p@;
     proof {
+        byteq::capvec::lemma_slot_bytes();
         lemma_header_len(pv);
         lemma_rfc_protect_g_len(pv, k@, kp);
         lemma_protect_g(pv, k@, kp);
@@ -215,6 +220,9 @@ pub(crate) fn protect_bytes_b(p: &OutPacket, k: &PacketKeys, kp: bool, Tracked(b
         assert(spec_header_bytes_kp(pv, kp).len() == hdr@.len() + pv.pn_len) by {
             lemma_pn_roundtrip(pv.pn, pv.pn_len as nat);
         }
+    }
+    proof {
+        bud.ask(crate::api_spec::mem_ask::m_seal_ct(t as nat));
     }
     let (r, w) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t);
     proof {
@@ -234,6 +242,7 @@ pub fn protect_c(p: &OutPacket, k: &PacketKeys, out: &mut CapVec<u8>, Tracked(bu
         old(out)@.len() + out_packet_len(p@) <= old(out).cap(),
         old(bud).n() >= c_protect_pkt() * out_packet_len(p@),
     ensures
+        final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal_pkt(out_packet_len(p@)),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + rfc_protect(p@, k@),
@@ -265,6 +274,7 @@ pub(crate) fn scan_b(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud):
     requires
         old(bud).n() >= d@.packets.len(),
     ensures
+        final(bud).asked() <= old(bud).asked(),
         r.0 == all_keyed(d@.packets, keys.deep_view()),
         r.1 == has_eliciting_initial(d@.packets),
         old(bud).n() - final(bud).n() == d@.packets.len(),
@@ -273,6 +283,7 @@ pub(crate) fn scan_b(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud):
     let mut i: usize = 0;
     while i < d.packets.len()
         invariant
+            bud.asked() <= old(bud).asked(),
             i <= d.packets.len(),
             n0 >= d@.packets.len(),
             bud.n() + i == n0,
@@ -330,6 +341,7 @@ pub fn protect_datagram_w(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mu
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
     ensures
+        final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal(d@.packets.len(), out_datagram_len(d@)),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + rfc_protect_datagram(d@, keys.deep_view()),
@@ -391,6 +403,7 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
     ensures
+        final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal(d@.packets.len(), out_datagram_len(d@)),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + protect_keyed(d@.packets, keys.deep_view()),
@@ -408,6 +421,7 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
     let mut i: usize = 0;
     while i < d.packets.len()
         invariant
+            bud.asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal(i as nat, packets_len(ps.take(i as int))),
             i <= d.packets.len() == ps.len(),
             ps == d@.packets,
             kd == keys.deep_view(),
@@ -455,6 +469,7 @@ pub fn protect_datagram_b(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mu
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
         old(bud).n() >= x_protect_datagram(d@),
     ensures
+        final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_seal(d@.packets.len(), out_datagram_len(d@)),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + rfc_protect_datagram(d@, keys.deep_view()),

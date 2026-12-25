@@ -1612,6 +1612,9 @@ proof fn lemma_hist_step(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
         }
         assert(rfc_received(b.hist@).contains_key(p));
     }
+    assert forall|p: nat| #[trigger] a.arrived().contains_key(p) implies b.arrived().contains_key(p) && b.arrived()[p] == a.arrived()[p] by {
+        assert(rfc_received(b.hist@).contains_key(p));
+    }
 }
 
 // ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
@@ -1722,6 +1725,7 @@ impl CryptoStream {
             offset + data@.len() <= VARINT_MAX,
             old(bud).n() >= c_crypto(data@.len()),
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
             final(self).wf(),
             r is Err <==> crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED),
@@ -1791,6 +1795,7 @@ impl CryptoStream {
             data@.len() > 0,
             old(bud).n() >= 13 * data@.len() + 16437,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
             r is Err <==> crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             r is Ok ==> stepped(*final(self), *old(self), offset, data@),
@@ -1843,6 +1848,7 @@ impl CryptoStream {
             put(old(self).st.view(), old(self).contig as nat, offset as nat, data@).dom().len() <= MAX_CRYPTO_HELD,
             old(bud).n() >= 12 * data@.len() + 16570,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
             !crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             stepped(*final(self), *old(self), offset, data@),
             old(bud).n() - final(bud).n() <= 12 * data@.len() + 16570,
@@ -1906,6 +1912,7 @@ impl CryptoStream {
             old(out).cap() >= crypto_take(*old(self), max),
             old(bud).n() >= 18 * crypto_take(*old(self), max) + 5608,
         ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + 320,
             final(self).wf(),
             final(out).wf(),
             final(out).cap() == old(out).cap(),

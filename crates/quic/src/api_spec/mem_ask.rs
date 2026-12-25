@@ -201,6 +201,43 @@ pub open spec fn m_retry() -> nat {
     0x4000
 }
 
+// ---- what arrives out of order, and the seal ----
+
+/// `Frags::insert` of `n` bytes: the list of the runs it merges (40 a run, at most (n + 9) / 2 of them), the bytes written anew
+/// (at most 4 * 128 more than `n`), and a slot and a node for each chunk of 256.
+pub open spec fn m_frags(n: nat) -> nat {
+    22 * n + 0x500
+}
+
+/// A list of `c` runs.
+pub proof fn lemma_run_slots(c: nat)
+    ensures
+        sized() ==> c * slot_bytes::<(u64, CapVec<u8>)>() <= 40 * c,
+{
+    if sized() {
+        assert(c * slot_bytes::<(u64, CapVec<u8>)>() <= 40 * c) by (nonlinear_arith)
+            requires
+                slot_bytes::<(u64, CapVec<u8>)>() <= 40,
+        ;
+    }
+}
+
+/// `seal_ct` on a packet of `t` bytes (pinned by ct-check, so the caller asks): the packet in the clear, and in
+/// `crypto::gcm_sel` the shifted plaintext, its encryption and the packet sealed.
+pub open spec fn m_seal_ct(t: nat) -> nat {
+    4 * t
+}
+
+/// One packet of `t` bytes sealed: the buffers of its frames (`MAX_DATAGRAM` = 1200) and of its header (64) too.
+pub open spec fn m_seal_pkt(t: nat) -> nat {
+    1264 + m_seal_ct(t)
+}
+
+/// A datagram of `d` bytes in `c` packets sealed.
+pub open spec fn m_seal(c: nat, d: nat) -> nat {
+    1264 * c + 4 * d
+}
+
 // ---- ConnApi ----
 
 /// What processing one unit of `plains_load` asks at most. The dearest frame is a STREAM or CRYPTO frame of one byte apart from
