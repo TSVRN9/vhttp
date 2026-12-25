@@ -78,7 +78,7 @@ proof fn lemma_more_deaf(l: Life, xs: Seq<Act>)
 
 /// A unit that takes no part of the draw for work makes no life hear anything.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_deaf(old: SpecServer, u: Unit, new: SpecServer, w: World)
+pub proof fn lemma_unit_deaf(old: SpecServer, u: Unit, new: SpecServer, w: World)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
@@ -109,7 +109,7 @@ proof fn lemma_unit_deaf(old: SpecServer, u: Unit, new: SpecServer, w: World)
 
 /// Nor do reads and answers, and the ghosts beside the acts.
 #[verifier::spinoff_prover]
-proof fn lemma_led_deaf(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led)
+pub proof fn lemma_led_deaf(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led)
     ensures
         all_deaf(moved_next(old, u, new, r.0).ls, led_next(old, u, new, at, r).0.ls),
 {

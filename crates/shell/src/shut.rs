@@ -350,7 +350,7 @@ proof fn lemma_sent_shut(old: SpecServer, u: Unit, new: SpecServer, w: World)
     }
 }
 
-proof fn lemma_run_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_run_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
