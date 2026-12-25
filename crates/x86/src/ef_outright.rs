@@ -9,8 +9,14 @@ use crate::ef_seg::{pinned, Bk};
 use crate::ef_sight::Sp;
 #[cfg(verus_keep_ghost)]
 use crate::ef_sight::{down_of, lemma_down};
+use crate::ef_wide::wide_x;
 #[cfg(verus_keep_ghost)]
 use crate::ef_wide::wider;
+use crate::tv_mem::Wr;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mem::{log_in, wr_in};
+#[cfg(verus_keep_ghost)]
+use crate::tv_mt::lemma_ext_refl;
 #[cfg(verus_keep_ghost)]
 use crate::tv_sym::*;
 use crate::tv_term::*;
@@ -104,6 +110,68 @@ pub fn outright(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &Arena, 
             }
         }
         i += 1;
+    }
+    r
+}
+
+/// One more fact: the bytes that the frame's write `w` went to are held.
+fn live1(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, Ghost(f0): Ghost<Seq<Fact>>, r: &mut Vec<Fact>, w: Wr)
+    requires old(a).wf(), f < t.funs.len(), t.funs[f as int] == *u, facts_in(old(a).ns@, f0), facts_in(old(a).ns@, old(r)@), wider(t, f, old(a).ns@, f0, old(r)@), old(a).has(w.at),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(r)@), wider(t, f, final(a).ns@, f0, final(r)@),
+{
+    let ghost (a0, r0) = (*a, r@);
+    proof { lemma_ext_refl(*a); }
+    let (p, n) = (w.at, w.n as u64);
+    let c = match down_x(a, p) { Some(c) => c, None => return };
+    if n == 0 || n > c || c > u.g.stk { return; }
+    let y = Sp { o: 0, n: w.n as usize, pos: c, x: p };
+    if !holed(u, &y) || crate::ef_cans::has_live(a, r, p, n) { return; }
+    let k = konst(a, n);
+    let ghost a1 = *a;
+    let z = intern(a, Node::Live(p, k));
+    r.push(Fact { t: z, v: 1 });
+    proof {
+        reveal(wider);
+        lemma_ext_trans(a0, a1, *a);
+        crate::tv_cut::lemma_facts_ext(a0, *a, f0);
+        crate::tv_cut::lemma_facts_ext(a0, *a, r0);
+        assert(hole_has(*u, c, n));
+        assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.lay.rsp % 16 == 8 && facts_ok(a.ns@, b.q, f0) implies facts_ok(a.ns@, b.q, r@) by {
+            assert(facts_ok(a0.ns@, b.q, f0));
+            assert(facts_ok(a0.ns@, b.q, r0));
+            assert(facts_ok(a.ns@, b.q, r0));
+            lemma_held(t, we, f, a0.ns@, b, p, c, n);
+            lemma_ext_val(a0, a1, b.q, p);
+            lemma_ext_val(a1, *a, b.q, p);
+            lemma_ext_val(a1, *a, b.q, k);
+            assert(val(a.ns@, b.q, z) == 1);
+            assert forall|j: int| 0 <= j < r@.len() implies val(a.ns@, b.q, (#[trigger] r@[j]).t) == r@[j].v by { if j < r0.len() { assert(r@[j] == r0[j]); } }
+        }
+    }
+}
+
+/// **The facts of the function's own frame**, with those of `ef_wide`. `log`: the writes after which a cut may come, which says of what they wrote that it is held.
+pub fn frame_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, facts: Vec<Fact>, log: Option<&Vec<Wr>>) -> (r: Vec<Fact>)
+    requires old(a).wf(), f < t.funs.len(), t.funs[f as int] == *u, facts_in(old(a).ns@, facts@), log matches Some(l) ==> log_in(old(a).ns@, l@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), wider(t, f, final(a).ns@, facts@, r@),
+{
+    let ghost (a0, f0) = (*a, facts@);
+    let f1 = wide_x(Ghost(t), Ghost(f), u, a, facts);
+    let ghost g1 = f1@;
+    let mut r = outright(Ghost(t), Ghost(f), u, a, f1);
+    proof { crate::tv_cut::lemma_facts_ext(a0, *a, f0); reveal(wider); }
+    if let Some(log) = log {
+        let mut i: usize = 0;
+        while i < log.len()
+            invariant a.wf(), ext(a0, *a), f < t.funs.len(), t.funs[f as int] == *u, facts_in(a0.ns@, f0), facts_in(a.ns@, f0), facts_in(a.ns@, r@), wider(t, f, a.ns@, f0, r@), log_in(a0.ns@, log@),
+            decreases log.len() - i,
+        {
+            let ghost a1 = *a;
+            proof { assert(wr_in(a0.ns@, log@[i as int])); lemma_ext(a0, a1); }
+            live1(Ghost(t), Ghost(f), u, a, Ghost(f0), &mut r, log[i]);
+            proof { lemma_ext_trans(a0, a1, *a); crate::tv_cut::lemma_facts_ext(a0, *a, f0); }
+            i += 1;
+        }
     }
     r
 }

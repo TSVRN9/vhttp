@@ -746,9 +746,8 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     let f1 = slim(a, facts);
     let f1 = deeper(a, f1);
     let ghost g1 = f1@;
-    let f2 = crate::ef_wide::wide_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, f1);
-    let ghost g3 = f2@;
-    let f2 = crate::ef_outright::outright(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, f2);
+    let near = meets(z, f, &m, h);
+    let f2 = crate::ef_outright::frame_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, f1, if near { Some(&m.log) } else { None });
     let ghost (a1, g2) = (*a, f2@);
     proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); }
     let ok = walk_at(z, f, bs, a, f2, m, st, h, fuel, lg);
