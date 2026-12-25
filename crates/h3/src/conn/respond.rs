@@ -317,6 +317,7 @@ impl H3Conn {
             old(b).n() >= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            sized() ==> final(b).asked() <= old(b).asked() + m_h3_body(data@.len() as nat),
             r.1.wf(),
             r.1.cap() == 1,
             r.1@.len() <= r.1.cap(),

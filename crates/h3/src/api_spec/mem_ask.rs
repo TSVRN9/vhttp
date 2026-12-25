@@ -28,6 +28,7 @@ pub closed spec fn sized() -> bool {
     &&& slot_bytes::<crate::head::Ix>() <= 2
     &&& slot_bytes::<CapVec<crate::head::Ix>>() <= 32
     &&& crate::conn::tbl_bytes() <= 40
+    &&& vstd::layout::size_of::<(u64, u64)>() <= 16
 }
 
 pub proof fn lemma_sized()
@@ -44,6 +45,7 @@ pub proof fn lemma_sized()
         slot_bytes::<crate::head::Ix>() <= 2,
         slot_bytes::<CapVec<crate::head::Ix>>() <= 32,
         crate::conn::tbl_bytes() <= 40,
+        vstd::layout::size_of::<(u64, u64)>() <= 16,
         slot_bytes::<u8>() == 1,
         slot_bytes::<u64>() == 8,
 {
@@ -76,7 +78,7 @@ pub open spec fn m_h3_data(n: nat) -> nat {
     0x2_8000 + 16 * n
 }
 
-/// `send_response`, `n` the bytes of its names, values and body.
+/// `send_response`, `n` the size of its field section (RFC 9114 section 4.2.2: names, values and 32 for each line) and its body.
 pub open spec fn m_h3_respond(n: nat) -> nat {
     0x1_8000 + 4 * n
 }
@@ -97,4 +99,5 @@ const _: () = assert!(core::mem::size_of::<crate::qpack::section::LineRec>() <= 
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<crate::qpack::section::LineRec>>>() <= 32);
 const _: () = assert!(core::mem::size_of::<crate::head::Ix>() <= 2);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<crate::head::Ix>>>() <= 32);
+const _: () = assert!(core::mem::size_of::<(u64, u64)>() <= 16);
 // `tbl_bytes()`'s two nodes: at the end of conn/mod.rs, where their types are named.
