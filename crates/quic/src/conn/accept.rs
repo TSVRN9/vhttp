@@ -296,6 +296,9 @@ impl Connection {
             old(bud).n() >= c_accept(),
         ensures
             final(bud).asked() <= old(bud).asked() + crate::conn::m_conn_new() + crate::api::recovery::rec_new_ask(),
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_c_accept(0),
+            // No stream yet, so its first datagram pays for none left open before it.
+            r matches Some(c) ==> c.open_ask() == 0,
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             // N9 (conn/cid_log.rs): the one CID issued is the draw's first; none polled; the original DCID's `Add` waits.
             r matches Some(c) ==> conn_accept_cids(first@, rand@, c.view_spec()),
@@ -314,6 +317,9 @@ impl Connection {
             conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
             conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
     {
+        proof {
+            Connection::lemma_accept_ask();
+        }
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));
         match r {
             Some(r) => {

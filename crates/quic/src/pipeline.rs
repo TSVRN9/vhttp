@@ -179,7 +179,6 @@ pub fn accept_datagram_b(
     hide(rfc_open_datagram);
     proof {
         lemma_open_header(d@.len());
-        Connection::lemma_accept_ask();
     }
     let (dcid, Ghost(w)) = initial_dcid(d, Tracked(bud));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
@@ -214,7 +213,6 @@ pub fn accept_datagram_b(
     };
     proof {
         assert(c.odcid_spec() == dcid@);
-        assert(c.streams_view() is None);
     }
     let ghost c0 = c;
     let ghost g = plains_crypto(plains_view(rx.packets@));

@@ -199,8 +199,74 @@ impl Connection {
         }
     }
 
+    /// From `o` to `c`, `a0` to `a1` bytes asked: at most `x` more, with what the streams opened could ask for (`open_ask`).
+    /// Opaque: the fns that walk packets have no rlimit to spare for its sums.
+    #[verifier::opaque]
+    pub open(super) spec fn asks_rx(o: Connection, a0: nat, c: Connection, a1: nat, x: nat) -> bool {
+        sized() ==> a1 + c.open_ask() <= a0 + o.open_ask() + x
+    }
+
+    /// `asks_rx` where only the count moved, by `y` at most, and the streams are kept or gone.
+    pub(super) proof fn lemma_asks_kept(o: Connection, a0: nat, c: Connection, a1: nat, y: nat)
+        requires
+            c.streams == o.streams || c.streams is None,
+            a1 <= a0 + y,
+        ensures
+            forall|x: nat| y <= x ==> #[trigger] Connection::asks_rx(o, a0, c, a1, x),
+    {
+        reveal(Connection::asks_rx);
+    }
+
+    /// One after the other.
+    pub(super) proof fn lemma_asks_then(o: Connection, a0: nat, m: Connection, a1: nat, c: Connection, a2: nat, x: nat, y: nat)
+        requires
+            Connection::asks_rx(o, a0, m, a1, x),
+            Connection::asks_rx(m, a1, c, a2, y),
+        ensures
+            forall|z: nat| x + y <= z ==> #[trigger] Connection::asks_rx(o, a0, c, a2, z),
+    {
+        reveal(Connection::asks_rx);
+    }
+
+    /// A new path tried, and at most counted: its slots.
+    pub(super) proof fn lemma_asks_new_path(o: Connection, a0: nat, c: Connection, a1: nat, p: SpecPlain)
+        requires
+            c.streams == o.streams,
+            a1 <= a0 + crate::ask::m_new_path(),
+        ensures
+            Connection::asks_rx(o, a0, c, a1, m_c_load() * crate::crypto_count::plain_load(p)),
+    {
+        reveal(Connection::asks_rx);
+    }
+
+    /// The same, then the packet processed: within the packet's load, as `on_packet_b` leaves the path's share.
+    pub(super) proof fn lemma_asks_gated(o: Connection, a0: nat, m: Connection, a1: nat, c: Connection, a2: nat, p: SpecPlain)
+        requires
+            m.streams == o.streams,
+            a1 <= a0 + crate::ask::m_new_path(),
+            Connection::asks_rx(m, a1, c, a2, (m_c_load() * crate::crypto_count::plain_load(p) - crate::ask::m_new_path()) as nat),
+        ensures
+            Connection::asks_rx(o, a0, c, a2, m_c_load() * crate::crypto_count::plain_load(p)),
+    {
+        reveal(Connection::asks_rx);
+    }
+
+    /// Packet `i` of `ps` processed after the first `i`.
+    pub(super) proof fn lemma_asks_packet(o: Connection, a0: nat, m: Connection, a1: nat, c: Connection, a2: nat, ps: Seq<SpecPlain>, i: int)
+        requires
+            0 <= i < ps.len(),
+            Connection::asks_rx(o, a0, m, a1, plains_ask(ps, i)),
+            Connection::asks_rx(m, a1, c, a2, m_c_load() * crate::crypto_count::plain_load(ps[i])),
+        ensures
+            Connection::asks_rx(o, a0, c, a2, plains_ask(ps, i + 1)),
+            Connection::asks_rx(o, a0, c, a2, m_c_load() * crate::crypto_count::plains_load(ps)),
+    {
+        reveal(Connection::asks_rx);
+        lemma_plains_ask(ps, i);
+    }
+
     /// Making a connection asks for no more than `m_c_accept(0)`, and one just made has no stream to charge its first datagram for.
-    pub proof fn lemma_accept_ask()
+    pub(super) proof fn lemma_accept_ask()
         ensures
             forall|c: Connection| (#[trigger] c.streams_view()) is None ==> c.open_ask() == 0,
             sized() ==> m_conn_new() + crate::api::recovery::rec_new_ask() <= m_c_accept(0),

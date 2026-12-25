@@ -496,7 +496,7 @@ impl Connection {
         let pto = self.pto();
         let r = self.store_crypto_b(k, offset, data, Tracked(bud));
         if let Err(c) = r {
-            proof { Budget::ask(bud, 0); }
+            proof { bud.ask(0); }  // no reason phrase, so no byte
             self.close_crypto_err(c, now, pto);
             proof { Connection::lemma_judged_crypto(*old(self), *self, k, offset, data@, r); }
             return Err(c);
@@ -657,7 +657,7 @@ impl Connection {
             proof {
                 assert(none@.take(0) =~= Seq::<u8>::empty());
             }
-            proof { Budget::ask(bud, 0); }
+            proof { bud.ask(0); }  // no reason phrase, so no byte
             self.lc.enter_closing(now, pto, false, c, none.as_slice());
             self.bury_streams();
             proof {

@@ -282,3 +282,11 @@ into one lemma over views, so the fn is a `match` of a call and a lemma. `quictl
 
 **A cap's number: let Verus compute it.** A script that evaluated the `mem_ask` files took another crate's `m_tail` and gave a `TURN_MEM` 29 MB too low, which went into a commit. Check that the script gives the old number on the old
 tree, and run `lemma_turn_mem` before the number is written anywhere.
+
+**A counter's clause in a heavy fn: an opaque relation and one lemma a step.** When: `final(bud).asked() + final(self).x() <= old(bud).asked() + old(self).x() + k * load(p)` is added to a fn that walks packets or frames. Move:
+name the line (`Connection::asks_rx(o, a0, c, a1, x)`, opaque), state it in the callee, the caller and the loop, and step it by lemmas that alone reveal it (`lemma_asks_then`, `lemma_asks_packet`). `on_counted_pkts_b`: 44% with no clause, 105%
+with the plain line, 52% so (dev, seed 0). `hide` of the two spec fns in the line made it worse: 159%.
+
+**A recursive spec hidden in the fn must be hidden in the lemma split from it too.** `Reassembly::insert_b` 150%; its closing proof moved to a lemma was 150% as well, until `rfc_received`, `rfc_contiguous`, `from` and `put` were hidden there: 16%.
+
+**A raised bound goes up to every caller in the same step.** dev.sh takes the callers' word: a callee given 64 bytes more proved, and its caller, not a target, was pushed unproved. dev.sh prints the users it did not recheck; make them targets.
