@@ -299,6 +299,8 @@ impl Arena {
             old(bud).n() >= arena_cost(old(self)@.len(), old(self)@.len() + 1),
         ensures
             forall|z: nat| z >= arena_z() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
+            slot_bytes::<CapVec<u8>>() <= ARENA_SLOT_BYTES ==> final(bud).asked() + old(self).bytes() <= old(bud).asked()
+                + final(self).bytes(),
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
             old(bud).n() - final(bud).n() == arena_cost(old(self)@.len(), old(self)@.len() + 1),
@@ -407,6 +409,8 @@ impl Arena {
             old(bud).n() >= arena_cost(old(self)@.len(), old(self)@.len() + s@.len()),
         ensures
             forall|z: nat| z >= arena_z() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
+            slot_bytes::<CapVec<u8>>() <= ARENA_SLOT_BYTES ==> final(bud).asked() + old(self).bytes() <= old(bud).asked()
+                + final(self).bytes(),
             final(self).wf(),
             final(self)@ == old(self)@ + s@,
             old(bud).n() - final(bud).n() == arena_cost(old(self)@.len(), old(self)@.len() + s@.len()),
@@ -417,6 +421,7 @@ impl Arena {
         while i < s.len()
             invariant
                 forall|z: nat| z >= arena_z() ==> #[trigger] owed(*bud, z) <= owed(*old(bud), z),
+                slot_bytes::<CapVec<u8>>() <= ARENA_SLOT_BYTES ==> bud.asked() + old(self).bytes() <= old(bud).asked() + self.bytes(),
                 self.wf(),
                 i <= s@.len(),
                 l0 == old(self)@.len(),

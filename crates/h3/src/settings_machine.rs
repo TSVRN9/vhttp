@@ -6,6 +6,8 @@
 // Spec-only uses, erased by a plain `cargo build`; `pairs_fs` is named by its path for the same reason.
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 #[allow(unused_imports)]
 use crate::codes::*;
 #[allow(unused_imports)]
@@ -498,6 +500,7 @@ impl SetsExec {
             old(bud).n() >= c_sbyte() + sets_pot(old(self)@),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> final(bud).asked() + old(self).bytes() <= old(bud).asked() + final(self).bytes(),
             final(self).wf(),
             final(self)@ == set_step(old(self)@, b),
             final(self).used() == old(self).used() + 1,
@@ -511,10 +514,17 @@ impl SetsExec {
             assert(avl::seq(self.ids).len() <= 512);
             avl::lemma_ht_512(self.ids);
             lemma_ask_sizes();
+            self.stok.lemma_wf();
+            if sized() {
+                lemma_sized();
+            }
         }
         tick(Tracked(bud), 1);
         let one = [b];
         let _w = self.stok.push_slice_b(&one, Tracked(bud));
+        proof {
+            self.stok.lemma_wf();
+        }
         let ghost t = s0.tok.push(b);
         proof {
             assert(one@ =~= seq![b]);
@@ -559,6 +569,9 @@ impl SetsExec {
             lemma_decode_len_bounds(t.skip(rfc_varint_decode(t).unwrap().0 as int));
         }
         let _d = self.stok.drop_front_b(self.stok.len(), Tracked(bud));
+        proof {
+            self.stok.lemma_wf();
+        }
         tick(Tracked(bud), 2);
         let reserved = crate::codes::is_h2_reserved_setting(id);
         let dup = avl::contains_b(&self.ids, id, Tracked(bud));

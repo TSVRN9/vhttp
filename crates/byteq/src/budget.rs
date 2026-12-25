@@ -99,6 +99,16 @@ pub proof fn lemma_owed_up(a: Budget, b: Budget, k: nat, s: nat)
     }
 }
 
+/// A fn that never raises `owed` at `z` bytes a unit asks for at most `z` bytes a unit it spends.
+pub proof fn lemma_owed_asked(a: Budget, b: Budget, z: nat)
+    requires
+        owed(b, z) <= owed(a, z),
+    ensures
+        b.asked() <= a.asked() + z * (a.n() - b.n()),
+{
+    assert(z * a.n() - z * b.n() == z * (a.n() - b.n())) by (nonlinear_arith);
+}
+
 /// Charges `k` units (spec §6.3): a no-op at run time and the only way to lower a budget, so each unit consumed is a call
 /// in MIR whose amount is an exec value. A site whose charge can be 0 branches around the call.
 pub fn tick(Tracked(b): Tracked<&mut Budget>, k: u64)
