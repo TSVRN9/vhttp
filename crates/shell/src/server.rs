@@ -943,6 +943,7 @@ fn part_work<'a, U: Units<'a>, I: Io>(
         r.8@ <= X_TURN(),
         U::capped() ==> turn_asked(old(u).view().hist, final(u).view().hist, r.9@),
 {
+    hide(turn_events_ok);
     let ghost v0 = u.view();
     proof {
         u.lemma_wf();
@@ -2212,6 +2213,43 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     (t, Ghost(rt), Ghost(ut), Ghost(tn))
 }
 
+/// `one_unit` with nothing to do: the server and its run stay as they are.
+proof fn lemma_idle_unit(
+    v2: SpecServer, now: u64, dgrams_next: bool, ask: Option<Ask>, run: Seq<SpecServer>, units: Seq<Unit>, p: Seq<u8>, m: Seq<u8>,
+)
+    requires
+        explained(v2, run, units),
+        at_draw(v2.hist, run, units, 1, p, m),
+        v2.backlog.len() == 0,
+        nothing_came(ask),
+        v2.last_now == now,
+    ensures
+        ({
+            let tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, v2.backlog, ask);
+            &&& ran(run, units, run, units, Some(tn))
+            &&& at_draw(v2.hist, run, units, 2, p, m)
+            &&& timer_kept(v2, now, None, v2)
+            &&& work_fair(dgrams_next, tn, dgrams_next)
+            &&& unit_tied(v2, now, m, tn, None, v2)
+            &&& unit_hist(v2.hist, v2.hist, 0)
+            &&& told_kept(v2, v2)
+        }),
+{
+    let tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, v2.backlog, ask);
+    lemma_told_refl(v2);
+    lemma_quiet_same(v2.hist);
+    lemma_none_drew_refl(run, units);
+    lemma_kept_draw(v2.hist, run, units, v2.hist, run, units);
+    lemma_draw_on(v2.hist, run, units, v2.hist, run, units, 1, 2, p, p, m);
+    lemma_ran_refl(v2, run, units);
+    lemma_ran_idle(run, units, run, units, tn);
+    lemma_grew_same(v2.backlog);
+    lemma_unit_fair(v2.backlog, dgrams_next, false, ask, Src::Nothing, true, 0, v2.backlog);
+    reveal(unit_tied);
+    reveal(timer_kept);
+    lemma_others_frame(v2, None, v2);
+}
+
 /// The work's unit: a backlog step or the held datagram, whose turn it is when both wait. `r.0` is
 /// the slot it touched, `r.1` what stays held, `r.4` the bytes it received, `r.5` whose turn is next, `r.6` the turn.
 #[verifier::spinoff_prover]
@@ -2320,18 +2358,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         None => {
             let ghost tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, v2.backlog, ask);
             proof {
-                lemma_told_refl(v2);
-                lemma_quiet_same(v2.hist);
-                lemma_none_drew_refl(run@, units@);
-                lemma_kept_draw(v2.hist, run@, units@, v2.hist, run@, units@);
-                lemma_draw_on(v2.hist, run@, units@, v2.hist, run@, units@, 1, 2, p, p, pool@);
-                lemma_ran_refl(v2, run@, units@);
-                lemma_ran_idle(run@, units@, run@, units@, tn);
-                lemma_grew_same(v2.backlog);
-                lemma_unit_fair(v2.backlog, dgrams_next, false, ask, Src::Nothing, true, 0, v2.backlog);
-                reveal(unit_tied);
-                reveal(timer_kept);
-                lemma_others_frame(v2, None, v2);
+                lemma_idle_unit(v2, now, dgrams_next, ask, run@, units@, p, pool@);
             }
             (None, None, run, units, Ghost(0), dgrams_next, Ghost(tn))
         },
