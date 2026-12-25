@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::challenged::*;
 use crate::drawn::*;
 use crate::exact::*;
+use crate::h3_told::*;
 #[cfg(verus_keep_ghost)]
 use crate::draws::*;
 use crate::lives::*;
@@ -48,17 +49,15 @@ pub closed spec fn out_of(q: SpecQuicServer) -> Map<u64, Seq<u8>> {
 }
 
 /// STREAM frame `f` is a piece of `out`, on a request stream or our control stream; only a request stream ends, where what
-/// was written on it does. (What no clause excludes yet is a FIN at offset 0.)
+/// was written on it does.
 pub open spec fn frame_from(out: Map<u64, Seq<u8>>, f: SpecFrame) -> bool {
     f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> {
         &&& stream_id % 4 == 0 || stream_id == 3
         &&& data.len() > 0 || fin
         &&& fin ==> stream_id % 4 == 0
-        &&& offset + data.len() > 0 ==> {
-            &&& out.contains_key(stream_id)
-            &&& is_piece(data, out[stream_id], offset)
-            &&& fin ==> offset + data.len() == out[stream_id].len()
-        }
+        &&& out.contains_key(stream_id)
+        &&& is_piece(data, out[stream_id], offset)
+        &&& fin ==> offset + data.len() == out[stream_id].len()
     }
 }
 
@@ -95,8 +94,18 @@ pub proof fn lemma_out_of(q: SpecQuicServer)
     <u64 as vstd::set_lib::FiniteFull>::full_properties();
 }
 
+/// A connection that emitted nothing more has written nothing more.
+pub proof fn lemma_out_same(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        b.h3s.emitted == a.h3s.emitted,
+    ensures
+        out_of(b) == out_of(a),
+{
+    assert(out_of(b) =~= out_of(a));
+}
+
 /// Out of a step of its connection, a life's `out` grows and its frames stay pieces of it.
-proof fn lemma_out_grows(a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_out_grows(a: SpecQuicServer, b: SpecQuicServer)
     requires
         spoke_on(a.h3s, b.h3s),
     ensures
@@ -123,11 +132,9 @@ proof fn lemma_from_grows(a: Map<u64, Seq<u8>>, b: Map<u64, Seq<u8>>, ps: Seq<Sp
         let f = ps[i].frames[j];
         assert(frame_from(a, f));
         if let SpecFrame::Stream { stream_id, offset, data, fin } = f {
-            if offset + data.len() > 0 {
-                let (x, y) = (a[stream_id], b[stream_id]);
-                assert(x =~= y.take(x.len() as int));
-                assert(y.subrange(offset as int, offset + data.len()) =~= x.subrange(offset as int, offset + data.len()));
-            }
+            let (x, y) = (a[stream_id], b[stream_id]);
+            assert(x =~= y.take(x.len() as int));
+            assert(y.subrange(offset as int, offset + data.len()) =~= x.subrange(offset as int, offset + data.len()));
         }
     }
 }
@@ -421,7 +428,7 @@ proof fn lemma_fill_grows(old: SpecServer, new: SpecServer, w: World, w2: World,
 
 /// What the connections of the next view said.
 #[verifier::spinoff_prover]
-proof fn lemma_said_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_said_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -596,7 +603,10 @@ pub proof fn lemma_led_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         unit_ok(run[k], units[k], run[k + 1]),
         world_ok(run[k], led_of(run, units, k).0),
-        logs_ok(run[k + 1], acts_next(run[k], units[k], run[k + 1], led_of(run, units, k).0)),
+        slots_said(run[k]),
+        units[k] is Transmit || logs_same(run[k], run[k + 1]),
+        sends_told(run[k + 1], acts_next(run[k], units[k], run[k + 1], led_of(run, units, k).0)),
+        carried(led_of(run, units, k).0, acts_next(run[k], units[k], run[k + 1], led_of(run, units, k).0)),
 {
     hide(server_ok_run);
     let r = led_of(run, units, k);

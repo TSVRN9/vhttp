@@ -117,9 +117,9 @@ proof fn lemma_unit_plain(old: SpecServer, u: Unit, new: SpecServer, w: World)
         unit_ok(old, u, new),
         all_plain(w.ls),
     ensures
-        all_plain(acts_next(old, u, new, w).ls),
+        all_plain(moved_next(old, u, new, w).ls),
 {
-    reveal(acts_next);
+    reveal(moved_next);
     let (n, r) = (old.hist.len() as int, draw_ix(old.hist));
     assert forall|c: ConnId| old.slots.contains_key(c) implies w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len() by {
         assert(old.slots.dom().contains(c));
@@ -163,6 +163,29 @@ proof fn lemma_unit_plain(old: SpecServer, u: Unit, new: SpecServer, w: World)
     }
 }
 
+/// What HTTP/3 read and answered is none of recovery's.
+proof fn lemma_said_plain(old: SpecServer, u: Unit, new: SpecServer, w: World)
+    requires
+        all_plain(moved_next(old, u, new, w).ls),
+    ensures
+        all_plain(acts_next(old, u, new, w).ls),
+{
+    let (a, b) = (moved_next(old, u, new, w).ls, acts_next(old, u, new, w).ls);
+    crate::h3_told::lemma_moved(old, u, new, w);
+    reveal(all_plain);
+    reveal(plain_acts);
+    assert forall|j: int| 0 <= j < b.len() implies #[trigger] plain_acts(b[j].acts) by {
+        assert(plain_acts(a[j].acts) && crate::h3_told::said_on(a[j], b[j]));
+        assert forall|i: int| 0 <= i < b[j].acts.len() implies !is_rec(#[trigger] b[j].acts[i]) by {
+            if i < a[j].acts.len() {
+                assert(b[j].acts[i] == a[j].acts[i]);
+            } else {
+                assert(crate::h3_told::is_said(b[j].acts[i]));
+            }
+        }
+    }
+}
+
 proof fn lemma_heard_plain(old: SpecServer, new: SpecServer, w: World, c: ConnId, at: int, r: int)
     requires
         world_ok(old, w),
@@ -194,6 +217,7 @@ pub proof fn lemma_plain_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         lemma_led_step(h, cfg, run, units, k - 1);
         let (old, u, new, r) = (run[k - 1], units[k - 1], run[k], led_of(run, units, k - 1));
         lemma_unit_plain(old, u, new, r.0);
+        lemma_said_plain(old, u, new, r.0);
         lemma_filled_plain(old, u, new, place_of(run, units, k - 1), r);
     }
 }

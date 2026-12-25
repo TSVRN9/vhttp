@@ -724,12 +724,10 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         h3s_silent(c2),
         // `conn_inv(c2)`'s conjuncts.
         quic::api_spec::p4d_pipe::pn_inv(c2),
+        quic::api_spec::crypto_log::log_crypto(c2.v_out_log(), tls_out_of(t.wire, c2.v_tls_out().key)),
         quic::api_spec::credit::credit_ok(c2),
         quic::rfc_conn::ids_logged(c2),
         quic::api_spec::conn_fed::trs_lawful(c2),
-        // TLS at its start, which gave no parameters yet.
-        t.hs == tls::whole::hs_start(),
-        t.wire.peer_tp is None,
         crate::api_spec::qs_view::tp_told(c2, t),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
@@ -743,12 +741,8 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     assert(qs_aead_close(qs_updated(q, now, false), q, now));
     reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
-    assert(crate::api_spec::qs_tls::ran_ok(q2.log, t)) by {
-        let e = TlsCall::Born { odcid: Seq::empty() };
-        crate::api_spec::qs_tls::lemma_ran_start(t);
-        crate::api_spec::qs_tls::lemma_told_logged(Seq::empty(), e, t);
-        assert(Seq::<TlsCall>::empty().push(e) =~= q2.log);
-    }
+    // `sat_tls_ok`'s.
+    assert(crate::api_spec::qs_tls::ran_ok(q2.log, t));
     crate::api_spec::qs_credit::lemma_log_credit(q2);
     reveal(crate::api_spec::qs_link::taken_same);
     crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
@@ -958,6 +952,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         c1.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, c1.ld),
         // no packet of the datagram closes it: the log has none
         !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
+        // nor a frame for a stream
+        quic::api_spec::conn_rx::conn_rx_run(c0, c1, Seq::empty()),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
         // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
         !h3s_can_start(c1),
@@ -1058,6 +1054,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
 }
 
 /// The view around `c` with only its connection moved, to `c2`: `lemma_wf`'s invariant holds of it too.
+#[verifier::spinoff_prover]
 proof fn sat_qs_forward(c: SpecConn, c2: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     requires
         v_crypto_held_ok(c),
@@ -1179,11 +1176,10 @@ pub proof fn sat_QuicServerApi(
         conn_step_poll_transmit(c, cp, now, None),
         v_crypto_held_ok(cp),
         quic::api_spec::p4d_pipe::pn_inv(cp),
+        quic::api_spec::crypto_log::log_crypto(cp.v_out_log(), tls_out_of(t.wire, cp.v_tls_out().key)),
         quic::api_spec::credit::credit_ok(cp),
         quic::rfc_conn::ids_logged(cp),
         quic::api_spec::conn_fed::trs_lawful(cp),
-        t.hs == tls::whole::hs_start(),
-        t.wire.peer_tp is None,
         crate::api_spec::qs_view::tp_told(cp, t),
         sat_tls_ok(cp, t),
         h3s_silent(cp),
@@ -1237,6 +1233,9 @@ pub proof fn sat_QuicServerApi(
     sat_qs_accept(d, path, now, rnd, tp);
     assert(!(cr.v_phase_spec() is Open)) by {
         reveal(pipe_receive_step);
+    }
+    assert(quic::api_spec::conn_rx::conn_rx_run(c, cr, Seq::empty())) by {
+        reveal(quic::api_spec::conn_rx::conn_rx_run);
     }
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);

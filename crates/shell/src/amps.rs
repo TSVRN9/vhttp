@@ -8,6 +8,7 @@ use vstd::prelude::*;
 
 use crate::credit::*;
 use crate::exact::*;
+use crate::h3_told::*;
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::lives::*;
@@ -729,7 +730,7 @@ pub open spec fn acts_as(w: World, v: World) -> bool {
     &&& forall|j: int| 0 <= j < w.ls.len() ==> (#[trigger] w.ls[j]).acts == v.ls[j].acts
 }
 
-/// What one unit's arms start from.
+/// What one unit's arms start from: `w2` is `w` and what the unit did, before what HTTP/3 read and answered.
 #[verifier::opaque]
 pub open spec fn unit_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World) -> bool {
     &&& world_ok(old, w)
@@ -738,7 +739,7 @@ pub open spec fn unit_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     &&& new.hist.is_prefix_of(h)
     &&& new.cfg == cfg
     &&& grows(w.ls, w2.ls)
-    &&& acts_as(w2, acts_next(old, u, new, w))
+    &&& acts_as(w2, moved_next(old, u, new, w))
     &&& amps_told(h, old, w)
 }
 
@@ -913,7 +914,7 @@ proof fn lemma_transmit_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
         new_lawful(h, w2.owner, w.ls, w2.ls),
 {
     reveal(unit_at);
-    reveal(acts_next);
+    reveal(moved_next);
     let (c, now, n) = (u->Transmit_slot, u->Transmit_now, old.hist.len() as int);
     let k = new.hist.len() - n;
     let gs = crate::sealed::unit_gens(old, c, now, new);
@@ -1142,7 +1143,7 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     let at = stash_ix(old.hist, w.owner, w.who[c], q);
     assert(acts_as(w2, heard_next(old, new, w, c, at, draw_ix(old.hist)))) by {
         reveal(unit_at);
-        reveal(acts_next);
+        reveal(moved_next);
     }
     assert(w.who.contains_key(c) && slot_amp(h, old, w, c)) by {
         reveal(unit_at);
@@ -1377,7 +1378,7 @@ proof fn lemma_still_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 {
     reveal(unit_at);
     assert(rest_kept(old, new, w, w2, None)) by {
-        reveal(acts_next);
+        reveal(moved_next);
         assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies {
             &&& w.who.contains_key(c) && w2.who[c] == w.who[c]
             &&& slot_still(old, new, c)
@@ -1412,7 +1413,7 @@ proof fn lemma_unit_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     } else if let Unit::Datagram { d, from, now, rnd } = u {
         assert(dispatch_ok(old, d, from, now, rnd, new) && acts_as(w2, dgram_next(old, u, new, w))) by {
             reveal(unit_at);
-            reveal(acts_next);
+            reveal(moved_next);
         }
         match route_spec(old.route, d) {
             SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
@@ -1470,12 +1471,14 @@ proof fn lemma_lawful_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, ls: Se
 #[verifier::spinoff_prover]
 proof fn lemma_silent_lawful(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
-        unit_at(h, cfg, old, u, new, w, w2),
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        grows(w.ls, w2.ls),
+        acts_as(w2, acts_next(old, u, new, w)),
         !(u is Transmit),
     ensures
         new_lawful(h, w2.owner, w.ls, w2.ls),
 {
-    reveal(unit_at);
     crate::numbers::lemma_unit_silent(old, u, new, w);
     let v = acts_next(old, u, new, w);
     assert forall|j: int, i: int| 0 <= j < w2.ls.len() && (if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 }) <= i < w2.ls[j].acts.len()
@@ -1495,8 +1498,144 @@ proof fn lemma_owner_on(old: SpecServer, u: Unit, new: SpecServer, w: World)
     ensures
         w.owner.submap_of(acts_next(old, u, new, w).owner),
 {
-    reveal(acts_next);
+    lemma_moved(old, u, new, w);
+    reveal(moved_next);
     assert(!w.owner.contains_key(old.hist.len() as int));
+}
+
+/// What HTTP/3 read and answered in the unit sends nothing and tells of no datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_said_amp(h: Seq<Ev>, s: SpecServer, v: World, w: World)
+    requires
+        amps_told(h, s, v),
+        s.hist.len() <= h.len(),
+        world_ok(s, v),
+        w.who == v.who && w.owner == v.owner,
+        says(v.ls, w.ls),
+    ensures
+        amps_told(h, s, w),
+{
+    assert(rest_kept(s, s, v, w, None)) by {
+        assert forall|c: ConnId| #[trigger] w.who.contains_key(c) implies {
+            &&& v.who.contains_key(c) && w.who[c] == v.who[c]
+            &&& slot_still(s, s, c)
+            &&& acts_idle(v.ls[v.who[c]].acts, w.ls[v.who[c]].acts)
+            &&& unsent_from(w.ls[v.who[c]].acts, v.ls[v.who[c]].acts.len() as int)
+            &&& no_drop(v.ls[v.who[c]].acts) ==> no_drop(w.ls[v.who[c]].acts)
+        } by {
+            assert(v.who.contains_key(c));
+            lemma_same_still(s, s, c);
+            let j = v.who[c];
+            assert(said_on(v.ls[j], w.ls[j]));
+            lemma_said_idle(v.ls[j], w.ls[j]);
+        }
+    }
+    lemma_rest(h, s, s, v, w, None);
+}
+
+proof fn lemma_said_idle(l: Life, m: Life)
+    requires
+        said_on(l, m),
+    ensures
+        acts_idle(l.acts, m.acts),
+        unsent_from(m.acts, l.acts.len() as int),
+        no_drop(l.acts) ==> no_drop(m.acts),
+{
+    let n = l.acts.len() as int;
+    let xs = m.acts.skip(n);
+    assert(m.acts =~= l.acts + xs);
+    assert forall|i: int| 0 <= i < xs.len() implies is_said(#[trigger] xs[i]) by {
+        assert(is_said(m.acts[n + i]));
+    }
+    lemma_idle_more(l.acts, xs);
+}
+
+/// Neither the sends nor the counts read more of a life than its acts.
+proof fn lemma_lawful_as(h: Seq<Ev>, w: World, v: World, w2: World)
+    requires
+        acts_as(w2, v),
+        new_lawful(h, v.owner, w.ls, v.ls),
+    ensures
+        new_lawful(h, w2.owner, w.ls, w2.ls),
+{
+    assert forall|j: int, i: int| 0 <= j < w2.ls.len() && (if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 }) <= i < w2.ls[j].acts.len()
+        implies sent_lawful(h, w2.owner, j, w2.ls[j].acts.take(i), #[trigger] w2.ls[j].acts[i]) by {
+        assert(w2.ls[j].acts == v.ls[j].acts);
+        assert(sent_lawful(h, v.owner, j, v.ls[j].acts.take(i), v.ls[j].acts[i]));
+    }
+}
+
+proof fn lemma_amps_as(h: Seq<Ev>, s: SpecServer, v: World, w: World)
+    requires
+        amps_told(h, s, v),
+        forall|c: ConnId| #[trigger] v.who.contains_key(c) ==> 0 <= v.who[c] < v.ls.len(),
+        acts_as(w, v),
+    ensures
+        amps_told(h, s, w),
+{
+    reveal(amps_told);
+    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) implies slot_amp(h, s, w, c) by {
+        assert(slot_amp(h, s, v, c));
+        assert(w.ls[w.who[c]].acts == v.ls[v.who[c]].acts);
+    }
+}
+
+/// The lives of view `i` and what unit `i` did, before what HTTP/3 read and answered.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (v: World)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        amps_told(h, run[i], led_of(run, units, i).0),
+    ensures
+        v == moved_next(run[i], units[i], run[i + 1], led_of(run, units, i).0),
+        unit_at(h, cfg, run[i], units[i], run[i + 1], led_of(run, units, i).0, v),
+{
+    hide(server_ok_run);
+    let r = led_of(run, units, i);
+    lemma_step_of(h, cfg, run, units, i);
+    lemma_wrote_upto(h, cfg, run, units, i);
+    assert(lives_at(run[i], drawn_to(run, units, i), r)) by {
+        reveal(led_at);
+    }
+    lemma_lives_head(run[i], drawn_to(run, units, i), r);
+    lemma_run_unit(h, cfg, run, units, i);
+    let v = lemma_told_moved(run[i], units[i], run[i + 1], r.0);
+    reveal(step_of);
+    reveal(unit_at);
+    v
+}
+
+/// One unit, over what is told of the sends: `v` is `w` and what the unit did, `w2` the lives of the next view.
+#[verifier::spinoff_prover]
+proof fn lemma_amps_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, v: World, w2: World)
+    requires
+        v == moved_next(old, u, new, w),
+        unit_at(h, cfg, old, u, new, w, v),
+        acts_as(w2, acts_next(old, u, new, w)),
+        grows(w.ls, w2.ls),
+        lives_lawful(h, w.owner, w.ls),
+    ensures
+        amps_told(h, new, w2),
+        lives_lawful(h, w2.owner, w2.ls),
+{
+    let a = acts_next(old, u, new, w);
+    assert(world_ok(old, w) && unit_ok(old, u, new) && world_ok(new, v) && new.hist.len() <= h.len()) by {
+        reveal(unit_at);
+    }
+    lemma_moved(old, u, new, w);
+    if u is Transmit {
+        lemma_transmit_amp(h, cfg, old, u, new, w, v);
+        lemma_lawful_as(h, w, v, w2);
+    } else {
+        lemma_unit_amp(h, cfg, old, u, new, w, v);
+        lemma_silent_lawful(h, cfg, old, u, new, w, w2);
+    }
+    lemma_said_amp(h, new, v, a);
+    lemma_amps_as(h, new, a, w2);
+    lemma_owner_on(old, u, new, w);
+    lemma_lawful_on(h, w.owner, w2.owner, w.ls, w2.ls);
 }
 
 /// At every view of a run.
@@ -1516,24 +1655,15 @@ pub proof fn lemma_amps_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         let i = k - 1;
         lemma_amps_upto(h, cfg, run, units, i);
         lemma_step_of(h, cfg, run, units, i);
-        let (p, r) = (place_of(run, units, i), led_of(run, units, i));
-        let (w, w2) = (r.0, led_of(run, units, k).0);
-        assert(unit_at(h, cfg, run[i], units[i], run[k], w, w2)) by {
+        let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
+        assert(grows(w.ls, w2.ls)) by {
             reveal(step_of);
+        }
+        assert(acts_as(w2, acts_next(run[i], units[i], run[k], w))) by {
             reveal(led_next);
-            reveal(unit_at);
         }
-        if units[i] is Transmit {
-            lemma_transmit_amp(h, cfg, run[i], units[i], run[k], w, w2);
-        } else {
-            lemma_unit_amp(h, cfg, run[i], units[i], run[k], w, w2);
-            lemma_silent_lawful(h, cfg, run[i], units[i], run[k], w, w2);
-        }
-        assert(w.owner.submap_of(w2.owner) && grows(w.ls, w2.ls)) by {
-            reveal(unit_at);
-            lemma_owner_on(run[i], units[i], run[k], w);
-        }
-        lemma_lawful_on(h, w.owner, w2.owner, w.ls, w2.ls);
+        let v = lemma_moved_at(h, cfg, run, units, i);
+        lemma_amps_step(h, cfg, run[i], units[i], run[k], w, v, w2);
     } else {
         reveal(amps_told);
         reveal(lives_lawful);

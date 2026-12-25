@@ -13,6 +13,8 @@ use quic::api_spec::p10a::{initial_of, rfc_retry_packet};
 use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use tls::flight::Level;
 
 verus! {
 
@@ -1023,6 +1025,162 @@ proof fn lemma_blind_amp(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
+/// What HTTP/3 had read, and TLS been given.
+proof fn lemma_blind_reads(a: Seq<Act>, id: u64, lv: Level)
+    ensures
+        h3_read(a, id) == h3_read(strip(a), id),
+        tls_fed(a, lv) == tls_fed(strip(a), lv),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_blind_reads(a.drop_last(), id, lv);
+        if !is_rec(a.last()) {
+            assert(strip(a).drop_last() =~= strip(a.drop_last()));
+        }
+    }
+}
+
+proof fn lemma_blind_replied(a: Seq<Act>, b: Seq<Act>, id: u64)
+    requires
+        strip(a) == strip(b),
+        was_replied(a, id),
+    ensures
+        was_replied(b, id),
+{
+    let i = choose|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id });
+    let n = lemma_place(b, a, i);
+    assert(b[n] == (Act::Reply { id }));
+}
+
+/// The response owed, and what a stream may hold.
+proof fn lemma_blind_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
+    requires
+        strip(a) == strip(b),
+        frames_in(h, a) == frames_in(h, b),
+        l.out == m.out,
+    ensures
+        owed_reply(h, cfg, a, id) == owed_reply(h, cfg, b, id),
+        was_replied(a, id) == was_replied(b, id),
+        holds_owed(h, cfg, l, a, id) == holds_owed(h, cfg, m, b, id),
+        answered(h, cfg, l, a, id) == answered(h, cfg, m, b, id),
+{
+    lemma_blind_reads(a, id, Level::Initial);
+    lemma_blind_reads(b, id, Level::Initial);
+    if was_replied(a, id) {
+        lemma_blind_replied(a, b, id);
+    }
+    if was_replied(b, id) {
+        lemma_blind_replied(b, a, id);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        reads_heard(h, l),
+    ensures
+        reads_heard(h, m),
+{
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Read { id, n, fin } ==> id % 2 == 0 && read_ok(
+        h, m.acts.take(i), id, n, fin)) by {
+        if let Act::Read { id, n, fin } = m.acts[i] {
+            let k = lemma_same_at(h, cfg, l, m, i);
+            assert(l.acts[k] == m.acts[i]);
+            assert(read_ok(h, l.acts.take(k), id, n, fin));
+            lemma_blind_reads(l.acts.take(k), id, Level::Initial);
+            lemma_blind_reads(m.acts.take(i), id, Level::Initial);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_replies(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        replies_owed(h, cfg, l),
+    ensures
+        replies_owed(h, cfg, m),
+{
+    assert(l.out == m.out) by {
+        reveal(same_life);
+    }
+    assert forall|i: int| 0 <= i < m.acts.len() implies says_owed(h, cfg, m, m.acts.take(i), #[trigger] m.acts[i]) by {
+        let x = m.acts[i];
+        if x is Reply || x is Sent {
+            let k = lemma_same_at(h, cfg, l, m, i);
+            let (a, b) = (l.acts.take(k), m.acts.take(i));
+            assert(l.acts[k] == x);
+            assert(says_owed(h, cfg, l, a, x));
+            if let Act::Reply { id } = x {
+                lemma_blind_owed(h, cfg, l, m, a, b, id);
+            } else if let Act::Sent { ps, .. } = x {
+                assert forall|y: int, j: int| 0 <= y < ps.len() && 0 <= j < ps[y].frames.len() implies stream_said(h, cfg, m, b, #[trigger] ps[y].frames[j]) by {
+                    assert(stream_said(h, cfg, l, a, ps[y].frames[j]));
+                    if let SpecFrame::Stream { stream_id, .. } = ps[y].frames[j] {
+                        lemma_blind_owed(h, cfg, l, m, a, b, stream_id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_params(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        params_told(h, cfg, l),
+    ensures
+        params_told(h, cfg, m),
+{
+    lemma_blind_ends(h, l, m);
+    assert(l.tp == m.tp && l.odcid == m.odcid) by {
+        reveal(same_life);
+    }
+    assert forall|i: int, k: int| #![trigger m.acts[i]->Sent_ps[k]]
+        0 <= i < m.acts.len() && m.acts[i] is Sent && 0 <= k < m.acts[i]->Sent_ps.len() implies m.acts[i]->Sent_ps[k].kind is OneRtt || tp_ok(
+        h, cfg, m, m.acts[i]->Sent_ps[k].scid) by {
+        let n = lemma_same_at(h, cfg, l, m, i);
+        assert(l.acts[n]->Sent_ps[k] == m.acts[i]->Sent_ps[k]);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_gives(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        crypto_given(h, cfg, l),
+    ensures
+        crypto_given(h, cfg, m),
+{
+    assert forall|i: int| 0 <= i < m.acts.len() implies gives_tls(h, cfg, m, m.acts.take(i), #[trigger] m.acts[i]) by {
+        if let Act::Tls { level, data, rand } = m.acts[i] {
+            let k = lemma_same_at(h, cfg, l, m, i);
+            assert(l.acts[k] == m.acts[i]);
+            assert(gives_tls(h, cfg, l, l.acts.take(k), l.acts[k]));
+            lemma_blind_reads(l.acts.take(k), 0, level);
+            lemma_blind_reads(m.acts.take(i), 0, level);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_speaks(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        crypto_said(h, cfg, l),
+    ensures
+        crypto_said(h, cfg, m),
+{
+    assert forall|i: int| 0 <= i < m.acts.len() implies speaks_tls(h, cfg, m, m.acts.take(i), #[trigger] m.acts[i]) by {
+        if m.acts[i] is Sent {
+            let k = lemma_same_at(h, cfg, l, m, i);
+            assert(speaks_tls(h, cfg, l, l.acts.take(k), l.acts[k]));
+        }
+    }
+}
+
 /// `accounts_proved` holds of the lives with loss recovery's acts if it does without them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
@@ -1036,7 +1194,9 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         reveal(same_lives);
     }
     assert forall|j: int| 0 <= j < ms.len() implies life_timed(h, #[trigger] ms[j]) && numbers_rise(h, ms[j]) && credit_kept(h, cfg, ms[j])
-        && causes_kept(h, ms[j]) && ids_numbered(h, ms[j]) && close_last(ms[j]) by {
+        && causes_kept(h, ms[j]) && ids_numbered(h, ms[j]) && close_last(ms[j]) && reads_heard(h, ms[j])
+        && replies_owed(h, cfg, ms[j]) && crypto_said(h, cfg, ms[j]) && crypto_given(h, cfg, ms[j])
+        && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ms[j])) by {
         let (l, m) = (ls[j], ms[j]);
         lemma_blind_timed(h, l, m);
         lemma_blind_rise(h, l, m);
@@ -1044,6 +1204,13 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         lemma_blind_caused(h, cfg, l, m);
         lemma_blind_numbered(h, cfg, l, m);
         lemma_blind_close(l, m);
+        lemma_blind_heard(h, cfg, l, m);
+        lemma_blind_replies(h, cfg, l, m);
+        lemma_blind_speaks(h, cfg, l, m);
+        lemma_blind_gives(h, cfg, l, m);
+        if crate::tp_ids::params_plain(cfg) {
+            lemma_blind_params(h, cfg, l, m);
+        }
     }
     assert forall|j: int| 0 <= j < ms.len() implies dgrams_sealed(h, cfg, #[trigger] ms[j]) by {
         assert(dgrams_sealed(h, cfg, ls[j]));
