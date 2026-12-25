@@ -25,6 +25,8 @@ use crate::rfc_conn::{conn_tied, lemma_same_pns_tied, lemma_dgram_tied, lemma_la
 
 verus! {
 
+broadcast use crate::cid::lemma_stay_same;
+
 impl ConnApi for Connection {
     open spec fn capped() -> bool {
         sized()

@@ -279,6 +279,9 @@ impl Connection {
             }
             Connection::lemma_ev_empty(c);
             c.lemma_rx_ok();
+            assert forall|s: u64| !#[trigger] crate::cid::id_ended(c.local_cids, s) by {
+                assert(c.local_cids.active_spec()[0].0 == 0);
+            }
         }
         Some(c)
     }

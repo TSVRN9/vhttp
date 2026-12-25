@@ -1487,6 +1487,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
     ensures
         crate::rfc_conn::conn_tied(n),
 {
+    broadcast use crate::cid::lemma_stay_same;
     use crate::conn::*;
     let d = sat_ping();
     assert forall|k: PacketKind| (#[trigger] n.v_recv(k)).wf() && n.v_recv(k) == o.v_recv(k) by {
@@ -1565,6 +1566,7 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
         crate::rfc_conn::conn_tied(w.za),
         crate::rfc_conn::conn_frames_lawful(w.zo, w.zs, None),
 {
+    broadcast use crate::cid::lemma_stay_same;
     use crate::rfc_conn::*;
     reveal(ids_logged);
     // Every view has the first one's CRYPTO streams, all empty.

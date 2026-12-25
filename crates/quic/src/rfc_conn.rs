@@ -214,11 +214,54 @@ pub open spec fn levels_fresh(q: RxQ) -> bool {
     forall|k: PacketKind| #[trigger] q.crx(k).wf() && q.crx(k).inserted_frames().len() == 0
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# When an endpoint issues a connection ID, it MUST accept packets that
+//# carry this connection ID for the duration of the connection or until
+//# its peer invalidates the connection ID via a RETIRE_CONNECTION_ID
+//# frame (Section 19.16).
+/// Each ID of ours in use no longer was retired by one of the frames `a`.
+#[verifier::opaque]
+pub open spec fn ids_gone(a: Seq<SpecFrame>, l: crate::cid::LocalCids) -> bool {
+    forall|s: u64| #[trigger] crate::cid::id_ended(l, s) ==> a.contains(SpecFrame::RetireConnectionId(s))
+}
+
+proof fn lemma_gone_stay(a: Seq<SpecFrame>, l: crate::cid::LocalCids, l2: crate::cid::LocalCids)
+    requires
+        ids_gone(a, l),
+        crate::cid::ids_stay(l, l2),
+    ensures
+        ids_gone(a, l2),
+{
+    reveal(ids_gone);
+    reveal(crate::cid::ids_stay);
+}
+
+/// One more frame received.
+proof fn lemma_gone_frame(a: Seq<SpecFrame>, l: crate::cid::LocalCids, f: SpecFrame, l2: crate::cid::LocalCids)
+    requires
+        ids_gone(a, l),
+        f matches SpecFrame::RetireConnectionId(x) ==> crate::conn::local_retires(l, x, l2),
+        !(f is RetireConnectionId) ==> l2 == l,
+    ensures
+        ids_gone(a.push(f), l2),
+{
+    reveal(ids_gone);
+    let b = a.push(f);
+    assert(b[a.len() as int] == f);
+    assert forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) implies b.contains(SpecFrame::RetireConnectionId(s)) by {
+        if crate::cid::id_ended(l, s) {
+            let i = choose|i: int| 0 <= i < a.len() && a[i] == SpecFrame::RetireConnectionId(s);
+            assert(b[i] == a[i]);
+        }
+    }
+}
+
 /// Both sides' connection IDs, by the frames received (`a`) and sent (`s`).
 pub open spec fn cids_tied(p: Ends, a: Seq<SpecFrame>, s: Seq<SpecFrame>, q: RxQ) -> bool {
     &&& q.cid_limit == p.us.active_connection_id_limit
     &&& peer_tied(p.cs, q.cid_limit, a, q.peer_cids)
     &&& local_tied(p.us.initial_source_connection_id, s, q.local_cids)
+    &&& ids_gone(a, q.local_cids)
     &&& rets_tied(s, q.peer_cids)
 }
 
@@ -235,6 +278,7 @@ proof fn lemma_cids_kept(p: Ends, a: Seq<SpecFrame>, s: Seq<SpecFrame>, old: Spe
 {
     lemma_peer_kept(p.cs, rxq_of(old).cid_limit, a, old.cids.peer_cids, new.cids.peer_cids);
     lemma_local_kept(p.us.initial_source_connection_id, s, old.cids.local_cids, new.cids.local_cids);
+    lemma_gone_stay(a, old.cids.local_cids, new.cids.local_cids);
     lemma_rets_held(s, old.cids.peer_cids, new.cids.peer_cids);
 }
 
@@ -243,6 +287,7 @@ pub open spec fn conn_cids_fresh(v: SpecConn) -> bool {
     let (l, q) = (v.cids.local_cids, v.cids.peer_cids);
     &&& conn_cids_ok(v)
     &&& l.sent_spec().len() == 0
+    &&& forall|s: u64| !#[trigger] crate::cid::id_ended(l, s)
     &&& ends_of(v).us.initial_source_connection_id == Some(l.issued()[0])
     &&& q.entries().len() <= ends_of(v).us.active_connection_id_limit
     &&& q.zero_len_spec() == (ends_of(v).cs.len() == 0)
@@ -278,6 +323,7 @@ proof fn lemma_cids_fresh(v: SpecConn)
     lemma_peer_new(ends_of(v).cs, rxq_of(v).cid_limit, v.cids.peer_cids);
     lemma_rets_new(log_frames(v.out_log), v.cids.peer_cids);
     lemma_local_new(ends_of(v).us.initial_source_connection_id, v.cids.local_cids);
+    reveal(ids_gone);
 }
 
 /// What was received was judged as the RFCs say (`conn_lawful`), and while the connection is open the next frame will be
@@ -454,6 +500,7 @@ pub proof fn lemma_frame_ran(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q
             lemma_rets_held(s, q.peer_cids, q2.peer_cids);
         }
     }
+    lemma_gone_frame(a, q.local_cids, x.f, q2.local_cids);
     if let SpecFrame::RetireConnectionId(seq) = x.f {
         lemma_retire_ran(p.us.initial_source_connection_id, s, q.local_cids, x.dcid, seq);
         lemma_local_kept(p.us.initial_source_connection_id, s, q.local_cids, q2.local_cids);
@@ -635,6 +682,7 @@ proof fn lemma_packets_ran(p: Ends, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v:
                 lemma_peer_kept(p.cs, q.cid_limit, frames_of(rx_of(l + add)), q.peer_cids, q2.peer_cids);
                 lemma_rets_held(log_frames(log), q.peer_cids, q2.peer_cids);
                 lemma_local_kept(p.us.initial_source_connection_id, log_frames(log), q.local_cids, q2.local_cids);
+                lemma_gone_stay(frames_of(rx_of(l + add)), q.local_cids, q2.local_cids);
                 assert forall|k: PacketKind| q2.opens(k) implies crypto_tied(rx_of(l + add), k, #[trigger] q2.crx(k)) by {
                     assert(crypto_tied(rx_of(l + add), k, q.crx(k)));
                 }
@@ -2138,6 +2186,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         lemma_rets_sent(log_frames(l0), old.cids.peer_cids, sent_frames(d.packets), new.cids.peer_cids);
         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
         lemma_local_sent(p.us.initial_source_connection_id, log_frames(l0), old.cids.local_cids, sent_frames(d.packets), new.cids.local_cids);
+        lemma_gone_stay(frames_of(rx_of(old.rx_log)), old.cids.local_cids, new.cids.local_cids);
         assert(log_frames(l1) == log_frames(l0) + sent_frames(d.packets));
         let a = lemma_polled_split(d.packets, new.polled);
         let (s, g1) = (log_frames(l0), frames_of(rx_of(old.rx_log)));

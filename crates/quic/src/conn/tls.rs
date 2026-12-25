@@ -558,7 +558,7 @@ impl Connection {
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             local_adds(old(self).local_cids, final(self).local_cids),
     {
-        proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); }
+        proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
         if !self.complete {
             return;
         }
@@ -650,7 +650,7 @@ impl Connection {
         let r_rk = {
             self.discard_closed_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); super::bridge::lemma_bridge_phase_spec(); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); o_rk.lemma_cids_inv(); self.lemma_cids_inv(); super::bridge::lemma_bridge_out_log(); Connection::lemma_crypto_step(o_rk, *self); Connection::lemma_ids_fields(o_rk, *self, Seq::empty()); }
+        proof { lemma_rs_kept_view(o_rk, *self); super::bridge::lemma_bridge_phase_spec(); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); o_rk.lemma_cids_inv(); self.lemma_cids_inv(); super::bridge::lemma_bridge_out_log(); Connection::lemma_crypto_step(o_rk, *self); crate::cid::lemma_stay_same(o_rk.local_cids, self.local_cids); Connection::lemma_ids_fields(o_rk, *self, Seq::empty()); }
         r_rk
     }
 
@@ -734,6 +734,7 @@ impl Connection {
             Connection::lemma_rx_ended_kept(o_rk, *self);
             self.lemma_rx_ok();
             o_rk.lemma_rx_ok();
+            crate::cid::lemma_stay_same(o_rk.local_cids, self.local_cids);
         }
         r_rk
     }
@@ -1665,10 +1666,11 @@ impl Connection {
             if final(self).complete && !old(self).complete { ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h) } else { final(self).rs == old(self).rs },
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_op(*old(self), *final(self), rand@),
+            crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             Connection::pns_kept(*final(self), *old(self)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
         self.chal_used = 0;
         if !matches!(self.lc.phase(), Phase::Open) || self.complete {
             proof {
@@ -1763,9 +1765,10 @@ impl Connection {
             Connection::pns_kept(*final(self), *old(self)),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
         if let Err(c) = check_alpn(alpn) {
             proof { Budget::ask(bud, 0); }
@@ -1841,6 +1844,7 @@ impl Connection {
             ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             Connection::pns_kept(*final(self), *old(self)),
     {

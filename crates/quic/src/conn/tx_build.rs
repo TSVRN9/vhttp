@@ -1419,6 +1419,7 @@ impl Connection {
         Connection::lemma_polled(o, m, n, c, now, r);
         assert(conn_ids_sent(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None })) by {
             reveal(Connection::tx_frame);
+            crate::cid::lemma_stay_same(o.local_cids, c.local_cids);
             if c.phase_spec() is Open {
                 lemma_rets_polled(o.peer_cids, m.peer_cids, n.peer_cids, c.peer_cids, match r { Some(d) => Some(d@), None => None });
             }

@@ -699,12 +699,14 @@ impl Connection {
     /// `conn_ids_kept` of the connection.
     pub(super) open(super) spec fn ids_kept(o: Connection, c: Connection) -> bool {
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+        &&& c.local_cids.active_spec() == o.local_cids.active_spec() && c.local_cids.ever_spec() == o.local_cids.ever_spec()
         &&& peer_ids_held(o.peer_cids, c.peer_cids)
     }
 
     /// `conn_ids_left` of the connection.
     pub(super) open(super) spec fn ids_left(o: Connection, c: Connection) -> bool {
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+        &&& c.local_cids.active_spec() == o.local_cids.active_spec() && c.local_cids.ever_spec() == o.local_cids.ever_spec()
         &&& peer_ids_left(o.peer_cids, c.peer_cids)
         &&& rets_kept(o.peer_cids, c.peer_cids)
     }
@@ -751,6 +753,7 @@ impl Connection {
         &&& c.chal_used == o.chal_used
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
+        &&& c.local_cids.active_spec() == o.local_cids.active_spec()
     }
 
     /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled; the spin bit is
@@ -875,6 +878,7 @@ impl Connection {
             c1.wf(),
             issued_from(c0.issued_g@, c1.issued_g@, ks),
             c1.local_cids.sent_spec() == c0.local_cids.sent_spec(),
+            crate::cid::ids_stay(c0.local_cids, c1.local_cids),
             peer_ids_held(c0.peer_cids, c1.peer_cids),
         ensures
             conn_ids_kept(c0.view_spec(), c1.view_spec()),

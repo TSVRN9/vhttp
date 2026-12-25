@@ -115,6 +115,37 @@ pub open spec fn local_has_seq(a: Seq<LocalEntry>, s: u64) -> bool {
     exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == s
 }
 
+/// Our connection ID numbered `s` was issued and is in use no longer.
+pub open spec fn id_ended(l: LocalCids, s: u64) -> bool {
+    s < l.issued().len() && !local_has_seq(l.active_spec(), s)
+}
+
+/// From `l` to `l2` no ID of ours went out of use.
+#[verifier::opaque]
+pub open spec fn ids_stay(l: LocalCids, l2: LocalCids) -> bool {
+    forall|s: u64| #[trigger] id_ended(l2, s) ==> id_ended(l, s)
+}
+
+pub broadcast proof fn lemma_stay_same(l: LocalCids, l2: LocalCids)
+    requires
+        l2.active_spec() == l.active_spec(),
+        l2.ever_spec() == l.ever_spec(),
+    ensures
+        #[trigger] ids_stay(l, l2),
+{
+    reveal(ids_stay);
+}
+
+pub proof fn lemma_stay_trans(l: LocalCids, m: LocalCids, l2: LocalCids)
+    requires
+        ids_stay(l, m),
+        ids_stay(m, l2),
+    ensures
+        ids_stay(l, l2),
+{
+    reveal(ids_stay);
+}
+
 pub open spec fn local_has_cid(a: Seq<LocalEntry>, c: Seq<u8>) -> bool {
     exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]).1@ == c
 }
