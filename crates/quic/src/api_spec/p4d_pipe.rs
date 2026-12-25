@@ -1221,7 +1221,7 @@ pub proof fn lemma_at_kp_err(
 }
 
 /// The number `rfc_open` gives is `kp_pn`'s.
-proof fn lemma_open_pn(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+pub(super) proof fn lemma_open_pn(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     ensures
         rfc_open(pkt, kind, o, k, largest) matches Some((pn, _)) ==> pn == kp_pn(pkt, o, k.hp, largest),
 {

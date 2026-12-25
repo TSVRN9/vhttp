@@ -14,6 +14,7 @@ pub mod qs_gen;
 pub mod qs_held;
 pub mod qs_kp;
 pub mod qs_refused;
+pub mod qs_rest;
 pub mod qs_sealed;
 pub mod qs_step;
 pub mod qs_tls;

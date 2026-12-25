@@ -21,6 +21,8 @@ use quic::api_spec::conn_vocab::*;
 use quic::api_spec::opened::*;
 use quic::api_spec::p4d::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::walk_gen::{lemma_short_gen, short_gen};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::pipe_step::{is_top, largest3, largest_ok};
 use quic::cid::LOCAL_CID_LEN;
 #[cfg(verus_keep_ghost)]
@@ -148,15 +150,6 @@ proof fn lemma_unprotected_rx(d: Seq<u8>, off: nat, k: PacketKind, a: SpecKeyPai
 {
     hide(quic::protect::rfc_open);
     hide(quic::header::rfc_header);
-}
-
-/// The generation of the receive keys `bit` and `pn` select from those at generation `g`.
-pub open spec fn gen_sel(g: nat, sel: KeySel) -> nat {
-    match sel {
-        KeySel::Cur => g,
-        KeySel::Next => g + 1,
-        KeySel::Prev => (g - 1) as nat,
-    }
 }
 
 proof fn lemma_gen_keys_hp(c: Seq<u8>, s: Seq<u8>, g: nat)
@@ -450,6 +443,11 @@ proof fn lemma_key_at(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
     r
 }
 
+/// The number of the keys that `d`'s 1-RTT packet is opened with.
+pub open spec fn dgram_gen(v: SpecQuicServer, d: Seq<u8>) -> nat {
+    short_gen(v.kp->Some_0, d, largest3(v.h3s.conn)[2])
+}
+
 /// A packet the pipeline opened, whose space is live and has not seen its number, may be taken.
 pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, p: SpecPlain)
     requires
@@ -459,7 +457,7 @@ pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         v.h3s.conn.v_live(p.kind),
         !v.h3s.conn.v_recv(p.kind).received_pns().contains(p.pn),
     ensures
-        takes(v.tls.cfg, v.tls.tp, v.log, d, p),
+        takes(v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), p),
         !was_got(v.log, p.kind, p.pn),
 {
     reveal(takes);
@@ -467,6 +465,12 @@ pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
     let off = choose|off: nat| opened_at(d, off, ks, v.kp, largest3(v.h3s.conn), p);
     let r = lemma_key_at(v, ks, d, off, p.kind, p.pn);
     assert(may_take(v.tls.cfg, v.tls.tp, v.log, d, off, r.0, v.log.len(), p, r.1));
+    if p.kind is OneRtt {
+        assert(v.kp is Some) by {
+            reveal(rx_ready);
+        }
+        lemma_short_gen(d, off, ks, v.kp->Some_0, largest3(v.h3s.conn), 0, p);
+    }
     assert(got_ok(v.tls.cfg, v.tls.tp, v.log, d, off, r.0, v.log.len(), p));
 }
 
@@ -479,7 +483,7 @@ pub proof fn lemma_refuses(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: S
         v.h3s.conn.v_live(p.kind),
         !v.h3s.conn.v_recv(p.kind).received_pns().contains(p.pn),
     ensures
-        refuses(v.tls.cfg, v.tls.tp, v.log, d, code, p),
+        refuses(v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), code, p),
         !was_got(v.log, p.kind, p.pn),
 {
     reveal(refuses);
@@ -487,6 +491,12 @@ pub proof fn lemma_refuses(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: S
     let off = choose|off: nat| refused_at(d, off, ks, v.kp, largest3(v.h3s.conn), code, p);
     let r = lemma_key_at(v, ks, d, off, p.kind, p.pn);
     assert(may_take(v.tls.cfg, v.tls.tp, v.log, d, off, r.0, v.log.len(), p, r.1));
+    if p.kind is OneRtt {
+        assert(v.kp is Some) by {
+            reveal(rx_ready);
+        }
+        lemma_short_gen(d, off, ks, v.kp->Some_0, largest3(v.h3s.conn), code, p);
+    }
     assert(bad_ok(v.tls.cfg, v.tls.tp, v.log, d, off, r.0, v.log.len(), code, p));
 }
 

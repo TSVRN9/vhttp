@@ -640,6 +640,73 @@ pub open spec fn conn_marked(old: SpecConn, new: SpecConn, path: PathId, len: us
     } else {
         forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i]
     }
+    &&& conn_firsts(old, new, len, ps, err, took)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
+//# A server MUST discard an Initial packet that is carried in a UDP
+//# datagram with a payload that is smaller than the smallest allowed
+//# maximum datagram size of 1200 bytes.
+/// `p`, if an Initial packet, came in a datagram large enough (`len`) and names the source the client's first packet did
+/// (RFC 9000 §7.2).
+pub open spec fn first_fits(c: SpecConn, len: usize, p: SpecPlain) -> bool {
+    p.kind is Initial ==> len >= MIN_INITIAL_DATAGRAM && p.scid == c.hs.ids@.client_scid
+}
+
+/// So does each Initial packet that `took` marks, and the packet the connection closed for, if not one of those.
+pub open spec fn conn_firsts(old: SpecConn, new: SpecConn, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
+    &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> first_fits(old, len, ps[i])
+    &&& old.v_phase_spec() is Open && new.v_phase_spec() is Closing ==> closed_by_taken(old, new, ps, took) || (err matches Some((_, h)) && first_fits(
+        old,
+        len,
+        h,
+    ))
+}
+
+/// A frame of a packet `took` marks is why the connection closed.
+pub open spec fn closed_by_taken(old: SpecConn, new: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+    new.v_close_spec() matches Some((_, c, _)) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(old.v_out_log(), ps[i], c)
+}
+
+/// The gate asks it.
+pub proof fn lemma_gate_first(c: SpecConn, path: PathId, len: usize, p: SpecPlain)
+    requires
+        c.v_gate_spec(path, len, p),
+    ensures
+        first_fits(c, len, p),
+{
+    lemma_unfold_v_gate_spec(c, path, len, p);
+}
+
+/// The packets a run marks fit the client's first, and the run keeps the client's IDs.
+pub proof fn lemma_marks_first_fit(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
+    requires
+        marks_run(v, path, len, first, ps, took, v2),
+    ensures
+        v2.hs.ids == v.hs.ids,
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> first_fits(v, len, ps[i]),
+    decreases ps.len(),
+{
+    reveal(marks_run);
+    if ps.len() > 0 {
+        let (qs, t, p) = (ps.drop_last(), took.drop_last(), ps.last());
+        let m = choose|m: SpecConn| marks_run(v, path, len, first, qs, t, m) && #[trigger] packet_runs(m, path, len, first, p, v2)
+            && took.last() == packet_taken(m, path, len, first, p);
+        lemma_marks_first_fit(v, path, len, first, qs, t, m);
+        assert(v2.hs.ids == m.hs.ids) by {
+            reveal(packet_runs);
+            reveal(gate_moves);
+        }
+        if packet_taken(m, path, len, first, p) {
+            lemma_gate_first(m, path, len, p);
+        }
+        assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies first_fits(v, len, ps[i]) by {
+            if i < t.len() {
+                assert(t[i]);
+                assert(qs[i] == ps[i]);
+            }
+        }
+    }
 }
 
 pub proof fn lemma_marks_next(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, n: int, took: Seq<bool>, m: SpecConn, v2: SpecConn)
@@ -872,6 +939,7 @@ pub proof fn lemma_judged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
     lemma_marks_next(old, path, len, p.dcid, ps, 0, none, old, new);
     assert(none.push(true) =~= one.take(1));
     assert(marks_from(old, path, len, ps, 1, new, new, None, one));
+    lemma_gate_first(old, path, len, p);
     reveal(conn_marked);
     lemma_frames_judged(old, new, path, len, ps, old, 1, new, None);
 }
@@ -1451,10 +1519,13 @@ impl Connection {
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
             conn_marked(s.view_spec(), c.view_spec(), path, len, ps, err, took),
+            s.ids == o.ids,
+            s.out_log() == o.out_log(),
         ensures
             conn_marked(o.view_spec(), c.view_spec(), path, len, ps, err, took),
     {
         reveal(conn_marked);
+        super::bridge::lemma_bridge_out_log();
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_pns_same();
         super::bridge::lemma_bridge_now_spec();

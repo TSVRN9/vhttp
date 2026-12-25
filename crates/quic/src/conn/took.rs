@@ -383,6 +383,7 @@ impl Connection {
             b.odcid_spec() == o.odcid_spec(),
             b.rxq() == o.rxq(),
             b.pns_same(o),
+            b.ids == o.ids,
             b.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), b.view_spec(), path, len),
             no_room(b.view_spec(), path) == no_room(o.view_spec(), path),
@@ -508,6 +509,9 @@ impl Connection {
             Connection::lemma_mark_went(b, c, path, len, first, p, r->0);
             lemma_marks_next(o.view_spec(), path, len, first, ps, n as int, took, b.view_spec(), c.view_spec());
         } else {
+            assert(c.phase_spec() is Closing ==> t && (c.close_spec() matches Some((_, x, _)) && packet_refused(o.out_log(), p, x))) by {
+                reveal(Connection::packet_in);
+            }
             Connection::lemma_n_stopped(o, b, c, path, len, ps, took, t);
         }
     }
@@ -535,6 +539,7 @@ impl Connection {
             o.phase_spec() is Open,
             b.phase_spec() is Open,
             c.took_by(o, path, ps, None, took.push(t)),
+            c.phase_spec() is Closing ==> t && (c.close_spec() matches Some((_, x, _)) && packet_refused(o.out_log(), ps[took.len() as int], x)),
             t == Connection::marks_one(b, c, path, len, ps[0].dcid, ps[took.len() as int]),
             Connection::one_judged(b, c, path, len, ps[0].dcid, ps[took.len() as int], None),
             c.wf(),
@@ -570,6 +575,21 @@ impl Connection {
         }
         assert(marks_from(v0, path, len, ps, n, v, z, None, w));
         assert(conn_counted(v0, path, len, v0));
+        assert(conn_firsts(v0, z, len, ps, None, w)) by {
+            lemma_marks_first_fit(v0, path, len, f, ps.take(n), took, v);
+            super::bridge::lemma_bridge_close_spec();
+            super::bridge::lemma_bridge_out_log();
+            if packet_taken(v, path, len, f, ps[n]) {
+                lemma_gate_first(v, path, len, ps[n]);
+            }
+            assert(w[n] == t);
+            assert forall|i: int| 0 <= i < w.len() && #[trigger] w[i] implies first_fits(v0, len, ps[i]) by {
+                if i < n {
+                    assert(took[i]);
+                    assert(ps.take(n)[i] == ps[i]);
+                }
+            }
+        }
         assert(conn_marked(v0, z, path, len, ps, None, w)) by { reveal(conn_marked); }
         assert(c.took_by(o, path, ps, None, w));
         reveal(Connection::took_all);
@@ -635,6 +655,13 @@ impl Connection {
         super::bridge::lemma_bridge_now_spec();
         let (v0, v, z) = (o.view_spec(), b.view_spec(), c.view_spec());
         lemma_marks_run(v0, path, len, first, ps.take(ps.len() as int), took, v);
+        assert(conn_firsts(v0, z, len, ps, e, took)) by {
+            lemma_marks_first_fit(v0, path, len, first, ps.take(ps.len() as int), took, v);
+            assert(ps.take(ps.len() as int) =~= ps);
+            if z.v_phase_spec() is Closing {
+                lemma_gate_first(v, path, len, e->Some_0.1);
+            }
+        }
         assert(conn_marked(v0, z, path, len, ps, e, took)) by {
             reveal(conn_marked);
             if ps.len() > 0 {

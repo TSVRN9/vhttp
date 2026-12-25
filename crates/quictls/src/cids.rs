@@ -159,6 +159,7 @@ proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
         b.cids == a.cids,
         b.hs.hs_dl == a.hs.hs_dl,
         b.hs.local_tp == a.hs.local_tp,
+        b.hs.ids == a.hs.ids,
         peer_tp_stands(a, b),
         b.v_out_log() == a.v_out_log(),
         b.v_crypto_kept(a),
