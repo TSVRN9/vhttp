@@ -537,6 +537,7 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
         old(bud).n() >= lines_size(r@.headers) + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         res matches Some(x) ==> x as int == fields_size(resp_fields(r@)) && x + 2 <= VARINT_MAX,
         res is None ==> fields_size(resp_fields(r@)) + 2 > VARINT_MAX,
         old(bud).n() - final(bud).n() <= lines_size(r@.headers) + 1,
@@ -555,6 +556,7 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
     while i < r.headers.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= r.headers.len(),
             fv == r@.headers,
             fv.len() == r.headers@.len(),

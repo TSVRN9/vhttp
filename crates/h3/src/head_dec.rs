@@ -164,6 +164,7 @@ impl HeadDec for HdrDec {
     fn head_b(self, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(SecRequest, Option<u64>), ReqError>)
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r matches Err(e) ==> allowed_hdr_err(Phase::AwaitHeaders, self.q(), e),
     {
         let ghost q = self.q@;
@@ -193,6 +194,7 @@ impl HeadDec for HdrDec {
     fn trailers_b(self, cl: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<SecTrailers, ReqError>)
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r matches Err(e) ==> allowed_hdr_err(Phase::Body { cl_left: cl }, self.q(), e),
     {
         let ghost q = self.q@;

@@ -233,6 +233,7 @@ pub fn tok_step_b(
         old(bud).n() >= c_fhdr(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         *final(tlen) <= 16,
         match r {
             Ok(()) => {

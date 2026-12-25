@@ -870,6 +870,7 @@ impl H3Conn {
             uni_tok::ev_fs(evs@),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self).peer_max == events_fs(uni_tok::views(evs@), old(self).peer_max),
             *final(self) == (H3Conn { peer_max: final(self).peer_max, ..*old(self) }),
             old(bud).n() - final(bud).n() <= 1 + evs@.len(),
@@ -884,6 +885,7 @@ impl H3Conn {
         while k < evs.len()
             invariant
                 owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                bud.asked() <= old(bud).asked(),
                 evs.wf(),
                 k <= evs@.len(),
                 ev == uni_tok::views(evs@),

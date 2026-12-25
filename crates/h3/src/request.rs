@@ -1784,6 +1784,7 @@ fn flush_b(events: &mut CapVec<ReqEvent>, body: &mut Option<CapVec<u8>>, Tracked
         old(bud).n() >= 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         *final(body) is None,
         final(events).wf(),
         final(events).cap() == old(events).cap(),
@@ -1822,6 +1823,7 @@ fn step_skip_b(
         old(bud).n() >= c_st() * (r@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         stepped(r@, *old(mode), ph, acc, *final(mode), ph, acc, res),
         res matches Err(e) ==> allowed_rest_err(smode(*old(mode)), Seq::empty(), ph, acc, r@, e),
         res is Ok && res->Ok_0 is Some,
@@ -2424,6 +2426,7 @@ impl RequestStream {
             old(bud).n() >= 1,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             *final(body) is None,
             final(events).wf(),
             final(events).cap() == old(events).cap(),

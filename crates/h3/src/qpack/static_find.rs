@@ -107,6 +107,7 @@ fn bytes_eq_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: boo
         old(bud).n() >= b@.len() + 1,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == (a@ == b@),
         old(bud).n() - final(bud).n() <= b@.len() + 1,
 {
@@ -119,6 +120,7 @@ fn bytes_eq_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: boo
     while k < a.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             k <= a.len(),
             a.len() == b.len(),
             forall|m: int| 0 <= m < k ==> a@[m] == b@[m],
@@ -143,6 +145,7 @@ pub fn find_static_b(name: &[u8], value: &[u8], Tracked(bud): Tracked<&mut Budge
         old(bud).n() >= STATIC_TABLE_LEN * (name@.len() + value@.len() + 3),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         match r {
             StaticMatch::Exact(i) => {
                 &&& i < STATIC_TABLE_LEN
@@ -166,6 +169,7 @@ pub fn find_static_b(name: &[u8], value: &[u8], Tracked(bud): Tracked<&mut Budge
     while i < STATIC_TABLE_LEN
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             i <= STATIC_TABLE_LEN,
             u == name@.len() + value@.len() + 3,
             b0 == old(bud).n(),

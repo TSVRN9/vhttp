@@ -879,6 +879,7 @@ pub(super) fn drop_req_b(e: ReqEntry, Tracked(bud): Tracked<&mut Budget>)
         old(bud).n() >= c_req_drop(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() <= c_req_drop(),
 {
     let ReqEntry { stream, trailers, .. } = e;
@@ -898,6 +899,7 @@ pub(super) fn drop_tr_b(t: Option<SecTrailers>, Tracked(bud): Tracked<&mut Budge
         old(bud).n() >= c_tr_drop(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         old(bud).n() - final(bud).n() <= c_tr_drop(),
 {
     match t {
@@ -1189,6 +1191,7 @@ fn dlv_tail_b(
         dlv_inv(old(e).id, ev, body_ev(body) + tr_ev(trailers) + end_ev(end), tr_view(old(e).trailers), tr0, err, cx, o0, old(out)@),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         *final(e) == (ReqEntry { trailers: final(e).trailers, ..*old(e) }),
         extends(o0, final(out)@),
         req_only(added(o0, final(out)@)),

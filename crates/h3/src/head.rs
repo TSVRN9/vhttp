@@ -369,6 +369,7 @@ impl ReqIndex {
             old(bud).n() >= c_index_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == c_index_drop(),
     {
         tick(Tracked(bud), (2 * (1 + 2 * MAX_CHUNKS)) as u64);
@@ -481,6 +482,7 @@ impl SecRequest {
             old(bud).n() >= c_section_drop() + c_index_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             match r {
                 Some(h) => h.wf() && h.lines() == sec@ && rfc_validate_request(sec@) == Ok::<
                     SpecRequestHead,
@@ -681,6 +683,7 @@ impl SecRequest {
             old(bud).n() >= c_section_drop() + c_index_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == c_section_drop() + c_index_drop(),
     {
         self.sec.discard(Tracked(bud));
@@ -830,6 +833,7 @@ impl SecTrailers {
             old(bud).n() >= c_section_drop() + c_index_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() == c_section_drop() + c_index_drop(),
     {
         self.sec.discard(Tracked(bud));

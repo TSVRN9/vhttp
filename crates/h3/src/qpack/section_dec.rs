@@ -488,6 +488,7 @@ fn arena_eq(a: &Arena, off: usize, len: usize, lit: &[u8], ci: bool, Tracked(bud
         old(bud).n() >= 18,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == if ci {
             eq_ci(a@.subrange(off as int, off + len), lit@)
         } else {
@@ -508,6 +509,7 @@ fn arena_eq(a: &Arena, off: usize, len: usize, lit: &[u8], ci: bool, Tracked(bud
     while i < len
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked(),
             old(bud).n() - b0 == 1,
             a@.len() <= ARENA_MAX,
             a.wf(),
@@ -551,6 +553,7 @@ fn class_of(a: &Arena, off: usize, len: usize, Tracked(bud): Tracked<&mut Budget
         old(bud).n() >= 64,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r == name_class(a@.subrange(off as int, off + len)),
         old(bud).n() - final(bud).n() <= 64,
 {
@@ -1167,6 +1170,7 @@ fn value_lits(a: &Arena, off: usize, len: usize, Tracked(bud): Tracked<&mut Budg
         old(bud).n() >= 19,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r.0 == (a@.subrange(off as int, off + len) == lit_trailers()),
         r.1 == (a@.subrange(off as int, off + len) == lit_connect()),
         r.2 == eq_ci(a@.subrange(off as int, off + len), lit_http()),
@@ -1580,6 +1584,7 @@ impl SectionDec {
             old(bud).n() >= 4,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self)@ == sec_name_known(old(self)@, spec_static_entry(i as nat)->Some_0.0),
             final(self).wf(),
             final(self).sec == old(self).sec,
@@ -1623,6 +1628,7 @@ impl SectionDec {
             old(bud).n() >= 68,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self)@ == sec_name_known(old(self)@, old(self).g_out@),
             final(self).wf(),
             final(self).sec == old(self).sec,
@@ -1760,6 +1766,7 @@ fn huf_raw_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Ghost(raw): Ghos
         old(bud).n() >= c_huf_byte(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         r.0 <= 2,
         huf_of(*final(d), out + huf_emitted(r)) == huf_run(huf_init(), raw.push(b)),
         huf_wf(huf_of(*final(d), out + huf_emitted(r))),
@@ -2516,6 +2523,7 @@ impl SectionDec {
             old(b).n() >= c_section_drop(),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             match sec_result(self@) {
                 Ok(f) => r matches Ok(s) && s.wf() && s@ == f && forall|i: int|
                     0 <= i < f.len() ==> #[trigger] s.sum_at(i) == self.sum_at(i),
@@ -2564,6 +2572,7 @@ impl SectionDec {
             old(b).n() >= c_section_drop(),
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() == c_section_drop(),
     {
         self.sec.discard(Tracked(b));

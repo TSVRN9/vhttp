@@ -153,6 +153,7 @@ impl H3Conn {
             old(b).n() >= (ht_of(*self, stream_id) + 1) + 1 + 10 * lines_size(fields_view(resp.headers@)) + 2,
         ensures
             owed(*final(b), ask_z()) <= owed(*old(b), ask_z()),
+            final(b).asked() <= old(b).asked(),
             r == (!self.closed && self.req_answerable(stream_id) && valid_response_f(
                 resp@,
                 self.req_state(stream_id)->0.is_head,

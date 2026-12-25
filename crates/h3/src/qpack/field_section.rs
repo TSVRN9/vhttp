@@ -2675,6 +2675,7 @@ fn section_start_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u
         old(bud).n() >= 23,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() <= old(bud).asked(),
         match r {
             Some(c) => c <= b@.len() && rfc_section_start(b@) == Some(c as nat),
             None => rfc_section_start(b@) is None,

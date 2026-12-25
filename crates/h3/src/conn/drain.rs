@@ -192,6 +192,7 @@ impl H3Conn {
             old(bud).n() >= 1,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             r == (self.rstate@.dom().len() == 0 && self.uset@.len() == 0),
             old(bud).n() - final(bud).n() <= 1,
     {
@@ -217,6 +218,7 @@ impl H3Conn {
             old(bud).n() >= 1,
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= 1,
     {
         proof {

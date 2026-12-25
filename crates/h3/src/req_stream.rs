@@ -95,6 +95,7 @@ pub trait HeadDec: Sized {
             old(bud).n() >= c_head_done(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             match r {
                 Ok((h, cl)) => h.wf() && rfc_headers(Phase::AwaitHeaders, self.q()) == Ok::<
                     (SpecReqEvent, Phase),
@@ -112,6 +113,7 @@ pub trait HeadDec: Sized {
             old(bud).n() >= c_tr_done(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             match r {
                 Ok(s) => s.wf() && rfc_headers(Phase::Body { cl_left: cl }, self.q()) == Ok::<
                     (SpecReqEvent, Phase),
@@ -128,6 +130,7 @@ pub trait HeadDec: Sized {
             old(bud).n() >= c_hd_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_hd_drop(),
     ;
 }
@@ -310,6 +313,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= c_hd_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_hd_drop(),
     {
         match self.hd {
@@ -531,6 +535,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= c_done(old(self).ph),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             match r {
                 Ok(j1) => {
                     &&& j1 == j
@@ -852,6 +857,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             stepped(
                 *old(self),
                 *old(out),
@@ -935,6 +941,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             stepped(
                 *old(self),
                 *old(out),
@@ -1172,6 +1179,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= c_hd_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).done(),
             final(self).all() == all0 + data,
@@ -1224,6 +1232,7 @@ impl<H: HeadDec> ReqStream<H> {
             old(bud).n() >= c_hd_drop(),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).all() == all0 + data,
             final(self).done() == (r is Err || fin),
