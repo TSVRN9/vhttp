@@ -369,7 +369,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1,
         ensures
-            final(bud).asked() <= old(bud).asked() + 2 * ((old(self).updates_spec().len() + 2 * PEER_CID_CAP) * slot_bytes::<CidUpdate>()) + PEER_CID_CAP * slot_bytes::<[u8; 16]>(),
+            final(bud).asked() <= old(bud).asked() + 3 * ((old(self).updates_spec().len() + 2 * PEER_CID_CAP) * slot_bytes::<CidUpdate>()) + PEER_CID_CAP * slot_bytes::<[u8; 16]>(),
             final(self).wf(),
             final(self).settled(),
             r.wf(),
@@ -391,14 +391,15 @@ impl Connection {
             assert(Connection::rs_kept(o, *self));
             lemma_rs_kept_view(o, *self);
         }
-        let mut r: CapVec<CidUpdate> = CapVec::new(v.len());
-        let ghost v1 = v;
         proof {
             assert(v@.len() * slot_bytes::<CidUpdate>() <= cap * slot_bytes::<CidUpdate>()) by (nonlinear_arith)
                 requires
                     v@.len() <= cap,
             ;
+            Budget::ask(bud, v@.len() * slot_bytes::<CidUpdate>());
         }
+        let mut r: CapVec<CidUpdate> = CapVec::new(v.len());
+        let ghost v1 = v;
         vec_into_cap(&mut v, &mut r, Tracked(bud));
         proof {
             assert(r@ =~= v1@);
