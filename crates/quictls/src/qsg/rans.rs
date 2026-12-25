@@ -155,6 +155,9 @@ proof fn lemma_ran_fed(a: SpecQuicServer, b: SpecQuicServer, t: u64)
         ran(a, b, t),
         within(a, b, t),
 {
+    if b.h3s.conn.v_phase_spec() is Open {
+        quic::api_spec::ld_frames::lemma_shed_idle(a.h3s.conn.ld, b.h3s.conn.ld);
+    }
     lemma_ran_quiet(a, b, t);
 }
 
