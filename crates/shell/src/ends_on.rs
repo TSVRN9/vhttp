@@ -191,7 +191,7 @@ proof fn lemma_end_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq
 }
 
 /// A packet the acts refused is one the log refused.
-proof fn lemma_refused_log(h: Seq<Ev>, a: Seq<Act>, y: Seq<TlsCall>, i: int)
+pub proof fn lemma_refused_log(h: Seq<Ev>, a: Seq<Act>, y: Seq<TlsCall>, i: int)
     requires
         norm(raw(h, a)) == norm(y),
         0 <= i < a.len(),

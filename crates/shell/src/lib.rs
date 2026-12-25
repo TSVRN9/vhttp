@@ -187,6 +187,9 @@ pub mod echo_told;
 pub mod birthplace;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod heard_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod opened_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

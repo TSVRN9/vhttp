@@ -109,4 +109,60 @@ pub proof fn lemma_unexplained_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, y: St
     }
 }
 
+/// The packet at `off` of the datagram `h[at]` opens under keys of life `l` that a server has to try, the life takes datagrams from there and goes on; no act
+/// has the packet, and the acts show no reason. So wherever the acts of the datagram stand (`brought`).
+pub open spec fn lost_silently(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain) -> bool {
+    let (a, d, from) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
+    &&& !crate::over::over_since(l, m)
+    &&& crate::master::progress::takes_from(h, a, from)
+    &&& opens_under(h, cfg, l, a, d, off, g, p, false)
+    &&& crate::heard_out::must_try(h, cfg, l, a, at, off, g, p.kind)
+    &&& !act_since(l, a.len(), e as nat, at, p)
+    &&& no_plea(h, cfg, l, a, e as nat, d, from, off, p)
+}
+
+/// A server that loses a packet of a datagram in the history without a word is refused by the history and its lives, whatever its state.
+pub proof fn lemma_silent_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < y.ls.len(),
+        !crate::master::unlucky_turn(h, y.ls, at),
+        crate::master::until_tick(y.ls[j], crate::master::tick_of(h, at)) is Some,
+        crate::master::dcid_of(ev_data(h[at])) matches Some(x) && crate::master::opened::names(h, cfg, y.ls[j], at, x),
+        forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, y.ls[j], at, m, e) ==> lost_silently(h, cfg, y.ls[j], at, m, e, off, g, p),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    if accounted_by(h, cfg, y) {
+        assert(crate::heard_out::all_heard_out(h, cfg, y.ls)) by {
+            reveal(accounted_by);
+        }
+        lemma_loss_unheard(h, cfg, y.ls, at, j, off, g, p);
+    }
+}
+
+proof fn lemma_loss_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < ls.len(),
+        !crate::master::unlucky_turn(h, ls, at),
+        crate::master::until_tick(ls[j], crate::master::tick_of(h, at)) is Some,
+        crate::master::dcid_of(ev_data(h[at])) matches Some(x) && crate::master::opened::names(h, cfg, ls[j], at, x),
+        forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, ls[j], at, m, e) ==> lost_silently(h, cfg, ls[j], at, m, e, off, g, p),
+        crate::heard_out::all_heard_out(h, cfg, ls),
+    ensures
+        false,
+{
+    let l = ls[j];
+    assert(crate::heard_out::heard_out(h, cfg, l, at)) by {
+        reveal(crate::heard_out::all_heard_out);
+    }
+    reveal(crate::heard_out::heard_out);
+    let (m, e) = choose|m: int, e: int| #[trigger]
+        crate::heard_out::brought(h, l, at, m, e) && (crate::over::over_since(l, m) || !crate::master::progress::takes_from(h, l.acts.take(m), ev_peer(h[at]))
+            || crate::heard_out::each_answered(h, cfg, l, at, m, e));
+    assert(lost_silently(h, cfg, l, at, m, e, off, g, p));
+    assert(crate::excused_run::packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false));
+}
+
 } // verus!
