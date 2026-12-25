@@ -321,6 +321,22 @@ fn olds(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
     }
 }
 
+/// What is known of a term that is the value of a variable is said of the variable too: a join asks for it by that name.
+fn renamed(b: &mut Arena, facts: &mut Vec<Fact>) {
+    let name = |b: &Arena, t: usize| match b.ns[t] { Node::Var(_) => true, Node::Low(_, x) => matches!(b.ns[x], Node::Var(_)), _ => false };
+    let same: Vec<(usize, usize)> = facts.iter().filter(|f| f.v == 1).filter_map(|f| match b.ns[f.t] { Node::Bin(Op::Eq, x, y) => Some((x, y)), _ => None })
+        .flat_map(|(x, y)| [(x, y), (y, x)]).filter(|e| !name(b, e.0) && !matches!(b.ns[e.0], Node::Const(_)) && name(b, e.1)).collect();
+    for i in 0..facts.len() {
+        let f = facts[i];
+        let (op, x, y) = match b.ns[f.t] { Node::Bin(op, x, y) if matches!(op, Op::Lt | Op::Eq) => (op, x, y), _ => continue };
+        for &(u, w) in &same {
+            if (x == u) == (y == u) || x == w || y == w { continue; }
+            let t = x86::tv_term::bin(b, op, if x == u { w } else { x }, if y == u { w } else { y }, 8);
+            if !matches!(b.ns[t], Node::Const(_)) && !facts.iter().any(|g| (g.t, g.v) == (t, f.v)) { facts.push(Fact { t, v: f.v }); }
+        }
+    }
+}
+
 /// How large a value that was read may be, which its variable no longer tells.
 fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     let vs: Vec<(usize, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT)).map(|(x, y)| (*x, *y)).collect();
@@ -804,6 +820,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
         for x in [x, y] { if !matches!(t.b.ns[x], Node::Const(_)) && !facts.iter().any(|g| (g.t, g.v) == (x, f.v)) { facts.push(Fact { t: x, v: f.v }); } }
     }
     small(h, &mut t, &mut facts);
+    renamed(&mut t.b, &mut facts);
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
     let mut cans = cans(h, &mut t);
@@ -894,6 +911,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     if d.is_none() || old { stays(h, &mut t, &mut cans); }
     // last: what has a name by now only because memory has it counts too
     small(h, &mut t, &mut facts);
+    renamed(&mut t.b, &mut facts);
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
     let s = SSt { frs, obs, log: vec![], mark };
     let mut stk0 = stk;

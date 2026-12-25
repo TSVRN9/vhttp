@@ -159,7 +159,7 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 
 ## Where the work stands (2026-12-25)
 
-230 of the 852 functions are walked, 125 with all that they call (`ALL=1 SECS=600` on `tests/walk.rs`; one run, all functions at once). The rest by what stops them, counted in stops, of which a function may have several:
+240 of the 852 functions are walked, 164 with all that they call (`ALL=1 SECS=600` on `tests/walk.rs`; one run, all functions at once). The rest by what stops them, counted in stops, of which a function may have several:
 
 | Class | Stops | What it takes |
 |---|---|---|
