@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index a375c0c81..d117aa06c 100644
+index 00b3d822d..0ee793ae8 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2649,7 +2649,7 @@ impl Connection {
+@@ -2642,7 +2642,7 @@ impl Connection {
              let ghost b3 = *self;
              let ghost a3 = bud.asked();
              proof { bud.ask(0); }  // no reason phrase, so no byte
