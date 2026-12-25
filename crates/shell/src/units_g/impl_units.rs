@@ -434,7 +434,7 @@ proof fn lemma_timer_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQ
 }
 
 /// `lemma_timer_pre` for the backlog's step.
-proof fn lemma_pump_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+proof fn lemma_pump_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, mem: nat, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>, prog: (nat, nat, nat))
     requires
         units_inv(v0),
         routes_ok::<S>(v0.slots, v0.route),
@@ -445,7 +445,7 @@ proof fn lemma_pump_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQu
         slot_on_paths(v0.slots[c]),
     ensures
         slot_from(v0.cfg.reset_key, SpecSlot { q, ..v0.slots[c] }),
-        qs_paths_same(v0.slots[c].q, q),
+        slot_on_paths(SpecSlot { q, mem, ..v0.slots[c] }),
         tail_pre::<S>(v0.route, c, q, rand_ranges(rand_of(rnd))),
 {
     let q0 = v0.slots[c].q;
