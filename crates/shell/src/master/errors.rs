@@ -323,7 +323,7 @@ pub open spec fn whole_in(g: Seq<Fr>, id: u64) -> bool {
 //# implementation is free to manage this situation as it chooses.
 /// A RESET_STREAM closed the client's stream `id` before all its bytes were here. One that comes later may be ignored: the bytes are read to
 /// the stream's end (`Duty::Read`, `Duty::Fin`), and that end closes a critical stream (`uni_ends`).
-pub open spec fn cut_short(g: Seq<Fr>, id: u64) -> bool {
+pub open spec fn reset_early(g: Seq<Fr>, id: u64) -> bool {
     exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id) && !whole_in(
         g.take(i), id)
 }
@@ -331,7 +331,7 @@ pub open spec fn cut_short(g: Seq<Fr>, id: u64) -> bool {
 /// The client closed a critical stream with a frame, and the connection must end: it cut its own short, or refuses ours, of which something
 /// was sent. (`critical_closed` has also the reset that may be ignored: a code to end it with, and no more.)
 pub open spec fn critical_ends(h: Seq<Ev>, a: Seq<Act>) -> bool {
-    ||| exists|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)))
+    ||| exists|id: u64| id % 4 == 2 && #[trigger] reset_early(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)))
     ||| stopped_by(frames_in(h, a), 3) && !never_opened(frames_out(h, a), 3)
 }
 

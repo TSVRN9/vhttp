@@ -29,7 +29,7 @@ pub proof fn lemma_ends_closed(h: Seq<Ev>, a: Seq<Act>)
 {
     let g = frames_in(h, a);
     if !(stopped_by(g, 3) && !never_opened(frames_out(h, a), 3)) {
-        let id = choose|id: u64| id % 4 == 2 && #[trigger] cut_short(g, id) && critical(kind_of_bytes(read_bytes(h, a, id)));
+        let id = choose|id: u64| id % 4 == 2 && #[trigger] reset_early(g, id) && critical(kind_of_bytes(read_bytes(h, a, id)));
         assert(reset_by(g, id));
     }
 }
@@ -39,7 +39,7 @@ pub proof fn lemma_ends_closed(h: Seq<Ev>, a: Seq<Act>)
 pub proof fn lemma_reset_after_all_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         id % 4 == 2 && reset_by(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id))),
-        forall|y: u64| !#[trigger] cut_short(frames_in(h, a), y),
+        forall|y: u64| !#[trigger] reset_early(frames_in(h, a), y),
         !stopped_by(frames_in(h, a), 3),
         // nothing else ends it
         forall|y: u64, d: u64| !#[trigger] rfc_h3_close(h3_seen(h, l, a), y, h3_read(a, y).1, d),
@@ -65,7 +65,7 @@ proof fn lemma_reset_breaks(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
 /// The breach: the reset cut a critical stream short. The connection must close.
 pub proof fn lemma_cut_short_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
-        id % 4 == 2 && cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id))),
+        id % 4 == 2 && reset_early(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id))),
     ensures
         must_close(h, cfg, l, a),
         broken(h, cfg, l, a, true, H3_CLOSED_CRITICAL_STREAM),
@@ -81,7 +81,7 @@ pub proof fn lemma_cut_short_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
 pub proof fn lemma_whole_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
-        id % 4 == 2 && critical(kind_of_bytes(bytes_in(frames_in(h, a), id))) && !cut_short(frames_in(h, a), id),
+        id % 4 == 2 && critical(kind_of_bytes(bytes_in(frames_in(h, a), id))) && !reset_early(frames_in(h, a), id),
         !stopped_by(frames_out(h, a), id),
         h3_read(a, id).0 < bytes_in(frames_in(h, a), id).len() || ended_at(frames_in(h, a), id, h3_read(a, id).0) && !h3_read(a, id).1,
     ensures
@@ -125,15 +125,15 @@ proof fn lemma_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until:
     reveal(owing);
 }
 
-/// Both are there: two frames of the client's, the stream's bytes `b` and then the reset. If the first has the FIN the stream is whole.
-pub proof fn lemma_both_ways(g: Seq<Fr>, id: u64, b: Seq<u8>, whole: bool)
+/// MM-148: a reset does not always cut a stream short. Two frames of the client's, the stream's bytes `b` and then the reset. If the first has the FIN the stream is whole.
+pub proof fn lemma_any_reset_cuts_rejects(g: Seq<Fr>, id: u64, b: Seq<u8>, whole: bool)
     requires
         g.len() == 2,
         g[0].f == (SpecFrame::Stream { stream_id: id, offset: 0, data: b, fin: whole }),
         g[1].f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id,
     ensures
         reset_by(g, id),
-        cut_short(g, id) == !whole,
+        reset_early(g, id) == !whole,
 {
     let q = g.take(1);
     assert(q[0] == g[0]);

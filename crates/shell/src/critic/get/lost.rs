@@ -240,10 +240,10 @@ proof fn lemma_quiet_critical(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 {
     lemma_quiet_wire(h, cfg, l, a, b);
     lemma_quiet_counts(h, a, b);
-    if exists|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id))) {
-        let id = choose|id: u64| id % 4 == 2 && #[trigger] cut_short(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)));
+    if exists|id: u64| id % 4 == 2 && #[trigger] reset_early(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id))) {
+        let id = choose|id: u64| id % 4 == 2 && #[trigger] reset_early(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)));
         assert(h3_read(a, id) == h3_read(b, id));
-        assert(cut_short(frames_in(h, b), id));
+        assert(reset_early(frames_in(h, b), id));
     }
 }
 

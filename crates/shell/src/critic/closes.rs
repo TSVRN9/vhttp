@@ -475,7 +475,7 @@ pub proof fn lemma_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k
     }
 }
 
-/// Row mm-end-request (closed): the bytes the client sent on a request stream break a rule of HTTP/3's while the
+/// The bytes the client sent on a request stream break a rule of HTTP/3's while the
 /// server needs them (RFC 9114 §4.1), and the life then sends anything but a close.
 pub proof fn lemma_request_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, id: u64, c: u64, m: int, x: int)
     requires

@@ -948,7 +948,7 @@ pub enum Duty {
 
 /// The client reset stream `id`, and its bytes may go unread (RFC 9000 §3.2).
 pub open spec fn dropped(g: Seq<Fr>, id: u64) -> bool {
-    reset_by(g, id) && (id % 4 == 2 && critical(kind_of_bytes(bytes_in(g, id))) ==> cut_short(g, id))
+    reset_by(g, id) && (id % 4 == 2 && critical(kind_of_bytes(bytes_in(g, id))) ==> reset_early(g, id))
 }
 
 /// `d` is still to be done after `a`, if the connection does nothing more until time `until` (`None`: with no limit). `h` is the

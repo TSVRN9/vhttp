@@ -2997,7 +2997,7 @@ impl PeerCids {
         if self.current == e.0 {
             self.current = keep;
         }
-        proof { lemma_evicted(*old(self), *self, i as int, j as int); }
+        proof { lemma_evict_wf(*old(self), *self, i as int, j as int); }
     }
 
     /// One entry at most has a CID.
@@ -4337,8 +4337,12 @@ proof fn lemma_evict_wf(o: PeerCids, n: PeerCids, i: int, j: int)
         n.retire_unacked == o.retire_unacked,
         n.received == o.received,
         n.acked == o.acked,
+        n.zero_len == o.zero_len,
     ensures
         n.wf(),
+        cid_evicted(o, n, o.active@[i].1@),
+        entries_survive(o.entries(), n.entries()),
+        cids_step(o.entries(), o.received_cids(), n.entries(), n.received_cids()),
 {
     hide(peer_has_seq);
     hide(peer_used);
@@ -4375,42 +4379,7 @@ proof fn lemma_evict_wf(o: PeerCids, n: PeerCids, i: int, j: int)
         || n.retire_unacked@.contains(s) || n.acked@.contains(s) || n.ev.gone_spec(s) by {
         assert(o.received@.dom().contains(s));
     }
-}
-
-/// `evict_entry`'s contract, from the entry gone and the retirement queued.
-#[verifier::spinoff_prover]
-proof fn lemma_evicted(o: PeerCids, n: PeerCids, i: int, j: int)
-    requires
-        o.wf(),
-        0 <= i < o.active@.len() - 1,
-        0 <= j < o.active@.len(),
-        j != i,
-        o.active@[j].3,
-        n.rings_ok(),
-        n.ev.wf(),
-        ev_known(n.ev, n.received@),
-        n.ev.pending_spec() == o.ev.pending_spec().push(o.active@[i].0),
-        n.ev.unacked_spec() == o.ev.unacked_spec(),
-        n.active@ == o.active@.remove(i),
-        forall|s: u64| #[trigger] n.ev.gone_spec(s) == (o.ev.gone_spec(s) || s == o.active@[i].0),
-        n.current == if o.current == o.active@[i].0 { o.active@[j].0 } else { o.current },
-        n.largest_rpt == o.largest_rpt,
-        n.retire_again == o.retire_again,
-            n.retire_next == o.retire_next,
-        n.retire_unacked == o.retire_unacked,
-        n.received == o.received,
-        n.acked == o.acked,
-        n.zero_len == o.zero_len,
-    ensures
-        n.wf(),
-        cid_evicted(o, n, o.active@[i].1@),
-        entries_survive(o.entries(), n.entries()),
-        cids_step(o.entries(), o.received_cids(), n.entries(), n.received_cids()),
-{
-    let e0 = o.active@;
     assert(evictable_at(e0, i, e0[i].1@));
-    lemma_removed_entries(e0, i, n.active@);
-    lemma_evict_wf(o, n, i, j);
     assert forall|s: u64| #[trigger] n.evicted(s) == (o.evicted(s) || s == e0[i].0) by {
         assert(n.ev.gone_spec(s) == (o.ev.gone_spec(s) || s == e0[i].0));
     }

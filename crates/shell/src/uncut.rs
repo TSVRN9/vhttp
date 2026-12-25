@@ -110,7 +110,7 @@ proof fn lemma_whole_bare(g: Seq<Fr>, x: u64)
 #[verifier::spinoff_prover]
 proof fn lemma_cut_bare(g: Seq<Fr>, x: u64)
     requires
-        cut_short(g, x),
+        reset_early(g, x),
     ensures
         cut_off(rfc_recv(x, 0, Seq::empty()), bare(g), x),
 {
@@ -143,7 +143,7 @@ pub proof fn lemma_uncut_judged(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, r: s
         assert(fs[i] == g[i].f);
         assert(stop_asked(fs, 3));
     }
-    assert forall|x: u64| x % 4 == 2 && #[trigger] cut_short(g, x) implies !critical(kind_of_bytes(read_bytes(h, a, x))) by {
+    assert forall|x: u64| x % 4 == 2 && #[trigger] reset_early(g, x) implies !critical(kind_of_bytes(read_bytes(h, a, x))) by {
         lemma_cut_bare(g, x);
         assert(read_of(fs, r)(x) == read_bytes(h, a, x));
     }
