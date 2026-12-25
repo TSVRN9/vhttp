@@ -156,7 +156,6 @@ proof fn lemma_calm(o: SpecConn, n: SpecConn)
 proof fn lemma_pumped_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         pumped(old.h3s),
-        conn_inv(old.h3s.conn),
         transmit_step(old, now, new, p, o),
     ensures
         pumped(new.h3s),
@@ -174,7 +173,6 @@ proof fn lemma_pumped_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServe
 proof fn lemma_pumped_app(old: SpecQuicServer, new: SpecQuicServer)
     requires
         pumped(old.h3s),
-        conn_inv(old.h3s.conn),
         app_call(old, new),
     ensures
         pumped(new.h3s),
@@ -208,7 +206,6 @@ proof fn lemma_pumped_app(old: SpecQuicServer, new: SpecQuicServer)
 pub proof fn lemma_pumped_step(old: SpecQuicServer, new: SpecQuicServer)
     requires
         pumped(old.h3s),
-        conn_inv(old.h3s.conn),
         one_call(old, new),
     ensures
         pumped(new.h3s),
@@ -268,7 +265,6 @@ proof fn lemma_read_none(v: SpecQuicServer, x: u64)
     ensures
         read_all(v, x),
 {
-    hide(tls_fold);
     let c = v.h3s.conn;
     let fs = got_frames(v.log, 0);
     let (cfg, tp) = (v.tls.cfg, v.tls.tp);

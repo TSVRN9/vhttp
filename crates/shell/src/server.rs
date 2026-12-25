@@ -1760,6 +1760,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
+        slept@ is Some ==> crate::requests::at_rest(old(u).view()),
     ensures
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,

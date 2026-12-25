@@ -40,6 +40,8 @@ use crate::h3s_relall::*;
 use crate::h3s_rxall::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_why::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_streams_known_spec};
 use crate::streams::Streams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -411,9 +413,25 @@ proof fn lemma_pend_set(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<Spec
 // `send_response`'s size check
 // =============================================================================
 
+/// A connection that keeps its invariants, its lifecycle and its handshake had the stream table it has.
+proof fn lemma_table_stood(a: SpecConn, b: SpecConn)
+    requires
+        crate::api::conn::conn_inv(a),
+        b.lc == a.lc,
+        pump_kept(b, a),
+    ensures
+        table_stood(a, b),
+{
+    lemma_pump_kept_ensures(b, a);
+    lemma_unfold_v_streams_known_spec(a);
+    lemma_unfold_v_phase_spec(a);
+    lemma_unfold_v_phase_spec(b);
+}
+
 /// `send_response`'s relation when h3 took the response.
 proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecResponse, fin: bool)
     requires
+        crate::api::conn::conn_inv(v0.conn),
         v0.pending.len() == 0,
         !h3s_resp_over(resp),
         h3s_answers(v0, id),
@@ -432,6 +450,7 @@ proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecR
     ensures
         h3s_step_send_response(v0, v1, id, resp, fin, Seq::empty(), Seq::empty(), Ok(())),
 {
+    lemma_table_stood(v0.conn, v1.conn);
     lemma_pump_kept_ensures(v1.conn, v0.conn);
     lemma_pump_on(v1.conn, v0.conn);
     reveal(h3s_step_send_response);
@@ -440,6 +459,7 @@ proof fn lemma_rel_sent(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecR
 /// `send_response`'s relation when the response was refused and its request cancelled.
 proof fn lemma_rel_cancelled(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: SpecResponse, fin: bool)
     requires
+        crate::api::conn::conn_inv(v0.conn),
         v0.pending.len() == 0,
         pump_kept(v1.conn, v0.conn),
         h3s_h3_called(v0.h3, v1.h3),
@@ -455,6 +475,7 @@ proof fn lemma_rel_cancelled(v0: SpecH3Server, v1: SpecH3Server, id: u64, resp: 
     ensures
         h3s_step_send_response(v0, v1, id, resp, fin, Seq::empty(), Seq::empty(), Err(SendError::Rejected)),
 {
+    lemma_table_stood(v0.conn, v1.conn);
     lemma_pump_kept_ensures(v1.conn, v0.conn);
     lemma_pump_on(v1.conn, v0.conn);
     reveal(h3s_step_send_response);
@@ -1050,6 +1071,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_send_budget(self.mem_len());
             self.h3.lemma_wf();
             lemma_held_values();
+            self.conn.lemma_wf();
             self.lemma_wf();
         }
         if resp_over(resp, Tracked(b)) {
@@ -1366,6 +1388,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost v0 = self.view();
         proof {
             lemma_send_budget(self.mem_len());
+            self.conn.lemma_wf();
             self.h3.lemma_wf();
             lemma_pump_kept_refl(v0.conn);
             lemma_pump_kept_ensures(v0.conn, v0.conn);
@@ -1396,6 +1419,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let r = self.body_h3(id, piece, last, Tracked(b));
         proof {
             lemma_pump_kept_ensures(self.conn.view(), v0.conn);
+            lemma_table_stood(v0.conn, self.conn.view());
             lemma_pump_on(self.conn.view(), v0.conn);
         }
         match r {
@@ -1614,6 +1638,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost v0 = self.view();
         proof {
             lemma_send_budget(self.mem_len());
+            self.conn.lemma_wf();
             lemma_pump_kept_refl(v0.conn);
             lemma_path_refl(v0.pending);
             reveal(h3s_step_shutdown);
@@ -1634,6 +1659,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_call_of(v0.pending, m, self.pend.view(), path, att@);
             lemma_pump_kept_trans(self.conn.view(), c1, v0.conn);
             lemma_pump_kept_ensures(self.conn.view(), v0.conn);
+            lemma_table_stood(v0.conn, self.conn.view());
             lemma_pump_on(self.conn.view(), v0.conn);
             let v1 = self.view();
             assert(h3s_ensures_shutdown(v0, v1, Seq::empty(), ev@));

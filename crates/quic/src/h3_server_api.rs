@@ -336,6 +336,11 @@ pub open spec fn h3s_can_start(c: SpecConn) -> bool {
     )))
 }
 
+/// The call gives a connection that completed its handshake no stream table: it had one (RFC 9000 §7.4, `conn_inv`).
+pub open spec fn table_stood(a: SpecConn, b: SpecConn) -> bool {
+    b.v_phase_spec() is Open && b.v_live(PacketKind::OneRtt) && b.streams.streams is Some ==> a.streams.streams is Some
+}
+
 /// No stream event waits for h3 that did not wait before: where none was held, none is.
 pub open spec fn events_drained(a: SpecConn, b: SpecConn) -> bool {
     a.v_events_spec().len() == 0 ==> b.v_events_spec().len() == 0

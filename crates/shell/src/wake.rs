@@ -63,12 +63,11 @@ pub open spec fn timers_armed(s: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> armed(s, c)
 }
 
-/// The wait a turn began with from state `s` (`Ev::Clock`'s `slept`): it waited only with nothing backlogged and no timer
-/// due, and at most until the earliest timer.
+/// The wait a turn began with from state `s` (`Ev::Clock`'s `slept`): it waited only with nothing to do (`at_rest`: nothing backlogged,
+/// no connection with work left, no timer due), and at most until the earliest timer.
 pub open spec fn slept_ok(s: SpecServer, slept: Option<Option<u64>>) -> bool {
     slept matches Some(until) ==> {
-        &&& s.backlog.len() == 0
-        &&& !timer_due(s, s.last_now)
+        &&& crate::requests::at_rest(s)
         &&& deadline_ok(s, until)
     }
 }
