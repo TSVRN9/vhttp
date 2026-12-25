@@ -2,8 +2,8 @@
 //! generation in use (RFC 9001 §5.3, §6.1). `qs_tx_kp` says it in the terms of the keys held; here it is said in those of the log
 //! (`key_is`), which is what a run's history names keys by.
 //!
-//! It is said of a datagram that is as long as its packets. The connection may log a packet for which there are no keys, and that
-//! packet is then not in the bytes (`protect_keyed_kp`): docs/rca/2026-12-24-logged-not-sent.md.
+//! Every packet the connection logs is in the bytes: it is given none at a level without keys, nor one the confidentiality limit leaves
+//! out (qs_keyed.rs, qsg/seal_all.rs; docs/rca/2026-12-24-logged-not-sent.md).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -76,7 +76,7 @@ pub open spec fn sealed_in_use(ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> boo
 pub open spec fn tx_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, sent: bool, out: Seq<u8>) -> bool {
     let ps = new.h3s.conn.v_out_log().last().packets;
     let v = qs_updated(old, now, true);
-    sent && out.len() == packets_len(ps) ==> out == sealed_all(ps, v) && sealed_under(new.log, ps, v) && sealed_in_use(ps, old)
+    sent ==> out.len() == packets_len(ps) && out == sealed_all(ps, v) && sealed_under(new.log, ps, v) && sealed_in_use(ps, old)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
@@ -331,6 +331,7 @@ pub proof fn lemma_tx_sealed_of(old: SpecQuicServer, now: u64, m: SpecQuicServer
         m.kp == qs_updated(old, now, r is Some).kp,
         m.keys == old.keys,
         m.log == old.log,
+        r is Some ==> out.len() == packets_len(new.h3s.conn.v_out_log().last().packets),
     ensures
         tx_sealed(old, now, new, r is Some, out),
 {

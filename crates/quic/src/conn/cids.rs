@@ -630,7 +630,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {
@@ -1317,7 +1317,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_path_walk(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closed,
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).peer_cids == old(self).peer_cids,
             Connection::crx_kept(*old(self), *final(self)),
             Connection::n9_kept(*old(self), *final(self)),
@@ -1448,7 +1448,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_rw_active(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -1589,7 +1589,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_rw_stale(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
-            final(self).close_spec() == old(self).close_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             // RFC 9000 §10: it closes only with no path left to send on.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             // §17.4: a new active CID draws the spin bit afresh; the rest is kept.
@@ -1621,7 +1621,7 @@ impl Connection {
         while i < n
             invariant
                 self.phase_spec() is Closing ==> self.lc == old(self).lc,
-                self.close_spec() == old(self).close_spec(),
+                self.close_spec() == old(self).close_spec() && self.closes() == old(self).closes(),
                 self.lc == old(self).lc || self.phase_spec() is Closed && self.stranded(),
                 Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),
@@ -2145,7 +2145,7 @@ impl Connection {
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             // §8.2.1: the active path in use, validated at a smaller size, is being probed at 1200 bytes.
             path == old(self).paths.active_spec() && old(self).paths.mtu_due(path) && old(self).chal_used < 2
                 ==> final(self).paths.path(path).owed,
@@ -2208,7 +2208,7 @@ impl Connection {
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         // The peer is sending from here: probe again, at most one a 3·PTO (§14.2 allows it).
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -2314,7 +2314,7 @@ impl Connection {
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
-            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
+            peer_ids_held(old(self).peer_cids, final(self).peer_cids),
     {
         // §9.5: no fresh CID for a second destination.
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -2589,7 +2589,8 @@ impl Connection {
             c.live_i == o.live_i,
             c.recv_h == o.recv_h,
             c.ids == o.ids,
-            Connection::n9_kept(o, c),
+            Connection::n9_marks(o, c),
+            Connection::ids_left(o, c),
             c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
         ensures
@@ -2618,7 +2619,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
-            Connection::ids_kept(o, c),
+            Connection::ids_left(o, c),
         ensures
             c.wf(),
             c.rx_measure() <= o.rx_measure(),
@@ -2648,7 +2649,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
-            Connection::ids_kept(o, c),
+            Connection::ids_left(o, c),
             c.local_cids.wf(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
             c.local_cids.ever_spec() == o.local_cids.ever_spec(),
@@ -2777,7 +2778,7 @@ impl Connection {
     /// 1-RTT level that may send stays open.
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
-        &&& Connection::ids_kept(o, c)
+        &&& Connection::ids_left(o, c)
         &&& done_kept(o.hs_done, c.hs_done)
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
@@ -2795,6 +2796,63 @@ impl Connection {
         })
         &&& o.tx_open() ==> c.tx_open()
         &&& c.written_same(o)
+    }
+
+    /// `ids_lost_one` from the two queues' own handlers.
+    proof fn lemma_lost_ids(p: PeerCids, l: LocalCids, f: RecFrame, p2: PeerCids, l2: LocalCids)
+        requires
+            p2.acked() == p.acked(),
+            l2.active_spec() == l.active_spec(),
+            f matches RecFrame::RetireConnectionId(s) ==> if p.retire_unacked_spec().contains(s) {
+                &&& p2.retire_pending_spec() == p.retire_pending_spec().push(s)
+                &&& exists|i: int|
+                    0 <= i < p.retire_unacked_spec().len() && #[trigger] p.retire_unacked_spec()[i] == s && p2.retire_unacked_spec()
+                        == p.retire_unacked_spec().remove(i)
+            } else {
+                p2.retire_pending_spec() == p.retire_pending_spec() && p2.retire_unacked_spec() == p.retire_unacked_spec()
+            },
+            !(f is RetireConnectionId) ==> p2 == p,
+            f matches RecFrame::NewConnectionId { seq } ==> l2.pending_spec() == if seq != 0 && local_has_seq(l.active_spec(), seq)
+                && !l.pending_spec().contains(seq) {
+                l.pending_spec().push(seq)
+            } else {
+                l.pending_spec()
+            },
+            !(f is NewConnectionId) ==> l2 == l,
+        ensures
+            super::ids_lost_one(p, l, f, p2, l2),
+    {
+        reveal(super::ids_lost_one);
+        if let RecFrame::RetireConnectionId(s) = f {
+            let (a, u) = (p.retire_pending_spec(), p.retire_unacked_spec());
+            if u.contains(s) {
+                let b = a.push(s);
+                assert(b[a.len() as int] == s);
+                assert forall|x: u64| #[trigger] a.contains(x) implies b.contains(x) by {
+                    let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+                    assert(b[i] == x);
+                }
+                let i = choose|i: int| 0 <= i < u.len() && #[trigger] u[i] == s && p2.retire_unacked_spec() == u.remove(i);
+                let w = u.remove(i);
+                assert forall|x: u64| #[trigger] u.contains(x) implies p2.retire_queued(x) by {
+                    let n = choose|n: int| 0 <= n < u.len() && u[n] == x;
+                    if n < i {
+                        assert(w[n] == x);
+                    } else if n > i {
+                        assert(w[n - 1] == x);
+                    }
+                }
+            }
+        }
+        if let RecFrame::NewConnectionId { seq } = f {
+            let a = l.pending_spec();
+            let b = a.push(seq);
+            assert(b[a.len() as int] == seq);
+            assert forall|x: u64| #[trigger] a.contains(x) implies b.contains(x) by {
+                let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+                assert(b[i] == x);
+            }
+        }
     }
 
     /// `rec_kept` leaves `rs` as it was.
@@ -2883,6 +2941,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part() + c_gc(),
         ensures
+            super::ids_acked_one(old(self).peer_cids, *d, final(self).peer_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -2908,6 +2967,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
+        proof { reveal(super::ids_acked_one); }
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -2932,6 +2992,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            super::ids_acked_one(old(self).peer_cids, *d, final(self).peer_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -2958,6 +3019,7 @@ impl Connection {
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        proof { reveal(super::ids_acked_one); }
         proof { reveal(Connection::rec_kept); }
         proof { crate::rec_frames::lemma_fd_tags(*d); }
         if let RecFrame::Crypto { .. } = d {
@@ -2992,6 +3054,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            super::ids_acked_one(old(self).peer_cids, *d, final(self).peer_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3018,6 +3081,7 @@ impl Connection {
             // The retire list's scan and shift (`PeerCids::retire_acked`).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        proof { reveal(super::ids_acked_one); }
         proof { reveal(Connection::rec_kept); }
         proof { crate::rec_frames::lemma_fd_tags(*d); }
         proof { crate::streams::lemma_map_costs(); }
@@ -3134,6 +3198,7 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            super::ids_lost_one(old(self).peer_cids, old(self).local_cids, *d, final(self).peer_cids, final(self).local_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3175,6 +3240,7 @@ impl Connection {
             // A CID list's scan, shift and push (`LocalCids::on_frame_lost`, `PeerCids::retire_lost`).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        proof { reveal(super::ids_lost_one); }
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -3271,6 +3337,7 @@ impl Connection {
             !is_stream_layer_frame(frame_of_desc(*d)) && !(frame_of_desc(*d) is Crypto),
             old(bud).n() >= c_ack_part(),
         ensures
+            super::ids_lost_one(old(self).peer_cids, old(self).local_cids, *d, final(self).peer_cids, final(self).local_cids),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -3329,6 +3396,17 @@ impl Connection {
         }
         self.pend = Ghost(np);
         proof {
+            // One lost is owed again, behind those owed.
+            assert(super::rets_kept(old(self).peer_cids, self.peer_cids)) by {
+                let (a, b) = (old(self).peer_cids.retire_pending_spec(), self.peer_cids.retire_pending_spec());
+                assert forall|s: u64| #[trigger] a.contains(s) implies b.contains(s) by {
+                    let i = choose|i: int| 0 <= i < a.len() && a[i] == s;
+                    assert(b[i] == s);
+                }
+            }
+            assert(super::ids_lost_one(old(self).peer_cids, old(self).local_cids, *d, self.peer_cids, self.local_cids)) by {
+                Connection::lemma_lost_ids(old(self).peer_cids, old(self).local_cids, *d, self.peer_cids, self.local_cids);
+            }
             Connection::lemma_lost_other_wf(*old(self), *self, k, frame_of_desc(*d));
             assert(Connection::rec_kept(*old(self), *self)) by {
                 reveal(Connection::rec_kept);

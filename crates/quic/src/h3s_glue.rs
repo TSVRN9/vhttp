@@ -1021,6 +1021,7 @@ proof fn lemma_held_fresh(h: SpecH3)
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// The glue around a connection just accepted (from `c0`, `accept_mid`), a new h3 and an empty queue.
+    #[verifier::spinoff_prover]
     fn around(
         conn: C,
         h3: H,

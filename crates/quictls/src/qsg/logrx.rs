@@ -61,8 +61,13 @@ pub proof fn lemma_quiet_one(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     if gen_ok(o.log, o.kp, o.sec) {
         lemma_gen_ext(o.log, n.log, o.kp, o.sec);
     }
+    if kp_held(o) {
+        crate::api_spec::qs_keyed::lemma_keyed_log(o, n);
+    }
     lemma_told_logged(o.log, e, o.tls);
     if qsg_core_ok(o) {
+        lemma_push_other(o.log, e);
+        reveal(crate::api_spec::qs_keyed::wrote_ok);
         lemma_told_entry(o, n, e, Level::Initial, Seq::empty(), answers(o.log).len() as int);
         lemma_new_data_push(o.log, o.tls, n.tls, e);
         reveal(qsg_log_ok);

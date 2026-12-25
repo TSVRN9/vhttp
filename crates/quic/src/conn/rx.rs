@@ -1808,8 +1808,8 @@ impl Connection {
                     proof {
                         Connection::lemma_rx_cut(*old(self), *self);
                         Connection::lemma_n_nil(*self, path, datagram_len, Seq::empty(), cx.packets, None);
-                        super::bridge::lemma_bridge_pns_same();
-                        assert(self.pns_same(*old(self)));
+                        super::bridge::lemma_bridge_pns_keyed();
+                        assert(self.pns_keyed(*old(self)));
                     }
                     return;
                 },
@@ -2325,7 +2325,7 @@ impl Connection {
             c == (Connection { now: c.now, lc: c.lc, streams: c.streams, dead: c.dead, ..b }),
             c.rx_measure() <= b.rx_measure(),
             b.phase_spec() is Open ==> c.phase_spec() is Closing,
-            !(b.phase_spec() is Open) ==> c.phase_spec() == b.phase_spec() && c.close_spec() == b.close_spec(),
+            !(b.phase_spec() is Open) ==> c.phase_spec() == b.phase_spec() && c.close_spec() == b.close_spec() && c.closes() == b.closes(),
             c.crypto_same(b),
             c.streams is None,
             c.now == b.now,
@@ -2504,6 +2504,7 @@ impl Connection {
             // T4 (frame_stop.rs): the packet ran, or stopped the datagram.
             Connection::one_judged(*old(self), *final(self), path, datagram_len, first, p@, r),
     {
+        hide(Connection::amp_grew);
         let ghost g = frames_crypto(p@.frames);
         let ghost p0 = p;
         proof { Connection::lemma_gate_taken(*self, path, datagram_len, first, p); }

@@ -27,6 +27,10 @@ use super::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+#[cfg(verus_keep_ghost)]
+use crate::sent::RecFrame;
+#[cfg(verus_keep_ghost)]
 use super::rec_view::v_rec_measure;
 
 verus! {
@@ -182,9 +186,9 @@ pub open spec fn v_peer_room(v: SpecConn, b: bool) -> Set<u64> {
 //# to any incoming packet that it attributes to the connection.
 /// The first error wins (RFC 9000 §10.2, §11.1): a connection out of Open never returns to it, and keeps the close it
 /// recorded, so every CONNECTION_CLOSE it sends (`close_tx_ok`) carries the code it closed with; and one that drains or
-/// is over sends none (§10.2.2): it is never Closing again.
+/// is over sends none (§10.2.2): it is never Closing again. The closes sent are counted on (`v_closes`).
 pub open spec fn conn_close_kept(old: SpecConn, new: SpecConn) -> bool {
-    !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && new.v_close_spec() == old.v_close_spec() && (
+    !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && new.v_close_spec() == old.v_close_spec() && old.v_closes() <= new.v_closes() && (
     new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing)
 }
 
@@ -459,7 +463,15 @@ pub open spec fn conn_poll_step(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_ids_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec()
     &&& new.cids.issued_g.len() > 0 && new.cids.issued_g[0] == old.cids.issued_g[0]
-    &&& peer_ids_same(old.cids.peer_cids, new.cids.peer_cids)
+    &&& peer_ids_held(old.cids.peer_cids, new.cids.peer_cids)
+}
+
+/// The same of a step that reports a packet acknowledged or lost (`ids_report` says which).
+pub open spec fn conn_ids_left(old: SpecConn, new: SpecConn) -> bool {
+    &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec()
+    &&& new.cids.issued_g.len() > 0 && new.cids.issued_g[0] == old.cids.issued_g[0]
+    &&& peer_ids_left(old.cids.peer_cids, new.cids.peer_cids)
+    &&& rets_kept(old.cids.peer_cids, new.cids.peer_cids)
 }
 
 /// Both records of connection IDs are well formed, and `issued_g` is ours.
@@ -470,17 +482,348 @@ pub open spec fn conn_cids_ok(v: SpecConn) -> bool {
     &&& v.cids.issued_g.len() > 0
 }
 
-/// `poll_transmit`'s: the NEW_CONNECTION_IDs sent grow by the datagram's.
+/// `poll_transmit`'s: the NEW_CONNECTION_IDs sent grow by the datagram's, and of the RETIRE_CONNECTION_IDs owed none leaves but in it.
 pub open spec fn conn_ids_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec() + match r {
         Some(d) => ids_of(sent_frames(d.packets)),
         None => Seq::empty(),
     }
     &&& new.cids.issued_g == old.cids.issued_g
-    &&& peer_ids_same(old.cids.peer_cids, new.cids.peer_cids)
+    &&& peer_ids_left(old.cids.peer_cids, new.cids.peer_cids)
+    // A retirement counts as acknowledged only by a record acknowledged that carried it.
+    &&& rets_acked(old.rs, old.cids.peer_cids, new.cids.peer_cids)
+    &&& new.lc.lc.phase_spec() is Open ==> rets_sent(old.cids.peer_cids, new.cids.peer_cids, r)
 }
 
+/// We owe the client a RETIRE_CONNECTION_ID for `s`, one of `p`, or it is among the frames `f` (RFC 9000 §19.15).
+pub open spec fn retire_due(p: Seq<u64>, f: Seq<SpecFrame>, s: u64) -> bool {
+    p.contains(s) || f.contains(SpecFrame::RetireConnectionId(s))
+}
+
+/// Those owed went from `p0` to `p1` and the frames from `f0` to `f1`: one owed is owed still, or in a frame.
+#[verifier::opaque]
+pub open spec fn rets_out(p0: Seq<u64>, f0: Seq<SpecFrame>, p1: Seq<u64>, f1: Seq<SpecFrame>) -> bool {
+    forall|s: u64| #[trigger] retire_due(p0, f0, s) ==> retire_due(p1, f1, s)
+}
+
+/// `rets_out` of a poll that returns `r`.
+pub open spec fn rets_sent(o: PeerCids, c: PeerCids, r: Option<SpecOutDatagram>) -> bool {
+    rets_out(o.retire_pending_spec(), Seq::empty(), c.retire_pending_spec(), match r {
+        Some(d) => sent_frames(d.packets),
+        None => Seq::empty(),
+    })
+}
+
+/// Each RETIRE_CONNECTION_ID owed for an ID the client told us to retire is owed still.
+pub open spec fn rets_kept(o: PeerCids, c: PeerCids) -> bool {
+    forall|s: u64| #[trigger] o.retire_pending_spec().contains(s) ==> c.retire_pending_spec().contains(s)
+}
+
+/// The frames `fs` of a record hold a RETIRE_CONNECTION_ID for `s`.
+pub open spec fn rec_retires(fs: Seq<RecFrame>, s: u64) -> bool {
+    exists|i: int| 0 <= i < fs.len() && #[trigger] fs[i] == RecFrame::RetireConnectionId(s)
+}
+
+/// They hold our NEW_CONNECTION_ID numbered `s`.
+pub open spec fn rec_gives(fs: Seq<RecFrame>, s: u64) -> bool {
+    exists|i: int| 0 <= i < fs.len() && #[trigger] fs[i] == (RecFrame::NewConnectionId { seq: s })
+}
+
+/// Recovery `v` holds a record acknowledged and not yet reported that carried the RETIRE_CONNECTION_ID for `s`.
+#[verifier::opaque]
+pub open spec fn acked_ret(v: Option<SpecRecovery>, s: u64) -> bool {
+    v matches Some(v) && exists|i: int, j: int|
+        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
+            && rec_retires((#[trigger] v.backlog[i].records[j]).frames, s)
+}
+
+/// Of the client's connection IDs, none's retirement counts as acknowledged since `o` but by such a record.
+#[verifier::opaque]
+pub open spec fn rets_acked(v: Option<SpecRecovery>, o: PeerCids, c: PeerCids) -> bool {
+    forall|s: u64| #[trigger] c.acked().contains(s) ==> o.acked().contains(s) || acked_ret(v, s)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# *  New connection IDs are sent in NEW_CONNECTION_ID frames and
+//# retransmitted if the packet containing them is lost.
+//# Retransmissions of this frame carry the same sequence number value.
+//# Likewise, retired connection IDs are sent in RETIRE_CONNECTION_ID
+//# frames and retransmitted if the packet containing them is lost.
+/// What the recovery's report of record `r` (lost or acknowledged; none) does to both sides' connection IDs: lost, each
+/// retirement it carried that waits for its acknowledgment is owed again, and each of our IDs it carried that is in use;
+/// and no retirement counts as acknowledged but one an acknowledged record carried.
+#[verifier::opaque]
+pub open spec fn ids_report(p: PeerCids, l: LocalCids, r: Option<(bool, SpecRecord)>, p2: PeerCids, l2: LocalCids) -> bool {
+    match r {
+        Some((true, rec)) => {
+            &&& p2.acked() == p.acked()
+            &&& forall|s: u64| #[trigger] rec_retires(rec.frames, s) && p.retire_unacked_spec().contains(s) ==> p2.retire_pending_spec().contains(s)
+            &&& forall|s: u64| #[trigger] rec_gives(rec.frames, s) && s != 0 && crate::cid::local_has_seq(l.active_spec(), s) ==> l2.pending_spec().contains(s)
+        },
+        Some((false, rec)) => forall|s: u64| #[trigger] p2.acked().contains(s) ==> p.acked().contains(s) || rec_retires(rec.frames, s),
+        None => p2.acked() == p.acked(),
+    }
+}
+
+/// A lost record's frame `f` handled: `ids_report`'s part of it, and what the next one needs.
+#[verifier::opaque]
+pub open spec fn ids_lost_one(p: PeerCids, l: LocalCids, f: RecFrame, p2: PeerCids, l2: LocalCids) -> bool {
+    &&& p2.acked() == p.acked()
+    &&& l2.active_spec() == l.active_spec()
+    &&& forall|s: u64| #[trigger] p.retire_pending_spec().contains(s) ==> p2.retire_pending_spec().contains(s)
+    &&& forall|s: u64| #[trigger] l.pending_spec().contains(s) ==> l2.pending_spec().contains(s)
+    &&& forall|s: u64| #[trigger] p.retire_unacked_spec().contains(s) ==> p2.retire_queued(s)
+    &&& f matches RecFrame::RetireConnectionId(s) ==> p.retire_unacked_spec().contains(s) ==> p2.retire_pending_spec().contains(s)
+    &&& f matches RecFrame::NewConnectionId { seq } ==> seq != 0 && crate::cid::local_has_seq(l.active_spec(), seq) ==> l2.pending_spec().contains(seq)
+}
+
+/// The first `j` frames of a lost record handled.
+#[verifier::opaque]
+pub(super) open(super) spec fn ids_lost_to(p: PeerCids, l: LocalCids, fs: Seq<RecFrame>, j: int, p2: PeerCids, l2: LocalCids) -> bool {
+    &&& p2.acked() == p.acked()
+    &&& l2.active_spec() == l.active_spec()
+    &&& forall|s: u64| #[trigger] p.retire_pending_spec().contains(s) ==> p2.retire_pending_spec().contains(s)
+    &&& forall|s: u64| #[trigger] p.retire_unacked_spec().contains(s) ==> p2.retire_queued(s)
+    &&& forall|i: int, s: u64| 0 <= i < j && #[trigger] fs[i] == RecFrame::RetireConnectionId(s) && #[trigger] p.retire_unacked_spec().contains(s)
+        ==> p2.retire_pending_spec().contains(s)
+    &&& forall|i: int| 0 <= i < j ==> ((#[trigger] fs[i]) matches RecFrame::NewConnectionId { seq } ==> seq != 0 && crate::cid::local_has_seq(l.active_spec(), seq)
+        ==> l2.pending_spec().contains(seq))
+}
+
+/// The first `j` frames of an acknowledged record handled.
+#[verifier::opaque]
+pub(super) open(super) spec fn ids_acked_to(p: PeerCids, fs: Seq<RecFrame>, j: int, p2: PeerCids) -> bool {
+    forall|s: u64| #[trigger] p2.acked().contains(s) ==> p.acked().contains(s) || exists|i: int| 0 <= i < j && #[trigger] fs[i] == RecFrame::RetireConnectionId(s)
+}
+
+/// An acknowledged record's frame `f` handled.
+#[verifier::opaque]
+pub open spec fn ids_acked_one(p: PeerCids, f: RecFrame, p2: PeerCids) -> bool {
+    forall|s: u64| #[trigger] p2.acked().contains(s) ==> p.acked().contains(s) || f == RecFrame::RetireConnectionId(s)
+}
+
+/// No frame handled yet.
+pub(super) proof fn lemma_reported_none(p: PeerCids, l: LocalCids, fs: Seq<RecFrame>)
+    ensures
+        ids_lost_to(p, l, fs, 0, p, l),
+        ids_acked_to(p, fs, 0, p),
+{
+    reveal(ids_lost_to);
+    reveal(ids_acked_to);
+}
+
+/// One more frame of a lost record.
+pub(super) proof fn lemma_ids_lost_step(p: PeerCids, l: LocalCids, fs: Seq<RecFrame>, j: int, p1: PeerCids, l1: LocalCids, p2: PeerCids, l2: LocalCids)
+    requires
+        0 <= j < fs.len(),
+        ids_lost_to(p, l, fs, j, p1, l1),
+        ids_lost_one(p1, l1, fs[j], p2, l2),
+    ensures
+        ids_lost_to(p, l, fs, j + 1, p2, l2),
+{
+    reveal(ids_lost_to);
+    reveal(ids_lost_one);
+    assert forall|s: u64| #[trigger] p.retire_unacked_spec().contains(s) implies p2.retire_queued(s) by {
+        assert(p1.retire_queued(s));
+    }
+    assert forall|i: int, s: u64| 0 <= i < j + 1 && #[trigger] fs[i] == RecFrame::RetireConnectionId(s) && #[trigger] p.retire_unacked_spec().contains(s)
+        implies p2.retire_pending_spec().contains(s) by {
+        assert(p1.retire_queued(s));
+        if i < j {
+            assert(p1.retire_pending_spec().contains(s));
+        }
+    }
+}
+
+/// One more of an acknowledged one.
+pub(super) proof fn lemma_ids_acked_step(p: PeerCids, fs: Seq<RecFrame>, j: int, p1: PeerCids, p2: PeerCids)
+    requires
+        0 <= j < fs.len(),
+        ids_acked_to(p, fs, j, p1),
+        ids_acked_one(p1, fs[j], p2),
+    ensures
+        ids_acked_to(p, fs, j + 1, p2),
+{
+    reveal(ids_acked_to);
+    reveal(ids_acked_one);
+    assert forall|s: u64| #[trigger] p2.acked().contains(s) && !p.acked().contains(s) implies exists|i: int|
+        0 <= i < j + 1 && #[trigger] fs[i] == RecFrame::RetireConnectionId(s) by {
+        if p1.acked().contains(s) {
+            let i = choose|i: int| 0 <= i < j && #[trigger] fs[i] == RecFrame::RetireConnectionId(s);
+            assert(fs[i] == RecFrame::RetireConnectionId(s));
+        } else {
+            assert(fs[j] == RecFrame::RetireConnectionId(s));
+        }
+    }
+}
+
+/// The whole record handled is its report.
+pub(super) proof fn lemma_ids_report(p: PeerCids, l: LocalCids, r: Option<(bool, SpecRecord)>, p2: PeerCids, l2: LocalCids)
+    requires
+        r is None ==> p2.acked() == p.acked(),
+        r matches Some((lost, rec)) ==> if lost {
+            ids_lost_to(p, l, rec.frames, rec.frames.len() as int, p2, l2)
+        } else {
+            ids_acked_to(p, rec.frames, rec.frames.len() as int, p2)
+        },
+    ensures
+        ids_report(p, l, r, p2, l2),
+{
+    reveal(ids_report);
+    reveal(ids_lost_to);
+    reveal(ids_acked_to);
+    if let Some((lost, rec)) = r {
+        let fs = rec.frames;
+        if lost {
+            assert forall|s: u64| #[trigger] rec_retires(fs, s) && p.retire_unacked_spec().contains(s) implies p2.retire_pending_spec().contains(s) by {
+                let i = choose|i: int| 0 <= i < fs.len() && #[trigger] fs[i] == RecFrame::RetireConnectionId(s);
+                assert(fs[i] == RecFrame::RetireConnectionId(s));
+            }
+            assert forall|s: u64| #[trigger] rec_gives(fs, s) && s != 0 && crate::cid::local_has_seq(l.active_spec(), s) implies l2.pending_spec().contains(s) by {
+                let i = choose|i: int| 0 <= i < fs.len() && #[trigger] fs[i] == (RecFrame::NewConnectionId { seq: s });
+                assert(fs[i] == (RecFrame::NewConnectionId { seq: s }));
+            }
+        } else {
+            assert forall|s: u64| #[trigger] p2.acked().contains(s) && !p.acked().contains(s) implies rec_retires(fs, s) by {
+                let i = choose|i: int| 0 <= i < fs.len() && #[trigger] fs[i] == RecFrame::RetireConnectionId(s);
+                assert(fs[i] == RecFrame::RetireConnectionId(s));
+            }
+        }
+    }
+}
+
+/// Record `j` of batch `i` is an `acked_ret`.
+pub(super) proof fn lemma_acked_ret_at(v: SpecRecovery, i: int, j: int, s: u64)
+    requires
+        0 <= i < v.backlog.len(),
+        !v.backlog[i].lost,
+        v.backlog[i].next <= j < v.backlog[i].records.len(),
+        rec_retires(v.backlog[i].records[j].frames, s),
+    ensures
+        acked_ret(Some(v), s),
+{
+    reveal(acked_ret);
+    let w = Some(v);
+    assert(w->Some_0.backlog[i].records[j] == v.backlog[i].records[j]);
+}
+
+/// The batch and record of an `acked_ret`.
+pub(super) proof fn lemma_acked_ret_where(v: SpecRecovery, s: u64) -> (r: (int, int))
+    requires
+        acked_ret(Some(v), s),
+    ensures
+        0 <= r.0 < v.backlog.len(),
+        !v.backlog[r.0].lost,
+        v.backlog[r.0].next <= r.1 < v.backlog[r.0].records.len(),
+        rec_retires(v.backlog[r.0].records[r.1].frames, s),
+{
+    reveal(acked_ret);
+    choose|i: int, j: int|
+        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
+            && rec_retires((#[trigger] v.backlog[i].records[j]).frames, s)
+}
+
+/// `rets_acked` over two steps, the second out of a recovery that holds no more acknowledged ones.
+pub(super) proof fn lemma_rets_acked_trans(v: Option<SpecRecovery>, w: Option<SpecRecovery>, a: PeerCids, b: PeerCids, c: PeerCids)
+    requires
+        rets_acked(v, a, b),
+        rets_acked(w, b, c),
+        forall|s: u64| #[trigger] acked_ret(w, s) ==> acked_ret(v, s),
+    ensures
+        rets_acked(v, a, c),
+{
+    reveal(rets_acked);
+}
+
+/// No retirement acknowledged.
+pub(super) proof fn lemma_rets_acked_same(v: Option<SpecRecovery>, a: PeerCids, b: PeerCids)
+    requires
+        b.acked() == a.acked(),
+    ensures
+        rets_acked(v, a, b),
+{
+    reveal(rets_acked);
+}
+
+/// A step that leaves the connection IDs alone: sent `r`, or told of a record that carried nothing.
+pub proof fn lemma_ids_idle(v: Option<SpecRecovery>, p: PeerCids, l: LocalCids, r: Option<SpecOutDatagram>)
+    ensures
+        rets_acked(v, p, p),
+        rets_sent(p, p, r),
+        forall|q: Option<(bool, SpecRecord)>| (q matches Some((_, rec)) ==> rec.frames.len() == 0) ==> #[trigger] ids_report(p, l, q, p, l),
+{
+    reveal(rets_acked);
+    reveal(rets_out);
+    reveal(ids_report);
+    let f = match r {
+        Some(d) => sent_frames(d.packets),
+        None => Seq::empty(),
+    };
+    assert forall|s: u64| #[trigger] retire_due(p.retire_pending_spec(), Seq::empty(), s) implies retire_due(p.retire_pending_spec(), f, s) by {}
+}
+
+/// Critic: a lost RETIRE_CONNECTION_ID that is not owed again.
+proof fn lemma_ret_dropped_rejects(p: PeerCids, l: LocalCids, rec: SpecRecord, s: u64, p2: PeerCids, l2: LocalCids)
+    requires
+        rec_retires(rec.frames, s),
+        p.retire_unacked_spec().contains(s),
+        !p2.retire_pending_spec().contains(s),
+    ensures
+        !ids_report(p, l, Some((true, rec)), p2, l2),
+{
+    reveal(ids_report);
+    let r = Some((true, rec));
+    assert(r->Some_0.1.frames == rec.frames);
+    if ids_report(p, l, r, p2, l2) {
+        assert(rec_retires(rec.frames, s));
+    }
+}
+
+/// Critic: a lost NEW_CONNECTION_ID of an ID in use that is not owed again.
+proof fn lemma_new_id_dropped_rejects(p: PeerCids, l: LocalCids, rec: SpecRecord, s: u64, p2: PeerCids, l2: LocalCids)
+    requires
+        rec_gives(rec.frames, s),
+        s != 0,
+        crate::cid::local_has_seq(l.active_spec(), s),
+        !l2.pending_spec().contains(s),
+    ensures
+        !ids_report(p, l, Some((true, rec)), p2, l2),
+{
+    reveal(ids_report);
+    let r = Some((true, rec));
+    assert(r->Some_0.1.frames == rec.frames);
+    if ids_report(p, l, r, p2, l2) {
+        assert(rec_gives(rec.frames, s));
+    }
+}
+
+/// Critic: a retirement that counts as acknowledged with no acknowledged record.
+proof fn lemma_ret_unproved_rejects(v: SpecRecovery, p: PeerCids, s: u64, p2: PeerCids)
+    requires
+        v.backlog.len() == 0,
+        p2.acked().contains(s),
+        !p.acked().contains(s),
+    ensures
+        !rets_acked(Some(v), p, p2),
+{
+    reveal(rets_acked);
+    if acked_ret(Some(v), s) {
+        let w = lemma_acked_ret_where(v, s);
+    }
+}
+
+/// `peer_ids_same` of a step that sends nothing.
+pub open spec fn peer_ids_held(o: PeerCids, c: PeerCids) -> bool {
+    peer_ids_same(o, c) && rets_kept(o, c)
+}
+
+/// What the client gave and told us to retire is as it was, and no retirement was acknowledged.
 pub open spec fn peer_ids_same(o: PeerCids, c: PeerCids) -> bool {
+    peer_ids_left(o, c) && c.acked() == o.acked()
+}
+
+/// What the client gave and told us to retire is as it was.
+pub open spec fn peer_ids_left(o: PeerCids, c: PeerCids) -> bool {
     &&& c.zero_len_spec() == o.zero_len_spec()
     &&& c.largest_rpt_spec() == o.largest_rpt_spec()
     &&& c.received_cids() == o.received_cids()
@@ -719,7 +1062,7 @@ impl Connection {
     pub open(super) spec fn no_revival(o: Connection, c: Connection) -> bool {
         &&& c.phase_spec() is Open ==> o.phase_spec() is Open
         &&& o.streams is Some && c.streams is None ==> !(c.phase_spec() is Open)
-        &&& !(o.phase_spec() is Open) ==> c.close_spec() == o.close_spec() && (c.phase_spec() is Closing ==> o.phase_spec() is Closing)
+        &&& !(o.phase_spec() is Open) ==> c.close_spec() == o.close_spec() && o.closes() <= c.closes() && (c.phase_spec() is Closing ==> o.phase_spec() is Closing)
     }
 
     /// `rx_ended` over the view.
@@ -812,6 +1155,7 @@ impl Connection {
         assert(c.wf_streams());
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
     }
 
     /// `ConnApi`'s `conn_peer_inv` from `wf` (`wf_streams`).

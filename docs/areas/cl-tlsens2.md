@@ -6,8 +6,8 @@ What quictls ensures at each step, carried to the lives (`story::accounted_by`).
 |---|---|---|
 | **C2** TLS's run is RFC 8446's server on what the life read | proved (cl-tlsens) | quictls `ran_ok`; shell `ran.rs` |
 | **B2** each act names the key generation of each packet | proved | quictls `tx_sealed` in `transmit_step`; shell `sealed::unit_gens`, in `exact::sent_next` |
-| **B2** a datagram as long as its packets is `wire` of its act, under keys the acts gave | proved | `master::dgrams_sealed`, in `accounts_proved`; `sealed.rs` |
-| **B2** every datagram is as long as its packets | open | needs quic, below |
+| **B2** every datagram is `wire` of its act, under keys the acts gave | proved | `master::dgrams_sealed`, in `accounts_proved`; `sealed.rs` |
+| **B2** every datagram is as long as its packets, and has one | proved (cl-owes2) | quictls `qsg/seal_all.rs`, `tx_sealed`; quic `v_transmit_ok` |
 | **B5** no packet under discarded keys (`!discarded`) | open | needs quictls, below |
 | **B4** we update our keys only when `gen_ok` allows it | open | below |
 | **D1, D2** a close has its reason, a violation closes | open | needs `h3_seen` of the acts, which session fed proves (phase-cl-fed) |
@@ -21,16 +21,13 @@ E2 and the fold `h3_seen` are session fed's now. Order here: B5, B4, then D1, D2
   sent from has the keys it was sealed under, also when the connection has since dropped them. An act then names them by equality, and `critic::exact` refuses any other.
 - **`tx_sealed` names keys by the log** (`key_is`), as `may_take` does for what is received. The acts' keys are the log's by the lemma of the receiving side (`heard_fold::lemma_keys`).
 - **`dgrams_sealed` is split out of `life_ok`**, as `numbers_rise` was: `life_ok` still asks all of it (`critic::sealed::lemma_life_sealed`).
-- **It speaks of a datagram as long as its packets**, because quictls's seal passes over a packet it has no keys for and the log keeps it (docs/rca/2026-12-24-logged-not-sent.md). To take such
+- **It spoke of a datagram as long as its packets** until cl-owes2, because quictls's seal passes over a packet it has no keys for and the log kept it (docs/rca/2026-12-24-logged-not-sent.md). To take such
   packets out of the acts would break `sents(acts) == sent_log` and the recovery histories built on it, and would hide the packet instead of ruling it out.
 
-## Needed of quic (crates/quic is another session's)
+## Needed of quic: done (cl-owes2)
 
-1. In `conn_step_poll_transmit`, of the datagram returned: every packet is of a level whose keys TLS gave. A Handshake packet, so, only once TLS has written at the Handshake level (`v_tls_out().h` not empty).
-   Today a close before that builds an Initial and a Handshake packet.
-2. The 1-RTT packets sealed while closing stay within the confidentiality margin: at most `conf_limit() - ku_close_at()` closes under one key. Else a close past it is an empty datagram.
-
-With both, quictls ensures `out.len() == packets_len(..)` in `transmit_step`, and the premise in `sealed_ok` goes.
+Both are in: a Handshake packet only at a level with keys (`v_hs_keyed`), and at most `CLOSES_MAX` closes. quictls's `transmit_step` ensures `out.len() == packets_len(..)`, and `sealed_ok` has no premise
+(docs/rca/2026-12-24-logged-not-sent.md).
 
 ## Left in quictls and the shell
 

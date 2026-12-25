@@ -17,7 +17,7 @@ use crate::sealed::*;
 use crate::theorem::*;
 use crate::wrote::*;
 use quic::api_spec::conn_api::route_spec;
-use quic::datagram::{packets_len, PathId, SpecOutPacket};
+use quic::datagram::{PathId, SpecOutPacket};
 use quic::h3s_event::AppEvent;
 use quic::h3_server_api::SendError;
 use quic::payload::PacketKind;
@@ -339,7 +339,6 @@ proof fn lemma_unsent_poll(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64,
 proof fn lemma_under_keys(p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>)
     requires
         transmit_step(p, now, q, Some(path), out),
-        out.len() == packets_len(last_dgram(q).packets),
     ensures
         forall|j: int| 0 <= j < last_dgram(q).packets.len() && (#[trigger] last_dgram(q).packets[j]).kind is OneRtt ==> qs_updated(p, now, true).kp is Some,
 {
@@ -360,7 +359,6 @@ proof fn lemma_dgram_led(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
         ran_ok(p.log, p.tls),
         q.log == p.log,
         transmit_step(p, now, q, Some(path), out),
-        out.len() == packets_len(last_dgram(q).packets),
     ensures
         gens_led(h, cfg, l, a, last_dgram(q).packets, gens_from(p, now, last_dgram(q).packets)),
 {
@@ -794,7 +792,6 @@ pub proof fn lemma_unit_led(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Con
         all_came(old.hist, cfg, l),
         gens_told(old.hist, l.acts, old.slots[c].q),
         0 <= m < new.hist.len() - old.hist.len(),
-        ev_data(h[old.hist.len() + m]).len() == packets_len(chain_acts(old, c, now, new)[m]->Sent_ps),
     ensures
         ({
             let xs = chain_acts(old, c, now, new);

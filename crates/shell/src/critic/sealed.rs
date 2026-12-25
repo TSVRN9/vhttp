@@ -1,13 +1,11 @@
-//! `master::dgrams_sealed` is what `sent_allowed` asks of a datagram's bytes, read over the whole life, of a datagram that is as long as its
-//! packets: a life that is `life_ok` has it, so it adds nothing to the master theorem (docs/rca/2026-12-24-logged-not-sent.md). A datagram with another
-//! byte is refused, and so is one sealed under keys the client cannot have.
+//! `master::dgrams_sealed` is what `sent_allowed` asks of a datagram's bytes, read over the whole life: a life that is `life_ok` has it, so
+//! it adds nothing to the master theorem. A datagram with another byte is refused, so is one that leaves out a packet its act names
+//! (docs/rca/2026-12-24-logged-not-sent.md), and so is one sealed under keys the client cannot have.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::master::*;
 use crate::theorem::*;
-#[cfg(verus_keep_ghost)]
-use quic::datagram::packets_len;
 use quic::datagram::SpecOutPacket;
 use quic::payload::PacketKind;
 
@@ -127,12 +125,12 @@ pub proof fn lemma_unsealed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
-/// A datagram of the packets' length with other bytes than they protect to.
+/// A datagram with other bytes than its packets protect to: another byte, a packet left out, or none at all.
 pub proof fn lemma_other_bytes_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int)
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, gens } && ev_data(h[at]).len() == packets_len(ps) && ev_data(h[at]) != wire(
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && ev_data(h[at]) != wire(
             h,
             cfg,
             ls[j],
@@ -152,7 +150,7 @@ pub proof fn lemma_keyless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, gens } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && keys_of(
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && keys_of(
             h,
             cfg,
             ls[j],
@@ -172,7 +170,7 @@ pub proof fn lemma_late_handshake_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, .. } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && ps[m].kind is Handshake
+        ls[j].acts[i] matches Act::Sent { at, ps, .. } && 0 <= m < ps.len() && ps[m].kind is Handshake
             && hs_complete(h, cfg, ls[j], ls[j].acts.take(i)),
     ensures
         !accounts_proved(h, cfg, ls),
@@ -186,7 +184,7 @@ pub proof fn lemma_late_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, .. } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && ps[m].kind is Initial && 0
+        ls[j].acts[i] matches Act::Sent { at, ps, .. } && 0 <= m < ps.len() && ps[m].kind is Initial && 0
             <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose),
         discarded(h, cfg, ls[j], ls[j].acts.take(i), PacketKind::Initial),
     ensures
@@ -200,7 +198,7 @@ pub proof fn lemma_later_initial_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     requires
         0 <= j < ls.len(),
         0 <= p < q < i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, .. } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && ps[m].kind is Initial,
+        ls[j].acts[i] matches Act::Sent { at, ps, .. } && 0 <= m < ps.len() && ps[m].kind is Initial,
         ls[j].acts[p] matches Act::Opened { p: x, .. } && x.kind is Handshake,
         ls[j].acts[q] matches Act::Opened { seen, .. } && seen > p,
     ensures
@@ -232,7 +230,7 @@ proof fn lemma_sealed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int, 
         dgrams_sealed(h, cfg, l),
         0 <= i < l.acts.len(),
         shaped(l.acts.take(i)),
-        l.acts[i] matches Act::Sent { at, ps, gens } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && 0 <= x < ps.len() && 0 <= y
+        l.acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && 0 <= x < ps.len() && 0 <= y
             < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose),
     ensures
         gen_led(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m], l.acts[i]->Sent_gens[m]),
@@ -253,7 +251,7 @@ pub proof fn lemma_other_generation_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
         shaped(ls[j].acts.take(i)),
-        ls[j].acts[i] matches Act::Sent { at, ps, gens } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
             <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose) && (gens[m] < gen_used(ls[j].acts.take(i))
             || gens[m] > gen_used(ls[j].acts.take(i)) + 1),
     ensures
@@ -270,7 +268,7 @@ pub proof fn lemma_early_update_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
         shaped(ls[j].acts.take(i)),
-        ls[j].acts[i] matches Act::Sent { at, ps, gens } && ev_data(h[at]).len() == packets_len(ps) && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
+        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && 0
             <= x < ps.len() && 0 <= y < ps[x].frames.len() && !(ps[x].frames[y] is ConnectionClose) && gens[m] == gen_used(ls[j].acts.take(i)) + 1
             && (forall|b: int, off: nat, seen: nat| !#[trigger] authentic(h, cfg, ls[j], ls[j].acts.take(i), b, off, seen, gens[m])),
         !hs_complete(h, cfg, ls[j], ls[j].acts.take(i)) || forall|k: int| 0 <= k < i && (#[trigger] ls[j].acts.take(i)[k]) is Sent ==> !has_gen(

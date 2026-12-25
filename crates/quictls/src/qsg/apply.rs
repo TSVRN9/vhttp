@@ -6,6 +6,8 @@
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_order::*;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_keyed::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
@@ -247,6 +249,7 @@ proof fn lemma_installed_held(v0: SpecQuicServer, v: SpecQuicServer, l: Level, c
             crate::api_spec::qs_gen::lemma_gen_ext(v0.log, v.log, v0.kp, v0.sec);
         }
     }
+    crate::api_spec::qs_keyed::lemma_keyed_install(v0, v, l);
 }
 
 /// `Installed` joins the log with its keys placed: a step of the key phase.
@@ -346,6 +349,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             !(l is OneRtt),
+            // Written under keys TLS gave (RFC 9001 §4.1.4).
+            l is Handshake ==> installed(old(self).view().log, Level::Handshake),
             // The bytes are TLS's next at `l`, whose level is live, so none is dropped (out.rs).
             old(self).view().h3s.conn.v_phase_spec() is Open && old(self).view().h3s.conn.v_live(level_kind(l)),
             super::out::out_prefix(
@@ -411,6 +416,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_rx_run_same(v0.h3s.conn, self.view().h3s.conn);
             lemma_fed_kept_sent(self.view().h3s.conn, v0.h3s.conn);
             reveal(super::out::qsg_out_ok);
+            assert(crate::api_spec::qs_keyed::wrote_ok(self.view().h3s.conn, v0.log)) by {
+                reveal(crate::api_spec::qs_keyed::wrote_ok);
+            }
             lemma_batch_sent(v0, self.view());
         }
     }
@@ -577,6 +585,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_log_installed(v0.log, l, client@, server@);
             lemma_new_data_push(v0.log, v0.tls, v0.tls, TlsCall::Installed { level: l, client: client@, server: server@ });
             reveal(unkeyed_ok);
+            lemma_ext_push(v0.log, TlsCall::Installed { level: l, client: client@, server: server@ });
+            lemma_wrote_log(v0.h3s.conn, v0.log, self.view().log);
         }
         self.place_keys(l, &kp, client, server, Tracked(b));
         // the slots hold the keys now
@@ -803,6 +813,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             tp_known(old(self).view().h3s.conn),
+            // TLS completes past its 1-RTT keys.
+            installed(old(self).view().log, Level::OneRtt),
             old(b).n() >= k_bytes(2) + 2 * k_h3s(),
         ensures
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.

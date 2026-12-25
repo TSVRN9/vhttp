@@ -10,7 +10,7 @@ What is proved over the run (`server_ok_run`) is said here of the lives, by the 
 | `begins_with` | | proved | `lifted::lemma_begins` |
 | `life_timed` of each life: every clock read of its life, once, in order (was inside `life_ok`) | B1, E1 | proved | `lifted::lemma_lift_timed` |
 | `numbers_rise` of each life: no packet number twice (was only inside `packet_allowed`) | B3 | proved | `numbers.rs` |
-| `dgrams_sealed` of each life: a datagram as long as its packets is those, under the keys and generations its act names (was only inside `sent_allowed`) | B2 | proved | `sealed.rs` |
+| `dgrams_sealed` of each life: a datagram is its packets, under the keys and generations its act names (was only inside `sent_allowed`) | B2 | proved | `sealed.rs` |
 | `credit_kept` of each life: no STREAM frame past the client's limits (named out of `frame_ok`) | B9 | proved | `credit.rs` |
 | `causes_kept` of each life: what an ACK or RETIRE_CONNECTION_ID names came (named out of `frame_ok`) | B10, in part | proved | `causes.rs` |
 | `ids_numbered` of each life: the IDs it issued are numbered in order (named out of `frame_ok`) | B10, in part | proved | `id_nums.rs` |
@@ -37,7 +37,7 @@ Twenty are proved. Three are left: `life_ok`, `moves`, `received_ok`. `life_ok` 
 
 - **D3**, what is left of it in `sent_allowed`: after the client's close, no close of ours that was not out before (`closed_by_them ==> closed_by_us is None`). `close_last` has the rest.
 - **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have all but HTTP/3's errors and the causes that the acts do not show (rows mm-close-app, -aead, -early, -ids, -milder, mm-end-h3).
-- **B2** (`wire`): proved of every datagram that is as long as its packets (`dgrams_sealed`, cl-tlsens2). Needs of quic: that it logs no packet there are no keys for (docs/areas/cl-tlsens2.md).
+- **B2** (`wire`): proved of every datagram (`dgrams_sealed`, cl-tlsens2 and cl-owes2).
 - **E5** (`gone_ok`): `ends_ok` gives a passed deadline; the clause asks for the time in the acts (`end_at`, `idle_at`). Needs of quic: the idle and closing deadlines (`v_idle_term`, closed) as functions of the two logs.
 - **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.
 - **E6** (`moves`): row moves-lift; docs/areas/cl-tlsens3.md, E6, says what each duty needs.

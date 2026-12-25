@@ -197,6 +197,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_only_refl(va.log);
             lemma_only_push(va.log, va.log, e);
             lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
+            reveal(crate::api_spec::qs_keyed::wrote_ok);
         }
     }
 

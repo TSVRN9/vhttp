@@ -8,6 +8,7 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_gen::*;
 #[allow(unused_imports)]
+use crate::api_spec::qs_keyed::*;
 use crate::api_spec::qs_kp::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_link::*;
@@ -80,7 +81,7 @@ verus! {
 /// What `seal_one` leaves for `settle_sealed`: `v` is `m` past the poll with the key phase the protection of `dg` left, `out` the
 /// bytes for `r`; with no datagram, `m`'s own key phase and no bytes.
 #[verifier::opaque]
-spec fn sealed_as(m: SpecQuicServer, v: SpecQuicServer, dg: Option<quic::datagram::SpecOutDatagram>, r: Option<PathId>, out: Seq<u8>) -> bool {
+pub open spec fn sealed_as(m: SpecQuicServer, v: SpecQuicServer, dg: Option<quic::datagram::SpecOutDatagram>, r: Option<PathId>, out: Seq<u8>) -> bool {
     &&& v == (SpecQuicServer { h3s: v.h3s, kp: v.kp, ..m })
     // all of `kp_pre` but the log, which holds the datagram from the poll on
     &&& kp_slots(SpecQuicServer { kp: v.kp, ..m })
@@ -254,6 +255,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             link_ok(v0),
             v0.h3s.conn.v_phase_spec() is Open ==> !rx_over(old(self).view().kp, v0.failed_lh),
             kp_logged(old(self).view().h3s.conn.v_out_log(), old(self).view().kp),
+            keyed(v0),
+            old(self).view().kp == v0.kp || (old(self).view().kp is Some <==> v0.kp is Some) && seals_in(old(self).view().h3s.conn, old(self).view().kp),
             old(b).n() >= 4 * k_h3s(),
         ensures
             final(self).wf(),
@@ -280,6 +283,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_taken_kept(v1.h3s.conn, v0.h3s.conn, v0.log);
+            lemma_keyed_kept(v0, v1);
             assert(kp_pre(v1));
             lemma_kp_step_pre(v1, self.view());
             lemma_kp_inv_of(self.view());
@@ -394,6 +398,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             let m = with_kp(m0, qs_initiate(v0, now));
             assert(qs_nn(m0) == qs_nn(v0));
             assert(m.kp == v.kp && m.sec == v.sec);
+            assert(keyed(m)) by {
+                assert(m.kp == m0.kp || m.kp->Some_0.sent == 0);
+                lemma_frames_refl(m0.h3s.conn);
+                lemma_keyed_kept(m0, m);
+            }
             lemma_moved_ok(m0, m, qs_nn(v0));
         }
     }
@@ -479,10 +488,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_pre(m),
             h3s_step_transmit(m.h3s, old(self).view().h3s, now, dg),
             sealed_as(m, old(self).view(), dg, r, out),
+            dg is Some ==> seals_in(old(self).view().h3s.conn, old(self).view().kp),
             old(b).n() >= 4 * k_h3s(),
         ensures
             final(self).wf(),
             qs_tx_kp(m, now, final(self).view(), r, out),
+            final(self).view().h3s == old(self).view().h3s,
             old(b).n() - final(b).n() <= 4 * k_h3s(),
     {
         hide(rfc_protect_datagram_kp);
@@ -519,6 +530,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_ok(v0),
             with_kp(old(self).view(), v0) == old(self).view(),
             old(self).view().keys == v0.keys,
+            qs_aead_close(v0, old(self).view(), now),
             inputs == (
                 v0.h3s.conn.v_live(PacketKind::OneRtt) && v0.h3s.conn.v_phase_spec() is Open,
                 v0.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked,
@@ -529,6 +541,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             r.1.wf(),
             qs_tx_kp(with_kp(old(self).view(), qs_updated(v0, now, r.0 is Some)), now, final(self).view(), r.0, r.1@),
+            // Every packet logged is in the bytes.
+            r.0 is Some ==> r.1@.len() == quic::datagram::packets_len(final(self).view().h3s.conn.v_out_log().last().packets),
             old(b).n() - final(b).n() <= x_seal(),
     {
         let ghost m0 = self.view();
@@ -568,6 +582,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 k.lemma_wf();
             }
             lemma_conn_ok_kp(m, m0);
+            self.s.lemma_wf();
+            super::seal_all::lemma_seal_polled(v0, m0, m, v1, now, dv, r, out@);
             if r is None {
                 assert(out@ =~= Seq::<u8>::empty());
             }
@@ -680,6 +696,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_gen_moved(v1.log, v1.kp, v.kp, v1.sec);
             lemma_slots_sent(v1, v);
             lemma_logged_same(v1.h3s.conn.v_out_log(), v1.kp, v.kp);
+            lemma_frames_refl(v1.h3s.conn);
+            assert(seals_in(v1.h3s.conn, v1.kp)) by {
+                reveal(keyed);
+            }
+            assert(v1.kp matches Some(k) ==> v.kp->Some_0.sent == k.sent);
+            lemma_keyed_kept(v1, v);
             assert(kp_pre(v));
             lemma_kp_inv_of(v);
             lemma_ended_same(v, v1);

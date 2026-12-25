@@ -17,6 +17,8 @@ broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_cl
 pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -> bool {
     // P16.
     &&& out_datagram_len(d) <= MAX_DATAGRAM
+    // One packet a level at most, and one at least: an empty datagram says nothing to anyone.
+    &&& 1 <= d.packets.len() <= 3
     // P7.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> out_packet_wf(
@@ -46,10 +48,11 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.streams_view(), #[trigger] d.packets[i].frames[j])
     // Master clause B: our connection IDs and their reset tokens are the ones drawn (conn/cid_log.rs).
     &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_drawn(o.draws_spec(), #[trigger] d.packets[i])
-    // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing). The 1-RTT
+    // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing, nor one TLS
+    // has not given yet). The 1-RTT
     // level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
     &&& forall|i: int|
-        0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
+        0 <= i < d.packets.len() ==> o.tx_keyed((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.tls_out())
     // RFC 9000 §13.2.1: no owed ACK is forgotten, and a lone ACK answers an ack-eliciting packet.
@@ -529,6 +532,128 @@ pub(super) proof fn lemma_ids_out_packet(s0: Seq<(u64, Seq<u8>)>, s: Seq<SpecOut
     reveal(ids_out);
     assert(s.push(v).drop_last() =~= s);
     lemma_ids_cat(sent_frames(s), v.frames);
+}
+
+/// None owed left, and the frames only grew.
+pub(super) proof fn lemma_rets_more(p0: Seq<u64>, f0: Seq<SpecFrame>, p1: Seq<u64>, f1: Seq<SpecFrame>)
+    requires
+        forall|s: u64| #[trigger] p0.contains(s) ==> p1.contains(s),
+        extends(f0, f1),
+    ensures
+        rets_out(p0, f0, p1, f1),
+{
+    reveal(rets_out);
+    assert forall|s: u64| #[trigger] retire_due(p0, f0, s) implies retire_due(p1, f1, s) by {
+        if f0.contains(SpecFrame::RetireConnectionId(s)) {
+            let i = choose|i: int| 0 <= i < f0.len() && f0[i] == SpecFrame::RetireConnectionId(s);
+            assert(f1[i] == f0[i]);
+        }
+    }
+}
+
+/// A call that touches none of those owed, and sends nothing.
+pub(super) proof fn lemma_rets_none(p: Seq<u64>)
+    ensures
+        rets_out(p, Seq::empty(), p, Seq::empty()),
+{
+    reveal(rets_out);
+}
+
+/// A poll's: the teardown before it (`o` to `m`) keeps those owed, and the mark after it (`n` to `c`).
+pub(super) proof fn lemma_rets_polled(o: PeerCids, m: PeerCids, n: PeerCids, c: PeerCids, r: Option<SpecOutDatagram>)
+    requires
+        rets_kept(o, m),
+        rets_sent(m, n, r),
+        rets_kept(n, c),
+    ensures
+        rets_sent(o, c, r),
+{
+    let f = match r {
+        Some(d) => sent_frames(d.packets),
+        None => Seq::empty(),
+    };
+    lemma_rets_more(o.retire_pending_spec(), Seq::empty(), m.retire_pending_spec(), Seq::empty());
+    lemma_rets_more(n.retire_pending_spec(), f, c.retire_pending_spec(), f);
+    lemma_rets_trans(o.retire_pending_spec(), Seq::empty(), m.retire_pending_spec(), Seq::empty(), n.retire_pending_spec(), f);
+    lemma_rets_trans(o.retire_pending_spec(), Seq::empty(), n.retire_pending_spec(), f, c.retire_pending_spec(), f);
+}
+
+/// The first one owed goes in frame `g`.
+pub(super) proof fn lemma_rets_push(p0: Seq<u64>, f0: Seq<SpecFrame>, p1: Seq<u64>, g: SpecFrame)
+    requires
+        p1 == p0 || p0.len() > 0 && p1 == p0.drop_first() && g == SpecFrame::RetireConnectionId(p0[0]),
+    ensures
+        rets_out(p0, f0, p1, f0.push(g)),
+{
+    reveal(rets_out);
+    let f1 = f0.push(g);
+    assert(f1.last() == g);
+    assert forall|s: u64| #[trigger] retire_due(p0, f0, s) implies retire_due(p1, f1, s) by {
+        if f0.contains(SpecFrame::RetireConnectionId(s)) {
+            let i = choose|i: int| 0 <= i < f0.len() && f0[i] == SpecFrame::RetireConnectionId(s);
+            assert(f1[i] == f0[i]);
+        } else {
+            let i = choose|i: int| 0 <= i < p0.len() && p0[i] == s;
+            if p1 != p0 && i > 0 {
+                assert(p1[i - 1] == s);
+            } else if p1 != p0 {
+                assert(f1[f0.len() as int] == SpecFrame::RetireConnectionId(s));
+            }
+        }
+    }
+}
+
+pub(super) proof fn lemma_rets_trans(p0: Seq<u64>, f0: Seq<SpecFrame>, p1: Seq<u64>, f1: Seq<SpecFrame>, p2: Seq<u64>, f2: Seq<SpecFrame>)
+    requires
+        rets_out(p0, f0, p1, f1),
+        rets_out(p1, f1, p2, f2),
+    ensures
+        rets_out(p0, f0, p2, f2),
+{
+    reveal(rets_out);
+}
+
+/// No packet joined, so none of those owed left.
+pub(super) proof fn lemma_rets_idle(p0: Seq<u64>, p1: Seq<u64>, f: Seq<SpecFrame>)
+    requires
+        rets_out(p0, Seq::empty(), p1, Seq::empty()),
+    ensures
+        rets_out(p0, f, p1, f),
+{
+    reveal(rets_out);
+    assert forall|s: u64| #[trigger] retire_due(p0, f, s) implies retire_due(p1, f, s) by {
+        if p0.contains(s) {
+            assert(retire_due(p0, Seq::empty(), s));
+            assert(retire_due(p1, Seq::empty(), s));
+        }
+    }
+}
+
+/// Packet `v` joins the packets `s`: the retirements it took from those owed are in the datagram.
+pub(super) proof fn lemma_rets_packet(p0: Seq<u64>, p1: Seq<u64>, s: Seq<SpecOutPacket>, v: SpecOutPacket)
+    requires
+        rets_out(p0, Seq::empty(), p1, v.frames),
+    ensures
+        rets_out(p0, sent_frames(s), p1, sent_frames(s.push(v))),
+{
+    reveal(rets_out);
+    let (a, b) = (sent_frames(s), sent_frames(s.push(v)));
+    assert(s.push(v).drop_last() =~= s);
+    assert(b == a + v.frames);
+    assert forall|x: u64| #[trigger] retire_due(p0, a, x) implies retire_due(p1, b, x) by {
+        let r = SpecFrame::RetireConnectionId(x);
+        if a.contains(r) {
+            let i = choose|i: int| 0 <= i < a.len() && a[i] == r;
+            assert(b[i] == r);
+        } else {
+            assert(retire_due(p0, Seq::empty(), x));
+            assert(retire_due(p1, v.frames, x));
+            if v.frames.contains(r) {
+                let i = choose|i: int| 0 <= i < v.frames.len() && v.frames[i] == r;
+                assert(b[a.len() + i] == r);
+            }
+        }
+    }
 }
 
 /// Packet `p` of space `k` was built, or none: the NEW_CONNECTION_IDs sent went from `s0` to `s1` by its own, and only a
@@ -1280,6 +1405,9 @@ pub(super) const CLOSE_FRAME_MAX: usize = 83;
 /// adds. Two of them fit `MAX_DATAGRAM`.
 #[allow(dead_code)]
 pub(super) const CLOSE_PACKET_MAX: usize = 146;
+
+/// The longest datagram of closes: an Initial and a Handshake packet, or a 1-RTT one (`close_spaces`).
+pub const CLOSE_DATAGRAM_MAX: u64 = 292;
 
 /// A datagram of nothing but CONNECTION_CLOSE passes P2 and P17.
 pub(super) proof fn lemma_only_close(d: SpecOutDatagram)

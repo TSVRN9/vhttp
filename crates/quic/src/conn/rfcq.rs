@@ -149,6 +149,7 @@ pub(super) proof fn lemma_close_refused(o: Connection, n: Connection, ps: Seq<Sp
 {
     super::bridge::lemma_bridge_phase_spec();
     super::bridge::lemma_bridge_close_spec();
+    super::bridge::lemma_bridge_closes();
     super::bridge::lemma_bridge_out_log();
 }
 

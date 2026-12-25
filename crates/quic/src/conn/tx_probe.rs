@@ -75,9 +75,10 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
 impl Connection {
     /// QC6CUT5-R1: an owed probe of space `k` fits the datagram the next `poll_transmit` builds: the space is live with
     /// a packet number left (§12.3), the active path's MTU did not fail, its amplification budget leaves a byte of
-    /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
+    /// frames after the packet's overhead, TLS gave the keys to seal it with (`hs_keyed`), and an Initial can be padded to 1200 bytes (§14.1).
     pub open(super) spec fn probe_fits(&self, k: PacketKind) -> bool {
         &&& self.live(k)
+        &&& k is Handshake ==> self.hs_keyed()
         &&& self.sent(k).next_pn_spec() < pn_end(k)
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
         &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= 1
@@ -109,6 +110,16 @@ impl Connection {
         &&& self.rec_room_ok(PacketKind::OneRtt)
         &&& self.room_spec(PacketKind::OneRtt, self.left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1
             + crate::streams::POLL_MIN
+    }
+
+    /// The client's connection IDs, and the retirements owed for them.
+    pub open(super) spec fn peer_ids(&self) -> PeerCids {
+        self.peer_cids
+    }
+
+    /// Our connection IDs, and those owed to the client.
+    pub open(super) spec fn local_ids(&self) -> LocalCids {
+        self.local_cids
     }
 
     /// HANDSHAKE_DONE's state.
@@ -239,6 +250,7 @@ impl Connection {
             self.left_for_ack() == o.left_for_ack(),
     {
         self.lemma_tx_kept(o);
+        assert(self.hs_keyed() == o.hs_keyed()) by { reveal(Connection::hs_keyed); }
         assert forall|k: PacketKind| #[trigger] self.probe_fits(k) == o.probe_fits(k) by {
             assert(self.header_bytes_spec(k) == o.header_bytes_spec(k));
         }
@@ -370,6 +382,7 @@ impl Connection {
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + ids_of(frames_view(r.0@)),
+            rets_out(old(self).peer_cids.retire_pending_spec(), Seq::empty(), final(self).peer_cids.retire_pending_spec(), frames_view(r.0@)),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             pend_of(final(self).pend@, k) == frame_pieces(frames_view(r.0@)),
             r.0@.len() == r.1 ==> frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
@@ -412,10 +425,13 @@ impl Connection {
             lemma_in_tail_none(self.polled@, sf1, n as int);
             lemma_ids_none(sf1);
             assert(self.local_cids.sent_spec() + ids_of(sf1) =~= self.local_cids.sent_spec());
+            lemma_rets_more(old(self).peer_cids.retire_pending_spec(), Seq::empty(), self.peer_cids.retire_pending_spec(), sf1);
         }
         if may_elicit {
+            let ghost p1 = self.peer_cids.retire_pending_spec();
             self.collect_others_b(k, left, &mut fs, Ghost(room as nat), Tracked(bud));
             proof {
+                lemma_rets_trans(old(self).peer_cids.retire_pending_spec(), Seq::empty(), p1, sf1, self.peer_cids.retire_pending_spec(), frames_view(fs@));
                 lemma_ids_out_from(old(self).local_cids.sent_spec(), sf1, self.local_cids.sent_spec(), frames_view(fs@));
                 lemma_tracks_from_empty(sf1, frames_view(fs@), pend_of(self.pend@, k));
                 lemma_ack_ok_extends(sf1, frames_view(fs@), old(self).recv(k), k, room as nat);

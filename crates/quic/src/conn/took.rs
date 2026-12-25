@@ -382,7 +382,7 @@ impl Connection {
             b.complete == o.complete,
             b.odcid_spec() == o.odcid_spec() && b.client_scid_spec() == o.client_scid_spec(),
             b.rxq() == o.rxq(),
-            b.pns_same(o),
+            b.pns_keyed(o),
             b.paths.has(path) == o.paths.has(path),
             gate_kept(o.view_spec(), b.view_spec(), path, len),
             no_room(b.view_spec(), path) == no_room(o.view_spec(), path),
@@ -557,7 +557,7 @@ impl Connection {
         super::bridge::lemma_bridge_has_path();
         reveal(Connection::one_judged);
         let (v0, v, z, f) = (o.view_spec(), b.view_spec(), c.view_spec(), ps[0].dcid);
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         assert(t == !(z.v_phase_spec() is Open)) by { reveal(packet_stops); }
         assert(packets_from(v0, path, len, ps, n, v, z, None)) by {
@@ -631,7 +631,8 @@ impl Connection {
         assert(took.take(ps.len() as int) =~= took);
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
-        super::bridge::lemma_bridge_pns_same();
+        super::bridge::lemma_bridge_closes();
+        super::bridge::lemma_bridge_pns_keyed();
         super::bridge::lemma_bridge_now_spec();
         let (v0, v, z) = (o.view_spec(), b.view_spec(), c.view_spec());
         lemma_marks_run(v0, path, len, first, ps.take(ps.len() as int), took, v);

@@ -22,7 +22,7 @@ use crate::qsg::kp::lemma_aead_close_kept;
 use h3::message::SpecResponse;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_spec, lemma_unfold_v_deadline_passed, lemma_unfold_v_now_spec, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out};
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_spec, lemma_unfold_v_closes, lemma_unfold_v_deadline_passed, lemma_unfold_v_now_spec, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::v_transmit_ok;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -183,6 +183,8 @@ pub proof fn lemma_close_same(o: SpecConn, c: SpecConn)
     lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_close_spec(o);
     lemma_unfold_v_close_spec(c);
+    lemma_unfold_v_closes(o);
+    lemma_unfold_v_closes(c);
 }
 
 /// No call reopens a connection or changes the close it recorded (RFC 9000 §10.2: "An endpoint in the closing state"

@@ -217,6 +217,7 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     requires
         qsg_owed_ok(v0, l, data),
         !(v0.tls.wire.out is Alert),
+        log_ext(v0.log, v1.log),
         v1.tls == tls_next(v0.tls, l, data, rand),
         qsg_log_ok(v1.log),
         unkeyed_ok(v1.log, v1.tls.hs.phase),
@@ -232,6 +233,7 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
 {
     reveal(secrets_kept);
     lemma_rx_tls(v0.h3s.conn, v0.tls, l, data, rand, v0.fed_i, v0.fed_h);
+    crate::api_spec::qs_keyed::lemma_wrote_log(v0.h3s.conn, v0.log, v1.log);
     reveal(qsg_phase_ok);
     reveal(qsg_send_ok);
 }
@@ -463,6 +465,7 @@ proof fn lemma_read_on(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat
         on_level(v0, l),
     ensures
         on_level(w, l),
+        w.h3s.conn.v_live(PacketKind::OneRtt) == v0.h3s.conn.v_live(PacketKind::OneRtt),
 {
     reveal(feed_read_post);
     lemma_unfold_v_read_same(w.h3s.conn, v0.h3s.conn);
@@ -470,7 +473,51 @@ proof fn lemma_read_on(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat
     lemma_unfold_v_live(v0.h3s.conn, PacketKind::OneRtt);
 }
 
+/// The read keeps the key phase's part.
+#[verifier::spinoff_prover]
+proof fn lemma_read_kp(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat, data: Seq<u8>)
+    requires
+        feed_read_post(v0, w, l, max, data),
+    ensures
+        kp_step(v0, w),
+{
+    hide(kp_slots);
+    hide(crate::api_spec::qs_link::link_ok);
+    reveal(feed_read_post);
+    lemma_kp_same(v0, w);
+}
+
+/// `lemma_feed_empty`'s exact close: none, and nothing given (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_empty_exact(v0: SpecQuicServer, w: SpecQuicServer, l: Level, rt: Seq<u8>, max: nat, data: Seq<u8>)
+    requires
+        feed_read_post(v0, w, l, max, data),
+        data.len() == 0,
+    ensures
+        feed_exact(v0, w, l, max, rt, true),
+{
+    reveal(read_exact);
+    reveal(feed_read_post);
+}
+
+/// `lemma_feed_empty`'s step (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_empty_stepped(v0: SpecQuicServer, w: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, data: Seq<u8>)
+    requires
+        feed_read_post(v0, w, l, max, data),
+        data.len() == 0,
+        cids_kept(v0.h3s.conn, w.h3s.conn),
+    ensures
+        qs_ensures_feed(v0, w, l, now, r, was, max, true, w, data),
+{
+    hide(feed_exact);
+    lemma_empty_exact(v0, w, l, r.tls, max, data);
+    reveal(feed_read_post);
+    lemma_by_refl(v0.log, None, r.tls);
+}
+
 /// `feed` with nothing read: `qs_ensures_feed` of the read alone.
+#[verifier::spinoff_prover]
 pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool,
     max: nat, data: Seq<u8>)
     requires
@@ -495,10 +542,11 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
             ..v0
         }),
 {
-    reveal(read_exact);
+    hide(kp_step);
+    hide(qs_ensures_feed);
+    lemma_read_kp(v0, w, l, max, data);
+    lemma_empty_stepped(v0, w, l, now, r, was, max, data);
     reveal(feed_read_post);
-    lemma_kp_same(v0, w);
-    lemma_by_refl(v0.log, None, r.tls);
 }
 
 /// TLS's step keeps its configuration and parameters.
@@ -560,9 +608,9 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
     hide(qs_ensures_feed);
     lemma_feed_stepped(v0, w, v, l, now, r, was, max, data, ok);
     lemma_next_cfg(w.tls, l, data, r.tls);
+    lemma_read_kp(v0, w, l, max, data);
     reveal(feed_read_post);
     reveal(feed_tls_post);
-    lemma_kp_same(v0, w);
     lemma_kp_step_trans(v0, w, v);
 }
 
@@ -878,6 +926,7 @@ proof fn lemma_called_batch(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     lemma_new_data_push(v0.log, t0, v1.tls, e);
     super::out::lemma_out_called(v0.h3s.conn, t0, l, data, rand);
     super::out::lemma_tp_called(v0.h3s.conn, t0, l, data, rand);
+    lemma_ext_push(v0.log, e);
     lemma_call_secrets(t0, l, data, rand);
     lemma_core_tls(v0, v1, l, data, rand);
 }
@@ -932,6 +981,28 @@ proof fn lemma_called_level(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     reveal(tls_called);
     reveal(qsg_known_ok);
     super::out::lemma_call_ends(v0.tls, l, data, rand, dv);
+    lemma_called_app(v0, v1, l, data, rand, res, dv);
+}
+
+/// TLS called on `data`: the 1-RTT keys are installed once its flight is sent, or this batch gives them.
+#[verifier::spinoff_prover]
+proof fn lemma_called_app(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Seq<u8>, rand: Seq<u8>,
+    res: Result<(), u64>, dv: Seq<SpecTlsEvent>)
+    requires
+        level_told(v0),
+        v0.h3s.conn.v_phase_spec() is Open,
+        tls_called(v0, v1, l, data, rand, res, dv),
+        res is Ok,
+    ensures
+        past_hello(v1.tls.hs.phase) ==> installed(v1.log, Level::OneRtt) || (super::hello::gives_app(dv, 0) && super::hello::no_complete(dv, 0)),
+{
+    hide(spec_on_crypto);
+    reveal(tls_called);
+    lemma_hello_order(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand);
+    if installed(v0.log, Level::OneRtt) {
+        reveal(log_by);
+        lemma_ext_installed(v0.log, v1.log, Level::OneRtt);
+    }
 }
 
 /// TLS called on `data`: what `apply` needs of its events, apart from their sizes.
@@ -1087,9 +1158,11 @@ proof fn lemma_failed_step(v0: SpecQuicServer, vf: SpecQuicServer, v: SpecQuicSe
         vf == app_dropped(v0, was),
         v == (SpecQuicServer { h3s: v.h3s, ..vf }),
         v.h3s.conn.v_frames_same(v0.h3s.conn),
-        v.h3s.conn.v_pns_same(v0.h3s.conn),
+        v.h3s.conn.v_pns_keyed(v0.h3s.conn),
+        !was ==> !v0.h3s.conn.v_live(PacketKind::OneRtt),
         v.h3s.conn.rx_log == v0.h3s.conn.rx_log,
         v.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
+        v.h3s.conn.v_live(PacketKind::OneRtt) == v0.h3s.conn.v_live(PacketKind::OneRtt),
         v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v.h3s.conn.v_phase_spec() is Open),
     ensures
@@ -1103,8 +1176,58 @@ proof fn lemma_failed_step(v0: SpecQuicServer, vf: SpecQuicServer, v: SpecQuicSe
         lemma_held_forget(v0.log, v0.keys, vf.keys, v0.tls.cfg, v0.tls.tp);
         lemma_slots_forget(v0, vf);
         lemma_taken_kept(v.h3s.conn, v0.h3s.conn, v0.log);
+        let w = SpecQuicServer { h3s: v.h3s, ..v0 };
+        crate::api_spec::qs_keyed::lemma_keyed_kept(v0, w);
+        crate::api_spec::qs_keyed::lemma_keyed_forget(w, v);
         lemma_logged_same(v0.h3s.conn.v_out_log(), v0.kp, v.kp);
     }
+}
+
+/// The fed count with a read's bytes fits: it stays within the CRYPTO stream received (split from `feed_read` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_read_counted(v0: SpecQuicServer, c: SpecConn, l: Level, max: u64, out: Seq<u8>)
+    requires
+        qsg_core_ok(v0),
+        conn_inv(v0.h3s.conn),
+        conn_inv(c),
+        conn_step_crypto_read(v0.h3s.conn, c, level_kind(l), max, Seq::empty(), out),
+        c.v_crypto_end_spec(level_kind(l)) <= u64::MAX,
+    ensures
+        !(l is OneRtt) ==> v0.v_fed_spec(l) + out.len() <= u64::MAX,
+{
+    let o = v0.h3s.conn;
+    let k = level_kind(l);
+    lemma_read_elim(c, o, Some(k));
+    reveal(qsg_fed_ok);
+    if out.len() > 0 {
+        assert(o.v_phase_spec() is Open);
+        if !o.v_live(k) {
+            assert(v_crypto_drained(o, k));
+        }
+        assert(c.v_crypto_base_spec(k) <= c.v_crypto_end_spec(k));
+    }
+}
+
+/// `feed_read`'s bytes, counted: owed to TLS, and next in the client's stream (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_read_fed(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: u64, out: Seq<u8>)
+    requires
+        qsg_core_ok(v0),
+        level_rank(l) >= level_rank(v0.level),
+        conn_inv(v0.h3s.conn),
+        conn_inv(w.h3s.conn),
+        conn_step_crypto_read(v0.h3s.conn, w.h3s.conn, level_kind(l), max, Seq::empty(), out),
+        w == (SpecQuicServer { h3s: w.h3s, fed_i: w.fed_i, fed_h: w.fed_h, ..v0 }),
+        w.v_fed_spec(Level::Initial) == v0.v_fed_spec(Level::Initial) + (if l is Initial { out.len() } else { 0 }),
+        w.v_fed_spec(Level::Handshake) == v0.v_fed_spec(Level::Handshake) + (if l is Handshake { out.len() } else { 0 }),
+    ensures
+        told_upto(w, l, out, answers(w.log).len() as int),
+        qsg_owed_ok(w, l, out),
+{
+    lemma_tp_kept_same(w.h3s.conn, v0.h3s.conn);
+    lemma_core_read(v0, w, l, out.len());
+    lemma_read_told(v0, w, l, max, out);
+    lemma_rx_read(v0, w, l, max, out);
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
@@ -1162,17 +1285,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         // Bounds the count: what TLS has been handed is the stream up to the read offset.
         let _ = self.s.crypto_end(k, Tracked(b));
         proof {
-            let c = self.view().h3s.conn;
-            let o = v0.h3s.conn;
-            lemma_read_elim(c, o, Some(k));
-            reveal(qsg_fed_ok);
-            if r@.len() > 0 {
-                assert(o.v_phase_spec() is Open);
-                if !o.v_live(k) {
-                    assert(v_crypto_drained(o, k));
-                }
-                assert(c.v_crypto_base_spec(k) <= c.v_crypto_end_spec(k));
-            }
+            lemma_read_counted(v0, self.view().h3s.conn, l, max as u64, r@);
         }
         if r.len() > 0 {
             match l {
@@ -1182,10 +1295,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
         }
         proof {
-            lemma_tp_kept_same(self.view().h3s.conn, v0.h3s.conn);
-            lemma_core_read(v0, self.view(), l, r@.len());
-            lemma_read_told(v0, self.view(), l, max as u64, r@);
-            lemma_rx_read(v0, self.view(), l, max as u64, r@);
+            lemma_read_fed(v0, self.view(), l, max as u64, r@);
         }
         r
     }
@@ -1259,6 +1369,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(self).view().tls.wire.out == tls::rfc8446::SpecHsOut::Alert(code),
             old(self).view().tls.hs.phase is Failed,
+            // A complete handshake keeps its keys: its close goes in a 1-RTT packet (RFC 9000 §10.2.3).
+            !was ==> !old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             old(b).n() >= k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -1341,6 +1453,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(v0, old(self).view()),
             log_by(v0.log, old(self).view().log, None, rt),
             v0.h3s.conn.v_phase_spec() is Open,
+            !was ==> !v0.h3s.conn.v_live(PacketKind::OneRtt),
             was ==> l is OneRtt,
             old(b).n() >= k_bytes(0),
         ensures
@@ -1442,6 +1555,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             level_rank(l) >= level_rank(old(self).view().level),
             on_level(old(self).view(), l),
             was ==> l is OneRtt,
+            !was ==> !old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             0 < data@.len() <= MAX_FEED,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_feed_tls(l, data@.len() as nat),
@@ -1561,6 +1675,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             level_rank(l) >= level_rank(old(self).view().level),
             on_level(old(self).view(), l),
             was ==> l is OneRtt,
+            !was && old(self).view().h3s.conn.v_phase_spec() is Open ==> !old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             max <= MAX_FEED,
             old(b).n() >= x_feed(l, max as nat),
         ensures
