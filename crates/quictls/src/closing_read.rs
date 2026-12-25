@@ -7,7 +7,7 @@ use vstd::prelude::*;
 
 use crate::api::qs_reset_step;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::qs_credit::{few_told, log_few};
+use crate::api_spec::qs_credit::{few_told, log_done, log_few};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
@@ -60,9 +60,9 @@ pub open spec fn read_before(p: Option<SpecQuicServer>) -> spec_fn(u64) -> (nat,
     }
 }
 
-/// The client allows us fewer than HTTP/3's three streams, by its ClientHello and the packets in the log.
+/// The client allows us fewer than HTTP/3's three streams, by its ClientHello and the packets in the log, which completed the handshake.
 pub open spec fn too_few_uni(q: SpecQuicServer) -> bool {
-    log_few(q.tls.cfg, q.tls.tp, q.log)
+    log_few(q.tls.cfg, q.tls.tp, q.log) && log_done(q.tls.cfg, q.tls.tp, q.log)
 }
 
 /// The call that made `q` of `p`, or began it, closed it with the application error `c` for one of HTTP/3's reasons.
@@ -124,7 +124,7 @@ proof fn lemma_pump_closed(p: Option<SpecQuicServer>, o: SpecH3Server, m: SpecH3
             let r = lemma_cut_ended(c0, o, m, fs, gs, k, c);
             assert(read_before(p) =~= (|x: u64| h3s_read(o, x)));
         } else {
-            assert(few_uni(q.h3s.conn));
+            assert(few_uni(q.h3s.conn) && q.h3s.conn.v_live(PacketKind::OneRtt));
         }
     }
 }

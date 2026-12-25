@@ -173,6 +173,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.lemma_wf();
         assert(crate::api_spec::qs_link::link_ok(v));
         assert(crate::api_spec::qs_tls::told(v));
+        reveal(inv::qsg_done_ok);
         crate::api_spec::qs_credit::lemma_few_told(v);
     }
 

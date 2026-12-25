@@ -316,7 +316,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if old(self).view().h3s.conn.v_phase_spec() is Open {
                 old(self).view().tls.wire.out matches tls::rfc8446::SpecHsOut::Alert(e) ==> code == v_report_code(e)
             } else {
-                alert_closed(old(self).view().h3s.conn, old(self).view().tls.wire)
+                alert_closed(old(self).view().h3s.conn, old(self).view().tls.wire) && crate::api_spec::qs_credit::app_done(
+                    old(self).view().h3s.conn, old(self).view().tls)
             },
             old(b).n() >= k_bytes(0),
         ensures

@@ -147,10 +147,7 @@ pub proof fn lemma_app_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
         !broken(h, cfg, ls[k], ls[k].acts.take(n), true, c),
         !may_close(h, cfg, ls[k], ls[k].acts.take(n), true, c),
         c != h3::codes::H3_CLOSED_CRITICAL_STREAM,
-        // the client allows us our three streams, and nobody asked the server to stop
-        c == h3::codes::H3_GENERAL_PROTOCOL_ERROR ==> max_streams(frames_in(h, ls[k].acts.take(n)), false, their_tp(
-            tls(h, cfg, ls[k], ls[k].acts.take(n)).1,
-        ).initial_max_streams_uni) >= 3,
+        // nobody asked the server to stop
         c == h3::codes::H3_NO_ERROR ==> !(last_tick(ls[k].acts.take(n)) matches Some(t) && stopped(h, t)),
     ensures
         !accounts_proved(h, cfg, ls),
@@ -161,6 +158,22 @@ pub proof fn lemma_app_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
         let f = ps[j].frames[i];
         assert(f is ConnectionClose);
     }
+}
+
+/// H3_GENERAL_PROTOCOL_ERROR for the client's stream limit, however low, before the handshake is complete is refused: the client's
+/// MAX_STREAMS may still raise it (RFC 9114 §6.2).
+pub proof fn lemma_hasty_few_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (ps[j].frames[i]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && app && error_code == h3::codes::H3_GENERAL_PROTOCOL_ERROR),
+        !broken(h, cfg, ls[k], ls[k].acts.take(n), true, h3::codes::H3_GENERAL_PROTOCOL_ERROR),
+        !hs_complete(h, cfg, ls[k], ls[k].acts.take(n)),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    lemma_app_groundless_rejects(h, cfg, ls, k, n, j, i, h3::codes::H3_GENERAL_PROTOCOL_ERROR);
 }
 
 /// APPLICATION_ERROR below 1-RTT is refused when no error of HTTP/3's stands behind it.

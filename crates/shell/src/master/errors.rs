@@ -733,14 +733,12 @@ pub open spec fn app_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c:
     ||| may_close(h, cfg, l, a, true, c)
     // open: that our control stream was open when the client refused it
     ||| c == h3::codes::H3_CLOSED_CRITICAL_STREAM && stopped_by(frames_in(h, a), 3)
-    // open: that the handshake was complete
-    ||| c == h3::codes::H3_GENERAL_PROTOCOL_ERROR && max_streams(frames_in(h, a), false, their_tp(tls(h, cfg, l, a).1).initial_max_streams_uni) < 3
     // open: that the GOAWAY was written before it, or the handshake was not complete
     ||| c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t))
 }
 
 /// D1, as far as the server's lives are proved to keep it: code `c` of a CONNECTION_CLOSE sent after the acts `a` in a packet of kind `k`
-/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-refused, mm-close-hsdone, mm-close-goaway, mm-close-aead, mm-close-early and mm-close-ids).
+/// is one an RFC gives. What it leaves open of `close_ok` is named here (rows mm-close-refused, mm-close-goaway, mm-close-aead, mm-close-early and mm-close-ids).
 pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
     if app {
         k is OneRtt && app_known(h, cfg, l, a, c)

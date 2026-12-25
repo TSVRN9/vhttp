@@ -1041,8 +1041,10 @@ proof fn lemma_few_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: 
         norm(raw(h, a)) == norm(q.log),
     ensures
         max_streams(frames_in(h, a), false, their_tp(tls(h, cfg, l, a).1).initial_max_streams_uni) < 3,
+        hs_complete(h, cfg, l, a),
 {
     hide(quictls::api_spec::qs_tls::tls_fold);
+    reveal(quictls::api_spec::qs_credit::log_done);
     reveal(quictls::api_spec::qs_credit::log_few);
     crate::heard_fold::lemma_tls_raw(h, cfg, l, a);
     crate::heard_fold::lemma_fold_same(cfg.chains, l.tp, raw(h, a), q.log);

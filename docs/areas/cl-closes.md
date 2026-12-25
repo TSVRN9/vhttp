@@ -63,7 +63,7 @@ How it goes:
 
 Near the cap, for whoever changes these next (highest of 5 seeds): quic `collect_frames_b` 6.79M, shell `critic::get::sends::lemma_sent_from` 6.79M and `phases::lemma_moved_keys` 6.71M, quictls `pump_run` 6.44M.
 
-Left open, each a row of docs/carryovers.tsv: mm-close-refused, mm-close-hsdone, mm-close-goaway (D1); mm-end-request, mm-end-reset (D2).
+Left open, each a row of docs/carryovers.tsv: mm-close-refused, mm-close-goaway (D1); mm-end-request, mm-end-reset (D2).
 
 ### For brief W: two clauses of `master` that refuse a lawful server
 
