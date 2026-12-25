@@ -1097,7 +1097,7 @@ pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 /// expired before and the last packet opened did not acknowledge it; if a probe timeout expires, it was due (`pto_due`); if it counts
 /// persistent congestion, two packets show it (`lasts`); and before a clock is read, a packet opened or a datagram sent all that the last
 /// packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows
-/// mm-evict-probes and mm-rec-acts say what is between.
+/// mm-evict-owed and mm-rec-acts say what is between.
 pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
     let b = a.take(i);
     match a[i] {
@@ -1145,17 +1145,9 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
 }
 
-pub proof fn lemma_proved_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
-    requires
-        accounts_proved(h, cfg, ls),
-    ensures
-        accounts_woven(h, cfg, ls),
-{
-    hide(accounts_woven);
-}
-
-/// Those of them that are proved of the server's whole lives too, with loss recovery's acts (`blind::lemma_blind_accounts`): why it
-/// closed, that an error ended it, which keys were in use, whose its tokens and IDs are, its GOAWAYs and what it did as it ended are proved only of the same lives without these acts (row mm-woven-rest).
+/// The first part of them: all but why the server closed, that an error ended a connection, which keys were in use, whose the tokens and IDs
+/// are, the GOAWAYs and what is left of a packet taken. All of `accounts_proved` is proved of the server's whole lives too, with loss recovery's acts
+/// (`blind::lemma_blind_accounts`, `blind_rest::lemma_blind_proved`).
 pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])

@@ -216,14 +216,18 @@ pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 //# MAY mark any packets still in flight as lost.
 /// MM-147 (fixed), which was too strict: a probe timeout of `k` expired (`a`), and the client had two paths validated meanwhile: `x` and `y` answer
 /// it, and are no probes. The server then gives a packet up in place of the probe it still owes.
-pub proof fn lemma_path_pays_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Act, k: PacketKind)
+pub proof fn lemma_path_pays_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Act, k: PacketKind,
+    pn: u64, z: Pkt)
     requires
         a.len() > 0 && a.last() == (Act::Pto { k }),
         x matches Act::Sent { ps, .. } && !can_probe(ps),
         y matches Act::Sent { ps, .. } && !can_probe(ps),
+        !discarded(h, cfg, l, a.push(x).push(y), k),
+        find_pkt(pkts(h, a.push(x).push(y)), k, pn) == Some(z) && z.counts && z.eliciting && outstanding(h, cfg, l, a.push(x).push(y), z),
+        fated(h, cfg, l, a.push(x).push(y), z) is None,
     ensures
-        unprobed(h, cfg, l, a.push(x).push(y), k),
         probes(h, a.push(x).push(y)) == 2,
+        act_ok(h, cfg, l, a.push(x).push(y), Act::Lost { k, pn }),
 {
     let b = a.push(x);
     let c = b.push(y);
@@ -234,10 +238,11 @@ pub proof fn lemma_path_pays_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     assert(probes(h, a) == 2);
     assert(b.last() == x && c.last() == y);
     assert(probes(h, b) == 2);
+    lemma_evict_may(h, cfg, l, c, k, pn, z, k);
 }
 
-/// Then a packet that nothing else decided may be given up.
-pub proof fn lemma_evict_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, x: Pkt, j: PacketKind)
+/// While a space waits for its probe, a packet that nothing else decided may be given up.
+proof fn lemma_evict_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, x: Pkt, j: PacketKind)
     requires
         a.len() > 0 && !(a.last() is Gone),
         find_pkt(pkts(h, a), k, pn) == Some(x) && x.counts && x.eliciting && outstanding(h, cfg, l, a, x) && fated(h, cfg, l, a, x) is None,

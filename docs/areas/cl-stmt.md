@@ -10,6 +10,7 @@
 | cl-closes, first history | MM-145, `must_close`: `app_ends`, `request_ends` | done; that our server keeps it, row mm-end-request |
 | cl-closes, second history | MM-146, `may_close`: `app_may` | done; that the stream was open, row mm-close-refused |
 | mm-evict-probes | MM-147, `lost_ok`: `unprobed`; `probes`, `burst` and `sent_allowed`: `can_probe` | done; of our lives after a probe timeout, row mm-evict-owed |
+| mm-woven-rest | `story::accounted_by`: `accounts_proved` of the whole lives (`blind_rest.rs`) | done |
 
 Each has in `crates/shell/src/critic/lawful.rs` (or beside its old critic) a history that was refused and is accepted now, and a breach that is still refused.
 RCAs: docs/rca/2026-12-25-count-of-another-moment.md, 2026-12-25-frames-taken-at-once.md, 2026-12-25-path-it-cannot-use.md, 2026-12-25-close-for-bytes-not-needed.md, 2026-12-25-path-paid-the-probe.md.

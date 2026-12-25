@@ -177,7 +177,23 @@ pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         act_fine(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
-    reveal(opened_fine);
+    assert(opened_ok(h, cfg, l, a, at, off, gen, seen, p)) by {
+        reveal(opened_fine);
+    }
+    lemma_allowed_open(h, cfg, l, a, at, off, gen, seen, p);
+}
+
+proof fn lemma_allowed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        opened_ok(h, cfg, l, a, at, off, gen, seen, p),
+        this_turns(h, a, at),
+        a.len() > 0 ==> !(a.last() is Gone),
+        settled(h, cfg, l, a),
+        a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid) && !stopped(h, at),
+    ensures
+        act_fine(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
+{
+    hide(opened_ok);
     reveal(act_fine);
 }
 
