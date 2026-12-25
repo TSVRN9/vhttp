@@ -267,6 +267,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(self).tx_kept(o),
+            !(o.phase_spec() is Open),
             old(self).spaces_ok(spaces@),
             s.len() == spaces@.len(),
             forall|i: int| 0 <= i < s.len() ==> old(self).close_built(#[trigger] s[i], spaces@[i]),
@@ -298,6 +299,7 @@ impl Connection {
                 c0 == *old(self),
                 o.wf(),
                 c0.tx_kept(o),
+                !(o.phase_spec() is Open),
                 c0.spaces_ok(spaces@),
                 s.len() == spaces@.len(),
                 forall|i: int| 0 <= i < s.len() ==> c0.close_built(#[trigger] s[i], spaces@[i]),
@@ -351,6 +353,7 @@ impl Connection {
                 }
                 assert(frames_retire(v.frames, c.peer_cids)) by { reveal(frames_retire); }
                 assert(c.packet_timed(v)) by { reveal(frames_timed); }
+                assert(c.phase_spec() == o.phase_spec());
                 self.lemma_built_push(c, o, s.take(j as int), v);
                 assert(s.take(j as int + 1) =~= s.take(j as int).push(v));
                 assert forall|i: int| j + 1 <= i < s.len() implies self.sent(#[trigger] spaces@[i]).next_pn_spec()

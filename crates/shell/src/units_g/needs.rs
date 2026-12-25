@@ -25,7 +25,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{part_step, initial_od, shell_moved, shell_sent, slot_droppable};
+use crate::theorem::{holds_id, part_step, initial_od, shell_moved, shell_sent, slot_droppable};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::qs_inv;
 use byteq::budget::Budget;
@@ -226,13 +226,14 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
                 == Self::cid_routed(old) && Self::cid_clean(new) == Self::cid_clean(old),
     ;
 
-    /// N12, and of each ID the connection drew.
+    /// N12, and of each ID the connection drew, and of the client's first while it is in use.
     proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>)
         requires
+            qs_inv(v),
             quictls::api::qs_resets_with(v, key),
             Self::cid_clean(v),
             no_adds(qlog(v)),
-            quictls::api::qs_issued(v).contains(x) || quictls::drawn::draws_of(v).contains(x),
+            holds_id(v, x),
         ensures
             Self::cid_routed(v).contains(x),
     ;

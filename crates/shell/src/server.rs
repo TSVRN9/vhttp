@@ -554,8 +554,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost mut led4 = s.led@;
         proof {
             led4 = lemma_story_turn(v0, s.run@, s.units@, s.led@, run2, units2, runt, unitst, v4, run4, units4, None, None, Some(last));
-            lemma_story_told(v4, run4, units4, led4);
             u.lemma_wf();
+            lemma_story_told(v4, run4, units4, led4);
             s.u.lemma_wf();
             lemma_slot_push(s.sched@.ts, last);
             lemma_turn_kept(v0, v4, run4, units4, s.steps@, used, u.mem_len(), u.tables_mem(), s.asked@.push(asked));

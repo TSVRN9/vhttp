@@ -8,7 +8,7 @@ use vstd::prelude::*;
 
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::conn_rx::conn_rx_run;
+use quic::api_spec::conn_rx::{conn_read_still, conn_rx_run};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]
@@ -165,7 +165,7 @@ pub proof fn lemma_reads_boot(s0: SpecServer)
 
 /// A unit's step of a connection in the table takes the frames `unit_took` allows.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_took(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (gs: Seq<SpecFrame>)
+pub proof fn lemma_slot_took(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (gs: Seq<SpecFrame>)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c),
@@ -287,17 +287,21 @@ proof fn lemma_call_took(a: SpecQuicServer, b: SpecQuicServer)
 
 /// A transmit unit's sends take no frame.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_took(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+pub proof fn lemma_sent_took(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, c, now, new),
     ensures
         conn_rx_run(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, Seq::empty()),
+        conn_read_still(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
+        new.slots[c].q.h3s.emitted == old.slots[c].q.h3s.emitted,
+        new.slots[c].q.log == old.slots[c].q.log,
 {
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
     let k = new.hist.len() - old.hist.len();
     lemma_chain_took(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, k, k);
     if chain[k + 1] != chain[k] {
         lemma_reads_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
+        crate::heard_step::lemma_transmit_rx(chain[k], now, chain[k + 1], None, Seq::empty());
         lemma_quiet_twice(chain[0], chain[k], chain[k + 1]);
     }
 }
@@ -306,9 +310,13 @@ proof fn lemma_quiet_twice(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServ
     requires
         conn_rx_run(a.h3s.conn, b.h3s.conn, Seq::empty()),
         conn_rx_run(b.h3s.conn, c.h3s.conn, Seq::empty()),
+        conn_read_still(a.h3s.conn, b.h3s.conn),
+        conn_read_still(b.h3s.conn, c.h3s.conn),
     ensures
         conn_rx_run(a.h3s.conn, c.h3s.conn, Seq::empty()),
+        conn_read_still(a.h3s.conn, c.h3s.conn),
 {
+    quic::api_spec::conn_rx::lemma_still_trans(a.h3s.conn, b.h3s.conn, c.h3s.conn);
     quic::api_spec::conn_rx::lemma_rx_run_trans(a.h3s.conn, b.h3s.conn, c.h3s.conn, Seq::empty(), Seq::empty());
     assert(Seq::<SpecFrame>::empty() + Seq::<SpecFrame>::empty() =~= Seq::<SpecFrame>::empty());
 }
@@ -328,15 +336,20 @@ proof fn lemma_chain_took(
         forall|j: int| 0 <= j < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, j),
     ensures
         conn_rx_run(chain[0].h3s.conn, chain[i].h3s.conn, Seq::empty()),
+        conn_read_still(chain[0].h3s.conn, chain[i].h3s.conn),
+        chain[i].h3s.emitted == chain[0].h3s.emitted,
+        chain[i].log == chain[0].log,
     decreases i,
 {
     if i == 0 {
+        quic::api_spec::conn_rx::lemma_still_refl(chain[0].h3s.conn);
         quic::api_spec::conn_rx::lemma_rx_run_refl(chain[0].h3s.conn);
     } else {
         lemma_chain_took(h, n0, s0, now, paths, chain, k, i - 1);
         assert(sent_at(h, n0, s0, now, paths, chain, i - 1));
         let bytes = h[n0 + i - 1]->Sent_bytes;
         lemma_reads_transmit(chain[i - 1], now, chain[i], Some(paths[i - 1]), bytes);
+        crate::heard_step::lemma_transmit_rx(chain[i - 1], now, chain[i], Some(paths[i - 1]), bytes);
         lemma_quiet_twice(chain[0], chain[i - 1], chain[i]);
     }
 }
@@ -483,7 +496,7 @@ proof fn lemma_step_had(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) ->
     g
 }
 
-proof fn lemma_held_at(s: SpecServer, c: ConnId)
+pub proof fn lemma_held_at(s: SpecServer, c: ConnId)
     requires
         slots_held(s),
         s.slots.contains_key(c),
