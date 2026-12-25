@@ -27,8 +27,8 @@ Rows: mem-turn-peak, mem-ask-sites. Base: `phase-cl-mem0`, with `phase-cl-m3` (a
 | `m_h3s_accept(d)` | no processing | `m_c_datagram(d) + d` more | `accept_conn` processes the first datagram; its header's IDs are copied |
 | `m_h3s_receive(d)` | `m_open + m_c_datagram` | `d + m_c_small()` more | a refeed reads the header first; the reset tail goes to `on_reset_candidate` |
 
-`accept` is now the dearest call of a datagram (`lemma_m_accept_most`, in place of `lemma_m_receive_most`), and `UnitsG::open_conn` says so. `TURN_MEM` is 986,555,173
-(941 MiB) with M2's and M3's raises. 87 MiB are left under the 1 GiB of the plan.
+`accept` is now the dearest call of a datagram (`lemma_m_accept_most`, in place of `lemma_m_receive_most`), and `UnitsG::open_conn` says so. `TURN_MEM` is 982,184,837
+(937 MiB) with M2's and M3's raises. 87 MiB are left under the 1 GiB of the plan.
 
 Cheapest way to win some back: a proof that at most one output of a pump closes takes 336 * 5 * 0x2000 (13 MiB) off each of a turn's three pumps.
 
