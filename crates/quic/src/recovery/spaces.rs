@@ -1915,7 +1915,7 @@ impl RecSpaces {
             #[trigger] self.ld_did(o, act),
         ensures
             forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
-            forall|mad: u64| room_act(act, mad) ==> #[trigger] ld_room(o.ld(), self.ld(), mad),
+            forall|mad: u64| room_act(act, mad) && crowded(o.ld().now_state()) ==> #[trigger] ld_room(o.ld(), self.ld(), mad),
             dry_act(act) ==> ld_dry(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
             act is Limited ==> ld_marked(o.ld(), self.ld()),

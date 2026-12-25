@@ -1,0 +1,260 @@
+//! What the datagrams of a transmit fit in (RFC 9002 §7, §7.7): between two calls that are no polls, the packets that are no probes of a PTO
+//! stay within the window and the burst limit as they stood at their datagram's first, and no lost packet waited for the controller then; and
+//! each datagram of data sent while a space owes a probe is one.
+use vstd::prelude::*;
+
+use super::conn_api::SpecRecovery;
+use super::ld_after::lemma_step_at;
+use super::ld_fate::lemma_fit;
+use super::ld_marks::*;
+use super::ld_out::*;
+use super::ld_path::*;
+use super::ld_run::*;
+use crate::api::recovery::*;
+
+verus! {
+
+/// A step of a poll for a datagram.
+pub open spec fn poll_act(act: LdAct) -> bool {
+    act is Number || act is Sent || makes_room(act) || act is Limited
+}
+
+/// From step `i` on the history went by polls alone.
+#[verifier::opaque]
+pub open spec fn polls_on(n: LdRun, i: int) -> bool {
+    &&& forall|v: int| i <= v < n.steps.len() ==> poll_act((#[trigger] n.steps[v]).act)
+    &&& room_scarce(n, i)
+}
+
+pub proof fn lemma_polls_none(n: LdRun, i: int)
+    requires
+        i >= n.steps.len(),
+    ensures
+        polls_on(n, i),
+{
+    reveal(polls_on);
+}
+
+/// One poll more.
+pub proof fn lemma_polls_then(a: LdRun, b: LdRun, c: LdRun, mad: u64, none: bool)
+    requires
+        b.grew(a),
+        polls_on(b, a.steps.len() as int),
+        ld_polled(b, c, mad, none),
+    ensures
+        polls_on(c, a.steps.len() as int),
+{
+    reveal(polls_on);
+    reveal(ld_polled);
+    reveal(LdRun::grew);
+    let m = b.steps.len() as int;
+    assert forall|v: int| 0 <= v < m implies #[trigger] c.steps[v] == b.steps[v] by {
+        assert(c.steps.subrange(0, m)[v] == b.steps[v]);
+    }
+    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies poll_act((#[trigger] c.steps[v]).act) by {}
+    assert forall|v: int| a.steps.len() <= v < c.steps.len() && makes_room((#[trigger] c.steps[v]).act) implies crowded(c.at(v)) by {
+        if v < m {
+            assert(c.steps[v] == b.steps[v]);
+            assert(c.at(v) == b.at(v));
+        }
+    }
+}
+
+/// The records leave no room for data.
+pub open spec fn full(v: SpecRecovery) -> bool {
+    v.records_total + 3 >= MAX_RECORDS
+}
+
+/// One step of a poll, on path 0.
+#[verifier::spinoff_prover]
+proof fn lemma_poll_step(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        rec_inv(a.v),
+        poll_act(act),
+        makes_room(act) ==> crowded(a),
+        homely(act, 0),
+        a.v.cc.dom() == set![0],
+    ensures
+        b.v.burst_sent >= a.v.burst_sent,
+        makes_room(act) || full(a.v) ==> full(b.v),
+        !makes_room(act) ==> b.v.backlog == a.v.backlog && b.v.space_gen == a.v.space_gen && b.v.cc[0].cwnd == a.v.cc[0].cwnd,
+        !makes_room(act) && !(act is Sent) ==> b.v.burst_sent == a.v.burst_sent && b.v.cc[0].bytes_in_flight == a.v.cc[0].bytes_in_flight,
+        (act matches LdAct::Sent { r, probe, .. } && !probe) ==> {
+            let r = act->Sent_r;
+            &&& r.size > 0 ==> !full(a.v) && !lost_pending(a.v) && a.v.cc[0].bytes_in_flight + r.size <= a.v.cc[0].cwnd && a.v.burst_sent + r.size
+                <= BURST
+            &&& b.v.burst_sent == a.v.burst_sent + r.size
+            &&& b.v.cc[0].bytes_in_flight == a.v.cc[0].bytes_in_flight + r.size
+        },
+{
+}
+
+proof fn lemma_poll_at(r: LdRun, i: int, v: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        polls_on(r, i),
+        0 <= i <= v < r.steps.len(),
+    ensures
+        ld_step(r.at(v), r.steps[v].act, r.at(v + 1)),
+        rec_inv(r.at(v).v),
+        poll_act(r.steps[v].act),
+        makes_room(r.steps[v].act) ==> crowded(r.at(v)),
+        homely(r.steps[v].act, 0),
+        r.at(v).v.cc.dom() == set![0],
+{
+    reveal(polls_on);
+    lemma_step_at(r, v);
+    lemma_fit(r, v);
+    lemma_homed(r, 0, v);
+    reveal(homed);
+}
+
+/// Once a record made room, the records leave none for data.
+proof fn lemma_full_on(r: LdRun, i: int, j: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        polls_on(r, i),
+        0 <= i <= j <= r.steps.len(),
+        exists|v: int| i <= v < j && makes_room((#[trigger] r.steps[v]).act),
+    ensures
+        full(r.at(j).v),
+    decreases j - i,
+{
+    let v = choose|v: int| i <= v < j && makes_room((#[trigger] r.steps[v]).act);
+    lemma_poll_at(r, i, j - 1);
+    lemma_poll_step(r.at(j - 1), r.steps[j - 1].act, r.at(j));
+    if v < j - 1 {
+        lemma_full_on(r, i, j - 1);
+    }
+}
+
+/// None of the packets that the steps `p` to `j` sent is a probe.
+#[verifier::opaque]
+pub open spec fn unprobing(r: LdRun, p: int, j: int) -> bool {
+    forall|v: int| p <= v < j ==> ((#[trigger] r.steps[v]).act matches LdAct::Sent { probe, .. } ==> !probe)
+}
+
+/// Steps that number and send alone, no probe.
+proof fn lemma_even(r: LdRun, i: int, p: int, j: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        polls_on(r, i),
+        unprobing(r, p, j),
+        0 <= i <= p <= j <= r.steps.len(),
+        forall|v: int| p <= v < j ==> !makes_room((#[trigger] r.steps[v]).act),
+    ensures
+        r.at(j).v.backlog == r.at(p).v.backlog,
+        r.at(j).v.space_gen == r.at(p).v.space_gen,
+        r.at(j).v.cc[0].cwnd == r.at(p).v.cc[0].cwnd,
+        r.at(j).v.cc[0].bytes_in_flight == r.at(p).v.cc[0].bytes_in_flight + sent_bytes(r, p, j),
+        r.at(j).v.burst_sent == r.at(p).v.burst_sent + sent_bytes(r, p, j),
+    decreases j - p,
+{
+    if p < j {
+        reveal(unprobing);
+        lemma_even(r, i, p, j - 1);
+        lemma_poll_at(r, i, j - 1);
+        lemma_poll_step(r.at(j - 1), r.steps[j - 1].act, r.at(j));
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7
+//# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
+//# (see Appendix B.2) to be larger than the congestion window, unless
+//# the packet is sent on a PTO timer expiration (see Section 6.2) or
+//# when entering recovery (see Section 7.3.2).
+/// The packets that the steps `p` to `u` sent, none a probe, fit together in the window and the burst limit as step `p` found them; no loss waited
+/// for the controller, and no poll before gave a packet up.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        polls_on(r, i),
+        unprobing(r, p, u + 1),
+        0 <= i <= p <= u < r.steps.len(),
+        r.steps[u].act matches LdAct::Sent { r, .. } && r.size > 0,
+    ensures
+        forall|v: int| i <= v <= u ==> !makes_room((#[trigger] r.steps[v]).act),
+        !lost_pending(r.at(p).v),
+        r.at(p).v.cc[0].bytes_in_flight + sent_bytes(r, p, u + 1) <= r.at(p).v.cc[0].cwnd,
+        r.at(p).v.burst_sent + sent_bytes(r, p, u + 1) <= BURST,
+{
+    lemma_poll_at(r, i, u);
+    lemma_poll_step(r.at(u), r.steps[u].act, r.at(u + 1));
+    assert(!(r.steps[u].act->Sent_probe)) by { reveal(unprobing); }
+    assert forall|v: int| i <= v <= u implies !makes_room((#[trigger] r.steps[v]).act) by {
+        if makes_room(r.steps[v].act) {
+            lemma_full_on(r, i, u);
+        }
+    }
+    assert(unprobing(r, p, u)) by { reveal(unprobing); }
+    lemma_even(r, i, p, u);
+}
+
+/// The count of a burst grows by all that is no probe.
+pub proof fn lemma_burst_polls(r: LdRun, i: int, p: int, j: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        polls_on(r, i),
+        0 <= i <= p <= j <= r.steps.len(),
+    ensures
+        r.at(j).v.burst_sent >= r.at(p).v.burst_sent,
+        unprobing(r, p, j) ==> r.at(j).v.burst_sent >= r.at(p).v.burst_sent + sent_bytes(r, p, j),
+    decreases j - p,
+{
+    if p < j {
+        lemma_burst_polls(r, i, p, j - 1);
+        lemma_poll_at(r, i, j - 1);
+        lemma_poll_step(r.at(j - 1), r.steps[j - 1].act, r.at(j));
+        if unprobing(r, p, j) {
+            assert(unprobing(r, p, j - 1) && (r.steps[j - 1].act matches LdAct::Sent { probe, .. } ==> !probe)) by { reveal(unprobing); }
+        }
+    }
+}
+
+/// While no PTO fires the spaces that owe a probe grow no more, and a packet of data pays for one.
+pub proof fn lemma_owing_on(r: LdRun, p: int, j: int)
+    requires
+        ld_ok(r),
+        0 <= p <= j <= r.steps.len(),
+        forall|v: int| p <= v < j ==> !((#[trigger] r.steps[v]).act is Pto),
+    ensures
+        owing(r.at(j).v) <= owing(r.at(p).v),
+        owing(r.at(p).v) > 0 && (exists|v: int| p <= v < j && data_act((#[trigger] r.steps[v]).act)) ==> owing(r.at(j).v) < owing(r.at(p).v),
+    decreases j - p,
+{
+    if p < j {
+        lemma_owing_on(r, p, j - 1);
+        lemma_step_at(r, j - 1);
+        lemma_owes_apart(r, j - 1);
+        lemma_owing_step(r.at(j - 1), r.steps[j - 1].act, r.at(j));
+    }
+}
+
+/// A packet sent that does more than validate a path.
+pub open spec fn data_act(act: LdAct) -> bool {
+    act matches LdAct::Sent { r, .. } && !r.path_datagram
+}
+
+/// A probe is one of data, and some space owed it.
+pub proof fn lemma_probe_paid(r: LdRun, p: int, v: int)
+    requires
+        ld_ok(r),
+        0 <= p <= v < r.steps.len(),
+        forall|w: int| p <= w < v ==> !((#[trigger] r.steps[w]).act is Pto),
+        r.steps[v].act matches LdAct::Sent { probe, .. } && probe,
+    ensures
+        data_act(r.steps[v].act),
+        owing(r.at(p).v) > 0,
+{
+    lemma_step_at(r, v);
+    lemma_owing_on(r, p, v);
+}
+
+} // verus!

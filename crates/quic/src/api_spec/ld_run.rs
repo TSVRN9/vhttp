@@ -594,11 +594,22 @@ pub open spec fn ld_room(o: LdRun, n: LdRun, mad: u64) -> bool {
     &&& n.grew(o)
     &&& ok_kept(o, n)
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> room_act((#[trigger] n.steps[i]).act, mad)
+    &&& room_scarce(n, o.steps.len() as int)
 }
 
 /// Such a step, by any `mad`.
 pub open spec fn makes_room(act: LdAct) -> bool {
     act is Evicted || act is Pump
+}
+
+/// Recovery holds so many records that a datagram's three packets might not fit.
+pub open spec fn crowded(s: LdState) -> bool {
+    s.v.records_total + 3 > MAX_RECORDS
+}
+
+/// From step `i` of `n` on, room is made only where it is scarce, so past what data may take (`N_DATA`).
+pub open spec fn room_scarce(n: LdRun, i: int) -> bool {
+    forall|v: int| i <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) ==> crowded(n.at(v))
 }
 
 /// From step `i` of `n` on, no packet is given up, and no record freed, once a packet was sent.
@@ -615,6 +626,7 @@ pub open spec fn ld_polled(o: LdRun, n: LdRun, mad: u64, none: bool) -> bool {
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act, mad) || none && n.steps[i].act is Limited && i
         == n.steps.len() - 1
     &&& room_first(n, o.steps.len() as int)
+    &&& room_scarce(n, o.steps.len() as int)
 }
 
 /// The mark alone, if anything.
@@ -654,6 +666,7 @@ proof fn lemma_room_dry(o: LdRun, m: LdRun, n: LdRun, mad: u64)
     ensures
         ld_sent(o, n, mad),
         room_first(n, o.steps.len() as int),
+        room_scarce(n, o.steps.len() as int),
 {
     reveal(ld_room);
     reveal(ld_dry);
@@ -662,6 +675,10 @@ proof fn lemma_room_dry(o: LdRun, m: LdRun, n: LdRun, mad: u64)
     reveal(LdRun::grew);
     assert forall|i: int| o.steps.len() <= i < m.steps.len() implies (#[trigger] n.steps[i]) == m.steps[i] by {
         assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+    }
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies crowded(n.at(v)) by {
+        assert(v < m.steps.len());
+        assert(n.steps[v] == m.steps[v] && n.at(v) == m.at(v));
     }
 }
 
@@ -689,6 +706,10 @@ pub proof fn lemma_polled_none(o: LdRun, b: LdRun, m: LdRun, n: LdRun, mad: u64)
     assert forall|i: int| 0 <= i < m.steps.len() implies (#[trigger] n.steps[i]) == m.steps[i] by {
         assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
     }
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies crowded(n.at(v)) by {
+        assert(v < m.steps.len());
+        assert(n.at(v) == m.at(v));
+    }
 }
 
 /// `ld_sent` with no room made among them.
@@ -713,7 +734,7 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
         ok_kept(o, o.then(act, to)),
     ensures
         forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o, o.then(act, to), mad),
-        forall|mad: u64| room_act(act, mad) ==> #[trigger] ld_room(o, o.then(act, to), mad),
+        forall|mad: u64| room_act(act, mad) && crowded(o.now_state()) ==> #[trigger] ld_room(o, o.then(act, to), mad),
         dry_act(act) ==> ld_dry(o, o.then(act, to)),
         quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
         act is Limited ==> ld_marked(o, o.then(act, to)),
@@ -766,6 +787,13 @@ pub broadcast proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
     assert forall|i: int| o.steps.len() <= i < n.steps.len() implies room_act((#[trigger] n.steps[i]).act, mad) by {
         if i < m.steps.len() {
             assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() && makes_room((#[trigger] n.steps[v]).act) implies crowded(n.at(v)) by {
+        if v < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[v] == m.steps[v]);
+            assert(v > 0 ==> n.steps.subrange(0, m.steps.len() as int)[v - 1] == m.steps[v - 1]);
+            assert(n.at(v) == m.at(v));
         }
     }
 }

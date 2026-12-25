@@ -319,6 +319,12 @@ impl Connection {
             lemma_freed_trans(c0.rs, c1.rs, self.rs);
             let act = crate::api_spec::ld_run::LdAct::Pump { mad: c1.peer_mad_spec(), now: c1.rs.ld().now_state().clock };
             crate::api_spec::ld_run::lemma_kind_then(c1.rs.ld(), act, self.rs.ld().steps.last().to);
+            assert(crate::api_spec::ld_run::crowded(c1.rs.ld().now_state())) by {
+                reveal(parts::wf_parts);
+                assert(c1.wf_parts());
+                c1.rs.lemma_wf();
+                c1.rs.lemma_ld_state();
+            }
             assert(crate::api_spec::ld_run::ld_room(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
             assert(crate::api_spec::ld_run::ld_room(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
             Connection::lemma_quiet_trans(c0, c1, *self);
@@ -678,6 +684,8 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
     };
     rs.evict_b(k, Tracked(bud));
     proof {
+        r0.lemma_ld_state();
+        assert(crate::api_spec::ld_run::crowded(r0.ld().now_state()));
         rs.lemma_did_facts(r0, crate::api_spec::ld_run::LdAct::Evicted { k });
         let r1 = *rs;
         let r2 = *rs;
