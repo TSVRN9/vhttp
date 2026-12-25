@@ -402,6 +402,11 @@ pub fn data_step_b(
         old(bud).n() >= r@.len() + credit(*old(body), (r@.len() + more) as nat),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        final(bud).asked() + (if res is Ok {
+            credit(*final(body), (r@.len() - res->Ok_0 + more) as nat)
+        } else {
+            0
+        }) <= old(bud).asked() + credit(*old(body), (r@.len() + more) as nat),
         room(*final(body), 0),
         *old(body) is Some ==> *final(body) is Some,
         res matches Err(e) ==> allowed_rest_err(*old(mode), q, *old(ph), add_body(acc, pend(*old(body))), r@, e),
@@ -438,6 +443,9 @@ pub fn data_step_b(
     let ghost m0 = *mode;
     let ghost p0 = pend(*body);
     let ghost a0 = add_body(acc, p0);
+    proof {
+        lemma_ask_sizes();
+    }
     let n = match *mode {
         SMode::Data(n) => n,
         _ => 0,
