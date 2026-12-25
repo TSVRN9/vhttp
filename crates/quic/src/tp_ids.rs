@@ -140,6 +140,7 @@ impl Words {
             i < old(self)@.len(),
             old(bud).n() >= 3,
         ensures
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self)@ == old(self)@.update(i as int, x),
             old(bud).n() - final(bud).n() <= 3,

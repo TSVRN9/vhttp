@@ -113,6 +113,7 @@ pub trait KeyPhaseApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == (self.view().sent + 1 < conf_limit()),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -159,6 +160,7 @@ pub trait KeyPhaseApi: Sized {
             hp_same(old(self).view().next, nn@),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             final(self).wf(),
             r == (ku_due(old(self).view()) && may_initiate(old(self).view(), confirmed, acked, now)),
             r ==> final(self).view() == rotated(old(self).view(), nn@, now, pto),
@@ -172,6 +174,7 @@ pub trait KeyPhaseApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             final(self).wf(),
             final(self).view() == (SpecKeyPhase { failed: old(self).view().failed + n as nat, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -183,6 +186,7 @@ pub trait KeyPhaseApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == aead_close_due(self.view(), may_initiate(self.view(), confirmed, acked, now)),
             r ==> allowed_aead_limit_err(
                 self.view().failed,
@@ -198,6 +202,7 @@ pub trait KeyPhaseApi: Sized {
             old(self).wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             final(self).wf(),
             kp_timeout_step(old(self).view(), final(self).view(), now),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -235,6 +240,7 @@ pub trait KeyPhaseApi: Sized {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == kp_deadline(self.view()),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -262,6 +268,7 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_sent(PacketKind::OneRtt).largest_acked,
             old(b).n() - final(b).n() <= x_conn(0),
     ;
@@ -272,6 +279,7 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
+            final(b).asked() <= old(b).asked(),
             r == self.view().v_pto_spec(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
