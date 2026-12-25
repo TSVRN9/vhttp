@@ -1290,7 +1290,8 @@ impl Connection {
             c.wf(),
         ensures
             c.phase_spec() is Open && c.live(PacketKind::OneRtt) ==> c.peer_tp_known_spec() && c.streams_known_spec(),
-            c.phase_spec() is Open && !c.live(PacketKind::Handshake) ==> c.live(PacketKind::OneRtt),
+            // RFC 9001 §4.9.2: between calls (`settled`, not `wf`) only the completion took the Handshake space.
+            c.settled() && c.phase_spec() is Open && !c.live(PacketKind::Handshake) ==> c.live(PacketKind::OneRtt),
     {
         reveal(parts::wf_parts);
     }
