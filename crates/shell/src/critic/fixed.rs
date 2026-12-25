@@ -186,7 +186,7 @@ pub proof fn lemma_any_ack_delay_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 /// MM-8: the window grows by a packet sent while it was not in use.
 pub proof fn lemma_unused_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
     requires
-        !window_used(h, cfg, l, a, k, pn),
+        !window_met(h, cfg, l, a, k, pn),
     ensures
         !act_ok(h, cfg, l, a, Act::Counted { k, pn, grow: true }),
 {
@@ -223,15 +223,15 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 {
 }
 
-/// The last act declared nothing lost.
-proof fn lemma_lost_before(a: Seq<Act>, k: PacketKind, pn: u64)
+/// The last act counted no packet.
+proof fn lemma_counted_before(a: Seq<Act>, k: PacketKind, pn: u64)
     requires
-        a.len() > 0 && !(a.last() is Lost),
-        is_lost(a, k, pn),
+        a.len() > 0 && !(a.last() is Counted),
+        is_counted(a, k, pn),
     ensures
-        is_lost(a.take(a.len() - 1), k, pn),
+        is_counted(a.take(a.len() - 1), k, pn),
 {
-    let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
+    let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Counted { k: k2, pn: n, .. } && k2 == k && n == pn);
     assert(a.take(a.len() - 1)[i] == a[i]);
 }
 
@@ -247,11 +247,13 @@ pub proof fn lemma_persist_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         assert(pkts(h, a) =~= pkts(h, a.drop_last()));
     }
     assert(a.take(a.len() - 1) =~= a.drop_last());
-    assert forall|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) implies persisted(h, a, to, i, j) by {
-        assert(a[a.len() - 1] == (Act::Persist { to }));
+    assert forall|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) implies !persist_new(h, a, to, i, j) by {
         let xs = pkts(h, a);
-        lemma_lost_before(a, xs[i].k, xs[i].pn);
-        lemma_lost_before(a, xs[j].k, xs[j].pn);
+        if persist_new(h, a, to, i, j) {
+            assert(a[a.len() - 1] == (Act::Persist { to }));
+            lemma_counted_before(a, xs[i].k, xs[i].pn);
+            lemma_counted_before(a, xs[j].k, xs[j].pn);
+        }
     }
 }
 

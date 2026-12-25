@@ -20,11 +20,28 @@ pub proof fn lemma_life_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         replies_owed(h, cfg, l),
 {
+    hide(act_ok);
     assert forall|i: int| 0 <= i < l.acts.len() implies says_owed(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
         assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
-        if let Act::Sent { at, ps, gens } = l.acts[i] {
-            lemma_sent_said(h, cfg, l, l.acts.take(i), at, ps, gens);
-        }
+        lemma_act_owed(h, cfg, l, l.acts.take(i), l.acts[i]);
+    }
+}
+
+proof fn lemma_act_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        act_ok(h, cfg, l, a, x),
+    ensures
+        says_owed(h, cfg, l, a, x),
+{
+    match x {
+        Act::Sent { at, ps, gens } => {
+            assert(sent_allowed(h, cfg, l, a, at, ps, gens));
+            lemma_sent_said(h, cfg, l, a, at, ps, gens);
+        },
+        Act::Reply { id } => {
+            assert(owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id));
+        },
+        _ => {},
     }
 }
 
