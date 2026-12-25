@@ -2,6 +2,8 @@
 //! specs, executable codec, and proofs that the two agree.
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -1936,6 +1938,7 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
         old(bud).n() >= c_sort() * (v@.len() * (clog2(v@.len() as nat) + 1) + 1) + 2 * v@.len(),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 16 * v@.len(),
         r.wf(),
         sorted_u64(r@),
         r@.to_multiset() == v@.map_values(|x: (u64, u64)| x.0).to_multiset(),
@@ -1962,6 +1965,7 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
     while i < n
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked() + 8 * n,
             n == v@.len(),
             ids == v@.map_values(|x: (u64, u64)| x.0),
             i <= n,
@@ -1995,6 +1999,7 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
     while f < n
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked() + 16 * n,
             n == v@.len(),
             f <= n,
             b.wf(),
@@ -2019,6 +2024,7 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
     while w < n
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            bud.asked() <= old(bud).asked() + 16 * n,
             n == v@.len(),
             ids == v@.map_values(|x: (u64, u64)| x.0),
             1 <= w,
@@ -2217,6 +2223,7 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
         old(bud).n() >= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 16 * payload@.len(),
         match r {
             Ok(f) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Err::<SpecFrame, u64>(e),
@@ -2249,6 +2256,14 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
     proof {
         lemma_ask_sizes();
         Budget::ask_slots(bud, ask0, (payload.len() / 2) as nat, vstd::layout::size_of::<(u64, u64)>());
+        if sized() {
+            lemma_sized();
+            let (c, s) = ((payload.len() / 2) as nat, vstd::layout::size_of::<(u64, u64)>());
+            assert(c * s <= c * 16) by (nonlinear_arith)
+                requires
+                    s <= 16,
+            ;
+        }
     }
     let mut np: usize = 0;
     let mut off: usize = 0;
@@ -2261,6 +2276,7 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
     while off < payload.len()
         invariant
             owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+            sized() ==> bud.asked() <= old(bud).asked() + 8 * d,
             d == payload@.len(),
             off <= payload@.len(),
             rfc_settings_pairs(payload@) == (match rfc_settings_pairs(payload@.skip(off as int)) {
@@ -2356,6 +2372,8 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
         ty != FRAME_SETTINGS ==> old(bud).n() >= c_pfp() * (payload@.len() + 1),
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+        sized() ==> final(bud).asked() <= old(bud).asked() + 16 * payload@.len(),
+        ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID ==> final(bud).asked() <= old(bud).asked(),
         match r {
             Ok(f) => rfc_frame_payload(ty, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(ty, payload@) == Err::<SpecFrame, u64>(e),
@@ -2372,6 +2390,9 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
 {
     proof {
         crate::uni::lemma_ctrl_payload_err(ty, payload@);
+    }
+    proof {
+        byteq::capvec::lemma_slot_bytes();
     }
     if ty == FRAME_DATA {
         Ok(Frame::Data)
