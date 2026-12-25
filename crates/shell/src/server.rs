@@ -3324,6 +3324,30 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     (Ghost(run4), Ghost(units4), Ghost(grown(v3.hist, v4.hist)))
 }
 
+/// `second_half` when the draw's pools clash: no unit ran (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_half_idle(vt: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, tn: Turn)
+    requires
+        explained(vt, run, units),
+        tn.pumped is None,
+        tn.src is Timer,
+        !tn.starved,
+    ensures
+        told_kept(vt, vt),
+        ran(run, units, run, units, Some(tn)),
+        ring_kept(vt.backlog, vt.backlog),
+        half_hist(vt.hist, vt.hist, 0),
+        sent_since(vt, vt) == 0,
+{
+    lemma_told_refl(vt);
+    lemma_ran_refl(vt, run, units);
+    lemma_ran_idle(run, units, run, units, tn);
+    lemma_grew_same(vt.backlog);
+    lemma_kept_grew(vt.backlog, vt.backlog);
+    assert(vt.hist.take(vt.hist.len() as int) =~= vt.hist);
+    assert(vt.hist.subrange(vt.hist.len() as int, vt.hist.len() as int) =~= Seq::<Ev>::empty());
+}
+
 /// The turn's work, on the draw's second pool (`more`): one unit (`one_unit`), its connection's timer once more if the first
 /// half served it and it is due again, then the transmit. Nothing if the draw's pools have an ID in common (`clash`).
 #[verifier::spinoff_prover]
@@ -3399,13 +3423,7 @@ fn second_half<'a, U: Units<'a>, I: Io>(
     if clash {
         let ghost tn = Turn { src: Src::Timer, pumped: None, fore: vt.backlog, mid: vt.backlog, ask, starved: false };
         proof {
-            lemma_told_refl(vt);
-            lemma_ran_refl(vt, run@, units@);
-            lemma_ran_idle(run@, units@, run@, units@, tn);
-            lemma_grew_same(vt.backlog);
-            lemma_kept_grew(vt.backlog, vt.backlog);
-            assert(vt.hist.take(vt.hist.len() as int) =~= vt.hist);
-            assert(vt.hist.subrange(vt.hist.len() as int, vt.hist.len() as int) =~= Seq::<Ev>::empty());
+            lemma_half_idle(vt, run@, units@, tn);
         }
         return (held, run, units, Ghost(0), Ghost(0), dgrams_next, Ghost(tn), Ghost(0));
     }
