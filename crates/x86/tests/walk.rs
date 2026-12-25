@@ -682,10 +682,26 @@ fn gives(r: &Tables, a: &x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, f: &Vec
     eprintln!("  to give {}", res.iter().map(|p| format!("{}:{}@{}", p.n, match p.k { x86::ef_act::Rk::Un => "un", x86::ef_act::Rk::Int => "int", x86::ef_act::Rk::Word => "word" }, match p.at { x86::ef_act::Rl::Reg { d, s } => format!("{}+{s}", if d { "rdx" } else { "rax" }), x86::ef_act::Rl::Area(o) => format!("area+{o}") })).collect::<Vec<_>>().join(" "));
 }
 
+/// The parts of the result in the area lent that are not MIR's.
+fn parts(a: &mut x86::tv_term::Arena, fs: &Vec<x86::tv_term::Fact>, m: &x86::tv_sym::MS, u: &x86::ef_act::Fun, cs: &Vec<x86::ef_val::Ck>) {
+    for (r, c) in u.res.iter().zip(cs) {
+        let x86::ef_act::Rl::Area(o) = r.at else { continue };
+        let t = match c.k { x86::ef_val::CK::Int(t) | x86::ef_val::CK::Word(t) => t, x86::ef_val::CK::Un => continue, _ => { eprintln!("  PART {}@{o:x}: MIR has neither a number nor a word", r.n); continue } };
+        let t = x86::tv_term::low(a, r.n as u8, t);
+        let rdi = var(a, x86::tv_sym::V_GPR + 7);
+        let p = x86::tv_words::offset(a, rdi, o);
+        match x86::ef_logs::read(a, fs, &m.log, p, r.n as u8) {
+            None => eprintln!("  PART {}@{o:x}: not read, MIR {}", r.n, term(a, t)),
+            Some(x) => if !x86::ef_same::same_val(a, fs, x, t, x86::ef_same::NEST) { eprintln!("  PART {}@{o:x}: {}, MIR {}", r.n, term(a, x), term(a, t)); },
+        }
+    }
+}
+
 /// What of a return is not as the function is to give it.
 fn ungiven(r: &Tables, mut a: x86::tv_term::Arena, c: &ctmir::sem_eff_xt::Cx, f: &Vec<x86::tv_term::Fact>, st: &x86::ef_state::SSt, m: &x86::tv_sym::MS, u: &x86::ef_act::Fun) -> &'static str {
     let Some((y, cs, _)) = x86::ef_block::ret_block_x(r, &mut a, c, f, x86::ef_end::st_copy(st)) else { return "none" };
-    if x86::ef_recut::recut(&mut a, &cs, &u.res).is_none() { return "shape"; }
+    let Some(cs) = x86::ef_recut::recut(&mut a, &cs, &u.res) else { return "shape" };
+    if std::env::var("SHOW").is_ok() { parts(&mut a, &y.facts, m, u, &cs); }
     if x86::ef_logs::logs_same(&mut a, &y.facts, &m.log, &y.st.log, x86::ef_arrive::but_x(u)) { "value" } else { "memory" }
 }
 

@@ -129,4 +129,16 @@ pub proof fn lemma_le_bmod(m: Map<u64, u8>, a: u64, n: u8)
     }
 }
 
+/// The same for any number of bytes.
+pub proof fn lemma_le_top(m: Map<u64, u8>, a: u64, n: u8)
+    ensures le_bytes(m, a, n as nat) as u64 <= crate::tv_term::load_top(n),
+{
+    lemma_le_bmod(m, a, n);
+    if n == 3 || n == 5 || n == 6 || n == 7 {
+        crate::xops::lemma_le_bound(m, a, n as nat);
+        lemma2_to64();
+        vstd::arithmetic::power2::lemma2_to64_rest();
+    }
+}
+
 } // verus!

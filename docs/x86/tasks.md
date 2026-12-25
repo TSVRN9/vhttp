@@ -159,8 +159,8 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 
 ## Where the work stands (2026-12-25)
 
-355 of the 878 functions are walked, 256 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 20 minutes, 3.3 GB, nothing left to look at when it ended). The count goes both ways between
-runs: a function is lost where a cut that one more caller proposed says less than before. Runs that can be compared: 276 and 193, 277 and 190, 326 and 225, 331 and 199, 355 and 256.
+377 of the 878 functions are walked, 273 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 26 minutes beside other work). The count goes both ways between
+runs: a function is lost where a cut that one more caller proposed says less than before. Runs that can be compared: 276 and 193, 277 and 190, 326 and 225, 331 and 199, 355 and 256, 377 and 273 (commit 174fce134).
 
 Open, one function: `RawVecInner::finish_grow` of the executable's own crate (2084b0) has `GlobalAlloc::realloc`'s default body inlined, so the machine calls alloc, memcpy and dealloc where MIR has one step, `realloc`. It is the only
 one: the crate that defines the allocator is the only one that sees its body. Either the leaf `Realloc` gets this second form (the three calls together do what `__rust_realloc` does, `ef_realloc`), or the allocator moves out of the crate whose code is instantiated there.
@@ -172,15 +172,15 @@ model's allocator, never null, and a check that nothing of the block is left at 
 
 | Class | Functions | What it takes |
 |---|---|---|
-| The two sides are at different calls, or one calls and the other does not (`T Call`) | 90 | drop glue that LLVM inlined or merged; recursion |
-| MIR has returned and the machine has not (`T Return`) | 70 | `memcpy` of a length that varies; constants known but not used in addresses |
-| The two results differ | 57 | term rules; writes to the callee's result area |
-| One side panics and the other does not, yet (`a panic`) | 54 | facts that rule the way out |
-| No fuel, or joins that do not come to rest | 80 | a function whose ways double at every test needs joins |
-| MIR waits at a read it cannot do (`Use(Copy`, `Use(Move`) | 25 | permissions |
-| The machine has no step that MIR's block helps with (`nothing`) | 24 | ways to refute; addresses chosen by a `cmov`; an index into the own stack |
-| MIR copies a range (`CopyNonOverlapping`) | 19 | the routine `memcpy` for a length that varies |
-| An argument elsewhere: LLVM changed the convention of an internal function | 33 | entry cuts from what all callers pass, more of them |
+| The two sides are at different calls, or one calls and the other does not (`T Call`) | 84 | drop glue that LLVM inlined or merged; recursion |
+| MIR has returned and the machine has not (`T Return`) | 64 | `memcpy` of a length that varies; constants known but not used in addresses |
+| The two results differ | 52 | term rules; writes to the callee's result area |
+| One side panics and the other does not, yet (`a panic`) | 41 | facts that rule the way out |
+| No fuel, or joins that do not come to rest | 67 | a function whose ways double at every test needs joins |
+| MIR waits at a read it cannot do (`Use(Copy`, `Use(Move`) | 35 | permissions |
+| The machine has no step that MIR's block helps with (`nothing`) | 30 | ways to refute; addresses chosen by a `cmov`; an index into the own stack |
+| MIR copies a range (`CopyNonOverlapping`) | 21 | the routine `memcpy` for a length that varies |
+| An argument elsewhere: LLVM changed the convention of an internal function | 24 | entry cuts from what all callers pass, more of them |
 
 **Aliasing.** `CapVec::push` stores an element and reads its own length back; the machine kept the length in a register over the store, for rustc tells LLVM `noalias` of a `&mut` parameter. The MIR semantics
 has no aliasing rule (`mir.md` §2), so nothing showed that the element does not lie over the length: about 20 stops, now gone. `-Zmutable-noalias=no -Zbox-noalias=no` in `.cargo/static.toml` trust nothing

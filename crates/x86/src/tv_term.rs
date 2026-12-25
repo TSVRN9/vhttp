@@ -1073,12 +1073,8 @@ pub fn ub(a: &Arena, i: usize, fuel: u8) -> (r: u64)
             if u < m { u } else { m }
         },
         Node::Load(n, x) => {
-            proof {
-                assert forall|q: Rho| #[trigger] val(a.ns@, q, i) <= mask_of_spec(n) by {
-                    crate::tv_bits::lemma_le_bmod(q.mem, val(a.ns@, q, x), n);
-                }
-            }
-            mask_of(n)
+            proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, i) <= load_top(n) by { crate::tv_bits::lemma_le_top(q.mem, val(a.ns@, q, x), n); } }
+            load_top_x(n)
         },
         Node::Bin(Op::Lt, _, _) | Node::Bin(Op::Slt, _, _) | Node::Bin(Op::Eq, _, _) => 1,
         Node::Bin(Op::And, x, y) => {
@@ -1136,6 +1132,15 @@ pub fn ub(a: &Arena, i: usize, fuel: u8) -> (r: u64)
         },
         _ => u64::MAX,
     }
+}
+
+/// The greatest value of a load of `n` bytes; a slot's part may have three, five, six or seven (`tv_slots`).
+pub open spec fn load_top(n: u8) -> u64 { if n == 3 { 0xff_ffff } else if n == 5 { 0xff_ffff_ffff } else if n == 6 { 0xffff_ffff_ffff } else if n == 7 { 0xff_ffff_ffff_ffff } else { mask_of_spec(n) } }
+
+fn load_top_x(n: u8) -> (r: u64)
+    ensures r == load_top(n),
+{
+    if n == 3 { 0xff_ffff } else if n == 5 { 0xff_ffff_ffff } else if n == 6 { 0xffff_ffff_ffff } else if n == 7 { 0xff_ffff_ffff_ffff } else { mask_of(n) }
 }
 
 pub open spec fn mask_of_spec(n: u8) -> u64 { (bmod(n) - 1) as u64 }
@@ -1366,6 +1371,72 @@ pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
                 return (if l2 > lo { l2 } else { lo }, if h2 < hi { h2 } else { hi });
             }
         }
+    }
+    if hi <= 0xff && lo < hi {
+        let (n, z) = match a.ns[x] { Node::Low(n, z) => (n, z), _ => (8, x) };
+        if n == 2 || n == 4 || n == 8 {
+            proof { lemma_whole(*a, x, n, z); }
+            return low_range(a, fs, x, z, lo, hi);
+        }
+    }
+    (lo, hi)
+}
+
+proof fn lemma_byte_of(v: u64, n: u8)
+    requires n == 2 || n == 4 || n == 8, v as nat % bmod(n) <= 0xff,
+    ensures v as nat % bmod(n) == v % 0x100,
+{
+    if n == 2 { assert(v % 0x1_0000 <= 0xff ==> v % 0x1_0000 == v % 0x100) by (bit_vector); } else if n == 4 { assert(v % 0x1_0000_0000 <= 0xff ==> v % 0x1_0000_0000 == v % 0x100) by (bit_vector); } else {
+        assert(v as nat % 0x1_0000_0000_0000_0000 == v);
+        assert(v <= 0xff ==> v == v % 0x100) by (bit_vector);
+    }
+}
+
+/// `x` is the low bytes of `z`, or `z`: where it is a byte it is the low byte of `z`.
+proof fn lemma_whole(a: Arena, x: usize, n: u8, z: usize)
+    requires a.wf(), a.has(x), n == 2 || n == 4 || n == 8, a.ns@[x as int] == Node::Low(n, z) || (n == 8 && z == x),
+    ensures z <= x, forall|q: Rho| #[trigger] val(a.ns@, q, x) <= 0xff ==> val(a.ns@, q, x) == val(a.ns@, q, z) % 0x100,
+{
+    assert(node_ok(a.ns@[x as int], x as int));
+    assert forall|q: Rho| #[trigger] val(a.ns@, q, x) <= 0xff implies val(a.ns@, q, x) == val(a.ns@, q, z) % 0x100 by {
+        let v = val(a.ns@, q, z);
+        if a.ns@[x as int] == Node::Low(n, z) { assert(val(a.ns@, q, x) == v as nat % bmod(n)); lemma_byte_of(v, n); } else { lemma_byte_of(v, 8); }
+    }
+}
+
+/// The interval `lo..=hi` of `x`, a byte, with what the facts say of the low byte of `z`, which is the same.
+fn low_range(a: &Arena, fs: &Vec<Fact>, x: usize, z: usize, lo: u64, hi: u64) -> (r: (u64, u64))
+    requires
+        a.wf(), a.has(x), a.has(z), facts_in(a.ns@, fs@), hi <= 0xff, forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> lo <= #[trigger] val(a.ns@, q, x) <= hi,
+        forall|q: Rho| #[trigger] val(a.ns@, q, x) <= 0xff ==> val(a.ns@, q, x) == val(a.ns@, q, z) % 0x100,
+    ensures forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> r.0 <= #[trigger] val(a.ns@, q, x) <= r.1,
+{
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant
+            a.wf(), a.has(x), a.has(z), facts_in(a.ns@, fs@), k <= fs@.len(), hi <= 0xff, forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> lo <= #[trigger] val(a.ns@, q, x) <= hi,
+            forall|q: Rho| #[trigger] val(a.ns@, q, x) <= 0xff ==> val(a.ns@, q, x) == val(a.ns@, q, z) % 0x100,
+        decreases fs@.len() - k,
+    {
+        let t = fs[k].t;
+        proof { assert(fs@[k as int].t < a.ns@.len()); assert(node_ok(a.ns@[t as int], t as int)); }
+        let u = match a.ns[t] { Node::Bin(Op::Eq, u, _) | Node::Bin(Op::Lt, u, _) => u, _ => t };
+        if u != x {
+            if let Node::Low(1, y) = a.ns[u] {
+                if y == z {
+                    let (l, h) = range0(a, fs, u);
+                    proof {
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies l <= #[trigger] val(a.ns@, q, x) <= h by {
+                            assert(node_ok(a.ns@[u as int], u as int));
+                            assert(val(a.ns@, q, u) == val(a.ns@, q, z) as nat % bmod(1));
+                            assert(l <= val(a.ns@, q, u) <= h);
+                        }
+                    }
+                    return (if l > lo { l } else { lo }, if h < hi { h } else { hi });
+                }
+            }
+        }
+        k += 1;
     }
     (lo, hi)
 }
