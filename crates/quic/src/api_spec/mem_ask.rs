@@ -169,9 +169,15 @@ pub open spec fn m_c_crypto_read(n: nat) -> nat {
     0x2000 + 4 * n
 }
 
-/// `crypto_write` and `stream_write` of `n` bytes: pages of 256 and their vector.
+/// `stream_write` of `n` bytes: a stream's first write makes its queue, pages for `STREAM_SEND_CAP` = 16,384 bytes and their
+/// vector, under twice that; and the entry with its index nodes.
 pub open spec fn m_c_write(n: nat) -> nat {
-    0x2000 + 4 * n
+    0xA000 + 4 * n
+}
+
+/// `crypto_write` of `n` bytes: the same with `CRYPTO_SEND_CAP` = 67,584.
+pub open spec fn m_c_crypto_write(n: nat) -> nat {
+    0x2_4000 + 4 * n
 }
 
 /// `on_peer_params`.
@@ -286,7 +292,7 @@ pub open spec fn m_h3s_crypto_read(n: nat) -> nat {
 
 /// `crypto_write` of `n` bytes.
 pub open spec fn m_h3s_crypto_write(n: nat) -> nat {
-    m_c_write(n)
+    m_c_crypto_write(n)
 }
 
 /// `on_peer_params`.
@@ -323,6 +329,7 @@ pub open spec fn m_h3s_small() -> nat {
 
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::frame::Frame>>() <= 88);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::datagram::PlainPacket>>() <= 112);
+const _: () = assert!(crate::send_stream::STREAM_SEND_CAP == 16_384 && crate::send_stream::CRYPTO_SEND_CAP == 67_584);
 const _: () = assert!(4 * core::mem::size_of::<crate::datagram::OutPacket>() <= 512);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::recv_stream::StreamEvent>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::route::CidUpdate>>() <= 32);

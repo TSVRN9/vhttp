@@ -91,25 +91,25 @@ pub open spec fn m_small() -> nat {
 /// The caps' values.
 pub proof fn lemma_m_values()
     ensures
-        m_h3s_pump() == 88_235_904,
-        m_feed() == 7_553_024,
-        m_pump() == 297_620_608,
-        m_timeout() == 96_903_040,
-        m_transmit() == 49_152,
-        m_respond(0x400) == 6_012_928,
+        m_h3s_pump() == 91_774_848,
+        m_feed() == 8_388_608,
+        m_pump() == 302_830_720,
+        m_timeout() == 100_441_984,
+        m_transmit() == 163_840,
+        m_respond(0x400) == 9_420_800,
 {
-    assert(m_h3s_pump() == 88_235_904) by (compute_only);
-    assert(m_feed() == 7_553_024) by (compute_only);
-    assert(m_pump() == 297_620_608) by (compute_only);
-    assert(m_timeout() == 96_903_040) by (compute_only);
-    assert(m_transmit() == 49_152) by (compute_only);
-    assert(m_respond(0x400) == 6_012_928) by (compute_only);
+    assert(m_h3s_pump() == 91_774_848) by (compute_only);
+    assert(m_feed() == 8_388_608) by (compute_only);
+    assert(m_pump() == 302_830_720) by (compute_only);
+    assert(m_timeout() == 100_441_984) by (compute_only);
+    assert(m_transmit() == 163_840) by (compute_only);
+    assert(m_respond(0x400) == 9_420_800) by (compute_only);
 }
 
 /// `m_receive` as a line: 5,633 for each byte, 135,798,656 apart from them.
 pub proof fn lemma_m_receive_line(d: nat)
     ensures
-        m_receive(d) == 135_798_656 + 5_633 * d,
+        m_receive(d) == 142_679_936 + 5_633 * d,
 {
     lemma_m_values();
 }
