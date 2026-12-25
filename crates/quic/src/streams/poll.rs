@@ -888,6 +888,10 @@ impl Streams {
             e.send = Some(p);
             self.ends = Ghost(self.ends@.insert(k, p.sent_end_spec() as nat));
             self.marks = Ghost(self.marks@.sents(frames_view(out@.skip(o0.len() as int))));
+            proof {
+                lemma_told_ent(s1, i as int);
+                lemma_told_polled(id, e0.send->0, p, s1.marks@, frames_view(out@.skip(o0.len() as int)));
+            }
         }
         let ghost ne = e;
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
@@ -1399,7 +1403,7 @@ fn poll_stream_b(
         out_ok(s0, pre, budget, old(out)@, *old(room)),
         old(bud).n() >= c_poll_it() + (c_poll_it() + 1) * *old(room),
     ensures
-        tx_claims_kept(*old(p), *final(p)),
+        tx_polled(*old(p), *final(p), framed(frames_view(final(out)@.skip(old(out)@.len() as int)), Claim::End { id })),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -1466,7 +1470,7 @@ fn poll_stream_b(
             out_ok(s0, pre, budget, out@, *room),
             p.max_spec() == p0.max_spec(),
             p.reset_spec() == p0.reset_spec(),
-            tx_claims_kept(p0, *p),
+            tx_polled(p0, *p, framed(frames_view(out@.skip(o0.len() as int)), Claim::End { id })),
             p.fin_written_spec() == p0.fin_written_spec(),
             p.all_written() == p0.all_written(),
             part_of(s0, id, *p),
@@ -1520,6 +1524,7 @@ fn poll_stream_b(
         }
         proof {
             lemma_rnd_step(b0, u0, bud.n(), r0, m0, *room as nat, cc);
+            lemma_framed_push(frames_view(ob.skip(o0.len() as int)), out@.last()@, Claim::End { id });
             lemma_streamed_push(ob, o0, id, p0.sent_end_spec(), ps, p.sent_end_spec(), out@.last());
             assert(ob.push(out@.last()) =~= out@);
             assert(frames_view(out@.skip(o0.len() as int)) =~= frames_view(ob.skip(o0.len() as int)) + seq![
@@ -1569,7 +1574,7 @@ fn poll_chunk_b(
         hdr + rfc_varint_min_len(best) + best <= *old(room),
         old(bud).n() >= c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + best,
     ensures
-        tx_claims_kept(*old(p), *final(p)),
+        tx_polled(*old(p), *final(p), sent && says(final(out)@.last()@, Claim::End { id })),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -1643,6 +1648,7 @@ fn poll_chunk_b(
             proof {
                 assert(out@.drop_last() =~= ob);
                 p0.lemma_wf();
+                lemma_says_end(id, cv.off, cv.data, cv.fin);
                 lemma_gained_one(p0.flight_spec(), p.flight_spec(), out@.last()@, id);
             }
             true
@@ -2703,6 +2709,10 @@ impl Streams {
             e.send = Some(p);
             self.ends = Ghost(self.ends@.insert(k, p.sent_end_spec() as nat));
             self.marks = Ghost(self.marks@.sents(frames_view(out@.skip(o0.len() as int))));
+            proof {
+                lemma_told_ent(s1, i as int);
+                lemma_told_polled(id, e0.send->0, p, s1.marks@, frames_view(out@.skip(o0.len() as int)));
+            }
         }
         let ghost ne = e;
         proof {

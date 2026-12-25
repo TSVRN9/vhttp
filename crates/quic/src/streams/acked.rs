@@ -41,6 +41,7 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
+            f@ matches SpecFrame::Stream { data, .. } ==> data.len() <= u16::MAX,
             piece_in_flight(*old(self), f@),
         ensures
             // §13.3: the frame counts as acknowledged.
@@ -112,6 +113,7 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
+            f@ matches SpecFrame::Stream { data, .. } ==> data.len() <= u16::MAX,
             piece_in_flight(*old(self), f@),
         ensures
             // §13.3: the frame counts no more as sent.
@@ -271,12 +273,14 @@ impl Streams {
     pub(super) fn send_op(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool) -> (r: Ghost<nat>)
         requires
             op == 1 ==> reset_got(id, old(self).marks@),
+            op == 0 ==> piece_got(id, off, len, fin, old(self).marks@),
             old(self).wf(),
             (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
                 self,
             ).tx_flight(id).contains((off, (off + len) as u64)),
         ensures
             op == 3 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
+            op == 2 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::Stream { id: 0, off: 0, len: 0, fin }),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -343,6 +347,7 @@ impl Streams {
     pub(super) fn send_op_at(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool)
         requires
             op == 1 ==> reset_got(k, old(self).marks@),
+            op == 0 ==> piece_got(k, off, len, fin, old(self).marks@),
             old(self).wf(),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
@@ -352,6 +357,7 @@ impl Streams {
             ),
         ensures
             op == 3 ==> untold(final(self).entries@[i as int], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
+            op == 2 ==> untold(final(self).entries@[i as int], RecFrame::Stream { id: 0, off: 0, len: 0, fin }),
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -459,6 +465,7 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
+            f@ matches SpecFrame::Stream { data, .. } ==> data.len() <= u16::MAX,
             piece_in_flight(*old(self), f@),
             old(bud).n() >= ack_send_cost(*old(self), f@) + ack_gc_room(f@),
         ensures
@@ -509,6 +516,7 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
+            f@ matches SpecFrame::Stream { data, .. } ==> data.len() <= u16::MAX,
             piece_in_flight(*old(self), f@),
             old(bud).n() >= ack_send_cost_lost(*old(self), f@),
         ensures
@@ -603,6 +611,7 @@ impl Streams {
     pub(super) fn send_op_b(&mut self, id: u64, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             op == 1 ==> reset_got(id, old(self).marks@),
+            op == 0 ==> piece_got(id, off, len, fin, old(self).marks@),
             old(self).wf(),
             (op == 0 || op == 2) && len > 0 && !old(self).send_reset(id) ==> off + len <= VARINT_MAX && old(
                 self,
@@ -614,6 +623,7 @@ impl Streams {
             }),
         ensures
             op == 3 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
+            op == 2 ==> forall|j: int| 0 <= j < final(self).entries@.len() && (#[trigger] final(self).entries@[j]).id == id ==> untold(final(self).entries@[j], RecFrame::Stream { id: 0, off: 0, len: 0, fin }),
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
@@ -679,6 +689,7 @@ impl Streams {
     pub(super) fn send_op_at_b(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             op == 1 ==> reset_got(k, old(self).marks@),
+            op == 0 ==> piece_got(k, off, len, fin, old(self).marks@),
             old(self).wf(),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
@@ -693,6 +704,7 @@ impl Streams {
             }) + 2 * c_swap(),
         ensures
             op == 3 ==> untold(final(self).entries@[i as int], RecFrame::ResetStream { id: 0, code: 0, final_size: 0 }),
+            op == 2 ==> untold(final(self).entries@[i as int], RecFrame::Stream { id: 0, off: 0, len: 0, fin }),
             old(bud).n() - final(bud).n() <= (if op == 0 || op == 2 {
                 entry_ack_cost(old(self).entries@[i as int])
             } else {
@@ -844,6 +856,9 @@ impl Streams {
         proof {
             if let RecFrame::ResetStream { id, code, final_size } = *d {
                 lemma_reset_got(s0.marks@, id, code, final_size);
+            }
+            if let RecFrame::Stream { id, off, len, fin } = *d {
+                lemma_piece_got(s0.marks@, id, off, len, fin);
             }
             lemma_told_up(s0.entries@, s0.ids, s0.conn_recv, s0.marks@, self.marks@);
             lemma_marks_only(s0, *self);

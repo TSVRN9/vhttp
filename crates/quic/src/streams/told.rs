@@ -82,8 +82,21 @@ pub open spec fn tx_told(id: u64, p: SendStream, m: Marks) -> bool {
     if p.state() is ResetRecvd {
         reset_got(id, m)
     } else {
-        p.claim_reset() matches Some((code, final_size)) ==> m.has(is(RecFrame::ResetStream { id, code, final_size }))
+        &&& p.claim_reset() matches Some((code, final_size)) ==> m.has(is(RecFrame::ResetStream { id, code, final_size }))
+        &&& forall|o: nat| #[trigger] p.ackd(o) ==> m.got.contains(byte(id, o))
+        &&& p.fin_acked_spec() ==> m.got.contains(Claim::End { id })
+        &&& p.end_out() ==> m.has(Claim::End { id })
     }
+}
+
+pub open spec fn byte(id: u64, o: nat) -> Claim {
+    Claim::Byte { id, at: o as int }
+}
+
+/// The client acknowledged `len` bytes of stream `id` from `off` on, and its end if `fin`.
+pub open spec fn piece_got(id: u64, off: u64, len: u64, fin: bool, m: Marks) -> bool {
+    &&& forall|o: nat| off <= o < off + len ==> m.got.contains(#[trigger] byte(id, o))
+    &&& fin ==> m.got.contains(Claim::End { id })
 }
 
 pub(super) open spec fn ent_told(e: Entry, m: Marks) -> bool {
@@ -101,7 +114,7 @@ pub(super) open spec fn ent_claims_kept(a: Entry, b: Entry) -> bool {
 /// A new entry's parts told it nothing.
 pub(super) open spec fn ent_unsaid(e: Entry) -> bool {
     &&& e.recv matches Some(r) ==> r.claim_stop() is None && r.claim_credit() is None
-    &&& e.send matches Some(p) ==> p.claim_reset() is None && !(p.state() is ResetRecvd)
+    &&& e.send matches Some(p) ==> tx_untold(p)
 }
 
 /// No MAX_STREAMS more counts as told.
@@ -237,6 +250,7 @@ pub(super) open spec fn untold(e: Entry, d: RecFrame) -> bool {
         RecFrame::ResetStream { .. } => e.send matches Some(p) ==> p.state() is ResetRecvd || p.claim_reset() is None,
         RecFrame::StopSending { .. } => e.recv matches Some(r) ==> r.claim_stop() is None,
         RecFrame::MaxStreamData { .. } => e.recv matches Some(r) ==> r.claim_credit() is None,
+        RecFrame::Stream { fin, .. } => e.send matches Some(p) ==> fin ==> !p.end_out(),
         _ => true,
     }
 }
@@ -251,6 +265,7 @@ pub open spec fn desc_stream(d: RecFrame) -> Option<u64> {
         RecFrame::ResetStream { id, .. } => Some(id),
         RecFrame::StopSending { id, .. } => Some(id),
         RecFrame::MaxStreamData { id, .. } => Some(id),
+        RecFrame::Stream { id, .. } => Some(id),
         _ => None,
     }
 }
@@ -275,6 +290,10 @@ pub(super) proof fn lemma_told_lost(s: Streams, d: RecFrame)
     }
     assert forall|k: int| 0 <= k < s.entries@.len() implies ent_told(#[trigger] s.entries@[k], m2) by {
         assert(ent_told(s.entries@[k], m));
+        let id = s.entries@[k].id;
+        if s.entries@[k].send matches Some(p) && p.end_out() {
+            assert(!bears(seq![d], Claim::End { id }));
+        }
     }
     assert forall|b: bool| (#[trigger] s.ids.peer_credit_spec(b)).claim() matches Some(max) ==> m2.has(is(RecFrame::MaxStreams { bidi: b, max })) by {}
 }
@@ -293,10 +312,60 @@ pub(super) proof fn lemma_acked_f(m: Marks, f: SpecFrame)
     ensures
         marks_up(m, m.acked_f(f)),
         f matches SpecFrame::ResetStream { stream_id, .. } ==> reset_got(stream_id, m.acked_f(f)),
+        f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> data.len() <= u16::MAX ==> piece_got(stream_id, offset, data.len() as u64, fin, m.acked_f(f)),
 {
+    if let SpecFrame::Stream { stream_id, offset, data, fin } = f {
+        lemma_piece_got(m, stream_id, offset, data.len() as u16, fin);
+    }
     if let SpecFrame::ResetStream { stream_id, error_code, final_size } = f {
         lemma_reset_got(m, stream_id, error_code, final_size);
     }
+}
+
+pub(super) proof fn lemma_piece_got(m: Marks, id: u64, off: u64, len: u16, fin: bool)
+    ensures
+        piece_got(id, off, len as u64, fin, m.acked(RecFrame::Stream { id, off, len, fin })),
+{
+    let d = RecFrame::Stream { id, off, len, fin };
+    assert(seq![d][0] == d);
+}
+
+/// The frames `fs` of part `p0` went out.
+pub(super) proof fn lemma_told_polled(id: u64, p0: SendStream, p1: SendStream, m: Marks, fs: Seq<SpecFrame>)
+    requires
+        tx_told(id, p0, m),
+        tx_polled(p0, p1, framed(fs, Claim::End { id })),
+    ensures
+        tx_told(id, p1, m.sents(fs)),
+{
+}
+
+/// The end is among the frames `a`, or in `f` after them.
+pub(super) proof fn lemma_framed_push(a: Seq<SpecFrame>, f: SpecFrame, q: Claim)
+    ensures
+        framed(a + seq![f], q) == (framed(a, q) || says(f, q)),
+{
+    let b = a + seq![f];
+    if framed(a, q) {
+        let i = choose|i: int| 0 <= i < a.len() && says(#[trigger] a[i], q);
+        assert(says(b[i], q));
+    }
+    if says(f, q) {
+        assert(says(b[a.len() as int], q));
+    }
+    if framed(b, q) {
+        let i = choose|i: int| 0 <= i < b.len() && says(#[trigger] b[i], q);
+        assert(i < a.len() ==> says(a[i], q));
+    }
+}
+
+/// A STREAM frame says its stream ends when its FIN is set.
+pub(super) proof fn lemma_says_end(id: u64, offset: u64, data: Seq<u8>, fin: bool)
+    ensures
+        says(SpecFrame::Stream { stream_id: id, offset, data, fin }, Claim::End { id }) == fin,
+{
+    let d = RecFrame::Stream { id, off: offset, len: data.len() as u16, fin };
+    assert(seq![d][0] == d);
 }
 
 /// What the invariant refuses: a STOP_SENDING neither pending, nor in a packet that counts as sent, nor acknowledged.

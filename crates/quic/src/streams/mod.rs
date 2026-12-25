@@ -53,7 +53,11 @@ use vstd::prelude::*;
 use vstd::multiset::Multiset;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::{ends_sum, granted, lemma_ends_insert, is_grant, lemma_grants_none, rfc_max_data, rfc_max_stream_data, rfc_max_streams};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_held::Claim;
 use crate::codes::*;
+#[cfg(verus_keep_ghost)]
+use crate::conn::{framed, says};
 use crate::flow::*;
 use crate::frame::*;
 // `PacketKind` and `frame_permitted` appear only in contracts, which a plain `cargo build` erases.
@@ -6879,7 +6883,7 @@ fn poll_stream(
         },
         out_ok(s0, pre, budget, old(out)@, *old(room)),
     ensures
-        tx_claims_kept(*old(p), *final(p)),
+        tx_polled(*old(p), *final(p), framed(frames_view(final(out)@.skip(old(out)@.len() as int)), Claim::End { id })),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -6925,7 +6929,7 @@ fn poll_stream(
             },
             out_ok(s0, pre, budget, out@, *room),
             p.reset_spec() == p0.reset_spec(),
-            tx_claims_kept(p0, *p),
+            tx_polled(p0, *p, framed(frames_view(out@.skip(o0.len() as int)), Claim::End { id })),
             p.fin_written_spec() == p0.fin_written_spec(),
             p.all_written() == p0.all_written(),
             part_of(s0, id, *p),
@@ -6964,6 +6968,7 @@ fn poll_stream(
             break;
         }
         proof {
+            lemma_framed_push(frames_view(ob.skip(o0.len() as int)), out@.last()@, Claim::End { id });
             lemma_streamed_push(ob, o0, id, p0.sent_end_spec(), ps, p.sent_end_spec(), out@.last());
             assert(ob.push(out@.last()) =~= out@);
             assert(frames_view(out@.skip(o0.len() as int)) =~= frames_view(ob.skip(o0.len() as int)) + seq![
@@ -7011,7 +7016,7 @@ fn poll_chunk(
         best <= VARINT_MAX,
         hdr + rfc_varint_min_len(best) + best <= *old(room),
     ensures
-        tx_claims_kept(*old(p), *final(p)),
+        tx_polled(*old(p), *final(p), sent && says(final(out)@.last()@, Claim::End { id })),
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -7071,6 +7076,7 @@ fn poll_chunk(
             proof {
                 assert(out@.drop_last() =~= ob);
                 p0.lemma_wf();
+                lemma_says_end(id, cv.off, cv.data, cv.fin);
                 lemma_gained_one(p0.flight_spec(), p.flight_spec(), out@.last()@, id);
             }
             true

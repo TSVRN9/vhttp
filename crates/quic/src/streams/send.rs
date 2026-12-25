@@ -8,6 +8,50 @@ verus! {
 
 broadcast use {crate::streams::hist::lemma_tops_self, crate::streams::hist::lemma_tops_steps};
 
+/// Entry `i` keeps its sending part: every stream's pieces in flight are as they were.
+proof fn lemma_flights_of(s0: Streams, s1: Streams, i: int)
+    requires
+        s0.wf(),
+        s1.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.entries@.len() == s0.entries@.len(),
+        s1.entries@[i].id == s0.entries@[i].id,
+        s1.entries@[i].send == s0.entries@[i].send,
+        s1.entries@ == s0.entries@.update(i, s1.entries@[i]),
+    ensures
+        forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
+{
+    lemma_part_at(s0, i);
+    lemma_part_at(s1, i);
+    assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
+        if j != s0.entries@[i].id {
+            lemma_part_other(s0, s1, i, j);
+        }
+    }
+}
+
+/// Entry `i` weighs in the backlog what it did.
+proof fn lemma_stopped_backlog(s0: Streams, s1: Streams, i: int)
+    requires
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.update(i, s1.entries@[i]),
+        s1.entries@[i].id == s0.entries@[i].id,
+        s1.q == s0.q,
+        s1.rx_bidi == s0.rx_bidi && s1.rx_uni == s0.rx_uni,
+        forall|j: u64| j != s0.entries@[i].id ==> #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+        rx_wt(s1.rx_spec(s0.entries@[i].id)) == rx_wt(s0.rx_spec(s0.entries@[i].id)),
+    ensures
+        s1.rx_backlog() == s0.rx_backlog(),
+{
+    assert forall|j: u64| #[trigger] rx_wt(s1.rx_spec(j)) == rx_wt(s0.rx_spec(j)) by {
+        if j != s0.entries@[i].id {
+            assert(s1.rx_trace(j) == s0.rx_trace(j) && s1.rx_window(j) == s0.rx_window(j));
+        }
+    }
+    assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] s1.entries@[k].id == s0.entries@[k].id by {}
+    lemma_backlog_pending(s0, s1);
+}
+
 /// `stop_sending_at`'s ensures, its receiving part gone from `r0` to `r1` by `RecvStream::stop` (split for the rlimit).
 #[verifier::spinoff_prover]
 proof fn lemma_stopped_at(s0: Streams, s1: Streams, i: int, id: u64, code: u64, e0: Entry, ne: Entry)
@@ -61,19 +105,8 @@ proof fn lemma_stopped_at(s0: Streams, s1: Streams, i: int, id: u64, code: u64, 
         assert(s1.rx_spec(id) == ne.recv->0.rfc());
         e0.recv->0.lemma_wf();
         ne.recv->0.lemma_wf();
-        assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
-            if j != id {
-                lemma_part_other(s0, s1, i, j);
-            }
-        }
-        assert forall|j: u64| #[trigger] rx_wt(s1.rx_spec(j)) == rx_wt(s0.rx_spec(j)) by {
-            if j != id {
-                assert(s1.rx_trace(j) == s0.rx_trace(j));
-            }
-        }
-        assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] s1.entries@[k].id
-            == s0.entries@[k].id by {}
-    lemma_backlog_pending(s0, s1);
+        lemma_flights_of(s0, s1, i);
+    lemma_stopped_backlog(s0, s1, i);
     lemma_kept_of_flights(s0, s1);
     lemma_stop_step(s0, s1, id, code);
 }
