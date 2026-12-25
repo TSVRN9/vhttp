@@ -2734,6 +2734,7 @@ impl Connection {
             !r.0 ==> {
                 &&& *final(self) == *old(self)
                 &&& !old(self).paths.has(path)
+                &&& old(self).path_shut(path)
                 &&& Connection::asks_rx(*old(self), old(bud).asked(), *final(self), final(bud).asked(), crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plain_load(p@))
                 &&& old(self).took_one(*old(self), path, datagram_len, first, p@)
                 &&& old(self).crypto_kept_g(*old(self), frames_crypto(p@.frames))
