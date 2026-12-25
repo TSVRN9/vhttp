@@ -1,6 +1,8 @@
 //! Transmit: choosing and collecting the frames of a packet.
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::{frame_push, lemma_sized, m_frames, measure, place, sized};
 
 verus! {
 
@@ -497,6 +499,7 @@ impl Connection {
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + 1460 + 500 * (final(fs)@.len() - old(fs)@.len()),
             old(self).hs_done is Pending && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= 1 ==> final(self).hs_done is Sent,
             old(bud).n() - final(bud).n() <= c_tx_new_cid() + c_tx_retire_cid(),
             Connection::tx_frame(*old(self), *final(self)),
@@ -546,9 +549,15 @@ impl Connection {
         hide(tx_frames);
         hide(crypto_of);
         hide(Connection::tx_kept);
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         let ghost n0 = fs@.len();
         let ghost s0 = *self;
         let ghost v0 = frames_view(fs@);
+        proof { Budget::ask(bud, place()); }
         self.handshake_done_frame(left, fs, Ghost(base), Ghost(room));
         proof {
             if fs@.len() == n0 + 1 {
@@ -691,6 +700,7 @@ impl Connection {
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + 500 + 500 * (final(fs)@.len() - old(fs)@.len()),
             old(bud).n() - final(bud).n() <= c_tx_new_cid(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -721,6 +731,11 @@ impl Connection {
             old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= crate::streams::POLL_MIN && final(fs)@.len() == old(fs)@.len()
                 ==> final(self).local_cids.pending_spec().len() == 0,
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -735,6 +750,7 @@ impl Connection {
         loop
             invariant_except_break
                 old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_lc_find() + 2),
+                sized() ==> bud.asked() <= old(bud).asked() + 500 * (fs@.len() - old(fs)@.len()),
             invariant
                 Connection::tx_frame(*old(self), *self),
                 self.wf(),
@@ -755,6 +771,7 @@ impl Connection {
                 total - old(fs)@.len() < (ISSUE_CAP_LIFETIME as nat + 1),
                 old(bud).n() >= c_tx_new_cid(),
             ensures
+                sized() ==> bud.asked() <= old(bud).asked() + 500 + 500 * (fs@.len() - old(fs)@.len()),
                 old(bud).n() - bud.n() <= c_tx_new_cid(),
                 old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= crate::streams::POLL_MIN && fs@.len() == old(fs)@.len()
                     ==> self.local_cids.pending_spec().len() == 0,
@@ -778,6 +795,12 @@ impl Connection {
                 self.local_cids.lemma_active_drawn();
             }
             proof { lemma_cid_frame_short(g); }
+            proof {
+                if sized() {
+                    lemma_sized();
+                }
+                Budget::ask(bud, place());
+            }
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
@@ -811,6 +834,7 @@ impl Connection {
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + 480 + 480 * (final(fs)@.len() - old(fs)@.len()),
             old(bud).n() - final(bud).n() <= c_tx_retire_cid(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -842,6 +866,11 @@ impl Connection {
             old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= crate::streams::POLL_MIN && final(fs)@.len() == old(fs)@.len()
                 ==> final(self).peer_cids.retires_owed() == 0,
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -852,6 +881,7 @@ impl Connection {
         loop
             invariant_except_break
                 old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * 2,
+                sized() ==> bud.asked() <= old(bud).asked() + 480 * (fs@.len() - old(fs)@.len()),
             invariant
                 Connection::tx_frame(*old(self), *self),
                 self.wf(),
@@ -872,6 +902,7 @@ impl Connection {
                 total - old(fs)@.len() < (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1),
                 old(bud).n() >= c_tx_retire_cid(),
             ensures
+                sized() ==> bud.asked() <= old(bud).asked() + 480 + 480 * (fs@.len() - old(fs)@.len()),
                 old(bud).n() - bud.n() <= c_tx_retire_cid(),
                 old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= crate::streams::POLL_MIN && fs@.len() == old(fs)@.len()
                     ==> self.peer_cids.retires_owed() == 0,
@@ -886,6 +917,12 @@ impl Connection {
             };
             let ghost (g, sf1) = (f@, frames_view(fs@));
             proof { lemma_cid_frame_short(g); }
+            proof {
+                if sized() {
+                    lemma_sized();
+                }
+                Budget::ask(bud, place());
+            }
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
@@ -1032,6 +1069,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
             old(bud).n() >= c_tx_crypto(),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + 432 + MAX_DATAGRAM,
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1056,6 +1094,11 @@ impl Connection {
                 >= crate::streams::POLL_MIN ==> !final(self).crypto_due(k),
             crypto_of(frames_view(old(fs)@), k, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@), k, old(self).tls_out@),
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         proof {
@@ -1087,6 +1130,7 @@ impl Connection {
                 assert(sf1.push(g).drop_last() =~= sf1);
                 lemma_retire_push(sf1, g, self.peer_cids);
             }
+            proof { Budget::ask(bud, frame_push()); }
             self.crypto_push(k, c, head, left, fs, Ghost(base), Ghost(room), Ghost(*old(self)));
         }
     }
@@ -1101,6 +1145,7 @@ impl Connection {
             !(k is OneRtt),
             old(bud).n() >= c_ack_part() + max_len,
         ensures
+            final(bud).asked() <= old(bud).asked() + crate::send_stream::chunk_ask(r),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf_core(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
@@ -1237,6 +1282,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, left as nat, room),
             old(bud).n() >= c_tx_poll(left as nat),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + 1824 + left + 736 * (final(fs)@.len() - old(fs)@.len()),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -1266,6 +1312,11 @@ impl Connection {
             final(self).hs_done == old(self).hs_done,
             final(self).ctxs_same(*old(self)),
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = self.streams->0;
@@ -1363,6 +1414,7 @@ impl Connection {
             n <= 3,
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            final(bud).asked() <= old(bud).asked(),
             r == self.room_after(k, n as nat),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
     {
@@ -1436,9 +1488,15 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, old(fs)@.len() as int, left as nat, room),
             old(bud).n() >= c_tx_fr(PacketKind::OneRtt),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + 3284 + MAX_DATAGRAM + 736 * (final(fs)@.len() - old(fs)@.len()),
             Connection::others_added(*old(self), *final(self), PacketKind::OneRtt, left, old(fs)@, final(fs)@, room),
             old(bud).n() - final(bud).n() <= c_tx_fr(PacketKind::OneRtt),
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         proof { reveal(Connection::tx_frame); }
         let n = fs.len();
         let ghost base = n as int;
@@ -1538,9 +1596,15 @@ impl Connection {
             old(bud).n() >= c_tx_fr(k),
             !(k is OneRtt),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + 432 + MAX_DATAGRAM,
             Connection::others_added(*old(self), *final(self), k, left, old(fs)@, final(fs)@, room),
             old(bud).n() - final(bud).n() <= c_tx_fr(k),
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         proof { reveal(Connection::tx_frame); }
         let n = fs.len();
         let ghost base = n as int;
@@ -1579,6 +1643,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, left as nat, room),
             old(bud).n() >= c_tx_fr(k),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + (if k is OneRtt { 3284 + MAX_DATAGRAM + 736 * (final(fs)@.len() - old(fs)@.len()) } else { 432 + MAX_DATAGRAM as int }),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -1606,6 +1671,11 @@ impl Connection {
             !(k is OneRtt) && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
                 >= crate::streams::POLL_MIN ==> !final(self).crypto_due(k),
     {
+        proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
         match k {
             PacketKind::OneRtt => self.others_app_b(left, fs, Ghost(room), Tracked(bud)),
             _ => self.others_crypto_b(k, left, fs, Ghost(room), Tracked(bud)),
@@ -1679,6 +1749,7 @@ impl Connection {
             n <= 3,
             old(bud).n() >= c_tx_col(k),
         ensures
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_frames(k) + 0x1500,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
@@ -1740,6 +1811,11 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof {
+            if sized() {
+                lemma_sized();
+            }
+        }
+        proof {
             Connection::lemma_parts_facts(*old(self));
             Connection::lemma_streams_facts(*old(self));
         }
@@ -1763,6 +1839,7 @@ impl Connection {
             }
             return None;
         }
+        proof { Budget::ask(bud, 2 * crate::ask::m_cid() + measure()); }
         let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat));
         proof {
             Connection::lemma_packed(*old(self), *self, p@, k, head as int, room as nat);
