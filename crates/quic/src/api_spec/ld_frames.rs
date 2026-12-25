@@ -1,6 +1,6 @@
 //! What a datagram's processed packets make loss recovery do, frame by frame (RFC 9002 A.7): the recovery's history takes the
 //! ACK frames of exactly those packets, each once and in order; between two frames it takes only what no frame decides.
-use super::ld_heard::{did_one, ld_ack, ld_acked};
+use super::ld_heard::{did_one, ld_ack, ld_acked, space_kept};
 use super::ld_run::*;
 use crate::ack::SpecAck;
 use crate::api::recovery::AckTp;
@@ -32,9 +32,9 @@ pub open spec fn taken_kinds(ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<(Packet
     }
 }
 
-/// What no frame decides: a new path's start, a space given up with its keys, a new burst allowance.
+/// What no frame decides: a new path's start, a space given up with its keys (never 1-RTT's), a new burst allowance.
 pub open spec fn no_frames(act: LdAct) -> bool {
-    act is Path || act is Burst || act is Discard
+    act is Path || act is Burst || (act matches LdAct::Discard { k } && !(k is OneRtt))
 }
 
 /// The history went on from `o` to `n` by such steps alone, if by any.
@@ -47,10 +47,11 @@ pub open spec fn ld_idle(o: LdRun, n: LdRun) -> bool {
 }
 
 /// Frame `x.1`, of a packet of space `x.0`, processed at `now`: an ACK does what RFC 9002 A.7 says, a PATH_RESPONSE may
-/// start a path's controller and RTT estimate again (RFC 9000 §9.4), and no other frame does anything.
+/// start a path's controller and RTT estimate again (RFC 9000 §9.4), and no other frame does anything. The space's keys were
+/// still there: nothing discards them amid a packet's frames.
 pub open spec fn ld_frame(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), now: u64, tp: AckTp) -> bool {
     match x.1 {
-        SpecFrame::Ack(a) => ld_acked(o, n, x.0, a, now, tp),
+        SpecFrame::Ack(a) => ld_acked(o, n, x.0, a, now, tp) && space_kept(o, x.0),
         SpecFrame::PathResponse(_) => n == o || exists|q: u64| #[trigger] did_one(o, n, LdAct::Reset { q }),
         _ => n == o,
     }
@@ -65,6 +66,47 @@ pub open spec fn ld_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>,
         ld_idle(o, n)
     } else {
         exists|a: LdRun, b: LdRun| ld_frames(o, a, xs.drop_last(), now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n)
+    }
+}
+
+/// ... by giving up spaces with their keys alone (never 1-RTT's): what TLS's and the glue's steps do of it.
+#[verifier::opaque]
+pub open spec fn ld_shed(o: LdRun, n: LdRun) -> bool {
+    ld_idle(o, n) && forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Discard
+}
+
+pub proof fn lemma_shed_idle(o: LdRun, n: LdRun)
+    requires
+        ld_shed(o, n),
+    ensures
+        ld_idle(o, n),
+{
+    reveal(ld_shed);
+}
+
+pub proof fn lemma_shed_refl(o: LdRun)
+    ensures
+        ld_shed(o, o),
+{
+    reveal(ld_shed);
+    lemma_idle_refl(o);
+}
+
+pub proof fn lemma_shed_cat(a: LdRun, b: LdRun, c: LdRun)
+    requires
+        ld_shed(a, b),
+        ld_shed(b, c),
+    ensures
+        ld_shed(a, c),
+{
+    reveal(ld_shed);
+    lemma_idle_cat(a, b, c);
+    reveal(ld_idle);
+    let j = b.steps.len() as int;
+    assert forall|x: int| a.steps.len() <= x < c.steps.len() implies (#[trigger] c.steps[x]).act is Discard by {
+        if x < j {
+            assert(c.steps.take(j)[x] == b.steps[x]);
+        }
     }
 }
 
@@ -130,34 +172,36 @@ pub proof fn lemma_frames_one(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), no
 }
 
 /// The calls that leave loss recovery alone, or give up spaces, take no other steps.
-pub proof fn lemma_idle_op(o: SpecConn, n: SpecConn)
+pub proof fn lemma_shed_op(o: SpecConn, n: SpecConn)
     requires
         conn_rec_same(o, n) || conn_ld_completed(o, n) || conn_ld_closed(o, n),
     ensures
-        ld_idle(o.ld, n.ld),
+        ld_shed(o.ld, n.ld),
 {
     if n.ld == o.ld {
-        lemma_idle_refl(o.ld);
+        lemma_shed_refl(o.ld);
     } else {
         let (a, b, li, lh) = (o.ld, n.ld, o.live.live_i, o.live.live_h);
         assert(ld_emptied(a, b, li, lh));
         let m = choose|m: LdRun| #[trigger] ld_drops(a, m, PacketKind::Initial, li) && ld_drops(m, b, PacketKind::Handshake, lh);
-        lemma_idle_drop(a, m, PacketKind::Initial, li);
-        lemma_idle_drop(m, b, PacketKind::Handshake, lh);
-        lemma_idle_cat(a, m, b);
+        lemma_shed_drop(a, m, PacketKind::Initial, li);
+        lemma_shed_drop(m, b, PacketKind::Handshake, lh);
+        lemma_shed_cat(a, m, b);
     }
 }
 
-proof fn lemma_idle_drop(o: LdRun, n: LdRun, k: PacketKind, live: bool)
+proof fn lemma_shed_drop(o: LdRun, n: LdRun, k: PacketKind, live: bool)
     requires
         ld_drops(o, n, k, live),
+        !(k is OneRtt),
     ensures
-        ld_idle(o, n),
+        ld_shed(o, n),
 {
     if live {
         lemma_idle_one(o, n, LdAct::Discard { k });
+        reveal(ld_shed);
     } else {
-        lemma_idle_refl(o);
+        lemma_shed_refl(o);
     }
 }
 

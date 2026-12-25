@@ -251,6 +251,26 @@ pub proof fn lemma_allowed_accept_err_rejects(d: Seq<u8>, tp: TransportParams, k
     reveal(allowed_accept_err);
 }
 
+/// What a datagram that begins with the Initial `p`, which opens (`lemma_unprotect_first`), leaves of them: none, if it is long enough and its
+/// connection ID too.
+pub proof fn lemma_accept_first(d: Seq<u8>, tp: TransportParams, keys: Seq<Option<SpecKeyPair>>, p: SpecPlain)
+    requires
+        MIN_INITIAL_DATAGRAM <= d.len() <= MAX_UDP_PAYLOAD,
+        local_tp_ok(tp@),
+        keys.len() == 3 && keys[2] is None,
+        rfc_long_header(d) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) && dcid == p.dcid,
+        rfc_open_datagram(d, keys, seq![None, None, None]).packets.len() > 0,
+        rfc_open_datagram(d, keys, seq![None, None, None]).packets[0] == p,
+        p.kind is Initial && 8 <= p.dcid.len() <= MAX_CID_LEN && p.scid.len() <= MAX_CID_LEN,
+    ensures
+        !allowed_accept_err(d, tp, keys),
+{
+    hide(rfc_open_datagram);
+    hide(rfc_long_header);
+    assert(rx_keys(keys, false) =~= keys);
+    reveal(allowed_accept_err);
+}
+
 /// What `accept_datagram` returned: no connection, for one of `allowed_accept_err`'s reasons, or one reached by `accept_mid`.
 #[verifier::opaque]
 pub open spec fn accept_datagram_step(

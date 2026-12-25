@@ -314,6 +314,32 @@ proof fn lemma_first_of(d: Seq<u8>, off: nat, ks: Seq<Option<SpecKeyPair>>, lg: 
     }
 }
 
+/// The acceptance's middle states: the connection just made sent nothing, and the settling that ends it sends nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_mids(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        crate::api_spec::qs_step::accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2),
+    ensures
+        q.h3s.conn.v_out_log() == Seq::<SpecOutDatagram>::empty(),
+{
+    reveal(accept_datagram_step);
+    lemma_sent_settle(s2, q, Seq::empty(), ev);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_accept_opened(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>) -> (z: (
+    Seq<Option<SpecKeyPair>>, SpecConn, SpecQuicServer, SpecQuicServer))
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        accept_mid_kp(d, path, now, r, tp, q, ev, z.0, z.1, z.2, z.3),
+{
+    reveal(accepted_ok);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    (k, c, s1, s2)
+}
+
 /// A connection just accepted has sent nothing.
 #[verifier::spinoff_prover]
 pub proof fn lemma_sent_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
@@ -322,12 +348,11 @@ pub proof fn lemma_sent_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     ensures
         q.h3s.conn.v_out_log() == Seq::<SpecOutDatagram>::empty(),
 {
-    reveal(accepted_ok);
-    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
-        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
-    reveal(accept_mid_kp);
-    reveal(accept_datagram_step);
-    lemma_sent_settle(s2, q, Seq::empty(), ev);
+    let z = lemma_accept_opened(d, path, now, r, tp, q, ev);
+    assert(crate::api_spec::qs_step::accept_mid(d, path, now, r, tp, q, ev, z.0, z.1, z.2, z.3)) by {
+        reveal(accept_mid_kp);
+    }
+    lemma_accept_mids(d, path, now, r, tp, q, ev, z.0, z.1, z.2, z.3);
 }
 
 } // verus!

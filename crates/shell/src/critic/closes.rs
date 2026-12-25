@@ -1,12 +1,14 @@
 //! `master::closes_known` is what `frame_ok` asks of a CONNECTION_CLOSE's code but for the kinds it names as open, read over the whole life:
-//! a life that is `life_ok` has it. It refuses a transport close for no reason, one for a reason that came later, and HTTP/3's own close
-//! before 1-RTT. `errors_end` (D2) is likewise what `sent_allowed` asks of a life that is `ending`; it refuses one that goes on after a
+//! a life that is `life_ok` has it. It refuses a transport close for no reason, one for a reason that came later, HTTP/3's own close
+//! before 1-RTT, and one of HTTP/3's with a code that nothing it had read gives. `errors_end` (D2) is likewise what `sent_allowed` asks of a life that is `ending`; it refuses one that goes on after a
 //! violation.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::master::*;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::api_spec::h3_refused::rfc_h3_close;
 use quic::codes::*;
 use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
@@ -22,6 +24,10 @@ proof fn lemma_ok_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
     ensures
         close_known(h, cfg, l, a, k, app, c),
 {
+    if !app && !reason_ok(h, cfg, l, a, false, c) {
+        let y = choose|y: u64| #[trigger] reason_ok(h, cfg, l, a, true, y);
+        assert(app_known(h, cfg, l, a, y));
+    }
 }
 
 /// What `frame_ok` asks of a CONNECTION_CLOSE.
@@ -130,6 +136,54 @@ pub proof fn lemma_clear_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     }
 }
 
+/// HTTP/3's close with a code that nothing HTTP/3 had read by then gives is refused: H3_FRAME_ERROR, say, when every stream's bytes
+/// read so far are well formed. (H3_CLOSED_CRITICAL_STREAM is partly open in `app_known`.)
+pub proof fn lemma_app_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int, c: u64)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (ps[j].frames[i]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && app && error_code == c),
+        !broken(h, cfg, ls[k], ls[k].acts.take(n), true, c),
+        !may_close(h, cfg, ls[k], ls[k].acts.take(n), true, c),
+        c != h3::codes::H3_CLOSED_CRITICAL_STREAM,
+        // the client allows us our three streams, and nobody asked the server to stop
+        c == h3::codes::H3_GENERAL_PROTOCOL_ERROR ==> max_streams(frames_in(h, ls[k].acts.take(n)), false, their_tp(
+            tls(h, cfg, ls[k], ls[k].acts.take(n)).1,
+        ).initial_max_streams_uni) >= 3,
+        c == h3::codes::H3_NO_ERROR ==> !(last_tick(ls[k].acts.take(n)) matches Some(t) && stopped(h, t)),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if closes_known(h, cfg, ls[k]) {
+        let ps = ls[k].acts[n]->Sent_ps;
+        assert(dgram_closes(h, cfg, ls[k], ls[k].acts.take(n), ps));
+        let f = ps[j].frames[i];
+        assert(f is ConnectionClose);
+    }
+}
+
+/// APPLICATION_ERROR below 1-RTT is refused when no error of HTTP/3's stands behind it.
+pub proof fn lemma_masked_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int)
+    requires
+        0 <= k < ls.len(),
+        0 <= n < ls[k].acts.len(),
+        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (ps[j].frames[i]
+            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == APPLICATION_ERROR) && !(ps[j].kind is OneRtt),
+        !broken(h, cfg, ls[k], ls[k].acts.take(n), false, APPLICATION_ERROR),
+        !may_close(h, cfg, ls[k], ls[k].acts.take(n), false, APPLICATION_ERROR),
+        forall|y: u64| !#[trigger] app_known(h, cfg, ls[k], ls[k].acts.take(n), y),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    if closes_known(h, cfg, ls[k]) {
+        let ps = ls[k].acts[n]->Sent_ps;
+        assert(dgram_closes(h, cfg, ls[k], ls[k].acts.take(n), ps));
+        let f = ps[j].frames[i];
+        assert(f is ConnectionClose);
+    }
+}
+
 /// An INTERNAL_ERROR in 1-RTT, whatever the client did, is refused if the client gave no reason to end the connection.
 pub proof fn lemma_quiet_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int)
     requires
@@ -180,12 +234,39 @@ pub proof fn lemma_must_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         broken(h, cfg, l, a, r.0, r.1),
 {
-    hide(act_broken);
-    hide(act_ends);
-    let (_, ev, stop) = tls(h, cfg, l, a);
     if !must_end(h, cfg, l, a) {
-        (true, choose|c: u64| #[trigger] broken(h, cfg, l, a, true, c))
-    } else if let Some(c) = stop {
+        (true, choose|c: u64| #[trigger] app_ends(h, cfg, l, a, c))
+    } else if uni_ends(h, l, a) {
+        (true, lemma_uni_broken(h, cfg, l, a))
+    } else {
+        lemma_end_broken(h, cfg, l, a)
+    }
+}
+
+/// A unidirectional stream in error.
+#[verifier::spinoff_prover]
+proof fn lemma_uni_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (c: u64)
+    requires
+        uni_ends(h, l, a),
+    ensures
+        broken(h, cfg, l, a, true, c),
+{
+    hide(rfc_h3_close);
+    let (id, c) = choose|id: u64, c: u64| id % 4 == 2 && h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c);
+    c
+}
+
+/// Anything else that must end the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_end_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (r: (bool, u64))
+    requires
+        must_end(h, cfg, l, a),
+        !uni_ends(h, l, a),
+    ensures
+        broken(h, cfg, l, a, r.0, r.1),
+{
+    let (_, ev, stop) = tls(h, cfg, l, a);
+    if let Some(c) = stop {
         (false, c)
     } else if exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused {
         let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Refused;

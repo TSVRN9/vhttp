@@ -4,6 +4,8 @@
 pub mod qs_ensures;
 pub mod qs_acts;
 pub mod qs_link;
+pub mod qs_early;
+pub mod qs_gone;
 pub mod qs_credit;
 pub mod qs_told;
 pub mod qs_drops;
@@ -11,6 +13,8 @@ pub mod qs_taken;
 pub mod qs_ran;
 pub mod qs_heard;
 pub mod qs_fed;
+#[cfg(verus_keep_ghost)]
+pub mod qs_floor;
 pub mod qs_late;
 pub mod qs_gen;
 pub mod qs_held;

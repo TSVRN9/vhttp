@@ -321,7 +321,7 @@ pub open spec fn whole(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>) ->
 // =====================================================================================================================
 
 /// `a` begins with an act that is not recovery's, and `ys` are recovery's.
-proof fn lemma_strip_add(a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_strip_add(a: Seq<Act>, ys: Seq<Act>)
     requires
         forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
     ensures
@@ -387,7 +387,7 @@ pub proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
     }
 }
 
-proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
+pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     ensures
         forall|x: int| 0 <= x < step_acts(a, act, b, addrs).len() ==> is_rec(#[trigger] step_acts(a, act, b, addrs)[x]),
 {
@@ -490,7 +490,7 @@ proof fn lemma_put_all_strip(b: Seq<Act>, xs: Seq<Act>)
     }
 }
 
-proof fn lemma_woven_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_woven_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     ensures
         strip(woven(r, addrs, tx, o, b, xs)) == strip(b) + strip(xs),
         starts(b) ==> starts(woven(r, addrs, tx, o, b, xs)),

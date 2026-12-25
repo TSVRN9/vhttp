@@ -343,10 +343,10 @@ proof fn lemma_life(r: Run)
 // Every datagram is accounted for
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// `received_ok`, opaque.
+/// `received_ok` and `answered_ok`, opaque.
 #[verifier::opaque]
 pub open spec fn received_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    received_ok(h, cfg, ls, at)
+    received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at)
 }
 
 /// What the header of the connection's first datagram says.
@@ -438,7 +438,7 @@ proof fn lemma_takes_it(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Ac
 /// It is one connection's: it neither opens one nor has an unsupported version.
 #[verifier::opaque]
 pub open spec fn known(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    &&& !opens_conn(h, cfg, ls, at) && !names_none(h, cfg, ls, at)
+    &&& !opens_conn(h, cfg, ls, at) && crate::critic::answers::version_ours(ev_data(h[at]))
     &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> known_id(h, ls, at, c)
 }
 
@@ -457,6 +457,8 @@ proof fn lemma_received_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         received_fine(h, cfg, ls, at),
 {
     reveal(known);
+    crate::critic::answers::lemma_version_ours(h, cfg, ls, at);
+    crate::critic::answers::lemma_known_answer(h, cfg, ls, at);
     reveal(takes_it);
     reveal(received_fine);
 }
@@ -553,7 +555,7 @@ proof fn lemma_known_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, c: 
         ls.len() == 1,
         dcid_of(ev_data(h[at])) == Some(c),
         names(h, cfg, ls[0], at, c),
-        !names_none(h, cfg, ls, at),
+        crate::critic::answers::version_ours(ev_data(h[at])),
         rfc_reset_dcid(ev_data(h[at])) matches Some(d) ==> d == c,
         born(ls[0]) < at && !gone_by(ls[0], at),
         issued_id(h, ls[0], c),
@@ -631,7 +633,7 @@ proof fn lemma_stray_is()
 /// The datagram opens no connection, has a version we know or none, and is owed no Stateless Reset.
 #[verifier::opaque]
 pub open spec fn asks_nothing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    !opens_conn(h, cfg, ls, at) && !names_none(h, cfg, ls, at) && rfc_reset_dcid(ev_data(h[at])) is None
+    !opens_conn(h, cfg, ls, at) && crate::critic::answers::version_ours(ev_data(h[at])) && rfc_reset_dcid(ev_data(h[at])) is None
 }
 
 proof fn lemma_no_packet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
@@ -641,7 +643,22 @@ proof fn lemma_no_packet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         asks_nothing(h, cfg, ls, at),
 {
     lemma_stray_is();
+    crate::critic::hello::lemma_no_name(h, cfg, ls, at);
     reveal(asks_nothing);
+}
+
+proof fn lemma_nothing_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        asks_nothing(h, cfg, ls, at),
+    ensures
+        answered_ok(h, cfg, ls, at),
+        !opens_conn(h, cfg, ls, at),
+        !names_none(h, cfg, ls, at),
+        rfc_reset_dcid(ev_data(h[at])) is None,
+{
+    reveal(asks_nothing);
+    crate::critic::answers::lemma_no_answer(h, cfg, ls, at);
+    crate::critic::answers::lemma_version_ours(h, cfg, ls, at);
 }
 
 /// A datagram that opens, names and resets nothing is owed nothing by a connection that is gone.
@@ -653,7 +670,7 @@ proof fn lemma_nothing_owed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         received_fine(h, cfg, ls, at),
 {
     reveal(received_fine);
-    reveal(asks_nothing);
+    lemma_nothing_answered(h, cfg, ls, at);
 }
 
 proof fn lemma_idle_life(r: Run)
@@ -762,6 +779,9 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies retry_first(h, cfg, ls, at) by {
         reveal(answered_for);
     }
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at) by {
+        crate::critic::begun::lemma_received_begun(h, cfg, ls, at);
+    }
     lemma_proved_each(h, cfg, l, ls);
 }
 
@@ -786,14 +806,16 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
+        recovery_proved(h, cfg, ls),
 {
     lemma_one_of_each(h, cfg, ls);
     lemma_no_draw_shown(h, cfg, ls);
     lemma_life_proved(h, cfg, l);
     crate::critic::retried::lemma_proved(h, cfg, l, ls);
+    lemma_recovery_is(h, cfg, l, ls);
 }
 
 /// The same, when every datagram is the connection's.
@@ -815,6 +837,37 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         reveal(answered_for);
     }
     lemma_accounts_each(h, cfg, l, ls);
+}
+
+/// The proved clauses on loss recovery.
+#[verifier::spinoff_prover]
+pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        life_ok(h, cfg, l),
+    ensures
+        recovery_proved(h, cfg, ls),
+{
+    assert(decided_once(h, ls[0]) && rulings_kept(h, cfg, ls[0])) by {
+        crate::critic::decided::lemma_life_decided(h, cfg, l);
+        crate::critic::decided::lemma_life_ruled(h, cfg, l);
+    }
+    crate::critic::decided::lemma_life_used(h, cfg, l);
+    crate::critic::decided::lemma_life_let(h, cfg, l);
+    lemma_recovery_one(h, cfg, ls);
+}
+
+proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        ls.len() == 1,
+        decided_once(h, ls[0]),
+        rulings_kept(h, cfg, ls[0]),
+        probes_let(h, cfg, ls[0]),
+        grows_met(h, cfg, ls[0]),
+    ensures
+        recovery_proved(h, cfg, ls),
+{
+    hide(decided_once);
 }
 
 /// The proved clauses of the one life.
@@ -880,9 +933,10 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         one_clock(h),
         begins_with(h, cfg),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
-        recovery_proved(h, ls),
+        recovery_proved(h, cfg, ls),
 {
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies answered_for(h, cfg, ls, at) by {
         lemma_sent_alone(h, cfg, l, ls, at);

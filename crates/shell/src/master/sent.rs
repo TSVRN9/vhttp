@@ -490,13 +490,13 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (see Appendix B.2) to be larger than the congestion window, unless
     //# the packet is sent on a PTO timer expiration (see Section 6.2) or
     //# when entering recovery (see Section 7.3.2).
-    &&& counts ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && some
+    &&& counts ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && can_probe(ps)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && some
+    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
     //# All probe packets sent on a PTO MUST be ack-eliciting.
-    // so what a PTO lets past the window and the burst limit is (`some`)
+    // so what a PTO lets past the window and the burst limit is (`can_probe`)
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
     //# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
     //# non-ack-eliciting packet, even if there are packet gaps that precede
@@ -564,10 +564,17 @@ pub open spec fn last_sent(a: Seq<Act>) -> int
 //# no additional data can be sent, the server's PTO timer MUST NOT be
 //# armed until datagrams have been received from the client because
 //# packets sent on PTO count against the anti-amplification limit.
-/// The amplification limit lets nothing at all go to the client, whatever came by the end of this turn.
-pub open spec fn shut_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+/// A probe may go to the client: its address is validated, or was sent less than three times what came from it by the end of this turn. What
+/// came is all that is the connection's (`bytes_for`), as in the limit itself (`amp_ok`): a datagram to an ID drawn for it and not told yet, too.
+pub open spec fn probe_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
-    !validated(h, a, to) && bytes_to(h, a, to) >= 3 * bytes_from(h, cfg, l, turn_end(h, a), to)
+    validated(h, a, to) || bytes_to(h, a, to) < 3 * bytes_for(h, l, turn_end(h, a), to)
+}
+
+/// No probe timeout of the connection expired while the amplification limit let nothing go (RFC 9002 §6.2.2.1).
+#[verifier::opaque]
+pub open spec fn probes_let(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Pto ==> probe_let(h, cfg, l, l.acts.take(i))
 }
 
 /// Where the turn that the connection is in after `a` ends in the history.

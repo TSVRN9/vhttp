@@ -23,7 +23,11 @@ use quic::api_spec::conn_rx::*;
 use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
+use quic::h3s_cut::read_upto;
+#[cfg(verus_keep_ghost)]
 use quic::h3s_rxall::h3s_read;
+#[cfg(verus_keep_ghost)]
+use quictls::closing_read::read_before;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quic::reassembly::{rfc_contiguous, rfc_prefix, rfc_received};
@@ -82,7 +86,7 @@ pub proof fn lemma_raw_frames(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>)
 }
 
 /// `norm` keeps every packet and its frames.
-proof fn lemma_norm_frames(x: Seq<TlsCall>)
+pub proof fn lemma_norm_frames(x: Seq<TlsCall>)
     ensures
         got_frames(norm(x), 0) == got_frames(x, 0),
     decreases x.len(),
@@ -224,21 +228,21 @@ proof fn lemma_read_push(a: Seq<Act>, x: Act, id: u64)
 
 /// After the reads of the streams below `x`, those are read as HTTP/3 has them.
 #[verifier::spinoff_prover]
-pub proof fn lemma_reads_to(q: SpecQuicServer, a: Seq<Act>, x: int, id: u64)
+pub proof fn lemma_reads_to(at: ReadTo, a: Seq<Act>, x: int, id: u64)
     requires
         0 <= x <= all_ids(),
     ensures
-        h3_read(a + reads_to(q, a, x), id) == if id % 2 == 0 && id < x { h3s_read(q.h3s, id) } else { h3_read(a, id) },
-        was_replied(a + reads_to(q, a, x), id) == was_replied(a, id),
+        h3_read(a + reads_to(at, a, x), id) == if id % 2 == 0 && id < x { at(id) } else { h3_read(a, id) },
+        was_replied(a + reads_to(at, a, x), id) == was_replied(a, id),
     decreases x,
 {
     if x == 0 {
-        assert(a + reads_to(q, a, x) =~= a);
+        assert(a + reads_to(at, a, x) =~= a);
     } else {
-        lemma_reads_to(q, a, x - 1, id);
-        let (r, i) = (reads_to(q, a, x - 1), (x - 1) as u64);
-        if i % 2 == 0 && h3_read(a, i) != h3s_read(q.h3s, i) {
-            let y = Act::Read { id: i, n: h3s_read(q.h3s, i).0, fin: h3s_read(q.h3s, i).1 };
+        lemma_reads_to(at, a, x - 1, id);
+        let (r, i) = (reads_to(at, a, x - 1), (x - 1) as u64);
+        if i % 2 == 0 && h3_read(a, i) != at(i) {
+            let y = Act::Read { id: i, n: at(i).0, fin: at(i).1 };
             assert(a + r.push(y) =~= (a + r).push(y));
             lemma_read_push(a + r, y, id);
             lemma_replied_push(a + r, y, id);
@@ -310,19 +314,19 @@ pub open spec fn reads_from(a: Seq<Act>, q: SpecQuicServer, id: u64) -> bool {
 
 /// What a unit's reads and answers make of a life that goes on from where its connection was.
 #[verifier::spinoff_prover]
-proof fn lemma_said_at(q: SpecQuicServer, a: Seq<Act>)
+proof fn lemma_said_at(p0: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>)
     requires
         q.h3s.conn.v_phase_spec() is Open ==> forall|id: u64| #[trigger] reads_from(a, q, id),
     ensures
-        h3_at(a + said_acts(q, a), q),
+        h3_at(a + said_acts(p0, q, a), q),
 {
     reveal(h3_at);
     if q.h3s.conn.v_phase_spec() is Open {
-        let (r, p) = (reads_to(q, a, all_ids()), replies_to(q, a, all_ids()));
+        let (r, p) = (reads_to(read_now(q), a, all_ids()), replies_to(q, a, all_ids()));
         assert(a + (r + p) =~= (a + r) + p);
-        assert forall|id: u64| #[trigger] says_of(a + said_acts(q, a), q, id) by {
+        assert forall|id: u64| #[trigger] says_of(a + said_acts(p0, q, a), q, id) by {
             assert(reads_from(a, q, id));
-            lemma_reads_to(q, a, all_ids(), id);
+            lemma_reads_to(read_now(q), a, all_ids(), id);
             lemma_replies_to(q, a, a + r, all_ids(), id);
         }
     }
@@ -374,57 +378,65 @@ proof fn lemma_well_push(h: Seq<Ev>, a: Seq<Act>, x: Act)
     }
 }
 
+/// Read up to `at`, stream `id` is read in order, of bytes that the frames `fs` carry, to an end only where a FIN is.
+pub open spec fn read_in(fs: Seq<SpecFrame>, at: ReadTo, id: u64) -> bool {
+    &&& at(id).0 <= rfc_contiguous(rfc_received(chunks_in(fs, id)))
+    &&& at(id).1 ==> fin_in(fs, id, at(id).0)
+}
+
+/// `at` goes on from what the acts `a` had read of stream `id`.
+pub open spec fn read_on(a: Seq<Act>, at: ReadTo, id: u64) -> bool {
+    id % 2 == 0 ==> h3_read(a, id).0 <= at(id).0 && (h3_read(a, id).1 ==> at(id) == h3_read(a, id))
+}
+
 /// The bytes that the packets of the log of `q` carry are there to be read after the acts `b`, the life's and idle ones.
 #[verifier::spinoff_prover]
-proof fn lemma_read_there(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, b: Seq<Act>, q: SpecQuicServer, id: u64)
+proof fn lemma_read_there(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, b: Seq<Act>, q: SpecQuicServer, at: ReadTo, id: u64)
     requires
         told_by(h, chains, l, q.log),
         acts_idle(l.acts, b),
-        stream_read_of(q, got_frames(q.log, 0), id),
+        read_in(got_frames(q.log, 0), at, id),
     ensures
-        ({
-            let (n, fin) = h3s_read(q.h3s, id);
-            &&& n <= bytes_in(frames_in(h, b), id).len()
-            &&& fin ==> ended_at(frames_in(h, b), id, n)
-        }),
+        at(id).0 <= bytes_in(frames_in(h, b), id).len(),
+        at(id).1 ==> ended_at(frames_in(h, b), id, at(id).0),
 {
     let m = Life { acts: b, ..l };
     assert(h.take(h.len() as int) =~= h);
     lemma_told_idle(h, h, chains, l, m, q.log);
     lemma_told_frames(h, chains, m, q.log);
     lemma_bare_chunks(frames_in(h, b), id);
-    lemma_bare_end(frames_in(h, b), id, h3s_read(q.h3s, id).0);
+    lemma_bare_end(frames_in(h, b), id, at(id).0);
 }
 
 /// Each read of a unit is one that `act_ok` allows.
 #[verifier::spinoff_prover]
-proof fn lemma_reads_well_to(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, q: SpecQuicServer, x: int)
+proof fn lemma_reads_well_to(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, q: SpecQuicServer, at: ReadTo, x: int)
     requires
         0 <= x <= all_ids(),
         told_by(h, chains, l, q.log),
         reads_well(h, l.acts),
-        forall|id: u64| #[trigger] reads_from(l.acts, q, id),
-        forall|id: u64| #[trigger] stream_read_of(q, got_frames(q.log, 0), id),
+        forall|id: u64| #[trigger] read_on(l.acts, at, id),
+        forall|id: u64| #[trigger] read_in(got_frames(q.log, 0), at, id),
     ensures
-        reads_well(h, l.acts + reads_to(q, l.acts, x)),
+        reads_well(h, l.acts + reads_to(at, l.acts, x)),
     decreases x,
 {
     let a = l.acts;
     if x == 0 {
-        assert(a + reads_to(q, a, x) =~= a);
+        assert(a + reads_to(at, a, x) =~= a);
     } else {
-        lemma_reads_well_to(h, chains, l, q, x - 1);
-        let (r, i) = (reads_to(q, a, x - 1), (x - 1) as u64);
-        if i % 2 == 0 && h3_read(a, i) != h3s_read(q.h3s, i) {
-            let (n, fin) = h3s_read(q.h3s, i);
+        lemma_reads_well_to(h, chains, l, q, at, x - 1);
+        let (r, i) = (reads_to(at, a, x - 1), (x - 1) as u64);
+        if i % 2 == 0 && h3_read(a, i) != at(i) {
+            let (n, fin) = at(i);
             let y = Act::Read { id: i, n, fin };
             assert(a + r.push(y) =~= (a + r).push(y));
-            lemma_reads_to(q, a, x - 1, i);
-            lemma_reads_kind(q, a, x - 1);
+            lemma_reads_to(at, a, x - 1, i);
+            lemma_reads_kind(at, a, x - 1);
             lemma_idle_more(a, r);
-            assert(reads_from(a, q, i));
-            assert(stream_read_of(q, got_frames(q.log, 0), i));
-            lemma_read_there(h, chains, l, a + r, q, i);
+            assert(read_on(a, at, i));
+            assert(read_in(got_frames(q.log, 0), at, i));
+            lemma_read_there(h, chains, l, a + r, q, at, i);
             lemma_well_push(h, a + r, y);
         }
     }
@@ -455,32 +467,97 @@ proof fn lemma_replies_well_to(h: Seq<Ev>, q: SpecQuicServer, a: Seq<Act>, b: Se
     }
 }
 
+/// The acts `b` had read what HTTP/3 of the connection had before the unit, `p`, if that was open.
+#[verifier::opaque]
+pub open spec fn read_until(b: Seq<Act>, p: Option<SpecQuicServer>) -> bool {
+    (p matches Some(o) ==> o.h3s.conn.v_phase_spec() is Open) ==> forall|id: u64| id % 2 == 0 ==> #[trigger] h3_read(b, id) == read_before(p)(id)
+}
+
+/// The reads and answers of a unit that left the connection open.
+#[verifier::spinoff_prover]
+proof fn lemma_open_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer)
+    requires
+        told_by(h, chains, l, q.log),
+        reads_well(h, l.acts),
+        streams_took_log(q.h3s.conn, q.log),
+        quic::h3_server_api::h3s_held_ok(q.h3s),
+        q.h3s.conn.v_phase_spec() is Open,
+        forall|id: u64| #[trigger] reads_from(l.acts, q, id),
+    ensures
+        reads_well(h, l.acts + said_acts(p0, q, l.acts)),
+{
+    let (a, at) = (l.acts, read_now(q));
+    assert forall|id: u64| #[trigger] read_in(got_frames(q.log, 0), at, id) by {
+        lemma_log_read(q, id);
+    }
+    assert forall|id: u64| #[trigger] read_on(a, at, id) by {
+        assert(reads_from(a, q, id));
+    }
+    let (r, p) = (reads_to(at, a, all_ids()), replies_to(q, a, all_ids()));
+    lemma_reads_well_to(h, chains, l, q, at, all_ids());
+    assert forall|id: u64| #[trigger] was_replied(a + r, id) == was_replied(a, id) by {
+        lemma_reads_to(at, a, all_ids(), id);
+    }
+    lemma_replies_well_to(h, q, a, a + r, all_ids());
+    assert(a + (r + p) =~= (a + r) + p);
+}
+
+/// Stream `id` of what HTTP/3 read last.
+#[verifier::spinoff_prover]
+proof fn lemma_last_one(a: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer, at: ReadTo, id: u64)
+    requires
+        read_until(a, p0),
+        read_ended(p0, q, at),
+    ensures
+        read_in(got_frames(q.log, 0), at, id),
+        read_on(a, at, id),
+{
+    let was = read_before(p0);
+    assert(read_upto(was(id), got_frames(q.log, 0), at, id));
+    assert(id % 2 == 0 ==> h3_read(a, id) == was(id)) by { reveal(read_until) }
+}
+
+/// What HTTP/3 read last, in the unit that closed the connection for it.
+#[verifier::spinoff_prover]
+proof fn lemma_last_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer)
+    requires
+        told_by(h, chains, l, q.log),
+        reads_well(h, l.acts),
+        read_until(l.acts, p0),
+        read_ended(p0, q, read_last(p0, q)),
+    ensures
+        reads_well(h, l.acts + reads_to(read_last(p0, q), l.acts, all_ids())),
+{
+    hide(read_ended);
+    let (a, at) = (l.acts, read_last(p0, q));
+    assert forall|id: u64| #[trigger] read_in(got_frames(q.log, 0), at, id) by {
+        lemma_last_one(a, p0, q, at, id);
+    }
+    assert forall|id: u64| #[trigger] read_on(a, at, id) by {
+        lemma_last_one(a, p0, q, at, id);
+    }
+    lemma_reads_well_to(h, chains, l, q, at, all_ids());
+}
+
 /// The reads and answers of a unit.
 #[verifier::spinoff_prover]
-proof fn lemma_said_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, q: SpecQuicServer)
+proof fn lemma_said_well(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, p0: Option<SpecQuicServer>, q: SpecQuicServer)
     requires
         told_by(h, chains, l, q.log),
         reads_well(h, l.acts),
         streams_took_log(q.h3s.conn, q.log),
         quic::h3_server_api::h3s_held_ok(q.h3s),
         q.h3s.conn.v_phase_spec() is Open ==> forall|id: u64| #[trigger] reads_from(l.acts, q, id),
+        read_until(l.acts, p0),
     ensures
-        reads_well(h, l.acts + said_acts(q, l.acts)),
+        reads_well(h, l.acts + said_acts(p0, q, l.acts)),
 {
-    let a = l.acts;
     if q.h3s.conn.v_phase_spec() is Open {
-        assert forall|id: u64| #[trigger] stream_read_of(q, got_frames(q.log, 0), id) by {
-            lemma_log_read(q, id);
-        }
-        let (r, p) = (reads_to(q, a, all_ids()), replies_to(q, a, all_ids()));
-        lemma_reads_well_to(h, chains, l, q, all_ids());
-        assert forall|id: u64| #[trigger] was_replied(a + r, id) == was_replied(a, id) by {
-            lemma_reads_to(q, a, all_ids(), id);
-        }
-        lemma_replies_well_to(h, q, a, a + r, all_ids());
-        assert(a + (r + p) =~= (a + r) + p);
+        lemma_open_well(h, chains, l, p0, q);
+    } else if exists|r: ReadTo| #[trigger] read_ended(p0, q, r) {
+        lemma_last_well(h, chains, l, p0, q);
     } else {
-        assert(a + said_acts(q, a) =~= a);
+        assert(l.acts + said_acts(p0, q, l.acts) =~= l.acts);
     }
 }
 
@@ -818,7 +895,7 @@ pub proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World
             let b = moved_next(old, u, new, w).ls[j].acts;
             &&& u is Transmit || u is Observe || !led(w2, j) ==> w2.ls[j].acts == b
             &&& !(u is Transmit || u is Observe) ==> forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j ==> w2.ls[j].acts == b
-                + said_acts(new.slots[c].q, b)
+                + said_acts(conn_in(old, c), new.slots[c].q, b)
         }),
 {
     let m = moved_next(old, u, new, w);
@@ -829,7 +906,7 @@ pub proof fn lemma_life_said(old: SpecServer, u: Unit, new: SpecServer, w: World
         if led(m, j) {
             let d = leader(m, j);
             assert(m.who.contains_key(d) && m.who[d] == j);
-            assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j implies w2.ls[j].acts == b + said_acts(new.slots[c].q, b) by {
+            assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j implies w2.ls[j].acts == b + said_acts(conn_in(old, c), new.slots[c].q, b) by {
                 assert(d == c) by { reveal(world_ok) }
             }
             assert(w2.who.contains_key(d) && w2.who[d] == j);
@@ -936,12 +1013,35 @@ proof fn lemma_slot_from(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: S
     lemma_from_old(p, q, a, b);
 }
 
-/// The reads and answers of a unit on the connection `q` of life `l`, which did `b` first.
+/// Where a unit's own acts leave what was read: where it was before.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, q: SpecQuicServer)
+pub proof fn lemma_read_until(p: Option<SpecQuicServer>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        unsaid(a, b),
+        match p {
+            Some(o) => h3_at(a, o),
+            None => a == Seq::<Act>::empty(),
+        },
+    ensures
+        read_until(b, p),
+{
+    reveal(read_until);
+    reveal(h3_at);
+    assert forall|id: u64| id % 2 == 0 && (p matches Some(o) ==> o.h3s.conn.v_phase_spec() is Open) implies #[trigger] h3_read(b, id) == read_before(p)(id) by {
+        lemma_unsaid_read(a, b, id);
+        if let Some(o) = p {
+            assert(says_of(a, o, id));
+        }
+    }
+}
+
+/// The reads and answers of a unit on the connection `q`, before the unit `p0`, of life `l`, which did `b` first.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
-        l.acts == b + said_acts(q, b),
+        l.acts == b + said_acts(p0, q, b),
+        read_until(b, p0),
         reads_well(h, b),
         streams_took_log(q.h3s.conn, q.log),
         held(q),
@@ -952,14 +1052,14 @@ proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, q: S
 {
     reveal(held);
     reveal(goes_from);
-    lemma_said_at(q, b);
-    lemma_told_less(h, cfg.chains, l, b, q);
-    lemma_said_well(h, cfg.chains, Life { acts: b, ..l }, q);
+    lemma_said_at(p0, q, b);
+    lemma_told_less(h, cfg.chains, l, b, p0, q);
+    lemma_said_well(h, cfg.chains, Life { acts: b, ..l }, p0, q);
 }
 
 /// Slot `c` leads the life it did, or a new one, whose acts before the unit are what HTTP/3 of its connection had read.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_before(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_slot_before(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         h3_told(old, w),
         worlds_on(old, u, new, w, w2),
@@ -980,14 +1080,14 @@ proof fn lemma_slot_before(old: SpecServer, u: Unit, new: SpecServer, w: World, 
 
 /// The life of slot `c` after the unit, whose own acts were `b`.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_after(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
+pub proof fn lemma_slot_after(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
     requires
         worlds_on(old, u, new, w, w2),
         w2.who.contains_key(c),
         0 <= w2.who[c] < w2.ls.len(),
         b == moved_next(old, u, new, w).ls[w2.who[c]].acts,
     ensures
-        w2.ls[w2.who[c]].acts == if u is Transmit || u is Observe { b } else { b + said_acts(new.slots[c].q, b) },
+        w2.ls[w2.who[c]].acts == if u is Transmit || u is Observe { b } else { b + said_acts(conn_in(old, c), new.slots[c].q, b) },
         slot_told(new.hist, new.cfg, w2.ls[w2.who[c]], new.slots[c].q),
 {
     reveal(worlds_on);
@@ -1049,8 +1149,9 @@ proof fn lemma_h3_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
             lemma_from_new(q, b);
             reveal(goes_from);
         }
+        lemma_read_until(conn_in(old, c), a, b);
         lemma_logged_at(new, c);
-        lemma_slot_said(new.hist, new.cfg, w2.ls[j], b, q);
+        lemma_slot_said(new.hist, new.cfg, w2.ls[j], b, conn_in(old, c), q);
     }
 }
 
@@ -1086,18 +1187,18 @@ pub proof fn lemma_before_well(old: SpecServer, w: World, j: int)
 }
 
 /// The acts before a unit's reads received what the life did.
-proof fn lemma_told_less(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, b: Seq<Act>, q: SpecQuicServer)
+pub proof fn lemma_told_less(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, b: Seq<Act>, p0: Option<SpecQuicServer>, q: SpecQuicServer)
     requires
         told_by(h, chains, l, q.log),
-        l.acts == b + said_acts(q, b),
+        l.acts == b + said_acts(p0, q, b),
     ensures
         told_by(h, chains, Life { acts: b, ..l }, q.log),
 {
     reveal(told_by);
     reveal(acts_in);
     let a = l.acts;
-    lemma_said_kind(q, b);
-    lemma_idle_more(b, said_acts(q, b));
+    lemma_said_kind(p0, q, b);
+    lemma_idle_more(b, said_acts(p0, q, b));
     assert(raw(h, b) =~= raw(h, a).take(b.len() as int));
     assert forall|i: int| b.len() <= i < a.len() implies !kept(#[trigger] raw(h, a)[i]) by {
         assert(!is_rx(a[i]));
@@ -1312,7 +1413,7 @@ pub proof fn lemma_h3_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 // `h3_seen` of the acts is HTTP/3's state
 // =====================================================================================================================
 
-proof fn lemma_read_id(a: Seq<Act>, id: u64)
+pub proof fn lemma_read_id(a: Seq<Act>, id: u64)
     ensures
         !read_ids(a).contains(id) ==> h3_read(a, id) == (0nat, false),
     decreases a.len(),

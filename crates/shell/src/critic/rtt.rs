@@ -170,13 +170,13 @@ pub proof fn lemma_paced_window_stays_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
         a.len() > 0 && !(a.last() is Gone),
         find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y),
         is_acked(a, k, pn),
-        burst(h, a, false) + MAX_DATAGRAM > quic::api::recovery::BURST,
+        burst_most(h, a) + MAX_DATAGRAM > quic::api::recovery::BURST,
     ensures
         act_ok(h, cfg, l, a, Act::Counted { k, pn, grow: true }),
 {
     assert(a.take(a.len() as int) =~= a);
     let x = find_pkt(pkts(h, a), k, pn)->0;
-    let f = flight_bytes(h, cfg, l, a.take(a.len() as int), x.to);
+    assert(window_full(h, cfg, l, a.take(a.len() as int), x.to));
 }
 
 } // verus!

@@ -110,6 +110,9 @@ pub enum Act {
     Persist { to: Addr },
     /// The path to `to`, never validated, is forgotten to make room for another.
     Dropped { to: Addr },
+    /// The connection goes on on the path to `to`, not on that of the packet just opened: no connection ID of the client's is left for that one,
+    /// or it is too small for a QUIC packet (RFC 9000 §9.5, §14.2).
+    Path { to: Addr },
     /// The datagram `h[at]`, with the key generation of each packet.
     Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
     /// The datagram `h[at]` is the client's stateless reset (RFC 9000 §10.3.1).
@@ -163,10 +166,11 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
             == Some(false),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
         Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
-            && window_used(h, cfg, l, a, k, pn)),
+            && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
-        Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && !shut_in(h, cfg, l, a),
-        Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, i, j),
+        Act::Path { to } => path_ok(h, cfg, l, a, to),
+        Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a),
+        Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
         Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
         Act::Gone { at } => gone_in(h, a, at) && gone_ok(h, cfg, l, a),
@@ -392,6 +396,15 @@ pub open spec fn ends_in_token(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     exists|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) && reset_ok(h, acts_before(ls[j], at), at)
 }
 
+/// The datagram `h[at]` ends in a reset token that the client of a connection there gave in a NEW_CONNECTION_ID frame, whether or not
+/// anything was sent to the connection ID it is for, and whether or not that ID is retired: `ends_in_token` and more.
+pub open spec fn ends_in_given(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    let d = ev_data(h[at]);
+    d.len() >= 21 && exists|j: int, i: int| #![trigger frames_in(h, acts_before(ls[j], at))[i]]
+        alive(h, ls, at).contains(j) && 0 <= i < frames_in(h, acts_before(ls[j], at)).len() && (frames_in(h, acts_before(ls[j], at))[i].f matches
+            SpecFrame::NewConnectionId { reset_token, .. } && reset_token == d.skip(d.len() - 16))
+}
+
 /// The turns in which a connection that has something to do may be passed over for others.
 pub open spec fn stall_turns() -> nat {
     1024
@@ -614,7 +627,7 @@ pub open spec fn retry_made(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
 /// to stop takes no new one.
 pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let from = ev_peer(h[at]);
-    ||| exists|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r)
+    ||| unlucky_turn(h, ls, at)
     ||| {
         &&& forall|j: int| 0 <= j < ls.len() ==> (until_tick(#[trigger] ls[j], tick_of(h, at)) matches Some(a) ==> gone_by(ls[j], at) || !takes_from(
             h,
@@ -651,11 +664,70 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
             alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) && !ends_in_token(h, ls, at) ==> at + 1 < h.len() && h[at + 1] is Sent
             && stateless_reset(h, cfg, ls, at + 1))
-        &&& opens_conn(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
-            && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || stopped(h, at) || remembered(h, ls, at) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
-            >= quic::route::MAX_CONNS || alive(h, ls, at).filter(
-            |j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a)),
-        ).len() >= RETRY_THRESHOLD
+        &&& opens_conn(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> client_met(h, cfg, ls, at)
+    }
+}
+
+/// The turn of `h[at]` drew too few fresh connection IDs before it came.
+pub open spec fn unlucky_turn(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    exists|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r)
+}
+
+/// A connection began with the datagram `h[at]`.
+pub open spec fn begins_at(ls: Seq<Life>, at: int) -> bool {
+    exists|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(#[trigger] ls[j]) == at
+}
+
+/// The datagram `h[at]`, which opens a connection, was taken by a new one or answered with a Retry, or the server had a reason not to: it was
+/// asked to stop, the datagram is a late one to a connection there, its token is one of ours that expired or was another address's (RFC 9000
+/// §8.1.2), or there is no room (§5.2.2).
+pub open spec fn client_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    ||| begins_at(ls, at)
+    ||| at + 1 < h.len() && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)
+    ||| stopped(h, at)
+    ||| remembered(h, ls, at)
+    ||| token_in(h, cfg, at) is Stale
+    ||| crowded(h, ls, at)
+}
+
+/// As many connections are there as the server keeps, or as many handshakes are in progress as it lets be before it refuses.
+pub open spec fn crowded(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    alive(h, ls, at).len() >= quic::route::MAX_CONNS || unfinished(h, ls, at).len() >= RETRY_THRESHOLD
+}
+
+/// The client was told that the handshake is complete.
+pub open spec fn told_done(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).f is HandshakeDone
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+//# The server MUST send a HANDSHAKE_DONE
+//# frame as soon as the handshake is complete.
+/// The connections there when `h[at]` is received whose client had no HANDSHAKE_DONE by the last clock read: the handshakes in progress.
+/// Not those whose client's Finished came, which may be at once an error: bytes beside it end the connection (RFC 9001 §4.1.3) and leave the
+/// handshake where it was, for as long as the closed connection is kept. An open one that holds HANDSHAKE_DONE back owes it (`Duty::Done`).
+pub open spec fn unfinished(h: Seq<Ev>, ls: Seq<Life>, at: int) -> Set<int> {
+    alive(h, ls, at).filter(|j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && told_done(h, a)))
+}
+
+/// The client whose datagram `h[at]` opens a connection was met (`client_met`), as `received_ok` asks, but that a server may leave the datagram if it
+/// ends in any reset token a client there gave (`ends_in_given`).
+#[verifier::opaque]
+pub open spec fn begun_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    opens_conn(h, cfg, ls, at) && !ends_in_given(h, ls, at) && !unlucky_turn(h, ls, at) ==> client_met(h, cfg, ls, at)
+}
+
+/// The datagram `h[at]` was answered as `received_ok` asks of one that no connection takes, but that a server may leave it if it ends in
+/// any reset token a client there gave (`ends_in_given`). An unsupported version gets its Version Negotiation packet, whatever connection
+/// IDs the datagram has (RFC 9000 §6.1); a packet for a connection ID that is none of ours, a Stateless Reset (§10.3).
+#[verifier::opaque]
+pub open spec fn answered_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    !ends_in_given(h, ls, at) ==> {
+        &&& rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at + 1] matches Ev::Sent { to, bytes, .. } && to
+            == ev_peer(h[at]) && bytes == v)
+        &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
+            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len()
+            && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1))
     }
 }
 
@@ -983,9 +1055,79 @@ pub open spec fn decided_once(h: Seq<Ev>, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> decides_new(h, l.acts.take(i), #[trigger] l.acts[i])
 }
 
+/// The client of `l` stays at the address `x`: every datagram that came for the connection is from there, and no packet opened answers a path
+/// challenge.
+pub open spec fn one_address(h: Seq<Ev>, l: Life, x: Addr) -> bool {
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv && came_for(h, l, at) ==> ev_peer(h[at]) == x
+    &&& forall|i: int| 0 <= i < l.acts.len() ==> match #[trigger] l.acts[i] {
+        Act::Opened { at, p, .. } => ev_peer(h[at]) == x && forall|n: int| 0 <= n < p.frames.len() ==> !((#[trigger] p.frames[n]) is PathResponse),
+        Act::Refused { at, .. } => ev_peer(h[at]) == x,
+        Act::Dropped { .. } | Act::Path { .. } => false,
+        _ => true,
+    }
+}
+
+/// From act `i` on the connection of the acts `a` has ended: loss recovery does nothing, and every datagram carries CONNECTION_CLOSE alone.
+pub open spec fn quits(a: Seq<Act>, i: int) -> bool {
+    forall|m: int| i <= m < a.len() ==> match #[trigger] a[m] {
+        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => false,
+        Act::Sent { ps, .. } => forall|n: int, f: int| 0 <= n < ps.len() && 0 <= f < ps[n].frames.len() ==> #[trigger] ps[n].frames[f] is ConnectionClose,
+        _ => true,
+    }
+}
+
+/// Packet `pn` of `k` left, and the congestion controller has yet to take it.
+#[verifier::opaque]
+pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# The PTO period is the amount of time that a sender ought to wait for
+//# an acknowledgment of a sent packet.
+/// The probe timeout of `k` has expired after the acts `a`. `act_ok` asks it too, and that the anti-amplification limit let the probe out
+/// (`probes_let`). A clock past 2^62 microseconds (some 146,000 years) is out of what 64
+/// bits reckon (row mm-loss-sat).
+#[verifier::opaque]
+pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) || time_of(h, a) >= 0x4000_0000_0000_0000
+}
+
+/// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
+/// expired before and the last packet opened did not acknowledge it; if a probe timeout expires, it was due (`pto_due`); if it counts
+/// persistent congestion, two packets show it (`lasts`); and before a clock is read, a packet opened or a datagram sent all that the last
+/// packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows
+/// mm-evict-owed and mm-rec-acts say what is between.
+pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
+    let b = a.take(i);
+    match a[i] {
+        Act::Acked { k, pn } => find_pkt(pkts(h, b), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y)
+            == Some(false),
+        Act::Lost { k, pn } => lost_ok(h, cfg, l, b, k, pn) || (exists|m: int| 0 <= m < b.len() && (#[trigger] b[m]) is Pto) && (find_pkt(
+            pkts(h, b),
+            k,
+            pn,
+        ) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y) != Some(false)),
+        Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
+        Act::Pto { k } => pto_due(h, cfg, l, b, k),
+        Act::Persist { to } => lasts(h, cfg, l, b, to),
+        Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => settled(h, cfg, l, b) || ending(h, cfg, l, b) || quits(a, i),
+        _ => true,
+    }
+}
+
+/// B7 and B8, in part, of a client that stays at one address.
+#[verifier::opaque]
+pub open spec fn rulings_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|x: Addr| #[trigger] one_address(h, l, x) ==> forall|i: int| 0 <= i < l.acts.len() ==> #[trigger] ruled_right(h, cfg, l, l.acts, i)
+}
+
 /// The conjuncts of `accounts` on loss recovery's acts that are proved, of the server's own whole lives (`woven::whole`).
-pub open spec fn recovery_proved(h: Seq<Ev>, ls: Seq<Life>) -> bool {
-    forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] ls[j])
+pub open spec fn recovery_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    &&& forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> rulings_kept(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> probes_let(h, cfg, ls[j])
+    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> grows_met(h, cfg, ls[j])
 }
 
 /// Every datagram sent has its cause.
@@ -1003,17 +1145,9 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
 }
 
-pub proof fn lemma_proved_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
-    requires
-        accounts_proved(h, cfg, ls),
-    ensures
-        accounts_woven(h, cfg, ls),
-{
-    hide(accounts_woven);
-}
-
-/// Those of them that are proved of the server's whole lives too, with loss recovery's acts (`blind::lemma_blind_accounts`): why it
-/// closed, that an error ended it, which keys were in use, whose its tokens and IDs are, its GOAWAYs and what it did as it ended are proved only of the same lives without these acts (row mm-woven-rest).
+/// The first part of them: all but why the server closed, that an error ended a connection, which keys were in use, whose the tokens and IDs
+/// are, the GOAWAYs and what is left of a packet taken. All of `accounts_proved` is proved of the server's whole lives too, with loss recovery's acts
+/// (`blind::lemma_blind_accounts`, `blind_rest::lemma_blind_proved`).
 pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& begins_with(h, cfg)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
@@ -1031,12 +1165,13 @@ pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> b
     &&& sents_for(h, cfg, ls)
     &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k])
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at)
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at)
 }
 
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.
 pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& accounts_proved(h, cfg, ls)
-    &&& recovery_proved(h, ls)
+    &&& recovery_proved(h, cfg, ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)

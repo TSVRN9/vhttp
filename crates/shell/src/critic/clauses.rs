@@ -146,7 +146,7 @@ pub proof fn lemma_ack_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
 /// A packet is declared lost though nothing sent after it was acknowledged, and no probe timeout expired (RFC 9002 §6.1).
 pub proof fn lemma_loss_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
     requires
-        probes(h, a) == 0,
+        forall|j: PacketKind| !#[trigger] unprobed(h, cfg, l, a, j),
         find_pkt(pkts(h, a), k, pn) matches Some(x) ==> fated(h, cfg, l, a, x) is None && !overtaken(
             x,
             top_named(frames_in(h, a), k),
@@ -248,6 +248,16 @@ pub proof fn lemma_gone_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         !act_ok(h, cfg, l, a, Act::Gone { at }),
 {
+    lemma_gone_must(h, cfg, l, a, at);
+}
+
+proof fn lemma_gone_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        !gone_ok(h, cfg, l, a),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Gone { at }),
+{
+    hide(gone_ok);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

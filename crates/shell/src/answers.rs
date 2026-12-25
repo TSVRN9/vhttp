@@ -1,0 +1,744 @@
+//! A datagram that no connection takes is answered (`master::answered_ok`, docs/areas/cl-recv.md): the route table sends one to a
+//! connection only for an ID or a reset token of that connection's (`id_table`, `token_table`), and the life of a slot there is one
+//! there for the master, with the frames and the IDs that the slot's connection has.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::credit::bare;
+#[cfg(verus_keep_ghost)]
+use crate::dropped::{slot_sound, slots_sound};
+use crate::exact::*;
+use crate::heard::*;
+use crate::heard_step::*;
+use crate::id_table::*;
+use crate::issued::*;
+use crate::lives::*;
+use crate::master::*;
+use crate::named::*;
+#[cfg(verus_keep_ghost)]
+use crate::taken::{lemma_added, lemma_prefix, took};
+use crate::theorem::*;
+use crate::token_table::*;
+use crate::wrote::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::route_spec;
+use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::rfc_tokens::has_token;
+use quic::route::{ConnId, SpecRoute};
+#[cfg(verus_keep_ghost)]
+use quic::route::{find_key, reset_of};
+#[cfg(verus_keep_ghost)]
+use quic::stateless::{rfc_reset_answer, rfc_reset_dcid, rfc_version_negotiation};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_credit::plain_frames;
+#[cfg(verus_keep_ghost)]
+use quictls::drawn::{draws_of, lemma_token_given, token_given};
+
+verus! {
+
+// =====================================================================================================================
+// A life goes when its slot does
+// =====================================================================================================================
+
+/// From the lives `a` of a view to the later `b`: one that was not over then went at event `n` or after.
+#[verifier::opaque]
+pub open spec fn gone_later(n: int, a: Seq<Life>, b: Seq<Life>) -> bool {
+    forall|j: int| 0 <= j < a.len() && !over(a[j]) && over(#[trigger] b[j]) ==> n <= b[j].acts.last()->Gone_at
+}
+
+/// What is filled in beside the acts leaves them.
+proof fn lemma_filled_acts(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, j: int)
+    requires
+        0 <= j < acts_next(old, u, new, r.0).ls.len(),
+    ensures
+        led_next(old, u, new, p, r).0.who == acts_next(old, u, new, r.0).who,
+        led_next(old, u, new, p, r).0.ls.len() == acts_next(old, u, new, r.0).ls.len(),
+        led_next(old, u, new, p, r).0.ls[j].acts == acts_next(old, u, new, r.0).ls[j].acts,
+{
+    reveal(led_next);
+}
+
+/// A unit that ends a life drops its slot, now.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_unit(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, j: int)
+    requires
+        unit_step(old, u, new),
+        world_ok(old, r.0),
+        world_ok(new, led_next(old, u, new, p, r).0),
+        0 <= j < r.0.ls.len(),
+        !over(r.0.ls[j]),
+        over(led_next(old, u, new, p, r).0.ls[j]),
+    ensures
+        led_next(old, u, new, p, r).0.ls[j].acts.last() == (Act::Gone { at: old.hist.len() as int }),
+{
+    let w = r.0;
+    let w2 = led_next(old, u, new, p, r).0;
+    let (a, b) = (moved_next(old, u, new, w), acts_next(old, u, new, w));
+    crate::h3_told::lemma_moved(old, u, new, w);
+    assert(w.ls.len() <= a.ls.len()) by {
+        reveal(moved_next);
+    }
+    assert(j < b.ls.len());
+    lemma_filled_acts(old, u, new, p, r, j);
+    assert(led(w, j));
+    let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j;
+    assert(old.slots.dom().contains(c));
+    reveal(moved_next);
+    if new.slots.contains_key(c) {
+        assert(w2.who.dom().contains(c));
+        assert(w2.who[c] == j);
+        assert(false);
+    }
+    if !(u is Slot) {
+        lemma_unit_kept(old, u, new);
+        reveal(table_kept);
+        assert(false);
+    }
+    assert(a.ls[j].acts.last() == (Act::Gone { at: old.hist.len() as int }));
+    assert(crate::h3_told::said_on(a.ls[j], b.ls[j]));
+    if b.ls[j].acts.len() > a.ls[j].acts.len() {
+        assert(crate::h3_told::is_said(b.ls[j].acts[b.ls[j].acts.len() - 1]));
+    }
+}
+
+/// One unit keeps `gone_later`.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_step(n: int, a: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    requires
+        gone_later(n, a, r.0.ls),
+        grows(a, r.0.ls),
+        n <= old.hist.len(),
+        unit_step(old, u, new),
+        world_ok(old, r.0),
+        world_ok(new, led_next(old, u, new, p, r).0),
+        grows(r.0.ls, led_next(old, u, new, p, r).0.ls),
+    ensures
+        gone_later(n, a, led_next(old, u, new, p, r).0.ls),
+{
+    reveal(gone_later);
+    let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
+    assert forall|j: int| 0 <= j < a.len() && !over(a[j]) && over(#[trigger] w2.ls[j]) implies n <= w2.ls[j].acts.last()->Gone_at by {
+        if over(w.ls[j]) {
+            lemma_over_stays(old.hist, new.hist, w.ls[j], w2.ls[j]);
+        } else {
+            lemma_gone_unit(old, u, new, p, r, j);
+        }
+    }
+}
+
+/// A life that is over does no more.
+proof fn lemma_over_stays(h: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life)
+    requires
+        life_grows(l, m),
+        ticks_ok(h, l),
+        ticks_ok(h2, m),
+        over(l),
+    ensures
+        m.acts.last() == l.acts.last(),
+{
+    let e = l.acts.len() - 1;
+    assert(m.acts.take(l.acts.len() as int)[e] == l.acts[e]);
+    assert(m.acts[e] is Gone);
+    assert(e == m.acts.len() - 1);
+}
+
+/// One unit of the run.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_unit_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k0 < k <= units.len(),
+        gone_later(run[k0].hist.len() as int, led_of(run, units, k0).0.ls, led_of(run, units, k - 1).0.ls),
+    ensures
+        gone_later(run[k0].hist.len() as int, led_of(run, units, k0).0.ls, led_of(run, units, k).0.ls),
+{
+    hide(server_ok_run);
+    lemma_later(h, cfg, run, units, k0, k - 1);
+    lemma_led_step(h, cfg, run, units, k - 1);
+    let r = led_of(run, units, k - 1);
+    assert(grows(led_of(run, units, k0).0.ls, r.0.ls)) by {
+        reveal(later);
+    }
+    lemma_gone_step(run[k0].hist.len() as int, led_of(run, units, k0).0.ls, run[k - 1], units[k - 1], run[k], place_of(run, units, k - 1), r);
+}
+
+/// From view `k0` on.
+#[verifier::spinoff_prover]
+pub proof fn lemma_gone_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k0 <= k <= units.len(),
+    ensures
+        gone_later(run[k0].hist.len() as int, led_of(run, units, k0).0.ls, led_of(run, units, k).0.ls),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k > k0 {
+        lemma_gone_later(h, cfg, run, units, k0, k - 1);
+        lemma_gone_unit_of(h, cfg, run, units, k0, k);
+    } else {
+        reveal(gone_later);
+    }
+}
+
+/// The life of a slot there when unit `k` takes the datagram `h[at]` up is one there for the master.
+#[verifier::spinoff_prover]
+pub proof fn lemma_slot_alive(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram || units[k] is Dropped,
+        run[k].slots.contains_key(c),
+    ensures
+        ({
+            let (w, n) = (led_of(run, units, k).0, run[k].hist.len() as int);
+            let j = w.who[c];
+            &&& w.who.contains_key(c)
+            &&& 0 <= j < w.ls.len()
+            &&& alive(h, ls, n).contains(j)
+            &&& life_grows(w.ls[j], ls[j])
+        }),
+{
+    hide(server_ok_run);
+    let (s, u, new, r) = (run[k], units[k], run[k + 1], led_of(run, units, k));
+    let (w, w2) = (r.0, led_of(run, units, k + 1).0);
+    let n = s.hist.len() as int;
+    lemma_led_step(h, cfg, run, units, k);
+    lemma_later(h, cfg, run, units, k, units.len() as int);
+    lemma_later(h, cfg, run, units, k + 1, units.len() as int);
+    lemma_gone_later(h, cfg, run, units, k + 1, units.len() as int);
+    reveal(lives_are);
+    reveal(later);
+    assert(s.slots.dom().contains(c));
+    let j = w.who[c];
+    assert(w.who.contains_key(c));
+    let (l, m) = (w.ls[j], ls[j]);
+    assert(life_grows(l, m) && ticks_ok(s.hist, l));
+    assert(m.acts.take(l.acts.len() as int)[0] == l.acts[0]);
+    assert(born(m) < n);
+    lemma_led_on(s, u, new, place_of(run, units, k), r);
+    lemma_unit_kept(s, u, new);
+    assert(new.slots.contains_key(c)) by {
+        reveal(table_kept);
+    }
+    lemma_same_who(s, u, new, place_of(run, units, k), r, c);
+    assert(!over(w2.ls[j])) by {
+        assert(new.slots.dom().contains(c));
+        assert(w2.who.contains_key(c));
+    }
+    if over(m) {
+        reveal(gone_later);
+        assert(life_grows(w2.ls[j], m));
+        assert(new.hist.len() >= n + 1) by {
+            lemma_heard_more(s, u, new);
+        }
+    }
+    assert(!gone_by(m, n));
+}
+
+/// A datagram's unit adds it to the history.
+proof fn lemma_heard_more(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        unit_ok(old, u, new),
+        u is Datagram || u is Dropped,
+    ensures
+        new.hist.len() > old.hist.len(),
+{
+    crate::taken::lemma_unit_adds(old, u, new);
+}
+
+/// The slot leads the life it led.
+proof fn lemma_same_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, c: ConnId)
+    requires
+        world_ok(old, r.0),
+        unit_step(old, u, new),
+        u is Datagram || u is Dropped,
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        led_next(old, u, new, p, r).0.who.contains_key(c),
+        led_next(old, u, new, p, r).0.who[c] == r.0.who[c],
+{
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(led_next);
+    reveal(moved_next);
+    assert(old.slots.dom().contains(c));
+    assert(r.0.who.dom().contains(c));
+    if u is Datagram && new.slots != old.slots {
+        let n = new_slot(old, new);
+        if route_spec(old.route, u->Datagram_d) is NewInitial {
+            assert(new.slots.contains_key(n) && !old.slots.contains_key(n));
+        }
+    }
+}
+
+// =====================================================================================================================
+// What a slot's connection was given is in its life
+// =====================================================================================================================
+
+/// A frame received is one of a packet opened.
+proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int))
+    requires
+        0 <= i < frames_in(h, a).len(),
+    ensures
+        0 <= x.0 < a.len(),
+        a[x.0] matches Act::Opened { p, .. } && 0 <= x.1 < p.frames.len() && p.frames[x.1] == frames_in(h, a)[i].f,
+    decreases a.len(),
+{
+    let b = a.drop_last();
+    let n = frames_in(h, b).len() as int;
+    if i < n {
+        let x = lemma_frame_from(h, b, i);
+        assert(a[x.0] == b[x.0]);
+        x
+    } else {
+        (a.len() - 1, i - n)
+    }
+}
+
+/// And the other way.
+proof fn lemma_frame_there(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (i: int)
+    requires
+        0 <= m < a.len(),
+        a[m] matches Act::Opened { p, .. } && 0 <= n < p.frames.len(),
+    ensures
+        0 <= i < frames_in(h, a).len(),
+        frames_in(h, a)[i].f == a[m]->Opened_p.frames[n],
+    decreases a.len(),
+{
+    let b = a.drop_last();
+    if m == a.len() - 1 {
+        frames_in(h, b).len() + n
+    } else {
+        assert(b[m] == a[m]);
+        lemma_frame_there(h, b, m, n)
+    }
+}
+
+/// A token the connection's log has is in one of the packets its life opened.
+#[verifier::spinoff_prover]
+proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, log: Seq<quictls::glue::TlsCall>, t: Seq<u8>) -> (x: (int, int))
+    requires
+        told_by(h, chains, l, log),
+        token_given(log, t),
+    ensures
+        0 <= x.0 < l.acts.len(),
+        l.acts[x.0] matches Act::Opened { at, p, .. } && 0 <= at < h.len() && 0 <= x.1 < p.frames.len() && has_token(p.frames[x.1], t),
+{
+    crate::credit::lemma_in_log(h, chains, l, log);
+    let g = frames_in(h, l.acts);
+    let i = choose|i: int| 0 <= i < plain_frames(quictls::api_spec::qs_acts::got_pkts(log)).len() && has_token(
+        #[trigger] plain_frames(quictls::api_spec::qs_acts::got_pkts(log))[i],
+        t,
+    );
+    assert(bare(g)[i] == g[i].f);
+    let x = lemma_frame_from(h, l.acts, i);
+    reveal(told_by);
+    reveal(acts_in);
+    assert(l.acts[x.0] is Opened);
+    x
+}
+
+/// A token that a slot's connection registered is one the master's life was given.
+#[verifier::spinoff_prover]
+pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, t: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        slots_sound(run[k]),
+        run[k].slots.contains_key(c),
+        held_token(run[k].slots[c].q, t),
+        ev_data(h[run[k].hist.len() as int]).len() >= 21,
+        t == ev_data(h[run[k].hist.len() as int]).skip(ev_data(h[run[k].hist.len() as int]).len() - 16),
+    ensures
+        ends_in_given(h, ls, run[k].hist.len() as int),
+{
+    hide(server_ok_run);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    let n = s.hist.len() as int;
+    let q = s.slots[c].q;
+    lemma_slot_alive(h, cfg, run, units, ls, k, c);
+    lemma_led_heard(h, cfg, run, units, k);
+    let j = w.who[c];
+    let (l, m) = (w.ls[j], ls[j]);
+    assert(token_given(q.log, t)) by {
+        reveal(slots_sound);
+        reveal(slot_sound);
+        let k16 = choose|k: [u8; 16]| #[trigger] q.v_conn_spec().cids.tokens_registered.contains(k) && k@ == t;
+        lemma_token_given(q, k16);
+    }
+    assert(told_by(s.hist, s.cfg.chains, l, q.log)) by {
+        reveal(heard_ok);
+    }
+    let (i, f) = lemma_token_act(s.hist, s.cfg.chains, l, q.log, t);
+    let x = l.acts[i];
+    assert(m.acts.take(l.acts.len() as int)[i] == x);
+    let b = |y: Act| before(y, n);
+    assert(b(x));
+    let a = acts_before(m, n);
+    lemma_kept_act(m.acts, n, i);
+    let e = choose|e: int| 0 <= e < a.len() && a[e] == x;
+    let g = lemma_frame_there(h, a, e, f);
+    assert(frames_in(h, a)[g].f == x->Opened_p.frames[f]);
+}
+
+/// An act before event `n` is among them.
+proof fn lemma_kept_act(a: Seq<Act>, n: int, i: int)
+    requires
+        0 <= i < a.len(),
+        before(a[i], n),
+    ensures
+        a.filter(|y: Act| before(y, n)).contains(a[i]),
+{
+    let f = |y: Act| before(y, n);
+    a.lemma_filter_contains(f, i);
+}
+
+// =====================================================================================================================
+// An ID that a slot's connection drew is its life's
+// =====================================================================================================================
+
+/// Distinct strings of 8 bytes are no more than 2^64.
+proof fn lemma_eights(g: Seq<Seq<u8>>)
+    requires
+        g.no_duplicates(),
+        forall|i: int| 0 <= i < g.len() ==> (#[trigger] g[i]).len() == 8,
+    ensures
+        g.len() <= u64::MAX + 1,
+{
+    let v = Seq::new(g.len(), |i: int| vstd::bytes::spec_u64_from_le_bytes(g[i]) as int);
+    vstd::bytes::lemma_auto_spec_u64_to_from_le_bytes();
+    assert(v.no_duplicates()) by {
+        assert forall|i: int, j: int| 0 <= i < v.len() && 0 <= j < v.len() && i != j implies v[i] != v[j] by {
+            let (x, y) = (vstd::bytes::spec_u64_from_le_bytes(g[i]), vstd::bytes::spec_u64_from_le_bytes(g[j]));
+            assert(vstd::bytes::spec_u64_to_le_bytes(x) == g[i]);
+            assert(vstd::bytes::spec_u64_to_le_bytes(y) == g[j]);
+        }
+    }
+    v.unique_seq_to_set();
+    let r = vstd::set_lib::set_int_range(0, u64::MAX + 1);
+    vstd::set_lib::lemma_int_range(0, u64::MAX + 1);
+    assert(v.to_set().subset_of(r));
+    vstd::set_lib::lemma_len_subset(v.to_set(), r);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_draw_place(h: Seq<Ev>, tk: IdPlaces, j: int, g: Seq<Seq<u8>>, l: Life, i: int)
+    requires
+        conn_ids(h, tk, j, g),
+        g.no_duplicates(),
+        l.ids == given_of(tk, j),
+        0 <= i < g.len(),
+    ensures
+        i <= u64::MAX,
+        l.ids.contains_key(i as u64),
+        id_made_at(h, g[i], l.ids[i as u64]),
+{
+    reveal(conn_ids);
+    assert forall|n: int| 0 <= n < g.len() implies (#[trigger] g[n]).len() == 8 by {
+        assert(issued(tk, j, n));
+    }
+    lemma_eights(g);
+    assert(issued(tk, j, i));
+}
+
+/// An ID of a slot's connection is one of its life.
+#[verifier::spinoff_prover]
+pub proof fn lemma_draw_issued(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram || units[k] is Dropped,
+        run[k].hist.is_prefix_of(h),
+        run[k].slots.contains_key(c),
+        draws_of(run[k].slots[c].q).contains(x),
+    ensures
+        issued_id(h, ls[led_of(run, units, k).0.who[c]], x),
+{
+    hide(server_ok_run);
+    let (s, r) = (run[k], led_of(run, units, k));
+    let w = r.0;
+    lemma_slot_alive(h, cfg, run, units, ls, k, c);
+    lemma_wrote_upto(h, cfg, run, units, k);
+    assert(id_places_told(s, w, r.2, drawn_to(run, units, k))) by {
+        reveal(led_at);
+    }
+    let j = w.who[c];
+    let g = draws_of(s.slots[c].q);
+    let i = choose|i: int| 0 <= i < g.len() && g[i] == x;
+    assert(w.ls[j].ids == given_of(r.2, j));
+    lemma_draw_place(s.hist, r.2, j, g, w.ls[j], i);
+    lemma_made_later(s.hist, h, x, w.ls[j].ids[i as u64]);
+    let n = i as u64;
+    assert(w.ls[j].ids.dom().contains(n));
+    assert(ls[j].ids.contains_key(n) && ls[j].ids[n] == w.ls[j].ids[n]);
+}
+
+// =====================================================================================================================
+// The answers
+// =====================================================================================================================
+
+/// `answered_ok`, from the unit that took the datagram up.
+#[verifier::spinoff_prover]
+pub proof fn lemma_lift_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        1 <= at < h.len(),
+        h[at] is Recv,
+    ensures
+        answered_ok(h, cfg, ls, at),
+{
+    hide(server_ok_run);
+    let k = lemma_added(h, cfg, run, units, at);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
+    lemma_prefix(h, cfg, run, units, k + 1);
+    assert(old.hist.is_prefix_of(h));
+    if let SpecRoute::Reset(c) = route_spec(old.route, d) {
+        if u is Datagram {
+            assert(unit_turn(old, u));
+            lemma_tokens_tied(h, cfg, run, units, k);
+            lemma_reset_held(old, d, c);
+            assert(d.subrange(d.len() - 16, d.len() as int) =~= d.skip(d.len() - 16));
+            lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16));
+            reveal(answered_ok);
+            return;
+        }
+    }
+    lemma_version(h, cfg, run, units, k, at);
+    lemma_reset(h, cfg, run, units, ls, k, at);
+    reveal(answered_ok);
+}
+
+/// Version Negotiation.
+#[verifier::spinoff_prover]
+proof fn lemma_version(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+    ensures
+        rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at + 1] matches Ev::Sent { to, bytes, .. } && to
+            == ev_peer(h[at]) && bytes == v),
+{
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    assert(unit_ok(old, u, run[k + 1]));
+    let d = ev_data(h[at]);
+    if let Some(v) = rfc_version_negotiation(d) {
+        assert(route_spec(old.route, d) == SpecRoute::VersionNegotiation(v));
+        assert(u is Datagram);
+        assert(new.hist.len() == at + 2);
+        assert(new.hist.last() == h[at + 1]);
+    }
+}
+
+/// A Stateless Reset.
+#[verifier::spinoff_prover]
+proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+    ensures
+        rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
+            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len()
+            && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1)),
+{
+    if let Some(x) = rfc_reset_dcid(ev_data(h[at])) {
+        if forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), x) && !issued_id(h, ls[j], x) {
+            lemma_reset_unit(h, cfg, run, units, ls, k, at, x);
+            lemma_reset_owed(h, cfg, run, units, ls, k, at, x);
+        }
+    }
+}
+
+/// The unit sent it, and nobody there has the ID.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int, x: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
+        units[k] is Datagram,
+        route_spec(run[k].route, units[k]->Datagram_d) is Drop,
+        unit_step(run[k], units[k], run[k + 1]),
+        unit_turn(run[k], units[k]),
+        rfc_reset_dcid(units[k]->Datagram_d) == Some(x),
+    ensures
+        at + 1 < h.len() && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1),
+{
+    lemma_reset_left(h, cfg, run, units, k, at, x);
+    lemma_unnamed(h, cfg, run, units, k, ls, x);
+    lemma_reset_is(h, cfg, ls, at, x);
+}
+
+/// Its datagram, and that no connection has the ID.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int, x: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
+        units[k] is Datagram,
+        route_spec(run[k].route, units[k]->Datagram_d) is Drop,
+        unit_step(run[k], units[k], run[k + 1]),
+        unit_turn(run[k], units[k]),
+        rfc_reset_dcid(units[k]->Datagram_d) == Some(x),
+    ensures
+        at + 1 < h.len() && h[at + 1] is Sent && reset_answers(h, cfg, at + 1),
+        unissued(run[k], x),
+{
+    lemma_led_heard(h, cfg, run, units, k);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+    lemma_reset_sent(h, cfg, run[k], units[k], run[k + 1], at, x);
+}
+
+proof fn lemma_reset_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, x: Seq<u8>)
+    requires
+        reset_answers(h, cfg, at + 1),
+        rfc_reset_dcid(ev_data(h[at])) == Some(x),
+        forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> !issued_to(h, acts_before(ls[j], at), x),
+    ensures
+        stateless_reset(h, cfg, ls, at + 1),
+{
+}
+
+/// The unit that took it up is its datagram's, and has no connection for it.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int, x: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        at == run[k].hist.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        rfc_reset_dcid(ev_data(h[at])) == Some(x),
+        forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> x != ls[j].odcid && !issued_id(h, ls[j], x),
+    ensures
+        units[k] is Datagram,
+        h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
+        route_spec(run[k].route, ev_data(h[at])) is Drop,
+        unit_step(run[k], units[k], run[k + 1]),
+        unit_turn(run[k], units[k]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    lemma_reset_route(old.route, ev_data(h[at]), x);
+    assert(unit_ok(old, u, run[k + 1]));
+    assert(unit_turn(old, u));
+    if let Some(c) = find_key(old.route.cids, x) {
+        lemma_named_slot(h, cfg, run, units, ls, k, c, x);
+    }
+}
+
+/// Where a datagram with a short header goes.
+proof fn lemma_reset_route(t: quic::route::SpecTable, d: Seq<u8>, x: Seq<u8>)
+    requires
+        rfc_reset_dcid(d) == Some(x),
+    ensures
+        match find_key(t.cids, x) {
+            Some(c) => route_spec(t, d) == SpecRoute::Existing(c),
+            None => route_spec(t, d) is Reset || route_spec(t, d) is Drop,
+        },
+{
+}
+
+/// The unit's own part: the reset is the next event.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_sent(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, at: int, x: Seq<u8>)
+    requires
+        u is Datagram,
+        unit_step(old, u, new),
+        unit_turn(old, u),
+        old.cfg == cfg,
+        old.hist.len() > 0 && old.hist[0] is Start,
+        old.hist.is_prefix_of(h),
+        new.hist == h.take(new.hist.len() as int),
+        new.hist.len() <= h.len(),
+        at == old.hist.len(),
+        h[at] == (Ev::Recv { now: u->Datagram_now, from: u->Datagram_from, bytes: u->Datagram_d }),
+        route_spec(old.route, u->Datagram_d) is Drop,
+        rfc_reset_dcid(u->Datagram_d) == Some(x),
+    ensures
+        at + 1 < h.len() && h[at + 1] is Sent && reset_answers(h, cfg, at + 1),
+        unissued(old, x),
+{
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(unmatched_ok(old, d, from, now, rnd, new));
+    assert(new.hist.len() == at + 2);
+    assert(new.hist.last() == h[at + 1]);
+    crate::lifted::lemma_lift_reset(h, cfg, old, d, from, now, rnd, at + 1);
+}
+
+/// An ID that the table takes to a slot is one of its life's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_named_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram || units[k] is Dropped,
+        run[k].hist.is_prefix_of(h),
+        find_key(run[k].route.cids, x) == Some(c),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            &&& alive(h, ls, run[k].hist.len() as int).contains(j)
+            &&& 0 <= j < ls.len()
+            &&& x == ls[j].odcid || issued_id(h, ls[j], x)
+        }),
+{
+    hide(server_ok_run);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    lemma_ids_tied(h, cfg, run, units, k);
+    assert(s.slots.contains_key(c) && quictls::api::id_known(s.slots[c].q, od_of(w, c), x)) by {
+        reveal(ids_tied);
+        reveal(ids_led);
+    }
+    lemma_slot_alive(h, cfg, run, units, ls, k, c);
+    if x != od_of(w, c) {
+        lemma_draw_issued(h, cfg, run, units, ls, k, c, x);
+    }
+}
+
+} // verus!

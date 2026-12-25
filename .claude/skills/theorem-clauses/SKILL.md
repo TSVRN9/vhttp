@@ -69,6 +69,9 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
 - **An invariant over a history beats a clause on each step.** "Every number acknowledged is one a packet processed names" went into `conn_inv` (`named_told`), and quictls and the shell needed no step lemma for it; the plan had been
   to say of each call of three crates how those numbers move. Look for the fact that holds of every state before lifting how one step changes it.
 - **Two layers that name one thing differently** (a key phase by its first packet number, a generation by its count) are joined by an invariant of the outer one, with the inner one's fields in it (`phase::in_phase`).
+- **An open arm needs its condition, all the more under an `exists`.** An arm "c is this code (open: why)" is honest for a fixed `c`, and a free witness where the clause says "some code is known" (docs/rca/2026-12-25-open-arm-as-witness.md).
+  Put in the arm what can be proved, and check that the critic's premise can be met.
+- **Say a limit or a parameter by the record at the end of the step** (`few_told`: the connection's own record implies the log's), not by a state in the middle of the call: a middle state under `exists` is tied to nothing.
 
 ## From cl-recov2
 - An upper count for a limit and a lower count for an excuse are two folds. One fold for both makes the clause refuse a lawful run (B6: `bytes_from`).
@@ -84,3 +87,25 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   carries `tally <= count` over any unit by the one relation; only the send opens the counter (`shell::worn`).
 - **When a merge puts new acts after a unit's, keep the unit lemma over the old step and add one lemma for what was appended.** `exact::acts_next` became `said_next(moved_next(..))`: `amps`, `plain`, `attributed` now reveal `moved_next`
   alone, and `lemma_said_amp`, `lemma_said_plain` carry the fact over the appended acts through `h3_told::says`. The induction then needs a step lemma of its own (`amps::lemma_amps_step`; 150% to under 40%, dev, seed 0).
+
+## From cl-recacts
+- **A mark that the code sets late: say when the code must have set it.** `app_limited` is right only after a poll that sent nothing. The clause "the window grew only if it was used" needed a closure of the run (no poll is left off,
+  `shell::flushed::polls_end`) beside the relation of each unit. Split such a run relation into the part of a poll and the whole one.
+- **Two facts, one for the end of a unit and one for its middle.** "Nothing left since the window was full" breaks with the first send of the next poll; "all that is acknowledged left before it" holds until a packet is opened. An ACK
+  comes only after the poll ended, and then the first holds again (`home_full::just_met`, `met`).
+- **One weave lemma for "every new act satisfies q".** `home_full::goes_on(b, g, q)` over a `spec_fn(Act) -> bool` serves several clauses and births alike, with q given of each step's acts and each entry.
+- **"A step of this kind exists since" composes over histories; a fact about the final state does not.** `ld_marks::unmarked`, `renewed`, `marks_last`.
+- **A proved clause is implied by `act_ok`, and named.** Where `act_ok` is too strict, prove the weaker clause that lawful servers keep, show in the critic that `act_ok` implies it and that a bad history is refused, and open a row for
+  the difference (`grows_met`; the clause was then put right, MM-140).
+- **State facts on the history's own state (`ld.now_state().v`) for users outside quic**, not on the connection's field that equals it.
+
+## From cl-stmt
+- **A premise that a proof needs and no RFC gives is a finding on the statement.** "Had no probe timeout before", "the window was not used up": each stood for a history of
+  a lawful server that the clause refused. Write that history first, as a critic lemma named after the old rule (`lemma_path_pays_probe_rejects`); then mend the clause.
+- **One count for two rules is one too few.** How many datagrams a timeout lets past the window (two), and whether a space still waits for its probe, moved apart as soon as a
+  datagram of a third kind was sent. The same with "may close" and "must close".
+- **Say which state a clause reads: before the act, or when the thing it judges happened.** Three of eight findings read a count of another moment.
+- **An act for what the server could not do** (`Act::Path`): where a duty has an exception, let the acts say that it was used, and check the exception there.
+- **Each arm added to `act_ok` puts some lemma over the cap that unfolds it whole.** Split at once: the part's lemma (`opened_ok`, `sent_allowed`), then one step with that part hidden, to `act_ok`.
+  The modules you changed do not show them all: only the whole-crate run does.
+- **An `exists` over a place in the acts carries over to the lives with recovery's acts by `blind_rest::lemma_cut`**; the places need not be equal. A new conjunct of `accounts_proved` needs a lemma in blind_rest.rs.

@@ -44,7 +44,7 @@ proof fn lemma_same_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int) ->
     n
 }
 
-proof fn lemma_flip(l: Life, m: Life)
+pub proof fn lemma_flip(l: Life, m: Life)
     requires
         same_life(l, m),
     ensures
@@ -55,7 +55,7 @@ proof fn lemma_flip(l: Life, m: Life)
 
 /// `until_tick`, of a tick that both have: what came before it is the same once stripped.
 #[verifier::spinoff_prover]
-proof fn lemma_blind_until(l: Life, m: Life, at: int)
+pub proof fn lemma_blind_until(l: Life, m: Life, at: int)
     requires
         same_life(l, m),
     ensures
@@ -84,7 +84,7 @@ proof fn lemma_until(l: Life, m: Life, at: int)
 }
 
 /// The birth and the end.
-proof fn lemma_blind_ends(h: Seq<Ev>, l: Life, m: Life)
+pub proof fn lemma_blind_ends(h: Seq<Ev>, l: Life, m: Life)
     requires
         same_life(l, m),
     ensures
@@ -470,7 +470,7 @@ proof fn lemma_blind_resets(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<
 
 /// The acts before `h[at]`, stripped.
 #[verifier::spinoff_prover]
-proof fn lemma_strip_before(a: Seq<Act>, at: int)
+pub proof fn lemma_strip_before(a: Seq<Act>, at: int)
     ensures
         strip(a.filter(|x: Act| before(x, at))) == strip(a).filter(|x: Act| before(x, at)),
     decreases a.len(),
@@ -531,7 +531,7 @@ proof fn lemma_blind_out(h: Seq<Ev>, a: Seq<Act>)
 }
 
 /// Whether a connection given up or alive issued `c`.
-proof fn lemma_blind_acts_before(h: Seq<Ev>, l: Life, m: Life, at: int, c: Seq<u8>)
+pub proof fn lemma_blind_acts_before(h: Seq<Ev>, l: Life, m: Life, at: int, c: Seq<u8>)
     requires
         same_life(l, m),
     ensures
@@ -572,7 +572,7 @@ proof fn lemma_blind_given_use(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: Seq<u8>)
 
 /// `until_tick` by value, for a life whose clock reads rise.
 #[verifier::spinoff_prover]
-proof fn lemma_until_value(h: Seq<Ev>, l: Life, m: Life, at: int)
+pub proof fn lemma_until_value(h: Seq<Ev>, l: Life, m: Life, at: int)
     requires
         same_life(l, m),
         life_timed(h, l),
@@ -618,7 +618,7 @@ proof fn lemma_blind_names(h: Seq<Ev>, l: Life, m: Life, at: int, c: Seq<u8>)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_blind_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
+pub proof fn lemma_blind_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         same_lives(ls, ms),
         forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
@@ -824,7 +824,7 @@ proof fn lemma_blind_once(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int)
     }
 }
 
-proof fn lemma_blind_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, c: Seq<u8>)
+pub proof fn lemma_blind_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, c: Seq<u8>)
     requires
         same_life(l, m),
         life_timed(h, l),
@@ -865,7 +865,7 @@ proof fn lemma_blind_retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms:
 
 // B6.
 
-proof fn lemma_blind_to(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+pub proof fn lemma_blind_to(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     ensures
         bytes_to(h, strip(a), to) == bytes_to(h, a, to),
         since_drop(strip(a), to) == strip(since_drop(a, to)),
@@ -881,7 +881,7 @@ proof fn lemma_blind_to(h: Seq<Ev>, a: Seq<Act>, to: Addr)
 }
 
 /// The frames received, whenever they came.
-spec fn came_in(a: Seq<Act>) -> Seq<SpecFrame>
+pub open spec fn came_in(a: Seq<Act>) -> Seq<SpecFrame>
     decreases a.len(),
 {
     if a.len() == 0 {
@@ -894,7 +894,7 @@ spec fn came_in(a: Seq<Act>) -> Seq<SpecFrame>
     }
 }
 
-proof fn lemma_came_in(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_came_in(h: Seq<Ev>, a: Seq<Act>)
     ensures
         came_in(a).len() == frames_in(h, a).len(),
         forall|i: int| 0 <= i < came_in(a).len() ==> (#[trigger] frames_in(h, a)[i]).f == came_in(a)[i],
@@ -905,7 +905,7 @@ proof fn lemma_came_in(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-proof fn lemma_came_strip(a: Seq<Act>)
+pub proof fn lemma_came_strip(a: Seq<Act>)
     ensures
         came_in(strip(a)) == came_in(a),
     decreases a.len(),
@@ -920,7 +920,7 @@ proof fn lemma_came_strip(a: Seq<Act>)
 
 /// An address validated by `a` is by `b`.
 #[verifier::spinoff_prover]
-proof fn lemma_blind_valid(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
+pub proof fn lemma_blind_valid(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     requires
         strip(a) == strip(b),
         validated(h, a, to),
@@ -997,7 +997,7 @@ proof fn lemma_blind_came(h: Seq<Ev>, l: Life, m: Life, at: int)
     }
 }
 
-proof fn lemma_blind_came_same(h: Seq<Ev>, l: Life, m: Life, at: int)
+pub proof fn lemma_blind_came_same(h: Seq<Ev>, l: Life, m: Life, at: int)
     requires
         same_life(l, m),
         life_timed(h, l),
@@ -1273,6 +1273,13 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies retry_first(h, cfg, ms, at) by {
         assert(retry_first(h, cfg, ls, at));
         lemma_blind_first(h, cfg, ls, ms, at);
+    }
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ms, at) && begun_ok(h, cfg, ms, at) by {
+        assert(answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at));
+        assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) by {}
+        assert forall|j: int| 0 <= j < ms.len() implies life_timed(h, #[trigger] ms[j]) by {}
+        crate::blind_recv::lemma_blind_answered(h, cfg, ls, ms, at);
+        crate::blind_recv::lemma_blind_begun(h, cfg, ls, ms, at);
     }
 }
 

@@ -130,6 +130,7 @@ proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
 proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         qs_inv(v0),
+        crate::api_spec::qs_gone::timer_told(v0),
         quic::api::conn::conn_inv(v0.h3s.conn),
         crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
         qs_aead_close(v0, m0, now),
@@ -241,6 +242,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ensures
             crate::api_spec::qs_credit::log_credit(self.view().tls.cfg, self.view().tls.tp, self.view().log, self.view().h3s.conn.v_out_log()),
             crate::api_spec::qs_link::rx_pkts(self.view().h3s.conn) == crate::api_spec::qs_acts::got_pkts(self.view().log),
+            // RFC 9001 §4.9: which packet number spaces it gave up is told by its log.
+            crate::api_spec::qs_gone::gone_told(self.view()),
     {
         let v = self.view();
         self.lemma_wf();
@@ -248,7 +251,29 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         assert(crate::api_spec::qs_link::link_ok(v));
         assert(crate::api_spec::qs_tls::told(v));
         crate::api_spec::qs_credit::lemma_log_credit(v);
+        assert(v.h3s.conn.v_phase_spec() is Open ==> !(v.tls.hs.phase is Failed)) by {
+            self.tls.lemma_wf();
+            reveal(super::inv::qsg_known_ok);
+        }
+        crate::api_spec::qs_gone::lemma_gone(v);
         reveal(crate::api_spec::qs_link::taken_same);
+    }
+
+    /// What the loss detection timer reads is told by its log.
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_timer(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::qs_gone::timer_told(self.view()),
+    {
+        let v = self.view();
+        self.lemma_wf();
+        assert(crate::api_spec::qs_ran::tp_logged(v.h3s.conn, v.log)) by {
+            self.tls.lemma_wf();
+            super::logrx::lemma_tp_logged(v);
+        }
+        crate::api_spec::qs_gone::lemma_timer_told(v);
     }
 
     /// After an `H3ServerApi` call that kept the CRYPTO state: the glue's invariant back, the key slots synced.
@@ -628,6 +653,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_timer();
             self.lemma_wf();
             self.s.lemma_wf();
             lemma_dgram_le(self.s.mem_len());
@@ -749,6 +775,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_timer();
             self.s.lemma_wf();
             lemma_ledger_timeout(qs_events(v0), self.s.mem_len(), self.mem_len());
         }
@@ -761,6 +788,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             assert(qs_kp_timeout(v0, self.view(), now));
+            self.lemma_few();
             lemma_timeout_composes(v0, now, rand@, self.view(), ev@);
         }
         ev
@@ -992,6 +1020,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(qs_ensures_on_reset_candidate(v0, self.view(), tail@, now, Seq::empty(), ev@));
             assert(conn_step_on_reset_candidate(v0.h3s.conn, m.conn, tail@, now) && h3s_conn_only(v0.h3s, m)
                 && h3s_step_pump(m, self.view().h3s, Seq::empty(), ev@));
+            self.lemma_few();
             reveal(qs_reset_step);
         }
         ev
@@ -1081,6 +1110,24 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_ledger_getters(self.s.mem_len(), self.mem_len());
         }
         self.s.h3_started(Tracked(b))
+    }
+
+    /// The connection's phase is Open.
+    pub fn is_open(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().v_conn_spec().v_phase_spec() is Open),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        let ph = self.s.phase(Tracked(b));
+        matches!(ph, Phase::Open)
     }
 
     /// N1: the connection's phase is Closed.

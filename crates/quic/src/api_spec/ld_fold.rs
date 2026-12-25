@@ -447,7 +447,7 @@ pub proof fn theorem_backoff_rfc9002_6_2_1(r: LdRun, m: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_backoff_step(a: LdState, act: LdAct, b: LdState)
+pub proof fn lemma_backoff_step(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
     ensures
@@ -515,7 +515,32 @@ pub open spec fn taken(r: LdRun, m: int) -> Seq<Fate>
     if m <= 0 { Seq::empty() } else { taken(r, m - 1) + takes(r.at(m - 1), r.steps[m - 1].act) }
 }
 
+/// The queue is its front batch's packets, then the rest's.
+#[verifier::spinoff_prover]
+proof fn lemma_waiting_split(b: Seq<SpecRecBatch>)
+    requires
+        b.len() > 0,
+    ensures
+        waiting(b) == fates(b[0].lost, b[0].space, b[0].gen, b[0].records.skip(b[0].next as int)) + waiting(b.skip(1)),
+    decreases b.len(),
+{
+    let h = fates(b[0].lost, b[0].space, b[0].gen, b[0].records.skip(b[0].next as int));
+    let d = b.drop_last();
+    if b.len() == 1 {
+        assert(b.skip(1) =~= Seq::empty() && d =~= Seq::empty());
+        assert(waiting(d) =~= Seq::<Fate>::empty() && waiting(b.skip(1)) =~= Seq::<Fate>::empty());
+        assert(waiting(b) =~= h + waiting(b.skip(1)));
+    } else {
+        lemma_waiting_split(d);
+        assert(b.skip(1).drop_last() =~= d.skip(1) && b.skip(1).last() == b.last());
+        let t = fates(b.last().lost, b.last().space, b.last().gen, b.last().records.skip(b.last().next as int));
+        assert(waiting(b.skip(1)) == waiting(d.skip(1)) + t);
+        assert(waiting(b) =~= h + waiting(b.skip(1)));
+    }
+}
+
 /// The oldest waiting packet is the front batch's next.
+#[verifier::spinoff_prover]
 proof fn lemma_waiting_front(b: Seq<SpecRecBatch>)
     requires
         b.len() > 0,
@@ -526,34 +551,20 @@ proof fn lemma_waiting_front(b: Seq<SpecRecBatch>)
             &&& b[0].next + 1 >= b[0].records.len() ==> waiting(b) == seq![f] + waiting(b.skip(1))
             &&& waiting(b) == seq![f] + waiting(b.update(0, SpecRecBatch { next: b[0].next + 1, ..b[0] }))
         }),
-    decreases b.len(),
 {
     let x = b[0];
     let y = SpecRecBatch { next: x.next + 1, ..x };
     let f = Fate { lost: x.lost, space: x.space, gen: x.gen, r: x.records[x.next as int] };
     let c = b.update(0, y);
-    if b.len() == 1 {
-        assert(b.drop_last() =~= Seq::empty() && c.drop_last() =~= Seq::empty() && b.skip(1) =~= Seq::empty());
-        assert(waiting(b.drop_last()) =~= Seq::<Fate>::empty());
-        assert(waiting(b.skip(1)) =~= Seq::<Fate>::empty());
-        assert(waiting(b) =~= fates(x.lost, x.space, x.gen, x.records.skip(x.next as int)));
-        assert(waiting(c) =~= fates(x.lost, x.space, x.gen, x.records.skip(x.next as int + 1)));
-        assert(waiting(b) =~= seq![f] + waiting(c));
-        if x.next + 1 >= x.records.len() {
-            assert(waiting(c) =~= Seq::<Fate>::empty());
-        }
-    } else {
-        let d = b.drop_last();
-        lemma_waiting_front(d);
-        assert(c.drop_last() =~= d.update(0, y));
-        assert(c.last() == b.last());
-        assert(b.skip(1).drop_last() =~= d.skip(1));
-        assert(b.skip(1).last() == b.last());
-        let t = fates(b.last().lost, b.last().space, b.last().gen, b.last().records.skip(b.last().next as int));
-        assert(waiting(b) =~= seq![f] + (waiting(d.update(0, y)) + t));
-        if x.next + 1 >= x.records.len() {
-            assert(waiting(b) =~= seq![f] + (waiting(d.skip(1)) + t));
-        }
+    let w = waiting(b.skip(1));
+    lemma_waiting_split(b);
+    lemma_waiting_split(c);
+    assert(c.skip(1) =~= b.skip(1));
+    let g = fates(x.lost, x.space, x.gen, x.records.skip(x.next as int + 1));
+    assert(fates(x.lost, x.space, x.gen, x.records.skip(x.next as int)) =~= seq![f] + g);
+    assert((seq![f] + g) + w =~= seq![f] + (g + w));
+    if x.next + 1 >= x.records.len() {
+        assert(g + w =~= w);
     }
 }
 
@@ -597,7 +608,7 @@ pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_queue_kept(a: LdState, act: LdAct, b: LdState)
+pub proof fn lemma_queue_kept(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
         !(act is Acked || act is Lost || act is Evicted || act is Pump),

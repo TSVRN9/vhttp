@@ -1,6 +1,7 @@
 //! Why a packet that opened was dropped (master clause E4): each packet of a datagram that opens under the keys the connection holds is, after
 //! `receive`, in its log as the next packet processed, or there is a reason of RFC 9000 or RFC 9001 for the drop, read off the connection
-//! as the datagram found it and its two logs (`dropped_for`). The datagram's second pass, once TLS completes on it, is not said here.
+//! as the datagram found it and its two logs (`dropped_for`). A packet that opens and is in error closes the connection, or was dropped for
+//! one of the same reasons; there the walk over the datagram ends, and the packets behind it are not opened (`whole_by`). The datagram's second pass, once TLS completes on it, is not said here.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -54,6 +55,20 @@ pub open spec fn opened_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> Seq<SpecP
     rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0.packets
 }
 
+/// The packet in error at which the walk over `d` stopped.
+pub open spec fn error_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> Option<(u64, SpecPlain)> {
+    rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0.error
+}
+
+/// `opened_by` leaves out no packet of `d` that opens under the keys `o` holds, but those behind the packet in error, or past the integrity
+/// limit (RFC 9001 §6.6).
+#[verifier::opaque]
+pub open spec fn whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
+    let (c, r) = (o.h3s.conn, rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now));
+    d.len() <= quic::aead::MAX_UDP_PAYLOAD ==> walk_whole(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, largest3(c), opened_by(o, d, now), error_by(o, d, now),
+        rx_over(r.1, r.2))
+}
+
 /// The packets of `ps` that `took` marks, in order.
 pub open spec fn marked(ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<SpecPlain>
     decreases took.len(),
@@ -68,12 +83,20 @@ pub open spec fn marked(ps: Seq<SpecPlain>, took: Seq<bool>) -> Seq<SpecPlain>
 }
 
 /// The open connection `o` received the datagram `d` on `path` at `now` and is then `n`: of the packets that open, those marked `took` are the
-/// next in `n`'s log, and each other one was dropped for a reason.
+/// next in `n`'s log, and each other one was dropped for a reason, the one in error too if it did not close the connection; and `ps` is all
+/// that opens up to there.
 pub open spec fn drops_by(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>) -> bool {
     let (c, ps) = (o.h3s.conn, opened_by(o, d, now));
     &&& took.len() == ps.len()
     &&& (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log))
     &&& forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
+    &&& error_dropped(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, error_by(o, d, now), took)
+    &&& whole_by(o, d, now)
+}
+
+/// The packet in error `e`, behind `ps`, left the connection open for a reason to drop it.
+pub open spec fn error_dropped(c: SpecConn, n: SpecConn, path: PathId, len: usize, t: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
+    n.v_phase_spec() is Open ==> (e matches Some((_, h)) ==> dropped_for(c, n, path, len, t, ps.push(h), took.push(false), ps.len() as int))
 }
 
 #[verifier::opaque]
@@ -82,10 +105,11 @@ pub open spec fn drops_told(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pa
 }
 
 /// One pass of `on_datagram`, by the connection's own list of packets.
-spec fn dropped_all(c: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+spec fn dropped_all(c: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
     &&& took.len() == ps.len()
     &&& n.rx_log == c.rx_log + marked_pkts(path, rx_time(c, now), c.out_log.len(), ps, took)
     &&& forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n, path, len, rx_time(c, now), ps, took, i)
+    &&& error_dropped(c, n, path, len, rx_time(c, now), ps, e, took)
 }
 
 /// `on_datagram` on what the walk opened.
@@ -98,28 +122,78 @@ proof fn lemma_dgram_drops(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyPair>
         walk_ok(d, ks, kp, largest3(c), ps, e),
         conn_step_on_datagram(c, n, path, len, ps, e, now, rand),
     ensures
-        dropped_all(c, n, path, len, now, ps, took),
+        dropped_all(c, n, path, len, now, ps, e, took),
 {
     lemma_walk_wf(d, ks, kp, largest3(c), ps, e);
     let took = crate::qsg::logrx::lemma_rx_took(c, n, path, len, ps, e, now, rand);
     assert forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] implies dropped_for(c, n, path, len, rx_time(c, now), ps, took, i) by {
         lemma_dropped_why(c, n, path, len, rx_time(c, now), ps, e, took, i);
     }
+    if let Some((code, h)) = e {
+        if n.v_phase_spec() is Open {
+            lemma_error_why(c, n, path, len, rx_time(c, now), ps, code, h, took);
+        }
+    }
     took
 }
 
 /// A reason stays one while no connection that has ended opens again.
-proof fn lemma_drop_later(c: SpecConn, m: SpecConn, n: SpecConn, path: PathId, len: usize, t: u64, ps: Seq<SpecPlain>, took: Seq<bool>)
+proof fn lemma_drop_later(c: SpecConn, m: SpecConn, n: SpecConn, path: PathId, len: usize, t: u64, ps: Seq<SpecPlain>,
+    e: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         n.v_phase_spec() is Open ==> m.v_phase_spec() is Open,
         forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, m, path, len, t, ps, took, i),
+        error_dropped(c, m, path, len, t, ps, e, took),
     ensures
+        error_dropped(c, n, path, len, t, ps, e, took),
         forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n, path, len, t, ps, took, i),
 {
     assert forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] implies dropped_for(c, n, path, len, t, ps, took, i) by {
         assert(dropped_for(c, m, path, len, t, ps, took, i));
         reveal(dropped_for);
     }
+    if n.v_phase_spec() is Open {
+        if let Some((_, h)) = e {
+            assert(dropped_for(c, m, path, len, t, ps.push(h), took.push(false), ps.len() as int));
+            reveal(dropped_for);
+        }
+    }
+}
+
+/// The middle state of the pipeline's pass (split from `lemma_pass_drops` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_pass_mid(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (c1: SpecConn)
+    requires
+        h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        pipe_mid(o.h3s.conn, rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0, d, path, now, rand, c1, s1.h3s.conn),
+{
+    reveal(h3s_step_receive_kp);
+    choose|c1: SpecConn| #[trigger] pipe_mid(o.h3s.conn, rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0, d, path, now, rand, c1, s1.h3s.conn)
+}
+
+/// The walk over the datagram, of the packets `opened_by` names (split from `lemma_pass_drops` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_walk_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
+    requires
+        o.keys.len() == 3,
+    ensures
+        walk_ok(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), opened_by(o, d, now), error_by(o, d, now)),
+{
+    let c = o.h3s.conn;
+    lemma_walk_opened(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, o.failed_lh, largest3(c), qs_nn(o), now, c.v_pto_spec());
+}
+
+/// The reset tail, if there is one, processes no packet and reopens nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_tail_quiet(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
+    requires
+        pipe_mid(c0, rx, d, path, now, rand, c1, c2),
+    ensures
+        conn_step_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand),
+        c2.rx_log == c1.rx_log,
+        c2.v_phase_spec() is Open ==> c1.v_phase_spec() is Open,
+{
 }
 
 /// The pipeline's pass: the datagram, then a reset tail, which processes no packet.
@@ -130,23 +204,20 @@ proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
         rx_logged(o, s1, d),
         h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
     ensures
-        dropped_all(o.h3s.conn, s1.h3s.conn, path, d.len() as usize, now, opened_by(o, d, now), took),
+        dropped_all(o.h3s.conn, s1.h3s.conn, path, d.len() as usize, now, opened_by(o, d, now), error_by(o, d, now), took),
+        o.keys.len() == 3,
 {
     let (c0, c2) = (o.h3s.conn, s1.h3s.conn);
-    let ks = rx_keys(o.keys, c0.v_live(PacketKind::OneRtt));
     let rx = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0;
-    assert(exists|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2)) by {
-        reveal(h3s_step_receive_kp);
-    }
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+    let c1 = lemma_pass_mid(o, d, path, now, rand, s1);
     assert(o.keys.len() == 3 && rec_tied(c0) && recs_plain(c0)) by {
         reveal(rx_logged);
         reveal(recs_told);
     }
-    lemma_walk_opened(d, ks, o.kp, o.failed_lh, largest3(c0), qs_nn(o), now, c0.v_pto_spec());
-    let took = lemma_dgram_drops(c0, c1, ks, o.kp, d, path, d.len() as usize, now, rand, rx.packets, rx.error);
-    assert(c2.rx_log == c1.rx_log && (c2.v_phase_spec() is Open ==> c1.v_phase_spec() is Open));
-    lemma_drop_later(c0, c1, c2, path, d.len() as usize, rx_time(c0, now), rx.packets, took);
+    lemma_walk_by(o, d, now);
+    lemma_tail_quiet(c0, rx, d, path, now, rand, c1, c2);
+    let took = lemma_dgram_drops(c0, c1, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c0)), o.kp, d, path, d.len() as usize, now, rand, opened_by(o, d, now), error_by(o, d, now));
+    lemma_drop_later(c0, c1, c2, path, d.len() as usize, rx_time(c0, now), opened_by(o, d, now), error_by(o, d, now), took);
     took
 }
 
@@ -239,19 +310,34 @@ proof fn lemma_marked(path: PathId, t: u64, sent: nat, ps: Seq<SpecPlain>, took:
     }
 }
 
+proof fn lemma_whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
+    requires
+        o.keys.len() == 3,
+    ensures
+        whole_by(o, d, now),
+{
+    reveal(whole_by);
+    let c = o.h3s.conn;
+    if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
+        lemma_walk_whole(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, o.failed_lh, largest3(c), qs_nn(o), now, c.v_pto_spec());
+    }
+}
+
 /// The pass from `o` to `m`, seen from `n`, later: the log only grew, and nothing reopened.
 #[verifier::spinoff_prover]
 proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
     requires
         rx_logged(o, m, d),
-        dropped_all(o.h3s.conn, m.h3s.conn, path, d.len() as usize, now, opened_by(o, d, now), took),
+        dropped_all(o.h3s.conn, m.h3s.conn, path, d.len() as usize, now, opened_by(o, d, now), error_by(o, d, now), took),
+        o.keys.len() == 3,
         log_ext(m.log, n.log),
         n.h3s.conn.v_phase_spec() is Open ==> m.h3s.conn.v_phase_spec() is Open,
     ensures
         drops_by(o, n, d, path, now, took),
 {
     let (c, ps, len) = (o.h3s.conn, opened_by(o, d, now), d.len() as usize);
-    lemma_drop_later(c, m.h3s.conn, n.h3s.conn, path, len, rx_time(c, now), ps, took);
+    lemma_drop_later(c, m.h3s.conn, n.h3s.conn, path, len, rx_time(c, now), ps, error_by(o, d, now), took);
+    lemma_whole_by(o, d, now);
     lemma_pkts_ext(m.log, n.log);
     lemma_marked(path, rx_time(c, now), c.out_log.len(), ps, took);
     assert(got_pkts(m.log) =~= got_pkts(o.log) + marked(ps, took)) by {
@@ -297,6 +383,15 @@ proof fn lemma_mid_drops(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
 {
     let took = lemma_pass_drops(old, d, path, now, r.conn, s1);
     lemma_drops_seen(old, s1, new, d, path, now, took);
+    lemma_drops_are(old, new, d, path, now, took);
+}
+
+proof fn lemma_drops_are(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
+    requires
+        drops_by(o, n, d, path, now, took),
+    ensures
+        drops_told(o, n, d, path, now),
+{
     reveal(drops_told);
 }
 
@@ -337,6 +432,24 @@ proof fn lemma_none_refused(l: Seq<RxPkt>, log: Seq<quic::datagram::SpecOutDatag
         lemma_no_pns(l, k);
         assert(got_pns(l, k).contains(lows[0]));
     }
+}
+
+/// A `receive` of whose datagram a packet opens, and which says that none did and gives no error, within the integrity limit: refused.
+pub proof fn lemma_left_out_rejects(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>, off: nat, k: PacketKind)
+    requires
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        opens_at(d, off, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), k),
+        opened_by(o, d, now).len() == 0,
+        error_by(o, d, now) is None,
+        ({
+            let r = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+            !rx_over(r.1, r.2)
+        }),
+    ensures
+        !drops_by(o, n, d, path, now, took),
+{
+    reveal(whole_by);
+    reveal(walk_whole);
 }
 
 /// The first 1-RTT packet that a complete connection opens, to an ID of its own in use, from an address it has room for and with no

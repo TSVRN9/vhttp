@@ -150,7 +150,7 @@ proof fn lemma_acks_put(a: Seq<Act>, x: Act)
     }
 }
 
-proof fn lemma_acks_count(k: PacketKind, fs: Seq<SpecFrame>)
+pub proof fn lemma_acks_count(k: PacketKind, fs: Seq<SpecFrame>)
     ensures
         acks(of_kind(k, fs)).len() == acks_of(fs),
     decreases fs.len(),

@@ -414,6 +414,7 @@ impl Connection {
             !(h.dcid@ == first@ && old(self).gate_spec(path, len, h)) ==> *final(self) == *old(self),
             h.dcid@ == first@ && old(self).gate_spec(path, len, h) && old(self).paths.has(path)
                 ==> final(self).phase_spec() is Closing,
+            h.dcid@ == first@ && old(self).gate_spec(path, len, h) && !old(self).path_shut(path) ==> final(self).phase_spec() is Closing,
             final(self).phase_spec() is Open ==> *final(self) == *old(self),
             final(self).phase_spec() is Open || final(self).phase_spec() is Closing,
             final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, why)) && c == code
@@ -432,6 +433,7 @@ impl Connection {
             Connection::n9_kept(*old(self), *final(self)),
             // A packet refused was not processed (RFC 9001 §4.9.1).
             final(self).live_i == old(self).live_i,
+            final(self).peer_cids == old(self).peer_cids,
     {
         proof {
             reveal(Connection::dgram_frame);
@@ -1144,6 +1146,7 @@ impl Connection {
             crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): at most the datagram's path added.
             conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
+            conn_paths_fresh(old(self).view_spec(), final(self).view_spec()),
             conn_chals_drawn(old(self).view_spec(), final(self).view_spec(), rand@),
             // §17.4: the spin bit is kept or drawn.
             conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
@@ -1525,6 +1528,8 @@ impl Connection {
             c.took_all(o, path, len, ps, e),
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, e),
     {
+        o.lemma_path_shut(path);
+        sc.lemma_path_shut(path);
         lemma_gate_kept(o.view_spec(), sc.view_spec(), path, len);
         super::bridge::lemma_bridge_has_path();
         Connection::lemma_judged_counted(o, sc, c, path, len, ps, e);
@@ -1800,6 +1805,8 @@ impl Connection {
                 Connection::lemma_calm_parts(m, *self, path, 0);
                 crate::api_spec::path_heard::lemma_heard_step(m.paths, self.paths, Seq::empty(), s0.hs_path, cx, crate::api_spec::path_heard::PathWhy::Packet, 0, 0);
                 Connection::lemma_work_asked(s0, m, *self, e, cx);
+                m.lemma_path_shut(path);
+                self.lemma_path_shut(path);
                 lemma_gate_kept(m.view_spec(), self.view_spec(), path, datagram_len);
                 crate::api_spec::path_by::lemma_by_step(m.paths, self.paths, path, crate::api_spec::path_heard::PathWhy::Packet, cx.now, cx.rand, arbitrary(), ISet::empty());
                 crate::api_spec::path_by::lemma_held_step(m.paths, self.paths, path, crate::api_spec::path_heard::PathWhy::Packet, cx.now, cx.rand);
@@ -2086,6 +2093,7 @@ impl Connection {
                     lemma_datagram_refused(s1.out_log(), cx.packets, Some(code), 0, code);
                 }
                 Connection::lemma_dgram_frame_keys(s1, b4);
+                Connection::lemma_within_upto(s1, b4, *self, evs, cx, dn);
                 Connection::lemma_dupto_add(s1, b4, *self, evs, e2, cx, dn);
                 evs = evs + e2;
                 Connection::lemma_dgram_frame_trans(s1, b4, *self);
@@ -2126,6 +2134,9 @@ impl Connection {
     proof fn lemma_counted_step(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx, i: int, g: nat, rand: Seq<u8>, r: Option<bool>)
         requires
             0 <= i < cx.packets.len(),
+            cx.path == path,
+            Connection::paths_within(o, b, path),
+            Connection::paths_within(b, c, path),
             Connection::rx_dgram_upto(o, b, e1, cx, i),
             Connection::rx_one_work(b, c, e2, cx, i),
             b.took_n(o, path, len, first, cx.packets, None, i as nat),
@@ -2152,6 +2163,7 @@ impl Connection {
             Connection::streams_rx(b, c, packets_frames(cx.packets)),
         ensures
             Connection::rx_dgram_upto(o, c, e1 + e2, cx, i + 1),
+            Connection::paths_within(o, c, path),
             r is Some ==> c.took_n(o, path, len, first, cx.packets, None, (i + 1) as nat),
             r is None ==> c.took_all(o, path, len, cx.packets, None),
             Connection::n9_from(o, c, rand),
@@ -2166,6 +2178,7 @@ impl Connection {
         Connection::lemma_n9_trans(o, b, c, rand);
         Connection::lemma_dgram_frame_trans(o, b, c);
         Connection::lemma_dgram_frame_keys(b, c);
+        Connection::lemma_within_upto(o, b, c, e1, cx, i);
         Connection::lemma_dupto_step(o, b, c, e1, e2, cx, i);
         Connection::lemma_n_step(o, b, c, path, len, first, cx.packets, i as nat, g, rand, r);
         Connection::lemma_rx_trans(o, b, c, packets_frames(cx.packets));
@@ -2225,7 +2238,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             r is None ==> exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(*old(self), *final(self), e, cx),
-            r is None && final(self).phase_spec() is Open ==> !final(self).paths.has(path),
+            r is None && final(self).phase_spec() is Open ==> final(self).path_shut(path),
             r matches Some(kn) ==> kn == final(self).paths.has(path) && final(self).phase_spec() is Open,
             r is Some ==> exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_dgram_upto(*old(self), *final(self), e, cx,
                 packets@.len() as int),
@@ -2406,7 +2419,7 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(*old(self), *final(self), e, cx, i),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             // Stopped with the connection open only for a path not held (§9: at `MAX_PATHS`).
-            r is None && final(self).phase_spec() is Open ==> !final(self).paths.has(path),
+            r is None && final(self).phase_spec() is Open ==> final(self).path_shut(path),
             r is None && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, why)) && why == Seq::<u8>::empty()
                 && packet_refused(old(self).out_log(), p@, c)),
             // N9: the CIDs issued are `rand`'s.
@@ -2545,6 +2558,8 @@ impl Connection {
     #[verifier::spinoff_prover]
     proof fn lemma_gated_ran(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: PlainPacket, r: Result<(), u64>, e: Seq<RxRecEv>, cx: RxCx, i: int)
         requires
+            cx.packets[i] == p@,
+            Connection::rx_one_work(o, c, e, cx, i),
             o.wf(),
             o.gate_spec(path, len, &p),
             p@.dcid == first,
@@ -2750,6 +2765,7 @@ impl Connection {
             !r.0 ==> {
                 &&& *final(self) == *old(self)
                 &&& !old(self).paths.has(path)
+                &&& old(self).path_shut(path)
                 &&& Connection::asks_rx(*old(self), old(bud).asked(), *final(self), final(bud).asked(), crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plain_load(p@))
                 &&& old(self).took_one(*old(self), path, datagram_len, first, p@)
                 &&& old(self).crypto_kept_g(*old(self), frames_crypto(p@.frames))
@@ -2878,6 +2894,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the packet's recovery events, after its path's admission.
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(*old(self), *final(self), e, cx, i),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
+            r is None && final(self).phase_spec() is Open ==> final(self).path_shut(path),
             r is None && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && packet_refused(old(self).out_log(), p@, c)),
             // N9: the CIDs issued are `rand`'s.
@@ -3965,6 +3982,7 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand@),
             f@ is ConnectionClose ==> !(final(self).phase_spec() is Open) && final(self).close_spec() is None,
             !(f@ is ConnectionClose) ==> *final(self) == *old(self),
+            final(self).peer_cids == old(self).peer_cids,
     {
         proof {
             reveal(parts::wf_streams);
@@ -4080,6 +4098,7 @@ impl Connection {
                     reveal(Connection::dgram_frame);
                     Connection::lemma_base_struct(*old(self), *self, path);
                     if r is Ok {
+                        old(self).lemma_space_kept(k);
                         Connection::lemma_frame_ack(*old(self), *self, cx, i, j, r is Ok, a@);
                         evs = seq![RxRecEv::Ack(i as nat, j as nat)];
                     } else {

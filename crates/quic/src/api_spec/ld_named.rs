@@ -166,15 +166,51 @@ pub proof fn lemma_named_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64, ks: Seq<(Pa
 }
 
 /// A poll's.
-pub proof fn lemma_named_sent(o: LdRun, n: LdRun, mad: u64, ks: Seq<(PacketKind, SpecAck)>)
+pub proof fn lemma_named_sent(o: LdRun, n: LdRun, mad: u64, ks: Seq<(PacketKind, SpecAck)>, none: bool)
     requires
         acked_by(o, ks),
-        ld_sent(o, n, mad),
+        ld_polled(o, n, mad, none),
     ensures
         acked_by(n, ks),
 {
-    reveal(ld_sent);
+    reveal(ld_polled);
     lemma_named_quiet(o, n, ks);
+}
+
+/// An ACK frame's steps are its own first, and those it causes.
+pub proof fn lemma_ack_acts(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, mad: u64)
+    requires
+        ld_ack(o, n, k, a, now, mad),
+    ensures
+        n.grew(o),
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Named || n.steps[i].act is LossTime || n.steps[i].act is Lost
+            || by_ack(n.steps[i].act),
+        n.steps.len() > o.steps.len() && n.steps[o.steps.len() as int].act == (LdAct::Named { k, largest: a.largest }),
+        forall|i: int| o.steps.len() < i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Named),
+{
+    reveal(ld_ack);
+    reveal(ld_by);
+    let (m, q) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k, a, now, q, mad }) && did_one(o, m, LdAct::Named { k, largest: a.largest });
+    super::ld_heard::lemma_heard_one_grew(o, m, LdAct::Named { k, largest: a.largest });
+    super::ld_run::lemma_grew_trans(o, m, n);
+    let l = o.steps.len() as int;
+    assert(m.steps =~= o.steps.push(m.steps.last()));
+    assert(n.steps.len() > l) by {
+        reveal(LdRun::grew);
+    }
+    assert(n.steps[l] == m.steps[l]) by {
+        reveal(LdRun::grew);
+        assert(n.steps.subrange(0, l + 1)[l] == n.steps[l]);
+    }
+    assert forall|i: int| l < i < n.steps.len() implies !((#[trigger] n.steps[i]).act is Named) by {
+        assert(caused(LdCause::Ack { k, a, now, q, mad }, n.steps[i].act));
+    }
+    assert forall|i: int| l <= i < n.steps.len() implies (#[trigger] n.steps[i]).act is Named || n.steps[i].act is LossTime || n.steps[i].act is Lost
+        || by_ack(n.steps[i].act) by {
+        if i > l {
+            assert(caused(LdCause::Ack { k, a, now, q, mad }, n.steps[i].act));
+        }
+    }
 }
 
 /// One ACK frame.
