@@ -512,7 +512,7 @@ proof fn lemma_parted_events(h: Seq<Ev>)
 
 #[verifier::opaque]
 pub open spec fn heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    received_ok(h, cfg, ls, 3)
+    received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3)
 }
 
 proof fn lemma_parted_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, p: SpecPlain)

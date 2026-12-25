@@ -304,7 +304,7 @@ proof fn lemma_one_adds(old: SpecServer, u: Unit, new: SpecServer)
 /// What a unit adds to the history: nothing taken away; a datagram received is taken up, and is the first event it adds; one sent has
 /// its cause.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_adds(old: SpecServer, u: Unit, new: SpecServer)
+pub proof fn lemma_unit_adds(old: SpecServer, u: Unit, new: SpecServer)
     requires
         unit_step(old, u, new),
     ensures

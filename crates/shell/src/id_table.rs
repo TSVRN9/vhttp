@@ -199,7 +199,7 @@ pub open spec fn led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+pub proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         unit_step(old, u, new),
         world_ok(old, r.0),

@@ -306,10 +306,10 @@ proof fn lemma_life(r: Run)
 // Every datagram is accounted for
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// `received_ok`, opaque.
+/// `received_ok` and `answered_ok`, opaque.
 #[verifier::opaque]
 pub open spec fn received_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    received_ok(h, cfg, ls, at)
+    received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at)
 }
 
 proof fn lemma_birth(r: Run, ls: Seq<Life>)
@@ -385,7 +385,7 @@ proof fn lemma_takes_it(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Ac
 /// It is one connection's: it neither opens one nor has an unsupported version.
 #[verifier::opaque]
 pub open spec fn known(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    &&& !opens_conn(h, cfg, ls, at) && !names_none(h, cfg, ls, at)
+    &&& !opens_conn(h, cfg, ls, at) && crate::critic::answers::version_ours(ev_data(h[at]))
     &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> known_id(h, ls, at, c)
 }
 
@@ -404,6 +404,8 @@ proof fn lemma_received_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         received_fine(h, cfg, ls, at),
 {
     reveal(known);
+    crate::critic::answers::lemma_version_ours(h, cfg, ls, at);
+    crate::critic::answers::lemma_known_answer(h, cfg, ls, at);
     reveal(takes_it);
     reveal(received_fine);
 }
@@ -556,7 +558,7 @@ proof fn lemma_stray_is()
 /// The datagram opens no connection, has a version we know or none, and is owed no Stateless Reset.
 #[verifier::opaque]
 pub open spec fn asks_nothing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    !opens_conn(h, cfg, ls, at) && !names_none(h, cfg, ls, at) && rfc_reset_dcid(ev_data(h[at])) is None
+    !opens_conn(h, cfg, ls, at) && crate::critic::answers::version_ours(ev_data(h[at])) && rfc_reset_dcid(ev_data(h[at])) is None
 }
 
 proof fn lemma_no_packet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
@@ -566,7 +568,22 @@ proof fn lemma_no_packet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         asks_nothing(h, cfg, ls, at),
 {
     lemma_stray_is();
+    crate::critic::hello::lemma_no_name(h, cfg, ls, at);
     reveal(asks_nothing);
+}
+
+proof fn lemma_nothing_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        asks_nothing(h, cfg, ls, at),
+    ensures
+        answered_ok(h, cfg, ls, at),
+        !opens_conn(h, cfg, ls, at),
+        !names_none(h, cfg, ls, at),
+        rfc_reset_dcid(ev_data(h[at])) is None,
+{
+    reveal(asks_nothing);
+    crate::critic::answers::lemma_no_answer(h, cfg, ls, at);
+    crate::critic::answers::lemma_version_ours(h, cfg, ls, at);
 }
 
 /// A datagram that opens, names and resets nothing is owed nothing by a connection that is gone.
@@ -578,7 +595,7 @@ proof fn lemma_nothing_owed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         received_fine(h, cfg, ls, at),
 {
     reveal(received_fine);
-    reveal(asks_nothing);
+    lemma_nothing_answered(h, cfg, ls, at);
 }
 
 proof fn lemma_idle_life(r: Run)
@@ -682,6 +699,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
 {

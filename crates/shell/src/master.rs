@@ -388,6 +388,15 @@ pub open spec fn ends_in_token(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     exists|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) && reset_ok(h, acts_before(ls[j], at), at)
 }
 
+/// The datagram `h[at]` ends in a reset token that the client of a connection there gave in a NEW_CONNECTION_ID frame, whether or not
+/// anything was sent to the connection ID it is for, and whether or not that ID is retired: `ends_in_token` and more.
+pub open spec fn ends_in_given(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+    let d = ev_data(h[at]);
+    d.len() >= 21 && exists|j: int, i: int| #![trigger frames_in(h, acts_before(ls[j], at))[i]]
+        alive(h, ls, at).contains(j) && 0 <= i < frames_in(h, acts_before(ls[j], at)).len() && (frames_in(h, acts_before(ls[j], at))[i].f matches
+            SpecFrame::NewConnectionId { reset_token, .. } && reset_token == d.skip(d.len() - 16))
+}
+
 /// The turns in which a connection that has something to do may be passed over for others.
 pub open spec fn stall_turns() -> nat {
     1024
@@ -655,6 +664,20 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
     }
 }
 
+/// The datagram `h[at]` was answered as `received_ok` asks of one that no connection takes, but that a server may leave it if it ends in
+/// any reset token a client there gave (`ends_in_given`). An unsupported version gets its Version Negotiation packet, whatever connection
+/// IDs the datagram has (RFC 9000 §6.1); a packet for a connection ID that is none of ours, a Stateless Reset (§10.3).
+#[verifier::opaque]
+pub open spec fn answered_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    !ends_in_given(h, ls, at) ==> {
+        &&& rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at + 1] matches Ev::Sent { to, bytes, .. } && to
+            == ev_peer(h[at]) && bytes == v)
+        &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
+            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len()
+            && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1))
+    }
+}
+
 /// The datagram `h[at]` is the Stateless Reset (RFC 9000 §10.3) to `h[at - 1]`, whose connection ID no connection there has
 /// issued, retired ones included: back to the address it came from, for that ID, shorter than what came, and its
 /// unpredictable bits are the TLS bytes its turn drew for its work (`work_pool`), which nothing else takes (`resets_apart`).
@@ -918,6 +941,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& sents_for(h, cfg, ls)
     &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> ids_apart(h, cfg, #[trigger] ls[j], #[trigger] ls[k])
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at)
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at)
 }
 
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.

@@ -1093,7 +1093,7 @@ proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
         ls.len() == 1,
         forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
     ensures
         accounts(h, cfg, ls),
@@ -1111,6 +1111,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at),
     ensures
         accounts_proved(h, cfg, ls),
 {
@@ -1128,7 +1129,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         close_last(l),
         one_clock(h),
         clocks(h).len() == 1,
-        received_ok(h, cfg, ls, 3),
+        received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
@@ -1185,7 +1186,7 @@ pub proof fn lemma_alert_taken_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l:
         plain_header(d, p),
         crate::critic::hello::first_whole(h, cfg, ls[0], 3),
     ensures
-        received_ok(h, cfg, ls, 3),
+        received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
 {
     lemma_no_name(h, cfg, ls, 3);
     assert(born(ls[0]) == 3);

@@ -650,7 +650,7 @@ pub proof fn lemma_unit_id_places(old: SpecServer, u: Unit, new: SpecServer, w: 
 }
 
 /// An ID made in `h` was made in a longer history.
-proof fn lemma_made_later(h: Seq<Ev>, h2: Seq<Ev>, c: Seq<u8>, x: (int, int))
+pub proof fn lemma_made_later(h: Seq<Ev>, h2: Seq<Ev>, c: Seq<u8>, x: (int, int))
     requires
         id_made_at(h, c, x),
         h.is_prefix_of(h2),
