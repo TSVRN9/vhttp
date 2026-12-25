@@ -96,7 +96,7 @@ pub struct SFr { pub inst: usize, pub bb: usize, pub locs: Vec<LK>, pub out: boo
 
 /// The activation that the cut is in and those entered since (the last runs), the private objects, and the writes to seen ones since the cut, the oldest first.
 /// `mark`: how many activations and private objects there were before the last call, which sets it.
-pub struct SSt { pub frs: Vec<SFr>, pub obs: Vec<Ob>, pub log: Vec<Wr>, pub mark: (usize, usize) }
+pub struct SSt { pub frs: Vec<SFr>, pub obs: Vec<Ob>, pub log: Vec<Wr>, pub mark: (usize, usize), pub hint: Vec<Wr> }
 
 /// What a symbolic state is read against, beside `Vw`: the machine's state at the cut, the activations below, and the exchanges so far.
 pub struct Cx { pub v: Vw, pub s0: MState, pub low: Seq<EFr>, pub io: Io }

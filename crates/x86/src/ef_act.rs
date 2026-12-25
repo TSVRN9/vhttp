@@ -57,8 +57,8 @@ pub struct Rp { pub n: usize, pub k: Rk, pub at: Rl }
 /// A function: an instance of MIR and its machine code. `hs`: where its frame has objects that others may see, the same at all its cuts. A call takes at most `need` bytes of
 /// stack below its return address, those of the calls it makes counted; those that it makes of itself take `rec` bytes each instead, and there are never more than `LEVELS` activations of it. `area`: it writes its result to that many bytes at the address in `rdi`, and if `sees`, it has objects
 /// there that others may see before it returns. `never`: it does not return. `res`: the bytes of
-/// its result from the first on. `still`: it writes to its own frame alone, frees blocks and makes none, and so do all that it calls.
-pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, pub rec: u64, pub area: Option<u64>, pub sees: bool, pub never: bool, pub still: bool, pub keeps: bool, pub res: Vec<Rp> }
+/// its result from the first on. `raws`: where in its frame (how far below the entry's `rsp`, and how many bytes) it may read what nobody has written (`ef_raw`). `still`: it writes to its own frame alone, frees blocks and makes none, and so do all that it calls.
+pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, pub rec: u64, pub area: Option<u64>, pub sees: bool, pub never: bool, pub still: bool, pub keeps: bool, pub res: Vec<Rp>, pub raws: Vec<(u64, u8)> }
 
 /// A call in the code of `funs[f]`, to `funs[to]`, and what is known of the caller until it returns, over an arena of its own whose variables past the entry's are `nv` in number:
 /// `m` is the machine's state after the return (of the registers only those are known that a callee preserves), `st` MIR's, with the caller at the block of the call. The result

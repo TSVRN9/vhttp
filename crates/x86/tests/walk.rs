@@ -46,6 +46,20 @@ fn loops(is: &[(u64, x86::isa::Instr)]) -> Vec<u64> {
     }).into_iter().map(|k| is[k].0).collect()
 }
 
+/// How far below the entry's `rsp` the bytes are that the instruction at `pc` reads from the frame and of which the state `at` knows nothing.
+fn unwritten(is: &[(u64, x86::isa::Instr)], pc: u64, at: Option<&(x86::tv_term::Arena, Vec<x86::tv_term::Fact>, x86::ef_state::SSt, x86::tv_sym::MS)>, u: &x86::ef_act::Fun) -> Vec<u64> {
+    use x86::tv_term::{Node, Op};
+    let (Some((a, _, _, m)), Some(i)) = (at, is.iter().find(|x| x.0 == pc)) else { return vec![] };
+    let Some((mm, w)) = x86::tv_rom::mem_of(&i.1) else { return vec![] };
+    let (Some(b), None, false) = (mm.base, mm.index, mm.rip) else { return vec![] };
+    let t = m.g[b as usize];
+    let top = |t: usize| matches!(a.ns[t], Node::Var(x86::tv_sym::V_RSP));
+    let c = match a.ns[t] { Node::Bin(Op::Add, x, y) if top(x) => match a.ns[y] { Node::Const(c) => c, _ => return vec![] }, _ if top(t) => 0, _ => return vec![] };
+    let off = 0u64.wrapping_sub(c.wrapping_add(mm.disp as u64));
+    if off > u.g.stk || off < w as u64 { return vec![]; }
+    (0..w as u64).map(|k| off - k).filter(|o| !m.stk.iter().any(|s| s.off >= *o && s.off - (s.n as u64) < *o) && !m.hs.iter().any(|h| h.off >= *o && h.off - h.n < *o) && !u.raws.contains(&(*o, 1))).collect()
+}
+
 /// `p`, or the comparison before it whose flags are read after it: a cut keeps no flags.
 fn whole(is: &[(u64, x86::isa::Instr)], p: u64) -> u64 {
     use x86::isa::{Alu, Instr};
@@ -291,6 +305,7 @@ fn all_functions() {
         let (mut moved, mut fresh) = (Vec::<(x86::ef_state::Spot, u64)>::new(), std::collections::BTreeSet::new());
         let mut calls: Vec<(x86::ef_led::Lc, x86::ef_cut::Stop)> = vec![];
         // cuts in a function's own code, new or in place of one that there is; and places for them
+        let mut raw: Vec<(usize, u64)> = vec![];
         let (mut pinned, mut stop) = (Vec::<(Option<usize>, x86::ef_cut::Stop)>::new(), Vec::<(usize, u64)>::new());
         let mut merged: Vec<(usize, &x86::ef_led::Lc, (x86::ef_led::Lc, x86::ef_cut::Stop))> = vec![];
         let mut joined: Vec<(usize, x86::ef_act::Site)> = vec![];
@@ -452,6 +467,13 @@ fn all_functions() {
                     Err(e) => if on.is_empty() { lost[f] = true; if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { for h in &v { eprintln!("==== pin {:?}", way(&h.st)); node(&h.a, &h.facts, &h.st, &h.m); } } why.entry(e.into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                 }
             }
+            // the machine reads bytes of its frame that nobody has written
+            else if let Some(v) = last(&lg).map(|l| unwritten(&dis(&bytes(&img, s.at, s.size), s.at), l.pc, lg.at.as_ref(), &t.t.funs[f])).filter(|v| !v.is_empty()) {
+                if std::env::var("SHOW").is_ok() { eprintln!("  RAW {:x?} {}", v, s.name); }
+                again.push(i);
+                raw.extend(v.into_iter().map(|o| (f, o)));
+                continue;
+            }
             else if let Some(l) = last(&lg).filter(|_| tries[f] <= 40) {
                 let own = |p: &u64| *p >= s.at && *p - s.at < s.size;
                 let stops: Vec<u64> = t.t.funs[f].g.stops.iter().chain(&through[f]).copied().collect();
@@ -563,6 +585,7 @@ fn all_functions() {
             anew.insert(y.f); if !us[y.to].never { again.push(At::Ret(k)); } sites[k] = y;
         }
         for (f, v) in through.iter().enumerate() { us[f].g.stops.retain(|p| !v.contains(p)); }
+        for (f, o) in raw { if !us[f].raws.contains(&(o, 1)) { us[f].raws.push((o, 1)); anew.insert(f); } }
         for (f, p) in stop { if !us[f].g.stops.contains(&p) && !through[f].contains(&p) { us[f].g.stops.push(p); anew.insert(f); } }
         for (k, c) in pinned {
             if lost[c.f] { continue; }

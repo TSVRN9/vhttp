@@ -48,6 +48,7 @@ use crate::tv_mx::{add_fact, ms_clone};
 use crate::tv_seg::{arena_clone, facts_clone};
 use crate::tv_ret::x_off;
 use crate::tv_step::Go;
+use crate::tv_mem::Wr;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
@@ -696,13 +697,13 @@ fn meets(z: &Wk, f: usize, m: &MS, h: Went) -> (r: bool)
 }
 
 /// The walk with one more object of MIR's in its place, if there is one.
-fn seen_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: Option<bool>)
+fn seen_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, fuel: u64, lg: &mut Lg, hint: &Vec<Wr>) -> (r: Option<bool>)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st), fuel > 0,
     ensures grown(*old(a), *final(a)), r is None ==> *final(a) == *old(a), r == Some(true) ==> led(*z, f as nat, old(a).ns@, facts@, *m, *st, h),
     decreases fuel, 0nat, 0nat,
 {
     let ghost (a0, s0) = (*a, *st);
-    let st1 = crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, st, 0)?;
+    let st1 = crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, st, 0, hint)?;
     let ghost (a1, gs) = (*a, st1);
     let m2 = ms_clone(m, m.pc);
     let ghost gm = m2;
@@ -725,7 +726,7 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     decreases fuel, 3nat, st.obs@.len(),
 {
     let ghost (a0, f0) = (*a, facts@);
-    let met = if meets(z, f, &m, h) { crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &st, 0) } else { proof { lemma_ext_refl(a0); } None };
+    let met = if meets(z, f, &m, h) { crate::ef_see::see_next(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), &z.t.funs[f], a, &st, 0, &m.log) } else { proof { lemma_ext_refl(a0); } None };
     if let Some(st1) = met {
         let ghost (a1, gs) = (*a, st1);
         proof { lemma_node_ext(*z, f, bs@, a0, a1, f0, m, st); }
@@ -806,7 +807,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
         if r { return true; }
         let ghost a1 = *a;
         proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, m, st); }
-        let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg);
+        let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg, &m.log);
         proof { lemma_ext_trans(a0, a1, *a); if ok { lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } }
         return ok;
     }
@@ -839,7 +840,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
         let ghost a1 = *a;
         let pins = lg.pins.len();
         if lg.ask && h.mir && pins < PINS { lg.pins.push(Hit { f, to: 0, leaf: None, a: Arena { ns: a.ns.clone() }, facts: facts.clone(), m: ms_clone(&m, m.pc), st: st_copy(&st) }); }
-        let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg);
+        let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg, &m.log);
         if ok || lg.soft { lg.pins.truncate(pins); }
         proof { lemma_ext_trans(a0, a1, *a); if ok { lemma_led_back(*z, f as nat, a0, a1, facts@, m, st, h); } }
         return ok;
@@ -867,7 +868,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
             let ghost g1 = *a;
             proof { lemma_node_ext(*z, f, bs@, a0, g1, facts@, m, st); }
             if let Go::Ret = go {
-                if let Some(ok) = seen_x(z, f, bs, a, &facts, &m, &st, h, fuel, lg) {
+                if let Some(ok) = seen_x(z, f, bs, a, &facts, &m, &st, h, fuel, lg, &m1.log) {
                     proof { lemma_ext_trans(a0, g1, *a); if ok { lemma_led_back(*z, f as nat, a0, g1, facts@, m, st, h); } }
                     return ok;
                 }
@@ -876,7 +877,7 @@ fn walk_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, m
                 let ghost g2 = *a;
                 proof { lemma_ext_trans(a0, g1, g2); lemma_node_ext(*z, f, bs@, a0, g2, facts@, m, st); }
                 if r { proof { lemma_led_like(*z, f as nat, a0.ns@, facts@, m, st, mc, st, h); } return true; }
-                let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg);
+                let ok = mir_on(z, f, bs, a, &facts, &m, st, h, fuel, lg, &m1.log);
                 proof { lemma_ext_trans(a0, g2, *a); if ok { lemma_led_back(*z, f as nat, a0, g2, facts@, m, st, h); } }
                 return ok;
             }
@@ -919,7 +920,11 @@ fn anew_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
             return ok;
         }
     }
-    let ok = mir_on(z, f, bs, a, facts, m, st, h, fuel, lg);
+    let ghost at = a1;
+    let hint = crate::ef_peek::peek(g, a, facts, m);
+    let ghost a1 = *a;
+    proof { lemma_ext_trans(a0, at, a1); lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, st); }
+    let ok = mir_on(z, f, bs, a, facts, m, st, h, fuel, lg, &hint);
     proof { lemma_ext_trans(a0, a1, *a); if ok { lemma_led_back(*z, f as nat, a0, a1, facts@, *m, st, h); } }
     ok
 }
@@ -1149,20 +1154,21 @@ fn went_x(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Ar
 }
 
 /// MIR takes its block, and the walk goes on along each way.
-fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg) -> (r: bool)
+fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: SSt, h: Went, fuel: u64, lg: &mut Lg, hint: &Vec<Wr>) -> (r: bool)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, st), fuel > 0,
     ensures grown(*old(a), *final(a)), r ==> led(*z, f as nat, old(a).ns@, facts@, *m, st, h),
     decreases fuel, 0nat, 1nat,
 {
     let ghost (a0, s0) = (*a, st);
-    let st2 = st_copy(&st);
+    let mut st2 = st_copy(&st);
+    st2.hint = hint.clone();
     let ghost gs = st2;
     proof { reveal(z_ok); lemma_like_in(a0.ns@, st, st2); }
     let (ws, die) = match block_x(&z.rd, a, &z.c, facts, st2) { Some(x) => x, None => {
         // neither side goes on: the block may need the address of an object, or what it shows may let the machine
         let ghost a4 = *a;
         proof { lemma_node_ext(*z, f, bs@, a0, a4, facts@, *m, s0); }
-        if let Some(ok) = seen_x(z, f, bs, a, facts, m, &st, h, fuel, lg) {
+        if let Some(ok) = seen_x(z, f, bs, a, facts, m, &st, h, fuel, lg, hint) {
             proof { lemma_ext_trans(a0, a4, *a); if ok { lemma_led_back(*z, f as nat, a0, a4, facts@, *m, s0, h); } }
             return ok;
         }

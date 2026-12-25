@@ -72,7 +72,11 @@ use crate::ef_bare::all_fixed;
 #[cfg(verus_keep_ghost)]
 use crate::ef_led::{led_from, opens};
 #[cfg(verus_keep_ghost)]
+use crate::ef_raw::{lemma_raised_ext, lemma_raised_like};
+#[cfg(verus_keep_ghost)]
 use crate::ef_back::mir_puts;
+#[cfg(verus_keep_ghost)]
+use crate::state::wrap;
 use vstd::prelude::*;
 
 verus! {
@@ -531,8 +535,109 @@ fn entry(a: &mut Arena) -> (r: Vec<usize>)
     bs
 }
 
-/// The facts of a cut, with what every piece in the code of the function may do from its beginning: read and write the area lent to it for its result.
+/// The facts of a cut, with those that every piece in the code of the function has from its beginning.
 fn opening(z: &Wk, f: usize, a: &mut Arena, bs: &Vec<usize>, facts: &Vec<Fact>) -> (r: Vec<Fact>)
+    requires old(a).wf(), f < z.t.funs@.len(), facts_in(old(a).ns@, facts@), entry_ids(old(a).ns@, bs@),
+    ensures
+        grown(*old(a), *final(a)), facts_in(final(a).ns@, r@), entry_ids(final(a).ns@, bs@),
+        forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f as nat, b) && crate::ef_seg::pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(final(a).ns@, b.q, facts@) ==> facts_ok(final(a).ns@, b.q, r@),
+{
+    let ghost a0 = *a;
+    let f1 = lent_facts(z, f, a, bs, facts);
+    let ghost a1 = *a;
+    let r = off_frame(z, f, a, bs, f1);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        lemma_entry_ext(a1, *a, bs@);
+        crate::tv_cut::lemma_facts_ext(a0, a1, facts@);
+        crate::tv_cut::lemma_facts_ext(a0, *a, facts@);
+        assert forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f as nat, b) && crate::ef_seg::pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(a.ns@, b.q, facts@) implies facts_ok(a.ns@, b.q, r@) by { assert(facts_ok(a0.ns@, b.q, facts@)); assert(facts_ok(a1.ns@, b.q, facts@)); }
+    }
+    r
+}
+
+/// **The area lent for the result is off the frame**, as facts of the form of `ef_apart`: a store to it does not meet what lies in a hole of the frame.
+fn off_frame(z: &Wk, f: usize, a: &mut Arena, bs: &Vec<usize>, facts: Vec<Fact>) -> (r: Vec<Fact>)
+    requires old(a).wf(), f < z.t.funs@.len(), facts_in(old(a).ns@, facts@), entry_ids(old(a).ns@, bs@),
+    ensures
+        grown(*old(a), *final(a)), facts_in(final(a).ns@, r@),
+        forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f as nat, b) && crate::ef_seg::pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(old(a).ns@, b.q, facts@) ==> facts_ok(final(a).ns@, b.q, r@),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_refl(*a); }
+    let u = &z.t.funs[f];
+    let n = match u.area { Some(n) => n, None => return facts };
+    let stk = u.g.stk;
+    if n == 0 || u.hs.len() == 0 || stk > 0xffff_ffff { return facts; }
+    let (sp, x) = (bs[V_RSP], bs[V_GPR + 7]);
+    let mut r = facts;
+    let low = bin_c(a, Op::Add, sp, 0u64.wrapping_sub(stk), 8);
+    let ghost a1 = *a;
+    let kn = konst(a, n);
+    let ghost a2 = *a;
+    let kh = konst(a, stk + 8);
+    let ghost a3 = *a;
+    let d = intern(a, Node::Bin(Op::Sub, low, x));
+    let ghost a4 = *a;
+    let l = intern(a, Node::Bin(Op::Lt, d, kn));
+    let ghost a5 = *a;
+    let e = intern(a, Node::Bin(Op::Sub, x, low));
+    let ghost a6 = *a;
+    let m = intern(a, Node::Bin(Op::Lt, e, kh));
+    r.push(Fact { t: l, v: 0 });
+    r.push(Fact { t: m, v: 0 });
+    proof {
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, a3);
+        lemma_ext_trans(a0, a3, a4);
+        lemma_ext_trans(a0, a4, a5);
+        lemma_ext_trans(a0, a5, a6);
+        lemma_ext_trans(a0, a6, *a);
+        lemma_ext_trans(a5, a6, *a);
+        lemma_ext_trans(a4, a5, *a);
+        lemma_ext_trans(a3, a4, *a);
+        lemma_ext_trans(a2, a3, *a);
+        lemma_ext_trans(a1, a2, *a);
+        crate::tv_cut::lemma_facts_ext(a0, *a, facts@);
+        let ns = a.ns@;
+        assert(ns[d as int] == Node::Bin(Op::Sub, low, x) && ns[l as int] == Node::Bin(Op::Lt, d, kn) && ns[e as int] == Node::Bin(Op::Sub, x, low) && ns[m as int] == Node::Bin(Op::Lt, e, kh));
+        lemma_node_bin(*a, d, Op::Sub, low, x);
+        lemma_node_bin(*a, l, Op::Lt, d, kn);
+        lemma_node_bin(*a, e, Op::Sub, x, low);
+        lemma_node_bin(*a, m, Op::Lt, e, kh);
+        assert forall|we: We, b: Bk| #[trigger] begun(tab(z.t), we, f as nat, b) && crate::ef_seg::pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(a0.ns@, b.q, facts@) implies facts_ok(ns, b.q, r@) by {
+            let q = b.q;
+            let (vx, vs) = (q.vars[V_GPR + 7], q.vars[V_RSP as int]);
+            lemma_area_off(tab(z.t), we, f as nat, b, n);
+            assert(val(a0.ns@, q, x) == vx && val(a0.ns@, q, sp) == vs);
+            assert(val(a1.ns@, q, low) == vs - stk) by { assert(wrap(vs + (0u64 - stk + 0x1_0000_0000_0000_0000)) == vs - stk); }
+            lemma_ext_val(a1, *a, q, low);
+            lemma_ext_val(a0, *a, q, x);
+            lemma_ext_val(a2, *a, q, kn);
+            lemma_ext_val(a3, *a, q, kh);
+            assert(val(ns, q, d) == wrap(vs - stk - vx) && val(ns, q, e) == wrap(vx - (vs - stk)));
+            assert(wrap(vs - stk - vx) >= n && wrap(vx - (vs - stk)) >= stk + 8);
+            assert(val(ns, q, l) == 0 && val(ns, q, m) == 0);
+            assert(facts_ok(ns, q, facts@));
+            assert forall|j: int| 0 <= j < r@.len() implies val(ns, q, (#[trigger] r@[j]).t) == r@[j].v by { if j < facts@.len() { assert(r@[j] == facts@[j]); } }
+        }
+    }
+    r
+}
+
+/// The area lies above the return address.
+proof fn lemma_area_off(t: Tab, we: We, f: nat, b: Bk, n: u64)
+    requires begun(t, we, f, b), crate::ef_seg::pinned(b), t.funs[f as int].area == Some(n), n > 0,
+    ensures t.funs[f as int].g.stk <= b.q.vars[V_RSP as int], b.q.vars[V_GPR + 7] >= b.q.vars[V_RSP as int] + 8, b.q.vars[V_GPR + 7] + n <= u64::MAX,
+{
+    reveal(begun);
+    reveal(crate::ef_seg::pinned);
+    reveal(crate::ef_cut::stands);
+    assert(b.lent.contains(b.q.vars[V_GPR + 7]));
+}
+
+/// What a piece may do from its beginning: read and write the area lent to the function for its result.
+fn lent_facts(z: &Wk, f: usize, a: &mut Arena, bs: &Vec<usize>, facts: &Vec<Fact>) -> (r: Vec<Fact>)
     requires old(a).wf(), f < z.t.funs@.len(), facts_in(old(a).ns@, facts@), entry_ids(old(a).ns@, bs@),
     ensures
         grown(*old(a), *final(a)), facts_in(final(a).ns@, r@), entry_ids(final(a).ns@, bs@),
@@ -583,6 +688,13 @@ proof fn lemma_area_can(t: Tab, we: We, f: nat, b: Bk, n: u64)
     assert forall|y: u64| x <= y < x + n implies #[trigger] b.q.may.contains((y, true)) by { assert(b.lent.contains(y)); }
 }
 
+proof fn lemma_entry_ext(a: Arena, b: Arena, bs: Seq<usize>)
+    requires ext(a, b), entry_ids(a.ns@, bs),
+    ensures entry_ids(b.ns@, bs),
+{
+    lemma_ext(a, b);
+}
+
 /// The walk from one place of the relation.
 pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     requires z_ok(*z),
@@ -593,7 +705,14 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
     let mut a = arena_clone(&c.a);
     let ghost a0 = a;
     let bs = entry(&mut a);
+    let ghost ae = a;
+    let ghost stk = z.t.funs@[c.f as int].g.stk;
+    let m = ms_clone(&c.m, c.m.pc);
+    let ghost mc = m;
+    proof { crate::tv_cut::lemma_ms_ext(a0, ae, stk, c.m); lemma_view(ae.ns@, stk, c.m, m); }
+    let m = crate::ef_raw::raise(&mut a, z.t.funs[c.f].g.stk, m, bs[V_RSP], &z.t.funs[c.f].raws);
     let ghost a1 = a;
+    proof { lemma_ext_trans(a0, ae, a1); lemma_entry_ext(ae, a1, bs@); lemma_raised_like(a1.ns@, stk, c.m, mc, m); }
     proof { crate::tv_cut::lemma_facts_ext(a0, a1, c.facts@); }
     let f1 = crate::ef_cans::rds_open(Ghost(c.a), &c.cans, &mut a, &c.facts);
     let ghost a3 = a;
@@ -613,27 +732,28 @@ pub fn walk_one(z: &Wk, c: &Stop, fuel: u64, lg: &mut Lg) -> (r: bool)
         }
     }
     proof { lemma_ext_trans(a3, a4, a2); lemma_ext_trans(a1, a3, a2); lemma_ext_trans(a0, a1, a2); }
-    let (m, st) = (ms_clone(&c.m, c.m.pc), st_copy(&c.st));
+    let st = st_copy(&c.st);
     let ghost (gm, gs) = (m, st);
     let h = Went { mir: false, mach: m.pc == OUT };
     proof {
-        crate::tv_cut::lemma_ms_ext(a0, a2, z.t.funs@[c.f as int].g.stk, c.m);
+        crate::tv_cut::lemma_ms_ext(a1, a2, stk, m);
+        lemma_raised_ext(a1, a2, stk, c.m, m);
+        assert(m.pc == c.m.pc) by { reveal(crate::ef_raw::raised); }
         lemma_st_ext(a0, a2, arbitrary(), arbitrary(), c.st, arbitrary());
-        lemma_view(a2.ns@, z.t.funs@[c.f as int].g.stk, c.m, m);
         lemma_like_in(a2.ns@, c.st, st);
     }
     let ok = walk(z, c.f, &bs, &mut a, facts, m, st, h, fuel, lg);
     proof {
         if ok {
-            lemma_led_like(*z, c.f as nat, a2.ns@, gf, c.m, c.st, gm, gs, h);
-            lemma_led_begun(*z, c.f as nat, a2.ns@, f1@, gf, c.m, c.st, h);
+            lemma_led_like(*z, c.f as nat, a2.ns@, gf, gm, c.st, gm, gs, h);
+            lemma_led_begun(*z, c.f as nat, a2.ns@, f1@, gf, gm, c.st, h);
             assert forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, c.facts@) && crate::ef_cans::rds_ok(c.a.ns@, q, c.cans@, q) implies facts_ok(a2.ns@, q, f1@) by {
                 crate::tv_cut::lemma_facts_ext(a0, a2, c.facts@);
                 crate::tv_cut::lemma_facts_ext(a0, a3, c.facts@);
                 crate::tv_cut::lemma_facts_ext(a3, a2, f1@);
                 assert(facts_ok(a3.ns@, q, c.facts@));
             }
-            assert(opens(*z, *c, a2, f1@));
+            assert(opens(*z, *c, a2, f1@, gm));
         }
     }
     ok

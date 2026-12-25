@@ -1,0 +1,102 @@
+//! **What the machine would write next.** At a store the machine waits until MIR has shown that the place may be written, so MIR's write comes first, and MIR says nothing of the padding in what it writes
+//! (`ef_store::log_un`). Here the machine goes on over a copy of the facts to which each such place is added. Nothing is claimed of the writes that come out: they are hints.
+use crate::decode::decode;
+use crate::isa::{Instr, Mem, Opnd};
+#[cfg(verus_keep_ghost)]
+use crate::tv_cut::{lemma_facts_ext, lemma_ms_ext};
+use crate::tv_glue::{one, Gl};
+use crate::tv_mem::Wr;
+use crate::tv_seg::arena_clone;
+use crate::tv_mx::ms_clone;
+use crate::tv_step::Go;
+use crate::tv_step_opnd::sym_ea;
+use crate::tv_sym::*;
+use crate::tv_term::*;
+use vstd::prelude::*;
+
+verus! {
+
+/// How many instructions are looked at.
+const FAR: usize = 64;
+
+/// How many bytes from its address on a store is taken to be allowed.
+const ROOM: u64 = 64;
+
+/// The place that an instruction stores to.
+fn dst_of(i: &Instr) -> Option<Mem> {
+    match *i {
+        Instr::Mov { dst: Opnd::Mem(mm), .. } | Instr::Alu { dst: Opnd::Mem(mm), .. } | Instr::Sse { dst: Opnd::Mem(mm), .. } | Instr::Setcc { dst: Opnd::Mem(mm), .. } | Instr::Un { dst: Opnd::Mem(mm), .. } => Some(mm),
+        _ => None,
+    }
+}
+
+/// The facts with the permission for the store at `m.pc`, if it is one.
+fn allow(g: &Gl, a: &mut Arena, fs: &mut Vec<Fact>, m: &MS)
+    requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, old(fs)@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(fs)@),
+{
+    let ghost (a0, f0) = (*a, fs@);
+    proof { lemma_ext(a0, a0); }
+    let p = m.pc;
+    if p < g.sym || g.code.len() < 15 || p - g.sym > (g.code.len() - 15) as u64 { return; }
+    let o = (p - g.sym) as usize;
+    let mm = match decode(vstd::slice::slice_subrange(g.code.as_slice(), o, o + 15), p) { Some((i, _)) => match dst_of(&i) { Some(mm) => mm, None => return }, None => return };
+    if mm.rip { return; }
+    let x = sym_ea(a, g.stk, m, mm);
+    let ghost a1 = *a;
+    let k = konst(a, ROOM);
+    let ghost a2 = *a;
+    let t = intern(a, Node::Can(true, x, k));
+    fs.push(Fact { t, v: 1 });
+    proof {
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, *a);
+        lemma_facts_ext(a0, *a, f0);
+        assert forall|j: int| 0 <= j < fs@.len() implies (#[trigger] fs@[j]).t < a.ns@.len() by { if j < f0.len() { assert(fs@[j] == f0[j]); } }
+    }
+}
+
+/// `n` instructions from `m` on, or as many as go: how many did, and the state after them if all did.
+fn ahead(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS, n: usize) -> (r: (usize, Option<MS>))
+    requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
+    ensures r.1 is Some ==> final(a).wf() && ext(*old(a), *final(a)),
+{
+    let ghost a0 = *a;
+    let mut fs = crate::ef_path::facts_copy(facts);
+    let mut m1 = ms_clone(m, m.pc);
+    proof { lemma_ext(a0, a0); crate::tv_glue::lemma_view(a0.ns@, g.stk, *m, m1); }
+    let mut k: usize = 0;
+    while k < n
+        invariant a.wf(), ext(a0, *a), ms_in(a.ns@, g.stk, m1), facts_in(a.ns@, fs@), k <= n,
+        decreases n - k,
+    {
+        let ghost a1 = *a;
+        allow(g, a, &mut fs, &m1);
+        let ghost a2 = *a;
+        proof { lemma_ms_ext(a1, a2, g.stk, m1); lemma_ext_trans(a0, a1, a2); }
+        match one(g, a, &fs, &mut m1) {
+            Some((Go::On, _)) => { proof { lemma_ext_trans(a0, a2, *a); lemma_facts_ext(a2, *a, fs@); } },
+            _ => return (k, None),
+        }
+        k += 1;
+    }
+    (k, Some(m1))
+}
+
+/// The log as it may be when the machine comes to the next branch, call or return.
+pub fn peek(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
+    requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), ext(*old(a), *final(a)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let mut b = arena_clone(a);
+    proof { assert(b.ns@ == a0.ns@); }
+    let (k, all) = ahead(g, &mut b, facts, m, FAR);
+    if let Some(m1) = all { *a = b; return m1.log; }
+    let mut b = arena_clone(a);
+    proof { assert(b.ns@ == a0.ns@); }
+    match ahead(g, &mut b, facts, m, k).1 { Some(m1) => { *a = b; m1.log }, None => m.log.clone() }
+}
+
+} // verus!

@@ -218,7 +218,7 @@ pub open spec fn called(st: SSt, j: usize, args: Seq<Vec<Ck>>, zs: Seq<(usize, u
 pub fn push_call(st: SSt, j: usize, args: Vec<Vec<Ck>>, zs: &Vec<(usize, u64)>, ps: &Vec<u64>, dest: Option<SPl>, nx: Option<usize>) -> (r: Option<SSt>)
     ensures r matches Some(r) ==> called(st, j, args@, zs@, dest, nx, r),
 {
-    let SSt { mut frs, mut obs, log, .. } = st;
+    let SSt { mut frs, mut obs, log, hint, .. } = st;
     let mark = (frs.len(), obs.len());
     let (h, n) = (obs.len(), zs.len());
     if n > usize::MAX - h { return None; }
@@ -244,7 +244,7 @@ pub fn push_call(st: SSt, j: usize, args: Vec<Vec<Ck>>, zs: &Vec<(usize, u64)>, 
     }
     frs.push(SFr { inst: j, bb: 0, locs, out: false, dest, next: nx });
     proof { assert(frs@.drop_last() =~= st.frs@); assert(obs@.take(h as int) =~= obs@.take(h as int)); }
-    Some(SSt { frs, obs, log, mark })
+    Some(SSt { frs, obs, log, mark, hint })
 }
 
 /// The arguments as chunks.
@@ -519,7 +519,7 @@ pub fn pop_fr(st: SSt) -> (r: Option<(SSt, SFr)>)
     requires st.obs@.len() <= usize::MAX,
     ensures r matches Some((r, f)) ==> st.frs@.len() > 0 && f == st.frs@.last() && r.frs@ == st.frs@.drop_last() && r.log == st.log && r.mark == st.mark && without(f, st.obs@, r.obs@),
 {
-    let SSt { mut frs, mut obs, log, mark } = st;
+    let SSt { mut frs, mut obs, log, mark, hint } = st;
     let f = match frs.pop() { Some(f) => f, None => return None };
     let mut k: usize = 0;
     let n = f.locs.len();
@@ -546,7 +546,7 @@ pub fn pop_fr(st: SSt) -> (r: Option<(SSt, SFr)>)
         }
     }
     proof { assert(f.locs@.take(n as int) =~= f.locs@); }
-    Some((SSt { frs, obs, log, mark }, f))
+    Some((SSt { frs, obs, log, mark, hint }, f))
 }
 
 proof fn lemma_push_has<T>(s: Seq<T>, y: T, z: T)
@@ -632,11 +632,11 @@ pub proof fn thm_popped(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, c
 pub fn jump(st: SSt, k: usize) -> (r: Option<SSt>)
     ensures r matches Some(r) ==> jumped(st, k, r),
 {
-    let SSt { mut frs, obs, log, mark } = st;
+    let SSt { mut frs, obs, log, mark, hint } = st;
     let f = match frs.pop() { Some(f) => f, None => return None };
     frs.push(SFr { bb: k, ..f });
     proof { assert(frs@ =~= st.frs@.update(st.frs@.len() - 1, SFr { bb: k, ..st.frs@.last() })); }
-    Some(SSt { frs, obs, log, mark })
+    Some(SSt { frs, obs, log, mark, hint })
 }
 
 pub open spec fn jumped(st: SSt, k: usize, r: SSt) -> bool { st.frs@.len() > 0 && r.obs == st.obs && r.log == st.log && r.mark == st.mark && r.frs@ == st.frs@.update(st.frs@.len() - 1, SFr { bb: k, ..st.frs@.last() }) }
@@ -669,12 +669,12 @@ pub fn dead(st: SSt, n: usize) -> (r: Option<SSt>)
     requires st.obs@.len() <= usize::MAX,
     ensures r matches Some(r) ==> st.frs@.len() > 0 && n < st.frs@.last().locs@.len() && r.frs == st.frs && r.log == st.log && r.mark == st.mark && unloc(st.frs@.last().locs@[n as int], st.obs@, r.obs@),
 {
-    let SSt { frs, mut obs, log, mark } = st;
+    let SSt { frs, mut obs, log, mark, hint } = st;
     if frs.len() == 0 { return None; }
     let f = &frs[frs.len() - 1];
     if n >= f.locs.len() { return None; }
     if let LK::Priv(ob) = f.locs[n] { if ob < obs.len() { bury(&mut obs, ob); } }
-    Some(SSt { frs, obs, log, mark })
+    Some(SSt { frs, obs, log, mark, hint })
 }
 
 proof fn lemma_kill_less(mem: Mem, id: nat)
@@ -749,7 +749,7 @@ pub fn alive(st: SSt, n: usize, z: usize, al: u64, pos: u64) -> (r: Option<SSt>)
     requires st.obs@.len() <= usize::MAX,
     ensures r matches Some(r) ==> anew(st, n, z, al, r),
 {
-    let SSt { mut frs, mut obs, log, .. } = st;
+    let SSt { mut frs, mut obs, log, hint, .. } = st;
     let h = obs.len();
     if h == usize::MAX { return None; }
     let SFr { inst, bb, mut locs, out, dest, next } = match frs.pop() { Some(f) => f, None => return None };
@@ -763,7 +763,7 @@ pub fn alive(st: SSt, n: usize, z: usize, al: u64, pos: u64) -> (r: Option<SSt>)
     frs.push(SFr { inst, bb, locs, out, dest, next });
     proof { assert(frs@.drop_last() =~= st.frs@.drop_last()); assert(obs@.take(h as int) =~= o1); assert(u@ =~= seq![Ck { n: z, k: CK::Un }]); }
     let mark = (0, obs.len());
-    Some(SSt { frs, obs, log, mark })
+    Some(SSt { frs, obs, log, mark, hint })
 }
 
 /// A new private object and nothing else.

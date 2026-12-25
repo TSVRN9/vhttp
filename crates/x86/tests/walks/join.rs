@@ -460,7 +460,7 @@ impl J<'_> {
             for (c, d) in o.cs.iter().zip(&q.cs) { cs.push(self.ck(*c, *d).ok_or("join: a chunk")?); }
             obs.push(Ob { cs, live: o.live, al: o.al, pos: o.pos });
         }
-        Ok(SSt { frs, obs, log: vec![], mark: x.mark })
+        Ok(SSt { frs, obs, log: vec![], mark: x.mark, hint: vec![] })
     }
     /// The slots that both have; `all`: they have the same ones.
     fn stk(&mut self, x: &[Slot], y: &[Slot], all: bool) -> Result<Vec<Slot>, &'static str> {

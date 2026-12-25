@@ -562,9 +562,10 @@ pub open spec fn all_led(z: Wk) -> bool {
 }
 
 /// The walk went from `c`, over a larger arena and with the facts that the cut's places may be read.
-pub open spec fn led_from(z: Wk, c: Stop) -> bool { exists|a1: Arena, f1: Seq<Fact>| #[trigger] opens(z, c, a1, f1) && led(z, c.f as nat, a1.ns@, f1, c.m, c.st, first(c.m.pc)) }
+/// `m1`: the cut's state, with what else of the frame is to be read (`ef_raw`).
+pub open spec fn led_from(z: Wk, c: Stop) -> bool { exists|a1: Arena, f1: Seq<Fact>, m1: MS| #[trigger] opens(z, c, a1, f1, m1) && led(z, c.f as nat, a1.ns@, f1, m1, c.st, first(c.m.pc)) }
 
-pub open spec fn opens(z: Wk, c: Stop, a1: Arena, f1: Seq<Fact>) -> bool { stop_ok(z.t, c) && ext(c.a, a1) && crate::ef_cans::rds_told(c.a.ns@, c.cans@, a1.ns@, c.facts@, f1) }
+pub open spec fn opens(z: Wk, c: Stop, a1: Arena, f1: Seq<Fact>, m1: MS) -> bool { stop_ok(z.t, c) && crate::ef_raw::raised(a1.ns@, gl(z, c.f as nat).stk, c.m, m1) && ext(c.a, a1) && crate::ef_cans::rds_told(c.a.ns@, c.cans@, a1.ns@, c.facts@, f1) }
 
 pub open spec fn first(pc: u64) -> Went { Went { mir: false, mach: pc == OUT } }
 
@@ -579,13 +580,16 @@ pub proof fn theorem_led(z: Wk, w: Side, we: We, p: Pt)
     let (h, n) = (first(c.m.pc), (b.low.len(), p.k));
     let (inv, hy, g) = (inv_at(z.t, we, w, c.m.pc, n), hy_at(z.t, we, c.f as nat, c.m.pc, n), gl(z, c.f as nat));
     assert(led_from(z, c));
-    let (a1, f1) = choose|a1: Arena, f1: Seq<Fact>| #[trigger] opens(z, c, a1, f1) && led(z, c.f as nat, a1.ns@, f1, c.m, c.st, h);
+    let (a1, f1, m1) = choose|a1: Arena, f1: Seq<Fact>, m1: MS| #[trigger] opens(z, c, a1, f1, m1) && led(z, c.f as nat, a1.ns@, f1, m1, c.st, h);
+    assert(m1.pc == c.m.pc) by { reveal(crate::ef_raw::raised); }
     assert(runs(z, w, we, n));
-    assert(seg(w, inv, hy, g, a1.ns@, f1, c.m, c.st, h)) by { reveal(led); }
+    assert(seg(w, inv, hy, g, a1.ns@, f1, m1, c.st, h)) by { reveal(led); }
     reveal(at);
     assert(mir_ok(c.a.ns@, c.st, b, v, p));
     lemma_aligned(w, g, c.a.ns@, c.m, b, p);
     crate::ef_seg::lemma_mac_ext(w, g, c.a, a1, c.m, b, p);
+    assert(b.q.mem == p.s.mem) by { reveal(begun); }
+    crate::ef_raw::lemma_raised(w, g, a1.ns@, c.m, m1, b, p);
     crate::ef_seg::lemma_mir_ext(c.a, a1, c.st, b, v, p);
     crate::tv_cut::lemma_facts_ext(c.a, a1, c.facts@);
     assert(facts_ok(c.a.ns@, b.q, c.facts@) && crate::ef_cans::rds_ok(c.a.ns@, b.q, c.cans@, b.q));

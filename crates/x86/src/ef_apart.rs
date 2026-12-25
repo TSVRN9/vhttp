@@ -362,7 +362,6 @@ pub fn far_log(a: &Arena, fs: &Vec<Fact>, log: &Vec<Wr>, y: usize, n: u8) -> (o:
     {
         if gap_of(a, fs, k).is_some() { any = true; } else { k += 1; }
     }
-    if !any { return None; }
     let mut r: Vec<Wr> = Vec::new();
     let mut cut = false;
     let mut i: usize = 0;
@@ -374,7 +373,7 @@ pub fn far_log(a: &Arena, fs: &Vec<Fact>, log: &Vec<Wr>, y: usize, n: u8) -> (o:
         let w = log[i];
         let ghost (l0, r0) = (log@.take(i as int), r@);
         proof { assert(wr_in(a.ns@, log@[i as int])); assert(log@.take(i + 1) =~= l0.push(w)); }
-        if far(a, fs, y, n, w.at, w.n) {
+        if (any && far(a, fs, y, n, w.at, w.n)) || (x_off(a, w.at, y).is_none() && crate::tv_gap::apart(a, fs, y, n, w.at, w.n)) {
             cut = true;
             proof {
                 assert forall|q: Rho, b: int| #[trigger] facts_ok(a.ns@, q, fs@) && 0 <= b < n implies lmem(a.ns@, q, log@.take(i + 1))[#[trigger] wrap(val(a.ns@, q, y) + b)] == lmem(a.ns@, q, r@)[wrap(val(a.ns@, q, y) + b)] by {

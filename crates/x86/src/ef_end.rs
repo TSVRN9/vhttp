@@ -94,7 +94,7 @@ pub fn st_copy(st: &SSt) -> (r: SSt)
     }
     let log = st.log.clone();
     assert(log@ =~= st.log@);
-    SSt { frs, obs, log, mark: st.mark }
+    SSt { frs, obs, log, mark: st.mark, hint: st.hint.clone() }
 }
 
 pub proof fn lemma_like(x: Cx, ns: Seq<Node>, q: Rho, a: SSt, b: SSt, c: Cfg)

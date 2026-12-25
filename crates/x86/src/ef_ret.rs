@@ -1274,7 +1274,7 @@ pub open spec fn can_back(c: Cfg) -> bool { c.stk.len() > 1 && c.stk.last().next
 #[verifier::opaque]
 pub open spec fn back_mach(t: Tab, we: We, w: Side, y: Rets, p: Pt, c: Site, b2: Bk) -> bool {
     &&& y.r.f == c.f && c.f < t.funs.len() && b2.q.vars.len() == V_CUT + y.r.nv && begun(t, we, c.f as nat, b2) && facts_ok(y.r.a.ns@, b2.q, y.r.facts@)
-    &&& mac_ok(w, t.funs[c.f as int].g, y.r.a.ns@, y.r.m, b2, p) && crate::ef_cans::rds_ok(y.r.a.ns@, b2.q, y.r.cans@, b2.q)
+    &&& mac_ok(w, t.funs[c.f as int].g, y.r.a.ns@, y.r.m, b2, p) && crate::ef_cans::rds_ok(y.r.a.ns@, b2.q, y.r.cans@, b2.q) && b2.s0.mem == p.s.mem
 }
 
 /// MIR at site `k`, its configuration `c0`, the result `bs` still to be written.

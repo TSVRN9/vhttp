@@ -164,8 +164,100 @@ proof fn lemma_log1(ns: Seq<Node>, q: Rho, c: Ck, t: usize, l0: Seq<Wr>, w: Wr, 
     }
 }
 
+/// `m1` is `m0` but for the `n` bytes at `x + o`.
+pub open spec fn but_there(m0: Map<u64, u8>, m1: Map<u64, u8>, x: u64, o: nat, n: nat) -> bool { m1.dom() == m0.dom() && forall|y: u64| !(x + o <= y < x + o + n) ==> #[trigger] m1[y] == m0[y] }
+
+/// The log `l1` writes no other bytes than `l0` does, but for the `n` at `x + o`.
+#[verifier::opaque]
+pub open spec fn un_logged(ns0: Seq<Node>, ns: Seq<Node>, l0: Seq<Wr>, l1: Seq<Wr>, x: usize, o: nat, n: nat) -> bool {
+    log_in(ns, l1) && forall|q: Rho| #![trigger lmem(ns0, q, l0)]
+        val(ns0, q, x) + o + n <= u64::MAX && has_all(lmem(ns0, q, l0), val(ns0, q, x), o, n) ==> but_there(lmem(ns0, q, l0), lmem(ns, q, l1), val(ns0, q, x), o, n)
+}
+
+proof fn lemma_un_none(a0: Arena, a: Arena, l0: Seq<Wr>, x: usize, o: nat, n: nat)
+    requires ext(a0, a), log_in(a0.ns@, l0),
+    ensures un_logged(a0.ns@, a.ns@, l0, l0, x, o, n),
+{
+    reveal(un_logged);
+    lemma_lmem_ext(a0, a, rho0(), l0);
+    assert forall|q: Rho| #![trigger lmem(a0.ns@, q, l0)] but_there(lmem(a0.ns@, q, l0), lmem(a.ns@, q, l0), val(a0.ns@, q, x), o, n) by { lemma_lmem_ext(a0, a, q, l0); }
+}
+
+/// One more write there.
+proof fn lemma_un_more(a0: Arena, a1: Arena, a: Arena, l0: Seq<Wr>, l1: Seq<Wr>, w: Wr, x: usize, o: nat, n: nat, k: nat)
+    requires
+        ext(a0, a1), ext(a1, a), a0.has(x), un_logged(a0.ns@, a1.ns@, l0, l1, x, o, n), crate::tv_mem::wr_in(a.ns@, w), w.n <= 8, k + w.n <= n,
+        forall|q: Rho| #[trigger] val(a.ns@, q, w.at) == wrap(val(a0.ns@, q, x) + o + k),
+    ensures un_logged(a0.ns@, a.ns@, l0, l1.push(w), x, o, n),
+{
+    reveal(un_logged);
+    let l2 = l1.push(w);
+    lemma_lmem_ext(a1, a, rho0(), l1);
+    assert forall|i: int| 0 <= i < l2.len() implies crate::tv_mem::wr_in(a.ns@, #[trigger] l2[i]) by { if i < l1.len() { assert(l2[i] == l1[i]); } }
+    assert forall|q: Rho| #![trigger lmem(a0.ns@, q, l0)] val(a0.ns@, q, x) + o + n <= u64::MAX && has_all(lmem(a0.ns@, q, l0), val(a0.ns@, q, x), o, n)
+        implies but_there(lmem(a0.ns@, q, l0), lmem(a.ns@, q, l2), val(a0.ns@, q, x), o, n) by {
+        lemma_lmem_ext(a1, a, q, l1);
+        let (m0, m1, vx) = (lmem(a0.ns@, q, l0), lmem(a.ns@, q, l1), val(a0.ns@, q, x));
+        assert(but_there(m0, m1, vx, o, n));
+        let y = (vx + o + k) as u64;
+        crate::ef_place::lemma_wrap_id(y);
+        assert(val(a.ns@, q, w.at) == y);
+        assert(l2.drop_last() =~= l1);
+        assert forall|z: u64| y <= z < y + w.n implies #[trigger] m1.dom().contains(z) by { assert(m0.dom().contains(z)); }
+        lemma_put1(m1, y, w.n as nat, val(a.ns@, q, w.t));
+    }
+}
+
+/// **Bytes of no value**: `sem_eff` says of them only that they are undefined, so the memory of the machine may have there what it will. What it did write, as `hint` tells, is written here too: a copy of a
+/// struct has the padding, and what was in it on the stack.
+fn log_un(a: &mut Arena, log: &mut Vec<Wr>, x: usize, n: usize, o: usize, hint: &Vec<Wr>)
+    requires old(a).wf(), old(a).has(x), log_in(old(a).ns@, old(log)@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), un_logged(old(a).ns@, final(a).ns@, old(log)@, final(log)@, x, o as nat, n as nat),
+{
+    let ghost (a0, l0) = (*a, log@);
+    proof { lemma_ext(a0, a0); lemma_un_none(a0, a0, l0, x, o as nat, n as nat); }
+    if n > 0xffff_ffff || o > 0xffff_ffff { return; }
+    let mut i: usize = 0;
+    while i < hint.len()
+        invariant a.wf(), ext(a0, *a), a0.has(x), n <= 0xffff_ffff, o <= 0xffff_ffff, un_logged(a0.ns@, a.ns@, l0, log@, x, o as nat, n as nat),
+        decreases hint.len() - i,
+    {
+        let w = hint[i];
+        i += 1;
+        if w.at >= a.ns.len() || w.t >= a.ns.len() || w.n > 8 { continue; }
+        let d = match crate::tv_ret::x_off(a, w.at, x) { Some(d) => d, None => continue };
+        // the bytes `j` of `w` that lie in the hole
+        let mut j: u64 = 0;
+        while j < w.n as u64
+            invariant a.wf(), ext(a0, *a), a0.has(x), a.has(w.t), w.n <= 8, n <= 0xffff_ffff, o <= 0xffff_ffff, un_logged(a0.ns@, a.ns@, l0, log@, x, o as nat, n as nat),
+            decreases w.n - j,
+        {
+            let at = d.wrapping_add(j);
+            if at < o as u64 || at - o as u64 >= n as u64 { j += 1; continue; }
+            let k = at - o as u64;
+            let (r, z) = (w.n as u64 - j, n as u64 - k);
+            let y: u64 = if r >= 8 && z >= 8 { 8 } else if r >= 4 && z >= 4 && j % 4 == 0 { 4 } else if r >= 2 && z >= 2 && j % 2 == 0 { 2 } else { 1 };
+            let ghost (a3, l3) = (*a, log@);
+            let t = if j == 0 { w.t } else { bin_c(a, Op::Shr, w.t, 8 * j, 8) };
+            let ghost a4 = *a;
+            proof { lemma_ext_trans(a0, a3, a4); lemma_ext(a0, a4); }
+            let p = bin_c(a, Op::Add, x, at, 8);
+            let e = Wr { at: p, n: y as u8, t };
+            log.push(e);
+            proof {
+                lemma_ext(a4, *a);
+                lemma_ext_trans(a3, a4, *a);
+                lemma_ext_trans(a0, a4, *a);
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, p) == wrap(val(a0.ns@, q, x) + o + k) by { assert(val(a4.ns@, q, x) == val(a0.ns@, q, x)); }
+                lemma_un_more(a0, a3, *a, l0, l3, e, x, o as nat, n as nat, k as nat);
+            }
+            j += y;
+        }
+    }
+}
+
 /// One chunk to the log.
-fn log1(a: &mut Arena, log: &mut Vec<Wr>, x: usize, c: Ck, o: usize) -> (r: bool)
+fn log1(a: &mut Arena, log: &mut Vec<Wr>, x: usize, c: Ck, o: usize, hint: &Vec<Wr>) -> (r: bool)
     requires old(a).wf(), old(a).has(x), ck_in(old(a).ns@, c), log_in(old(a).ns@, old(log)@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)), r ==> log_in(final(a).ns@, final(log)@) && forall|q: Rho| #![trigger lmem(old(a).ns@, q, old(log)@)]
@@ -177,7 +269,15 @@ fn log1(a: &mut Arena, log: &mut Vec<Wr>, x: usize, c: Ck, o: usize) -> (r: bool
     hide(has_all);
     let ghost (a0, l0) = (*a, log@);
     let t = match c.k {
-        CK::Un => { proof { lemma_ext(a0, *a); } return true; },
+        CK::Un => {
+            log_un(a, log, x, c.n, o, hint);
+            proof {
+                reveal(un_logged);
+                assert forall|q: Rho| #![trigger lmem(a0.ns@, q, l0)] val(a0.ns@, q, x) + o + c.n <= u64::MAX && has_all(lmem(a0.ns@, q, l0), val(a0.ns@, q, x), o as nat, c.n as nat)
+                    implies put_one(a.ns@, q, c, lmem(a0.ns@, q, l0), lmem(a.ns@, q, log@), val(a0.ns@, q, x), o as nat) by { assert(but_there(lmem(a0.ns@, q, l0), lmem(a.ns@, q, log@), val(a0.ns@, q, x), o as nat, c.n as nat)); }
+            }
+            return true;
+        },
         CK::Int(t) | CK::Word(t) => t,
         CK::Own { .. } | CK::Nil(_) | CK::Any => return false,
     };
@@ -208,7 +308,7 @@ proof fn lemma_holds1_ext(a: Arena, b: Arena, q: Rho, c: Ck, f: spec_fn(int) -> 
     if let Some(t) = term_of(c) { assert(val(b.ns@, q, t) == val(a.ns@, q, t)); }
 }
 
-pub fn log_all(a: &mut Arena, log: &mut Vec<Wr>, x: usize, cs: &Vec<Ck>, from: usize, o: usize) -> (r: bool)
+pub fn log_all(a: &mut Arena, log: &mut Vec<Wr>, x: usize, cs: &Vec<Ck>, from: usize, o: usize, hint: &Vec<Wr>) -> (r: bool)
     requires old(a).wf(), old(a).has(x), cks_in(old(a).ns@, cs@), log_in(old(a).ns@, old(log)@), from <= cs@.len(),
     ensures final(a).wf(), ext(*old(a), *final(a)), r ==> log_in(final(a).ns@, final(log)@) && logged(old(a).ns@, final(a).ns@, cs@.skip(from as int), old(log)@, final(log)@, x, o as nat),
     decreases cs@.len() - from,
@@ -224,10 +324,10 @@ pub fn log_all(a: &mut Arena, log: &mut Vec<Wr>, x: usize, cs: &Vec<Ck>, from: u
     let c = cs[from];
     assert(ck_in(a0.ns@, c));
     if c.n > usize::MAX - o { return false; }
-    if !log1(a, log, x, c, o) { return false; }
+    if !log1(a, log, x, c, o, hint) { return false; }
     let ghost (a1, l1) = (*a, log@);
     proof { lemma_cks_ext(a0, a1, arbitrary(), arbitrary(), cs@, seq![]); lemma_ext(a0, a1); }
-    if !log_all(a, log, x, cs, from + 1, o + c.n) { return false; }
+    if !log_all(a, log, x, cs, from + 1, o + c.n, hint) { return false; }
     proof {
         lemma_ext_trans(a0, a1, *a);
         lemma_ext(a1, *a);
@@ -440,9 +540,9 @@ pub fn write_seen(a: &mut Arena, c: &Cx, st: SSt, x: usize, src: &Vec<Ck>, ty: T
     let (n, al) = x_szal(c, ty)?;
     if n == 0 || !evens(src, 0, 0) || !(al % 8 == 0 || no_word(src)) { return None; }
     let ghost a0 = *a;
-    let SSt { frs, obs, mut log, mark } = st;
-    if !log_all(a, &mut log, x, src, 0, 0) { return None; }
-    let r = SSt { frs, obs, log, mark };
+    let SSt { frs, obs, mut log, mark, hint } = st;
+    if !log_all(a, &mut log, x, src, 0, 0, &hint) { return None; }
+    let r = SSt { frs, obs, log, mark, hint };
     proof {
         assert(src@.skip(0) =~= src@);
         lemma_st_ext(a0, *a, arbitrary(), arbitrary(), st, arbitrary());

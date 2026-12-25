@@ -202,7 +202,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     x86::tv_rom::roms(img, &code, s.at, &mut gs);
     let ret = travel(c, b.locals[0].ty).ok_or("result")?;
     let z = x_szal(c, b.locals[0].ty).ok_or("result")?.0;
-    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never, still: false, keeps: false, res: vec![] };
+    let mut u = Fun { inst, g: Gl { code, sym: s.at, stk, up: 0, gs, stops: vec![] }, hs: vec![], need: stk, rec: 0, area: None, sees: false, never, still: false, keeps: false, res: vec![], raws: vec![] };
     let mut r = 0;
     match ret {
         Some(rs) => { let v: Vec<(Bit, Rl)> = rs.iter().enumerate().flat_map(|(k, bs)| bs.iter().map(move |b| (*b, Rl::Reg { d: k == 1, s: b.s }))).collect(); u.res = parts(z, &v); }
@@ -276,7 +276,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
     }
     let n = obs.len();
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.at, log: vec![], x: vec![], hs: vec![] };
-    let st = SSt { frs: vec![SFr { inst, bb: 0, locs, out: true, dest: None, next: None }], obs, log: vec![], mark: (1, n) };
+    let st = SSt { frs: vec![SFr { inst, bb: 0, locs, out: true, dest: None, next: None }], obs, log: vec![], mark: (1, n), hint: vec![] };
     Ok((u, Stop { f, a, facts, m, st, nv: 0, cans }))
 }
 
@@ -980,7 +980,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     if u2.still { stays(h, &mut t, &mut cans); }
     // the callee may give any block back
     if !u2.keeps { for e in &mut cans { e.h = 0; } }
-    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark }, nv: t.nv, area, dest, next, kept, cans })
+    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark, hint: vec![] }, nv: t.nv, area, dest, next, kept, cans })
 }
 
 // ---- the runtime ----
@@ -1066,7 +1066,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     small(h, &mut t, &mut facts);
     renamed(&mut t.b, &mut facts);
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
-    let s = SSt { frs, obs, log: vec![], mark };
+    let s = SSt { frs, obs, log: vec![], mark, hint: vec![] };
     let mut stk0 = stk;
     if let Some(t) = ret { stk0.push(Slot { off: k, n: 8, t }); }
     if std::env::var("VARS").is_ok_and(|d| d == "all") || std::env::var("VARS").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == pc)) { for (x, y) in &t.to { if let Some(Node::Var(k)) = t.b.ns.get(*y) { eprintln!("  VAR {pc:x} v{k} = {}", if *x < h.a.ns.len() { show(&h.a, *x, 12) } else { "?".into() }); } } }

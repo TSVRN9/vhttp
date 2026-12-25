@@ -240,7 +240,7 @@ pub proof fn lemma_anchored_older(kn: Known, m1: Mem, m2: Mem, at: spec_fn(nat) 
 pub open spec fn at(t: Tab, we: We, w: Side, c: Stop, b: Bk, v: Vw, p: Pt) -> bool {
     &&& c.f < t.funs.len() && b.q.vars.len() == V_CUT + c.nv
     &&& mac_ok(w, t.funs[c.f as int].g, c.a.ns@, c.m, b, p) && mir_ok(c.a.ns@, c.st, b, v, p) && facts_ok(c.a.ns@, b.q, c.facts@)
-    &&& begun(t, we, c.f as nat, b) && rds_ok(c.a.ns@, b.q, c.cans@, b.q)
+    &&& begun(t, we, c.f as nat, b) && rds_ok(c.a.ns@, b.q, c.cans@, b.q) && b.s0.mem == p.s.mem
 }
 
 // ---- terms that read no memory ----

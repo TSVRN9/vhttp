@@ -23,6 +23,7 @@ use crate::state::wrap;
 use crate::tv_sym::V_RSP;
 #[cfg(verus_keep_ghost)]
 use crate::tv_mem::{lemma_lmem_ext, lmem, log_in};
+use crate::tv_mem::Wr;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_mt::lemma_ext_refl;
@@ -368,7 +369,7 @@ fn parts_x(a: &mut Arena, y: &Sp, st: &SSt) -> (r: Option<(Vec<Ck>, Vec<SFr>, Ve
 }
 
 /// **Object `o` gets its place.** Refused also: a pointer to another private object in it, or one far from its start.
-pub fn see_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, st: &SSt, o: usize) -> (r: Option<SSt>)
+pub fn see_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, st: &SSt, o: usize, hint: &Vec<Wr>) -> (r: Option<SSt>)
     requires old(a).wf(), st_in(old(a).ns@, *st), o < st.obs@.len(), f < t.funs.len(), t.funs[f as int] == *u,
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(st2) ==> st_in(final(a).ns@, st2) && st2.obs@.len() < st.obs@.len() && sees(t, f, old(a).ns@, *st, final(a).ns@, st2),
 {
@@ -384,10 +385,10 @@ pub fn see_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena,
     if !evens(&cs, 0, 0) || !(al % 8 == 0 || no_word(&cs)) { return None; }
     let mut log = st.log.clone();
     assert(log@ =~= st.log@);
-    let ok = log_all(a, &mut log, y.x, &cs, 0, 0);
+    let ok = log_all(a, &mut log, y.x, &cs, 0, 0, hint);
     proof { lemma_ext_trans(a0, a2, *a); }
     if !ok { return None; }
-    let r = SSt { frs, obs, log, mark: (st.mark.0, less_x(st.mark.1, o)) };
+    let r = SSt { frs, obs, log, mark: (st.mark.0, less_x(st.mark.1, o)), hint: st.hint.clone() };
     proof {
         assert(cs@.skip(0) =~= cs@);
         lemma_ext_trans(a1, a2, *a);
@@ -488,7 +489,7 @@ proof fn lemma_sees(t: Tab, f: nat, a0: Arena, a5: Arena, a: Arena, y: Sp, cs: S
 }
 
 /// The first object from `o` on that can get its place now, with it there.
-pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, st: &SSt, o: usize) -> (r: Option<SSt>)
+pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, st: &SSt, o: usize, hint: &Vec<Wr>) -> (r: Option<SSt>)
     requires old(a).wf(), st_in(old(a).ns@, *st), f < t.funs.len(), t.funs[f as int] == *u,
     ensures final(a).wf(), ext(*old(a), *final(a)), r is None ==> *final(a) == *old(a), r matches Some(st2) ==> st_in(final(a).ns@, st2) && st2.obs@.len() < st.obs@.len() && sees(t, f, old(a).ns@, *st, final(a).ns@, st2),
     decreases st.obs@.len() - o,
@@ -499,9 +500,9 @@ pub fn see_next(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Are
         // a refusal leaves no terms behind
         let mut b = arena_clone(a);
         assert(b.ns@ == a.ns@);
-        if let Some(r) = see_x(Ghost(t), Ghost(f), u, &mut b, st, o) { *a = b; return Some(r); }
+        if let Some(r) = see_x(Ghost(t), Ghost(f), u, &mut b, st, o, hint) { *a = b; return Some(r); }
     }
-    see_next(Ghost(t), Ghost(f), u, a, st, o + 1)
+    see_next(Ghost(t), Ghost(f), u, a, st, o + 1, hint)
 }
 
 } // verus!
