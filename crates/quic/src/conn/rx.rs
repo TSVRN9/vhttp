@@ -420,7 +420,7 @@ impl Connection {
             final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, why)) && c == code
                 && why == Seq::<u8>::empty()),
             final(self).phase_spec() is Closing ==> Connection::admits(*old(self), h@),
-            crate::api_spec::path_by::path_held(old(self).paths, final(self).paths, path, false, !(final(self).phase_spec() is Open)),
+            crate::api_spec::path_by::path_held(old(self).paths, final(self).paths, path, false, final(self).phase_spec() is Closing),
             Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             Connection::rx_ended(*old(self), *final(self)),

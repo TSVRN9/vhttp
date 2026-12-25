@@ -353,9 +353,6 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     reveal(h3s_step_shutdown);
     if qs_poll_cids_step(old, new, out) || qs_end_step(old, new, now) {
         reveal(quic::conn::conn_rec_kept);
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(new.h3s.conn, old.h3s.conn);
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(old.h3s.conn);
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(new.h3s.conn);
         lemma_fed_kept(old.h3s.conn, new.h3s.conn, None, 0);
     }
 }

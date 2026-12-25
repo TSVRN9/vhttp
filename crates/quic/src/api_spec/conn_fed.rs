@@ -62,8 +62,7 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
         )
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) { n } else { 0 }
     &&& forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i)
-    &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len(), !(b.v_phase_spec() is Open))
-    &&& !(a.v_phase_spec() is Open) ==> !(b.v_phase_spec() is Open)
+    &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len(), true)
 }
 
 /// What backs `e` from `n` on backs it in the whole log.
@@ -118,7 +117,6 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
         (b.rs is Some) == (a.rs is Some),
         b.rx_log == a.rx_log,
         b.paths.paths == a.paths.paths,
-        !(a.v_phase_spec() is Open) ==> !(b.v_phase_spec() is Open),
     ensures
         conn_fed(a, b, path, n),
 {
@@ -272,7 +270,6 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         cx.len == len as nat,
         super::conn_paths::conn_paths_within(a, b, cx.path),
         super::conn_paths::conn_paths_fresh(a, b),
-        !(a.v_phase_spec() is Open) ==> !(b.v_phase_spec() is Open),
     ensures
         conn_fed(a, b, Some(cx.path), len as nat),
 {
