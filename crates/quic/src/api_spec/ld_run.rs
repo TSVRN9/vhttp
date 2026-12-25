@@ -314,11 +314,13 @@ impl LdRun {
     }
 }
 
-/// After `act`: space `k`'s last number given is of a packet not in flight yet (`was`: before it).
+/// After `act`: space `k`'s last number given is of a packet not in flight yet, and no ACK frame of `k` was read since (`was`: before
+/// it). So no ACK frame read before a packet left has its number.
 pub open spec fn numbered_by(act: LdAct, k: PacketKind, was: bool) -> bool {
     match act {
         LdAct::Number { k: k2, .. } => was || sp(k2) == sp(k),
         LdAct::Sent { k: k2, .. } => was && sp(k2) != sp(k),
+        LdAct::Named { k: k2, .. } => was && sp(k2) != sp(k),
         _ => was,
     }
 }
@@ -551,15 +553,15 @@ pub broadcast proof fn lemma_grew_refl(a: LdRun)
     assert(a.steps.subrange(0, a.steps.len() as int) =~= a.steps);
 }
 
-/// The steps of a poll for a datagram to send: numbers, packets sent, the window's use known, and room made for a probe
+/// The steps of a poll for a datagram to send: numbers, packets sent, and room made for a probe
 /// (a packet given up, and the pump's step, by the peer's `mad`, that frees its record).
 pub open spec fn send_act(act: LdAct, mad: u64) -> bool {
-    act is Number || act is Sent || act is Evicted || act is Limited || (act matches LdAct::Pump { mad: m, .. } && m == mad)
+    act is Number || act is Sent || act is Evicted || (act matches LdAct::Pump { mad: m, .. } && m == mad)
 }
 
 /// Those of them that are no pump's.
 pub open spec fn dry_act(act: LdAct) -> bool {
-    act is Number || act is Sent || act is Evicted || act is Limited
+    act is Number || act is Sent || act is Evicted
 }
 
 /// Every other call's: it numbers, sends and gives up no packet.
@@ -573,6 +575,63 @@ pub open spec fn ld_sent(o: LdRun, n: LdRun, mad: u64) -> bool {
     &&& n.grew(o)
     &&& ok_kept(o, n)
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act, mad)
+}
+
+/// The run went on from `o` to `n` by a poll's steps, and, if it sent nothing (`none`), last the mark of the window's use (RFC 9002 §7.8).
+#[verifier::opaque]
+pub open spec fn ld_polled(o: LdRun, n: LdRun, mad: u64, none: bool) -> bool {
+    &&& n.grew(o)
+    &&& ok_kept(o, n)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act, mad) || none && n.steps[i].act is Limited && i
+        == n.steps.len() - 1
+}
+
+/// The mark alone, if anything.
+#[verifier::opaque]
+pub open spec fn ld_marked(o: LdRun, n: LdRun) -> bool {
+    &&& n.grew(o)
+    &&& ok_kept(o, n)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Limited && i == n.steps.len() - 1
+}
+
+pub proof fn lemma_marked_refl(o: LdRun)
+    ensures
+        ld_marked(o, o),
+{
+    reveal(ld_marked);
+    lemma_grew_refl(o);
+}
+
+/// A poll that sent a datagram marks nothing.
+pub proof fn lemma_polled_some(o: LdRun, n: LdRun, mad: u64, none: bool)
+    requires
+        ld_sent(o, n, mad),
+    ensures
+        ld_polled(o, n, mad, none),
+{
+    reveal(ld_sent);
+    reveal(ld_polled);
+}
+
+/// ... and one that did not marks last.
+pub proof fn lemma_polled_none(o: LdRun, m: LdRun, n: LdRun, mad: u64)
+    requires
+        ld_sent(o, m, mad),
+        ld_marked(m, n),
+    ensures
+        ld_polled(o, n, mad, true),
+{
+    reveal(ld_sent);
+    reveal(ld_marked);
+    reveal(ld_polled);
+    reveal(LdRun::grew);
+    lemma_grew_trans(o, m, n);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies send_act((#[trigger] n.steps[i]).act, mad) || n.steps[i].act is Limited && i
+        == n.steps.len() - 1 by {
+        if i < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
 }
 
 /// `ld_sent` with no pump step among them.
@@ -599,8 +658,10 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
         forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o, o.then(act, to), mad),
         dry_act(act) ==> ld_dry(o, o.then(act, to)),
         quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
+        act is Limited ==> ld_marked(o, o.then(act, to)),
 {
     reveal(ld_sent);
+    reveal(ld_marked);
     reveal(ld_dry);
     reveal(ld_quiet);
     reveal(LdRun::grew);
@@ -914,6 +975,7 @@ pub proof fn lemma_sat_ld()
     ensures
         ld_ok(sat_ld0()) && ld_ok(sat_ld1()) && ld_ok(sat_ldi()) && ld_ok(sat_ld2()) && ld_ok(sat_ldb()) && ld_ok(sat_ld3()),
         sat_ld1().grew(sat_ld0()) && sat_ld2().grew(sat_ld1()) && sat_ldb().grew(sat_ld2()) && sat_ld3().grew(sat_ldb()),
+        ld_polled(sat_ld0(), sat_ld1(), 25_000, false),
         ld_dry(sat_ld0(), sat_ld1()) && ld_sent(sat_ld0(), sat_ld1(), 25_000) && ld_quiet(sat_ld1(), sat_ld2())
             && ld_quiet(sat_ld2(), sat_ldb()) && ld_quiet(sat_ldb(), sat_ld3()),
         sat_ldb().now_state() == sat_ld2().now_state(),
@@ -940,6 +1002,7 @@ pub proof fn lemma_sat_ld()
         sat_d3().probes_owed == rec_init(0).probes_owed,
         sat_d3().loss_time == rec_init(0).loss_time,
         rec_limited(sat_d3(), 0),
+        sat_d2().rtt.contains_key(0) && sat_d3().rtt.contains_key(0),
 {
     reveal(sat_d1);
     reveal(sat_d2);
@@ -970,6 +1033,7 @@ pub proof fn lemma_sat_ld()
     lemma_kind_then(m, LdAct::Sent { k, r: sat_rec(), probe: false }, s1);
     lemma_dry_chain(sat_ld0(), m, sat_ld1());
     lemma_dry_sent(sat_ld0(), sat_ld1());
+    lemma_polled_some(sat_ld0(), sat_ld1(), 25_000, false);
     let h = PacketKind::Handshake;
     assert(sat_v1().space_gen =~= seq![0u32, 0, 0]);
     assert(sat_d2().space_gen =~= seq![1u32, 1, 0]);

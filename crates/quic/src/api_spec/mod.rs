@@ -56,10 +56,47 @@ pub mod ld_told;
 pub mod ld_sent;
 #[cfg(verus_keep_ghost)]
 pub mod ld_heard;
+/// What one ACK frame makes of loss recovery's state.
+#[cfg(verus_keep_ghost)]
+pub mod ld_after;
+/// What loss recovery's timers read, said of the packets in flight.
+#[cfg(verus_keep_ghost)]
+pub mod ld_last;
+#[cfg(verus_keep_ghost)]
+pub mod ld_verdict;
+#[cfg(verus_keep_ghost)]
+pub mod ld_above;
+#[cfg(verus_keep_ghost)]
+pub mod ld_late;
+#[cfg(verus_keep_ghost)]
+pub mod ld_marks;
+#[cfg(verus_keep_ghost)]
+pub mod ld_aloft;
+#[cfg(verus_keep_ghost)]
+pub mod ld_cwnd;
+/// Spaces given up and the PTO backoff over many steps.
+#[cfg(verus_keep_ghost)]
+pub mod ld_gone;
 #[cfg(verus_keep_ghost)]
 pub mod ld_from;
 #[cfg(verus_keep_ghost)]
 pub mod ld_named;
+#[cfg(verus_keep_ghost)]
+pub mod ld_path;
+#[cfg(verus_keep_ghost)]
+pub mod ld_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod ld_fence;
+#[cfg(verus_keep_ghost)]
+pub mod ld_fired;
+#[cfg(verus_keep_ghost)]
+pub mod ld_floor;
+#[cfg(verus_keep_ghost)]
+pub mod ld_persist;
+#[cfg(verus_keep_ghost)]
+pub mod ld_order;
+#[cfg(verus_keep_ghost)]
+pub mod ld_sane;
 #[cfg(verus_keep_ghost)]
 pub mod ld_frames;
 #[cfg(verus_keep_ghost)]

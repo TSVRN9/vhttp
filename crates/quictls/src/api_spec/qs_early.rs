@@ -1,0 +1,111 @@
+//! A packet is taken while its space is in use, whatever came before it in its own datagram (`lemma_got_live`; RFC 9001 §4.9.1, §4.9.2):
+//! `may_take` says it of the log when the datagram was taken up.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::qs_acts::*;
+use super::qs_link::*;
+use super::qs_taken::*;
+use super::qs_tls::*;
+use super::qs_view::*;
+use crate::glue::*;
+use quic::aead::SpecKeyPair;
+use quic::payload::PacketKind;
+use tls::server::*;
+
+verus! {
+
+/// Packets do not move TLS.
+proof fn lemma_fold_idle(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, n: int)
+    requires
+        0 <= n <= a.len(),
+        forall|i: int| n <= i < a.len() ==> (#[trigger] a[i]) is Got,
+    ensures
+        tls_fold(cfg, tp, a) == tls_fold(cfg, tp, a.take(n)),
+    decreases a.len(),
+{
+    hide(spec_on_crypto);
+    if n == a.len() {
+        assert(a.take(n) =~= a);
+    } else {
+        let b = a.drop_last();
+        assert forall|i: int| n <= i < b.len() implies (#[trigger] b[i]) is Got by {
+            assert(a[i] == b[i]);
+        }
+        lemma_fold_idle(cfg, tp, b, n);
+        assert(b.take(n) =~= a.take(n));
+        assert(a[a.len() - 1] is Got);
+    }
+}
+
+/// Entry `i`, a packet, is among those taken, and those of the entries before it come before.
+proof fn lemma_got_place(a: Seq<TlsCall>, i: int) -> (n: int)
+    requires
+        0 <= i < a.len(),
+        a[i] is Got,
+    ensures
+        n == got_pkts(a.take(i)).len(),
+        0 <= n < got_pkts(a).len(),
+        got_pkts(a)[n] == a[i]->Got_p,
+        got_pkts(a).take(n) == got_pkts(a.take(i)),
+    decreases a.len(),
+{
+    let b = a.drop_last();
+    lemma_got_push(b, a.last());
+    assert(b.push(a.last()) =~= a);
+    if i == a.len() - 1 {
+        assert(a.take(i) =~= b);
+        assert(got_pkts(a).take(got_pkts(b).len() as int) =~= got_pkts(b));
+        got_pkts(b).len() as int
+    } else {
+        let n = lemma_got_place(b, i);
+        assert(b.take(i) =~= a.take(i));
+        assert(got_pkts(a).take(n) =~= got_pkts(b).take(n));
+        n
+    }
+}
+
+/// The packet of entry `m` is of a space not discarded by the entries before it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_got_live(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, m: int)
+    requires
+        acts_ok(cfg, tp, log),
+        initials_early(got_pkts(log)),
+        0 <= m < log.len(),
+        log[m] is Got,
+    ensures
+        !gone(cfg, tp, log.take(m), log[m]->Got_p.kind),
+{
+    hide(spec_on_crypto);
+    let a = log.take(m);
+    let (d, off, gen, seen, p) = (log[m]->Got_d, log[m]->Got_off, log[m]->Got_gen, log[m]->Got_seen, log[m]->Got_p);
+    assert(may_follow(cfg, tp, a, log[m])) by {
+        reveal(acts_ok);
+    }
+    reveal(got_ok);
+    let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, seen, p, key) && (removed(a, d, off, seen, p.kind, key) matches Ok(
+        (Some(q), _),
+    ) && q == p);
+    reveal(may_take);
+    match p.kind {
+        PacketKind::Initial => {
+            if exists|pn: u64| was_got(a, PacketKind::Handshake, pn) {
+                let pn = choose|pn: u64| was_got(a, PacketKind::Handshake, pn);
+                reveal(was_got);
+                let i = choose|i: int| 0 <= i < a.len() && got_is(#[trigger] a[i], PacketKind::Handshake, pn);
+                let (u, n) = (lemma_got_place(a, i), lemma_got_place(log, m));
+                assert(got_pkts(log).take(n)[u] == got_pkts(log)[u]);
+                reveal(initials_early);
+            }
+        },
+        PacketKind::Handshake => {
+            assert forall|i: int| seen <= i < a.len() implies (#[trigger] a[i]) is Got by {
+                assert(got_from(a[i], d));
+            }
+            lemma_fold_idle(cfg, tp, a, seen as int);
+        },
+        PacketKind::OneRtt => {},
+    }
+}
+
+} // verus!

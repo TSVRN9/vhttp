@@ -1135,6 +1135,7 @@ proof fn lemma_woven_stretch(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<
         }),
 {
     reveal(ran);
+    reveal(crate::compose::ran_part);
     let at = at0.push(run.len() - 1);
     assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {
         assert(run.take(run0.len() as int)[i] == run[i]);
@@ -1210,6 +1211,7 @@ pub proof fn lemma_woven_push(
     reveal(woven);
     reveal(sched_real);
     reveal(ran);
+    reveal(crate::compose::ran_part);
     let at0 = choose|at: Seq<int>| #[trigger] woven_at(r, run0, units0, at);
     let at = at0.push(run.len() - 1);
     assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {

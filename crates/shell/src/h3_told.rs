@@ -38,13 +38,13 @@ pub open spec fn says(a: Seq<Life>, b: Seq<Life>) -> bool {
     a.len() == b.len() && forall|j: int| 0 <= j < b.len() ==> said_on(a[j], #[trigger] b[j])
 }
 
-pub proof fn lemma_reads_kind(q: SpecQuicServer, a: Seq<Act>, x: int)
+pub proof fn lemma_reads_kind(r: ReadTo, a: Seq<Act>, x: int)
     ensures
-        forall|i: int| 0 <= i < reads_to(q, a, x).len() ==> #[trigger] reads_to(q, a, x)[i] is Read,
+        forall|i: int| 0 <= i < reads_to(r, a, x).len() ==> #[trigger] reads_to(r, a, x)[i] is Read,
     decreases x,
 {
     if x > 0 {
-        lemma_reads_kind(q, a, x - 1);
+        lemma_reads_kind(r, a, x - 1);
     }
 }
 
@@ -58,22 +58,23 @@ pub proof fn lemma_replies_kind(q: SpecQuicServer, a: Seq<Act>, x: int)
     }
 }
 
-pub proof fn lemma_said_kind(q: SpecQuicServer, a: Seq<Act>)
+pub proof fn lemma_said_kind(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<Act>)
     ensures
-        forall|i: int| 0 <= i < said_acts(q, a).len() ==> is_said(#[trigger] said_acts(q, a)[i]),
+        forall|i: int| 0 <= i < said_acts(p, q, a).len() ==> is_said(#[trigger] said_acts(p, q, a)[i]),
 {
-    lemma_reads_kind(q, a, all_ids());
+    lemma_reads_kind(read_now(q), a, all_ids());
+    lemma_reads_kind(read_last(p, q), a, all_ids());
     lemma_replies_kind(q, a, all_ids());
 }
 
-pub proof fn lemma_says(new: SpecServer, w: World)
+pub proof fn lemma_says(old: SpecServer, new: SpecServer, w: World)
     ensures
-        says(w.ls, said_next(new, w).ls),
+        says(w.ls, said_next(old, new, w).ls),
 {
-    let b = said_next(new, w).ls;
+    let b = said_next(old, new, w).ls;
     assert forall|j: int| 0 <= j < b.len() implies said_on(w.ls[j], #[trigger] b[j]) by {
         if led(w, j) {
-            lemma_said_kind(new.slots[leader(w, j)].q, w.ls[j].acts);
+            lemma_said_kind(conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts);
         }
     }
 }
@@ -89,7 +90,7 @@ pub proof fn lemma_moved(old: SpecServer, u: Unit, new: SpecServer, w: World)
         }),
 {
     reveal(acts_next);
-    lemma_says(new, moved_next(old, u, new, w));
+    lemma_says(old, new, moved_next(old, u, new, w));
 }
 
 /// Reads and answers sent nothing.

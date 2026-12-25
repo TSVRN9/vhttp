@@ -213,9 +213,14 @@ impl Connection {
 
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
+        &&& Connection::freed_part(o, c)
+        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
+    }
+
+    /// ... but for its history.
+    pub open(super) spec fn freed_part(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
         &&& o.tx_open() ==> c.tx_open()
-        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
         &&& Connection::ids_left(o, c)
         &&& rets_acked(o.rs_view(), o.peer_cids, c.peer_cids)
         &&& c.peer_cids.entries() == o.peer_cids.entries()
@@ -411,7 +416,7 @@ impl Connection {
         requires
             o.wf(),
             c.wf(),
-            Connection::freed_frame(o, c),
+            Connection::freed_part(o, c),
             rs_freed(o.rs, c.rs),
         ensures
             forall|t: u64| #[trigger] o.timers_later(t) ==> c.timers_later(t),

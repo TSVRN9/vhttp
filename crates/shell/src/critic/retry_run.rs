@@ -171,6 +171,19 @@ pub proof fn lemma_retry_is_made(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: S
     reveal(retry_for);
 }
 
+/// An Initial is owed no Version Negotiation and no Stateless Reset.
+#[verifier::spinoff_prover]
+proof fn lemma_initial_unanswered(h: Seq<Ev>, cfg: SpecConfig)
+    requires
+        initial_of(ev_data(h[3])) is Some && ev_data(h[3]).len() > 0,
+    ensures
+        answered_ok(h, cfg, Seq::empty(), 3),
+{
+    lemma_initial_is(ev_data(h[3]));
+    crate::critic::hello::lemma_no_name(h, cfg, Seq::empty(), 3);
+    crate::critic::answers::lemma_no_answer(h, cfg, Seq::empty(), 3);
+}
+
 /// The Initial is answered.
 #[verifier::spinoff_prover]
 proof fn lemma_initial_received(h: Seq<Ev>, cfg: SpecConfig)
@@ -180,9 +193,10 @@ proof fn lemma_initial_received(h: Seq<Ev>, cfg: SpecConfig)
         h[4] is Sent,
         retry_made(h, cfg, 4),
     ensures
-        received_ok(h, cfg, Seq::empty(), 3),
+        received_ok(h, cfg, Seq::empty(), 3) && answered_ok(h, cfg, Seq::empty(), 3),
 {
     lemma_initial_is(ev_data(h[3]));
+    lemma_initial_unanswered(h, cfg);
     assert(retry_ok(h, cfg, Seq::empty(), 4));
 }
 
@@ -220,13 +234,14 @@ proof fn lemma_no_life(h: Seq<Ev>, cfg: SpecConfig)
         one_turn(h),
         h[0] == (Ev::Start { cfg }),
         one_clock(h),
-        received_ok(h, cfg, Seq::empty(), 3),
+        received_ok(h, cfg, Seq::empty(), 3) && answered_ok(h, cfg, Seq::empty(), 3),
         retry_made(h, cfg, 4),
     ensures
         accounts(h, cfg, Seq::empty()),
 {
     let ls = Seq::<Life>::empty();
     lemma_only_retry(h);
+    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
     assert(sent_for(h, cfg, ls, 4) && retry_first(h, cfg, ls, 4));
     assert forall|at: int| 0 <= at < h.len() implies (#[trigger] h[at] is Recv ==> at == 3) && (h[at] is Sent ==> at == 4) by {
         assert(at == 0 || at == 1 || at == 2 || at == 3 || at == 4);

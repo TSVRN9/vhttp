@@ -140,7 +140,7 @@ pub open spec fn addrs_grew(a: Map<PathId, Addr>, b: Map<PathId, Addr>) -> bool 
 }
 
 /// The packets in flight of acts done do not change as the history and the acts go on.
-proof fn lemma_flights_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_flights_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         h.is_prefix_of(h2),
         acts_in(h, a),

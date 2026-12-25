@@ -385,7 +385,9 @@ pub proof fn lemma_accepted_ok(
         quic::h3_server_api::h3s_held_ok(q.h3s),
         crate::api_spec::qs_tls::ran_ok(q.log, q.tls),
         crate::api_spec::tls_broke::unbroken(q),
+        crate::api_spec::qs_credit::few_told(q),
         crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(q.log),
+        crate::api_spec::qs_gone::gone_told(q),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
@@ -697,7 +699,9 @@ proof fn lemma_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tran
         qs_ensures_accept(d, path, now, r, tp, Seq::empty(), ev, Some(q)),
         crate::api_spec::qs_tls::ran_ok(q.log, q.tls),
         crate::api_spec::tls_broke::unbroken(q),
+        crate::api_spec::qs_credit::few_told(q),
         crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(q.log),
+        crate::api_spec::qs_gone::gone_told(q),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {

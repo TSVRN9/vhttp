@@ -568,6 +568,7 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_rx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
+    &&& conn_paths_fresh(old, new)
     &&& conn_chals_drawn(old, new, rand)
     &&& conn_spin_by(old, new, rand_spin(rand))
     &&& conn_moved_asked(old, new)
@@ -1067,7 +1068,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frames_held(new.v_streams_view(), new.v_polled())
     &&& conn_credits_sent(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
-    &&& conn_ld_sent(old, new)
+    &&& conn_ld_sent(old, new, r is None)
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_tx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).

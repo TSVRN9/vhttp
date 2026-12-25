@@ -915,6 +915,26 @@ pub open spec fn rfc_open_datagram(
 // Receive side: proofs
 // =============================================================================
 
+/// A datagram whose first packet opens as an Initial begins with that one's header, and it is the first packet opened.
+pub proof fn lemma_unprotect_first(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>)
+    requires
+        rfc_unprotect(d, keys, largest) matches Ok((Some(p), _)) && p.kind is Initial,
+    ensures
+        ({
+            let p = rfc_unprotect(d, keys, largest)->Ok_0.0->0;
+            &&& rfc_long_header(d) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) && dcid == p.dcid
+            &&& rfc_header(d, LOCAL_CID_LEN as nat) == rfc_long_header(d)
+            &&& d.len() <= MAX_UDP_PAYLOAD
+            &&& p.dcid.len() <= MAX_CID_LEN && p.scid.len() <= MAX_CID_LEN
+            &&& rfc_open_datagram(d, keys, largest).packets.len() > 0
+            &&& rfc_open_datagram(d, keys, largest).packets[0] == p
+        }),
+{
+    hide(rfc_open);
+    lemma_header_bounds(d);
+    assert(d.skip(0) =~= d);
+}
+
 /// The bounds `rfc_header` guarantees: CIDs of at most 20 bytes, a long packet that ends
 /// within `b` after its Packet Number field starts, a short one of at least 21 bytes.
 pub proof fn lemma_header_bounds(b: Seq<u8>)

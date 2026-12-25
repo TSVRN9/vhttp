@@ -223,7 +223,7 @@ proof fn lemma_kind_stays(b: Seq<u8>, d: Seq<u8>)
 }
 
 /// `rfc_uni_stream` reads `seen` only at the stream's own type.
-proof fn lemma_uni_seen_own(b: Seq<u8>, fin: bool, s: SeenUni, s2: SeenUni)
+pub proof fn lemma_uni_seen_own(b: Seq<u8>, fin: bool, s: SeenUni, s2: SeenUni)
     requires
         seen_has(s, kind_of_bytes(b)) == seen_has(s2, kind_of_bytes(b)),
     ensures
@@ -233,7 +233,7 @@ proof fn lemma_uni_seen_own(b: Seq<u8>, fin: bool, s: SeenUni, s2: SeenUni)
 }
 
 /// A critical stream with no error is no duplicate and has not ended.
-proof fn lemma_uni_no_err(b: Seq<u8>, fin: bool, s: SeenUni)
+pub proof fn lemma_uni_no_err(b: Seq<u8>, fin: bool, s: SeenUni)
     requires
         rfc_uni_stream(b, fin, s).1 is None,
         critical(kind_of_bytes(b)),

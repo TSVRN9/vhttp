@@ -44,6 +44,11 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
     &&& forall|q: PathId| #[trigger] old.paths.paths.has(q) ==> new.paths.paths.has(q)
 }
 
+/// A path a step adds is under an id the connection never had one with: its history begins there.
+pub open spec fn conn_paths_fresh(old: SpecConn, new: SpecConn) -> bool {
+    forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || !old.paths.paths.ever(q)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
 //# In response to an apparent migration, endpoints MUST validate the
 //# previously active path using a PATH_CHALLENGE frame.
@@ -112,12 +117,12 @@ pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bo
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
 //# This can happen due to insufficient application data
 //# or flow control limits.
-/// A poll that sends nothing leaves the active path marked application limited iff its window is underutilized.
+/// A poll that sends nothing leaves the active path marked application limited iff its window is underutilized; and so its history says.
 pub open spec fn conn_limited(new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r is None && new.lc.lc.phase_spec() is Open ==> new.rs is Some && rec_limited(
         new.rs->0,
         path_slot(new.paths.paths.active_spec()),
-    )
+    ) && new.ld.now_state().v == new.rs->0
 }
 
 /// `sent` are the parameters `tp`, but for the three connection IDs and the reset token, which are each connection's own.

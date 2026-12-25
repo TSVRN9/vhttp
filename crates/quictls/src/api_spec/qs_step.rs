@@ -9,13 +9,15 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use super::qs_acts::*;
 #[cfg(verus_keep_ghost)]
-use super::qs_credit::log_credit;
+use super::qs_credit::{few_told, log_credit};
 use super::qs_ensures::*;
 use super::qs_heard::*;
 use super::qs_kp::*;
 use super::qs_late::*;
 #[allow(unused_imports)]
 use super::qs_taken::*;
+#[cfg(verus_keep_ghost)]
+use super::qs_gone::{gone_told, timer_told};
 #[cfg(verus_keep_ghost)]
 use super::qs_tls::ran_ok;
 use super::qs_view::*;
@@ -128,9 +130,13 @@ pub open spec fn receive_step(
     &&& ran_ok(new.log, new.tls)
     // While it is open, nothing received must have ended it.
     &&& super::tls_broke::unbroken(new)
+    // The streams the client allows us are those its log says.
+    &&& few_told(new)
     &&& log_by(old.log, new.log, Some(d), r.tls)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
+    // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
+    &&& gone_told(new)
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -163,6 +169,8 @@ pub open spec fn transmit_step(
     &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
+    // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
+    &&& timer_told(old)
 }
 
 /// What a transmit says of its seal (stated here for the rlimit of those who need only this).
@@ -335,8 +343,12 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> ran_ok(q.log, q.tls)
     // While it is open, nothing received must have ended it.
     &&& res matches Some(q) ==> super::tls_broke::unbroken(q)
+    // The streams the client allows us are those its log says.
+    &&& res matches Some(q) ==> few_told(q)
     // The packets the connection processed are those of its log.
     &&& res matches Some(q) ==> crate::api_spec::qs_link::rx_pkts(q.v_conn_spec()) == got_pkts(q.log)
+    // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
+    &&& res matches Some(q) ==> gone_told(q)
     // The log is one the RFC allows, from the client's first Initial on (`born_by`).
     &&& res matches Some(q) ==> acts_ok(q.tls.cfg, q.tls.tp, q.log) && born_by(q.log, d, r.tls)
     // Refused only for a reason of `allowed_accept_err`.
@@ -393,6 +405,10 @@ pub open spec fn timeout_step(
     &&& qs_kp_timeout(old, new, now)
     &&& h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev)
     &&& h3s_held_ok(new.h3s)
+    // The streams the client allows us are those its log says.
+    &&& few_told(new)
+    // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
+    &&& timer_told(old)
 }
 
 /// `pump_backlog`'s CRYPTO feed: nothing, or one level's `feed` of at most `B_PUMP` bytes (`qs_ensures_feed`, whose
@@ -494,9 +510,15 @@ pub open spec fn pump_step(
     &&& ran_ok(new.log, new.tls)
     // While it is open, nothing received must have ended it.
     &&& super::tls_broke::unbroken(new)
+    // The streams the client allows us are those its log says.
+    &&& few_told(new)
     &&& log_by(old.log, new.log, stashed(old), r.tls)
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
+    // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
+    &&& gone_told(new)
+    // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
+    &&& timer_told(old)
     // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).
     &&& late(old.tls.cfg, old.tls.tp, old.log, new.log)
     // No datagram is kept but the one kept before.

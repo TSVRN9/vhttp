@@ -203,6 +203,8 @@ impl Connection {
     pub(super) open(super) spec fn paths_within(o: Connection, c: Connection, p: PathId) -> bool {
         &&& forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q) || q == p
         &&& forall|q: PathId| #[trigger] o.paths.has(q) ==> c.paths.has(q)
+        // under an id the connection never had
+        &&& forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q) || !o.paths.ever(q)
     }
 
     /// `paths_within` past a step that kept the path ids.
@@ -217,6 +219,9 @@ impl Connection {
             assert(b.paths.has(q));
         }
         assert forall|q: PathId| #[trigger] a.paths.has(q) implies c.paths.has(q) by {
+            assert(b.paths.has(q));
+        }
+        assert forall|q: PathId| #[trigger] c.paths.has(q) implies a.paths.has(q) || !a.paths.ever(q) by {
             assert(b.paths.has(q));
         }
     }

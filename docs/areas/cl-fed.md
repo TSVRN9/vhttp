@@ -36,7 +36,7 @@ Clauses C1, C3, C4, A1, A3, E2 of `master::accounts`, and `h3_seen` of the acts.
   exactly if `none_owed` counts the stream (`lemma_seen_run` has the state), the cases the duty excepts (`stream_stopped`, `turned_away`, `over_their_limit`) as h3's own, and `clogged` of the acts against the glue's
   bound on what waits to be sent.
 
-- **The closing step.** `h3s_read` is said of open connections: the step that closes takes the streams, so what HTTP/3 read in that very
+- **The closing step.** Done, but for `Reply`: `closing_read.rs` and `exact::said_acts` give the step its `Read` acts (docs/areas/cl-closes.md). What was missing: `h3s_read` is said of open connections: the step that closes takes the streams, so what HTTP/3 read in that very
   step has no `Read` act, and a response written in it no `Reply` act, though it is in `l.out`. D1 and D2 judge a close by what was read
   up to it, so they need those reads; so does `answered` for such a response. Wanted from quic: that at a close `h3s.heard` of
   each stream is still the first bytes its frames carry, and an end only a FIN's. The acts can then be said by `heard`.

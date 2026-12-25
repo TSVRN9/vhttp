@@ -58,6 +58,8 @@ pub mod recs;
 pub mod acked;
 pub mod worn;
 pub mod rans;
+#[cfg(verus_keep_ghost)]
+pub mod went;
 pub mod pipe;
 pub mod pump;
 pub mod receive;
@@ -159,13 +161,30 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.s.mem_len() + self.tls.mem_len() + QSG_OWN_BYTES as nat + stash_bytes(self.stash)
     }
 
-    /// While it is open, nothing received must have ended it.
+    /// The streams the client allows it are those its log says.
+    #[verifier::spinoff_prover]
+    pub proof fn lemma_few(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::qs_credit::few_told(self.view()),
+    {
+        let v = self.view();
+        self.lemma_wf();
+        assert(crate::api_spec::qs_link::link_ok(v));
+        assert(crate::api_spec::qs_tls::told(v));
+        crate::api_spec::qs_credit::lemma_few_told(v);
+    }
+
+    /// While it is open, nothing received must have ended it; and `lemma_few`.
     pub proof fn lemma_unbroken(&self)
         requires
             self.wf(),
         ensures
             crate::api_spec::tls_broke::unbroken(self.view()),
+            crate::api_spec::qs_credit::few_told(self.view()),
     {
+        self.lemma_few();
         self.lemma_wf();
         self.tls.lemma_wf();
         reveal(inv::qsg_known_ok);

@@ -19,11 +19,17 @@ use super::p9c::closed_with;
 use crate::h3_server_api::h3s_start_ok;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::recv_stream::event_views;
+use crate::recv_stream::{data_of, event_views, recv_inv};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::streams::{rx_of, stop_count};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use super::conn_rx::{conn_rst, conn_rx};
 #[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
 use h3::api_spec::h3_codes::lemma_added_empty;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::api::h3_inv;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::h3s_ans::heard_after;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::api_spec::h3_must::{h3_closed_with, h3_must_close, req_breaks, req_input, uni_breaks, uni_input};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -35,6 +41,12 @@ use h3::codes::H3_CLOSED_CRITICAL_STREAM;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::{critical, outs_view};
 use h3::conn::{Output, SpecOutput};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::request::{rfc_request_stream, ReqError};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::uni::{kind_of_bytes, rfc_uni_stream};
+#[allow(unused_imports)]
+use h3::uni::{SeenUni, UniKind};
 
 verus! {
 
@@ -113,6 +125,87 @@ pub open spec fn h3s_pump_from(old: SpecH3Server, h: SpecH3) -> bool {
     }
 }
 
+/// A stream of the client's other than `id` carries stream type `k`, where `hd` was heard of each.
+pub open spec fn heard_opened(hd: spec_fn(u64) -> Seq<u8>, id: u64, k: UniKind) -> bool {
+    exists|y: u64| y != id && y % 4 == 2 && kind_of_bytes(#[trigger] hd(y)) == k
+}
+
+/// The critical streams the client opened besides `id` (`h3_refused::rfc_seen`).
+pub open spec fn heard_seen(hd: spec_fn(u64) -> Seq<u8>, id: u64) -> SeenUni {
+    SeenUni {
+        control: heard_opened(hd, id, UniKind::Control),
+        encoder: heard_opened(hd, id, UniKind::QpackEncoder),
+        decoder: heard_opened(hd, id, UniKind::QpackDecoder),
+    }
+}
+
+/// Event `e`, with which `hd` was heard, is a reason to close with `c`: the bytes of its stream are in error (`h3_refused::rfc_h3_close`),
+/// it resets a critical stream, or it asks us to stop sending on our control stream.
+pub open spec fn h3_close_why(hd: spec_fn(u64) -> Seq<u8>, e: SpecStreamEvent, c: u64) -> bool {
+    match e {
+        SpecStreamEvent::Data { id, fin, .. } => {
+            ||| id % 4 == 0 && rfc_request_stream(hd(id), fin).1 == Some(ReqError::Connection(c))
+            ||| id % 4 == 2 && rfc_uni_stream(hd(id), fin, heard_seen(hd, id)).1 == Some(c)
+        },
+        SpecStreamEvent::Reset { id, .. } => id % 4 == 2 && critical(kind_of_bytes(hd(id))) && c == H3_CLOSED_CRITICAL_STREAM,
+        SpecStreamEvent::StopSending { id, .. } => id == 3 && c == H3_CLOSED_CRITICAL_STREAM,
+    }
+}
+
+/// What was heard after the events `evs`, from `hd`.
+pub open spec fn heard_through(hd: spec_fn(u64) -> Seq<u8>, evs: Seq<SpecStreamEvent>) -> spec_fn(u64) -> Seq<u8>
+    decreases evs.len(),
+{
+    if evs.len() == 0 {
+        hd
+    } else {
+        heard_after(heard_through(hd, evs.drop_last()), evs.last())
+    }
+}
+
+/// Event `k` of `evs` is the last h3 was given, and the reason it closed with `c`.
+pub open spec fn cut_why(hd: spec_fn(u64) -> Seq<u8>, evs: Seq<SpecStreamEvent>, k: int, c: u64) -> bool {
+    0 <= k < evs.len() && h3_close_why(heard_through(hd, evs.take(k + 1)), evs[k], c)
+}
+
+/// h3, open at `h0` with `hd` heard, was given `evs` while the connection went from `c0` to `c1`: if it closed, the connection closed
+/// with the code of a cut of them (`cut_why`), and if not, the connection's lifecycle is as it was.
+#[verifier::opaque]
+pub open spec fn h3s_cut(
+    h0: SpecH3,
+    hd: spec_fn(u64) -> Seq<u8>,
+    evs: Seq<SpecStreamEvent>,
+    h1: SpecH3,
+    c0: SpecConn,
+    c1: SpecConn,
+) -> bool {
+    !h0.v_closed() ==> if h1.v_closed() {
+        exists|k: int, c: u64| #[trigger] cut_why(hd, evs, k, c) && closed_with(c0, c1, true, c)
+    } else {
+        c1.lc == c0.lc
+    }
+}
+
+/// Stream `x` of `v`: what was heard and the events the connection still holds are its receive events, in order, whose bytes are the
+/// first it received (`recv_inv`).
+pub open spec fn held_on(v: SpecH3Server, x: u64) -> bool {
+    let r = conn_rx(v.conn, x);
+    let u = rx_of(event_views(v.conn.v_events_spec()), x);
+    &&& recv_inv(x, r)
+    &&& u.len() <= r.events.len() && r.events.skip(r.events.len() - u.len()) == u
+    &&& v.v_heard(x) == data_of(r.events.take(r.events.len() - u.len()))
+}
+
+/// `held_on` of every stream of an open connection; and a STOP_SENDING held for our control stream is the client's, which reset it
+/// (RFC 9000 §3.5).
+#[verifier::opaque]
+pub open spec fn h3s_held_on(v: SpecH3Server) -> bool {
+    v.conn.v_phase_spec() is Open ==> {
+        &&& forall|x: u64| #[trigger] held_on(v, x)
+        &&& stop_count(event_views(v.conn.v_events_spec()), 3) > 0 ==> (conn_rst(v.conn, 3) matches Some(r) && !r.1)
+    }
+}
+
 /// The pump's closes, both ways. h3 started: every held event is fed, and the connection closes exactly for an error
 /// h3 reports, with its code. h3 not started: only the start gate closes (`h3s_start_ok`).
 #[verifier::opaque]
@@ -126,6 +219,17 @@ pub open spec fn h3s_pump_closes(old: SpecH3Server, new: SpecH3Server) -> bool {
             old.v_conn_spec(),
             new.v_conn_spec(),
         )
+    // What h3 is given is what the connection received, in order.
+    &&& new.v_started_spec() ==> h3s_held_on(old)
+    // An error h3 closed with is one of the bytes it was given by then.
+    &&& new.v_started_spec() ==> h3s_cut(
+        old.v_h3_spec(),
+        old.heard,
+        event_views(old.v_conn_spec().v_events_spec()),
+        new.v_h3_spec(),
+        old.v_conn_spec(),
+        new.v_conn_spec(),
+    )
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
@@ -327,6 +431,18 @@ proof fn lemma_call_closed(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o: Seq<Ou
     }
 }
 
+/// A closed h3 stays closed, and moves the connection no more.
+pub proof fn lemma_fed_closed(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, c0: SpecConn, c1: SpecConn)
+    requires
+        h3s_fed_one(h0, h1, e, c0, c1),
+    ensures
+        h0.v_closed() ==> h1.v_closed() && c1.lc == c0.lc,
+{
+    reveal(h3s_fed_one);
+    let o = choose|o: Seq<Output>| #[trigger] h3_call(h0, h1, e, o) && h3s_outs_conn(c0, c1, outs_view(o));
+    lemma_call_closed(h0, h1, e, o);
+}
+
 /// h3 is closed after a run in which it reported an error.
 proof fn lemma_reported_closed(hs: Seq<SpecH3>, evs: Seq<SpecStreamEvent>, os: Seq<Seq<Output>>, i: int, j: int)
     requires
@@ -465,9 +581,11 @@ pub proof fn lemma_pump_closes(
 )
     requires
         h3s_start_ok(old, new),
+        h3s_held_on(old),
         evs == event_views(old.conn.v_events_spec()),
         new.started ==> h3s_pump_from(old, h) && h3s_run(h, evs, new.h3, c1, c2) && c1.lc == old.conn.lc && c2.lc
             == new.conn.lc,
+        new.started ==> h3s_cut(h, old.heard, evs, new.h3, c1, c2),
     ensures
         h3s_pump_closes(old, new),
 {
@@ -476,6 +594,11 @@ pub proof fn lemma_pump_closes(
         lemma_lc_same(old.conn, c1);
         lemma_lc_same(c2, new.conn);
         lemma_run_frame(h, evs, new.h3, c1, c2, old.conn, new.conn);
+        reveal(h3s_cut);
+        if !old.v_started_spec() {
+            let o = choose|o: Seq<Output>| #[trigger] h3_step_start(old.v_h3_spec(), h, Seq::empty(), o);
+            lemma_added_empty(o);
+        }
     }
 }
 
