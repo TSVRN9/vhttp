@@ -7,6 +7,8 @@
 //! - `shutdown` reaches h3 at most twice (H34-R4) and appends its GOAWAY to our control stream's queued bytes when they
 //!   are still there (ruling H34F5-R4: RFC 9114 §6.2.1 and §5.2, the GOAWAY never overtakes the SETTINGS preamble).
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
 use crate::api::conn::ConnApi;
@@ -468,6 +470,7 @@ pub fn resp_over(resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
         old(b).n() >= SCAN_MAX + 1,
     ensures
+        final(b).asked() <= old(b).asked(),
         r == h3s_resp_over(resp@),
         old(b).n() - final(b).n() <= SCAN_MAX + 1,
 {
@@ -494,6 +497,7 @@ pub fn resp_over(resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     }
     while i < n
         invariant
+            b.asked() <= old(b).asked(),
             hv == resp@.headers,
             hv == fields_view(resp.headers@),
             n == resp.headers@.len(),
@@ -666,6 +670,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_shut_ok(old(self).view()),
             old(b).n() >= S_STEP - S_LIST,
         ensures
+            final(b).asked() <= old(b).asked(),
             final(self).wf(),
             final(self).held == old(self).held,
             final(self).pend.view() == seq![h3s_out_entry(o@)],
@@ -730,6 +735,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !h3s_resp_over(resp@),
             old(b).n() >= x_h3_send_response(resp@, old(self).mem_len()) + 0x8000,
         ensures
+            sized() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_respond(h3::conn::fields_size(h3::conn::resp_fields(resp@)) as nat + resp@.body.len()),
             h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             // Ruling H3W-R18a: until its write is queued, `id`'s release is the one owed.
             final(self).wf_at(Seq::empty(), Some(id)),
@@ -770,6 +776,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost h0 = self.h3.view();
         let ghost hv0 = held_view(self.held);
         proof {
+            lemma_asks();
             self.h3.lemma_wf();
             lemma_h3_le(self.h3.mem_len(), self.mem_len());
             lemma_ra_ex(c0, h0, self.es@, self.pend.view(), Seq::empty(), id);
@@ -826,6 +833,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !h3s_resp_over(resp@),
             old(b).n() >= x_h3_send_response(resp@, old(self).mem_len()) + 0x8000 + x_flush() + S_STEP,
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_respond(h3::conn::fields_size(h3::conn::resp_fields(resp@)) as nat + resp@.body.len()) + (if r is Ok { m_h3s_flush() } else { 0 }),
             h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             final(self).wf(),
             final(self).h3.view().v_req_answerable(id) ==> final(self).held == old(self).held,
@@ -894,6 +902,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_shut_ok(old(self).view()),
             old(b).n() >= x_flush() + S_STEP - S_LIST,
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_flush(),
             final(self).wf(),
             final(self).started == old(self).started,
             final(self).heard@ == old(self).heard@,
@@ -935,6 +944,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 old(self).mem_len(),
             ),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_respond(h3::conn::fields_size(h3::conn::resp_fields(resp@)) as nat + resp@.body.len()),
             final(self).wf(),
             r.1.wf(),
             r.1.cap() == 0,
@@ -1006,6 +1016,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() >= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(0, old(self).mem_len()) - 1
                 - c_held_op(),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_respond(h3::conn::fields_size(h3::conn::resp_fields(resp@)) as nat + resp@.body.len()),
             final(self).wf(),
             h3s_step_send_response(old(self).view(), final(self).view(), id, resp@, fin, Seq::empty(), Seq::empty(), r),
             r matches Err(e) ==> allowed_h3s_send_err(old(self).view(), id, resp@, fin, e),
@@ -1063,6 +1074,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             id % 4 == 0,
             old(b).n() >= x_cancel(),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_small() + 3 * m_c_small(),
             h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             final(self).wf(),
             final(self).started == old(self).started,
@@ -1088,6 +1100,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost es0 = self.es@;
         let ghost hv0 = held_view(self.held);
         proof {
+            lemma_asks();
             self.h3.lemma_wf();
             h3::api::lemma_h3_cost_values();
             lemma_log2_mem(self.h3.mem_len());
@@ -1172,6 +1185,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             data@.len() <= H3S_BODY_CHUNK,
             old(b).n() >= x_h3_send_body(data@.len() as nat, old(self).mem_len()),
         ensures
+            sized() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_body(data@.len() as nat),
             h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             // Ruling H3W-R18a: until its write is queued, `id`'s release is the one owed.
             final(self).wf_at(Seq::empty(), Some(id)),
@@ -1207,6 +1221,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         let ghost h0 = self.h3.view();
         proof {
+            lemma_asks();
             self.h3.lemma_wf();
             lemma_h3_le(self.h3.mem_len(), self.mem_len());
             lemma_ra_ex(c0, h0, self.es@, self.pend.view(), Seq::empty(), id);
@@ -1255,6 +1270,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             data@.len() <= H3S_BODY_CHUNK,
             old(b).n() >= x_h3_send_body(data@.len() as nat, old(self).mem_len()) + x_flush() + S_STEP,
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_body(data@.len() as nat) + m_h3s_flush(),
             h3s_h3_called(old(self).h3.view(), final(self).h3.view()),
             final(self).wf(),
             final(self).held == old(self).held,
@@ -1316,6 +1332,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() >= h3::api::x_h3_send_body(h3s_body_taken(data@.len() as nat), old(self).mem_len())
                 + x_h3s_pump(0, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_body(data@.len() as nat),
             final(self).wf(),
             r.1.wf(),
             r.1.cap() == 0,
@@ -1403,6 +1420,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !old(self).h3_closed,
             old(b).n() >= x_h3_call(old(self).mem_len()) + S_STEP,
         ensures
+            sized() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_shutdown() + 0x1000,
             final(self).wf(),
             final(self).started == old(self).started,
             final(self).heard@ == old(self).heard@,
@@ -1424,6 +1442,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost p0 = self.pend.view();
         let ghost g0 = self.goaways as nat;
         proof {
+            lemma_asks();
             self.h3.lemma_wf();
             lemma_h3_le(self.h3.mem_len(), self.mem_len());
             lemma_path_refl(p0);
@@ -1509,6 +1528,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                                 lemma_qsize_bytes(q.update(i as int, e), g0 + 1);
                                 lemma_bytes_update(q, i as int, e);
                                 lemma_h3s_cost_values();
+                                Budget::ask(b, 3 * (q[i as int].data.len() + data@.len()));
                             }
                             self.pend.set_data(i, nd);
                             proof {
@@ -1564,6 +1584,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_pump(0, old(self).mem_len()),
         ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_shutdown(),
             final(self).wf(),
             r.wf(),
             r.cap() == 0,
