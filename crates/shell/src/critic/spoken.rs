@@ -20,11 +20,10 @@ pub proof fn lemma_life_spoken(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 {
     assert forall|i: int| 0 <= i < l.acts.len() implies speaks_tls(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
         let a = l.acts.take(i);
-        assert(act_ok(h, cfg, l, a, l.acts[i]));
         if let Act::Sent { at, ps, gens } = l.acts[i] {
             assert forall|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() implies crypto_piece(
                 tls(h, cfg, l, a).1, ps[x].kind, #[trigger] ps[x].frames[y]) by {
-                assert(packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, x), x));
+                crate::critic::acts::lemma_packet_let(h, cfg, l, i, x);
                 let _ = ps[x].frames[y];
             }
         }

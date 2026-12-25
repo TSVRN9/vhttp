@@ -214,4 +214,40 @@ pub proof fn lemma_refused_birth_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     assert(!probing(ps[0].frames));
 }
 
+/// Packet `j` of the datagram that act `i` of an allowed life sends is allowed. Every critic that needs it takes it here: `act_ok` is dear to unfold.
+#[verifier::spinoff_prover]
+pub proof fn lemma_packet_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, j: int)
+    requires
+        life_ok(h, cfg, l),
+        0 <= i < l.acts.len(),
+        l.acts[i] matches Act::Sent { ps, .. } && 0 <= j < ps.len(),
+    ensures
+        l.acts[i] matches Act::Sent { at, ps, gens } && packet_allowed(h, cfg, l, l.acts.take(i), ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j),
+{
+    if let Act::Sent { at, ps, gens } = l.acts[i] {
+        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
+        lemma_sent_let(h, cfg, l, l.acts.take(i), at, ps, gens);
+        lemma_packet_of(h, cfg, l, l.acts.take(i), at, ps, gens, j);
+    }
+}
+
+proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+    ensures
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+    hide(sent_allowed);
+}
+
+proof fn lemma_packet_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+        0 <= j < ps.len(),
+    ensures
+        packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j),
+{
+    hide(packet_allowed);
+}
+
 } // verus!
