@@ -517,7 +517,7 @@ pub proof fn lemma_more_heard(old: SpecServer, u: Unit, new: SpecServer, w: Worl
         w2.ls[w.who[c]].tp == w.ls[w.who[c]].tp,
         ({
             let j = w.who[c];
-            let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c].q) };
+            let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c]) };
             w2.ls[j].acts.skip(w.ls[j].acts.len() as int) == heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, at, draw_ix(old.hist)) + ss
         }),
         forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),

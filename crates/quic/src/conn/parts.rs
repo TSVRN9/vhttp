@@ -237,6 +237,12 @@ pub(crate) open spec fn wf_hist(
     &&& !closed ==> super::hist::hist_open(paths, entries, received)
 }
 
+/// Each ID marked as sent with has a datagram in the log (cid_went.rs): only its reset token is looked for (RFC 9000 §10.3.1).
+#[verifier::opaque]
+pub(crate) open spec fn wf_went(entries: Seq<crate::cid::PeerEntry>, log: Seq<SpecOutDatagram>) -> bool {
+    forall|i: int| 0 <= i < entries.len() && (#[trigger] entries[i]).4 ==> crate::cid_went::gone_under(log, entries[i].1@)
+}
+
 /// Before the handshake completes the only path is the handshake's: the long-header packets, all under the client's
 /// Source Connection ID, go nowhere else.
 #[verifier::opaque]

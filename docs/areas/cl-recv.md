@@ -23,9 +23,14 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 
 ## The excuse `ends_in_given`
 
-`received_ok` lets a server leave a datagram that ends in a reset token of a connection there, if something was sent to the ID that the token is for (`ends_in_token`, RFC 9000 §10.3.1). The table holds the token from the
-moment the NEW_CONNECTION_ID frame came, so the server also leaves one whose ID was never used. `answered_ok` and `begun_ok` excuse that much more (`ends_in_given`; `critic::answers::lemma_token_is_given`). It goes when the
-table takes a token only once its ID is used (row mm-client-reset, brief R9; a change in `on_reset_candidate` alone does not do it: the table still routes the datagram to the connection, and nothing answers it).
+`received_ok` lets a server leave a datagram that ends in a reset token of a connection there, if something was sent to the ID that the token is for (`ends_in_token`, RFC 9000 §10.3.1). `answered_ok` and `begun_ok` excuse one that ends in
+any token given (`ends_in_given`; `critic::answers::lemma_token_is_given`). Since cl-r9 the table takes a token only once its ID was sent with (docs/rca/2026-12-25-token-before-use.md), so the code no longer needs the difference for an open
+connection. To say so (row e4-token-table):
+
+1. The slots' tokens are in sync (`v_tokens_in_sync`) whenever a datagram comes: in the units' `wf` beside `inv` (between `transmit_sends` and `poll_slot` it is not so), through `dropped::slots_sound`, which `unit_turn` has of a datagram.
+2. The answer of a tail may end the connection after the tail's poll: its tokens stay in the table until the next tail. And a packet in error may bring a Retire Prior To behind the frame in error, which its log has and its IDs have not
+   seen. So for a connection no longer open the clause needs the excuse still, and must name it: a connection whose acts show that it ended or closes.
+3. Of an open one, `quic::rfc_resets::lemma_reset_told` and `client_reset::lemma_token_acts` give `is_reset_to`; the acts before the datagram are the life's at that view.
 
 ## What `all_opened` and `errors_seen` still need
 

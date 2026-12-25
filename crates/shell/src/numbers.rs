@@ -370,7 +370,7 @@ proof fn lemma_moved_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
         Unit::Pump { .. } => {
             let c = pumped(old, u, new).0;
             crate::fed_once::lemma_pumped(old, u, new);
-            lemma_heard_silent(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), r);
+            lemma_heard_silent(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c]), r);
         },
         Unit::Slot { c } => if !new.slots.contains_key(c) {
             let xs = seq![Act::Gone { at: n }];

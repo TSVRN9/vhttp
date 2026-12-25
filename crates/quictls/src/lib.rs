@@ -32,6 +32,7 @@ pub mod qsg;
 pub mod glue;
 pub mod said;
 pub mod talked;
+pub mod resets;
 pub mod told;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

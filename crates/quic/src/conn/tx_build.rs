@@ -1468,6 +1468,8 @@ impl Connection {
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9002 §7.8: nothing more to send, so the window's use is known.
             conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // RFC 9000 §10.3.1: the reset token of the ID it went under counts from now on.
+            sent_marked(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
@@ -1482,6 +1484,14 @@ impl Connection {
             assert(old(self).rs.wf()) by { reveal(parts::wf_pn); }
             Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
+        }
+        if let Some(d) = &r {
+            proof { crate::api::cost::lemma_rec_cost_values(); }
+            let ghost c = *self;
+            self.mark_went(d, Tracked(bud));
+            proof {
+                Connection::lemma_went_done(*old(self), c, *self, now, *d);
+            }
         }
         r
     }

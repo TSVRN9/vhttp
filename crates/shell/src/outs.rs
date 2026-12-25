@@ -15,7 +15,7 @@ use crate::master::opened::*;
 use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::recs::{lemma_upto_now, lemma_upto_on, rec_upto, recs_told};
+use crate::recs::{addrs_grew, lemma_upto_now, lemma_upto_on, rec_upto, recs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]
@@ -233,9 +233,9 @@ proof fn lemma_told_quiet(old: SpecServer, new: SpecServer, w: World) -> (w2: Wo
         forall|at: int| old.hist.len() <= at < new.hist.len() && #[trigger] new.hist[at] is Sent ==> stateless_at(new.hist, new.cfg, at),
         new.cfg == old.cfg,
         new.slots.dom() == old.slots.dom(),
-        forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> sent_log(new.slots[c].q) == sent_log(old.slots[c].q) && rx_same(
-            old.slots[c].q,
-            new.slots[c].q,
+        forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> sent_log(new.slots[c].q) == sent_log(old.slots[c].q) && slot_same(
+            old.slots[c],
+            new.slots[c],
         ),
     ensures
         sends_told(new, w2),
@@ -263,14 +263,14 @@ proof fn lemma_heard_quiet(old: SpecServer, new: SpecServer, w: World)
         heard_ok(old, w),
         old.hist.is_prefix_of(new.hist),
         new.cfg == old.cfg,
-        forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> rx_same(old.slots[c].q, new.slots[c].q),
+        forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> slot_same(old.slots[c], new.slots[c]),
     ensures
         heard_ok(new, w),
 {
     assert forall|j: int| 0 <= j < w.ls.len() implies acts_idle((#[trigger] w.ls[j]).acts, w.ls[j].acts) by {
         assert(w.ls[j].acts =~= w.ls[j].acts.take(w.ls[j].acts.len() as int));
     }
-    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) implies rx_same(old.slots[c].q, new.slots[c].q) by {
+    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) implies slot_same(old.slots[c], new.slots[c]) by {
         assert(old.slots.dom().contains(c));
         assert(old.slots.contains_key(c));
     }
@@ -288,7 +288,7 @@ proof fn lemma_told_slot(old: SpecServer, new: SpecServer, w: World, c: ConnId) 
         old.hist.is_prefix_of(new.hist),
         forall|at: int| old.hist.len() <= at < new.hist.len() ==> !(#[trigger] new.hist[at] is Clock) && !(new.hist[at] is Sent),
         sent_none(old.slots[c].q, new.slots[c].q),
-        rx_same(old.slots[c].q, new.slots[c].q),
+        slot_same(old.slots[c], new.slots[c]),
     ensures
         sends_told(new, w2),
         grows(w.ls, w2.ls),
@@ -342,7 +342,7 @@ proof fn lemma_told_clock(old: SpecServer, e: Ev, new: SpecServer, w: World) -> 
         lemma_idle_more(w.ls[j].acts, Seq::empty());
         assert(w.ls[j].acts + Seq::<Act>::empty() =~= w.ls[j].acts);
     }
-    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies rx_same(old.slots[c].q, new.slots[c].q) by {}
+    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) implies slot_same(old.slots[c], new.slots[c]) by {}
     assert(w2.ls =~= tick_next(old, w).ls);
     lemma_heard_but(old, new, w, w2, -1);
     w2
@@ -522,7 +522,7 @@ pub proof fn lemma_chain_ends(old: SpecServer, c: ConnId, now: u64, new: SpecSer
             let (a, b) = (old.slots[c].q.h3s.conn.v_out_log(), new.slots[c].q.h3s.conn.v_out_log());
             a.is_prefix_of(b) && b.len() == a.len() + new.hist.len() - old.hist.len()
         }),
-        rx_same(old.slots[c].q, new.slots[c].q),
+        slot_same(old.slots[c], new.slots[c]),
         old.hist.is_prefix_of(new.hist),
         forall|at: int| old.hist.len() <= at < new.hist.len() ==> !(#[trigger] new.hist[at] is Clock),
 {
@@ -606,7 +606,7 @@ proof fn lemma_heard_sent(old: SpecServer, new: SpecServer, w: World, w2: World,
         old.hist.is_prefix_of(new.hist),
         new.cfg == old.cfg,
         forall|i: int| 0 <= i < xs.len() ==> !is_rx(#[trigger] xs[i]),
-        forall|d: ConnId| #[trigger] old.slots.contains_key(d) ==> rx_same(old.slots[d].q, new.slots[d].q),
+        forall|d: ConnId| #[trigger] old.slots.contains_key(d) ==> slot_same(old.slots[d], new.slots[d]),
         w2.who == w.who,
         w.owner.submap_of(w2.owner),
         w2.ls == w.ls.update(w.who[c], more(w.ls[w.who[c]], xs)),
@@ -618,7 +618,7 @@ proof fn lemma_heard_sent(old: SpecServer, new: SpecServer, w: World, w2: World,
         lemma_idle_more(w.ls[j].acts, Seq::empty());
         assert(w.ls[j].acts + Seq::<Act>::empty() =~= w.ls[j].acts);
     }
-    assert forall|d: ConnId| #[trigger] w2.who.contains_key(d) implies rx_same(old.slots[d].q, new.slots[d].q) by {
+    assert forall|d: ConnId| #[trigger] w2.who.contains_key(d) implies slot_same(old.slots[d], new.slots[d]) by {
         assert(old.slots.dom().contains(d));
         assert(old.slots.contains_key(d));
     }
@@ -769,9 +769,9 @@ proof fn lemma_heard_made(old: SpecServer, new: SpecServer, w: World, w2: World,
     assert forall|j: int| 0 <= j < w2.ls.len() && j != k implies j < k && w2.ls[j] == w.ls[j] && acts_idle(w.ls[j].acts, (#[trigger] w2.ls[j]).acts) by {
         assert(w.ls[j].acts =~= w.ls[j].acts.take(w.ls[j].acts.len() as int));
     }
-    assert forall|d: ConnId| #[trigger] w2.who.contains_key(d) && w2.who[d] != k implies w.who.contains_key(d) && rx_same(
-        old.slots[d].q,
-        new.slots[d].q,
+    assert forall|d: ConnId| #[trigger] w2.who.contains_key(d) && w2.who[d] != k implies w.who.contains_key(d) && slot_same(
+        old.slots[d],
+        new.slots[d],
     ) by {
         assert(d != c);
         assert(w.who.contains_key(d));
@@ -784,6 +784,11 @@ proof fn lemma_heard_made(old: SpecServer, new: SpecServer, w: World, w2: World,
         }
     }
     lemma_heard_but(old, new, w, w2, k);
+}
+
+/// Slot `s` keeps the datagram `d`, received as `e`.
+spec fn kept_as(s: SpecSlot, d: Option<Seq<u8>>, e: Ev) -> bool {
+    s.q.stash matches Some((x, p)) && d == Some(x) && s.addrs.contains_key(p) && e is Recv && e->Recv_from == s.addrs[p]
 }
 
 /// A step of slot `c` that took the packets of `d` (`h[at]`), or called TLS with the draw `h[r]`, and sent nothing.
@@ -802,7 +807,8 @@ proof fn lemma_told_rx(old: SpecServer, new: SpecServer, w: World, c: ConnId, d:
         turn_at(old.hist, r),
         d matches Some(x) ==> held_at(new.hist, owned(w.owner, old.hist.len() as int, new.hist.len() as int, w.who[c]), w.who[c], x, at),
         at >= old.hist.len() || late(old.slots[c].q.tls.cfg, old.slots[c].q.tls.tp, old.slots[c].q.log, new.slots[c].q.log),
-        new.slots[c].q.stash == old.slots[c].q.stash || stashed(new.slots[c].q) is None || stashed(new.slots[c].q) == d,
+        addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
+        new.slots[c].q.stash == old.slots[c].q.stash || new.slots[c].q.stash is None || kept_as(new.slots[c], d, new.hist[at]),
     ensures
         sends_told(new, w2),
         grows(w.ls, w2.ls),
@@ -881,7 +887,8 @@ proof fn lemma_heard_rx(old: SpecServer, new: SpecServer, w: World, w2: World, c
         slot_told(new.hist, new.cfg, more(w.ls[w.who[c]], xs), new.slots[c].q),
         all_came(new.hist, new.cfg, more(w.ls[w.who[c]], xs)),
         d matches Some(x) ==> held_at(new.hist, w2.owner, w.who[c], x, at),
-        new.slots[c].q.stash == old.slots[c].q.stash || stashed(new.slots[c].q) is None || stashed(new.slots[c].q) == d,
+        addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
+        new.slots[c].q.stash == old.slots[c].q.stash || new.slots[c].q.stash is None || kept_as(new.slots[c], d, new.hist[at]),
     ensures
         heard_ok(new, w2),
 {
@@ -889,16 +896,18 @@ proof fn lemma_heard_rx(old: SpecServer, new: SpecServer, w: World, w2: World, c
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     assert forall|i: int| w.owner.contains_key(i) implies w2.owner.contains_key(i) && w2.owner[i] == #[trigger] w.owner[i] by {}
     assert(w.owner.submap_of(w2.owner));
-    assert(stash_told(new.hist, w2.owner, k, b)) by {
+    assert(stash_told(new.hist, w2.owner, k, new.slots[c])) by {
         if b.stash == a.stash {
-            assert(stash_told(old.hist, w.owner, k, a)) by { reveal(heard_ok) }
-            lemma_stash_kept(old.hist, new.hist, w.owner, w2.owner, k, a, b);
+            assert(stash_told(old.hist, w.owner, k, old.slots[c])) by { reveal(heard_ok) }
+            lemma_stash_kept(old.hist, new.hist, w.owner, w2.owner, k, old.slots[c], new.slots[c]);
+        } else if b.stash is Some {
+            assert(kept_at(new.hist, w2.owner, k, new.slots[c], at));
         }
     }
     assert forall|j: int| 0 <= j < w2.ls.len() && j != k implies acts_idle(w.ls[j].acts, (#[trigger] w2.ls[j]).acts) by {
         assert(w.ls[j].acts =~= w.ls[j].acts.take(w.ls[j].acts.len() as int));
     }
-    assert forall|e: ConnId| #[trigger] w2.who.contains_key(e) && w2.who[e] != k implies rx_same(old.slots[e].q, new.slots[e].q) by {
+    assert forall|e: ConnId| #[trigger] w2.who.contains_key(e) && w2.who[e] != k implies slot_same(old.slots[e], new.slots[e]) by {
         assert(w.who.contains_key(e));
         assert(old.slots.dom().contains(e));
         assert(old.slots.contains_key(e));
@@ -1090,6 +1099,7 @@ proof fn lemma_told_pump(old: SpecServer, c: ConnId, now: u64, rnd: SpecRand, ne
         pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog),
         sent_none(old.slots[c].q, new.slots[c].q),
         units_frame(old, new, Some(c)),
+        new.slots[c].addrs == old.slots[c].addrs,
         new.hist == old.hist,
         drew_tls(old.hist, r, rnd.tls),
         turn_at(old.hist, r),
@@ -1099,16 +1109,16 @@ proof fn lemma_told_pump(old: SpecServer, c: ConnId, now: u64, rnd: SpecRand, ne
         carried(w, w2),
         sends_new(old, new, w, w2),
         logs_same(old, new),
-        w2 == heard_next(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c].q), r),
+        w2 == heard_next(old, new, w, c, stash_ix(old.hist, w.owner, w.who[c], old.slots[c]), r),
 {
     let q = old.slots[c].q;
     lemma_pump_rx(q, now, rnd, new.slots[c].q, ev, prog);
     let (j, d) = (w.who[c], stashed(q));
     assert(w.who.dom().contains(c));
     assert(w.who.contains_key(c));
-    assert(stash_told(old.hist, w.owner, j, q)) by { reveal(heard_ok) }
-    let at = stash_ix(old.hist, w.owner, j, q);
-    lemma_stash_ix(old.hist, w.owner, j, q);
+    assert(stash_told(old.hist, w.owner, j, old.slots[c])) by { reveal(heard_ok) }
+    let at = stash_ix(old.hist, w.owner, j, old.slots[c]);
+    lemma_stash_ix(old.hist, w.owner, j, old.slots[c]);
     assert(old.hist =~= old.hist.take(old.hist.len() as int));
     let ow = owned(w.owner, old.hist.len() as int, new.hist.len() as int, j);
     if let Some(x) = d {
@@ -1194,7 +1204,8 @@ proof fn lemma_told_pumped(old: SpecServer, u: Unit, new: SpecServer, w: World) 
     let (now, rnd) = (u->Pump_now, u->Pump_rnd);
     let (c0, ev0, prog0) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
         old.backlog.contains(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
-            old.slots[c].q, now, rnd, new.slots[c].q, ev, prog) && units_frame(old, new, Some(c)) && new.hist == old.hist;
+            old.slots[c].q, now, rnd, new.slots[c].q, ev, prog) && units_frame(old, new, Some(c)) && new.hist == old.hist
+            && new.slots[c].addrs == old.slots[c].addrs;
     let x0 = (c0, ev0, prog0);
     assert(pump_step(old.slots[x0.0].q, now, rnd, new.slots[x0.0].q, x0.1, x0.2));
     let (c, ev, prog) = pumped(old, u, new);
@@ -1203,6 +1214,11 @@ proof fn lemma_told_pumped(old: SpecServer, u: Unit, new: SpecServer, w: World) 
     lemma_drew_tls(old.hist, u, at, rnd);
     lemma_turn_at(old.hist, u, at);
     lemma_draw_ix(old.hist, at.0);
+    assert(new.slots[c].addrs == old.slots[c].addrs) by {
+        if !new.slots.contains_key(c0) || c != c0 {
+            assert(new.slots[c] == old.slots[c]);
+        }
+    }
     lemma_told_pump(old, c, now, rnd, new, ev, prog, w, at.0)
 }
 
@@ -1395,7 +1411,7 @@ pub open spec fn lives_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
     &&& ticks_told(h, ls)
     // each once, in order, and of clock reads there are: the turn an act is in is the last tick before it (`came.rs`)
     &&& forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j])
-    &&& owned_once(ls)
+    &&& given_once(ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::wrote::said_all(#[trigger] ls[j]) && crate::wrote::out_formed(ls[j])
         && all_fresh(h, cfg, ls[j]) && crate::issued::ids_placed(h, ls[j])
         && crate::recs::acts_rec(h, ls[j].acts) && all_came(h, cfg, ls[j])

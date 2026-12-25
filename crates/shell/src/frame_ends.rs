@@ -126,7 +126,7 @@ proof fn lemma_stream_ends(cfg: SpecConfig, us: SpecTp, g: Seq<Fr>, s: Seq<Fr>, 
 
 // ---- connection IDs ----
 
-proof fn lemma_seqs(g: Seq<Fr>)
+pub proof fn lemma_seqs(g: Seq<Fr>)
     ensures
         seqs_issued(g) == given_seqs(bare(g)),
         forall|q: u64| #[trigger] told_to_retire(g, q) <==> q < told_prior(bare(g)),
