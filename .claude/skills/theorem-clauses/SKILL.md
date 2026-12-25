@@ -13,7 +13,12 @@ part and stop ensure of the server's own lives. docs/master-theorem.md has a row
 2. The shell has it over the run (`server_ok_run`).
 3. The lives are one spec fn of the run (exact.rs: `led_of`, `lives_are`), so a lemma takes the run's clause to master.rs's own clause.
    lifted.rs and numbers.rs are short examples. One new module per clause.
-4. Split a clause proved alone out of `life_ok`, as `life_timed` was; `life_ok` still includes it. Add it to `accounts_proved`.
+4. Split a clause proved alone out of `life_ok`, as `life_timed` was; `life_ok` still includes it. Add it to `accounts_proved`,
+   and to `life_proved` (critic/get/whole.rs), or the critics' lawful history no longer meets it.
+5. Ask what makes the clause true today. `goaways_ok`'s "read before the stop" held only because no life had a read yet: say so in the
+   area's doc, and prove it when the acts come (parted.rs, early.rs).
+6. A clause must outlive the connection's Open phase and its slot: a step fact stated only "while Open" (`h3s_told_kept` was) is
+   lost at the close, and a life whose slot is gone keeps only what the predicate itself carries (`parted::stayed`: the same acts, or `Gone` after them).
 
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.

@@ -336,4 +336,4 @@ allocations it meters at first is the coordinator's to rule.
 What phase-cl-tlsland supplies, on this branch: `QuicServerApi::lemma_wf` ensures `rfc8446_server`, `v_tls_fed`, `v_tls_sent`,
 `tp_told`, `v_tls_failed`, `v_keys_dropped`, `v_keys_ordered`, `v_keys_tls` and, while open, `v_tls_going` of every connection at
 every view (docs/rfc8446-server.md); `keys_ok` is in `server_ok_run`. The received acts of the lives are the connection's log
-(`TlsCall`: `Got`, `Bad`, `Fed`), whose `acts_ok` gives `opened_ok` and `refused_ok` but for `taken_rest` (docs/areas/cl-received.md).
+(`TlsCall`: `Got`, `Bad`, `Fed`), whose `acts_ok` gives `opened_ok` and `refused_ok` but for `taken_rest`, which `acts_rested` has (docs/areas/cl-parts.md).
