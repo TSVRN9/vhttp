@@ -43,6 +43,7 @@ pub mod numbers;
 pub mod once;
 pub mod shut;
 pub mod slot_paths;
+pub mod token_table;
 pub mod master_proof;
 pub mod phases;
 pub mod sealed;
