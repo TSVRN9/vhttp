@@ -40,6 +40,7 @@ pub proof fn lemma_dropped_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     let (l, a) = (ls[j], ls[j].acts.drop_last());
     assert(!gone_known(h, cfg, l)) by {
         reveal(gone_for);
+        reveal(gone_else);
         assert forall|n: int| !#[trigger] timed_out_at(h, cfg, l, a, n) by {
             if timed_out_at(h, cfg, l, a, n) {
                 if n < a.len() {
@@ -60,28 +61,48 @@ pub proof fn lemma_good_gone(r: Run)
         waited(r),
     ensures
         gone_known(hist(r), r.cfg, life(r)),
+        gone_waited(hist(r), r.cfg, life(r)),
 {
     let (h, l) = (hist(r), life(r));
     lemma_event(r);
     if r.idle {
         let a = upto(r, 16);
         crate::critic::get::idle::lemma_idle_over(r);
-        lemma_when(r, 16);
         assert(l.acts.drop_last() =~= a);
+        lemma_when(r, 16);
+        crate::critic::get::lost::lemma_first_pto(r);
         lemma_idle_up(h, r.cfg, l, a);
     }
 }
 
-/// `gone_ok`'s idle ground is one of `times_up`.
+/// Of a connection to one address the server may not say less than the whole idle timeout, three probe timeouts with their backoff at least:
+/// dropped earlier, with no other ground, the history is refused.
+pub proof fn lemma_dropped_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts.len() > 0,
+        ls[j].acts.last() == (Act::Gone { at }),
+        !gone_else(h, ls[j].acts.drop_last(), at),
+        forall|n: int| !#[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    assert(!gone_waited(h, cfg, ls[j]));
+}
+
+/// `gone_ok`'s idle ground is one of `times_up`, and with no PTO expired of `waited_at`.
 pub proof fn lemma_idle_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         idle_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a),
     ensures
         forall|at: int| #[trigger] gone_for(h, cfg, l, a, at),
+        pto_count(h, cfg, l, a) == 0 ==> waited_at(h, cfg, l, a, a.len() as int),
 {
     reveal(gone_for);
     assert(a.take(a.len() as int) =~= a);
     assert(timed_out_at(h, cfg, l, a, a.len() as int));
+    vstd::arithmetic::power2::lemma2_to64();
 }
 
 /// The connection sent its CONNECTION_CLOSE in act `n`.
@@ -91,8 +112,10 @@ pub proof fn lemma_closed_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         l.acts[n] matches Act::Sent { ps, .. } && last_close(frames_of(0, arbitrary(), ps)) is Some,
     ensures
         gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
 {
     reveal(gone_for);
+    reveal(gone_else);
     let a = l.acts.drop_last();
     assert(closed_by_us(h, a.take(n + 1)) is Some) by {
         assert(a.take(n + 1).last() == l.acts[n]);

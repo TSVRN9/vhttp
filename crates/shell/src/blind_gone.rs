@@ -26,7 +26,7 @@ proof fn lemma_blind_closed(h: Seq<Ev>, a: Seq<Act>)
 }
 
 /// From the place that `b` has for the first `n` acts of `a` on, `b` does no more of an open connection than `a` does from there.
-proof fn lemma_blind_works(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
+pub proof fn lemma_blind_works(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
     requires
         strip(a) == strip(b),
         0 <= n <= a.len(),
@@ -106,7 +106,7 @@ proof fn lemma_unproved_blind(a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-proof fn lemma_moved(h: Seq<Ev>, l: Life, m: Life)
+pub proof fn lemma_moved(h: Seq<Ev>, l: Life, m: Life)
     requires
         same_life(l, m),
         life_timed(h, l),
@@ -124,6 +124,40 @@ proof fn lemma_moved(h: Seq<Ev>, l: Life, m: Life)
 }
 
 #[verifier::spinoff_prover]
+pub proof fn lemma_rest_else(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        strip(a) == strip(b),
+        starts(a) && starts(b),
+        gone_else(h, a, at),
+    ensures
+        gone_else(h, b, at),
+{
+    lemma_blind(h, a);
+    lemma_blind(h, b);
+    lemma_blind_closed(h, a);
+    lemma_blind_closed(h, b);
+    reveal(gone_else);
+    if unproved(a) {
+        lemma_unproved_blind(a, b);
+    }
+}
+
+/// The acts before the last, of two lives that are one.
+pub proof fn lemma_rest_last(l: Life, m: Life)
+    requires
+        same_life(l, m),
+        m.acts.len() > 0 && m.acts.last() is Gone,
+    ensures
+        l.acts.len() > 0 && l.acts.last() == m.acts.last(),
+        alike(l, m, l.acts.drop_last(), m.acts.drop_last()),
+{
+    let (a, b) = (l.acts.drop_last(), m.acts.drop_last());
+    reveal(same_life);
+    assert(strip(l.acts).last() == blank(l.acts.last()) && strip(m.acts).last() == blank(m.acts.last()));
+    assert(strip(l.acts).drop_last() =~= strip(a) && strip(m.acts).drop_last() =~= strip(b));
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_rest_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -137,25 +171,16 @@ pub proof fn lemma_rest_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     hide(moved_about);
     if m.acts.len() > 0 && m.acts.last() is Gone {
         let (a, b) = (l.acts.drop_last(), m.acts.drop_last());
-        assert(l.acts.len() > 0 && l.acts.last() is Gone && alike(l, m, a, b) && l.acts.last() == m.acts.last()) by {
-            reveal(same_life);
-            assert(strip(l.acts).last() == blank(l.acts.last()) && strip(m.acts).last() == blank(m.acts.last()));
-            assert(strip(l.acts).drop_last() =~= strip(a) && strip(m.acts).drop_last() =~= strip(b));
-        }
         let at = m.acts.last()->Gone_at;
+        lemma_rest_last(l, m);
         assert(gone_for(h, cfg, l, a, at));
-        lemma_folds(h, cfg, l, m, a, b);
-        lemma_blind(h, a);
-        lemma_blind(h, b);
-        lemma_blind_closed(h, a);
-        lemma_blind_closed(h, b);
         reveal(gone_for);
         if exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n) {
             let n = choose|n: int| #[trigger] timed_out_at(h, cfg, l, a, n);
             lemma_timed(h, cfg, l, m, a, b, n);
-        } else if unproved(a) {
-            lemma_unproved_blind(a, b);
-        } else if moved_about(h, l) {
+        } else if gone_else(h, a, at) {
+            lemma_rest_else(h, a, b, at);
+        } else {
             lemma_moved(h, l, m);
         }
     }

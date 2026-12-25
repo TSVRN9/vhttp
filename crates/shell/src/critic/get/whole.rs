@@ -766,6 +766,7 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         close_last(l),
         closes_first(h, cfg, l),
         gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -808,6 +809,7 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         close_last(l),
         closes_first(h, cfg, l),
         gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
@@ -832,6 +834,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         close_last(l),
         closes_first(h, cfg, l),
         gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -854,6 +857,7 @@ pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
+        gone_waited(h, cfg, l),
         woken_by(h, cfg, l),
     ensures
         recovery_proved(h, cfg, ls),
@@ -874,6 +878,7 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         rulings_kept(h, cfg, ls[0]),
         probes_let(h, cfg, ls[0]),
         grows_met(h, cfg, ls[0]),
+        gone_waited(h, cfg, ls[0]),
         woken_by(h, cfg, ls[0]),
     ensures
         recovery_proved(h, cfg, ls),
@@ -948,6 +953,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         close_last(l),
         closes_first(h, cfg, l),
         gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
         one_clock(h),
         begins_with(h, cfg),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),

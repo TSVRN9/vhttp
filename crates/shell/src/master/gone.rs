@@ -24,7 +24,7 @@ verus! {
 //# state is discarded when it remains idle for longer than the minimum of
 //# the max_idle_timeout value advertised by both endpoints.
 /// Once it had done `b` the connection was idle longer than an endpoint advertised, or its handshake took too long, or the clock is at its
-/// end and tells no more times. That the server waited three probe timeouts too is not said (row e5-idle-ptos).
+/// end and tells no more times. That it had waited three probe timeouts too is `gone_waited`.
 pub open spec fn times_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>) -> bool {
     let x = cfg.params@.max_idle_timeout;
     let y = their_tp(tls(h, cfg, l, b).1).max_idle_timeout;
@@ -84,10 +84,9 @@ pub open spec fn moved_about(h: Seq<Ev>, l: Life) -> bool {
             != ev_peer(h[n])
 }
 
-/// Why the state was dropped at `h[at]`, after the acts `a`.
+/// The grounds that are no time and no second address, for a drop at `h[at]` after the acts `a`.
 #[verifier::opaque]
-pub open spec fn gone_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
-    ||| exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n)
+pub open spec fn gone_else(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     ||| closed_by_us(h, a) is Some
     ||| last_close(frames_in(h, a)) is Some
     ||| token_came(h, a, at)
@@ -96,12 +95,45 @@ pub open spec fn gone_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
     ||| asked_path(h, a)
     // it had a close to send that §8.1 let not go
-    ||| unproved(a) || moved_about(h, l)
+    ||| unproved(a)
+}
+
+/// Why the state was dropped at `h[at]`, after the acts `a`.
+#[verifier::opaque]
+pub open spec fn gone_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    (exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n)) || gone_else(h, a, at) || moved_about(h, l)
 }
 
 /// The state of a connection goes only once it had timed out, had been closed by an end, or could send nothing.
 pub open spec fn gone_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> gone_for(h, cfg, l, l.acts.drop_last(), at))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# To avoid excessively small idle timeout periods, endpoints MUST
+//# increase the idle timeout period to be at least three times the
+//# current Probe Timeout (PTO).
+/// `timed_out_at`, to the microsecond: the idle timeout is `idle_end`, three probe timeouts with their backoff at least.
+pub open spec fn waited_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    let b = a.take(n);
+    let t = time_of(h, b);
+    &&& 0 <= n <= a.len() && !works_on(a, n)
+    &&& {
+        ||| idle_end(h, cfg, l, b) matches Some(d) && d <= t
+        ||| !hs_complete(h, cfg, l, b) && hs_deadline(time_of(h, b.take(1))) <= t
+        ||| t == u64::MAX
+    }
+}
+
+/// `gone_known` of a connection to one address, by the acts of loss recovery too: if it timed out, it had waited in full.
+pub open spec fn gone_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> gone_else(h, l.acts.drop_last(), at) || exists|n: int| #[trigger] waited_at(
+        h,
+        cfg,
+        l,
+        l.acts.drop_last(),
+        n,
+    ))
 }
 
 } // verus!

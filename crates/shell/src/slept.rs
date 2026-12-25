@@ -1088,7 +1088,7 @@ proof fn lemma_read_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// What the acts of the life tell of the slot's timers, at the view the wait began in.
 #[verifier::spinoff_prover]
-proof fn lemma_read_times(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_read_times(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -1177,7 +1177,7 @@ proof fn lemma_read_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// ... and of the transport parameters.
 #[verifier::spinoff_prover]
-proof fn lemma_read_tps(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_read_tps(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         lives_told(h, cfg, ts),
@@ -1209,7 +1209,7 @@ proof fn lemma_read_tps(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// ... and of its loss recovery.
 #[verifier::spinoff_prover]
-proof fn lemma_read_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_read_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -1286,7 +1286,7 @@ pub proof fn lemma_first_time(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 // =====================================================================================================================
 
 /// A life whose client stayed to the end had stayed at every view.
-proof fn lemma_stayed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int, j: int, x: Addr)
+pub proof fn lemma_stayed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= m <= units.len(),
