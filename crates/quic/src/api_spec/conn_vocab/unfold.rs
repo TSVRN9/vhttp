@@ -676,6 +676,7 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
             &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
                 && ps[i].pn == ps[j].pn)
             &&& crate::api_spec::ld_frames::ld_frames(o.ld, this.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), this.now, this.v_peer_ack_tp_spec())
+            &&& this.lc.idle == idle_after(o.lc.idle, took.contains(true), this.now)
         }),
 {
     reveal(SpecConn::v_dgram_took);
@@ -913,6 +914,7 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
             &&& this.v_pns_keyed(o)
             &&& this.rx_log == o.rx_log
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+            &&& this.lc.lc.phase_spec() is Open ==> this.lc.idle == o.lc.idle
             &&& this.v_rx_measure() <= o.v_rx_measure()
         }),
 {

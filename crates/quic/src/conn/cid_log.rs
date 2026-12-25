@@ -625,6 +625,7 @@ pub proof fn lemma_cids_ran_trans(a: SpecConn, b: SpecConn, c: SpecConn, ks: Seq
     ensures
         conn_cids_ran(a, c, ks),
 {
+    super::lemma_idle_trans(a, b, c);
     if conn_issued_by(a, b, ks) && conn_issued_by(b, c, ks) {
         lemma_issued_trans(a.cids.issued_g, b.cids.issued_g, c.cids.issued_g, ks);
     }
@@ -649,6 +650,7 @@ pub proof fn lemma_cids_by_trans(a: SpecConn, b: SpecConn, c: SpecConn, ks: Seq<
     ensures
         conn_cids_by(a, c, ks),
 {
+    super::lemma_idle_trans(a, b, c);
     if conn_issued_by(a, b, ks) && conn_issued_by(b, c, ks) {
         lemma_issued_trans(a.cids.issued_g, b.cids.issued_g, c.cids.issued_g, ks);
     }

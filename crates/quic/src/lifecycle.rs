@@ -144,6 +144,15 @@ pub struct IdleTimer {
     pub eliciting_since_rx: bool,
 }
 
+/// The idle timer `i` after a datagram at `now`: it restarts if a packet of it was `processed` (RFC 9000 §10.1).
+pub open spec fn idle_after(i: IdleTimer, processed: bool, now: u64) -> IdleTimer {
+    if processed {
+        IdleTimer { last: now, eliciting_since_rx: false }
+    } else {
+        i
+    }
+}
+
 impl IdleTimer {
     pub fn new(now: u64) -> (r: IdleTimer)
         ensures

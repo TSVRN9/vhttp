@@ -74,6 +74,8 @@ impl Connection {
         &&& c.ids == o.ids
         &&& c.peer_tp == o.peer_tp
         &&& c.now == o.now
+        &&& c.idle == o.idle
+        &&& Connection::none_recorded(o, c)
         &&& c.hs_dl == o.hs_dl
         &&& c.hs_done == o.hs_done
         &&& c.tls_left == o.tls_left
@@ -1047,6 +1049,7 @@ impl Connection {
             k is Handshake ==> !old(self).live(PacketKind::Initial),
             old(self).initial_done() || k is Handshake && old(self).live(k),
             old(self).live(k),
+            old(self).phase_spec() is Open,
         ensures
             final(bud).asked() <= old(bud).asked() + crate::ask::m_cid(),
             old(bud).n() - final(bud).n() <= c_rp_add(),
@@ -1100,6 +1103,14 @@ impl Connection {
         self.idle.on_packet_processed(now);
         proof {
             assert(k is Handshake ==> self.recv_h.received_pns().contains(pn));
+            let o = *old(self);
+            assert(self.recv(k).received_pns() == o.recv(k).received_pns().insert(pn));
+            assert(!o.recv(k).received_pns().contains(pn)) by {
+                o.recv(k).lemma_wf();
+                assert(o.recv(k).whole());
+            }
+            assert(self.recv(k).received_pns().contains(pn));
+            assert(Connection::idle_rx(o, *self));
         }
     }
 
@@ -2821,6 +2832,7 @@ impl Connection {
                 e_add = seq![RxRecEv::AddPath(path)];
                 Connection::lemma_rx_cut(*old(self), *self);
                 Connection::lemma_quiet_streams(*old(self), *self, SpecFrame::Ping);
+                Connection::lemma_idle_none(*old(self), *self);
                 Connection::lemma_admitted_took(*old(self), *self, path, cx.packets[i]);
             }
         }
@@ -3167,6 +3179,7 @@ impl Connection {
             Connection::lemma_quiet_streams(s1, *self, SpecFrame::Ping);
             Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
             assert(self.peer_tp == old(self).peer_tp) by { reveal(Connection::dgram_frame); }
+            Connection::lemma_idle_one(*old(self), *self, k, pn);
             Connection::lemma_packet_took(*old(self), s1, *self, path, cx.packets[i]);
             assert(self.records_only(*old(self), true, k, pn)) by { reveal(Connection::records_only); }
         }

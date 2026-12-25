@@ -177,6 +177,44 @@ impl Connection {
         &&& Connection::dgram_out(o, c)
         // RFC 9000 §9.3: the packets draw at most two of the turn's four challenges; `ask_moved` has the others.
         &&& o.chal_used <= 2 ==> c.chal_used <= 2
+        &&& Connection::idle_rx(o, c)
+    }
+
+    /// No packet number was recorded.
+    pub(super) open(super) spec fn none_recorded(o: Connection, c: Connection) -> bool {
+        &&& c.recv_i.received_pns() == o.recv_i.received_pns()
+        &&& c.recv_h.received_pns() == o.recv_h.received_pns()
+        &&& c.recv_1.received_pns() == o.recv_1.received_pns()
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+    //# An endpoint restarts its idle timer when a packet from its peer is
+    //# received and processed successfully.
+    /// The idle timer restarts with each packet recorded, and moves with nothing else a datagram does.
+    pub(super) open(super) spec fn idle_rx(o: Connection, c: Connection) -> bool {
+        &&& c.now == o.now
+        &&& o.recv_i.received_pns().subset_of(c.recv_i.received_pns())
+        &&& o.recv_h.received_pns().subset_of(c.recv_h.received_pns())
+        &&& o.recv_1.received_pns().subset_of(c.recv_1.received_pns())
+        &&& c.idle == if Connection::none_recorded(o, c) {
+            o.idle
+        } else {
+            IdleTimer { last: c.now, eliciting_since_rx: false }
+        }
+    }
+
+    pub(super) proof fn lemma_idle_rx_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::idle_rx(a, b),
+            Connection::idle_rx(b, c),
+        ensures
+            Connection::idle_rx(a, c),
+    {
+        if Connection::none_recorded(a, c) {
+            assert(b.recv_i.received_pns() =~= a.recv_i.received_pns());
+            assert(b.recv_h.received_pns() =~= a.recv_h.received_pns());
+            assert(b.recv_1.received_pns() =~= a.recv_1.received_pns());
+        }
     }
 
     /// `dgram_frame` of the whole datagram, `ask_moved` included.
@@ -226,6 +264,33 @@ impl Connection {
         }
     }
 
+    /// The idle timer where no packet was recorded.
+    pub(super) proof fn lemma_idle_none(a: Connection, b: Connection)
+        requires
+            Connection::dgram_frame(a, b),
+            forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == a.recv(k).received_pns(),
+        ensures
+            b.idle == a.idle,
+    {
+        reveal(Connection::dgram_frame);
+        assert(b.recv(PacketKind::Initial).received_pns() == a.recv(PacketKind::Initial).received_pns());
+        assert(b.recv(PacketKind::Handshake).received_pns() == a.recv(PacketKind::Handshake).received_pns());
+        assert(b.recv(PacketKind::OneRtt).received_pns() == a.recv(PacketKind::OneRtt).received_pns());
+    }
+
+    /// ... and where packet `pn` of space `k` was.
+    pub(super) proof fn lemma_idle_one(a: Connection, b: Connection, k: PacketKind, pn: u64)
+        requires
+            Connection::dgram_frame(a, b),
+            b.recv(k).received_pns().contains(pn),
+            !a.recv(k).received_pns().contains(pn),
+        ensures
+            b.idle == idle_after(a.idle, true, b.now),
+    {
+        reveal(Connection::dgram_frame);
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    }
+
     pub(super) proof fn lemma_dgram_frame_refl(a: Connection)
         ensures
             Connection::dgram_frame(a, a),
@@ -252,6 +317,7 @@ impl Connection {
             Connection::dgram_frame(a, c),
     {
         reveal(Connection::dgram_frame);
+        Connection::lemma_idle_rx_trans(a, b, c);
     }
 }
 

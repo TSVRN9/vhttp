@@ -1491,6 +1491,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         rs: Some(sat_v1()),
         ld: sat_ld1(),
         out_log: seq![sat_ping()],
+        lc: SpecLifecycle { idle: IdleTimer { last: zq.now, eliciting_since_rx: true }, ..zq.lc },
         ..zq
     };
     let ghost zo = SpecConn {
@@ -1520,6 +1521,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         paths: SpecPaths { paths, ..zo.paths },
         spaces: SpecSpaces { recv_1: rx1, ..zo.spaces },
         ld: sat_ldb(),
+        lc: SpecLifecycle { idle: IdleTimer { last: zo.now, eliciting_since_rx: false }, ..zo.lc },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         rx_log: zo.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: zo.out_log.len(), p: pkt }),
         ..zo

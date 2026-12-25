@@ -202,11 +202,39 @@ pub open spec fn rx_between(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# An endpoint restarts its idle timer when a packet from its peer is
+//# received and processed successfully.
+/// While a connection stays open and sends nothing, its idle timer moves only with the packets processed: it runs from when the last
+/// of them came. What a send does to it is `conn_sent_counted`'s.
+pub open spec fn idle_went(old: SpecConn, new: SpecConn) -> bool {
+    new.v_phase_spec() is Open && new.out_log.len() == old.out_log.len() ==> new.lc.idle == if new.rx_log.len() == old.rx_log.len() {
+        old.lc.idle
+    } else {
+        IdleTimer { last: new.rx_log.last().now, eliciting_since_rx: false }
+    }
+}
+
+/// `idle_went` composes.
+pub proof fn lemma_idle_trans(a: SpecConn, b: SpecConn, c: SpecConn)
+    requires
+        conn_why_kept(a, b),
+        conn_why_kept(b, c),
+    ensures
+        idle_went(a, c),
+{
+    let n = b.rx_log.len() as int;
+    if n > 0 {
+        assert(c.rx_log[n - 1] == b.rx_log[n - 1]);
+    }
+}
+
 /// `conn_close_kept`, and what the connection closed for stands (`rfc_conn::frame_ended`): it processes no packet more, and is judged by
 /// the same transport parameters of ours and connection ID of the client's.
 pub open spec fn conn_why_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_close_kept(old, new)
     &&& rx_between(old, new)
+    &&& idle_went(old, new)
     &&& new.hs.local_tp == old.hs.local_tp && new.hs.ids@.client_scid == old.hs.ids@.client_scid
     &&& !(old.v_phase_spec() is Open) ==> new.rx_log == old.rx_log
 }

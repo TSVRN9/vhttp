@@ -318,6 +318,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         n.paths.paths.retired_spec() == o.paths.paths.retired_spec(),
         n.crypto == o.crypto,
         n.rx_log == o.rx_log,
+        n.lc.idle == o.lc.idle,
         n.hs.ids == o.hs.ids,
         packets.len() == 0,
     ensures
@@ -498,6 +499,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
         n.rs == Some(sat_d2()),
         o.ld == sat_ld2(),
         n.ld == sat_ldb(),
+        n.lc.idle == idle_after(o.lc.idle, true, n.now),
         tr(n.paths.paths, 0) == tr(o.paths.paths, 0).push(AmpEv::Recv(1200)),
         n.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         o.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
@@ -865,6 +867,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.spaces.sent_h == (SpecPns { next_pn: 0, largest_acked: None })
     &&& z.spaces.sent_1 == (SpecPns { next_pn: 0, largest_acked: None })
     &&& z.ld == sat_ld0()
+    &&& z.lc.idle == IdleTimer { last: 0, eliciting_since_rx: false }
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
@@ -929,6 +932,7 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         rs: Some(sat_v1()),
         ld: sat_ld1(),
         out_log: seq![sat_ping()],
+        lc: SpecLifecycle { idle: IdleTimer { last: w.zq.now, eliciting_since_rx: true }, ..w.zq.lc },
         ..w.zq
     }
     // The call that completes owes a HANDSHAKE_DONE and discards the Initial space (`sat_d2`), whose record's node the pump frees.
@@ -945,6 +949,7 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         paths: SpecPaths { paths: w.zs.paths.paths, ..w.zo.paths },
         spaces: SpecSpaces { recv_1: w.zs.spaces.recv_1, ..w.zo.spaces },
         ld: sat_ldb(),
+        lc: SpecLifecycle { idle: IdleTimer { last: w.zo.now, eliciting_since_rx: false }, ..w.zo.lc },
         streams: SpecStreams { streams: Some(p.s1), dead: None, events: p.ev1 },
         rx_log: w.zo.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: w.zo.out_log.len(), p: w.pkt }),
         ..w.zo
@@ -1478,6 +1483,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
             rs: n.rs,
             ld: n.ld,
             out_log: seq![sat_ping()],
+            lc: SpecLifecycle { idle: n.lc.idle, ..o.lc },
             ..o
         }),
         sat_owes_none(o.spaces.recv_i) && sat_owes_none(o.spaces.recv_h) && sat_owes_none(o.spaces.recv_1),
@@ -2545,6 +2551,10 @@ proof fn lemma_sat_open_rec(w: SatOpen, p: SatOpenParts)
     assert(b.probes_owed == a.probes_owed);
     assert(a.probes_owed[0] == 0 && a.probes_owed[1] == 0 && a.probes_owed[2] == 0);
     assert(crate::api::recovery::sub0(crate::api::recovery::BURST, 0) == 12000 && crate::api::recovery::sub0(crate::api::recovery::BURST, 1200) == 10800);
+    assert(ld_sent::flying(sat_ping().packets).len() > 0) by {
+        assert(ld_sent::elic(sat_ping().packets[0])) by { assert(sat_ping().packets[0].frames[0] is Ping); }
+        reveal_with_fuel(ld_sent::flying, 2);
+    }
     assert(crate::conn::MIN_PACKET == 18);
     assert(crate::conn::rec_left(a) == 666 && crate::conn::rec_left(b) == 600);
 }

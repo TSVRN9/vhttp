@@ -419,6 +419,7 @@ impl Connection {
             old(self).spaces_ok(spaces@),
             exists|i: int| 0 <= i < spaces@.len() && old(self).pn_spent(#[trigger] spaces@[i]),
         ensures
+            final(self).idle == old(self).idle,
             final(self).peer_cids == old(self).peer_cids,
             crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
@@ -478,6 +479,7 @@ impl Connection {
     pub(super) open(super) spec fn close_step(o: Connection, a: Connection, m: Connection, r: Option<OutDatagram>) -> bool {
         &&& m.peer_cids == a.peer_cids
         &&& m.hs_done == a.hs_done
+        &&& m.idle == a.idle
         &&& crate::api_spec::ld_run::sents(m.rs.ld().steps) == crate::api_spec::ld_run::sents(a.rs.ld().steps)
         &&& Connection::tx_frame(a, m)
         &&& m.wf()
@@ -635,6 +637,7 @@ impl Connection {
             final(bud).asked() == old(bud).asked() + measure(),
             final(bud).n() == old(bud).n(),
             final(self).hs_done == old(self).hs_done,
+            final(self).idle == old(self).idle,
             crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
