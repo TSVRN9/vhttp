@@ -1,5 +1,5 @@
 //! Sums of multiples of one term, which is how LEA and SUB multiply by a small constant: `c * z + d * z` and `c * z - d * z` are one multiple of
-//! `z`, and `x + (-c) * z` is `x - c * z`. 0 shifted is 0. And a mask of a truncation that keeps all it masks is the mask of the whole term.
+//! `z`, `x + (-c) * z` is `x - c * z`, and a sum with a constant is multiplied out. 0 shifted is 0. And a mask of a truncation that keeps all it masks is the mask of the whole term.
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
 use crate::tv_term::*;
@@ -113,6 +113,27 @@ proof fn lemma_less(x: u64, p: u64, c: u64)
     vstd::arithmetic::div_mod::lemma_sub_mod_noop(x - p, c as int, m);
     vstd::arithmetic::div_mod::lemma_small_mod(c as nat, m as nat);
     vstd::arithmetic::div_mod::lemma_sub_mod_noop_right(x as int, p + c, m);
+}
+
+/// `(p + w) * c` is `p * c + w * c`: the address of the element after the one at `p` is written as the machine counts it.
+pub fn r_dist(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Mul) { return None; }
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    let (p, w) = match a.ns[x] { Node::Bin(Op::Add, p, w) => (p, w), _ => return None };
+    proof { lemma_node_bin(*a, x, Op::Add, p, w); }
+    let d = match as_const(a, w) { Some(d) => d, None => return None };
+    let k = d.wrapping_mul(c);
+    proof {
+        lemma_node_const(*a, y, c);
+        lemma_node_const(*a, w, d);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Ma(p, c, k)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            crate::tv_rule_or::lemma_dist(val(a.ns@, q, p), d, c);
+        }
+    }
+    Some(Rw::Ma(p, c, k))
 }
 
 /// 0 shifted.

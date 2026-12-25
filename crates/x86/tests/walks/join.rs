@@ -336,10 +336,25 @@ impl J<'_> {
     }
     fn cans(&mut self, c: [&Vec<Rd>; 2]) -> Vec<Rd> {
         let mut v: Vec<Rd> = vec![];
+        // `counter * stride` that the join has
+        let ms: Vec<(usize, u64)> = (0..self.out.ns.len()).filter_map(|t| match self.out.ns[t] { Node::Bin(Op::Mul, x, z) => match self.out.ns[z] { Node::Const(z) if z >= 8 => Some((x, z)), _ => None }, _ => None }).collect();
         for s in 0..2 {
+            let mut ts: Vec<usize> = vec![];
             for e in c[s] {
-                let Some(t) = self.over(s, e.t) else { continue };
+                if let Some(t) = self.over(s, e.t) { ts.push(t); }
+                // the counter may be a number on this side, and the place no longer say so
+                if e.w.is_none() { continue; }
+                for &(x, z) in &ms {
+                    let Some(k) = self.back(s, x).and_then(|k| if let Node::Const(k) = self.a[s].ns[k] { Some(k) } else { None }) else { continue };
+                    let u = bin_c(&mut self.a[s], Op::Add, e.t, k.wrapping_mul(z).wrapping_neg(), 8);
+                    let Some(u) = self.over(s, u) else { continue };
+                    let (b, c) = match self.out.ns[u] { Node::Bin(Op::Add, b, c) => if let Node::Const(c) = self.out.ns[c] { (b, c) } else { (u, 0) }, _ => (u, 0) };
+                    ts.push(self.at(Some(b), x, z, c));
+                }
+            }
+            for t in ts {
                 let n = |j: &mut J, s: usize| { let t = j.back(s, t)?; c[s].iter().filter(|e| e.t == t).map(|e| e.n).max() };
+                if std::env::var("JCANS").is_ok() { let (p, q) = (self.back(0, t), self.back(1, t)); eprintln!("  JC {s} {} : {:?} {} | {:?} {}", show(&self.out, t, 8), n(self, 0), p.map_or(String::new(), |p| show(&self.a[0], p, 8)), n(self, 1), q.map_or(String::new(), |p| show(&self.a[1], p, 8))); }
                 if let (Some(x), Some(y)) = (n(self, 0), n(self, 1)) { if !v.iter().any(|e| e.t == t) { v.push(Rd { t, n: x.min(y), w: None, h: 0 }); } }
                 // what is there, if both know it
                 let (Some(p), Some(q)) = (self.back(0, t), self.back(1, t)) else { continue };
@@ -453,6 +468,18 @@ fn start<'a>(a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: [&SSt; 2]) 
     J { a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all: pairs(m, st), plain: BTreeMap::new(), held: [vec![], vec![]], busy: vec![], told: vec![] }
 }
 
+/// Whether two terms are made alike of pairs that there are; `true` if of one that memory tells or that is fixed: an address counted from there.
+fn alike(j: &J, p: usize, q: usize, d: usize) -> Option<bool> {
+    if j.told.contains(&(p, q)) { return Some(true); }
+    match (j.a[0].ns[p], j.a[1].ns[q]) {
+        (Node::Var(i), Node::Var(k)) if i == k && i < V_CUT => return Some(true),
+        (Node::Const(c), Node::Const(e)) if c == e => return Some(false),
+        (Node::Bin(o, x, y), Node::Bin(e, u, v)) if o == e && d > 0 => if let (Some(x), Some(y)) = (alike(j, x, u, d - 1), alike(j, y, v, d - 1)) { return Some(matches!(o, Op::Add) && (x || y)); },
+        _ => {}
+    }
+    if j.all.contains(&(p, q)) { Some(false) } else { None }
+}
+
 /// To the pairs what the two know to be in memory at the places that are a pair.
 fn beside(j: &mut J, c: [&Vec<Rd>; 2]) {
     for s in 0..2 { j.held[s] = c[s].iter().filter_map(|e| e.w).filter(|w| w.n == 1).map(|w| w.t).collect(); }
@@ -463,9 +490,9 @@ fn beside(j: &mut J, c: [&Vec<Rd>; 2]) {
             let (Some(v), Some(w)) = (x.w, y.w) else { continue };
             let ((p, k), (q, l)) = (at(&j.a[0], x.t), at(&j.a[1], y.t));
             if v.n != w.n || k != l { continue; }
-            let one = matches!((j.a[0].ns[p], j.a[1].ns[q]), (Node::Var(i), Node::Var(k)) if i == k && i < V_CUT);
-            if (one || j.told.contains(&(p, q))) && !j.told.contains(&(v.t, w.t)) { j.told.push((v.t, w.t)); new.push((v.t, w.t)); continue; }
-            if (one || j.all.contains(&(p, q))) && !j.all.contains(&(v.t, w.t)) && !new.contains(&(v.t, w.t)) { new.push((v.t, w.t)); }
+            let one = alike(j, p, q, 4);
+            if one == Some(true) && !j.told.contains(&(v.t, w.t)) { j.told.push((v.t, w.t)); new.push((v.t, w.t)); continue; }
+            if one.is_some() && !j.all.contains(&(v.t, w.t)) && !new.contains(&(v.t, w.t)) { new.push((v.t, w.t)); }
         } }
         if new.is_empty() { return; }
         for p in new { if !j.all.contains(&p) { j.all.push(p); } }

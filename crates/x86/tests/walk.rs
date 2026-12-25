@@ -538,7 +538,11 @@ fn all_functions() {
         todo = again;
         if todo.is_empty() || t0.elapsed().as_secs() > std::env::var("SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(95) { break; }
     }
-    for &i in &todo { lost[match i { At::Cut(i) => cuts[i].f, At::Ret(k) => sites[k].f }] = true; }
+    // what the time did not reach is not walked, and is said so: a count with these in it is a lower bound
+    for &i in &todo {
+        let f = match i { At::Cut(i) => cuts[i].f, At::Ret(k) => sites[k].f };
+        if !std::mem::replace(&mut lost[f], true) { why.entry("out of time".into()).or_default().push(ss[at[f]].name.clone()); }
+    }
     // accepted: with all that they call
     if std::env::var("ROOT").is_ok() { for f in (0..n).filter(|&f| !lost[f]) { eprintln!("WALKED {}", ss[at[f]].name); } }
     let walked = lost.iter().filter(|x| !**x).count();

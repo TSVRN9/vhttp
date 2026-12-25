@@ -414,6 +414,24 @@ fn stays(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
     }
 }
 
+/// The same of the words that the facts give one value: of these no comparison is left to say.
+fn fixed(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
+    let mut a = Arena { ns: h.a.ns.clone() };
+    for f in &h.facts {
+        let (l, c) = match h.a.ns[f.t] {
+            Node::Load(..) => (f.t, f.v),
+            Node::Bin(Op::Eq, l, c) if f.v == 1 => match (h.a.ns[l], h.a.ns[c]) { (Node::Load(..), Node::Const(c)) => (l, c), _ => continue },
+            _ => continue,
+        };
+        let Node::Load(n, at) = h.a.ns[l] else { continue };
+        let Some(p) = t.near(at) else { continue };
+        if cans.iter().any(|e| e.t == p && e.w.is_some_and(|w| w.n >= n)) { continue; }
+        if !x86::ef_cans::has_can(&h.a, &h.facts, at, n as u64) || x86::ef_logs::read(&mut a, &h.facts, &h.m.log, at, n) != Some(l) { continue; }
+        let x = konst(&mut t.b, c);
+        told(h, cans, at, p, x86::ef_act::Old { n, t: x });
+    }
+}
+
 /// The same of what was written since the last cut.
 fn news(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
     let mut a = Arena { ns: h.a.ns.clone() };
@@ -943,6 +961,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     if old { olds(h, &mut t, &mut cans); }
     if d.is_none() || old { news(h, &mut t, &mut cans); }
     if d.is_none() || old { stays(h, &mut t, &mut cans); }
+    if d.is_none() || old { fixed(h, &mut t, &mut cans); }
     // last: what has a name by now only because memory has it counts too
     small(h, &mut t, &mut facts);
     renamed(&mut t.b, &mut facts);

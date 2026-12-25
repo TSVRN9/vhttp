@@ -152,7 +152,7 @@ fn below(a: &Arena, x: usize, y: usize) -> (r: bool)
     true
 }
 
-proof fn lemma_dist(x: u64, y: u64, c: u64)
+pub proof fn lemma_dist(x: u64, y: u64, c: u64)
     ensures op_val(Op::Mul, op_val(Op::Add, x, y), c) == op_val(Op::Add, op_val(Op::Mul, x, c), op_val(Op::Mul, y, c)),
 {
     let m = 0x1_0000_0000_0000_0000int;

@@ -235,8 +235,8 @@ pub fn op_x(op: Op, a: u64, b: u64) -> (r: u64)
 // ---- rewriting ----
 
 /// What a rule turns `op(x, y)` into: an id, a constant, an operation on ids, one with a constant on the right, the sum
-/// of an operation and a constant, `0 - x`, the negation of a comparison, a load, `op` applied twice, `x / c * k` or `x - y * c`.
-pub enum Rw { Is(usize), C(u64), B(Op, usize, usize), Bc(Op, usize, u64), Sum(Op, usize, usize, u64), Not(Op, usize, usize), Nc(Op, usize, u64), Ld(u8, usize), Tri(Op, usize, usize, usize), Dm(usize, u64, u64), Ms(usize, usize, u64), Ng(usize) }
+/// of an operation and a constant, `0 - x`, the negation of a comparison, a load, `op` applied twice, `x / c * k`, `x - y * c` or `x * c + k`.
+pub enum Rw { Is(usize), C(u64), B(Op, usize, usize), Bc(Op, usize, u64), Sum(Op, usize, usize, u64), Not(Op, usize, usize), Nc(Op, usize, u64), Ld(u8, usize), Tri(Op, usize, usize, usize), Dm(usize, u64, u64), Ms(usize, usize, u64), Ng(usize), Ma(usize, u64, u64) }
 
 pub open spec fn rw_val(ns: Seq<Node>, q: Rho, w: Rw) -> u64 {
     match w {
@@ -251,6 +251,7 @@ pub open spec fn rw_val(ns: Seq<Node>, q: Rho, w: Rw) -> u64 {
         Rw::Ld(n, x) => le_bytes(q.mem, val(ns, q, x), n as nat) as u64,
         Rw::Dm(x, c, k) => op_val(Op::Mul, op_val(Op::Div, val(ns, q, x), c), k),
         Rw::Ms(x, y, c) => op_val(Op::Sub, val(ns, q, x), op_val(Op::Mul, val(ns, q, y), c)),
+        Rw::Ma(x, c, k) => op_val(Op::Add, op_val(Op::Mul, val(ns, q, x), c), k),
         Rw::Ng(x) => op_val(Op::Sub, 0, val(ns, q, x)),
     }
 }
@@ -260,7 +261,7 @@ pub open spec fn rw_in(a: Arena, w: Rw) -> bool {
         Rw::Is(i) => a.has(i),
         Rw::C(_) => true,
         Rw::B(_, x, y) | Rw::Sum(_, x, y, _) | Rw::Not(_, x, y) | Rw::Ms(x, y, _) => a.has(x) && a.has(y),
-        Rw::Bc(_, x, _) | Rw::Nc(_, x, _) | Rw::Ld(_, x) | Rw::Dm(x, _, _) | Rw::Ng(x) => a.has(x),
+        Rw::Bc(_, x, _) | Rw::Nc(_, x, _) | Rw::Ld(_, x) | Rw::Dm(x, _, _) | Rw::Ma(x, _, _) | Rw::Ng(x) => a.has(x),
         Rw::Tri(_, x, y, z) => a.has(x) && a.has(y) && a.has(z),
     }
 }
@@ -908,6 +909,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_less(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::tv_rule_lin::r_dist(a, op, x, y);
+    if r.is_some() { return r; }
     let r = r_assoc(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_eq_add(a, op, x, y);
@@ -981,6 +984,10 @@ pub fn bin(a: &mut Arena, op: Op, x: usize, y: usize, fuel: u8) -> (r: usize)
         Some(Rw::Dm(u, c, k)) => {
             let t = bin_c(a, Op::Div, u, c, fuel - 1);
             bin_c(a, Op::Mul, t, k, fuel - 1)
+        },
+        Some(Rw::Ma(u, c, k)) => {
+            let t = bin_c(a, Op::Mul, u, c, fuel - 1);
+            bin_c(a, Op::Add, t, k, fuel - 1)
         },
         Some(Rw::Ng(x)) => {
             let z = konst(a, 0);
