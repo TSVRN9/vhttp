@@ -66,8 +66,50 @@ pub open spec fn early_by(a: Option<SpecKeyPhase>, log: Seq<TlsCall>, d: Option<
 
 /// The entry `e`, added to `la` on the way to `lb`, if refused with KEY_UPDATE_ERROR, is so; and never once the keys are forgotten.
 pub open spec fn early_went(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, lb: Seq<TlsCall>, d: Option<Seq<u8>>, e: TlsCall) -> bool {
-    e matches TlsCall::Bad { gen, code, p, .. } ==> code == quic::codes::KEY_UPDATE_ERROR ==> p.kind is OneRtt && (a is Some || !installed(la,
-        Level::OneRtt)) && early_by(a, lb, d, gen, p.pn)
+    e matches TlsCall::Bad { d: x, gen, code, p, .. } ==> code == quic::codes::KEY_UPDATE_ERROR ==> p.kind is OneRtt && d == Some(x) && (a is Some
+        || !installed(la, Level::OneRtt)) && early_by(a, lb, d, gen, p.pn)
+}
+
+/// A packet refused came.
+#[verifier::spinoff_prover]
+pub proof fn lemma_bad_came(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, i: int)
+    requires
+        acts_ok(cfg, tp, log),
+        0 <= i < log.len(),
+        log[i] matches TlsCall::Bad { p, .. } && p.kind is OneRtt,
+    ensures
+        came_as(log, log[i]->Bad_d, log[i]->Bad_gen, log[i]->Bad_p.pn),
+{
+    let a = log.take(i);
+    assert(log_ext(a, log)) by {
+        reveal(log_ext);
+    }
+    if let TlsCall::Bad { d, off, gen, seen, code, p } = log[i] {
+        assert(may_follow(cfg, tp, a, log[i])) by {
+            reveal(acts_ok);
+        }
+        lemma_bad_as(cfg, tp, a, d, off, gen, seen, code, p);
+        lemma_came_ext(a, log, d, gen, p.pn);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_bad_as(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, seen: nat, code: u64, p: SpecPlain)
+    requires
+        bad_ok(cfg, tp, a, d, off, gen, seen, code, p),
+        p.kind is OneRtt,
+    ensures
+        came_as(a, d, gen, p.pn),
+{
+    hide(removed);
+    hide(key_is);
+    hide(gone);
+    hide(done_at);
+    reveal(bad_ok);
+    reveal(may_take);
+    reveal(came_as);
+    let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, seen, p, key) && is_bad(removed(a, d, off, seen, p.kind, key), gen, code, p);
+    assert(came_at(a, d, gen, p.pn, off, seen, key));
 }
 
 /// From the key phase `a` and the log `la` to `b` and `lb`, by the datagram `d` if any: the generation is the same or the client began the
@@ -254,6 +296,9 @@ proof fn lemma_went_rx(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
         lemma_rest_early(a, b, i);
         if let TlsCall::Bad { gen, code, p, .. } = lb[i] {
             if code == quic::codes::KEY_UPDATE_ERROR {
+                assert(rx_from(lb[i], d)) by {
+                    reveal(rx_ext);
+                }
                 let k = a.kp->Some_0;
                 if exists|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 < gen && z.0 > p.pn {
                     let z = choose|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 < gen && z.0 > p.pn;
@@ -780,6 +825,39 @@ proof fn lemma_went_sealed(m: SpecQuicServer, now: u64, new: SpecQuicServer, p: 
 
 // ---- accept --------------------------------------------------------------------------------------------------------------
 
+/// The log has no packet refused with KEY_UPDATE_ERROR.
+pub open spec fn none_early(log: Seq<TlsCall>) -> bool {
+    forall|i: int| 0 <= i < log.len() ==> !(#[trigger] log[i] matches TlsCall::Bad { code, .. } && code == quic::codes::KEY_UPDATE_ERROR)
+}
+
+/// So of a connection just accepted.
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_early(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+    ensures
+        none_early(new.log),
+{
+    hide(qs_kp_glue);
+    let (s1, s2) = lemma_accept_mid(d, path, now, r, tp, new, ev);
+    lemma_went_glue(s1, s2, None);
+    lemma_went_glue(s2, new, None);
+    lemma_went_trans(s1.kp, s1.log, s2.kp, s2.log, new.kp, new.log, None);
+    reveal(kp_went);
+    assert(none_early(new.log)) by {
+        assert forall|i: int| 0 <= i < new.log.len() implies !(#[trigger] new.log[i] matches TlsCall::Bad { code, .. } && code
+            == quic::codes::KEY_UPDATE_ERROR) by {
+            if i < s1.log.len() {
+                assert(new.log[i] == s1.log[i]) by {
+                    reveal(log_ext);
+                }
+            } else {
+                assert(early_went(s1.kp, s1.log, new.log, None, new.log[i]));
+            }
+        }
+    }
+}
+
 /// A connection just accepted: nothing taken under a newer generation than the first, which nothing was sent in.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accept_gens(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>)
@@ -789,6 +867,8 @@ pub proof fn lemma_accept_gens(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     ensures
         kp_sum(new.kp) == (0nat, None::<u64>, false),
         gens_by(Seq::empty(), new.log, 0),
+        kp_rx(new.kp) == Seq::<(u64, nat)>::empty(),
+        kp_low(new.kp),
 {
     hide(qs_kp_glue);
     reveal(accepted_ok);
@@ -797,8 +877,36 @@ pub proof fn lemma_accept_gens(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     lemma_went_glue(s2, new, None);
     lemma_went_trans(s1.kp, s1.log, s2.kp, s2.log, new.kp, new.log, None);
     reveal(kp_went);
+    assert(kp_rx(new.kp) =~= Seq::<(u64, nat)>::empty()) by {
+        if kp_rx(new.kp).len() > 0 {
+            assert(kp_rx(new.kp).contains(kp_rx(new.kp)[0]));
+        }
+    }
     lemma_born_gens(s1.log, new, d);
     lemma_gens_cat(Seq::empty(), s1.log, new.log, 0, 0);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_born_early(n: SpecQuicServer, d: Seq<u8>)
+    requires
+        born_logged(n, d),
+    ensures
+        none_early(n.log),
+{
+    reveal(born_logged);
+    reveal(rx_ext);
+    reveal(log_ext);
+    reveal(crate::api_spec::qs_rest::rest_logged);
+    let a = seq![TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }];
+    let c = n.h3s.conn;
+    let gn = choose|gn: nat| #[trigger] crate::api_spec::qs_rest::rest_new(None, None, c, gn, a, n.log);
+    assert forall|i: int| 0 <= i < n.log.len() implies !(#[trigger] n.log[i] matches TlsCall::Bad { code, .. } && code == quic::codes::KEY_UPDATE_ERROR) by {
+        if i == 0 {
+            assert(n.log[0] == a[0]);
+        } else {
+            assert(crate::api_spec::qs_rest::rest_entry(None, None, c, gn, n.log[i]));
+        }
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -810,6 +918,7 @@ proof fn lemma_accept_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: q
         accepted_ok(d, path, now, r, tp, Some(new), ev),
     ensures
         s.0.kp is None,
+        none_early(s.0.log),
         exists|e: TlsCall| rx_ext(#[trigger] seq![e], s.0.log, d) && e is Born,
         qs_kp_glue(s.0, s.1),
         qs_kp_glue(s.1, new),
@@ -822,6 +931,9 @@ proof fn lemma_accept_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: q
         accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
     assert(rx_ext(seq![TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }], s1.log, d)) by {
         reveal(born_logged);
+    }
+    assert(none_early(s1.log)) by {
+        lemma_born_early(s1, d);
     }
     assert(acts_ok(new.tls.cfg, new.tls.tp, new.log)) by {
         reveal(qs_kp_glue);

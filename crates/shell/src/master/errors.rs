@@ -422,6 +422,56 @@ pub open spec fn under_old_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
 }
 
+/// We had acknowledged, in a packet of key generation `n` sent before `h[at]`, a packet of that generation (`update_acked`).
+pub open spec fn acked_before(a: Seq<Act>, n: nat, at: int) -> bool {
+    exists|i: int, j: int, m: int, r: int| #![trigger a[i]->Sent_ps[j].frames[m], a[r]->Opened_p]
+        0 <= i < a.len() && a[i] is Sent && a[i]->Sent_at < at && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt
+            && a[i]->Sent_gens[j] == n && 0 <= m < a[i]->Sent_ps[j].frames.len() && 0 <= r < i && a[r] is Opened && a[r]->Opened_p.kind is OneRtt
+            && a[r]->Opened_gen == n && (a[i]->Sent_ps[j].frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[r]->Opened_p.pn))
+}
+
+/// The 1-RTT packet of the datagram `h[at]`, received by now, has the number `pn` and was protected with the keys of generation `g`; it need
+/// not have been taken (`authentic`), and its payload may be in error.
+pub open spec fn came_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64) -> bool {
+    exists|off: nat, seen: nat| #[trigger] came_there(h, cfg, l, a, at, off, seen, g, pn)
+}
+
+pub open spec fn came_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, seen: nat, g: nat, pn: u64) -> bool {
+    &&& authentic(h, cfg, l, a, at, off, seen, g)
+    &&& match unprotected(h, cfg, l, a, ev_data(h[at]), off, PacketKind::OneRtt, g, largest_opened(a.take(seen as int), PacketKind::OneRtt)) {
+        Ok((Some(p), _)) => p.pn == pn,
+        Ok((None, _)) => false,
+        Err((_, p)) => p.pn == pn,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
+//# If an endpoint detects a second update before it has
+//# sent any packets with updated keys containing an acknowledgment for
+//# the packet that initiated the key update, it indicates that its peer
+//# has updated keys twice without awaiting confirmation.  An endpoint
+//# MAY treat such consecutive key updates as a connection error of type
+//# KEY_UPDATE_ERROR.
+/// The client updated its keys twice: a packet of one generation came, and then one of the next, before we had acknowledged any of the first
+/// under its own keys.
+pub open spec fn update_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|at: int, g: nat, pn: u64| #[trigger] came_under(h, cfg, l, a, at, g, pn) && g > 1 && !acked_before(a, (g - 1) as nat, at) && exists|
+        x: int,
+        off: nat,
+        seen: nat,
+    | #[trigger] authentic(h, cfg, l, a, x, off, seen, (g - 1) as nat)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# Packets with higher packet numbers MUST be protected with either the
+//# same or newer packet protection keys than packets with lower packet
+//# numbers.
+/// Two packets came, whichever first, the one with the higher number under the older keys.
+pub open spec fn keys_crossed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|at: int, g: nat, pn: u64, x: int, f: nat, n: u64| #[trigger] came_under(h, cfg, l, a, at, g, pn) && #[trigger] came_under(h, cfg, l, a, x, f, n)
+        && f < g && n > pn
+}
+
 /// The packets of `d` from its `n`-th on.
 pub open spec fn packets_from(d: Seq<u8>, n: nat) -> nat
     decreases d.len() - n,
