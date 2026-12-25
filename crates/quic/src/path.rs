@@ -1377,6 +1377,7 @@ impl Paths {
             v + MAX_PATHS <= path_id_max(),
             old(b).n() >= c_replace_path(),
         ensures
+            final(b).asked() <= old(b).asked() + crate::ask::m_new_path(),
             old(b).n() - final(b).n() <= c_replace_path(),
             final(self).wf(),
             paths_replace(*old(self), *final(self), v),
@@ -1412,6 +1413,7 @@ impl Paths {
                 }
             }
         }
+        proof { Budget::ask(b, crate::ask::m_new_path()); }
         let ok = self.insert(v + MAX_PATHS as u64);
         assert(ok);
     }
