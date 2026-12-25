@@ -333,6 +333,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 3 * old(self).events_spec().len() + 1,
         ensures
+            final(bud).asked() <= old(bud).asked() + old(self).events_spec().len() * (3 * byteq::capvec::slot_bytes::<StreamEvent>() + 6 * crate::avl::node_bytes::<()>()),
             final(self).wf(),
             final(self).settled(),
             r.wf(),
@@ -342,14 +343,21 @@ impl Connection {
     {
         let ghost o = *self;
         let n = self.events.len();
+        proof { Budget::ask(bud, n as nat * byteq::capvec::slot_bytes::<StreamEvent>()); }
         let mut v: Vec<StreamEvent> = Vec::with_capacity(n);
         let ghost v0 = v;
+        proof { Budget::ask(bud, n as nat * (6 * crate::avl::node_bytes::<()>())); }
         self.poll_stream_events_body(&mut v);
         proof {
             Connection::lemma_conn_polled(o, *self);
             lemma_rs_kept_view(o, *self);
             assert(v@ =~= o.events_spec());
         }
+        proof {
+            let (e, x) = (byteq::capvec::slot_bytes::<StreamEvent>(), 6 * crate::avl::node_bytes::<()>());
+            assert(n * e + n * x + n * e + n * e == n * (3 * e + x)) by (nonlinear_arith);
+        }
+        proof { Budget::ask(bud, n as nat * byteq::capvec::slot_bytes::<StreamEvent>()); }
         let mut r: CapVec<StreamEvent> = CapVec::new(v.len());
         let ghost v1 = v;
         vec_into_cap(&mut v, &mut r, Tracked(bud));
