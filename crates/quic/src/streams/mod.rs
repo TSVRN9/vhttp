@@ -5608,6 +5608,128 @@ proof fn lemma_part_push(s0: Streams, s1: Streams, r: int, e: Entry)
     }
 }
 
+/// `lemma_gc`'s entries and records (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_gc_entries(s0: Streams, s1: Streams, i: int, e: Entry)
+    requires
+        s1.entries.wf(),
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        e == s0.entries@[i],
+        !e.queued,
+        e.recv matches Some(r) ==> terminal(r.rfc().state) && recv_queued(r.rfc()).len() == 0 && !r.rfc().stop_ev,
+        s1.entries@ == s0.entries@.remove(i),
+        s1.q == s0.q,
+        s1.conn_recv == s0.conn_recv,
+        s1.conn_counted == s0.conn_counted,
+        s1.conn_send == s0.conn_send,
+        s1.rx_conn == s0.rx_conn,
+        s1.rx_bidi == s0.rx_bidi,
+        s1.rx_uni == s0.rx_uni,
+        s1.tx_bidi == s0.tx_bidi,
+        s1.tx_uni == s0.tx_uni,
+        s1.tx_gone@ == s0.tx_gone@ + val(e, 8),
+        s1.failed == s0.failed,
+        s1.rtr == s0.rtr,
+        s1.resets == s0.resets,
+        s1.fins == s0.fins,
+        s1.released == s0.released,
+        s1.grants == s0.grants,
+        s1.ends == s0.ends,
+        // H34-R1: a peer stream is removed only once released.
+        e.id % 4 != 3 ==> e.released,
+        // QS-4b: `gc`'s condition: the sending part is terminal (RFC 9000 §3.1).
+        e.send matches Some(p) ==> p.state() is DataRecvd || p.state() is ResetRecvd,
+        e.id % 4 == 3 ==> s1.ids == s0.ids && s1.removed == s0.removed && s1.gone == s0.gone,
+        e.id % 4 != 3 ==> {
+            let b = e.id % 4 == 0;
+            let c0 = s0.ids.peer_credit_spec(b);
+            let c1 = s1.ids.peer_credit_spec(b);
+            &&& s1.ids.wf()
+            &&& forall|bb: bool| #[trigger]
+                s1.ids.peer_opened_spec(bb) == s0.ids.peer_opened_spec(bb)
+            &&& s1.ids.peer_credit_spec(!b) == s0.ids.peer_credit_spec(!b)
+            &&& s1.ids.local_uni_spec() == s0.ids.local_uni_spec()
+            &&& c1.consumed_spec() == c0.consumed_spec() + 1
+            &&& c1.window_spec() == c0.window_spec()
+            &&& s1.removed@ == s0.removed@.insert(e.id)
+            &&& s1.gone@ == s0.gone@ + val(e, 0)
+        },
+    ensures
+        wf_entries(s1.entries@, s1.ids, s1.rx_bidi, s1.rx_uni, s1.rtr@, s1.removed@, s1.resets@),
+{
+    reveal(wf_entries);
+    assert(s0.ids.wf() && s1.ids.wf()) by {
+        reveal(wf_limits);
+    }
+    s0.ids.lemma_wf();
+    s1.ids.lemma_wf();
+    let a = s0.entries@;
+    let t = s1.entries@;
+    let id = e.id;
+    assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
+    if let Some(r) = e.recv {
+        r.lemma_wf();
+        let w = if id % 4 == 0 {
+            s0.rx_bidi
+        } else {
+            s0.rx_uni
+        };
+        assert(r.rfc() == rfc_recv(id, w, s0.rtr@[id]));
+    }
+    assert forall|k: int| 0 <= k < t.len() implies t[k] == a[if k < i { k } else { k + 1 }] by {}
+    assert forall|y: u64| #[trigger] created(s1.ids, y) == created(s0.ids, y) by {}
+    assert forall|k: int| 0 <= k < t.len() implies (#[trigger] t[k]).id != id by {
+        let kk = if k < i { k } else { k + 1 };
+        assert(t[k] == a[kk]);
+    }
+    assert forall|j: int, k: int|
+        0 <= j < t.len() && 0 <= k < t.len() && j != k implies (#[trigger] t[j]).id != (
+        #[trigger] t[k]).id by {
+        let jj = if j < i { j } else { j + 1 };
+        let kk = if k < i { k } else { k + 1 };
+        assert(t[j] == a[jj] && t[k] == a[kk]);
+    }
+    assert forall|k: int| 0 <= k < t.len() implies {
+        &&& entry_ok(#[trigger] t[k], s1.rx_bidi, s1.rx_uni)
+        &&& created(s1.ids, t[k].id)
+        &&& !s1.removed@.contains(t[k].id)
+        &&& (t[k].recv matches Some(r) ==> s1.rtr@.contains_key(t[k].id) && s1.rtr@[t[k].id]
+            == r.trace())
+        &&& (t[k].send matches Some(p) ==> (p.reset_spec() matches Some(c)
+            ==> s1.resets@.contains_key(t[k].id) && s1.resets@[t[k].id].0 == c.0) && (
+        s1.resets@.contains_key(t[k].id) ==> p.reset_spec() is Some))
+    } by {
+        let kk = if k < i { k } else { k + 1 };
+        assert(t[k] == a[kk]);
+    }
+    assert forall|y: u64| #[trigger] s1.rtr@.contains_key(y) == s1.ids.peer_created_spec(y) by {
+        assert(s0.rtr@.contains_key(y) == s0.ids.peer_created_spec(y));
+    }
+    assert forall|y: u64| #[trigger] s1.removed@.contains(y) implies s1.rtr@.contains_key(y)
+        && removed_ok(rfc_recv(y, if y % 4 == 0 { s1.rx_bidi } else { s1.rx_uni }, s1.rtr@[y]))
+        by {
+        if y != id {
+            assert(s0.removed@.contains(y));
+        }
+    }
+    assert forall|y: u64| #[trigger]
+        s1.rtr@.contains_key(y) && !s1.removed@.contains(y) implies has_id(t, y) by {
+        assert(y != id) by {
+            if y == id {
+                assert(id % 4 == 0 || id % 4 == 2);
+            }
+        }
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == y;
+        assert(k != i);
+        let kk = if k < i { k } else { k - 1 };
+        assert(t[kk] == a[k]);
+    }
+    assert forall|y: u64| #[trigger] s1.resets@.contains_key(y) implies created(s1.ids, y) by {
+        assert(created(s0.ids, y));
+    }
+}
+
 /// `gc`'s removal preserves the invariant.
 proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     requires
@@ -5688,57 +5810,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         };
         assert(r.rfc() == rfc_recv(id, w, s0.rtr@[id]));
     }
-    assert forall|k: int| 0 <= k < t.len() implies t[k] == a[if k < i { k } else { k + 1 }] by {}
-    assert forall|y: u64| #[trigger] created(s1.ids, y) == created(s0.ids, y) by {}
-    assert forall|k: int| 0 <= k < t.len() implies (#[trigger] t[k]).id != id by {
-        let kk = if k < i { k } else { k + 1 };
-        assert(t[k] == a[kk]);
-    }
-    assert forall|j: int, k: int|
-        0 <= j < t.len() && 0 <= k < t.len() && j != k implies (#[trigger] t[j]).id != (
-        #[trigger] t[k]).id by {
-        let jj = if j < i { j } else { j + 1 };
-        let kk = if k < i { k } else { k + 1 };
-        assert(t[j] == a[jj] && t[k] == a[kk]);
-    }
-    assert forall|k: int| 0 <= k < t.len() implies {
-        &&& entry_ok(#[trigger] t[k], s1.rx_bidi, s1.rx_uni)
-        &&& created(s1.ids, t[k].id)
-        &&& !s1.removed@.contains(t[k].id)
-        &&& (t[k].recv matches Some(r) ==> s1.rtr@.contains_key(t[k].id) && s1.rtr@[t[k].id]
-            == r.trace())
-        &&& (t[k].send matches Some(p) ==> (p.reset_spec() matches Some(c)
-            ==> s1.resets@.contains_key(t[k].id) && s1.resets@[t[k].id].0 == c.0) && (
-        s1.resets@.contains_key(t[k].id) ==> p.reset_spec() is Some))
-    } by {
-        let kk = if k < i { k } else { k + 1 };
-        assert(t[k] == a[kk]);
-    }
-    assert forall|y: u64| #[trigger] s1.rtr@.contains_key(y) == s1.ids.peer_created_spec(y) by {
-        assert(s0.rtr@.contains_key(y) == s0.ids.peer_created_spec(y));
-    }
-    assert forall|y: u64| #[trigger] s1.removed@.contains(y) implies s1.rtr@.contains_key(y)
-        && removed_ok(rfc_recv(y, if y % 4 == 0 { s1.rx_bidi } else { s1.rx_uni }, s1.rtr@[y]))
-        by {
-        if y != id {
-            assert(s0.removed@.contains(y));
-        }
-    }
-    assert forall|y: u64| #[trigger]
-        s1.rtr@.contains_key(y) && !s1.removed@.contains(y) implies has_id(t, y) by {
-        assert(y != id) by {
-            if y == id {
-                assert(id % 4 == 0 || id % 4 == 2);
-            }
-        }
-        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == y;
-        assert(k != i);
-        let kk = if k < i { k } else { k - 1 };
-        assert(t[kk] == a[k]);
-    }
-    assert forall|y: u64| #[trigger] s1.resets@.contains_key(y) implies created(s1.ids, y) by {
-        assert(created(s0.ids, y));
-    }
+    lemma_gc_entries(s0, s1, i, e);
     if let Some(p) = e.send {
         p.lemma_wf();
     }
