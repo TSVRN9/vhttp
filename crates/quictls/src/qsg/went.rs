@@ -96,7 +96,7 @@ pub open spec fn heard_on(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool 
         &&& a.h3s.conn.v_phase_spec() is Open
         &&& log_ext(a.log, b.log)
         &&& exists|m: LdRun| #[trigger] calm(a.h3s.conn.ld, m) && log_ran(m, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
-            && lossless(m, a.h3s.conn.ld.steps.len() as int)
+            && lossless(m, a.h3s.conn.ld.steps.len() as int) && mads_by(m, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad)
     }
 }
 
@@ -124,7 +124,7 @@ pub open spec fn still(a: SpecQuicServer, b: SpecQuicServer) -> bool {
         b.h3s.conn.ld,
         a.h3s.conn.ld.steps.len() as int,
         b.h3s.conn.now,
-    ) && fired_right(a, b)
+    ) && fired_right(a, b) && mads_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad)
 }
 
 /// From `a` to `b`, still open, no PTO expired, and the backoff was reset by ACKs just when they acknowledged a packet in flight.
@@ -195,6 +195,7 @@ proof fn lemma_went_ran(a: SpecQuicServer, b: SpecQuicServer, t: u64)
 {
     lemma_calm_refl(a.h3s.conn.ld);
     lemma_lossless_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
+    lemma_mads_none(a.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad);
 }
 
 /// A call that enters nothing in the log.
@@ -223,6 +224,7 @@ proof fn lemma_went_same(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     if b.h3s.conn.v_phase_spec() is Open {
         lemma_late_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, b.h3s.conn.now);
         lemma_unfired_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int);
+        lemma_mads_none(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad);
     }
     reveal(fired_right);
     lemma_went_calm(a, b, t);
@@ -432,6 +434,17 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
                     lemma_lossless_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
                 }
             }
+            assert(mads_by(v1.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, ack_tp_in(old.log).mad)) by {
+                assert(old.h3s.conn.v_peer_mad_spec() == ack_tp_in(old.log).mad) by {
+                    reveal(pump_step);
+                    reveal(timer_told);
+                }
+                reveal(quic::conn::conn_ld_pumped);
+                lemma_mads_none(old.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, ack_tp_in(old.log).mad);
+                if v1.h3s.conn.ld != old.h3s.conn.ld {
+                    lemma_mads_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
+                }
+            }
             if quic::api_spec::ld_run::ld_ok(new.h3s.conn.ld) {
                 assert(paired(old.h3s.conn.ld, v1.h3s.conn.ld)) by {
                     reveal(quic::conn::conn_ld_pumped);
@@ -540,6 +553,7 @@ pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
         lemma_unfold_v_now_spec(m.conn);
         assert(new.h3s.conn.now == m.conn.now);
         lemma_late_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec());
+        lemma_mads_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec(), ack_tp_in(old.log).mad);
         assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
             lemma_homed_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec(), path_slot(p));
         }
@@ -570,6 +584,11 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         let mad = m.h3s.conn.v_peer_mad_spec();
         lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad);
         lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad);
+        assert(mad == ack_tp_in(old.log).mad) by {
+            reveal(transmit_step);
+            reveal(timer_told);
+        }
+        lemma_mads_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad);
         assert forall|t: u64| #[trigger] lost_by(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t) by {
             lemma_late_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, t);
         }

@@ -597,7 +597,7 @@ pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_queue_kept(a: LdState, act: LdAct, b: LdState)
+pub proof fn lemma_queue_kept(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
         !(act is Acked || act is Lost || act is Evicted || act is Pump),

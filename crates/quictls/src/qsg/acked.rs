@@ -242,6 +242,7 @@ pub proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
         new.h3s.conn.v_phase_spec() is Open ==> {
             &&& old.h3s.conn.v_phase_spec() is Open
             &&& m.h3s.conn.ld == old.h3s.conn.ld
+            &&& m.h3s.conn.v_peer_mad_spec() == old.h3s.conn.v_peer_mad_spec()
             &&& quic::api_spec::ld_run::ld_sent(m.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec())
             &&& new.log == qs_updated(old, now, p is Some).log
         },
@@ -253,6 +254,8 @@ pub proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_mad_spec(m.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_mad_spec(old.h3s.conn);
     m
 }
 

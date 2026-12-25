@@ -739,6 +739,9 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         quic::rfc_conn::ids_logged(c2),
         quic::api_spec::conn_fed::trs_lawful(c2),
         crate::api_spec::qs_view::tp_told(c2, t),
+        // ... and what persistent congestion is judged by is what `conn_inv(c)` has (`qs_gone::lemma_timer_told`)
+        c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
+        crate::api_spec::qs_ran::tp_logged(c, sat_log()),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         transmit_step(r.0, now, r.1, None, Seq::empty()),
@@ -756,6 +759,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     crate::api_spec::qs_credit::lemma_log_credit(q2);
     reveal(crate::api_spec::qs_link::taken_same);
     crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
+    crate::api_spec::qs_gone::lemma_timer_told(q);
     reveal(transmit_step);
     (q, q2)
 }
@@ -845,6 +849,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 {
     reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
+    crate::api_spec::qs_gone::lemma_timer_told(q);
     quic::api_spec::conn_on::lemma_on_refl(c);
     quic::api_spec::conn_fed::lemma_fed_kept(c, c, stash_path(q), 0);
     reveal(crate::api_spec::qs_link::taken_same);

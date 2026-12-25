@@ -163,6 +163,8 @@ pub open spec fn transmit_step(
     &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
+    // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
+    &&& timer_told(old)
 }
 
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the
@@ -481,6 +483,8 @@ pub open spec fn pump_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
+    // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
+    &&& timer_told(old)
     // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).
     &&& late(old.tls.cfg, old.tls.tp, old.log, new.log)
     // No datagram is kept but the one kept before.

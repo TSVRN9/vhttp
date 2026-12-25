@@ -139,6 +139,72 @@ pub proof fn lemma_unfired_sent(o: LdRun, n: LdRun, mad: u64)
     reveal(ld_sent);
 }
 
+/// The controller's steps of `n` from the `i`th on went by the peer's max_ack_delay `mad` (RFC 9002 §7.6.1).
+#[verifier::opaque]
+pub open spec fn mads_by(n: LdRun, i: int, mad: u64) -> bool {
+    forall|v: int| i <= v < n.steps.len() ==> ((#[trigger] n.steps[v]).act matches LdAct::Pump { mad: m, .. } ==> m == mad)
+}
+
+pub proof fn lemma_mads_none(n: LdRun, i: int, mad: u64)
+    requires
+        n.steps.len() <= i,
+    ensures
+        mads_by(n, i, mad),
+{
+    reveal(mads_by);
+}
+
+pub proof fn lemma_mads_trans(a: LdRun, b: LdRun, c: LdRun, mad: u64)
+    requires
+        b.grew(a),
+        c.grew(b),
+        mads_by(b, a.steps.len() as int, mad),
+        mads_by(c, b.steps.len() as int, mad),
+    ensures
+        mads_by(c, a.steps.len() as int, mad),
+{
+    reveal(mads_by);
+    lemma_steps_kept(a, b, c);
+    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies ((#[trigger] c.steps[v]).act matches LdAct::Pump { mad: m, .. } ==> m == mad) by {
+        if v < b.steps.len() {
+            assert(c.steps[v] == b.steps[v]);
+        }
+    }
+}
+
+pub proof fn lemma_mads_sent(o: LdRun, n: LdRun, mad: u64)
+    requires
+        ld_sent(o, n, mad),
+    ensures
+        mads_by(n, o.steps.len() as int, mad),
+{
+    reveal(mads_by);
+    reveal(ld_sent);
+}
+
+pub proof fn lemma_mads_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64, mad: u64)
+    requires
+        ld_by(o, n, LdCause::Timer { e, t }),
+    ensures
+        mads_by(n, o.steps.len() as int, mad),
+{
+    reveal(mads_by);
+    reveal(ld_by);
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies ((#[trigger] n.steps[v]).act matches LdAct::Pump { mad: m, .. } ==> m == mad) by {
+        assert(caused(LdCause::Timer { e, t }, n.steps[v].act));
+    }
+}
+
+pub proof fn lemma_mads_pumped(o: LdRun, n: LdRun, mad: u64)
+    requires
+        pumped(o, n, mad, false),
+    ensures
+        mads_by(n, o.steps.len() as int, mad),
+{
+    reveal(mads_by);
+    super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { mad, now: o.now_state().clock });
+}
+
 /// A space with a packet in flight is not given up.
 pub proof fn lemma_flight_live(r: LdRun, i: int, k: PacketKind)
     requires

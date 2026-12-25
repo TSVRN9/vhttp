@@ -12,6 +12,8 @@ pub mod qs_taken;
 pub mod qs_ran;
 pub mod qs_heard;
 pub mod qs_fed;
+#[cfg(verus_keep_ghost)]
+pub mod qs_floor;
 pub mod qs_late;
 pub mod qs_gen;
 pub mod qs_held;

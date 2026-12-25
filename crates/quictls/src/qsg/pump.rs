@@ -739,6 +739,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         crate::api_spec::qs_tls::ran_ok(v4.log, v4.tls),
         crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
         crate::api_spec::qs_gone::gone_told(v4),
+        crate::api_spec::qs_gone::timer_told(v0),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -1353,6 +1354,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_timer();
             assert(v0.h3s.conn.rs is Some) by {
                 self.s.lemma_wf();
                 quic::api_spec::conn_on::lemma_has_rec(v0.h3s.conn);

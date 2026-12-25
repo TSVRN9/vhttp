@@ -222,7 +222,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 
     /// What the loss detection timer reads is told by its log.
     #[verifier::spinoff_prover]
-    proof fn lemma_timer(&self)
+    pub(super) proof fn lemma_timer(&self)
         requires
             self.wf(),
         ensures
@@ -589,6 +589,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_timer();
             self.s.lemma_wf();
             lemma_dgram_le(self.s.mem_len());
         }
