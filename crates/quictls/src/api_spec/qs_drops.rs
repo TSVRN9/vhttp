@@ -285,7 +285,7 @@ proof fn lemma_after_phase(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     lemma_open_before(s3c.h3s.conn, new.h3s.conn, Seq::empty());
 }
 
-proof fn lemma_pkts_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
+pub(super) proof fn lemma_pkts_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
     requires
         log_ext(a, b),
     ensures

@@ -2323,6 +2323,8 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
         conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, 0),
 {
     lemma_sat_only_path0(w.zp);
+    lemma_sat_recs(w.zp);
+    crate::api_spec::refusals::lemma_rec_new(w.zp);
     crate::conn::lemma_cids_inv_polled(w.zq);
     crate::conn::lemma_rec_kept_same(w.zp, w.zq);
     lemma_sat_crypto(w.zp);

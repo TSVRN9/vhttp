@@ -325,6 +325,7 @@ impl Connection {
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
             conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path, now),
             conn_accept_rx(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+            conn_accept_recs(match r { Some(c) => Some(c.view_spec()), None => None }),
     {
         proof {
             Connection::lemma_accept_ask();

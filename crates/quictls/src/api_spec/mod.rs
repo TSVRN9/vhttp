@@ -9,6 +9,8 @@ pub mod qs_undone;
 pub mod qs_ate;
 pub mod qs_link;
 #[cfg(verus_keep_ghost)]
+pub mod qs_first;
+#[cfg(verus_keep_ghost)]
 pub mod qs_met;
 #[cfg(verus_keep_ghost)]
 pub mod qs_where;

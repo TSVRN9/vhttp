@@ -133,6 +133,7 @@ pub open spec fn conn_step_accept(
     &&& conn_accept_tp(r, first.dcid, local_tp)
     &&& conn_accept_ld(r, path, now)
     &&& conn_accept_rx(r, path)
+    &&& conn_accept_recs(r)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_fresh(r)
 }

@@ -187,7 +187,7 @@ pub proof fn lemma_first_passes(first: SpecPlain, len: usize, path: PathId, now:
 }
 
 /// RFC 9000 §12.4: an Initial packet has no PATH_CHALLENGE frame.
-proof fn lemma_no_challenge(fs: Seq<crate::frame::SpecFrame>)
+pub proof fn lemma_no_challenge(fs: Seq<crate::frame::SpecFrame>)
     requires
         crate::payload::frames_received(fs, PacketKind::Initial),
     ensures
