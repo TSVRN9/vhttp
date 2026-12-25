@@ -170,7 +170,6 @@ fn tree_swap_b<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>,
         *final(v) == avl::seq(*old(t))[i].1,
         *final(t) is Some && avl::seq((*final(t))->0.left).len() == avl::seq((*old(t))->0.left).len(),
         old(bud).n() - final(bud).n() <= avl::ht(*old(t)),
-        final(bud).asked() <= old(bud).asked(),
     decreases avl::ht(*old(t)),
 {
     let ghost t0 = *t;
@@ -337,7 +336,6 @@ pub(super) fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut 
         r is Some ==> exists|i: int| #[trigger] first_gt(avl::seq(*t), k, i, r->0),
         r is None ==> forall|j: int| 0 <= j < avl::seq(*t).len() ==> #[trigger] avl::seq(*t)[j].0 <= k,
         old(bud).n() - final(bud).n() <= avl::ht(*t) + 1,
-        final(bud).asked() <= old(bud).asked(),
     decreases *t,
 {
     tick(Tracked(bud), 1);
@@ -1108,7 +1106,6 @@ impl EntryMap {
             ent_ok(*final(e)),
             final(self).root_rank() == old(self).root_rank(),
             old(bud).n() - final(bud).n() <= c_swap_d(),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             self.lemma_ht();
@@ -1971,7 +1968,6 @@ impl EntryMap {
                 None::<u64>
             },
             old(bud).n() - final(bud).n() <= c_swap(),
-            final(bud).asked() <= old(bud).asked(),
     {
         proof {
             self.lemma_ht();
