@@ -53,7 +53,10 @@ pub mod open_kinds;
 pub mod ld_run;
 pub mod ld_told;
 pub mod ld_held;
+pub mod ld_set;
 pub mod conn_held;
+pub mod conn_marks;
+pub mod marks_run;
 #[cfg(verus_keep_ghost)]
 pub mod ld_sent;
 #[cfg(verus_keep_ghost)]

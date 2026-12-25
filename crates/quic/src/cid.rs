@@ -2027,12 +2027,13 @@ impl PeerCids {
             r.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (scid0@, None)),
             r.current_spec() == 0,
             r.largest_rpt_spec() == 0,
+            crate::api_spec::conn_held::unmarked(r),
             r.backlog() == 0,
             r.evict_pending_spec().len() + r.evict_unacked_spec().len() == 0,
             r.evict_room(),
             forall|s: u64| !#[trigger] r.evicted(s),
     {
-        proof { reveal(rings_of); reveal(ev_ok); }
+        proof { reveal(rings_of); reveal(ev_ok); reveal(crate::api_spec::conn_held::unmarked); }
         let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize);
         active.push((0u64, exact_copy(scid0), None, true));
         let r = PeerCids {

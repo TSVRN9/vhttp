@@ -16,6 +16,8 @@ use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, path_a
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_held::told_held;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_marks::{marks_got, marks_out};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_held::held;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
@@ -61,6 +63,7 @@ impl Connection {
             r is None ==> n.polled().len() == 0,
             r matches Some(d) ==> done_sent(m.hs_done, n.hs_done, d@) && forall|i: int| 0 <= i < d@.packets.len() ==> crate::payload::frames_sendable(
                 (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
+            n.phase_spec() is Open ==> rets_sent(m.peer_cids, n.peer_cids, match r { Some(d) => Some(d@), None => None }),
         ensures
             conn_ld_sent(o.view_spec(), f.view_spec(), r is None),
             crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -95,14 +98,16 @@ impl Connection {
         }
     }
 
-    /// RFC 9000 §13.3: the datagram that carries HANDSHAKE_DONE has its record.
+    /// RFC 9000 §13.3: what a datagram carries has its record.
     #[verifier::spinoff_prover]
     proof fn lemma_poll_held(m: Connection, n: Connection, r: Option<OutDatagram>)
         requires
             m.rs.wf(),
             m.phase_spec() is Open,
             n.phase_spec() is Open,
-            told_held(m.rs.ld(), m.hs_done),
+            Connection::marked_held(m),
+            peer_ids_same(m.peer_cids, n.peer_cids),
+            rets_sent(m.peer_cids, n.peer_cids, match r { Some(d) => Some(d@), None => None }),
             crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()),
             Connection::sent_counted(m, n, r),
             n.hs_done == m.hs_done || m.hs_done is Pending && n.hs_done is Sent && n.polled().contains(SpecFrame::HandshakeDone),
@@ -110,14 +115,22 @@ impl Connection {
             r matches Some(d) ==> done_sent(m.hs_done, n.hs_done, d@) && forall|i: int| 0 <= i < d@.packets.len() ==> crate::payload::frames_sendable(
                 (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
         ensures
-            told_held(n.rs.ld(), n.hs_done),
+            Connection::marked_held(n),
     {
         m.rs.lemma_wf();
+        let (o1, g1) = (marks_out(m.streams, m.local_cids, m.peer_cids), marks_got(m.streams, m.local_cids, m.peer_cids));
+        let (o2, g2) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
+        let ps = match r { Some(d) => d@.packets, None => Seq::empty() };
+        crate::api_spec::conn_marks::lemma_marks_sent(m.streams, m.local_cids, m.peer_cids, ps, n.streams, n.local_cids, n.peer_cids);
         match r {
-            None => crate::api_spec::ld_held::lemma_told_unsent(m.rs.ld(), n.rs.ld(), m.hs_done),
+            None => {
+                crate::api_spec::ld_held::lemma_told_unsent(m.rs.ld(), n.rs.ld(), m.hs_done);
+                crate::api_spec::ld_set::lemma_set_unsent(m.rs.ld(), n.rs.ld(), o1, g1, o2, g2);
+            },
             Some(d) => {
                 let ps = d@.packets;
                 crate::api_spec::ld_held::lemma_told_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), m.hs_done, n.hs_done);
+                crate::api_spec::ld_set::lemma_set_sent(m.rs.ld(), n.rs.ld(), ps, path_slot(d@.path), clamped(n.now, m.rs.clock()), o1, g1, o2, g2);
             },
         }
     }
@@ -126,14 +139,16 @@ impl Connection {
     proof fn lemma_mark_held(n: Connection, f: Connection)
         requires
             n.rs.wf(),
-            told_held(n.rs.ld(), n.hs_done),
+            Connection::marked_held(n),
             Connection::marked(n, f),
         ensures
-            told_held(f.rs.ld(), f.hs_done),
+            Connection::marked_held(f),
     {
         n.rs.lemma_wf();
         reveal(crate::api_spec::ld_run::ld_marked);
         crate::api_spec::ld_held::lemma_told_on(n.rs.ld(), f.rs.ld(), n.hs_done, f.hs_done);
+        let (o1, g1) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
+        crate::api_spec::ld_set::lemma_set_on(n.rs.ld(), f.rs.ld(), o1, g1, o1, g1);
     }
 
     pub fn is_live(&self, k: PacketKind) -> (r: bool)

@@ -7,11 +7,15 @@ use super::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use super::ld_heard::{did_one, pumped};
 #[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use super::conn_marks::*;
 use super::ld_held::*;
+#[cfg(verus_keep_ghost)]
+use super::ld_set::*;
 use super::ld_run::*;
 use crate::conn::HsDone;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_ld_closed, conn_ld_completed, conn_ld_ok, conn_ld_pumped, conn_ld_timed, conn_rec_same, done_report, ld_drops, ld_emptied};
+use crate::conn::{conn_cids_ok, conn_ids_kept, conn_ids_left, conn_ld_closed, conn_ld_completed, conn_ld_ok, conn_ld_pumped, conn_ld_timed, conn_rec_same, done_report, ld_drops, ld_emptied};
 use crate::datagram::{PathId, SpecPlain};
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
@@ -26,13 +30,27 @@ pub open spec fn begun(d: HsDone) -> bool {
 
 /// `told_held`, of a connection that is open; and once its handshake is complete it began to send the frame (RFC 9001 §4.1.2).
 pub open spec fn held(v: SpecConn) -> bool {
-    v.v_phase_spec() is Open ==> told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done))
+    v.v_phase_spec() is Open ==> {
+        &&& told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done))
+        &&& set_held(v.ld, conn_out(v), conn_got(v))
+    }
+}
+
+/// None counts, of a connection at its start.
+pub open spec fn none_marked(v: SpecConn) -> bool {
+    unmarked(v.cids.peer_cids)
+}
+
+#[verifier::opaque]
+pub open spec fn unmarked(p: crate::cid::PeerCids) -> bool {
+    p.largest_rpt_spec() == 0 && forall|s: u64| !#[trigger] p.acked().contains(s)
 }
 
 /// No step yet.
 pub proof fn lemma_held_new(v: SpecConn)
     requires
         v.ld.steps.len() == 0,
+        none_marked(v),
         v.hs.hs_done is No,
         !v.live.complete,
         conn_ld_ok(v),
@@ -41,6 +59,8 @@ pub proof fn lemma_held_new(v: SpecConn)
 {
     reveal(conn_ld_ok);
     lemma_told_none(v.ld, v.hs.hs_done);
+    reveal(unmarked);
+    lemma_set_none(v.ld, conn_out(v), conn_got(v));
 }
 
 /// The witness's: its one packet is an Initial.
@@ -48,6 +68,7 @@ pub proof fn lemma_sat_held(v: SpecConn)
     requires
         super::ld_told::sat_run(v.ld),
         conn_ld_ok(v),
+        v.v_phase_spec() is Open ==> none_marked(v),
         !(v.hs.hs_done is Sent) && !(v.hs.hs_done is Acked),
         v.live.complete ==> v.hs.hs_done is Pending,
     ensures
@@ -55,6 +76,10 @@ pub proof fn lemma_sat_held(v: SpecConn)
 {
     reveal(conn_ld_ok);
     lemma_told_low(v.ld, v.hs.hs_done);
+    if v.v_phase_spec() is Open {
+        reveal(unmarked);
+        lemma_set_none(v.ld, conn_out(v), conn_got(v));
+    }
 }
 
 /// From `o` to `n` no report and no packet sent.
@@ -125,6 +150,7 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
         n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         n.hs.hs_done is Sent ==> o.hs.hs_done is Sent,
         n.hs.hs_done is Acked ==> o.hs.hs_done is Acked,
+        n.v_phase_spec() is Open ==> conn_ids_kept(o, n) || n.cids == o.cids,
         n.hs.hs_done is Pending || n.hs.hs_done == o.hs.hs_done && n.live.complete == o.live.complete,
         ({
             ||| n.ld == o.ld
@@ -146,6 +172,10 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
     }
     if n.v_phase_spec() is Open {
         lemma_told_on(o.ld, n.ld, o.hs.hs_done, n.hs.hs_done);
+        if n.cids != o.cids {
+            lemma_peer_marks(o.cids.peer_cids, n.cids.peer_cids);
+        }
+        lemma_set_on(o.ld, n.ld, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
     }
 }
 
@@ -156,6 +186,9 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
         held(o),
         conn_ld_ok(o),
         conn_ld_pumped(o, n),
+        conn_cids_ok(o),
+        conn_ids_left(o, n),
+        o.rs matches Some(v) ==> crate::conn::ids_report(o.cids.peer_cids, o.cids.local_cids, crate::api::recovery::pump_report(v), n.cids.peer_cids, n.cids.local_cids),
         n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         n.live.complete == o.live.complete,
         o.rs matches Some(v) ==> n.hs.hs_done == done_report(o.hs.hs_done, crate::api::recovery::pump_report(v)),
@@ -164,10 +197,23 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
 {
     reveal(conn_ld_ok);
     reveal(conn_ld_pumped);
-    if n.v_phase_spec() is Open && n.ld != o.ld {
-        let act = LdAct::Pump { mad: o.v_peer_mad_spec(), now: o.ld.now_state().clock };
-        assert(did_one(o.ld, n.ld, act));
-        lemma_told_pump(o.ld, n.ld, act, o.hs.hs_done);
+    if n.v_phase_spec() is Open {
+        let p = crate::api::recovery::pump_report(o.ld.now_state().v);
+        assert(o.cids.peer_cids.wf());
+        lemma_marks_reported(p, o.streams.streams, o.cids.local_cids, o.cids.peer_cids, n.streams.streams, n.cids.local_cids, n.cids.peer_cids);
+        if n.ld != o.ld {
+            let act = LdAct::Pump { mad: o.v_peer_mad_spec(), now: o.ld.now_state().clock };
+            assert(did_one(o.ld, n.ld, act));
+            lemma_told_pump(o.ld, n.ld, act, o.hs.hs_done);
+            assert(low(o.ld.now_state())) by {
+                reveal(told_held);
+            }
+            lemma_set_pump(o.ld, n.ld, act, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+        } else {
+            assert(p is None);
+            lemma_grew_refl(o.ld);
+            lemma_set_idle(o.ld, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+        }
     }
 }
 
@@ -182,6 +228,7 @@ pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
         n.hs == o.hs,
         n.live.complete == o.live.complete,
         conn_took_logged(o, n, path, len, now, ps, err, took),
+        crate::conn::conn_frames_judged(o, n, path, len, ps, err),
     ensures
         held(n),
 {
@@ -190,6 +237,12 @@ pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
     reveal(super::ld_from::ld_from);
     if n.v_phase_spec() is Open {
         lemma_told_on(o.ld, n.ld, o.hs.hs_done, n.hs.hs_done);
+        if ps.len() > 0 {
+            super::marks_run::lemma_dgram_marks(o, n, path, len, now, ps, err, took);
+        } else {
+            reveal(crate::conn::conn_frames_judged);
+        }
+        lemma_set_on(o.ld, n.ld, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
     }
 }
 
@@ -200,7 +253,7 @@ pub proof fn lemma_unheld_rejects(v: SpecConn)
         v.v_phase_spec() is Open,
         v.hs.hs_done is Sent,
         v.ld.now_state().v.space_gen[2] == 0,
-        !carry(v.ld.now_state(), crate::sent::RecFrame::HandshakeDone),
+        !carry(v.ld.now_state(), Claim::Is(crate::sent::RecFrame::HandshakeDone)),
     ensures
         !held(v),
 {

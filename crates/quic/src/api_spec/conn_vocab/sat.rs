@@ -845,6 +845,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.hs.hs_path == 0
     &&& z.hs.hs_dl == hs_deadline(0)
     &&& z.hs.hs_done is No
+    &&& crate::api_spec::conn_held::none_marked(z)
     &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == w.tp
     &&& sat_tp_retry(z)
@@ -1387,6 +1388,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         crate::rfc_conn::conn_tied(z),
         sat_unsent(z.lc.lc),
         !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
+        z.lc.lc.phase_spec() is Open ==> crate::api_spec::conn_held::none_marked(z),
     ensures
         conn_inv(z),
 {
@@ -1683,9 +1685,16 @@ proof fn lemma_sat_open_inv_zc(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zc),
 {
     lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
+    assert(w.zc.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v)) by {
+        crate::api_spec::ld_run::lemma_sat_ld();
+    }
     lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
+    assert(crate::streams::ev_bytes(w.zc.streams.events) <= crate::streams::EV_DATA_CAP as nat && (w.zc.streams.streams matches Some(s) ==> ev_match(
+        s,
+        event_views(w.zc.streams.events),
+    ))) by {
+        lemma_sat_ev_data(w.tp, p);
+    }
     lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zc, w.tp);
 }
@@ -1698,9 +1707,16 @@ proof fn lemma_sat_open_inv_za(w: SatOpen, p: SatOpenParts)
         conn_inv(w.za),
 {
     lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
+    assert(w.za.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v)) by {
+        crate::api_spec::ld_run::lemma_sat_ld();
+    }
     lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
+    assert(crate::streams::ev_bytes(w.za.streams.events) <= crate::streams::EV_DATA_CAP as nat && (w.za.streams.streams matches Some(s) ==> ev_match(
+        s,
+        event_views(w.za.streams.events),
+    ))) by {
+        lemma_sat_ev_data(w.tp, p);
+    }
     lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.za, w.tp);
 }

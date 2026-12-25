@@ -29,21 +29,41 @@ use crate::sent::RecFrame;
 
 verus! {
 
+/// Something that a packet carries and we send until it is acknowledged: a frame, byte `at` of our CRYPTO data or of stream `id`, or
+/// the end of that stream.
+pub enum Claim {
+    Is(RecFrame),
+    Crypto { at: int },
+    Byte { id: u64, at: int },
+    End { id: u64 },
+}
+
+/// The frames of a record hold it.
+pub open spec fn bears(fs: Seq<RecFrame>, q: Claim) -> bool {
+    match q {
+        Claim::Is(f) => fs.contains(f),
+        Claim::Crypto { at } => exists|i: int| 0 <= i < fs.len() && ((#[trigger] fs[i]) matches RecFrame::Crypto { off, len } && off <= at < off + len),
+        Claim::Byte { id, at } => exists|i: int|
+            0 <= i < fs.len() && ((#[trigger] fs[i]) matches RecFrame::Stream { id: d, off, len, .. } && d == id && off <= at < off + len),
+        Claim::End { id } => exists|i: int| 0 <= i < fs.len() && ((#[trigger] fs[i]) matches RecFrame::Stream { id: d, fin, .. } && d == id && fin),
+    }
+}
+
 /// A 1-RTT packet in flight carried `f`.
 #[verifier::opaque]
-pub open spec fn aloft(s: LdState, f: RecFrame) -> bool {
-    exists|x: int| 0 <= x < s.fl[2].len() && (#[trigger] s.fl[2][x]).frames.contains(f)
+pub open spec fn aloft(s: LdState, f: Claim) -> bool {
+    exists|x: int| 0 <= x < s.fl[2].len() && bears((#[trigger] s.fl[2][x]).frames, f)
 }
 
 /// ... or one detected acknowledged or lost, whose report waits.
 #[verifier::opaque]
-pub open spec fn waits(v: SpecRecovery, f: RecFrame) -> bool {
+pub open spec fn waits(v: SpecRecovery, f: Claim) -> bool {
     exists|i: int, j: int|
         0 <= i < v.backlog.len() && v.backlog[i].space == 2 && v.backlog[i].next <= j < v.backlog[i].records.len()
-            && (#[trigger] v.backlog[i].records[j]).frames.contains(f)
+            && bears((#[trigger] v.backlog[i].records[j]).frames, f)
 }
 
-pub open spec fn carry(s: LdState, f: RecFrame) -> bool {
+pub open spec fn carry(s: LdState, f: Claim) -> bool {
     aloft(s, f) || waits(s.v, f)
 }
 
@@ -54,8 +74,8 @@ pub open spec fn acks_rec(r: LdRun, t: int, x: int) -> bool {
 
 /// The client acknowledged a 1-RTT packet that carried `f`, among the first `m` steps.
 #[verifier::opaque]
-pub open spec fn acked_once(r: LdRun, m: int, f: RecFrame) -> bool {
-    exists|t: int, x: int| 0 <= t < m && #[trigger] acks_rec(r, t, x) && r.at(t).fl[2][x].frames.contains(f)
+pub open spec fn acked_once(r: LdRun, m: int, f: Claim) -> bool {
+    exists|t: int, x: int| 0 <= t < m && #[trigger] acks_rec(r, t, x) && bears(r.at(t).fl[2][x].frames, f)
 }
 
 /// A record below 1-RTT is of CRYPTO data alone (RFC 9000 §12.4, Table 3).
@@ -75,30 +95,30 @@ pub open spec fn low(s: LdState) -> bool {
 #[verifier::opaque]
 pub open spec fn told_held(r: LdRun, done: HsDone) -> bool {
     &&& low(r.now_state())
-    &&& r.now_state().v.space_gen[2] == 0 && done is Sent ==> carry(r.now_state(), RecFrame::HandshakeDone)
-    &&& done is Acked ==> acked_once(r, r.steps.len() as int, RecFrame::HandshakeDone)
+    &&& r.now_state().v.space_gen[2] == 0 && done is Sent ==> carry(r.now_state(), Claim::Is(RecFrame::HandshakeDone))
+    &&& done is Acked ==> acked_once(r, r.steps.len() as int, Claim::Is(RecFrame::HandshakeDone))
 }
 
 // =====================================================================================================================
 // One step
 // =====================================================================================================================
 
-proof fn lemma_aloft_at(s: LdState, x: int, f: RecFrame)
+proof fn lemma_aloft_at(s: LdState, x: int, f: Claim)
     requires
         0 <= x < s.fl[2].len(),
-        s.fl[2][x].frames.contains(f),
+        bears(s.fl[2][x].frames, f),
     ensures
         aloft(s, f),
 {
     reveal(aloft);
 }
 
-proof fn lemma_waits_at(v: SpecRecovery, i: int, j: int, f: RecFrame)
+proof fn lemma_waits_at(v: SpecRecovery, i: int, j: int, f: Claim)
     requires
         0 <= i < v.backlog.len(),
         v.backlog[i].space == 2,
         v.backlog[i].next <= j < v.backlog[i].records.len(),
-        v.backlog[i].records[j].frames.contains(f),
+        bears(v.backlog[i].records[j].frames, f),
     ensures
         waits(v, f),
 {
@@ -106,23 +126,23 @@ proof fn lemma_waits_at(v: SpecRecovery, i: int, j: int, f: RecFrame)
 }
 
 /// Detected records join the backlog; what waited waits.
-proof fn lemma_push_waits(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, f: RecFrame)
+proof fn lemma_push_waits(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, f: Claim)
     requires
         detected(v, w, k, lost, recs),
     ensures
         waits(v, f) ==> waits(w, f),
-        k is OneRtt ==> forall|x: int| 0 <= x < recs.len() && (#[trigger] recs[x]).frames.contains(f) ==> waits(w, f),
+        k is OneRtt ==> forall|x: int| 0 <= x < recs.len() && bears((#[trigger] recs[x]).frames, f) ==> waits(w, f),
 {
     if waits(v, f) {
         reveal(waits);
         let (i, j) = choose|i: int, j: int|
             0 <= i < v.backlog.len() && v.backlog[i].space == 2 && v.backlog[i].next <= j < v.backlog[i].records.len()
-                && (#[trigger] v.backlog[i].records[j]).frames.contains(f);
+                && bears((#[trigger] v.backlog[i].records[j]).frames, f);
         assert(w.backlog[i] == v.backlog[i]);
         lemma_waits_at(w, i, j, f);
     }
     if k is OneRtt {
-        assert forall|x: int| 0 <= x < recs.len() && (#[trigger] recs[x]).frames.contains(f) implies waits(w, f) by {
+        assert forall|x: int| 0 <= x < recs.len() && bears((#[trigger] recs[x]).frames, f) implies waits(w, f) by {
             lemma_waits_at(w, v.backlog.len() as int, x, f);
         }
     }
@@ -130,7 +150,7 @@ proof fn lemma_push_waits(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost:
 
 /// No step but a report's or the space's end takes a frame out of `carry`.
 #[verifier::spinoff_prover]
-proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: RecFrame)
+proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: Claim)
     requires
         a.fl.len() == 3,
         a.v.space_gen.len() == 3,
@@ -146,7 +166,7 @@ proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: RecFrame)
         LdAct::Sent { k, r, probe } => {
             if aloft(a, f) {
                 reveal(aloft);
-                let x = choose|x: int| 0 <= x < s.len() && (#[trigger] s[x]).frames.contains(f);
+                let x = choose|x: int| 0 <= x < s.len() && bears((#[trigger] s[x]).frames, f);
                 assert(b.fl[2][x] == s[x]);
             } else {
                 reveal(waits);
@@ -157,7 +177,7 @@ proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: RecFrame)
             lemma_push_waits(a.v, b.v, k, false, u.subrange(i, j), f);
             if aloft(a, f) {
                 reveal(aloft);
-                let x = choose|x: int| 0 <= x < s.len() && (#[trigger] s[x]).frames.contains(f);
+                let x = choose|x: int| 0 <= x < s.len() && bears((#[trigger] s[x]).frames, f);
                 if k is OneRtt {
                     if i <= x < j {
                         assert(u.subrange(i, j)[x - i] == s[x]);
@@ -179,7 +199,7 @@ proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: RecFrame)
             lemma_push_waits(a.v, b.v, k, true, u.take(n), f);
             if aloft(a, f) {
                 reveal(aloft);
-                let x = choose|x: int| 0 <= x < s.len() && (#[trigger] s[x]).frames.contains(f);
+                let x = choose|x: int| 0 <= x < s.len() && bears((#[trigger] s[x]).frames, f);
                 if k is OneRtt {
                     if x < n {
                         assert(u.take(n)[x] == s[x]);
@@ -197,7 +217,7 @@ proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: RecFrame)
             lemma_push_waits(a.v, b.v, k, true, u.take(1), f);
             if aloft(a, f) {
                 reveal(aloft);
-                let x = choose|x: int| 0 <= x < s.len() && (#[trigger] s[x]).frames.contains(f);
+                let x = choose|x: int| 0 <= x < s.len() && bears((#[trigger] s[x]).frames, f);
                 if k is OneRtt {
                     if x < 1 {
                         assert(u.take(1)[x] == s[x]);
@@ -218,11 +238,11 @@ proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: RecFrame)
 }
 
 /// The step that sends a 1-RTT packet with `f`.
-proof fn lemma_carry_sent(a: LdState, act: LdAct, b: LdState, f: RecFrame)
+pub(super) proof fn lemma_carry_sent(a: LdState, act: LdAct, b: LdState, f: Claim)
     requires
         a.fl.len() == 3,
         ld_step(a, act, b),
-        act matches LdAct::Sent { k, r, .. } && k is OneRtt && r.frames.contains(f),
+        act matches LdAct::Sent { k, r, .. } && k is OneRtt && bears(r.frames, f),
     ensures
         carry(b, f),
 {
@@ -233,7 +253,7 @@ proof fn lemma_carry_sent(a: LdState, act: LdAct, b: LdState, f: RecFrame)
 
 /// A report: what it took waits no more, all else as before.
 #[verifier::spinoff_prover]
-proof fn lemma_carry_pump(a: LdState, act: LdAct, b: LdState, f: RecFrame)
+pub(super) proof fn lemma_carry_pump(a: LdState, act: LdAct, b: LdState, f: Claim)
     requires
         rec_inv(a.v),
         ld_step(a, act, b),
@@ -242,7 +262,7 @@ proof fn lemma_carry_pump(a: LdState, act: LdAct, b: LdState, f: RecFrame)
         carry(a, f),
         !carry(b, f),
     ensures
-        pump_report(a.v) matches Some((_, r)) && r.frames.contains(f),
+        pump_report(a.v) matches Some((_, r)) && bears(r.frames, f),
 {
     if aloft(a, f) {
         reveal(aloft);
@@ -253,7 +273,7 @@ proof fn lemma_carry_pump(a: LdState, act: LdAct, b: LdState, f: RecFrame)
         let (v, w) = (a.v, b.v);
         let (i, j) = choose|i: int, j: int|
             0 <= i < v.backlog.len() && v.backlog[i].space == 2 && v.backlog[i].next <= j < v.backlog[i].records.len()
-                && (#[trigger] v.backlog[i].records[j]).frames.contains(f);
+                && bears((#[trigger] v.backlog[i].records[j]).frames, f);
         assert(v.backlog[i].gen <= v.space_gen[2]);
         if v.teardown > 0 {
             assert(w.backlog[i].records[j] == v.backlog[i].records[j]);
@@ -346,7 +366,7 @@ proof fn lemma_low_step(a: LdState, act: LdAct, b: LdState)
 // Along a run
 // =====================================================================================================================
 
-pub proof fn lemma_acked_more(o: LdRun, n: LdRun, f: RecFrame)
+pub proof fn lemma_acked_more(o: LdRun, n: LdRun, f: Claim)
     requires
         n.grew(o),
         acked_once(o, o.steps.len() as int, f),
@@ -356,7 +376,7 @@ pub proof fn lemma_acked_more(o: LdRun, n: LdRun, f: RecFrame)
     reveal(acked_once);
     reveal(LdRun::grew);
     let m = o.steps.len() as int;
-    let (t, x) = choose|t: int, x: int| 0 <= t < m && #[trigger] acks_rec(o, t, x) && o.at(t).fl[2][x].frames.contains(f);
+    let (t, x) = choose|t: int, x: int| 0 <= t < m && #[trigger] acks_rec(o, t, x) && bears(o.at(t).fl[2][x].frames, f);
     assert forall|i: int| 0 <= i < m implies n.steps[i] == o.steps[i] by {
         assert(n.steps.subrange(0, m)[i] == n.steps[i]);
     }
@@ -364,7 +384,7 @@ pub proof fn lemma_acked_more(o: LdRun, n: LdRun, f: RecFrame)
     assert(acks_rec(n, t, x));
 }
 
-proof fn lemma_at_shape(r: LdRun, m: int)
+pub(super) proof fn lemma_at_shape(r: LdRun, m: int)
     requires
         ld_ok(r),
         0 <= m <= r.steps.len(),
@@ -387,7 +407,7 @@ proof fn lemma_at_shape(r: LdRun, m: int)
 }
 
 /// The space's generation only grows.
-proof fn lemma_gen_back(r: LdRun, i: int, m: int)
+pub(super) proof fn lemma_gen_back(r: LdRun, i: int, m: int)
     requires
         ld_ok(r),
         0 <= i <= m <= r.steps.len(),
@@ -411,7 +431,7 @@ proof fn lemma_gen_back(r: LdRun, i: int, m: int)
 }
 
 /// With no report between.
-proof fn lemma_carry_on(r: LdRun, i: int, m: int, f: RecFrame)
+pub(super) proof fn lemma_carry_on(r: LdRun, i: int, m: int, f: Claim)
     requires
         ld_ok(r),
         0 <= i <= m <= r.steps.len(),
@@ -451,7 +471,7 @@ proof fn lemma_low_on(r: LdRun, i: int, m: int)
 
 /// Of the acknowledged records in the backlog after `m` steps, each was acknowledged by one of them.
 #[verifier::spinoff_prover]
-proof fn lemma_backlog_acked(r: LdRun, m: int, i: int, j: int, f: RecFrame)
+pub(super) proof fn lemma_backlog_acked(r: LdRun, m: int, i: int, j: int, f: Claim)
     requires
         ld_ok(r),
         0 <= m <= r.steps.len(),
@@ -459,7 +479,7 @@ proof fn lemma_backlog_acked(r: LdRun, m: int, i: int, j: int, f: RecFrame)
         !r.at(m).v.backlog[i].lost,
         r.at(m).v.backlog[i].space == 2,
         0 <= j < r.at(m).v.backlog[i].records.len(),
-        r.at(m).v.backlog[i].records[j].frames.contains(f),
+        bears(r.at(m).v.backlog[i].records[j].frames, f),
     ensures
         acked_once(r, m, f),
     decreases m,
@@ -476,7 +496,7 @@ proof fn lemma_backlog_acked(r: LdRun, m: int, i: int, j: int, f: RecFrame)
                 == v.backlog[i0].space);
             lemma_backlog_acked(r, m - 1, i0, j, f);
             reveal(acked_once);
-            let (t, x) = choose|t: int, x: int| 0 <= t < m - 1 && #[trigger] acks_rec(r, t, x) && r.at(t).fl[2][x].frames.contains(f);
+            let (t, x) = choose|t: int, x: int| 0 <= t < m - 1 && #[trigger] acks_rec(r, t, x) && bears(r.at(t).fl[2][x].frames, f);
             assert(acks_rec(r, t, x));
         } else {
             assert(act is Acked);
@@ -556,7 +576,7 @@ pub proof fn lemma_told_on(o: LdRun, n: LdRun, done: HsDone, done2: HsDone)
         told_held(n, done2),
 {
     reveal(told_held);
-    let f = RecFrame::HandshakeDone;
+    let (f, f1) = (Claim::Is(RecFrame::HandshakeDone), RecFrame::HandshakeDone);
     if done2 is Acked {
         lemma_acked_more(o, n, f);
     }
@@ -572,7 +592,7 @@ pub proof fn lemma_told_on(o: LdRun, n: LdRun, done: HsDone, done2: HsDone)
     }
 }
 
-proof fn lemma_run_at(o: LdRun, n: LdRun, i: int)
+pub(super) proof fn lemma_run_at(o: LdRun, n: LdRun, i: int)
     requires
         n.grew(o),
         0 <= i <= o.steps.len(),
@@ -596,7 +616,7 @@ pub proof fn lemma_told_pump(o: LdRun, n: LdRun, act: LdAct, done: HsDone)
     ensures
         told_held(n, done_report(done, pump_report(o.now_state().v))),
 {
-    let f = RecFrame::HandshakeDone;
+    let (f, f1) = (Claim::Is(RecFrame::HandshakeDone), RecFrame::HandshakeDone);
     let m = o.steps.len() as int;
     let p = pump_report(o.now_state().v);
     let d2 = done_report(done, p);
@@ -616,9 +636,9 @@ pub proof fn lemma_told_pump(o: LdRun, n: LdRun, act: LdAct, done: HsDone)
         reveal(low);
         let b = o.now_state().v.backlog[0];
         assert(b.next < b.records.len());
-        if b.space != 2 && r.frames.contains(f) {
+        if b.space != 2 && r.frames.contains(f1) {
             assert(low_ok(b.records[b.next as int]));
-            let i = choose|i: int| 0 <= i < r.frames.len() && r.frames[i] == f;
+            let i = choose|i: int| 0 <= i < r.frames.len() && r.frames[i] == f1;
             assert(r.frames[i] is Crypto);
         }
     }
@@ -651,7 +671,7 @@ pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Path
     ensures
         told_held(n, done2),
 {
-    let f = RecFrame::HandshakeDone;
+    let (f, f1) = (Claim::Is(RecFrame::HandshakeDone), RecFrame::HandshakeDone);
     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
     let (a, b) = (sents(o.steps), sents(n.steps));
     assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> dry_act((#[trigger] n.steps[i]).act)) by {
@@ -717,7 +737,7 @@ pub proof fn lemma_told_unsent(o: LdRun, n: LdRun, done: HsDone)
     lemma_told_sent(o, n, Seq::empty(), 0, 0, done, done);
 }
 
-proof fn lemma_descs_has(fs: Seq<SpecFrame>, z: int)
+pub(super) proof fn lemma_descs_has(fs: Seq<SpecFrame>, z: int)
     requires
         0 <= z < fs.len(),
         desc_spec(fs[z]) is Some,
@@ -737,7 +757,7 @@ proof fn lemma_descs_has(fs: Seq<SpecFrame>, z: int)
     }
 }
 
-proof fn lemma_low_descs(fs: Seq<SpecFrame>, k: PacketKind)
+pub(super) proof fn lemma_low_descs(fs: Seq<SpecFrame>, k: PacketKind)
     requires
         frames_sendable(fs, k),
         !(k is OneRtt),
@@ -773,7 +793,7 @@ proof fn lemma_low_descs(fs: Seq<SpecFrame>, k: PacketKind)
     }
 }
 
-proof fn lemma_flying_has(ps: Seq<SpecOutPacket>, i: int) -> (y: int)
+pub(super) proof fn lemma_flying_has(ps: Seq<SpecOutPacket>, i: int) -> (y: int)
     requires
         0 <= i < ps.len(),
         in_flight(ps[i]),
@@ -790,7 +810,7 @@ proof fn lemma_flying_has(ps: Seq<SpecOutPacket>, i: int) -> (y: int)
     }
 }
 
-proof fn lemma_flying_of_at(ps: Seq<SpecOutPacket>, y: int) -> (i: int)
+pub(super) proof fn lemma_flying_of_at(ps: Seq<SpecOutPacket>, y: int) -> (i: int)
     requires
         0 <= y < flying(ps).len(),
     ensures
@@ -809,7 +829,7 @@ proof fn lemma_flying_of_at(ps: Seq<SpecOutPacket>, y: int) -> (i: int)
 }
 
 /// The place among the packets sent of the one step `t` sent.
-proof fn lemma_sent_at(r: LdRun, t: int, i: int, m: int) -> (x: int)
+pub(super) proof fn lemma_sent_at(r: LdRun, t: int, i: int, m: int) -> (x: int)
     requires
         0 <= i <= t < m <= r.steps.len(),
         r.steps[t].act is Sent,
@@ -826,7 +846,7 @@ proof fn lemma_sent_at(r: LdRun, t: int, i: int, m: int) -> (x: int)
 }
 
 /// The step that sent the `x`th packet.
-proof fn lemma_sent_when(r: LdRun, m: int, i: int, x: int) -> (t: int)
+pub(super) proof fn lemma_sent_when(r: LdRun, m: int, i: int, x: int) -> (t: int)
     requires
         0 <= i <= m <= r.steps.len(),
         sents(r.steps.take(i)).len() <= x < sents(r.steps.take(m)).len(),
