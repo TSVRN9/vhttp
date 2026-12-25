@@ -2,6 +2,7 @@
 //! spaces (RFC 9002 §5, A.1): the facts that `shell::home` needs to follow a life's acts with a connection's history.
 use super::ld_frames::*;
 use super::ld_heard::*;
+use super::ld_named::{acks, lemma_nameds_on, nameds};
 use super::ld_run::*;
 use super::ld_told::*;
 use crate::api::recovery::*;
@@ -304,6 +305,121 @@ pub proof fn lemma_aloft_sent(r: LdRun, m: int, k: PacketKind, y: int) -> (x: in
     assert(sents(r.steps).take(x + 1)[x] == sents(r.steps)[x]);
     assert(after_acked(q).time == after_acked(f).time);
     x
+}
+
+// =====================================================================================================================
+// How many ACK frames began
+// =====================================================================================================================
+
+pub proof fn lemma_idle_count(o: LdRun, n: LdRun)
+    requires
+        ld_idle(o, n),
+    ensures
+        nameds(n.steps) == nameds(o.steps),
+{
+    reveal(ld_idle);
+    let (i, j) = (o.steps.len() as int, n.steps.len() as int);
+    assert(n.steps.take(j) =~= n.steps);
+    lemma_nameds_on(n.steps, i, j);
+}
+
+/// Each ACK frame of a packet begins with one step `Named`, and nothing else does.
+#[verifier::spinoff_prover]
+pub proof fn lemma_frames_count(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(o, n, xs, now, tp),
+        super::ld_path::no_answer(xs),
+    ensures
+        nameds(n.steps) == nameds(o.steps) + acks(xs).len(),
+    decreases xs.len(),
+{
+    reveal_with_fuel(ld_frames, 1);
+    if xs.len() == 0 {
+        lemma_idle_count(o, n);
+    } else {
+        let ys = xs.drop_last();
+        let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(o, a, ys, now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n);
+        lemma_split_last(xs);
+        lemma_frames_count(o, a, ys, now, tp);
+        lemma_idle_count(b, n);
+        if let SpecFrame::Ack(f) = xs.last().1 {
+            super::ld_named::lemma_ack_acts(a, b, xs.last().0, f, clamped(now, a.now_state().clock), tp.mad);
+            lemma_frame_grew(a, b, xs.last(), now, tp);
+            let (i, j) = (a.steps.len() as int, b.steps.len() as int);
+            assert(b.steps.take(i) =~= a.steps) by {
+                reveal(LdRun::grew);
+            }
+            assert(b.steps.take(j) =~= b.steps);
+            assert(b.steps.take(i + 1).drop_last() =~= b.steps.take(i));
+            lemma_nameds_on(b.steps, i + 1, j);
+        }
+    }
+}
+
+/// Before any frame no packet was numbered.
+proof fn lemma_none_numbered(r: LdRun, i: int, k: PacketKind)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+        forall|v: int| 0 <= v < i ==> no_frames((#[trigger] r.steps[v]).act),
+    ensures
+        r.at(i).next[sp(k)] == 0,
+    decreases i,
+{
+    if i > 0 {
+        lemma_none_numbered(r, i - 1, k);
+        super::ld_thm::lemma_at(r, i - 1);
+        super::ld_fate::lemma_fit(r, i - 1);
+        assert(no_frames(r.steps[i - 1].act));
+    }
+}
+
+/// The first packet with frames has no ACK: it would name a packet never sent (RFC 9000 §13.1).
+#[verifier::spinoff_prover]
+pub proof fn lemma_first_ackless(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(o, n, xs, now, tp),
+        ld_ok(n),
+        super::ld_path::no_answer(xs),
+        forall|v: int| 0 <= v < o.steps.len() ==> no_frames((#[trigger] o.steps[v]).act),
+    ensures
+        ackless(xs),
+    decreases xs.len(),
+{
+    reveal_with_fuel(ld_frames, 1);
+    if xs.len() > 0 {
+        let ys = xs.drop_last();
+        let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(o, a, ys, now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n);
+        lemma_split_last(xs);
+        lemma_frame_grew(a, b, xs.last(), now, tp);
+        lemma_idle_grew(b, n);
+        lemma_grew_trans(a, b, n);
+        lemma_grew_refl(a);
+        lemma_before(a, a, n);
+        lemma_before(a, b, n);
+        lemma_first_ackless(o, a, ys, now, tp);
+        lemma_ackless(o, a, ys, now, tp);
+        if let SpecFrame::Ack(f) = xs.last().1 {
+            let k = xs.last().0;
+            super::ld_named::lemma_ack_acts(a, b, k, f, clamped(now, a.now_state().clock), tp.mad);
+            assert forall|v: int| 0 <= v < a.steps.len() implies no_frames((#[trigger] a.steps[v]).act) by {
+                reveal(ld_idle);
+                if v < o.steps.len() {
+                    assert(a.steps.take(o.steps.len() as int)[v] == o.steps[v]);
+                }
+            }
+            lemma_none_numbered(a, a.steps.len() as int, k);
+            super::ld_thm::lemma_at(b, a.steps.len() as int);
+            lemma_before(a, a, b);
+        }
+        assert forall|i: int| 0 <= i < xs.len() implies !((#[trigger] xs[i]).1 is Ack) by {
+            if i < ys.len() {
+                assert(ys[i] == xs[i]);
+            } else {
+                assert(xs[i] == xs.last());
+            }
+        }
+    }
 }
 
 } // verus!
