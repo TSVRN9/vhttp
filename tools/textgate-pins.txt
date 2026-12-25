@@ -176,6 +176,7 @@ mod crates/h3/src/api_spec/mod.rs pub h3_step ;
 mod crates/h3/src/api_spec/mod.rs pub h3_stays ;
 mod crates/h3/src/api_spec/mod.rs pub h3_view ;
 mod crates/h3/src/api_spec/mod.rs pub h3_vocab ;
+mod crates/h3/src/api_spec/mod.rs pub mem_ask ;
 mod crates/h3/src/conn/mod.rs outs ;
 mod crates/h3/src/conn/mod.rs pub spec_control ;
 mod crates/h3/src/conn/mod.rs pub spec_responses ;
@@ -325,6 +326,7 @@ mod crates/quic/src/api_spec/mod.rs pub p4d_pipe ;
 mod crates/quic/src/api_spec/mod.rs pub p6 ;
 mod crates/quic/src/api_spec/mod.rs pub p9c ;
 mod crates/quic/src/api_spec/mod.rs pub pipe_step ;
+mod crates/quic/src/api_spec/mod.rs pub mem_ask ;
 attr crates/quic/src/cid.rs # [ cfg ( feature = "test-support" ) ]
 mod crates/quic/src/conn/mod.rs parts ;
 mod crates/quic/src/conn/mod.rs sizes ;
@@ -594,6 +596,7 @@ mod crates/quictls/src/api_spec/mod.rs pub qs_tls ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_tp ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_view ;
 mod crates/quictls/src/api_spec/mod.rs pub tls_stop ;
+mod crates/quictls/src/api_spec/mod.rs pub mem_ask ;
 attr crates/quictls/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/quictls/src/lib.rs pub api ;
 mod crates/quictls/src/lib.rs pub api_spec ;
@@ -722,6 +725,7 @@ mod crates/shell/src/lib.rs pub io ;
 mod crates/shell/src/lib.rs pub lives ;
 mod crates/shell/src/lib.rs pub outs ;
 mod crates/shell/src/lib.rs pub master ;
+mod crates/shell/src/lib.rs pub mem_ask ;
 mod crates/shell/src/lib.rs pub lifted ;
 mod crates/shell/src/lib.rs pub named ;
 mod crates/shell/src/lib.rs pub causes ;
@@ -789,6 +793,7 @@ mod crates/textgate/src/lib.rs pub index ;
 mod crates/textgate/src/lib.rs pub lex ;
 mod crates/textgate/src/lib.rs pub marks ;
 mod crates/textgate/src/lib.rs pub pins ;
+mod crates/tls/src/api_spec.rs pub mem_ask ;
 attr crates/tls/src/ch_ext.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/tls/src/ch_ext.rs struct KeyShareEntry
 mod crates/tls/src/ch_parser.rs pub leaf ;
