@@ -9,6 +9,8 @@ does it let through. Everything here is ghost.
 |---|---|
 | start, whole handshake, one GET answered, an ACK counted, a sleep, the client's close | `get::built::lemma_good_get_page` |
 | the same, then silence: the state goes by the idle timeout, and a stray byte that comes later is owed nothing (`Run::idle`, `get/idle.rs`) | the same |
+| either of the two with a key update: the client's GET is the first packet of generation 1, and the response and the client's close are of it (W2, `Run::upd`) | `get::built::lemma_good_get_updated` |
+| any of these after a Retry: the client's first Initial, the Retry, and the connection that its second Initial begins, to the end (W1, `Run::asked`, `get/asked.rs`) | `get::built::lemma_good_get_retried` |
 | start, an Initial without a token, the Retry (`lemma_a_is_first`: RFC 9001 A.2's Initial is such a one) | `retry_run::lemma_master_good_retry` |
 | the same, then the client's second Initial with the Retry's ID and token, and the connection it begins; the token is `Valid` of its first ID | `retried::lemma_good_retried` |
 | start, an unknown version, Version Negotiation | `master_runs::lemma_master_good_vn` |
@@ -20,12 +22,8 @@ three PTOs. `late` bounds the PTO for any round trip there was (`idle::lemma_rtt
 
 Not witnessed (carryover `cl-witness`):
 
-- **W1, the rest of a connection after a Retry.** `retried` has its beginning, and `lemma_retried_params` that the parameters the RFC wants of it
-  are the ones `tp_ok` asks for. No run goes on from there to a response: `critic/get` has the first Initial at event 3 and no token in it. That
-  a datagram opens as the second Initial is a premise (`comes_back`): quic's `rfc_protect` writes no token.
-- **W2, a key update.** Act 16 of the good run opened with generation 1. It needs of quic the round trip of `rfc_protect_g(p, k, true)`:
-  `protect::theorem_unprotect_protect` is for `rfc_protect`, phase 0. In shell, `bytes::holds` says the Key Phase bit is 0 and
-  `opens::lemma_one_taken` tries generation 0 first; both need the bit as a parameter.
+- **Of W1, a premise.** That a datagram opens as the client's second Initial (`retried::comes_back`): quic's `rfc_protect` writes no token, so
+  no lemma builds one.
 - **W3, a loss and a retransmission.** The client's ACK in `c_get` would leave out number 0 and a later one name number 1 a loss delay on; then
   `Lost`, `Counted`, and a third datagram with HANDSHAKE_DONE again. The run has 16 events and 17 acts by number in every file of `critic/get`, so
   this is a second run, not a flag. `Persist` and a probe have no accepting run either (cl-mastercheck).
@@ -128,7 +126,7 @@ Open (carryover `cl-witness-audit`, and `cl-slot-unopened` for the last):
 
 ## Needed of other crates
 
-quic: the round trip of `rfc_protect_g` with `kp` true (W2).
+quic: an Initial with a token that opens (the premise left of W1). `rfc_protect` is of what a server sends, which has none.
 
 ## Where it stopped (2026-12-24)
 
@@ -137,5 +135,5 @@ on 119dd94c4: the tests, ct-check and five seeds of each crate pass, and every g
 cl-fed's (allowed_qs_superseded_err, allowed_qs_key_changes_err, allowed_qs_tp_err) and left to the merge. Highest of five seeds: shell
 6,642,175 (`master_proof::lemma_clocked_unit`), quictls 6,909,338 (`QuicServerG::tls_step`: the next clause on it should split it first),
 quic 6,790,782 (`Connection::collect_frames_b`), h3 5,790,847 (`request::run_b`). `scripts/verify.sh`, mutants (beyond their registry and
-types) and interop were not run. Next: W2, once quic has the round trip. Who adds a conjunct to `accounts_proved` also adds it to
-`retried::lemma_proved` and `get::whole::lemma_proved_is`.
+types) and interop were not run. Who adds a conjunct to `accounts_proved` also adds it to
+`retried::lemma_proved` and `get::whole::lemma_proved_each`.

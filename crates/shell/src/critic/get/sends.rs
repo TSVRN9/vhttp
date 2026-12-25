@@ -1148,12 +1148,23 @@ proof fn lemma_len_g(p: SpecOutPacket, k: quic::aead::SpecKeys, kp: bool)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_tx(r: Run, n: nat, k: PacketKind)
+proof fn lemma_tx_handshake(r: Run)
     requires
         good_run(r),
-        n == 2 && k is Handshake || (n == 6 || n == 13) && k is OneRtt,
     ensures
-        tx_of(hist(r), r.cfg, life(r), upto(r, n), k, gen_out(r, n), if k is Handshake { r.hk.tx } else if n == 6 { r.ak.tx } else { late_keys(r).tx }),
+        tx_of(hist(r), r.cfg, life(r), upto(r, 2), PacketKind::Handshake, 0, r.hk.tx),
+{
+    hide(keys_of);
+    lemma_keys(r, 2);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tx(r: Run, n: nat)
+    requires
+        good_run(r),
+        n == 6 || n == 13,
+    ensures
+        tx_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, gen_out(r, n), if n == 6 { r.ak.tx } else { late_keys(r).tx }),
 {
     hide(keys_of);
     lemma_keys(r, n);
@@ -1179,9 +1190,9 @@ proof fn lemma_txs(r: Run)
         tx_of(hist(r), r.cfg, life(r), upto(r, 13), PacketKind::OneRtt, late_gen(r), late_keys(r).tx),
 {
     lemma_tx_initial(r);
-    lemma_tx(r, 2, PacketKind::Handshake);
-    lemma_tx(r, 6, PacketKind::OneRtt);
-    lemma_tx(r, 13, PacketKind::OneRtt);
+    lemma_tx_handshake(r);
+    lemma_tx(r, 6);
+    lemma_tx(r, 13);
 }
 
 proof fn lemma_shut(r: Run)
