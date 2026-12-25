@@ -219,6 +219,7 @@ pub(in crate::recovery::state) fn fold_all(
             Some(f) => time > f && time > floor,
             None => false,
         };
+        proof { Budget::ask(b, 0); }
         x.run.step(time, acked_before, el, Ghost(r));
         slots[m] = x;
         m = m + 1;

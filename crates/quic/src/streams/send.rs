@@ -445,6 +445,7 @@ impl Streams {
             let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
             self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
             if let Some(mut p) = e.send.take() {
+                proof { Budget::ask(bud, 0); }
                 p.flush();
                 e.send = Some(p);
             }
