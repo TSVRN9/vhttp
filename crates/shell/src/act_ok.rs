@@ -71,7 +71,7 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
             opened_time(h, a, k, x.largest),
             cfg.params@.ack_delay_exponent,
         ),
-        SpecFrame::ConnectionClose { app, error_code, reason, .. } => close_ok(h, cfg, l, a, k, app, error_code) && reason.len() == 0,
+        SpecFrame::ConnectionClose { app, error_code, .. } => close_ok(h, cfg, l, a, k, app, error_code),
         _ => frame_ok(h, cfg, l, a, s, k, pn, to, f),
     }
 }
@@ -253,7 +253,7 @@ spec fn frame_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>,
     &&& crypto_piece(tls(h, cfg, l, a).1, k, f)
     &&& frame_caused(a, frames_in(h, a), k, f)
     &&& frame_within(tls(h, cfg, l, a).1, frames_in(h, a), s, Fr { k, pn, now: 0, peer: arbitrary(), f })
-    &&& f matches SpecFrame::ConnectionClose { frame_type, .. } ==> frame_type == 0
+    &&& f matches SpecFrame::ConnectionClose { frame_type, reason, .. } ==> frame_type == 0 && reason.len() == 0
 }
 
 /// A STREAM, CRYPTO, ACK, RETIRE_CONNECTION_ID or CONNECTION_CLOSE frame, and any other.

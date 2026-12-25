@@ -37,7 +37,7 @@ proof fn lemma_frame_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s:
         f is ConnectionClose,
         frame_ok(h, cfg, l, a, s, k, pn, to, f),
     ensures
-        f matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } && frame_type == 0 && close_ok(h, cfg, l, a, k, app, error_code),
+        f matches SpecFrame::ConnectionClose { app, error_code, frame_type, reason } && frame_type == 0 && reason.len() == 0 && close_ok(h, cfg, l, a, k, app, error_code),
 {
     hide(close_ok);
 }
@@ -49,7 +49,7 @@ proof fn lemma_one_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         0 <= j < ps.len(),
         0 <= i < ps[j].frames.len(),
     ensures
-        ps[j].frames[i] matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(
+        ps[j].frames[i] matches SpecFrame::ConnectionClose { app, error_code, frame_type, reason } ==> frame_type == 0 && reason.len() == 0 && close_known(
             h, cfg, l, a, ps[j].kind, app, error_code),
 {
     hide(close_known);
@@ -72,7 +72,7 @@ proof fn lemma_dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 {
     hide(act_ok);
     assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() implies (#[trigger] ps[j].frames[i]
-        matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(
+        matches SpecFrame::ConnectionClose { app, error_code, frame_type, reason } ==> frame_type == 0 && reason.len() == 0 && close_known(
         h, cfg, l, a, ps[j].kind, app, error_code)) by {
         lemma_one_known(h, cfg, l, a, at, ps, gens, j, i);
     }

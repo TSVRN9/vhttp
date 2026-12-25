@@ -35,6 +35,9 @@ pub mod talked;
 pub mod told;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod polled;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod pkts_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

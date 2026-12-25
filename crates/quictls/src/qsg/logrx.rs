@@ -992,6 +992,19 @@ proof fn lemma_params_given(v: SpecQuicServer)
     }
 }
 
+/// A datagram closes the connection without a reason phrase.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_wordless(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(c0, c1, path, len, ps, e, now, rand),
+        c0.v_phase_spec() is Open,
+        c1.v_phase_spec() is Closing,
+    ensures
+        c1.v_close_spec() matches Some((_, _, w)) && w.len() == 0,
+{
+    reveal(conn_step_on_datagram);
+}
+
 /// The log over one datagram given to `on_datagram`: the packets it processed, then, if that is why it closed, the one refused.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
@@ -1011,7 +1024,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         odcid_of(b) == odcid_of(v.log),
         rx_ext(v.log, b, d),
         taken_same(c1, b),
-        c1.v_phase_spec() is Closing ==> (c1.v_close_spec() matches Some((app, c, _)) && !app && reason_in(v.h3s.conn.v_out_log(), v.log, b, c)
+        c1.v_phase_spec() is Closing ==> (c1.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0 && reason_in(v.h3s.conn.v_out_log(), v.log, b, c)
             && closed_told(c1, v.log, b, c)),
         app_alone(ks) ==> only_app(v.log, b),
         conn_rx_run(v.h3s.conn, c1, got_frames(b, v.log.len() as int)),
@@ -1068,6 +1081,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         }
     }
     if c1.v_phase_spec() is Closing {
+        lemma_dgram_wordless(c0, c1, path, len, ps, e, now, rand);
         lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
         let code = c1.v_close_spec()->Some_0.1;
         lemma_unfold_v_closed_for(c1, c0, ps, took, e, code);
@@ -1222,7 +1236,7 @@ pub open spec fn logs(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecConn, 
     &&& c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec()
     &&& !(v.h3s.conn.v_phase_spec() is Open) ==> b == v.log
     &&& conn_ran(v.h3s.conn.ld, c, v.log, b)
-    &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app
+    &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, w)) && !app && w.len() == 0
         && reason_in(v.h3s.conn.v_out_log(), v.log, b, x) && closed_told(c, v.log, b, x))
 }
 
@@ -1685,7 +1699,7 @@ proof fn lemma_born_logged(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, d: Seq<
         taken_same(n.h3s.conn, b),
         c0.ld.steps.len() == 0,
         conn_ran(c0.ld, n.h3s.conn, seq![TlsCall::Born { odcid: od }], b),
-        n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && reason_in(Seq::empty(),
+        n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0 && reason_in(Seq::empty(),
             seq![TlsCall::Born { odcid: od }], b, c) && closed_told(n.h3s.conn, seq![TlsCall::Born { odcid: od }], b, c)),
     ensures
         link_ok(SpecQuicServer { log: b, ..n }),
@@ -1794,7 +1808,7 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
         scid_of(b) == r.1.scid && c.v_client_scid_spec() == r.1.scid,
         conn_rx_run(r.0, c, got_frames(b, 1)),
         taken_same(c, b),
-        c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(r.0.v_out_log(), v.log, b, x)
+        c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, w)) && !app && w.len() == 0 && reason_in(r.0.v_out_log(), v.log, b, x)
             && closed_told(c, v.log, b, x)),
 {
     reveal(accept_run);

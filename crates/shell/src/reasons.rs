@@ -85,11 +85,13 @@ proof fn lemma_reason_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 /// `close_known`, for the frame `f` of a packet of kind `k`.
 #[verifier::opaque]
 pub open spec fn known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, f: SpecFrame) -> bool {
-    f matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(h, cfg, l, a, k, app, error_code)
+    f matches SpecFrame::ConnectionClose { app, error_code, frame_type, reason } ==> frame_type == 0 && reason.len() == 0 && close_known(
+        h, cfg, l, a, k, app, error_code)
 }
 
 proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
     requires
+        why.len() == 0,
         if app { app_known(h, cfg, l, a, c) } else { acts_so(h, cfg, l, a, c) || c == AEAD_LIMIT_REACHED || c == KEY_UPDATE_ERROR },
     ensures
         known_so(h, cfg, l, a, k, close_frame_spec(app, c, why, k)),
@@ -106,7 +108,7 @@ proof fn lemma_ground_why(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a
         0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && ps[m].frames[x] is ConnectionClose,
     ensures
         !(q.h3s.conn.v_phase_spec() is Open),
-        q.h3s.conn.v_close_spec() matches Some((app, c, why)) && ps[m].frames[x] == close_frame_spec(app, c, why, ps[m].kind) && (app
+        q.h3s.conn.v_close_spec() matches Some((app, c, why)) && ps[m].frames[x] == close_frame_spec(app, c, why, ps[m].kind) && why.len() == 0 && (app
             || reason_known(q, c)),
         (q.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> app_why(h, q, a, shut_code(q)) && norm(raw(h, a)) == norm(q.log) && q.tls.cfg == chains && q.tls.tp == tp,
 {

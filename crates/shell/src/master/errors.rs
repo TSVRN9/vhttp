@@ -759,14 +759,14 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
-/// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `close_known`, and names no frame type.
+/// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `close_known`, and names no frame type and no reason phrase.
 pub open spec fn dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
     forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> (#[trigger] ps[j].frames[i] matches SpecFrame::ConnectionClose {
         app,
         error_code,
         frame_type,
-        ..
-    } ==> frame_type == 0 && close_known(h, cfg, l, a, ps[j].kind, app, error_code))
+        reason,
+    } ==> frame_type == 0 && reason.len() == 0 && close_known(h, cfg, l, a, ps[j].kind, app, error_code))
 }
 
 /// Of every datagram of the life.

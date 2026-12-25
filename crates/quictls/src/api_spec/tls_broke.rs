@@ -79,7 +79,7 @@ pub open spec fn tls_broke(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCal
 /// `v` recorded a transport close for what `tls_broke` names in its log.
 #[verifier::opaque]
 pub open spec fn closed_by_tls(v: SpecQuicServer) -> bool {
-    v.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && tls_broke(v.tls.cfg, v.tls.tp, v.log, v.h3s.conn.v_client_scid_spec(), c)
+    v.h3s.conn.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0 && tls_broke(v.tls.cfg, v.tls.tp, v.log, v.h3s.conn.v_client_scid_spec(), c)
 }
 
 /// The record of `v` shows nothing that must end the connection: no packet was refused, TLS broke no rule (`tls_broke`), and no frame
@@ -108,8 +108,8 @@ pub open spec fn end_kept(o: SpecQuicServer, n: SpecQuicServer) -> bool {
 pub open spec fn aside_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     &&& end_kept(o, n)
     &&& n.tls == o.tls && n.log == o.log
-    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _))
-        && (app || c == quic::codes::AEAD_LIMIT_REACHED))
+    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, w))
+        && w.len() == 0 && (app || c == quic::codes::AEAD_LIMIT_REACHED))
 }
 
 /// From `o` to `n` nothing closed the connection but what `tls_broke` names in the log then; one that had ended calls TLS no more, and
@@ -172,7 +172,7 @@ pub proof fn lemma_batch_closed(v: SpecQuicServer, n: SpecQuicServer, dv: Seq<Sp
         batch_stop(v, dv) == Some(c),
         n.tls == v.tls,
         n.h3s.conn.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec(),
-        n.h3s.conn.v_close_spec() matches Some((app, x, _)) && !app && x == c,
+        n.h3s.conn.v_close_spec() matches Some((app, x, w)) && !app && w.len() == 0 && x == c,
         log_by(v.log, n.log, None, seq![0u8]),
         log_by(v.log, n.log, None, seq![1u8]),
     ensures

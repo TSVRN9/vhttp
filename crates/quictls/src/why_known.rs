@@ -48,7 +48,7 @@ pub open spec fn reason_known(v: SpecQuicServer, code: u64) -> bool {
 /// `v` has ended, its close recorded, and the record gives the reason unless the close is the application's.
 pub open spec fn reasoned(v: SpecQuicServer) -> bool {
     &&& !(v.h3s.conn.v_phase_spec() is Open)
-    &&& v.h3s.conn.v_close_spec() matches Some((app, c, _)) && (app || reason_known(v, c))
+    &&& v.h3s.conn.v_close_spec() matches Some((app, c, w)) && w.len() == 0 && (app || reason_known(v, c))
 }
 
 /// If `v` is closing with a transport error, its record gives the reason; and it does if `b`, whatever became of `v` since.

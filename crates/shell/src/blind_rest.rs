@@ -385,7 +385,7 @@ proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
             assert(l.acts[n] == m.acts[i]);
             assert(dgram_closes(h, cfg, l, a, ps));
             assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies (#[trigger] ps[j].frames[x] matches
-                SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(
+                SpecFrame::ConnectionClose { app, error_code, frame_type, reason } ==> frame_type == 0 && reason.len() == 0 && close_known(
                 h, cfg, m, b, ps[j].kind, app, error_code)) by {
                 if let SpecFrame::ConnectionClose { app, error_code, frame_type, .. } = ps[j].frames[x] {
                     lemma_known(h, cfg, l, m, a, b, ps[j].kind, app, error_code);
