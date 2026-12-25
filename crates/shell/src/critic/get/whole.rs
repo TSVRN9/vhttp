@@ -677,7 +677,7 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
     &&& dgrams_sealed(h, cfg, l)
     &&& tokens_ok(h, cfg, l) && ids_drawn_for(h, l)
-    &&& goaways_past(h, l)
+    &&& goaways_ok(h, l)
 }
 
 #[verifier::spinoff_prover]

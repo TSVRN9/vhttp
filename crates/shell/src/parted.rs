@@ -1,4 +1,4 @@
-//! What the GOAWAYs a life sent promise its client (`master::goaways_past`, RFC 9114 §5.2): each names a request stream past every one
+//! What the GOAWAYs a life sent promise its client (`master::goaways_ok`, RFC 9114 §5.2): each names a request stream past every one
 //! answered. At every view it holds of the connections there (`theorem::goaways_ok`); a life whose connection is gone wrote its last.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -189,12 +189,12 @@ proof fn lemma_unread(a: Seq<Act>, id: u64)
     }
 }
 
-/// `goaways_past`.
+/// `goaways_ok`.
 proof fn lemma_goaways_life(h: Seq<Ev>, l: Life)
     requires
         parted(h, l),
     ensures
-        goaways_past(h, l),
+        goaways_ok(h, l),
 {
     reveal(parted);
     if l.out.contains_key(3) {
@@ -510,7 +510,7 @@ proof fn lemma_parted_kept(h: Seq<Ev>, l: Life, m: Life)
     }
 }
 
-/// `goaways_past`, of every life of the run.
+/// `goaways_ok`, of every life of the run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_goaways(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
@@ -519,7 +519,7 @@ pub proof fn lemma_lift_goaways(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         lives_are(run, units, ls),
         0 <= j < ls.len(),
     ensures
-        goaways_past(h, ls[j]),
+        goaways_ok(h, ls[j]),
 {
     hide(server_ok_run);
     lemma_parted_upto(h, cfg, run, units, units.len() as int);

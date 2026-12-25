@@ -18,17 +18,17 @@ verus! {
 pub proof fn lemma_any_goaway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: u64)
     requires
         l.out.contains_key(3),
-        l.out[3] == ctrl_preamble() + goaway_frames(Seq::empty().push(x)),
-        l.out.contains_key(0),
-        x % 4 != 0 || x == 0,
+        l.out[3] == ctrl_preamble() + goaway_frames(seq![x]),
+        x <= h3::frame::VARINT_MAX,
+        x % 4 != 0,
     ensures
         !goaways_ok(h, l),
         !life_ok(h, cfg, l),
 {
-    let gs = Seq::<u64>::empty().push(x);
-    assert(gs[0] == x);
+    let gs = seq![x];
     assert(!goaways_ok(h, l)) by {
-        assert(l.out[3] == ctrl_preamble() + goaway_frames(gs) && 0 <= 0 < gs.len() && l.out.contains_key(0u64));
+        assert(varints(gs));
+        assert(l.out[3] == ctrl_preamble() + goaway_frames(gs) && gs[0] == x && (l.out.contains_key(0u64) || !l.out.contains_key(0u64)));
     }
 }
 
@@ -46,79 +46,75 @@ pub proof fn lemma_goaway_serves_none_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
 //# This
 //# identifier MAY be zero if no requests or pushes were processed.
-/// Open, for a ruling (cl-parts): `goaways_ok` is too strict. A server asked to stop sends a client that asked for nothing a GOAWAY of 0;
-/// the bytes are also those of a number no varint holds, of which `goaways_ok` asks that it name a request stream. `goaways_past` allows it.
-pub proof fn lemma_goaway_zero_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+/// MM-29, which was too strict: a server asked to stop sends a client that asked for nothing a GOAWAY of 0.
+pub proof fn lemma_goaway_zero_ok(h: Seq<Ev>, l: Life)
     requires
-        l.out.contains_key(3),
-        l.out[3] == ctrl_preamble() + goaway_frames(seq![0u64]),
+        l.out.contains_key(3) ==> l.out[3] == ctrl_preamble() + goaway_frames(seq![0u64]),
         forall|id: u64| id % 4 == 0 ==> !#[trigger] l.out.contains_key(id) && !read_before_stop(h, l.acts, id),
     ensures
-        !goaways_ok(h, l),
-        !life_ok(h, cfg, l),
-        goaways_past(h, l),
+        goaways_ok(h, l),
 {
-    let v = (h3::frame::VARINT_MAX + 2) as u64;
-    let (a, b) = (seq![0u64], seq![v]);
-    h3::frame::lemma_varint_past_max(v);
-    assert(goaway_frames(b) == goaway_frames(a)) by {
-        reveal_with_fuel(goaway_frames, 2);
-        assert(a.drop_last() =~= b.drop_last());
-        assert(a.last() == 0 && b.last() == v);
-    }
-    assert(b[0] % 4 != 0);
-    assert(!goaways_ok(h, l)) by {
-        assert(l.out[3] == ctrl_preamble() + goaway_frames(b) && 0 <= 0 < b.len() && !l.out.contains_key(0u64));
-    }
-    assert forall|gs: Seq<u64>, i: int, id: u64| #![trigger goaway_frames(gs), gs[i], l.out.contains_key(id)]
-        l.out[3] == ctrl_preamble() + goaway_frames(gs) && varints(gs) && 0 <= i < gs.len() implies gs[i] % 4 == 0 && (id % 4 == 0
-            && (l.out.contains_key(id) || read_before_stop(h, l.acts, id)) ==> id < gs[i]) by {
-        let p = ctrl_preamble();
-        assert((p + goaway_frames(gs)).skip(p.len() as int) =~= goaway_frames(gs));
-        assert((p + goaway_frames(a)).skip(p.len() as int) =~= goaway_frames(a));
-        crate::parted::lemma_same_goaways(a, gs);
+    let a = seq![0u64];
+    if l.out.contains_key(3) {
+        assert forall|gs: Seq<u64>, i: int, id: u64| #![trigger goaway_frames(gs), gs[i], l.out.contains_key(id)]
+            l.out[3] == ctrl_preamble() + goaway_frames(gs) && varints(gs) && 0 <= i < gs.len() implies gs[i] % 4 == 0 && (id % 4 == 0
+                && (l.out.contains_key(id) || read_before_stop(h, l.acts, id)) ==> id < gs[i]) by {
+            let p = ctrl_preamble();
+            assert((p + goaway_frames(gs)).skip(p.len() as int) =~= goaway_frames(gs));
+            assert((p + goaway_frames(a)).skip(p.len() as int) =~= goaway_frames(a));
+            crate::parted::lemma_same_goaways(a, gs);
+            assert(gs[i] == 0);
+        }
     }
 }
 
-/// `goaways_past` still refuses MM-29, a GOAWAY that names no request stream or one that was answered.
-pub proof fn lemma_goaway_not_past_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: u64)
+/// And no other GOAWAY that turns away a request processed: one that was answered (`id`), or read before anyone asked the server to
+/// stop. A GOAWAY of 0 turns away every request.
+pub proof fn lemma_goaway_processed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: u64, id: u64)
+    requires
+        l.out.contains_key(3),
+        l.out[3] == ctrl_preamble() + goaway_frames(seq![x]),
+        x <= h3::frame::VARINT_MAX,
+        id % 4 == 0 && x <= id,
+        l.out.contains_key(id) || read_before_stop(h, l.acts, id),
+    ensures
+        !goaways_ok(h, l),
+        !life_ok(h, cfg, l),
+{
+    let gs = seq![x];
+    assert(!goaways_ok(h, l)) by {
+        assert(varints(gs));
+        assert(l.out[3] == ctrl_preamble() + goaway_frames(gs) && gs[0] == x && (l.out.contains_key(id) || !l.out.contains_key(id)));
+    }
+}
+
+/// `accounts_proved` refuses both.
+pub proof fn lemma_goaway_not_past_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: u64, id: u64)
     requires
         0 <= j < ls.len(),
         ls[j].out.contains_key(3),
         ls[j].out[3] == ctrl_preamble() + goaway_frames(seq![x]),
-        ls[j].out.contains_key(0),
         x <= h3::frame::VARINT_MAX,
-        x % 4 != 0 || x == 0,
+        x % 4 != 0 || id % 4 == 0 && x <= id && (ls[j].out.contains_key(id) || read_before_stop(h, ls[j].acts, id)),
     ensures
         !accounts_proved(h, cfg, ls),
 {
     let (l, gs) = (ls[j], seq![x]);
-    assert(!goaways_past(h, l)) by {
+    assert(!goaways_ok(h, l)) by {
         assert(varints(gs));
-        assert(l.out[3] == ctrl_preamble() + goaway_frames(gs) && gs[0] == x && l.out.contains_key(0u64));
+        assert(l.out[3] == ctrl_preamble() + goaway_frames(gs) && gs[0] == x && (l.out.contains_key(id) || !l.out.contains_key(id)));
     }
 }
 
-/// `goaways_ok` has `goaways_past`.
-pub proof fn lemma_goaways_past(h: Seq<Ev>, l: Life)
-    requires
-        goaways_ok(h, l),
-    ensures
-        goaways_past(h, l),
-{
-}
-
-/// A life that is `life_ok` has `goaways_past`.
+/// A life that is `life_ok` has `goaways_ok`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_life_goaways(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
     ensures
-        goaways_past(h, l),
+        goaways_ok(h, l),
 {
     hide(act_ok);
-    assert(goaways_ok(h, l));
-    lemma_goaways_past(h, l);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
