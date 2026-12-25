@@ -1013,6 +1013,50 @@ proof fn lemma_shut_led(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
     reveal(walked);
 }
 
+/// `lemma_dgram_log` of a connection that had ended: its log stands.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_shut(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
+    c1: SpecConn, path: PathId, len: usize, now: u64, rand: Seq<u8>, kp2: Option<SpecKeyPhase>)
+    requires
+        kp_ok(v),
+        qsg_core_ok(v),
+        conn_inv(v.h3s.conn),
+        v.keys.len() == 3,
+        keys_from(v, ks),
+        walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
+        opened_by(d, ks, v.kp, largest3(v.h3s.conn), kp2, ps),
+        walked(d, ks, v.kp, largest3(v.h3s.conn), kp2),
+        conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
+        ks[2] is Some ==> v.h3s.conn.v_phase_spec() is Open,
+        tp_logged(v.h3s.conn, v.log),
+        !(v.h3s.conn.v_phase_spec() is Open),
+    ensures
+        logs(v, kp2, c1, v.log, d),
+        only_app(v.log, v.log),
+        enters(c1, d, dgram_gen(v, d), ps, e, v.log, v.log),
+{
+    hide(conn_step_on_datagram);
+    assert(!(c1.v_phase_spec() is Open) && c1.rx_log == v.h3s.conn.rx_log) by {
+        reveal(conn_step_on_datagram);
+        lemma_unfold_v_crypto_kept(c1, v.h3s.conn);
+        let g = quic::crypto_count::plains_crypto(ps);
+        lemma_unfold_v_crypto_kept_g(c1, v.h3s.conn, g);
+        lemma_kept_told(c1, v.h3s.conn, None, g);
+    }
+    assert(c1.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial)) by {
+        reveal(conn_step_on_datagram);
+        let g = quic::crypto_count::plains_crypto(ps);
+        lemma_unfold_v_crypto_kept_g(c1, v.h3s.conn, g);
+        lemma_kept_told(c1, v.h3s.conn, None, g);
+    }
+    let took = lemma_rx_took(v.h3s.conn, c1, path, len, ps, e, now, rand);
+    lemma_unfold_v_dgram_in(c1, v.h3s.conn, ps, took, e);
+    lemma_shut_led(v, ks, d, kp2);
+    lemma_logs_none(v, kp2, c1, d);
+    lemma_app_refl(v.log);
+    reveal(enters);
+}
+
 /// `on_datagram` on packets the walk opened under `ks`: the log of the connection `c1` it leaves.
 #[verifier::spinoff_prover]
 proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
@@ -1045,25 +1089,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         lemma_led_ext(v, kp2, b, d);
         b
     } else {
-        assert(!(c1.v_phase_spec() is Open) && c1.rx_log == v.h3s.conn.rx_log) by {
-            reveal(conn_step_on_datagram);
-            lemma_unfold_v_crypto_kept(c1, v.h3s.conn);
-            let g = quic::crypto_count::plains_crypto(ps);
-            lemma_unfold_v_crypto_kept_g(c1, v.h3s.conn, g);
-            lemma_kept_told(c1, v.h3s.conn, None, g);
-        }
-        assert(c1.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial)) by {
-            reveal(conn_step_on_datagram);
-            let g = quic::crypto_count::plains_crypto(ps);
-            lemma_unfold_v_crypto_kept_g(c1, v.h3s.conn, g);
-            lemma_kept_told(c1, v.h3s.conn, None, g);
-        }
-        let took = lemma_rx_took(v.h3s.conn, c1, path, len, ps, e, now, rand);
-        lemma_unfold_v_dgram_in(c1, v.h3s.conn, ps, took, e);
-        lemma_shut_led(v, ks, d, kp2);
-        lemma_logs_none(v, kp2, c1, d);
-        lemma_app_refl(v.log);
-        reveal(enters);
+        lemma_dgram_shut(v, ks, d, ps, e, c1, path, len, now, rand, kp2);
         v.log
     }
 }
@@ -1306,6 +1332,45 @@ spec fn refeed_keys(v: SpecQuicServer) -> Seq<Option<SpecKeyPair>> {
     rx_keys(seq![None, None, v.keys[2]], quic::api_spec::pipe_step::opens_1rtt(v.h3s.conn))
 }
 
+/// `lemma_refeed_log` when the refeed left the connection as it was.
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_still(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
+    requires
+        kp_ok(v),
+        qsg_core_ok(v),
+        conn_inv(v.h3s.conn),
+        v.keys.len() == 3,
+        h3s_step_refeed_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
+        tp_logged(v.h3s.conn, v.log),
+        m.h3s.conn == v.h3s.conn,
+    ensures
+        logs(v, m.kp, m.h3s.conn, v.log, d),
+        only_app(v.log, v.log),
+        rest_logged(v.kp, m.kp, m.h3s.conn, v.log, v.log),
+{
+    hide(qsg_core_ok);
+    hide(conn_inv);
+    hide(kp_ok);
+    hide(keys_from);
+    hide(refeed_keys);
+    let n = m.h3s.conn;
+    lemma_refeed_walked(v, nn, d, path, now, rand, m);
+    lemma_keys_from(v);
+    lemma_refeed_keys(v);
+    if n.v_phase_spec() is Open {
+        lemma_rx_ready(v);
+        lemma_led(v, refeed_keys(v), d, m.kp);
+    } else {
+        lemma_shut_led(v, refeed_keys(v), d, m.kp);
+    }
+    assert(link_ok(v)) by {
+        reveal(kp_ok);
+    }
+    lemma_logs_none(v, m.kp, n, d);
+    lemma_app_refl(v.log);
+    lemma_rest_none(v.kp, m.kp, n, v.log);
+}
+
 /// The log after the refeed's.
 #[verifier::spinoff_prover]
 pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
@@ -1334,18 +1399,7 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
     lemma_keys_from(v);
     lemma_refeed_keys(v);
     if n == c0 {
-        if n.v_phase_spec() is Open {
-            lemma_rx_ready(v);
-            lemma_led(v, refeed_keys(v), d, m.kp);
-        } else {
-            lemma_shut_led(v, refeed_keys(v), d, m.kp);
-        }
-        assert(link_ok(v)) by {
-            reveal(kp_ok);
-        }
-        lemma_logs_none(v, m.kp, n, d);
-        lemma_app_refl(v.log);
-        lemma_rest_none(v.kp, m.kp, n, v.log);
+        lemma_refeed_still(v, nn, d, path, now, rand, m);
         v.log
     } else {
         let (ps, e) = lemma_refeed_walk(v, nn, d, path, now, rand, m);
