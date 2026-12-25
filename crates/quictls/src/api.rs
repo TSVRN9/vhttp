@@ -23,7 +23,7 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_view::*;
 use crate::glue::{Rand, TlsCall};
 #[cfg(verus_keep_ghost)]  // N9 and N11 (SCT-R10): the shell's `QsNeeds::lemma_issues` and `lemma_routed`, one call each
-pub use crate::cids::{lemma_accept_kept, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
+pub use crate::cids::{adds_known, id_known, ids_on, lemma_accept_kept, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
 #[cfg(verus_keep_ghost)]  // the handshake deadline
 pub use crate::cids::{accept_kept, hs_open};
 #[cfg(verus_keep_ghost)]

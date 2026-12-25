@@ -267,6 +267,7 @@ pub proof fn lemma_issues_of(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u
     lemma_unfold_v_updates_spec(b.h3s.conn);
     lemma_cids_by_log(a.h3s.conn, b.h3s.conn, ks);
     lemma_cids_by_reset(a.h3s.conn, b.h3s.conn, ks);
+    lemma_ids_on(a, b, ks);
 }
 
 /// `receive`: the pipeline (`r.conn`), TLS's step, the refeed (`r.refeed`) and its feed, then `settle`.
@@ -616,6 +617,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qlog(new) == new.h3s.conn.cids.cid_updates,
         qs_rand_cids(r) == rand_ranges(r),
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
+        adds_known(new, initial_od(d)->Some_0),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
         // Nothing sent yet.
         quic::conn::crypto_carried(new.h3s.conn),
@@ -634,6 +636,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     lemma_unfold_v_updates_spec(cn);
     let g = cn.cids.issued_g;
     assert(v_cids_inv(cn));
+    lemma_adds_known(new, initial_od(d)->Some_0);
     assert(g[0] == r.conn.subrange(0, 8));
     assert(ks[0] == rand_cids(r.conn)[0]);
     assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {
@@ -811,6 +814,74 @@ pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& b.h3s.conn.cids.tokens_registered == a.h3s.conn.cids.tokens_registered
     &&& b.tls.tp == a.tls.tp
     &&& conn_close_kept(a.h3s.conn, b.h3s.conn)
+    &&& ids_on(a, b)
+}
+
+/// `x` is the client's first connection ID `od`, or one that the connection drew.
+pub open spec fn id_known(q: SpecQuicServer, od: Seq<u8>, x: Seq<u8>) -> bool {
+    x == od || q.h3s.conn.cids.issued_g.contains(x)
+}
+
+/// So is every ID that waits to go to the table.
+pub open spec fn adds_known(q: SpecQuicServer, od: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < qlog(q).len() && (#[trigger] qlog(q)[i]) is Add ==> id_known(q, od, qlog(q)[i]->Add_0@)
+}
+
+/// `b` knows what `a` did, and gives the table no other ID.
+#[verifier::opaque]
+pub open spec fn ids_on(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    &&& forall|od: Seq<u8>, x: Seq<u8>| id_known(a, od, x) ==> #[trigger] id_known(b, od, x)
+    &&& forall|od: Seq<u8>| adds_known(a, od) ==> #[trigger] adds_known(b, od)
+}
+
+/// A call that polls nothing: the log's `Add`s are the first ID's, while it waits, and those of the draws (`v_cids_inv`).
+proof fn lemma_ids_on(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u8>>)
+    requires
+        conn_cids_ran(a.h3s.conn, b.h3s.conn, ks),
+    ensures
+        ids_on(a, b),
+{
+    reveal(ids_on);
+    lemma_unfold_v_updates_spec(a.h3s.conn);
+    lemma_unfold_v_updates_spec(b.h3s.conn);
+    let (g, g2) = (a.h3s.conn.cids.issued_g, b.h3s.conn.cids.issued_g);
+    assert forall|od: Seq<u8>, x: Seq<u8>| id_known(a, od, x) implies #[trigger] id_known(b, od, x) by {
+        if g.contains(x) {
+            let i = choose|i: int| 0 <= i < g.len() && g[i] == x;
+            assert(g2[i] == x);
+        }
+    }
+    if !cids_same(a.h3s.conn, b.h3s.conn) {
+        let o = a.h3s.conn.cids.od_add;
+        assert forall|od: Seq<u8>| adds_known(a, od) implies #[trigger] adds_known(b, od) by {
+            assert forall|j: int| 0 <= j < o.len() implies id_known(a, od, #[trigger] o[j]) by {
+                assert(adds_of(qlog(a))[j] == o[j]);
+                lemma_adds_exists(qlog(a), j);
+            }
+            lemma_adds_known(b, od);
+        }
+    }
+}
+
+/// The log's `Add`s are known if the first ID's is.
+proof fn lemma_adds_known(q: SpecQuicServer, od: Seq<u8>)
+    requires
+        v_cids_inv(q.h3s.conn),
+        forall|j: int| 0 <= j < q.h3s.conn.cids.od_add.len() ==> id_known(q, od, #[trigger] q.h3s.conn.cids.od_add[j]),
+    ensures
+        adds_known(q, od),
+{
+    lemma_unfold_v_updates_spec(q.h3s.conn);
+    let (c, l) = (q.h3s.conn.cids, qlog(q));
+    assert forall|i: int| 0 <= i < l.len() && (#[trigger] l[i]) is Add implies id_known(q, od, l[i]->Add_0@) by {
+        lemma_adds_at(l, i);
+        let j = adds_of(l.take(i)).len() as int;
+        if j < c.od_add.len() {
+            assert(adds_of(l)[j] == c.od_add[j]);
+        } else {
+            assert(adds_of(l)[j] == c.issued_g[c.add_mark + (j - c.od_add.len())]);
+        }
+    }
 }
 
 /// The static key the connection makes its reset tokens with (`quic::stateless`).
@@ -907,7 +978,9 @@ pub proof fn lemma_routed_poll(old: SpecQuicServer, new: SpecQuicServer, out: Se
         qs_routed(new) == route_fold(qs_routed(old), out),
         qs_clean(new) == (qs_clean(old) && log_fresh(qs_routed(old), qlog(old))),
         qs_clean(old) && log_fresh(qs_routed(old), qlog(old)) ==> route_valid(qs_routed(old), out),
+        ids_on(old, new),
 {
+    reveal(ids_on);
     let c0 = old.h3s.conn;
     let c1 = new.h3s.conn;
     lemma_unfold_v_updates_spec(c0);
@@ -937,12 +1010,13 @@ pub proof fn lemma_routed(
 )
     ensures
         qs_poll_cids_step(old, new, out) ==> polled_out(qlog(old), out) && no_adds(qlog(new)) && qs_routed(new)
-            == route_fold(qs_routed(old), out) && qs_clean(new) == (qs_clean(old) && log_fresh(qs_routed(old), qlog(old))),
+            == route_fold(qs_routed(old), out) && qs_clean(new) == (qs_clean(old) && log_fresh(qs_routed(old), qlog(old))) && ids_on(old, new),
         qs_poll_cids_step(old, new, out) && qs_clean(old) && log_fresh(qs_routed(old), qlog(old)) ==> route_valid(
             qs_routed(old),
             out,
         ),
-        accepted_ok(d, path, now, r, tp, Some(new), ev) ==> qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
+        accepted_ok(d, path, now, r, tp, Some(new), ev) ==> qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new)
+            && adds_known(new, initial_od(d)->Some_0),
         receive_step(old, d, path, now, r, new, ev) ==> routed_kept(old, new),
         timeout_step(old, now, rand, new, ev) ==> routed_kept(old, new),
         pump_step(old, now, r, new, ev, prog) ==> routed_kept(old, new),

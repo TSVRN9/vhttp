@@ -20,7 +20,7 @@ use quic::route::{drop_conn, find_key, keys_unique, lemma_drop_find, reset_of};
 use crate::units_g::routes::lemma_find_push;
 use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_TOKENS};
 #[cfg(verus_keep_ghost)]
-use quictls::api::{lemma_routed, qs_poll_cids_step, qs_retire_step, qs_reset_step, routed_kept};
+use quictls::api::{ids_on, lemma_routed, qs_poll_cids_step, qs_reset_step};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -269,71 +269,89 @@ proof fn lemma_poll_tied(a: SpecQuicServer, b: SpecQuicServer, out: Seq<CidUpdat
 // One unit
 // =====================================================================================================================
 
-/// The table stays, and every slot with what it registered.
-proof fn lemma_tied_same(old: SpecServer, new: SpecServer, c: Option<ConnId>)
+/// The connection registered no token and took none back, knows the IDs it knew, and gives the table no other.
+pub open spec fn table_same(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    b.v_conn_spec().cids.tokens_registered == a.v_conn_spec().cids.tokens_registered && ids_on(a, b)
+}
+
+/// The table stays, every slot does, and each is as the table has it. A slot may come.
+#[verifier::opaque]
+pub open spec fn table_kept(old: SpecServer, new: SpecServer) -> bool {
+    &&& new.route == old.route
+    &&& forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> new.slots.contains_key(c) && table_same(old.slots[c].q, new.slots[c].q)
+}
+
+/// A unit on slot `c`.
+proof fn lemma_kept_on(old: SpecServer, new: SpecServer, c: ConnId)
+    requires
+        new.route == old.route,
+        units_frame(old, new, Some(c)),
+        old.slots.contains_key(c) ==> new.slots.contains_key(c) && table_same(old.slots[c].q, new.slots[c].q),
+    ensures
+        table_kept(old, new),
+{
+    reveal(table_kept);
+    reveal(ids_on);
+}
+
+/// The tokens.
+proof fn lemma_tied_same(old: SpecServer, new: SpecServer)
     requires
         tokens_tied(old),
-        new.route == old.route,
-        units_frame(old, new, c),
-        c matches Some(d) ==> (old.slots.contains_key(d) ==> new.slots.contains_key(d) && registered_same(old.slots[d].q, new.slots[d].q)),
+        table_kept(old, new),
     ensures
         tokens_tied(new),
 {
     reveal(tokens_tied);
+    reveal(table_kept);
     assert forall|t: Seq<u8>| (#[trigger] find_key(new.route.tokens, t)) is Some implies ({
         let e = find_key(new.route.tokens, t)->0;
         new.slots.contains_key(e) && held_token(new.slots[e].q, t)
     }) by {
         let e = find_key(new.route.tokens, t)->0;
         assert(old.slots.contains_key(e) && held_token(old.slots[e].q, t));
-        if c != Some(e) {
-            assert(new.slots[e] == old.slots[e]);
-        }
     }
 }
 
-pub open spec fn registered_same(a: SpecQuicServer, b: SpecQuicServer) -> bool {
-    b.v_conn_spec().cids.tokens_registered == a.v_conn_spec().cids.tokens_registered
-}
-
 /// Every call of the connection but the CID poll.
-proof fn lemma_registered_same(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, rand: Seq<u8>, ev: Seq<AppEvent>,
+proof fn lemma_table_same(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, rand: Seq<u8>, ev: Seq<AppEvent>,
     prog: (nat, nat, nat), p: Option<PathId>, o: Seq<u8>)
     ensures
-        receive_step(a, d, path, now, r, b, ev) ==> registered_same(a, b),
-        timeout_step(a, now, rand, b, ev) ==> registered_same(a, b),
-        pump_step(a, now, r, b, ev, prog) ==> registered_same(a, b),
-        qs_reset_step(a, d, now, b, ev) ==> registered_same(a, b),
-        transmit_step(a, now, b, p, o) ==> registered_same(a, b),
-        shell_sent(a, b) ==> registered_same(a, b),
+        receive_step(a, d, path, now, r, b, ev) ==> table_same(a, b),
+        timeout_step(a, now, rand, b, ev) ==> table_same(a, b),
+        pump_step(a, now, r, b, ev, prog) ==> table_same(a, b),
+        qs_reset_step(a, d, now, b, ev) ==> table_same(a, b),
+        transmit_step(a, now, b, p, o) ==> table_same(a, b),
+        shell_sent(a, b) ==> table_same(a, b),
 {
     lemma_routed(a, b, arbitrary(), d, path, now, r, rand, ev, prog, arbitrary(), p, o);
 }
 
-proof fn lemma_registered_chain(chain: Seq<SpecQuicServer>, k: int)
+proof fn lemma_table_chain(chain: Seq<SpecQuicServer>, k: int)
     requires
         0 <= k < chain.len(),
-        forall|i: int| 0 <= i < k ==> #[trigger] registered_same(chain[i], chain[i + 1]),
+        forall|i: int| 0 <= i < k ==> #[trigger] table_same(chain[i], chain[i + 1]),
     ensures
-        registered_same(chain[0], chain[k]),
+        table_same(chain[0], chain[k]),
     decreases k,
 {
+    reveal(ids_on);
     if k > 0 {
-        lemma_registered_chain(chain, k - 1);
-        assert(registered_same(chain[k - 1], chain[k - 1 + 1]));
+        lemma_table_chain(chain, k - 1);
+        assert(table_same(chain[k - 1], chain[k - 1 + 1]));
     }
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_tied_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+proof fn lemma_kept_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
-        tokens_tied(old),
         dispatch_ok(old, d, from, now, rnd, new),
     ensures
-        tokens_tied(new),
+        table_kept(old, new),
 {
     if new.slots == old.slots {
-        reveal(tokens_tied);
+        reveal(table_kept);
+        reveal(ids_on);
         return;
     }
     let r0 = arbitrary::<Seq<u8>>();
@@ -342,37 +360,36 @@ proof fn lemma_tied_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         SpecRoute::Existing(c) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
-            lemma_registered_same(old.slots[c].q, new.slots[c].q, d, path, now, rnd, r0, ev, g0, None, r0);
-            lemma_tied_same(old, new, Some(c));
+            lemma_table_same(old.slots[c].q, new.slots[c].q, d, path, now, rnd, r0, ev, g0, None, r0);
+            lemma_kept_on(old, new, c);
         },
         SpecRoute::NewInitial => {
             assert(accepted(old, d, from, now, rnd, new));
             let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
                 new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[c].q), ev)
                     && units_frame(old, new, Some(c));
-            lemma_tied_same(old, new, Some(c));
+            lemma_kept_on(old, new, c);
         },
         SpecRoute::Reset(c) => {
             let tail = d.subrange(d.len() - 16, d.len() as int);
             let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
-            lemma_registered_same(old.slots[c].q, new.slots[c].q, tail, 0, now, rnd, r0, ev, g0, None, r0);
-            lemma_tied_same(old, new, Some(c));
+            lemma_table_same(old.slots[c].q, new.slots[c].q, tail, 0, now, rnd, r0, ev, g0, None, r0);
+            lemma_kept_on(old, new, c);
         },
         _ => {},
     }
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_tied_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+proof fn lemma_kept_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
-        tokens_tied(old),
         sent_ok(old, c, now, new),
     ensures
-        tokens_tied(new),
+        table_kept(old, new),
 {
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
     let k = new.hist.len() - old.hist.len();
-    assert forall|i: int| 0 <= i < k + 1 implies #[trigger] registered_same(chain[i], chain[i + 1]) by {
+    assert forall|i: int| 0 <= i < k + 1 implies #[trigger] table_same(chain[i], chain[i + 1]) by {
         let (p, o) = if i < k {
             assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i));
             (Some(paths[i]), new.hist[old.hist.len() + i]->Sent_bytes)
@@ -380,11 +397,11 @@ proof fn lemma_tied_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServ
             (None, Seq::empty())
         };
         if !(i == k && chain[k + 1] == chain[k]) {
-            lemma_registered_same(chain[i], chain[i + 1], o, 0, now, arbitrary(), o, arbitrary(), arbitrary(), p, o);
+            lemma_table_same(chain[i], chain[i + 1], o, 0, now, arbitrary(), o, arbitrary(), arbitrary(), p, o);
         }
     }
-    lemma_registered_chain(chain, k + 1);
-    lemma_tied_same(old, new, Some(c));
+    lemma_table_chain(chain, k + 1);
+    lemma_kept_on(old, new, c);
 }
 
 /// The shell's own call on a slot, or its removal.
@@ -428,54 +445,56 @@ proof fn lemma_tied_slot(old: SpecServer, c: ConnId, new: SpecServer)
             }
         }
     } else {
-        lemma_registered_same(a, b, arbitrary(), 0, 0, arbitrary(), arbitrary(), arbitrary(), arbitrary(), None, arbitrary());
-        lemma_tied_same(old, new, Some(c));
+        lemma_table_same(a, b, arbitrary(), 0, 0, arbitrary(), arbitrary(), arbitrary(), arbitrary(), None, arbitrary());
+        lemma_kept_on(old, new, c);
+        lemma_tied_same(old, new);
     }
 }
 
-/// One unit of the server's work.
+/// Every unit but the shell's own calls on a slot leaves the table, and what it is of.
 #[verifier::spinoff_prover]
-pub proof fn lemma_tied_step(old: SpecServer, u: Unit, new: SpecServer)
+pub proof fn lemma_unit_kept(old: SpecServer, u: Unit, new: SpecServer)
     requires
-        tokens_tied(old),
         unit_step(old, u, new),
+        !(u is Slot),
     ensures
-        tokens_tied(new),
+        table_kept(old, new),
 {
     match u {
-        Unit::Datagram { d, from, now, rnd } => lemma_tied_datagram(old, d, from, now, rnd, new),
+        Unit::Datagram { d, from, now, rnd } => lemma_kept_datagram(old, d, from, now, rnd, new),
         Unit::Timer { now, rnd } => {
             let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
                 old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(old.slots[c].q, now, rnd.conn, new.slots[c].q, ev)
                     && units_frame(old, new, Some(c));
-            lemma_registered_same(old.slots[c].q, new.slots[c].q, arbitrary(), 0, now, rnd, rnd.conn, ev, arbitrary(), None, arbitrary());
-            lemma_tied_same(old, new, Some(c));
+            lemma_table_same(old.slots[c].q, new.slots[c].q, arbitrary(), 0, now, rnd, rnd.conn, ev, arbitrary(), None, arbitrary());
+            lemma_kept_on(old, new, c);
         },
         Unit::Pump { now, rnd } => {
             let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
                 old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog)
                     && units_frame(old, new, Some(c));
-            lemma_registered_same(old.slots[c].q, new.slots[c].q, arbitrary(), 0, now, rnd, arbitrary(), ev, prog, None, arbitrary());
-            lemma_tied_same(old, new, Some(c));
+            lemma_table_same(old.slots[c].q, new.slots[c].q, arbitrary(), 0, now, rnd, arbitrary(), ev, prog, None, arbitrary());
+            lemma_kept_on(old, new, c);
         },
-        Unit::Transmit { slot, now } => lemma_tied_transmit(old, slot, now, new),
-        Unit::Slot { c } => lemma_tied_slot(old, c, new),
+        Unit::Transmit { slot, now } => lemma_kept_transmit(old, slot, now, new),
+        Unit::Slot { .. } => {},
         Unit::Part { c, end, now } => {
-            lemma_registered_part(old.slots[c].q, new.slots[c].q, end, now);
-            lemma_tied_same(old, new, Some(c));
+            lemma_table_part(old.slots[c].q, new.slots[c].q, end, now);
+            lemma_kept_on(old, new, c);
         },
         Unit::Observe { .. } | Unit::Deferred { .. } | Unit::Dropped { .. } => {
-            reveal(tokens_tied);
+            reveal(table_kept);
+            reveal(ids_on);
         },
     }
 }
 
 /// A part of the shutdown.
-proof fn lemma_registered_part(a: SpecQuicServer, b: SpecQuicServer, end: bool, now: u64)
+proof fn lemma_table_part(a: SpecQuicServer, b: SpecQuicServer, end: bool, now: u64)
     requires
         part_step(a, end, now, b),
     ensures
-        registered_same(a, b),
+        table_same(a, b),
 {
     lemma_routed(a, b, arbitrary(), arbitrary(), arbitrary(), now, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary());
 }
@@ -495,7 +514,12 @@ pub proof fn lemma_tokens_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         lemma_tokens_tied(h, cfg, run, units, k - 1);
         let u = units[k - 1];
         assert(unit_ok(run[k - 1], u, run[k - 1 + 1]));
-        lemma_tied_step(run[k - 1], u, run[k]);
+        if let Unit::Slot { c } = u {
+            lemma_tied_slot(run[k - 1], c, run[k]);
+        } else {
+            lemma_unit_kept(run[k - 1], u, run[k]);
+            lemma_tied_same(run[k - 1], run[k]);
+        }
     }
 }
 
