@@ -5,7 +5,8 @@
 //! It reads tokens and knows no types. It counts too much: ghost code, `#[cfg(test)]` items, a `clone` that copies, and a push on a
 //! `CapVec` (or a ghost `Seq`) whose name is also a bare `Vec`'s elsewhere in the file. It misses a push on a bare `Vec` whose
 //! declaration in the file names no `Vec` (`let mut v = c.into_vec();`) or stands in another file, a derived `Clone`, and std's
-//! constructors under another name (`use .. as`, a type alias, `Default::default()`).
+//! constructors under another name (`use .. as`, a type alias, `Default::default()`). `ctmir::asks` reads the compiled MIR and misses
+//! none of these; this rule needs no build.
 use crate::bytes::*;
 use crate::code::*;
 use crate::lex::*;

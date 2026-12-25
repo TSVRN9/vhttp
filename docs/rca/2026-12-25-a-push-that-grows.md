@@ -13,6 +13,8 @@
   no longer speaks of pushes. It is no proof obligation because Verus cannot see an allocation, and vstd says nothing of a
   `Vec`'s capacity; that std does not grow a `Vec` below it would be a new premise. The way out of the list is `byteq::room`
   and `CapVec`, whose push requires room.
-- **Still open** (row mem-ask-sites, reopened): the 634 places, and what the token rule misses, listed at the head of `asks.rs`.
+- **What the token rule misses** (listed at the head of `asks.rs`) is caught since cl-peak by `ctmir::asks`, proved, on the MIR of the shipped build:
+  every fn that reaches the allocator is a line of tools/ct-driver/expected-asks.txt.
+- **Still open** (row mem-ask-sites): that each of those places has its report, and of the right size.
 - **Evidence**: demos "textgate: memory asked for past byteq" and "one place more than MAX_ASKS" in gate-demos.sh.
   On this branch's first merge of phase-srv-int the cap refused a `slice_to_vec` that had come into quic's `conn/rx.rs`.

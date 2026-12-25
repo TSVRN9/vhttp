@@ -37,3 +37,40 @@ is far above what is ever held. So a start is counted on another meter, `byteq::
   Budget (`names_on` moves them over).
 - The sizes are the compiler's (`loader::load::boot_mem::sizes_ok`, `Units::lays`), asked before boot with the turns' ones.
 - The PEM reader, the DER layouts and the configuration now make each list once, with room for all it will hold.
+
+## Who asks the allocator: decided on the MIR, by a proved check
+
+`ctmir::asks`, run by `ct-front claim` in scripts/ct-check.sh over the MIR of the shipped build. `asks_sound` is a conjunct of
+`claim::claim_ok`.
+
+- A **site** is a block of a workspace fn that runs something which may reach the allocator through code of other crates (std, vstd,
+  vest_lib). The check follows calls and drop glue. A call that the dump does not resolve is a site. A fn of another crate with no body in the dump
+  counts as one that asks, unless a `quiet` line names it.
+- The sites are exactly the `ask` lines of tools/ct-driver/expected-asks.txt, with the number of blocks for each fn and callee. A buffer made
+  in a fn that has no line, or one more in a fn that has, fails the build. So does a line that is stale.
+- `theorem_asks`: whatever a workspace fn runs that reaches the allocator in any number of calls has its line.
+- The body of each workspace fn is read in some dump, or the check stops (`held`).
+- Tests: crates/ctmir/tests/asks.rs (a line missing, a block more, a stale line, an unresolved call, a fn with no body). A second program,
+  written apart and unproved, gave the same fns and callees on the same dumps.
+
+It sees what the two older checks miss by their own account: a derived `Clone`, an alias, a push on a `Vec` declared in another file. Those are
+the token rule of textgate, which stays because it needs no build, and scripts/ask-sites.sh, which stays because it asks for a report beside
+each step.
+
+## What stays unproved
+
+`master` says: the bytes **reported** in each turn are at most `m_turn`, and those reported held during start-up at most `BOOT_MEM`. From
+there to what the process has from the allocator, these steps are not proved:
+
+1. **That a site has its report, and of the right size** (row mem-ask-sites). The check says who asks. Outside byteq's constructors the report is
+   an `ask` that a person puts beside the step.
+2. **The tables** for crypto and the fns whose signatures ct-check pins (rows mem-crypto-sizes, mem-crypto-table): read off the code, counted
+   by tests under an allocator that adds up.
+3. **The capacity std gives**: that `Vec::with_capacity(n)` and `from_elem` ask for `n` entries, and that a push below the capacity asks for nothing
+   (row mem-with-cap for the long-lived ones). vstd says nothing of a capacity.
+4. **The `quiet` lines**: std's panics, `__rust_dealloc`, `process::exit`, `CStr::from_bytes_with_nul` and libc's calls are taken not to ask.
+   A panic's own allocations are not counted. No other claim uses these lines.
+5. **`Io`**: what an implementation allocates (os: the arguments, a path at `open`, the text of an OS error), and the few lines
+   `host::program` makes itself.
+6. **The allocator's own overhead**, and memory that is not from it: the stack, the binary, the kernel's socket buffers.
+7. The premises of every ct-front claim: that the dump is the MIR rustc compiled (TRUSTED.md, `ct-dump`), and the statements in `asks.rs`.

@@ -1,0 +1,234 @@
+# The workspace fns of the shipped build that ask the allocator through code of other crates (std, vstd, vest_lib): `ask <blocks> <fn> -> <callee>`,
+# <blocks> how many blocks of the fn's MIR run <callee>. `ct-front claim` (ctmir::asks, `asks_sound`) finds them in the MIR and refuses a build where
+# a line is missing or stale; scripts/ct-check.sh prints the difference. Row mem-ask-sites: a new line needs a report on the Budget, or on
+# byteq::live's meter, of all the bytes it asks for. The list says who asks, not how much.
+#
+# `quiet <fn>`: a fn of another crate whose body rustc does not give, taken not to ask the allocator. For review. The panics end the
+# process (what a panic asks for on its way is not counted), `__rust_dealloc` gives back, and libc's are system calls.
+quiet alloc::alloc::__rust_dealloc
+quiet core::panicking::assert_failed_inner
+quiet core::panicking::panic
+quiet core::panicking::panic_fmt
+quiet core::panicking::panic_nounwind
+quiet core::panicking::panic_nounwind_fmt
+quiet core::slice::copy_from_slice_impl::len_mismatch_fail
+quiet core::slice::index::slice_index_fail
+quiet libc::bind
+quiet libc::clock_gettime
+quiet libc::close
+quiet libc::getrandom
+quiet libc::open
+quiet libc::ppoll
+quiet libc::read
+quiet libc::recvmsg
+quiet libc::sendmsg
+quiet libc::setsockopt
+quiet libc::sigaction
+quiet libc::socket
+quiet libc::syscall
+quiet libc::write
+quiet std::ffi::CStr::from_bytes_with_nul
+quiet std::option::unwrap_failed
+quiet std::process::exit
+quiet std::rt::panic_fmt
+quiet std::vec::Vec::remove::assert_failed
+ask 2 <h3::qpack::field_section::FieldLine as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
+ask 1 <os::Os as shell::sys::Sys>::args -> <std::iter::Map<std::iter::Skip<std::env::ArgsOs>, {closure@crates/os/src/lib.rs:45:41: 45:44}> as std::iter::Iterator>::collect
+ask 1 <os::Os as shell::sys::Sys>::args -> std::env::args_os
+ask 1 <os::Os as shell::sys::Sys>::args::{closure#0} -> std::slice::<impl [u8]>::to_vec
+ask 1 <os::Os as shell::sys::Sys>::open -> std::slice::<impl [&[u8]]>::concat
+ask 1 <quic::datagram::PlainPacket as std::clone::Clone>::clone -> <std::vec::Vec<quic::frame::Frame> as std::clone::Clone>::clone
+ask 3 <quic::datagram::PlainPacket as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
+ask 4 <quic::frame::Frame as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
+ask 1 <shell::handler::StaticHandler as shell::handler::Handler>::respond -> vstd::slice::slice_to_vec
+ask 15 <wire::varint::QuicVarInt<true> as vest_lib::core::exec::serializer::Serializer<std::vec::Vec<u8>, u64>>::serialize_into -> <std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte
+ask 15 <wire::varint::QuicVarInt<true> as vest_lib::prelude::Serializer<std::vec::Vec<u8>, u64>>::serialize_into -> <std::vec::Vec<u8> as vest_lib::prelude::OutputBuf>::write_byte
+ask 1 byteq::avl::join_b -> std::boxed::Box::new
+ask 1 byteq::avl::mk -> std::boxed::Box::new
+ask 1 byteq::capvec::CapVec::new -> std::vec::from_elem
+ask 1 byteq::capvec::CapVec::with_slots_b -> std::vec::from_elem
+ask 1 byteq::live::copy -> vstd::slice::slice_to_vec
+ask 1 byteq::live::longs -> std::vec::from_elem
+ask 1 byteq::live::marks -> std::vec::from_elem
+ask 1 byteq::live::octets -> std::vec::Vec::with_capacity
+ask 1 byteq::live::room -> std::vec::Vec::with_capacity
+ask 1 byteq::live::words -> std::vec::from_elem
+ask 1 byteq::live::zeros -> std::vec::from_elem
+ask 1 byteq::queue::ByteQueue::new -> std::vec::from_elem
+ask 2 crypto::bignum::limbs_to_be_n -> std::vec::from_elem
+ask 1 crypto::bignum::pad_be -> std::vec::from_elem
+ask 4 crypto::ecdsa::push_der_uint -> std::vec::Vec::push
+ask 2 crypto::ecdsa::serialize_ecdsa_der -> std::vec::Vec::push
+ask 1 crypto::gcm::aes128_gcm_seal -> std::vec::from_elem
+ask 1 crypto::gcm::open_in -> std::vec::from_elem
+ask 2 crypto::gcm_sel::aes128_gcm_seal_sel -> std::vec::Vec::push
+ask 1 crypto::gcm_sel::aes128_gcm_seal_sel -> std::vec::Vec::with_capacity
+ask 1 crypto::gcm_sel::aes128_gcm_seal_sel -> std::vec::from_elem
+ask 1 crypto::gcm_sel::keep_sel -> std::vec::Vec::push
+ask 1 crypto::gcm_sel::keep_sel -> std::vec::Vec::with_capacity
+ask 1 crypto::gcm_sel::open_sel_in -> std::vec::from_elem
+ask 1 crypto::gcm_sel::shift_sel -> std::vec::Vec::push
+ask 1 crypto::gcm_sel::shift_sel -> std::vec::Vec::with_capacity
+ask 2 crypto::hkdf::hkdf_expand_work -> std::vec::from_elem
+ask 3 crypto::rsa::emsa_pss_encode_exec -> std::vec::from_elem
+ask 3 crypto::rsa::mgf1_exec -> std::vec::from_elem
+ask 2 h3::conn::helpers::copy_fields -> vstd::slice::slice_to_vec
+ask 10 h3::conn::helpers::status_line -> std::vec::Vec::push
+ask 1 h3::conn::stream_data::<impl h3::conn::H3Conn>::end_send_b -> std::boxed::Box::new
+ask 1 h3::conn::stream_data::<impl h3::conn::H3Conn>::request_data_new_b -> std::boxed::Box::new
+ask 1 h3::conn::stream_data::<impl h3::conn::H3Conn>::request_feed_b -> std::boxed::Box::new
+ask 1 h3::conn::stream_data::<impl h3::conn::H3Conn>::request_idle_b -> std::boxed::Box::new
+ask 1 h3::conn::stream_data::<impl h3::conn::H3Conn>::request_reject_b -> std::boxed::Box::new
+ask 1 h3::conn::stream_data::<impl h3::conn::H3Conn>::resp_head_sent_b -> std::boxed::Box::new
+ask 1 h3::conn::stream_data::<impl h3::conn::H3Conn>::uni_store_b -> std::boxed::Box::new
+ask 1 h3::frame::ids_have_dup -> std::vec::from_elem
+ask 1 h3::frame::parse_settings -> std::vec::from_elem
+ask 1 h3::frame::parse_settings_b -> std::vec::from_elem
+ask 1 h3::frame::put_frame -> std::vec::Vec::push
+ask 2 h3::qpack::field_section::encode_field_section -> std::vec::Vec::push
+ask 1 h3::qpack::field_section::encode_string -> std::vec::Vec::append
+ask 1 h3::qpack::field_section::encode_string -> vstd::slice::slice_to_vec
+ask 4 h3::qpack::int::serialize_prefix_int -> std::vec::Vec::push
+ask 4 loader::load::b64::b64_dec -> std::vec::Vec::push
+ask 1 loader::load::certs_x -> std::vec::Vec::push
+ask 1 loader::load::dershape::der_shape -> std::vec::Vec::push
+ask 1 loader::load::load_back -> std::vec::Vec::push
+ask 2 loader::load::names::ip_key_x -> std::vec::Vec::push
+ask 1 loader::load::names::ip_key_x -> std::vec::Vec::with_capacity
+ask 2 loader::load::names::key_x -> std::vec::Vec::push
+ask 1 loader::load::names::key_x -> std::vec::Vec::with_capacity
+ask 3 loader::load::names::v6_key -> std::vec::Vec::push
+ask 1 loader::load::names::v6_key -> std::vec::Vec::with_capacity
+ask 1 loader::load::parse_into -> std::vec::Vec::push
+ask 1 loader::load::pem::copy -> std::vec::Vec::push
+ask 1 loader::load::pem::pem_block -> std::vec::Vec::push
+ask 1 loader::load::pem::pem_scan -> std::vec::Vec::push
+ask 1 loader::load::pem::push_range -> std::vec::Vec::push
+ask 1 loader::load::pemshape::pem_shape -> std::vec::Vec::push
+ask 1 loader::load::pkcs8::copy_at -> std::vec::Vec::push
+ask 2 loader::load::pratt::key_cert -> std::vec::Vec::push
+ask 3 loader::load::pratt::lay_factors -> std::vec::Vec::push
+ask 3 loader::load::pratt::lay_nodes -> std::vec::Vec::push
+ask 1 loader::load::schemes_x -> std::vec::Vec::push
+ask 1 os::res -> std::io::error::<impl std::io::Error>::last_os_error
+ask 2 os::res -> std::ptr::drop_glue
+ask 1 quic::admission::RetryKey::mac -> std::vec::Vec::with_capacity
+ask 1 quic::admission::integrity_tag -> std::vec::Vec::with_capacity
+ask 1 quic::admission::pseudo_packet -> std::vec::Vec::with_capacity
+ask 1 quic::admission::put_lv -> std::vec::Vec::push
+ask 1 quic::api::conn::sat_open_streams_run -> std::vec::Vec::push
+ask 1 quic::api::recovery::sat_rec_tree -> std::boxed::Box::new
+ask 1 quic::cid::LocalCids::pending_frame -> vstd::slice::slice_to_vec
+ask 2 quic::cid::PeerCids::matches_reset -> std::vec::Vec::extend_from_slice
+ask 2 quic::cid::PeerCids::matches_reset -> std::vec::Vec::push
+ask 2 quic::cid::PeerCids::matches_reset -> std::vec::Vec::with_capacity
+ask 1 quic::cid::PeerCids::use_next -> vstd::slice::slice_to_vec
+ask 3 quic::cid::sat_peer_cids -> vstd::slice::slice_to_vec
+ask 2 quic::conn::accept::<impl quic::conn::Connection>::accept_body -> std::vec::Vec::push
+ask 2 quic::conn::accept::<impl quic::conn::Connection>::accept_body -> std::vec::Vec::with_capacity
+ask 1 quic::conn::cids::<impl quic::conn::Connection>::active_dcid -> vstd::slice::slice_to_vec
+ask 1 quic::conn::cids::<impl quic::conn::Connection>::rewrite_active -> vstd::slice::slice_to_vec
+ask 1 quic::conn::cids::<impl quic::conn::Connection>::validated_paths -> std::vec::Vec::push
+ask 1 quic::conn::getters::<impl quic::conn::Connection>::path_dcid -> vstd::slice::slice_to_vec
+ask 1 quic::conn::helpers::push_adds -> std::vec::Vec::push
+ask 1 quic::conn::helpers::push_removes -> std::vec::Vec::push
+ask 1 quic::conn::poll::<impl quic::conn::Connection>::poll_cid_updates_b -> std::vec::Vec::with_capacity
+ask 1 quic::conn::poll::<impl quic::conn::Connection>::poll_cid_updates_body -> std::vec::Vec::append
+ask 1 quic::conn::poll::<impl quic::conn::Connection>::poll_stream_events_b -> std::vec::Vec::with_capacity
+ask 1 quic::conn::poll::<impl quic::conn::Connection>::poll_stream_events_body -> std::vec::Vec::append
+ask 2 quic::conn::rx::<impl quic::conn::Connection>::on_counted_b -> vstd::slice::slice_to_vec
+ask 1 quic::conn::rx::<impl quic::conn::Connection>::record_packet -> std::vec::Vec::push
+ask 1 quic::conn::tls::<impl quic::conn::Connection>::issue_cids -> std::vec::Vec::push
+ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::path_packet -> vstd::slice::slice_to_vec
+ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::push_built -> std::vec::Vec::push
+ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::send_path_datagram -> std::vec::Vec::push
+ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::send_path_datagram -> std::vec::Vec::with_capacity
+ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::take_path_frames -> std::vec::Vec::push
+ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::take_responses -> std::vec::Vec::push
+ask 1 quic::conn::tx_build::<impl quic::conn::Connection>::take_responses -> std::vec::Vec::with_capacity
+ask 1 quic::conn::tx_close::<impl quic::conn::Connection>::build_close -> vstd::slice::slice_to_vec
+ask 1 quic::conn::tx_close::<impl quic::conn::Connection>::close_packet -> std::vec::Vec::push
+ask 1 quic::conn::tx_close::<impl quic::conn::Connection>::close_packets -> std::vec::Vec::push
+ask 3 quic::conn::tx_collect::<impl quic::conn::Connection>::make_packet -> vstd::slice::slice_to_vec
+ask 1 quic::conn::tx_collect::<impl quic::conn::Connection>::start_frames -> std::vec::Vec::push
+ask 1 quic::conn::tx_spec::push_crypto -> std::vec::Vec::push
+ask 1 quic::conn::tx_spec::try_place -> std::vec::Vec::push
+ask 1 quic::datagram::pad_datagram -> std::vec::Vec::insert
+ask 1 quic::frags::insert::build -> std::boxed::Box::new
+ask 1 quic::frags::insert::build_b -> std::boxed::Box::new
+ask 1 quic::frame::bytes_at -> vstd::slice::slice_to_vec
+ask 1 quic::frame::put_ncid_body -> std::vec::Vec::push
+ask 1 quic::h3s_pump::<impl quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>::apply_one -> std::boxed::Box::new
+ask 2 quic::h3s_send::joined -> std::vec::Vec::extend_from_slice
+ask 1 quic::h3s_send::joined -> std::vec::Vec::with_capacity
+ask 1 quic::header::copy_range -> vstd::slice::slice_to_vec
+ask 7 quic::header::put_long_head -> std::vec::Vec::push
+ask 1 quic::header::put_slice -> std::vec::Vec::extend_from_slice
+ask 1 quic::header::serialize_short_header -> std::vec::Vec::push
+ask 1 quic::hp::remove_hp -> vstd::slice::slice_to_vec
+ask 4 quic::lifecycle::close_spaces -> std::vec::Vec::push
+ask 1 quic::mem::exact_copy -> std::vec::from_elem
+ask 3 quic::pkt_ct::seal_ct -> std::vec::Vec::push
+ask 1 quic::pkt_ct::seal_ct -> std::vec::Vec::with_capacity
+ask 1 quic::pn::put_pn -> std::vec::Vec::extend_from_slice
+ask 1 quic::protect::protect -> std::vec::Vec::extend_from_slice
+ask 1 quic::recv_stream::RecvStream::deliver -> std::vec::Vec::push
+ask 1 quic::recv_stream::RecvStream::deliver_b -> std::vec::Vec::push
+ask 1 quic::recv_stream::RecvStream::on_reset -> std::vec::Vec::push
+ask 1 quic::recv_stream::RecvStream::on_reset_b -> std::vec::Vec::push
+ask 1 quic::ring::new_page -> std::boxed::Box::new
+ask 1 quic::ring::new_page_b -> std::boxed::Box::new
+ask 3 quic::route::CidTable::apply -> std::vec::Vec::push
+ask 1 quic::route::CidTable::apply -> vstd::slice::slice_to_vec
+ask 1 quic::route::keep_cids -> std::vec::Vec::push
+ask 1 quic::route::keep_cids -> vstd::slice::slice_to_vec
+ask 1 quic::route::keep_conns -> std::vec::Vec::push
+ask 1 quic::route::keep_tokens -> std::vec::Vec::push
+ask 1 quic::send_stream::SendStream::retransmit -> vstd::slice::slice_to_vec
+ask 1 quic::send_stream::SendStream::retransmit_b -> vstd::slice::slice_to_vec
+ask 1 quic::send_stream::SendStream::send_new -> vstd::slice::slice_to_vec
+ask 1 quic::send_stream::SendStream::send_new_b -> vstd::slice::slice_to_vec
+ask 1 quic::smallq::SmallQ::new -> std::vec::from_elem
+ask 1 quic::stateless::ResetKey::answer -> std::vec::from_elem
+ask 1 quic::stateless::vn_packet -> std::vec::from_elem
+ask 1 quic::streams::emit -> std::vec::Vec::push
+ask 1 quic::streams::poll::poll_chunk_b -> std::vec::Vec::push
+ask 1 quic::streams::poll_chunk -> std::vec::Vec::push
+ask 1 quic::streams::recv::<impl quic::streams::Streams>::apply_send -> std::vec::Vec::push
+ask 1 quic::streams::recv::send_ctl_b -> std::vec::Vec::push
+ask 1 shell::handler::authority_covered -> std::vec::Vec::push
+ask 1 shell::handler::authority_covered -> std::vec::Vec::with_capacity
+ask 1 shell::handler::reply -> std::vec::Vec::push
+ask 1 shell::handler::reply -> std::vec::Vec::with_capacity
+ask 2 shell::handler::reply -> vstd::slice::slice_to_vec
+ask 1 shell::host::put_errno -> std::vec::Vec::push
+ask 1 shell::host::read_chunks -> std::vec::Vec::push
+ask 10 shell::host::refusal_line -> std::vec::Vec::extend_from_slice
+ask 1 shell::host::refusal_line -> std::vec::Vec::push
+ask 1 shell::server::Server::boot -> std::boxed::Box::new
+ask 1 shell::units_g::dgram::<impl shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::recorded::TlsServer<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>::retry -> vstd::slice::slice_to_vec
+ask 1 shell::units_g::impl_units::<impl shell::units::Units<'_> for shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::recorded::TlsServer<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>::boot -> std::vec::Vec::push
+ask 1 tls::ch_ext::parse_key_share_list -> std::vec::Vec::push
+ask 1 tls::ch_ext::parse_key_share_list -> vstd::slice::slice_to_vec
+ask 1 tls::ch_ext::parse_psk_modes -> vstd::slice::slice_to_vec
+ask 1 tls::ch_ext::parse_sn_list -> vstd::slice::slice_to_vec
+ask 1 tls::ch_ext::parse_vec_list -> std::vec::Vec::push
+ask 1 tls::ch_ext::parse_vec_list -> vstd::slice::slice_to_vec
+ask 1 tls::ch_parser::ext::XExt::new -> std::vec::from_elem
+ask 2 tls::client_hello::parse_ch_fields -> vstd::slice::slice_to_vec
+ask 1 tls::client_hello::parse_client_hello -> vstd::slice::slice_to_vec
+ask 1 tls::config::build_cert_msgs -> std::vec::Vec::push
+ask 3 tls::config::build_masks -> std::vec::Vec::push
+ask 1 tls::config::build_table -> std::vec::Vec::push
+ask 1 tls::ext::check_ch_exts -> std::vec::Vec::push
+ask 1 tls::ext::parse_ext_list -> std::vec::Vec::push
+ask 1 tls::ext::parse_ext_list -> vstd::slice::slice_to_vec
+ask 2 tls::flight_s::flight_events_b -> std::boxed::Box::new
+ask 1 tls::hkdf_label::hkdf_label_w -> std::vec::from_elem
+ask 1 tls::pl::parse_u16_list -> std::vec::Vec::push
+ask 1 tls::pl::parse_u16_list -> std::vec::Vec::with_capacity
+ask 2 tls::pl::put_u16 -> std::vec::Vec::push
+ask 4 tls::pl::put_vec -> std::vec::Vec::push
+ask 1 tls::server_msgs::put_bytes -> std::vec::Vec::extend_from_slice
+ask 1 tls::server_msgs::put_hello -> std::vec::Vec::push
+ask 1 tls::server_msgs::put_hs -> std::vec::Vec::push
