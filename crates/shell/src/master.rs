@@ -110,6 +110,9 @@ pub enum Act {
     Persist { to: Addr },
     /// The path to `to`, never validated, is forgotten to make room for another.
     Dropped { to: Addr },
+    /// The connection goes on on the path to `to`, not on that of the packet just opened: no connection ID of the client's is left for that one,
+    /// or it is too small for a QUIC packet (RFC 9000 §9.5, §14.2).
+    Path { to: Addr },
     /// The datagram `h[at]`, with the key generation of each packet.
     Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
     /// The datagram `h[at]` is the client's stateless reset (RFC 9000 §10.3.1).
@@ -165,6 +168,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
             && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
+        Act::Path { to } => path_ok(h, cfg, l, a, to),
         Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a),
         Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
@@ -1058,7 +1062,7 @@ pub open spec fn one_address(h: Seq<Ev>, l: Life, x: Addr) -> bool {
     &&& forall|i: int| 0 <= i < l.acts.len() ==> match #[trigger] l.acts[i] {
         Act::Opened { at, p, .. } => ev_peer(h[at]) == x && forall|n: int| 0 <= n < p.frames.len() ==> !((#[trigger] p.frames[n]) is PathResponse),
         Act::Refused { at, .. } => ev_peer(h[at]) == x,
-        Act::Dropped { .. } => false,
+        Act::Dropped { .. } | Act::Path { .. } => false,
         _ => true,
     }
 }

@@ -84,6 +84,7 @@ proof fn lemma_opened_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (may_go_on(h, cfg, l, a) && in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)),
 {
+    hide(opened_ok);
     reveal(in_time);
     reveal(may_go_on);
 }

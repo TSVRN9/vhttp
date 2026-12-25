@@ -248,6 +248,16 @@ pub proof fn lemma_gone_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         !act_ok(h, cfg, l, a, Act::Gone { at }),
 {
+    lemma_gone_must(h, cfg, l, a, at);
+}
+
+proof fn lemma_gone_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        !gone_ok(h, cfg, l, a),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Gone { at }),
+{
+    hide(gone_ok);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

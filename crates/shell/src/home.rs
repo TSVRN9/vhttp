@@ -53,7 +53,7 @@ pub open spec fn home_act(h: Seq<Ev>, y: Act, x: Addr) -> bool {
     match y {
         Act::Opened { at, p, .. } => ev_peer(h[at]) == x && no_reply(p.frames),
         Act::Refused { at, .. } => ev_peer(h[at]) == x,
-        Act::Dropped { .. } => false,
+        Act::Dropped { .. } | Act::Path { .. } => false,
         _ => true,
     }
 }

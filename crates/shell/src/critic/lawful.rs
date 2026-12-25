@@ -68,6 +68,19 @@ pub proof fn lemma_pto_told_ids_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     ensures
         act_ok(h, cfg, l, a, Act::Pto { k }),
 {
+    assert(probe_let(h, cfg, l, a));
+    lemma_pto_may(h, cfg, l, a, k);
+}
+
+proof fn lemma_pto_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a),
+        probe_let(h, cfg, l, a),
+    ensures
+        act_ok(h, cfg, l, a, Act::Pto { k }),
+{
+    hide(pto_at);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
@@ -187,6 +200,99 @@ pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     let t = pkts(h, a)[i].time + w.1;
     assert(lost_at(h, cfg, l, a, t));
     crate::critic::timers::lemma_pto_beside_loss_rejects(h, cfg, l, a, k, t);
+}
+
+// =====================================================================================================================
+// Paths
+// =====================================================================================================================
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# An endpoint that exhausts available connection IDs cannot probe new
+//# paths or initiate migration, nor can it respond to probes or attempts
+//# by its peer to migrate.
+/// MM-144 (fixed), which was too strict: the client's packet comes from the new address `x`, and it gave us no ID to send there with. The
+/// connection stays on the path to `to`, whose round trip its timers go by.
+pub proof fn lemma_moves_without_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, to: Addr)
+    requires
+        a.len() > 1 && a.last() is Opened,
+        current_path(h, cfg, l, a) == x && current_path(h, cfg, l, a.drop_last()) == to && to != x,
+        forall|c: Seq<u8>| !#[trigger] cid_for(h, a, c, x),
+    ensures
+        act_ok(h, cfg, l, a, Act::Path { to }),
+        current_path(h, cfg, l, a.push(Act::Path { to })) == to,
+{
+    let m = Map::<Seq<u8>, Addr>::empty();
+    assert(set_aside(h, a, x, m));
+    reveal(path_ok);
+    lemma_path_may(h, cfg, l, a, to);
+}
+
+proof fn lemma_path_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        path_ok(h, cfg, l, a, to),
+    ensures
+        act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    assert(a.len() > 0 && !(a.last() is Gone)) by {
+        reveal(path_ok);
+    }
+}
+
+/// The same of a path that carries no 1200 bytes (RFC 9000 §14.2): act `n` sent it a challenge of that size, and the answer did not come.
+pub proof fn lemma_moves_to_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, to: Addr, n: int)
+    requires
+        a.len() > 1 && a.last() is Opened,
+        current_path(h, cfg, l, a) == x && current_path(h, cfg, l, a.drop_last()) == to && to != x,
+        validated(h, a, x) && small_at(h, cfg, l, a, n, x),
+    ensures
+        act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    reveal(path_ok);
+    lemma_path_may(h, cfg, l, a, to);
+}
+
+/// The breach: the ID `c` may be used at the client's new address, every other address the client came from has one of its own, and nothing
+/// shows that the path is too small. The connection stays behind.
+pub proof fn lemma_stays_behind_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, to: Addr)
+    requires
+        a.len() > 0,
+        current_path(h, cfg, l, a) == x,
+        cid_for(h, a, c, x),
+        forall|y: Addr| #[trigger] addrs(h, a).contains(y) && y != x ==> !without_id(h, a, y),
+        !too_small(h, cfg, l, a, x),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    assert(!no_id_for(h, a, x)) by {
+        assert forall|m: Map<Seq<u8>, Addr>| !#[trigger] set_aside(h, a, x, m) by {
+            if set_aside(h, a, x, m) {
+                assert(cid_for(h, a, c, x));
+                assert(addrs(h, a).contains(m[c]));
+            }
+        }
+    }
+    reveal(path_ok);
+    lemma_path_must(h, cfg, l, a, to);
+}
+
+proof fn lemma_path_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0,
+        !path_ok(h, cfg, l, a, to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+}
+
+/// A connection goes to another path when a packet opened, and at no other moment.
+pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0 && !(a.last() is Opened),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    reveal(path_ok);
+    lemma_path_must(h, cfg, l, a, to);
 }
 
 } // verus!

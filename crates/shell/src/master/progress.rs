@@ -41,7 +41,7 @@ verus! {
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
 /// The path the connection is on: the address the newest 1-RTT packet came from (RFC 9000 §9.3), else the first's; and
-/// once validating that one failed, the last validated.
+/// once validating that one failed, the last validated. Where it cannot go there, `Act::Path` says where it is.
 pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> Addr
     decreases a.len(), 1nat, 0nat, 0nat,
 {
@@ -53,6 +53,7 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
                 p.pn,
             ) => ev_peer(h[at]),
             Act::Refused { at, .. } if a.len() == 1 => ev_peer(h[at]),
+            Act::Path { to } => to,
             _ => {
                 let x = current_path(h, cfg, l, a.drop_last());
                 if given_up(h, cfg, l, a, x) {
@@ -66,6 +67,55 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
             },
         }
     }
+}
+
+/// The packet just opened would have the connection on a path that it cannot use: it stays where it was, or goes on at an address that was
+/// validated.
+#[verifier::opaque]
+pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    let x = current_path(h, cfg, l, a);
+    &&& a.len() > 1 && a.last() is Opened && to != x
+    &&& to == current_path(h, cfg, l, a.drop_last()) || validated(h, a, to)
+    &&& no_id_for(h, a, x) || too_small(h, cfg, l, a, x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# An endpoint that exhausts available connection IDs cannot probe new
+//# paths or initiate migration, nor can it respond to probes or attempts
+//# by its peer to migrate.
+/// No connection ID of the client's is left to send to `x` with: those that could still go there are set aside for other addresses.
+pub open spec fn no_id_for(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|m: Map<Seq<u8>, Addr>| #[trigger] set_aside(h, a, x, m)
+}
+
+/// Each ID that may be used to send to `x` is kept by `m` for another address the client came from, that has none: no two for one address.
+pub open spec fn set_aside(h: Seq<Ev>, a: Seq<Act>, x: Addr, m: Map<Seq<u8>, Addr>) -> bool {
+    &&& m.is_injective()
+    &&& forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) ==> c.len() > 0 && m.contains_key(c) && m[c] != x && addrs(h, a).contains(m[c])
+        && without_id(h, a, m[c])
+}
+
+/// No ID that was used to send to `y` may be used there any more.
+pub open spec fn without_id(h: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
+    forall|n: int, d: Seq<u8>| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], d, y) ==> !cid_for(h, a, d, y)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// The path to `x` was found to carry no 1200 bytes: the client answered a challenge there, and one in a datagram of that size timed out, with
+/// none so large answered since.
+pub open spec fn too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    validated(h, a, x) && exists|n: int| #[trigger] small_at(h, cfg, l, a, n, x)
+}
+
+pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& 0 <= n < a.len() && challenged(h, a, n, x, false) && ev_data(h[a[n]->Sent_at]).len() >= 1200
+    &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
+    &&& forall|i: int| n < i < a.len() && #[trigger] challenged(h, a, i, x, true) ==> ev_data(h[a[i]->Sent_at]).len() < 1200
 }
 
 /// The address validated last by the first `n` acts, of those not given up by the end of `a`.
@@ -262,9 +312,9 @@ pub open spec fn owes_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
     &&& exists|m: int| #[trigger] left_by(h, cfg, l, a, m, x) && forall|n: int, b: bool| m < n < a.len() ==> !#[trigger] challenged(h, a, n, x, b)
 }
 
-/// The packet act `m` opened came from elsewhere than `x`, the path until then, and moved the connection there.
+/// The packet act `m` opened came from elsewhere than `x`, the path until then, and moved the connection there; it did not stay on `x`.
 pub open spec fn left_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, x: Addr) -> bool {
-    &&& 0 < m < a.len() && a[m] is Opened
+    &&& 0 < m < a.len() && a[m] is Opened && !(m + 1 < a.len() && a[m + 1] == (Act::Path { to: x }))
     &&& current_path(h, cfg, l, a.take(m)) == x && current_path(h, cfg, l, a.take(m + 1)) != x
 }
 

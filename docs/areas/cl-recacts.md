@@ -63,7 +63,7 @@ and in the midst of a poll one before which all that is acknowledged left (`met`
 
 ## What does not agree
 
-Rows `mm-active-path` and `mm-evict-probes` have histories that show a clause too strict (docs/areas/cl-stmt.md, which put right `mm-loss-frames`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
+Row `mm-evict-probes` has a history that shows a clause too strict (docs/areas/cl-stmt.md, which put right `mm-active-path`, `mm-loss-frames`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
 `mm-dropped-act`, `mm-rec-paths` and `mm-loss-sat` say what is missing.
 
 ## Handed over
