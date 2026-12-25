@@ -17,8 +17,20 @@ open. "One address" is `home_rtt::stayed`: every datagram of the life came from 
 | `flight_bytes` is the connection's bytes in flight | one address | `home_load::lemma_home_load` |
 | `cc` is the connection's window: `cwnd`, `ssthresh`, recovery start, bytes acknowledged, epoch (`same_window`) | one address | `home_cc::lemma_home_cc` |
 
-Open: these facts in `accounts`, over the lives at the end of a run; the arms `Counted` (`grow` only if the window was used), `Pto` and
-`Persist` of `act_ok` (`persistent_loss`); lives of several paths; what the step that closed a connection did to its history.
+In `accounts`, over the whole lives at the end of a run (`master::recovery_proved`, `home_end::lemma_recovery_proved`), for a client that
+stayed at one address:
+
+| Act | What is proved of it | Where |
+|---|---|---|
+| `Acked`, `Lost` | `ruled_right`: the last packet opened acknowledges it, or does not (`fated`) | `settling.rs`, `home_end.rs` |
+| `Counted` | `to_count`: acknowledged or lost, and not yet taken by the controller | `settling.rs` |
+| `Pto` | `pto_due`: a probe time by the acts was past (one ACK frame a packet, clock below 2^62 us) | `home_fired.rs` |
+| `Pto` | `probes_let`: §8.1 let something go to the client | `home_room.rs` |
+| `Persist` | `lasts`: two packets show it (`persistent_loss`) | `home_lasting.rs`, quic `ld_persist.rs` |
+| `Tick`, `Opened`, `Sent` | `settled` before it, unless the connection only closes from there | `home_end.rs` |
+
+Open: `grow` only if the window was used (`window_used`); lives of several paths; what the step that closed a connection did to its
+history; the rows below.
 
 ## For R7
 
@@ -29,7 +41,8 @@ Open: these facts in `accounts`, over the lives at the end of a run; the arms `C
 
 ## For R10 and R11
 
-- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist` has nothing yet.
+- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; `!persisted` is row `mm-persist-once`.
+- `Pto` arm: `pto_due` and `probes_let`; `!shut_in` as it stands is row `mm-pto-room`.
 - `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok` before the first PTO; after one, row `mm-evict-probes`.
 - `opaque`: `all_settled` and `all_verdicts` want a `reveal` to speak of one act.
 
@@ -43,5 +56,5 @@ those of the packets sent that the controller has not taken) and `ld_cwnd.rs` (w
 
 ## What does not agree
 
-Rows `mm-loss-frames`, `mm-active-path` and `mm-evict-probes` have histories that show a clause too strict, for cl-witness. Rows
+Rows `mm-loss-frames`, `mm-active-path`, `mm-evict-probes`, `mm-persist-once` and `mm-pto-room` have histories that show a clause too strict, for cl-witness. Rows
 `mm-dropped-act`, `mm-rec-paths` and `mm-loss-sat` say what is missing.

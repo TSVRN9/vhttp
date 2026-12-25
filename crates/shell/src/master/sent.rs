@@ -542,6 +542,19 @@ pub open spec fn shut_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
     !validated(h, a, to) && bytes_to(h, a, to) >= 3 * bytes_from(h, cfg, l, turn_end(h, a), to)
 }
 
+/// A probe may go to the client: its address is validated, or was sent less than three times what came from it by the end of this turn.
+/// `shut_in` counts less as come (`bytes_from`), and so holds more often (row mm-pto-room).
+pub open spec fn probe_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    let to = current_path(h, cfg, l, a);
+    validated(h, a, to) || bytes_to(h, a, to) < 3 * bytes_for(h, l, turn_end(h, a), to)
+}
+
+/// No probe timeout of the connection expired while the amplification limit let nothing go (RFC 9002 §6.2.2.1).
+#[verifier::opaque]
+pub open spec fn probes_let(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Pto ==> probe_let(h, cfg, l, l.acts.take(i))
+}
+
 /// Where the turn that the connection is in after `a` ends in the history.
 pub open spec fn turn_end(h: Seq<Ev>, a: Seq<Act>) -> nat {
     match last_tick(a) {

@@ -958,7 +958,8 @@ pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 
 /// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
 /// expired before and the last packet opened did not acknowledge it; if a probe timeout expires, it was due (`pto_due`); if it counts
-/// persistent congestion, two packets show it (`lasts`); and before a clock is read, a packet opened or a datagram sent all that the last packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows
+/// persistent congestion, two packets show it (`lasts`); and before a clock is read, a packet opened or a datagram sent all that the last
+/// packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows
 /// mm-evict-probes, mm-persist-once and mm-rec-acts say what is between.
 pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
     let b = a.take(i);
@@ -988,6 +989,7 @@ pub open spec fn rulings_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 pub open spec fn recovery_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& forall|j: int| 0 <= j < ls.len() ==> decided_once(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> rulings_kept(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> probes_let(h, cfg, ls[j])
 }
 
 /// Every datagram sent has its cause.

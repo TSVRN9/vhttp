@@ -101,7 +101,7 @@ pub open spec fn heard_on(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool 
 }
 
 /// The loss detection timer's steps from `a` to `b` were by the environment `e`: the spaces in use, the client's max_ack_delay and the active
-/// path, all as `b` tells them.
+/// path, all as `b` tells them; and where a probe may go out, that path has room (RFC 9000 §8.1).
 pub open spec fn timed_by(a: SpecQuicServer, b: SpecQuicServer, e: LdEnv) -> bool {
     &&& ld_by(a.h3s.conn.ld, b.h3s.conn.ld, LdCause::Timer { e, t: b.h3s.conn.now })
     &&& e.live.len() == 3
@@ -110,6 +110,7 @@ pub open spec fn timed_by(a: SpecQuicServer, b: SpecQuicServer, e: LdEnv) -> boo
     &&& e.live[2] == (b.tls.hs.phase is Complete)
     &&& e.mad == ack_tp_in(b.log).mad
     &&& b.h3s.conn.ld.now_state().v.rtt.contains_key(e.active)
+    &&& quic::conn::let_out(a.h3s.conn, e)
 }
 
 /// From `a` to `b`, still open, a PTO expired only by the timer.
@@ -559,6 +560,7 @@ pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
         }
         assert(timed_by(old, new, m.conn.v_ld_env())) by {
             lemma_timer_env(old, m.conn, now, rand);
+            quic::conn::lemma_let_before(old.h3s.conn, m.conn, m.conn.v_ld_env());
         }
     }
     assert(fired_right(old, new)) by {

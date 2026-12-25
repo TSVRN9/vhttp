@@ -110,15 +110,29 @@ pub proof fn lemma_life_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     reveal(rulings_kept);
     assert forall|i: int| 0 <= i < l.acts.len() implies #[trigger] ruled_right(h, cfg, l, l.acts, i) by {
         assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
-        if l.acts[i] is Counted {
+        lemma_act_ruled(h, cfg, l, i);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_act_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        0 <= i < l.acts.len(),
+        act_ok(h, cfg, l, l.acts.take(i), l.acts[i]),
+    ensures
+        ruled_right(h, cfg, l, l.acts, i),
+{
+    match l.acts[i] {
+        Act::Counted { .. } => {
             reveal(to_count);
-        }
-        if l.acts[i] is Pto {
+        },
+        Act::Pto { .. } => {
             reveal(pto_due);
-        }
-        if l.acts[i] is Persist {
+        },
+        Act::Persist { .. } => {
             reveal(lasts);
-        }
+        },
+        _ => {},
     }
 }
 
@@ -156,6 +170,22 @@ pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
     assert(!rulings_kept(h, cfg, ls[j])) by {
         reveal(rulings_kept);
+    }
+}
+
+/// A probe timeout that expires while the amplification limit lets nothing go is refused.
+pub proof fn lemma_pto_shut_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        ls[j].acts[m] == (Act::Pto { k }),
+        !probe_let(h, cfg, ls[j], ls[j].acts.take(m)),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    assert(!probes_let(h, cfg, ls[j])) by {
+        reveal(probes_let);
     }
 }
 

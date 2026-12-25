@@ -2326,6 +2326,25 @@ impl Connection {
         assert(self.rs.view().cc.contains_key(path_slot(self.paths.active_spec())));
     }
 
+    /// Where a probe is let out the active path has room.
+    #[verifier::spinoff_prover]
+    proof fn lemma_active_room(&self)
+        requires
+            self.wf(),
+        ensures
+            let_out(self.view_spec(), self.ld_env()),
+    {
+        reveal(parts::wf_parts);
+        reveal(let_out);
+        self.paths.lemma_wf();
+        let a = self.paths.active_spec();
+        assert(self.paths.ids().contains(a));
+        if exists|i: int| 0 <= i < 3 && !#[trigger] self.ld_env().blocked[i] {
+            self.paths.lemma_room(a);
+            assert(self.view_spec().paths.paths.has(a));
+        }
+    }
+
     /// `on_timeout` on the budget: the timers on `rs` at a constant cost (QC6-CUT5).
     pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -2357,7 +2376,7 @@ impl Connection {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); self.lemma_active_rtt(); }
+        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); self.lemma_active_rtt(); self.lemma_active_room(); }
         r_rk
     }
 

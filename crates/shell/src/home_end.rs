@@ -773,6 +773,133 @@ proof fn lemma_right_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_right_upto(h, cfg, ms, run, units, n, j, x);
 }
 
+proof fn lemma_timed_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
+    requires
+        accounts_proved(h, cfg, ls),
+        0 <= j < ls.len(),
+    ensures
+        life_timed(h, ls[j]),
+{
+}
+
+/// What came for the lives came for the whole ones.
+#[verifier::spinoff_prover]
+proof fn lemma_let_came(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, o: Map<int, int>, j: int)
+    requires
+        same_lives(ls, ms),
+        crate::attributed::all_for(h, ls, o),
+        0 <= j < ls.len(),
+        life_timed(h, ls[j]),
+        life_timed(h, ms[j]),
+    ensures
+        forall|at: int| #[trigger] o.contains_key(at) && o[at] == j && 0 <= at < h.len() && h[at] is Recv ==> came_for(h, ms[j], at),
+{
+    hide(came_for);
+    hide(life_timed);
+    assert(same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    assert forall|at: int| #[trigger] o.contains_key(at) && o[at] == j && 0 <= at < h.len() && h[at] is Recv implies came_for(h, ms[j], at) by {
+        assert(came_for(h, ls[j], at)) by {
+            reveal(crate::attributed::all_for);
+        }
+        crate::blind::lemma_blind_came_same(h, ls[j], ms[j], at);
+    }
+}
+
+proof fn lemma_let_owner(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+    ensures
+        crate::attributed::all_for(h, ls, led_of(run, units, units.len() as int).0.owner),
+{
+    crate::attributed::lemma_for_upto(h, cfg, run, units, units.len() as int, ls);
+}
+
+proof fn lemma_let_home(h: Seq<Ev>, l: Life, x: Addr)
+    requires
+        one_address(h, l, x),
+    ensures
+        homebody(h, l.acts, x),
+{
+    reveal(homebody);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_let_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_proved(h, cfg, ls),
+        accounts_proved(h, cfg, whole(run, units, ls)),
+        0 <= j < ls.len(),
+        one_address(h, whole(run, units, ls)[j], x),
+    ensures
+        crate::home_room::all_roomy(h, led_of(run, units, units.len() as int).0.owner, j, whole(run, units, ls)[j].acts, x),
+{
+    let n = units.len() as int;
+    let w = led_of(run, units, n).0;
+    lemma_stayed_end(h, cfg, run, units, ls, j, x);
+    assert(w.ls == ls) by {
+        reveal(lives_are);
+    }
+    crate::home_room::lemma_roomy_upto(h, cfg, run, units, n, j, x, w.owner);
+}
+
+proof fn lemma_let_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, o: Map<int, int>, j: int, x: Addr)
+    requires
+        same_lives(ls, ms),
+        crate::attributed::all_for(h, ls, o),
+        0 <= j < ls.len(),
+        ls[j].acts.len() > 0 ==> ls[j].acts[0] is Opened || ls[j].acts[0] is Refused,
+        life_timed(h, ls[j]),
+        life_timed(h, ms[j]),
+        one_address(h, ms[j], x),
+        crate::home_room::all_roomy(h, o, j, ms[j].acts, x),
+    ensures
+        probes_let(h, cfg, ms[j]),
+{
+    lemma_let_came(h, ls, ms, o, j);
+    lemma_let_home(h, ms[j], x);
+    assert(same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    reveal(same_life);
+    lemma_strip_len(ls[j].acts);
+    lemma_strip_len(ms[j].acts);
+    if ms[j].acts.len() > 0 {
+        assert(blank(ms[j].acts[0]) == blank(ls[j].acts[0]));
+    }
+    crate::home_room::lemma_probes_let(h, cfg, ms[j], o, j, x);
+}
+
+/// ... and no probe timeout of it expired while the amplification limit let nothing go.
+#[verifier::spinoff_prover]
+proof fn lemma_let_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_proved(h, cfg, ls),
+        accounts_proved(h, cfg, whole(run, units, ls)),
+        0 <= j < ls.len(),
+        one_address(h, whole(run, units, ls)[j], x),
+    ensures
+        probes_let(h, cfg, whole(run, units, ls)[j]),
+{
+    lemma_let_whole(h, cfg, run, units, ls, j, x);
+    lemma_let_owner(h, cfg, run, units, ls);
+    lemma_timed_of(h, cfg, ls, j);
+    lemma_timed_of(h, cfg, whole(run, units, ls), j);
+    assert(ticks_ok(h, ls[j]));
+    lemma_let_of(h, cfg, ls, whole(run, units, ls), led_of(run, units, units.len() as int).0.owner, j, x);
+}
+
 /// `recovery_proved` of the whole lives of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
@@ -795,6 +922,9 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
             lemma_right_end(h, cfg, run, units, ls, j, x);
             reveal(all_right);
         }
+    }
+    assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies probes_let(h, cfg, ms[j]) by {
+        lemma_let_end(h, cfg, run, units, ls, j, x);
     }
 }
 

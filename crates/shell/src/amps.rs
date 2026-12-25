@@ -365,7 +365,7 @@ pub open spec fn sent_lawful(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
 
 /// A path that its history validated has its address validated by the acts.
 #[verifier::spinoff_prover]
-proof fn lemma_path_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, t2: Seq<AmpEv>)
+pub proof fn lemma_path_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, t2: Seq<AmpEv>)
     requires
         amp_told(h, o, j, n, a, q, m),
         m.contains_key(p),
@@ -1512,7 +1512,7 @@ proof fn lemma_silent_lawful(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     }
 }
 
-proof fn lemma_owner_on(old: SpecServer, u: Unit, new: SpecServer, w: World)
+pub proof fn lemma_owner_on(old: SpecServer, u: Unit, new: SpecServer, w: World)
     requires
         world_ok(old, w),
     ensures

@@ -199,7 +199,7 @@ proof fn lemma_step_pto(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, A
 
 /// A probe timeout among the acts of the steps `i` to `j` is a step's, after those of the steps before it.
 #[verifier::spinoff_prover]
-proof fn lemma_run_pto(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, v: int) -> (n: int)
+pub proof fn lemma_run_pto(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, v: int) -> (n: int)
     requires
         0 <= i <= j <= r.steps.len(),
         0 <= v < run_acts(r, addrs, i, j).len(),
@@ -276,7 +276,7 @@ proof fn lemma_put_still(a: Seq<Act>, x: Act)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_put_all_still(b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_put_all_still(b: Seq<Act>, xs: Seq<Act>)
     ensures
         still_on(b, put_all(b, xs)),
     decreases xs.len(),
@@ -337,7 +337,7 @@ proof fn lemma_join_still(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, 
     }
 }
 
-proof fn lemma_woven_still(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_woven_still(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     requires
         0 <= o <= r.steps.len(),
         unfired(r, o),
@@ -392,7 +392,7 @@ proof fn lemma_no_mark(s: Seq<LdStep>, tx: bool, i: int, c: nat)
     }
 }
 
-proof fn lemma_woven_timed(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_woven_timed(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     requires
         0 <= o <= r.steps.len(),
         b.len() > 0,
@@ -458,7 +458,7 @@ proof fn lemma_unsent_steps(r: LdRun, i: int, j: int)
 }
 
 /// The timer's steps.
-proof fn lemma_timer_acts(o: LdRun, r: LdRun, e: LdEnv, t: u64)
+pub proof fn lemma_timer_acts(o: LdRun, r: LdRun, e: LdEnv, t: u64)
     requires
         ld_by(o, r, LdCause::Timer { e, t }),
     ensures
@@ -814,7 +814,7 @@ proof fn lemma_step_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: Sp
 }
 
 /// A PTO's step names a space.
-proof fn lemma_pto_some(o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int) -> (k: PacketKind)
+pub proof fn lemma_pto_some(o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int) -> (k: PacketKind)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
