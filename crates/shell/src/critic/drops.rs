@@ -45,10 +45,38 @@ pub proof fn lemma_other_scid_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 /// other.
 pub proof fn lemma_no_retirement_limit_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
-        may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) == (seqs_issued(frames_in(h, a)).filter(
-            |q: u64| told_to_retire(frames_in(h, a), q) && !retire_acked(h, a, q),
+        may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) == (told_seqs(frames_in(h, a)).filter(
+            |q: int| !retire_acked(h, a, q as u64),
         ).len() > 2 * cfg.params@.active_connection_id_limit),
 {
+}
+
+/// MM-154 (fixed), which was too strict: it counted only the IDs whose own frame had come. The client's frames are lost but for one, which says
+/// that all before number 17 are to be retired: 17 IDs that it issued, and our limit is 8.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retired_unseen_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f: Fr)
+    requires
+        cfg.params@.active_connection_id_limit == 8,
+        frames_in(h, a) == seq![f],
+        f.f matches SpecFrame::NewConnectionId { seq, retire_prior_to, .. } && seq == 17 && retire_prior_to == 17,
+        frames_out(h, a).len() == 0,
+    ensures
+        seqs_issued(frames_in(h, a)).filter(|q: u64| told_to_retire(frames_in(h, a), q)).len() <= 16,
+        may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR),
+{
+    let g = frames_in(h, a);
+    let (x, y) = (seqs_issued(g).filter(|q: u64| told_to_retire(g, q)), told_seqs(g).filter(|q: int| !retire_acked(h, a, q as u64)));
+    reveal_with_fuel(seqs_issued, 2);
+    assert(g[0] == f);
+    assert(x.subset_of(set![0u64, 17]));
+    vstd::set_lib::lemma_len_subset(x, set![0u64, 17]);
+    let r = vstd::set_lib::set_int_range(0, 17);
+    vstd::set_lib::lemma_int_range(0, 17);
+    assert forall|q: int| r.contains(q) implies y.contains(q) by {
+        assert(told_to_retire(g, q as u64));
+        assert(!retire_acked(h, a, q as u64));
+    }
+    vstd::set_lib::lemma_len_subset(r, y);
 }
 
 /// MM-33 (fixed): so has the close of a client that retires the ID its packet came to (§19.16).

@@ -51,28 +51,15 @@ pub open spec fn told_to_retire(g: Seq<Fr>, q: u64) -> bool {
         < retire_prior_to)
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
-//# After processing a NEW_CONNECTION_ID frame and
-//# adding and retiring active connection IDs, if the number of active
-//# connection IDs exceeds the value advertised in its
-//# active_connection_id_limit transport parameter, an endpoint MUST
-//# close the connection with an error of type CONNECTION_ID_LIMIT_ERROR.
-//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
-//# An endpoint MUST
-//# NOT forget a connection ID without retiring it, though it MAY choose
-//# to treat having connection IDs in need of retirement that exceed this
-//# limit as a connection error of type CONNECTION_ID_LIMIT_ERROR.
-/// Of the client's connection IDs in `g`, more than we take are not told to be retired, or the client told us to retire more than
-/// the 16 (`2 * PEER_CID_CAP`) we keep track of, whether it had issued them or not (row mm-close-ids has where this is wider than `broken` and
-/// `may_close`).
-pub open spec fn ids_over(cfg: SpecConfig, g: Seq<Fr>) -> bool {
-    ||| seqs_issued(g).filter(|q: u64| !told_to_retire(g, q)).len() > cfg.params@.active_connection_id_limit
-    ||| told_to_retire(g, (2 * quic::cid::PEER_CID_CAP) as u64)
+/// The sequence numbers of the client's IDs that it told us to retire in `g`. They go up by 1 (RFC 9000 §5.1.1), so each number below a
+/// Retire Prior To is one it issued, though the frame that did may not have come yet.
+pub open spec fn told_seqs(g: Seq<Fr>) -> Set<int> {
+    vstd::set_lib::set_int_range(0, u64::MAX + 1).filter(|q: int| told_to_retire(g, q as u64))
 }
 
-/// Of the IDs in `g`, more than twice as many as we take were told to be retired, their retirement acknowledged or not (row mm-close-ids).
+/// More than twice as many as we take active were told to be retired, their retirement acknowledged or not (row mm-close-ids).
 pub open spec fn ids_piled(cfg: SpecConfig, g: Seq<Fr>) -> bool {
-    seqs_issued(g).filter(|q: u64| told_to_retire(g, q)).len() > 2 * cfg.params@.active_connection_id_limit
+    told_seqs(g).len() > 2 * cfg.params@.active_connection_id_limit
 }
 
 /// The client reset stream `id`.
@@ -362,9 +349,8 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# to treat having connection IDs in need of retirement that exceed this
     //# limit as a connection error of type CONNECTION_ID_LIMIT_ERROR.
     // "at least twice" our active_connection_id_limit
-    ||| !app && c == CONNECTION_ID_LIMIT_ERROR && seqs_issued(frames_in(h, a)).filter(
-        |q: u64| told_to_retire(frames_in(h, a), q) && !retire_acked(h, a, q),
-    ).len() > 2 * cfg.params@.active_connection_id_limit
+    ||| !app && c == CONNECTION_ID_LIMIT_ERROR && told_seqs(frames_in(h, a)).filter(|q: int| !retire_acked(h, a, q as u64)).len() > 2
+        * cfg.params@.active_connection_id_limit
     //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
     //# If an endpoint receives a NEW_CONNECTION_ID frame that repeats a
     //# previously issued connection ID with a different Stateless Reset
@@ -859,10 +845,7 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         ||| !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] app_known(h, cfg, l, a, y)
         // how many packets a key sealed or can have failed to open; `may_close` counts them more closely (row mm-close-aead)
         ||| c == AEAD_LIMIT_REACHED && keys_worn(h, l, a)
-        // the frame it closed for is the last that `ids_over` counts; how it counts is open (row mm-close-ids)
-        ||| c == CONNECTION_ID_LIMIT_ERROR && exists|n: int| 0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && #[trigger] ids_over(
-            cfg, frames_in(h, a).take(n))
-        // `may_close` leaves out those whose RETIRE_CONNECTION_ID was acknowledged; the acts of loss recovery tell (row mm-close-ids)
+        // `may_close` leaves out those whose RETIRE_CONNECTION_ID was acknowledged (row mm-close-ids)
         ||| c == CONNECTION_ID_LIMIT_ERROR && ids_piled(cfg, frames_in(h, a))
     }
 }

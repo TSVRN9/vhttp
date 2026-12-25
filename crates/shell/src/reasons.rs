@@ -29,7 +29,7 @@ use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_client_scid_spec, lemma_
 use quic::codes::*;
 use quic::datagram::{SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
-use quic::rfc_cids::{active_seqs, told_prior};
+use quic::rfc_cids::told_prior;
 use quic::rfc_conn::{ends_of, frame_ended};
 use quictls::api_spec::qs_acts::{got_pkts, scid_of};
 use quictls::api_spec::qs_link::{ends_told, pkts_told, rx_pkts};
@@ -104,31 +104,35 @@ proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
     reveal(known_so);
     reveal(acts_so);
     if !app && ids_excepted(h, cfg, a, c) {
-        lemma_ids_over(h, cfg, a, c);
+        lemma_ids_piled(h, cfg, a, c);
     }
 }
 
 /// quic's count of the client's IDs (`ids_counted`), by the frames as the master theorem has them.
 #[verifier::spinoff_prover]
-proof fn lemma_ids_over(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, c: u64) -> (n: int)
+proof fn lemma_ids_piled(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, c: u64)
     requires
         ids_excepted(h, cfg, a, c),
     ensures
         c == quic::codes::CONNECTION_ID_LIMIT_ERROR,
-        0 < n <= frames_in(h, a).len() && frames_in(h, a)[n - 1].f is NewConnectionId && ids_over(cfg, frames_in(h, a).take(n)),
+        ids_piled(cfg, frames_in(h, a)),
 {
     let all = frames_in(h, a);
     let i = choose|i: int| 0 <= i < all.len() && frame_excepted(cfg, all.take(i), #[trigger] all[i], c);
     let g = all.take(i + 1);
+    let limit = cfg.params@.active_connection_id_limit;
     assert(all.take(i).push(all[i]) =~= g);
     crate::frame_ends::lemma_seqs(g);
-    assert(active_seqs(bare(g)) =~= seqs_issued(g).filter(|q: u64| !told_to_retire(g, q))) by {
-        assert forall|q: u64| #![auto] active_seqs(bare(g)).contains(q) <==> seqs_issued(g).filter(|q: u64| !told_to_retire(g, q)).contains(q) by {
-            assert(told_to_retire(g, q) <==> q < told_prior(bare(g)));
-        }
+    let r = vstd::set_lib::set_int_range(0, 2 * limit + 1);
+    vstd::set_lib::lemma_int_range(0, 2 * limit + 1);
+    assert forall|q: int| r.contains(q) implies told_seqs(all).contains(q) by {
+        assert(told_to_retire(g, q as u64) <==> (q as u64) < told_prior(bare(g)));
+        let k = choose|k: int| 0 <= k < g.len() && ((#[trigger] g[k]).f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && (q as u64)
+            < retire_prior_to);
+        assert(all[k] == g[k]);
+        assert(told_to_retire(all, q as u64));
     }
-    assert(told_to_retire(g, 16u64) <==> 16u64 < told_prior(bare(g)));
-    i + 1
+    vstd::set_lib::lemma_len_subset(r, told_seqs(all));
 }
 
 /// The connection behind a close: it recorded that close, and why.

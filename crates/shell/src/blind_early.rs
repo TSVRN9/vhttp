@@ -172,9 +172,8 @@ pub proof fn lemma_piled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         ids_piled(cfg, frames_in(h, a)),
 {
     let g = frames_in(h, a);
-    crate::frame_ends::lemma_seqs(g);
-    let x = seqs_issued(g).filter(|q: u64| told_to_retire(g, q) && !retire_acked(h, a, q));
-    let y = seqs_issued(g).filter(|q: u64| told_to_retire(g, q));
+    let y = told_seqs(g);
+    let x = y.filter(|q: int| !retire_acked(h, a, q as u64));
     assert(x.subset_of(y));
     vstd::set_lib::lemma_len_subset(x, y);
 }

@@ -106,6 +106,22 @@ pub open spec fn new_cid_may(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, f: Spec
     ||| c == CONNECTION_ID_LIMIT_ERROR && told_prior(g.push(f)) > 2 * PEER_CID_CAP
 }
 
+/// Each RETIRE_CONNECTION_ID among the frames `s` sent is for a connection ID that a Retire Prior To in `g` told us to retire.
+pub open spec fn rets_told(s: Seq<SpecFrame>, g: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]) matches SpecFrame::RetireConnectionId(x) ==> x < told_prior(g))
+}
+
+pub proof fn lemma_rets_told(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, s: Seq<SpecFrame>, q: PeerCids)
+    requires
+        peer_tied(cs, limit, g, q),
+        rets_tied(s, q),
+    ensures
+        rets_told(s, g),
+{
+    reveal(peer_tied);
+    reveal(rets_tied);
+}
+
 /// The view of a recorded token.
 pub open spec fn tok_view(t: Option<[u8; 16]>) -> Option<Seq<u8>> {
     match t {

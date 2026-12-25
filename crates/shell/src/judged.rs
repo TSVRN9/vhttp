@@ -1,6 +1,6 @@
 //! D1 for frames (docs/master-theorem.md), read off frames alone: what quic says a frame may end the connection with (`rfc_conn::frame_may`,
 //! of the frames it processed and sent) is a violation or a permission as the master theorem has them (`frame_broken`, `may_close`), but for
-//! the count of the client's connection IDs (`ids_counted`).
+//! the count of the client's connection IDs to be retired (`ids_counted`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -246,9 +246,9 @@ proof fn lemma_retire_judged(cfg: SpecConfig, no_id: bool, tp: Seq<u8>, us: Spec
     }
 }
 
-/// The client's IDs are counted: those it has active, or those it made us retire.
+/// The client made us retire more of its IDs than twice our limit; whether it acknowledged that is not asked.
 pub open spec fn ids_counted(limit: u64, g: Seq<Fr>, x: Fr, c: u64) -> bool {
-    c == CONNECTION_ID_LIMIT_ERROR && (active_seqs(bare(g.push(x))).len() > limit || told_prior(bare(g.push(x))) > 2 * PEER_CID_CAP)
+    c == CONNECTION_ID_LIMIT_ERROR && told_prior(bare(g.push(x))) > 2 * limit
 }
 
 /// A NEW_CONNECTION_ID frame among `g` contradicts another, or the ID `cs` of the client's first packet.
@@ -259,16 +259,40 @@ pub open spec fn ids_contradict(cs: Seq<u8>, g: Seq<Fr>) -> bool {
     ||| exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq == 0 || cid == cs))
 }
 
+/// We retired no ID unasked, so the master theorem counts the active ones as quic does.
+#[verifier::spinoff_prover]
+proof fn lemma_active_same(g: Seq<Fr>, s: Seq<Fr>, x: Fr)
+    requires
+        rets_told(bare(s), bare(g)),
+    ensures
+        their_seqs(g.push(x), s) == active_seqs(bare(g.push(x))),
+{
+    let all = g.push(x);
+    crate::frame_ends::lemma_seqs(all);
+    assert(bare(all).drop_last() =~= bare(g));
+    assert forall|q: u64| their_seqs(all, s).contains(q) <==> #[trigger] active_seqs(bare(all)).contains(q) by {
+        assert(told_to_retire(all, q) <==> q < told_prior(bare(all)));
+        if exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]).f == SpecFrame::RetireConnectionId(q) {
+            let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).f == SpecFrame::RetireConnectionId(q);
+            assert(bare(s)[i] == s[i].f);
+        }
+    }
+    assert(their_seqs(all, s) =~= active_seqs(bare(all)));
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_new_judged(cfg: SpecConfig, cs: Seq<u8>, limit: u64, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64)
     requires
         x.f is NewConnectionId,
         new_cid_may(cs, limit, bare(g), x.f, c),
+        limit == cfg.params@.active_connection_id_limit <= PEER_CID_CAP,
+        rets_told(bare(s), bare(g)),
     ensures
         frame_broken(cfg, cs.len() == 0, g, s, x, c) || c == PROTOCOL_VIOLATION && ids_contradict(cs, g.push(x)) || ids_counted(limit, g, x, c),
 {
     let all = g.push(x);
     assert(bare(all) =~= bare(g).push(x.f));
+    lemma_active_same(g, s, x);
     let (n, d, t) = (x.f->NewConnectionId_seq, x.f->NewConnectionId_cid, x.f->reset_token);
     if c == PROTOCOL_VIOLATION && cs.len() != 0 {
         assert(contradicts(cs, bare(g), n, d, t));
