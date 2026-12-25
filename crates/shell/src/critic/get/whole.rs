@@ -653,6 +653,7 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     requires
         ls.len() == 1 && ls[0] == l,
         life_fine(h, cfg, l),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         clocks(h).len() < 1024,
@@ -672,18 +673,22 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     lemma_proved_is(h, cfg, l, ls);
 }
 
-/// The proved clauses on loss recovery.
+/// The proved clauses on loss recovery, of a life in which no probe timeout expired.
 #[verifier::spinoff_prover]
 proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
     ensures
         recovery_proved(h, cfg, ls),
 {
     assert(decided_once(h, ls[0]) && rulings_kept(h, cfg, ls[0])) by {
         crate::critic::decided::lemma_life_decided(h, cfg, l);
         crate::critic::decided::lemma_life_ruled(h, cfg, l);
+    }
+    assert(probes_let(h, cfg, ls[0])) by {
+        reveal(probes_let);
     }
     lemma_recovery_one(h, cfg, ls);
 }
@@ -693,6 +698,7 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         ls.len() == 1,
         decided_once(h, ls[0]),
         rulings_kept(h, cfg, ls[0]),
+        probes_let(h, cfg, ls[0]),
     ensures
         recovery_proved(h, cfg, ls),
 {
@@ -705,6 +711,7 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -777,6 +784,9 @@ pub proof fn lemma_good_get(r: Run)
         crate::critic::get::state::lemma_still_open(r, 16);
         assert(l.acts.take(16) =~= upto(r, 16));
         crate::critic::shut::lemma_open_last(h, l, 16);
+    }
+    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
+        assert(l.acts[i] == act(r, i));
     }
     lemma_accounts_is(h, r.cfg, l, ls);
 }

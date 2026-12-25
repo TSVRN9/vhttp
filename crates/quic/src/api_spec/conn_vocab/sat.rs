@@ -1945,6 +1945,17 @@ proof fn lemma_sat_room(z: SpecConn)
     assert(has_room(tr(z.paths.paths, 0)));
 }
 
+/// The timer goes by path 0's slot.
+proof fn lemma_sat_slot(z: SpecConn)
+    requires
+        z.paths.paths.active_spec() == 0,
+    ensures
+        z.v_ld_env().active == 0,
+{
+    super::unfold::lemma_unfold_v_ld_env(z);
+    assert(crate::api_spec::evict::path_slot(0) == 0);
+}
+
 /// The witnesses that leave a ready view as it is.
 proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     requires
@@ -1987,6 +1998,9 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
         assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).3 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
+    }
+    assert(crate::conn::conn_ld_timed(z, z)) by {
+        lemma_sat_slot(z);
     }
 }
 

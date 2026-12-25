@@ -464,6 +464,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     requires
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         one_clock(h),
         clocks(h).len() == 1,
@@ -576,6 +577,9 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_hello_receives(h, cfg, l, ls, p, read, from, d);
     lemma_hello_events(h, cfg, read, from, d);
     crate::critic::shut::lemma_one_datagram(l, 0);
+    assert forall|i: int| 0 <= i < l.acts.len() implies !(#[trigger] l.acts[i] is Pto) by {
+        assert(i == 0);
+    }
     lemma_hello_accounts(h, cfg, l, ls);
 }
 
